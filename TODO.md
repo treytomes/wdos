@@ -69,6 +69,9 @@ this layer only decides how those surfaces are composited onto the page.
       every wake-up into one size check per animation frame.
 - [x] Single `requestAnimationFrame` render loop with per-layer dirty flags; layers
       that did not change are not re-composited.
+- [x] The loop sleeps: with nothing dirty or animating it holds no pending frame or
+      timer at all. A layer change or a resize wakes it, and an animation (the blinking
+      cursor) schedules one timer for the next change instead of polling every frame.
 - [x] `image-rendering: pixelated` and nearest-neighbour scaling everywhere.
 - [x] Shared `page` descriptor (`{ width, height, dpr }`) plus a `layout(page)` hook
       that every display implements: text recomputes its columns and rows, pixel
@@ -186,7 +189,9 @@ this layer only decides how those surfaces are composited onto the page.
         renders fully transparent, and no hex string can reach a draw call;
   - [x] frame timing summary for 60 frames with all layers populated;
   - [x] blink redraws: over 1.92 s of simulated frames a blinking cursor redraws
-        only on the three phase flips, and a steady cursor redraws not at all.
+        only on the three phase flips, and a steady cursor redraws not at all;
+  - [x] idle loop: no pending callbacks when nothing is dirty or animating, one
+        timer per blink flip while the cursor blinks, and a wake on print or resize.
 - [ ] `npm run paces -- --browser` opens the same checks in a visible page for eyeballing.
 
 ## 10. Documentation and housekeeping
