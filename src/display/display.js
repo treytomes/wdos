@@ -65,6 +65,15 @@ export class Display {
   /** Called once per size change, before the next render. */
   layout(_page) {}
 
+  /**
+   * Called once per frame while the display is installed. Advance any internal
+   * animation here and mark the layer dirty only when what it draws changes.
+   * Returns true when it did change.
+   */
+  tick(_page) {
+    return false;
+  }
+
   /** Draw into `ctx`, whose transform is already scaled to CSS pixels. */
   render(_ctx, _page) {}
 

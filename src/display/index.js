@@ -90,7 +90,8 @@ export function createDisplaySystem({
   function step() {
     if (!running) return;
     page.poll();
-    if (manager.dirty || manager.animating) render();
+    manager.tick(page);
+    if (manager.dirty) render();
     handle = requestFrame(step);
   }
 
@@ -137,4 +138,3 @@ export function createDisplaySystem({
     },
   };
 }
-

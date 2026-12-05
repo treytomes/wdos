@@ -45,10 +45,16 @@ function isTransparent(value) {
 export class TextDisplay extends Display {
   static mode = displayMode.text;
 
-  constructor({ atlas = null, createCanvas = defaultCreateCanvas, ...options } = {}) {
+  constructor({
+    atlas = null,
+    createCanvas = defaultCreateCanvas,
+    now = () => performance.now(),
+    ...options
+  } = {}) {
     super(options);
     this._atlas = atlas;
     this._createCanvas = createCanvas;
+    this._now = now;
     this._cols = COLUMN_COUNT;
     this._rows = ROW_COUNT;
     this._backingCols = 0;
@@ -62,6 +68,7 @@ export class TextDisplay extends Display {
     this._row = 0;
     this._cursorVisible = false;
     this._cursorBlink = true;
+    this._blinkPhase = 0;
     this._inverse = false;
     this._tinted = new WeakMap();
     this._allocate(COLUMN_COUNT, ROW_COUNT);
@@ -155,6 +162,7 @@ export class TextDisplay extends Display {
     const next = Boolean(value);
     if (next !== this._cursorVisible) {
       this._cursorVisible = next;
+      if (next && this._cursorBlink) this._blinkPhase = this._phase();
       this.markDirty();
     }
   }
@@ -164,12 +172,34 @@ export class TextDisplay extends Display {
   }
 
   set cursorBlink(value) {
-    this._cursorBlink = Boolean(value);
+    const next = Boolean(value);
+    if (next === this._cursorBlink) return;
+    this._cursorBlink = next;
+    if (next) this._blinkPhase = this._phase();
+    this.markDirty();
   }
 
   /** A blinking cursor keeps the render loop interested. */
   wantsFrame() {
     return this._cursorVisible && this._cursorBlink;
+  }
+
+  /**
+   * Advance the blink clock. The layer is only marked dirty when the phase
+   * flips, so a blinking cursor costs two redraws a second instead of one a
+   * frame.
+   */
+  tick() {
+    if (!this._cursorVisible || !this._cursorBlink) return false;
+    const phase = this._phase();
+    if (phase === this._blinkPhase) return false;
+    this._blinkPhase = phase;
+    this.markDirty();
+    return true;
+  }
+
+  _phase() {
+    return Math.floor(this._now() / BLINK_MS) % 2;
   }
 
   layout(page) {
@@ -265,9 +295,7 @@ export class TextDisplay extends Display {
     if (!atlas) return;
 
     const { cellWidth, cellHeight, columns } = atlas;
-    const cursorOn = this._cursorVisible && this._cursorBlink
-      ? Math.floor(performance.now() / BLINK_MS) % 2 === 0
-      : this._cursorVisible;
+    const cursorOn = this._cursorVisible && (!this._cursorBlink || this._blinkPhase === 0);
 
     for (let row = 0; row < this._rows; row += 1) {
       const offset = row * this._backingCols;
