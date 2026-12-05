@@ -22,14 +22,15 @@ WebAssembly.
 ## Status
 
 Early. The display system has the colour module, the reactive page-sized canvas,
-the eight-layer manager, a solid-colour layer, a pixel layer and the CP437 text
-layer: a cell grid derived from the page, 256-glyph atlas rendering, `print` with
-wrapping and scrolling, per-cell colours, inverse video and a blinking cursor. The
-pixel layer owns a page-sized RGBA buffer with `setPixel`, lines, rectangles,
-polygons, ellipses, `drawImage`, scrolling and alpha blending, presented through an
-offscreen canvas at nearest-neighbour scale. The deployed page runs the text layer
-as a live console. The shell, the sprite and tile layers and the filesystem are
-still to come.
+the eight-layer manager, a solid-colour layer, a pixel layer, a sprite layer and
+the CP437 text layer: a cell grid derived from the page, 256-glyph atlas rendering,
+`print` with wrapping and scrolling, per-cell colours, inverse video and a blinking
+cursor. The pixel layer owns a page-sized RGBA buffer with `setPixel`, lines,
+rectangles, polygons, ellipses, `drawImage`, scrolling and alpha blending,
+presented through an offscreen canvas at nearest-neighbour scale. The sprite layer
+draws centred, scaled, rotated, tinted sprites in world coordinates, culling the
+ones off the page. The deployed page runs the text layer as a live console. The
+shell, the tile layer and the filesystem are still to come.
 
 ## Requirements
 
@@ -45,9 +46,9 @@ npm run paces    # headless display checks; exits non-zero on failure
 python3 -m http.server 3001 --directory dist   # any static server, then open / 
 ```
 
-`npm run paces` drives the colour, page, manager, solid-colour, text and pixel
-layers through their checks without a browser; the Pages workflow runs it before
-every deploy.
+`npm run paces` drives the colour, page, manager, solid-colour, text, pixel and
+sprite layers through their checks without a browser; the Pages workflow runs it
+before every deploy.
 
 The atlas image is generated rather than committed, so build it before serving the
 site; CI runs the same site step and publishes `dist/` to Pages, so
