@@ -1,25 +1,29 @@
 # wdos
 
-A WASM-based DOS: a small DOS-compatible environment built to run in the browser
-via WebAssembly, with Node.js used for tooling, testing and headless runs.
+A DOS-style system for the browser: a full-screen text console, a command shell, a
+filesystem, batch files and programs, built on WebAssembly and JavaScript.
 
-This repository is at the very beginning — the scaffold is in place and the
-emulator core is still to be written.
+wdos is **not an x86 emulator**. There is no CPU, no BIOS and no memory map to
+virtualise; the hardware a real DOS machine needed is replaced by the browser.
+What wdos reproduces is the behaviour and feel of DOS — the console, the commands,
+the drive letters, the 8×12 character grid — implemented natively and compiled to
+WebAssembly.
 
 ## Goals
 
-- Boot a DOS-like environment entirely in the browser, no plugins or native
-  installs.
-- Implement the pieces a real-mode DOS machine needs: x86 real-mode execution,
-  memory layout, BIOS interrupts and a subset of DOS (`INT 21h`) services.
-- Keep the core portable: the same WebAssembly module should run in the browser
-  and under Node.js.
-- Support a usable text-mode console plus a filesystem that can mount disk
-  images.
+- A DOS-like console in the browser with no plugins or native installs.
+- The whole page is the screen: the display canvas fills the viewport and follows
+  it as it changes size.
+- Text drawn from the original 8×12 OEM code page 437 glyphs, so box drawing and
+  block characters tile seamlessly.
+- A command shell, a mountable filesystem with DOS-style paths, and batch files.
+- Programs as WebAssembly modules behind a small, DOS-shaped system interface.
 
 ## Status
 
-Early scaffold. Nothing boots yet.
+Early. The display system has started: the colour module, the reactive page-sized
+canvas and the eight-layer display manager are in place, with a solid-colour layer
+to exercise them. Text rendering, the shell and the filesystem are still to come.
 
 ## Requirements
 
@@ -28,30 +32,41 @@ Early scaffold. Nothing boots yet.
 ## Getting started
 
 ```bash
-npm start
+npm start        # prints the project banner
+npm run atlas    # regenerates the CP437 glyph atlas from the vendored font
 ```
 
-For now this prints the project banner; there is no build step yet.
+There is no browser entry point yet; the display modules in `src/display/` are the
+pieces the future front end will mount.
 
-## Planned layout
+## Layout
 
-| Path            | Purpose                                                  |
-| --------------- | -------------------------------------------------------- |
-| `src/index.js`  | Node entry point and host shell                          |
-| `src/core/`     | Emulator core (CPU, memory, BIOS/DOS services)           |
-| `src/web/`      | Browser front end: screen, keyboard, disk mounting       |
-| `test/`         | Tests for the core                                       |
-| `tools/`        | Build and image-preparation scripts                      |
+| Path             | Purpose                                                   |
+| ---------------- | --------------------------------------------------------- |
+| `src/display/`   | Page canvas, display manager, colour and layer types      |
+| `src/system/`    | Planned: shell, filesystem, program loader                |
+| `assets/fonts/`  | Vendored CP437 8×12 font and the generated atlas          |
+| `public/`        | Static site published to GitHub Pages                     |
+| `tools/`         | Build scripts (font atlas generator)                      |
+| `test/`          | Planned: tests for the display system and the core        |
 
-Directories are added as the pieces land.
+## The display system
 
-## Roadmap
+Eight layers, numbered 0 (front) to 7 (back), composited over black. Each layer
+can be `off`, `solidColor`, `text`, `pixel`, `tile` or `sprite`, and each is sized
+to the page rather than to a fixed resolution. Colours are plain
+`{ r, g, b, a }` objects with 0–255 channels. The design notes, decisions and
+remaining work live in [TODO.md](TODO.md).
 
-1. Real-mode x86 interpreter with a test harness.
-2. BIOS video (`INT 10h`) text output and keyboard input (`INT 16h`).
-3. DOS file services (`INT 21h`) backed by an in-memory or image-backed volume.
-4. Compile the core to WebAssembly and wire it into a browser front end.
-5. Boot a real DOS disk image.
+## Font
+
+The text display uses the 8×12 OEM code page 437 face, vendored from
+[unix4lyfe's CP437 fonts](https://unix4lyfe.org/cp437/). No licence is stated
+upstream (the files are dated 2003), so it is committed as a placeholder and will
+be replaced with an owned tileset if that becomes a problem. Provenance,
+checksums, the licence status and the generated atlas format are documented in
+[assets/fonts/README.md](assets/fonts/README.md). The atlas image itself is built
+by `npm run atlas` and by CI rather than committed.
 
 ## License
 

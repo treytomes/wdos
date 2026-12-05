@@ -1,0 +1,95 @@
+/**
+ * The display base class and the mode constants.
+ *
+ * Every layer holds exactly one display object. Changing `.mode` does not
+ * mutate the object: it asks the manager for a display of the new type and
+ * swaps it into the slot, detaching the object you were holding.
+ */
+
+export const displayMode = Object.freeze({
+  off: 0,
+  solidColor: 1,
+  text: 2,
+  pixel: 3,
+  tile: 4,
+  sprite: 5,
+});
+
+const MODES = new Set(Object.values(displayMode));
+
+export function isDisplayMode(value) {
+  return MODES.has(value);
+}
+
+export function displayModeName(mode) {
+  return Object.keys(displayMode).find((name) => displayMode[name] === mode) ?? `mode ${mode}`;
+}
+
+export class Display {
+  static mode = displayMode.off;
+
+  constructor({ manager = null, index = -1 } = {}) {
+    this._manager = manager;
+    this._index = index;
+    this._dirty = true;
+  }
+
+  get mode() {
+    return this.constructor.mode ?? displayMode.off;
+  }
+
+  set mode(value) {
+    this.requireAttached('change mode');
+    this._manager.setMode(this._index, value);
+  }
+
+  get index() {
+    return this._index;
+  }
+
+  get attached() {
+    return this._index >= 0 && this._manager !== null;
+  }
+
+  get dirty() {
+    return this._dirty;
+  }
+
+  install(index) {
+    if (!this._manager) {
+      throw new Error('cannot install a display that was not created by a display manager');
+    }
+    this._manager.install(index, this);
+  }
+
+  /** Called once per size change, before the next render. */
+  layout(_page) {}
+
+  /** Draw into `ctx`, whose transform is already scaled to CSS pixels. */
+  render(_ctx, _page) {}
+
+  markDirty() {
+    this._dirty = true;
+  }
+
+  clearDirty() {
+    this._dirty = false;
+  }
+
+  requireAttached(action) {
+    if (!this.attached) {
+      throw new Error(`cannot ${action} on a display that is not installed`);
+    }
+  }
+
+  _attach(manager, index) {
+    this._manager = manager;
+    this._index = index;
+    this.markDirty();
+  }
+
+  _detach() {
+    this._index = -1;
+    this.markDirty();
+  }
+}
