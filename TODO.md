@@ -125,14 +125,16 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## 4. PixelDisplay
 
-- [ ] Backing buffer sized to the page on every layout pass (deviation: no fixed
-      960x640 surface); `clear(w, h)` may still resize explicitly.
-- [ ] `clear`, `pixel`, `setPixel`, `drawLine`, `drawRect`, `fillRect`, `drawPoly`,
-      `fillPoly`, `drawEllipse`, `fillEllipse`, `drawImage`.
-- [ ] `scrollX` / `scrollY` using buffer copies, not per-pixel loops.
-- [ ] Present via `putImageData` into an offscreen canvas, then nearest-neighbour
+- [x] Backing buffer sized to the page on every layout pass (deviation: no fixed
+      960x640 surface); `clear(w, h)` may still resize explicitly. One buffer pixel
+      is one CSS pixel, and a resize keeps the overlapping top-left corner.
+- [x] `clear`, `pixel`, `setPixel`, `drawLine`, `drawRect`, `fillRect`, `drawPoly`,
+      `fillPoly`, `drawEllipse`, `fillEllipse`, `drawImage`; primitives clip to the
+      buffer and take reversed corners where that makes sense.
+- [x] `scrollX` / `scrollY` using buffer copies, not per-pixel loops.
+- [x] Present via `putImageData` into an offscreen canvas, then nearest-neighbour
       scale to the layer rect.
-- [ ] Alpha blending from the colour object's `a` channel (0–255), same source-over
+- [x] Alpha blending from the colour object's `a` channel (0–255), same source-over
       maths Mini Micro gets from its RGBA colours, without parsing hex.
 
 ## 5. SpriteDisplay
@@ -180,7 +182,8 @@ this layer only decides how those surfaces are composited onto the page.
         reported as skipped until those displays exist;
   - [x] `print` of the full 256-glyph CP437 page, wrap at the right column, scroll
         at the bottom row;
-  - [ ] pixel primitives at the buffer edges, alpha overlay over text;
+  - [x] pixel primitives at the buffer edges, alpha blending in the buffer, and a
+        translucent pixel layer composited over the text layer;
   - [ ] sprites moving and rotating across a text layer, tile grid scrolling;
   - [x] programmatic resizes (shrink, grow, odd sizes, DPR change) with content
         assertions before and after;
