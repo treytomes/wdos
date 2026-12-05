@@ -559,6 +559,100 @@ await check('a blinking cursor keeps the manager animating', () => {
   assert.equal(manager.animating, false, 'an off layer never animates');
 });
 
+await check('a blinking cursor marks the layer dirty only when the phase flips', () => {
+  let clock = 0;
+  const text = new TextDisplay({ atlas: ATLAS, now: () => clock });
+  text.layout(pageOf(64, 36));
+  text.column = 2;
+  text.row = 1;
+  text.cursorVisible = true;
+
+  const cursorFills = (context) =>
+    context.fills.filter(([, x, y, width, height]) => x === 16 && y === 22 && width === 8 && height === 2);
+
+  text.render(makeContext());
+  text.clearDirty();
+
+  assert.equal(text.tick(), false, 'the same phase does not redraw');
+  assert.equal(text.dirty, false);
+  clock = 499;
+  assert.equal(text.tick(), false);
+  assert.equal(text.dirty, false);
+
+  clock = 500;
+  assert.equal(text.tick(), true, 'the phase flips at 500 ms');
+  assert.equal(text.dirty, true);
+
+  text.clearDirty();
+  let context = makeContext();
+  text.render(context);
+  assert.equal(cursorFills(context).length, 0, 'the cursor is hidden on the off phase');
+
+  clock = 1000;
+  assert.equal(text.tick(), true, 'and again at 1000 ms');
+  text.clearDirty();
+  context = makeContext();
+  text.render(context);
+  assert.equal(cursorFills(context).length, 1, 'the cursor is back on the on phase');
+
+  text.cursorBlink = false;
+  text.clearDirty();
+  clock = 1500;
+  assert.equal(text.tick(), false, 'a steady cursor has no animation to advance');
+  assert.equal(text.dirty, false);
+});
+
+await check('a layer change marks the manager dirty so the loop redraws', () => {
+  const manager = makeManager();
+  manager.layout(pageOf(320, 240));
+  manager.reset({ 3: displayMode.text });
+
+  manager.render(makeContext(), pageOf(320, 240));
+  manager.clearDirty();
+  assert.equal(manager.dirty, false);
+
+  manager.display(3).print('hi');
+  assert.equal(manager.dirty, true, 'layer dirtiness reaches the manager');
+});
+
+await check('the loop redraws on blink flips, not every frame', () => {
+  let clock = 0;
+  const manager = new DisplayManager();
+  manager.registerType(
+    displayMode.text,
+    (options) => new TextDisplay({ ...options, atlas: ATLAS, now: () => clock }),
+  );
+  manager.layout(pageOf(320, 240));
+  manager.reset({ 3: displayMode.text });
+
+  const text = manager.display(3);
+  text.cursorVisible = true;
+
+  const context = makeContext();
+  const page = pageOf(320, 240);
+  let renders = 0;
+  const frame = () => {
+    manager.tick(page);
+    if (manager.dirty) {
+      manager.render(context, page);
+      manager.clearDirty();
+      renders += 1;
+    }
+    clock += 16;
+  };
+
+  frame();
+  renders = 0;
+  for (let i = 0; i < 120; i += 1) frame();
+  assert.equal(renders, 3, '120 frames over 1.92 s redraw 3 times, once per blink flip');
+
+  text.cursorBlink = false;
+  manager.clearDirty();
+  renders = 0;
+  for (let i = 0; i < 120; i += 1) frame();
+  assert.equal(renders, 0, 'a steady cursor draws nothing at all');
+});
+
 /* ------------------------------------------------------------ compositing */
 
 group('compositing');
