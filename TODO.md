@@ -70,8 +70,10 @@ this layer only decides how those surfaces are composited onto the page.
 - [x] Single `requestAnimationFrame` render loop with per-layer dirty flags; layers
       that did not change are not re-composited.
 - [x] The loop sleeps: with nothing dirty or animating it holds no pending frame or
-      timer at all. A layer change or a resize wakes it, and an animation (the blinking
-      cursor) schedules one timer for the next change instead of polling every frame.
+      timer at all. A layer change wakes it, the page's own invalidation (window,
+      `visualViewport` and the canvas `ResizeObserver`) wakes it on a resize, and an
+      animation (the blinking cursor) schedules one timer for the next change instead
+      of polling every frame.
 - [x] `image-rendering: pixelated` and nearest-neighbour scaling everywhere.
 - [x] Shared `page` descriptor (`{ width, height, dpr }`) plus a `layout(page)` hook
       that every display implements: text recomputes its columns and rows, pixel
