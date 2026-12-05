@@ -139,12 +139,14 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## 5. SpriteDisplay
 
-- [ ] `Sprite`: `image`, `x`, `y`, `scale`, `rotation`, `tint` (colour object),
-      `visible`.
-- [ ] `sprites` array with push/remove; draw in array order, optional y-sort.
-- [ ] Transform draw path (`save`/`translate`/`rotate`/`scale`/`drawImage`/`restore`).
-- [ ] `overlap(other)` AABB helper for collision checks.
-- [ ] Culling: skip sprites outside the layer bounds.
+- [x] `Sprite`: `image`, `x`, `y`, `scale`, `rotation`, `tint` (colour object),
+      `visible`. `x`/`y` is the sprite's centre, rotation is in degrees and tint
+      multiplies every pixel (its alpha scales the sprite's alpha).
+- [x] `sprites` array with push/remove; draw in array order, optional y-sort.
+- [x] Transform draw path (`save`/`translate`/`rotate`/`scale`/`drawImage`/`restore`).
+- [x] `overlap(other)` AABB helper for collision checks, using the box that contains
+      the rotated sprite.
+- [x] Culling: skip sprites outside the layer bounds.
 
 ## 6. TileDisplay
 
@@ -178,13 +180,14 @@ this layer only decides how those surfaces are composited onto the page.
 - [x] `npm run paces` — `tools/paces.mjs` runs the display system through its paces
       and reports pass/fail per check, exiting non-zero on failure. Checks:
   - [x] every implemented mode on all eight layers, switching mode in place and
-        re-fetching the display reference each time; pixel, tile and sprite are
-        reported as skipped until those displays exist;
+        re-fetching the display reference each time; the tile layer is reported as
+        skipped until that display exists;
   - [x] `print` of the full 256-glyph CP437 page, wrap at the right column, scroll
         at the bottom row;
   - [x] pixel primitives at the buffer edges, alpha blending in the buffer, and a
         translucent pixel layer composited over the text layer;
-  - [ ] sprites moving and rotating across a text layer, tile grid scrolling;
+  - [x] sprites moving, scaling, rotating and tinted across a text layer;
+  - [ ] tile grid scrolling;
   - [x] programmatic resizes (shrink, grow, odd sizes, DPR change) with content
         assertions before and after;
   - [x] stale reference detection: a detached display is inert, not silently drawn;
