@@ -10,23 +10,42 @@ this layer only decides how those surfaces are composited onto the page.
 - **Eight layers**, numbered 0 (frontmost) to 7 (backmost), composited over black.
 - **Six modes per layer**: `off`, `solidColor`, `text`, `pixel`, `tile`, `sprite`.
 - **Reactive**: the canvas *is* the page — full viewport, no scrolling, no other
-  page content. The system follows viewport size, device pixel ratio and browser
-  zoom, and never draws stale geometry after a resize.
+  page content. Every display follows the page size, the device pixel ratio and
+  browser zoom, and never draws stale geometry after a resize.
 - **Text is 8x12 OEM code page 437**, all 256 glyphs, rendered from bitmap data.
 - **Host-side compositing only**: no emulated hardware semantics leak into this code.
 
-## Open decisions (settle before milestone 3)
+## Deliberate deviations from Mini Micro
 
-- [ ] Grid policy on a reactive canvas: fixed logical resolution (Mini Micro's
-      960x640 scaled to fit) versus a grid derived from the viewport
-      (`cols = floor(width / cellWidth)`). Recommendation: integer cell scaling
-      (`scale = max(1, floor(min(w/640, h/480)))`) so glyphs stay pixel-crisp and
-      column count lands near a DOS-like 80–120.
+- **Every display resizes to the page.** Mini Micro composites fixed surfaces (a
+  68x26 text layer, a 960x640 pixel buffer) and scales them to fit the window. In
+  wdos every display owns a surface sized to the page and re-lays itself out when the
+  page changes size: the text grid gains and loses columns and rows, the pixel buffer
+  grows and shrinks with the viewport, tile layers recompute their visible grid.
+  Nothing is letterboxed and no layer keeps a stale page size.
+- **Colour objects, not hex strings.** Mini Micro's API takes `"#RRGGBBAA"` strings.
+  wdos takes plain JavaScript colour objects everywhere and never parses hex
+  internally.
+
+## Colour contract
+
+- [ ] `src/display/color.js`: colour shape `{ r, g, b, a }` — channels 0–255, alpha
+      0–1 — plus `rgb()`, `rgba()`, `withAlpha()`, `equals()`, `lerp()`.
+- [ ] Immutable objects, with the common palette shared and frozen (black, white,
+      `color.clear`, the 16 CGA/DOS colours).
+- [ ] Colour objects only at API boundaries; convert to a canvas-compatible string
+      once, inside the draw call, and nowhere else.
+- [ ] Value-based `equals()` for dirty checks, so a layer redraws only when a colour
+      actually changed.
+
+## Open decisions
+
 - [ ] Coordinate origin. Mini Micro is bottom-left; canvas is top-left. Pick one,
       document it, and convert once at the API boundary.
-- [ ] Whether to keep the 960x640 default pixel-buffer size when the canvas is larger.
 - [ ] Text attribute semantics: blink bit (CP437 attribute bit 7) as blink or as
       bright background. Pick one and document it.
+- [ ] Text buffer behaviour when the page shrinks: clip to the new column count, or
+      re-wrap the buffer into the narrower grid. Pick one and document it.
 
 ## 0. Foundations
 
@@ -41,8 +60,13 @@ this layer only decides how those surfaces are composited onto the page.
 - [ ] Single `requestAnimationFrame` render loop with per-layer dirty flags; layers
       that did not change are not re-composited.
 - [ ] `image-rendering: pixelated` and nearest-neighbour scaling everywhere.
-- [ ] Resize behaviour: buffers keep their contents; the grid is re-laid-out and the
-      layer is marked dirty; no flicker, no cleared text after a resize.
+- [ ] Shared `page` descriptor (`{ width, height, dpr }`) plus a `layout(page)` hook
+      that every display implements: text recomputes its columns and rows, pixel
+      resizes its buffer, tile recomputes its visible grid, sprite keeps world
+      coordinates.
+- [ ] Resize behaviour: one `layout` pass reaches every display per size change;
+      buffers keep their contents; each layer is marked dirty once; no flicker and no
+      cleared text after a resize.
 
 ## 1. Display base class and manager
 
@@ -60,13 +84,14 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## 2. SolidColorDisplay
 
-- [ ] `.color` fill with alpha (fades, modal dimming), `.clear`.
+- [ ] `.color` (colour object) fill with alpha for fades and modal dimming, `.clear`.
 - [ ] Render as a single `fillRect` per frame; cheap enough to ignore cost tracking.
 
 ## 3. TextDisplay
 
-- [ ] Cell grid sized from the layout policy; re-layout on resize without losing
-      buffer contents.
+- [ ] Cell grid derived from the page size (`cols = floor(pageWidth / 8)`,
+      `rows = floor(pageHeight / 12)`); re-layout on resize without losing buffer
+      contents, clipping or re-wrapping per the open decision above.
 - [ ] Font asset: 8x12 CP437 glyph data, loaded once, expanded to a 16x16 atlas
       (128x192 px) with 1-bit glyphs and a transparent background.
 - [ ] Renderer: blit glyphs into an offscreen per-layer canvas at 1x, then one
@@ -82,17 +107,20 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## 4. PixelDisplay
 
-- [ ] Backing buffer with configurable size, default 960x640, ARGB colours.
+- [ ] Backing buffer sized to the page on every layout pass (deviation: no fixed
+      960x640 surface); `clear(w, h)` may still resize explicitly.
 - [ ] `clear`, `pixel`, `setPixel`, `drawLine`, `drawRect`, `fillRect`, `drawPoly`,
       `fillPoly`, `drawEllipse`, `fillEllipse`, `drawImage`.
 - [ ] `scrollX` / `scrollY` using buffer copies, not per-pixel loops.
 - [ ] Present via `putImageData` into an offscreen canvas, then nearest-neighbour
       scale to the layer rect.
-- [ ] Alpha blending identical to Mini Micro's `"#RRGGBBAA"` colour strings.
+- [ ] Alpha blending from the colour object's `a` channel (0–1), same source-over
+      maths Mini Micro gets from its RGBA colours, without parsing hex.
 
 ## 5. SpriteDisplay
 
-- [ ] `Sprite`: `image`, `x`, `y`, `scale`, `rotation`, `tint`, `visible`.
+- [ ] `Sprite`: `image`, `x`, `y`, `scale`, `rotation`, `tint` (colour object),
+      `visible`.
 - [ ] `sprites` array with push/remove; draw in array order, optional y-sort.
 - [ ] Transform draw path (`save`/`translate`/`rotate`/`scale`/`drawImage`/`restore`).
 - [ ] `overlap(other)` AABB helper for collision checks.
@@ -109,6 +137,7 @@ this layer only decides how those surfaces are composited onto the page.
 
 - [ ] Strict back-to-front draw order; layer 0 last.
 - [ ] Per-layer global alpha, so a whole layer can fade without touching its contents.
+- [ ] Colour objects end to end: no layer stores or compares colour strings.
 - [ ] No state leakage between layers: every layer draw sets its own transform,
       alpha, smoothing and composite mode and leaves them clean.
 - [ ] Frame budget guard: warn (console) when a frame exceeds ~16 ms, and cap DPR at
@@ -116,6 +145,8 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## 8. Reactivity checklist
 
+- [ ] Every display's surface matches the page after each size change: text columns,
+      pixel buffer, tile grid and layer bounds all agree with `page`.
 - [ ] Resize while a text layer is scrolling: no duplicated or dropped lines.
 - [ ] Resize while sprites are moving: same world coordinates, new pixel scale.
 - [ ] Browser zoom and monitor DPR change: exactly one re-layout, crisp glyphs.
@@ -135,6 +166,10 @@ this layer only decides how those surfaces are composited onto the page.
   - [ ] programmatic resizes (shrink, grow, odd sizes, DPR change) with content
         assertions before and after;
   - [ ] stale reference detection: a detached display is inert, not silently drawn;
+  - [ ] page-size tracking: after each programmatic resize, every layer's surface and
+        text grid match the new page size, with no layer left at the old size;
+  - [ ] colour objects round-trip: `equals()` distinguishes close colours, alpha 0
+        renders fully transparent, and no hex string can reach a draw call;
   - [ ] frame timing summary for 60 frames with all layers populated.
 - [ ] `npm run paces -- --browser` opens the same checks in a visible page for eyeballing.
 
