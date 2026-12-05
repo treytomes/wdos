@@ -72,6 +72,11 @@ export class Display {
     this._dirty = true;
   }
 
+  /** True while the display animates on its own (a blinking cursor, say). */
+  wantsFrame() {
+    return false;
+  }
+
   clearDirty() {
     this._dirty = false;
   }

@@ -38,6 +38,15 @@ export class DisplayManager {
     return this._dirty;
   }
 
+  /** True while an installed display asks for a frame of its own. */
+  get animating() {
+    for (const slot of this._slots) {
+      if (slot.mode === displayMode.off) continue;
+      if (slot.display.wantsFrame()) return true;
+    }
+    return false;
+  }
+
   registerType(mode, factory) {
     if (!Number.isInteger(mode) || mode <= displayMode.off) {
       throw new RangeError(`cannot register a display type for mode ${String(mode)}`);

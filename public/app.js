@@ -3,7 +3,7 @@
  * paint a full-screen text console that follows the page size.
  */
 
-import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
+import { color, createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 
 /** CP437 code points for double-line box drawing. */
 const BOX = {
@@ -17,6 +17,8 @@ const BOX = {
 
 function paint(text, page) {
   text.clear();
+  text.color = color.lightGray;
+  text.backgroundColor = null;
 
   const { cols, rows } = text;
   if (cols < 6 || rows < 4) {
@@ -25,14 +27,14 @@ function paint(text, page) {
   }
 
   const inner = cols - 2;
-  const lines = [
-    ' wdos - CP437 8x12 text console',
-    ` ${cols} x ${rows} cells, page ${page.width} x ${page.height} px, dpr ${page.dpr}`,
-    '',
-    ' Printed with TextDisplay.print(); clipped and wrapped to this grid.',
-    ' Resize the window: frame, status and glyph sheet repaint.',
-  ];
+  const row = (body, fg = color.lightGray, bg = null) => {
+    text.color = fg;
+    text.backgroundColor = bg;
+    const clipped = String(body).slice(0, inner).padEnd(inner, ' ');
+    text.print(`${BOX.vertical}${clipped}${BOX.vertical}\n`);
+  };
 
+  const lines = [];
   const sheet = [];
   for (let high = 2; high < 16; high += 1) {
     let line = `${high.toString(16).toUpperCase()}0 `;
@@ -44,20 +46,38 @@ function paint(text, page) {
   }
 
   const capacity = rows - 2;
-  if (lines.length + 1 + sheet.length <= capacity) {
-    lines.push('', '   0 1 2 3 4 5 6 7 8 9 A B C D E F', ...sheet);
-  } else if (lines.length + 1 <= capacity) {
-    lines.push('', ' Resize taller to see the 0x20-0xFF glyph sheet.');
+  const header = [
+    [' wdos - CP437 8x12 text console', color.white, color.blue],
+    [` ${cols} x ${rows} cells, page ${page.width} x ${page.height} px, dpr ${page.dpr}`, color.lightCyan, null],
+    ['', color.lightGray, null],
+    [' Printed with TextDisplay.print(); wrapped and scrolled to this grid.', color.lightGray, null],
+    [' Resize the window: frame, status and glyph sheet repaint.', color.yellow, null],
+  ];
+
+  if (header.length + 1 + sheet.length <= capacity) {
+    lines.push(...header, ['', color.lightGray, null], ['   0 1 2 3 4 5 6 7 8 9 A B C D E F', color.darkGray, null]);
+    for (const line of sheet) lines.push([line, color.lightGray, null]);
+  } else if (header.length + 1 <= capacity) {
+    lines.push(...header, ['', color.lightGray, null], [' Resize taller to see the 0x20-0xFF glyph sheet.', color.yellow, null]);
+  } else {
+    lines.push(...header);
   }
 
   text.print(`${BOX.topLeft}${BOX.horizontal.repeat(inner)}${BOX.topRight}\n`);
   const body = lines.slice(0, capacity);
-  while (body.length < capacity) body.push('');
-  for (const line of body) {
-    const clipped = line.slice(0, inner).padEnd(inner, ' ');
-    text.print(`${BOX.vertical}${clipped}${BOX.vertical}\n`);
-  }
+  while (body.length < capacity) body.push(['', color.lightGray, null]);
+  for (const [line, fg, bg] of body) row(line, fg, bg);
   text.print(`${BOX.bottomLeft}${BOX.horizontal.repeat(inner)}${BOX.bottomRight}`);
+
+  // A per-cell colour highlight: the first four title cells on a cyan strip.
+  text.setCellColor(2, 1, color.black, color.lightCyan);
+
+  // Leave the blinking cursor on the status line.
+  text.color = color.lightGray;
+  text.backgroundColor = null;
+  text.column = 2;
+  text.row = 2;
+  text.cursorVisible = true;
 }
 
 function showError(error) {

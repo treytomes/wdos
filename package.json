@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node src/index.js",
     "atlas": "node tools/make-font-atlas.mjs",
-    "site": "node tools/build-site.mjs"
+    "site": "node tools/build-site.mjs",
+    "paces": "node tools/paces.mjs"
   },
   "engines": {
     "node": ">=20"

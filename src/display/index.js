@@ -51,6 +51,7 @@ export function createDisplaySystem({
   document: doc = globalThis.document,
   stack,
   atlas = null,
+  createCanvas,
 } = {}) {
   if (!win) throw new Error('createDisplaySystem needs a window');
 
@@ -59,7 +60,10 @@ export function createDisplaySystem({
 
   const manager = new DisplayManager();
   manager.registerType(displayMode.solidColor, (options) => new SolidColorDisplay(options));
-  manager.registerType(displayMode.text, (options) => new TextDisplay({ ...options, atlas }));
+  manager.registerType(
+    displayMode.text,
+    (options) => new TextDisplay({ ...options, atlas, createCanvas }),
+  );
   manager.reset(stack ?? (atlas ? DEFAULT_STACK : BACKGROUND_ONLY));
   manager.layout(page);
 
@@ -86,7 +90,7 @@ export function createDisplaySystem({
   function step() {
     if (!running) return;
     page.poll();
-    if (manager.dirty) render();
+    if (manager.dirty || manager.animating) render();
     handle = requestFrame(step);
   }
 
