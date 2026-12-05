@@ -810,6 +810,43 @@ await check('a resize wakes the sleeping loop and re-lays the grid', () => {
   system.dispose();
 });
 
+await check('a canvas resize wakes the loop without any window event', () => {
+  const scheduler = makeScheduler();
+  const observers = [];
+  const previous = globalThis.ResizeObserver;
+
+  globalThis.ResizeObserver = class {
+    constructor(callback) {
+      observers.push(callback);
+    }
+
+    observe() {}
+
+    disconnect() {}
+  };
+
+  try {
+    const system = makeSystem(scheduler);
+    system.start();
+    assert.equal(system.text.cols, 40);
+    assert.equal(system.asleep, true);
+    assert.equal(observers.length, 1, 'the page observes its canvas');
+
+    // The canvas changed size; no window resize was fired.
+    scheduler.win.innerWidth = 480;
+    for (const notify of observers) notify([{ target: system.page.canvas }]);
+
+    assert.equal(system.text.cols, 60, 'the grid follows the canvas resize');
+    assert.equal(scheduler.pendingFrames(), 1, 'and the redraw is queued');
+
+    scheduler.runFrame();
+    assert.equal(system.asleep, true);
+    system.dispose();
+  } finally {
+    globalThis.ResizeObserver = previous;
+  }
+});
+
 /* ------------------------------------------------------------ compositing */
 
 group('compositing');
