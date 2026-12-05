@@ -113,9 +113,7 @@ this layer only decides how those surfaces are composited onto the page.
 - [ ] Cursor: position, optional blink (timer driven by the render loop, not
       `setInterval`), and a `cursorVisible` flag.
 - [ ] `input()` line editor — can follow in a later pass; `print` first.
-- [ ] Verify on screen that all 256 glyphs render, including box-drawing joins
-      (0xB3, 0xBA, 0xC4, 0xCD) and the blocks (0xB0–0xDF), which must tile seamlessly.
-      The atlas mapping itself is covered headlessly.
+- [ ] Stress case: print all 256 glyphs and verify every cell is distinct and aligned.
 
 ## 4. PixelDisplay
 
