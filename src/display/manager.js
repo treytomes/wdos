@@ -18,6 +18,7 @@ export class DisplayManager {
 
     this._types = new Map();
     this._dirty = true;
+    this._page = null;
     this._slots = Array.from({ length: layerCount }, (_, index) => {
       const display = new Display({ manager: this, index });
       return {
@@ -72,6 +73,7 @@ export class DisplayManager {
     const next = this._reserveFor(slot, mode);
     const previous = slot.display;
 
+    if (this._page) next.layout(this._page);
     slot.mode = mode;
     slot.display = next;
     next._attach(this, slot.index);
@@ -98,6 +100,7 @@ export class DisplayManager {
     const previous = slot.display;
 
     slot.reserve.set(mode, display);
+    if (this._page) display.layout(this._page);
     slot.mode = mode;
     slot.display = display;
     display._attach(this, index);
@@ -124,6 +127,7 @@ export class DisplayManager {
   }
 
   layout(page) {
+    this._page = page;
     const seen = new Set();
     for (const slot of this._slots) {
       for (const display of slot.reserve.values()) {
@@ -157,8 +161,8 @@ export class DisplayManager {
   }
 
   /**
-   * Restore a stack. The interim default only lights the background layer;
-   * the full default lands with the text, sprite and pixel displays.
+   * Restore a stack. The default here is the background only; the system picks
+   * the stack it starts with.
    */
   reset(stack = { 7: displayMode.solidColor }) {
     for (const slot of this._slots) {

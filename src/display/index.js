@@ -12,15 +12,27 @@ import { displayMode } from './display.js';
 import { DisplayManager } from './manager.js';
 import { createPage } from './page.js';
 import { SolidColorDisplay } from './solid-color.js';
+import { TextDisplay } from './text.js';
 
 export { color, equals, isColor, lerp, rgb, rgba, toCss, withAlpha } from './color.js';
 export { Display, displayMode, displayModeName, isDisplayMode } from './display.js';
 export { DisplayManager } from './manager.js';
 export { createPage, mountCanvas } from './page.js';
 export { SolidColorDisplay } from './solid-color.js';
+export { TextDisplay } from './text.js';
+export { atlasFromDescriptor, loadFontAtlas } from './font-atlas.js';
 
-/** Interim default: only the background layer is lit until more types exist. */
-export const DEFAULT_STACK = Object.freeze({ 7: displayMode.solidColor });
+/**
+ * Interim default stack: text over the background. Sprite and pixel layers
+ * join it once those displays exist.
+ */
+export const DEFAULT_STACK = Object.freeze({
+  3: displayMode.text,
+  7: displayMode.solidColor,
+});
+
+/** Without a font atlas there is nothing to draw text with, so only the background lights. */
+export const BACKGROUND_ONLY = Object.freeze({ 7: displayMode.solidColor });
 
 function getOrCreateCanvas(doc) {
   if (!doc) throw new Error('createDisplaySystem needs a document or a canvas');
@@ -37,7 +49,8 @@ export function createDisplaySystem({
   canvas,
   window: win = globalThis.window,
   document: doc = globalThis.document,
-  stack = DEFAULT_STACK,
+  stack,
+  atlas = null,
 } = {}) {
   if (!win) throw new Error('createDisplaySystem needs a window');
 
@@ -46,7 +59,8 @@ export function createDisplaySystem({
 
   const manager = new DisplayManager();
   manager.registerType(displayMode.solidColor, (options) => new SolidColorDisplay(options));
-  manager.reset(stack);
+  manager.registerType(displayMode.text, (options) => new TextDisplay({ ...options, atlas }));
+  manager.reset(stack ?? (atlas ? DEFAULT_STACK : BACKGROUND_ONLY));
   manager.layout(page);
 
   page.onResize(() => manager.layout(page));
@@ -119,4 +133,3 @@ export function createDisplaySystem({
     },
   };
 }
-
