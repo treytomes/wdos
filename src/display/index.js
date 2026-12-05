@@ -146,14 +146,12 @@ export function createDisplaySystem({
 
   manager.wakeOn(schedule);
 
-  const onViewportChange = () => {
+  // The page owns the resize sources (window, visualViewport and the canvas
+  // ResizeObserver); its invalidation is what wakes the loop.
+  page.onInvalidate(() => {
     page.poll();
     schedule();
-  };
-  win.addEventListener?.('resize', onViewportChange);
-  win.addEventListener?.('orientationchange', onViewportChange);
-  win.visualViewport?.addEventListener?.('resize', onViewportChange);
-  win.visualViewport?.addEventListener?.('scroll', onViewportChange);
+  });
 
   function start() {
     if (running) return;
@@ -199,10 +197,6 @@ export function createDisplaySystem({
     stop,
     dispose() {
       stop();
-      win.removeEventListener?.('resize', onViewportChange);
-      win.removeEventListener?.('orientationchange', onViewportChange);
-      win.visualViewport?.removeEventListener?.('resize', onViewportChange);
-      win.visualViewport?.removeEventListener?.('scroll', onViewportChange);
       page.dispose();
     },
   };

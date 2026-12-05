@@ -50,6 +50,7 @@ export function createPage({
   context.imageSmoothingEnabled = false;
 
   const listeners = new Set();
+  const invalidations = new Set();
 
   const page = {
     width: 0,
@@ -62,6 +63,15 @@ export function createPage({
     onResize(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    /**
+     * Called whenever the page might have changed size, including a canvas
+     * resize seen by the ResizeObserver. The display system uses it to wake a
+     * sleeping render loop.
+     */
+    onInvalidate(listener) {
+      invalidations.add(listener);
+      return () => invalidations.delete(listener);
     },
     dispose,
   };
@@ -99,6 +109,7 @@ export function createPage({
 
   function invalidate() {
     page.pending = true;
+    for (const listener of invalidations) listener(page);
   }
 
   const viewport = win.visualViewport;
@@ -120,6 +131,7 @@ export function createPage({
     viewport?.removeEventListener?.('scroll', invalidate);
     observer?.disconnect();
     listeners.clear();
+    invalidations.clear();
   }
 
   poll();
