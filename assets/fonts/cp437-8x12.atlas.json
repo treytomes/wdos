@@ -1,0 +1,27 @@
+{
+  "name": "cp437-8x12",
+  "family": "CP437 8x12 (unix4lyfe)",
+  "source": "assets/fonts/cp437-8x12.bdf.gz",
+  "upstream": "https://unix4lyfe.org/cp437/",
+  "generator": "tools/make-font-atlas.mjs",
+  "encoding": "Code Page 437, glyph index = byte value 0-255",
+  "glyph": {
+    "width": 8,
+    "height": 12,
+    "advance": 8,
+    "baseline": 12
+  },
+  "atlas": {
+    "file": "cp437-8x12.atlas.png",
+    "columns": 16,
+    "rows": 16,
+    "width": 128,
+    "height": 192,
+    "format": "rgba8"
+  },
+  "color": {
+    "glyph": "white",
+    "background": "transparent"
+  },
+  "pixelsSha256": "89a753b7beba8740e3ce06339875ea31fc8693d419e11acccaf200ba587407b1"
+}
