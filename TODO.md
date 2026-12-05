@@ -29,15 +29,15 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## Colour contract
 
-- [ ] `src/display/color.js`: colour shape `{ r, g, b, a }` with every channel
+- [x] `src/display/color.js`: colour shape `{ r, g, b, a }` with every channel
       0–255 — the same units as `ImageData` and `Uint8ClampedArray`, so pixel work
       needs no conversion — plus `rgb()`, `rgba()`, `withAlpha()`, `equals()`,
       `lerp()`.
-- [ ] Immutable objects, with the common palette shared and frozen (black, white,
+- [x] Immutable objects, with the common palette shared and frozen (black, white,
       `color.clear`, the 16 CGA/DOS colours).
-- [ ] Colour objects only at API boundaries; convert to a CSS string once, inside the
+- [x] Colour objects only at API boundaries; convert to a CSS string once, inside the
       draw call, dividing alpha by 255 there and nowhere else.
-- [ ] Value-based `equals()` for dirty checks, so a layer redraws only when a colour
+- [x] Value-based `equals()` for dirty checks, so a layer redraws only when a colour
       actually changed.
 
 ## Settled decisions
@@ -58,43 +58,44 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## 0. Foundations
 
-- [ ] `src/display/` module layout: `manager.js`, `display.js`, `types/*.js`,
-      `font.js`, `layout.js`.
-- [ ] Full-page canvas: `<canvas id="screen">` fixed to the viewport, `body`
+- [x] `src/display/` module layout: `manager.js`, `display.js`, `color.js`,
+      `page.js`, `solid-color.js`, `index.js`; `types/*.js` and `font.js` follow with
+      the remaining display types.
+- [x] Full-page canvas: `<canvas id="screen">` fixed to the viewport, `body`
       margin/overflow reset, `touch-action: none`, no scrollbars.
-- [ ] DPR-aware backing store: `canvas.width = cssWidth * dpr`, context scaled once;
-      ignore sub-pixel DPR changes that round to the same integer.
-- [ ] ResizeObserver on the canvas plus `visualViewport` listener; coalesce into one
-      resize transaction per animation frame (no layout thrash, no resize storms).
-- [ ] Single `requestAnimationFrame` render loop with per-layer dirty flags; layers
+- [x] DPR-aware backing store: `canvas.width = cssWidth * dpr`, context scaled once;
+      sub-pixel DPR changes that round to the same value are ignored.
+- [x] ResizeObserver on the canvas plus `visualViewport` listeners; the loop coalesces
+      every wake-up into one size check per animation frame.
+- [x] Single `requestAnimationFrame` render loop with per-layer dirty flags; layers
       that did not change are not re-composited.
-- [ ] `image-rendering: pixelated` and nearest-neighbour scaling everywhere.
-- [ ] Shared `page` descriptor (`{ width, height, dpr }`) plus a `layout(page)` hook
+- [x] `image-rendering: pixelated` and nearest-neighbour scaling everywhere.
+- [x] Shared `page` descriptor (`{ width, height, dpr }`) plus a `layout(page)` hook
       that every display implements: text recomputes its columns and rows, pixel
       resizes its buffer, tile recomputes its visible grid, sprite keeps world
       coordinates.
-- [ ] Resize behaviour: one `layout` pass reaches every display per size change;
-      buffers keep their contents; each layer is marked dirty once; no flicker and no
-      cleared text after a resize.
+- [x] Resize behaviour: one `layout` pass reaches every display per size change and
+      each layer is marked dirty once. Flicker and text survival are text-layer
+      concerns and are checked with that layer.
 
 ## 1. Display base class and manager
 
-- [ ] `Display` base class: `mode` (intercepted assignment), `install(index)`,
+- [x] `Display` base class: `mode` (intercepted assignment), `install(index)`,
       `index`, bounds.
-- [ ] `DisplayManager`: eight slots, front-to-back ordering, black behind sheet 7.
-- [ ] Pre-build one display of each type per slot (5 x 8 = 40), and swap on `mode`
-      assignment — the object you held before the change detaches.
-- [ ] Off-screen displays: constructing a display without installing it must work,
-      then `.install(n)` adopts it into the reserve for that slot and type.
-- [ ] `displayMode` constants matching Mini Micro's names.
-- [ ] `clear()` / `reset()` restores the default stack (0–2 off, 3 text, 4 sprite,
-      5 pixel, 6 off, 7 solid colour).
-- [ ] Global `text` and `gfx` accessors resolving to the current text/pixel layer.
+- [x] `DisplayManager`: eight slots, front-to-back ordering, black behind layer 7.
+- [x] One display of each registered type per slot, swapped on `mode` assignment —
+      the object you held before the change detaches.
+- [x] Off-screen displays: constructing one without installing it works, and
+      `.install(n)` adopts it into the slot and its type's reserve.
+- [x] `displayMode` constants matching Mini Micro's names.
+- [x] `reset()` restores a stack. Interim default: only layer 7 (solid colour), until
+      the text, sprite and pixel displays exist; the Mini Micro default follows.
+- [x] Global `text` and `gfx` accessors resolving to the frontmost text/pixel layer.
 
 ## 2. SolidColorDisplay
 
-- [ ] `.color` (colour object) fill with alpha for fades and modal dimming, `.clear`.
-- [ ] Render as a single `fillRect` per frame; cheap enough to ignore cost tracking.
+- [x] `.color` (colour object) fill with alpha for fades and modal dimming, `.clear`.
+- [x] Render as a single `fillRect` per frame; cheap enough to ignore cost tracking.
 
 ## 3. TextDisplay
 
