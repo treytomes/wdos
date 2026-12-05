@@ -161,8 +161,8 @@ export class DisplayManager {
   }
 
   /**
-   * Restore a stack. The default here is the background only; the system picks
-   * the stack it starts with.
+   * Restore a stack. The interim default only lights the background layer;
+   * the full default lands with the text, sprite and pixel displays.
    */
   reset(stack = { 7: displayMode.solidColor }) {
     for (const slot of this._slots) {
