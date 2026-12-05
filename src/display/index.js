@@ -11,6 +11,7 @@
 import { displayMode } from './display.js';
 import { DisplayManager } from './manager.js';
 import { createPage } from './page.js';
+import { PixelDisplay } from './pixel.js';
 import { SolidColorDisplay } from './solid-color.js';
 import { TextDisplay } from './text.js';
 
@@ -18,13 +19,14 @@ export { color, equals, isColor, lerp, rgb, rgba, toCss, withAlpha } from './col
 export { Display, displayMode, displayModeName, isDisplayMode } from './display.js';
 export { DisplayManager } from './manager.js';
 export { createPage, mountCanvas } from './page.js';
+export { PixelDisplay } from './pixel.js';
 export { SolidColorDisplay } from './solid-color.js';
 export { TextDisplay } from './text.js';
 export { atlasFromDescriptor, loadFontAtlas } from './font-atlas.js';
 
 /**
- * Interim default stack: text over the background. Sprite and pixel layers
- * join it once those displays exist.
+ * Interim default stack: text over the background. The sprite layer joins it
+ * once that display exists; the pixel layer is available but not in the stack.
  */
 export const DEFAULT_STACK = Object.freeze({
   3: displayMode.text,
@@ -61,6 +63,10 @@ export function createDisplaySystem({
 
   const manager = new DisplayManager();
   manager.registerType(displayMode.solidColor, (options) => new SolidColorDisplay(options));
+  manager.registerType(
+    displayMode.pixel,
+    (options) => new PixelDisplay({ ...options, createCanvas }),
+  );
   manager.registerType(
     displayMode.text,
     (options) => new TextDisplay({ ...options, atlas, createCanvas, now }),
