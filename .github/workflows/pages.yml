@@ -33,13 +33,7 @@ jobs:
         run: npm run atlas
 
       - name: Assemble the site
-        run: |
-          set -euo pipefail
-          mkdir -p dist/assets/fonts
-          cp -r public/. dist/
-          cp assets/fonts/cp437-8x12.atlas.png \
-             assets/fonts/cp437-8x12.atlas.json \
-             dist/assets/fonts/
+        run: npm run site
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

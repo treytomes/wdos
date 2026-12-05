@@ -1,0 +1,41 @@
+/**
+ * Assemble the site into dist/: the page and its entry point, the display
+ * modules they import, and the generated font atlas.
+ *
+ * The layout mirrors the repository, so `import './src/display/index.js'` works
+ * both from dist/ and when serving the repository root.
+ */
+
+import { cp, mkdir, rm, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const dist = join(root, 'dist');
+const atlasPng = join(root, 'assets/fonts/cp437-8x12.atlas.png');
+const atlasJson = join(root, 'assets/fonts/cp437-8x12.atlas.json');
+
+async function main() {
+  try {
+    await stat(atlasPng);
+  } catch {
+    throw new Error(
+      'the font atlas is missing; run `npm run atlas` before `npm run site`',
+    );
+  }
+
+  await rm(dist, { recursive: true, force: true });
+  await mkdir(join(dist, 'assets/fonts'), { recursive: true });
+
+  await cp(join(root, 'public'), dist, { recursive: true });
+  await cp(join(root, 'src'), join(dist, 'src'), { recursive: true });
+  await cp(atlasPng, join(dist, 'assets/fonts/cp437-8x12.atlas.png'));
+  await cp(atlasJson, join(dist, 'assets/fonts/cp437-8x12.atlas.json'));
+
+  console.log('site assembled in dist/: index.html, app.js, src/, assets/fonts/');
+}
+
+main().catch((error) => {
+  console.error(`site build failed: ${error.message}`);
+  process.exitCode = 1;
+});

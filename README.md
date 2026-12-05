@@ -24,8 +24,8 @@ WebAssembly.
 Early. The display system has the colour module, the reactive page-sized canvas,
 the eight-layer manager, a solid-colour layer and the CP437 text layer: a cell grid
 derived from the page, 256-glyph atlas rendering, and `print` with wrapping and
-scrolling. The cursor, per-cell colours, the shell and the filesystem are still to
-come.
+scrolling. The deployed page runs that layer as a live console. The cursor, per-cell
+colours, the shell and the filesystem are still to come.
 
 ## Requirements
 
@@ -36,10 +36,17 @@ come.
 ```bash
 npm start        # prints the project banner
 npm run atlas    # regenerates the CP437 glyph atlas from the vendored font
+npm run site     # assembles dist/: index.html, app.js, src/ and the atlas
+python3 -m http.server 3001 --directory dist   # any static server, then open / 
 ```
 
-The atlas image is generated rather than committed, so build it before mounting the
-text layer (CI does this on every deploy):
+The atlas image is generated rather than committed, so build it before serving the
+site; CI runs the same site step and publishes `dist/` to Pages, so
+<https://treytomes.github.io/wdos/> is the console itself. `public/app.js` is the
+browser entry point: it loads the atlas, paints the CP437 grid and repaints it when
+the page size changes.
+
+The modules can also be driven directly:
 
 ```js
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
@@ -50,9 +57,7 @@ screen.start();
 screen.text.print('Hello from wdos\n');
 ```
 
-Without an atlas the system starts with only the background layer lit. There is no
-browser entry point yet; the display modules in `src/display/` are the pieces the
-future front end will mount.
+Without an atlas the system starts with only the background layer lit.
 
 ## Layout
 
@@ -61,8 +66,8 @@ future front end will mount.
 | `src/display/`   | Page canvas, display manager, colour and layer types      |
 | `src/system/`    | Planned: shell, filesystem, program loader                |
 | `assets/fonts/`  | Vendored CP437 8×12 font and the generated atlas          |
-| `public/`        | Static site published to GitHub Pages                     |
-| `tools/`         | Build scripts (font atlas generator)                      |
+| `public/`        | Page, browser entry point and the static site             |
+| `tools/`         | Build scripts (font atlas generator, site assembly)       |
 | `test/`          | Planned: tests for the display system and the core        |
 
 ## The display system
