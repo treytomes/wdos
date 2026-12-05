@@ -23,9 +23,10 @@ WebAssembly.
 
 Early. The display system has the colour module, the reactive page-sized canvas,
 the eight-layer manager, a solid-colour layer and the CP437 text layer: a cell grid
-derived from the page, 256-glyph atlas rendering, and `print` with wrapping and
-scrolling. The deployed page runs that layer as a live console. The cursor, per-cell
-colours, the shell and the filesystem are still to come.
+derived from the page, 256-glyph atlas rendering, `print` with wrapping and
+scrolling, per-cell colours, inverse video and a blinking cursor. The deployed page
+runs that layer as a live console. The shell, the pixel/sprite/tile layers and the
+filesystem are still to come.
 
 ## Requirements
 
@@ -37,8 +38,13 @@ colours, the shell and the filesystem are still to come.
 npm start        # prints the project banner
 npm run atlas    # regenerates the CP437 glyph atlas from the vendored font
 npm run site     # assembles dist/: index.html, app.js, src/ and the atlas
+npm run paces    # headless display checks; exits non-zero on failure
 python3 -m http.server 3001 --directory dist   # any static server, then open / 
 ```
+
+`npm run paces` drives the colour, page, manager, solid-colour and text layers
+through their checks without a browser; the Pages workflow runs it before every
+deploy.
 
 The atlas image is generated rather than committed, so build it before serving the
 site; CI runs the same site step and publishes `dist/` to Pages, so

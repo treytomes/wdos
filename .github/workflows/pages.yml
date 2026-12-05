@@ -32,6 +32,9 @@ jobs:
       - name: Generate the atlas
         run: npm run atlas
 
+      - name: Run the pacing checks
+        run: npm run paces
+
       - name: Assemble the site
         run: npm run site
 
