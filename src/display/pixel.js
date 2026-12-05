@@ -1,0 +1,549 @@
+/**
+ * The pixel layer: an RGBA buffer sized to the page, with immediate-mode
+ * drawing primitives.
+ *
+ * The buffer is the authoritative image; every primitive writes into it and
+ * the renderer presents it once per frame through an offscreen canvas, scaled
+ * with nearest-neighbour sampling so pixels stay square. Coordinates are in
+ * buffer pixels with the top-left origin, the same as every other layer.
+ *
+ * Colours are `{ r, g, b, a }` objects. Pixels are blended source-over using
+ * the colour's alpha channel, and the buffer keeps its own alpha, so a
+ * translucent layer shows what is behind it.
+ */
+
+import { color as palette, isColor, rgba } from './color.js';
+import { Display, displayMode } from './display.js';
+
+function defaultCreateCanvas(width, height) {
+  if (typeof document !== 'undefined' && document.createElement) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+  }
+  if (typeof OffscreenCanvas === 'function') return new OffscreenCanvas(width, height);
+  return null;
+}
+
+function assertColor(value, label = 'colour') {
+  if (!isColor(value)) {
+    throw new TypeError(`${label} must be a colour object { r, g, b, a } with channels 0-255`);
+  }
+  return value;
+}
+
+function normalizePoint(point) {
+  if (!Array.isArray(point) || point.length < 2) {
+    throw new TypeError('polygon points must be [x, y] pairs');
+  }
+  const x = Math.round(Number(point[0]));
+  const y = Math.round(Number(point[1]));
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new RangeError('polygon points must be finite numbers');
+  }
+  return [x, y];
+}
+
+export class PixelDisplay extends Display {
+  static mode = displayMode.pixel;
+
+  constructor({ createCanvas = defaultCreateCanvas, ...options } = {}) {
+    super(options);
+    this._createCanvas = createCanvas;
+    this._width = 0;
+    this._height = 0;
+    this._data = new Uint8ClampedArray(0);
+    this._color = palette.black;
+    this._surface = null;
+  }
+
+  /** Buffer size in pixels. */
+  get width() {
+    return this._width;
+  }
+
+  get height() {
+    return this._height;
+  }
+
+  /** Colour `clear()` fills with. */
+  get color() {
+    return this._color;
+  }
+
+  set color(value) {
+    this._color = assertColor(value, 'color');
+  }
+
+  layout(page) {
+    const width = Math.max(1, Math.round(page.width));
+    const height = Math.max(1, Math.round(page.height));
+    if (width === this._width && height === this._height) return;
+    this._resize(width, height);
+  }
+
+  /**
+   * Fill the buffer, or resize it first: `clear()`, `clear(colour)` or
+   * `clear(width, height, colour?)`. A resize keeps the overlapping top-left
+   * corner.
+   */
+  clear(...args) {
+    let width = null;
+    let height = null;
+    let colour = this._color;
+
+    if (isColor(args[0])) {
+      colour = args[0];
+    } else if (Number.isFinite(args[0]) || Number.isFinite(args[1])) {
+      width = Math.max(1, Math.round(Number(args[0]) || 1));
+      height = Math.max(1, Math.round(Number(args[1]) || 1));
+      if (isColor(args[2])) colour = args[2];
+    }
+
+    if (width !== null) {
+      if (width !== this._width || height !== this._height) this._resize(width, height);
+    }
+    if (this._width === 0 || this._height === 0) return this;
+
+    const source = assertColor(colour);
+    const { r, g, b, a } = source;
+    const data = this._data;
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = r;
+      data[i + 1] = g;
+      data[i + 2] = b;
+      data[i + 3] = a;
+    }
+    this.markDirty();
+    return this;
+  }
+
+  /** The colour at a pixel, or null outside the buffer. */
+  pixel(x, y) {
+    if (!this._contains(x, y)) return null;
+    const i = (y * this._width + x) * 4;
+    const data = this._data;
+    return rgba(data[i], data[i + 1], data[i + 2], data[i + 3]);
+  }
+
+  /** Blend one pixel; points outside the buffer are ignored. */
+  setPixel(x, y, colour) {
+    const px = Math.round(Number(x));
+    const py = Math.round(Number(y));
+    const value = assertColor(colour);
+    if (!this._contains(px, py)) return this;
+    this._blend(px, py, value);
+    this.markDirty();
+    return this;
+  }
+
+  /** Straight line between two pixels, both ends included. */
+  drawLine(x0, y0, x1, y1, colour) {
+    const value = assertColor(colour);
+    let x = Math.round(Number(x0));
+    let y = Math.round(Number(y0));
+    const endX = Math.round(Number(x1));
+    const endY = Math.round(Number(y1));
+
+    const dx = Math.abs(endX - x);
+    const dy = -Math.abs(endY - y);
+    const stepX = x < endX ? 1 : -1;
+    const stepY = y < endY ? 1 : -1;
+    let error = dx + dy;
+
+    for (;;) {
+      if (this._contains(x, y)) this._blend(x, y, value);
+      if (x === endX && y === endY) break;
+      const doubled = 2 * error;
+      if (doubled >= dy) {
+        error += dy;
+        x += stepX;
+      }
+      if (doubled <= dx) {
+        error += dx;
+        y += stepY;
+      }
+    }
+
+    this.markDirty();
+    return this;
+  }
+
+  /** Rectangle outline between two opposite corners, both included. */
+  drawRect(x0, y0, x1, y1, colour) {
+    const value = assertColor(colour);
+    const rect = this._normalizedRect(x0, y0, x1, y1);
+    if (!rect) return this;
+
+    const { left, top, right, bottom } = rect;
+    this.drawLine(left, top, right, top, value);
+    this.drawLine(left, bottom, right, bottom, value);
+    this.drawLine(left, top, left, bottom, value);
+    this.drawLine(right, top, right, bottom, value);
+    return this;
+  }
+
+  /** Filled rectangle between two opposite corners, both included. */
+  fillRect(x0, y0, x1, y1, colour) {
+    const value = assertColor(colour);
+    const rect = this._normalizedRect(x0, y0, x1, y1);
+    if (!rect) return this;
+
+    const { left, top, right, bottom } = rect;
+    for (let y = top; y <= bottom; y += 1) {
+      for (let x = left; x <= right; x += 1) this._blend(x, y, value);
+    }
+    this.markDirty();
+    return this;
+  }
+
+  /** Polygon outline; `points` is a list of `[x, y]` pairs. */
+  drawPoly(points, colour) {
+    const value = assertColor(colour);
+    const corners = this._normalizedPoints(points);
+    if (corners.length === 0) return this;
+    if (corners.length === 1) {
+      this.setPixel(corners[0][0], corners[0][1], value);
+      return this;
+    }
+
+    for (let i = 0; i < corners.length; i += 1) {
+      const from = corners[i];
+      const to = corners[(i + 1) % corners.length];
+      this.drawLine(from[0], from[1], to[0], to[1], value);
+    }
+    return this;
+  }
+
+  /** Filled polygon, even-odd scanline fill. */
+  fillPoly(points, colour) {
+    const value = assertColor(colour);
+    const corners = this._normalizedPoints(points);
+    if (corners.length < 3) return this.drawPoly(points, value);
+
+    let top = Infinity;
+    let bottom = -Infinity;
+    for (const [, y] of corners) {
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+    }
+
+    const scanFrom = Math.max(top, 0);
+    const scanTo = Math.min(bottom, this._height - 1);
+    for (let y = scanFrom; y <= scanTo; y += 1) {
+      const centre = y + 0.5;
+      const crossings = [];
+      for (let i = 0; i < corners.length; i += 1) {
+        const [ax, ay] = corners[i];
+        const [bx, by] = corners[(i + 1) % corners.length];
+        if ((ay <= centre && by > centre) || (by <= centre && ay > centre)) {
+          crossings.push(ax + ((centre - ay) / (by - ay)) * (bx - ax));
+        }
+      }
+      if (crossings.length < 2) continue;
+      crossings.sort((a, b) => a - b);
+      for (let i = 0; i + 1 < crossings.length; i += 2) {
+        const from = Math.max(0, Math.ceil(crossings[i] - 0.5));
+        const to = Math.min(this._width - 1, Math.floor(crossings[i + 1] - 0.5));
+        for (let x = from; x <= to; x += 1) this._blend(x, y, value);
+      }
+    }
+
+    this.markDirty();
+    return this;
+  }
+
+  /** Ellipse outline inside the rectangle between two corners. */
+  drawEllipse(x0, y0, x1, y1, colour) {
+    const value = assertColor(colour);
+    const rect = this._normalizedRect(x0, y0, x1, y1);
+    if (!rect) return this;
+
+    const { left, top, right, bottom } = rect;
+    const centreX = (left + right) / 2;
+    const centreY = (top + bottom) / 2;
+    const radiusX = (right - left) / 2;
+    const radiusY = (bottom - top) / 2;
+
+    if (radiusX < 0.5 || radiusY < 0.5) {
+      this.setPixel(centreX, centreY, value);
+      return this;
+    }
+
+    for (let x = left; x <= right; x += 1) {
+      const offset = (x - centreX) / radiusX;
+      const height = radiusY * Math.sqrt(Math.max(0, 1 - offset * offset));
+      this.setPixel(x, Math.round(centreY - height), value);
+      this.setPixel(x, Math.round(centreY + height), value);
+    }
+    for (let y = top; y <= bottom; y += 1) {
+      const offset = (y - centreY) / radiusY;
+      const width = radiusX * Math.sqrt(Math.max(0, 1 - offset * offset));
+      this.setPixel(Math.round(centreX - width), y, value);
+      this.setPixel(Math.round(centreX + width), y, value);
+    }
+
+    return this;
+  }
+
+  /** Filled ellipse inside the rectangle between two corners. */
+  fillEllipse(x0, y0, x1, y1, colour) {
+    const value = assertColor(colour);
+    const rect = this._normalizedRect(x0, y0, x1, y1);
+    if (!rect) return this;
+
+    const { left, top, right, bottom } = rect;
+    const centreX = (left + right) / 2;
+    const centreY = (top + bottom) / 2;
+    const radiusX = (right - left) / 2;
+    const radiusY = (bottom - top) / 2;
+
+    if (radiusX < 0.5 || radiusY < 0.5) {
+      this.setPixel(centreX, centreY, value);
+      return this;
+    }
+
+    for (let y = top; y <= bottom; y += 1) {
+      const offset = (y - centreY) / radiusY;
+      const width = radiusX * Math.sqrt(Math.max(0, 1 - offset * offset));
+      const from = Math.max(0, Math.round(centreX - width));
+      const to = Math.min(this._width - 1, Math.round(centreX + width));
+      for (let x = from; x <= to; x += 1) this._blend(x, y, value);
+    }
+
+    this.markDirty();
+    return this;
+  }
+
+  /**
+   * Draw an image at `(x, y)` at `width` x `height` pixels. The source is an
+   * `ImageData` (or anything with `width`, `height` and RGBA `data`), or a
+   * canvas to read with `getImageData`. Sampling is nearest-neighbour.
+   */
+  drawImage(source, x = 0, y = 0, width = null, height = null, sx = 0, sy = 0, sw = null, sh = null) {
+    const image = this._readImage(source);
+    if (!image) return this;
+
+    const destinationX = Math.round(Number(x)) || 0;
+    const destinationY = Math.round(Number(y)) || 0;
+    const destinationWidth = Math.max(1, Math.round(Number(width ?? image.width)));
+    const destinationHeight = Math.max(1, Math.round(Number(height ?? image.height)));
+    const sourceX = Math.max(0, Math.round(Number(sx)) || 0);
+    const sourceY = Math.max(0, Math.round(Number(sy)) || 0);
+    const sourceWidth = Math.max(1, Math.round(Number(sw ?? image.width - sourceX)));
+    const sourceHeight = Math.max(1, Math.round(Number(sh ?? image.height - sourceY)));
+
+    for (let row = 0; row < destinationHeight; row += 1) {
+      const targetY = destinationY + row;
+      if (targetY < 0 || targetY >= this._height) continue;
+      const sampleY = sourceY + Math.min(sourceHeight - 1, Math.floor((row * sourceHeight) / destinationHeight));
+      if (sampleY < 0 || sampleY >= image.height) continue;
+
+      for (let column = 0; column < destinationWidth; column += 1) {
+        const targetX = destinationX + column;
+        if (targetX < 0 || targetX >= this._width) continue;
+        const sampleX =
+          sourceX + Math.min(sourceWidth - 1, Math.floor((column * sourceWidth) / destinationWidth));
+        if (sampleX < 0 || sampleX >= image.width) continue;
+
+        const i = (sampleY * image.width + sampleX) * 4;
+        const alpha = image.data[i + 3];
+        if (alpha === 0) continue;
+        this._blend(targetX, targetY, {
+          r: image.data[i],
+          g: image.data[i + 1],
+          b: image.data[i + 2],
+          a: alpha,
+        });
+      }
+    }
+
+    this.markDirty();
+    return this;
+  }
+
+  /** Move the image right (positive) or left (negative), clearing the gap. */
+  scrollX(dx) {
+    const shift = Math.trunc(Number(dx)) || 0;
+    if (shift === 0 || this._width === 0) return this;
+
+    const width = this._width;
+    const rowBytes = width * 4;
+    const row = new Uint8ClampedArray(rowBytes);
+
+    for (let y = 0; y < this._height; y += 1) {
+      const start = y * rowBytes;
+      row.set(this._data.subarray(start, start + rowBytes));
+      this._data.fill(0, start, start + rowBytes);
+      if (shift > 0) {
+        if (shift < width) this._data.set(row.subarray(0, (width - shift) * 4), start + shift * 4);
+      } else {
+        const from = -shift;
+        if (from < width) this._data.set(row.subarray(from * 4, rowBytes), start);
+      }
+    }
+
+    this.markDirty();
+    return this;
+  }
+
+  /** Move the image down (positive) or up (negative), clearing the gap. */
+  scrollY(dy) {
+    const shift = Math.trunc(Number(dy)) || 0;
+    if (shift === 0 || this._height === 0) return this;
+
+    const rowBytes = this._width * 4;
+    const height = this._height;
+
+    if (Math.abs(shift) >= height) {
+      this._data.fill(0);
+    } else if (shift > 0) {
+      this._data.copyWithin(shift * rowBytes, 0, (height - shift) * rowBytes);
+      this._data.fill(0, 0, shift * rowBytes);
+    } else {
+      const from = -shift;
+      this._data.copyWithin(0, from * rowBytes, height * rowBytes);
+      this._data.fill(0, (height - from) * rowBytes);
+    }
+
+    this.markDirty();
+    return this;
+  }
+
+  render(ctx, page) {
+    if (this._width === 0 || this._height === 0) return;
+
+    const surface = this._surfaceFor();
+    if (!surface) return;
+
+    if (surface.image.data.length === this._data.length) {
+      surface.image.data.set(this._data);
+    }
+    surface.context.putImageData(surface.image, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      surface.canvas,
+      0,
+      0,
+      this._width,
+      this._height,
+      0,
+      0,
+      page.width,
+      page.height,
+    );
+  }
+
+  _surfaceFor() {
+    if (this._surface) return this._surface;
+
+    const canvas = this._createCanvas(this._width, this._height);
+    if (!canvas || typeof canvas.getContext !== 'function') return null;
+    canvas.width = this._width;
+    canvas.height = this._height;
+
+    const context = canvas.getContext('2d');
+    if (!context || typeof context.putImageData !== 'function') return null;
+
+    let image;
+    if (typeof context.createImageData === 'function') {
+      image = context.createImageData(this._width, this._height);
+    } else if (typeof ImageData === 'function') {
+      image = new ImageData(this._width, this._height);
+    } else {
+      return null;
+    }
+
+    this._surface = { canvas, context, image };
+    return this._surface;
+  }
+
+  _resize(width, height) {
+    const next = new Uint8ClampedArray(width * height * 4);
+    const copyWidth = Math.min(width, this._width);
+    const copyHeight = Math.min(height, this._height);
+    for (let y = 0; y < copyHeight; y += 1) {
+      const from = y * this._width * 4;
+      next.set(this._data.subarray(from, from + copyWidth * 4), y * width * 4);
+    }
+
+    this._width = width;
+    this._height = height;
+    this._data = next;
+    this._surface = null;
+    this.markDirty();
+  }
+
+  _contains(x, y) {
+    return x >= 0 && y >= 0 && x < this._width && y < this._height;
+  }
+
+  _normalizedRect(x0, y0, x1, y1) {
+    const ax = Math.round(Number(x0));
+    const ay = Math.round(Number(y0));
+    const bx = Math.round(Number(x1));
+    const by = Math.round(Number(y1));
+    if (![ax, ay, bx, by].every(Number.isFinite)) return null;
+    return {
+      left: Math.max(0, Math.min(ax, bx)),
+      top: Math.max(0, Math.min(ay, by)),
+      right: Math.min(this._width - 1, Math.max(ax, bx)),
+      bottom: Math.min(this._height - 1, Math.max(ay, by)),
+    };
+  }
+
+  _normalizedPoints(points) {
+    if (!Array.isArray(points)) {
+      throw new TypeError('polygon points must be an array of [x, y] pairs');
+    }
+    const corners = points.map(normalizePoint);
+    if (corners.length > 0 && this._width > 0) {
+      for (const point of corners) {
+        point[0] = Math.min(this._width - 1, Math.max(0, point[0]));
+        point[1] = Math.min(this._height - 1, Math.max(0, point[1]));
+      }
+    }
+    return corners;
+  }
+
+  _readImage(source) {
+    if (!source) return null;
+    if (source.data && Number.isFinite(source.width) && Number.isFinite(source.height)) {
+      return source;
+    }
+    if (typeof source.getContext === 'function') {
+      const context = source.getContext('2d');
+      if (!context || typeof context.getImageData !== 'function') return null;
+      return context.getImageData(0, 0, source.width, source.height);
+    }
+    return null;
+  }
+
+  _blend(x, y, colour) {
+    const alpha = colour.a;
+    if (alpha === 0) return;
+
+    const i = (y * this._width + x) * 4;
+    const data = this._data;
+
+    if (alpha === 255) {
+      data[i] = colour.r;
+      data[i + 1] = colour.g;
+      data[i + 2] = colour.b;
+      data[i + 3] = 255;
+      return;
+    }
+
+    const sourceAlpha = alpha / 255;
+    const destinationAlpha = data[i + 3] / 255;
+    const outAlpha = sourceAlpha + destinationAlpha * (1 - sourceAlpha);
+    if (outAlpha === 0) return;
+
+    const keep = destinationAlpha * (1 - sourceAlpha);
+    data[i] = Math.round((colour.r * sourceAlpha + data[i] * keep) / outAlpha);
+    data[i + 1] = Math.round((colour.g * sourceAlpha + data[i + 1] * keep) / outAlpha);
+    data[i + 2] = Math.round((colour.b * sourceAlpha + data[i + 2] * keep) / outAlpha);
+    data[i + 3] = Math.round(outAlpha * 255);
+  }
+}
