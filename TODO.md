@@ -113,6 +113,8 @@ this layer only decides how those surfaces are composited onto the page.
 - [x] `setCell`, `setCellColor`, `cell`, `getCellColor`, `inverse` mode.
 - [x] Cursor: `column`/`row`, `cursorVisible`, optional blink driven by the render
       loop (`wantsFrame`), and an underline drawn in the cell's foreground colour.
+      The blink phase is advanced by `tick()`; only a phase flip marks the layer
+      dirty, so a blinking cursor costs two redraws a second, not one per frame.
 - [ ] `input()` line editor — can follow in a later pass; `print` first.
 - [ ] Stress case: print all 256 glyphs and verify every cell is distinct and aligned.
 
@@ -182,7 +184,9 @@ this layer only decides how those surfaces are composited onto the page.
         text grid match the new page size, with no layer left at the old size;
   - [x] colour objects round-trip: `equals()` distinguishes close colours, alpha 0
         renders fully transparent, and no hex string can reach a draw call;
-  - [x] frame timing summary for 60 frames with all layers populated.
+  - [x] frame timing summary for 60 frames with all layers populated;
+  - [x] blink redraws: over 1.92 s of simulated frames a blinking cursor redraws
+        only on the three phase flips, and a steady cursor redraws not at all.
 - [ ] `npm run paces -- --browser` opens the same checks in a visible page for eyeballing.
 
 ## 10. Documentation and housekeeping
