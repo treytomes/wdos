@@ -29,12 +29,14 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## Colour contract
 
-- [ ] `src/display/color.js`: colour shape `{ r, g, b, a }` — channels 0–255, alpha
-      0–1 — plus `rgb()`, `rgba()`, `withAlpha()`, `equals()`, `lerp()`.
+- [ ] `src/display/color.js`: colour shape `{ r, g, b, a }` with every channel
+      0–255 — the same units as `ImageData` and `Uint8ClampedArray`, so pixel work
+      needs no conversion — plus `rgb()`, `rgba()`, `withAlpha()`, `equals()`,
+      `lerp()`.
 - [ ] Immutable objects, with the common palette shared and frozen (black, white,
       `color.clear`, the 16 CGA/DOS colours).
-- [ ] Colour objects only at API boundaries; convert to a canvas-compatible string
-      once, inside the draw call, and nowhere else.
+- [ ] Colour objects only at API boundaries; convert to a CSS string once, inside the
+      draw call, dividing alpha by 255 there and nowhere else.
 - [ ] Value-based `equals()` for dirty checks, so a layer redraws only when a colour
       actually changed.
 
@@ -114,7 +116,7 @@ this layer only decides how those surfaces are composited onto the page.
 - [ ] `scrollX` / `scrollY` using buffer copies, not per-pixel loops.
 - [ ] Present via `putImageData` into an offscreen canvas, then nearest-neighbour
       scale to the layer rect.
-- [ ] Alpha blending from the colour object's `a` channel (0–1), same source-over
+- [ ] Alpha blending from the colour object's `a` channel (0–255), same source-over
       maths Mini Micro gets from its RGBA colours, without parsing hex.
 
 ## 5. SpriteDisplay
@@ -182,19 +184,20 @@ this layer only decides how those surfaces are composited onto the page.
 - [ ] Keep generated assets reproducible: font generation script lives in `tools/`,
       output committed, no hand-edited binaries.
 
-## Font sourcing (8x12 CP437)
+## Font source (8x12 CP437)
 
-Candidates found; the licence question needs a decision before anything is vendored.
+**Chosen: [unix4lyfe CP437 fonts](https://unix4lyfe.org/cp437/)** — `cp437-8x12.bdf`
+and `8x12.raw`. Verified from the archive (21.3 KB): 256 glyphs,
+`FONTBOUNDINGBOX 8 12`, `CHARS 256`, and `8x12.raw` is one byte per pixel
+(24,576 bytes = 256 x 12 x 8).
 
-| Source | What it gives | Notes |
-| --- | --- | --- |
-| [unix4lyfe CP437 fonts](https://unix4lyfe.org/cp437/) | `cp437-8x12.bdf` and `8x12.raw`, 256 verified glyphs, 8x12 cells | Exact size and charset, but **no stated licence** (files dated 2003); do not vendor as-is in a public repo |
-| [BigBlue Terminal](https://github.com/ryanoasis/nerd-fonts/tree/master/patched-fonts/BigBlueTerminal) | Native 8x12 CP437, `BLUETERM.F12` raw bitmap data + FON/TTF | **CC BY-SA 4.0** — usable with attribution; share-alike applies to the font asset |
-| [PC Face](https://github.com/susam/pcface) | Per-glyph bitmap arrays in JS for CP437 | Clean to consume, but native sizes are 8x8 / 8x14 / 8x16, not 8x12 |
-| [Oldschool PC Font Pack](https://int10h.org/oldschool-pc-fonts/) | 200+ classic CP437 faces, CC BY-SA 4.0 | No 8x12 face; useful later if we offer other cell sizes |
-
-- [ ] Choose the source: generate our 8x12 atlas from BigBlue Terminal's `F12` data
-      (attribution + share-alike), or draw an original 8x12 set.
+- [ ] Fetch `fonts.tar.bz2` and vendor `cp437-8x12.bdf` under `assets/fonts/` with
+      its source URL and fetch date recorded beside it.
+- [ ] Licence note: the files state no licence and are dated 2003. Record that in
+      `README.md` as a known placeholder; if it becomes a problem, swap in our own
+      tileset — the atlas format is all the renderer depends on.
+- [ ] Licensed fallback if one is ever needed: [BigBlue Terminal](https://github.com/ryanoasis/nerd-fonts/tree/master/patched-fonts/BigBlueTerminal)
+      (native 8x12 CP437, CC BY-SA 4.0).
 - [ ] Write `tools/make-font-atlas.mjs`: raw bitmap -> RGBA atlas PNG + a small JSON
       descriptor (glyph size, atlas grid, per-glyph advance), reproducible from source.
 - [ ] Verify all 256 glyphs render, including box-drawing joins (0xB3, 0xBA, 0xC4,
