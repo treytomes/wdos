@@ -15,6 +15,7 @@ import { PixelDisplay } from './pixel.js';
 import { SolidColorDisplay } from './solid-color.js';
 import { SpriteDisplay } from './sprite.js';
 import { TextDisplay } from './text.js';
+import { TileDisplay } from './tile.js';
 
 export { color, equals, isColor, lerp, rgb, rgba, toCss, withAlpha } from './color.js';
 export { Display, displayMode, displayModeName, isDisplayMode } from './display.js';
@@ -24,11 +25,12 @@ export { PixelDisplay } from './pixel.js';
 export { SolidColorDisplay } from './solid-color.js';
 export { Sprite, SpriteDisplay } from './sprite.js';
 export { TextDisplay } from './text.js';
+export { TileDisplay } from './tile.js';
 export { atlasFromDescriptor, loadFontAtlas } from './font-atlas.js';
 
 /**
- * Interim default stack: text over the background. The sprite and pixel layers
- * are available but not in the stack yet.
+ * Interim default stack: text over the background. The sprite, pixel and tile
+ * layers are available but not in the stack yet.
  */
 export const DEFAULT_STACK = Object.freeze({
   3: displayMode.text,
@@ -76,6 +78,10 @@ export function createDisplaySystem({
   manager.registerType(
     displayMode.text,
     (options) => new TextDisplay({ ...options, atlas, createCanvas, now }),
+  );
+  manager.registerType(
+    displayMode.tile,
+    (options) => new TileDisplay({ ...options, createCanvas }),
   );
   manager.reset(stack ?? (atlas ? DEFAULT_STACK : BACKGROUND_ONLY));
   manager.layout(page);
