@@ -21,9 +21,11 @@ WebAssembly.
 
 ## Status
 
-Early. The display system has started: the colour module, the reactive page-sized
-canvas and the eight-layer display manager are in place, with a solid-colour layer
-to exercise them. Text rendering, the shell and the filesystem are still to come.
+Early. The display system has the colour module, the reactive page-sized canvas,
+the eight-layer manager, a solid-colour layer and the CP437 text layer: a cell grid
+derived from the page, 256-glyph atlas rendering, and `print` with wrapping and
+scrolling. The cursor, per-cell colours, the shell and the filesystem are still to
+come.
 
 ## Requirements
 
@@ -36,8 +38,21 @@ npm start        # prints the project banner
 npm run atlas    # regenerates the CP437 glyph atlas from the vendored font
 ```
 
-There is no browser entry point yet; the display modules in `src/display/` are the
-pieces the future front end will mount.
+The atlas image is generated rather than committed, so build it before mounting the
+text layer (CI does this on every deploy):
+
+```js
+import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
+
+const atlas = await loadFontAtlas();
+const screen = createDisplaySystem({ atlas });
+screen.start();
+screen.text.print('Hello from wdos\n');
+```
+
+Without an atlas the system starts with only the background layer lit. There is no
+browser entry point yet; the display modules in `src/display/` are the pieces the
+future front end will mount.
 
 ## Layout
 
