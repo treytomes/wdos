@@ -198,6 +198,12 @@ export class TextDisplay extends Display {
     return true;
   }
 
+  /** Milliseconds until the blink phase next flips, or none when steady. */
+  nextWakeDelay() {
+    if (!this._cursorVisible || !this._cursorBlink) return Infinity;
+    return BLINK_MS - (this._now() % BLINK_MS);
+  }
+
   _phase() {
     return Math.floor(this._now() / BLINK_MS) % 2;
   }
