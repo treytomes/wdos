@@ -52,6 +52,7 @@ export function createDisplaySystem({
   stack,
   atlas = null,
   createCanvas,
+  now,
 } = {}) {
   if (!win) throw new Error('createDisplaySystem needs a window');
 
@@ -62,7 +63,7 @@ export function createDisplaySystem({
   manager.registerType(displayMode.solidColor, (options) => new SolidColorDisplay(options));
   manager.registerType(
     displayMode.text,
-    (options) => new TextDisplay({ ...options, atlas, createCanvas }),
+    (options) => new TextDisplay({ ...options, atlas, createCanvas, now }),
   );
   manager.reset(stack ?? (atlas ? DEFAULT_STACK : BACKGROUND_ONLY));
   manager.layout(page);
@@ -72,9 +73,13 @@ export function createDisplaySystem({
   const requestFrame =
     win.requestAnimationFrame?.bind(win) ?? ((callback) => setTimeout(callback, 16));
   const cancelFrame = win.cancelAnimationFrame?.bind(win) ?? clearTimeout;
+  const startTimer = win.setTimeout?.bind(win) ?? setTimeout;
+  const stopTimer = win.clearTimeout?.bind(win) ?? clearTimeout;
 
-  let handle = null;
+  let frameHandle = null;
+  let timerHandle = null;
   let running = false;
+  let busy = false;
 
   function render() {
     const ctx = page.context;
@@ -87,26 +92,82 @@ export function createDisplaySystem({
     manager.clearDirty();
   }
 
-  function step() {
-    if (!running) return;
-    page.poll();
-    manager.tick(page);
-    if (manager.dirty) render();
-    handle = requestFrame(step);
+  /** One unit of work: notice size changes, advance animations, draw if due. */
+  function draw() {
+    busy = true;
+    try {
+      page.poll();
+      manager.tick(page);
+      if (manager.dirty) render();
+    } finally {
+      busy = false;
+    }
   }
+
+  /**
+   * Decide when to run next, and otherwise sleep. A dirty layer gets the next
+   * animation frame; a layer that changes on its own (the blinking cursor) gets
+   * a timer for that moment; nothing pending means no pending callbacks at all.
+   */
+  function schedule() {
+    if (!running || busy) return;
+
+    if (manager.dirty) {
+      if (timerHandle !== null) {
+        stopTimer(timerHandle);
+        timerHandle = null;
+      }
+      if (frameHandle === null) frameHandle = requestFrame(onFrame);
+      return;
+    }
+
+    if (frameHandle !== null) return;
+
+    const delay = manager.nextWakeDelay();
+    if (!Number.isFinite(delay)) return;
+    if (timerHandle === null) {
+      timerHandle = startTimer(onTimer, Math.max(1, Math.ceil(delay)));
+    }
+  }
+
+  function onFrame() {
+    frameHandle = null;
+    if (!running) return;
+    draw();
+    schedule();
+  }
+
+  function onTimer() {
+    timerHandle = null;
+    if (!running) return;
+    draw();
+    schedule();
+  }
+
+  manager.wakeOn(schedule);
+
+  const onViewportChange = () => {
+    page.poll();
+    schedule();
+  };
+  win.addEventListener?.('resize', onViewportChange);
+  win.addEventListener?.('orientationchange', onViewportChange);
+  win.visualViewport?.addEventListener?.('resize', onViewportChange);
+  win.visualViewport?.addEventListener?.('scroll', onViewportChange);
 
   function start() {
     if (running) return;
     running = true;
-    page.poll();
-    if (manager.dirty) render();
-    handle = requestFrame(step);
+    draw();
+    schedule();
   }
 
   function stop() {
     running = false;
-    if (handle !== null) cancelFrame(handle);
-    handle = null;
+    if (frameHandle !== null) cancelFrame(frameHandle);
+    if (timerHandle !== null) stopTimer(timerHandle);
+    frameHandle = null;
+    timerHandle = null;
   }
 
   return {
@@ -125,6 +186,10 @@ export function createDisplaySystem({
     get running() {
       return running;
     },
+    /** True when the loop is started but has nothing scheduled. */
+    get asleep() {
+      return running && frameHandle === null && timerHandle === null;
+    },
     layout() {
       manager.layout(page);
       return page;
@@ -134,6 +199,10 @@ export function createDisplaySystem({
     stop,
     dispose() {
       stop();
+      win.removeEventListener?.('resize', onViewportChange);
+      win.removeEventListener?.('orientationchange', onViewportChange);
+      win.visualViewport?.removeEventListener?.('resize', onViewportChange);
+      win.visualViewport?.removeEventListener?.('scroll', onViewportChange);
       page.dispose();
     },
   };

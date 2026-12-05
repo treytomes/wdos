@@ -19,6 +19,7 @@ export class DisplayManager {
     this._types = new Map();
     this._dirty = true;
     this._page = null;
+    this._wake = null;
     this._slots = Array.from({ length: layerCount }, (_, index) => {
       const display = new Display({ manager: this, index });
       return {
@@ -53,6 +54,19 @@ export class DisplayManager {
     return false;
   }
 
+  /**
+   * Register the loop's wake-up callback. It runs whenever a layer or the
+   * manager changes, so a sleeping loop resumes on the next change.
+   */
+  wakeOn(callback) {
+    this._wake = typeof callback === 'function' ? callback : null;
+    return this;
+  }
+
+  _noteDirty() {
+    this._wake?.();
+  }
+
   /** Advance every installed layer's animation state; cheap when idle. */
   tick(page) {
     let changed = false;
@@ -60,8 +74,27 @@ export class DisplayManager {
       if (slot.mode === displayMode.off) continue;
       if (slot.display.tick(page)) changed = true;
     }
-    if (changed) this._dirty = true;
+    if (changed) {
+      this._dirty = true;
+      this._noteDirty();
+    }
     return changed;
+  }
+
+  /**
+   * Milliseconds until any installed layer changes on its own, 0 when a redraw
+   * is already due, or Infinity when the loop can sleep indefinitely.
+   */
+  nextWakeDelay() {
+    if (this._dirty) return 0;
+    let delay = Infinity;
+    for (const slot of this._slots) {
+      if (slot.mode === displayMode.off) continue;
+      if (slot.display.dirty) return 0;
+      const next = slot.display.nextWakeDelay();
+      if (next < delay) delay = next;
+    }
+    return delay;
   }
 
   registerType(mode, factory) {
@@ -106,6 +139,7 @@ export class DisplayManager {
     if (previous && previous !== next) previous._detach();
 
     this._dirty = true;
+    this._noteDirty();
     return next;
   }
 
@@ -133,6 +167,7 @@ export class DisplayManager {
     if (previous && previous !== display) previous._detach();
 
     this._dirty = true;
+    this._noteDirty();
     return display;
   }
 
@@ -164,6 +199,7 @@ export class DisplayManager {
       }
     }
     this._dirty = true;
+    this._noteDirty();
   }
 
   render(ctx, page) {

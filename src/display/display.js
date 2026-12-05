@@ -79,11 +79,20 @@ export class Display {
 
   markDirty() {
     this._dirty = true;
+    this._manager?._noteDirty?.();
   }
 
   /** True while the display animates on its own (a blinking cursor, say). */
   wantsFrame() {
     return false;
+  }
+
+  /**
+   * Milliseconds until this display next changes on its own, or Infinity when
+   * it has no pending animation. The loop uses it to sleep between changes.
+   */
+  nextWakeDelay() {
+    return Infinity;
   }
 
   clearDirty() {
