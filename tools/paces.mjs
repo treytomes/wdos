@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 
 import {
   color,
+  createDisplaySystem,
   createPage,
   displayMode,
   equals,
@@ -651,6 +652,162 @@ await check('the loop redraws on blink flips, not every frame', () => {
   renders = 0;
   for (let i = 0; i < 120; i += 1) frame();
   assert.equal(renders, 0, 'a steady cursor draws nothing at all');
+});
+
+/* ------------------------------------------------------------------- loop */
+
+group('loop');
+
+/** A window whose frames and timers only run when the test says so. */
+function makeScheduler() {
+  let time = 0;
+  let ids = 0;
+  const frames = new Map();
+  const timers = new Map();
+  const listeners = new Map();
+
+  const win = {
+    innerWidth: 320,
+    innerHeight: 240,
+    devicePixelRatio: 1,
+    visualViewport: null,
+    addEventListener(type, listener) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
+    },
+    removeEventListener(type, listener) {
+      listeners.get(type)?.delete(listener);
+    },
+    requestAnimationFrame(callback) {
+      ids += 1;
+      frames.set(ids, callback);
+      return ids;
+    },
+    cancelAnimationFrame(id) {
+      frames.delete(id);
+    },
+    setTimeout(callback, ms = 0) {
+      ids += 1;
+      timers.set(ids, { callback, due: time + ms });
+      return ids;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
+  };
+
+  return {
+    win,
+    now: () => time,
+    pendingFrames: () => frames.size,
+    pendingTimers: () => timers.size,
+    nextTimerDelay() {
+      if (timers.size === 0) return Infinity;
+      return Math.min(...[...timers.values()].map((timer) => timer.due - time));
+    },
+    runFrame() {
+      const [id, callback] = [...frames.entries()][0] ?? [];
+      if (!callback) return false;
+      frames.delete(id);
+      time += 16;
+      callback(time);
+      return true;
+    },
+    advance(ms) {
+      time += ms;
+      for (const [id, timer] of [...timers.entries()]) {
+        if (timer.due > time) continue;
+        timers.delete(id);
+        timer.callback(time);
+      }
+    },
+    fire(type) {
+      for (const listener of listeners.get(type) ?? []) listener({ type });
+    },
+  };
+}
+
+function makeSystem(scheduler) {
+  return createDisplaySystem({
+    canvas: makeCanvas(),
+    window: scheduler.win,
+    document: makeDocument(),
+    atlas: ATLAS,
+    now: scheduler.now,
+    stack: { 3: displayMode.text },
+  });
+}
+
+await check('the loop sleeps once it has drawn and wakes on the next change', () => {
+  const scheduler = makeScheduler();
+  const system = makeSystem(scheduler);
+
+  system.start();
+  assert.equal(scheduler.pendingFrames(), 0, 'the first paint is synchronous');
+  assert.equal(scheduler.pendingTimers(), 0);
+  assert.equal(system.asleep, true, 'nothing dirty, nothing animating: no callbacks pending');
+
+  system.text.print('x');
+  assert.equal(scheduler.pendingFrames(), 1, 'a layer change wakes the loop');
+  assert.equal(system.asleep, false);
+
+  scheduler.runFrame();
+  assert.equal(system.asleep, true, 'and it sleeps again after drawing');
+
+  system.stop();
+  system.text.print('y');
+  assert.equal(scheduler.pendingFrames(), 0, 'a stopped loop never wakes');
+  system.dispose();
+});
+
+await check('a blinking cursor sleeps until the next phase flip', () => {
+  const scheduler = makeScheduler();
+  const system = makeSystem(scheduler);
+  const text = system.text;
+
+  let draws = 0;
+  const originalRender = text.render;
+  text.render = function (ctx, page) {
+    draws += 1;
+    return originalRender.call(this, ctx, page);
+  };
+
+  text.column = 2;
+  text.row = 1;
+  text.cursorVisible = true;
+  system.start();
+  assert.equal(draws, 1, 'the cursor paints immediately');
+  assert.equal(scheduler.pendingFrames(), 0, 'no animation frames while blinking');
+  assert.equal(scheduler.pendingTimers(), 1);
+  assert.equal(scheduler.nextTimerDelay(), 500, 'the timer is set for the next flip');
+
+  scheduler.advance(500);
+  assert.equal(draws, 2, 'the flip redraws once');
+  assert.equal(scheduler.pendingTimers(), 1, 'and schedules the following flip');
+  assert.equal(scheduler.nextTimerDelay(), 500);
+
+  for (let i = 0; i < 4; i += 1) scheduler.advance(500);
+  assert.equal(draws, 6, 'two seconds of blinking is six draws, not 120 frames');
+  assert.equal(scheduler.pendingFrames(), 0, 'still no animation frames');
+  system.dispose();
+});
+
+await check('a resize wakes the sleeping loop and re-lays the grid', () => {
+  const scheduler = makeScheduler();
+  const system = makeSystem(scheduler);
+
+  system.start();
+  assert.equal(system.text.cols, 40);
+  assert.equal(system.asleep, true);
+
+  scheduler.win.innerWidth = 400;
+  scheduler.fire('resize');
+  assert.equal(system.text.cols, 50, 'the grid follows the new width');
+  assert.equal(scheduler.pendingFrames(), 1, 'the redraw is queued');
+
+  scheduler.runFrame();
+  assert.equal(system.asleep, true);
+  system.dispose();
 });
 
 /* ------------------------------------------------------------ compositing */
