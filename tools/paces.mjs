@@ -7,8 +7,8 @@
  * grouped by the part of the display system it covers; the process exits
  * non-zero when any check fails.
  *
- * TODO §9 has the checklist this implements. The tile display does not exist
- * yet, so its checks are reported as skipped.
+ * TODO §9 has the checklist this implements. The browser pacing page is the
+ * only check that is still reported as skipped.
  */
 
 import assert from 'node:assert/strict';
@@ -27,6 +27,7 @@ import {
   Sprite,
   SpriteDisplay,
   TextDisplay,
+  TileDisplay,
   DisplayManager,
   toCss,
   withAlpha,
@@ -164,6 +165,10 @@ function makeManager(atlas = ATLAS) {
     displayMode.sprite,
     (options) => new SpriteDisplay({ ...options, createCanvas: () => makeCanvas() }),
   );
+  manager.registerType(
+    displayMode.tile,
+    (options) => new TileDisplay({ ...options, createCanvas: () => makeCanvas() }),
+  );
   manager.registerType(displayMode.text, (options) => new TextDisplay({ ...options, atlas }));
   return manager;
 }
@@ -278,6 +283,7 @@ await check('every supported mode on every layer, re-fetched each time', () => {
     displayMode.pixel,
     displayMode.sprite,
     displayMode.text,
+    displayMode.tile,
   ];
 
   for (let index = 0; index < manager.layerCount; index += 1) {
@@ -290,13 +296,8 @@ await check('every supported mode on every layer, re-fetched each time', () => {
     }
     manager.display(index).mode = displayMode.off;
   }
-
-  for (const mode of [displayMode.tile]) {
-    assert.throws(() => manager.create(mode), /no display type registered/);
-  }
 });
 
-skip('tile display', 'TileDisplay is not implemented yet');
 skip('browser pacing page', 'npm run paces -- --browser is not implemented yet');
 
 await check('the object you held before a mode switch is detached and inert', () => {
@@ -1313,6 +1314,156 @@ await check('a sprite layer composites over a text layer', () => {
     ['restore'],
     ['restore'],
   ]);
+});
+
+/* ------------------------------------------------------------------- tile */
+
+group('tile');
+
+/** A 2x1 tile sheet of 4x4 tiles, as image data. */
+function tileSet() {
+  return { width: 8, height: 4, data: new Uint8ClampedArray(8 * 4 * 4) };
+}
+
+function tileDisplay(options = {}) {
+  return new TileDisplay({ createCanvas: () => makeCanvas(), ...options });
+}
+
+await check('the tile grid follows the page, and cells round-trip', () => {
+  const display = tileDisplay({ image: tileSet(), tileSize: 4, cellSize: 8 });
+  display.layout(pageOf(50, 30));
+
+  assert.equal(display.cellWidth, 8);
+  assert.equal(display.cellHeight, 8);
+  assert.equal(display.cols, 6, '50 / 8, floored');
+  assert.equal(display.rows, 3, '30 / 8, floored');
+  assert.equal(display.tilesX, 2);
+  assert.equal(display.tilesY, 1);
+  assert.equal(display.cell(0, 0), null, 'cells start empty');
+
+  display.setCell(1, 1, 1);
+  assert.equal(display.cell(1, 1), 1);
+
+  display.setCellTileIndex(0, 0, 1);
+  assert.equal(display.cell(0, 0), 1, 'setCellTileIndex is an alias');
+
+  assert.throws(() => display.setCell(6, 0, 0), RangeError);
+  assert.throws(() => display.setCell(0, 3, 0), RangeError);
+  assert.throws(() => display.setCell(-1, 0, 0), RangeError);
+  assert.throws(() => display.setCell(0, 0, -1), RangeError);
+  assert.throws(() => display.setCell(0.5, 0, 0), RangeError);
+
+  const square = tileDisplay({ tileSize: 12 });
+  assert.equal(square.cellWidth, 12, 'cells default to the tile size');
+  assert.equal(square.cellHeight, 12);
+});
+
+await check('render draws visible tiles and culls cells past the page', () => {
+  const display = tileDisplay({ image: tileSet(), tileSize: 4, cellSize: 8 });
+  display.layout(pageOf(64, 64));
+  display.setCell(0, 0, 0);
+  display.setCell(1, 0, 1);
+  display.setCell(7, 7, 0);
+
+  display.layout(pageOf(16, 16));
+  assert.equal(display.cols, 2);
+  assert.equal(display.rows, 2);
+
+  const context = makeContext();
+  display.render(context, pageOf(16, 16));
+
+  assert.equal(display.drawn, 2, 'the two cells on the page are drawn');
+  assert.equal(display.culled, 1, 'the cell past the right/bottom edge is skipped');
+  assert.deepEqual(
+    context.calls,
+    [['save'], ['drawImage'], ['drawImage'], ['restore']],
+    'one drawImage per visible cell',
+  );
+  assert.equal(context.imageSmoothingEnabled, false);
+
+  const source = context.draws[0][0];
+  assert.equal(source.width, 8, 'the image data became a canvas');
+  assert.deepEqual(context.draws[0], [source, 0, 0, 4, 4, 0, 0, 8, 8]);
+  assert.deepEqual(
+    context.draws[1],
+    [source, 4, 0, 4, 4, 8, 0, 8, 8],
+    'tile 1 comes from the second tile slot and scales to the cell size',
+  );
+});
+
+await check('scrollX and scrollY move cells and clear the gap', () => {
+  const display = tileDisplay({ image: tileSet(), tileSize: 4, cellSize: 8 });
+  display.layout(pageOf(64, 64));
+  display.setCell(0, 0, 1);
+
+  display.scrollX(1);
+  assert.equal(display.cell(0, 0), null, 'the old column is cleared');
+  assert.equal(display.cell(1, 0), 1, 'the cell moved right');
+
+  display.scrollX(-1);
+  assert.equal(display.cell(0, 0), 1, 'and back');
+
+  display.scrollY(2);
+  assert.equal(display.cell(0, 0), null);
+  assert.equal(display.cell(0, 2), 1, 'the cell moved down');
+
+  display.scrollY(-2);
+  assert.equal(display.cell(0, 0), 1);
+});
+
+await check('odd rows and columns are offset by fractions of a cell', () => {
+  const display = tileDisplay({ image: tileSet(), tileSize: 4, cellSize: 10 });
+  display.layout(pageOf(100, 100));
+  display.oddRowOffset = 0.5;
+  display.oddColOffset = 0.25;
+
+  display.setCell(0, 0, 0);
+  display.setCell(1, 0, 1);
+  display.setCell(0, 1, 0);
+
+  const context = makeContext();
+  display.render(context, pageOf(100, 100));
+
+  const positions = context.draws.map(([, , , , , dx, dy]) => [dx, dy]);
+  assert.deepEqual(positions, [[0, 0], [10, 2.5], [5, 10]]);
+});
+
+await check('setCell, scrolling and clear wake the layer', () => {
+  const display = tileDisplay({ image: tileSet(), tileSize: 4, cellSize: 8 });
+  display.layout(pageOf(64, 64));
+
+  display.clearDirty();
+  display.setCell(0, 0, 0);
+  assert.equal(display.dirty, true, 'setting a cell wakes the layer');
+
+  display.clearDirty();
+  display.scrollX(1);
+  assert.equal(display.dirty, true, 'scrolling wakes the layer');
+
+  display.clearDirty();
+  display.clear();
+  assert.equal(display.dirty, true, 'clearing wakes the layer');
+  assert.equal(display.cell(1, 0), null);
+});
+
+await check('a tile layer composites under a text layer', () => {
+  const manager = makeManager();
+  manager.layout(pageOf(64, 48));
+  manager.reset({ 4: displayMode.text, 5: displayMode.tile });
+  manager.display(4).print('A');
+
+  const tile = manager.display(5);
+  tile.image = tileSet();
+  tile.tileSize = 8;
+  tile.setCell(0, 0, 0);
+
+  const context = makeContext();
+  manager.render(context, pageOf(64, 48));
+
+  assert.equal(context.draws.length, 2);
+  assert.equal(context.draws[0][0].width, 8, 'layer 5 draws first');
+  assert.equal(context.draws[1][0], ATLAS.image, 'then the text glyph');
+  assert.equal(tile.drawn, 1);
 });
 
 /* ------------------------------------------------------------ compositing */
