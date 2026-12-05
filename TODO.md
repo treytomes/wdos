@@ -105,13 +105,14 @@ this layer only decides how those surfaces are composited onto the page.
 - [x] Font asset: 8x12 CP437 glyph data, loaded once (`font-atlas.js`), expanded to a
       16x16 atlas (128x192 px) with 1-bit glyphs and a transparent background.
 - [x] Renderer: one `drawImage` per non-blank cell, at 1x in CSS pixels — the atlas
-      cells are already 8x12, so no offscreen blit or scaling is needed until scaling
-      or per-cell colours arrive. Per-cell foreground and background are still open.
+      cells are already 8x12, so no offscreen blit or scaling is needed. Per-cell
+      foregrounds draw from a tinted atlas copy, cached per colour object; backgrounds
+      are one `fillRect` each.
 - [x] `print()` with wrapping, scrolling, `\n`, `\r`, and the CP437 control characters
       the original maps to glyphs (0x01–0x1F); anything above 0xFF prints as `?`.
-- [ ] `setCell`, `setCellColor`, `cell`, `getCellColor`, `inverse` mode.
-- [ ] Cursor: position, optional blink (timer driven by the render loop, not
-      `setInterval`), and a `cursorVisible` flag.
+- [x] `setCell`, `setCellColor`, `cell`, `getCellColor`, `inverse` mode.
+- [x] Cursor: `column`/`row`, `cursorVisible`, optional blink driven by the render
+      loop (`wantsFrame`), and an underline drawn in the cell's foreground colour.
 - [ ] `input()` line editor — can follow in a later pass; `print` first.
 - [ ] Stress case: print all 256 glyphs and verify every cell is distinct and aligned.
 
@@ -165,22 +166,23 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## 9. Pacing script
 
-- [ ] `npm run paces` — a script that runs the display system through its paces and
-      reports pass/fail per check, exiting non-zero on failure. Checks:
-  - [ ] all six modes on all eight layers, switching mode in place and re-fetching
-        the display reference each time;
-  - [ ] `print` of the full 256-glyph CP437 page, wrap at the right column, scroll
+- [x] `npm run paces` — `tools/paces.mjs` runs the display system through its paces
+      and reports pass/fail per check, exiting non-zero on failure. Checks:
+  - [x] every implemented mode on all eight layers, switching mode in place and
+        re-fetching the display reference each time; pixel, tile and sprite are
+        reported as skipped until those displays exist;
+  - [x] `print` of the full 256-glyph CP437 page, wrap at the right column, scroll
         at the bottom row;
   - [ ] pixel primitives at the buffer edges, alpha overlay over text;
   - [ ] sprites moving and rotating across a text layer, tile grid scrolling;
-  - [ ] programmatic resizes (shrink, grow, odd sizes, DPR change) with content
+  - [x] programmatic resizes (shrink, grow, odd sizes, DPR change) with content
         assertions before and after;
-  - [ ] stale reference detection: a detached display is inert, not silently drawn;
-  - [ ] page-size tracking: after each programmatic resize, every layer's surface and
+  - [x] stale reference detection: a detached display is inert, not silently drawn;
+  - [x] page-size tracking: after each programmatic resize, every layer's surface and
         text grid match the new page size, with no layer left at the old size;
-  - [ ] colour objects round-trip: `equals()` distinguishes close colours, alpha 0
+  - [x] colour objects round-trip: `equals()` distinguishes close colours, alpha 0
         renders fully transparent, and no hex string can reach a draw call;
-  - [ ] frame timing summary for 60 frames with all layers populated.
+  - [x] frame timing summary for 60 frames with all layers populated.
 - [ ] `npm run paces -- --browser` opens the same checks in a visible page for eyeballing.
 
 ## 10. Documentation and housekeeping
@@ -223,7 +225,7 @@ this layer only decides how those surfaces are composited onto the page.
 - [x] `public/index.html` + `public/app.js` are the live console: the atlas loads, the
       CP437 grid paints a frame, status line and glyph sheet, and it repaints on resize
       (checked at 900x600, 1280x800 and DPR 2).
-- [ ] Add `npm run paces` to the workflow once it exists, before the deploy step.
+- [x] The workflow runs `npm run paces` after building the atlas, before uploading.
 
 ## Out of scope for now
 
