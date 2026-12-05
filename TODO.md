@@ -94,7 +94,7 @@ this layer only decides how those surfaces are composited onto the page.
       `.install(n)` adopts it into the slot and its type's reserve.
 - [x] `displayMode` constants matching Mini Micro's names.
 - [x] `reset()` restores a stack. Interim default: layer 3 (text, when a font atlas is
-      supplied) over layer 7 (solid colour); the sprite and pixel layers follow.
+      supplied) over layer 7 (solid colour); the sprite, pixel and tile layers follow.
 - [x] Global `text` and `gfx` accessors resolving to the frontmost text/pixel layer.
 
 ## 2. SolidColorDisplay
@@ -150,10 +150,14 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## 6. TileDisplay
 
-- [ ] Tile set image, tile size, cell size, `cell`/`setCell`, `setCellTileIndex`.
-- [ ] Scrolling (`scrollX`/`scrollY`), optional overlap between tiles.
-- [ ] `oddRowOffset` / `oddColOffset` for hex-style layouts.
-- [ ] Renderer that draws only visible cells (viewport culling).
+- [x] Tile set image, tile size, cell size, `cell`/`setCell`, `setCellTileIndex`.
+      Cells are keyed by coordinate, so a resize keeps them; cells past the new page
+      are simply not drawn.
+- [x] Scrolling (`scrollX`/`scrollY`): cells move and vacated cells are cleared.
+- [ ] Optional overlap between tiles (drawing tiles larger than their cells).
+- [x] `oddRowOffset` / `oddColOffset` for hex-style layouts, as fractions of a cell.
+- [x] Renderer that draws only visible cells (viewport culling), with `drawn` and
+      `culled` counters.
 
 ## 7. Compositing
 
@@ -180,14 +184,13 @@ this layer only decides how those surfaces are composited onto the page.
 - [x] `npm run paces` — `tools/paces.mjs` runs the display system through its paces
       and reports pass/fail per check, exiting non-zero on failure. Checks:
   - [x] every implemented mode on all eight layers, switching mode in place and
-        re-fetching the display reference each time; the tile layer is reported as
-        skipped until that display exists;
+        re-fetching the display reference each time;
   - [x] `print` of the full 256-glyph CP437 page, wrap at the right column, scroll
         at the bottom row;
   - [x] pixel primitives at the buffer edges, alpha blending in the buffer, and a
         translucent pixel layer composited over the text layer;
   - [x] sprites moving, scaling, rotating and tinted across a text layer;
-  - [ ] tile grid scrolling;
+  - [x] a tile grid scrolling under a text layer;
   - [x] programmatic resizes (shrink, grow, odd sizes, DPR change) with content
         assertions before and after;
   - [x] stale reference detection: a detached display is inert, not silently drawn;
@@ -243,6 +246,9 @@ this layer only decides how those surfaces are composited onto the page.
       CP437 grid paints a frame, status line and glyph sheet, and it repaints on resize
       (checked at 900x600, 1280x800 and DPR 2).
 - [x] The workflow runs `npm run paces` after building the atlas, before uploading.
+- [x] `public/demo.html` + `demo.js` demonstrate every display type on the published
+      page: text, pixel, sprite, tile, solid colour and all layers together, switched
+      with a toolbar, keys 1-6 or the URL hash, and linked from the console.
 
 ## Out of scope for now
 

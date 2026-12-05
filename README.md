@@ -22,15 +22,18 @@ WebAssembly.
 ## Status
 
 Early. The display system has the colour module, the reactive page-sized canvas,
-the eight-layer manager, a solid-colour layer, a pixel layer, a sprite layer and
-the CP437 text layer: a cell grid derived from the page, 256-glyph atlas rendering,
-`print` with wrapping and scrolling, per-cell colours, inverse video and a blinking
-cursor. The pixel layer owns a page-sized RGBA buffer with `setPixel`, lines,
-rectangles, polygons, ellipses, `drawImage`, scrolling and alpha blending,
-presented through an offscreen canvas at nearest-neighbour scale. The sprite layer
-draws centred, scaled, rotated, tinted sprites in world coordinates, culling the
-ones off the page. The deployed page runs the text layer as a live console. The
-shell, the tile layer and the filesystem are still to come.
+the eight-layer manager, a solid-colour layer, a pixel layer, a sprite layer, a
+tile layer and the CP437 text layer, so every layer mode is implemented: a cell
+grid derived from the page, 256-glyph atlas rendering, `print` with wrapping and
+scrolling, per-cell colours, inverse video and a blinking cursor. The pixel layer
+owns a page-sized RGBA buffer with `setPixel`, lines, rectangles, polygons,
+ellipses, `drawImage`, scrolling and alpha blending, presented through an offscreen
+canvas at nearest-neighbour scale. The sprite layer draws centred, scaled, rotated,
+tinted sprites in world coordinates, culling the ones off the page. The tile layer
+paints a tile set into cells, with odd-row and odd-column offsets, scrolling and
+viewport culling. The deployed page runs the text layer as a live console, and
+`demo.html` demonstrates each layer with a toolbar. The shell and the filesystem
+are still to come.
 
 ## Requirements
 
@@ -46,15 +49,17 @@ npm run paces    # headless display checks; exits non-zero on failure
 python3 -m http.server 3001 --directory dist   # any static server, then open / 
 ```
 
-`npm run paces` drives the colour, page, manager, solid-colour, text, pixel and
-sprite layers through their checks without a browser; the Pages workflow runs it
+`npm run paces` drives the colour, page, manager, solid-colour, text, pixel, sprite
+and tile layers through their checks without a browser; the Pages workflow runs it
 before every deploy.
 
 The atlas image is generated rather than committed, so build it before serving the
 site; CI runs the same site step and publishes `dist/` to Pages, so
 <https://treytomes.github.io/wdos/> is the console itself. `public/app.js` is the
 browser entry point: it loads the atlas, paints the CP437 grid and repaints it when
-the page size changes.
+the page size changes. <https://treytomes.github.io/wdos/demo.html> shows each
+display type on its own, and all of them together, with a toolbar (or keys 1-6),
+and links back to the console.
 
 The modules can also be driven directly:
 
@@ -71,14 +76,14 @@ Without an atlas the system starts with only the background layer lit.
 
 ## Layout
 
-| Path             | Purpose                                                   |
-| ---------------- | --------------------------------------------------------- |
-| `src/display/`   | Page canvas, display manager, colour and layer types      |
-| `src/system/`    | Planned: shell, filesystem, program loader                |
-| `assets/fonts/`  | Vendored CP437 8×12 font and the generated atlas          |
-| `public/`        | Page, browser entry point and the static site             |
-| `tools/`         | Build scripts (font atlas generator, site assembly)       |
-| `test/`          | Planned: tests for the display system and the core        |
+| Path             | Purpose                                                    |
+| ---------------- | ---------------------------------------------------------- |
+| `src/display/`   | Page canvas, display manager, colour and layer types       |
+| `src/system/`    | Planned: shell, filesystem, program loader                 |
+| `assets/fonts/`  | Vendored CP437 8×12 font and the generated atlas           |
+| `public/`        | Page, demo pages, browser entry points and the static site |
+| `tools/`         | Build scripts (font atlas generator, site assembly)        |
+| `test/`          | Planned: tests for the display system and the core         |
 
 ## The display system
 
