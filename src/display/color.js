@@ -73,10 +73,17 @@ export function lerp(from, to, t) {
   );
 }
 
+const cssCache = new WeakMap();
+
 export function toCss(colour) {
   const value = assertColor(colour);
+  const cached = cssCache.get(value);
+  if (cached) return cached;
+
   const alpha = Math.round((value.a / 255) * 1000) / 1000;
-  return `rgba(${value.r}, ${value.g}, ${value.b}, ${alpha})`;
+  const css = `rgba(${value.r}, ${value.g}, ${value.b}, ${alpha})`;
+  cssCache.set(value, css);
+  return css;
 }
 
 /** The DOS/CGA sixteen, plus a fully transparent value. */

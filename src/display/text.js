@@ -4,8 +4,13 @@
  * Cells are 8x12 CSS pixels, so the visible grid is the page divided by the
  * cell size. The backing buffer only ever grows, so shrinking the page clips
  * the grid without losing cells and growing it again reveals them.
+ *
+ * Every cell carries a glyph and a foreground/background colour. The atlas is
+ * white on transparent, so coloured text is drawn from a tinted copy of the
+ * atlas, cached per colour object.
  */
 
+import { color as palette, isColor, toCss } from './color.js';
 import { Display, displayMode } from './display.js';
 
 const CELL_WIDTH = 8;
@@ -19,19 +24,46 @@ const NEWLINE = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
 const LAST_GLYPH = 0xff;
 
+/** Half-period of the cursor blink, in milliseconds. */
+const BLINK_MS = 500;
+
+function defaultCreateCanvas(width, height) {
+  if (typeof document !== 'undefined' && document.createElement) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+  }
+  if (typeof OffscreenCanvas === 'function') return new OffscreenCanvas(width, height);
+  return null;
+}
+
+function isTransparent(value) {
+  return value === null || value === undefined || value.a === 0;
+}
+
 export class TextDisplay extends Display {
   static mode = displayMode.text;
 
-  constructor({ atlas = null, ...options } = {}) {
+  constructor({ atlas = null, createCanvas = defaultCreateCanvas, ...options } = {}) {
     super(options);
     this._atlas = atlas;
+    this._createCanvas = createCanvas;
     this._cols = COLUMN_COUNT;
     this._rows = ROW_COUNT;
     this._backingCols = 0;
     this._backingRows = 0;
     this._cells = new Uint8Array(0);
+    this._fg = [];
+    this._bg = [];
+    this._color = palette.lightGray;
+    this._backgroundColor = null;
     this._column = 0;
     this._row = 0;
+    this._cursorVisible = false;
+    this._cursorBlink = true;
+    this._inverse = false;
+    this._tinted = new WeakMap();
     this._allocate(COLUMN_COUNT, ROW_COUNT);
   }
 
@@ -42,6 +74,7 @@ export class TextDisplay extends Display {
   set atlas(value) {
     if (value === this._atlas) return;
     this._atlas = value;
+    this._tinted = new WeakMap();
     this.markDirty();
   }
 
@@ -52,6 +85,91 @@ export class TextDisplay extends Display {
 
   get rows() {
     return this._rows;
+  }
+
+  /** Colour used for text printed from now on. */
+  get color() {
+    return this._color;
+  }
+
+  set color(value) {
+    if (!isColor(value)) {
+      throw new TypeError('color must be a colour object { r, g, b, a } with channels 0-255');
+    }
+    this._color = value;
+  }
+
+  /** Background for text printed from now on; null is transparent. */
+  get backgroundColor() {
+    return this._backgroundColor;
+  }
+
+  set backgroundColor(value) {
+    if (isTransparent(value)) {
+      this._backgroundColor = null;
+    } else if (isColor(value)) {
+      this._backgroundColor = value;
+    } else {
+      throw new TypeError('backgroundColor must be a colour object or null');
+    }
+  }
+
+  /** When true, printed text swaps its foreground and background. */
+  get inverse() {
+    return this._inverse;
+  }
+
+  set inverse(value) {
+    this._inverse = Boolean(value);
+  }
+
+  get column() {
+    return this._column;
+  }
+
+  set column(value) {
+    const next = Math.max(0, Math.min(this._cols - 1, Math.trunc(Number(value)) || 0));
+    if (next !== this._column) {
+      this._column = next;
+      this.markDirty();
+    }
+  }
+
+  get row() {
+    return this._row;
+  }
+
+  set row(value) {
+    const next = Math.max(0, Math.min(this._rows - 1, Math.trunc(Number(value)) || 0));
+    if (next !== this._row) {
+      this._row = next;
+      this.markDirty();
+    }
+  }
+
+  get cursorVisible() {
+    return this._cursorVisible;
+  }
+
+  set cursorVisible(value) {
+    const next = Boolean(value);
+    if (next !== this._cursorVisible) {
+      this._cursorVisible = next;
+      this.markDirty();
+    }
+  }
+
+  get cursorBlink() {
+    return this._cursorBlink;
+  }
+
+  set cursorBlink(value) {
+    this._cursorBlink = Boolean(value);
+  }
+
+  /** A blinking cursor keeps the render loop interested. */
+  wantsFrame() {
+    return this._cursorVisible && this._cursorBlink;
   }
 
   layout(page) {
@@ -90,16 +208,43 @@ export class TextDisplay extends Display {
     return this;
   }
 
+  cell(column, row = this._row) {
+    return String.fromCharCode(this._cells[this._indexFor(column, row)]);
+  }
+
+  /** Set one visible cell's glyph, keeping its colours. */
+  setCell(column, row, char) {
+    const code = typeof char === 'number' ? char : String(char ?? ' ').codePointAt(0);
+    this._cells[this._indexFor(column, row)] = Math.min(LAST_GLYPH, Math.max(0, code ?? SPACE));
+    this.markDirty();
+    return this;
+  }
+
+  /** Set one visible cell's foreground and background; null background is transparent. */
+  setCellColor(column, row, foreground, background = null) {
+    if (!isColor(foreground)) {
+      throw new TypeError('foreground must be a colour object { r, g, b, a } with channels 0-255');
+    }
+    if (!isTransparent(background) && !isColor(background)) {
+      throw new TypeError('background must be a colour object or null');
+    }
+    const index = this._indexFor(column, row);
+    this._fg[index] = foreground;
+    this._bg[index] = isTransparent(background) ? null : background;
+    this.markDirty();
+    return this;
+  }
+
+  getCellColor(column, row = this._row) {
+    const index = this._indexFor(column, row);
+    return { fg: this._fg[index], bg: this._bg[index] };
+  }
+
   scrollUp(lines = 1) {
     const count = Math.min(this._rows, Math.max(0, Math.floor(lines)));
     if (count === 0) return this;
 
-    const width = this._backingCols;
-    for (let y = count; y < this._rows; y += 1) {
-      this._cells.copyWithin((y - count) * width, y * width, (y + 1) * width);
-    }
-    this._cells.fill(SPACE, (this._rows - count) * width, this._rows * width);
-
+    this._shiftRows(-count);
     this._row = Math.max(0, this._row - count);
     this.markDirty();
     return this;
@@ -107,6 +252,8 @@ export class TextDisplay extends Display {
 
   clear() {
     this._cells.fill(SPACE);
+    this._fg.fill(this._color);
+    this._bg.fill(this._backgroundColor);
     this._column = 0;
     this._row = 0;
     this.markDirty();
@@ -117,14 +264,28 @@ export class TextDisplay extends Display {
     const atlas = this._atlas;
     if (!atlas) return;
 
-    const { image, cellWidth, cellHeight, columns } = atlas;
+    const { cellWidth, cellHeight, columns } = atlas;
+    const cursorOn = this._cursorVisible && this._cursorBlink
+      ? Math.floor(performance.now() / BLINK_MS) % 2 === 0
+      : this._cursorVisible;
 
     for (let row = 0; row < this._rows; row += 1) {
       const offset = row * this._backingCols;
       for (let col = 0; col < this._cols; col += 1) {
-        const glyph = this._cells[offset + col];
+        const index = offset + col;
+        const glyph = this._cells[index];
+        const background = this._bg[index];
+        const x = col * cellWidth;
+        const y = row * cellHeight;
+
+        if (background) {
+          ctx.fillStyle = toCss(background);
+          ctx.fillRect(x, y, cellWidth, cellHeight);
+        }
+
         if (glyph === SPACE) continue;
 
+        const image = this._tintedAtlas(this._fg[index]) ?? atlas.image;
         const sourceX = (glyph % columns) * cellWidth;
         const sourceY = Math.floor(glyph / columns) * cellHeight;
         ctx.drawImage(
@@ -133,13 +294,43 @@ export class TextDisplay extends Display {
           sourceY,
           cellWidth,
           cellHeight,
-          col * cellWidth,
-          row * cellHeight,
+          x,
+          y,
           cellWidth,
           cellHeight,
         );
       }
     }
+
+    if (cursorOn) {
+      const index = this._row * this._backingCols + this._column;
+      ctx.fillStyle = toCss(this._fg[index] ?? this._color);
+      ctx.fillRect(this._column * cellWidth, this._row * cellHeight + cellHeight - 2, cellWidth, 2);
+    }
+  }
+
+  _tintedAtlas(colour) {
+    if (!colour) return null;
+    const cached = this._tinted.get(colour);
+    if (cached) return cached;
+
+    const atlas = this._atlas;
+    if (!atlas) return null;
+
+    const canvas = this._createCanvas(atlas.width, atlas.height);
+    if (!canvas || typeof canvas.getContext !== 'function') return null;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(atlas.image, 0, 0);
+    ctx.globalCompositeOperation = 'source-in';
+    ctx.fillStyle = toCss(colour);
+    ctx.fillRect(0, 0, atlas.width, atlas.height);
+    ctx.globalCompositeOperation = 'source-over';
+
+    this._tinted.set(colour, canvas);
+    return canvas;
   }
 
   _write(code) {
@@ -147,7 +338,20 @@ export class TextDisplay extends Display {
       this._column = 0;
       this._newline();
     }
-    this._cells[this._row * this._backingCols + this._column] = code;
+
+    let foreground = this._color;
+    let background = this._backgroundColor;
+    if (this._inverse) {
+      const swapped = background ?? palette.black;
+      background = foreground;
+      foreground = swapped;
+    }
+
+    const index = this._row * this._backingCols + this._column;
+    this._cells[index] = code;
+    this._fg[index] = foreground;
+    this._bg[index] = background;
+
     this._column += 1;
     this.markDirty();
   }
@@ -155,27 +359,66 @@ export class TextDisplay extends Display {
   _newline() {
     this._row += 1;
     if (this._row >= this._rows) {
-      this._scrollOneLine();
+      this._shiftRows(-1);
       this._row = this._rows - 1;
     }
     this.markDirty();
   }
 
-  _scrollOneLine() {
+  /** Shift the visible rows up (negative) without touching the rest of the buffer. */
+  _shiftRows(offset) {
     const width = this._backingCols;
-    this._cells.copyWithin(0, width, this._rows * width);
-    this._cells.fill(SPACE, (this._rows - 1) * width, this._rows * width);
+    for (let y = 0; y < this._rows; y += 1) {
+      const target = y + offset;
+      if (target < 0 || target >= this._rows) continue;
+      const from = y * width;
+      const to = target * width;
+      this._cells.copyWithin(to, from, from + width);
+      for (let x = 0; x < width; x += 1) {
+        this._fg[to + x] = this._fg[from + x];
+        this._bg[to + x] = this._bg[from + x];
+      }
+    }
+
+    const blank = this._rows - 1;
+    const blankStart = blank * width;
+    this._cells.fill(SPACE, blankStart, blankStart + width);
+    this._fg.fill(this._color, blankStart, blankStart + width);
+    this._bg.fill(this._backgroundColor, blankStart, blankStart + width);
+  }
+
+  _indexFor(column, row) {
+    const x = Math.trunc(Number(column));
+    const y = Math.trunc(Number(row));
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= this._cols || y >= this._rows) {
+      throw new RangeError(
+        `cell (${String(column)}, ${String(row)}) is outside the visible ${this._cols}x${this._rows} grid`,
+      );
+    }
+    return y * this._backingCols + x;
   }
 
   _allocate(cols, rows) {
-    const cells = new Uint8Array(cols * rows).fill(SPACE);
+    const size = cols * rows;
+    const cells = new Uint8Array(size).fill(SPACE);
+    const fg = new Array(size).fill(this._color);
+    const bg = new Array(size).fill(this._backgroundColor);
+
     const copyCols = Math.min(cols, this._backingCols);
     const copyRows = Math.min(rows, this._backingRows);
     for (let y = 0; y < copyRows; y += 1) {
       const from = y * this._backingCols;
-      cells.set(this._cells.subarray(from, from + copyCols), y * cols);
+      const to = y * cols;
+      cells.set(this._cells.subarray(from, from + copyCols), to);
+      for (let x = 0; x < copyCols; x += 1) {
+        fg[to + x] = this._fg[from + x];
+        bg[to + x] = this._bg[from + x];
+      }
     }
+
     this._cells = cells;
+    this._fg = fg;
+    this._bg = bg;
     this._backingCols = cols;
     this._backingRows = rows;
     this.markDirty();
