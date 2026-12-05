@@ -34,8 +34,14 @@ export class DisplayManager {
     return this._slots.length;
   }
 
+  /** True when the manager or any installed layer needs a redraw. */
   get dirty() {
-    return this._dirty;
+    if (this._dirty) return true;
+    for (const slot of this._slots) {
+      if (slot.mode === displayMode.off) continue;
+      if (slot.display.dirty) return true;
+    }
+    return false;
   }
 
   /** True while an installed display asks for a frame of its own. */
@@ -45,6 +51,17 @@ export class DisplayManager {
       if (slot.display.wantsFrame()) return true;
     }
     return false;
+  }
+
+  /** Advance every installed layer's animation state; cheap when idle. */
+  tick(page) {
+    let changed = false;
+    for (const slot of this._slots) {
+      if (slot.mode === displayMode.off) continue;
+      if (slot.display.tick(page)) changed = true;
+    }
+    if (changed) this._dirty = true;
+    return changed;
   }
 
   registerType(mode, factory) {
