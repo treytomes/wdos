@@ -1,0 +1,19 @@
+{
+  "name": "wdos",
+  "version": "0.1.0",
+  "description": "A browser-hosted DOS environment compiled to WebAssembly.",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "wasm",
+    "webassembly",
+    "dos",
+    "emulator"
+  ]
+}
