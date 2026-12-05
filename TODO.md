@@ -217,10 +217,12 @@ this layer only decides how those surfaces are composited onto the page.
 
 - [x] `.github/workflows/pages.yml` publishes the site on every push to `main`:
       checks the committed atlas against the font, regenerates it, assembles `dist/`
-      from `public/` plus the atlas, uploads the artifact and deploys to Pages.
+      with `npm run site` (page, app, display modules and atlas), uploads the artifact
+      and deploys to Pages.
 - [x] Pages enabled with the Actions build type: <https://treytomes.github.io/wdos/>
-- [ ] Replace the placeholder `public/index.html` with the live display demo once the
-      renderer exists.
+- [x] `public/index.html` + `public/app.js` are the live console: the atlas loads, the
+      CP437 grid paints a frame, status line and glyph sheet, and it repaints on resize
+      (checked at 900x600, 1280x800 and DPR 2).
 - [ ] Add `npm run paces` to the workflow once it exists, before the deploy step.
 
 ## Out of scope for now
