@@ -7,8 +7,8 @@
  * grouped by the part of the display system it covers; the process exits
  * non-zero when any check fails.
  *
- * TODO §9 has the checklist this implements. The tile and sprite displays do
- * not exist yet, so their checks are reported as skipped.
+ * TODO §9 has the checklist this implements. The tile display does not exist
+ * yet, so its checks are reported as skipped.
  */
 
 import assert from 'node:assert/strict';
@@ -24,6 +24,8 @@ import {
   rgb,
   rgba,
   SolidColorDisplay,
+  Sprite,
+  SpriteDisplay,
   TextDisplay,
   DisplayManager,
   toCss,
@@ -71,14 +73,31 @@ function makeContext() {
     draws: [],
     transforms: [],
     puts: [],
+    calls: [],
     setTransform(...args) {
       context.transforms.push(args);
+    },
+    save() {
+      context.calls.push(['save']);
+    },
+    restore() {
+      context.calls.push(['restore']);
+    },
+    translate(...args) {
+      context.calls.push(['translate', ...args]);
+    },
+    rotate(...args) {
+      context.calls.push(['rotate', ...args]);
+    },
+    scale(...args) {
+      context.calls.push(['scale', ...args]);
     },
     fillRect(...args) {
       context.fills.push([context.fillStyle, ...args]);
     },
     drawImage(...args) {
       context.draws.push(args);
+      context.calls.push(['drawImage']);
     },
     createImageData(width, height) {
       return { width, height, data: new Uint8ClampedArray(width * height * 4) };
@@ -140,6 +159,10 @@ function makeManager(atlas = ATLAS) {
   manager.registerType(
     displayMode.pixel,
     (options) => new PixelDisplay({ ...options, createCanvas: () => makeCanvas() }),
+  );
+  manager.registerType(
+    displayMode.sprite,
+    (options) => new SpriteDisplay({ ...options, createCanvas: () => makeCanvas() }),
   );
   manager.registerType(displayMode.text, (options) => new TextDisplay({ ...options, atlas }));
   return manager;
@@ -253,6 +276,7 @@ await check('every supported mode on every layer, re-fetched each time', () => {
     displayMode.off,
     displayMode.solidColor,
     displayMode.pixel,
+    displayMode.sprite,
     displayMode.text,
   ];
 
@@ -267,12 +291,11 @@ await check('every supported mode on every layer, re-fetched each time', () => {
     manager.display(index).mode = displayMode.off;
   }
 
-  for (const mode of [displayMode.tile, displayMode.sprite]) {
+  for (const mode of [displayMode.tile]) {
     assert.throws(() => manager.create(mode), /no display type registered/);
   }
 });
 
-skip('sprite display', 'SpriteDisplay is not implemented yet');
 skip('tile display', 'TileDisplay is not implemented yet');
 skip('browser pacing page', 'npm run paces -- --browser is not implemented yet');
 
@@ -1056,6 +1079,240 @@ await check('the pixel layer installs through the manager as gfx', () => {
 
   manager.display(3).mode = displayMode.off;
   assert.equal(manager.gfx, null);
+});
+
+/* ----------------------------------------------------------------- sprite */
+
+group('sprite');
+
+/** A 2x1 image data object: an opaque then a half-transparent pixel. */
+function spriteImage() {
+  return {
+    width: 2,
+    height: 1,
+    data: new Uint8ClampedArray([200, 100, 50, 255, 200, 100, 50, 128]),
+  };
+}
+
+function spriteDisplay(options = {}) {
+  return new SpriteDisplay({ createCanvas: () => makeCanvas(), ...options });
+}
+
+await check('a sprite holds validated properties and wakes its layer', () => {
+  const display = spriteDisplay();
+  display.layout(pageOf(100, 80));
+  const sprite = display.add(new Sprite({ image: spriteImage(), x: 10, y: 20 }));
+
+  assert.equal(display.sprites.length, 1);
+  assert.equal(display.sprites[0], sprite);
+  assert.equal(sprite.width, 2);
+  assert.equal(sprite.height, 1, 'world size comes from the image and scale');
+
+  display.clearDirty();
+  sprite.x = 30;
+  assert.equal(display.dirty, true, 'moving a sprite wakes the layer');
+
+  display.clearDirty();
+  sprite.tint = color.red;
+  assert.equal(display.dirty, true, 'retinting wakes the layer');
+
+  display.clearDirty();
+  sprite.visible = false;
+  assert.equal(display.dirty, true, 'hiding wakes the layer');
+
+  display.clearDirty();
+  display.sortByY = true;
+  assert.equal(display.dirty, true, 'changing the draw order wakes the layer');
+
+  assert.throws(() => {
+    sprite.scale = 0;
+  }, RangeError);
+  assert.throws(() => {
+    sprite.rotation = NaN;
+  }, RangeError);
+  assert.throws(() => {
+    sprite.tint = 'red';
+  }, TypeError);
+  assert.throws(() => {
+    sprite.image = 'nope';
+  }, TypeError);
+  assert.throws(() => display.add({}), TypeError);
+
+  display.clearDirty();
+  assert.equal(display.remove(sprite), true);
+  assert.equal(display.sprites.length, 0);
+  assert.equal(display.dirty, true, 'removing a sprite wakes the layer');
+  assert.equal(display.remove(sprite), false);
+});
+
+await check('sprites draw through a transformed, centre-anchored path', () => {
+  const display = spriteDisplay();
+  display.layout(pageOf(100, 80));
+  display.add(new Sprite({ image: spriteImage(), x: 50, y: 40, scale: 2, rotation: 90 }));
+
+  const context = makeContext();
+  display.render(context, pageOf(100, 80));
+
+  assert.equal(display.drawn, 1);
+  assert.equal(display.culled, 0);
+  assert.equal(context.imageSmoothingEnabled, false);
+  assert.deepEqual(context.calls, [
+    ['save'],
+    ['save'],
+    ['translate', 50, 40],
+    ['rotate', Math.PI / 2],
+    ['scale', 2, 2],
+    ['drawImage'],
+    ['restore'],
+    ['restore'],
+  ]);
+
+  const [source, sx, sy, sw, sh] = context.draws[0];
+  assert.equal(source.width, 2, 'the image data was uploaded to a canvas');
+  assert.deepEqual([sx, sy, sw, sh], [-1, -0.5, 2, 1], 'the image is centred on the sprite');
+
+  display.clear();
+  display.add(new Sprite({ image: spriteImage(), x: 50, y: 40 }));
+  const upright = makeContext();
+  display.render(upright, pageOf(100, 80));
+  assert.equal(
+    upright.calls.some(([name]) => name === 'rotate'),
+    false,
+    'an unrotated sprite skips the rotate call',
+  );
+});
+
+await check('sprites outside the page are culled, not drawn', () => {
+  const display = spriteDisplay();
+  display.layout(pageOf(100, 100));
+  display.add(new Sprite({ image: spriteImage(), x: 50, y: 50 }));
+  display.add(new Sprite({ image: spriteImage(), x: 400, y: 50 }));
+  display.add(new Sprite({ image: spriteImage(), x: 50, y: -400 }));
+  display.add(new Sprite({ image: spriteImage(), x: 50, y: 50, visible: false }));
+
+  const context = makeContext();
+  display.render(context, pageOf(100, 100));
+  assert.equal(display.drawn, 1);
+  assert.equal(display.culled, 2, 'the two off-page sprites are skipped');
+  assert.equal(context.draws.length, 1, 'a hidden sprite is not drawn at all');
+
+  display.clear();
+  display.add(new Sprite({ image: spriteImage(), x: -2, y: 50, scale: 10 }));
+  const overlapping = makeContext();
+  display.render(overlapping, pageOf(100, 100));
+  assert.equal(display.drawn, 1, 'a sprite reaching into the page is kept');
+  assert.equal(display.culled, 0);
+});
+
+await check('overlap uses a rotation-aware bounding box', () => {
+  const image = { width: 4, height: 2, data: new Uint8ClampedArray(4 * 2 * 4) };
+  const a = new Sprite({ image, x: 10, y: 10 });
+  const b = new Sprite({ image, x: 13, y: 10 });
+  assert.equal(a.overlap(b), true);
+  assert.equal(a.overlap(b), b.overlap(a), 'overlap is symmetric');
+
+  b.x = 16;
+  assert.equal(a.overlap(b), false, 'separated boxes do not overlap');
+
+  const turned = new Sprite({ image, x: 14, y: 10, rotation: 90 });
+  assert.equal(a.overlap(turned), true, 'a rotated sprite has a larger box');
+  assert.equal(a.overlap(null), false);
+});
+
+await check('sortByY draws upper sprites first', () => {
+  const display = spriteDisplay({ sortByY: true });
+  display.layout(pageOf(100, 100));
+  display.add(new Sprite({ image: spriteImage(), x: 10, y: 70 }));
+  display.add(new Sprite({ image: spriteImage(), x: 10, y: 10 }));
+
+  const ys = (context) =>
+    context.calls.filter(([name]) => name === 'translate').map(([, , y]) => y);
+
+  const sorted = makeContext();
+  display.render(sorted, pageOf(100, 100));
+  assert.deepEqual(ys(sorted), [10, 70]);
+
+  display.sortByY = false;
+  const unsorted = makeContext();
+  display.render(unsorted, pageOf(100, 100));
+  assert.deepEqual(ys(unsorted), [70, 10], 'without sorting, array order wins');
+});
+
+await check('tint multiplies pixels and is cached per colour', () => {
+  const display = spriteDisplay();
+  display.layout(pageOf(100, 100));
+  display.add(new Sprite({ image: spriteImage(), x: 50, y: 50, tint: rgba(255, 128, 0) }));
+
+  const context = makeContext();
+  display.render(context, pageOf(100, 100));
+
+  const source = context.draws[0][0];
+  const upload = source.context.puts[0][0];
+  assert.deepEqual(Array.from(upload.data.slice(0, 4)), [200, 50, 0, 255]);
+  assert.deepEqual(
+    Array.from(upload.data.slice(4, 8)),
+    [200, 50, 0, 128],
+    'the sprite keeps its own alpha',
+  );
+
+  display.render(makeContext(), pageOf(100, 100));
+  assert.equal(source.context.puts.length, 1, 'the tinted canvas is cached');
+
+  display.clear();
+  display.add(new Sprite({ image: spriteImage(), x: 50, y: 50, tint: rgba(255, 255, 255, 128) }));
+  const translucent = makeContext();
+  display.render(translucent, pageOf(100, 100));
+  assert.equal(
+    translucent.draws[0][0].context.puts[0][0].data[3],
+    128,
+    'the tint alpha scales the sprite alpha',
+  );
+});
+
+await check('clear detaches a sprite so it stops waking the layer', () => {
+  const display = spriteDisplay();
+  display.layout(pageOf(100, 100));
+  const sprite = display.add(new Sprite({ image: spriteImage(), x: 10, y: 10 }));
+
+  display.clear();
+  assert.equal(display.sprites.length, 0);
+  assert.equal(display.dirty, true);
+
+  display.clearDirty();
+  sprite.x = 90;
+  assert.equal(display.dirty, false, 'a removed sprite no longer wakes the layer');
+
+  const context = makeContext();
+  display.render(context, pageOf(100, 100));
+  assert.equal(display.drawn, 0);
+  assert.equal(context.calls.length, 0, 'an empty layer leaves the context untouched');
+});
+
+await check('a sprite layer composites over a text layer', () => {
+  const manager = makeManager();
+  manager.layout(pageOf(64, 36));
+  manager.reset({ 2: displayMode.sprite, 3: displayMode.text });
+  manager.display(3).print('A');
+
+  const display = manager.display(2);
+  display.add(new Sprite({ image: spriteImage(), x: 32, y: 18 }));
+
+  const context = makeContext();
+  manager.render(context, pageOf(64, 36));
+
+  assert.equal(display.drawn, 1);
+  assert.equal(context.draws.length, 2);
+  assert.equal(context.draws[0][0], ATLAS.image, 'the text layer draws first');
+  assert.equal(context.draws[1][0].width, 2, 'then the sprite');
+  assert.deepEqual(context.calls.slice(-7), [
+    ['save'],
+    ['save'],
+    ['translate', 32, 18],
+    ['scale', 1, 1],
+    ['drawImage'],
+    ['restore'],
+    ['restore'],
+  ]);
 });
 
 /* ------------------------------------------------------------ compositing */
