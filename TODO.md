@@ -59,8 +59,8 @@ this layer only decides how those surfaces are composited onto the page.
 ## 0. Foundations
 
 - [x] `src/display/` module layout: `manager.js`, `display.js`, `color.js`,
-      `page.js`, `solid-color.js`, `index.js`; `types/*.js` and `font.js` follow with
-      the remaining display types.
+      `page.js`, `solid-color.js`, `text.js`, `font-atlas.js`, `index.js`; the remaining
+      display types get their own modules.
 - [x] Full-page canvas: `<canvas id="screen">` fixed to the viewport, `body`
       margin/overflow reset, `touch-action: none`, no scrollbars.
 - [x] DPR-aware backing store: `canvas.width = cssWidth * dpr`, context scaled once;
@@ -88,8 +88,8 @@ this layer only decides how those surfaces are composited onto the page.
 - [x] Off-screen displays: constructing one without installing it works, and
       `.install(n)` adopts it into the slot and its type's reserve.
 - [x] `displayMode` constants matching Mini Micro's names.
-- [x] `reset()` restores a stack. Interim default: only layer 7 (solid colour), until
-      the text, sprite and pixel displays exist; the Mini Micro default follows.
+- [x] `reset()` restores a stack. Interim default: layer 3 (text, when a font atlas is
+      supplied) over layer 7 (solid colour); the sprite and pixel layers follow.
 - [x] Global `text` and `gfx` accessors resolving to the frontmost text/pixel layer.
 
 ## 2. SolidColorDisplay
@@ -99,21 +99,23 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## 3. TextDisplay
 
-- [ ] Cell grid derived from the page size (`cols = floor(pageWidth / 8)`,
+- [x] Cell grid derived from the page size (`cols = floor(pageWidth / 8)`,
       `rows = floor(pageHeight / 12)`); re-layout on resize without losing buffer
       contents — the grid clips, and retained cells reappear when the page grows.
-- [ ] Font asset: 8x12 CP437 glyph data, loaded once, expanded to a 16x16 atlas
-      (128x192 px) with 1-bit glyphs and a transparent background.
-- [ ] Renderer: blit glyphs into an offscreen per-layer canvas at 1x, then one
-      scaled `drawImage` per frame; per-cell foreground and background, including
-      transparent backgrounds.
-- [ ] `print()` with wrapping, scrolling, `\n`, and the CP437 control characters the
-      original maps to glyphs (0x01–0x1F).
+- [x] Font asset: 8x12 CP437 glyph data, loaded once (`font-atlas.js`), expanded to a
+      16x16 atlas (128x192 px) with 1-bit glyphs and a transparent background.
+- [x] Renderer: one `drawImage` per non-blank cell, at 1x in CSS pixels — the atlas
+      cells are already 8x12, so no offscreen blit or scaling is needed until scaling
+      or per-cell colours arrive. Per-cell foreground and background are still open.
+- [x] `print()` with wrapping, scrolling, `\n`, `\r`, and the CP437 control characters
+      the original maps to glyphs (0x01–0x1F); anything above 0xFF prints as `?`.
 - [ ] `setCell`, `setCellColor`, `cell`, `getCellColor`, `inverse` mode.
 - [ ] Cursor: position, optional blink (timer driven by the render loop, not
       `setInterval`), and a `cursorVisible` flag.
 - [ ] `input()` line editor — can follow in a later pass; `print` first.
-- [ ] Stress case: print all 256 glyphs and verify every cell is distinct and aligned.
+- [ ] Verify on screen that all 256 glyphs render, including box-drawing joins
+      (0xB3, 0xBA, 0xC4, 0xCD) and the blocks (0xB0–0xDF), which must tile seamlessly.
+      The atlas mapping itself is covered headlessly.
 
 ## 4. PixelDisplay
 
@@ -209,8 +211,9 @@ this layer only decides how those surfaces are composited onto the page.
 - [x] `tools/make-font-atlas.mjs` (`npm run atlas`): BDF (plain or gzipped) -> 16x16
       RGBA atlas PNG plus the committed `cp437-8x12.atlas.json` with metrics and a
       pixel-buffer SHA-256; `npm run atlas -- --check` fails if the descriptor drifts.
-- [ ] Verify all 256 glyphs render, including box-drawing joins (0xB3, 0xBA, 0xC4,
-      0xCD) and the blocks (0xB0–0xDF), which must tile seamlessly.
+- [ ] Verify on screen that all 256 glyphs render, including box-drawing joins
+      (0xB3, 0xBA, 0xC4, 0xCD) and the blocks (0xB0–0xDF), which must tile seamlessly.
+      The atlas mapping itself is covered headlessly.
 
 ## 11. Deployment
 
