@@ -4,7 +4,7 @@
  *
  *   npm run atlas            write the atlas PNG and descriptor
  *   npm run atlas -- --check regenerate in memory and fail if the committed
- *                            atlas or descriptor no longer match the BDF
+ *                            descriptor no longer matches the BDF
  *
  * Output: a 16x16 grid of 8x12 cells (128x192 px), RGBA, white glyphs on a
  * transparent background, glyph index = CP437 byte value. No dependencies: the
@@ -246,10 +246,12 @@ if (checkMode) {
     }
   }
 
+  // The image itself is generated on demand and in CI, so it is not committed;
+  // check it only when a local copy is present.
   try {
     checkPngHeader(await readFile(PNG_PATH), atlas);
   } catch (error) {
-    problems.push(error.message);
+    if (error.code !== 'ENOENT') problems.push(error.message);
   }
 
   if (problems.length > 0) {

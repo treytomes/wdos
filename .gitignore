@@ -8,6 +8,9 @@ out/
 *.wasm
 *.wasm.map
 
+# Generated display assets (the descriptor is committed, the image is rebuilt)
+assets/fonts/*.atlas.png
+
 # Logs
 *.log
 npm-debug.log*
