@@ -188,8 +188,9 @@ this layer only decides how those surfaces are composited onto the page.
       differences from Mini Micro.
 - [ ] README: add a short display-architecture section.
 - [ ] Font attribution and licence note (see below) in `README.md` and `LICENSES/`.
-- [ ] Keep generated assets reproducible: font generation script lives in `tools/`,
-      output committed, no hand-edited binaries.
+- [ ] Keep generated assets reproducible: the generator lives in `tools/`, the
+      descriptor is committed, and the atlas image is rebuilt on demand rather than
+      checked in.
 
 ## Font source (8x12 CP437)
 
@@ -205,8 +206,8 @@ this layer only decides how those surfaces are composited onto the page.
 - [ ] Licensed fallback if one is ever needed: [BigBlue Terminal](https://github.com/ryanoasis/nerd-fonts/tree/master/patched-fonts/BigBlueTerminal)
       (native 8x12 CP437, CC BY-SA 4.0).
 - [x] `tools/make-font-atlas.mjs` (`npm run atlas`): BDF (plain or gzipped) -> 16x16
-      RGBA atlas PNG plus `cp437-8x12.atlas.json` with metrics and a pixel-buffer
-      SHA-256; `npm run atlas -- --check` fails if the committed atlas drifts.
+      RGBA atlas PNG plus the committed `cp437-8x12.atlas.json` with metrics and a
+      pixel-buffer SHA-256; `npm run atlas -- --check` fails if the descriptor drifts.
 - [ ] Verify all 256 glyphs render, including box-drawing joins (0xB3, 0xBA, 0xC4,
       0xCD) and the blocks (0xB0–0xDF), which must tile seamlessly.
 
