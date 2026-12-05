@@ -7,8 +7,8 @@
  * grouped by the part of the display system it covers; the process exits
  * non-zero when any check fails.
  *
- * TODO §9 has the checklist this implements. Pixel, tile and sprite displays
- * do not exist yet, so their checks are reported as skipped.
+ * TODO §9 has the checklist this implements. The tile and sprite displays do
+ * not exist yet, so their checks are reported as skipped.
  */
 
 import assert from 'node:assert/strict';
@@ -20,6 +20,7 @@ import {
   displayMode,
   equals,
   lerp,
+  PixelDisplay,
   rgb,
   rgba,
   SolidColorDisplay,
@@ -69,6 +70,7 @@ function makeContext() {
     fills: [],
     draws: [],
     transforms: [],
+    puts: [],
     setTransform(...args) {
       context.transforms.push(args);
     },
@@ -77,6 +79,15 @@ function makeContext() {
     },
     drawImage(...args) {
       context.draws.push(args);
+    },
+    createImageData(width, height) {
+      return { width, height, data: new Uint8ClampedArray(width * height * 4) };
+    },
+    putImageData(image, x, y) {
+      context.puts.push([image, x, y]);
+    },
+    getImageData(x, y, width, height) {
+      return { width, height, data: new Uint8ClampedArray(width * height * 4) };
     },
   };
   return context;
@@ -126,6 +137,10 @@ function pageOf(width, height, dpr = 1) {
 function makeManager(atlas = ATLAS) {
   const manager = new DisplayManager();
   manager.registerType(displayMode.solidColor, (options) => new SolidColorDisplay(options));
+  manager.registerType(
+    displayMode.pixel,
+    (options) => new PixelDisplay({ ...options, createCanvas: () => makeCanvas() }),
+  );
   manager.registerType(displayMode.text, (options) => new TextDisplay({ ...options, atlas }));
   return manager;
 }
@@ -234,7 +249,12 @@ await check('eight slots, front-to-back accessors and bounds', () => {
 await check('every supported mode on every layer, re-fetched each time', () => {
   const manager = makeManager();
   manager.layout(pageOf(640, 480));
-  const supported = [displayMode.off, displayMode.solidColor, displayMode.text];
+  const supported = [
+    displayMode.off,
+    displayMode.solidColor,
+    displayMode.pixel,
+    displayMode.text,
+  ];
 
   for (let index = 0; index < manager.layerCount; index += 1) {
     for (const mode of supported) {
@@ -247,12 +267,11 @@ await check('every supported mode on every layer, re-fetched each time', () => {
     manager.display(index).mode = displayMode.off;
   }
 
-  for (const mode of [displayMode.pixel, displayMode.tile, displayMode.sprite]) {
+  for (const mode of [displayMode.tile, displayMode.sprite]) {
     assert.throws(() => manager.create(mode), /no display type registered/);
   }
 });
 
-skip('pixel display primitives', 'PixelDisplay is not implemented yet');
 skip('sprite display', 'SpriteDisplay is not implemented yet');
 skip('tile display', 'TileDisplay is not implemented yet');
 skip('browser pacing page', 'npm run paces -- --browser is not implemented yet');
@@ -847,6 +866,198 @@ await check('a canvas resize wakes the loop without any window event', () => {
   }
 });
 
+/* ------------------------------------------------------------------ pixel */
+
+group('pixel');
+
+await check('the buffer follows the page and pixels round-trip', () => {
+  const pixel = new PixelDisplay();
+  pixel.layout(pageOf(32, 20));
+  assert.equal(pixel.width, 32);
+  assert.equal(pixel.height, 20);
+  assert.equal(pixel.pixel(0, 0).a, 0, 'a fresh buffer is transparent');
+
+  pixel.setPixel(3, 4, color.red);
+  assert.deepEqual({ ...pixel.pixel(3, 4) }, { ...color.red });
+
+  assert.equal(pixel.pixel(32, 0), null, 'reads outside the buffer are null');
+  pixel.setPixel(-1, 0, color.red);
+  assert.equal(pixel.pixel(-1, 0), null, 'writes outside the buffer are ignored');
+  assert.throws(() => pixel.setPixel(0, 0, 'red'), TypeError);
+});
+
+await check('alpha blending is source-over', () => {
+  const pixel = new PixelDisplay();
+  pixel.layout(pageOf(4, 4));
+  pixel.clear(color.black);
+
+  pixel.setPixel(0, 0, rgba(255, 0, 0, 128));
+  const blended = pixel.pixel(0, 0);
+  assert.ok(Math.abs(blended.r - 128) <= 1, `red channel ${blended.r} is about half`);
+  assert.equal(blended.g, 0);
+  assert.equal(blended.b, 0);
+  assert.equal(blended.a, 255, 'opaque destination stays opaque');
+
+  pixel.setPixel(1, 0, color.clear);
+  assert.deepEqual({ ...pixel.pixel(1, 0) }, { ...color.black }, 'alpha 0 leaves the pixel alone');
+});
+
+await check('drawLine covers both ends, including diagonals', () => {
+  const pixel = new PixelDisplay();
+  pixel.layout(pageOf(10, 10));
+  pixel.clear(color.clear);
+
+  pixel.drawLine(0, 0, 9, 0, color.white);
+  let lit = 0;
+  for (let x = 0; x < 10; x += 1) if (pixel.pixel(x, 0).a === 255) lit += 1;
+  assert.equal(lit, 10);
+
+  pixel.clear(color.clear);
+  pixel.drawLine(9, 9, 0, 0, color.white);
+  for (let i = 0; i < 10; i += 1) assert.equal(pixel.pixel(i, i).a, 255);
+});
+
+await check('drawRect is an outline, fillRect fills', () => {
+  const pixel = new PixelDisplay();
+  pixel.layout(pageOf(10, 10));
+  pixel.clear(color.clear);
+
+  pixel.drawRect(2, 2, 7, 7, color.white);
+  assert.equal(pixel.pixel(2, 2).a, 255, 'corner');
+  assert.equal(pixel.pixel(7, 7).a, 255, 'opposite corner (reversed corners allowed)');
+  assert.equal(pixel.pixel(5, 2).a, 255, 'top edge');
+  assert.equal(pixel.pixel(5, 5).a, 0, 'outline leaves the middle empty');
+
+  pixel.fillRect(7, 7, 2, 2, color.white);
+  assert.equal(pixel.pixel(5, 5).a, 255);
+  assert.equal(pixel.pixel(1, 1).a, 0, 'and nothing outside the rectangle');
+});
+
+await check('drawPoly outlines and fillPoly fills', () => {
+  const pixel = new PixelDisplay();
+  pixel.layout(pageOf(10, 10));
+  const triangle = [[1, 1], [8, 1], [1, 8]];
+
+  pixel.clear(color.clear);
+  pixel.drawPoly(triangle, color.white);
+  assert.equal(pixel.pixel(1, 1).a, 255);
+  assert.equal(pixel.pixel(8, 1).a, 255);
+  assert.equal(pixel.pixel(4, 4).a, 0, 'outline only');
+
+  pixel.clear(color.clear);
+  pixel.fillPoly(triangle, color.white);
+  assert.equal(pixel.pixel(2, 2).a, 255, 'inside the triangle');
+  assert.equal(pixel.pixel(7, 7).a, 0, 'outside the triangle');
+});
+
+await check('ellipses stay inside their bounding box', () => {
+  const pixel = new PixelDisplay();
+  pixel.layout(pageOf(20, 20));
+
+  pixel.clear(color.clear);
+  pixel.fillEllipse(2, 2, 17, 17, color.white);
+  assert.equal(pixel.pixel(9, 9).a, 255, 'centre is filled');
+  assert.equal(pixel.pixel(2, 2).a, 0, 'corners stay empty');
+  assert.equal(pixel.pixel(10, 2).a, 255, 'top of the ellipse');
+
+  pixel.clear(color.clear);
+  pixel.drawEllipse(2, 2, 17, 17, color.white);
+  assert.equal(pixel.pixel(9, 2).a, 255, 'outline touches the top');
+  assert.equal(pixel.pixel(9, 9).a, 0, 'centre stays empty');
+});
+
+await check('drawImage samples nearest-neighbour and scales', () => {
+  const pixel = new PixelDisplay();
+  pixel.layout(pageOf(8, 8));
+  pixel.clear(color.clear);
+
+  const source = {
+    width: 2,
+    height: 2,
+    data: new Uint8ClampedArray([
+      255, 0, 0, 255, 0, 255, 0, 255,
+      0, 0, 255, 255, 255, 255, 255, 255,
+    ]),
+  };
+
+  pixel.drawImage(source, 0, 0, 4, 4);
+  assert.deepEqual({ ...pixel.pixel(0, 0) }, { ...rgba(255, 0, 0) });
+  assert.deepEqual({ ...pixel.pixel(1, 0) }, { ...rgba(255, 0, 0) }, 'scaled up, not filtered');
+  assert.deepEqual({ ...pixel.pixel(2, 0) }, { ...rgba(0, 255, 0) });
+  assert.deepEqual({ ...pixel.pixel(3, 3) }, { ...color.white });
+});
+
+await check('scrollX and scrollY move the image and clear the gap', () => {
+  const pixel = new PixelDisplay();
+  pixel.layout(pageOf(5, 5));
+  pixel.clear(color.clear);
+  pixel.setPixel(1, 2, color.white);
+
+  pixel.scrollX(1);
+  assert.equal(pixel.pixel(2, 2).a, 255, 'moved right');
+  assert.equal(pixel.pixel(1, 2).a, 0, 'old pixel cleared');
+
+  pixel.scrollY(2);
+  assert.equal(pixel.pixel(2, 4).a, 255, 'moved down');
+  assert.equal(pixel.pixel(2, 2).a, 0, 'old row cleared');
+
+  pixel.scrollY(-2);
+  assert.equal(pixel.pixel(2, 2).a, 255, 'and back up');
+});
+
+await check('clear fills, resizes, and layout follows the page', () => {
+  const pixel = new PixelDisplay();
+  pixel.layout(pageOf(8, 6));
+
+  pixel.clear(color.blue);
+  assert.deepEqual({ ...pixel.pixel(0, 0) }, { ...color.blue });
+
+  pixel.setPixel(1, 1, color.red);
+  pixel.layout(pageOf(12, 9));
+  assert.equal(pixel.width, 12);
+  assert.equal(pixel.height, 9);
+  assert.deepEqual({ ...pixel.pixel(1, 1) }, { ...color.red }, 'resizing keeps the overlap');
+
+  pixel.clear(4, 3);
+  assert.equal(pixel.width, 4);
+  assert.equal(pixel.height, 3);
+  assert.equal(pixel.pixel(5, 5), null);
+});
+
+await check('render presents through a buffer-sized surface and scales to the page', () => {
+  const surface = makeCanvas();
+  const pixel = new PixelDisplay({ createCanvas: () => surface });
+  pixel.layout(pageOf(16, 12));
+  pixel.clear(color.blue);
+
+  const context = makeContext();
+  pixel.render(context, pageOf(32, 24));
+
+  assert.equal(surface.width, 16, 'the offscreen surface is buffer-sized');
+  assert.equal(surface.context.puts.length, 1, 'the buffer is uploaded once');
+  assert.equal(surface.context.puts[0][0].width, 16);
+  assert.deepEqual(
+    Array.from(surface.context.puts[0][0].data.slice(0, 4)),
+    [0, 0, 170, 255],
+    'the buffer pixels reach the uploaded image',
+  );
+  assert.deepEqual(context.draws.at(-1), [surface, 0, 0, 16, 12, 0, 0, 32, 24]);
+  assert.equal(context.imageSmoothingEnabled, false);
+});
+
+await check('the pixel layer installs through the manager as gfx', () => {
+  const manager = makeManager();
+  manager.layout(pageOf(64, 48));
+  manager.reset({ 3: displayMode.pixel });
+
+  assert.equal(manager.gfx, manager.display(3));
+  assert.equal(manager.display(3).width, 64);
+  assert.equal(manager.display(3).height, 48);
+
+  manager.display(3).mode = displayMode.off;
+  assert.equal(manager.gfx, null);
+});
+
 /* ------------------------------------------------------------ compositing */
 
 group('compositing');
@@ -863,6 +1074,25 @@ await check('layers composite back to front', () => {
 
   assert.deepEqual(context.fills[0], [toCss(color.blue), 0, 0, 64, 36], 'layer 7 is drawn first');
   assert.equal(context.draws.length, 1, 'then the text layer');
+});
+
+await check('a translucent pixel layer draws over the text layer', () => {
+  const manager = makeManager();
+  manager.layout(pageOf(64, 36));
+  manager.reset({ 3: displayMode.pixel, 4: displayMode.text });
+  manager.display(4).print('A');
+
+  const pixel = manager.display(3);
+  pixel.clear(color.clear);
+  pixel.fillRect(0, 0, 63, 35, rgba(255, 255, 255, 128));
+
+  const context = makeContext();
+  manager.render(context, pageOf(64, 36));
+
+  assert.equal(context.draws.length, 2, 'the glyph and then the pixel layer');
+  assert.equal(draws(context)[0].image, ATLAS.image, 'the text layer is the first draw');
+  assert.deepEqual(context.draws[1].slice(-4), [0, 0, 64, 36], 'the pixel layer covers the page');
+  assert.equal(pixel.pixel(0, 0).a, 128, 'the overlay keeps its alpha for compositing');
 });
 
 /* ---------------------------------------------------------------- frames */
