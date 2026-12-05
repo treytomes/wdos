@@ -40,14 +40,21 @@ this layer only decides how those surfaces are composited onto the page.
 - [ ] Value-based `equals()` for dirty checks, so a layer redraws only when a colour
       actually changed.
 
-## Open decisions
+## Settled decisions
 
-- [ ] Coordinate origin. Mini Micro is bottom-left; canvas is top-left. Pick one,
-      document it, and convert once at the API boundary.
-- [ ] Text attribute semantics: blink bit (CP437 attribute bit 7) as blink or as
-      bright background. Pick one and document it.
-- [ ] Text buffer behaviour when the page shrinks: clip to the new column count, or
-      re-wrap the buffer into the narrower grid. Pick one and document it.
+- **Coordinate origin: top-left.** `(0, 0)` is the top-left corner of the page, `x`
+  grows right and `y` grows down, matching the canvas and `ImageData`. Text row 0 is
+  the top row, so the cell buffer's layout order matches what the user sees; printing
+  advances downward and scrolling moves content up. One convention for every layer,
+  with no flips at the API boundary. (Deviation: Mini Micro's origin is bottom-left.)
+- **Attribute bit 7: bright background, no blink.** The high bit of a CP437 attribute
+  byte selects the high-intensity background colour and never blinks. Blinking is
+  hostile on a modern display and poor for accessibility; revisit only if a program
+  genuinely depends on blink as a signal. (Deviation: DOS text mode blinks by default.)
+- **Page shrink: clip, keep the buffer.** Text keeps its full backing buffer when the
+  page narrows; the visible grid shows fewer columns and rows, and growing the page
+  again reveals what was hidden. Nothing is re-wrapped, so a program's own layout
+  survives a transient resize.
 
 ## 0. Foundations
 
@@ -93,7 +100,7 @@ this layer only decides how those surfaces are composited onto the page.
 
 - [ ] Cell grid derived from the page size (`cols = floor(pageWidth / 8)`,
       `rows = floor(pageHeight / 12)`); re-layout on resize without losing buffer
-      contents, clipping or re-wrapping per the open decision above.
+      contents — the grid clips, and retained cells reappear when the page grows.
 - [ ] Font asset: 8x12 CP437 glyph data, loaded once, expanded to a 16x16 atlas
       (128x192 px) with 1-bit glyphs and a transparent background.
 - [ ] Renderer: blit glyphs into an offscreen per-layer canvas at 1x, then one
@@ -186,22 +193,32 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## Font source (8x12 CP437)
 
-**Chosen: [unix4lyfe CP437 fonts](https://unix4lyfe.org/cp437/)** — `cp437-8x12.bdf`
-and `8x12.raw`. Verified from the archive (21.3 KB): 256 glyphs,
-`FONTBOUNDINGBOX 8 12`, `CHARS 256`, and `8x12.raw` is one byte per pixel
-(24,576 bytes = 256 x 12 x 8).
+**Chosen: [unix4lyfe CP437 fonts](https://unix4lyfe.org/cp437/)** — the archive's
+`cp437-8x12.bdf`, stored gzipped as `assets/fonts/cp437-8x12.bdf.gz`. Verified:
+256 glyphs, `FONTBOUNDINGBOX 8 12`, `CHARS 256`, one byte per pixel, MSB first.
 
-- [ ] Fetch `fonts.tar.bz2` and vendor `cp437-8x12.bdf` under `assets/fonts/` with
-      its source URL and fetch date recorded beside it.
-- [ ] Licence note: the files state no licence and are dated 2003. Record that in
-      `README.md` as a known placeholder; if it becomes a problem, swap in our own
-      tileset — the atlas format is all the renderer depends on.
+- [x] Vendored as `assets/fonts/cp437-8x12.bdf.gz`, with source URL, fetch date,
+      archive and file checksums recorded in `assets/fonts/README.md`.
+- [x] Licence note recorded in `assets/fonts/README.md`: the files state no licence
+      and are dated 2003; swap in an owned tileset if it becomes a problem — the
+      atlas format is all the renderer depends on.
 - [ ] Licensed fallback if one is ever needed: [BigBlue Terminal](https://github.com/ryanoasis/nerd-fonts/tree/master/patched-fonts/BigBlueTerminal)
       (native 8x12 CP437, CC BY-SA 4.0).
-- [ ] Write `tools/make-font-atlas.mjs`: raw bitmap -> RGBA atlas PNG + a small JSON
-      descriptor (glyph size, atlas grid, per-glyph advance), reproducible from source.
+- [x] `tools/make-font-atlas.mjs` (`npm run atlas`): BDF (plain or gzipped) -> 16x16
+      RGBA atlas PNG plus `cp437-8x12.atlas.json` with metrics and a pixel-buffer
+      SHA-256; `npm run atlas -- --check` fails if the committed atlas drifts.
 - [ ] Verify all 256 glyphs render, including box-drawing joins (0xB3, 0xBA, 0xC4,
       0xCD) and the blocks (0xB0–0xDF), which must tile seamlessly.
+
+## 11. Deployment
+
+- [x] `.github/workflows/pages.yml` publishes the site on every push to `main`:
+      checks the committed atlas against the font, regenerates it, assembles `dist/`
+      from `public/` plus the atlas, uploads the artifact and deploys to Pages.
+- [x] Pages enabled with the Actions build type: <https://treytomes.github.io/wdos/>
+- [ ] Replace the placeholder `public/index.html` with the live display demo once the
+      renderer exists.
+- [ ] Add `npm run paces` to the workflow once it exists, before the deploy step.
 
 ## Out of scope for now
 
