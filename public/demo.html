@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>wdos display demos</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: #000;
+      }
+      body {
+        overflow: hidden;
+      }
+      #bar {
+        position: fixed;
+        inset: 0 0 auto 0;
+        z-index: 2;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+        align-items: center;
+        padding: 0.5rem 0.75rem;
+        background: rgb(0 0 0 / 72%);
+        border-bottom: 1px solid #1d4b52;
+        color: #c8d6d8;
+        font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      #bar a {
+        color: #8fd4dd;
+        margin-right: 0.5rem;
+      }
+      #bar button {
+        padding: 0.25rem 0.6rem;
+        color: #c8d6d8;
+        background: #06222a;
+        border: 1px solid #1d4b52;
+        border-radius: 3px;
+        font: inherit;
+        cursor: pointer;
+      }
+      #bar button[aria-pressed='true'] {
+        color: #001014;
+        background: #6fd3e0;
+        border-color: #6fd3e0;
+      }
+      #bar .spacer {
+        flex: 1;
+      }
+      #status {
+        color: #7f9a9e;
+      }
+      #error {
+        position: fixed;
+        inset: 2.5rem 0 0 0;
+        z-index: 3;
+        margin: 0;
+        padding: 1.5rem;
+        color: #ffb4b4;
+        background: #000;
+        font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <nav id="bar">
+      <a href="./">wdos</a>
+      <button type="button" data-mode="text">text</button>
+      <button type="button" data-mode="pixel">pixel</button>
+      <button type="button" data-mode="sprite">sprite</button>
+      <button type="button" data-mode="tile">tile</button>
+      <button type="button" data-mode="solidColor">solid colour</button>
+      <button type="button" data-mode="all">all layers</button>
+      <span class="spacer"></span>
+      <span id="status">loading…</span>
+    </nav>
+    <noscript>wdos needs JavaScript enabled.</noscript>
+    <script type="module" src="demo.js"></script>
+  </body>
+</html>
