@@ -1,0 +1,186 @@
+/**
+ * The eight-slot display manager.
+ *
+ * Each slot keeps one display per type on hand, so switching `.mode` swaps in
+ * an existing object instead of constructing one. Off-screen displays can be
+ * adopted with `install()`, and become the slot's on-hand display for that type.
+ */
+
+import { Display, displayMode, displayModeName, isDisplayMode } from './display.js';
+
+const LAYER_COUNT = 8;
+
+export class DisplayManager {
+  constructor({ layerCount = LAYER_COUNT } = {}) {
+    if (!Number.isInteger(layerCount) || layerCount < 1) {
+      throw new RangeError(`layerCount must be a positive integer, got ${String(layerCount)}`);
+    }
+
+    this._types = new Map();
+    this._dirty = true;
+    this._slots = Array.from({ length: layerCount }, (_, index) => {
+      const display = new Display({ manager: this, index });
+      return {
+        index,
+        mode: displayMode.off,
+        display,
+        reserve: new Map([[displayMode.off, display]]),
+      };
+    });
+  }
+
+  get layerCount() {
+    return this._slots.length;
+  }
+
+  get dirty() {
+    return this._dirty;
+  }
+
+  registerType(mode, factory) {
+    if (!Number.isInteger(mode) || mode <= displayMode.off) {
+      throw new RangeError(`cannot register a display type for mode ${String(mode)}`);
+    }
+    if (typeof factory !== 'function') {
+      throw new TypeError('display type factory must be a function');
+    }
+    this._types.set(mode, factory);
+    return this;
+  }
+
+  /** An off-screen display of the given type, owned by this manager. */
+  create(mode) {
+    if (!isDisplayMode(mode)) throw new RangeError(`unknown display mode: ${String(mode)}`);
+    if (mode === displayMode.off) return new Display({ manager: this, index: -1 });
+
+    const factory = this._types.get(mode);
+    if (!factory) {
+      throw new Error(`no display type registered for ${displayModeName(mode)}`);
+    }
+    return factory({ manager: this, index: -1 });
+  }
+
+  display(index = 0) {
+    return this._slot(index).display;
+  }
+
+  setMode(index, mode) {
+    if (!isDisplayMode(mode)) throw new RangeError(`unknown display mode: ${String(mode)}`);
+    const slot = this._slot(index);
+    if (slot.mode === mode) return slot.display;
+
+    const next = this._reserveFor(slot, mode);
+    const previous = slot.display;
+
+    slot.mode = mode;
+    slot.display = next;
+    next._attach(this, slot.index);
+    if (previous && previous !== next) previous._detach();
+
+    this._dirty = true;
+    return next;
+  }
+
+  /** Adopt an off-screen display into a slot, replacing its on-hand display. */
+  install(index, display) {
+    if (!(display instanceof Display)) {
+      throw new TypeError('install expects a Display');
+    }
+    if (display._manager !== this) {
+      throw new Error('display was not created by this display manager');
+    }
+    if (display.index >= 0) {
+      throw new Error('display is already installed');
+    }
+
+    const slot = this._slot(index);
+    const { mode } = display;
+    const previous = slot.display;
+
+    slot.reserve.set(mode, display);
+    slot.mode = mode;
+    slot.display = display;
+    display._attach(this, index);
+    if (previous && previous !== display) previous._detach();
+
+    this._dirty = true;
+    return display;
+  }
+
+  /** The frontmost display in the given mode, or null. */
+  find(mode) {
+    for (const slot of this._slots) {
+      if (slot.mode === mode) return slot.display;
+    }
+    return null;
+  }
+
+  get text() {
+    return this.find(displayMode.text);
+  }
+
+  get gfx() {
+    return this.find(displayMode.pixel);
+  }
+
+  layout(page) {
+    const seen = new Set();
+    for (const slot of this._slots) {
+      for (const display of slot.reserve.values()) {
+        if (seen.has(display)) continue;
+        seen.add(display);
+        display.layout(page);
+        display.markDirty();
+      }
+    }
+    this._dirty = true;
+  }
+
+  render(ctx, page) {
+    for (let index = this._slots.length - 1; index >= 0; index -= 1) {
+      const slot = this._slots[index];
+      if (slot.mode === displayMode.off) continue;
+      slot.display.render(ctx, page);
+    }
+  }
+
+  clearDirty() {
+    this._dirty = false;
+    const seen = new Set();
+    for (const slot of this._slots) {
+      for (const display of slot.reserve.values()) {
+        if (seen.has(display)) continue;
+        seen.add(display);
+        display.clearDirty();
+      }
+    }
+  }
+
+  /**
+   * Restore a stack. The interim default only lights the background layer;
+   * the full default lands with the text, sprite and pixel displays.
+   */
+  reset(stack = { 7: displayMode.solidColor }) {
+    for (const slot of this._slots) {
+      const mode = stack[slot.index] ?? displayMode.off;
+      this.setMode(slot.index, mode);
+    }
+  }
+
+  _reserveFor(slot, mode) {
+    const existing = slot.reserve.get(mode);
+    if (existing) return existing;
+    const created = this.create(mode);
+    slot.reserve.set(mode, created);
+    return created;
+  }
+
+  _slot(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= this._slots.length) {
+      throw new RangeError(
+        `display index must be an integer from 0 to ${this._slots.length - 1}, got ${String(index)}`,
+      );
+    }
+    return this._slots[index];
+  }
+}
