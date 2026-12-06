@@ -34,6 +34,109 @@ import {
   withAlpha,
 } from '../src/display/index.js';
 
+/**
+ * The render target the display system draws into, as these checks see it:
+ * every call is recorded instead of rasterised, so a check can assert what was
+ * drawn where. `calls` keeps the order, so a transform sequence can be checked
+ * as a sequence.
+ *
+ * @typedef {object} StubContext
+ * @property {string} fillStyle the colour of the most recent fill
+ * @property {boolean} imageSmoothingEnabled the smoothing flag as last set
+ * @property {string} globalCompositeOperation the composite mode as last set
+ * @property {Array<[string, number, number, number, number]>} fills one entry per fillRect
+ * @property {Array<Array>} draws the arguments of each drawImage
+ * @property {Array<number[]>} transforms the arguments of each setTransform
+ * @property {Array<Array>} puts `[image, x, y]` per putImageData
+ * @property {Array<Array>} calls `[name, ...args]` for save, restore, translate, rotate, scale and drawImage
+ */
+
+/**
+ * A canvas stand-in: a backing size, a style bag and one recording context.
+ *
+ * @typedef {object} StubCanvas
+ * @property {number} width backing-store width, in device pixels
+ * @property {number} height backing-store height, in device pixels
+ * @property {Record<string, string>} style the inline style the page writes
+ * @property {StubContext} context the recorded 2D context
+ * @property {() => StubContext} getContext always answers with the same context
+ */
+
+/**
+ * A `window` stand-in: a viewport size, a DPR and the listeners the page adds.
+ *
+ * @typedef {object} StubWindow
+ * @property {number} innerWidth viewport width in CSS pixels
+ * @property {number} innerHeight viewport height in CSS pixels
+ * @property {number} devicePixelRatio the pixel ratio the page reads
+ * @property {null} visualViewport left null, so the page measures the window
+ * @property {(type: string, listener: (event: object) => void) => void} addEventListener swallows every listener
+ * @property {(type: string, listener: (event: object) => void) => void} removeEventListener swallows every removal
+ * @property {(callback: (time: number) => void) => number} requestAnimationFrame runs the callback on a timer
+ * @property {(id: number) => void} cancelAnimationFrame clears that timer
+ */
+
+/**
+ * A `document` stand-in: just enough body, root and element factory to mount a
+ * canvas.
+ *
+ * @typedef {object} StubDocument
+ * @property {{style: object, appendChild: () => void}} body the page's mount target
+ * @property {{style: object}} documentElement the root element
+ * @property {() => null} getElementById no element is ever found
+ * @property {() => StubCanvas} createElement hands out a fresh stub canvas
+ */
+
+/**
+ * The page descriptor a layer lays out against: the size and DPR it needs, with
+ * no canvas and no listeners. This is the part `layout` and `render` read.
+ *
+ * @typedef {object} PageSize
+ * @property {number} width the page width in CSS pixels
+ * @property {number} height the page height in CSS pixels
+ * @property {number} dpr the device pixel ratio
+ */
+
+/**
+ * The decoded CP437 atlas stand-in: a fake drawable image plus the metrics the
+ * text layer reads. Nothing rasterises, so glyph draws are checked by their
+ * atlas source rectangle.
+ *
+ * @typedef {object} StubAtlas
+ * @property {{kind: string}} image the stand-in drawable
+ * @property {number} cellWidth glyph width in atlas pixels
+ * @property {number} cellHeight glyph height in atlas pixels
+ * @property {number} columns atlas columns
+ * @property {number} rows atlas rows
+ * @property {number} width atlas image width
+ * @property {number} height atlas image height
+ */
+
+/**
+ * A plain image-data object, in the shape the sprite, tile and pixel layers
+ * read: RGBA bytes, row-major, no canvas behind them.
+ *
+ * @typedef {object} StubImageData
+ * @property {number} width image width in pixels
+ * @property {number} height image height in pixels
+ * @property {Uint8ClampedArray} data the RGBA bytes
+ */
+
+/**
+ * The hand-driven clock and event loop behind the display system checks.
+ *
+ * @typedef {object} Scheduler
+ * @property {StubWindow} win the window the page measures and listens to
+ * @property {() => number} now the current simulated time in milliseconds
+ * @property {() => number} pendingFrames animation frames queued but not run
+ * @property {() => number} pendingTimers timers queued but not run
+ * @property {() => number} nextTimerDelay milliseconds until the earliest timer, or Infinity
+ * @property {() => boolean} runFrame runs the oldest queued frame and advances 16 ms
+ * @property {(ms: number) => void} advance moves the clock and fires the timers that came due
+ * @property {(type: string) => void} fire delivers a window event to the page's listeners
+ */
+
+/** @type {StubAtlas} */
 const ATLAS = {
   image: { kind: 'atlas-image' },
   cellWidth: 8,
@@ -44,13 +147,30 @@ const ATLAS = {
   height: 192,
 };
 
+/** @type {Array<{group: string, name: string, status: 'ok' | 'fail' | 'skip', error?: Error, reason?: string}>} */
 const results = [];
+
+/** @type {string} */
 let groupName = 'general';
 
+/**
+ * Start a named group: every check recorded after this lands under it in the
+ * report.
+ *
+ * @param {string} name the part of the display system the next checks cover
+ */
 function group(name) {
   groupName = name;
 }
 
+/**
+ * Run one check and record its outcome instead of throwing: `npm run paces`
+ * reports every check, then exits non-zero if any of them failed.
+ *
+ * @param {string} name what the check proves, as printed in the report
+ * @param {() => unknown | Promise<unknown>} fn the check body; a throw is a failure
+ * @returns {Promise<void>} resolves once the result is recorded
+ */
 async function check(name, fn) {
   try {
     await fn();
@@ -60,12 +180,25 @@ async function check(name, fn) {
   }
 }
 
+/**
+ * Record a check this headless run cannot perform, with the reason and what
+ * performs it instead.
+ *
+ * @param {string} name the check's name in the report
+ * @param {string} reason why it was skipped and where it does run
+ */
 function skip(name, reason) {
   results.push({ group: groupName, name, status: 'skip', reason });
 }
 
 /* ------------------------------------------------------------------ stubs */
 
+/**
+ * Stands in for a 2D context: records fills, draws, transforms and uploads so a
+ * check can assert what a layer painted, without a canvas.
+ *
+ * @returns {StubContext} a context-shaped recorder
+ */
 function makeContext() {
   const context = {
     fillStyle: '',
@@ -114,6 +247,12 @@ function makeContext() {
   return context;
 }
 
+/**
+ * Stands in for a canvas element: a backing size, a style bag and one of the
+ * recording contexts above.
+ *
+ * @returns {StubCanvas} a canvas-shaped fixture
+ */
 function makeCanvas() {
   const context = makeContext();
   return {
@@ -125,6 +264,16 @@ function makeCanvas() {
   };
 }
 
+/**
+ * Stands in for `window`: a viewport the page measures and event methods that
+ * do nothing, because the checks call `poll()` themselves.
+ *
+ * @param {object} [options] the viewport to report
+ * @param {number} [options.width=800] `innerWidth`, in CSS pixels
+ * @param {number} [options.height=600] `innerHeight`, in CSS pixels
+ * @param {number} [options.dpr=1] `devicePixelRatio`
+ * @returns {StubWindow} a window-shaped fixture
+ */
 function makeWindow({ width = 800, height = 600, dpr = 1 } = {}) {
   return {
     innerWidth: width,
@@ -142,6 +291,12 @@ function makeWindow({ width = 800, height = 600, dpr = 1 } = {}) {
   };
 }
 
+/**
+ * Stands in for `document` when a display mounts its canvas: a body and a root
+ * to style, and no elements to find.
+ *
+ * @returns {StubDocument} a document-shaped fixture
+ */
 function makeDocument() {
   return {
     body: { style: {}, appendChild() {} },
@@ -151,10 +306,26 @@ function makeDocument() {
   };
 }
 
+/**
+ * Stands in for the page descriptor `createPage` builds: the size and DPR only,
+ * which is all `layout` and `render` read, with no canvas to resize.
+ *
+ * @param {number} width the page width in CSS pixels
+ * @param {number} height the page height in CSS pixels
+ * @param {number} [dpr=1] the device pixel ratio
+ * @returns {PageSize} the descriptor to lay a layer out against
+ */
 function pageOf(width, height, dpr = 1) {
   return { width, height, dpr };
 }
 
+/**
+ * Stands in for an app's display manager: eight empty layers with every display
+ * type registered, so `reset` can build any stack.
+ *
+ * @param {StubAtlas} [atlas] the atlas text layers draw from
+ * @returns {import('../src/display/manager.js').DisplayManager} a manager ready for `layout` and `reset`
+ */
 function makeManager(atlas = ATLAS) {
   const manager = new DisplayManager();
   manager.registerType(displayMode.solidColor, (options) => new SolidColorDisplay(options));
@@ -174,6 +345,13 @@ function makeManager(atlas = ATLAS) {
   return manager;
 }
 
+/**
+ * The drawImage calls a recording context saw, named by role: which image, from
+ * which source rectangle, at which destination.
+ *
+ * @param {StubContext} context the recorder to read
+ * @returns {Array<{image: CanvasImageSource, sx: number, sy: number, dx: number, dy: number}>} one entry per drawImage
+ */
 function draws(context) {
   return context.draws.map(([image, sx, sy, , , dx, dy]) => ({ image, sx, sy, dx, dy }));
 }
@@ -705,7 +883,13 @@ await check('the loop redraws on blink flips, not every frame', () => {
 
 group('loop');
 
-/** A window whose frames and timers only run when the test says so. */
+/**
+ * Stands in for `window` plus the clock: frames and timers are queued and only
+ * run when a check calls `runFrame` or `advance`, so idle and blink behaviour
+ * is observable instead of timing-dependent.
+ *
+ * @returns {Scheduler} the scheduler, its window and the time it reports
+ */
 function makeScheduler() {
   let time = 0;
   let ids = 0;
@@ -774,6 +958,13 @@ function makeScheduler() {
   };
 }
 
+/**
+ * A display system wired to the scheduler's window and clock, so a check can
+ * step frames and timers by hand instead of waiting for a real animation loop.
+ *
+ * @param {Scheduler} scheduler the fixture from {@link makeScheduler}
+ * @returns {ReturnType<typeof createDisplaySystem>} a system on a recording canvas
+ */
 function makeSystem(scheduler) {
   return createDisplaySystem({
     canvas: makeCanvas(),
@@ -1090,7 +1281,12 @@ await check('the pixel layer installs through the manager as gfx', () => {
 
 group('sprite');
 
-/** A 2x1 image data object: an opaque then a half-transparent pixel. */
+/**
+ * Stands in for a sprite's source image: a 2x1 image data object holding one
+ * opaque and one half-transparent pixel, so tint and alpha are both visible.
+ *
+ * @returns {StubImageData} the 2x1 image data
+ */
 function spriteImage() {
   return {
     width: 2,
@@ -1099,6 +1295,13 @@ function spriteImage() {
   };
 }
 
+/**
+ * Stands in for an app's sprite layer, with a canvas factory that records
+ * instead of rasterising.
+ *
+ * @param {object} [options] extra `SpriteDisplay` options, such as `sortByY`
+ * @returns {import('../src/display/sprite.js').SpriteDisplay} the layer, off-screen until installed
+ */
 function spriteDisplay(options = {}) {
   return new SpriteDisplay({ createCanvas: () => makeCanvas(), ...options });
 }
@@ -1325,11 +1528,22 @@ await check('a sprite layer composites over a text layer', () => {
 
 group('tile');
 
-/** A 2x1 tile sheet of 4x4 tiles, as image data. */
+/**
+ * Stands in for a tileset image: an 8x4 sheet of two 4x4 tiles, as image data.
+ *
+ * @returns {StubImageData} the 8x4 tile sheet
+ */
 function tileSet() {
   return { width: 8, height: 4, data: new Uint8ClampedArray(8 * 4 * 4) };
 }
 
+/**
+ * Stands in for an app's tile layer, with a canvas factory that records instead
+ * of rasterising.
+ *
+ * @param {object} [options] `TileDisplay` options: `image`, `tileSize`, `cellSize`, offsets
+ * @returns {import('../src/display/tile.js').TileDisplay} the layer, off-screen until installed
+ */
 function tileDisplay(options = {}) {
   return new TileDisplay({ createCanvas: () => makeCanvas(), ...options });
 }
