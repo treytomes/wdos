@@ -83,10 +83,21 @@ export function createPage({
     dispose,
   };
 
+  /**
+   * A viewport dimension in whole CSS pixels. Zero is a real size — a hidden
+   * tab or a minimised window reports 0 — and the display system skips the
+   * paint for it instead of pretending the page is 1x1.
+   */
+  function dimension(value) {
+    const size = Number(value);
+    if (!Number.isFinite(size) || size <= 0) return 0;
+    return Math.round(size);
+  }
+
   function measure() {
     const viewport = win.visualViewport;
-    const width = Math.max(1, Math.round(viewport ? viewport.width : win.innerWidth || 1));
-    const height = Math.max(1, Math.round(viewport ? viewport.height : win.innerHeight || 1));
+    const width = dimension(viewport ? viewport.width : win.innerWidth);
+    const height = dimension(viewport ? viewport.height : win.innerHeight);
     const raw = Number.isFinite(win.devicePixelRatio) ? win.devicePixelRatio : 1;
     const dpr = Math.min(maxDpr, Math.max(1, Math.round(raw * 100) / 100));
     return { width, height, dpr };

@@ -112,9 +112,19 @@ export function createDisplaySystem({
   let busy = false;
 
   function render() {
+    const { width, height, dpr } = page;
+
+    if (width === 0 || height === 0) {
+      // A zero-sized page (hidden tab, minimised window) has nothing to draw.
+      // Clearing the dirty flags lets the loop sleep; the next resize lays
+      // every layer out again and marks it dirty.
+      manager.clearDirty();
+      frameStats.lastFrameMs = 0;
+      return;
+    }
+
     const started = clock();
     const ctx = page.context;
-    const { width, height, dpr } = page;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.globalAlpha = 1;
