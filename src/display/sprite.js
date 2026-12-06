@@ -45,6 +45,12 @@ import { Display, displayMode } from './display.js';
  */
 
 /**
+ * An image's pixels, as the tint path reads them: the size and the RGBA bytes.
+ *
+ * @typedef {{ width: number, height: number, data: Uint8ClampedArray }} Pixels
+ */
+
+/**
  * A backing canvas of the given size: in the document when there is one, else
  * off-screen. Tests can pass their own through the `createCanvas` option.
  *
@@ -592,11 +598,13 @@ export class SpriteDisplay extends Display {
    * Read an image's pixels, from its own `data` or from a canvas it draws on.
    *
    * @param {SpriteImage} image - the source image
-   * @returns {SpriteImage | null} its pixels, or null when they cannot be read
+   * @returns {Pixels | null} its pixels, or null when they cannot be read
    */
   _readPixels(image) {
     if (image.data) {
-      return Number.isFinite(image.width) && Number.isFinite(image.height) ? image : null;
+      return Number.isFinite(image.width) && Number.isFinite(image.height)
+        ? /** @type {Pixels} */ (image)
+        : null;
     }
     if (typeof image.getContext === 'function') {
       const width = image.width;

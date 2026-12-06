@@ -65,20 +65,37 @@ await check('page / the console registers the offline shell', async () => {
 
 /* ------------------------------------------------------------ the manifest */
 
+/**
+ * The fields of `public/manifest.webmanifest` these checks read.
+ *
+ * @typedef {object} Manifest
+ * @property {string} name
+ * @property {string} short_name
+ * @property {string} [description]
+ * @property {string} start_url
+ * @property {string} scope
+ * @property {string} display
+ * @property {string} theme_color
+ * @property {string} background_color
+ * @property {{ src: string, sizes: string, type: string, purpose?: string }[]} icons
+ */
+
+/** @type {Manifest | null} */
 let manifest = null;
 
 await check('manifest / the web app manifest is installable', async () => {
-  manifest = JSON.parse(await read('public/manifest.webmanifest'));
+  const parsed = JSON.parse(await read('public/manifest.webmanifest'));
+  manifest = parsed;
 
-  assert.equal(manifest.name, 'wdos');
-  assert.equal(manifest.short_name, 'wdos');
-  assert.ok(manifest.description?.length > 0, 'a description is present');
-  assert.equal(manifest.start_url, './', 'start_url is relative to the manifest');
-  assert.equal(manifest.scope, './', 'scope covers the whole app');
-  assert.equal(manifest.display, 'standalone', 'it opens without browser chrome');
-  assert.equal(manifest.theme_color, '#000000');
-  assert.equal(manifest.background_color, '#000000');
-  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length > 0, 'icons are declared');
+  assert.equal(parsed.name, 'wdos');
+  assert.equal(parsed.short_name, 'wdos');
+  assert.ok(parsed.description?.length > 0, 'a description is present');
+  assert.equal(parsed.start_url, './', 'start_url is relative to the manifest');
+  assert.equal(parsed.scope, './', 'scope covers the whole app');
+  assert.equal(parsed.display, 'standalone', 'it opens without browser chrome');
+  assert.equal(parsed.theme_color, '#000000');
+  assert.equal(parsed.background_color, '#000000');
+  assert.ok(Array.isArray(parsed.icons) && parsed.icons.length > 0, 'icons are declared');
 });
 
 await check('manifest / every declared icon is a PNG of the size it claims', async () => {

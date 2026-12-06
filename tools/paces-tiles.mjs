@@ -59,6 +59,7 @@ async function check(name, fn) {
  * @returns {RecordingContext} the stub context
  */
 function makeContext() {
+  /** @type {RecordingContext} */
   const context = {
     imageSmoothingEnabled: true,
     draws: [],

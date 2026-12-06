@@ -410,7 +410,7 @@ function makeScheduler({ width = 800, height = 600, dpr = 1, viewport = null } =
     return {
       add(type, listener) {
         if (!listeners.has(type)) listeners.set(type, new Set());
-        listeners.get(type).add(listener);
+        listeners.get(type)?.add(listener);
       },
       remove(type, listener) {
         listeners.get(type)?.delete(listener);
@@ -661,6 +661,17 @@ await check('sprites keep their world coordinates when the page resizes', () => 
 
 /* -------------------------------------------------------------- zoom / DPR */
 
+/**
+ * The text layer of a system `makeSystem()` builds: its stack always installs
+ * one on slot 3, so the loop's `text` is never null here.
+ *
+ * @param {import('../src/display/index.js').DisplaySystem} system
+ * @returns {import('../src/display/text.js').TextDisplay}
+ */
+function textOf(system) {
+  return /** @type {import('../src/display/text.js').TextDisplay} */ (system.text);
+}
+
 await check('browser zoom and DPR changes re-layout exactly once', () => {
   const scheduler = makeScheduler({
     width: 800,
@@ -669,7 +680,7 @@ await check('browser zoom and DPR changes re-layout exactly once', () => {
     viewport: { width: 800, height: 600 },
   });
   const system = makeSystem(scheduler);
-  system.text.print('A');
+  textOf(system).print('A');
   system.start();
 
   // Count re-layouts, so "exactly once" is measured rather than assumed.
@@ -702,8 +713,8 @@ await check('browser zoom and DPR changes re-layout exactly once', () => {
   assert.equal(system.page.dpr, 1.25);
   assert.equal(canvas.width, 800, 'the backing store follows the zoomed size');
   assert.equal(canvas.height, 600);
-  assert.equal(system.text.cols, 80, 'the grid follows the zoomed CSS width');
-  assert.equal(system.text.rows, 40);
+  assert.equal(textOf(system).cols, 80, 'the grid follows the zoomed CSS width');
+  assert.equal(textOf(system).rows, 40);
 
   scheduler.runFrame();
   assert.equal(layouts, 1, 'painting does not re-layout again');
@@ -760,7 +771,7 @@ await check('a zero-sized page paints nothing and never divides by zero', () => 
   assert.equal(system.overBudgetFrames, 0);
   assert.equal(system.asleep, true, 'the loop clears its dirty flags and sleeps');
 
-  const text = system.text;
+  const text = textOf(system);
   assert.equal(text.cols, 1, 'the grid stays at least one cell wide');
   assert.equal(text.rows, 1, 'and one row tall');
   const gfx = /** @type {PixelDisplay} */ (system.display(2));
@@ -820,8 +831,8 @@ await check('orientation flips and the on-screen keyboard follow the visual view
 
   assert.equal(system.page.width, 400);
   assert.equal(system.page.height, 800);
-  assert.equal(system.text.cols, 50, 'the text grid turns with the page');
-  assert.equal(system.text.rows, 66);
+  assert.equal(textOf(system).cols, 50, 'the text grid turns with the page');
+  assert.equal(textOf(system).rows, 66);
   assert.equal(canvas.width, 400);
   assert.equal(canvas.height, 800);
   assert.equal(layouts, 1);
@@ -834,7 +845,7 @@ await check('orientation flips and the on-screen keyboard follow the visual view
 
   assert.equal(system.page.height, 400, 'the visual viewport wins over innerHeight');
   assert.equal(canvas.height, 400);
-  assert.equal(system.text.rows, 33, 'the grid follows the visible height');
+  assert.equal(textOf(system).rows, 33, 'the grid follows the visible height');
   assert.equal(layouts, 2);
   scheduler.runFrame();
 

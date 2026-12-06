@@ -42,19 +42,33 @@ import {
 
 group('pixel');
 
+/**
+ * The colour at a cell, for checks that write and then read inside the buffer.
+ * `PixelDisplay#pixel` returns null outside it, which the null-check below
+ * exercises on purpose.
+ *
+ * @param {PixelDisplay} layer
+ * @param {number} x
+ * @param {number} y
+ * @returns {import('../src/display/color.js').Color}
+ */
+function shadeAt(layer, x, y) {
+  return /** @type {import('../src/display/color.js').Color} */ (layer.pixel(x, y));
+}
+
 await check('the buffer follows the page and pixels round-trip', () => {
   const pixel = new PixelDisplay();
   pixel.layout(pageOf(32, 20));
   assert.equal(pixel.width, 32);
   assert.equal(pixel.height, 20);
-  assert.equal(pixel.pixel(0, 0).a, 0, 'a fresh buffer is transparent');
+  assert.equal(shadeAt(pixel, 0, 0).a, 0, 'a fresh buffer is transparent');
 
   pixel.setPixel(3, 4, color.red);
-  assert.deepEqual({ ...pixel.pixel(3, 4) }, { ...color.red });
+  assert.deepEqual({ ...shadeAt(pixel, 3, 4) }, { ...color.red });
 
-  assert.equal(pixel.pixel(32, 0), null, 'reads outside the buffer are null');
+  assert.equal(shadeAt(pixel, 32, 0), null, 'reads outside the buffer are null');
   pixel.setPixel(-1, 0, color.red);
-  assert.equal(pixel.pixel(-1, 0), null, 'writes outside the buffer are ignored');
+  assert.equal(shadeAt(pixel, -1, 0), null, 'writes outside the buffer are ignored');
   // @ts-expect-error deliberately passing a colour name, to check the guard
   assert.throws(() => pixel.setPixel(0, 0, 'red'), TypeError);
 });
@@ -65,14 +79,14 @@ await check('alpha blending is source-over', () => {
   pixel.clear(color.black);
 
   pixel.setPixel(0, 0, rgba(255, 0, 0, 128));
-  const blended = pixel.pixel(0, 0);
+  const blended = shadeAt(pixel, 0, 0);
   assert.ok(Math.abs(blended.r - 128) <= 1, `red channel ${blended.r} is about half`);
   assert.equal(blended.g, 0);
   assert.equal(blended.b, 0);
   assert.equal(blended.a, 255, 'opaque destination stays opaque');
 
   pixel.setPixel(1, 0, color.clear);
-  assert.deepEqual({ ...pixel.pixel(1, 0) }, { ...color.black }, 'alpha 0 leaves the pixel alone');
+  assert.deepEqual({ ...shadeAt(pixel, 1, 0) }, { ...color.black }, 'alpha 0 leaves the pixel alone');
 });
 
 await check('drawLine covers both ends, including diagonals', () => {
@@ -82,12 +96,12 @@ await check('drawLine covers both ends, including diagonals', () => {
 
   pixel.drawLine(0, 0, 9, 0, color.white);
   let lit = 0;
-  for (let x = 0; x < 10; x += 1) if (pixel.pixel(x, 0).a === 255) lit += 1;
+  for (let x = 0; x < 10; x += 1) if (shadeAt(pixel, x, 0).a === 255) lit += 1;
   assert.equal(lit, 10);
 
   pixel.clear(color.clear);
   pixel.drawLine(9, 9, 0, 0, color.white);
-  for (let i = 0; i < 10; i += 1) assert.equal(pixel.pixel(i, i).a, 255);
+  for (let i = 0; i < 10; i += 1) assert.equal(shadeAt(pixel, i, i).a, 255);
 });
 
 await check('drawRect is an outline, fillRect fills', () => {
@@ -96,14 +110,14 @@ await check('drawRect is an outline, fillRect fills', () => {
   pixel.clear(color.clear);
 
   pixel.drawRect(2, 2, 7, 7, color.white);
-  assert.equal(pixel.pixel(2, 2).a, 255, 'corner');
-  assert.equal(pixel.pixel(7, 7).a, 255, 'opposite corner (reversed corners allowed)');
-  assert.equal(pixel.pixel(5, 2).a, 255, 'top edge');
-  assert.equal(pixel.pixel(5, 5).a, 0, 'outline leaves the middle empty');
+  assert.equal(shadeAt(pixel, 2, 2).a, 255, 'corner');
+  assert.equal(shadeAt(pixel, 7, 7).a, 255, 'opposite corner (reversed corners allowed)');
+  assert.equal(shadeAt(pixel, 5, 2).a, 255, 'top edge');
+  assert.equal(shadeAt(pixel, 5, 5).a, 0, 'outline leaves the middle empty');
 
   pixel.fillRect(7, 7, 2, 2, color.white);
-  assert.equal(pixel.pixel(5, 5).a, 255);
-  assert.equal(pixel.pixel(1, 1).a, 0, 'and nothing outside the rectangle');
+  assert.equal(shadeAt(pixel, 5, 5).a, 255);
+  assert.equal(shadeAt(pixel, 1, 1).a, 0, 'and nothing outside the rectangle');
 });
 
 await check('drawPoly outlines and fillPoly fills', () => {
@@ -113,14 +127,14 @@ await check('drawPoly outlines and fillPoly fills', () => {
 
   pixel.clear(color.clear);
   pixel.drawPoly(triangle, color.white);
-  assert.equal(pixel.pixel(1, 1).a, 255);
-  assert.equal(pixel.pixel(8, 1).a, 255);
-  assert.equal(pixel.pixel(4, 4).a, 0, 'outline only');
+  assert.equal(shadeAt(pixel, 1, 1).a, 255);
+  assert.equal(shadeAt(pixel, 8, 1).a, 255);
+  assert.equal(shadeAt(pixel, 4, 4).a, 0, 'outline only');
 
   pixel.clear(color.clear);
   pixel.fillPoly(triangle, color.white);
-  assert.equal(pixel.pixel(2, 2).a, 255, 'inside the triangle');
-  assert.equal(pixel.pixel(7, 7).a, 0, 'outside the triangle');
+  assert.equal(shadeAt(pixel, 2, 2).a, 255, 'inside the triangle');
+  assert.equal(shadeAt(pixel, 7, 7).a, 0, 'outside the triangle');
 });
 
 await check('ellipses stay inside their bounding box', () => {
@@ -129,14 +143,14 @@ await check('ellipses stay inside their bounding box', () => {
 
   pixel.clear(color.clear);
   pixel.fillEllipse(2, 2, 17, 17, color.white);
-  assert.equal(pixel.pixel(9, 9).a, 255, 'centre is filled');
-  assert.equal(pixel.pixel(2, 2).a, 0, 'corners stay empty');
-  assert.equal(pixel.pixel(10, 2).a, 255, 'top of the ellipse');
+  assert.equal(shadeAt(pixel, 9, 9).a, 255, 'centre is filled');
+  assert.equal(shadeAt(pixel, 2, 2).a, 0, 'corners stay empty');
+  assert.equal(shadeAt(pixel, 10, 2).a, 255, 'top of the ellipse');
 
   pixel.clear(color.clear);
   pixel.drawEllipse(2, 2, 17, 17, color.white);
-  assert.equal(pixel.pixel(9, 2).a, 255, 'outline touches the top');
-  assert.equal(pixel.pixel(9, 9).a, 0, 'centre stays empty');
+  assert.equal(shadeAt(pixel, 9, 2).a, 255, 'outline touches the top');
+  assert.equal(shadeAt(pixel, 9, 9).a, 0, 'centre stays empty');
 });
 
 await check('drawImage samples nearest-neighbour and scales', () => {
@@ -154,10 +168,10 @@ await check('drawImage samples nearest-neighbour and scales', () => {
   };
 
   pixel.drawImage(source, 0, 0, 4, 4);
-  assert.deepEqual({ ...pixel.pixel(0, 0) }, { ...rgba(255, 0, 0) });
-  assert.deepEqual({ ...pixel.pixel(1, 0) }, { ...rgba(255, 0, 0) }, 'scaled up, not filtered');
-  assert.deepEqual({ ...pixel.pixel(2, 0) }, { ...rgba(0, 255, 0) });
-  assert.deepEqual({ ...pixel.pixel(3, 3) }, { ...color.white });
+  assert.deepEqual({ ...shadeAt(pixel, 0, 0) }, { ...rgba(255, 0, 0) });
+  assert.deepEqual({ ...shadeAt(pixel, 1, 0) }, { ...rgba(255, 0, 0) }, 'scaled up, not filtered');
+  assert.deepEqual({ ...shadeAt(pixel, 2, 0) }, { ...rgba(0, 255, 0) });
+  assert.deepEqual({ ...shadeAt(pixel, 3, 3) }, { ...color.white });
 });
 
 await check('scrollX and scrollY move the image and clear the gap', () => {
@@ -167,15 +181,15 @@ await check('scrollX and scrollY move the image and clear the gap', () => {
   pixel.setPixel(1, 2, color.white);
 
   pixel.scrollX(1);
-  assert.equal(pixel.pixel(2, 2).a, 255, 'moved right');
-  assert.equal(pixel.pixel(1, 2).a, 0, 'old pixel cleared');
+  assert.equal(shadeAt(pixel, 2, 2).a, 255, 'moved right');
+  assert.equal(shadeAt(pixel, 1, 2).a, 0, 'old pixel cleared');
 
   pixel.scrollY(2);
-  assert.equal(pixel.pixel(2, 4).a, 255, 'moved down');
-  assert.equal(pixel.pixel(2, 2).a, 0, 'old row cleared');
+  assert.equal(shadeAt(pixel, 2, 4).a, 255, 'moved down');
+  assert.equal(shadeAt(pixel, 2, 2).a, 0, 'old row cleared');
 
   pixel.scrollY(-2);
-  assert.equal(pixel.pixel(2, 2).a, 255, 'and back up');
+  assert.equal(shadeAt(pixel, 2, 2).a, 255, 'and back up');
 });
 
 await check('clear fills, resizes, and layout follows the page', () => {
@@ -183,18 +197,19 @@ await check('clear fills, resizes, and layout follows the page', () => {
   pixel.layout(pageOf(8, 6));
 
   pixel.clear(color.blue);
-  assert.deepEqual({ ...pixel.pixel(0, 0) }, { ...color.blue });
+  assert.deepEqual({ ...shadeAt(pixel, 0, 0) }, { ...color.blue });
 
   pixel.setPixel(1, 1, color.red);
   pixel.layout(pageOf(12, 9));
   assert.equal(pixel.width, 12);
   assert.equal(pixel.height, 9);
-  assert.deepEqual({ ...pixel.pixel(1, 1) }, { ...color.red }, 'resizing keeps the overlap');
+  assert.deepEqual({ ...shadeAt(pixel, 1, 1) }, { ...color.red }, 'resizing keeps the overlap');
 
   pixel.clear(4, 3);
   assert.equal(pixel.width, 4);
   assert.equal(pixel.height, 3);
-  assert.equal(pixel.pixel(5, 5), null);
+
+  assert.equal(shadeAt(pixel, 5, 5), null);
 });
 
 await check('render presents through a buffer-sized surface and scales to the page', () => {
@@ -676,7 +691,7 @@ await check('a translucent pixel layer draws over the text layer', () => {
   assert.equal(context.draws.length, 2, 'the glyph and then the pixel layer');
   assert.equal(draws(context)[0].image, ATLAS.image, 'the text layer is the first draw');
   assert.deepEqual(context.draws[1].slice(-4), [0, 0, 64, 36], 'the pixel layer covers the page');
-  assert.equal(pixel.pixel(0, 0).a, 128, 'the overlay keeps its alpha for compositing');
+  assert.equal(shadeAt(pixel, 0, 0).a, 128, 'the overlay keeps its alpha for compositing');
 });
 
 /* ---------------------------------------------------------------- frames */

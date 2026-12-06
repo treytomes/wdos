@@ -38,7 +38,9 @@ const GLYPH_COUNT = COLUMNS * ROWS;
  */
 function parseBdf(text) {
   const glyphs = new Map();
+  /** @type {number | null} */
   let encoding = null;
+  /** @type {string[] | null} */
   let bitmap = null;
 
   for (const rawLine of text.split(/\r?\n/)) {

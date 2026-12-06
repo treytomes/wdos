@@ -81,7 +81,7 @@ function isInputChar(char) {
  * @returns {number} a code the grid can store, 0x00-0xFF
  */
 function glyphCode(char) {
-  const code = char.codePointAt(0);
+  const code = char.codePointAt(0) ?? 0;
   return code > LAST_GLYPH ? QUESTION_MARK : code;
 }
 
@@ -415,6 +415,7 @@ export class TextDisplay extends Display {
 
     const limit = capacity - promptText.length;
     const initial = [...String(value)].filter(isInputChar).slice(0, limit);
+    /** @type {InputState} */
     const state = {
       target,
       prompt: promptText,
@@ -529,7 +530,7 @@ export class TextDisplay extends Display {
    */
   print(value = '') {
     for (const char of String(value)) {
-      const code = char.codePointAt(0);
+      const code = char.codePointAt(0) ?? 0;
       if (code === NEWLINE) {
         this._column = 0;
         this._newline();
@@ -935,7 +936,7 @@ export class TextDisplay extends Display {
   _finishInput(state, result, { newline = true } = {}) {
     if (this._input !== state) return;
     this._input = null;
-    state.target.removeEventListener?.('keydown', state.listener);
+    if (state.listener) state.target.removeEventListener?.('keydown', state.listener);
     this._cursorVisible = state.wasVisible;
 
     if (newline) {
@@ -953,7 +954,7 @@ export class TextDisplay extends Display {
     }
 
     this.markDirty();
-    state.resolve(result);
+    state.resolve?.(result);
   }
 
   /**

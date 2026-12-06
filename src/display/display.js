@@ -85,8 +85,7 @@ export class Display {
    * @throws {Error} when the display is not installed
    */
   set mode(value) {
-    this.requireAttached('change mode');
-    this._manager.setMode(this._index, value);
+    this.requireAttached('change mode').setMode(this._index, value);
   }
 
   /** @returns {number} the slot this display is installed in, or -1 */
@@ -208,12 +207,14 @@ export class Display {
    * Throw unless the display is installed, naming the attempted action.
    *
    * @param {string} action what the caller was trying to do, e.g. "change mode"
+   * @returns {import('./manager.js').DisplayManager} the owning manager
    * @throws {Error} when the display is not installed
    */
   requireAttached(action) {
-    if (!this.attached) {
+    if (!this._manager || this._index < 0) {
       throw new Error(`cannot ${action} on a display that is not installed`);
     }
+    return this._manager;
   }
 
   /**

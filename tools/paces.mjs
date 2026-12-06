@@ -675,6 +675,17 @@ function makeSystem(scheduler) {
   });
 }
 
+/**
+ * The text layer of a system `makeSystem()` builds: its stack always installs
+ * one on slot 3, so the loop's `text` is never null here.
+ *
+ * @param {import('../src/display/index.js').DisplaySystem} system
+ * @returns {import('../src/display/text.js').TextDisplay}
+ */
+function textOf(system) {
+  return /** @type {import('../src/display/text.js').TextDisplay} */ (system.text);
+}
+
 await check('the loop sleeps once it has drawn and wakes on the next change', () => {
   const scheduler = makeScheduler();
   const system = makeSystem(scheduler);
@@ -684,7 +695,7 @@ await check('the loop sleeps once it has drawn and wakes on the next change', ()
   assert.equal(scheduler.pendingTimers(), 0);
   assert.equal(system.asleep, true, 'nothing dirty, nothing animating: no callbacks pending');
 
-  system.text.print('x');
+  textOf(system).print('x');
   assert.equal(scheduler.pendingFrames(), 1, 'a layer change wakes the loop');
   assert.equal(system.asleep, false);
 
@@ -692,7 +703,7 @@ await check('the loop sleeps once it has drawn and wakes on the next change', ()
   assert.equal(system.asleep, true, 'and it sleeps again after drawing');
 
   system.stop();
-  system.text.print('y');
+  textOf(system).print('y');
   assert.equal(scheduler.pendingFrames(), 0, 'a stopped loop never wakes');
   system.dispose();
 });
@@ -700,7 +711,7 @@ await check('the loop sleeps once it has drawn and wakes on the next change', ()
 await check('a blinking cursor sleeps until the next phase flip', () => {
   const scheduler = makeScheduler();
   const system = makeSystem(scheduler);
-  const text = system.text;
+  const text = textOf(system);
 
   let draws = 0;
   const originalRender = text.render;
@@ -734,12 +745,12 @@ await check('a resize wakes the sleeping loop and re-lays the grid', () => {
   const system = makeSystem(scheduler);
 
   system.start();
-  assert.equal(system.text.cols, 40);
+  assert.equal(textOf(system).cols, 40);
   assert.equal(system.asleep, true);
 
   scheduler.win.innerWidth = 400;
   scheduler.fire('resize');
-  assert.equal(system.text.cols, 50, 'the grid follows the new width');
+  assert.equal(textOf(system).cols, 50, 'the grid follows the new width');
   assert.equal(scheduler.pendingFrames(), 1, 'the redraw is queued');
 
   scheduler.runFrame();
@@ -765,7 +776,7 @@ await check('a canvas resize wakes the loop without any window event', () => {
   try {
     const system = makeSystem(scheduler);
     system.start();
-    assert.equal(system.text.cols, 40);
+    assert.equal(textOf(system).cols, 40);
     assert.equal(system.asleep, true);
     assert.equal(observers.length, 1, 'the page observes its canvas');
 
@@ -773,7 +784,7 @@ await check('a canvas resize wakes the loop without any window event', () => {
     scheduler.win.innerWidth = 480;
     for (const notify of observers) notify([{ target: system.page.canvas }]);
 
-    assert.equal(system.text.cols, 60, 'the grid follows the canvas resize');
+    assert.equal(textOf(system).cols, 60, 'the grid follows the canvas resize');
     assert.equal(scheduler.pendingFrames(), 1, 'and the redraw is queued');
 
     scheduler.runFrame();

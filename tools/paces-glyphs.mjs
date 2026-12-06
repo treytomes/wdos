@@ -92,6 +92,7 @@ async function check(name, fn) {
  * @returns {RecordedContext} the context, with `fills` and `draws` empty
  */
 function makeContext() {
+  /** @type {RecordedContext} */
   const context = {
     fillStyle: '',
     fills: [],
@@ -99,8 +100,9 @@ function makeContext() {
     fillRect(...args) {
       context.fills.push([context.fillStyle, ...args]);
     },
-    drawImage(...args) {
-      context.draws.push(args);
+    /** @param {DrawCall} call one glyph blit */
+    drawImage(...call) {
+      context.draws.push(call);
     },
   };
   return context;
@@ -154,7 +156,9 @@ async function readFontText() {
  */
 function parseBdf(text) {
   const glyphs = new Map();
+  /** @type {number | null} */
   let encoding = null;
+  /** @type {string[] | null} */
   let bitmap = null;
 
   for (const rawLine of text.split(/\r?\n/)) {

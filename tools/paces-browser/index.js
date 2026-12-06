@@ -22,8 +22,7 @@ import {
   Sprite,
 } from '../../src/display/index.js';
 
-/** @type {HTMLElement} */
-const panel = document.getElementById('results');
+const panel = /** @type {HTMLElement} */ (document.getElementById('results'));
 /** @type {{ name: string, ok: boolean, error?: unknown }[]} */
 const results = [];
 let finished = false;
@@ -117,9 +116,12 @@ function readRegion(x, y, width, height) {
     scratchContext = scratch.getContext('2d', { willReadFrequently: true });
   }
 
-  scratchContext.clearRect(0, 0, scratch.width, scratch.height);
-  scratchContext.drawImage(screen.page.canvas, 0, 0);
-  return scratchContext.getImageData(x, y, width, height);
+  const context = scratchContext;
+  if (!context) throw new Error('no 2D context for the read-back canvas');
+
+  context.clearRect(0, 0, scratch.width, scratch.height);
+  context.drawImage(screen.page.canvas, 0, 0);
+  return context.getImageData(x, y, width, height);
 }
 
 /**
@@ -276,7 +278,9 @@ function makeImage(width, height, paint) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  paint(canvas.getContext('2d'));
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('no 2D context for the fixture canvas');
+  paint(context);
   return canvas;
 }
 

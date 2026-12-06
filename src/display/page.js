@@ -110,6 +110,12 @@ export function createPage({
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) throw new Error('canvas 2D context is unavailable');
 
+  // The aliases carry the guards above into the closures that resize and draw.
+  /** @type {HTMLCanvasElement} */
+  const element = canvas;
+  /** @type {CanvasRenderingContext2D} */
+  const ctx = context;
+
   mountCanvas(canvas, doc);
   context.imageSmoothingEnabled = false;
 
@@ -195,10 +201,10 @@ export function createPage({
     page.height = next.height;
     page.dpr = next.dpr;
 
-    canvas.width = Math.round(next.width * next.dpr);
-    canvas.height = Math.round(next.height * next.dpr);
+    element.width = Math.round(next.width * next.dpr);
+    element.height = Math.round(next.height * next.dpr);
     // Resizing the backing store resets the context state.
-    context.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = false;
 
     for (const listener of listeners) listener(page);
     return true;
@@ -219,6 +225,7 @@ export function createPage({
   viewport?.addEventListener?.('resize', invalidate);
   viewport?.addEventListener?.('scroll', invalidate);
 
+  /** @type {ResizeObserver | null} */
   let observer = null;
   if (typeof ResizeObserver === 'function') {
     observer = new ResizeObserver(invalidate);

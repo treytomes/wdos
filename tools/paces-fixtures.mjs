@@ -191,10 +191,15 @@ export function makeContext() {
     fillStyle: '',
     imageSmoothingEnabled: true,
     globalCompositeOperation: 'source-over',
+    /** @type {Array<[string, ...number[]]>} */
     fills: [],
+    /** @type {unknown[][]} */
     draws: [],
+    /** @type {number[][]} */
     transforms: [],
+    /** @type {unknown[][]} */
     puts: [],
+    /** @type {unknown[][]} */
     calls: [],
     setTransform(...args) {
       context.transforms.push(args);
@@ -221,14 +226,30 @@ export function makeContext() {
       context.draws.push(args);
       context.calls.push(['drawImage']);
     },
-    createImageData(width, height) {
-      return { width, height, data: new Uint8ClampedArray(width * height * 4) };
+    /**
+     * ImageData's two constructors: a blank size, or a copy of some pixels.
+     * Node has no ImageData, so the object is shaped like one and cast.
+     *
+     * @param {number | ImageData} first - width, or the pixels to copy
+     * @param {number} [second] - height, when `first` is a width
+     */
+    createImageData(first, second) {
+      const source = typeof first === 'number' ? { width: first, height: second ?? 1 } : first;
+      return /** @type {ImageData} */ (
+        /** @type {unknown} */ ({
+          width: source.width,
+          height: source.height,
+          data: new Uint8ClampedArray(source.width * source.height * 4),
+        })
+      );
     },
     putImageData(image, x, y) {
       context.puts.push([image, x, y]);
     },
     getImageData(x, y, width, height) {
-      return { width, height, data: new Uint8ClampedArray(width * height * 4) };
+      return /** @type {ImageData} */ (
+        /** @type {unknown} */ ({ width, height, data: new Uint8ClampedArray(width * height * 4) })
+      );
     },
   };
   return /** @type {StubContext & CanvasRenderingContext2D} */ (/** @type {unknown} */ (context));

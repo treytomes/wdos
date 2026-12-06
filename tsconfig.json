@@ -4,6 +4,7 @@
     "checkJs": true,
     "noEmit": true,
     "strict": false,
+    "strictNullChecks": true,
     "target": "ES2022",
     "module": "NodeNext",
     "lib": ["ES2022", "DOM"],

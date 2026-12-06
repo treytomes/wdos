@@ -159,7 +159,9 @@ export class PixelDisplay extends Display {
    * @returns {this} The layer, for chaining.
    */
   clear(...args) {
+    /** @type {number | null} */
     let width = null;
+    /** @type {number | null} */
     let height = null;
     let colour = this._color;
 
@@ -171,7 +173,7 @@ export class PixelDisplay extends Display {
       if (isColor(args[2])) colour = args[2];
     }
 
-    if (width !== null) {
+    if (width !== null && height !== null) {
       if (width !== this._width || height !== this._height) this._resize(width, height);
     }
     if (this._width === 0 || this._height === 0) return this;
