@@ -227,10 +227,12 @@ this layer only decides how those surfaces are composited onto the page.
         only on the three phase flips, and a steady cursor redraws not at all;
   - [x] idle loop: no pending callbacks when nothing is dirty or animating, one
         timer per blink flip while the cursor blinks, and a wake on print or resize.
-- [x] `npm run paces -- --browser` serves `tools/paces-browser/` and opens it: the same
-      scenarios run visibly against the real display system, with a pass/fail line per
-      check and a summary on the page. `tools/paces-run.mjs` picks the mode; Ctrl+C
-      stops the server.
+- [x] `npm run paces -- --browser` serves `tools/paces-browser/` and opens it: five
+      checks that need a real browser — the atlas over HTTP, each layer mode
+      rasterising, a glyph in its device-pixel cell at the current DPR, the 256 glyphs
+      rasterising distinctly, and real keydown events in the line editor — with a
+      pass/fail line each and a summary. `tools/paces-run.mjs` picks the mode; Ctrl+C
+      stops the server; `--port <n>` pins the port.
 
 ## 10. Documentation and housekeeping
 
