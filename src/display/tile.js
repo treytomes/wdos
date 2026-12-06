@@ -21,6 +21,34 @@
 
 import { Display, displayMode } from './display.js';
 
+/**
+ * A width and height in pixels.
+ *
+ * @typedef {object} Size
+ * @property {number} width - width in pixels
+ * @property {number} height - height in pixels
+ */
+
+/**
+ * Anything usable as a tile set: a canvas, an `ImageData`, or any object
+ * shaped like one.
+ *
+ * @typedef {object} TileImage
+ * @property {number} width - width in pixels
+ * @property {number} height - height in pixels
+ * @property {Uint8ClampedArray} [data] - RGBA pixels; absent on a canvas,
+ *   which draws directly
+ */
+
+/**
+ * A backing canvas of the given size: in the document when there is one, else
+ * off-screen. Tests can pass their own through the `createCanvas` option.
+ *
+ * @param {number} width - backing-store width in pixels
+ * @param {number} height - backing-store height in pixels
+ * @returns {HTMLCanvasElement | OffscreenCanvas | null} the canvas, or null
+ *   when the host has neither kind
+ */
 function defaultCreateCanvas(width, height) {
   if (typeof document !== 'undefined' && document.createElement) {
     const canvas = document.createElement('canvas');
@@ -32,6 +60,13 @@ function defaultCreateCanvas(width, height) {
   return null;
 }
 
+/**
+ * Whether `value` can be used as a tile set: a non-null object with a
+ * positive, finite width and height.
+ *
+ * @param {unknown} value - the candidate tile set
+ * @returns {boolean} true when it has a usable size
+ */
 function isImageLike(value) {
   return (
     value !== null &&
@@ -43,6 +78,17 @@ function isImageLike(value) {
   );
 }
 
+/**
+ * Normalise a size option: a number becomes a square, `{ width, height }`
+ * keeps its own numbers, and a missing value falls back.
+ *
+ * @param {number | Size | null | undefined} value - the option as given
+ * @param {Size | null | undefined} fallback - size for a missing dimension
+ * @param {string} label - name used in error messages
+ * @returns {Size} whole pixels, at least 1
+ * @throws {RangeError} when a given size is not a positive finite number
+ * @throws {TypeError} when the value is neither a number nor a size object
+ */
 function sizeOf(value, fallback, label) {
   if (value === null || value === undefined) return fallback;
   if (typeof value === 'number') {
@@ -61,9 +107,30 @@ function sizeOf(value, fallback, label) {
   throw new TypeError(`${label} must be a number or { width, height }`);
 }
 
+/**
+ * The tile layer: a cell grid painted from a tile set image, with scrolling,
+ * odd-row/odd-column offsets and an optional overlap mode.
+ */
 export class TileDisplay extends Display {
+  /** @type {number} the mode this display answers to */
   static mode = displayMode.tile;
 
+  /**
+   * @param {object} [options] - layer options
+   * @param {TileImage | null} [options.image=null] - the tile set
+   * @param {number | Size} [options.tileSize=16] - tile size in the image
+   * @param {number | Size | null} [options.cellSize=null] - cell size on the
+   *   page; the tile size when omitted
+   * @param {number} [options.oddRowOffset=0] - right shift of odd rows, as a
+   *   fraction of a cell
+   * @param {number} [options.oddColOffset=0] - down shift of odd columns, as a
+   *   fraction of a cell
+   * @param {boolean} [options.overlap=false] - draw tiles at their own size
+   *   instead of stretched into the cell
+   * @param {(width: number, height: number) => (HTMLCanvasElement | OffscreenCanvas | null)} [options.createCanvas=defaultCreateCanvas] - canvas factory for `ImageData` tile sets
+   * @param {object} [options.manager] - the owning manager, set by `create()`
+   * @param {number} [options.index] - the slot index, -1 off-screen
+   */
   constructor({
     image = null,
     tileSize = 16,
@@ -95,11 +162,15 @@ export class TileDisplay extends Display {
     this.overlap = overlap;
   }
 
-  /** The tile set: a canvas or an `ImageData`-like `{ width, height, data }`. */
+  /** @returns {TileImage | null} the tile set image, or null for none */
   get image() {
     return this._image;
   }
 
+  /**
+   * @param {TileImage | null} value - the tile set
+   * @throws {TypeError} when the value is neither null nor image-like
+   */
   set image(value) {
     if (value !== null && !isImageLike(value)) {
       throw new TypeError('tile set must be a canvas or { width, height, data }');
@@ -109,76 +180,110 @@ export class TileDisplay extends Display {
     this.markDirty();
   }
 
-  /** Tile size in the image, in pixels. */
+  /**
+   * Tile size in the image, in pixels.
+   *
+   * @returns {Size} a copy, so mutating it cannot change the layer
+   */
   get tileSize() {
     return { ...this._tile };
   }
 
+  /** @param {number | Size} value - the tile size in pixels */
   set tileSize(value) {
     this._tile = sizeOf(value, this._tile, 'tileSize');
     this._surface = null;
     this.markDirty();
   }
 
+  /** @returns {number} tile width in the image, in pixels */
   get tileWidth() {
     return this._tile.width;
   }
 
+  /** @returns {number} tile height in the image, in pixels */
   get tileHeight() {
     return this._tile.height;
   }
 
-  /** Cell size on the page; defaults to the tile size. */
+  /**
+   * Cell size on the page; defaults to the tile size.
+   *
+   * @returns {Size} a copy, so mutating it cannot change the layer
+   */
   get cellSize() {
     return { ...this._cell };
   }
 
+  /** @param {number | Size} value - the cell size in pixels */
   set cellSize(value) {
     this._cell = sizeOf(value, this._tile, 'cellSize');
     this.markDirty();
   }
 
+  /** @returns {number} cell width on the page, in pixels */
   get cellWidth() {
     return this._cell.width;
   }
 
+  /** @returns {number} cell height on the page, in pixels */
   get cellHeight() {
     return this._cell.height;
   }
 
-  /** Tiles across and down in the tile set image. */
+  /**
+   * Tiles across and down in the tile set image.
+   *
+   * @returns {number} whole tiles across; 0 without a tile set
+   */
   get tilesX() {
     return this._image ? Math.max(1, Math.floor(this._image.width / this.tileWidth)) : 0;
   }
 
+  /** @returns {number} whole tiles down; 0 without a tile set */
   get tilesY() {
     return this._image ? Math.max(1, Math.floor(this._image.height / this.tileHeight)) : 0;
   }
 
-  /** Cells across and down that fit on the page. */
+  /**
+   * Cells across and down that fit on the page.
+   *
+   * @returns {number} whole cells across the page, at least 1
+   */
   get cols() {
     return Math.max(1, Math.floor(this._width / this.cellWidth));
   }
 
+  /** @returns {number} whole cells down the page, at least 1 */
   get rows() {
     return Math.max(1, Math.floor(this._height / this.cellHeight));
   }
 
-  /** Horizontal shift of odd rows, as a fraction of a cell. */
+  /**
+   * Horizontal shift of odd rows, as a fraction of a cell.
+   *
+   * @returns {number} the shift, 0.5 being half a cell right
+   */
   get oddRowOffset() {
     return this._oddRowOffset;
   }
 
+  /** @param {number} value - shift as a fraction of a cell width */
   set oddRowOffset(value) {
     this._oddRowOffset = finite(value, 'oddRowOffset');
     this.markDirty();
   }
 
-  /** Vertical shift of odd columns, as a fraction of a cell. */
+  /**
+   * Vertical shift of odd columns, as a fraction of a cell.
+   *
+   * @returns {number} the shift, 0.5 being half a cell down
+   */
   get oddColOffset() {
     return this._oddColOffset;
   }
 
+  /** @param {number} value - shift as a fraction of a cell height */
   set oddColOffset(value) {
     this._oddColOffset = finite(value, 'oddColOffset');
     this.markDirty();
@@ -187,37 +292,56 @@ export class TileDisplay extends Display {
   /**
    * When true, tiles are drawn at their own size instead of their cell's, so a
    * tile larger than its cell overlaps its neighbours.
+   *
+   * @returns {boolean} whether overlapping cells are drawn at tile size
    */
   get overlap() {
     return this._overlap;
   }
 
+  /** @param {boolean} value - true to draw tiles at their own size */
   set overlap(value) {
     this._overlap = Boolean(value);
     this.markDirty();
   }
 
-  /** Cells drawn by the last render. */
+  /** @returns {number} cells drawn by the last render */
   get drawn() {
     return this._drawn;
   }
 
-  /** Cells skipped by the last render because they were off the page. */
+  /** @returns {number} cells the last render culled as off the page */
   get culled() {
     return this._culled;
   }
 
+  /** @param {import('./page.js').Page} page - the page to size the grid to */
   layout(page) {
     this._width = page.width;
     this._height = page.height;
     this.markDirty();
   }
 
-  /** The tile index in a cell, or null when the cell is empty. */
+  /**
+   * The tile index in a cell, or null when the cell is empty.
+   *
+   * @param {number} x - cell column
+   * @param {number} y - cell row
+   * @returns {number | null} the tile index, or null for an empty cell
+   */
   cell(x, y) {
     return this._cells.get(key(x, y)) ?? null;
   }
 
+  /**
+   * Put a tile in a cell inside the visible grid.
+   *
+   * @param {number} x - cell column, 0 to `cols - 1`
+   * @param {number} y - cell row, 0 to `rows - 1`
+   * @param {number} index - tile index in the tile set
+   * @returns {TileDisplay} this layer, for chaining
+   * @throws {RangeError} when the cell is off the page or the index is negative
+   */
   setCell(x, y, index) {
     const cx = integer(x, 'cell x');
     const cy = integer(y, 'cell y');
@@ -231,19 +355,35 @@ export class TileDisplay extends Display {
     return this;
   }
 
-  /** Alias for `setCell`, named after the Mini Micro method. */
+  /**
+   * Alias for `setCell`, named after the Mini Micro method.
+   *
+   * @param {number} x - cell column
+   * @param {number} y - cell row
+   * @param {number} index - tile index in the tile set
+   * @returns {TileDisplay} this layer, for chaining
+   */
   setCellTileIndex(x, y, index) {
     return this.setCell(x, y, index);
   }
 
-  /** Empty every cell. */
+  /**
+   * Empty every cell.
+   *
+   * @returns {TileDisplay} this layer, for chaining
+   */
   clear() {
     this._cells.clear();
     this.markDirty();
     return this;
   }
 
-  /** Move the cells right (positive) or left (negative), clearing the gap. */
+  /**
+   * Move the cells right (positive) or left (negative), clearing the gap.
+   *
+   * @param {number} dx - columns to shift by; rounded to a whole number
+   * @returns {TileDisplay} this layer, for chaining
+   */
   scrollX(dx) {
     const shift = Math.round(Number(dx)) || 0;
     if (shift === 0) return this;
@@ -259,7 +399,12 @@ export class TileDisplay extends Display {
     return this;
   }
 
-  /** Move the cells down (positive) or up (negative), clearing the gap. */
+  /**
+   * Move the cells down (positive) or up (negative), clearing the gap.
+   *
+   * @param {number} dy - rows to shift by; rounded to a whole number
+   * @returns {TileDisplay} this layer, for chaining
+   */
   scrollY(dy) {
     const shift = Math.round(Number(dy)) || 0;
     if (shift === 0) return this;
@@ -275,6 +420,13 @@ export class TileDisplay extends Display {
     return this;
   }
 
+  /**
+   * Draw every non-empty cell that intersects the page, row-major when tiles
+   * may overlap.
+   *
+   * @param {CanvasRenderingContext2D} ctx - context already scaled to CSS pixels
+   * @param {import('./page.js').Page} page - the page being painted
+   */
   render(ctx, page) {
     this._drawn = 0;
     this._culled = 0;
@@ -335,7 +487,13 @@ export class TileDisplay extends Display {
     ctx.restore();
   }
 
-  /** An `ImageData`-like tile set becomes a canvas once, the first time it draws. */
+  /**
+   * An `ImageData`-like tile set becomes a canvas once, the first time it
+   * draws.
+   *
+   * @returns {TileImage | null} something `drawImage` accepts, or null when
+   *   no canvas could be made
+   */
   _drawableSurface() {
     if (!this._image) return null;
     if (!this._image.data) return this._image;
@@ -365,11 +523,24 @@ export class TileDisplay extends Display {
   }
 }
 
+/**
+ * The map key for a cell. Coordinates are integers, so a comma join is both
+ * unambiguous and cheap to parse back.
+ *
+ * @param {number} x - cell column
+ * @param {number} y - cell row
+ * @returns {string} the key, `"x,y"`
+ */
 function key(x, y) {
   return `${x},${y}`;
 }
 
-/** The cells sorted top to bottom, then left to right. */
+/**
+ * The cells sorted top to bottom, then left to right.
+ *
+ * @param {Map<string, number>} cells - cell key to tile index
+ * @returns {Array<[string, number]>} the entries in draw order
+ */
 function rowMajor(cells) {
   return [...cells].sort(([a], [b]) => {
     const [ax, ay] = a.split(',').map(Number);
@@ -378,12 +549,28 @@ function rowMajor(cells) {
   });
 }
 
+/**
+ * Coerce to an integer or throw.
+ *
+ * @param {unknown} value - the value as given by the caller
+ * @param {string} label - name used in the error message
+ * @returns {number} the value as an integer
+ * @throws {RangeError} when it is not an integer
+ */
 function integer(value, label) {
   const number = Number(value);
   if (!Number.isInteger(number)) throw new RangeError(`${label} must be an integer`);
   return number;
 }
 
+/**
+ * Coerce to a finite number or throw.
+ *
+ * @param {unknown} value - the value as given by the caller
+ * @param {string} label - name used in the error message
+ * @returns {number} the value as a number
+ * @throws {RangeError} when it is not finite
+ */
 function finite(value, label) {
   const number = Number(value);
   if (!Number.isFinite(number)) throw new RangeError(`${label} must be a finite number`);
