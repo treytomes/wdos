@@ -22,6 +22,11 @@ const DESCRIPTOR = JSON.parse(
   await readFile(new URL('cp437-8x12.atlas.json', FONT_DIR), 'utf8'),
 );
 
+/**
+ * The atlas the fake canvas draws from: the committed descriptor's metrics, a
+ * placeholder image, so these checks never need a decoder.
+ * @type {Omit<import('../src/display/font-atlas.js').FontAtlas, 'pixelsSha256'>}
+ */
 const ATLAS = {
   image: { kind: 'atlas-image' },
   cellWidth: DESCRIPTOR.glyph.width,
@@ -37,8 +42,16 @@ const SPACE = 0x20;
 const NEWLINE = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
 
+/** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} */
 const results = [];
 
+/**
+ * Run one check and record its outcome, so one failure does not hide the rest.
+ *
+ * @param {string} name the check's display name
+ * @param {() => void | Promise<void>} fn the assertions; throws on failure
+ * @returns {Promise<void>} resolves once the outcome is recorded
+ */
 async function check(name, fn) {
   try {
     await fn();
@@ -48,6 +61,33 @@ async function check(name, fn) {
   }
 }
 
+/**
+ * One recorded `drawImage` call: the atlas image first, then
+ * `sx, sy, sw, sh, dx, dy, dw, dh`. A glyph's destination rectangle is
+ * `call.slice(5, 9)`, which is how the draw check reads a cell back and proves
+ * that no two glyphs share one and that every cell stays on the page.
+ *
+ * @typedef {[unknown, number, number, number, number, number, number, number, number]} DrawCall
+ */
+
+/**
+ * A recording 2D context: it keeps every `fillRect` as
+ * `[fillStyle, x, y, width, height]` and every `drawImage` as a `DrawCall`, so
+ * one render pass can be compared with the cells it should have painted.
+ *
+ * @typedef {object} RecordedContext
+ * @property {string} fillStyle the colour the next fill uses
+ * @property {[string, number, number, number, number][]} fills backgrounds, in draw order
+ * @property {DrawCall[]} draws glyph blits, in draw order
+ * @property {(x: number, y: number, width: number, height: number) => void} fillRect record one background
+ * @property {(image: unknown, ...geometry: number[]) => void} drawImage record one glyph blit
+ */
+
+/**
+ * Make a recording context for one render pass.
+ *
+ * @returns {RecordedContext} the context, with `fills` and `draws` empty
+ */
 function makeContext() {
   const context = {
     fillStyle: '',
@@ -63,11 +103,22 @@ function makeContext() {
   return context;
 }
 
+/**
+ * A code point as the two-digit hex the failure messages quote.
+ *
+ * @param {number} code a CP437 code point, 0-255
+ * @returns {string} e.g. `0x0a`
+ */
 function hex(code) {
   return `0x${code.toString(16).padStart(2, '0')}`;
 }
 
-/** Read the vendored BDF, plain or gzipped. */
+/**
+ * Read the vendored BDF, plain or gzipped.
+ *
+ * @returns {Promise<string>} the BDF text
+ * @throws {Error} when neither the gzipped nor the plain font is present
+ */
 async function readFontText() {
   for (const name of ['cp437-8x12.bdf.gz', 'cp437-8x12.bdf']) {
     try {
@@ -80,7 +131,13 @@ async function readFontText() {
   throw new Error('the vendored cp437-8x12 font is missing');
 }
 
-/** The subset of BDF the atlas generator reads: ENCODING, BITMAP rows, ENDCHAR. */
+/**
+ * The subset of BDF the atlas generator reads: ENCODING, BITMAP rows, ENDCHAR.
+ *
+ * @param {string} text the BDF text
+ * @returns {Map<number, string[]>} each code point's bitmap rows, one hex byte per row
+ * @throws {Error} on a glyph that ends without ENCODING/BITMAP, or a row that is not one hex byte
+ */
 function parseBdf(text) {
   const glyphs = new Map();
   let encoding = null;
@@ -110,7 +167,12 @@ function parseBdf(text) {
   return glyphs;
 }
 
-/** Fill a 16x16 page, one code point per cell. */
+/**
+ * Fill a 16x16 page, one code point per cell, so each glyph can be checked on
+ * its own without the printer's wrapping or scrolling.
+ *
+ * @returns {TextDisplay} the page, with the cursor one cell past the last glyph
+ */
 function sheetOf() {
   const text = new TextDisplay({ atlas: ATLAS });
   text.layout({ width: ATLAS.width, height: ATLAS.height });
@@ -203,6 +265,12 @@ await check('every glyph is drawn 8x12 into its own cell from its own atlas slot
 
 /* -------------------------------------------------------------------- font */
 
+/*
+ * The font check compares bitmaps rather than glyph shapes: each code point's
+ * rows are joined into one hex key, so glyphs that are pixel-identical collide
+ * in `bitmaps`. Exactly one key may repeat — the blank cell that NUL, space and
+ * NBSP share — which is what makes "253 visible bitmaps" a checkable claim.
+ */
 await check('the font holds 256 distinct glyphs, each inside its 8x12 cell', async () => {
   assert.equal(DESCRIPTOR.atlas.columns, 16);
   assert.equal(DESCRIPTOR.atlas.rows, 16);
