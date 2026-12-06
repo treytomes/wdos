@@ -202,12 +202,39 @@ export class DisplayManager {
     this._noteDirty();
   }
 
+  /**
+   * Composite every lit layer, layer 7 first and layer 0 last. Every layer is
+   * given the page transform, its own global alpha, source-over compositing and
+   * smoothing off before it draws, and those are set again for the next layer,
+   * so a layer that leaks state cannot affect the one above it. The context is
+   * left clean for whatever draws after the stack.
+   */
   render(ctx, page) {
+    const dpr = page && Number.isFinite(page.dpr) ? page.dpr : 1;
+    let drew = false;
+
     for (let index = this._slots.length - 1; index >= 0; index -= 1) {
       const slot = this._slots[index];
       if (slot.mode === displayMode.off) continue;
-      slot.display.render(ctx, page);
+
+      const display = slot.display;
+      if (display.alpha <= 0) continue;
+
+      drew = true;
+      if (typeof ctx.setTransform === 'function') ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.globalAlpha = display.alpha;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.imageSmoothingEnabled = false;
+
+      display.render(ctx, page);
     }
+
+    if (!drew) return;
+
+    if (typeof ctx.setTransform === 'function') ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.imageSmoothingEnabled = false;
   }
 
   clearDirty() {
