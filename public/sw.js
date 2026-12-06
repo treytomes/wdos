@@ -11,11 +11,14 @@
  * cache-first, because the modules and the atlas are content that only changes
  * with a deployment.
  *
- * Bump VERSION when the shell changes; the activate step drops every other
- * cache, so an old shell cannot survive a version bump.
+ * The cache name carries a version derived from the precached files themselves:
+ * `npm run shell` hashes them into VERSION, and the installed-app paces fail if
+ * a precached file changes without it moving. The activate step drops every
+ * other cache, so a deployment's new shell can never be served from an old one.
  */
 
-const VERSION = 'v1';
+/** The shell's content hash, written by `npm run shell`; never edited by hand. */
+const VERSION = 'd2917370dac6';
 const CACHE = `wdos-${VERSION}`;
 
 /** The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs. */

@@ -8,6 +8,7 @@
     "start": "node src/index.js",
     "atlas": "node tools/make-font-atlas.mjs",
     "icons": "node tools/make-icons.mjs",
+    "shell": "node tools/shell-version.mjs",
     "site": "node tools/build-site.mjs",
     "paces": "node tools/paces-run.mjs"
   },
