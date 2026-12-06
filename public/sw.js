@@ -62,7 +62,6 @@ self.addEventListener('activate', (event) => {
     (async () => {
       const names = await caches.keys();
       await Promise.all(names.filter((name) => name !== CACHE).map((name) => caches.delete(name)));
-      await self.skipWaiting?.();
       await self.clients.claim();
     })(),
   );
