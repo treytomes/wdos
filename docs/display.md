@@ -229,5 +229,6 @@ matches the vendored BDF. `npm run site` assembles `dist/` for a local static
 server, and CI runs all three before publishing to Pages. `npm run paces -- --browser`
 serves `tools/paces-browser/` instead and opens it: the checks there need a real
 canvas and keyboard, covering the atlas fetch, per-mode raster output, device-pixel
-alignment, distinct glyph rasters and real key events. Ctrl+C stops the server, and
-`--port <n>` pins its port.
+alignment, distinct glyph rasters with their box-drawing joins and blocks tiling
+seamlessly, and real key events. Ctrl+C stops the server, and `--port <n>` pins its
+port.
