@@ -24,6 +24,7 @@ import { Display, displayMode } from './display.js';
  * @property {number} height - height in pixels
  * @property {Uint8ClampedArray} [data] - RGBA pixels, one byte per channel;
  *   absent on a canvas, which draws directly
+ * @property {Function} [getContext] - present on a canvas, so its pixels can be read
  */
 
 /**
@@ -61,16 +62,16 @@ function defaultCreateCanvas(width, height) {
  * width and height. A canvas and an `ImageData` both qualify.
  *
  * @param {unknown} value - the candidate image
- * @returns {boolean} true when it has a usable size
+ * @returns {value is SpriteImage} true when it has a usable size
  */
 function isImageLike(value) {
+  if (value === null || typeof value !== 'object') return false;
+  const image = /** @type {SpriteImage} */ (value);
   return (
-    value !== null &&
-    typeof value === 'object' &&
-    Number.isFinite(value.width) &&
-    Number.isFinite(value.height) &&
-    value.width > 0 &&
-    value.height > 0
+    Number.isFinite(image.width) &&
+    Number.isFinite(image.height) &&
+    image.width > 0 &&
+    image.height > 0
   );
 }
 
@@ -330,7 +331,7 @@ export class SpriteDisplay extends Display {
    * @param {(width: number, height: number) => (HTMLCanvasElement | OffscreenCanvas | null)} [options.createCanvas=defaultCreateCanvas] - canvas factory for `ImageData` images
    * @param {boolean} [options.sortByY=false] - draw sprites further down the
    *   page last, so they overlap the ones above them
-   * @param {object} [options.manager] - the owning manager, set by `create()`
+   * @param {import('./manager.js').DisplayManager} [options.manager] - the owning manager, set by `create()`
    * @param {number} [options.index] - the slot index, -1 off-screen
    */
   constructor({ createCanvas = defaultCreateCanvas, sortByY = false, ...options } = {}) {
@@ -379,7 +380,7 @@ export class SpriteDisplay extends Display {
     return this._culled;
   }
 
-  /** @param {import('./page.js').Page} page - the page to size the layer to */
+  /** @param {import('./page.js').PageLike} page - the page to size the layer to */
   layout(page) {
     this._width = page.width;
     this._height = page.height;
@@ -433,7 +434,7 @@ export class SpriteDisplay extends Display {
    * Draw every visible, on-page sprite, tinted or plain, around its centre.
    *
    * @param {CanvasRenderingContext2D} ctx - context already scaled to CSS pixels
-   * @param {import('./page.js').Page} page - the page being painted
+   * @param {import('./page.js').PageLike} page - the page being painted
    */
   render(ctx, page) {
     this._drawn = 0;
@@ -470,7 +471,8 @@ export class SpriteDisplay extends Display {
       ctx.translate(sprite.x, sprite.y);
       if (sprite.rotation !== 0) ctx.rotate((sprite.rotation * Math.PI) / 180);
       ctx.scale(sprite.scale, sprite.scale);
-      ctx.drawImage(source, -sourceWidth / 2, -sourceHeight / 2, sourceWidth, sourceHeight);
+      const drawable = /** @type {CanvasImageSource} */ (/** @type {unknown} */ (source));
+      ctx.drawImage(drawable, -sourceWidth / 2, -sourceHeight / 2, sourceWidth, sourceHeight);
       ctx.restore();
 
       this._drawn += 1;
@@ -568,7 +570,7 @@ export class SpriteDisplay extends Display {
   /**
    * A blank `ImageData` of the given size, however the host lets us make one.
    *
-   * @param {CanvasRenderingContext2D} context - a context that may create it
+   * @param {CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D} context - a context that may create it
    * @param {number} width - width in pixels
    * @param {number} height - height in pixels
    * @returns {ImageData | null} the pixels, or null without `ImageData`
@@ -583,7 +585,7 @@ export class SpriteDisplay extends Display {
    * Read an image's pixels, from its own `data` or from a canvas it draws on.
    *
    * @param {SpriteImage} image - the source image
-   * @returns {ImageData | null} its pixels, or null when they cannot be read
+   * @returns {SpriteImage | null} its pixels, or null when they cannot be read
    */
   _readPixels(image) {
     if (image.data) {
