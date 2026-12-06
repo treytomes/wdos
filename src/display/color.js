@@ -9,6 +9,25 @@
 
 const CHANNELS = ['r', 'g', 'b', 'a'];
 
+/**
+ * A colour: four integer channels from 0 to 255, the same units as `ImageData`
+ * and `Uint8ClampedArray`, so pixel work needs no conversion.
+ *
+ * @typedef {object} Color
+ * @property {number} r red, 0–255
+ * @property {number} g green, 0–255
+ * @property {number} b blue, 0–255
+ * @property {number} a alpha, 0 (transparent) to 255 (opaque)
+ */
+
+/**
+ * Validate one channel and hand it back, so `rgba()` can assert inline.
+ *
+ * @param {string} name channel name, used in the error message
+ * @param {number} value the channel; an integer from 0 to 255
+ * @returns {number} the same value, once it is known to be valid
+ * @throws {RangeError} when the value is not an integer from 0 to 255
+ */
 function assertChannel(name, value) {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 255) {
     throw new RangeError(
@@ -18,6 +37,16 @@ function assertChannel(name, value) {
   return value;
 }
 
+/**
+ * Build a frozen colour from four channels.
+ *
+ * @param {number} r red, 0–255
+ * @param {number} g green, 0–255
+ * @param {number} b blue, 0–255
+ * @param {number} [a=255] alpha, 0 (transparent) to 255 (opaque)
+ * @returns {Color} the frozen colour
+ * @throws {RangeError} when a channel is not an integer from 0 to 255
+ */
 export function rgba(r, g, b, a = 255) {
   return Object.freeze({
     r: assertChannel('r', r),
@@ -27,10 +56,26 @@ export function rgba(r, g, b, a = 255) {
   });
 }
 
+/**
+ * Build an opaque colour: `rgba()` with alpha 255.
+ *
+ * @param {number} r red, 0–255
+ * @param {number} g green, 0–255
+ * @param {number} b blue, 0–255
+ * @returns {Color} the frozen colour
+ * @throws {RangeError} when a channel is not an integer from 0 to 255
+ */
 export function rgb(r, g, b) {
   return rgba(r, g, b, 255);
 }
 
+/**
+ * Whether a value is colour-shaped: an object whose four channels are all
+ * integers from 0 to 255. It does not check that the object is frozen.
+ *
+ * @param {unknown} value anything
+ * @returns {boolean} true when the value can be used as a colour
+ */
 export function isColor(value) {
   return (
     value !== null &&
@@ -41,6 +86,14 @@ export function isColor(value) {
   );
 }
 
+/**
+ * Assert that a value is a colour and return it.
+ *
+ * @param {unknown} value the value to check
+ * @param {string} [label='colour'] what to call it in the error message
+ * @returns {Color} the same value, once it is known to be a colour
+ * @throws {TypeError} when the value is not colour-shaped
+ */
 function assertColor(value, label = 'colour') {
   if (!isColor(value)) {
     throw new TypeError(`${label} must be a colour object { r, g, b, a } with channels 0-255`);
@@ -48,17 +101,44 @@ function assertColor(value, label = 'colour') {
   return value;
 }
 
+/**
+ * The same colour with a different alpha, leaving the original untouched.
+ *
+ * @param {Color} colour the source colour
+ * @param {number} alpha the new alpha, 0 (transparent) to 255 (opaque)
+ * @returns {Color} a new frozen colour
+ * @throws {TypeError} when `colour` is not a colour object
+ * @throws {RangeError} when `alpha` is not an integer from 0 to 255
+ */
 export function withAlpha(colour, alpha) {
   const source = assertColor(colour);
   return rgba(source.r, source.g, source.b, alpha);
 }
 
+/**
+ * Value equality for colours. The same object is equal to itself; anything that
+ * is not colour-shaped is not equal to anything.
+ *
+ * @param {unknown} a one value
+ * @param {unknown} b the other value
+ * @returns {boolean} true when both are colours with identical channels
+ */
 export function equals(a, b) {
   if (a === b) return true;
   if (!isColor(a) || !isColor(b)) return false;
   return a.r === b.r && a.g === b.g && a.b === b.b && a.a === b.a;
 }
 
+/**
+ * Mix two colours channel by channel.
+ *
+ * @param {Color} from the colour at t = 0
+ * @param {Color} to the colour at t = 1
+ * @param {number} t how far to mix, clamped to 0–1
+ * @returns {Color} the mixed colour
+ * @throws {TypeError} when either end is not a colour object
+ * @throws {RangeError} when `t` is not a number
+ */
 export function lerp(from, to, t) {
   const start = assertColor(from, 'from');
   const end = assertColor(to, 'to');
@@ -73,8 +153,17 @@ export function lerp(from, to, t) {
   );
 }
 
+/** One CSS string per colour object, so a draw call reuses the same string. @type {WeakMap<Color, string>} */
 const cssCache = new WeakMap();
 
+/**
+ * The CSS `rgba()` string for a colour. This is the only place a colour becomes
+ * a string, and the only place alpha is divided by 255.
+ *
+ * @param {Color} colour the colour to convert
+ * @returns {string} a CSS colour string
+ * @throws {TypeError} when the value is not a colour object
+ */
 export function toCss(colour) {
   const value = assertColor(colour);
   const cached = cssCache.get(value);
@@ -86,7 +175,12 @@ export function toCss(colour) {
   return css;
 }
 
-/** The DOS/CGA sixteen, plus a fully transparent value. */
+/**
+ * The DOS/CGA sixteen, plus a fully transparent value. Shared and frozen, so
+ * callers can use these directly without copying.
+ *
+ * @type {Readonly<Record<string, Color>>}
+ */
 export const color = Object.freeze({
   black: rgb(0, 0, 0),
   blue: rgb(0, 0, 170),
