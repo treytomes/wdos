@@ -208,12 +208,13 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 | `tools/paces-compositing.mjs` | Draw order, layer alpha, DPR cap, frame budget |
 | `tools/paces-reactivity.mjs` | Resize, zoom, zero-size, viewport checks |
 | `tools/paces-input.mjs` | Line editor checks |
+| `tools/paces-glyphs.mjs` | 256-glyph sheet stress case |
 | `tools/make-font-atlas.mjs` | BDF → atlas descriptor and PNG |
 | `public/demo.html`, `public/demo.js` | All six modes on the published page |
 
 ## Checking it
 
-`npm run paces` runs the four headless pacing modules and exits non-zero on any
+`npm run paces` runs the five headless pacing modules and exits non-zero on any
 failure; it needs no browser and no dependencies. `npm run atlas -- --check`
 regenerates the atlas in memory and fails if the committed descriptor no longer
 matches the vendored BDF. `npm run site` assembles `dist/` for a local static
