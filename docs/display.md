@@ -208,7 +208,9 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 | `src/display/sprite.js` | Sprite and sprite layer |
 | `src/display/font-atlas.js` | Atlas loading and descriptor validation |
 | `src/display/index.js` | `createDisplaySystem` and the defaults |
-| `tools/paces.mjs` | Layer and loop checks |
+| `tools/paces.mjs` | Colour, page, manager, text and loop checks |
+| `tools/paces-fixtures.mjs` | Shared recording stubs, slot accessors and report |
+| `tools/paces-layers.mjs` | Pixel, sprite and tile layer checks |
 | `tools/paces-compositing.mjs` | Draw order, layer alpha, DPR cap, frame budget |
 | `tools/paces-reactivity.mjs` | Resize, zoom, zero-size, viewport checks |
 | `tools/paces-input.mjs` | Line editor checks |
@@ -222,7 +224,7 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 
 ## Checking it
 
-`npm run paces` runs the six headless pacing modules and exits non-zero on any
+`npm run paces` runs the eight headless pacing modules and exits non-zero on any
 failure; it needs no browser and no dependencies. `npm run atlas -- --check`
 regenerates the atlas in memory and fails if the committed descriptor no longer
 matches the vendored BDF. `npm run site` assembles `dist/` for a local static
