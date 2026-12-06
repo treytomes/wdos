@@ -42,6 +42,18 @@ function isTransparent(value) {
   return value === null || value === undefined || value.a === 0;
 }
 
+/** A printable cell character: one code unit in the CP437 range. */
+function isInputChar(char) {
+  if (typeof char !== 'string' || char.length !== 1) return false;
+  const code = char.charCodeAt(0);
+  return code >= SPACE && code <= LAST_GLYPH;
+}
+
+function glyphCode(char) {
+  const code = char.codePointAt(0);
+  return code > LAST_GLYPH ? QUESTION_MARK : code;
+}
+
 export class TextDisplay extends Display {
   static mode = displayMode.text;
 
@@ -49,12 +61,15 @@ export class TextDisplay extends Display {
     atlas = null,
     createCanvas = defaultCreateCanvas,
     now = () => performance.now(),
+    window: win = null,
     ...options
   } = {}) {
     super(options);
     this._atlas = atlas;
     this._createCanvas = createCanvas;
     this._now = now;
+    this._window = win;
+    this._input = null;
     this._cols = COLUMN_COUNT;
     this._rows = ROW_COUNT;
     this._backingCols = 0;
@@ -179,6 +194,73 @@ export class TextDisplay extends Display {
     this.markDirty();
   }
 
+  /** True while `input()` is reading a line from the keyboard. */
+  get inputActive() {
+    return this._input !== null;
+  }
+
+  /**
+   * Read one line at the cursor, echoing it into the grid.
+   *
+   * Printable keys insert at the cursor; Backspace, Delete, Left, Right, Home
+   * and End edit and move it. Enter resolves with the line, Escape resolves
+   * with null; both leave the typed line on screen and move to the next row,
+   * scrolling at the bottom. The line wraps at the right edge and stops at the
+   * bottom-right cell instead of scrolling the page mid-edit.
+   *
+   * Options: `prompt`, `value`, `mask` (a CP437 character drawn instead of the
+   * typed text) and `window` (defaults to the window the display was created
+   * with). Only one input can be active on a display at a time.
+   */
+  input({ prompt = '', value = '', mask = null, window: win } = {}) {
+    if (this._input) throw new Error('text input is already in progress');
+
+    const target = win ?? this._window;
+    if (!target || typeof target.addEventListener !== 'function') {
+      throw new Error('text input needs a window with addEventListener');
+    }
+
+    const promptText = [...String(prompt)].filter(isInputChar).join('');
+    const capacity = (this._rows - this._row) * this._cols - this._column;
+    if (promptText.length >= capacity) {
+      throw new RangeError(
+        `prompt needs ${promptText.length} cells but only ${capacity} fit from the cursor`,
+      );
+    }
+    if (mask !== null && !isInputChar(mask)) {
+      throw new TypeError('mask must be one CP437 character or null');
+    }
+
+    const limit = capacity - promptText.length;
+    const initial = [...String(value)].filter(isInputChar).slice(0, limit);
+    const state = {
+      target,
+      prompt: promptText,
+      mask,
+      text: initial,
+      cursor: initial.length,
+      limit,
+      capacity,
+      originColumn: this._column,
+      originRow: this._row,
+      drawn: 0,
+      wasVisible: this._cursorVisible,
+      listener: null,
+      resolve: null,
+    };
+
+    this._input = state;
+    const pending = new Promise((resolve) => {
+      state.resolve = resolve;
+    });
+    state.listener = (event) => this._inputKey(state, event);
+    target.addEventListener('keydown', state.listener);
+
+    this._cursorVisible = true;
+    this._drawInput(state);
+    return pending;
+  }
+
   /** A blinking cursor keeps the render loop interested. */
   wantsFrame() {
     return this._cursorVisible && this._cursorBlink;
@@ -215,6 +297,10 @@ export class TextDisplay extends Display {
     const rows = Math.max(1, Math.floor(page.height / cellHeight));
 
     if (cols === this._cols && rows === this._rows) return;
+
+    // The edit is anchored to cells that are about to move, so end it instead
+    // of redrawing a stale line at the old geometry.
+    if (this._input) this._finishInput(this._input, null, { newline: false });
 
     this._cols = cols;
     this._rows = rows;
@@ -397,6 +483,147 @@ export class TextDisplay extends Display {
       this._row = this._rows - 1;
     }
     this.markDirty();
+  }
+
+  _drawInput(state) {
+    const chars = [...state.prompt];
+    for (const char of state.text) chars.push(state.mask ?? char);
+
+    const foreground = this._color;
+    let background = this._backgroundColor;
+    if (this._inverse) {
+      const swapped = background ?? palette.black;
+      background = foreground;
+      foreground = swapped;
+    }
+
+    const total = Math.max(state.drawn, chars.length);
+    for (let index = 0; index < total; index += 1) {
+      const cell = this._inputCell(state, index);
+      if (!cell) break;
+      const at = cell.row * this._backingCols + cell.column;
+      this._cells[at] = index < chars.length ? glyphCode(chars[index]) : SPACE;
+      this._fg[at] = foreground;
+      this._bg[at] = background;
+    }
+    state.drawn = chars.length;
+
+    this._placeInputCursor(state);
+    this.markDirty();
+  }
+
+  _inputCell(state, index) {
+    const absolute = state.originRow * this._cols + state.originColumn + index;
+    if (absolute < 0 || absolute >= this._rows * this._cols) return null;
+    return { column: absolute % this._cols, row: Math.floor(absolute / this._cols) };
+  }
+
+  _placeInputCursor(state) {
+    const index = Math.min(state.prompt.length + state.cursor, state.capacity - 1);
+    const cell = this._inputCell(state, index);
+    if (!cell) return;
+    this._column = cell.column;
+    this._row = cell.row;
+  }
+
+  _inputKey(state, event) {
+    if (this._input !== state || event.isComposing) return;
+    if (event.ctrlKey || event.metaKey) return;
+
+    const { key } = event;
+    let handled = true;
+    let changed = false;
+
+    switch (key) {
+      case 'Enter':
+        event.preventDefault?.();
+        this._finishInput(state, state.text.join(''));
+        return;
+      case 'Escape':
+        event.preventDefault?.();
+        this._finishInput(state, null);
+        return;
+      case 'Backspace':
+        if (state.cursor > 0) {
+          state.text.splice(state.cursor - 1, 1);
+          state.cursor -= 1;
+          changed = true;
+        }
+        break;
+      case 'Delete':
+        if (state.cursor < state.text.length) {
+          state.text.splice(state.cursor, 1);
+          changed = true;
+        }
+        break;
+      case 'ArrowLeft':
+        if (state.cursor > 0) {
+          state.cursor -= 1;
+          changed = true;
+        }
+        break;
+      case 'ArrowRight':
+        if (state.cursor < state.text.length) {
+          state.cursor += 1;
+          changed = true;
+        }
+        break;
+      case 'Home':
+        if (state.cursor !== 0) {
+          state.cursor = 0;
+          changed = true;
+        }
+        break;
+      case 'End':
+        if (state.cursor !== state.text.length) {
+          state.cursor = state.text.length;
+          changed = true;
+        }
+        break;
+      default:
+        if (isInputChar(key)) {
+          if (state.text.length < state.limit) {
+            state.text.splice(state.cursor, 0, key);
+            state.cursor += 1;
+            changed = true;
+          }
+        } else {
+          handled = false;
+        }
+        break;
+    }
+
+    if (handled) event.preventDefault?.();
+    if (changed) this._drawInput(state);
+  }
+
+  _finishInput(state, result, { newline = true } = {}) {
+    if (this._input !== state) return;
+    this._input = null;
+    state.target.removeEventListener?.('keydown', state.listener);
+    this._cursorVisible = state.wasVisible;
+
+    if (newline) {
+      const end =
+        state.originRow * this._cols +
+        state.originColumn +
+        state.prompt.length +
+        state.text.length;
+      this._row = Math.min(this._rows - 1, Math.floor(end / this._cols));
+      this._column = 0;
+      this._newline();
+    } else {
+      this._row = state.originRow;
+      this._column = state.originColumn;
+    }
+
+    this.markDirty();
+    state.resolve(result);
+  }
+
+  _detach() {
+    if (this._input) this._finishInput(this._input, null, { newline: false });
+    super._detach();
   }
 
   /** Shift the visible rows up (negative) without touching the rest of the buffer. */

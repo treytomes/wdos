@@ -89,7 +89,7 @@ export function createDisplaySystem({
   );
   manager.registerType(
     displayMode.text,
-    (options) => new TextDisplay({ ...options, atlas, createCanvas, now }),
+    (options) => new TextDisplay({ ...options, atlas, createCanvas, now, window: win }),
   );
   manager.registerType(
     displayMode.tile,
