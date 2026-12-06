@@ -22,35 +22,70 @@ import {
   Sprite,
 } from '../../src/display/index.js';
 
+/** @type {HTMLElement} */
 const panel = document.getElementById('results');
+/** @type {{ name: string, ok: boolean, error?: unknown }[]} */
 const results = [];
 let finished = false;
 
+/**
+ * Fail the current check when a condition does not hold.
+ *
+ * @param {boolean} condition
+ * @param {string} message what the check expected.
+ * @returns {void}
+ * @throws {Error} when the condition is false.
+ */
 function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+/**
+ * Fail the current check when two values differ.
+ *
+ * @param {unknown} actual
+ * @param {unknown} expected
+ * @param {string} message what the check expected.
+ * @returns {void}
+ * @throws {Error} naming both values when they differ.
+ */
 function equal(actual, expected, message) {
   if (actual !== expected) {
     throw new Error(`${message}: expected ${String(expected)}, got ${String(actual)}`);
   }
 }
 
+/**
+ * Pause so a check can be watched before it moves on.
+ *
+ * @param {number} ms milliseconds to wait.
+ * @returns {Promise<void>}
+ */
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** @returns {Promise<void>} resolves after the browser paints the next frame. */
 function nextFrame() {
   return new Promise((resolve) => requestAnimationFrame(resolve));
 }
 
-/** Two frames: one to paint the change, one to be sure it settled. */
+/**
+ * Two frames: one to paint the change, one to be sure it settled.
+ *
+ * @returns {Promise<void>}
+ */
 async function painted() {
   await nextFrame();
   await nextFrame();
 }
 
-/** Send a keydown the way a browser would, for the line editor's listener. */
+/**
+ * Send a keydown the way a browser would, for the line editor's listener.
+ *
+ * @param {string} key a KeyboardEvent.key value, e.g. 'Backspace'.
+ * @returns {void}
+ */
 function press(key) {
   window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
 }
@@ -60,9 +95,20 @@ function press(key) {
  * page's own context does not collect repeated-readback warnings. The scratch
  * canvas is created on first use, once the page and screen exist.
  */
+/** @type {HTMLCanvasElement | null} */
 let scratch = null;
+/** @type {CanvasRenderingContext2D | null} */
 let scratchContext = null;
 
+/**
+ * Read a rectangle of device pixels out of the page canvas.
+ *
+ * @param {number} x left edge, in device pixels.
+ * @param {number} y top edge, in device pixels.
+ * @param {number} width
+ * @param {number} height
+ * @returns {ImageData} the copied pixels.
+ */
 function readRegion(x, y, width, height) {
   if (!scratch) {
     scratch = document.createElement('canvas');
@@ -76,7 +122,12 @@ function readRegion(x, y, width, height) {
   return scratchContext.getImageData(x, y, width, height);
 }
 
-/** Count pixels that are brighter than the black page. */
+/**
+ * Count pixels that are brighter than the black page.
+ *
+ * @param {ImageData} image a readback of the page canvas.
+ * @returns {number} the lit device pixels.
+ */
 function litCount(image) {
   let count = 0;
   for (let index = 0; index < image.data.length; index += 4) {
@@ -85,13 +136,29 @@ function litCount(image) {
   return count;
 }
 
-/** Whether one device pixel of a readback is brighter than the black page. */
+/**
+ * Whether one device pixel of a readback is brighter than the black page.
+ *
+ * @param {ImageData} image a readback of the page canvas.
+ * @param {number} x device pixel column.
+ * @param {number} y device pixel row.
+ * @returns {boolean}
+ */
 function ink(image, x, y) {
   const index = (y * image.width + x) * 4;
   return image.data[index] + image.data[index + 1] + image.data[index + 2] > 60;
 }
 
-/** True when every device pixel of a band is inked. */
+/**
+ * True when every device pixel of a band is inked.
+ *
+ * @param {ImageData} image a readback of the page canvas.
+ * @param {number} x0 left edge of the band, in device pixels.
+ * @param {number} y0 top edge of the band, in device pixels.
+ * @param {number} width
+ * @param {number} height
+ * @returns {boolean}
+ */
 function bandFullyLit(image, x0, y0, width, height) {
   for (let y = y0; y < y0 + height; y += 1) {
     for (let x = x0; x < x0 + width; x += 1) {
@@ -101,21 +168,44 @@ function bandFullyLit(image, x0, y0, width, height) {
   return true;
 }
 
-/** The ink of one device column, row by row, as a bit string. */
+/**
+ * The ink of one device column, row by row, as a bit string.
+ *
+ * @param {ImageData} image a readback of the page canvas.
+ * @param {number} x the device pixel column.
+ * @param {number} y0 the first row, in device pixels.
+ * @param {number} height how many rows to read.
+ * @returns {string} one '1' or '0' per row, top to bottom.
+ */
 function columnProfile(image, x, y0, height) {
   let bits = '';
   for (let y = y0; y < y0 + height; y += 1) bits += ink(image, x, y) ? '1' : '0';
   return bits;
 }
 
-/** The ink of one device row, column by column, as a bit string. */
+/**
+ * The ink of one device row, column by column, as a bit string.
+ *
+ * @param {ImageData} image a readback of the page canvas.
+ * @param {number} y the device pixel row.
+ * @param {number} x0 the first column, in device pixels.
+ * @param {number} width how many columns to read.
+ * @returns {string} one '1' or '0' per column, left to right.
+ */
 function rowProfile(image, y, x0, width) {
   let bits = '';
   for (let x = x0; x < x0 + width; x += 1) bits += ink(image, x, y) ? '1' : '0';
   return bits;
 }
 
-/** The lit/dark bitmap of one 8x12 text cell of a region that starts at (0, 0). */
+/**
+ * The lit/dark bitmap of one 8x12 text cell of a region that starts at (0, 0).
+ *
+ * @param {ImageData} image a readback of the page canvas.
+ * @param {number} column the text column, in cells.
+ * @param {number} row the text row, in cells.
+ * @returns {string} the cell's device pixels, row by row, as '1' and '0'.
+ */
 function cellKey(image, column, row) {
   const dpr = screen.page.dpr;
   const bits = [];
@@ -131,6 +221,11 @@ function cellKey(image, column, row) {
   return bits.join('');
 }
 
+/**
+ * Repaint the on-page panel: one line per check, then the tally.
+ *
+ * @returns {void}
+ */
 function renderResults() {
   const failed = results.filter((result) => !result.ok);
   const lines = ['wdos browser paces — what the headless checks cannot see', ''];
@@ -151,6 +246,13 @@ function renderResults() {
   panel.textContent = lines.join('\n');
 }
 
+/**
+ * Run one check, catch its failure, and repaint the panel.
+ *
+ * @param {string} name the line shown in the panel.
+ * @param {() => void | Promise<void>} fn the check itself.
+ * @returns {Promise<void>}
+ */
 async function check(name, fn) {
   try {
     await fn();
@@ -161,6 +263,14 @@ async function check(name, fn) {
   renderResults();
 }
 
+/**
+ * A canvas painted by `paint`, used as a sprite or tile-sheet texture.
+ *
+ * @param {number} width
+ * @param {number} height
+ * @param {(ctx: CanvasRenderingContext2D) => void} paint draws the image.
+ * @returns {HTMLCanvasElement}
+ */
 function makeImage(width, height, paint) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -200,7 +310,11 @@ const screen = createDisplaySystem({ atlas });
 const manager = screen.manager;
 screen.start();
 
-/** Text layer on 3 over a solid background on 7. */
+/**
+ * Text layer on 3 over a solid background on 7.
+ *
+ * @returns {import('../../src/display/index.js').TextDisplay} the text layer.
+ */
 function baseStack() {
   manager.reset({ 3: displayMode.text, 7: displayMode.solidColor });
   manager.display(7).color = color.black;
