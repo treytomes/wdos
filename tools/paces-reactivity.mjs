@@ -26,6 +26,21 @@ import {
   TileDisplay,
 } from '../src/display/index.js';
 
+/**
+ * A stand-in glyph atlas: TextDisplay only hands `image` to `drawImage` and
+ * reads the cell size, so the drawing can be recorded rather than repeated.
+ *
+ * @typedef {object} AtlasStub
+ * @property {{kind: string}} image the opaque token every glyph draw carries
+ * @property {number} cellWidth glyph width in pixels
+ * @property {number} cellHeight glyph height in pixels
+ * @property {number} columns glyph columns in the atlas image
+ * @property {number} rows glyph rows in the atlas image
+ * @property {number} width atlas image width in pixels
+ * @property {number} height atlas image height in pixels
+ */
+
+/** @type {AtlasStub} */
 const ATLAS = {
   image: { kind: 'atlas-image' },
   cellWidth: 8,
@@ -36,10 +51,32 @@ const ATLAS = {
   height: 192,
 };
 
+/**
+ * A tile-set image stub: the tile layer reads its size and nothing else.
+ *
+ * @type {{width: number, height: number}}
+ */
 const TILES = { width: 32, height: 32 };
 
+/**
+ * One check's outcome, collected for the summary at the end.
+ *
+ * @typedef {object} CheckResult
+ * @property {string} name the check's label, without its section prefix
+ * @property {'ok' | 'fail'} status whether the check passed
+ * @property {Error} [error] what it threw, present only on a failure
+ */
+
+/** @type {CheckResult[]} */
 const results = [];
 
+/**
+ * Run one check and record whether it passed, so a failure cannot hide the rest.
+ *
+ * @param {string} name the check's label
+ * @param {() => void | Promise<void>} fn the assertions; throwing fails the check
+ * @returns {Promise<void>} resolves once the check has been recorded
+ */
 async function check(name, fn) {
   try {
     await fn();
@@ -51,7 +88,40 @@ async function check(name, fn) {
 
 /* ------------------------------------------------------------------ stubs */
 
-/** A context stub that records the calls a reactive check needs to see. */
+/**
+ * A fake 2D context that records the calls a reactive check needs to see: every
+ * fill, glyph draw, transform and the sprite transform calls, plus the state a
+ * real context saves and restores.
+ *
+ * @typedef {object} CanvasContextStub
+ * @property {string} fillStyle the colour the next fill uses
+ * @property {Array<unknown[]>} fills every `fillRect` call, style first
+ * @property {Array<unknown[]>} draws every `drawImage` call
+ * @property {Array<number[]>} transforms every `setTransform` call
+ * @property {Array<number[]>} translates every `translate` call
+ * @property {number[]} rotations every `rotate` call, in radians
+ * @property {Array<number[]>} scales every `scale` call
+ * @property {boolean} imageSmoothingEnabled smoothing, saved and restored
+ * @property {string} globalCompositeOperation composite mode, saved and restored
+ * @property {number} globalAlpha layer alpha, saved and restored
+ * @property {(...args: number[]) => void} setTransform replace the current transform
+ * @property {() => void} save push the current state
+ * @property {() => void} restore pop the last saved state
+ * @property {(x: number, y: number) => void} translate record a translation
+ * @property {(angle: number) => void} rotate record a rotation
+ * @property {(x: number, y: number) => void} scale record a scale
+ * @property {(...args: unknown[]) => void} fillRect record a fill
+ * @property {(...args: unknown[]) => void} drawImage record a draw
+ * @property {(width: number, height: number) => {width: number, height: number, data: Uint8ClampedArray}} createImageData a blank image
+ * @property {() => void} putImageData accepted and ignored
+ * @property {(x: number, y: number, width: number, height: number) => {width: number, height: number, data: Uint8ClampedArray}} getImageData a blank image
+ */
+
+/**
+ * A context stub that records the calls a reactive check needs to see.
+ *
+ * @returns {CanvasContextStub} an empty, opaque, untransformed context
+ */
 function makeContext() {
   const stack = [];
   const state = {
@@ -125,6 +195,22 @@ function makeContext() {
   return context;
 }
 
+/**
+ * A canvas stand-in: a size, a style bag and one recording context.
+ *
+ * @typedef {object} CanvasStub
+ * @property {number} width backing-store width in device pixels
+ * @property {number} height backing-store height in device pixels
+ * @property {Record<string, string>} style the CSS the page sets on it
+ * @property {CanvasContextStub} context the context it hands out
+ * @property {() => CanvasContextStub} getContext always the same context
+ */
+
+/**
+ * A canvas stub with its own context, so each check can inspect what was drawn.
+ *
+ * @returns {CanvasStub} an empty canvas
+ */
 function makeCanvas() {
   const context = makeContext();
   return {
@@ -136,6 +222,21 @@ function makeCanvas() {
   };
 }
 
+/**
+ * A document stub: enough for the page to style the body and ask for canvases.
+ *
+ * @typedef {object} DocumentStub
+ * @property {{style: Record<string, string>, appendChild: () => void}} body the page styles this
+ * @property {{style: Record<string, string>}} documentElement and this
+ * @property {() => null} getElementById nothing is in the document
+ * @property {() => CanvasStub} createElement a fresh canvas stub
+ */
+
+/**
+ * A document with a styleable body and no elements in it.
+ *
+ * @returns {DocumentStub} the document
+ */
 function makeDocument() {
   return {
     body: { style: {}, appendChild() {} },
@@ -145,10 +246,34 @@ function makeDocument() {
   };
 }
 
+/**
+ * The part of a `Page` these checks need: a size and a pixel ratio. A real page
+ * also carries the canvas and its listeners, which nothing here touches.
+ *
+ * @typedef {object} PageSize
+ * @property {number} width viewport width in CSS pixels
+ * @property {number} height viewport height in CSS pixels
+ * @property {number} dpr device pixel ratio
+ */
+
+/**
+ * Make the page descriptor every layer's `layout` and `render` takes.
+ *
+ * @param {number} width viewport width in CSS pixels
+ * @param {number} height viewport height in CSS pixels
+ * @param {number} [dpr=1] device pixel ratio
+ * @returns {PageSize} the page
+ */
 function pageOf(width, height, dpr = 1) {
   return { width, height, dpr };
 }
 
+/**
+ * A manager with every layer type a reactivity check needs, each factory
+ * supplying the canvas or tile image the layer would normally build itself.
+ *
+ * @returns {DisplayManager} a manager with all five display types registered
+ */
 function makeManager() {
   const manager = new DisplayManager();
   manager.registerType(displayMode.solidColor, (options) => new SolidColorDisplay(options));
@@ -169,8 +294,68 @@ function makeManager() {
 }
 
 /**
+ * A minimal event registry: listeners by type, fired on demand.
+ *
+ * @typedef {object} Emitter
+ * @property {(type: string, listener: (event: {type: string}) => void) => void} add listen for a type
+ * @property {(type: string, listener: (event: {type: string}) => void) => void} remove stop listening
+ * @property {(type: string) => void} fire call every listener of a type
+ */
+
+/**
+ * The part of `visualViewport` the page reads: a size and its listeners.
+ *
+ * @typedef {object} ViewportStub
+ * @property {number} width visible width in CSS pixels
+ * @property {number} height visible height in CSS pixels
+ * @property {(type: string, listener: (event: {type: string}) => void) => void} addEventListener
+ * @property {(type: string, listener: (event: {type: string}) => void) => void} removeEventListener
+ */
+
+/**
+ * The window a display system needs, with listeners, frames and timers a check
+ * drives by hand.
+ *
+ * @typedef {object} WindowStub
+ * @property {number} innerWidth window width in CSS pixels
+ * @property {number} innerHeight window height in CSS pixels
+ * @property {number} devicePixelRatio the screen's pixel ratio
+ * @property {ViewportStub | null} visualViewport the visible viewport, when the check has one
+ * @property {(type: string, listener: (event: {type: string}) => void) => void} addEventListener
+ * @property {(type: string, listener: (event: {type: string}) => void) => void} removeEventListener
+ * @property {(callback: (time: number) => void) => number} requestAnimationFrame queue a frame
+ * @property {(id: number) => void} cancelAnimationFrame drop a queued frame
+ * @property {(callback: () => void, ms?: number) => number} setTimeout queue a timer
+ * @property {(id: number) => void} clearTimeout drop a queued timer
+ */
+
+/**
+ * A fake browser the display system runs inside, with a clock a check advances.
+ *
+ * @typedef {object} Scheduler
+ * @property {WindowStub} win the window the display system uses
+ * @property {() => number} now monotonic time in milliseconds, 16 ms a frame
+ * @property {() => number} pendingFrames frames queued but not run yet
+ * @property {(width: number, height: number) => void} setViewport resize the visual viewport only
+ * @property {() => boolean} runFrame run the next queued frame; false when none is queued
+ * @property {(type: string) => void} fire fire a window event
+ * @property {(type: string) => void} fireViewport fire a visual-viewport event
+ */
+
+/**
  * A window whose events, animation frames and timers only run when the check
  * says so, so one "browser zoom" is one deterministic burst of events.
+ *
+ * The helpers it returns are the handles a check uses to simulate the browser:
+ * resize the visual viewport, fire an event, or run the frame the display system
+ * queued — nothing happens on its own.
+ *
+ * @param {object} [options] the initial viewport
+ * @param {number} [options.width=800] window width in CSS pixels
+ * @param {number} [options.height=600] window height in CSS pixels
+ * @param {number} [options.dpr=1] device pixel ratio
+ * @param {{width: number, height: number} | null} [options.viewport=null] visible viewport, when one is wanted
+ * @returns {Scheduler} the window, its clock and the handles to drive it with
  */
 function makeScheduler({ width = 800, height = 600, dpr = 1, viewport = null } = {}) {
   let time = 0;
@@ -180,6 +365,12 @@ function makeScheduler({ width = 800, height = 600, dpr = 1, viewport = null } =
   const windowListeners = new Map();
   const viewportListeners = new Map();
 
+  /**
+   * Build one event registry over a map of listener sets.
+   *
+   * @param {Map<string, Set<(event: {type: string}) => void>>} listeners where the listeners live
+   * @returns {Emitter} add, remove and fire for those listeners
+   */
   function emitter(listeners) {
     return {
       add(type, listener) {
@@ -254,6 +445,14 @@ function makeScheduler({ width = 800, height = 600, dpr = 1, viewport = null } =
   };
 }
 
+/**
+ * A display system over a scheduler's window, with no real canvas behind it.
+ *
+ * @param {Scheduler} scheduler the fake browser to draw into
+ * @param {object} [options] the layer stack, when the default is not wanted
+ * @param {Record<number, string>} [options.stack] layer index to display mode
+ * @returns {ReturnType<typeof createDisplaySystem>} the system, not yet started
+ */
 function makeSystem(scheduler, { stack = { 3: displayMode.text, 7: displayMode.solidColor } } = {}) {
   return createDisplaySystem({
     canvas: makeCanvas(),
@@ -318,6 +517,13 @@ await check('every layer surface follows the page through a series of resizes', 
 
 /* ------------------------------------------------------------ text scroll */
 
+/**
+ * Read a text layer's visible rows as strings, trailing blanks trimmed, so a
+ * resize can be compared line for line.
+ *
+ * @param {TextDisplay} display the layer to read
+ * @returns {string[]} one string per visible row
+ */
 function readRows(display) {
   const rows = [];
   for (let row = 0; row < display.rows; row += 1) {
@@ -429,6 +635,7 @@ await check('browser zoom and DPR changes re-layout exactly once', () => {
   system.text.print('A');
   system.start();
 
+  // Count re-layouts, so "exactly once" is measured rather than assumed.
   let layouts = 0;
   const layout = system.manager.layout.bind(system.manager);
   system.manager.layout = (page) => {
@@ -559,6 +766,7 @@ await check('orientation flips and the on-screen keyboard follow the visual view
   assert.equal(system.page.width, 800);
   assert.equal(system.page.height, 400);
 
+  // Count re-layouts, so "exactly once" is measured rather than assumed.
   let layouts = 0;
   const layout = system.manager.layout.bind(system.manager);
   system.manager.layout = (page) => {
