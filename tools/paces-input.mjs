@@ -13,6 +13,11 @@ import assert from 'node:assert/strict';
 
 import { DisplayManager, displayMode, TextDisplay } from '../src/display/index.js';
 
+/**
+ * The atlas the fake canvas draws from: the real glyph metrics, a placeholder
+ * image, so these checks never need a decoder.
+ * @type {Omit<import('../src/display/font-atlas.js').FontAtlas, 'pixelsSha256'>}
+ */
 const ATLAS = {
   image: { kind: 'atlas-image' },
   cellWidth: 8,
@@ -23,8 +28,16 @@ const ATLAS = {
   height: 192,
 };
 
+/** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} */
 const results = [];
 
+/**
+ * Run one check and record its outcome, so one failure does not hide the rest.
+ *
+ * @param {string} name the check's display name
+ * @param {() => void | Promise<void>} fn the assertions; throws on failure
+ * @returns {Promise<void>} resolves once the outcome is recorded
+ */
 async function check(name, fn) {
   try {
     await fn();
@@ -34,13 +47,58 @@ async function check(name, fn) {
   }
 }
 
+/**
+ * The size part of a page: `layout()` reads only these three fields, so these
+ * checks pass a descriptor rather than a mounted page.
+ *
+ * @typedef {object} PageSize
+ * @property {number} width viewport width in CSS pixels
+ * @property {number} height viewport height in CSS pixels
+ * @property {number} [dpr=1] device pixel ratio
+ */
+
+/**
+ * Build a page-size descriptor for `layout()`.
+ *
+ * @param {number} width width in CSS pixels
+ * @param {number} height height in CSS pixels
+ * @param {number} [dpr=1] device pixel ratio
+ * @returns {PageSize} the descriptor
+ */
 function pageOf(width, height, dpr = 1) {
   return { width, height, dpr };
 }
 
 /**
+ * The fields the line editor reads from a `keydown`, plus the ones a check
+ * overrides to simulate a modifier chord.
+ *
+ * @typedef {object} FakeKeyEvent
+ * @property {string} key the key name, e.g. `'a'`, `'Enter'`, `'ArrowLeft'`
+ * @property {boolean} ctrlKey true for a Ctrl chord
+ * @property {boolean} metaKey true for a Meta chord
+ * @property {boolean} altKey true for an Alt chord
+ * @property {boolean} isComposing true mid-composition
+ * @property {() => void} preventDefault records that the default was suppressed
+ */
+
+/**
+ * A window stub with a keyboard, standing in for `window` so the editor can
+ * attach its listener without a browser.
+ *
+ * @typedef {object} FakeKeyboard
+ * @property {(type: string, listener: (event: FakeKeyEvent) => void) => void} addEventListener register a listener
+ * @property {(type: string, listener: (event: FakeKeyEvent) => void) => void} removeEventListener drop a listener
+ * @property {(key: string, extra?: Partial<FakeKeyEvent>) => void} key dispatch one keydown, with any overrides
+ * @property {() => number} keydownCount how many keydown listeners are attached
+ * @property {number} prevented how many keydowns were default-prevented
+ */
+
+/**
  * A window stub with a keyboard: `key()` dispatches one keydown the way a
  * browser would, and `prevented` counts the default actions we suppressed.
+ *
+ * @returns {FakeKeyboard} the stub, ready to pass to a TextDisplay as `window`
  */
 function makeKeyboard() {
   const listeners = new Map();
@@ -77,6 +135,13 @@ function makeKeyboard() {
   };
 }
 
+/**
+ * A laid-out text layer on the fake keyboard: 400x120 pixels, so 50 columns by
+ * 10 rows of 8x12 cells.
+ *
+ * @param {FakeKeyboard} keyboard the window stub the editor listens on
+ * @returns {TextDisplay} the layer, ready for `input()`
+ */
 function makeText(keyboard) {
   const text = new TextDisplay({ atlas: ATLAS, window: keyboard });
   text.layout(pageOf(400, 120));
