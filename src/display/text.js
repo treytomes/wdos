@@ -13,11 +13,15 @@
 import { color as palette, isColor, toCss } from './color.js';
 import { Display, displayMode } from './display.js';
 
+/** Cell size in CSS pixels: one CP437 glyph, and the layout unit of the grid. */
 const CELL_WIDTH = 8;
 const CELL_HEIGHT = 12;
+
+/** The grid a display starts with, before the first `layout()` measures the page. */
 const COLUMN_COUNT = 80;
 const ROW_COUNT = 25;
 
+/** CP437 codes the printer and the line editor treat specially. */
 const SPACE = 0x20;
 const QUESTION_MARK = 0x3f;
 const NEWLINE = 0x0a;
@@ -27,6 +31,15 @@ const LAST_GLYPH = 0xff;
 /** Half-period of the cursor blink, in milliseconds. */
 const BLINK_MS = 500;
 
+/**
+ * A canvas for the tinted copies of the atlas: a DOM canvas when there is a
+ * document, an OffscreenCanvas where that is all the environment has.
+ *
+ * @param {number} width canvas width in device pixels
+ * @param {number} height canvas height in device pixels
+ * @returns {HTMLCanvasElement|OffscreenCanvas|null} the canvas, or null when the
+ *   environment offers neither
+ */
 function defaultCreateCanvas(width, height) {
   if (typeof document !== 'undefined' && document.createElement) {
     const canvas = document.createElement('canvas');
@@ -38,25 +51,100 @@ function defaultCreateCanvas(width, height) {
   return null;
 }
 
+/**
+ * True for every value a "no background" can arrive as: null, undefined, or a
+ * colour whose alpha is zero.
+ *
+ * @param {import('./color.js').Color|null|undefined} value the background to test
+ * @returns {boolean} whether nothing should be drawn behind the cell
+ */
 function isTransparent(value) {
   return value === null || value === undefined || value.a === 0;
 }
 
-/** A printable cell character: one code unit in the CP437 range. */
+/**
+ * A printable cell character: one code unit in the CP437 range, 0x20-0xFF.
+ *
+ * @param {string} char the key or character to test
+ * @returns {boolean} whether it can be written into a cell
+ */
 function isInputChar(char) {
   if (typeof char !== 'string' || char.length !== 1) return false;
   const code = char.charCodeAt(0);
   return code >= SPACE && code <= LAST_GLYPH;
 }
 
+/**
+ * The CP437 code to draw for a character, folding anything past 0xFF to '?'.
+ *
+ * @param {string} char one character
+ * @returns {number} a code the grid can store, 0x00-0xFF
+ */
 function glyphCode(char) {
   const code = char.codePointAt(0);
   return code > LAST_GLYPH ? QUESTION_MARK : code;
 }
 
+/**
+ * The state of one in-progress `input()` call, held while the line editor reads.
+ *
+ * @typedef {object} InputState
+ * @property {Window} target window the keydown listener is attached to
+ * @property {string} prompt printable prompt text already accepted by the editor
+ * @property {string|null} mask CP437 character drawn in place of the typed text
+ * @property {string[]} text typed characters, in order
+ * @property {number} cursor insertion point within `text`
+ * @property {number} limit cells available to the typed text after the prompt
+ * @property {number} capacity cells from the cursor to the bottom-right cell
+ * @property {number} originColumn column the prompt starts at
+ * @property {number} originRow row the prompt starts at
+ * @property {number} drawn cells the previous redraw touched
+ * @property {boolean} wasVisible cursor visibility to restore when the input ends
+ * @property {((event: KeyboardEvent) => void)|null} listener keydown handler
+ * @property {((line: string|null) => void)|null} resolve settles the returned promise
+ */
+
+/**
+ * Options for `TextDisplay#input`.
+ *
+ * @typedef {object} TextInputOptions
+ * @property {string} [prompt=''] text printed before the editable line
+ * @property {string} [value=''] initial contents of the line
+ * @property {string|null} [mask=null] CP437 character drawn instead of typed text
+ * @property {Window} [window] window to listen on; defaults to the display's own
+ */
+
+/**
+ * The atlas record `atlasFromDescriptor()` in `font-atlas.js` builds, described
+ * here so this file needs no import just for a type.
+ *
+ * @typedef {object} GlyphAtlas
+ * @property {CanvasImageSource} image the decoded atlas PNG, white on transparent
+ * @property {number} cellWidth one glyph's width in pixels
+ * @property {number} cellHeight one glyph's height in pixels
+ * @property {number} columns glyphs per atlas row
+ * @property {number} rows atlas rows
+ * @property {number} width atlas image width in pixels
+ * @property {number} height atlas image height in pixels
+ * @property {string|null} [pixelsSha256] checksum of the glyph pixels, when known
+ */
+
+/**
+ * The text layer: a CP437 cell grid, a cursor and a line editor, drawn from a
+ * glyph atlas and laid out to the page.
+ */
 export class TextDisplay extends Display {
+  /** The display mode this class provides. */
   static mode = displayMode.text;
 
+  /**
+   * @param {object} [options] text options below, plus any `Display` option
+   * @param {GlyphAtlas|null} [options.atlas=null] glyph atlas to render from
+   * @param {(width: number, height: number) => (HTMLCanvasElement|OffscreenCanvas|null)} [options.createCanvas]
+   *   canvas factory for the tinted atlas copies
+   * @param {() => number} [options.now] clock for the cursor blink, in milliseconds
+   * @param {Window|null} [options.window=null] window `input()` listens on by default
+   */
   constructor({
     atlas = null,
     createCanvas = defaultCreateCanvas,
@@ -89,10 +177,20 @@ export class TextDisplay extends Display {
     this._allocate(COLUMN_COUNT, ROW_COUNT);
   }
 
+  /**
+   * The glyph atlas in use.
+   *
+   * @returns {GlyphAtlas|null} the current atlas, or null when none was given
+   */
   get atlas() {
     return this._atlas;
   }
 
+  /**
+   * Replace the atlas, dropping the tinted copies made for the old one.
+   *
+   * @param {GlyphAtlas|null} value the new atlas
+   */
   set atlas(value) {
     if (value === this._atlas) return;
     this._atlas = value;
@@ -100,20 +198,35 @@ export class TextDisplay extends Display {
     this.markDirty();
   }
 
-  /** Visible grid. */
+  /**
+   * Visible grid, in cells.
+   *
+   * @returns {number} columns that fit the page
+   */
   get cols() {
     return this._cols;
   }
 
+  /**
+   * @returns {number} rows that fit the page
+   */
   get rows() {
     return this._rows;
   }
 
-  /** Colour used for text printed from now on. */
+  /**
+   * Colour used for text printed from now on.
+   *
+   * @returns {import('./color.js').Color} the current foreground colour
+   */
   get color() {
     return this._color;
   }
 
+  /**
+   * @param {import('./color.js').Color} value foreground for later printing
+   * @throws {TypeError} when the value is not a colour object with 0-255 channels
+   */
   set color(value) {
     if (!isColor(value)) {
       throw new TypeError('color must be a colour object { r, g, b, a } with channels 0-255');
@@ -121,11 +234,22 @@ export class TextDisplay extends Display {
     this._color = value;
   }
 
-  /** Background for text printed from now on; null is transparent. */
+  /**
+   * Background for text printed from now on; null is transparent.
+   *
+   * @returns {import('./color.js').Color|null} the current background colour
+   */
   get backgroundColor() {
     return this._backgroundColor;
   }
 
+  /**
+   * A fully transparent colour is stored as null, so `isTransparent()` agrees
+   * with the getter.
+   *
+   * @param {import('./color.js').Color|null} value background for later printing
+   * @throws {TypeError} when the value is neither a colour object nor null
+   */
   set backgroundColor(value) {
     if (isTransparent(value)) {
       this._backgroundColor = null;
@@ -136,19 +260,34 @@ export class TextDisplay extends Display {
     }
   }
 
-  /** When true, printed text swaps its foreground and background. */
+  /**
+   * When true, printed text swaps its foreground and background.
+   *
+   * @returns {boolean} whether inverse video is on
+   */
   get inverse() {
     return this._inverse;
   }
 
+  /**
+   * @param {boolean} value true for inverse video
+   */
   set inverse(value) {
     this._inverse = Boolean(value);
   }
 
+  /**
+   * Cursor column, clamped to the visible grid.
+   *
+   * @returns {number} the current column
+   */
   get column() {
     return this._column;
   }
 
+  /**
+   * @param {number} value the column to move to; clamped to the grid
+   */
   set column(value) {
     const next = Math.max(0, Math.min(this._cols - 1, Math.trunc(Number(value)) || 0));
     if (next !== this._column) {
@@ -157,10 +296,18 @@ export class TextDisplay extends Display {
     }
   }
 
+  /**
+   * Cursor row, clamped to the visible grid.
+   *
+   * @returns {number} the current row
+   */
   get row() {
     return this._row;
   }
 
+  /**
+   * @param {number} value the row to move to; clamped to the grid
+   */
   set row(value) {
     const next = Math.max(0, Math.min(this._rows - 1, Math.trunc(Number(value)) || 0));
     if (next !== this._row) {
@@ -169,10 +316,20 @@ export class TextDisplay extends Display {
     }
   }
 
+  /**
+   * Whether the cursor is drawn at all.
+   *
+   * @returns {boolean} whether the cursor is visible
+   */
   get cursorVisible() {
     return this._cursorVisible;
   }
 
+  /**
+   * Showing the cursor restarts the blink cycle from the current phase.
+   *
+   * @param {boolean} value true to draw the cursor
+   */
   set cursorVisible(value) {
     const next = Boolean(value);
     if (next !== this._cursorVisible) {
@@ -182,10 +339,21 @@ export class TextDisplay extends Display {
     }
   }
 
+  /**
+   * Whether a visible cursor blinks, or stays solid.
+   *
+   * @returns {boolean} whether the cursor blinks
+   */
   get cursorBlink() {
     return this._cursorBlink;
   }
 
+  /**
+   * Turning the blink on restarts the cycle from the current phase, so the
+   * cursor is visible as soon as it appears.
+   *
+   * @param {boolean} value true to blink
+   */
   set cursorBlink(value) {
     const next = Boolean(value);
     if (next === this._cursorBlink) return;
@@ -194,7 +362,11 @@ export class TextDisplay extends Display {
     this.markDirty();
   }
 
-  /** True while `input()` is reading a line from the keyboard. */
+  /**
+   * True while `input()` is reading a line from the keyboard.
+   *
+   * @returns {boolean} whether a line editor is open on this layer
+   */
   get inputActive() {
     return this._input !== null;
   }
@@ -211,6 +383,16 @@ export class TextDisplay extends Display {
    * Options: `prompt`, `value`, `mask` (a CP437 character drawn instead of the
    * typed text) and `window` (defaults to the window the display was created
    * with). Only one input can be active on a display at a time.
+   *
+   * @param {TextInputOptions} [options] prompt text, initial value, mask and window
+   * @returns {Promise<string|null>} the typed line when Enter is pressed, or null
+   *   on Escape, on a resize or when the display is detached; the typed line and
+   *   the prompt stay on screen either way
+   * @throws {Error} when another input is already in progress, or the window
+   *   cannot take a keydown listener
+   * @throws {RangeError} when the prompt does not fit between the cursor and the
+   *   bottom-right cell
+   * @throws {TypeError} when the mask is neither one CP437 character nor null
    */
   input({ prompt = '', value = '', mask = null, window: win } = {}) {
     if (this._input) throw new Error('text input is already in progress');
@@ -261,7 +443,11 @@ export class TextDisplay extends Display {
     return pending;
   }
 
-  /** A blinking cursor keeps the render loop interested. */
+  /**
+   * A blinking cursor keeps the render loop interested; nothing else here animates.
+   *
+   * @returns {boolean} whether the layer needs frames of its own
+   */
   wantsFrame() {
     return this._cursorVisible && this._cursorBlink;
   }
@@ -270,6 +456,8 @@ export class TextDisplay extends Display {
    * Advance the blink clock. The layer is only marked dirty when the phase
    * flips, so a blinking cursor costs two redraws a second instead of one a
    * frame.
+   *
+   * @returns {boolean} whether the phase flipped, i.e. whether a redraw is due
    */
   tick() {
     if (!this._cursorVisible || !this._cursorBlink) return false;
@@ -280,16 +468,37 @@ export class TextDisplay extends Display {
     return true;
   }
 
-  /** Milliseconds until the blink phase next flips, or none when steady. */
+  /**
+   * Milliseconds until the blink phase next flips, or none when steady.
+   *
+   * @returns {number} milliseconds to sleep, or Infinity when the cursor is off
+   *   or not blinking
+   */
   nextWakeDelay() {
     if (!this._cursorVisible || !this._cursorBlink) return Infinity;
     return BLINK_MS - (this._now() % BLINK_MS);
   }
 
+  /**
+   * The blink phase at the current time: 0 is visible, 1 is hidden.
+   *
+   * @returns {number} 0 or 1
+   */
   _phase() {
     return Math.floor(this._now() / BLINK_MS) % 2;
   }
 
+  /**
+   * Fit the grid to the page. The backing buffer only grows, so a narrower page
+   * hides cells instead of discarding them, and a later wider page shows them
+   * again.
+   *
+   * An open line editor is anchored to cells that are about to move, so it is
+   * cancelled (resolving null) rather than redrawn at stale geometry.
+   *
+   * @param {import('./page.js').Page} page the page to fit
+   * @returns {void}
+   */
   layout(page) {
     const cellWidth = this._atlas?.cellWidth ?? CELL_WIDTH;
     const cellHeight = this._atlas?.cellHeight ?? CELL_HEIGHT;
@@ -314,6 +523,9 @@ export class TextDisplay extends Display {
    * Write text at the cursor. `\n` starts a new line, `\r` returns to column 0;
    * every other byte is drawn as its CP437 glyph, including 0x01-0x1F, which
    * the code page maps to symbols.
+   *
+   * @param {string} [value=''] text to write; anything above 0xFF becomes '?'
+   * @returns {this} the display, for chaining
    */
   print(value = '') {
     for (const char of String(value)) {
@@ -330,11 +542,27 @@ export class TextDisplay extends Display {
     return this;
   }
 
+  /**
+   * The glyph in one visible cell.
+   *
+   * @param {number} column column within the visible grid
+   * @param {number} [row] row within the visible grid; defaults to the cursor row
+   * @returns {string} the cell's character
+   * @throws {RangeError} when the cell is outside the visible grid
+   */
   cell(column, row = this._row) {
     return String.fromCharCode(this._cells[this._indexFor(column, row)]);
   }
 
-  /** Set one visible cell's glyph, keeping its colours. */
+  /**
+   * Set one visible cell's glyph, keeping its colours.
+   *
+   * @param {number} column column within the visible grid
+   * @param {number} row row within the visible grid
+   * @param {string|number} char a character, or a CP437 code 0-255
+   * @returns {this} the display, for chaining
+   * @throws {RangeError} when the cell is outside the visible grid
+   */
   setCell(column, row, char) {
     const code = typeof char === 'number' ? char : String(char ?? ' ').codePointAt(0);
     this._cells[this._indexFor(column, row)] = Math.min(LAST_GLYPH, Math.max(0, code ?? SPACE));
@@ -342,7 +570,18 @@ export class TextDisplay extends Display {
     return this;
   }
 
-  /** Set one visible cell's foreground and background; null background is transparent. */
+  /**
+   * Set one visible cell's foreground and background; null background is
+   * transparent.
+   *
+   * @param {number} column column within the visible grid
+   * @param {number} row row within the visible grid
+   * @param {import('./color.js').Color} foreground glyph colour
+   * @param {import('./color.js').Color|null} [background=null] cell background
+   * @returns {this} the display, for chaining
+   * @throws {TypeError} when either colour is not a colour object (or null)
+   * @throws {RangeError} when the cell is outside the visible grid
+   */
   setCellColor(column, row, foreground, background = null) {
     if (!isColor(foreground)) {
       throw new TypeError('foreground must be a colour object { r, g, b, a } with channels 0-255');
@@ -357,11 +596,27 @@ export class TextDisplay extends Display {
     return this;
   }
 
+  /**
+   * One visible cell's colours.
+   *
+   * @param {number} column column within the visible grid
+   * @param {number} [row] row within the visible grid; defaults to the cursor row
+   * @returns {{ fg: import('./color.js').Color, bg: import('./color.js').Color|null }}
+   *   the cell's foreground and background (null when transparent)
+   * @throws {RangeError} when the cell is outside the visible grid
+   */
   getCellColor(column, row = this._row) {
     const index = this._indexFor(column, row);
     return { fg: this._fg[index], bg: this._bg[index] };
   }
 
+  /**
+   * Scroll the visible rows up, blanking the rows that come into view at the
+   * bottom. The cursor row follows the text up.
+   *
+   * @param {number} [lines=1] rows to scroll; clamped to the visible height
+   * @returns {this} the display, for chaining
+   */
   scrollUp(lines = 1) {
     const count = Math.min(this._rows, Math.max(0, Math.floor(lines)));
     if (count === 0) return this;
@@ -372,6 +627,11 @@ export class TextDisplay extends Display {
     return this;
   }
 
+  /**
+   * Blank the visible grid with the current colours and move the cursor home.
+   *
+   * @returns {this} the display, for chaining
+   */
   clear() {
     this._cells.fill(SPACE);
     this._fg.fill(this._color);
@@ -382,6 +642,15 @@ export class TextDisplay extends Display {
     return this;
   }
 
+  /**
+   * Draw the visible cells and the cursor. Backgrounds are one fill each;
+   * glyphs come from a tinted atlas copy per foreground colour, cached in
+   * `_tinted`, so a solidly coloured page blits one image.
+   *
+   * @param {CanvasRenderingContext2D} ctx the page's context, already scaled to device pixels
+   * @param {import('./page.js').Page} _page the current page (the layer is already laid out)
+   * @returns {void}
+   */
   render(ctx, _page) {
     const atlas = this._atlas;
     if (!atlas) return;
@@ -429,6 +698,14 @@ export class TextDisplay extends Display {
     }
   }
 
+  /**
+   * A copy of the atlas in one colour, made once per colour object: draw the
+   * white glyphs, then keep only the ink (`source-in`) and repaint it.
+   *
+   * @param {import('./color.js').Color|null} colour foreground to tint with
+   * @returns {HTMLCanvasElement|OffscreenCanvas|null} the tinted copy, or null
+   *   when there is no colour, no atlas, or no canvas to draw into
+   */
   _tintedAtlas(colour) {
     if (!colour) return null;
     const cached = this._tinted.get(colour);
@@ -453,6 +730,14 @@ export class TextDisplay extends Display {
     return canvas;
   }
 
+  /**
+   * Store one glyph at the cursor and advance it, wrapping and scrolling as
+   * needed. Inverse video swaps the two colours here, so cells keep the pair
+   * they were printed with.
+   *
+   * @param {number} code a CP437 code, 0x00-0xFF
+   * @returns {void}
+   */
   _write(code) {
     if (this._column >= this._cols) {
       this._column = 0;
@@ -476,6 +761,11 @@ export class TextDisplay extends Display {
     this.markDirty();
   }
 
+  /**
+   * Move to the start of the next row, scrolling up at the bottom.
+   *
+   * @returns {void}
+   */
   _newline() {
     this._row += 1;
     if (this._row >= this._rows) {
@@ -485,6 +775,13 @@ export class TextDisplay extends Display {
     this.markDirty();
   }
 
+  /**
+   * Repaint the prompt and the typed line from the cursor's origin, clearing any
+   * cells the line no longer covers.
+   *
+   * @param {InputState} state the open line editor
+   * @returns {void}
+   */
   _drawInput(state) {
     const chars = [...state.prompt];
     for (const char of state.text) chars.push(state.mask ?? char);
@@ -512,12 +809,28 @@ export class TextDisplay extends Display {
     this.markDirty();
   }
 
+  /**
+   * Where the nth cell of the edited line sits, counted from the editor's origin
+   * and wrapping row by row.
+   *
+   * @param {InputState} state the open line editor
+   * @param {number} index offset from the prompt's first cell
+   * @returns {{ column: number, row: number }|null} the cell, or null when the
+   *   index would pass the bottom-right cell of the grid
+   */
   _inputCell(state, index) {
     const absolute = state.originRow * this._cols + state.originColumn + index;
     if (absolute < 0 || absolute >= this._rows * this._cols) return null;
     return { column: absolute % this._cols, row: Math.floor(absolute / this._cols) };
   }
 
+  /**
+   * Move the cursor to the insertion point, stopping at the last cell the line
+   * can reach instead of scrolling the page mid-edit.
+   *
+   * @param {InputState} state the open line editor
+   * @returns {void}
+   */
   _placeInputCursor(state) {
     const index = Math.min(state.prompt.length + state.cursor, state.capacity - 1);
     const cell = this._inputCell(state, index);
@@ -526,6 +839,16 @@ export class TextDisplay extends Display {
     this._row = cell.row;
   }
 
+  /**
+   * Handle one keydown while the line editor is open: Enter and Escape finish
+   * it, the editing keys move and change the text, and a printable character
+   * inserts at the cursor until the line is full. Keys the editor does not use
+   * are left alone, so the page still sees them.
+   *
+   * @param {InputState} state the open line editor
+   * @param {KeyboardEvent} event the keydown event
+   * @returns {void}
+   */
   _inputKey(state, event) {
     if (this._input !== state || event.isComposing) return;
     if (event.ctrlKey || event.metaKey) return;
@@ -597,6 +920,18 @@ export class TextDisplay extends Display {
     if (changed) this._drawInput(state);
   }
 
+  /**
+   * Close the editor, restore the cursor, settle the promise and move past the
+   * line.
+   *
+   * @param {InputState} state the line editor to close; ignored when it is not
+   *   the one this display is running
+   * @param {string|null} result the typed line, or null for a cancel
+   * @param {object} [options] how to leave the grid
+   * @param {boolean} [options.newline=true] move to the next row (true) or back
+   *   to where the prompt started (false)
+   * @returns {void}
+   */
   _finishInput(state, result, { newline = true } = {}) {
     if (this._input !== state) return;
     this._input = null;
@@ -621,12 +956,23 @@ export class TextDisplay extends Display {
     state.resolve(result);
   }
 
+  /**
+   * Detaching cancels an open line editor, so its promise never hangs.
+   *
+   * @returns {void}
+   */
   _detach() {
     if (this._input) this._finishInput(this._input, null, { newline: false });
     super._detach();
   }
 
-  /** Shift the visible rows up (negative) without touching the rest of the buffer. */
+  /**
+   * Shift the visible rows up (negative) without touching the rest of the
+   * buffer, then blank the row that scrolled into view.
+   *
+   * @param {number} offset rows to shift by; normally -1
+   * @returns {void}
+   */
   _shiftRows(offset) {
     const width = this._backingCols;
     for (let y = 0; y < this._rows; y += 1) {
@@ -648,6 +994,14 @@ export class TextDisplay extends Display {
     this._bg.fill(this._backgroundColor, blankStart, blankStart + width);
   }
 
+  /**
+   * The backing-buffer index of a visible cell.
+   *
+   * @param {number} column column within the visible grid
+   * @param {number} row row within the visible grid
+   * @returns {number} index into `_cells`, `_fg` and `_bg`
+   * @throws {RangeError} when the cell is outside the visible grid
+   */
   _indexFor(column, row) {
     const x = Math.trunc(Number(column));
     const y = Math.trunc(Number(row));
@@ -659,6 +1013,15 @@ export class TextDisplay extends Display {
     return y * this._backingCols + x;
   }
 
+  /**
+   * Size the backing buffers, keeping the overlapping top-left corner of what
+   * was already there. Only ever called with sizes at least as large as the
+   * current ones, so a shrink never discards cells.
+   *
+   * @param {number} cols backing columns
+   * @param {number} rows backing rows
+   * @returns {void}
+   */
   _allocate(cols, rows) {
     const size = cols * rows;
     const cells = new Uint8Array(size).fill(SPACE);
