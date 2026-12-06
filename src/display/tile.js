@@ -11,6 +11,12 @@
  * brick-style layouts. Scrolling moves the cells themselves, so the map can
  * hold cells at negative coordinates after a scroll to the left or up; they
  * are culled until they come back into view.
+ *
+ * By default a tile is stretched to its cell, so tiles never overlap. With
+ * `overlap` on, a tile is drawn at its own size at the cell's corner instead,
+ * and a tile larger than its cell spills into its neighbours. The covering is
+ * only predictable with a draw order, so overlapping cells draw row by row,
+ * top to bottom and then left to right.
  */
 
 import { Display, displayMode } from './display.js';
@@ -64,6 +70,7 @@ export class TileDisplay extends Display {
     cellSize = null,
     oddRowOffset = 0,
     oddColOffset = 0,
+    overlap = false,
     createCanvas = defaultCreateCanvas,
     ...options
   } = {}) {
@@ -74,6 +81,7 @@ export class TileDisplay extends Display {
     this._cell = sizeOf(cellSize, this._tile, 'cellSize');
     this._oddRowOffset = 0;
     this._oddColOffset = 0;
+    this._overlap = false;
     this._cells = new Map();
     this._surface = null;
     this._width = 0;
@@ -84,6 +92,7 @@ export class TileDisplay extends Display {
     if (image !== null) this.image = image;
     this.oddRowOffset = oddRowOffset;
     this.oddColOffset = oddColOffset;
+    this.overlap = overlap;
   }
 
   /** The tile set: a canvas or an `ImageData`-like `{ width, height, data }`. */
@@ -172,6 +181,19 @@ export class TileDisplay extends Display {
 
   set oddColOffset(value) {
     this._oddColOffset = finite(value, 'oddColOffset');
+    this.markDirty();
+  }
+
+  /**
+   * When true, tiles are drawn at their own size instead of their cell's, so a
+   * tile larger than its cell overlaps its neighbours.
+   */
+  get overlap() {
+    return this._overlap;
+  }
+
+  set overlap(value) {
+    this._overlap = Boolean(value);
     this.markDirty();
   }
 
@@ -266,11 +288,16 @@ export class TileDisplay extends Display {
     const tileWidth = this.tileWidth;
     const tileHeight = this.tileHeight;
     const tilesX = this.tilesX;
+    const drawWidth = this._overlap ? tileWidth : cellWidth;
+    const drawHeight = this._overlap ? tileHeight : cellHeight;
+    // Cells sized to their tile cannot overlap, so they keep the map's order;
+    // overlapping ones go row-major, which is what makes the cover predictable.
+    const cells = this._overlap ? rowMajor(this._cells) : this._cells;
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
 
-    for (const [coords, index] of this._cells) {
+    for (const [coords, index] of cells) {
       const [x, y] = coords.split(',').map(Number);
       const oddRow = Math.abs(y % 2) === 1;
       const oddCol = Math.abs(x % 2) === 1;
@@ -278,7 +305,7 @@ export class TileDisplay extends Display {
       const left = x * cellWidth + (oddRow ? this._oddRowOffset * cellWidth : 0);
       const top = y * cellHeight + (oddCol ? this._oddColOffset * cellHeight : 0);
 
-      if (left + cellWidth <= 0 || top + cellHeight <= 0) {
+      if (left + drawWidth <= 0 || top + drawHeight <= 0) {
         this._culled += 1;
         continue;
       }
@@ -299,8 +326,8 @@ export class TileDisplay extends Display {
         tileHeight,
         left,
         top,
-        cellWidth,
-        cellHeight,
+        drawWidth,
+        drawHeight,
       );
       this._drawn += 1;
     }
@@ -340,6 +367,15 @@ export class TileDisplay extends Display {
 
 function key(x, y) {
   return `${x},${y}`;
+}
+
+/** The cells sorted top to bottom, then left to right. */
+function rowMajor(cells) {
+  return [...cells].sort(([a], [b]) => {
+    const [ax, ay] = a.split(',').map(Number);
+    const [bx, by] = b.split(',').map(Number);
+    return ay - by || ax - bx;
+  });
 }
 
 function integer(value, label) {

@@ -20,6 +20,7 @@ const MODULES = [
   'paces-reactivity.mjs',
   'paces-input.mjs',
   'paces-glyphs.mjs',
+  'paces-tiles.mjs',
 ];
 
 if (process.argv.includes('--browser')) {
