@@ -31,15 +31,52 @@ export { atlasFromDescriptor, loadFontAtlas } from './font-atlas.js';
 /**
  * Interim default stack: text over the background. The sprite, pixel and tile
  * layers are available but not in the stack yet.
+ *
+ * @type {Readonly<Record<number, number>>}
  */
 export const DEFAULT_STACK = Object.freeze({
   3: displayMode.text,
   7: displayMode.solidColor,
 });
 
-/** Without a font atlas there is nothing to draw text with, so only the background lights. */
+/**
+ * Without a font atlas there is nothing to draw text with, so only the
+ * background lights.
+ *
+ * @type {Readonly<Record<number, number>>}
+ */
 export const BACKGROUND_ONLY = Object.freeze({ 7: displayMode.solidColor });
 
+/**
+ * The running display system: the page, the layer manager and the loop that
+ * paints them. `createDisplaySystem()` returns this object.
+ *
+ * @typedef {object} DisplaySystem
+ * @property {import('./page.js').Page} page - the measured viewport
+ * @property {import('./manager.js').DisplayManager} manager - the eight layer slots
+ * @property {(index?: number) => import('./display.js').Display} display - the display installed in one slot
+ * @property {import('./text.js').TextDisplay | null} text - the frontmost text layer
+ * @property {import('./pixel.js').PixelDisplay | null} gfx - the frontmost pixel layer
+ * @property {boolean} dirty - true while any layer needs a redraw
+ * @property {number} lastFrameMs - milliseconds spent in the most recent paint
+ * @property {number} overBudgetFrames - paints that have exceeded the frame budget
+ * @property {number} frameBudget - the budget in milliseconds
+ * @property {boolean} running - true between `start()` and `stop()`
+ * @property {boolean} asleep - running, with no frame or timer pending
+ * @property {() => import('./page.js').Page} layout - lay every layer out again
+ * @property {() => void} render - paint now, if the page has a size
+ * @property {() => void} start - start the loop and paint once
+ * @property {() => void} stop - stop the loop and cancel anything pending
+ * @property {() => void} dispose - stop the loop and release the page listeners
+ */
+
+/**
+ * The page's `#screen` canvas, created on first use when the page has none.
+ *
+ * @param {Document | null | undefined} doc - the document to look in and append to
+ * @returns {HTMLCanvasElement} the existing or freshly created canvas
+ * @throws {Error} when there is no document to create it with
+ */
 function getOrCreateCanvas(doc) {
   if (!doc) throw new Error('createDisplaySystem needs a document or a canvas');
   const existing = doc.getElementById?.('screen');
@@ -51,6 +88,30 @@ function getOrCreateCanvas(doc) {
   return canvas;
 }
 
+/**
+ * Build the display system: measure the page, wire the five display types into
+ * the manager and restore a stack. Nothing is painted until `start()` runs.
+ *
+ * Everything here is injectable so the pacing scripts can run it without a
+ * browser: the window, the document, the canvas, the clock and the frame
+ * budget all default to the real ones.
+ *
+ * @param {object} [options] - host overrides, mainly for tests
+ * @param {HTMLCanvasElement} [options.canvas] - the canvas to draw on; a
+ *   `#screen` canvas in the document is created when this is omitted
+ * @param {Window} [options.window=globalThis.window] - window for sizes, frames and timers
+ * @param {Document} [options.document=globalThis.document] - document used to find or create the canvas
+ * @param {Record<number, number>} [options.stack] - layer index to display mode; defaults to `DEFAULT_STACK` with an atlas and `BACKGROUND_ONLY` without one
+ * @param {import('./font-atlas.js').FontAtlas | null} [options.atlas=null] - the glyph atlas the text layer renders from
+ * @param {(width: number, height: number) => (HTMLCanvasElement | OffscreenCanvas | null)} [options.createCanvas] - canvas factory for `ImageData` sources
+ * @param {() => number} [options.now] - clock in milliseconds, `performance.now` by default
+ * @param {number} [options.maxDpr] - cap on the device pixel ratio passed to the page
+ * @param {number} [options.frameBudget=16] - milliseconds a paint may take before it is counted and warned about
+ * @param {(message: string) => void} [options.warn] - where over-budget warnings go, `console.warn` by default
+ * @returns {DisplaySystem} the running system
+ * @throws {Error} when no window is available
+ * @throws {RangeError} when `frameBudget` is not a non-negative number
+ */
 export function createDisplaySystem({
   canvas,
   window: win = globalThis.window,
@@ -111,6 +172,7 @@ export function createDisplaySystem({
   let running = false;
   let busy = false;
 
+  /** Paint one frame: black the page, then composite every lit layer. */
   function render() {
     const { width, height, dpr } = page;
 
@@ -185,6 +247,7 @@ export function createDisplaySystem({
     }
   }
 
+  /** The animation-frame callback: one unit of work, then decide when to run again. */
   function onFrame() {
     frameHandle = null;
     if (!running) return;
@@ -192,6 +255,7 @@ export function createDisplaySystem({
     schedule();
   }
 
+  /** The timer callback, used when the only work due is an animation flip. */
   function onTimer() {
     timerHandle = null;
     if (!running) return;
@@ -208,6 +272,7 @@ export function createDisplaySystem({
     schedule();
   });
 
+  /** Start the loop, painting once straight away. Calling it twice is harmless. */
   function start() {
     if (running) return;
     running = true;
@@ -215,6 +280,7 @@ export function createDisplaySystem({
     schedule();
   }
 
+  /** Stop the loop and cancel whatever it had pending. */
   function stop() {
     running = false;
     if (frameHandle !== null) cancelFrame(frameHandle);
@@ -226,32 +292,54 @@ export function createDisplaySystem({
   return {
     page,
     manager,
+    /** @param {number} [index=0] - the layer slot, 0 frontmost @returns {import('./display.js').Display} the display in that slot */
     display: (index = 0) => manager.display(index),
+    /** @returns {import('./text.js').TextDisplay | null} the frontmost text layer */
     get text() {
       return manager.text;
     },
+    /** @returns {import('./pixel.js').PixelDisplay | null} the frontmost pixel layer */
     get gfx() {
       return manager.gfx;
     },
+    /** @returns {boolean} true while any layer needs a redraw */
     get dirty() {
       return manager.dirty;
     },
-    /** Milliseconds spent in the most recent paint. */
+    /**
+     * Milliseconds spent in the most recent paint.
+     *
+     * @returns {number} the last frame's time in milliseconds
+     */
     get lastFrameMs() {
       return frameStats.lastFrameMs;
     },
-    /** How many paints have exceeded the frame budget since the system started. */
+    /**
+     * How many paints have exceeded the frame budget since the system started.
+     *
+     * @returns {number} the count of over-budget frames
+     */
     get overBudgetFrames() {
       return frameStats.overBudgetFrames;
     },
     frameBudget,
+    /** @returns {boolean} whether the loop is started */
     get running() {
       return running;
     },
-    /** True when the loop is started but has nothing scheduled. */
+    /**
+     * True when the loop is started but has nothing scheduled.
+     *
+     * @returns {boolean} whether the loop is sleeping
+     */
     get asleep() {
       return running && frameHandle === null && timerHandle === null;
     },
+    /**
+     * Lay every registered display out for the current page.
+     *
+     * @returns {import('./page.js').Page} the page that was laid out
+     */
     layout() {
       manager.layout(page);
       return page;
@@ -259,6 +347,7 @@ export function createDisplaySystem({
     render,
     start,
     stop,
+    /** Stop the loop and release the page's listeners. */
     dispose() {
       stop();
       page.dispose();
