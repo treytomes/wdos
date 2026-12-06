@@ -21,7 +21,7 @@ export const displayMode = Object.freeze({
   sprite: 5,
 });
 
-/** Every valid mode number, for a cheap validity test. @type {Set<number>} */
+/** Every valid mode number, for a cheap validity test. @type {Set<unknown>} */
 const MODES = new Set(Object.values(displayMode));
 
 /**
@@ -73,7 +73,8 @@ export class Display {
 
   /** @returns {number} the mode this display serves */
   get mode() {
-    return this.constructor.mode ?? displayMode.off;
+    const { mode } = /** @type {typeof Display} */ (this.constructor);
+    return mode ?? displayMode.off;
   }
 
   /**
@@ -149,7 +150,7 @@ export class Display {
    * Called once per size change, before the next render. Subclasses re-lay
    * their storage out here; the base class has nothing to do.
    *
-   * @param {import('./page.js').Page} _page the new page size
+   * @param {import('./page.js').PageLike} _page the new page size
    */
   layout(_page) {}
 
@@ -158,7 +159,7 @@ export class Display {
    * animation here and mark the layer dirty only when what it draws changes.
    * Returns true when it did change.
    *
-   * @param {import('./page.js').Page} _page the current page size
+   * @param {import('./page.js').PageLike} _page the current page size
    * @returns {boolean} true when what the layer draws changed
    */
   tick(_page) {
@@ -169,7 +170,7 @@ export class Display {
    * Draw into `ctx`, whose transform is already scaled to CSS pixels.
    *
    * @param {CanvasRenderingContext2D} _ctx the page context, ready to draw into CSS pixels
-   * @param {import('./page.js').Page} _page the current page size
+   * @param {import('./page.js').PageLike} _page the current page size
    */
   render(_ctx, _page) {}
 

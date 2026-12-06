@@ -53,7 +53,7 @@ export class SolidColorDisplay extends Display {
    * Fill the whole page in one draw call.
    *
    * @param {CanvasRenderingContext2D} ctx the layer's context
-   * @param {import('./page.js').Page} page the page to cover
+   * @param {import('./page.js').PageLike} page the page to cover
    */
   render(ctx, page) {
     ctx.fillStyle = toCss(this._color);

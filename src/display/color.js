@@ -74,7 +74,7 @@ export function rgb(r, g, b) {
  * integers from 0 to 255. It does not check that the object is frozen.
  *
  * @param {unknown} value anything
- * @returns {boolean} true when the value can be used as a colour
+ * @returns {value is Color} true when the value can be used as a colour
  */
 export function isColor(value) {
   return (
