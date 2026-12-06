@@ -88,6 +88,8 @@ Without an atlas the system starts with only the background layer lit.
 | `src/display/`   | Page canvas, display manager, colour and layer types       |
 | `src/system/`    | Planned: shell, filesystem, program loader                 |
 | `assets/fonts/`  | Vendored CP437 8×12 font and the generated atlas           |
+| `docs/`          | Display architecture and design notes                      |
+| `LICENSES/`      | Third-party notices and licence status                     |
 | `public/`        | Page, demo pages, browser entry points and the static site |
 | `tools/`         | Build scripts (font atlas generator, site assembly)        |
 | `test/`          | Planned: tests for the display system and the core         |
@@ -95,28 +97,39 @@ Without an atlas the system starts with only the background layer lit.
 ## The display system
 
 Eight layers, numbered 0 (front) to 7 (back), composited over black. Each layer
-can be `off`, `solidColor`, `text`, `pixel`, `tile` or `sprite`, and each is sized
-to the page rather than to a fixed resolution. Colours are plain
-`{ r, g, b, a }` objects with 0–255 channels. Every display has an `alpha` from 0
-to 1 for whole-layer fades; the manager composites back to front and sets each
-layer's transform, alpha, smoothing and composite mode itself before it draws, so
-state is clean between layers and after the stack. The page is reactive: a size,
-zoom or DPR change reaches every layer once, a zero-sized page (hidden tab,
+can be `off`, `solidColor`, `text`, `pixel`, `tile` or `sprite`, and each owns a
+surface sized to the page rather than to a fixed resolution. Colours are plain
+`{ r, g, b, a }` objects with 0–255 channels, and every display has an `alpha`
+from 0 to 1 for whole-layer fades.
+
+The manager composites strictly back to front and gives every layer a clean
+context — page transform, layer alpha, `source-over`, smoothing off — before it
+draws, so leaked state cannot reach the layer above. The page is reactive: a size,
+zoom or DPR change re-lays every layer once, a zero-sized page (hidden tab,
 minimised window) paints nothing, and the visual viewport follows an orientation
 flip or the on-screen keyboard. `createDisplaySystem()` takes `frameBudget`
-(default 16 ms, warned once a second when exceeded) and `maxDpr` (default 2). The
-design notes, decisions and remaining work live in [TODO.md](TODO.md).
+(default 16 ms, warned once a second when exceeded) and `maxDpr` (default 2).
+
+Coordinates are CSS pixels with the top-left origin, matching the canvas and
+`ImageData`; text is an 8×12 CP437 grid. The full layer model, mode table,
+coordinate conventions and the deliberate differences from Mini Micro are in
+[docs/display.md](docs/display.md). The design notes, decisions and remaining
+work live in [TODO.md](TODO.md).
 
 ## Font
 
 The text display uses the 8×12 OEM code page 437 face, vendored from
 [unix4lyfe's CP437 fonts](https://unix4lyfe.org/cp437/). No licence is stated
 upstream (the files are dated 2003), so it is committed as a placeholder and will
-be replaced with an owned tileset if that becomes a problem. Provenance,
-checksums, the licence status and the generated atlas format are documented in
-[assets/fonts/README.md](assets/fonts/README.md). The atlas image itself is built
-by `npm run atlas` and by CI rather than committed.
+be replaced with an owned tileset if that becomes a problem. The vendored BDF,
+checksums, the licence status and the fallback option are documented in
+[LICENSES/README.md](LICENSES/README.md); the atlas format and regeneration steps
+are in [assets/fonts/README.md](assets/fonts/README.md). `npm run atlas` rebuilds
+the atlas image and descriptor, `npm run atlas -- --check` fails if the committed
+descriptor drifts from the font, and the image itself is generated rather than
+committed so it can never disagree with the checksummed source.
 
 ## License
 
-Not chosen yet.
+The project licence is not chosen yet. Third-party material — the vendored CP437
+font — is documented in [LICENSES/README.md](LICENSES/README.md).

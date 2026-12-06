@@ -217,11 +217,11 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## 10. Documentation and housekeeping
 
-- [ ] Document the layer model, mode table, coordinate system, and the deliberate
-      differences from Mini Micro.
-- [ ] README: add a short display-architecture section.
-- [ ] Font attribution and licence note (see below) in `README.md` and `LICENSES/`.
-- [ ] Keep generated assets reproducible: the generator lives in `tools/`, the
+- [x] Document the layer model, mode table, coordinate system, and the deliberate
+      differences from Mini Micro in `docs/display.md`.
+- [x] README: add a short display-architecture section, pointing at the full doc.
+- [x] Font attribution and licence note (see below) in `README.md` and `LICENSES/`.
+- [x] Keep generated assets reproducible: the generator lives in `tools/`, the
       descriptor is committed, and the atlas image is rebuilt on demand rather than
       checked in.
 
