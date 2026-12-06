@@ -8,18 +8,48 @@
 
 import { Display, displayMode, displayModeName, isDisplayMode } from './display.js';
 
+/** How many layers a display stack has: 0 (frontmost) to 7 (backmost). @type {number} */
 const LAYER_COUNT = 8;
 
+/**
+ * One layer slot: its index, the mode installed there, the display itself, and
+ * one display of every type it has built, so a mode switch can swap rather than
+ * construct.
+ *
+ * @typedef {object} Slot
+ * @property {number} index the layer number, 0 (frontmost) to 7
+ * @property {number} mode the mode currently installed
+ * @property {Display} display the display currently installed
+ * @property {Map<number, Display>} reserve the display for each mode, built on first use
+ */
+
+/**
+ * Builds an off-screen display of one type for a manager.
+ *
+ * @typedef {(options: { manager: DisplayManager, index: number }) => Display} DisplayFactory
+ */
+
+/** The display stack. See the file header for the model. */
 export class DisplayManager {
+  /**
+   * @param {object} [options]
+   * @param {number} [options.layerCount=8] how many layers the stack has
+   * @throws {RangeError} when `layerCount` is not a positive integer
+   */
   constructor({ layerCount = LAYER_COUNT } = {}) {
     if (!Number.isInteger(layerCount) || layerCount < 1) {
       throw new RangeError(`layerCount must be a positive integer, got ${String(layerCount)}`);
     }
 
+    /** @type {Map<number, DisplayFactory>} mode to the factory that builds it */
     this._types = new Map();
+    /** @type {boolean} true while the whole stack needs a redraw */
     this._dirty = true;
+    /** @type {import('./page.js').Page | null} the size every display is laid out for */
     this._page = null;
+    /** @type {(() => void) | null} the render loop's wake-up, if one is attached */
     this._wake = null;
+    /** @type {Slot[]} one entry per layer */
     this._slots = Array.from({ length: layerCount }, (_, index) => {
       const display = new Display({ manager: this, index });
       return {
@@ -31,11 +61,16 @@ export class DisplayManager {
     });
   }
 
+  /** @returns {number} how many layers the stack has */
   get layerCount() {
     return this._slots.length;
   }
 
-  /** True when the manager or any installed layer needs a redraw. */
+  /**
+   * True when the manager or any installed layer needs a redraw.
+   *
+   * @returns {boolean} true when a frame is due
+   */
   get dirty() {
     if (this._dirty) return true;
     for (const slot of this._slots) {
@@ -45,7 +80,11 @@ export class DisplayManager {
     return false;
   }
 
-  /** True while an installed display asks for a frame of its own. */
+  /**
+   * True while an installed display asks for a frame of its own.
+   *
+   * @returns {boolean} true when something animates without a change
+   */
   get animating() {
     for (const slot of this._slots) {
       if (slot.mode === displayMode.off) continue;
@@ -57,17 +96,26 @@ export class DisplayManager {
   /**
    * Register the loop's wake-up callback. It runs whenever a layer or the
    * manager changes, so a sleeping loop resumes on the next change.
+   *
+   * @param {(() => void) | null} callback the wake-up, or null to forget it
+   * @returns {this} the manager, for chaining
    */
   wakeOn(callback) {
     this._wake = typeof callback === 'function' ? callback : null;
     return this;
   }
 
+  /** Wake the render loop, if one is listening. */
   _noteDirty() {
     this._wake?.();
   }
 
-  /** Advance every installed layer's animation state; cheap when idle. */
+  /**
+   * Advance every installed layer's animation state; cheap when idle.
+   *
+   * @param {import('./page.js').Page} page the current page size
+   * @returns {boolean} true when any layer's contents changed
+   */
   tick(page) {
     let changed = false;
     for (const slot of this._slots) {
@@ -84,6 +132,8 @@ export class DisplayManager {
   /**
    * Milliseconds until any installed layer changes on its own, 0 when a redraw
    * is already due, or Infinity when the loop can sleep indefinitely.
+   *
+   * @returns {number} milliseconds until the next change, 0 if one is due now
    */
   nextWakeDelay() {
     if (this._dirty) return 0;
@@ -97,6 +147,16 @@ export class DisplayManager {
     return delay;
   }
 
+  /**
+   * Teach the manager how to build one display type. Every slot then keeps an
+   * instance of it on hand for a mode switch.
+   *
+   * @param {number} mode the mode number the factory serves
+   * @param {DisplayFactory} factory builds an off-screen display
+   * @returns {this} the manager, for chaining
+   * @throws {RangeError} when `mode` is not a positive mode number
+   * @throws {TypeError} when `factory` is not a function
+   */
   registerType(mode, factory) {
     if (!Number.isInteger(mode) || mode <= displayMode.off) {
       throw new RangeError(`cannot register a display type for mode ${String(mode)}`);
@@ -108,7 +168,14 @@ export class DisplayManager {
     return this;
   }
 
-  /** An off-screen display of the given type, owned by this manager. */
+  /**
+   * An off-screen display of the given type, owned by this manager.
+   *
+   * @param {number} mode the type to build
+   * @returns {Display} the new display, not installed
+   * @throws {RangeError} when the mode is unknown
+   * @throws {Error} when no display type is registered for the mode
+   */
   create(mode) {
     if (!isDisplayMode(mode)) throw new RangeError(`unknown display mode: ${String(mode)}`);
     if (mode === displayMode.off) return new Display({ manager: this, index: -1 });
@@ -120,10 +187,26 @@ export class DisplayManager {
     return factory({ manager: this, index: -1 });
   }
 
+  /**
+   * The display in a slot, whether or not its mode is off.
+   *
+   * @param {number} [index=0] the slot
+   * @returns {Display} that slot's display
+   * @throws {RangeError} when the index is not a slot
+   */
   display(index = 0) {
     return this._slot(index).display;
   }
 
+  /**
+   * Switch a slot to a mode, swapping in the display of that type. The display
+   * that was there is detached; the new one is laid out for the current page.
+   *
+   * @param {number} index the slot
+   * @param {number} mode the mode to switch to
+   * @returns {Display} the display now in the slot
+   * @throws {RangeError} when the index or the mode is unknown
+   */
   setMode(index, mode) {
     if (!isDisplayMode(mode)) throw new RangeError(`unknown display mode: ${String(mode)}`);
     const slot = this._slot(index);
@@ -143,7 +226,16 @@ export class DisplayManager {
     return next;
   }
 
-  /** Adopt an off-screen display into a slot, replacing its on-hand display. */
+  /**
+   * Adopt an off-screen display into a slot, replacing its on-hand display.
+   *
+   * @param {number} index the slot
+   * @param {Display} display the off-screen display to adopt
+   * @returns {Display} the same display, now installed
+   * @throws {TypeError} when `display` is not a `Display`
+   * @throws {Error} when it belongs to another manager or is already installed
+   * @throws {RangeError} when the index is not a slot
+   */
   install(index, display) {
     if (!(display instanceof Display)) {
       throw new TypeError('install expects a Display');
@@ -171,7 +263,12 @@ export class DisplayManager {
     return display;
   }
 
-  /** The frontmost display in the given mode, or null. */
+  /**
+   * The frontmost display in the given mode, or null.
+   *
+   * @param {number} mode the mode to look for
+   * @returns {Display | null} the first installed display of that mode
+   */
   find(mode) {
     for (const slot of this._slots) {
       if (slot.mode === mode) return slot.display;
@@ -179,14 +276,22 @@ export class DisplayManager {
     return null;
   }
 
+  /** The frontmost text display, or null. @returns {Display | null} */
   get text() {
     return this.find(displayMode.text);
   }
 
+  /** The frontmost pixel display, or null. @returns {Display | null} */
   get gfx() {
     return this.find(displayMode.pixel);
   }
 
+  /**
+   * Lay every display this manager owns out for a new page, installed or not,
+   * and mark them all dirty. Called once per size change.
+   *
+   * @param {import('./page.js').Page} page the new size
+   */
   layout(page) {
     this._page = page;
     const seen = new Set();
@@ -208,6 +313,9 @@ export class DisplayManager {
    * smoothing off before it draws, and those are set again for the next layer,
    * so a layer that leaks state cannot affect the one above it. The context is
    * left clean for whatever draws after the stack.
+   *
+   * @param {CanvasRenderingContext2D} ctx the page context
+   * @param {import('./page.js').Page} page the size the layers are drawn at
    */
   render(ctx, page) {
     const dpr = page && Number.isFinite(page.dpr) ? page.dpr : 1;
@@ -237,6 +345,7 @@ export class DisplayManager {
     ctx.imageSmoothingEnabled = false;
   }
 
+  /** Record that the whole stack has just been drawn. */
   clearDirty() {
     this._dirty = false;
     const seen = new Set();
@@ -252,6 +361,8 @@ export class DisplayManager {
   /**
    * Restore a stack. The interim default only lights the background layer;
    * the full default lands with the text, sprite and pixel displays.
+   *
+   * @param {Record<number, number>} [stack] the mode for each slot index
    */
   reset(stack = { 7: displayMode.solidColor }) {
     for (const slot of this._slots) {
@@ -260,6 +371,13 @@ export class DisplayManager {
     }
   }
 
+  /**
+   * The slot's display of a type, building and keeping one on first use.
+   *
+   * @param {Slot} slot the slot to look in
+   * @param {number} mode the display type wanted
+   * @returns {Display} the slot's display of that type
+   */
   _reserveFor(slot, mode) {
     const existing = slot.reserve.get(mode);
     if (existing) return existing;
@@ -268,6 +386,13 @@ export class DisplayManager {
     return created;
   }
 
+  /**
+   * Validate and fetch a slot.
+   *
+   * @param {number} index the slot number
+   * @returns {Slot} the slot
+   * @throws {RangeError} when the index is not a slot
+   */
   _slot(index) {
     if (!Number.isInteger(index) || index < 0 || index >= this._slots.length) {
       throw new RangeError(
