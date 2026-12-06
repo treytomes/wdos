@@ -57,8 +57,9 @@ python3 -m http.server 3001 --directory dist   # any static server, then open /
 and tile layers through their checks without a browser, then runs
 `tools/paces-compositing.mjs` for draw order, layer alpha, context isolation, the
 DPR cap and the frame budget, `tools/paces-reactivity.mjs` for resize, zoom,
-zero-size and orientation/keyboard behaviour, and `tools/paces-input.mjs` for the
-text line editor; the Pages workflow runs it before every deploy.
+zero-size and orientation/keyboard behaviour, `tools/paces-input.mjs` for the
+text line editor, and `tools/paces-glyphs.mjs` for the 256-glyph sheet; the Pages
+workflow runs it before every deploy.
 
 The atlas image is generated rather than committed, so build it before serving the
 site; CI runs the same site step and publishes `dist/` to Pages, so

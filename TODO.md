@@ -124,7 +124,10 @@ this layer only decides how those surfaces are composited onto the page.
       at the cursor, edits with Backspace/Delete/Left/Right/Home/End, wraps at the
       right edge, masks passwords, resolves on Enter and null on Escape, and ends
       when the layer is resized or detached.
-- [ ] Stress case: print all 256 glyphs and verify every cell is distinct and aligned.
+- [x] Stress case: print all 256 glyphs and verify every cell is distinct and aligned —
+      `tools/paces-glyphs.mjs` writes each code point into its own cell of a 16x16
+      page and checks the cell contents, every glyph's 8x12 draw rectangle, and the
+      font's 254 distinct bitmaps (NUL, space and NBSP share the one blank).
 
 ## 4. PixelDisplay
 
@@ -186,9 +189,10 @@ this layer only decides how those surfaces are composited onto the page.
 
 - [x] `npm run paces` — `tools/paces.mjs` runs the display system through its paces,
       `tools/paces-compositing.mjs` adds the compositing checks,
-      `tools/paces-reactivity.mjs` adds the §8 resize checks and
-      `tools/paces-input.mjs` adds the line-editor checks; each reports pass/fail
-      per check and the command exits non-zero on failure. Checks:
+      `tools/paces-reactivity.mjs` adds the §8 resize checks,
+      `tools/paces-input.mjs` adds the line-editor checks and
+      `tools/paces-glyphs.mjs` adds the 256-glyph sheet stress case; each reports
+      pass/fail per check and the command exits non-zero on failure. Checks:
   - [x] every implemented mode on all eight layers, switching mode in place and
         re-fetching the display reference each time;
   - [x] `print` of the full 256-glyph CP437 page, wrap at the right column, scroll
@@ -215,6 +219,9 @@ this layer only decides how those surfaces are composited onto the page.
         paints nothing and orientation/keyboard resizes follow `visualViewport`;
   - [x] text input: prompt echo, editing keys, wrapping and the bottom-right
         limit, masking, Enter/Escape, validation, and cancel on resize or detach;
+  - [x] glyph sheet: all 256 code points on one 16x16 page, each cell holding its
+        own character, each glyph drawn 8x12 at its own cell from its own atlas
+        slot, and the font's 253 visible bitmaps all distinct;
   - [x] blink redraws: over 1.92 s of simulated frames a blinking cursor redraws
         only on the three phase flips, and a steady cursor redraws not at all;
   - [x] idle loop: no pending callbacks when nothing is dirty or animating, one
