@@ -29,6 +29,13 @@ const GLYPH_COUNT = COLUMNS * ROWS;
 
 // --- BDF -------------------------------------------------------------------
 
+/**
+ * Parse a BDF font into CP437 code -> bitmap rows.
+ *
+ * @param {string} text the whole BDF file, plain or already gunzipped.
+ * @returns {Map<number, string[]>} encoding -> one hex byte string per pixel row.
+ * @throws {Error} when a glyph ends without ENCODING/BITMAP, or a bitmap row is not one or two hex digits.
+ */
 function parseBdf(text) {
   const glyphs = new Map();
   let encoding = null;
@@ -58,6 +65,14 @@ function parseBdf(text) {
   return glyphs;
 }
 
+/**
+ * Expand one glyph's hex rows into pixel booleans, most significant bit first.
+ *
+ * @param {string[]} hexRows the glyph's bitmap rows, one hex byte each.
+ * @param {number} index the CP437 code, used only in error messages.
+ * @returns {boolean[][]} 12 rows of 8 columns; true is ink.
+ * @throws {Error} when the glyph does not have exactly 12 rows.
+ */
 function glyphPixels(hexRows, index) {
   if (hexRows.length !== GLYPH_H) {
     throw new Error(
@@ -78,6 +93,13 @@ function glyphPixels(hexRows, index) {
 
 // --- atlas -----------------------------------------------------------------
 
+/**
+ * Paint every glyph into the 16x16 atlas buffer, white on transparent.
+ *
+ * @param {Map<number, string[]>} glyphs CP437 code -> hex bitmap rows.
+ * @returns {{ width: number, height: number, pixels: Buffer }} RGBA pixels, row-major.
+ * @throws {Error} when the font has fewer than 256 glyphs or is missing one.
+ */
 function buildAtlas(glyphs) {
   if (glyphs.size < GLYPH_COUNT) {
     throw new Error(`BDF has ${glyphs.size} glyphs, expected ${GLYPH_COUNT}`);
@@ -123,12 +145,25 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
+/**
+ * CRC-32 of a PNG chunk, as the PNG spec defines it.
+ *
+ * @param {Buffer} buffer the chunk type and data.
+ * @returns {number} the unsigned 32-bit checksum.
+ */
 function crc32(buffer) {
   let c = 0xffffffff;
   for (const byte of buffer) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
 
+/**
+ * One PNG chunk: length, type, data and CRC.
+ *
+ * @param {string} type the four ASCII letters, e.g. 'IHDR'.
+ * @param {Buffer} data the chunk body.
+ * @returns {Buffer} the encoded chunk.
+ */
 function pngChunk(type, data) {
   const length = Buffer.alloc(4);
   length.writeUInt32BE(data.length, 0);
@@ -138,6 +173,12 @@ function pngChunk(type, data) {
   return Buffer.concat([length, name, data, crc]);
 }
 
+/**
+ * Encode the atlas as a truecolour-with-alpha PNG, unfiltered.
+ *
+ * @param {{ width: number, height: number, pixels: Buffer }} atlas the RGBA buffer to encode.
+ * @returns {Buffer} the complete PNG file.
+ */
 function encodePng({ width, height, pixels }) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
@@ -165,6 +206,13 @@ function encodePng({ width, height, pixels }) {
 
 // --- descriptor ------------------------------------------------------------
 
+/**
+ * The committed JSON sidecar: metrics, provenance and a hash of the pixels.
+ *
+ * @param {{ width: number, height: number, pixels: Buffer }} atlas the generated atlas.
+ * @param {string} source repository path of the BDF the atlas came from.
+ * @returns {object} the descriptor written to cp437-8x12.atlas.json.
+ */
 function buildDescriptor({ width, height, pixels }, source) {
   return {
     name: 'cp437-8x12',
@@ -187,6 +235,14 @@ function buildDescriptor({ width, height, pixels }, source) {
   };
 }
 
+/**
+ * Read a PNG's IHDR and check it is the 8-bit RGBA atlas expected.
+ *
+ * @param {Buffer} buffer the PNG file.
+ * @param {{ width: number, height: number }} expected the atlas size.
+ * @returns {void}
+ * @throws {Error} when the signature, the size or the pixel format is wrong.
+ */
 function checkPngHeader(buffer, expected) {
   const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   if (!buffer.subarray(0, 8).equals(signature)) {
@@ -206,6 +262,12 @@ function checkPngHeader(buffer, expected) {
 
 // --- main ------------------------------------------------------------------
 
+/**
+ * Read the vendored BDF, plain or gzipped, whichever is present.
+ *
+ * @returns {Promise<{ text: string, source: string }>} the font source and the path it came from.
+ * @throws {Error} when neither file exists, or a read fails for another reason.
+ */
 async function readFont() {
   for (const name of ['cp437-8x12.bdf', 'cp437-8x12.bdf.gz']) {
     const path = join(ROOT, 'assets/fonts', name);
