@@ -22,6 +22,21 @@ import {
   TextDisplay,
 } from '../src/display/index.js';
 
+/**
+ * A stand-in glyph atlas: TextDisplay only hands `image` to `drawImage` and
+ * reads the cell size, so the drawing can be recorded rather than repeated.
+ *
+ * @typedef {object} AtlasStub
+ * @property {{kind: string}} image the opaque token every glyph draw carries
+ * @property {number} cellWidth glyph width in pixels
+ * @property {number} cellHeight glyph height in pixels
+ * @property {number} columns glyph columns in the atlas image
+ * @property {number} rows glyph rows in the atlas image
+ * @property {number} width atlas image width in pixels
+ * @property {number} height atlas image height in pixels
+ */
+
+/** @type {AtlasStub} */
 const ATLAS = {
   image: { kind: 'atlas-image' },
   cellWidth: 8,
@@ -32,8 +47,25 @@ const ATLAS = {
   height: 192,
 };
 
+/**
+ * One check's outcome, collected for the summary at the end.
+ *
+ * @typedef {object} CheckResult
+ * @property {string} name the check's label, without its section prefix
+ * @property {'ok' | 'fail'} status whether the check passed
+ * @property {Error} [error] what it threw, present only on a failure
+ */
+
+/** @type {CheckResult[]} */
 const results = [];
 
+/**
+ * Run one check and record whether it passed, so a failure cannot hide the rest.
+ *
+ * @param {string} name the check's label
+ * @param {() => void | Promise<void>} fn the assertions; throwing fails the check
+ * @returns {Promise<void>} resolves once the check has been recorded
+ */
 async function check(name, fn) {
   try {
     await fn();
@@ -45,7 +77,39 @@ async function check(name, fn) {
 
 /* ------------------------------------------------------------------ stubs */
 
-/** A context stub that keeps the state a real 2D context saves and restores. */
+/**
+ * A fake 2D context that keeps the state a real one saves and restores, so a
+ * layer that leaks a transform, alpha or composite mode is caught instead of
+ * silently ignored. Draws are recorded, not rasterised.
+ *
+ * @typedef {object} CanvasContextStub
+ * @property {string} fillStyle the colour the next fill uses
+ * @property {Array<unknown[]>} fills every `fillRect` call, style first
+ * @property {Array<unknown[]>} draws every `drawImage` call
+ * @property {Array<number[]>} transforms every `setTransform` call
+ * @property {number[]} fillAlphas the `globalAlpha` in force for each fill
+ * @property {number[]} drawAlphas the `globalAlpha` in force for each draw
+ * @property {boolean} imageSmoothingEnabled smoothing, saved and restored
+ * @property {string} globalCompositeOperation composite mode, saved and restored
+ * @property {number} globalAlpha layer alpha, saved and restored
+ * @property {(...args: number[]) => void} setTransform replace the current transform
+ * @property {() => void} save push the current state
+ * @property {() => void} restore pop the last saved state
+ * @property {() => void} translate accepted and ignored
+ * @property {() => void} rotate accepted and ignored
+ * @property {() => void} scale accepted and ignored
+ * @property {(...args: unknown[]) => void} fillRect record a fill
+ * @property {(...args: unknown[]) => void} drawImage record a draw
+ * @property {(width: number, height: number) => {width: number, height: number, data: Uint8ClampedArray}} createImageData a blank image
+ * @property {() => void} putImageData accepted and ignored
+ * @property {(x: number, y: number, width: number, height: number) => {width: number, height: number, data: Uint8ClampedArray}} getImageData a blank image
+ */
+
+/**
+ * A context stub that keeps the state a real 2D context saves and restores.
+ *
+ * @returns {CanvasContextStub} an empty, opaque, untransformed context
+ */
 function makeContext() {
   const stack = [];
   const state = {
@@ -113,6 +177,22 @@ function makeContext() {
   return context;
 }
 
+/**
+ * A canvas stand-in: a size, a style bag and one recording context.
+ *
+ * @typedef {object} CanvasStub
+ * @property {number} width backing-store width in device pixels
+ * @property {number} height backing-store height in device pixels
+ * @property {Record<string, string>} style the CSS the page sets on it
+ * @property {CanvasContextStub} context the context it hands out
+ * @property {() => CanvasContextStub} getContext always the same context
+ */
+
+/**
+ * A canvas stub with its own context, so each check can inspect what was drawn.
+ *
+ * @returns {CanvasStub} an empty canvas
+ */
 function makeCanvas() {
   const context = makeContext();
   return {
@@ -124,6 +204,29 @@ function makeCanvas() {
   };
 }
 
+/**
+ * The window a page measures, with no events to listen to.
+ *
+ * @typedef {object} WindowStub
+ * @property {number} innerWidth viewport width in CSS pixels
+ * @property {number} innerHeight viewport height in CSS pixels
+ * @property {number} devicePixelRatio the screen's pixel ratio
+ * @property {null} visualViewport absent, so the page falls back to `inner*`
+ * @property {() => void} addEventListener accepted and ignored
+ * @property {() => void} removeEventListener accepted and ignored
+ * @property {(callback: () => void) => number} requestAnimationFrame a timer id
+ * @property {(id: number) => void} cancelAnimationFrame stop that timer
+ */
+
+/**
+ * A window stub reporting the size and pixel ratio a check asks for.
+ *
+ * @param {object} [options] the viewport to report
+ * @param {number} [options.width=800] viewport width in CSS pixels
+ * @param {number} [options.height=600] viewport height in CSS pixels
+ * @param {number} [options.dpr=1] device pixel ratio
+ * @returns {WindowStub} a quiet window of that size
+ */
 function makeWindow({ width = 800, height = 600, dpr = 1 } = {}) {
   return {
     innerWidth: width,
@@ -137,6 +240,21 @@ function makeWindow({ width = 800, height = 600, dpr = 1 } = {}) {
   };
 }
 
+/**
+ * A document stub: enough for the page to style the body and ask for canvases.
+ *
+ * @typedef {object} DocumentStub
+ * @property {{style: Record<string, string>, appendChild: () => void}} body the page styles this
+ * @property {{style: Record<string, string>}} documentElement and this
+ * @property {() => null} getElementById nothing is in the document
+ * @property {() => CanvasStub} createElement a fresh canvas stub
+ */
+
+/**
+ * A document with a styleable body and no elements in it.
+ *
+ * @returns {DocumentStub} the document
+ */
 function makeDocument() {
   return {
     body: { style: {}, appendChild() {} },
@@ -146,10 +264,33 @@ function makeDocument() {
   };
 }
 
+/**
+ * The part of a `Page` these checks need: a size and a pixel ratio. A real page
+ * also carries the canvas and its listeners, which nothing here touches.
+ *
+ * @typedef {object} PageSize
+ * @property {number} width viewport width in CSS pixels
+ * @property {number} height viewport height in CSS pixels
+ * @property {number} dpr device pixel ratio
+ */
+
+/**
+ * Make the page descriptor every layer's `layout` and `render` takes.
+ *
+ * @param {number} width viewport width in CSS pixels
+ * @param {number} height viewport height in CSS pixels
+ * @param {number} [dpr=1] device pixel ratio
+ * @returns {PageSize} the page
+ */
 function pageOf(width, height, dpr = 1) {
   return { width, height, dpr };
 }
 
+/**
+ * A manager with just the two layer types these checks use.
+ *
+ * @returns {DisplayManager} a manager that can build solid-colour and text layers
+ */
 function makeManager() {
   const manager = new DisplayManager();
   manager.registerType(displayMode.solidColor, (options) => new SolidColorDisplay(options));
@@ -173,6 +314,8 @@ await check('strict back-to-front order puts layer 0 last', () => {
   for (let index = 0; index < manager.layerCount; index += 1) {
     const display = manager.display(index);
     if (display.mode === displayMode.off) continue;
+    // Wrap each visible layer's render, so the order the manager calls them in
+    // is observable.
     const original = display.render.bind(display);
     display.render = (ctx, page) => {
       order.push(index);
@@ -258,6 +401,8 @@ await check('a leaked context state cannot reach the layer above', () => {
   manager.reset({ 3: displayMode.text, 7: displayMode.solidColor });
   manager.display(7).color = color.blue;
 
+  // A layer that misbehaves: alpha, composite mode, smoothing and transform all
+  // leaked into the shared context.
   manager.display(3).render = (ctx) => {
     ctx.globalAlpha = 0.1;
     ctx.globalCompositeOperation = 'lighter';
@@ -336,6 +481,8 @@ await check('the loop warns when a paint passes the frame budget', () => {
     warn: (message) => warnings.push(message),
   });
 
+  // Charge the next paint a chosen number of milliseconds, so the budget can be
+  // crossed on demand without an actual slow draw.
   let slow = 0;
   const original = system.manager.render.bind(system.manager);
   system.manager.render = (ctx, page) => {
