@@ -57,7 +57,12 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
   their glyphs and prints anything above 0xFF as `?`. `setCell`, `setCellColor`,
   `cell`, `getCellColor` and `inverse` work on individual cells. The blink phase
   is advanced by `tick()`; only a phase flip marks the layer dirty, so a blinking
-  cursor costs two redraws a second rather than one per frame.
+  cursor costs two redraws a second rather than one per frame. `input()` reads
+  one line at the cursor: printable keys insert, Backspace/Delete and the
+  arrow/Home/End keys edit, Enter resolves with the line and Escape resolves
+  with `null`. The line wraps at the right edge and stops at the last cell
+  instead of scrolling mid-edit; a `mask` character hides the typed text, and
+  the typed line is left on screen.
 - **Pixel.** A page-sized RGBA buffer with `setPixel`, `pixel`, `drawLine`,
   `drawRect`, `fillRect`, `drawPoly`, `fillPoly`, `drawEllipse`, `fillEllipse`,
   `drawImage`, `clear(w, h)` and `scrollX`/`scrollY`. Primitives clip to the
@@ -202,12 +207,13 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 | `tools/paces.mjs` | Layer and loop checks |
 | `tools/paces-compositing.mjs` | Draw order, layer alpha, DPR cap, frame budget |
 | `tools/paces-reactivity.mjs` | Resize, zoom, zero-size, viewport checks |
+| `tools/paces-input.mjs` | Line editor checks |
 | `tools/make-font-atlas.mjs` | BDF → atlas descriptor and PNG |
 | `public/demo.html`, `public/demo.js` | All six modes on the published page |
 
 ## Checking it
 
-`npm run paces` runs the three headless pacing modules and exits non-zero on any
+`npm run paces` runs the four headless pacing modules and exits non-zero on any
 failure; it needs no browser and no dependencies. `npm run atlas -- --check`
 regenerates the atlas in memory and fails if the committed descriptor no longer
 matches the vendored BDF. `npm run site` assembles `dist/` for a local static
