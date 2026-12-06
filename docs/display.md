@@ -72,7 +72,11 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
   size), `setCell`/`setCellTileIndex`, `cell`, `clear`, and scrolling. Cells are
   keyed by coordinate, so a resize keeps them; `oddRowOffset` and `oddColOffset`
   shift alternate rows and columns by fractions of a cell. Rendering culls cells
-  outside the page and reports `drawn`/`culled` counts.
+  outside the page and reports `drawn`/`culled` counts. A tile is stretched to
+  its cell by default; with `overlap` on it is drawn at its own size at the cell's
+  corner instead, so a tile larger than its cell spills into its neighbours, and
+  the cells are then drawn row by row (top to bottom, then left to right) so a
+  later cell covers an earlier one.
 - **Sprite.** `Sprite` carries `image`, `x`, `y`, `scale`, `rotation` (degrees
   clockwise), `tint` (multiplied into every pixel; its alpha scales the sprite),
   and `visible`. `x`/`y` is the sprite's centre. Sprites draw in list order, or
@@ -209,6 +213,7 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 | `tools/paces-reactivity.mjs` | Resize, zoom, zero-size, viewport checks |
 | `tools/paces-input.mjs` | Line editor checks |
 | `tools/paces-glyphs.mjs` | 256-glyph sheet stress case |
+| `tools/paces-tiles.mjs` | Tile overlap and its draw order |
 | `tools/paces-run.mjs` | `npm run paces` and its `--browser` mode |
 | `tools/paces-browser.mjs` | Serves the visible pacing page |
 | `tools/paces-browser/` | The visible page and its scenarios |
@@ -217,7 +222,7 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 
 ## Checking it
 
-`npm run paces` runs the five headless pacing modules and exits non-zero on any
+`npm run paces` runs the six headless pacing modules and exits non-zero on any
 failure; it needs no browser and no dependencies. `npm run atlas -- --check`
 regenerates the atlas in memory and fails if the committed descriptor no longer
 matches the vendored BDF. `npm run site` assembles `dist/` for a local static

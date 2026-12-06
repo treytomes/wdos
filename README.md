@@ -3,7 +3,7 @@
 A DOS-style system for the browser: a full-screen text console, a command shell, a
 filesystem, batch files and programs, built on WebAssembly and JavaScript.
 
-wdos is **not an x86 emulator**. There is no CPU, no BIOS and no memory map to
+wdos is **not** an x86 emulator. There is no CPU, no BIOS and no memory map to
 virtualise; the hardware a real DOS machine needed is replaced by the browser.
 What wdos reproduces is the behaviour and feel of DOS — the console, the commands,
 the drive letters, the 8×12 character grid — implemented natively and compiled to
@@ -59,8 +59,9 @@ and tile layers through their checks without a browser, then runs
 `tools/paces-compositing.mjs` for draw order, layer alpha, context isolation, the
 DPR cap and the frame budget, `tools/paces-reactivity.mjs` for resize, zoom,
 zero-size and orientation/keyboard behaviour, `tools/paces-input.mjs` for the
-text line editor, and `tools/paces-glyphs.mjs` for the 256-glyph sheet; the Pages
-workflow runs it before every deploy. `npm run paces -- --browser` instead serves
+text line editor, `tools/paces-glyphs.mjs` for the 256-glyph sheet and
+`tools/paces-tiles.mjs` for overlapping tiles; the Pages workflow runs it before
+every deploy. `npm run paces -- --browser` instead serves
 `tools/paces-browser/` and opens it in the default browser: real raster output, a
 glyph in its device-pixel cell at the current DPR, the 256 glyphs rasterising
 distinctly, each layer mode painting, and real keydown events driving the line
