@@ -25,10 +25,10 @@ const DESCRIPTOR = JSON.parse(
 /**
  * The atlas the fake canvas draws from: the committed descriptor's metrics, a
  * placeholder image, so these checks never need a decoder.
- * @type {Omit<import('../src/display/font-atlas.js').FontAtlas, 'pixelsSha256'>}
+ * @type {import('../src/display/font-atlas.js').FontAtlas}
  */
 const ATLAS = {
-  image: { kind: 'atlas-image' },
+  image: /** @type {CanvasImageSource} */ (/** @type {unknown} */ ({ kind: 'atlas-image' })),
   cellWidth: DESCRIPTOR.glyph.width,
   cellHeight: DESCRIPTOR.glyph.height,
   columns: DESCRIPTOR.atlas.columns,
@@ -36,6 +36,9 @@ const ATLAS = {
   width: DESCRIPTOR.atlas.width,
   height: DESCRIPTOR.atlas.height,
 };
+
+/** The page the sheet is laid out for: the atlas's own cell grid. */
+const PAGE = { width: ATLAS.width, height: ATLAS.height, dpr: 1 };
 
 const GLYPH_COUNT = 256;
 const SPACE = 0x20;
@@ -101,6 +104,17 @@ function makeContext() {
     },
   };
   return context;
+}
+
+/**
+ * The recording context, handed to a render pass as the canvas context it
+ * stands in for. The assertions keep reading the recorder.
+ *
+ * @param {RecordedContext} context the recorder
+ * @returns {CanvasRenderingContext2D} the same object, as the layer's context
+ */
+function asContext(context) {
+  return /** @type {CanvasRenderingContext2D} */ (/** @type {unknown} */ (context));
 }
 
 /**
@@ -175,7 +189,7 @@ function parseBdf(text) {
  */
 function sheetOf() {
   const text = new TextDisplay({ atlas: ATLAS });
-  text.layout({ width: ATLAS.width, height: ATLAS.height });
+  text.layout(PAGE);
   assert.equal(text.cols, 16);
   assert.equal(text.rows, 16);
 
@@ -224,7 +238,7 @@ await check('every glyph is drawn 8x12 into its own cell from its own atlas slot
   }
 
   const context = makeContext();
-  text.render(context);
+  text.render(asContext(context), PAGE);
 
   assert.equal(context.fills.length, 256, 'every cell gets its background');
   const expectedFills = [];

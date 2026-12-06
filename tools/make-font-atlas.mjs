@@ -209,9 +209,25 @@ function encodePng({ width, height, pixels }) {
 /**
  * The committed JSON sidecar: metrics, provenance and a hash of the pixels.
  *
+ * @typedef {object} AtlasDescriptorJson
+ * @property {string} name
+ * @property {string} family
+ * @property {string} source
+ * @property {string} upstream
+ * @property {string} generator
+ * @property {string} encoding
+ * @property {{ width: number, height: number, advance: number, baseline: number }} glyph
+ * @property {{ file: string, columns: number, rows: number, width: number, height: number, format: string }} atlas
+ * @property {{ glyph: string, background: string }} color
+ * @property {string} pixelsSha256
+ */
+
+/**
+ * The committed JSON sidecar: metrics, provenance and a hash of the pixels.
+ *
  * @param {{ width: number, height: number, pixels: Buffer }} atlas the generated atlas.
  * @param {string} source repository path of the BDF the atlas came from.
- * @returns {object} the descriptor written to cp437-8x12.atlas.json.
+ * @returns {AtlasDescriptorJson} the descriptor written to cp437-8x12.atlas.json.
  */
 function buildDescriptor({ width, height, pixels }, source) {
   return {
