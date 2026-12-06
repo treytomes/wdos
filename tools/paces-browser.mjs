@@ -28,7 +28,7 @@ const ATLAS_PNG = join(ROOT, 'assets/fonts/cp437-8x12.atlas.png');
  */
 function option(name) {
   const index = process.argv.indexOf(name);
-  return index >= 0 ? process.argv[index + 1] : null;
+  return index >= 0 ? (process.argv[index + 1] ?? null) : null;
 }
 
 const requestedPort = option('--port') ?? '0';

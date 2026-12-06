@@ -10,7 +10,8 @@
  * Display modes, in Mini Micro's numbering: 0 is off and each of the rest is
  * one display type.
  *
- * @type {Readonly<Record<string, number>>}
+ * The keys come from the object itself rather than an index signature, so
+ * `displayMode.text` is a `number` and not a `number | undefined`.
  */
 export const displayMode = Object.freeze({
   off: 0,
@@ -41,7 +42,9 @@ export function isDisplayMode(value) {
  * @returns {string} its name, or `"mode 42"` when it has none
  */
 export function displayModeName(mode) {
-  return Object.keys(displayMode).find((name) => displayMode[name] === mode) ?? `mode ${mode}`;
+  return (
+    Object.entries(displayMode).find(([, value]) => value === mode)?.[0] ?? `mode ${mode}`
+  );
 }
 
 /**

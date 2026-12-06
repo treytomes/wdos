@@ -125,6 +125,21 @@ function readRegion(x, y, width, height) {
 }
 
 /**
+ * Whether one device pixel of a readback is brighter than the black page.
+ *
+ * @param {Uint8ClampedArray} data a readback's bytes
+ * @param {number} index the byte offset of the pixel
+ * @returns {boolean} true when the pixel is lit
+ */
+function litPixel(data, index) {
+  const r = data[index];
+  const g = data[index + 1];
+  const b = data[index + 2];
+  if (r === undefined || g === undefined || b === undefined) return false;
+  return r + g + b > 60;
+}
+
+/**
  * Count pixels that are brighter than the black page.
  *
  * @param {ImageData} image a readback of the page canvas.
@@ -132,8 +147,8 @@ function readRegion(x, y, width, height) {
  */
 function litCount(image) {
   let count = 0;
-  for (let index = 0; index < image.data.length; index += 4) {
-    if (image.data[index] + image.data[index + 1] + image.data[index + 2] > 60) count += 1;
+  for (let index = 0; index + 3 < image.data.length; index += 4) {
+    if (litPixel(image.data, index)) count += 1;
   }
   return count;
 }
@@ -148,7 +163,7 @@ function litCount(image) {
  */
 function ink(image, x, y) {
   const index = (y * image.width + x) * 4;
-  return image.data[index] + image.data[index + 1] + image.data[index + 2] > 60;
+  return litPixel(image.data, index);
 }
 
 /**
@@ -215,9 +230,7 @@ function cellKey(image, column, row) {
     const start = ((row * 12 * dpr + y) * image.width + column * 8 * dpr) * 4;
     for (let x = 0; x < 8 * dpr; x += 1) {
       const index = start + x * 4;
-      bits.push(
-        image.data[index] + image.data[index + 1] + image.data[index + 2] > 60 ? '1' : '0',
-      );
+      bits.push(litPixel(image.data, index) ? '1' : '0');
     }
   }
   return bits.join('');

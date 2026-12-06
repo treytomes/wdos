@@ -440,13 +440,13 @@ export function tileAt(manager, index) {
  * @returns {Array<{image: CanvasImageSource, sx: number, sy: number, dx: number, dy: number}>} one entry per drawImage
  */
 export function draws(context) {
-  return context.draws.map(([image, sx, sy, , , dx, dy]) => ({
-    image: /** @type {CanvasImageSource} */ (image),
-    sx,
-    sy,
-    dx,
-    dy,
-  }));
+  return context.draws.map((args) => {
+    const [image, sx, sy, , , dx, dy] = args;
+    if (sx === undefined || sy === undefined || dx === undefined || dy === undefined) {
+      throw new Error(`drawImage call has too few arguments: ${String(args.length)}`);
+    }
+    return { image: /** @type {CanvasImageSource} */ (image), sx, sy, dx, dy };
+  });
 }
 
 /* ---------------------------------------------------------------- report */

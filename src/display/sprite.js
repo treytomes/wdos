@@ -554,10 +554,15 @@ export class SpriteDisplay extends Display {
     const source = pixels.data;
     const output = target.data;
     for (let i = 0; i < source.length; i += 4) {
-      output[i] = Math.round((source[i] * tint.r) / 255);
-      output[i + 1] = Math.round((source[i + 1] * tint.g) / 255);
-      output[i + 2] = Math.round((source[i + 2] * tint.b) / 255);
-      output[i + 3] = Math.round((source[i + 3] * tint.a) / 255);
+      const r = source[i];
+      const g = source[i + 1];
+      const b = source[i + 2];
+      const a = source[i + 3];
+      if (r === undefined || g === undefined || b === undefined || a === undefined) break;
+      output[i] = Math.round((r * tint.r) / 255);
+      output[i + 1] = Math.round((g * tint.g) / 255);
+      output[i + 2] = Math.round((b * tint.b) / 255);
+      output[i + 3] = Math.round((a * tint.a) / 255);
     }
 
     context.putImageData(target, 0, 0);

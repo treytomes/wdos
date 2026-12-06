@@ -285,7 +285,9 @@ await check('every glyph is drawn 8x12 into its own cell from its own atlas slot
 
   assert.equal(context.draws.length, 255, 'space is skipped; the other 255 cells draw');
   context.draws.forEach((draw, index) => {
-    const [label, ...geometry] = expectedDraws[index];
+    const expected = expectedDraws[index];
+    assert.ok(expected, `a draw for cell ${index}`);
+    const [label, ...geometry] = expected;
     assert.deepEqual(draw.slice(1), geometry, `${label} is drawn at its own cell`);
   });
 

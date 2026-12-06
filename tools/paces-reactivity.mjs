@@ -509,6 +509,7 @@ function makeSystem(scheduler, { stack = { 3: displayMode.text, 7: displayMode.s
 
 await check('every layer surface follows the page through a series of resizes', () => {
   const manager = makeManager();
+  /** @type {Array<[number, number]>} */
   const sizes = [
     [1024, 768],
     [320, 200],
@@ -516,7 +517,9 @@ await check('every layer surface follows the page through a series of resizes', 
     [800, 600],
   ];
 
-  const [firstWidth, firstHeight] = sizes[0];
+  const first = sizes[0];
+  assert.ok(first, 'the first page size');
+  const [firstWidth, firstHeight] = first;
   manager.layout(pageOf(firstWidth, firstHeight));
   manager.reset({
     0: displayMode.sprite,

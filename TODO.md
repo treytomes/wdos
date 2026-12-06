@@ -314,9 +314,12 @@ this layer only decides how those surfaces are composited onto the page.
 ## 13. Type checking
 
 - [x] `npm run typecheck` (`tsc --noEmit`) checks every `src/` and `tools/` module
-      with `checkJs` in full `strict` mode: no `any`, no `@ts-ignore`, and
-      `@ts-expect-error` only on the guard tests that pass a deliberately invalid
-      argument to prove the runtime check.
+      with `checkJs` in full `strict` mode and `noUncheckedIndexedAccess`: no
+      `any`, no `@ts-ignore`, and `@ts-expect-error` only on the guard tests that
+      pass a deliberately invalid argument to prove the runtime check. The
+      palette and display-mode tables are keyed rather than `Record<string, …>`,
+      so reading `color.black` needs no undefined check, and buffer and grid
+      reads narrow or guard where an index can genuinely fall outside.
 
 ## Out of scope for now
 

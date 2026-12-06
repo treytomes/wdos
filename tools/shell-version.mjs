@@ -39,7 +39,8 @@ export function precacheEntries(script) {
   const list = /const PRECACHE = \[([\s\S]*?)\];/.exec(script);
   if (!list) throw new Error(`${SHELL} has no const PRECACHE = [...] array`);
 
-  return [...list[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  const body = list[1] ?? '';
+  return [...body.matchAll(/'([^']+)'/g)].map((match) => match[0].slice(1, -1));
 }
 
 /**

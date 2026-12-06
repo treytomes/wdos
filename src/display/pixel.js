@@ -202,7 +202,12 @@ export class PixelDisplay extends Display {
     if (!this._contains(x, y)) return null;
     const i = (y * this._width + x) * 4;
     const data = this._data;
-    return rgba(data[i], data[i + 1], data[i + 2], data[i + 3]);
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const a = data[i + 3];
+    if (r === undefined || g === undefined || b === undefined || a === undefined) return null;
+    return rgba(r, g, b, a);
   }
 
   /**
@@ -342,13 +347,15 @@ export class PixelDisplay extends Display {
     const corners = this._normalizedPoints(points);
     if (corners.length === 0) return this;
     if (corners.length === 1) {
-      this.setPixel(corners[0][0], corners[0][1], value);
+      const [only] = corners;
+      if (only) this.setPixel(only[0], only[1], value);
       return this;
     }
 
     for (let i = 0; i < corners.length; i += 1) {
       const from = corners[i];
       const to = corners[(i + 1) % corners.length];
+      if (!from || !to) continue;
       this.drawLine(from[0], from[1], to[0], to[1], value);
     }
     return this;
@@ -386,8 +393,11 @@ export class PixelDisplay extends Display {
       const centre = y + 0.5;
       const crossings = [];
       for (let i = 0; i < corners.length; i += 1) {
-        const [ax, ay] = corners[i];
-        const [bx, by] = corners[(i + 1) % corners.length];
+        const current = corners[i];
+        const next = corners[(i + 1) % corners.length];
+        if (!current || !next) continue;
+        const [ax, ay] = current;
+        const [bx, by] = next;
         if ((ay <= centre && by > centre) || (by <= centre && ay > centre)) {
           crossings.push(ax + ((centre - ay) / (by - ay)) * (bx - ax));
         }
@@ -395,8 +405,11 @@ export class PixelDisplay extends Display {
       if (crossings.length < 2) continue;
       crossings.sort((a, b) => a - b);
       for (let i = 0; i + 1 < crossings.length; i += 2) {
-        const from = Math.max(0, Math.ceil(crossings[i] - 0.5));
-        const to = Math.min(this._width - 1, Math.floor(crossings[i + 1] - 0.5));
+        const left = crossings[i];
+        const right = crossings[i + 1];
+        if (left === undefined || right === undefined) break;
+        const from = Math.max(0, Math.ceil(left - 0.5));
+        const to = Math.min(this._width - 1, Math.floor(right - 0.5));
         for (let x = from; x <= to; x += 1) this._blend(x, y, value);
       }
     }
@@ -541,14 +554,13 @@ export class PixelDisplay extends Display {
         if (sampleX < 0 || sampleX >= image.width) continue;
 
         const i = (sampleY * image.width + sampleX) * 4;
+        const r = image.data[i];
+        const g = image.data[i + 1];
+        const b = image.data[i + 2];
         const alpha = image.data[i + 3];
+        if (r === undefined || g === undefined || b === undefined || alpha === undefined) continue;
         if (alpha === 0) continue;
-        this._blend(targetX, targetY, {
-          r: image.data[i],
-          g: image.data[i + 1],
-          b: image.data[i + 2],
-          a: alpha,
-        });
+        this._blend(targetX, targetY, { r, g, b, a: alpha });
       }
     }
 
@@ -806,15 +818,21 @@ export class PixelDisplay extends Display {
       return;
     }
 
+    const dr = data[i];
+    const dg = data[i + 1];
+    const db = data[i + 2];
+    const da = data[i + 3];
+    if (dr === undefined || dg === undefined || db === undefined || da === undefined) return;
+
     const sourceAlpha = alpha / 255;
-    const destinationAlpha = data[i + 3] / 255;
+    const destinationAlpha = da / 255;
     const outAlpha = sourceAlpha + destinationAlpha * (1 - sourceAlpha);
     if (outAlpha === 0) return;
 
     const keep = destinationAlpha * (1 - sourceAlpha);
-    data[i] = Math.round((colour.r * sourceAlpha + data[i] * keep) / outAlpha);
-    data[i + 1] = Math.round((colour.g * sourceAlpha + data[i + 1] * keep) / outAlpha);
-    data[i + 2] = Math.round((colour.b * sourceAlpha + data[i + 2] * keep) / outAlpha);
+    data[i] = Math.round((colour.r * sourceAlpha + dr * keep) / outAlpha);
+    data[i + 1] = Math.round((colour.g * sourceAlpha + dg * keep) / outAlpha);
+    data[i + 2] = Math.round((colour.b * sourceAlpha + db * keep) / outAlpha);
     data[i + 3] = Math.round(outAlpha * 255);
   }
 }

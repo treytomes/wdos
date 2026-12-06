@@ -155,7 +155,7 @@ await check('overlap is off by default and can be switched on later', () => {
   const squashed = makeContext();
   display.render(asContext(squashed), pageOf(16, 16));
   assert.deepEqual(
-    squashed.draws[0].slice(3),
+    squashed.draws[0]?.slice(3),
     [4, 4, 0, 0, 2, 2],
     'the 4x4 tile is scaled down into the 2x2 cell',
   );
@@ -167,12 +167,12 @@ await check('overlap is off by default and can be switched on later', () => {
 
   const spaced = makeContext();
   display.render(asContext(spaced), pageOf(16, 16));
-  assert.deepEqual(spaced.draws[0].slice(3), [4, 4, 0, 0, 4, 4], 'the tile keeps its own size');
+  assert.deepEqual(spaced.draws[0]?.slice(3), [4, 4, 0, 0, 4, 4], 'the tile keeps its own size');
 
   display.overlap = false;
   const back = makeContext();
   display.render(asContext(back), pageOf(16, 16));
-  assert.deepEqual(back.draws[0].slice(3), [4, 4, 0, 0, 2, 2], 'and switching back squashes it');
+  assert.deepEqual(back.draws[0]?.slice(3), [4, 4, 0, 0, 2, 2], 'and switching back squashes it');
 });
 
 await check('overlapping tiles draw at their own size, row by row', () => {

@@ -323,7 +323,7 @@ export class DisplayManager {
 
     for (let index = this._slots.length - 1; index >= 0; index -= 1) {
       const slot = this._slots[index];
-      if (slot.mode === displayMode.off) continue;
+      if (!slot || slot.mode === displayMode.off) continue;
 
       const display = slot.display;
       if (display.alpha <= 0) continue;
@@ -394,11 +394,12 @@ export class DisplayManager {
    * @throws {RangeError} when the index is not a slot
    */
   _slot(index) {
-    if (!Number.isInteger(index) || index < 0 || index >= this._slots.length) {
+    const slot = Number.isInteger(index) ? this._slots[index] : undefined;
+    if (!slot) {
       throw new RangeError(
         `display index must be an integer from 0 to ${this._slots.length - 1}, got ${String(index)}`,
       );
     }
-    return this._slots[index];
+    return slot;
   }
 }

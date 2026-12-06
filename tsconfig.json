@@ -6,9 +6,19 @@
     "strict": true,
     "target": "ES2022",
     "module": "NodeNext",
-    "lib": ["ES2022", "DOM"],
-    "types": ["node"],
-    "skipLibCheck": true
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
+    "types": [
+      "node"
+    ],
+    "skipLibCheck": true,
+    "noUncheckedIndexedAccess": true
   },
-  "include": ["src/**/*.js", "tools/**/*.mjs", "tools/**/*.js"]
+  "include": [
+    "src/**/*.js",
+    "tools/**/*.mjs",
+    "tools/**/*.js"
+  ]
 }

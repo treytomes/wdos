@@ -16,7 +16,7 @@ import { deflateSync } from 'node:zlib';
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 /** '.' is the background; the rest are the console's own colours. */
-/** @type {Record<string, [number, number, number]>} */
+/** @type {Record<'.' | 'c' | 'g' | 'y', [number, number, number]>} */
 const COLORS = {
   '.': [0x00, 0x00, 0x00],
   c: [0x6f, 0xd3, 0xe0],
@@ -92,7 +92,9 @@ const CRC_TABLE = (() => {
  */
 function crc32(buffer) {
   let value = 0xffffffff;
-  for (const byte of buffer) value = CRC_TABLE[(value ^ byte) & 0xff] ^ (value >>> 8);
+  for (const byte of buffer) {
+    value = /** @type {number} */ (CRC_TABLE[(value ^ byte) & 0xff]) ^ (value >>> 8);
+  }
   return (value ^ 0xffffffff) >>> 0;
 }
 
@@ -139,7 +141,7 @@ function png(size, indices) {
     for (let x = 0; x < size; x += 4) {
       let packed = 0;
       for (let pixel = 0; pixel < 4; pixel += 1) {
-        packed = (packed << 2) | indices[y * size + x + pixel];
+        packed = (packed << 2) | (indices[y * size + x + pixel] ?? 0);
       }
       raw[row + 1 + x / 4] = packed;
     }
@@ -166,9 +168,10 @@ function rasterize(art, size) {
   const indices = new Uint8Array(size * size);
 
   for (let y = 0; y < size; y += 1) {
-    const row = art[Math.floor((y * grid) / size)];
+    const row = art[Math.floor((y * grid) / size)] ?? '';
     for (let x = 0; x < size; x += 1) {
-      indices[y * size + x] = INDEX[row[Math.floor((x * grid) / size)]] ?? 0;
+      const letter = row[Math.floor((x * grid) / size)] ?? '.';
+      indices[y * size + x] = INDEX[letter] ?? 0;
     }
   }
 

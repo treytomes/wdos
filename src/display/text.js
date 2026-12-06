@@ -554,7 +554,7 @@ export class TextDisplay extends Display {
    * @throws {RangeError} when the cell is outside the visible grid
    */
   cell(column, row = this._row) {
-    return String.fromCharCode(this._cells[this._indexFor(column, row)]);
+    return String.fromCharCode(this._cells[this._indexFor(column, row)] ?? SPACE);
   }
 
   /**
@@ -610,7 +610,7 @@ export class TextDisplay extends Display {
    */
   getCellColor(column, row = this._row) {
     const index = this._indexFor(column, row);
-    return { fg: this._fg[index], bg: this._bg[index] };
+    return { fg: this._fg[index] ?? this._color, bg: this._bg[index] ?? null };
   }
 
   /**
@@ -665,7 +665,7 @@ export class TextDisplay extends Display {
       const offset = row * this._backingCols;
       for (let col = 0; col < this._cols; col += 1) {
         const index = offset + col;
-        const glyph = this._cells[index];
+        const glyph = this._cells[index] ?? SPACE;
         const background = this._bg[index];
         const x = col * cellWidth;
         const y = row * cellHeight;
@@ -677,7 +677,7 @@ export class TextDisplay extends Display {
 
         if (glyph === SPACE) continue;
 
-        const image = this._tintedAtlas(this._fg[index]) ?? atlas.image;
+        const image = this._tintedAtlas(this._fg[index] ?? null) ?? atlas.image;
         const sourceX = (glyph % columns) * cellWidth;
         const sourceY = Math.floor(glyph / columns) * cellHeight;
         ctx.drawImage(
@@ -802,7 +802,8 @@ export class TextDisplay extends Display {
       const cell = this._inputCell(state, index);
       if (!cell) break;
       const at = cell.row * this._backingCols + cell.column;
-      this._cells[at] = index < chars.length ? glyphCode(chars[index]) : SPACE;
+      const char = chars[index];
+      this._cells[at] = char === undefined ? SPACE : glyphCode(char);
       this._fg[at] = foreground;
       this._bg[at] = background;
     }
@@ -985,8 +986,8 @@ export class TextDisplay extends Display {
       const to = target * width;
       this._cells.copyWithin(to, from, from + width);
       for (let x = 0; x < width; x += 1) {
-        this._fg[to + x] = this._fg[from + x];
-        this._bg[to + x] = this._bg[from + x];
+        this._fg[to + x] = this._fg[from + x] ?? this._color;
+        this._bg[to + x] = this._bg[from + x] ?? null;
       }
     }
 

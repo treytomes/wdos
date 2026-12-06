@@ -57,6 +57,33 @@ function shadeAt(layer, x, y) {
 }
 
 /**
+ * The arguments of one recorded `drawImage` call.
+ *
+ * @param {import('./paces-fixtures.mjs').StubContext} context the recording context
+ * @param {number} index which call, in order
+ * @returns {[unknown, ...number[]]} that call's arguments
+ * @throws {Error} when the context recorded fewer calls than that
+ */
+function drawArgs(context, index) {
+  const args = context.draws[index];
+  if (!args) throw new Error(`no drawImage call ${index}`);
+  return args;
+}
+
+/**
+ * The image a recording context uploaded with its first `putImageData`.
+ *
+ * @param {import('./paces-fixtures.mjs').StubContext} context the recording context
+ * @returns {ImageData} the uploaded image
+ * @throws {Error} when nothing was uploaded
+ */
+function firstUpload(context) {
+  const [put] = context.puts;
+  if (!put) throw new Error('nothing was uploaded');
+  return put[0];
+}
+
+/**
  * The image a recorded `drawImage` carries, as the canvas stub these checks
  * draw through: a layer hands `drawImage` a canvas it made, or a tint of one.
  *
@@ -234,9 +261,9 @@ await check('render presents through a buffer-sized surface and scales to the pa
 
   assert.equal(surface.width, 16, 'the offscreen surface is buffer-sized');
   assert.equal(surface.context.puts.length, 1, 'the buffer is uploaded once');
-  assert.equal(surface.context.puts[0][0].width, 16);
+  assert.equal(firstUpload(surface.context).width, 16);
   assert.deepEqual(
-    Array.from(surface.context.puts[0][0].data.slice(0, 4)),
+    Array.from(firstUpload(surface.context).data.slice(0, 4)),
     [0, 0, 170, 255],
     'the buffer pixels reach the uploaded image',
   );
@@ -358,8 +385,9 @@ await check('sprites draw through a transformed, centre-anchored path', () => {
     ['restore'],
   ]);
 
-  const source = drawnCanvas(context.draws[0]);
-  const [, sx, sy, sw, sh] = context.draws[0];
+  const firstDraw = drawArgs(context, 0);
+  const source = drawnCanvas(firstDraw);
+  const [, sx, sy, sw, sh] = firstDraw;
   assert.equal(source.width, 2, 'the image data was uploaded to a canvas');
   assert.deepEqual([sx, sy, sw, sh], [-1, -0.5, 2, 1], 'the image is centred on the sprite');
 
@@ -445,8 +473,8 @@ await check('tint multiplies pixels and is cached per colour', () => {
   const context = makeContext();
   display.render(context, pageOf(100, 100));
 
-  const source = drawnCanvas(context.draws[0]);
-  const upload = source.context.puts[0][0];
+  const source = drawnCanvas(drawArgs(context, 0));
+  const upload = firstUpload(source.context);
   assert.deepEqual(Array.from(upload.data.slice(0, 4)), [200, 50, 0, 255]);
   assert.deepEqual(
     Array.from(upload.data.slice(4, 8)),
@@ -462,7 +490,7 @@ await check('tint multiplies pixels and is cached per colour', () => {
   const translucent = makeContext();
   display.render(translucent, pageOf(100, 100));
   assert.equal(
-    drawnCanvas(translucent.draws[0]).context.puts[0][0].data[3],
+    firstUpload(drawnCanvas(drawArgs(translucent, 0)).context).data[3],
     128,
     'the tint alpha scales the sprite alpha',
   );
@@ -501,8 +529,8 @@ await check('a sprite layer composites over a text layer', () => {
 
   assert.equal(display.drawn, 1);
   assert.equal(context.draws.length, 2);
-  assert.equal(context.draws[0][0], ATLAS.image, 'the text layer draws first');
-  assert.equal(drawnCanvas(context.draws[1]).width, 2, 'then the sprite');
+  assert.equal(drawArgs(context, 0)[0], ATLAS.image, 'the text layer draws first');
+  assert.equal(drawnCanvas(drawArgs(context, 1)).width, 2, 'then the sprite');
   assert.deepEqual(context.calls.slice(-7), [
     ['save'],
     ['save'],
@@ -590,7 +618,7 @@ await check('render draws visible tiles and culls cells past the page', () => {
   );
   assert.equal(context.imageSmoothingEnabled, false);
 
-  const source = drawnCanvas(context.draws[0]);
+  const source = drawnCanvas(drawArgs(context, 0));
   assert.equal(source.width, 8, 'the image data became a canvas');
   assert.deepEqual(context.draws[0], [source, 0, 0, 4, 4, 0, 0, 8, 8]);
   assert.deepEqual(
@@ -670,8 +698,8 @@ await check('a tile layer composites under a text layer', () => {
   manager.render(context, pageOf(64, 48));
 
   assert.equal(context.draws.length, 2);
-  assert.equal(drawnCanvas(context.draws[0]).width, 8, 'layer 5 draws first');
-  assert.equal(context.draws[1][0], ATLAS.image, 'then the text glyph');
+  assert.equal(drawnCanvas(drawArgs(context, 0)).width, 8, 'layer 5 draws first');
+  assert.equal(drawArgs(context, 1)[0], ATLAS.image, 'then the text glyph');
   assert.equal(tile.drawn, 1);
 });
 
@@ -707,8 +735,10 @@ await check('a translucent pixel layer draws over the text layer', () => {
   manager.render(context, pageOf(64, 36));
 
   assert.equal(context.draws.length, 2, 'the glyph and then the pixel layer');
-  assert.equal(draws(context)[0].image, ATLAS.image, 'the text layer is the first draw');
-  assert.deepEqual(context.draws[1].slice(-4), [0, 0, 64, 36], 'the pixel layer covers the page');
+  const [firstDraw] = draws(context);
+  assert.ok(firstDraw, 'the text layer is the first draw');
+  assert.equal(firstDraw.image, ATLAS.image, 'the text layer is the first draw');
+  assert.deepEqual(drawArgs(context, 1).slice(-4), [0, 0, 64, 36], 'the pixel layer covers the page');
   assert.equal(shadeAt(pixel, 0, 0).a, 128, 'the overlay keeps its alpha for compositing');
 });
 

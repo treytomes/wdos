@@ -384,7 +384,7 @@ await check('global alpha fades a layer without touching its contents', () => {
   const faded = makeContext();
   manager.render(faded, pageOf(64, 36));
   assert.deepEqual(faded.drawAlphas, [0.25], 'the glyphs fade too');
-  assert.equal(faded.draws[0][0], ATLAS.image, 'the glyphs come from the same atlas');
+  assert.equal(faded.draws[0]?.[0], ATLAS.image, 'the glyphs come from the same atlas');
   assert.equal(text.cell(0, 0), 'A', 'the layer still holds its text');
 });
 
@@ -537,7 +537,9 @@ await check('the loop warns when a paint passes the frame budget', () => {
   system.render();
   assert.equal(system.lastFrameMs, 21);
   assert.equal(system.overBudgetFrames, 1);
-  assert.match(warnings[0], /frame took 21\.0 ms, budget is 16 ms/);
+  const [slowWarning] = warnings;
+  assert.ok(slowWarning, 'the slow paint warns');
+  assert.match(slowWarning, /frame took 21\.0 ms, budget is 16 ms/);
   assert.equal(system.frameBudget, 16);
 
   slow = 25;

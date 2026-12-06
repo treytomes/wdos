@@ -556,10 +556,23 @@ function key(x, y) {
  * @returns {Array<[string, number]>} the entries in draw order
  */
 function rowMajor(cells) {
+  /**
+   * Split a `"x,y"` key back into its two numbers.
+   *
+   * @param {string} cell the key
+   * @returns {{ x: number, y: number }} the column and row
+   * @throws {Error} when the key is not two comma-separated numbers
+   */
+  const point = (cell) => {
+    const [x, y] = cell.split(',').map(Number);
+    if (x === undefined || y === undefined) throw new Error(`bad cell key: ${cell}`);
+    return { x, y };
+  };
+
   return [...cells].sort(([a], [b]) => {
-    const [ax, ay] = a.split(',').map(Number);
-    const [bx, by] = b.split(',').map(Number);
-    return ay - by || ax - bx;
+    const first = point(a);
+    const second = point(b);
+    return first.y - second.y || first.x - second.x;
   });
 }
 

@@ -81,8 +81,10 @@ export function isColor(value) {
     value !== null &&
     typeof value === 'object' &&
     CHANNELS.every((name) => {
-      const channel = /** @type {Record<string, number>} */ (value)[name];
-      return Number.isInteger(channel) && channel >= 0 && channel <= 255;
+      const channel = /** @type {Record<string, unknown>} */ (value)[name];
+      return (
+        typeof channel === 'number' && Number.isInteger(channel) && channel >= 0 && channel <= 255
+      );
     })
   );
 }
@@ -187,7 +189,8 @@ export function toCss(colour) {
  * The DOS/CGA sixteen, plus a fully transparent value. Shared and frozen, so
  * callers can use these directly without copying.
  *
- * @type {Readonly<Record<string, Color>>}
+ * The keys come from the object itself rather than an index signature, so
+ * `color.black` is a `Color` and not a `Color | undefined`.
  */
 export const color = Object.freeze({
   black: rgb(0, 0, 0),

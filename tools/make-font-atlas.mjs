@@ -119,8 +119,9 @@ function buildAtlas(glyphs) {
     const originY = Math.floor(index / COLUMNS) * GLYPH_H;
 
     for (let y = 0; y < GLYPH_H; y += 1) {
+      const row = bits[y] ?? [];
       for (let x = 0; x < GLYPH_W; x += 1) {
-        if (!bits[y][x]) continue;
+        if (!row[x]) continue;
         const offset = ((originY + y) * width + (originX + x)) * 4;
         pixels[offset] = 255;
         pixels[offset + 1] = 255;
@@ -155,7 +156,9 @@ const CRC_TABLE = (() => {
  */
 function crc32(buffer) {
   let c = 0xffffffff;
-  for (const byte of buffer) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
+  for (const byte of buffer) {
+    c = /** @type {number} */ (CRC_TABLE[(c ^ byte) & 0xff]) ^ (c >>> 8);
+  }
   return (c ^ 0xffffffff) >>> 0;
 }
 

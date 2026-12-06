@@ -372,7 +372,12 @@ await check('shrink clips, grow restores, and every size keeps the grid in sync'
   renderText(text, context);
   assert.deepEqual(draws(context).map(({ dx, dy }) => [dx, dy]), [[0, 0], [8, 0]]);
 
-  for (const [width, height] of [[1, 1], [17, 13], [733, 517], [1920, 1080]]) {
+  for (const [width, height] of /** @type {Array<[number, number]>} */ ([
+    [1, 1],
+    [17, 13],
+    [733, 517],
+    [1920, 1080],
+  ])) {
     text.layout(pageOf(width, height));
     assert.equal(text.cols, Math.max(1, Math.floor(width / 8)));
     assert.equal(text.rows, Math.max(1, Math.floor(height / 12)));
