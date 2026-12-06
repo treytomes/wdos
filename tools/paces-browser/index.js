@@ -67,7 +67,7 @@ function wait(ms) {
 
 /** @returns {Promise<void>} resolves after the browser paints the next frame. */
 function nextFrame() {
-  return new Promise((resolve) => requestAnimationFrame(resolve));
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
 
 /**
@@ -233,7 +233,8 @@ function renderResults() {
   for (const result of results) {
     lines.push(`${result.ok ? 'ok  ' : 'FAIL'}  ${result.name}`);
     if (!result.ok) {
-      const message = String(result.error?.message ?? result.error);
+      const error = /** @type {Error | undefined} */ (result.error);
+      const message = String(error?.message ?? error);
       lines.push(`      ${message.split('\n').join('\n      ')}`);
     }
   }
@@ -305,6 +306,17 @@ const ball = makeImage(16, 16, (ctx) => {
   ctx.fillRect(4, 11, 8, 2);
 });
 
+/**
+ * A display slot as the mode tour reconfigures it: the checks call whichever
+ * layer's methods the mode they just set provides.
+ *
+ * @typedef {import('../../src/display/index.js').TextDisplay
+ *   & import('../../src/display/index.js').PixelDisplay
+ *   & import('../../src/display/index.js').TileDisplay
+ *   & import('../../src/display/index.js').SpriteDisplay
+ *   & import('../../src/display/index.js').SolidColorDisplay} AnyDisplay
+ */
+
 const atlas = await loadFontAtlas();
 const screen = createDisplaySystem({ atlas });
 const manager = screen.manager;
@@ -317,15 +329,17 @@ screen.start();
  */
 function baseStack() {
   manager.reset({ 3: displayMode.text, 7: displayMode.solidColor });
-  manager.display(7).color = color.black;
-  return manager.text;
+  const background = /** @type {AnyDisplay} */ (manager.display(7));
+  background.color = color.black;
+  return /** @type {import('../../src/display/index.js').TextDisplay} */ (manager.text);
 }
 
 /* ------------------------------------------------------------------ checks */
 
 await check('atlas / the CP437 atlas is fetched and decoded', () => {
-  equal(atlas.image.width, 128, 'the decoded atlas is 128 device pixels wide');
-  equal(atlas.image.height, 192, 'the decoded atlas is 192 device pixels tall');
+  const image = /** @type {{ width: number, height: number }} */ (/** @type {unknown} */ (atlas.image));
+  equal(image.width, 128, 'the decoded atlas is 128 device pixels wide');
+  equal(image.height, 192, 'the decoded atlas is 192 device pixels tall');
 });
 
 await check('render / every layer mode puts pixels on the canvas', async () => {
@@ -340,9 +354,10 @@ await check('render / every layer mode puts pixels on the canvas', async () => {
     displayMode.sprite,
   ]) {
     manager.reset({ 7: displayMode.solidColor });
-    manager.display(7).color = color.black;
+    const background = /** @type {AnyDisplay} */ (manager.display(7));
+    background.color = color.black;
     manager.setMode(3, mode);
-    const display = manager.display(3);
+    const display = /** @type {AnyDisplay} */ (manager.display(3));
 
     if (mode === displayMode.solidColor) {
       display.color = rgba(40, 120, 180);
@@ -562,11 +577,13 @@ await check('render / the 256 glyphs tile without a seam, joins included', async
     '0xDC meeting 0xDF leaves a seam at the cell boundary',
   );
 
-  for (const [row, name] of [
+  /** @type {Array<[number, string]>} */
+  const shadeRows = [
     [5, '0xB0'],
     [6, '0xB1'],
     [7, '0xB2'],
-  ]) {
+  ];
+  for (const [row, name] of shadeRows) {
     const first = cellKey(blocks, 0, row);
     assert(first.includes('1'), `${name} rasterises blank`);
     for (let column = 1; column < 8; column += 1) {
