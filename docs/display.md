@@ -204,7 +204,7 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 | `src/display/solid-color.js` | Solid-colour layer |
 | `src/display/text.js` | CP437 text grid, printing, cursor |
 | `src/display/pixel.js` | RGBA buffer and drawing primitives |
-| `src/display/tile.js` | Tile map with offsets and culling |
+| `src/display/tile.js` | Tile map with offsets, overlap and culling |
 | `src/display/sprite.js` | Sprite and sprite layer |
 | `src/display/font-atlas.js` | Atlas loading and descriptor validation |
 | `src/display/index.js` | `createDisplaySystem` and the defaults |
