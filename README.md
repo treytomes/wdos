@@ -64,8 +64,9 @@ text line editor, `tools/paces-glyphs.mjs` for the 256-glyph sheet and
 every deploy. `npm run paces -- --browser` instead serves
 `tools/paces-browser/` and opens it in the default browser: real raster output, a
 glyph in its device-pixel cell at the current DPR, the 256 glyphs rasterising
-distinctly, each layer mode painting, and real keydown events driving the line
-editor. The server runs until Ctrl+C; `--port <n>` pins its port.
+distinctly with their box-drawing joins and blocks tiling seamlessly, each layer
+mode painting, and real keydown events driving the line editor. The server runs
+until Ctrl+C; `--port <n>` pins its port.
 
 The atlas image is generated rather than committed, so build it before serving the
 site; CI runs the same site step and publishes `dist/` to Pages, so
