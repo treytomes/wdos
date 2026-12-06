@@ -222,5 +222,7 @@ failure; it needs no browser and no dependencies. `npm run atlas -- --check`
 regenerates the atlas in memory and fails if the committed descriptor no longer
 matches the vendored BDF. `npm run site` assembles `dist/` for a local static
 server, and CI runs all three before publishing to Pages. `npm run paces -- --browser`
-serves `tools/paces-browser/` instead and opens it, so the scenarios can be watched
-as they run; Ctrl+C stops the server.
+serves `tools/paces-browser/` instead and opens it: the checks there need a real
+canvas and keyboard, covering the atlas fetch, per-mode raster output, device-pixel
+alignment, distinct glyph rasters and real key events. Ctrl+C stops the server, and
+`--port <n>` pins its port.
