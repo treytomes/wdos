@@ -15,6 +15,17 @@
 import { color as palette, isColor, rgba } from './color.js';
 import { Display, displayMode } from './display.js';
 
+/**
+ * The offscreen canvas the buffer is presented through.
+ *
+ * A document canvas comes first, because a page can hold the element anywhere;
+ * `OffscreenCanvas` is the fallback for workers and hosts without a document.
+ * null means the host has neither, and the layer then draws nothing.
+ *
+ * @param {number} width Buffer width in pixels.
+ * @param {number} height Buffer height in pixels.
+ * @returns {HTMLCanvasElement | OffscreenCanvas | null} A canvas of that size, or null.
+ */
 function defaultCreateCanvas(width, height) {
   if (typeof document !== 'undefined' && document.createElement) {
     const canvas = document.createElement('canvas');
@@ -26,6 +37,14 @@ function defaultCreateCanvas(width, height) {
   return null;
 }
 
+/**
+ * Fail fast on anything that is not a colour object.
+ *
+ * @param {unknown} value The value to check.
+ * @param {string} [label='colour'] Name to use in the error message.
+ * @returns {import('./color.js').Color} The same value, narrowed to a colour.
+ * @throws {TypeError} When the value is not `{ r, g, b, a }` with 0-255 channels.
+ */
 function assertColor(value, label = 'colour') {
   if (!isColor(value)) {
     throw new TypeError(`${label} must be a colour object { r, g, b, a } with channels 0-255`);
@@ -33,6 +52,14 @@ function assertColor(value, label = 'colour') {
   return value;
 }
 
+/**
+ * One polygon vertex as whole buffer pixels.
+ *
+ * @param {number[]} point An `[x, y]` pair.
+ * @returns {[number, number]} The point rounded to integers.
+ * @throws {TypeError} When the point is not an array of at least two entries.
+ * @throws {RangeError} When a coordinate is not a finite number.
+ */
 function normalizePoint(point) {
   if (!Array.isArray(point) || point.length < 2) {
     throw new TypeError('polygon points must be [x, y] pairs');
@@ -45,37 +72,77 @@ function normalizePoint(point) {
   return [x, y];
 }
 
+/**
+ * A page-sized RGBA buffer with immediate-mode primitives.
+ *
+ * The buffer is the drawing unit: one buffer pixel becomes one CSS pixel when
+ * the layer is presented, so the surface follows the page size instead of a
+ * fixed 960x640 buffer. Every primitive clips to the buffer and blends
+ * source-over, so drawing a few pixels past an edge is harmless.
+ */
 export class PixelDisplay extends Display {
+  /** The display mode this layer registers as. */
   static mode = displayMode.pixel;
 
+  /**
+   * @param {object} [options] Display options, forwarded to the base class.
+   * @param {import('./manager.js').DisplayManager | null} [options.manager] Manager the display belongs to, when it was created by one.
+   * @param {number} [options.index=-1] Layer slot the display sits in, or -1 while off-screen.
+   * @param {(width: number, height: number) => (HTMLCanvasElement | OffscreenCanvas | null)} [options.createCanvas] Builds the offscreen canvas the buffer is presented through.
+   */
   constructor({ createCanvas = defaultCreateCanvas, ...options } = {}) {
     super(options);
+    /** @type {(width: number, height: number) => (HTMLCanvasElement | OffscreenCanvas | null)} */
     this._createCanvas = createCanvas;
+    /** @type {number} Buffer width in pixels; 0 until the first layout. */
     this._width = 0;
+    /** @type {number} Buffer height in pixels; 0 until the first layout. */
     this._height = 0;
+    /** @type {Uint8ClampedArray} RGBA bytes, four per pixel, row-major from the top left. */
     this._data = new Uint8ClampedArray(0);
+    /** @type {import('./color.js').Color} */
     this._color = palette.black;
+    /** @type {{ canvas: HTMLCanvasElement | OffscreenCanvas, context: CanvasRenderingContext2D, image: ImageData } | null} */
     this._surface = null;
   }
 
-  /** Buffer size in pixels. */
+  /**
+   * @returns {number} Buffer width in pixels, which is the page width after a layout.
+   */
   get width() {
     return this._width;
   }
 
+  /**
+   * @returns {number} Buffer height in pixels, which is the page height after a layout.
+   */
   get height() {
     return this._height;
   }
 
-  /** Colour `clear()` fills with. */
+  /**
+   * @returns {import('./color.js').Color} The colour `clear()` fills with.
+   */
   get color() {
     return this._color;
   }
 
+  /**
+   * @param {import('./color.js').Color} value The colour a later `clear()` fills the buffer with.
+   * @throws {TypeError} When the value is not a colour object.
+   */
   set color(value) {
     this._color = assertColor(value, 'color');
   }
 
+  /**
+   * Match the buffer to the page, keeping the overlapping top-left corner.
+   *
+   * The page is measured in whole CSS pixels, and one buffer pixel is one CSS
+   * pixel, so the two sizes are the same number.
+   *
+   * @param {import('./page.js').Page} page The current page.
+   */
   layout(page) {
     const width = Math.max(1, Math.round(page.width));
     const height = Math.max(1, Math.round(page.height));
@@ -87,6 +154,9 @@ export class PixelDisplay extends Display {
    * Fill the buffer, or resize it first: `clear()`, `clear(colour)` or
    * `clear(width, height, colour?)`. A resize keeps the overlapping top-left
    * corner.
+   *
+   * @param {...(import('./color.js').Color | number)} args `()` the current colour, `(colour)`, or `(width, height, colour?)`.
+   * @returns {this} The layer, for chaining.
    */
   clear(...args) {
     let width = null;
@@ -119,7 +189,13 @@ export class PixelDisplay extends Display {
     return this;
   }
 
-  /** The colour at a pixel, or null outside the buffer. */
+  /**
+   * Read one pixel, without touching the buffer.
+   *
+   * @param {number} x Horizontal buffer coordinate, rounded to a whole pixel.
+   * @param {number} y Vertical buffer coordinate, rounded to a whole pixel.
+   * @returns {import('./color.js').Color | null} The pixel's colour including its alpha, or null outside the buffer.
+   */
   pixel(x, y) {
     if (!this._contains(x, y)) return null;
     const i = (y * this._width + x) * 4;
@@ -127,7 +203,15 @@ export class PixelDisplay extends Display {
     return rgba(data[i], data[i + 1], data[i + 2], data[i + 3]);
   }
 
-  /** Blend one pixel; points outside the buffer are ignored. */
+  /**
+   * Blend one pixel; points outside the buffer are ignored.
+   *
+   * @param {number} x Horizontal buffer coordinate, rounded to a whole pixel.
+   * @param {number} y Vertical buffer coordinate, rounded to a whole pixel.
+   * @param {import('./color.js').Color} colour The source colour; its alpha decides how much shows through.
+   * @returns {this} The layer, for chaining.
+   * @throws {TypeError} When the colour is not a colour object.
+   */
   setPixel(x, y, colour) {
     const px = Math.round(Number(x));
     const py = Math.round(Number(y));
@@ -138,7 +222,20 @@ export class PixelDisplay extends Display {
     return this;
   }
 
-  /** Straight line between two pixels, both ends included. */
+  /**
+   * Straight line between two pixels, both ends included (Bresenham, no gaps).
+   *
+   * Part of the line may fall outside the buffer: those pixels are skipped and
+   * the rest still draws.
+   *
+   * @param {number} x0 Start x, in buffer pixels.
+   * @param {number} y0 Start y, in buffer pixels.
+   * @param {number} x1 End x, in buffer pixels.
+   * @param {number} y1 End y, in buffer pixels.
+   * @param {import('./color.js').Color} colour The line colour.
+   * @returns {this} The layer, for chaining.
+   * @throws {TypeError} When the colour is not a colour object.
+   */
   drawLine(x0, y0, x1, y1, colour) {
     const value = assertColor(colour);
     let x = Math.round(Number(x0));
@@ -170,7 +267,20 @@ export class PixelDisplay extends Display {
     return this;
   }
 
-  /** Rectangle outline between two opposite corners, both included. */
+  /**
+   * Rectangle outline between two opposite corners, both included.
+   *
+   * The corners may be given in any order and the rectangle is clipped to the
+   * buffer; a rectangle entirely off the buffer draws nothing.
+   *
+   * @param {number} x0 One corner's x, in buffer pixels.
+   * @param {number} y0 One corner's y, in buffer pixels.
+   * @param {number} x1 The opposite corner's x, in buffer pixels.
+   * @param {number} y1 The opposite corner's y, in buffer pixels.
+   * @param {import('./color.js').Color} colour The outline colour.
+   * @returns {this} The layer, for chaining.
+   * @throws {TypeError} When the colour is not a colour object.
+   */
   drawRect(x0, y0, x1, y1, colour) {
     const value = assertColor(colour);
     const rect = this._normalizedRect(x0, y0, x1, y1);
@@ -184,7 +294,20 @@ export class PixelDisplay extends Display {
     return this;
   }
 
-  /** Filled rectangle between two opposite corners, both included. */
+  /**
+   * Filled rectangle between two opposite corners, both included.
+   *
+   * Corners may be given in any order, the rectangle is clipped to the buffer,
+   * and every pixel is blended source-over.
+   *
+   * @param {number} x0 One corner's x, in buffer pixels.
+   * @param {number} y0 One corner's y, in buffer pixels.
+   * @param {number} x1 The opposite corner's x, in buffer pixels.
+   * @param {number} y1 The opposite corner's y, in buffer pixels.
+   * @param {import('./color.js').Color} colour The fill colour.
+   * @returns {this} The layer, for chaining.
+   * @throws {TypeError} When the colour is not a colour object.
+   */
   fillRect(x0, y0, x1, y1, colour) {
     const value = assertColor(colour);
     const rect = this._normalizedRect(x0, y0, x1, y1);
@@ -198,7 +321,20 @@ export class PixelDisplay extends Display {
     return this;
   }
 
-  /** Polygon outline; `points` is a list of `[x, y]` pairs. */
+  /**
+   * Polygon outline; `points` is a list of `[x, y]` pairs.
+   *
+   * The outline closes itself (the last point joins the first) and every point
+   * is clamped to the buffer first. One point draws a single pixel, two points
+   * draw one line.
+   *
+   * @param {Array<[number, number]>} points The vertices, in buffer pixels.
+   * @param {import('./color.js').Color} colour The outline colour.
+   * @returns {this} The layer, for chaining.
+   * @throws {TypeError} When the points are not an array of `[x, y]` pairs.
+   * @throws {RangeError} When a coordinate is not a finite number.
+   * @throws {TypeError} When the colour is not a colour object.
+   */
   drawPoly(points, colour) {
     const value = assertColor(colour);
     const corners = this._normalizedPoints(points);
@@ -216,7 +352,20 @@ export class PixelDisplay extends Display {
     return this;
   }
 
-  /** Filled polygon, even-odd scanline fill. */
+  /**
+   * Filled polygon, even-odd scanline fill.
+   *
+   * Each scanline is sampled at its centre row (y + 0.5), so a pixel belongs to
+   * the shape when its centre does; fewer than three points fall back to the
+   * outline.
+   *
+   * @param {Array<[number, number]>} points The vertices, in buffer pixels.
+   * @param {import('./color.js').Color} colour The fill colour.
+   * @returns {this} The layer, for chaining.
+   * @throws {TypeError} When the points are not an array of `[x, y]` pairs.
+   * @throws {RangeError} When a coordinate is not a finite number.
+   * @throws {TypeError} When the colour is not a colour object.
+   */
   fillPoly(points, colour) {
     const value = assertColor(colour);
     const corners = this._normalizedPoints(points);
@@ -254,7 +403,20 @@ export class PixelDisplay extends Display {
     return this;
   }
 
-  /** Ellipse outline inside the rectangle between two corners. */
+  /**
+   * Ellipse outline inside the rectangle between two corners.
+   *
+   * The corners may be given in any order. A rectangle too small for an outline
+   * (under one pixel of radius) draws its centre pixel instead.
+   *
+   * @param {number} x0 One corner's x, in buffer pixels.
+   * @param {number} y0 One corner's y, in buffer pixels.
+   * @param {number} x1 The opposite corner's x, in buffer pixels.
+   * @param {number} y1 The opposite corner's y, in buffer pixels.
+   * @param {import('./color.js').Color} colour The outline colour.
+   * @returns {this} The layer, for chaining.
+   * @throws {TypeError} When the colour is not a colour object.
+   */
   drawEllipse(x0, y0, x1, y1, colour) {
     const value = assertColor(colour);
     const rect = this._normalizedRect(x0, y0, x1, y1);
@@ -287,7 +449,20 @@ export class PixelDisplay extends Display {
     return this;
   }
 
-  /** Filled ellipse inside the rectangle between two corners. */
+  /**
+   * Filled ellipse inside the rectangle between two corners.
+   *
+   * The corners may be given in any order. A rectangle too small to fill (under
+   * one pixel of radius) draws its centre pixel instead.
+   *
+   * @param {number} x0 One corner's x, in buffer pixels.
+   * @param {number} y0 One corner's y, in buffer pixels.
+   * @param {number} x1 The opposite corner's x, in buffer pixels.
+   * @param {number} y1 The opposite corner's y, in buffer pixels.
+   * @param {import('./color.js').Color} colour The fill colour.
+   * @returns {this} The layer, for chaining.
+   * @throws {TypeError} When the colour is not a colour object.
+   */
   fillEllipse(x0, y0, x1, y1, colour) {
     const value = assertColor(colour);
     const rect = this._normalizedRect(x0, y0, x1, y1);
@@ -320,6 +495,22 @@ export class PixelDisplay extends Display {
    * Draw an image at `(x, y)` at `width` x `height` pixels. The source is an
    * `ImageData` (or anything with `width`, `height` and RGBA `data`), or a
    * canvas to read with `getImageData`. Sampling is nearest-neighbour.
+   *
+   * The destination may start off the buffer and is clipped; the source
+   * rectangle defaults to the whole image. Transparent source pixels are
+   * skipped, and the rest are blended, so an image with alpha composes onto
+   * what is already there.
+   *
+   * @param {ImageData | HTMLCanvasElement | OffscreenCanvas | { width: number, height: number, data: Uint8ClampedArray }} source The image to read from.
+   * @param {number} [x=0] Destination left edge, in buffer pixels.
+   * @param {number} [y=0] Destination top edge, in buffer pixels.
+   * @param {number | null} [width=null] Destination width, or null for the source width.
+   * @param {number | null} [height=null] Destination height, or null for the source height.
+   * @param {number} [sx=0] Source left edge, in source pixels.
+   * @param {number} [sy=0] Source top edge, in source pixels.
+   * @param {number | null} [sw=null] Source width, or null for the rest of the source.
+   * @param {number | null} [sh=null] Source height, or null for the rest of the source.
+   * @returns {this} The layer, for chaining.
    */
   drawImage(source, x = 0, y = 0, width = null, height = null, sx = 0, sy = 0, sw = null, sh = null) {
     const image = this._readImage(source);
@@ -363,7 +554,15 @@ export class PixelDisplay extends Display {
     return this;
   }
 
-  /** Move the image right (positive) or left (negative), clearing the gap. */
+  /**
+   * Move the image right (positive) or left (negative), clearing the gap.
+   *
+   * Each row is copied with one `set` rather than pixel by pixel, and a shift
+   * wider than the buffer clears it.
+   *
+   * @param {number} dx Horizontal shift in buffer pixels; truncated to a whole number.
+   * @returns {this} The layer, for chaining.
+   */
   scrollX(dx) {
     const shift = Math.trunc(Number(dx)) || 0;
     if (shift === 0 || this._width === 0) return this;
@@ -388,7 +587,15 @@ export class PixelDisplay extends Display {
     return this;
   }
 
-  /** Move the image down (positive) or up (negative), clearing the gap. */
+  /**
+   * Move the image down (positive) or up (negative), clearing the gap.
+   *
+   * The move is one `copyWithin` of whole rows, and a shift taller than the
+   * buffer clears it.
+   *
+   * @param {number} dy Vertical shift in buffer pixels; truncated to a whole number.
+   * @returns {this} The layer, for chaining.
+   */
   scrollY(dy) {
     const shift = Math.trunc(Number(dy)) || 0;
     if (shift === 0 || this._height === 0) return this;
@@ -411,6 +618,15 @@ export class PixelDisplay extends Display {
     return this;
   }
 
+  /**
+   * Present the buffer through an offscreen canvas, scaled to the page.
+   *
+   * The buffer is one CSS pixel per pixel, so this is a straight scale to the
+   * layer rect with smoothing off: pixels stay square and crisp at any DPR.
+   *
+   * @param {CanvasRenderingContext2D} ctx The page context, already scaled to CSS pixels.
+   * @param {import('./page.js').Page} page The current page.
+   */
   render(ctx, page) {
     if (this._width === 0 || this._height === 0) return;
 
@@ -435,6 +651,12 @@ export class PixelDisplay extends Display {
     );
   }
 
+  /**
+   * The offscreen canvas, its context and the `ImageData` the buffer is copied
+   * into, created once per buffer size and dropped on a resize.
+   *
+   * @returns {{ canvas: HTMLCanvasElement | OffscreenCanvas, context: CanvasRenderingContext2D, image: ImageData } | null} The presentation surface, or null when the host cannot make one.
+   */
   _surfaceFor() {
     if (this._surface) return this._surface;
 
@@ -459,6 +681,13 @@ export class PixelDisplay extends Display {
     return this._surface;
   }
 
+  /**
+   * Reallocate the buffer at a new size, keeping the overlapping top-left
+   * corner and clearing the rest.
+   *
+   * @param {number} width New width in pixels, at least 1.
+   * @param {number} height New height in pixels, at least 1.
+   */
   _resize(width, height) {
     const next = new Uint8ClampedArray(width * height * 4);
     const copyWidth = Math.min(width, this._width);
@@ -475,10 +704,26 @@ export class PixelDisplay extends Display {
     this.markDirty();
   }
 
+  /**
+   * Whether a whole-pixel coordinate is inside the buffer.
+   *
+   * @param {number} x Horizontal buffer coordinate.
+   * @param {number} y Vertical buffer coordinate.
+   * @returns {boolean} True when the pixel exists.
+   */
   _contains(x, y) {
     return x >= 0 && y >= 0 && x < this._width && y < this._height;
   }
 
+  /**
+   * Order and clip a rectangle given as two opposite corners.
+   *
+   * @param {number} x0 One corner's x.
+   * @param {number} y0 One corner's y.
+   * @param {number} x1 The opposite corner's x.
+   * @param {number} y1 The opposite corner's y.
+   * @returns {{ left: number, top: number, right: number, bottom: number } | null} Inclusive buffer bounds, or null when a coordinate is not finite.
+   */
   _normalizedRect(x0, y0, x1, y1) {
     const ax = Math.round(Number(x0));
     const ay = Math.round(Number(y0));
@@ -493,6 +738,14 @@ export class PixelDisplay extends Display {
     };
   }
 
+  /**
+   * Turn polygon vertices into whole pixels and clamp them to the buffer.
+   *
+   * @param {Array<[number, number]>} points The vertices, in buffer pixels.
+   * @returns {Array<[number, number]>} The clamped vertices, in their original order.
+   * @throws {TypeError} When the points are not an array of `[x, y]` pairs.
+   * @throws {RangeError} When a coordinate is not a finite number.
+   */
   _normalizedPoints(points) {
     if (!Array.isArray(points)) {
       throw new TypeError('polygon points must be an array of [x, y] pairs');
@@ -507,6 +760,12 @@ export class PixelDisplay extends Display {
     return corners;
   }
 
+  /**
+   * Read a source image into RGBA pixels, copying it out of a canvas.
+   *
+   * @param {ImageData | HTMLCanvasElement | OffscreenCanvas | { width: number, height: number, data: Uint8ClampedArray }} source The image, a canvas, or anything image-shaped.
+   * @returns {{ width: number, height: number, data: Uint8ClampedArray } | null} The pixels, or null when the source cannot be read.
+   */
   _readImage(source) {
     if (!source) return null;
     if (source.data && Number.isFinite(source.width) && Number.isFinite(source.height)) {
@@ -520,6 +779,16 @@ export class PixelDisplay extends Display {
     return null;
   }
 
+  /**
+   * Blend one pixel into the buffer, source-over with premultiplied-by-alpha
+   * maths on the straight (un-premultiplied) channels stored here.
+   *
+   * The caller has already checked the coordinate is inside the buffer.
+   *
+   * @param {number} x Horizontal buffer coordinate.
+   * @param {number} y Vertical buffer coordinate.
+   * @param {import('./color.js').Color} colour The source colour.
+   */
   _blend(x, y, colour) {
     const alpha = colour.a;
     if (alpha === 0) return;
