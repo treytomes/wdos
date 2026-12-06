@@ -5,8 +5,8 @@
  * glyph codes, wrapping, alpha validation, relayout. This page covers the other
  * half: the atlas fetched and decoded over HTTP, every layer mode actually
  * rasterising, a glyph landing in its device-pixel cell at the current DPR, the
- * 256 glyphs producing distinct raster cells, and real keydown events driving
- * the line editor.
+ * 256 glyphs producing distinct raster cells with their box-drawing joins and
+ * blocks tiling without a seam, and real keydown events driving the line editor.
  *
  * Each check paints on the page, pauses so it can be watched, and reports a
  * pass or fail line; the panel ends with a tally and the body is marked done.
@@ -83,6 +83,52 @@ function litCount(image) {
     if (image.data[index] + image.data[index + 1] + image.data[index + 2] > 60) count += 1;
   }
   return count;
+}
+
+/** Whether one device pixel of a readback is brighter than the black page. */
+function ink(image, x, y) {
+  const index = (y * image.width + x) * 4;
+  return image.data[index] + image.data[index + 1] + image.data[index + 2] > 60;
+}
+
+/** True when every device pixel of a band is inked. */
+function bandFullyLit(image, x0, y0, width, height) {
+  for (let y = y0; y < y0 + height; y += 1) {
+    for (let x = x0; x < x0 + width; x += 1) {
+      if (!ink(image, x, y)) return false;
+    }
+  }
+  return true;
+}
+
+/** The ink of one device column, row by row, as a bit string. */
+function columnProfile(image, x, y0, height) {
+  let bits = '';
+  for (let y = y0; y < y0 + height; y += 1) bits += ink(image, x, y) ? '1' : '0';
+  return bits;
+}
+
+/** The ink of one device row, column by column, as a bit string. */
+function rowProfile(image, y, x0, width) {
+  let bits = '';
+  for (let x = x0; x < x0 + width; x += 1) bits += ink(image, x, y) ? '1' : '0';
+  return bits;
+}
+
+/** The lit/dark bitmap of one 8x12 text cell of a region that starts at (0, 0). */
+function cellKey(image, column, row) {
+  const dpr = screen.page.dpr;
+  const bits = [];
+  for (let y = 0; y < 12 * dpr; y += 1) {
+    const start = ((row * 12 * dpr + y) * image.width + column * 8 * dpr) * 4;
+    for (let x = 0; x < 8 * dpr; x += 1) {
+      const index = start + x * 4;
+      bits.push(
+        image.data[index] + image.data[index + 1] + image.data[index + 2] > 60 ? '1' : '0',
+      );
+    }
+  }
+  return bits.join('');
 }
 
 function renderResults() {
@@ -245,38 +291,35 @@ await check('render / a glyph lands in its device-pixel cell at the current DPR'
   await wait(400);
 });
 
-await check('render / all 256 glyphs rasterise to distinct cells', async () => {
+await check('render / the 256 glyphs tile without a seam, joins included', async () => {
   const text = baseStack();
   assert(text.cols >= 16 && text.rows >= 16, 'enlarge the window to fit a 16x16 sheet');
 
+  const dpr = screen.page.dpr;
+  const cellWidth = 8 * dpr;
+  const cellHeight = 12 * dpr;
+  const halfWidth = Math.round(cellWidth / 2);
+  const halfHeight = Math.round(cellHeight / 2);
+
   text.cursorVisible = false;
-  for (let code = 0; code < 256; code += 1) {
-    const column = code % 16;
-    const row = Math.floor(code / 16);
+  const put = (column, row, code) => {
     text.setCell(column, row, code);
     text.setCellColor(column, row, color.white, color.black);
+  };
+
+  /* The whole font: one glyph per cell of a 16x16 sheet. */
+  for (let code = 0; code < 256; code += 1) {
+    put(code % 16, Math.floor(code / 16), code);
   }
   await painted();
 
-  const dpr = screen.page.dpr;
-  const sheet = readRegion(0, 0, 16 * 8 * dpr, 16 * 12 * dpr);
+  const sheet = readRegion(0, 0, 16 * cellWidth, 16 * cellHeight);
   const patterns = new Map();
   let blank = 0;
 
   for (let row = 0; row < 16; row += 1) {
     for (let column = 0; column < 16; column += 1) {
-      const bits = [];
-      for (let y = 0; y < 12 * dpr; y += 1) {
-        const start = ((row * 12 * dpr + y) * sheet.width + column * 8 * dpr) * 4;
-        for (let x = 0; x < 8 * dpr; x += 1) {
-          const index = start + x * 4;
-          bits.push(
-            sheet.data[index] + sheet.data[index + 1] + sheet.data[index + 2] > 60 ? '1' : '0',
-          );
-        }
-      }
-
-      const key = bits.join('');
+      const key = cellKey(sheet, column, row);
       if (!key.includes('1')) {
         blank += 1;
       } else {
@@ -289,8 +332,138 @@ await check('render / all 256 glyphs rasterise to distinct cells', async () => {
   equal(patterns.size, 253, 'the 253 visible glyphs rasterise to distinct cells');
   assert(
     [...patterns.values()].every((count) => count === 1),
-    'no visible glyph shares another glyph\'s pixels',
+    "no visible glyph shares another glyph's pixels",
   );
+
+  /* A single-line frame with a double-line frame inside it: every join between
+   * two cells of a border has to line up, pixel for pixel. */
+  text.clear();
+  const outerWidth = 9;
+  const outerHeight = 5;
+
+  put(0, 0, 0xda);
+  for (let column = 1; column < outerWidth - 1; column += 1) put(column, 0, 0xc4);
+  put(outerWidth - 1, 0, 0xbf);
+  for (let row = 1; row < outerHeight - 1; row += 1) {
+    put(0, row, 0xb3);
+    put(outerWidth - 1, row, 0xb3);
+  }
+  put(0, outerHeight - 1, 0xc0);
+  for (let column = 1; column < outerWidth - 1; column += 1) put(column, outerHeight - 1, 0xc4);
+  put(outerWidth - 1, outerHeight - 1, 0xd9);
+
+  const innerLeft = 2;
+  const innerTop = 1;
+  const innerRight = 5;
+  const innerBottom = 3;
+  put(innerLeft, innerTop, 0xc9);
+  for (let column = innerLeft + 1; column < innerRight; column += 1) put(column, innerTop, 0xcd);
+  put(innerRight, innerTop, 0xbb);
+  for (let row = innerTop + 1; row < innerBottom; row += 1) {
+    put(innerLeft, row, 0xba);
+    put(innerRight, row, 0xba);
+  }
+  put(innerLeft, innerBottom, 0xc8);
+  for (let column = innerLeft + 1; column < innerRight; column += 1) put(column, innerBottom, 0xcd);
+  put(innerRight, innerBottom, 0xbc);
+  await painted();
+
+  const frame = readRegion(0, 0, outerWidth * cellWidth, outerHeight * cellHeight);
+
+  /* A join carries the same ink on both sides of a cell boundary, and carries
+   * ink at all: the first pixel column of one cell matches the last of the cell
+   * before it. A gap, or a stroke that stops short, shows up here. */
+  const joinRight = (column, row, label) => {
+    const left = columnProfile(frame, (column + 1) * cellWidth - 1, row * cellHeight, cellHeight);
+    const right = columnProfile(frame, (column + 1) * cellWidth, row * cellHeight, cellHeight);
+    assert(left.includes('1'), `${label}: no ink at the join after cell ${column}`);
+    equal(right, left, `${label}: cells ${column} and ${column + 1} do not meet`);
+  };
+
+  const joinDown = (column, row, label) => {
+    const top = rowProfile(frame, (row + 1) * cellHeight - 1, column * cellWidth, cellWidth);
+    const bottom = rowProfile(frame, (row + 1) * cellHeight, column * cellWidth, cellWidth);
+    assert(top.includes('1'), `${label}: no ink at the join below row ${row}`);
+    equal(bottom, top, `${label}: rows ${row} and ${row + 1} do not meet`);
+  };
+
+  for (let column = 0; column < outerWidth - 1; column += 1) {
+    joinRight(column, 0, 'the 0xDA/0xC4/0xBF top border');
+    joinRight(column, outerHeight - 1, 'the 0xC0/0xC4/0xD9 bottom border');
+  }
+  for (let row = 0; row < outerHeight - 1; row += 1) {
+    joinDown(0, row, 'the 0xDA/0xB3/0xC0 left border');
+    joinDown(outerWidth - 1, row, 'the 0xBF/0xB3/0xD9 right border');
+  }
+  for (let column = innerLeft; column < innerRight; column += 1) {
+    joinRight(column, innerTop, 'the 0xC9/0xCD/0xBB inner top border');
+    joinRight(column, innerBottom, 'the 0xC8/0xCD/0xBC inner bottom border');
+  }
+  for (let row = innerTop; row < innerBottom; row += 1) {
+    joinDown(innerLeft, row, 'the 0xC9/0xBA/0xC8 inner left border');
+    joinDown(innerRight, row, 'the 0xBB/0xBA/0xBC inner right border');
+  }
+
+  /* The blocks. Full blocks, half blocks and the shades each have to cover
+   * their cells and their cell boundaries without a gap. */
+  text.clear();
+  for (let column = 0; column < 8; column += 1) {
+    put(column, 0, 0xdb);
+    put(column, 1, 0xdb);
+    // 0xDE is the right half of its cell and 0xDD the left half of the next, so
+    // the two meet across the boundary; paired the other way round they would
+    // leave a half-cell of background on each side.
+    put(column, 2, column % 2 === 0 ? 0xde : 0xdd);
+    put(column, 3, 0xdc);
+    put(column, 4, 0xdf);
+    put(column, 5, 0xb0);
+    put(column, 6, 0xb1);
+    put(column, 7, 0xb2);
+  }
+  await painted();
+
+  const blocks = readRegion(0, 0, 8 * cellWidth, 8 * cellHeight);
+  const blockWidth = 8 * cellWidth;
+
+  assert(
+    bandFullyLit(blocks, 0, 0, blockWidth, 2 * cellHeight),
+    'two rows of 0xDB leave a seam',
+  );
+  assert(
+    bandFullyLit(blocks, halfWidth, 2 * cellHeight, cellWidth, cellHeight),
+    '0xDE beside 0xDD leaves a seam at the cell boundary',
+  );
+
+  const rightHalf = cellKey(blocks, 0, 2);
+  const leftHalf = cellKey(blocks, 1, 2);
+  for (let column = 0; column < 8; column += 1) {
+    equal(
+      cellKey(blocks, column, 2),
+      column % 2 === 0 ? rightHalf : leftHalf,
+      `half block cell ${column} breaks the tiling period`,
+    );
+  }
+  assert(
+    bandFullyLit(blocks, 0, 3 * cellHeight + halfHeight, blockWidth, cellHeight),
+    '0xDC meeting 0xDF leaves a seam at the cell boundary',
+  );
+
+  for (const [row, name] of [
+    [5, '0xB0'],
+    [6, '0xB1'],
+    [7, '0xB2'],
+  ]) {
+    const first = cellKey(blocks, 0, row);
+    assert(first.includes('1'), `${name} rasterises blank`);
+    for (let column = 1; column < 8; column += 1) {
+      equal(
+        cellKey(blocks, column, row),
+        first,
+        `${name} cell ${column} differs from cell 0, so the shade does not tile`,
+      );
+    }
+  }
+
   await wait(600);
 });
 
