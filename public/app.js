@@ -87,7 +87,19 @@ function showError(error) {
   document.body.replaceChildren(message);
 }
 
+/**
+ * Register the offline shell. Secure origins only: file:// and plain http have
+ * no worker, and failing to register must never stop the console from starting.
+ */
+function registerOfflineShell() {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+  navigator.serviceWorker.register('sw.js', { scope: './' }).catch((error) => {
+    console.warn('wdos: the offline shell did not register:', error);
+  });
+}
+
 async function main() {
+  registerOfflineShell();
   const atlas = await loadFontAtlas();
   const screen = createDisplaySystem({ atlas });
   const text = screen.text;
