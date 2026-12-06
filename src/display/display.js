@@ -21,7 +21,7 @@ export const displayMode = Object.freeze({
   sprite: 5,
 });
 
-/** Every valid mode number, for a cheap validity test. @type {Set<unknown>} */
+/** Every valid mode number, for a cheap validity test. @type {Set<number>} */
 const MODES = new Set(Object.values(displayMode));
 
 /**
@@ -31,7 +31,7 @@ const MODES = new Set(Object.values(displayMode));
  * @returns {boolean} true for a known mode
  */
 export function isDisplayMode(value) {
-  return MODES.has(value);
+  return typeof value === 'number' && MODES.has(value);
 }
 
 /**

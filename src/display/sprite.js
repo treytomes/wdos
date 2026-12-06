@@ -38,6 +38,13 @@ import { Display, displayMode } from './display.js';
  */
 
 /**
+ * Something a sprite layer can hand to `drawImage`: the source image itself, or
+ * the canvas it was decoded into. Both carry their pixel size.
+ *
+ * @typedef {CanvasImageSource & { width: number, height: number }} Drawable
+ */
+
+/**
  * A backing canvas of the given size: in the document when there is one, else
  * off-screen. Tests can pass their own through the `createCanvas` option.
  *
@@ -338,6 +345,7 @@ export class SpriteDisplay extends Display {
     super(options);
     this._createCanvas = createCanvas;
     this._sprites = [];
+    /** @type {WeakMap<SpriteImage, { canvas: Drawable | null, tints: Map<string, Drawable> }>} */
     this._assets = new WeakMap();
     this._sortByY = Boolean(sortByY);
     this._width = 0;
@@ -471,8 +479,7 @@ export class SpriteDisplay extends Display {
       ctx.translate(sprite.x, sprite.y);
       if (sprite.rotation !== 0) ctx.rotate((sprite.rotation * Math.PI) / 180);
       ctx.scale(sprite.scale, sprite.scale);
-      const drawable = /** @type {CanvasImageSource} */ (/** @type {unknown} */ (source));
-      ctx.drawImage(drawable, -sourceWidth / 2, -sourceHeight / 2, sourceWidth, sourceHeight);
+      ctx.drawImage(source, -sourceWidth / 2, -sourceHeight / 2, sourceWidth, sourceHeight);
       ctx.restore();
 
       this._drawn += 1;
@@ -485,11 +492,11 @@ export class SpriteDisplay extends Display {
    * An `ImageData`-like image becomes a canvas once, the first time it draws.
    *
    * @param {SpriteImage} image - the sprite's source image
-   * @returns {SpriteImage | null} something `drawImage` accepts, or null when
+   * @returns {Drawable | null} something `drawImage` accepts, or null when
    *   no canvas could be made
    */
   _drawableSurface(image) {
-    if (!image.data) return image;
+    if (!image.data) return /** @type {Drawable} */ (/** @type {unknown} */ (image));
 
     const entry = this._assetsFor(image);
     if (entry.canvas) return entry.canvas;
@@ -515,8 +522,8 @@ export class SpriteDisplay extends Display {
    *
    * @param {SpriteImage} image - the sprite's source image
    * @param {import('./color.js').Color} tint - the colour to multiply in
-   * @returns {SpriteImage | null} the tinted canvas, or null when the pixels
-   *   or the canvas are unavailable
+   * @returns {Drawable | null} the tinted canvas, or null when the pixels or
+   *   the canvas are unavailable
    */
   _tintedSurface(image, tint) {
     const entry = this._assetsFor(image);
@@ -555,7 +562,7 @@ export class SpriteDisplay extends Display {
    * The per-image cache of converted canvas and tinted variants.
    *
    * @param {SpriteImage} image - the source image used as the cache key
-   * @returns {{ canvas: SpriteImage | null, tints: Map<string, SpriteImage> }}
+   * @returns {{ canvas: Drawable | null, tints: Map<string, Drawable> }}
    *   the cache entry, created on first use
    */
   _assetsFor(image) {
