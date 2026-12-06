@@ -80,7 +80,7 @@ export const BACKGROUND_ONLY = Object.freeze({ 7: displayMode.solidColor });
 function getOrCreateCanvas(doc) {
   if (!doc) throw new Error('createDisplaySystem needs a document or a canvas');
   const existing = doc.getElementById?.('screen');
-  if (existing) return existing;
+  if (existing) return /** @type {HTMLCanvasElement} */ (existing);
 
   const canvas = doc.createElement('canvas');
   canvas.id = 'screen';
@@ -296,11 +296,11 @@ export function createDisplaySystem({
     display: (index = 0) => manager.display(index),
     /** @returns {import('./text.js').TextDisplay | null} the frontmost text layer */
     get text() {
-      return manager.text;
+      return /** @type {import('./text.js').TextDisplay | null} */ (manager.text);
     },
     /** @returns {import('./pixel.js').PixelDisplay | null} the frontmost pixel layer */
     get gfx() {
-      return manager.gfx;
+      return /** @type {import('./pixel.js').PixelDisplay | null} */ (manager.gfx);
     },
     /** @returns {boolean} true while any layer needs a redraw */
     get dirty() {
