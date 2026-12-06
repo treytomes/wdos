@@ -1,0 +1,328 @@
+/**
+ * Text input paces: the TextDisplay line editor.
+ *
+ * `tools/paces.mjs` covers printing and the cursor; this module covers
+ * `text.input()` — echoing a prompt and the typed line, the editing keys,
+ * wrapping at the right edge, masking, Enter/Escape, validation, and ending
+ * an edit when the layer is resized or detached.
+ *
+ * Run by `npm run paces`, after the reactivity checks.
+ */
+
+import assert from 'node:assert/strict';
+
+import { DisplayManager, displayMode, TextDisplay } from '../src/display/index.js';
+
+const ATLAS = {
+  image: { kind: 'atlas-image' },
+  cellWidth: 8,
+  cellHeight: 12,
+  columns: 16,
+  rows: 16,
+  width: 128,
+  height: 192,
+};
+
+const results = [];
+
+async function check(name, fn) {
+  try {
+    await fn();
+    results.push({ name, status: 'ok' });
+  } catch (error) {
+    results.push({ name, status: 'fail', error });
+  }
+}
+
+function pageOf(width, height, dpr = 1) {
+  return { width, height, dpr };
+}
+
+/**
+ * A window stub with a keyboard: `key()` dispatches one keydown the way a
+ * browser would, and `prevented` counts the default actions we suppressed.
+ */
+function makeKeyboard() {
+  const listeners = new Map();
+  let prevented = 0;
+
+  return {
+    addEventListener(type, listener) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(listener);
+    },
+    removeEventListener(type, listener) {
+      listeners.get(type)?.delete(listener);
+    },
+    key(key, extra = {}) {
+      const event = {
+        key,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        isComposing: false,
+        preventDefault() {
+          prevented += 1;
+        },
+        ...extra,
+      };
+      for (const listener of [...(listeners.get('keydown') ?? [])]) listener(event);
+    },
+    keydownCount() {
+      return listeners.get('keydown')?.size ?? 0;
+    },
+    get prevented() {
+      return prevented;
+    },
+  };
+}
+
+function makeText(keyboard) {
+  const text = new TextDisplay({ atlas: ATLAS, window: keyboard });
+  text.layout(pageOf(400, 120));
+  return text;
+}
+
+/* ------------------------------------------------------------ echo / enter */
+
+await check('input echoes a prompt and the typed line, then resolves on Enter', async () => {
+  const keyboard = makeKeyboard();
+  const text = makeText(keyboard);
+  assert.equal(text.cols, 50);
+  assert.equal(text.rows, 10);
+
+  text.row = 2;
+  text.column = 3;
+  const pending = text.input({ prompt: '> ' });
+
+  assert.equal(text.inputActive, true);
+  assert.equal(text.cursorVisible, true, 'the cursor is shown while editing');
+  assert.equal(text.cell(3, 2), '>');
+  assert.equal(text.cell(4, 2), ' ');
+  assert.equal(text.column, 5, 'the cursor follows the prompt');
+  assert.equal(text.row, 2);
+
+  text.clearDirty();
+  keyboard.key('h');
+  keyboard.key('i');
+  assert.equal(text.cell(5, 2), 'h');
+  assert.equal(text.cell(6, 2), 'i');
+  assert.equal(text.column, 7);
+  assert.equal(text.dirty, true, 'typing wakes the layer for a repaint');
+
+  keyboard.key('Enter');
+  assert.equal(await pending, 'hi');
+  assert.equal(text.inputActive, false);
+  assert.equal(text.cursorVisible, false, 'the previous cursor visibility is restored');
+  assert.equal(text.column, 0);
+  assert.equal(text.row, 3, 'Enter moves to the next row');
+  assert.equal(keyboard.keydownCount(), 0, 'the key listener is removed');
+  assert.equal(text.cell(3, 2), '>', 'the submitted line stays on screen');
+  assert.equal(text.cell(4, 2), ' ');
+  assert.equal(text.cell(5, 2), 'h');
+  assert.equal(text.cell(6, 2), 'i');
+  assert.equal(text.cell(7, 2), ' ', 'no duplicate text after submitting');
+});
+
+/* -------------------------------------------------------------- editing keys */
+
+await check('Backspace, Delete, arrows, Home and End edit the line', async () => {
+  const keyboard = makeKeyboard();
+  const text = makeText(keyboard);
+  text.row = 0;
+  text.column = 0;
+
+  const pending = text.input({ value: 'abcd' });
+  assert.equal(text.cell(0, 0), 'a');
+  assert.equal(text.cell(3, 0), 'd');
+  assert.equal(text.column, 4);
+
+  keyboard.key('ArrowLeft');
+  keyboard.key('ArrowLeft');
+  assert.equal(text.column, 2, 'Left moves the edit cursor, not the text');
+
+  keyboard.key('Backspace');
+  assert.equal(text.cell(0, 0), 'a', 'Backspace removes the character before the cursor');
+  assert.equal(text.cell(1, 0), 'c');
+  assert.equal(text.cell(2, 0), 'd');
+  assert.equal(text.column, 1);
+
+  keyboard.key('Delete');
+  assert.equal(text.cell(0, 0), 'a');
+  assert.equal(text.cell(1, 0), 'd', 'Delete removes the character at the cursor');
+  assert.equal(text.cell(2, 0), ' ', 'the old, longer line is cleared');
+  assert.equal(text.column, 1);
+
+  keyboard.key('Home');
+  assert.equal(text.column, 0);
+  keyboard.key('Backspace');
+  assert.equal(text.cell(0, 0), 'a', 'Backspace at column 0 deletes nothing');
+  assert.equal(text.column, 0);
+
+  keyboard.key('End');
+  assert.equal(text.column, 2, 'End goes to the end of the line');
+  keyboard.key('X');
+  assert.equal(text.cell(2, 0), 'X');
+  assert.equal(text.column, 3);
+  keyboard.key('ArrowLeft');
+  keyboard.key('Y');
+  assert.equal(text.cell(1, 0), 'd');
+  assert.equal(text.cell(2, 0), 'Y');
+  assert.equal(text.cell(3, 0), 'X');
+  assert.equal(text.column, 3);
+
+  const prevented = keyboard.prevented;
+  keyboard.key('Tab');
+  assert.equal(keyboard.prevented, prevented, 'keys the editor does not use are left alone');
+  keyboard.key('z', { ctrlKey: true });
+  assert.equal(text.cell(4, 0), ' ', 'Ctrl chords are not typed into the line');
+
+  keyboard.key('Enter');
+  assert.equal(await pending, 'adYX');
+  assert.equal(text.cell(0, 0), 'a');
+  assert.equal(text.cell(3, 0), 'X');
+  assert.equal(text.row, 1);
+});
+
+/* ------------------------------------------------------------- edges / limit */
+
+await check('typing stops at the bottom-right cell instead of scrolling', async () => {
+  const keyboard = makeKeyboard();
+  const text = new TextDisplay({ atlas: ATLAS, window: keyboard });
+  text.layout(pageOf(80, 36));
+  assert.equal(text.cols, 10);
+  assert.equal(text.rows, 3);
+
+  text.print('#');
+  text.row = 1;
+  text.column = 4;
+
+  const pending = text.input();
+  const letters = 'abcdefghijklmnopqrst';
+  for (const letter of letters) keyboard.key(letter);
+
+  assert.equal(text.cell(4, 1), 'a');
+  assert.equal(text.cell(9, 1), 'f');
+  assert.equal(text.cell(0, 2), 'g');
+  assert.equal(text.cell(9, 2), 'p', '16 cells fit, so only a-p are accepted');
+  assert.equal(text.cell(0, 0), '#', 'the page did not scroll mid-edit');
+  assert.equal(text.row, 2, 'the cursor rests on the last cell');
+  assert.equal(text.column, 9);
+
+  keyboard.key('Escape');
+  assert.equal(await pending, null, 'Escape cancels');
+  assert.equal(text.inputActive, false);
+  assert.equal(keyboard.keydownCount(), 0);
+});
+
+/* -------------------------------------------------------------- wrapped line */
+
+await check('a wrapped line is redrawn correctly across rows', async () => {
+  const keyboard = makeKeyboard();
+  const text = new TextDisplay({ atlas: ATLAS, window: keyboard });
+  text.layout(pageOf(80, 36));
+
+  const pending = text.input({ prompt: 'p: ' });
+  for (const letter of 'abcdefghijkl') keyboard.key(letter);
+
+  assert.equal(text.cell(0, 0), 'p');
+  assert.equal(text.cell(1, 0), ':');
+  assert.equal(text.cell(9, 0), 'g', 'the prompt and line fill the first row');
+  assert.equal(text.cell(0, 1), 'h');
+  assert.equal(text.cell(4, 1), 'l');
+  assert.equal(text.column, 5);
+  assert.equal(text.row, 1);
+
+  keyboard.key('Backspace');
+  assert.equal(text.cell(3, 1), 'k');
+  assert.equal(text.cell(4, 1), ' ', 'the cell after a short line is blanked');
+  assert.equal(text.column, 4);
+
+  keyboard.key('Home');
+  keyboard.key('Z');
+  assert.equal(text.cell(0, 0), 'p');
+  assert.equal(text.cell(3, 0), 'Z', 'the insert happens after the prompt');
+  assert.equal(text.cell(9, 0), 'f');
+  assert.equal(text.cell(0, 1), 'g');
+  assert.equal(text.cell(4, 1), 'k');
+  assert.equal(text.cell(5, 1), ' ', 'the old tail is cleared');
+
+  keyboard.key('Enter');
+  assert.equal(await pending, 'Zabcdefghijk');
+  assert.equal(text.row, 2);
+  assert.equal(text.cell(0, 1), 'g', 'the wrapped line stays on screen');
+});
+
+/* --------------------------------------------------------------------- mask */
+
+await check('a mask hides the typed text but returns it', async () => {
+  const keyboard = makeKeyboard();
+  const text = makeText(keyboard);
+  text.row = 0;
+  text.column = 0;
+
+  const pending = text.input({ prompt: 'Password: ', mask: '*' });
+  keyboard.key('a');
+  keyboard.key('b');
+  keyboard.key('c');
+
+  assert.equal(text.cell(10, 0), '*');
+  assert.equal(text.cell(11, 0), '*');
+  assert.equal(text.cell(12, 0), '*');
+  assert.equal(text.cell(10, 0) === 'a', false, 'the plaintext is never drawn');
+
+  keyboard.key('Enter');
+  assert.equal(await pending, 'abc');
+  assert.equal(text.cell(10, 0), '*', 'the masked line stays masked');
+});
+
+/* --------------------------------------------------------- validation / cancel */
+
+await check('input validates its options and ends on resize or detach', async () => {
+  const keyboard = makeKeyboard();
+  const bare = new TextDisplay({ atlas: ATLAS });
+  assert.throws(() => bare.input(), /window with addEventListener/);
+
+  const text = makeText(keyboard);
+  assert.throws(() => text.input({ prompt: 'x'.repeat(500) }), RangeError);
+  assert.throws(() => text.input({ mask: '' }), TypeError);
+  assert.throws(() => text.input({ mask: 'ab' }), TypeError);
+  assert.throws(() => text.input({ mask: '•' }), TypeError, 'the mask must be a CP437 glyph');
+
+  const first = text.input({ prompt: '? ' });
+  assert.throws(() => text.input(), /already in progress/);
+  keyboard.key('x');
+  text.layout(pageOf(80, 36));
+  assert.equal(await first, null, 'a resize cancels the pending line');
+  assert.equal(text.inputActive, false);
+  assert.equal(keyboard.keydownCount(), 0);
+  assert.equal(text.cursorVisible, false, 'cursor visibility is restored');
+
+  const manager = new DisplayManager();
+  manager.registerType(displayMode.text, (options) => new TextDisplay({ ...options, atlas: ATLAS }));
+  manager.layout(pageOf(400, 120));
+  manager.reset({ 3: displayMode.text });
+  const display = manager.display(3);
+  const pending = display.input({ prompt: '> ', window: keyboard });
+  manager.display(3).mode = displayMode.off;
+  assert.equal(await pending, null, 'switching the layer away cancels the pending line');
+  assert.equal(display.inputActive, false);
+  assert.equal(keyboard.keydownCount(), 0);
+});
+
+/* ----------------------------------------------------------------- report */
+
+const failed = results.filter((result) => result.status === 'fail');
+
+console.log('\ninput paces');
+for (const result of results) {
+  const label = result.status === 'ok' ? 'ok  ' : 'FAIL';
+  console.log(`  ${label} input / ${result.name}`);
+  if (result.error) {
+    console.log(`       ${result.error.message.split('\n').join('\n       ')}`);
+  }
+}
+
+console.log(`\n${results.length - failed.length} input checks passed, ${failed.length} failed`);
+
+if (failed.length > 0) process.exitCode = 1;

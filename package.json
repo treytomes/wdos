@@ -8,7 +8,7 @@
     "start": "node src/index.js",
     "atlas": "node tools/make-font-atlas.mjs",
     "site": "node tools/build-site.mjs",
-    "paces": "node tools/paces.mjs && node tools/paces-compositing.mjs && node tools/paces-reactivity.mjs"
+    "paces": "node tools/paces.mjs && node tools/paces-compositing.mjs && node tools/paces-reactivity.mjs && node tools/paces-input.mjs"
   },
   "engines": {
     "node": ">=20"
