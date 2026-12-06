@@ -235,9 +235,10 @@ this layer only decides how those surfaces are composited onto the page.
 - [x] `npm run paces -- --browser` serves `tools/paces-browser/` and opens it: five
       checks that need a real browser — the atlas over HTTP, each layer mode
       rasterising, a glyph in its device-pixel cell at the current DPR, the 256 glyphs
-      rasterising distinctly, and real keydown events in the line editor — with a
-      pass/fail line each and a summary. `tools/paces-run.mjs` picks the mode; Ctrl+C
-      stops the server; `--port <n>` pins the port.
+      rasterising distinctly with their joins and blocks tiling seamlessly, and real
+      keydown events in the line editor — with a pass/fail line each and a summary.
+      `tools/paces-run.mjs` picks the mode; Ctrl+C stops the server; `--port <n>` pins
+      the port.
 
 ## 10. Documentation and housekeeping
 
@@ -265,9 +266,12 @@ this layer only decides how those surfaces are composited onto the page.
 - [x] `tools/make-font-atlas.mjs` (`npm run atlas`): BDF (plain or gzipped) -> 16x16
       RGBA atlas PNG plus the committed `cp437-8x12.atlas.json` with metrics and a
       pixel-buffer SHA-256; `npm run atlas -- --check` fails if the descriptor drifts.
-- [ ] Verify on screen that all 256 glyphs render, including box-drawing joins
-      (0xB3, 0xBA, 0xC4, 0xCD) and the blocks (0xB0–0xDF), which must tile seamlessly.
-      The atlas mapping itself is covered headlessly.
+- [x] Verified on screen in a real browser (1024x768, DPR 2): the browser pacing
+      page draws all 256 glyphs on one page and checks their raster cells, then checks
+      that the box-drawing joins (0xB3, 0xBA, 0xC4, 0xCD, with the 0xDA/0xBF/0xC0/0xD9
+      and 0xC9/0xBB/0xC8/0xBC corners) carry the same ink on both sides of every cell
+      boundary, and that the blocks (0xB0–0xDF) fill their cells and meet across cell
+      boundaries with no seam. The atlas mapping itself stays covered headlessly.
 
 ## 11. Deployment
 
