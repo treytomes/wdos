@@ -56,6 +56,17 @@ function shadeAt(layer, x, y) {
   return /** @type {import('../src/display/color.js').Color} */ (layer.pixel(x, y));
 }
 
+/**
+ * The image a recorded `drawImage` carries, as the canvas stub these checks
+ * draw through: a layer hands `drawImage` a canvas it made, or a tint of one.
+ *
+ * @param {unknown[]} draw one entry from the recording context's `draws`
+ * @returns {ReturnType<typeof makeCanvas>} the image that was drawn
+ */
+function drawnCanvas(draw) {
+  return /** @type {ReturnType<typeof makeCanvas>} */ (draw[0]);
+}
+
 await check('the buffer follows the page and pixels round-trip', () => {
   const pixel = new PixelDisplay();
   pixel.layout(pageOf(32, 20));
@@ -347,7 +358,8 @@ await check('sprites draw through a transformed, centre-anchored path', () => {
     ['restore'],
   ]);
 
-  const [source, sx, sy, sw, sh] = context.draws[0];
+  const source = drawnCanvas(context.draws[0]);
+  const [, sx, sy, sw, sh] = context.draws[0];
   assert.equal(source.width, 2, 'the image data was uploaded to a canvas');
   assert.deepEqual([sx, sy, sw, sh], [-1, -0.5, 2, 1], 'the image is centred on the sprite');
 
@@ -406,6 +418,12 @@ await check('sortByY draws upper sprites first', () => {
   display.add(new Sprite({ image: spriteImage(), x: 10, y: 70 }));
   display.add(new Sprite({ image: spriteImage(), x: 10, y: 10 }));
 
+  /**
+   * The y of every translate call, in draw order.
+   *
+   * @param {ReturnType<typeof makeContext>} context the recording context
+   * @returns {unknown[]} one y per sprite drawn
+   */
   const ys = (context) =>
     context.calls.filter(([name]) => name === 'translate').map(([, , y]) => y);
 
@@ -427,7 +445,7 @@ await check('tint multiplies pixels and is cached per colour', () => {
   const context = makeContext();
   display.render(context, pageOf(100, 100));
 
-  const source = context.draws[0][0];
+  const source = drawnCanvas(context.draws[0]);
   const upload = source.context.puts[0][0];
   assert.deepEqual(Array.from(upload.data.slice(0, 4)), [200, 50, 0, 255]);
   assert.deepEqual(
@@ -444,7 +462,7 @@ await check('tint multiplies pixels and is cached per colour', () => {
   const translucent = makeContext();
   display.render(translucent, pageOf(100, 100));
   assert.equal(
-    translucent.draws[0][0].context.puts[0][0].data[3],
+    drawnCanvas(translucent.draws[0]).context.puts[0][0].data[3],
     128,
     'the tint alpha scales the sprite alpha',
   );
@@ -484,7 +502,7 @@ await check('a sprite layer composites over a text layer', () => {
   assert.equal(display.drawn, 1);
   assert.equal(context.draws.length, 2);
   assert.equal(context.draws[0][0], ATLAS.image, 'the text layer draws first');
-  assert.equal(context.draws[1][0].width, 2, 'then the sprite');
+  assert.equal(drawnCanvas(context.draws[1]).width, 2, 'then the sprite');
   assert.deepEqual(context.calls.slice(-7), [
     ['save'],
     ['save'],
@@ -572,7 +590,7 @@ await check('render draws visible tiles and culls cells past the page', () => {
   );
   assert.equal(context.imageSmoothingEnabled, false);
 
-  const source = context.draws[0][0];
+  const source = drawnCanvas(context.draws[0]);
   assert.equal(source.width, 8, 'the image data became a canvas');
   assert.deepEqual(context.draws[0], [source, 0, 0, 4, 4, 0, 0, 8, 8]);
   assert.deepEqual(
@@ -652,7 +670,7 @@ await check('a tile layer composites under a text layer', () => {
   manager.render(context, pageOf(64, 48));
 
   assert.equal(context.draws.length, 2);
-  assert.equal(context.draws[0][0].width, 8, 'layer 5 draws first');
+  assert.equal(drawnCanvas(context.draws[0]).width, 8, 'layer 5 draws first');
   assert.equal(context.draws[1][0], ATLAS.image, 'then the text glyph');
   assert.equal(tile.drawn, 1);
 });
