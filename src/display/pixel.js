@@ -141,7 +141,7 @@ export class PixelDisplay extends Display {
    * The page is measured in whole CSS pixels, and one buffer pixel is one CSS
    * pixel, so the two sizes are the same number.
    *
-   * @param {import('./page.js').Page} page The current page.
+   * @param {import('./page.js').PageLike} page The current page.
    */
   layout(page) {
     const width = Math.max(1, Math.round(page.width));
@@ -625,7 +625,7 @@ export class PixelDisplay extends Display {
    * layer rect with smoothing off: pixels stay square and crisp at any DPR.
    *
    * @param {CanvasRenderingContext2D} ctx The page context, already scaled to CSS pixels.
-   * @param {import('./page.js').Page} page The current page.
+   * @param {import('./page.js').PageLike} page The current page.
    */
   render(ctx, page) {
     if (this._width === 0 || this._height === 0) return;
@@ -677,7 +677,7 @@ export class PixelDisplay extends Display {
       return null;
     }
 
-    this._surface = { canvas, context, image };
+    this._surface = { canvas, context: /** @type {CanvasRenderingContext2D} */ (context), image };
     return this._surface;
   }
 
@@ -768,10 +768,10 @@ export class PixelDisplay extends Display {
    */
   _readImage(source) {
     if (!source) return null;
-    if (source.data && Number.isFinite(source.width) && Number.isFinite(source.height)) {
+    if ('data' in source && 'width' in source && 'height' in source) {
       return source;
     }
-    if (typeof source.getContext === 'function') {
+    if ('getContext' in source && typeof source.getContext === 'function') {
       const context = source.getContext('2d');
       if (!context || typeof context.getImageData !== 'function') return null;
       return context.getImageData(0, 0, source.width, source.height);
