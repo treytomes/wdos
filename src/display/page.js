@@ -7,8 +7,11 @@
  * and announces changes.
  */
 
-/** Cap on the device pixel ratio, to keep fill rate sane on dense screens. */
-const MAX_DPR = 3;
+/**
+ * Default cap on the device pixel ratio, to keep fill rate sane on dense screens
+ * (a 3x backing store costs 2.25x the pixels of 2x for no visible gain).
+ */
+const MAX_DPR = 2;
 
 /** Make the canvas cover the page, and the page hold nothing else. */
 export function mountCanvas(canvas, doc) {
@@ -39,9 +42,13 @@ export function createPage({
   canvas,
   window: win = globalThis.window,
   document: doc = globalThis.document,
+  maxDpr = MAX_DPR,
 } = {}) {
   if (!canvas) throw new Error('createPage needs a canvas');
   if (!win) throw new Error('createPage needs a window');
+  if (typeof maxDpr !== 'number' || !Number.isFinite(maxDpr) || maxDpr < 1) {
+    throw new RangeError(`maxDpr must be a number of at least 1, got ${String(maxDpr)}`);
+  }
 
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) throw new Error('canvas 2D context is unavailable');
@@ -81,7 +88,7 @@ export function createPage({
     const width = Math.max(1, Math.round(viewport ? viewport.width : win.innerWidth || 1));
     const height = Math.max(1, Math.round(viewport ? viewport.height : win.innerHeight || 1));
     const raw = Number.isFinite(win.devicePixelRatio) ? win.devicePixelRatio : 1;
-    const dpr = Math.min(MAX_DPR, Math.max(1, Math.round(raw * 100) / 100));
+    const dpr = Math.min(maxDpr, Math.max(1, Math.round(raw * 100) / 100));
     return { width, height, dpr };
   }
 
