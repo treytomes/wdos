@@ -55,7 +55,7 @@ export const DEFAULT_IMAGE_URL = new URL(
  * @property {number} rows - glyph cells down the sheet
  * @property {number} width - sheet width in pixels
  * @property {number} height - sheet height in pixels
- * @property {string | null} pixelsSha256 - checksum of the source pixels, when the descriptor has one
+ * @property {string | null} [pixelsSha256] - checksum of the source pixels, when the descriptor has one
  */
 
 /**
@@ -67,10 +67,11 @@ export const DEFAULT_IMAGE_URL = new URL(
  * @throws {Error} when it is not a positive integer
  */
 function positiveInteger(value, label) {
-  if (!Number.isInteger(value) || value <= 0) {
+  const size = Number(value);
+  if (!Number.isInteger(size) || size <= 0) {
     throw new Error(`font atlas: ${label} must be a positive integer, got ${String(value)}`);
   }
-  return value;
+  return size;
 }
 
 /**
@@ -123,7 +124,7 @@ export function atlasFromDescriptor(descriptor, image) {
 /**
  * Decode PNG bytes with whatever the host offers.
  *
- * @param {Uint8Array} bytes - the atlas PNG
+ * @param {Uint8Array<ArrayBuffer>} bytes - the atlas PNG
  * @returns {Promise<ImageBitmap>} the decoded sheet
  * @throws {Error} when the host has no image decoder
  */

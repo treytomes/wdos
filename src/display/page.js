@@ -36,6 +36,17 @@
 const MAX_DPR = 2;
 
 /**
+ * The part of the page a layer needs: its CSS size and pixel ratio. Layers
+ * that only size themselves, or position what they draw, take this instead of a
+ * whole `Page`, so a bare `{ width, height, dpr }` is enough.
+ *
+ * @typedef {object} PageLike
+ * @property {number} width - viewport width in CSS pixels
+ * @property {number} height - viewport height in CSS pixels
+ * @property {number} dpr - device pixel ratio the canvas is scaled by
+ */
+
+/**
  * Make the canvas cover the page, and the page hold nothing else: no margin, no
  * scrollbars, no browser background showing through.
  *
@@ -76,7 +87,7 @@ export function mountCanvas(canvas, doc) {
  * `visualViewport` and `addEventListener`/`removeEventListener`.
  *
  * @param {object} [options]
- * @param {HTMLCanvasElement} options.canvas the canvas to size and watch
+ * @param {HTMLCanvasElement} [options.canvas] the canvas to size and watch
  * @param {Window} [options.window=globalThis.window] the window to measure
  * @param {Document} [options.document=globalThis.document] the document to style
  * @param {number} [options.maxDpr=2] the highest device pixel ratio to honour
