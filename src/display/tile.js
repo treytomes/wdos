@@ -38,6 +38,7 @@ import { Display, displayMode } from './display.js';
  * @property {number} height - height in pixels
  * @property {Uint8ClampedArray} [data] - RGBA pixels; absent on a canvas,
  *   which draws directly
+ * @property {Function} [getContext] - present on a canvas, so its pixels can be read
  */
 
 /**
@@ -65,16 +66,16 @@ function defaultCreateCanvas(width, height) {
  * positive, finite width and height.
  *
  * @param {unknown} value - the candidate tile set
- * @returns {boolean} true when it has a usable size
+ * @returns {value is TileImage} true when it has a usable size
  */
 function isImageLike(value) {
+  if (value === null || typeof value !== 'object') return false;
+  const image = /** @type {TileImage} */ (value);
   return (
-    value !== null &&
-    typeof value === 'object' &&
-    Number.isFinite(value.width) &&
-    Number.isFinite(value.height) &&
-    value.width > 0 &&
-    value.height > 0
+    Number.isFinite(image.width) &&
+    Number.isFinite(image.height) &&
+    image.width > 0 &&
+    image.height > 0
   );
 }
 
@@ -83,14 +84,19 @@ function isImageLike(value) {
  * keeps its own numbers, and a missing value falls back.
  *
  * @param {number | Size | null | undefined} value - the option as given
- * @param {Size | null | undefined} fallback - size for a missing dimension
- * @param {string} label - name used in error messages
+ * @param {number | Size | null | undefined} [fallback] - size for a missing dimension
+ * @param {string} [label='size'] - name used in error messages
  * @returns {Size} whole pixels, at least 1
  * @throws {RangeError} when a given size is not a positive finite number
  * @throws {TypeError} when the value is neither a number nor a size object
  */
-function sizeOf(value, fallback, label) {
-  if (value === null || value === undefined) return fallback;
+function sizeOf(value, fallback = 1, label = 'size') {
+  const base = typeof fallback === 'number' ? { width: fallback, height: fallback } : fallback;
+  const fallbackWidth = base?.width ?? 1;
+  const fallbackHeight = base?.height ?? 1;
+  if (value === null || value === undefined) {
+    return { width: fallbackWidth, height: fallbackHeight };
+  }
   if (typeof value === 'number') {
     if (!Number.isFinite(value) || value <= 0) {
       throw new RangeError(`${label} must be a positive number of pixels`);
@@ -100,8 +106,8 @@ function sizeOf(value, fallback, label) {
   }
   if (typeof value === 'object') {
     return {
-      width: sizeOf(value.width, fallback?.width ?? 1, `${label} width`).width,
-      height: sizeOf(value.height, fallback?.height ?? 1, `${label} height`).height,
+      width: sizeOf(value.width, fallbackWidth, `${label} width`).width,
+      height: sizeOf(value.height, fallbackHeight, `${label} height`).height,
     };
   }
   throw new TypeError(`${label} must be a number or { width, height }`);
@@ -128,7 +134,7 @@ export class TileDisplay extends Display {
    * @param {boolean} [options.overlap=false] - draw tiles at their own size
    *   instead of stretched into the cell
    * @param {(width: number, height: number) => (HTMLCanvasElement | OffscreenCanvas | null)} [options.createCanvas=defaultCreateCanvas] - canvas factory for `ImageData` tile sets
-   * @param {object} [options.manager] - the owning manager, set by `create()`
+   * @param {import('./manager.js').DisplayManager} [options.manager] - the owning manager, set by `create()`
    * @param {number} [options.index] - the slot index, -1 off-screen
    */
   constructor({
@@ -315,7 +321,7 @@ export class TileDisplay extends Display {
     return this._culled;
   }
 
-  /** @param {import('./page.js').Page} page - the page to size the grid to */
+  /** @param {import('./page.js').PageLike} page - the page to size the grid to */
   layout(page) {
     this._width = page.width;
     this._height = page.height;
@@ -425,7 +431,7 @@ export class TileDisplay extends Display {
    * may overlap.
    *
    * @param {CanvasRenderingContext2D} ctx - context already scaled to CSS pixels
-   * @param {import('./page.js').Page} page - the page being painted
+   * @param {import('./page.js').PageLike} page - the page being painted
    */
   render(ctx, page) {
     this._drawn = 0;
@@ -470,8 +476,9 @@ export class TileDisplay extends Display {
       const row = Math.floor(index / tilesX);
       if (row >= this.tilesY) continue;
 
+      const drawable = /** @type {CanvasImageSource} */ (/** @type {unknown} */ (surface));
       ctx.drawImage(
-        surface,
+        drawable,
         column * tileWidth,
         row * tileHeight,
         tileWidth,
