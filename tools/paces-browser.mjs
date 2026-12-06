@@ -20,6 +20,12 @@ const ROOT = join(HERE, '..');
 const PAGE = '/tools/paces-browser/index.html';
 const ATLAS_PNG = join(ROOT, 'assets/fonts/cp437-8x12.atlas.png');
 
+/**
+ * The value after a `--flag` on the command line.
+ *
+ * @param {string} name the flag, e.g. '--port'.
+ * @returns {string | null} the next argument, or null when the flag is absent.
+ */
 function option(name) {
   const index = process.argv.indexOf(name);
   return index >= 0 ? process.argv[index + 1] : null;
@@ -53,13 +59,24 @@ if (!existsSync(ATLAS_PNG)) {
   }
 }
 
-/** Map a request path to a file inside the repository, or null. */
+/**
+ * Map a request path to a file inside the repository, or null.
+ *
+ * @param {string | undefined} requestUrl the raw request URL.
+ * @returns {string | null} an absolute path inside the repository, or null for anything outside it.
+ */
 function resolveFile(requestUrl) {
   const pathname = decodeURIComponent(new URL(requestUrl ?? '/', 'http://localhost').pathname);
   const file = normalize(join(ROOT, pathname));
   return file === ROOT || file.startsWith(ROOT + sep) ? file : null;
 }
 
+/**
+ * Serve one request: resolve it inside the repository, then stream the file.
+ *
+ * @param {import('node:http').IncomingMessage} request
+ * @param {import('node:http').ServerResponse} response
+ */
 const server = createServer((request, response) => {
   let file = resolveFile(request.url);
   if (!file) {
@@ -88,11 +105,17 @@ const server = createServer((request, response) => {
   createReadStream(file).pipe(response);
 });
 
+/**
+ * A listen failure — a taken port, usually — ends the run without a stack.
+ *
+ * @param {NodeJS.ErrnoException} error
+ */
 server.on('error', (error) => {
   console.error(`browser paces: ${error.message}`);
   process.exitCode = 1;
 });
 
+/** Announce the URL, and open it unless `--no-open` was passed. */
 server.listen(port, '127.0.0.1', () => {
   const { port: bound } = server.address();
   const url = `http://127.0.0.1:${bound}${PAGE}`;
@@ -101,7 +124,12 @@ server.listen(port, '127.0.0.1', () => {
   if (!process.argv.includes('--no-open')) open(url);
 });
 
-/** Hand the URL to the platform opener; a missing opener is not an error. */
+/**
+ * Hand the URL to the platform opener; a missing opener is not an error.
+ *
+ * @param {string} url the page URL to open.
+ * @returns {void}
+ */
 function open(url) {
   const [command, args] =
     process.platform === 'darwin'
@@ -121,6 +149,11 @@ function open(url) {
   }
 }
 
+/**
+ * Close the server and exit cleanly on Ctrl+C or SIGTERM.
+ *
+ * @returns {void}
+ */
 function stop() {
   server.close(() => process.exit(0));
 }
