@@ -15,6 +15,14 @@ const BOX = {
   vertical: String.fromCharCode(0xba),
 };
 
+/**
+ * Paint the console: a double-line frame, a status header and, when the page is
+ * tall enough for it, the 0x20-0xFF CP437 glyph sheet.
+ *
+ * @param {import('../src/display/text.js').TextDisplay} text The text layer to clear and print into.
+ * @param {import('../src/display/page.js').Page} page The current page size, in CSS pixels.
+ * @returns {void}
+ */
 function paint(text, page) {
   text.clear();
   text.color = color.lightGray;
@@ -27,6 +35,15 @@ function paint(text, page) {
   }
 
   const inner = cols - 2;
+
+  /**
+   * Print one framed body row: a border, the text clipped to the frame's inner
+   * width, and a closing border.
+   *
+   * @param {string} body The row's text, padded or clipped to `inner` cells.
+   * @param {import('../src/display/color.js').Color} [fg] Foreground colour.
+   * @param {import('../src/display/color.js').Color | null} [bg] Background colour, or null.
+   */
   const row = (body, fg = color.lightGray, bg = null) => {
     text.color = fg;
     text.backgroundColor = bg;
@@ -34,7 +51,9 @@ function paint(text, page) {
     text.print(`${BOX.vertical}${clipped}${BOX.vertical}\n`);
   };
 
+  /** Body rows, each a [text, foreground, background] triple. */
   const lines = [];
+  /** The glyph sheet: one 16-code line per row, from 0x20 up to 0xFF. */
   const sheet = [];
   for (let high = 2; high < 16; high += 1) {
     let line = `${high.toString(16).toUpperCase()}0 `;
@@ -45,6 +64,7 @@ function paint(text, page) {
     sheet.push(line);
   }
 
+  /** Rows available between the top and bottom frame borders. */
   const capacity = rows - 2;
   const header = [
     [' wdos - CP437 8x12 text console', color.white, color.blue],
@@ -80,6 +100,12 @@ function paint(text, page) {
   text.cursorVisible = true;
 }
 
+/**
+ * Replace the page with the startup error, including its stack.
+ *
+ * @param {unknown} error Whatever `main()` rejected with.
+ * @returns {void}
+ */
 function showError(error) {
   const message = document.createElement('pre');
   message.id = 'error';
@@ -98,12 +124,19 @@ function registerOfflineShell() {
   });
 }
 
+/**
+ * Load the atlas, start the display system and paint the console at the size
+ * the page reports, repainting whenever that size changes.
+ *
+ * @returns {Promise<void>} Resolves once the console is running.
+ */
 async function main() {
   registerOfflineShell();
   const atlas = await loadFontAtlas();
   const screen = createDisplaySystem({ atlas });
   const text = screen.text;
 
+  /** Repaint at the current page size and keep the tab title in step. */
   const repaint = () => {
     paint(text, screen.page);
     document.title = `wdos - ${text.cols}x${text.rows}`;
