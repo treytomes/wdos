@@ -36,8 +36,21 @@ import {
  * @property {number} height atlas image height in pixels
  */
 
-/** @type {AtlasStub} */
-const ATLAS = {
+/**
+ * A glyph-atlas stub as the atlas record the text layer takes. The image token
+ * stands in for the decoded sheet; every other field is shared with the record.
+ *
+ * @param {AtlasStub} stub the recording stub
+ * @returns {AtlasStub & import('../src/display/font-atlas.js').FontAtlas} the same object
+ */
+function asAtlas(stub) {
+  return /** @type {AtlasStub & import('../src/display/font-atlas.js').FontAtlas} */ (
+    /** @type {unknown} */ (stub)
+  );
+}
+
+/** @type {AtlasStub & import('../src/display/font-atlas.js').FontAtlas} */
+const ATLAS = asAtlas({
   image: { kind: 'atlas-image' },
   cellWidth: 8,
   cellHeight: 12,
@@ -45,7 +58,7 @@ const ATLAS = {
   rows: 16,
   width: 128,
   height: 192,
-};
+});
 
 /**
  * One check's outcome, collected for the summary at the end.
@@ -108,7 +121,11 @@ async function check(name, fn) {
 /**
  * A context stub that keeps the state a real 2D context saves and restores.
  *
- * @returns {CanvasContextStub} an empty, opaque, untransformed context
+ * The intersection keeps the recorder members visible and lets the stub stand
+ * in wherever a layer's `render` takes a real context.
+ *
+ * @returns {CanvasContextStub & CanvasRenderingContext2D} an empty, opaque,
+ *   untransformed context
  */
 function makeContext() {
   const stack = [];
@@ -119,6 +136,7 @@ function makeContext() {
     transform: [1, 0, 0, 1, 0, 0],
   };
 
+  /** @type {CanvasContextStub} */
   const context = {
     fillStyle: '',
     fills: [],
@@ -174,7 +192,9 @@ function makeContext() {
       return { width, height, data: new Uint8ClampedArray(width * height * 4) };
     },
   };
-  return context;
+  return /** @type {CanvasContextStub & CanvasRenderingContext2D} */ (
+    /** @type {unknown} */ (context)
+  );
 }
 
 /**
@@ -191,17 +211,19 @@ function makeContext() {
 /**
  * A canvas stub with its own context, so each check can inspect what was drawn.
  *
- * @returns {CanvasStub} an empty canvas
+ * @returns {CanvasStub & HTMLCanvasElement} an empty canvas
  */
 function makeCanvas() {
   const context = makeContext();
-  return {
+  /** @type {CanvasStub} */
+  const canvas = {
     width: 0,
     height: 0,
     style: {},
     context,
     getContext: () => context,
   };
+  return /** @type {CanvasStub & HTMLCanvasElement} */ (/** @type {unknown} */ (canvas));
 }
 
 /**
@@ -225,19 +247,24 @@ function makeCanvas() {
  * @param {number} [options.width=800] viewport width in CSS pixels
  * @param {number} [options.height=600] viewport height in CSS pixels
  * @param {number} [options.dpr=1] device pixel ratio
- * @returns {WindowStub} a quiet window of that size
+ * @returns {WindowStub & Window} a quiet window of that size
  */
 function makeWindow({ width = 800, height = 600, dpr = 1 } = {}) {
-  return {
+  /** @type {WindowStub} */
+  const window = {
     innerWidth: width,
     innerHeight: height,
     devicePixelRatio: dpr,
     visualViewport: null,
     addEventListener() {},
     removeEventListener() {},
-    requestAnimationFrame: (callback) => setTimeout(callback, 0),
+    // Node's timer handle is an object, not the number a frame id is in a
+    // browser; the page only hands the id back to cancelAnimationFrame.
+    requestAnimationFrame: (callback) =>
+      /** @type {number} */ (/** @type {unknown} */ (setTimeout(callback, 0))),
     cancelAnimationFrame: (id) => clearTimeout(id),
   };
+  return /** @type {WindowStub & Window} */ (/** @type {unknown} */ (window));
 }
 
 /**
@@ -253,15 +280,17 @@ function makeWindow({ width = 800, height = 600, dpr = 1 } = {}) {
 /**
  * A document with a styleable body and no elements in it.
  *
- * @returns {DocumentStub} the document
+ * @returns {DocumentStub & Document} the document
  */
 function makeDocument() {
-  return {
+  /** @type {DocumentStub} */
+  const doc = {
     body: { style: {}, appendChild() {} },
     documentElement: { style: {} },
     getElementById: () => null,
     createElement: () => makeCanvas(),
   };
+  return /** @type {DocumentStub & Document} */ (/** @type {unknown} */ (doc));
 }
 
 /**
@@ -334,8 +363,8 @@ await check('global alpha fades a layer without touching its contents', () => {
   manager.layout(pageOf(64, 36));
   manager.reset({ 3: displayMode.text, 7: displayMode.solidColor });
 
-  const text = manager.display(3);
-  const solid = manager.display(7);
+  const text = /** @type {TextDisplay} */ (manager.display(3));
+  const solid = /** @type {SolidColorDisplay} */ (manager.display(7));
   text.print('A');
   solid.color = color.blue;
 
@@ -357,8 +386,9 @@ await check('a fully transparent layer is not composited at all', () => {
   const manager = makeManager();
   manager.layout(pageOf(64, 36));
   manager.reset({ 3: displayMode.text });
-  manager.display(3).print('A');
-  manager.display(3).alpha = 0;
+  const text = /** @type {TextDisplay} */ (manager.display(3));
+  text.print('A');
+  text.alpha = 0;
 
   const context = makeContext();
   manager.render(context, pageOf(64, 36));
@@ -385,6 +415,7 @@ await check('alpha is validated, wakes the layer and survives a layout', () => {
     display.alpha = -0.1;
   }, RangeError);
   assert.throws(() => {
+    // @ts-expect-error - a string is not a valid alpha; the setter must throw
     display.alpha = '0.5';
   }, TypeError);
   assert.throws(() => {
@@ -399,7 +430,7 @@ await check('a leaked context state cannot reach the layer above', () => {
   const manager = makeManager();
   manager.layout(pageOf(64, 36));
   manager.reset({ 3: displayMode.text, 7: displayMode.solidColor });
-  manager.display(7).color = color.blue;
+  /** @type {SolidColorDisplay} */ (manager.display(7)).color = color.blue;
 
   // A layer that misbehaves: alpha, composite mode, smoothing and transform all
   // leaked into the shared context.

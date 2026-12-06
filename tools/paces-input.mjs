@@ -16,10 +16,10 @@ import { DisplayManager, displayMode, TextDisplay } from '../src/display/index.j
 /**
  * The atlas the fake canvas draws from: the real glyph metrics, a placeholder
  * image, so these checks never need a decoder.
- * @type {Omit<import('../src/display/font-atlas.js').FontAtlas, 'pixelsSha256'>}
+ * @type {import('../src/display/font-atlas.js').FontAtlas}
  */
 const ATLAS = {
-  image: { kind: 'atlas-image' },
+  image: /** @type {CanvasImageSource} */ (/** @type {unknown} */ ({ kind: 'atlas-image' })),
   cellWidth: 8,
   cellHeight: 12,
   columns: 16,
@@ -54,7 +54,7 @@ async function check(name, fn) {
  * @typedef {object} PageSize
  * @property {number} width viewport width in CSS pixels
  * @property {number} height viewport height in CSS pixels
- * @property {number} [dpr=1] device pixel ratio
+ * @property {number} dpr device pixel ratio
  */
 
 /**
@@ -136,6 +136,16 @@ function makeKeyboard() {
 }
 
 /**
+ * The fake keyboard stands in for the window the editor listens on.
+ *
+ * @param {FakeKeyboard} keyboard the stub
+ * @returns {Window} the same object, as the layer's window
+ */
+function asWindow(keyboard) {
+  return /** @type {Window} */ (/** @type {unknown} */ (keyboard));
+}
+
+/**
  * A laid-out text layer on the fake keyboard: 400x120 pixels, so 50 columns by
  * 10 rows of 8x12 cells.
  *
@@ -143,7 +153,7 @@ function makeKeyboard() {
  * @returns {TextDisplay} the layer, ready for `input()`
  */
 function makeText(keyboard) {
-  const text = new TextDisplay({ atlas: ATLAS, window: keyboard });
+  const text = new TextDisplay({ atlas: ATLAS, window: asWindow(keyboard) });
   text.layout(pageOf(400, 120));
   return text;
 }
@@ -253,7 +263,7 @@ await check('Backspace, Delete, arrows, Home and End edit the line', async () =>
 
 await check('typing stops at the bottom-right cell instead of scrolling', async () => {
   const keyboard = makeKeyboard();
-  const text = new TextDisplay({ atlas: ATLAS, window: keyboard });
+  const text = new TextDisplay({ atlas: ATLAS, window: asWindow(keyboard) });
   text.layout(pageOf(80, 36));
   assert.equal(text.cols, 10);
   assert.equal(text.rows, 3);
@@ -284,7 +294,7 @@ await check('typing stops at the bottom-right cell instead of scrolling', async 
 
 await check('a wrapped line is redrawn correctly across rows', async () => {
   const keyboard = makeKeyboard();
-  const text = new TextDisplay({ atlas: ATLAS, window: keyboard });
+  const text = new TextDisplay({ atlas: ATLAS, window: asWindow(keyboard) });
   text.layout(pageOf(80, 36));
 
   const pending = text.input({ prompt: 'p: ' });
@@ -367,8 +377,8 @@ await check('input validates its options and ends on resize or detach', async ()
   manager.registerType(displayMode.text, (options) => new TextDisplay({ ...options, atlas: ATLAS }));
   manager.layout(pageOf(400, 120));
   manager.reset({ 3: displayMode.text });
-  const display = manager.display(3);
-  const pending = display.input({ prompt: '> ', window: keyboard });
+  const display = /** @type {TextDisplay} */ (manager.display(3));
+  const pending = display.input({ prompt: '> ', window: asWindow(keyboard) });
   manager.display(3).mode = displayMode.off;
   assert.equal(await pending, null, 'switching the layer away cancels the pending line');
   assert.equal(display.inputActive, false);
