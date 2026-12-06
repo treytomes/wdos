@@ -266,8 +266,9 @@ this layer only decides how those surfaces are composited onto the page.
 - [x] `tools/make-font-atlas.mjs` (`npm run atlas`): BDF (plain or gzipped) -> 16x16
       RGBA atlas PNG plus the committed `cp437-8x12.atlas.json` with metrics and a
       pixel-buffer SHA-256; `npm run atlas -- --check` fails if the descriptor drifts.
-- [x] Verified on screen in a real browser (1024x768, DPR 2): the browser pacing
-      page draws all 256 glyphs on one page and checks their raster cells, then checks
+- [x] Verified on screen in a real browser (1024x768 at DPR 2, then 900x640 and
+      640x480 at DPR 1, all five checks passing each time): the browser pacing page
+      draws all 256 glyphs on one page and checks their raster cells, then checks
       that the box-drawing joins (0xB3, 0xBA, 0xC4, 0xCD, with the 0xDA/0xBF/0xC0/0xD9
       and 0xC9/0xBB/0xC8/0xBC corners) carry the same ink on both sides of every cell
       boundary, and that the blocks (0xB0–0xDF) fill their cells and meet across cell
