@@ -171,18 +171,19 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## 8. Reactivity checklist
 
-- [ ] Every display's surface matches the page after each size change: text columns,
+- [x] Every display's surface matches the page after each size change: text columns,
       pixel buffer, tile grid and layer bounds all agree with `page`.
-- [ ] Resize while a text layer is scrolling: no duplicated or dropped lines.
-- [ ] Resize while sprites are moving: same world coordinates, new pixel scale.
-- [ ] Browser zoom and monitor DPR change: exactly one re-layout, crisp glyphs.
-- [ ] Zero-height/width (hidden tab, minimised window): skip rendering, no divide-by-zero.
-- [ ] Mobile orientation flip and on-screen keyboard resize (`visualViewport`).
+- [x] Resize while a text layer is scrolling: no duplicated or dropped lines.
+- [x] Resize while sprites are moving: same world coordinates, new pixel scale.
+- [x] Browser zoom and monitor DPR change: exactly one re-layout, crisp glyphs.
+- [x] Zero-height/width (hidden tab, minimised window): skip rendering, no divide-by-zero.
+- [x] Mobile orientation flip and on-screen keyboard resize (`visualViewport`).
 
 ## 9. Pacing script
 
-- [x] `npm run paces` — `tools/paces.mjs` runs the display system through its paces
-      and `tools/paces-compositing.mjs` adds the compositing checks; both report
+- [x] `npm run paces` — `tools/paces.mjs` runs the display system through its paces,
+      `tools/paces-compositing.mjs` adds the compositing checks and
+      `tools/paces-reactivity.mjs` adds the §8 resize checks; each reports
       pass/fail per check and the command exits non-zero on failure. Checks:
   - [x] every implemented mode on all eight layers, switching mode in place and
         re-fetching the display reference each time;
@@ -204,6 +205,10 @@ this layer only decides how those surfaces are composited onto the page.
         resize, and a leaked context state that cannot reach the layer above;
   - [x] frame timing summary for 60 frames with all layers populated, plus the
         frame-budget warning and the DPR cap;
+  - [x] reactivity: every layer surface agrees with the page across resizes, a
+        scrolling text buffer keeps its lines, sprites keep world coordinates,
+        zoom and DPR changes re-layout once with crisp glyphs, a zero-sized page
+        paints nothing and orientation/keyboard resizes follow `visualViewport`;
   - [x] blink redraws: over 1.92 s of simulated frames a blinking cursor redraws
         only on the three phase flips, and a steady cursor redraws not at all;
   - [x] idle loop: no pending callbacks when nothing is dirty or animating, one

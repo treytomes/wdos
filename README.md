@@ -3,7 +3,7 @@
 A DOS-style system for the browser: a full-screen text console, a command shell, a
 filesystem, batch files and programs, built on WebAssembly and JavaScript.
 
-wdos is **not an x86 emulator**. There is no CPU, no BIOS and no memory map to
+wdos is **not** an x86 emulator. There is no CPU, no BIOS and no memory map to
 virtualise; the hardware a real DOS machine needed is replaced by the browser.
 What wdos reproduces is the behaviour and feel of DOS — the console, the commands,
 the drive letters, the 8×12 character grid — implemented natively and compiled to
@@ -56,7 +56,9 @@ python3 -m http.server 3001 --directory dist   # any static server, then open /
 `npm run paces` drives the colour, page, manager, solid-colour, text, pixel, sprite
 and tile layers through their checks without a browser, then runs
 `tools/paces-compositing.mjs` for draw order, layer alpha, context isolation, the
-DPR cap and the frame budget; the Pages workflow runs it before every deploy.
+DPR cap and the frame budget, and `tools/paces-reactivity.mjs` for resize, zoom,
+zero-size and orientation/keyboard behaviour; the Pages workflow runs it before
+every deploy.
 
 The atlas image is generated rather than committed, so build it before serving the
 site; CI runs the same site step and publishes `dist/` to Pages, so
@@ -98,10 +100,12 @@ to the page rather than to a fixed resolution. Colours are plain
 `{ r, g, b, a }` objects with 0–255 channels. Every display has an `alpha` from 0
 to 1 for whole-layer fades; the manager composites back to front and sets each
 layer's transform, alpha, smoothing and composite mode itself before it draws, so
-state is clean between layers and after the stack. `createDisplaySystem()` takes
-`frameBudget` (default 16 ms, warned once a second when exceeded) and `maxDpr`
-(default 2). The design notes, decisions and remaining work live in
-[TODO.md](TODO.md).
+state is clean between layers and after the stack. The page is reactive: a size,
+zoom or DPR change reaches every layer once, a zero-sized page (hidden tab,
+minimised window) paints nothing, and the visual viewport follows an orientation
+flip or the on-screen keyboard. `createDisplaySystem()` takes `frameBudget`
+(default 16 ms, warned once a second when exceeded) and `maxDpr` (default 2). The
+design notes, decisions and remaining work live in [TODO.md](TODO.md).
 
 ## Font
 
