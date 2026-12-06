@@ -45,7 +45,7 @@ export class DisplayManager {
     this._types = new Map();
     /** @type {boolean} true while the whole stack needs a redraw */
     this._dirty = true;
-    /** @type {import('./page.js').Page | null} the size every display is laid out for */
+    /** @type {import('./page.js').PageLike | null} the size every display is laid out for */
     this._page = null;
     /** @type {(() => void) | null} the render loop's wake-up, if one is attached */
     this._wake = null;
@@ -113,7 +113,7 @@ export class DisplayManager {
   /**
    * Advance every installed layer's animation state; cheap when idle.
    *
-   * @param {import('./page.js').Page} page the current page size
+   * @param {import('./page.js').PageLike} page the current page size
    * @returns {boolean} true when any layer's contents changed
    */
   tick(page) {
@@ -290,7 +290,7 @@ export class DisplayManager {
    * Lay every display this manager owns out for a new page, installed or not,
    * and mark them all dirty. Called once per size change.
    *
-   * @param {import('./page.js').Page} page the new size
+   * @param {import('./page.js').PageLike} page the new size
    */
   layout(page) {
     this._page = page;
@@ -315,7 +315,7 @@ export class DisplayManager {
    * left clean for whatever draws after the stack.
    *
    * @param {CanvasRenderingContext2D} ctx the page context
-   * @param {import('./page.js').Page} page the size the layers are drawn at
+   * @param {import('./page.js').PageLike} page the size the layers are drawn at
    */
   render(ctx, page) {
     const dpr = page && Number.isFinite(page.dpr) ? page.dpr : 1;
