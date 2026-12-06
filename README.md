@@ -49,6 +49,8 @@ toolbar. The shell and the filesystem are still to come.
 npm start        # prints the project banner
 npm run atlas    # regenerates the CP437 glyph atlas from the vendored font
 npm run site     # assembles dist/: index.html, app.js, src/ and the atlas
+npm run icons    # regenerates the installed-app icons from their art grid
+npm run shell    # rewrites the offline-shell cache version from the precached files
 npm run paces    # headless display checks; exits non-zero on failure
 npm run paces -- --browser   # browser-only checks in a visible page (Ctrl+C stops it)
 python3 -m http.server 3001 --directory dist   # any static server, then open / 
@@ -60,8 +62,9 @@ and tile layers through their checks without a browser, then runs
 DPR cap and the frame budget, `tools/paces-reactivity.mjs` for resize, zoom,
 zero-size and orientation/keyboard behaviour, `tools/paces-input.mjs` for the
 text line editor, `tools/paces-glyphs.mjs` for the 256-glyph sheet and
-`tools/paces-tiles.mjs` for overlapping tiles; the Pages workflow runs it before
-every deploy. `npm run paces -- --browser` instead serves
+`tools/paces-tiles.mjs` for overlapping tiles and `tools/paces-pwa.mjs` for the
+installable app — manifest, icons, precache list and cache version; the Pages
+workflow runs it before every deploy. `npm run paces -- --browser` instead serves
 `tools/paces-browser/` and opens it in the default browser: real raster output, a
 glyph in its device-pixel cell at the current DPR, the 256 glyphs rasterising
 distinctly with their box-drawing joins and blocks tiling seamlessly, each layer
@@ -75,6 +78,15 @@ browser entry point: it loads the atlas, paints the CP437 grid and repaints it w
 the page size changes. <https://treytomes.github.io/wdos/demo.html> shows each
 display type on its own, and all of them together, with a toolbar (or keys 1-6),
 and links back to the console.
+
+`public/sw.js` is the offline shell: it precaches the console, the demos, the
+display modules, the atlas and the icons, answers navigations from the network
+first so a deploy is picked up on the next load, and answers everything else from
+the cache first, so a page that has loaded once starts with no network at all.
+The cache name carries a hash of those precached files, written by `npm run
+shell`; change one of them and the version moves, and `npm run paces` fails until
+it does. `npm run icons` regenerates the installed-app icons from the 16x16 art
+grid in `tools/make-icons.mjs`.
 
 The modules can also be driven directly:
 
@@ -98,8 +110,8 @@ Without an atlas the system starts with only the background layer lit.
 | `assets/fonts/`  | Vendored CP437 8×12 font and the generated atlas           |
 | `docs/`          | Display architecture and design notes                      |
 | `LICENSES/`      | Third-party notices and licence status                     |
-| `public/`        | Page, demo pages, browser entry points and the static site |
-| `tools/`         | Build scripts (font atlas generator, site assembly)        |
+| `public/`        | Page, demos, entry points, manifest, icons and the offline shell |
+| `tools/`         | Build scripts (font atlas, icons, shell version, site assembly) |
 | `test/`          | Planned: tests for the display system and the core         |
 
 ## The display system
