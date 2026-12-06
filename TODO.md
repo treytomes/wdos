@@ -120,7 +120,10 @@ this layer only decides how those surfaces are composited onto the page.
       loop (`wantsFrame`), and an underline drawn in the cell's foreground colour.
       The blink phase is advanced by `tick()`; only a phase flip marks the layer
       dirty, so a blinking cursor costs two redraws a second, not one per frame.
-- [ ] `input()` line editor — can follow in a later pass; `print` first.
+- [x] `input()` line editor: a promise that echoes a prompt and the typed line
+      at the cursor, edits with Backspace/Delete/Left/Right/Home/End, wraps at the
+      right edge, masks passwords, resolves on Enter and null on Escape, and ends
+      when the layer is resized or detached.
 - [ ] Stress case: print all 256 glyphs and verify every cell is distinct and aligned.
 
 ## 4. PixelDisplay
@@ -182,9 +185,10 @@ this layer only decides how those surfaces are composited onto the page.
 ## 9. Pacing script
 
 - [x] `npm run paces` — `tools/paces.mjs` runs the display system through its paces,
-      `tools/paces-compositing.mjs` adds the compositing checks and
-      `tools/paces-reactivity.mjs` adds the §8 resize checks; each reports
-      pass/fail per check and the command exits non-zero on failure. Checks:
+      `tools/paces-compositing.mjs` adds the compositing checks,
+      `tools/paces-reactivity.mjs` adds the §8 resize checks and
+      `tools/paces-input.mjs` adds the line-editor checks; each reports pass/fail
+      per check and the command exits non-zero on failure. Checks:
   - [x] every implemented mode on all eight layers, switching mode in place and
         re-fetching the display reference each time;
   - [x] `print` of the full 256-glyph CP437 page, wrap at the right column, scroll
@@ -209,6 +213,8 @@ this layer only decides how those surfaces are composited onto the page.
         scrolling text buffer keeps its lines, sprites keep world coordinates,
         zoom and DPR changes re-layout once with crisp glyphs, a zero-sized page
         paints nothing and orientation/keyboard resizes follow `visualViewport`;
+  - [x] text input: prompt echo, editing keys, wrapping and the bottom-right
+        limit, masking, Enter/Escape, validation, and cancel on resize or detach;
   - [x] blink redraws: over 1.92 s of simulated frames a blinking cursor redraws
         only on the three phase flips, and a steady cursor redraws not at all;
   - [x] idle loop: no pending callbacks when nothing is dirty or animating, one
