@@ -4,7 +4,8 @@
  * Nothing here needs a browser. It reads what the site ships and checks the
  * parts that fail silently: a manifest that is not installable, an icon that is
  * not the size it claims, a precache list naming a file that no longer exists,
- * and a page that never points at the manifest.
+ * a page that never points at the manifest, and a cache version that no longer
+ * matches the files the shell precaches.
  *
  * Run by `npm run paces`, after the tile checks.
  */
@@ -16,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { iconFiles } from './make-icons.mjs';
+import { committedVersion, precacheEntries, shellFile, shellVersion } from './shell-version.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const PUBLIC = join(ROOT, 'public');
@@ -42,15 +44,6 @@ function pngSize(bytes) {
     'the file starts with the PNG signature',
   );
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
-}
-
-/** Where a './x' precache entry lives in the repository. */
-function repositoryPath(entry) {
-  assert.ok(entry.startsWith('./'), `${entry} is a relative site path`);
-  const relative = entry.slice(2);
-  if (relative === '' || relative === 'index.html') return 'public/index.html';
-  if (relative.startsWith('src/') || relative.startsWith('assets/')) return relative;
-  return join('public', relative);
 }
 
 /* ---------------------------------------------------------------- the page */
@@ -122,11 +115,7 @@ await check('icons / the committed PNGs match the icon generator', async () => {
 /* -------------------------------------------------------- the service worker */
 
 await check('service worker / the shell precaches files that exist', async () => {
-  const script = await read('public/sw.js');
-  const list = /const PRECACHE = \[([\s\S]*?)\];/.exec(script);
-  assert.ok(list, 'the precache list is there');
-
-  const entries = [...list[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  const entries = precacheEntries(await read('public/sw.js'));
   assert.ok(entries.length >= 10, `the shell names ${entries.length} files`);
   assert.ok(entries.includes('./'), 'the start url is precached');
   assert.ok(
@@ -135,7 +124,7 @@ await check('service worker / the shell precaches files that exist', async () =>
   );
 
   for (const entry of entries) {
-    const path = repositoryPath(entry);
+    const path = shellFile(entry);
     await access(join(ROOT, path)).catch(() => {
       assert.fail(`the precache entry ${entry} has no file at ${path}`);
     });
@@ -144,7 +133,6 @@ await check('service worker / the shell precaches files that exist', async () =>
 
 await check('service worker / install, activate and fetch are wired', async () => {
   const script = await read('public/sw.js');
-  assert.match(script, /const VERSION = '[^']+';/, 'the cache has a version');
   assert.match(script, /addEventListener\('install'/, 'install precaches the shell');
   assert.match(script, /addEventListener\('activate'/, 'activate drops old caches');
   assert.match(script, /addEventListener\('fetch'/, 'fetch answers requests');
@@ -152,6 +140,17 @@ await check('service worker / install, activate and fetch are wired', async () =
   assert.match(script, /self\.clients\.claim\(\)/, 'open pages are claimed');
   assert.match(script, /request\.mode === 'navigate'/, 'navigations take the network first');
   assert.match(script, /url\.origin !== self\.location\.origin/, 'cross-origin requests are left alone');
+});
+
+await check('service worker / the cache version matches the precached files', async () => {
+  const committed = committedVersion(await read('public/sw.js'));
+  const derived = await shellVersion(ROOT);
+
+  assert.equal(
+    committed,
+    derived,
+    `public/sw.js commits cache version '${committed}', but the precached files hash to '${derived}'; run npm run shell`,
+  );
 });
 
 /* ------------------------------------------------------------------ report */
