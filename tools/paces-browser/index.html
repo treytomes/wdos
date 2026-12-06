@@ -23,9 +23,12 @@
         display: block;
         image-rendering: pixelated;
       }
+      /* Anchored to the bottom: the page paints its headline and pass/fail tally
+         in the top-left of the canvas, and the panel is wide enough to cover
+         them in a small window when it sits at the top. */
       #results {
         position: fixed;
-        top: 0.75rem;
+        bottom: 0.75rem;
         right: 0.75rem;
         z-index: 2;
         max-width: min(30rem, calc(100vw - 1.5rem));
