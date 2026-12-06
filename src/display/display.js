@@ -31,6 +31,7 @@ export class Display {
   constructor({ manager = null, index = -1 } = {}) {
     this._manager = manager;
     this._index = index;
+    this._alpha = 1;
     this._dirty = true;
   }
 
@@ -53,6 +54,27 @@ export class Display {
 
   get dirty() {
     return this._dirty;
+  }
+
+  /**
+   * How opaque this whole layer is when composited, from 0 (invisible) to 1
+   * (fully opaque). It scales everything the layer draws without touching the
+   * layer's contents, so a fade or a dimmed modal is one assignment.
+   */
+  get alpha() {
+    return this._alpha;
+  }
+
+  set alpha(value) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      throw new TypeError(`alpha must be a finite number, got ${String(value)}`);
+    }
+    if (value < 0 || value > 1) {
+      throw new RangeError(`alpha must be between 0 and 1, got ${value}`);
+    }
+    if (value === this._alpha) return;
+    this._alpha = value;
+    this.markDirty();
   }
 
   install(index) {
