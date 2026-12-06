@@ -42,6 +42,13 @@ import { Display, displayMode } from './display.js';
  */
 
 /**
+ * Something the tile layer can hand to `drawImage`: the tile set itself, or the
+ * canvas it was decoded into. Both carry their pixel size.
+ *
+ * @typedef {CanvasImageSource & { width: number, height: number }} TileSource
+ */
+
+/**
  * A backing canvas of the given size: in the document when there is one, else
  * off-screen. Tests can pass their own through the `createCanvas` option.
  *
@@ -156,6 +163,7 @@ export class TileDisplay extends Display {
     this._oddColOffset = 0;
     this._overlap = false;
     this._cells = new Map();
+    /** @type {TileSource | null} the tile set, once it has been uploaded to a canvas */
     this._surface = null;
     this._width = 0;
     this._height = 0;
@@ -476,9 +484,8 @@ export class TileDisplay extends Display {
       const row = Math.floor(index / tilesX);
       if (row >= this.tilesY) continue;
 
-      const drawable = /** @type {CanvasImageSource} */ (/** @type {unknown} */ (surface));
       ctx.drawImage(
-        drawable,
+        surface,
         column * tileWidth,
         row * tileHeight,
         tileWidth,
@@ -498,12 +505,12 @@ export class TileDisplay extends Display {
    * An `ImageData`-like tile set becomes a canvas once, the first time it
    * draws.
    *
-   * @returns {TileImage | null} something `drawImage` accepts, or null when
+   * @returns {TileSource | null} something `drawImage` accepts, or null when
    *   no canvas could be made
    */
   _drawableSurface() {
     if (!this._image) return null;
-    if (!this._image.data) return this._image;
+    if (!this._image.data) return /** @type {TileSource} */ (/** @type {unknown} */ (this._image));
     if (this._surface) return this._surface;
 
     const canvas = this._createCanvas(this._image.width, this._image.height);
