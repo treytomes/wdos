@@ -435,6 +435,13 @@ await check('render / the 256 glyphs tile without a seam, joins included', async
   const halfHeight = Math.round(cellHeight / 2);
 
   text.cursorVisible = false;
+  /**
+   * Print one glyph into a cell, on black.
+   *
+   * @param {number} column cell column
+   * @param {number} row cell row
+   * @param {number} code code-page glyph
+   */
   const put = (column, row, code) => {
     text.setCell(column, row, code);
     text.setCellColor(column, row, color.white, color.black);
@@ -506,6 +513,13 @@ await check('render / the 256 glyphs tile without a seam, joins included', async
   /* A join carries the same ink on both sides of a cell boundary, and carries
    * ink at all: the first pixel column of one cell matches the last of the cell
    * before it. A gap, or a stroke that stops short, shows up here. */
+  /**
+   * Check that two cells meet at a vertical join.
+   *
+   * @param {number} column the left cell
+   * @param {number} row the cell row
+   * @param {string} label what the join belongs to
+   */
   const joinRight = (column, row, label) => {
     const left = columnProfile(frame, (column + 1) * cellWidth - 1, row * cellHeight, cellHeight);
     const right = columnProfile(frame, (column + 1) * cellWidth, row * cellHeight, cellHeight);
@@ -513,6 +527,13 @@ await check('render / the 256 glyphs tile without a seam, joins included', async
     equal(right, left, `${label}: cells ${column} and ${column + 1} do not meet`);
   };
 
+  /**
+   * Check that two cells meet at a horizontal join.
+   *
+   * @param {number} column the cell column
+   * @param {number} row the upper cell
+   * @param {string} label what the join belongs to
+   */
   const joinDown = (column, row, label) => {
     const top = rowProfile(frame, (row + 1) * cellHeight - 1, column * cellWidth, cellWidth);
     const bottom = rowProfile(frame, (row + 1) * cellHeight, column * cellWidth, cellWidth);
@@ -642,4 +663,4 @@ finished = true;
 renderResults();
 document.body.dataset.paces = 'done';
 document.title = `wdos browser paces - ${results.length - failed} ok, ${failed} failed`;
-globalThis.wdosPaces = { screen, results, atlas };
+Object.assign(globalThis, { wdosPaces: { screen, results, atlas } });

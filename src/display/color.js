@@ -80,9 +80,10 @@ export function isColor(value) {
   return (
     value !== null &&
     typeof value === 'object' &&
-    CHANNELS.every(
-      (name) => Number.isInteger(value[name]) && value[name] >= 0 && value[name] <= 255,
-    )
+    CHANNELS.every((name) => {
+      const channel = /** @type {Record<string, number>} */ (value)[name];
+      return Number.isInteger(channel) && channel >= 0 && channel <= 255;
+    })
   );
 }
 
@@ -144,6 +145,13 @@ export function lerp(from, to, t) {
   const end = assertColor(to, 'to');
   const amount = Math.min(1, Math.max(0, Number(t)));
   if (Number.isNaN(amount)) throw new RangeError(`lerp amount must be a number, got ${String(t)}`);
+  /**
+   * Mix one channel, rounding to the nearest integer.
+   *
+   * @param {number} a the channel at t = 0
+   * @param {number} b the channel at t = 1
+   * @returns {number} the mixed channel
+   */
   const mix = (a, b) => Math.round(a + (b - a) * amount);
   return rgba(
     mix(start.r, end.r),

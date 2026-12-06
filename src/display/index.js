@@ -131,7 +131,9 @@ export function createDisplaySystem({
 
   const clock = typeof now === 'function' ? now : () => globalThis.performance.now();
   const report =
-    typeof warn === 'function' ? warn : (message) => globalThis.console?.warn?.(message);
+    typeof warn === 'function'
+      ? warn
+      : (/** @type {string} */ message) => globalThis.console?.warn?.(message);
   const frameStats = { lastFrameMs: 0, overBudgetFrames: 0 };
   let lastOverBudgetWarn = -Infinity;
 
@@ -162,12 +164,17 @@ export function createDisplaySystem({
   page.onResize(() => manager.layout(page));
 
   const requestFrame =
-    win.requestAnimationFrame?.bind(win) ?? ((callback) => setTimeout(callback, 16));
+    win.requestAnimationFrame?.bind(win) ??
+    ((/** @type {FrameRequestCallback} */ callback) => setTimeout(callback, 16));
+  /** @type {(handle: unknown) => void} */
   const cancelFrame = win.cancelAnimationFrame?.bind(win) ?? clearTimeout;
   const startTimer = win.setTimeout?.bind(win) ?? setTimeout;
+  /** @type {(handle: unknown) => void} */
   const stopTimer = win.clearTimeout?.bind(win) ?? clearTimeout;
 
+  /** @type {ReturnType<typeof requestFrame> | null} */
   let frameHandle = null;
+  /** @type {ReturnType<typeof startTimer> | null} */
   let timerHandle = null;
   let running = false;
   let busy = false;

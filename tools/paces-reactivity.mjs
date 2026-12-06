@@ -140,13 +140,14 @@ async function check(name, fn) {
  *   untransformed context
  */
 function makeContext() {
-  const stack = [];
   const state = {
     imageSmoothingEnabled: true,
     globalCompositeOperation: 'source-over',
     globalAlpha: 1,
     transform: [1, 0, 0, 1, 0, 0],
   };
+  /** @type {Array<typeof state>} */
+  const stack = [];
 
   /** @type {CanvasContextStub} */
   const context = {

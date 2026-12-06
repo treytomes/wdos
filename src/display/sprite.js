@@ -350,6 +350,7 @@ export class SpriteDisplay extends Display {
   constructor({ createCanvas = defaultCreateCanvas, sortByY = false, ...options } = {}) {
     super(options);
     this._createCanvas = createCanvas;
+    /** @type {Sprite[]} */
     this._sprites = [];
     /** @type {WeakMap<SpriteImage, { canvas: Drawable | null, tints: Map<string, Drawable> }>} */
     this._assets = new WeakMap();

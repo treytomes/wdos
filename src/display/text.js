@@ -163,7 +163,9 @@ export class TextDisplay extends Display {
     this._backingCols = 0;
     this._backingRows = 0;
     this._cells = new Uint8Array(0);
+    /** @type {import('./color.js').Color[]} */
     this._fg = [];
+    /** @type {Array<import('./color.js').Color | null>} */
     this._bg = [];
     this._color = palette.lightGray;
     this._backgroundColor = null;

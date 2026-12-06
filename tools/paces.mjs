@@ -492,6 +492,12 @@ await check('a blinking cursor marks the layer dirty only when the phase flips',
   text.row = 1;
   text.cursorVisible = true;
 
+  /**
+   * Every fill that draws the cursor's underline.
+   *
+   * @param {ReturnType<typeof makeContext>} context the recording context
+   * @returns {Array<[string, ...number[]]>} the cursor fills
+   */
   const cursorFills = (context) =>
     context.fills.filter(([, x, y, width, height]) => x === 16 && y === 22 && width === 8 && height === 2);
 
@@ -601,26 +607,45 @@ function makeScheduler() {
     innerHeight: 240,
     devicePixelRatio: 1,
     visualViewport: null,
+    /**
+     * @param {string} type the event type
+     * @param {(event: {type: string}) => void} listener what to call
+     */
     addEventListener(type, listener) {
       if (!listeners.has(type)) listeners.set(type, new Set());
       listeners.get(type).add(listener);
     },
+    /**
+     * @param {string} type the event type
+     * @param {(event: {type: string}) => void} listener what to stop calling
+     */
     removeEventListener(type, listener) {
       listeners.get(type)?.delete(listener);
     },
+    /**
+     * @param {(time: number) => void} callback the frame callback
+     * @returns {number} the frame's handle
+     */
     requestAnimationFrame(callback) {
       ids += 1;
       frames.set(ids, callback);
       return ids;
     },
+    /** @param {number} id the handle to drop */
     cancelAnimationFrame(id) {
       frames.delete(id);
     },
+    /**
+     * @param {(time: number) => void} callback the timer callback
+     * @param {number} [ms=0] when it is due
+     * @returns {number} the timer's handle
+     */
     setTimeout(callback, ms = 0) {
       ids += 1;
       timers.set(ids, { callback, due: time + ms });
       return ids;
     },
+    /** @param {number} id the handle to drop */
     clearTimeout(id) {
       timers.delete(id);
     },
@@ -760,10 +785,12 @@ await check('a resize wakes the sleeping loop and re-lays the grid', () => {
 
 await check('a canvas resize wakes the loop without any window event', () => {
   const scheduler = makeScheduler();
+  /** @type {Array<(entries: unknown[]) => void>} */
   const observers = [];
   const previous = globalThis.ResizeObserver;
 
   globalThis.ResizeObserver = /** @type {typeof ResizeObserver} */ (/** @type {unknown} */ (class {
+    /** @param {(entries: unknown[]) => void} callback the observer's notify function */
     constructor(callback) {
       observers.push(callback);
     }
