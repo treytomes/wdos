@@ -1,11 +1,15 @@
 /**
- * The visible pacing page: the scenarios the headless modules check, run on
- * screen against the real display system.
+ * The visible pacing page: what only a real browser can check.
  *
- * Every check drives the same APIs as the headless modules — layer modes, the
- * glyph sheet, wrapping, line input, layer alpha, relayout and the sleeping
- * loop — but paints its work on the page and pauses so it can be watched. The
- * results panel lists each check as it passes or fails and ends with a tally.
+ * The headless modules own the API contracts — colour maths, layer swapping,
+ * glyph codes, wrapping, alpha validation, relayout. This page covers the other
+ * half: the atlas fetched and decoded over HTTP, every layer mode actually
+ * rasterising, a glyph landing in its device-pixel cell at the current DPR, the
+ * 256 glyphs producing distinct raster cells, and real keydown events driving
+ * the line editor.
+ *
+ * Each check paints on the page, pauses so it can be watched, and reports a
+ * pass or fail line; the panel ends with a tally and the body is marked done.
  */
 
 import {
@@ -13,12 +17,9 @@ import {
   createDisplaySystem,
   displayMode,
   displayModeName,
-  equals,
   loadFontAtlas,
-  rgb,
   rgba,
   Sprite,
-  toCss,
 } from '../../src/display/index.js';
 
 const panel = document.getElementById('results');
@@ -43,14 +44,50 @@ function nextFrame() {
   return new Promise((resolve) => requestAnimationFrame(resolve));
 }
 
+/** Two frames: one to paint the change, one to be sure it settled. */
+async function painted() {
+  await nextFrame();
+  await nextFrame();
+}
+
 /** Send a keydown the way a browser would, for the line editor's listener. */
 function press(key) {
   window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
 }
 
+/**
+ * Read device pixels back from the page canvas through a scratch copy, so the
+ * page's own context does not collect repeated-readback warnings. The scratch
+ * canvas is created on first use, once the page and screen exist.
+ */
+let scratch = null;
+let scratchContext = null;
+
+function readRegion(x, y, width, height) {
+  if (!scratch) {
+    scratch = document.createElement('canvas');
+    scratch.width = screen.page.canvas.width;
+    scratch.height = screen.page.canvas.height;
+    scratchContext = scratch.getContext('2d', { willReadFrequently: true });
+  }
+
+  scratchContext.clearRect(0, 0, scratch.width, scratch.height);
+  scratchContext.drawImage(screen.page.canvas, 0, 0);
+  return scratchContext.getImageData(x, y, width, height);
+}
+
+/** Count pixels that are brighter than the black page. */
+function litCount(image) {
+  let count = 0;
+  for (let index = 0; index < image.data.length; index += 4) {
+    if (image.data[index] + image.data[index + 1] + image.data[index + 2] > 60) count += 1;
+  }
+  return count;
+}
+
 function renderResults() {
   const failed = results.filter((result) => !result.ok);
-  const lines = ['wdos browser paces — the headless scenarios, on screen', ''];
+  const lines = ['wdos browser paces — what the headless checks cannot see', ''];
 
   for (const result of results) {
     lines.push(`${result.ok ? 'ok  ' : 'FAIL'}  ${result.name}`);
@@ -126,32 +163,14 @@ function baseStack() {
 
 /* ------------------------------------------------------------------ checks */
 
-await check('colour / palette colours compare by value and toCss keeps alpha', () => {
-  equal(toCss(rgb(255, 136, 0)), '#ff8800', 'rgb becomes a CSS hex string');
-  assert(equals(color.red, rgb(255, 0, 0)), 'palette colours compare by value');
-  assert(!equals(color.red, color.darkRed), 'different colours are not equal');
-  assert(toCss(rgba(0, 0, 0, 128)).startsWith('rgba(0, 0, 0, 0.5'), 'alpha becomes a fraction');
+await check('atlas / the CP437 atlas is fetched and decoded', () => {
+  equal(atlas.image.width, 128, 'the decoded atlas is 128 device pixels wide');
+  equal(atlas.image.height, 192, 'the decoded atlas is 192 device pixels tall');
 });
 
-await check('page / the canvas fills the viewport at the device pixel ratio', () => {
-  const page = screen.page;
-  assert(page.width > 0 && page.height > 0, 'the page has a positive size');
-  equal(page.canvas.width, Math.round(page.width * page.dpr), 'the backing store is CSS pixels x dpr wide');
-  equal(page.canvas.height, Math.round(page.height * page.dpr), 'the backing store is CSS pixels x dpr tall');
-});
-
-await check('atlas / a 16x16 grid of 8x12 cells', () => {
-  equal(atlas.columns, 16, 'atlas columns');
-  equal(atlas.rows, 16, 'atlas rows');
-  equal(atlas.cellWidth, 8, 'cell width');
-  equal(atlas.cellHeight, 12, 'cell height');
-  equal(atlas.width, 128, 'atlas width');
-  equal(atlas.height, 192, 'atlas height');
-});
-
-await check('manager / every mode installs on its layer and the old display detaches', async () => {
-  baseStack();
-  let previous = null;
+await check('render / every layer mode puts pixels on the canvas', async () => {
+  const width = Math.min(600, screen.page.canvas.width);
+  const height = Math.min(400, screen.page.canvas.height);
 
   for (const mode of [
     displayMode.solidColor,
@@ -160,22 +179,19 @@ await check('manager / every mode installs on its layer and the old display deta
     displayMode.tile,
     displayMode.sprite,
   ]) {
+    manager.reset({ 7: displayMode.solidColor });
+    manager.display(7).color = color.black;
     manager.setMode(3, mode);
     const display = manager.display(3);
-    equal(display.mode, mode, `${displayModeName(mode)} is installed on layer 3`);
-    if (previous) assert(!previous.attached, 'the previous display was detached');
 
     if (mode === displayMode.solidColor) {
-      display.color = rgba(30, 90, 140);
+      display.color = rgba(40, 120, 180);
     } else if (mode === displayMode.text) {
       display.clear();
-      display.color = color.lightGray;
-      display.print(`layer 3: ${display.cols} x ${display.rows} text cells\n`);
+      display.color = color.white;
+      display.print('layer mode tour: text\n');
     } else if (mode === displayMode.pixel) {
       display.clear(rgba(6, 20, 34));
-      for (let x = 0; x < screen.page.width; x += 24) {
-        display.drawLine(x, 0, x, screen.page.height - 1, rgba(20, 70, 90));
-      }
       display.fillRect(24, 24, 184, 114, rgba(255, 170, 60));
       display.drawRect(24, 24, 184, 114, rgba(255, 235, 180));
     } else if (mode === displayMode.tile) {
@@ -188,7 +204,6 @@ await check('manager / every mode installs on its layer and the old display deta
           display.setCell(x, y, (x + y) % 2);
         }
       }
-      equal(display.cell(0, 0), 0, 'the tile grid holds its cells');
     } else {
       display.clear();
       for (let index = 0; index < 4; index += 1) {
@@ -204,119 +219,101 @@ await check('manager / every mode installs on its layer and the old display deta
       }
     }
 
-    previous = display;
-    await wait(380);
+    await painted();
+    const lit = litCount(readRegion(0, 0, width, height));
+    assert(lit > 40, `${displayModeName(mode)} painted ${lit} lit pixels`);
+    await wait(350);
   }
-
-  manager.setMode(3, displayMode.off);
-  equal(manager.display(3).mode, displayMode.off, 'the layer can be switched off');
-  assert(!previous.attached, 'switching off detaches the sprite layer');
-  await wait(200);
 });
 
-await check('text / all 256 glyphs fill one 16x16 sheet', async () => {
+await check('render / a glyph lands in its device-pixel cell at the current DPR', async () => {
+  const text = baseStack();
+  text.clear();
+  text.color = color.white;
+  text.row = 3;
+  text.column = 2;
+  text.print('A');
+  await painted();
+
+  const dpr = screen.page.dpr;
+  const size = { width: 8 * dpr, height: 12 * dpr };
+  const cell = readRegion(2 * 8 * dpr, 3 * 12 * dpr, size.width, size.height);
+  const neighbour = readRegion(4 * 8 * dpr, 3 * 12 * dpr, size.width, size.height);
+
+  assert(litCount(cell) > 10, `the glyph cell has ${litCount(cell)} lit pixels`);
+  equal(litCount(neighbour), 0, 'the cell to the right stays blank');
+  await wait(400);
+});
+
+await check('render / all 256 glyphs rasterise to distinct cells', async () => {
   const text = baseStack();
   assert(text.cols >= 16 && text.rows >= 16, 'enlarge the window to fit a 16x16 sheet');
 
+  text.cursorVisible = false;
   for (let code = 0; code < 256; code += 1) {
     const column = code % 16;
     const row = Math.floor(code / 16);
     text.setCell(column, row, code);
     text.setCellColor(column, row, color.white, color.black);
-    equal(text.cell(column, row), String.fromCharCode(code), `cell (${column}, ${row})`);
+  }
+  await painted();
+
+  const dpr = screen.page.dpr;
+  const sheet = readRegion(0, 0, 16 * 8 * dpr, 16 * 12 * dpr);
+  const patterns = new Map();
+  let blank = 0;
+
+  for (let row = 0; row < 16; row += 1) {
+    for (let column = 0; column < 16; column += 1) {
+      const bits = [];
+      for (let y = 0; y < 12 * dpr; y += 1) {
+        const start = ((row * 12 * dpr + y) * sheet.width + column * 8 * dpr) * 4;
+        for (let x = 0; x < 8 * dpr; x += 1) {
+          const index = start + x * 4;
+          bits.push(
+            sheet.data[index] + sheet.data[index + 1] + sheet.data[index + 2] > 60 ? '1' : '0',
+          );
+        }
+      }
+
+      const key = bits.join('');
+      if (!key.includes('1')) {
+        blank += 1;
+      } else {
+        patterns.set(key, (patterns.get(key) ?? 0) + 1);
+      }
+    }
   }
 
-  await wait(1500);
+  equal(blank, 3, 'NUL, space and NBSP rasterise blank');
+  equal(patterns.size, 253, 'the 253 visible glyphs rasterise to distinct cells');
+  assert(
+    [...patterns.values()].every((count) => count === 1),
+    'no visible glyph shares another glyph\'s pixels',
+  );
+  await wait(600);
 });
 
-await check('text / print wraps at the right column', async () => {
+await check('input / real keydown events edit the line', async () => {
   const text = baseStack();
   text.clear();
-  text.color = color.lightGray;
-  text.column = text.cols - 2;
-  text.row = 0;
-  text.print('XYZ');
-
-  equal(text.cell(text.cols - 2, 0), 'X', 'X stays on the first row');
-  equal(text.cell(text.cols - 1, 0), 'Y', 'Y fills the last column');
-  equal(text.cell(0, 1), 'Z', 'Z wraps to the next row');
-  await wait(700);
-});
-
-await check('text / input echoes keys, resolves on Enter and cancels on Escape', async () => {
-  const text = baseStack();
-  text.clear();
-  text.color = color.white;
-  text.row = 2;
+  text.row = 5;
   text.column = 2;
 
-  const line = text.input({ prompt: 'browser input> ' });
+  const line = text.input({ prompt: 'type> ' });
   assert(text.inputActive, 'the editor is reading a line');
-  equal(text.cell(2, 2), 'b', 'the prompt starts at the cursor');
 
   press('h');
   press('i');
-  equal(text.cell(17, 2), 'h', 'the first key is echoed');
-  equal(text.cell(18, 2), 'i', 'the second key is echoed');
-  await wait(400);
-
+  press('Backspace');
+  press('o');
   press('Enter');
-  equal(await line, 'hi', 'Enter resolves with the line');
-  assert(!text.inputActive, 'the editor has finished');
-  await wait(300);
+  equal(await line, 'ho', 'Enter resolves with the edited line');
 
-  text.row = Math.min(text.row + 2, text.rows - 1);
-  text.column = 2;
   const cancelled = text.input({ prompt: 'escape> ' });
   press('Escape');
   equal(await cancelled, null, 'Escape cancels the line');
   await wait(300);
-});
-
-await check('compositing / a whole layer fades with its alpha', async () => {
-  const text = baseStack();
-  text.clear();
-  text.print('layer alpha 0.35\n');
-  text.print('the text fades over the background\n');
-
-  text.alpha = 0.35;
-  equal(text.alpha, 0.35, 'the layer alpha is set');
-  let threw = false;
-  try {
-    text.alpha = 1.5;
-  } catch (error) {
-    threw = error instanceof RangeError;
-  }
-  assert(threw, 'an out-of-range alpha is rejected');
-  await wait(700);
-
-  text.alpha = 1;
-});
-
-await check('reactivity / every layer re-lays out with the page', async () => {
-  const text = baseStack();
-  manager.layout({ width: 400, height: 300, dpr: 1 });
-  equal(text.cols, 50, '400 CSS pixels are 50 columns');
-  equal(text.rows, 25, '300 CSS pixels are 25 rows');
-  await wait(400);
-
-  screen.layout();
-  equal(text.cols, Math.floor(screen.page.width / 8), 'the grid returns to the viewport width');
-  equal(text.rows, Math.floor(screen.page.height / 12), 'the grid returns to the viewport height');
-  await wait(300);
-});
-
-await check('loop / the loop sleeps once nothing is dirty', async () => {
-  manager.reset({ 7: displayMode.solidColor });
-  manager.display(7).color = rgba(8, 16, 24);
-
-  let slept = false;
-  for (let attempt = 0; attempt < 20 && !slept; attempt += 1) {
-    await nextFrame();
-    await wait(40);
-    slept = screen.asleep;
-  }
-  assert(slept, 'the loop holds no pending frame or timer');
 });
 
 /* ------------------------------------------------------------------- scene */
@@ -329,12 +326,12 @@ const failed = results.filter((result) => result.ok === false).length;
 text.color = failed === 0 ? color.lightGreen : color.lightRed;
 text.print(`${results.length - failed} passed, ${failed} failed\n\n`);
 text.color = color.lightGray;
-text.print('Every scenario above also runs headlessly in npm run paces.\n');
-text.print('Reload this page to run it again; resize the window to watch the\n');
-text.print('grid follow the page.\n');
+text.print('These checks need a real canvas and keyboard; the API checks\n');
+text.print('run headlessly in npm run paces.\n');
 text.cursorVisible = true;
 
 finished = true;
 renderResults();
+document.body.dataset.paces = 'done';
 document.title = `wdos browser paces - ${results.length - failed} ok, ${failed} failed`;
 globalThis.wdosPaces = { screen, results, atlas };

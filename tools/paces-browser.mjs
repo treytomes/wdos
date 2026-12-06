@@ -5,7 +5,8 @@
  * Builds the atlas if it is missing, serves the repository root over HTTP so
  * the page can import `src/display/` and fetch the atlas the way the site does,
  * opens the page in the default browser and keeps the server up until Ctrl+C.
- * Pass `--no-open` on a machine without a browser and open the printed URL.
+ * Pass `--no-open` on a machine without a browser and open the printed URL, and
+ * `--port <n>` to listen on a fixed port instead of an ephemeral one.
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -18,6 +19,18 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
 const PAGE = '/tools/paces-browser/index.html';
 const ATLAS_PNG = join(ROOT, 'assets/fonts/cp437-8x12.atlas.png');
+
+function option(name) {
+  const index = process.argv.indexOf(name);
+  return index >= 0 ? process.argv[index + 1] : null;
+}
+
+const requestedPort = option('--port') ?? '0';
+const port = Number(requestedPort);
+if (!Number.isInteger(port) || port < 0 || port > 65535) {
+  console.error(`browser paces: --port must be an integer from 0 to 65535, got ${requestedPort}`);
+  process.exit(1);
+}
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -80,9 +93,9 @@ server.on('error', (error) => {
   process.exitCode = 1;
 });
 
-server.listen(0, '127.0.0.1', () => {
-  const { port } = server.address();
-  const url = `http://127.0.0.1:${port}${PAGE}`;
+server.listen(port, '127.0.0.1', () => {
+  const { port: bound } = server.address();
+  const url = `http://127.0.0.1:${bound}${PAGE}`;
   console.log(`browser paces: ${url}`);
   console.log('The scenarios run visibly on the page; quit with Ctrl+C.');
   if (!process.argv.includes('--no-open')) open(url);
