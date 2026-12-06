@@ -128,13 +128,14 @@ async function check(name, fn) {
  *   untransformed context
  */
 function makeContext() {
-  const stack = [];
   const state = {
     imageSmoothingEnabled: true,
     globalCompositeOperation: 'source-over',
     globalAlpha: 1,
     transform: [1, 0, 0, 1, 0, 0],
   };
+  /** @type {Array<typeof state>} */
+  const stack = [];
 
   /** @type {CanvasContextStub} */
   const context = {
@@ -339,6 +340,7 @@ await check('strict back-to-front order puts layer 0 last', () => {
     7: displayMode.solidColor,
   });
 
+  /** @type {number[]} */
   const order = [];
   for (let index = 0; index < manager.layerCount; index += 1) {
     const display = manager.display(index);
@@ -497,6 +499,7 @@ await check('DPR is capped at 2 unless the page asks for more', () => {
 
 await check('the loop warns when a paint passes the frame budget', () => {
   let time = 0;
+  /** @type {string[]} */
   const warnings = [];
   const window = makeWindow({ width: 320, height: 240 });
   window.visualViewport = null;

@@ -29,10 +29,10 @@ import {
  * @property {boolean} imageSmoothingEnabled the smoothing flag as last set
  * @property {string} globalCompositeOperation the composite mode as last set
  * @property {Array<[string, number, number, number, number]>} fills one entry per fillRect
- * @property {Array<Array>} draws the arguments of each drawImage
+ * @property {Array<[unknown, ...number[]]>} draws the arguments of each drawImage, image first
  * @property {Array<number[]>} transforms the arguments of each setTransform
- * @property {Array<Array>} puts `[image, x, y]` per putImageData
- * @property {Array<Array>} calls `[name, ...args]` for save, restore, translate, rotate, scale and drawImage
+ * @property {Array<[ImageData, number, number]>} puts `[image, x, y]` per putImageData
+ * @property {Array<unknown[]>} calls `[name, ...args]` for save, restore, translate, rotate, scale and drawImage
  */
 
 /**
@@ -201,6 +201,7 @@ export function makeContext() {
     puts: [],
     /** @type {unknown[][]} */
     calls: [],
+    /** @param {...number} args - the six transform values */
     setTransform(...args) {
       context.transforms.push(args);
     },
@@ -210,18 +211,23 @@ export function makeContext() {
     restore() {
       context.calls.push(['restore']);
     },
+    /** @param {...number} args - dx, dy */
     translate(...args) {
       context.calls.push(['translate', ...args]);
     },
+    /** @param {...number} args - the angle in radians */
     rotate(...args) {
       context.calls.push(['rotate', ...args]);
     },
+    /** @param {...number} args - sx, sy */
     scale(...args) {
       context.calls.push(['scale', ...args]);
     },
+    /** @param {...number} args - x, y, width, height */
     fillRect(...args) {
       context.fills.push([context.fillStyle, ...args]);
     },
+    /** @param {...unknown} args - every drawImage overload's arguments */
     drawImage(...args) {
       context.draws.push(args);
       context.calls.push(['drawImage']);
@@ -243,9 +249,20 @@ export function makeContext() {
         })
       );
     },
+    /**
+     * @param {ImageData} image - the pixels to place
+     * @param {number} x - left, in device pixels
+     * @param {number} y - top, in device pixels
+     */
     putImageData(image, x, y) {
       context.puts.push([image, x, y]);
     },
+    /**
+     * @param {number} x - left, in device pixels
+     * @param {number} y - top, in device pixels
+     * @param {number} width - in device pixels
+     * @param {number} height - in device pixels
+     */
     getImageData(x, y, width, height) {
       return /** @type {ImageData} */ (
         /** @type {unknown} */ ({ width, height, data: new Uint8ClampedArray(width * height * 4) })
@@ -291,9 +308,11 @@ export function makeWindow({ width = 800, height = 600, dpr = 1 } = {}) {
     visualViewport: null,
     addEventListener() {},
     removeEventListener() {},
+    /** @param {FrameRequestCallback} callback - the frame callback */
     requestAnimationFrame(callback) {
       return setTimeout(callback, 0);
     },
+    /** @param {number} id - the handle to drop */
     cancelAnimationFrame(id) {
       clearTimeout(id);
     },
@@ -416,7 +435,13 @@ export function tileAt(manager, index) {
  * @returns {Array<{image: CanvasImageSource, sx: number, sy: number, dx: number, dy: number}>} one entry per drawImage
  */
 export function draws(context) {
-  return context.draws.map(([image, sx, sy, , , dx, dy]) => ({ image, sx, sy, dx, dy }));
+  return context.draws.map(([image, sx, sy, , , dx, dy]) => ({
+    image: /** @type {CanvasImageSource} */ (image),
+    sx,
+    sy,
+    dx,
+    dy,
+  }));
 }
 
 /* ---------------------------------------------------------------- report */

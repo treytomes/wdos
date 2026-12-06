@@ -22,8 +22,25 @@ import { committedVersion, precacheEntries, shellFile, shellVersion } from './sh
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const PUBLIC = join(ROOT, 'public');
 
+/**
+ * One check's outcome, collected for the summary at the end.
+ *
+ * @typedef {object} CheckResult
+ * @property {string} name the check's label
+ * @property {'ok' | 'fail'} status whether the check passed
+ * @property {Error} [error] what it threw, present only on a failure
+ */
+
+/** @type {CheckResult[]} */
 const results = [];
 
+/**
+ * Run one check and record whether it passed, so a failure cannot hide the rest.
+ *
+ * @param {string} name the check's label
+ * @param {() => void | Promise<void>} fn the assertions; throwing fails the check
+ * @returns {Promise<void>} resolves once the check has been recorded
+ */
 async function check(name, fn) {
   try {
     await fn();
@@ -33,9 +50,14 @@ async function check(name, fn) {
   }
 }
 
-const read = (path) => readFile(join(ROOT, path), 'utf8');
+const read = (/** @type {string} */ path) => readFile(join(ROOT, path), 'utf8');
 
-/** Read the PNG header: the signature and the size the file actually has. */
+/**
+ * Read the PNG header: the signature and the size the file actually has.
+ *
+ * @param {Buffer} bytes the file's contents
+ * @returns {{width: number, height: number}} the size the header declares
+ */
 function pngSize(bytes) {
   const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   assert.deepEqual(

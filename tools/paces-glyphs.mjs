@@ -257,6 +257,7 @@ await check('every glyph is drawn 8x12 into its own cell from its own atlas slot
     'the backgrounds tile the page in row-major order',
   );
 
+  /** @type {Array<[string, number, number, number, number, number, number, number, number]>} */
   const expectedDraws = [];
   for (let code = 0; code < GLYPH_COUNT; code += 1) {
     if (code === SPACE) continue;
