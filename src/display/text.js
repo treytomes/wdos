@@ -496,7 +496,7 @@ export class TextDisplay extends Display {
    * An open line editor is anchored to cells that are about to move, so it is
    * cancelled (resolving null) rather than redrawn at stale geometry.
    *
-   * @param {import('./page.js').Page} page the page to fit
+   * @param {import('./page.js').PageLike} page the page to fit
    * @returns {void}
    */
   layout(page) {
@@ -648,7 +648,7 @@ export class TextDisplay extends Display {
    * `_tinted`, so a solidly coloured page blits one image.
    *
    * @param {CanvasRenderingContext2D} ctx the page's context, already scaled to device pixels
-   * @param {import('./page.js').Page} _page the current page (the layer is already laid out)
+   * @param {import('./page.js').PageLike} _page the current page (the layer is already laid out)
    * @returns {void}
    */
   render(ctx, _page) {
@@ -786,7 +786,7 @@ export class TextDisplay extends Display {
     const chars = [...state.prompt];
     for (const char of state.text) chars.push(state.mask ?? char);
 
-    const foreground = this._color;
+    let foreground = this._color;
     let background = this._backgroundColor;
     if (this._inverse) {
       const swapped = background ?? palette.black;
