@@ -161,12 +161,12 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## 7. Compositing
 
-- [ ] Strict back-to-front draw order; layer 0 last.
-- [ ] Per-layer global alpha, so a whole layer can fade without touching its contents.
-- [ ] Colour objects end to end: no layer stores or compares colour strings.
-- [ ] No state leakage between layers: every layer draw sets its own transform,
+- [x] Strict back-to-front draw order; layer 0 last.
+- [x] Per-layer global alpha, so a whole layer can fade without touching its contents.
+- [x] Colour objects end to end: no layer stores or compares colour strings.
+- [x] No state leakage between layers: every layer draw sets its own transform,
       alpha, smoothing and composite mode and leaves them clean.
-- [ ] Frame budget guard: warn (console) when a frame exceeds ~16 ms, and cap DPR at
+- [x] Frame budget guard: warn (console) when a frame exceeds ~16 ms, and cap DPR at
       2 unless explicitly overridden.
 
 ## 8. Reactivity checklist
@@ -182,7 +182,8 @@ this layer only decides how those surfaces are composited onto the page.
 ## 9. Pacing script
 
 - [x] `npm run paces` — `tools/paces.mjs` runs the display system through its paces
-      and reports pass/fail per check, exiting non-zero on failure. Checks:
+      and `tools/paces-compositing.mjs` adds the compositing checks; both report
+      pass/fail per check and the command exits non-zero on failure. Checks:
   - [x] every implemented mode on all eight layers, switching mode in place and
         re-fetching the display reference each time;
   - [x] `print` of the full 256-glyph CP437 page, wrap at the right column, scroll
@@ -198,7 +199,11 @@ this layer only decides how those surfaces are composited onto the page.
         text grid match the new page size, with no layer left at the old size;
   - [x] colour objects round-trip: `equals()` distinguishes close colours, alpha 0
         renders fully transparent, and no hex string can reach a draw call;
-  - [x] frame timing summary for 60 frames with all layers populated;
+  - [x] compositing: strict layer order with layer 0 last, per-layer alpha, a
+        fully transparent layer skipped, alpha validation and persistence across a
+        resize, and a leaked context state that cannot reach the layer above;
+  - [x] frame timing summary for 60 frames with all layers populated, plus the
+        frame-budget warning and the DPR cap;
   - [x] blink redraws: over 1.92 s of simulated frames a blinking cursor redraws
         only on the three phase flips, and a steady cursor redraws not at all;
   - [x] idle loop: no pending callbacks when nothing is dirty or animating, one

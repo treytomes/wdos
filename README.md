@@ -3,7 +3,7 @@
 A DOS-style system for the browser: a full-screen text console, a command shell, a
 filesystem, batch files and programs, built on WebAssembly and JavaScript.
 
-wdos is **not an x86 emulator**. There is no CPU, no BIOS and no memory map to
+wdos is **not** an x86 emulator. There is no CPU, no BIOS and no memory map to
 virtualise; the hardware a real DOS machine needed is replaced by the browser.
 What wdos reproduces is the behaviour and feel of DOS — the console, the commands,
 the drive letters, the 8×12 character grid — implemented natively and compiled to
@@ -31,9 +31,13 @@ ellipses, `drawImage`, scrolling and alpha blending, presented through an offscr
 canvas at nearest-neighbour scale. The sprite layer draws centred, scaled, rotated,
 tinted sprites in world coordinates, culling the ones off the page. The tile layer
 paints a tile set into cells, with odd-row and odd-column offsets, scrolling and
-viewport culling. The deployed page runs the text layer as a live console, and
-`demo.html` demonstrates each layer with a toolbar. The shell and the filesystem
-are still to come.
+viewport culling. Layers composite strictly back to front with a per-layer alpha,
+so a whole layer can fade without its contents changing, and the manager gives
+every layer a clean context so leaked state cannot reach the layer above. The loop
+warns when a paint passes its 16 ms budget, and the device pixel ratio is capped
+at 2. The deployed page runs the text layer as a live console, and `demo.html`
+demonstrates each layer with a toolbar. The shell and the filesystem are still to
+come.
 
 ## Requirements
 
@@ -50,8 +54,9 @@ python3 -m http.server 3001 --directory dist   # any static server, then open /
 ```
 
 `npm run paces` drives the colour, page, manager, solid-colour, text, pixel, sprite
-and tile layers through their checks without a browser; the Pages workflow runs it
-before every deploy.
+and tile layers through their checks without a browser, then runs
+`tools/paces-compositing.mjs` for draw order, layer alpha, context isolation, the
+DPR cap and the frame budget; the Pages workflow runs it before every deploy.
 
 The atlas image is generated rather than committed, so build it before serving the
 site; CI runs the same site step and publishes `dist/` to Pages, so
@@ -90,8 +95,13 @@ Without an atlas the system starts with only the background layer lit.
 Eight layers, numbered 0 (front) to 7 (back), composited over black. Each layer
 can be `off`, `solidColor`, `text`, `pixel`, `tile` or `sprite`, and each is sized
 to the page rather than to a fixed resolution. Colours are plain
-`{ r, g, b, a }` objects with 0–255 channels. The design notes, decisions and
-remaining work live in [TODO.md](TODO.md).
+`{ r, g, b, a }` objects with 0–255 channels. Every display has an `alpha` from 0
+to 1 for whole-layer fades; the manager composites back to front and sets each
+layer's transform, alpha, smoothing and composite mode itself before it draws, so
+state is clean between layers and after the stack. `createDisplaySystem()` takes
+`frameBudget` (default 16 ms, warned once a second when exceeded) and `maxDpr`
+(default 2). The design notes, decisions and remaining work live in
+[TODO.md](TODO.md).
 
 ## Font
 
