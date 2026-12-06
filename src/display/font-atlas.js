@@ -124,13 +124,13 @@ export function atlasFromDescriptor(descriptor, image) {
 /**
  * Decode PNG bytes with whatever the host offers.
  *
- * @param {Uint8Array<ArrayBuffer>} bytes - the atlas PNG
+ * @param {Uint8Array} bytes - the atlas PNG
  * @returns {Promise<ImageBitmap>} the decoded sheet
  * @throws {Error} when the host has no image decoder
  */
 async function defaultDecode(bytes) {
   if (typeof createImageBitmap === 'function') {
-    return createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    return createImageBitmap(new Blob([bytes.slice()], { type: 'image/png' }));
   }
   throw new Error('font atlas: no image decoder is available; pass decode()');
 }

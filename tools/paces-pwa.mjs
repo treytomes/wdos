@@ -46,7 +46,11 @@ async function check(name, fn) {
     await fn();
     results.push({ name, status: 'ok' });
   } catch (error) {
-    results.push({ name, status: 'fail', error });
+    results.push({
+      name,
+      status: 'fail',
+      error: error instanceof Error ? error : new Error(String(error)),
+    });
   }
 }
 

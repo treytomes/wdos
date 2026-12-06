@@ -281,6 +281,17 @@ function checkPngHeader(buffer, expected) {
 // --- main ------------------------------------------------------------------
 
 /**
+ * True for the error a read throws when the file is simply not there, so the
+ * next candidate can be tried instead of failing.
+ *
+ * @param {unknown} error whatever the read threw
+ * @returns {boolean} whether the file was missing
+ */
+function isMissingFile(error) {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
+}
+
+/**
  * Read the vendored BDF, plain or gzipped, whichever is present.
  *
  * @returns {Promise<{ text: string, source: string }>} the font source and the path it came from.
@@ -294,7 +305,7 @@ async function readFont() {
       if (name.endsWith('.gz')) data = gunzipSync(data);
       return { text: data.toString('utf8'), source: `assets/fonts/${name}` };
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (!isMissingFile(error)) throw error;
     }
   }
   throw new Error('neither assets/fonts/cp437-8x12.bdf nor cp437-8x12.bdf.gz exists');
@@ -331,7 +342,7 @@ if (checkMode) {
   try {
     checkPngHeader(await readFile(PNG_PATH), atlas);
   } catch (error) {
-    if (error.code !== 'ENOENT') problems.push(error.message);
+    if (!isMissingFile(error)) problems.push(error instanceof Error ? error.message : String(error));
   }
 
   if (problems.length > 0) {

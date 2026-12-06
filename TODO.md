@@ -261,8 +261,6 @@ this layer only decides how those surfaces are composited onto the page.
 - [x] Licence note recorded in `assets/fonts/README.md`: the files state no licence
       and are dated 2003; swap in an owned tileset if it becomes a problem — the
       atlas format is all the renderer depends on.
-- [ ] Licensed fallback if one is ever needed: [BigBlue Terminal](https://github.com/ryanoasis/nerd-fonts/tree/master/patched-fonts/BigBlueTerminal)
-      (native 8x12 CP437, CC BY-SA 4.0).
 - [x] `tools/make-font-atlas.mjs` (`npm run atlas`): BDF (plain or gzipped) -> 16x16
       RGBA atlas PNG plus the committed `cp437-8x12.atlas.json` with metrics and a
       pixel-buffer SHA-256; `npm run atlas -- --check` fails if the descriptor drifts.
@@ -312,8 +310,13 @@ this layer only decides how those surfaces are composited onto the page.
       by the service worker with the network off and booted the console. The published
       Pages assets were checked too (manifest, worker and icons, with their content
       types).
-- [ ] The install prompt and a home-screen launch on a real device are not exercised;
-      the manifest, icons and offline shell are what the checks cover.
+
+## 13. Type checking
+
+- [x] `npm run typecheck` (`tsc --noEmit`) checks every `src/` and `tools/` module
+      with `checkJs` in full `strict` mode: no `any`, no `@ts-ignore`, and
+      `@ts-expect-error` only on the guard tests that pass a deliberately invalid
+      argument to prove the runtime check.
 
 ## Out of scope for now
 

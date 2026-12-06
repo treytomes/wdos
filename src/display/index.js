@@ -166,11 +166,28 @@ export function createDisplaySystem({
   const requestFrame =
     win.requestAnimationFrame?.bind(win) ??
     ((/** @type {FrameRequestCallback} */ callback) => setTimeout(callback, 16));
-  /** @type {(handle: unknown) => void} */
-  const cancelFrame = win.cancelAnimationFrame?.bind(win) ?? clearTimeout;
   const startTimer = win.setTimeout?.bind(win) ?? setTimeout;
-  /** @type {(handle: unknown) => void} */
-  const stopTimer = win.clearTimeout?.bind(win) ?? clearTimeout;
+
+  /**
+   * Release a queued callback through the pair that queued it: the window's own
+   * numbers when it has them, the host timer object otherwise.
+   *
+   * @param {number | ReturnType<typeof setTimeout>} handle the handle to release
+   * @returns {void}
+   */
+  function cancelFrame(handle) {
+    if (typeof handle === 'number' && win.cancelAnimationFrame) win.cancelAnimationFrame(handle);
+    else clearTimeout(handle);
+  }
+
+  /**
+   * @param {number | ReturnType<typeof setTimeout>} handle the handle to release
+   * @returns {void}
+   */
+  function stopTimer(handle) {
+    if (typeof handle === 'number' && win.clearTimeout) win.clearTimeout(handle);
+    else clearTimeout(handle);
+  }
 
   /** @type {ReturnType<typeof requestFrame> | null} */
   let frameHandle = null;

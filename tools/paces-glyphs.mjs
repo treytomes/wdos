@@ -60,7 +60,11 @@ async function check(name, fn) {
     await fn();
     results.push({ name, status: 'ok' });
   } catch (error) {
-    results.push({ name, status: 'fail', error });
+    results.push({
+      name,
+      status: 'fail',
+      error: error instanceof Error ? error : new Error(String(error)),
+    });
   }
 }
 
@@ -130,6 +134,17 @@ function hex(code) {
 }
 
 /**
+ * True for the error a read throws when the file is simply not there, so the
+ * next candidate can be tried instead of failing.
+ *
+ * @param {unknown} error whatever the read threw
+ * @returns {boolean} whether the file was missing
+ */
+function isMissingFile(error) {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
+}
+
+/**
  * Read the vendored BDF, plain or gzipped.
  *
  * @returns {Promise<string>} the BDF text
@@ -141,7 +156,7 @@ async function readFontText() {
       const data = await readFile(new URL(name, FONT_DIR));
       return (name.endsWith('.gz') ? gunzipSync(data) : data).toString('utf8');
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (!isMissingFile(error)) throw error;
     }
   }
   throw new Error('the vendored cp437-8x12 font is missing');

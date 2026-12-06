@@ -163,7 +163,12 @@ export async function check(name, fn) {
     await fn();
     results.push({ group: groupName, name, status: 'ok' });
   } catch (error) {
-    results.push({ group: groupName, name, status: 'fail', error });
+    results.push({
+      group: groupName,
+      name,
+      status: 'fail',
+      error: error instanceof Error ? error : new Error(String(error)),
+    });
   }
 }
 
