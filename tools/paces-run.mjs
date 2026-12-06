@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
+/** The headless pacing modules, in the order the command runs them. @type {string[]} */
 const MODULES = [
   'paces.mjs',
   'paces-compositing.mjs',

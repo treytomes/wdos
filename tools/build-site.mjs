@@ -15,6 +15,13 @@ const dist = join(root, 'dist');
 const atlasPng = join(root, 'assets/fonts/cp437-8x12.atlas.png');
 const atlasJson = join(root, 'assets/fonts/cp437-8x12.atlas.json');
 
+/**
+ * Assemble the site. Fails before touching dist/ when the atlas is missing, so
+ * a half-empty deployment cannot happen.
+ *
+ * @returns {Promise<void>}
+ * @throws {Error} when assets/fonts/cp437-8x12.atlas.png has not been built.
+ */
 async function main() {
   try {
     await stat(atlasPng);
