@@ -25,6 +25,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
 
       - name: Verify the committed atlas matches the BDF
         run: npm run atlas -- --check
@@ -34,6 +38,9 @@ jobs:
 
       - name: Run the pacing checks
         run: npm run paces
+
+      - name: Typecheck the JSDoc annotations
+        run: npm run typecheck
 
       - name: Assemble the site
         run: npm run site

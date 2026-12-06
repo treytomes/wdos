@@ -10,7 +10,8 @@
     "icons": "node tools/make-icons.mjs",
     "shell": "node tools/shell-version.mjs",
     "site": "node tools/build-site.mjs",
-    "paces": "node tools/paces-run.mjs"
+    "paces": "node tools/paces-run.mjs",
+    "typecheck": "tsc --noEmit"
   },
   "engines": {
     "node": ">=20"
@@ -20,5 +21,9 @@
     "webassembly",
     "dos",
     "emulator"
-  ]
+  ],
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
 }
