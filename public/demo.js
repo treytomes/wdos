@@ -16,8 +16,16 @@ import {
   Sprite,
 } from './src/display/index.js';
 
+/**
+ * The demos, in toolbar order: keys 1-6 pick by index, `data-mode` and the URL
+ * hash use the names.
+ */
 const MODES = ['text', 'pixel', 'sprite', 'tile', 'solidColor', 'all'];
 
+/**
+ * The layer stack each demo resets the manager to, keyed by layer index (0 is
+ * frontmost) and holding display modes. `all` lights five of the eight layers.
+ */
 const STACKS = {
   text: { 3: displayMode.text },
   pixel: { 3: displayMode.pixel },
@@ -33,11 +41,33 @@ const STACKS = {
   },
 };
 
+/**
+ * The display system, once `main()` has built it; `allScene()` reaches the
+ * other layers through it.
+ * @type {DisplaySystem | null}
+ */
 let screen = null;
+
+/** The demo on screen: one of `MODES`. */
 let mode = 'text';
+
+/**
+ * The current demo's animation hook, or null when its scene does not animate.
+ * @type {Scene | null}
+ */
 let scene = null;
+
+/** Handle of the running animation loop, for `globalThis.wdosDemo.stop()`. */
 let frameId = null;
 
+/**
+ * An offscreen canvas with a fixed backing-store size, used to draw the tile
+ * sheet and the sprite images once at startup.
+ *
+ * @param {number} width Backing-store width in pixels.
+ * @param {number} height Backing-store height in pixels.
+ * @returns {HTMLCanvasElement} The new canvas.
+ */
 function makeCanvas(width, height) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -45,7 +75,13 @@ function makeCanvas(width, height) {
   return canvas;
 }
 
-/** 16x16 tiles in a 4x2 sheet: grass, brick, water, gravel, dots, stone, star, blank. */
+/**
+ * The tile sheet the tile demos scroll: a 4x2 grid of 16x16 tiles.
+ *
+ * Tile index order is grass, brick, water, gravel, dots, stone, star, blank.
+ *
+ * @returns {HTMLCanvasElement} A 64x32 canvas holding the sheet.
+ */
 function makeTileSet() {
   const canvas = makeCanvas(64, 32);
   const ctx = canvas.getContext('2d');
@@ -112,6 +148,8 @@ function makeTileSet() {
     },
   ];
 
+  // Each painter draws into the top-left corner, so translating into place is
+  // all it takes to lay out the sheet.
   tiles.forEach((paint, index) => {
     ctx.save();
     ctx.translate((index % 4) * 16, Math.floor(index / 4) * 16);
@@ -122,7 +160,13 @@ function makeTileSet() {
   return canvas;
 }
 
-/** A 16x16 sprite: `kind` picks the shape and palette. */
+/**
+ * One 16x16 sprite image.
+ *
+ * @param {'ball' | 'ship' | 'star'} kind The shape and palette to draw; any
+ *   other value draws the star.
+ * @returns {HTMLCanvasElement} A 16x16 canvas holding the sprite.
+ */
 function makeSpriteImage(kind) {
   const canvas = makeCanvas(16, 16);
   const ctx = canvas.getContext('2d');
@@ -162,16 +206,46 @@ function makeSpriteImage(kind) {
   return canvas;
 }
 
+/** The sprite images, drawn once at startup and shared by the sprite scenes. */
 const images = {
   ball: makeSpriteImage('ball'),
   ship: makeSpriteImage('ship'),
   star: makeSpriteImage('star'),
 };
 
+/** The tile sheet, drawn once at startup and shared by the tile scenes. */
 const tiles = makeTileSet();
 
 /* ----------------------------------------------------------------- scenes */
 
+/**
+ * The display system as the demos use it: the page, the layer manager and a
+ * way to fetch a layer by index.
+ *
+ * @typedef {object} DisplaySystem
+ * @property {import('../src/display/page.js').Page} page The current page.
+ * @property {import('../src/display/manager.js').DisplayManager} manager The eight layers, front to back.
+ * @property {(index?: number) => import('../src/display/display.js').Display} display The frontmost layer at `index` (default 0).
+ */
+
+/**
+ * A demo's animation hook. Scenes without one are static and leave the display
+ * loop asleep.
+ *
+ * @typedef {object} Scene
+ * @property {(time: number, delta: number) => void} [step] Called once per
+ *   animation frame with the timestamp in milliseconds and the seconds since
+ *   the previous frame.
+ */
+
+/**
+ * Fill the text layer with a tour of `TextDisplay`: sizing, wrapping, per-cell
+ * colours and a slice of the glyph sheet.
+ *
+ * @param {import('../src/display/text.js').TextDisplay} text The text layer.
+ * @param {import('../src/display/page.js').Page} page The page size, for the status line.
+ * @returns {void}
+ */
 function textScene(text, page) {
   text.clear();
   text.color = color.lightGray;
@@ -216,6 +290,14 @@ function textScene(text, page) {
   text.row = Math.min(text.row, text.rows - 1);
 }
 
+/**
+ * Draw a night scene with `PixelDisplay`'s primitives, its alpha blending and
+ * its buffer-sized surface.
+ *
+ * @param {import('../src/display/pixel.js').PixelDisplay} pixel The pixel layer.
+ * @param {import('../src/display/page.js').Page} page The page size that sizes the drawing.
+ * @returns {void}
+ */
 function pixelScene(pixel, page) {
   const width = page.width;
   const height = page.height;
@@ -260,6 +342,14 @@ function pixelScene(pixel, page) {
   }
 }
 
+/**
+ * Bounce scaled, rotated and tinted sprites around the page and return the
+ * hook that moves them.
+ *
+ * @param {import('../src/display/sprite.js').SpriteDisplay} display The sprite layer.
+ * @param {import('../src/display/page.js').Page} page The page size, which decides the sprite count and bounce edges.
+ * @returns {Scene} The movement hook.
+ */
 function spriteScene(display, page) {
   display.clear();
   const palette = [images.ball, images.ship, images.star];
@@ -275,6 +365,8 @@ function spriteScene(display, page) {
       rotation: (index * 37) % 360,
       tint: index % 5 === 4 ? rgba(160, 220, 255) : null,
     });
+    // Velocity in pixels per second and spin in degrees per second: properties
+    // this demo hangs on the sprite, not part of the Sprite class.
     sprite.vx = (index % 2 === 0 ? 1 : -1) * (40 + (index % 3) * 30);
     sprite.vy = (index % 3 === 0 ? -1 : 1) * (30 + (index % 4) * 20);
     sprite.spin = (index % 2 === 0 ? 1 : -1) * (20 + index * 4);
@@ -283,6 +375,12 @@ function spriteScene(display, page) {
   }
 
   return {
+    /**
+     * Move every sprite, flipping its velocity at a page edge.
+     *
+     * @param {number} time Unused; the movement is per elapsed second.
+     * @param {number} delta Seconds since the previous frame.
+     */
     step(time, delta) {
       for (const sprite of sprites) {
         const half = Math.max(sprite.width, sprite.height) / 2;
@@ -297,6 +395,15 @@ function spriteScene(display, page) {
   };
 }
 
+/**
+ * Pick a tile index for one cell: water below the shoreline, sand on it, then
+ * grass with scattered stone, star and brick.
+ *
+ * @param {number} x Cell column.
+ * @param {number} y Cell row.
+ * @param {number} phase Scroll offset in cells, so the pattern moves with the map.
+ * @returns {number} A tile index into the sheet from `makeTileSet()`.
+ */
 function tilePattern(x, y, phase) {
   const column = x + phase;
   if (y > 3) return 2;
@@ -307,6 +414,14 @@ function tilePattern(x, y, phase) {
   return 0;
 }
 
+/**
+ * Fill the tile grid with a scrolling landscape and return the hook that
+ * scrolls it one row every 280 ms.
+ *
+ * @param {import('../src/display/tile.js').TileDisplay} display The tile layer.
+ * @param {import('../src/display/page.js').Page} page Unused; the layer derives its own visible grid.
+ * @returns {Scene} The scroll hook.
+ */
 function tileScene(display, page) {
   display.image = tiles;
   display.tileSize = 16;
@@ -321,8 +436,14 @@ function tileScene(display, page) {
     }
   }
 
+  /** Timestamp of the last scroll, in milliseconds, as `step()` sees it. */
   let previous = 0;
   return {
+    /**
+     * Scroll one row and draw a fresh row at the top.
+     *
+     * @param {number} time Frame timestamp in milliseconds.
+     */
     step(time) {
       if (time - previous < 280) return;
       previous = time;
@@ -335,9 +456,21 @@ function tileScene(display, page) {
   };
 }
 
+/**
+ * Fill the solid layer with a slowly breathing blue and return the hook that
+ * recolours it with a setter that only redraws when the colour changes.
+ *
+ * @param {import('../src/display/solid-color.js').SolidColorDisplay} display The solid layer.
+ * @returns {Scene} The animation hook.
+ */
 function solidScene(display) {
   display.color = color.blue;
   return {
+    /**
+     * Fade the layer through a blue-green cycle.
+     *
+     * @param {number} time Frame timestamp in milliseconds.
+     */
     step(time) {
       const phase = time / 1000;
       display.color = rgba(
@@ -349,6 +482,13 @@ function solidScene(display) {
   };
 }
 
+/**
+ * Build the composite scene on layers 2, 3, 4, 5 and 7: moving sprites over a
+ * pixel sky, a text card and a tiled floor, on a solid background.
+ *
+ * @param {import('../src/display/page.js').Page} page The page size the scene is laid out for.
+ * @returns {Scene} The hook that moves the sprites.
+ */
 function allScene(page) {
   const solid = screen.display(7);
   const tile = screen.display(5);
@@ -409,6 +549,11 @@ function allScene(page) {
   }
 
   return {
+    /**
+     * Drift the sprites along a sine path and spin them.
+     *
+     * @param {number} time Frame timestamp in milliseconds.
+     */
     step(time) {
       for (const entry of sprites) {
         const phase = time / 700 + entry.phase;
@@ -423,6 +568,13 @@ function allScene(page) {
 
 /* -------------------------------------------------------------------- demo */
 
+/**
+ * Reset the layers to the current demo's stack and build its scene, then update
+ * the status line, the toolbar and the tab title. Called on every mode change
+ * and on every page resize.
+ *
+ * @returns {void}
+ */
 function build() {
   if (!screen) return;
   const page = screen.page;
@@ -459,6 +611,13 @@ function build() {
   document.title = `wdos demos - ${mode}`;
 }
 
+/**
+ * Switch demos, keeping the URL hash in step; the `hashchange` handler ignores
+ * the event that this write causes.
+ *
+ * @param {string} next A name from `MODES`; anything else is ignored.
+ * @returns {void}
+ */
 function selectMode(next) {
   if (!MODES.includes(next)) return;
   mode = next;
@@ -466,6 +625,13 @@ function selectMode(next) {
   build();
 }
 
+/**
+ * One animation frame: re-request the next frame, work out the elapsed time and
+ * pass both to the current scene's hook.
+ *
+ * @param {number} time Frame timestamp in milliseconds, from `requestAnimationFrame`.
+ * @returns {void}
+ */
 function frame(time) {
   frameId = requestAnimationFrame(frame);
   const delta = Math.min(0.05, frame.previous ? (time - frame.previous) / 1000 : 0.016);
@@ -473,30 +639,42 @@ function frame(time) {
   scene?.step?.(time, delta);
 }
 
+/**
+ * Start the demo page: load the atlas, build the stack for the mode in the URL
+ * hash (or `text`), wire the toolbar, the number keys and the hash, and run the
+ * animation loop.
+ *
+ * @returns {Promise<void>} Resolves once the page is running.
+ */
 async function main() {
   const atlas = await loadFontAtlas();
   screen = createDisplaySystem({ atlas, stack: STACKS.text });
   screen.page.onResize(build);
   screen.start();
 
+  // The toolbar: one button per mode, carrying its name in `data-mode`.
   document.getElementById('bar').addEventListener('click', (event) => {
     const button = event.target.closest('[data-mode]');
     if (button) selectMode(button.dataset.mode);
   });
+  // Keys 1-6 pick from `MODES` by position.
   window.addEventListener('keydown', (event) => {
     const index = Number(event.key) - 1;
     if (Number.isInteger(index) && MODES[index]) selectMode(MODES[index]);
   });
+  // A hand-edited hash switches demos, the same way the buttons do.
   window.addEventListener('hashchange', () => {
     const next = window.location.hash.slice(1);
     if (next && next !== mode) selectMode(next);
   });
 
+  // The hash is the entry point: an unknown or empty one falls back to `text`.
   mode = MODES.includes(window.location.hash.slice(1)) ? window.location.hash.slice(1) : 'text';
   build();
   requestAnimationFrame(frame);
 
   document.getElementById('status').textContent = `${mode} - ${screen.page.width}x${screen.page.height} @${screen.page.dpr}x`;
+  // Handy when poking at the demos from the browser console.
   globalThis.wdosDemo = { screen, build, selectMode, get scene() { return scene; }, stop: () => cancelAnimationFrame(frameId) };
 }
 
