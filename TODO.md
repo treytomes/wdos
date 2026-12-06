@@ -187,7 +187,8 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## 9. Pacing script
 
-- [x] `npm run paces` — `tools/paces.mjs` runs the display system through its paces,
+- [x] `npm run paces` (`tools/paces-run.mjs`) — `tools/paces.mjs` runs the display
+      system through its paces,
       `tools/paces-compositing.mjs` adds the compositing checks,
       `tools/paces-reactivity.mjs` adds the §8 resize checks,
       `tools/paces-input.mjs` adds the line-editor checks and
@@ -226,7 +227,10 @@ this layer only decides how those surfaces are composited onto the page.
         only on the three phase flips, and a steady cursor redraws not at all;
   - [x] idle loop: no pending callbacks when nothing is dirty or animating, one
         timer per blink flip while the cursor blinks, and a wake on print or resize.
-- [ ] `npm run paces -- --browser` opens the same checks in a visible page for eyeballing.
+- [x] `npm run paces -- --browser` serves `tools/paces-browser/` and opens it: the same
+      scenarios run visibly against the real display system, with a pass/fail line per
+      check and a summary on the page. `tools/paces-run.mjs` picks the mode; Ctrl+C
+      stops the server.
 
 ## 10. Documentation and housekeeping
 

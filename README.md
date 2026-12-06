@@ -50,6 +50,7 @@ npm start        # prints the project banner
 npm run atlas    # regenerates the CP437 glyph atlas from the vendored font
 npm run site     # assembles dist/: index.html, app.js, src/ and the atlas
 npm run paces    # headless display checks; exits non-zero on failure
+npm run paces -- --browser   # the same scenarios in a visible page (Ctrl+C stops it)
 python3 -m http.server 3001 --directory dist   # any static server, then open / 
 ```
 
@@ -59,7 +60,9 @@ and tile layers through their checks without a browser, then runs
 DPR cap and the frame budget, `tools/paces-reactivity.mjs` for resize, zoom,
 zero-size and orientation/keyboard behaviour, `tools/paces-input.mjs` for the
 text line editor, and `tools/paces-glyphs.mjs` for the 256-glyph sheet; the Pages
-workflow runs it before every deploy.
+workflow runs it before every deploy. `npm run paces -- --browser` instead serves
+`tools/paces-browser/` and opens it in the default browser, so the scenarios can be
+watched as they pass; the server runs until Ctrl+C.
 
 The atlas image is generated rather than committed, so build it before serving the
 site; CI runs the same site step and publishes `dist/` to Pages, so
