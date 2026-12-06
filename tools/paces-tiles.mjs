@@ -76,29 +76,31 @@ function makeContext() {
 }
 
 /**
- * A canvas stub. The renderer only needs a writable size and a 2D context; a
- * real canvas is never created, so these checks run without a browser.
+ * A recording context, handed to a render pass as the canvas context it stands
+ * in for. The assertions keep reading the original recorder.
  *
- * @typedef {object} StubCanvas
- * @property {number} width - backing-store width, set by the renderer
- * @property {number} height - backing-store height, set by the renderer
- * @property {object} style - present because a real canvas has one, unused here
- * @property {RecordingContext} context - the recorder this canvas hands out
- * @property {(type: string) => RecordingContext} getContext - always the same recorder
+ * @param {RecordingContext} context - the recorder
+ * @returns {CanvasRenderingContext2D} the same object, as the layer's context
  */
+function asContext(context) {
+  return /** @type {CanvasRenderingContext2D} */ (/** @type {unknown} */ (context));
+}
 
 /**
- * @returns {StubCanvas} a canvas whose context records its draws
+ * The stub canvas is handed to the layer as the canvas it creates images on, so
+ * it is typed as one; at runtime it is only a size and a recording context.
+ *
+ * @returns {HTMLCanvasElement} a canvas whose context records its draws
  */
 function makeCanvas() {
   const context = makeContext();
-  return {
+  return /** @type {HTMLCanvasElement} */ (/** @type {unknown} */ ({
     width: 0,
     height: 0,
     style: {},
     context,
     getContext: () => context,
-  };
+  }));
 }
 
 /**
@@ -146,7 +148,7 @@ await check('overlap is off by default and can be switched on later', () => {
   // [sw, sh, dx, dy, dw, dh]: the size drawn from the sheet, then the
   // destination corner and size.
   const squashed = makeContext();
-  display.render(squashed, pageOf(16, 16));
+  display.render(asContext(squashed), pageOf(16, 16));
   assert.deepEqual(
     squashed.draws[0].slice(3),
     [4, 4, 0, 0, 2, 2],
@@ -159,12 +161,12 @@ await check('overlap is off by default and can be switched on later', () => {
   assert.equal(display.dirty, true, 'switching overlap wakes the layer');
 
   const spaced = makeContext();
-  display.render(spaced, pageOf(16, 16));
+  display.render(asContext(spaced), pageOf(16, 16));
   assert.deepEqual(spaced.draws[0].slice(3), [4, 4, 0, 0, 4, 4], 'the tile keeps its own size');
 
   display.overlap = false;
   const back = makeContext();
-  display.render(back, pageOf(16, 16));
+  display.render(asContext(back), pageOf(16, 16));
   assert.deepEqual(back.draws[0].slice(3), [4, 4, 0, 0, 2, 2], 'and switching back squashes it');
 });
 
@@ -180,7 +182,7 @@ await check('overlapping tiles draw at their own size, row by row', () => {
   display.setCell(1, 0, 1);
 
   const context = makeContext();
-  display.render(context, pageOf(16, 16));
+  display.render(asContext(context), pageOf(16, 16));
 
   // The destination corner of each draw, in the order they were issued: the
   // cell (1, 0) of the top row first, then (0, 1) and (2, 1) of the row below.
@@ -203,7 +205,7 @@ await check('overlapping tiles draw at their own size, row by row', () => {
   // edge; the canvas clips it, the culling does not.
   display.setCell(7, 0, 1);
   const edge = makeContext();
-  display.render(edge, pageOf(16, 16));
+  display.render(asContext(edge), pageOf(16, 16));
   assert.equal(display.drawn, 4);
   assert.equal(display.culled, 0);
   // The draw that starts on the last cell of the row: [sw, sh, dx, dy, dw, dh]

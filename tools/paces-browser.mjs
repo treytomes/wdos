@@ -117,7 +117,8 @@ server.on('error', (error) => {
 
 /** Announce the URL, and open it unless `--no-open` was passed. */
 server.listen(port, '127.0.0.1', () => {
-  const { port: bound } = server.address();
+  const address = server.address();
+  const bound = typeof address === 'object' && address !== null ? address.port : port;
   const url = `http://127.0.0.1:${bound}${PAGE}`;
   console.log(`browser paces: ${url}`);
   console.log('The scenarios run visibly on the page; quit with Ctrl+C.');
