@@ -40,8 +40,21 @@ import {
  * @property {number} height atlas image height in pixels
  */
 
-/** @type {AtlasStub} */
-const ATLAS = {
+/**
+ * A glyph-atlas stub as the atlas record the text layer takes. The image token
+ * stands in for the decoded sheet; every other field is shared with the record.
+ *
+ * @param {AtlasStub} stub the recording stub
+ * @returns {AtlasStub & import('../src/display/font-atlas.js').FontAtlas} the same object
+ */
+function asAtlas(stub) {
+  return /** @type {AtlasStub & import('../src/display/font-atlas.js').FontAtlas} */ (
+    /** @type {unknown} */ (stub)
+  );
+}
+
+/** @type {AtlasStub & import('../src/display/font-atlas.js').FontAtlas} */
+const ATLAS = asAtlas({
   image: { kind: 'atlas-image' },
   cellWidth: 8,
   cellHeight: 12,
@@ -49,7 +62,7 @@ const ATLAS = {
   rows: 16,
   width: 128,
   height: 192,
-};
+});
 
 /**
  * A tile-set image stub: the tile layer reads its size and nothing else.
@@ -120,7 +133,11 @@ async function check(name, fn) {
 /**
  * A context stub that records the calls a reactive check needs to see.
  *
- * @returns {CanvasContextStub} an empty, opaque, untransformed context
+ * The intersection keeps the recorder members visible and lets the stub stand
+ * in wherever a layer's `render` takes a real context.
+ *
+ * @returns {CanvasContextStub & CanvasRenderingContext2D} an empty, opaque,
+ *   untransformed context
  */
 function makeContext() {
   const stack = [];
@@ -131,6 +148,7 @@ function makeContext() {
     transform: [1, 0, 0, 1, 0, 0],
   };
 
+  /** @type {CanvasContextStub} */
   const context = {
     fillStyle: '',
     fills: [],
@@ -192,7 +210,9 @@ function makeContext() {
     },
   };
 
-  return context;
+  return /** @type {CanvasContextStub & CanvasRenderingContext2D} */ (
+    /** @type {unknown} */ (context)
+  );
 }
 
 /**
@@ -209,17 +229,30 @@ function makeContext() {
 /**
  * A canvas stub with its own context, so each check can inspect what was drawn.
  *
- * @returns {CanvasStub} an empty canvas
+ * @returns {CanvasStub & HTMLCanvasElement} an empty canvas
  */
 function makeCanvas() {
   const context = makeContext();
-  return {
+  /** @type {CanvasStub} */
+  const canvas = {
     width: 0,
     height: 0,
     style: {},
     context,
     getContext: () => context,
   };
+  return /** @type {CanvasStub & HTMLCanvasElement} */ (/** @type {unknown} */ (canvas));
+}
+
+/**
+ * The recording canvas a page was built over. The page types its canvas as a DOM
+ * canvas; the checks want the stub's recorder back.
+ *
+ * @param {HTMLCanvasElement} canvas the page's canvas
+ * @returns {CanvasStub} the same object, with its recorder visible
+ */
+function stubCanvas(canvas) {
+  return /** @type {CanvasStub} */ (/** @type {unknown} */ (canvas));
 }
 
 /**
@@ -235,15 +268,17 @@ function makeCanvas() {
 /**
  * A document with a styleable body and no elements in it.
  *
- * @returns {DocumentStub} the document
+ * @returns {DocumentStub & Document} the document
  */
 function makeDocument() {
-  return {
+  /** @type {DocumentStub} */
+  const doc = {
     body: { style: {}, appendChild() {} },
     documentElement: { style: {} },
     getElementById: () => null,
     createElement: () => makeCanvas(),
   };
+  return /** @type {DocumentStub & Document} */ (/** @type {unknown} */ (doc));
 }
 
 /**
@@ -333,7 +368,7 @@ function makeManager() {
  * A fake browser the display system runs inside, with a clock a check advances.
  *
  * @typedef {object} Scheduler
- * @property {WindowStub} win the window the display system uses
+ * @property {WindowStub & Window} win the window the display system uses
  * @property {() => number} now monotonic time in milliseconds, 16 ms a frame
  * @property {() => number} pendingFrames frames queued but not run yet
  * @property {(width: number, height: number) => void} setViewport resize the visual viewport only
@@ -398,6 +433,7 @@ function makeScheduler({ width = 800, height = 600, dpr = 1, viewport = null } =
       }
     : null;
 
+  /** @type {WindowStub} */
   const window = {
     innerWidth: width,
     innerHeight: height,
@@ -424,7 +460,7 @@ function makeScheduler({ width = 800, height = 600, dpr = 1, viewport = null } =
   };
 
   return {
-    win: window,
+    win: /** @type {WindowStub & Window} */ (/** @type {unknown} */ (window)),
     now: () => time,
     pendingFrames: () => frames.size,
     setViewport(nextWidth, nextHeight) {
@@ -450,7 +486,7 @@ function makeScheduler({ width = 800, height = 600, dpr = 1, viewport = null } =
  *
  * @param {Scheduler} scheduler the fake browser to draw into
  * @param {object} [options] the layer stack, when the default is not wanted
- * @param {Record<number, string>} [options.stack] layer index to display mode
+ * @param {Record<number, number>} [options.stack] layer index to display mode
  * @returns {ReturnType<typeof createDisplaySystem>} the system, not yet started
  */
 function makeSystem(scheduler, { stack = { 3: displayMode.text, 7: displayMode.solidColor } } = {}) {
@@ -475,7 +511,8 @@ await check('every layer surface follows the page through a series of resizes', 
     [800, 600],
   ];
 
-  manager.layout(pageOf(...sizes[0]));
+  const [firstWidth, firstHeight] = sizes[0];
+  manager.layout(pageOf(firstWidth, firstHeight));
   manager.reset({
     0: displayMode.sprite,
     1: displayMode.tile,
@@ -484,9 +521,9 @@ await check('every layer surface follows the page through a series of resizes', 
     7: displayMode.solidColor,
   });
 
-  const text = manager.display(3);
-  const pixel = manager.display(2);
-  const tile = manager.display(1);
+  const text = /** @type {TextDisplay} */ (manager.display(3));
+  const pixel = /** @type {PixelDisplay} */ (manager.display(2));
+  const tile = /** @type {TileDisplay} */ (manager.display(1));
 
   for (const [width, height] of sizes) {
     const page = pageOf(width, height);
@@ -643,7 +680,7 @@ await check('browser zoom and DPR changes re-layout exactly once', () => {
     return layout(page);
   };
 
-  const canvas = system.page.canvas;
+  const canvas = stubCanvas(system.page.canvas);
   canvas.context.transforms.length = 0;
   canvas.context.draws.length = 0;
 
@@ -710,7 +747,7 @@ await check('a zero-sized page paints nothing and never divides by zero', () => 
   const system = makeSystem(scheduler, {
     stack: { 2: displayMode.pixel, 3: displayMode.text, 7: displayMode.solidColor },
   });
-  const canvas = system.page.canvas;
+  const canvas = stubCanvas(system.page.canvas);
   system.start();
 
   assert.equal(system.page.width, 0, 'a hidden page is zero wide');
@@ -726,8 +763,9 @@ await check('a zero-sized page paints nothing and never divides by zero', () => 
   const text = system.text;
   assert.equal(text.cols, 1, 'the grid stays at least one cell wide');
   assert.equal(text.rows, 1, 'and one row tall');
-  assert.equal(system.display(2).width, 1, 'the pixel buffer stays at least one pixel');
-  assert.equal(system.display(2).height, 1);
+  const gfx = /** @type {PixelDisplay} */ (system.display(2));
+  assert.equal(gfx.width, 1, 'the pixel buffer stays at least one pixel');
+  assert.equal(gfx.height, 1);
 
   // The page comes back: every layer follows and painting resumes.
   scheduler.win.innerWidth = 320;
@@ -743,8 +781,8 @@ await check('a zero-sized page paints nothing and never divides by zero', () => 
   assert.equal(canvas.height, 240);
   assert.equal(text.cols, 40);
   assert.equal(text.rows, 20);
-  assert.equal(system.display(2).width, 320);
-  assert.equal(system.display(2).height, 240);
+  assert.equal(gfx.width, 320);
+  assert.equal(gfx.height, 240);
   assert.ok(canvas.context.fills.length > 0, 'the resized page paints again');
 
   system.dispose();
@@ -760,7 +798,7 @@ await check('orientation flips and the on-screen keyboard follow the visual view
     viewport: { width: 800, height: 400 },
   });
   const system = makeSystem(scheduler);
-  const canvas = system.page.canvas;
+  const canvas = stubCanvas(system.page.canvas);
   system.start();
 
   assert.equal(system.page.width, 800);
