@@ -209,6 +209,9 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 | `tools/paces-reactivity.mjs` | Resize, zoom, zero-size, viewport checks |
 | `tools/paces-input.mjs` | Line editor checks |
 | `tools/paces-glyphs.mjs` | 256-glyph sheet stress case |
+| `tools/paces-run.mjs` | `npm run paces` and its `--browser` mode |
+| `tools/paces-browser.mjs` | Serves the visible pacing page |
+| `tools/paces-browser/` | The visible page and its scenarios |
 | `tools/make-font-atlas.mjs` | BDF → atlas descriptor and PNG |
 | `public/demo.html`, `public/demo.js` | All six modes on the published page |
 
@@ -218,4 +221,6 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 failure; it needs no browser and no dependencies. `npm run atlas -- --check`
 regenerates the atlas in memory and fails if the committed descriptor no longer
 matches the vendored BDF. `npm run site` assembles `dist/` for a local static
-server, and CI runs all three before publishing to Pages.
+server, and CI runs all three before publishing to Pages. `npm run paces -- --browser`
+serves `tools/paces-browser/` instead and opens it, so the scenarios can be watched
+as they run; Ctrl+C stops the server.
