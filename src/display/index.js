@@ -59,11 +59,23 @@ export function createDisplaySystem({
   atlas = null,
   createCanvas,
   now,
+  maxDpr,
+  frameBudget = 16,
+  warn,
 } = {}) {
   if (!win) throw new Error('createDisplaySystem needs a window');
+  if (typeof frameBudget !== 'number' || !Number.isFinite(frameBudget) || frameBudget < 0) {
+    throw new RangeError(`frameBudget must be a number of milliseconds, got ${String(frameBudget)}`);
+  }
+
+  const clock = typeof now === 'function' ? now : () => globalThis.performance.now();
+  const report =
+    typeof warn === 'function' ? warn : (message) => globalThis.console?.warn?.(message);
+  const frameStats = { lastFrameMs: 0, overBudgetFrames: 0 };
+  let lastOverBudgetWarn = -Infinity;
 
   const target = canvas ?? getOrCreateCanvas(doc);
-  const page = createPage({ canvas: target, window: win, document: doc });
+  const page = createPage({ canvas: target, window: win, document: doc, maxDpr });
 
   const manager = new DisplayManager();
   manager.registerType(displayMode.solidColor, (options) => new SolidColorDisplay(options));
@@ -100,14 +112,29 @@ export function createDisplaySystem({
   let busy = false;
 
   function render() {
+    const started = clock();
     const ctx = page.context;
     const { width, height, dpr } = page;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, width, height);
     manager.render(ctx, page);
     manager.clearDirty();
+
+    const elapsed = clock() - started;
+    frameStats.lastFrameMs = elapsed;
+    if (elapsed > frameBudget) {
+      frameStats.overBudgetFrames += 1;
+      const at = clock();
+      // One warning a second is enough to notice a slow frame without flooding.
+      if (at - lastOverBudgetWarn >= 1000) {
+        lastOverBudgetWarn = at;
+        report(`wdos display: frame took ${elapsed.toFixed(1)} ms, budget is ${frameBudget} ms`);
+      }
+    }
   }
 
   /** One unit of work: notice size changes, advance animations, draw if due. */
@@ -199,6 +226,15 @@ export function createDisplaySystem({
     get dirty() {
       return manager.dirty;
     },
+    /** Milliseconds spent in the most recent paint. */
+    get lastFrameMs() {
+      return frameStats.lastFrameMs;
+    },
+    /** How many paints have exceeded the frame budget since the system started. */
+    get overBudgetFrames() {
+      return frameStats.overBudgetFrames;
+    },
+    frameBudget,
     get running() {
       return running;
     },
