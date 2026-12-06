@@ -289,6 +289,32 @@ this layer only decides how those surfaces are composited onto the page.
       page: text, pixel, sprite, tile, solid colour and all layers together, switched
       with a toolbar, keys 1-6 or the URL hash, and linked from the console.
 
+## 12. Installed app
+
+- [x] `public/manifest.webmanifest` makes the console installable: name, relative
+      `start_url` and `scope`, `standalone`, black theme and background, and 192 px,
+      512 px and maskable 512 px icons.
+- [x] Icons are generated, not drawn by hand: `tools/make-icons.mjs` scales a 16x16
+      art grid into 2-bit indexed PNGs under a kilobyte each (`npm run icons`,
+      `npm run icons -- --check` to verify), and the paces check every PNG header.
+- [x] `public/sw.js` is the offline shell: install precaches the page, demos, display
+      modules, atlas and icons; navigations are network-first so a deploy is picked up
+      on the next load; modules and the atlas are cache-first; `activate` drops every
+      other cache and `claim()` takes over open pages.
+- [x] The cache version is derived, not bumped: `tools/shell-version.mjs`
+      (`npm run shell`) hashes every precache entry's name and bytes into `VERSION`,
+      so editing a precached file or adding one to the list moves it automatically,
+      and a stale version fails `npm run paces`.
+- [x] `tools/paces-pwa.mjs` — eight installed-app checks: the page's meta links and
+      worker registration, the manifest, the icon sizes and the generator match, the
+      precache entries, the worker's event wiring, and the derived cache version.
+- [x] Verified offline in a browser with CDP network emulation: the page was served
+      by the service worker with the network off and booted the console. The published
+      Pages assets were checked too (manifest, worker and icons, with their content
+      types).
+- [ ] The install prompt and a home-screen launch on a real device are not exercised;
+      the manifest, icons and offline shell are what the checks cover.
+
 ## Out of scope for now
 
 Sound, keyboard/mouse/gamepad input beyond text input, disk images, and the emulator
