@@ -16,6 +16,7 @@ import { deflateSync } from 'node:zlib';
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 /** '.' is the background; the rest are the console's own colours. */
+/** @type {Record<string, [number, number, number]>} */
 const COLORS = {
   '.': [0x00, 0x00, 0x00],
   c: [0x6f, 0xd3, 0xe0],
@@ -25,6 +26,7 @@ const COLORS = {
 
 /** Four colours, two bits each: the PNG palette and the index each letter uses. */
 const PALETTE = [COLORS['.'], COLORS.c, COLORS.g, COLORS.y];
+/** @type {Record<string, number>} */
 const INDEX = { '.': 0, c: 1, g: 2, y: 3 };
 
 /** The screen: a cyan frame, a green prompt chevron and an amber cursor block. */
@@ -82,12 +84,25 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
+/**
+ * CRC-32 of a PNG chunk, as the PNG spec defines it.
+ *
+ * @param {Buffer} buffer the chunk type and data.
+ * @returns {number} the unsigned 32-bit checksum.
+ */
 function crc32(buffer) {
   let value = 0xffffffff;
   for (const byte of buffer) value = CRC_TABLE[(value ^ byte) & 0xff] ^ (value >>> 8);
   return (value ^ 0xffffffff) >>> 0;
 }
 
+/**
+ * One PNG chunk: length, type, data and CRC.
+ *
+ * @param {string} type the four ASCII letters, e.g. 'IHDR'.
+ * @param {Buffer} data the chunk body.
+ * @returns {Buffer} the encoded chunk.
+ */
 function chunk(type, data) {
   const length = Buffer.alloc(4);
   length.writeUInt32BE(data.length);
@@ -101,6 +116,10 @@ function chunk(type, data) {
  * A 2-bit indexed PNG with no filtering: four palette entries, four pixels a
  * byte, most significant first. Flat art like this compresses to under a
  * kilobyte even at 512 px.
+ *
+ * @param {number} size the image is size x size pixels.
+ * @param {Uint8Array} indices one palette index per pixel, row-major.
+ * @returns {Buffer} the complete PNG file.
  */
 function png(size, indices) {
   const header = Buffer.alloc(13);
@@ -135,7 +154,13 @@ function png(size, indices) {
   ]);
 }
 
-/** Scale the 16x16 grid to `size` pixels, nearest neighbour, as palette indices. */
+/**
+ * Scale the 16x16 grid to `size` pixels, nearest neighbour, as palette indices.
+ *
+ * @param {string[]} art 16 rows of 16 palette letters.
+ * @param {number} size the output is size x size pixels.
+ * @returns {Buffer} the encoded PNG.
+ */
 function rasterize(art, size) {
   const grid = art.length;
   const indices = new Uint8Array(size * size);
@@ -150,7 +175,11 @@ function rasterize(art, size) {
   return png(size, indices);
 }
 
-/** Every icon the manifest declares: its site path, its size and its bytes. */
+/**
+ * Every icon the manifest declares: its site path, its size and its bytes.
+ *
+ * @returns {{ path: string, size: number, data: Buffer }[]} one entry per icon, paths relative to public/.
+ */
 export function iconFiles() {
   return [
     { path: 'icons/icon-192.png', size: 192, data: rasterize(SCREEN, 192) },
@@ -159,6 +188,11 @@ export function iconFiles() {
   ];
 }
 
+/**
+ * Write the icons, or with `--check` compare the committed ones without writing.
+ *
+ * @returns {Promise<void>}
+ */
 async function main() {
   const files = iconFiles();
 
