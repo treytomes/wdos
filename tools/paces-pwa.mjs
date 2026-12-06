@@ -1,0 +1,172 @@
+/**
+ * Installed-app paces: the manifest, the icons and the offline shell.
+ *
+ * Nothing here needs a browser. It reads what the site ships and checks the
+ * parts that fail silently: a manifest that is not installable, an icon that is
+ * not the size it claims, a precache list naming a file that no longer exists,
+ * and a page that never points at the manifest.
+ *
+ * Run by `npm run paces`, after the tile checks.
+ */
+
+import assert from 'node:assert/strict';
+
+import { access, readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { iconFiles } from './make-icons.mjs';
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const PUBLIC = join(ROOT, 'public');
+
+const results = [];
+
+async function check(name, fn) {
+  try {
+    await fn();
+    results.push({ name, status: 'ok' });
+  } catch (error) {
+    results.push({ name, status: 'fail', error });
+  }
+}
+
+const read = (path) => readFile(join(ROOT, path), 'utf8');
+
+/** Read the PNG header: the signature and the size the file actually has. */
+function pngSize(bytes) {
+  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  assert.deepEqual(
+    [...bytes.subarray(0, 8)],
+    signature,
+    'the file starts with the PNG signature',
+  );
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+}
+
+/** Where a './x' precache entry lives in the repository. */
+function repositoryPath(entry) {
+  assert.ok(entry.startsWith('./'), `${entry} is a relative site path`);
+  const relative = entry.slice(2);
+  if (relative === '' || relative === 'index.html') return 'public/index.html';
+  if (relative.startsWith('src/') || relative.startsWith('assets/')) return relative;
+  return join('public', relative);
+}
+
+/* ---------------------------------------------------------------- the page */
+
+await check('page / the console declares the manifest and a theme colour', async () => {
+  const html = await read('public/index.html');
+  assert.match(html, /<link rel="manifest" href="manifest\.webmanifest" \/>/, 'the manifest is linked');
+  assert.match(html, /<meta name="theme-color" content="#000000" \/>/, 'the theme colour is set');
+  assert.match(html, /<link rel="apple-touch-icon" href="icons\/icon-192\.png" \/>/, 'iOS gets an icon');
+  assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes" \/>/, 'iOS opens it standalone');
+});
+
+await check('page / the console registers the offline shell', async () => {
+  const script = await read('public/app.js');
+  assert.match(script, /navigator\.serviceWorker\.register\('sw\.js'/, 'sw.js is registered');
+  assert.match(script, /isSecureContext/, 'registration is limited to secure origins');
+  assert.match(script, /\.catch\(/, 'a failed registration does not crash the console');
+});
+
+/* ------------------------------------------------------------ the manifest */
+
+let manifest = null;
+
+await check('manifest / the web app manifest is installable', async () => {
+  manifest = JSON.parse(await read('public/manifest.webmanifest'));
+
+  assert.equal(manifest.name, 'wdos');
+  assert.equal(manifest.short_name, 'wdos');
+  assert.ok(manifest.description?.length > 0, 'a description is present');
+  assert.equal(manifest.start_url, './', 'start_url is relative to the manifest');
+  assert.equal(manifest.scope, './', 'scope covers the whole app');
+  assert.equal(manifest.display, 'standalone', 'it opens without browser chrome');
+  assert.equal(manifest.theme_color, '#000000');
+  assert.equal(manifest.background_color, '#000000');
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length > 0, 'icons are declared');
+});
+
+await check('manifest / every declared icon is a PNG of the size it claims', async () => {
+  assert.ok(manifest, 'the manifest parsed');
+
+  for (const icon of manifest.icons) {
+    assert.equal(icon.type, 'image/png', `${icon.src} is a PNG`);
+    const match = /^(\d+)x(\d+)$/.exec(icon.sizes);
+    assert.ok(match, `${icon.src} declares a WxH size`);
+
+    const bytes = await readFile(join(PUBLIC, icon.src));
+    const actual = pngSize(bytes);
+    assert.equal(actual.width, Number(match[1]), `${icon.src} is ${match[1]} px wide`);
+    assert.equal(actual.height, Number(match[2]), `${icon.src} is ${match[2]} px tall`);
+  }
+
+  const sizes = manifest.icons.map((icon) => icon.sizes);
+  assert.ok(sizes.includes('192x192'), 'the 192 px icon installers want is there');
+  assert.ok(sizes.includes('512x512'), 'the 512 px icon installers want is there');
+  assert.ok(
+    manifest.icons.some((icon) => icon.purpose === 'maskable'),
+    'a maskable icon is declared',
+  );
+});
+
+await check('icons / the committed PNGs match the icon generator', async () => {
+  for (const file of iconFiles()) {
+    const committed = await readFile(join(PUBLIC, file.path)).catch(() => null);
+    assert.ok(committed, `public/${file.path} exists`);
+    assert.ok(committed.equals(file.data), `public/${file.path} is what npm run icons writes`);
+  }
+});
+
+/* -------------------------------------------------------- the service worker */
+
+await check('service worker / the shell precaches files that exist', async () => {
+  const script = await read('public/sw.js');
+  const list = /const PRECACHE = \[([\s\S]*?)\];/.exec(script);
+  assert.ok(list, 'the precache list is there');
+
+  const entries = [...list[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  assert.ok(entries.length >= 10, `the shell names ${entries.length} files`);
+  assert.ok(entries.includes('./'), 'the start url is precached');
+  assert.ok(
+    entries.some((entry) => entry === './assets/fonts/cp437-8x12.atlas.png'),
+    'the glyph atlas is precached, so the console starts offline',
+  );
+
+  for (const entry of entries) {
+    const path = repositoryPath(entry);
+    await access(join(ROOT, path)).catch(() => {
+      assert.fail(`the precache entry ${entry} has no file at ${path}`);
+    });
+  }
+});
+
+await check('service worker / install, activate and fetch are wired', async () => {
+  const script = await read('public/sw.js');
+  assert.match(script, /const VERSION = '[^']+';/, 'the cache has a version');
+  assert.match(script, /addEventListener\('install'/, 'install precaches the shell');
+  assert.match(script, /addEventListener\('activate'/, 'activate drops old caches');
+  assert.match(script, /addEventListener\('fetch'/, 'fetch answers requests');
+  assert.match(script, /self\.skipWaiting\(\)/, 'a new shell takes over at once');
+  assert.match(script, /self\.clients\.claim\(\)/, 'open pages are claimed');
+  assert.match(script, /request\.mode === 'navigate'/, 'navigations take the network first');
+  assert.match(script, /url\.origin !== self\.location\.origin/, 'cross-origin requests are left alone');
+});
+
+/* ------------------------------------------------------------------ report */
+
+const failed = results.filter((result) => result.status === 'fail');
+
+console.log('\ninstalled app');
+for (const result of results) {
+  const label = result.status === 'ok' ? 'ok  ' : 'FAIL';
+  console.log(`  ${label} ${result.name}`);
+  if (result.error) {
+    console.log(`       ${result.error.message.split('\n').join('\n       ')}`);
+  }
+}
+
+console.log(`\n${results.length - failed.length} installed-app checks passed, ${failed.length} failed`);
+
+if (failed.length > 0) process.exitCode = 1;
