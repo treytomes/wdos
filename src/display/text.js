@@ -31,6 +31,9 @@ const LAST_GLYPH = 0xff;
 /** Half-period of the cursor blink, in milliseconds. */
 const BLINK_MS = 500;
 
+/** How many accepted lines the line editor remembers before the oldest goes. */
+const HISTORY_LIMIT = 64;
+
 /**
  * A canvas for the tinted copies of the atlas: a DOM canvas when there is a
  * document, an OffscreenCanvas where that is all the environment has.
@@ -102,6 +105,9 @@ function glyphCode(char) {
  * @property {boolean} wasVisible cursor visibility to restore when the input ends
  * @property {((event: KeyboardEvent) => void)|null} listener keydown handler
  * @property {((line: string|null) => void)|null} resolve settles the returned promise
+ * @property {number} history which accepted line is recalled, or -1 for the one
+ *   being typed; 0 is the newest
+ * @property {string} draft the line being typed, kept while history is recalled
  */
 
 /**
@@ -144,20 +150,28 @@ export class TextDisplay extends Display {
    *   canvas factory for the tinted atlas copies
    * @param {() => number} [options.now] clock for the cursor blink, in milliseconds
    * @param {Window|null} [options.window=null] window `input()` listens on by default
+   * @param {number} [options.historyLimit=64] accepted lines the line editor remembers
    */
   constructor({
     atlas = null,
     createCanvas = defaultCreateCanvas,
     now = () => performance.now(),
     window: win = null,
+    historyLimit = HISTORY_LIMIT,
     ...options
   } = {}) {
     super(options);
+    if (!Number.isInteger(historyLimit) || historyLimit < 1) {
+      throw new TypeError('historyLimit must be a whole number of lines, at least one');
+    }
     this._atlas = atlas;
     this._createCanvas = createCanvas;
     this._now = now;
     this._window = win;
     this._input = null;
+    /** @type {string[]} */
+    this._history = [];
+    this._historyLimit = historyLimit;
     this._cols = COLUMN_COUNT;
     this._rows = ROW_COUNT;
     this._backingCols = 0;
@@ -384,10 +398,37 @@ export class TextDisplay extends Display {
   }
 
   /**
+   * The lines the editor accepted, oldest first. A copy: history is recalled with
+   * Up and Down, not edited from outside.
+   *
+   * @returns {string[]} the remembered lines, up to `historyLimit` of them
+   */
+  get history() {
+    return [...this._history];
+  }
+
+  /**
+   * Remember an accepted line, dropping the oldest once the ring is full.
+   *
+   * An empty line is not a command, and repeating the last line does not add a
+   * second copy of it: both keep Up useful instead of padding the ring.
+   *
+   * @param {string} line the line Enter accepted
+   * @returns {void}
+   */
+  _remember(line) {
+    if (line === '' || this._history[this._history.length - 1] === line) return;
+    this._history.push(line);
+    if (this._history.length > this._historyLimit) this._history.shift();
+  }
+
+  /**
    * Read one line at the cursor, echoing it into the grid.
    *
    * Printable keys insert at the cursor; Backspace, Delete, Left, Right, Home
-   * and End edit and move it. Enter resolves with the line, Escape resolves
+   * and End edit and move it. Up and Down walk the lines this display already
+   * accepted — newest first, keeping the half-typed line as a draft and putting
+   * it back when the walk returns past the newest. Enter resolves with the line, Escape resolves
    * with null; both leave the typed line on screen and move to the next row,
    * scrolling at the bottom. The line wraps at the right edge and stops at the
    * bottom-right cell instead of scrolling the page mid-edit.
@@ -442,6 +483,8 @@ export class TextDisplay extends Display {
       wasVisible: this._cursorVisible,
       listener: null,
       resolve: null,
+      history: -1,
+      draft: '',
     };
 
     this._input = state;
@@ -874,6 +917,7 @@ export class TextDisplay extends Display {
     switch (key) {
       case 'Enter':
         event.preventDefault?.();
+        this._remember(state.text.join(''));
         this._finishInput(state, state.text.join(''));
         return;
       case 'Escape':
@@ -917,6 +961,12 @@ export class TextDisplay extends Display {
           changed = true;
         }
         break;
+      case 'ArrowUp':
+        changed = this._recall(state, 1);
+        break;
+      case 'ArrowDown':
+        changed = this._recall(state, -1);
+        break;
       default:
         if (isInputChar(key)) {
           if (state.text.length < state.limit) {
@@ -932,6 +982,34 @@ export class TextDisplay extends Display {
 
     if (handled) event.preventDefault?.();
     if (changed) this._drawInput(state);
+  }
+
+  /**
+   * Walk the history by one step and put the line it finds in the editor.
+   *
+   * Index -1 is the line being typed: stepping up from it saves that line as the
+   * draft and shows the newest remembered one, and stepping down past the newest
+   * puts the draft back. Recalling never changes the ring — a recalled line is a
+   * copy, edited or not, until Enter accepts it as a new line.
+   *
+   * @param {InputState} state the open line editor
+   * @param {number} step 1 for older, -1 for newer
+   * @returns {boolean} whether the line changed
+   */
+  _recall(state, step) {
+    const size = this._history.length;
+    if (size === 0) return false;
+
+    const next = state.history + step;
+    if (next < -1 || next >= size) return false;
+    if (state.history === -1) state.draft = state.text.join('').slice(0, state.limit);
+
+    const line = next === -1 ? state.draft : (this._history[size - 1 - next] ?? '');
+    const chars = [...line].filter(isInputChar).slice(0, state.limit);
+    state.text = chars;
+    state.cursor = chars.length;
+    state.history = next;
+    return true;
   }
 
   /**

@@ -173,6 +173,19 @@ prints `error: /etc/init.lisp: not-found` once and boots anyway. The kernel's ow
 `cd`/`dir` are the fallback reference now, not the prompt. `tools/paces-lisp.mjs`
 holds the boot group.
 
+## History at the prompt
+
+`TextDisplay.input` remembers what it accepted. The layer keeps a ring of the
+last `historyLimit` lines (64 by default, and validated), Up walks it from the
+newest, and Down walks back — with the half-typed line held as a draft while a
+recalled line is in the editor and put back when the walk passes the newest.
+Accepting a line remembers it unless it is empty or repeats the one before, so Up
+stays useful; a recalled line is a copy, and editing it and pressing Enter adds a
+new line instead of changing the old one. Escape, a resize and an empty Enter
+remember nothing. `history` reads the ring out for a pace, and the REPL gets the
+feature for free because the console keeps one text layer for every prompt.
+`tools/paces-input.mjs` holds the five checks.
+
 ## The site and the installed app
 
 The console is published: `.github/workflows/pages.yml` verifies the atlas against

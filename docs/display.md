@@ -62,7 +62,11 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
   arrow/Home/End keys edit, Enter resolves with the line and Escape resolves
   with `null`. The line wraps at the right edge and stops at the last cell
   instead of scrolling mid-edit; a `mask` character hides the typed text, and
-  the typed line is left on screen.
+  the typed line is left on screen. Up and Down recall the lines the layer
+  already accepted — a ring of `historyLimit` (64 by default), newest first —
+  and the half-typed line is kept as a draft while one is recalled and put back
+  when the walk returns past the newest. Accepting a line remembers it unless it
+  is empty or repeats the last one; `history` reads the ring out.
 - **Pixel.** A page-sized RGBA buffer with `setPixel`, `pixel`, `drawLine`,
   `drawRect`, `fillRect`, `drawPoly`, `fillPoly`, `drawEllipse`, `fillEllipse`,
   `drawImage`, `clear(w, h)` and `scrollX`/`scrollY`. Primitives clip to the
@@ -225,7 +229,7 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 
 ## Checking it
 
-`npm run paces` runs the eight headless pacing modules and exits non-zero on any
+`npm run paces` runs every headless pacing module and exits non-zero on any
 failure; it needs no browser and no dependencies. `npm run atlas -- --check`
 regenerates the atlas in memory and fails if the committed descriptor no longer
 matches the vendored sheet. `npm run site` assembles `dist/` for a local static

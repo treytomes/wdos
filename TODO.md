@@ -203,10 +203,11 @@ plane out again on a resize instead of replaying the boot over the session.
 
 ### A4. History at the prompt
 
-- [ ] Arrow Up/Down recall in `TextDisplay.input`: a ring of accepted lines and a
-      saved draft of the line being edited. This is new code — the editor has
-      Backspace, Delete, arrows, Home and End, and no history at all, so nothing
-      here is a reuse. Paces in `tools/paces-input.mjs`.
+- [x] Arrow Up/Down recall in `TextDisplay.input`: a ring of accepted lines and a
+      saved draft of the line being edited. New code — the editor had Backspace,
+      Delete, arrows, Home and End, and no history — with `historyLimit` (64 by
+      default, validated), a `history` getter, and the ring skipping empty lines
+      and consecutive repeats. Paces in `tools/paces-input.mjs`.
 
 ---
 

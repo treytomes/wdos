@@ -389,6 +389,136 @@ await check('input validates its options and ends on resize or detach', async ()
   assert.equal(keyboard.keydownCount(), 0);
 });
 
+/* ----------------------------------------------------------------- history */
+
+/**
+ * The text one row holds, trailing blanks trimmed.
+ *
+ * @param {TextDisplay} text the layer to read
+ * @param {number} row which row
+ * @returns {string} that row's text
+ */
+function rowText(text, row) {
+  let line = '';
+  for (let column = 0; column < text.cols; column += 1) line += text.cell(column, row);
+  return line.replace(/ +$/u, '');
+}
+
+/**
+ * Type a line into a fresh editor and accept it with Enter.
+ *
+ * @param {TextDisplay} text the layer holding the editor
+ * @param {FakeKeyboard} keyboard the keyboard the editor listens on
+ * @param {string} line what to type
+ * @returns {Promise<void>} resolves once the line is accepted
+ */
+async function accept(text, keyboard, line) {
+  const pending = text.input();
+  for (const key of line) keyboard.key(key);
+  keyboard.key('Enter');
+  assert.equal(await pending, line);
+}
+
+await check('Up recalls accepted lines newest first, and Down walks back down', async () => {
+  const keyboard = makeKeyboard();
+  const text = makeText(keyboard);
+
+  await accept(text, keyboard, 'first');
+  await accept(text, keyboard, 'second');
+  assert.deepEqual(text.history, ['first', 'second'], 'accepted lines are remembered in order');
+
+  const pending = text.input({ prompt: '> ' });
+  assert.equal(rowText(text, 2), '>');
+
+  keyboard.key('ArrowUp');
+  assert.equal(rowText(text, 2), '> second', 'Up shows the newest line');
+  assert.equal(text.column, 8, 'with the cursor at its end');
+
+  keyboard.key('ArrowUp');
+  assert.equal(rowText(text, 2), '> first');
+  keyboard.key('ArrowUp');
+  assert.equal(rowText(text, 2), '> first', 'the oldest line is where Up stops');
+
+  keyboard.key('ArrowDown');
+  assert.equal(rowText(text, 2), '> second');
+  keyboard.key('ArrowDown');
+  assert.equal(rowText(text, 2), '>', 'past the newest line is the empty draft');
+  keyboard.key('ArrowDown');
+  assert.equal(rowText(text, 2), '>');
+
+  keyboard.key('Enter');
+  assert.equal(await pending, '');
+  assert.deepEqual(text.history, ['first', 'second'], 'an empty line is not remembered');
+});
+
+await check('the half-typed line is kept as a draft and put back', async () => {
+  const keyboard = makeKeyboard();
+  const text = makeText(keyboard);
+  await accept(text, keyboard, 'saved');
+
+  const pending = text.input({ prompt: '$ ' });
+  for (const key of 'hal') keyboard.key(key);
+  assert.equal(rowText(text, 1), '$ hal');
+
+  keyboard.key('ArrowUp');
+  assert.equal(rowText(text, 1), '$ saved', 'Up shows the remembered line');
+  keyboard.key('ArrowUp');
+  assert.equal(rowText(text, 1), '$ saved', 'one line remembered so far is where it stops');
+
+  keyboard.key('ArrowDown');
+  assert.equal(rowText(text, 1), '$ hal', 'the draft comes back as it was');
+  assert.equal(text.column, 5, 'with the cursor at its end');
+
+  keyboard.key('ArrowUp');
+  keyboard.key('Backspace');
+  assert.equal(rowText(text, 1), '$ save', 'a recalled line can be edited');
+  keyboard.key('Enter');
+  assert.equal(await pending, 'save');
+  assert.deepEqual(
+    text.history,
+    ['saved', 'save'],
+    'and is accepted as a new line, leaving the one it came from',
+  );
+});
+
+await check('a repeated line is remembered once, and the ring forgets the oldest', async () => {
+  const keyboard = makeKeyboard();
+  const text = new TextDisplay({ atlas: ATLAS, window: asWindow(keyboard), historyLimit: 2 });
+  text.layout(pageOf(400, 120));
+
+  for (const line of ['a', 'b', 'c']) await accept(text, keyboard, line);
+  assert.deepEqual(text.history, ['b', 'c'], 'the oldest line falls off the ring');
+
+  await accept(text, keyboard, 'c');
+  assert.deepEqual(text.history, ['b', 'c'], 'and the newest is not stored twice');
+});
+
+await check('a cancelled line is not remembered', async () => {
+  const keyboard = makeKeyboard();
+  const text = makeText(keyboard);
+  await accept(text, keyboard, 'kept');
+
+  const first = text.input();
+  for (const key of 'gone') keyboard.key(key);
+  keyboard.key('Escape');
+  assert.equal(await first, null);
+
+  const row = text.row;
+  const second = text.input({ prompt: '> ' });
+  keyboard.key('ArrowUp');
+  assert.equal(rowText(text, row), '> kept', 'Up reaches the accepted line, not the cancelled one');
+  keyboard.key('Enter');
+  assert.equal(await second, 'kept');
+});
+
+await check('a display validates its history limit and starts empty', () => {
+  assert.throws(() => new TextDisplay({ atlas: ATLAS, historyLimit: 0 }), /historyLimit/u);
+  assert.throws(() => new TextDisplay({ atlas: ATLAS, historyLimit: 2.5 }), /historyLimit/u);
+
+  const text = new TextDisplay({ atlas: ATLAS, historyLimit: 3 });
+  assert.deepEqual(text.history, [], 'a new display remembers nothing');
+});
+
 /* ----------------------------------------------------------------- report */
 
 const failed = results.filter((result) => result.status === 'fail');
