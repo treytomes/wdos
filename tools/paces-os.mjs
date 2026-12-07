@@ -17,6 +17,7 @@ import { TextDisplay } from '../src/display/index.js';
 import { color } from '../src/display/color.js';
 import { SANITY, SANITY_KERNEL } from '../src/core/sanity.js';
 import { TextScreen } from '../src/core/screen.js';
+import { LispSession } from '../src/lisp/index.js';
 import {
   ABI_VERSION,
   Host,
@@ -531,6 +532,63 @@ await check("a resize keeps the shell's session: the path survives it", async ()
 
   assert.ok(readRow(input.text, 0).startsWith('wdos shell'), 'the shell screen is re-laid, not replayed');
   assert.equal(readRow(input.text, 25), `/dev>${CURSOR}`, 'and the prompt kept the path it was in');
+});
+
+await check('the compiled shell runs the ported evaluator at a Lisp prompt', async () => {
+  const clock = { at: 0 };
+  const input = makeInputConsole();
+  const machine = bootCompiled(input, clock);
+
+  /**
+   * Type one line at whatever prompt is open, and let the machine answer it.
+   *
+   * @param {string} line the text to type
+   * @returns {Promise<void>} resolves once the kernel has ticked on it
+   */
+  const type = async (line) => {
+    machine.tick();
+    for (const key of line) input.keyboard.key(key);
+    input.keyboard.key('Enter');
+    await Promise.resolve();
+    machine.tick();
+  };
+
+  await type('lisp');
+  assert.equal(readRow(input.text, 0), 'wdos lisp 0.1.0', 'the prompt announces itself');
+  assert.equal(readRow(input.text, 1), '>', 'and waits at its own prompt');
+
+  const lines = [
+    '(define (cube n) (* n n n))',
+    '(cube 3)',
+    '(display "hi")',
+    '(car (list))',
+    '(* 1e308 10)',
+    '(undefined)',
+    '(+ 1 2) (+ 3 4)',
+  ];
+  for (const line of lines) await type(line);
+
+  // The prototype's own session answers the same lines, so the screen is checked
+  // against what the JavaScript REPL would have printed rather than a copy of it.
+  const session = new LispSession();
+  /** @type {string[]} */
+  const expected = ['wdos lisp 0.1.0'];
+  for (const line of lines) {
+    expected.push(`> ${line}`);
+    const result = session.evaluate(line);
+    for (const printed of result.lines) expected.push(printed.text);
+    if (result.error !== null) expected.push(`error: ${result.error}`);
+  }
+  expected.push('>');
+
+  for (let row = 0; row < expected.length; row += 1) {
+    assert.equal(readRow(input.text, row), expected[row], `row ${row} of the session`);
+  }
+  assert.equal(readRow(input.text, 3), '27', 'a definition made on one line is a name on the next');
+  assert.equal(readRow(input.text, 9), '+inf.0', 'and a real with no finite form prints as one');
+
+  await type('exit');
+  assert.ok(readRow(input.text, 0).startsWith('wdos shell'), 'exit hands the console back to the shell');
 });
 
 await check('the two kernels paint the same screen, step for step', async () => {

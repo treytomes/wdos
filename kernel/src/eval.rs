@@ -49,9 +49,10 @@
 use core::ptr::{addr_of, addr_of_mut};
 
 use crate::reader::{
-    clear_stdout, decode_point, encode_point, failure_text, integer_of, real_of, set_failure_length,
-    set_stdout_length, stdout_base, stdout_length, Arena, Reader, Slot, Target, Writer, BOOL, CHAR,
-    CONS, EMPTY_SLOT, ERR_FULL, INPUT_CAPACITY, INT, NIL, REAL, SYMBOL, TEXT,
+    clear_stdout, decode_point, encode_point, failure_base, failure_text, integer_of, real_of,
+    set_failure_length, set_stdout_length, stdout_base, stdout_bytes, stdout_length, Arena, Reader,
+    Slot, Target, Writer, BOOL, CHAR, CONS, EMPTY_SLOT, ERR_FULL, INPUT_CAPACITY, INT, NIL, REAL,
+    SYMBOL, TEXT,
 };
 
 /// The tag a procedure's slot carries.
@@ -450,6 +451,22 @@ impl Machine {
             used_bindings: 0,
             steps: 0,
         }
+    }
+
+    /// @param frames how many frames a session has already made
+    /// @param bindings how many bindings it has already made
+    /// @returns the machine the last line left behind
+    fn resume(frames: u32, bindings: u32) -> Self {
+        Machine {
+            used_frames: frames,
+            used_bindings: bindings,
+            steps: 0,
+        }
+    }
+
+    /// @returns the two counters, so a session can pick up where it stopped
+    fn counters(&self) -> (u32, u32) {
+        (self.used_frames, self.used_bindings)
     }
 
     /// Spend one step of the form's budget.
@@ -2333,6 +2350,209 @@ pub extern "C" fn wdos_eval(length: u32) -> i32 {
     }
 
     writer.at() as i32
+}
+
+/// What a session keeps between lines: how much of the arena and the machine it
+/// has spent, and the frame its definitions live in.
+///
+/// A call of `wdos_eval` starts from nothing, because a parity check wants a fresh
+/// program every time; a prompt wants the opposite, so `wdos_repl` resumes these
+/// counters instead. The tables behind them are static, so resuming a counter is
+/// all it takes to find the definitions still there.
+struct Session {
+    started: bool,
+    texts: u32,
+    slots: u32,
+    frames: u32,
+    bindings: u32,
+    root: u32,
+}
+
+static mut SESSION: Session = Session {
+    started: false,
+    texts: 0,
+    slots: 0,
+    frames: 0,
+    bindings: 0,
+    root: 0,
+};
+
+/// @returns the session, borrowed for the length of one call
+fn session() -> &'static mut Session {
+    unsafe { &mut *addr_of_mut!(SESSION) }
+}
+
+/// Forget every definition, as a prompt that has just opened has none.
+#[no_mangle]
+pub extern "C" fn wdos_session_reset() {
+    let current = session();
+    current.started = false;
+    current.texts = 0;
+    current.slots = 0;
+    current.frames = 0;
+    current.bindings = 0;
+    current.root = 0;
+}
+
+/// The forms a prompt stays quiet about: their value is the empty list, and a
+/// line of `()` after each definition would bury the session. The prototype's
+/// REPL keeps the same list.
+const QUIET_NAMES: [&[u8]; 7] = [
+    b"define",
+    b"set!",
+    b"display",
+    b"write",
+    b"newline",
+    b"for-each",
+    b"pwd",
+];
+
+/// @param arena where the form lives
+/// @param form the form about to be evaluated
+/// @returns the name of the form's head when it is a symbol, or `None`
+fn head_name(arena: &Arena, form: u32) -> Option<&'static [u8]> {
+    let slot = arena.get(form).ok()?;
+    if slot.tag != CONS {
+        return None;
+    }
+    let head = arena.get(slot.head).ok()?;
+    if head.tag != SYMBOL {
+        return None;
+    }
+    arena.bytes_of(head).ok()
+}
+
+/// @param name the form's head, when it was a symbol
+/// @param arena where the value lives
+/// @param value what the form evaluated to
+/// @returns whether a prompt should print nothing about the form
+fn quiet(name: Option<&[u8]>, arena: &Arena, value: u32) -> bool {
+    let Some(name) = name else {
+        return false;
+    };
+    match arena.get(value) {
+        Ok(slot) if slot.tag == NIL => QUIET_NAMES.iter().any(|quiet| *quiet == name),
+        _ => false,
+    }
+}
+
+/// Move what one form printed into the transcript, a line each, and empty the
+/// buffer so the next form starts with a clean screen. An empty line a program
+/// printed on purpose stays: only the newline that ended the last line goes.
+///
+/// @param writer the transcript being built
+/// @returns `Ok`, or `ERR_FULL` when the transcript no longer fits
+fn flush_lines(writer: &mut Writer) -> Result<(), i32> {
+    let bytes = stdout_bytes();
+    let mut start = 0usize;
+    let mut at = 0usize;
+    while at < bytes.len() {
+        if bytes[at] == b'\n' {
+            writer.text(&bytes[start..at])?;
+            writer.put(b'\n')?;
+            start = at + 1;
+        }
+        at += 1;
+    }
+    clear_stdout();
+    Ok(())
+}
+
+/// Remember what a line spent, so the next one starts where this one stopped.
+///
+/// @param current the session to record
+/// @param arena where the line built values
+/// @param machine where the line made frames and bindings
+fn keep(current: &mut Session, arena: &Arena, machine: &Machine) {
+    let (texts, slots) = arena.counters();
+    let (frames, bindings) = machine.counters();
+    current.texts = texts;
+    current.slots = slots;
+    current.frames = frames;
+    current.bindings = bindings;
+}
+
+/// Read and evaluate one line in the session's environment, answering the lines
+/// a prompt prints: what each form displayed, then the value it produced, and
+/// nothing at all for a definition.
+///
+/// A failure stops the line where it happened, keeping the lines the forms
+/// before it produced, and leaves its words in the failure buffer.
+///
+/// @param length how many bytes of `INPUT` hold the line
+/// @returns how many bytes of transcript `wdos_out` holds, or an error code
+#[no_mangle]
+pub extern "C" fn wdos_repl(length: u32) -> i32 {
+    if length as usize > INPUT_CAPACITY {
+        return ERR_FULL;
+    }
+
+    let current = session();
+    let mut arena = Arena::resume(current.texts, current.slots);
+    let mut machine = Machine::resume(current.frames, current.bindings);
+    let mut reader = Reader::open(length as usize);
+    let mut writer = Writer::new();
+    clear_stdout();
+
+    // The environment is built once per session: its primitive bindings are what
+    // a definition is added to, so rebuilding it would forget them all.
+    let frame = if current.started {
+        current.root
+    } else {
+        match machine.root(&mut arena) {
+            Ok(frame) => {
+                current.root = frame;
+                current.started = true;
+                frame
+            }
+            Err(code) => return code,
+        }
+    };
+
+    while !reader.at_end() {
+        let form = match reader.form(&mut arena) {
+            Ok(form) => form,
+            Err(code) => {
+                keep(current, &arena, &machine);
+                return code;
+            }
+        };
+        let name = head_name(&arena, form);
+        clear_stdout();
+
+        let value = match machine.eval(&mut arena, form, frame, 0) {
+            Ok(value) => value,
+            Err(code) => {
+                let _ = flush_lines(&mut writer);
+                keep(current, &arena, &machine);
+                return code;
+            }
+        };
+        if let Err(code) = flush_lines(&mut writer) {
+            return code;
+        }
+        if !quiet(name, &arena, value) {
+            if let Err(code) = machine.print(&mut writer, &arena, value) {
+                return code;
+            }
+            let _ = writer.put(b'\n');
+        }
+    }
+
+    keep(current, &arena, &machine);
+    writer.at() as i32
+}
+
+/// Where a prompt reads the words of the last failure.
+#[no_mangle]
+pub extern "C" fn wdos_failure() -> u32 {
+    failure_base()
+}
+
+/// @returns how many bytes of failure message `wdos_failure` holds
+#[no_mangle]
+pub extern "C" fn wdos_failure_length() -> u32 {
+    failure_text().len() as u32
 }
 
 /// Where a host reads what the program printed.

@@ -7,7 +7,12 @@
 //!
 //! The five-step run `src/core/sanity.js` still boots into is the `sanity`
 //! command here, and the parity paces drive it through both kernels: the demo is
-//! a program, not a boot path. A grid change re-lays the plane and carries on —
+//! a program, not a boot path.
+//!
+//! `lisp` hands the console to the Lisp prompt: the shell blanks it, prints the
+//! prompt's banner and reads a line at a time, and every line goes through
+//! `eval::wdos_repl`, which is the ported evaluator over a session that keeps its
+//! definitions from line to line. `exit` comes back to the shell. A grid change re-lays the plane and carries on —
 //! the path, the typed line and a running demo all survive it — which is why
 //! `tick` never calls `start` again.
 //!
@@ -76,10 +81,16 @@ const FRAME_TOP: u32 = 4;
 /// How many steps the demo has before it leaves its prompt on screen.
 const STEP_COUNT: u32 = 5;
 
-/// What the machine is doing between ticks: waiting at the prompt, or painting
-/// the five-step demo the `sanity` command started.
+/// What the machine is doing between ticks: waiting at the prompt, painting the
+/// five-step demo the `sanity` command started, or reading Lisp.
 const MODE_PROMPT: u32 = 0;
 const MODE_SANITY: u32 = 1;
+const MODE_LISP: u32 = 2;
+
+/// The Lisp prompt's banner and the line it waits at, cell for cell what
+/// `src/core/repl.js` prints so a screen can be compared with it.
+const REPL_BANNER: &[u8] = b"wdos lisp 0.1.0\n";
+const LISP_PROMPT: &[u8] = b"> ";
 
 /// Attribute bytes: low nibble foreground, high nibble background.
 const ATTR_BANNER: u8 = 0x1f;
@@ -780,7 +791,10 @@ fn run_line(length: u32) -> bool {
     }
     let args = &text[arg_start..last];
 
-    if name_len == 2 && name[0] == b'C' && name[1] == b'D' {
+    if name_len == 4 && name[..4] == *b"LISP" {
+        start_lisp();
+        return true;
+    } else if name_len == 2 && name[0] == b'C' && name[1] == b'D' {
         change_directory(args);
     } else if name_len == 3 && name[0] == b'D' && name[1] == b'I' && name[2] == b'R' {
         list_directory();
@@ -791,6 +805,119 @@ fn run_line(length: u32) -> bool {
         output(b"Bad command or file name");
     }
     false
+}
+
+/// Hand the console to the Lisp prompt: blank it, forget the last session's
+/// definitions, print the banner and ask for the first line.
+fn start_lisp() {
+    ask(SYSCALL_CLEAR, 0, 0, 0);
+    crate::eval::wdos_session_reset();
+    write_cells(REPL_BANNER);
+    write_cells(LISP_PROMPT);
+
+    let current = state();
+    current.mode = MODE_LISP;
+    current.printed = true;
+}
+
+/// Wait for a line at the Lisp prompt: evaluate it, print what it produced, and
+/// ask again. A failed form prints its message and the prompt returns, so a typo
+/// costs a line and never the session.
+fn lisp_tick() -> i32 {
+    let line = state().line;
+    let count = ask(SYSCALL_READ_LINE, line as i32, LINE_CAPACITY as i32, CARET_ORIGIN);
+    if count == 0 || count == READ_LINE_UNAVAILABLE {
+        // Still typing, or a console with no line editor: paint nothing, or the
+        // editor's echoed line would be erased by the repaint.
+        return 0;
+    }
+    if count > 0 {
+        eval_line(count as u32);
+        write_cells(LISP_PROMPT);
+        return 1;
+    }
+
+    // Escape, or Enter on nothing: the prompt already on screen is the one we
+    // want, so it is rewritten from column 0 rather than appended.
+    write_cells(b"\r> ");
+    1
+}
+
+/// Evaluate one typed line in the session and print the lines it produced.
+///
+/// `exit` is the one word the compiled prompt knows that the prototype's machine
+/// does not: it hands the console back to the shell. A Lisp program never reads
+/// it as a symbol, because the prompt answers it first.
+///
+/// @param length how many bytes the typed line occupies
+fn eval_line(length: u32) {
+    let start = state().line;
+    let capacity = crate::reader::INPUT_CAPACITY as u32;
+    let mut size = 0u32;
+    while size < length && size < capacity {
+        write_byte(crate::wdos_in() + size, read_byte(start + size));
+        size += 1;
+    }
+
+    let mut first = 0u32;
+    while first < size && read_byte(crate::wdos_in() + first) == b' ' {
+        first += 1;
+    }
+    let mut last = size;
+    while last > first && read_byte(crate::wdos_in() + last - 1) == b' ' {
+        last -= 1;
+    }
+    if last - first == 4 && words_at(crate::wdos_in() + first, b"exit") {
+        shell();
+        let current = state();
+        current.mode = MODE_PROMPT;
+        current.printed = false;
+        return;
+    }
+
+    let outcome = crate::eval::wdos_repl(size);
+    if outcome > 0 {
+        ask(SYSCALL_WRITE_CELLS, crate::wdos_out() as i32, outcome, 0);
+    }
+    if outcome < 0 {
+        print_failure();
+    }
+}
+
+/// @param at where a word starts in module memory
+/// @param word the bytes to compare with
+/// @returns whether the bytes there are that word
+fn words_at(at: u32, word: &[u8]) -> bool {
+    let mut index = 0usize;
+    while index < word.len() {
+        if read_byte(at + index as u32) != word[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Print the words of the last failure as the prompt reports one: `error: …`.
+fn print_failure() {
+    let mut message = [0u8; OUTPUT_CAPACITY as usize];
+    let mut length = 0usize;
+    while length < b"error: ".len() {
+        message[length] = b"error: "[length];
+        length += 1;
+    }
+
+    let at = crate::eval::wdos_failure();
+    let count = crate::eval::wdos_failure_length() as usize;
+    let mut index = 0usize;
+    while index < count && length + 1 < message.len() {
+        message[length] = read_byte(at + index as u32);
+        length += 1;
+        index += 1;
+    }
+    message[length] = b'\n';
+    length += 1;
+    write_cells(&message[..length]);
 }
 
 /// Blink the prompt's block cursor, for a console that has no line editor to hand
@@ -1031,6 +1158,9 @@ pub extern "C" fn tick() -> i32 {
 
     if mode == MODE_SANITY {
         return run_sanity();
+    }
+    if mode == MODE_LISP {
+        return lisp_tick();
     }
     read_command()
 }

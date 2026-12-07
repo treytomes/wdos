@@ -243,6 +243,17 @@ it. A string counts characters: `(string-length "héllo")` is 5, `(string-ref
 `string-split` walk code points out of the UTF-8 bytes. What the port still does
 less of than the prototype is case mapping, which here knows ASCII only.
 
+The compiled shell followed: `lisp` at its prompt blanks the console into a Lisp
+prompt of its own — `wdos lisp 0.1.0`, `> ` — and every typed line runs through
+`wdos_repl`, the ported evaluator over a session that remembers its definitions
+from line to line. Output lines come first, then the value, definitions stay
+quiet, and a failure prints `error: <words>` and returns to the prompt; `exit`
+hands the console back to the shell. The pace types a session into it and
+compares every row with what `LispSession` answers for the same text, so the
+screen is the measure. The JavaScript REPL still owns the page because it owns
+the files: `/etc/init.lisp`, the `/bin` fallback and the standard library have no
+counterpart in the kernel yet, and that is what retires it.
+
 ## The site and the installed app
 
 The console is published: `.github/workflows/ci.yml` verifies the atlas against

@@ -186,6 +186,17 @@ run, and the JavaScript file is still the same program, so a pace runs the two
 side by side and compares every cell and color step for step: the cheapest proof
 that a compiler did not change the behavior.
 
+`lisp` hands the console to the Lisp prompt, and that prompt is the ported
+evaluator: the shell blanks the console, prints `wdos lisp 0.1.0` and `> `, and
+every typed line goes through `wdos_repl` — the reader, the evaluator and the
+printer from `kernel/src/`, over a session that keeps its definitions from one
+line to the next. The prompt prints what a form displayed and then the value it
+produced, stays quiet about a definition, reports a failure as `error: <words>`
+and asks again; `exit` is the one word this prompt knows that the prototype's
+machine does not, and it hands the console back to the shell. The pace types a
+session into it and compares every row with the lines `LispSession` answers for
+the same text, so the screen is the parity measure rather than a copy of it.
+
 A grid change is not a reboot. `tick` lays the plane out again for the new grid
 and carries on: the shell keeps its path and its typed line, a demo in progress
 repaints what it had already painted and finishes with the steps it had left, and

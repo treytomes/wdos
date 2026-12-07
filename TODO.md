@@ -384,9 +384,17 @@ change.
       and a string's case outside ASCII are the divergences, and the kernel is
       right about the first: it answers a code where JavaScript runs out of
       native stack.
-- [ ] The compiled shell runs the ported evaluator instead of the JavaScript
-      prototype at the prompt, its screens match step for step, and the JS parity
-      is retired.
+- [x] The compiled shell runs the ported evaluator at the prompt: `lisp` blanks
+      the console into a prompt of its own, every typed line goes through
+      `wdos_repl` over a session that keeps its definitions, and a pace types a
+      session into it and compares every row with the lines the JavaScript
+      session answers for the same text. `exit` returns to the shell.
+- [ ] What the prompt still leaves to the prototype: `src/core/repl.js` is the
+      page's kernel and knows the filesystem — it loads `/etc/init.lisp`, falls
+      back to `/bin` and installs the standard library — where the compiled
+      prompt starts with the primitives alone and has no `load`. Retiring the
+      JavaScript session from the page waits on that file layer, and the parity
+      group stays until then.
 
 ---
 

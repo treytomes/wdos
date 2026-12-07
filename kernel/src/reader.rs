@@ -135,6 +135,21 @@ impl Arena {
         }
     }
 
+    /// @param texts how much text a session has already used
+    /// @param slots how many slots it has already taken
+    /// @returns the arena the last line left behind
+    pub(crate) fn resume(texts: u32, slots: u32) -> Self {
+        Arena {
+            used_text: texts,
+            used_slots: slots,
+        }
+    }
+
+    /// @returns the two counters, so a session can pick up where it stopped
+    pub(crate) fn counters(&self) -> (u32, u32) {
+        (self.used_text, self.used_slots)
+    }
+
     /// @param slot the value to store
     /// @returns its index, or `ERR_FULL` when the table is full
     pub(crate) fn slot(&mut self, slot: Slot) -> Result<u32, i32> {
@@ -944,6 +959,12 @@ pub(crate) fn stdout_base() -> u32 {
     addr_of_mut!(STDOUT) as u32
 }
 
+/// @returns the bytes of program output the last call wrote
+pub(crate) fn stdout_bytes() -> &'static [u8] {
+    let buffer: &'static [u8; STDOUT_CAPACITY] = unsafe { &*addr_of!(STDOUT) };
+    &buffer[..stdout_length()]
+}
+
 /// @returns how many bytes of program output the last call wrote
 pub(crate) fn stdout_length() -> usize {
     unsafe { *addr_of!(STDOUT_LENGTH) }
@@ -959,6 +980,11 @@ pub(crate) fn set_stdout_length(length: usize) {
 /// Forget what the last call printed, so a host reads only this call's output.
 pub(crate) fn clear_stdout() {
     set_stdout_length(0);
+}
+
+/// @returns where a host reads the message the last failure left
+pub(crate) fn failure_base() -> u32 {
+    addr_of!(FAILURE) as usize as u32
 }
 
 /// @returns the message the last failure left
