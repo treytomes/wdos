@@ -216,9 +216,9 @@ parameter list, its body, the frame it was made in and its name; the primitives
 are integers, bound by name in a root frame. A `let` and a closure call each make
 one frame, `set!` walks the chain to the binding it changes, and `equal?`
 compares structure to a fixed depth. `wdos_eval` reads the source, evaluates every
-form in the root frame and prints each value, so the same pace can compare 83
-programs — recursion, closures, `let*`, `cond`, lists, reals — value for value
-against `src/lisp/evaluator.js`.
+form in the root frame and prints each value, so the same pace can compare 136
+programs — recursion, closures, `let*`, `cond`, lists, reals, templates, strings,
+loops — value for value against `src/lisp/evaluator.js`.
 
 A number is an integer or a real. Integers stay exact in a fold; one real makes
 the fold real, and `/` is true division, so `(/ 7 2)` is `3.5` while `(/ 8 2)` is
@@ -240,9 +240,22 @@ points are for ASCII — and a string one call builds fits in 128 bytes.
 `string->number` and `number->string`, and the symbol conversions all print the
 text `repr()` prints.
 
+Loops are two forms and one trick. `(let loop ((i 0)) body…)` builds the procedure
+in a frame that already binds `loop`, then calls it — recursion written as a
+loop. `do` initialises its names in the enclosing frame, then repeats test, body
+and step until the test holds, answering its result; a name with no step keeps
+its value, and each round spends a step of the budget.
+
+`guard` is recovery without an exception table: the body's failure is an error
+code, so `guard` catches that code, binds an error object to its variable and
+tries its clauses in order, and a clause that matches none raises the original
+failure again. The kernel's failures are codes rather than messages, so the
+object carries a placeholder message — the control flow is the prototype's and
+the text is not there to carry yet.
+
 The port still answers an error rather than a guess where it has nothing to
-offer: `do`, `guard`, named `let`, and the output primitives (`display`,
-`write`, `newline`), which need a console. Forms are capped at sixteen elements and calls at twenty-four deep,
+offer: macros and the output primitives (`display`, `write`, `newline`), which
+need a console. Forms are capped at sixteen elements and calls at twenty-four deep,
 sized to the 64 KiB shadow stack the crate's `.cargo/config.toml` pins below the
 data segment. A runaway form is where the two evaluators part company in the
 kernel's favour: JavaScript runs out of native stack with a `RangeError` nothing

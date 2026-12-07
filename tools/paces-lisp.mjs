@@ -1037,6 +1037,23 @@ await check('the compiled evaluator answers the same values as the JavaScript on
     '(char? (string-ref "x" 0))',
     '(string-append "n=" (number->string 7))',
     '(string-split "a b" #\\space)',
+    '(let loop ((i 0) (total 0)) (if (= i 5) total (loop (+ i 1) (+ total i))))',
+    "(let count ((n 3)) (if (= n 0) 'done (count (- n 1))))",
+    '(let loop ((i 0)) i)',
+    '(do ((i 0 (+ i 1)) (total 0 (+ total i))) ((= i 5) total))',
+    '(do ((i 0 (+ i 1))) ((= i 3) (quote done)))',
+    '(do ((i 0 (+ i 1)) (n 0)) ((= i 3) n) (set! n (+ n 1)))',
+    '(do ((i 0 (+ i 1)) (x 1 (* x 2))) ((= i 3) x))',
+    '(do ((i 0 (+ i 1))) ((= i 0)))',
+    '(guard (e (#t (quote caught))) (car (list)))',
+    "(guard (e ((symbol? e) 'sym) (else 'other)) (car (list)))",
+    "(guard (e ((error-object-message e) 'has-message) (else 'none)) (error \"boom\"))",
+    "(guard (e (#t 'caught)) (+ 1 2))",
+    '(define (safe x) (guard (e (#t (quote bad))) (car x))) (safe (list 1 2))',
+    '(define (safe2 x) (guard (e (#t (quote bad))) (car x))) (safe2 5)',
+    "(guard (e (#t 'outer)) (guard (e (#t 'inner)) (car (list))))",
+    "(guard (e (#t 'caught)) (let loop ((i 0)) (if (= i 3) (car (list)) (loop (+ i 1)))))",
+    "(guard (e (#t 'caught)) (do ((i 0 (+ i 1))) ((= i 3)) (car (list))))",
   ];
 
   for (const program of programs) {
@@ -1067,6 +1084,10 @@ await check('the compiled evaluator answers errors as codes instead of trapping'
     '(string-ref "hi" 5)',
     '(string-append "a" 1)',
     '`(a ,@1)',
+    '(do)',
+    '(guard)',
+    '(let loop 5)',
+    '(guard (e ((= 1 2) (quote x))) (car (list)))',
   ];
 
   for (const program of programs) {

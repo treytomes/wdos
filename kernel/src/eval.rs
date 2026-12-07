@@ -20,10 +20,17 @@
 //! what the prototype's code points are for ASCII — and a string one call builds
 //! fits in `STRING_CAPACITY` bytes.
 //!
-//! What it does not evaluate yet: `do`, `guard`, macros, named `let`, and the
-//! output primitives (`display`, `write`, `newline`), which need a console. A
-//! fold that leaves the finite reals (`1e308 * 10`) is an error, not an infinity
-//! nobody can print. What is not here answers an error instead of guessing.
+//! Loops and recovery: a named `let` is a procedure called where it is made, `do`
+//! repeats test, body and step until the test holds, and `guard` binds an error
+//! object and tries its clauses when its body fails. The kernel's failures are
+//! codes rather than messages, so the object a `guard` binds carries a
+//! placeholder message: the control flow is the prototype's, the text is not there
+//! to carry yet.
+//!
+//! What it does not evaluate yet: macros and the output primitives (`display`,
+//! `write`, `newline`), which need a console. A fold that leaves the finite reals
+//! (`1e308 * 10`) is an error, not an infinity nobody can print. What is not here
+//! answers an error instead of guessing.
 //!
 //! There are no panics here either: every bound is checked, recursion is capped
 //! by a depth limit, runaway evaluation by a step limit, arithmetic overflow and
@@ -39,12 +46,15 @@
 use core::ptr::{addr_of, addr_of_mut};
 
 use crate::reader::{
-    integer_of, real_of, Arena, Reader, Slot, Writer, BOOL, CHAR, CONS, ERR_FULL, INPUT_CAPACITY,
-    INT, NIL, REAL, SYMBOL, TEXT,
+    integer_of, real_of, Arena, Reader, Slot, Writer, BOOL, CHAR, CONS, EMPTY_SLOT, ERR_FULL,
+    INPUT_CAPACITY, INT, NIL, REAL, SYMBOL, TEXT,
 };
 
 /// The tag a procedure's slot carries.
 const PROCEDURE: u8 = 7;
+
+/// The tag an error object carries: `head` is its message, a string's slot.
+const ERROR: u8 = 9;
 
 /// Frames one call may make: the root, and one per closure call and `let`.
 const FRAME_CAPACITY: usize = 64;
@@ -152,6 +162,8 @@ const STRING_REF: i64 = 48;
 const STRING_TO_SYMBOL: i64 = 49;
 const SYMBOL_TO_STRING: i64 = 50;
 const STRING_FROM_CHARS: i64 = 51;
+const ERROR_RAISE: i64 = 52;
+const ERROR_MESSAGE: i64 = 53;
 
 /// Bytes a string one call builds may take, so the work fits a stack buffer.
 const STRING_CAPACITY: usize = 128;
@@ -160,7 +172,7 @@ const STRING_CAPACITY: usize = 128;
 const QUASI_CAPACITY: usize = 32;
 
 /// Every primitive the root frame binds: its name and its number.
-const PRIMITIVES: [(&[u8], i64); 51] = [
+const PRIMITIVES: [(&[u8], i64); 53] = [
     (b"+", ADD),
     (b"-", SUBTRACT),
     (b"*", MULTIPLY),
@@ -212,6 +224,8 @@ const PRIMITIVES: [(&[u8], i64); 51] = [
     (b"string->symbol", STRING_TO_SYMBOL),
     (b"symbol->string", SYMBOL_TO_STRING),
     (b"string", STRING_FROM_CHARS),
+    (b"error", ERROR_RAISE),
+    (b"error-object-message", ERROR_MESSAGE),
 ];
 
 /// @returns the frame table, for reading
@@ -567,8 +581,12 @@ impl Machine {
                 }
                 let bindings_form = arena.get(items[1])?;
                 if bindings_form.tag == SYMBOL {
-                    // Named let builds a procedure and calls it; it is not here yet.
-                    return Err(ERR_EVAL);
+                    // Named `let` builds a procedure and calls it, which is how a
+                    // loop is written when there is no mutation in reach.
+                    if name == b"let*" {
+                        return Err(ERR_EVAL);
+                    }
+                    return self.named_let(arena, items, frame, depth);
                 }
                 let inner = self.frame(frame)?;
                 let sequential = name == b"let*";
@@ -643,6 +661,10 @@ impl Machine {
                 arena.nil()
             }
 
+            b"do" => self.do_form(arena, items, frame, depth),
+
+            b"guard" => self.guard(arena, items, frame, depth),
+
             b"quasiquote" => {
                 if items.len() != 2 {
                     return Err(ERR_EVAL);
@@ -689,6 +711,255 @@ impl Machine {
             result = self.eval(arena, *form, frame, depth)?;
         }
         Ok(result)
+    }
+
+    /// Run a named `let`: bind the names it is given, make the procedure they
+    /// close over, and call it. `(let loop ((i 0)) body…)` is a loop written as
+    /// recursion, and this is the form that makes it one.
+    ///
+    /// @param arena where values are built
+    /// @param items the form's elements, head included
+    /// @param frame the frame the initial values run in
+    /// @param depth how many calls deep it sits
+    /// @returns the first call's value
+    fn named_let(
+        &mut self,
+        arena: &mut Arena,
+        items: &[u32],
+        frame: u32,
+        depth: u32,
+    ) -> Result<u32, i32> {
+        if items.len() < 3 {
+            return Err(ERR_EVAL);
+        }
+
+        let mut names = [0u32; MAX_FORM];
+        let mut values = [0u32; MAX_FORM];
+        let mut count = 0usize;
+        let mut cursor = items[2];
+        loop {
+            let cell = arena.get(cursor)?;
+            if cell.tag == NIL {
+                break;
+            }
+            if cell.tag != CONS {
+                return Err(ERR_EVAL);
+            }
+            let entry = arena.get(cell.head)?;
+            if entry.tag != CONS {
+                return Err(ERR_EVAL);
+            }
+            let key = arena.get(entry.head)?;
+            if key.tag != SYMBOL {
+                return Err(ERR_EVAL);
+            }
+            let init = arena.get(entry.tail)?;
+            if init.tag != CONS || arena.get(init.tail)?.tag != NIL {
+                return Err(ERR_EVAL);
+            }
+            if count >= MAX_FORM {
+                return Err(ERR_FULL);
+            }
+            names[count] = entry.head;
+            values[count] = self.eval(arena, init.head, frame, depth)?;
+            count += 1;
+            cursor = cell.tail;
+        }
+
+        let loop_frame = self.frame(frame)?;
+        let params = list_items(arena, &names[..count])?;
+        let body = list_items(arena, &items[3..])?;
+        let procedure = arena.slot(Slot {
+            tag: PROCEDURE,
+            value: 0,
+            start: loop_frame,
+            length: items[1],
+            head: params,
+            tail: body,
+        })?;
+        self.define(arena, loop_frame, items[1], procedure)?;
+        self.call(arena, procedure, &values[..count], frame, depth)
+    }
+
+    /// Run a `do`: initialise its names, then repeat — test, body, step — until
+    /// the test holds, answering its result. A name with no step keeps its value.
+    ///
+    /// @param arena where values are built
+    /// @param items the form's elements, head included
+    /// @param frame the frame the initials run in
+    /// @param depth how many calls deep it sits
+    /// @returns the test's result
+    fn do_form(
+        &mut self,
+        arena: &mut Arena,
+        items: &[u32],
+        frame: u32,
+        depth: u32,
+    ) -> Result<u32, i32> {
+        if items.len() < 3 {
+            return Err(ERR_EVAL);
+        }
+        let specs = arena.get(items[1])?;
+        if specs.tag != NIL && specs.tag != CONS {
+            return Err(ERR_EVAL);
+        }
+        if arena.get(items[2])?.tag != CONS {
+            return Err(ERR_EVAL);
+        }
+
+        let loop_frame = self.frame(frame)?;
+        let mut names = [0u32; MAX_FORM];
+        let mut count = 0usize;
+        let mut cursor = items[1];
+        loop {
+            let cell = arena.get(cursor)?;
+            if cell.tag == NIL {
+                break;
+            }
+            if cell.tag != CONS {
+                return Err(ERR_EVAL);
+            }
+            let spec = arena.get(cell.head)?;
+            if spec.tag != CONS {
+                return Err(ERR_EVAL);
+            }
+            let key = arena.get(spec.head)?;
+            if key.tag != SYMBOL {
+                return Err(ERR_EVAL);
+            }
+            let init = arena.get(spec.tail)?;
+            if init.tag != CONS {
+                return Err(ERR_EVAL);
+            }
+            if count >= MAX_FORM {
+                return Err(ERR_FULL);
+            }
+            let value = self.eval(arena, init.head, frame, depth)?;
+            self.define(arena, loop_frame, spec.head, value)?;
+            names[count] = spec.head;
+            count += 1;
+            cursor = cell.tail;
+        }
+
+        let mut test = [0u32; MAX_FORM];
+        let test_count = list_into(arena, items[2], &mut test)?;
+        if test_count == 0 {
+            return Err(ERR_EVAL);
+        }
+
+        loop {
+            self.step()?;
+            let done = self.eval(arena, test[0], loop_frame, depth)?;
+            if self.truthy(arena, done)? {
+                return if test_count > 1 {
+                    self.body(arena, &test[1..test_count], loop_frame, depth)
+                } else {
+                    arena.nil()
+                };
+            }
+            self.body(arena, &items[3..], loop_frame, depth)?;
+
+            let mut next = [0u32; MAX_FORM];
+            let mut at = 0usize;
+            let mut cursor = items[1];
+            while at < count {
+                let cell = arena.get(cursor)?;
+                let spec = arena.get(cell.head)?;
+                let rest = arena.get(spec.tail)?;
+                let more = arena.get(rest.tail)?;
+                next[at] = if more.tag == CONS {
+                    self.eval(arena, more.head, loop_frame, depth)?
+                } else {
+                    self.lookup(arena, names[at], loop_frame)?
+                };
+                at += 1;
+                cursor = cell.tail;
+            }
+            for (index, name) in names[..count].iter().enumerate() {
+                self.assign(arena, *name, next[index], loop_frame)?;
+            }
+        }
+    }
+
+    /// Run a `guard`: evaluate its body, and when that fails, bind an error object
+    /// to its variable and try its clauses in order. A clause that matches none
+    /// raises the original failure again.
+    ///
+    /// The kernel's failures are codes, not messages, so the object it binds
+    /// carries a placeholder message: the control flow is the prototype's, the
+    /// text is not there to carry yet.
+    ///
+    /// @param arena where values are built
+    /// @param items the form's elements, head included
+    /// @param frame the frame the body runs in
+    /// @param depth how many calls deep it sits
+    /// @returns the body's value, or the clause's
+    fn guard(
+        &mut self,
+        arena: &mut Arena,
+        items: &[u32],
+        frame: u32,
+        depth: u32,
+    ) -> Result<u32, i32> {
+        if items.len() < 3 {
+            return Err(ERR_EVAL);
+        }
+        let spec = arena.get(items[1])?;
+        if spec.tag != CONS {
+            return Err(ERR_EVAL);
+        }
+        let variable = arena.get(spec.head)?;
+        if variable.tag != SYMBOL {
+            return Err(ERR_EVAL);
+        }
+
+        let code = match self.body(arena, &items[2..], frame, depth) {
+            Ok(value) => return Ok(value),
+            Err(code) => code,
+        };
+        // `ERR_FULL` is the kernel running out of room, not a form failing.
+        if code != ERR_EVAL {
+            return Err(code);
+        }
+
+        let scope = self.frame(frame)?;
+        let message = arena.text(b"an error", TEXT)?;
+        let object = arena.slot(Slot {
+            tag: ERROR,
+            value: 0,
+            head: message,
+            ..EMPTY_SLOT
+        })?;
+        self.define(arena, scope, spec.head, object)?;
+
+        let mut cursor = spec.tail;
+        loop {
+            let cell = arena.get(cursor)?;
+            if cell.tag == NIL {
+                break;
+            }
+            if cell.tag != CONS {
+                return Err(ERR_EVAL);
+            }
+            let mut clause = [0u32; MAX_FORM];
+            let count = list_into(arena, cell.head, &mut clause)?;
+            if count == 0 {
+                return Err(ERR_EVAL);
+            }
+            if symbol_is(arena, clause[0], b"else")? {
+                return self.body(arena, &clause[1..count], scope, depth);
+            }
+            let test = self.eval(arena, clause[0], scope, depth)?;
+            if self.truthy(arena, test)? {
+                return if count == 1 {
+                    arena.boolean(true)
+                } else {
+                    self.body(arena, &clause[1..count], scope, depth)
+                };
+            }
+            cursor = cell.tail;
+        }
+        Err(code)
     }
 
     /// Fill in a quasiquoted template: `unquote`d parts are evaluated, and at one
@@ -1345,6 +1616,16 @@ impl Machine {
                 arena.text(&buffer[..length], TEXT)
             }
 
+            ERROR_RAISE => Err(ERR_EVAL),
+
+            ERROR_MESSAGE => {
+                let slot = arena.get(args[0])?;
+                if slot.tag != ERROR {
+                    return Err(ERR_EVAL);
+                }
+                Ok(slot.head)
+            }
+
             _ => Err(ERR_EVAL),
         }
     }
@@ -1413,6 +1694,12 @@ impl Machine {
     /// @returns `Ok`, or an error
     fn print(&self, writer: &mut Writer, arena: &Arena, value: u32) -> Result<(), i32> {
         let slot = arena.get(value)?;
+        if slot.tag == ERROR {
+            let message = arena.get(slot.head)?;
+            writer.text(b"#<error ")?;
+            writer.text(arena.bytes_of(message)?)?;
+            return writer.put(b'>');
+        }
         if slot.tag != PROCEDURE {
             return writer.value(arena, value);
         }
@@ -1434,6 +1721,8 @@ fn is_special(name: &[u8]) -> bool {
         name,
         b"quote"
             | b"quasiquote"
+            | b"do"
+            | b"guard"
             | b"if"
             | b"define"
             | b"set!"
@@ -1462,6 +1751,8 @@ fn arity(id: i64) -> Result<(u8, u8), i32> {
         NUMERIC_EQUAL | LESS | GREATER | LESS_EQUAL | GREATER_EQUAL => Ok((1, ANY)),
         QUOTIENT | REMAINDER | MODULO | CONS_CELL | LIST_REF | EQ | EQUAL | STRING_REF => Ok((2, 2)),
         STRING_JOIN | STRING_SPLIT => Ok((1, 2)),
+        ERROR_RAISE => Ok((1, ANY)),
+        ERROR_MESSAGE => Ok((1, 1)),
         SUBSTRING => Ok((2, 3)),
         ABS | ZERO | EVEN | ODD | NOT | CAR | CDR | LENGTH | REVERSE | NULL | PAIR | LIST_P
         | NUMBER_P | SYMBOL_P | BOOLEAN_P | STRING_P | CHAR_P | PROCEDURE_P | STRING_LENGTH

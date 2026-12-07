@@ -222,8 +222,16 @@ place, `unquote-splicing` splices, and a nested `quasiquote` puts the template
 one level further out. Strings are bytes with the prototype's primitives over
 them: append, length, substring, case, split, join, ref, the symbol conversions,
 and `string->number`/`number->string`, with a 128-byte limit on what one call
-builds. `do`, `guard`, named `let` and the output primitives (`display`,
-`write`, `newline`) still answer an error until they land.
+builds.
+
+Loops and recovery came next: a named `let` builds its procedure in a frame that
+binds the name and calls it, `do` repeats test, body and step until the test
+holds, and `guard` catches the body's failure code, binds an error object and
+tries its clauses in order, raising the original failure when none matches. The
+kernel's failures are codes, not messages, so a guard's object carries a
+placeholder message — the flow is the prototype's, the words are not there yet.
+Macros and the output primitives (`display`, `write`, `newline`) still answer an
+error until they land.
 
 ## The site and the installed app
 
