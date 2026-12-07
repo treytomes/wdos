@@ -7,8 +7,11 @@
  * it. Nothing blocks: the driver decides when ticks arrive, so a page can run it
  * at frame rate and a pace can run it on a fake clock.
  *
- * The steps end at a text prompt and a blinking cursor. Input is the next stage,
- * so the prompt is drawn but not read: the kernel keeps ticking to blink.
+ * The steps end at the prompt, and the prompt reads: every tick after that polls
+ * `read_line`, which is non-blocking, so the machine waits for a line the way a
+ * DOS prompt waits — by returning, not by sleeping. A console with no line
+ * editor (a headless terminal) answers `unavailable`, and the prompt blinks
+ * instead.
  */
 
 import { ABI_VERSION, SYSCALL } from '../os/abi.js';
@@ -24,6 +27,8 @@ export const SANITY = Object.freeze({
   blinkMs: 500,
   /** Where the characters plane starts; the attributes plane follows it. */
   planeBase: 0x2000,
+  /** Bytes reserved for the line `read_line` writes after the planes. */
+  lineCapacity: 128,
 });
 
 /** Attribute bytes: low nibble foreground, high nibble background. */
@@ -60,6 +65,7 @@ const FRAME_TOP = 4;
  * @property {number} rows the grid's rows
  * @property {number} chars byte offset of the characters plane
  * @property {number} attrs byte offset of the attributes plane
+ * @property {number} line byte offset `read_line` writes the typed line at
  * @property {number} step how many steps have run
  * @property {number} nextAt the machine time the next step is due
  * @property {boolean} cursor whether the prompt's cursor is showing
@@ -238,12 +244,108 @@ function stepPrompt(host, state) {
     text(host, state, 2, row, 'sanity: ok', ATTR.text);
   }
 
+  drawPrompt(host, state);
+}
+
+/**
+ * Draw the prompt row: `C:\>` and the block the kernel keeps while it waits.
+ *
+ * It blanks the whole row first, because the row is also where the console's
+ * line editor echoed the line that just arrived: the next command is typed on a
+ * clean prompt, not over the last one.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {SanityState} state the machine's screen
+ */
+function drawPrompt(host, state) {
   const row = state.rows - 1;
+  for (let column = 0; column < state.cols; column += 1) {
+    put(host, state, column, row, 0x20, ATTR.prompt);
+  }
   text(host, state, 0, row, 'C:\\>', ATTR.prompt);
   put(host, state, 4, row, BLOCK, ATTR.cursor);
 
   state.promptRow = row;
   state.promptColumn = 4;
+}
+
+/**
+ * Echo a completed line on the frame's last inside row, where the verdict was.
+ *
+ * The bytes are already CP437 cells, so the kernel copies them onto its
+ * characters plane instead of decoding them.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {SanityState} state the machine's screen
+ * @param {number} length how many bytes the line occupies in the buffer
+ */
+function echoLine(host, state, length) {
+  const bottom = state.rows - 2;
+  if (bottom <= FRAME_TOP + 1) return;
+  const row = bottom - 1;
+
+  for (let column = 1; column < state.cols - 1; column += 1) {
+    put(host, state, column, row, 0x20, ATTR.text);
+  }
+  text(host, state, 2, row, '>', ATTR.text);
+
+  const start = 4;
+  const limit = Math.min(length, state.cols - start - 1);
+  for (let index = 0; index < limit; index += 1) {
+    put(host, state, start + index, row, host.memory.readU8(state.line + index), ATTR.text);
+  }
+}
+
+/**
+ * Blink the prompt's block cursor, for a console that has no line editor to hand
+ * the caret to. A machine with a keyboard stops blinking once it starts reading.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {SanityState} state the machine's screen
+ * @returns {number} 1 when the phase flipped and the plane was painted, 0 otherwise
+ */
+function blink(host, state) {
+  const now = host.syscall(SYSCALL.timeMs);
+  if (now < state.nextAt) return 0;
+
+  state.cursor = !state.cursor;
+  put(
+    host,
+    state,
+    state.promptColumn,
+    state.promptRow,
+    state.cursor ? BLOCK : 0x20,
+    state.cursor ? ATTR.cursor : ATTR.prompt,
+  );
+  state.nextAt = now + SANITY.blinkMs;
+
+  present(host, state);
+  return 1;
+}
+
+/**
+ * Wait for a line at the prompt: poll `read_line`, echo the line into the frame
+ * and put the prompt back. Nothing is painted while the user is typing, because
+ * presenting the plane would erase the caret and the echoed line the console's
+ * own editor is drawing.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {SanityState} state the machine's screen
+ * @returns {number} 1 when something was painted, 0 while the machine waits
+ */
+function readCommand(host, state) {
+  // A row with no cell after the prompt has nowhere to put a caret.
+  if (state.promptColumn + 1 >= state.cols) return blink(host, state);
+
+  const origin = state.promptColumn | (state.promptRow << 16);
+  const count = host.syscall(SYSCALL.read_line, state.line, SANITY.lineCapacity, origin);
+  if (count === 0) return 0;
+  if (count === -1) return blink(host, state);
+
+  if (count > 0) echoLine(host, state, count);
+  drawPrompt(host, state);
+  present(host, state);
+  return 1;
 }
 
 /** The steps, in the order the timer releases them. */
@@ -266,8 +368,9 @@ export function boot(host) {
   const cells = cols * rows;
   const chars = SANITY.planeBase;
   const attrs = chars + cells;
+  const line = attrs + cells;
 
-  while (memory.byteLength < attrs + cells) memory.grow(1);
+  while (memory.byteLength < line + SANITY.lineCapacity) memory.grow(1);
 
   /** @type {SanityState} */
   const state = {
@@ -275,6 +378,7 @@ export function boot(host) {
     rows,
     chars,
     attrs,
+    line,
     step: 0,
     nextAt: host.syscall(SYSCALL.timeMs) + SANITY.stepMs,
     cursor: true,
@@ -289,11 +393,11 @@ export function boot(host) {
 }
 
 /**
- * One unit of machine time: paint the next step once its deadline has passed, or
- * blink the prompt's cursor once every step has run.
+ * One unit of machine time: paint the next step once its deadline has passed,
+ * then read a line at the prompt once every step has run.
  *
  * @param {import('../os/host.js').Host} host the machine's syscall surface
- * @returns {number} 1 when something was painted, 0 when the deadline had not come
+ * @returns {number} 1 when something was painted, 0 when nothing was due
  */
 export function tick(host) {
   const state = states.get(host);
@@ -307,6 +411,8 @@ export function tick(host) {
     return 1;
   }
 
+  if (state.step >= STEPS.length) return readCommand(host, state);
+
   const now = host.syscall(SYSCALL.timeMs);
   if (now < state.nextAt) return 0;
 
@@ -315,17 +421,6 @@ export function tick(host) {
     step(host, state);
     state.step += 1;
     state.nextAt = now + (state.step < STEPS.length ? SANITY.stepMs : SANITY.blinkMs);
-  } else {
-    state.cursor = !state.cursor;
-    put(
-      host,
-      state,
-      state.promptColumn,
-      state.promptRow,
-      state.cursor ? BLOCK : 0x20,
-      state.cursor ? ATTR.cursor : ATTR.prompt,
-    );
-    state.nextAt = now + SANITY.blinkMs;
   }
 
   present(host, state);

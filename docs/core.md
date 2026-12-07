@@ -7,9 +7,9 @@ emulator core the kernel drives — and how it attaches without moving that
 boundary.
 
 The kernel stays the only thing on the machine that is *program*. The core is
-the hardware it talks to: the text screen, the timer, and later the input queue
-and the CPU. It never sees a canvas, a DOM node or a `TextDisplay`; it reads and
-writes the kernel's memory and answers syscalls.
+the hardware it talks to: the text screen, the timer, the keyboard, and later the
+CPU and the filesystem. It never sees a canvas, a DOM node or a `TextDisplay`; it
+reads and writes the kernel's memory and answers syscalls.
 
 ## Where it attaches
 
@@ -17,7 +17,7 @@ Three seams, all of which already exist:
 
 ```
 public/app.js
-   └─ createConsole ── Machine ── Host.syscall(number, first, second) ──▶ core
+   └─ createConsole ── Machine ── Host.syscall(number, first, second, third) ──▶ core
                           │                                                │
                           └─ kernel image (JS or wasm), owns linear memory ◀┘
 ```
@@ -98,12 +98,21 @@ knows nothing about the text layer — which is what lets a pace drive it headle
 | --- | --- | --- |
 | 1 | `exit`, `write`, `timeMs`, `clear` | settled; the reference kernel still boots on it |
 | 2 | `consoleSize`, `present` | the text plane, and the colour that rides in it |
-| next | `read_line` | the prompt needs input; deliberately last |
+| 3 | `read_line` | the prompt reads; served by the line editor that already existed |
 
-`read_line(ptr, len)` will be non-blocking: 0 while nothing is complete, the byte
-count once the user presses Enter. It is served by the existing line editor
-(`TextDisplay.input`, covered by `tools/paces-input.mjs`) rather than by a second
-editor written in Rust; a raw `read_key` can come when the kernel owns editing.
+`read_line(buffer, capacity, origin)` is non-blocking: `0` while nothing is
+complete, the byte count once the user presses Enter, and negatives for the two
+outcomes that are not a line (`-1` no line editor, `-2` cancelled or empty). The
+bytes are CP437 cells, not UTF-8, so the kernel copies them onto its characters
+plane; `origin` — column low, row high — is the caret the console's line editor
+echoes from, and the kernel paints nothing while it waits so the plane does not
+erase what is being typed.
+
+It is served by the existing line editor (`TextDisplay.input`, covered by
+`tools/paces-input.mjs`) rather than by a second editor written in Rust; a raw
+`read_key` can come when the kernel owns editing. A console without a window — a
+headless terminal in a pace, or a recorder — answers `-1`, and the kernel keeps
+blinking its prompt instead of reading.
 
 Version 2 also relaxes the loader: it accepts a kernel built against an ABI **no
 newer** than the host's, so an older module keeps booting, and still refuses one
@@ -111,10 +120,9 @@ built against a newer ABI than the host speaks.
 
 ## The first program: a sanity kernel
 
-Before the prompt reads anything, a kernel that exercises the display and ends at
-a prompt proves the whole chain — timer, planes, presentation, and the human
-watching it. It runs as the machine's kernel (`SANITY_KERNEL` in
-`src/core/sanity.js`), one step per tick, 200 ms apart:
+A kernel that exercises the display and ends at a prompt proves the whole chain —
+timer, planes, presentation, and the human watching it. It runs as the machine's
+kernel (`SANITY_KERNEL` in `src/core/sanity.js`), one step per tick, 200 ms apart:
 
 | Step | Paints | Proves |
 | --- | --- | --- |
@@ -124,9 +132,12 @@ watching it. It runs as the machine's kernel (`SANITY_KERNEL` in
 | 4 | numbered lines inside the frame, scrolled up one row by moving cells | a kernel scrolls by copying cells, not by asking the host |
 | 5 | `sanity: ok`, then `C:\>` with a black-on-grey block cursor | the kernel's own state machine finished |
 
-After step 5 the machine keeps running and the cursor blinks every 500 ms, so the
-last step is not a halt: a prompt is a place the machine waits, and input is what
-it waits for. Small grids degrade instead of trapping: a cell outside the plane
+After step 5 the machine keeps running, so the last step is not a halt: a prompt
+is a place the machine waits, and input is what it waits for. With a keyboard
+behind the console, the kernel hands the caret to the line editor and reads; with
+none it blinks the cursor every 500 ms instead. A line that arrives is echoed on
+the frame's last inside row, where the verdict was, and the prompt comes back for
+the next one. Small grids degrade instead of trapping: a cell outside the plane
 is dropped, and a frame that cannot fit is skipped.
 
 The pixel, sprite and tile layers are *not* in this step. They attach the same
@@ -141,6 +152,10 @@ parts.
   asserted as cells *and* colours (`getCellColor` reads the attribute back).
 - `consoleSize` packing, `present` refusing a plane outside memory, and a machine
   with no screen refusing both calls are covered in the same group.
+- The input path is driven through a fake keyboard: `read_line` arming the
+  editor at the caret the kernel asked for, waiting through a line in progress,
+  returning the typed bytes, answering `-2` for Escape and for an empty Enter,
+  and both kernels echoing the same line into the same frame.
 - No new `any`, no suppression; `npm run typecheck` covers `src/core/` and the
   paces like everything else.
 - The deployed page is watched once by eye, because "slow enough to watch" is the
@@ -150,6 +165,6 @@ parts.
 ## Not in this stage
 
 The CPU and an instruction set, the filesystem and disk images, programs other
-than the kernel, input beyond a completed line, sound, and the pixel, sprite and
-tile planes. The core arrives one device at a time, and each device arrives with
-a check and a way to see it.
+than the kernel, input beyond a completed line (arrow keys as commands, raw
+`read_key`), sound, and the pixel, sprite and tile planes. The core arrives one
+device at a time, and each device arrives with a check and a way to see it.

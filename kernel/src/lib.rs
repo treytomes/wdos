@@ -5,22 +5,31 @@
 //! and presents them one step per timer tick until a prompt is on screen.
 //!
 //! A kernel cannot sleep, so slow is a property of the driver: each tick reads
-//! `timeMs` and does nothing until the step's deadline has passed. `docs/core.md`
-//! is the design, `docs/os.md` the ABI, and `src/os/wasm.js` the loader that
-//! checks the exports below before anything boots.
+//! `timeMs` and does nothing until the step's deadline has passed. After the
+//! prompt, each tick polls `read_line` — non-blocking, so the machine waits for
+//! a line by returning rather than by sleeping — and echoes what it gets.
+//! `docs/core.md` is the design, `docs/os.md` the ABI, and `src/os/wasm.js` the
+//! loader that checks the exports below before anything boots.
 //!
 //! `npm run wasm` builds this crate and writes `assets/wasm/wdos-kernel.wasm`.
 
 #![no_std]
 
 /// The ABI this kernel is built against, mirrored from `src/os/abi.js`.
-const ABI_VERSION: i32 = 2;
+const ABI_VERSION: i32 = 3;
 
 /// Syscall numbers, mirrored from `src/os/abi.js`.
 const SYSCALL_TIME_MS: i32 = 2;
 const SYSCALL_CLEAR: i32 = 3;
 const SYSCALL_CONSOLE_SIZE: i32 = 4;
 const SYSCALL_PRESENT: i32 = 5;
+const SYSCALL_READ_LINE: i32 = 6;
+
+/// What `read_line` answers besides a line and its length.
+const READ_LINE_UNAVAILABLE: i32 = -1;
+
+/// Bytes reserved for the typed line, after the planes.
+const LINE_CAPACITY: u32 = 128;
 
 /// Milliseconds between steps, and between cursor blinks.
 const STEP_MS: i32 = 200;
@@ -58,7 +67,7 @@ const WASM_PAGE: u32 = 65536;
 // The host's single entry point, bound to `Host#syscall` by the loader.
 #[link(wasm_import_module = "env")]
 extern "C" {
-    fn syscall(number: i32, first: i32, second: i32) -> i32;
+    fn syscall(number: i32, first: i32, second: i32, third: i32) -> i32;
 }
 
 /// A panic is a kernel bug, so it traps rather than pulling in `core::fmt`.
@@ -73,6 +82,7 @@ struct State {
     rows: u32,
     chars: u32,
     attrs: u32,
+    line: u32,
     step: u32,
     next_at: i32,
     cursor: bool,
@@ -88,6 +98,7 @@ static mut STATE: State = State {
     rows: 0,
     chars: 0,
     attrs: 0,
+    line: 0,
     step: 0,
     next_at: 0,
     cursor: true,
@@ -173,7 +184,7 @@ fn present() {
     let chars = current.chars;
     let attrs = current.attrs;
     unsafe {
-        syscall(SYSCALL_PRESENT, chars as i32, attrs as i32);
+        syscall(SYSCALL_PRESENT, chars as i32, attrs as i32, 0);
     }
 }
 
@@ -328,18 +339,128 @@ fn step_prompt() {
         text_at(2, row, b"sanity: ok", ATTR_TEXT);
     }
 
+    draw_prompt();
+}
+
+/// Draw the prompt row: `C:\>` and the block the kernel keeps while it waits. It
+/// blanks the row first, because the console's line editor echoed the last line
+/// there.
+fn draw_prompt() {
+    let current = state();
+    let cols = current.cols;
+    let rows = current.rows;
+    if rows < 1 {
+        return;
+    }
     let row = rows - 1;
+
+    let mut column = 0;
+    while column < cols {
+        put(column, row, 0x20, ATTR_PROMPT);
+        column += 1;
+    }
     text_at(0, row, b"C:\\>", ATTR_PROMPT);
     put(4, row, BLOCK, ATTR_CURSOR);
+
     let current = state();
     current.prompt_row = row;
     current.prompt_column = 4;
 }
 
+/// Echo a completed line on the frame's last inside row, where the verdict was.
+fn echo_line(length: u32) {
+    let current = state();
+    let cols = current.cols;
+    let rows = current.rows;
+    if rows < 2 {
+        return;
+    }
+    let bottom = rows - 2;
+    if bottom <= FRAME_TOP + 1 {
+        return;
+    }
+    let row = bottom - 1;
+
+    let mut column = 1;
+    while column < cols - 1 {
+        put(column, row, 0x20, ATTR_TEXT);
+        column += 1;
+    }
+    text_at(2, row, b">", ATTR_TEXT);
+
+    let start = 4;
+    let line = state().line;
+    let room = cols - start - 1;
+    let limit = if length < room { length } else { room };
+    let mut index = 0;
+    while index < limit {
+        put(start + index, row, read_byte(line + index), ATTR_TEXT);
+        index += 1;
+    }
+}
+
+/// Blink the prompt's block cursor, for a console that has no line editor to hand
+/// the caret to. A machine with a keyboard stops blinking once it starts reading.
+fn blink() -> i32 {
+    let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0, 0) };
+    if now < state().next_at {
+        return 0;
+    }
+
+    let current = state();
+    current.cursor = !current.cursor;
+    let (row, column, cursor) = (current.prompt_row, current.prompt_column, current.cursor);
+    put(
+        column,
+        row,
+        if cursor { BLOCK } else { 0x20 },
+        if cursor { ATTR_CURSOR } else { ATTR_PROMPT },
+    );
+    state().next_at = now + BLINK_MS;
+
+    present();
+    1
+}
+
+/// Wait for a line at the prompt: poll `read_line`, echo the line into the frame
+/// and put the prompt back. Nothing is painted while the user types, because
+/// presenting the plane would erase the caret and the echoed line the console's
+/// own editor draws.
+fn read_command() -> i32 {
+    let current = state();
+    let line = current.line;
+    let cols = current.cols;
+    let column = current.prompt_column;
+    let row = current.prompt_row;
+
+    // A row with no cell after the prompt has nowhere to put a caret.
+    if column + 1 >= cols {
+        return blink();
+    }
+
+    let origin = (column | (row << 16)) as i32;
+    let count = unsafe {
+        syscall(SYSCALL_READ_LINE, line as i32, LINE_CAPACITY as i32, origin)
+    };
+    if count == 0 {
+        return 0;
+    }
+    if count == READ_LINE_UNAVAILABLE {
+        return blink();
+    }
+
+    if count > 0 {
+        echo_line(count as u32);
+    }
+    draw_prompt();
+    present();
+    1
+}
+
 /// Lay the plane out for a grid and start the run at step 1.
 fn reset(packed: i32) {
     unsafe {
-        syscall(SYSCALL_CLEAR, 0, 0);
+        syscall(SYSCALL_CLEAR, 0, 0, 0);
     }
 
     let cols = (packed & 0xffff) as u32;
@@ -351,19 +472,21 @@ fn reset(packed: i32) {
     let cells = cols * rows;
     let chars = PLANE_BASE;
     let attrs = chars + cells;
+    let line = attrs + cells;
 
     let size = core::arch::wasm32::memory_size(0) as u32 * WASM_PAGE;
-    if attrs + cells > size {
-        let pages = ((attrs + cells - size) as usize + WASM_PAGE as usize - 1) / WASM_PAGE as usize;
+    if line + LINE_CAPACITY > size {
+        let pages = ((line + LINE_CAPACITY - size) as usize + WASM_PAGE as usize - 1) / WASM_PAGE as usize;
         core::arch::wasm32::memory_grow(0, pages);
     }
 
-    let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0) };
+    let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0, 0) };
     let current = state();
     current.cols = cols;
     current.rows = rows;
     current.chars = chars;
     current.attrs = attrs;
+    current.line = line;
     current.step = 0;
     current.cursor = true;
     current.prompt_row = rows - 1;
@@ -389,54 +512,44 @@ pub extern "C" fn abi_version() -> i32 {
 /// Boot: lay the plane out and present an empty screen.
 #[no_mangle]
 pub extern "C" fn boot() {
-    let packed = unsafe { syscall(SYSCALL_CONSOLE_SIZE, 0, 0) };
+    let packed = unsafe { syscall(SYSCALL_CONSOLE_SIZE, 0, 0, 0) };
     reset(packed);
 }
 
 /// One unit of machine time: paint the next step once its deadline has passed,
-/// or blink the prompt's cursor once every step has run.
+/// then read a line at the prompt once every step has run.
 #[no_mangle]
 pub extern "C" fn tick() -> i32 {
-    let packed = unsafe { syscall(SYSCALL_CONSOLE_SIZE, 0, 0) };
+    let packed = unsafe { syscall(SYSCALL_CONSOLE_SIZE, 0, 0, 0) };
 
-    let (booted, current_packed) = {
+    let (booted, current_packed, step) = {
         let current = state();
-        (current.booted, current.packed)
+        (current.booted, current.packed, current.step)
     };
     if !booted || packed != current_packed {
         reset(packed);
         return 1;
     }
 
-    let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0) };
+    if step >= STEP_COUNT {
+        return read_command();
+    }
+
+    let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0, 0) };
     if now < state().next_at {
         return 0;
     }
 
-    let step = state().step;
-    if step < STEP_COUNT {
-        match step {
-            0 => step_banner(),
-            1 => step_glyphs(),
-            2 => step_frame(),
-            3 => step_scroll(),
-            _ => step_prompt(),
-        }
-        let current = state();
-        current.step += 1;
-        current.next_at = now + if current.step < STEP_COUNT { STEP_MS } else { BLINK_MS };
-    } else {
-        let current = state();
-        current.cursor = !current.cursor;
-        let (row, column, cursor) = (current.prompt_row, current.prompt_column, current.cursor);
-        put(
-            column,
-            row,
-            if cursor { BLOCK } else { 0x20 },
-            if cursor { ATTR_CURSOR } else { ATTR_PROMPT },
-        );
-        state().next_at = now + BLINK_MS;
+    match step {
+        0 => step_banner(),
+        1 => step_glyphs(),
+        2 => step_frame(),
+        3 => step_scroll(),
+        _ => step_prompt(),
     }
+    let current = state();
+    current.step += 1;
+    current.next_at = now + if current.step < STEP_COUNT { STEP_MS } else { BLINK_MS };
 
     present();
     1

@@ -365,6 +365,16 @@ export class TextDisplay extends Display {
   }
 
   /**
+   * Whether a line editor can open on this layer: `input()` needs a window to
+   * listen on, and a layer created without one can only be written to.
+   *
+   * @returns {boolean} whether `input()` can start
+   */
+  get canInput() {
+    return this._window !== null && typeof this._window.addEventListener === 'function';
+  }
+
+  /**
    * True while `input()` is reading a line from the keyboard.
    *
    * @returns {boolean} whether a line editor is open on this layer

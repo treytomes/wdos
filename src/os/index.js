@@ -15,7 +15,7 @@ import { boot as defaultBoot, tick as defaultTick, KERNEL } from './kernel.js';
 import { Host } from './host.js';
 import { Memory } from './memory.js';
 
-export { ABI_VERSION, EXIT_OK, INITIAL_PAGES, PAGE_SIZE, SYSCALL } from './abi.js';
+export { ABI_VERSION, EXIT_OK, INITIAL_PAGES, PAGE_SIZE, READ_LINE, SYSCALL } from './abi.js';
 export { Host } from './host.js';
 export { DATA_BASE, KERNEL, boot, puts, tick } from './kernel.js';
 export { Memory } from './memory.js';

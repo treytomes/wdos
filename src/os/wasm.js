@@ -3,10 +3,10 @@
  * the stage-1 ABI and adopt the memory it exports.
  *
  * A kernel built against `src/os/abi.js` imports one function, `syscall(number,
- * first, second)`, and exports `memory`, `abi_version`, `boot` and `tick`. This
- * module is the only place that knows those names: it refuses a module built
- * against another ABI before anything boots, and hands the machine the kernel's
- * own memory, so `write` reads the bytes the kernel staged.
+ * first, second, third)`, and exports `memory`, `abi_version`, `boot` and
+ * `tick`. This module is the only place that knows those names: it refuses a
+ * module built against another ABI before anything boots, and hands the machine
+ * the kernel's own memory, so `write` reads the bytes the kernel staged.
  */
 
 import { ABI_VERSION } from './abi.js';
@@ -47,11 +47,12 @@ export function loadWasmKernel(bytes) {
        * @param {number} number the syscall number
        * @param {number} first status, address, or unused
        * @param {number} second length, for `write`
+       * @param {number} [third] the packed origin, for `read_line`
        * @returns {number} the call's result
        */
-      syscall(number, first, second) {
+      syscall(number, first, second, third = 0) {
         if (!host) throw new Error('the kernel called a syscall before the machine booted');
-        return host.syscall(number, first, second);
+        return host.syscall(number, first, second, third);
       },
     },
   });

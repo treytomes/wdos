@@ -380,12 +380,26 @@ compiler is involved.
 - [x] The offline shell precaches `src/core/screen.js`, and a pace walks the page's
       module graph so a module the page imports can never be left out of the precache
       again.
+- [x] ABI v3: `read_line(buffer, capacity, origin)` is the console's line editor as a
+      polled syscall. `0` while nothing is complete, the byte count once Enter is
+      pressed, `-1` when the terminal has no line editor and `-2` for a cancelled or
+      empty line. The bytes are CP437 cells, and `origin` places the caret, so the
+      kernel does not have to describe its prompt twice.
+- [x] The sanity kernel reads: after the prompt it hands the caret to the editor,
+      paints nothing while the user types, echoes the line on the frame's last
+      inside row and asks for the next one. Without a keyboard it keeps blinking,
+      so a headless boot still ends the same way. In JavaScript and Rust, with the
+      compiled kernel reading a line exactly as the JavaScript one does.
+- [x] `os input` paces: the buffer and capacity refusals, a console with no line
+      editor, arming at the caret, waiting through a line, the typed bytes, Escape
+      and an empty Enter, the kernel's echo and next prompt, and JS-versus-compiled
+      parity after a line.
 
-Next: the input syscall — `read_line`, served by the text layer's line editor — so the
-prompt can be typed at.
+Next: the shell — a command table behind the prompt, starting with `CD` and `DIR`,
+and the syscall a program uses to write to the same prompt.
 
 ## Out of scope for now
 
-Sound, keyboard/mouse/gamepad input beyond text input, and disk images. The input
-syscall, the shell and the filesystem come next; the display layer, the boot path and
-the core's first device are covered by `npm run paces`.
+Sound, keyboard/mouse/gamepad input beyond text input, and disk images. The shell
+and the filesystem come next; the display layer, the boot path and the core's first
+devices are covered by `npm run paces`.

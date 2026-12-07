@@ -8,7 +8,7 @@
  * arguments, integer results.
  */
 
-import { SYSCALL } from './abi.js';
+import { READ_LINE, SYSCALL } from './abi.js';
 
 /**
  * The output device a machine writes to. `TextDisplay` satisfies it as it
@@ -17,6 +17,18 @@ import { SYSCALL } from './abi.js';
  * @typedef {object} Terminal
  * @property {(text: string) => void} print append text, honouring newlines and scrolling
  * @property {() => void} clear blank the console
+ */
+
+/**
+ * A terminal that can also read a line: the console's text layer satisfies it as
+ * it stands. `canInput` is false for a layer with no window to listen on, which
+ * is how a headless terminal says it has no keyboard.
+ *
+ * @typedef {object} LineConsole
+ * @property {boolean} canInput whether a line editor can open
+ * @property {number} column caret column; setting it places the editor
+ * @property {number} row caret row; setting it places the editor
+ * @property {(options?: { prompt?: string }) => Promise<string | null>} input read one line at the caret
  */
 
 /**
@@ -54,6 +66,13 @@ export class Host {
     this._halted = false;
     /** @type {number | null} */
     this._exitCode = null;
+    /**
+     * The line being read: `line` is undefined while the user is still typing,
+     * null when the editor cancelled, and the line once it is ready.
+     *
+     * @type {{ buffer: number, capacity: number, line: string | null | undefined } | null}
+     */
+    this._read = null;
   }
 
   /** @returns {import('./memory.js').Memory} the machine's linear memory */
@@ -77,11 +96,13 @@ export class Host {
    * @param {number} number the syscall number, from `SYSCALL`
    * @param {number} [first=0] the first argument: status for `exit`, address for `write`
    * @param {number} [second=0] the second argument: length for `write`
-   * @returns {number} the call's result: bytes written, milliseconds, or 0
+   * @param {number} [third=0] the third argument: the packed origin for `read_line`
+   * @returns {number} the call's result: bytes written, milliseconds, a line's
+   *   length, a `READ_LINE` code, or 0
    * @throws {Error} when the machine has already halted
    * @throws {RangeError} when the number is not a syscall this ABI defines
    */
-  syscall(number, first = 0, second = 0) {
+  syscall(number, first = 0, second = 0, third = 0) {
     if (this._halted) {
       throw new Error(`syscall ${number} after the machine halted with ${String(this._exitCode)}`);
     }
@@ -107,6 +128,8 @@ export class Host {
         screen.present(this._memory, first, second);
         return 0;
       }
+      case SYSCALL.read_line:
+        return this._readLine(first, second, third);
       default:
         throw new RangeError(`unknown syscall ${number}`);
     }
@@ -123,6 +146,75 @@ export class Host {
   _requireScreen(name) {
     if (!this._screen) throw new Error(`syscall ${name} needs a machine with a screen`);
     return this._screen;
+  }
+
+  /**
+   * Poll the console's line editor for one completed line.
+   *
+   * The first call puts the editor at `origin` and starts reading; every call
+   * until the user presses Enter answers 0, so a kernel polls it once a tick and
+   * paints nothing in the meantime (a repaint would erase the echoed line).
+   *
+   * A completed line is written into the kernel's own memory as bytes, one cell
+   * of CP437 per character, exactly the codes the console drew: the bytes are
+   * plane data, not UTF-8 text, so a kernel copies them onto its characters
+   * plane instead of decoding them.
+   *
+   * @param {number} buffer byte offset the line is written at
+   * @param {number} capacity how many bytes fit there; a longer line is cut
+   * @param {number} origin packed caret cell: column in the low 16 bits, row in the high
+   * @returns {number} a positive byte count for a line, `READ_LINE.waiting` while
+   *   nothing is complete, `READ_LINE.unavailable` without a line editor, or
+   *   `READ_LINE.empty` for a cancelled or zero-length line
+   * @throws {RangeError} when the buffer is outside memory or capacity is below one
+   */
+  _readLine(buffer, capacity, origin) {
+    const size = Math.trunc(capacity);
+    if (!Number.isFinite(size) || size < 1) {
+      throw new RangeError(`read_line needs a buffer of at least one byte, got ${String(capacity)}`);
+    }
+
+    const console = this._lineEditor();
+    if (!console) return READ_LINE.unavailable;
+
+    if (this._read === null) {
+      this._memory.readU8(buffer);
+      this._memory.readU8(buffer + size - 1);
+      /** @type {{ buffer: number, capacity: number, line: string | null | undefined }} */
+      const read = { buffer, capacity: size, line: undefined };
+      this._read = read;
+      console.column = origin & 0xffff;
+      console.row = (origin >>> 16) & 0xffff;
+      console.input().then((line) => {
+        read.line = line;
+      });
+      return READ_LINE.waiting;
+    }
+
+    const read = this._read;
+    if (read.line === undefined) return READ_LINE.waiting;
+
+    this._read = null;
+    if (read.line === null || read.line.length === 0) return READ_LINE.empty;
+
+    const count = Math.min(read.line.length, read.capacity);
+    for (let index = 0; index < count; index += 1) {
+      this._memory.writeU8(read.buffer + index, read.line.charCodeAt(index) & 0xff);
+    }
+    return count;
+  }
+
+  /**
+   * The console's line editor, or null when this terminal cannot read a line.
+   *
+   * @returns {LineConsole|null} the terminal as a console, or null
+   */
+  _lineEditor() {
+    const candidate = /** @type {Terminal & Partial<LineConsole>} */ (this._terminal);
+    if (candidate.canInput !== true) return null;
+    if (typeof candidate.input !== 'function') return null;
+    if (typeof candidate.column !== 'number' || typeof candidate.row !== 'number') return null;
+    return /** @type {LineConsole} */ (candidate);
   }
 
   /**

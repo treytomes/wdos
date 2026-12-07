@@ -18,9 +18,11 @@ import { color } from '../src/display/color.js';
 import { SANITY, SANITY_KERNEL } from '../src/core/sanity.js';
 import { TextScreen } from '../src/core/screen.js';
 import {
+  ABI_VERSION,
   Host,
   Machine,
   Memory,
+  READ_LINE,
   SYSCALL,
   createMachine,
   loadWasmKernel,
@@ -160,7 +162,7 @@ await check('boot clears the console and prints the kernel banner', () => {
 
   assert.equal(machine.status, 'running');
   assert.equal(machine.exitCode, null);
-  assert.equal(readRow(text, 0), 'wdos kernel 0.1.0 (abi 2)');
+  assert.equal(readRow(text, 0), `wdos kernel 0.1.0 (abi ${ABI_VERSION})`);
   assert.equal(readRow(text, 1), 'memory: 16 pages, 64 KiB');
   assert.equal(readRow(text, 2), 'console: text layer, CP437');
   assert.equal(readRow(text, 3), 'ready.');
@@ -434,8 +436,9 @@ await check('the two kernels still match on a tall grid, three-digit line number
 
 await check('the loader accepts an older ABI and refuses a newer one', () => {
   assert.equal(supportsAbi(1), true, 'a stage-1 module still boots on this host');
-  assert.equal(supportsAbi(2), true, 'and a module built for the current ABI does');
-  assert.equal(supportsAbi(3), false, 'a newer module is refused before it boots');
+  assert.equal(supportsAbi(2), true, 'and a plane-painting one does');
+  assert.equal(supportsAbi(3), true, 'and a module built for the current ABI does');
+  assert.equal(supportsAbi(4), false, 'a newer module is refused before it boots');
 });
 
 await check('the loader refuses a module without the ABI exports', () => {
@@ -685,6 +688,257 @@ await check('the sanity kernel ends at a prompt and blinks its cursor', () => {
   machine.tick();
   assert.equal(readRow(text, 19), `C:\\>${String.fromCharCode(0xdb)}`, 'and back on');
   assert.equal(machine.status, 'running', 'a prompt is a machine waiting, not a halt');
+});
+
+/* ------------------------------------------------------------------- input */
+
+group('os input');
+
+/**
+ * A window stub with a keyboard, so the console's line editor can attach without
+ * a browser.
+ *
+ * @returns {{ window: Window, key: (key: string) => void }} the stub and the keyboard on it
+ */
+function makeKeyboard() {
+  /** @type {Set<(event: KeyboardEvent) => void>} */
+  const listeners = new Set();
+
+  const target = {
+    /**
+     * @param {string} type the event type
+     * @param {(event: KeyboardEvent) => void} listener the handler
+     * @returns {void}
+     */
+    addEventListener(type, listener) {
+      if (type === 'keydown') listeners.add(listener);
+    },
+    /**
+     * @param {string} type the event type
+     * @param {(event: KeyboardEvent) => void} listener the handler
+     * @returns {void}
+     */
+    removeEventListener(type, listener) {
+      if (type === 'keydown') listeners.delete(listener);
+    },
+  };
+
+  return {
+    window: /** @type {Window} */ (/** @type {unknown} */ (target)),
+    key(key) {
+      const event = /** @type {KeyboardEvent} */ (
+        /** @type {unknown} */ ({
+          key,
+          ctrlKey: false,
+          metaKey: false,
+          isComposing: false,
+          preventDefault() {},
+        })
+      );
+      for (const listener of [...listeners]) listener(event);
+    },
+  };
+}
+
+/**
+ * A console that can read: the text layer with a keyboard behind it.
+ *
+ * @returns {{ keyboard: { window: Window, key: (key: string) => void }, text: TextDisplay }} the console and its keyboard
+ */
+function makeInputConsole() {
+  const keyboard = makeKeyboard();
+  const text = new TextDisplay({ atlas: ATLAS, window: keyboard.window });
+  text.layout(pageOf(640, 240));
+  return { keyboard, text };
+}
+
+/** The caret cell of an 80x20 console's prompt, packed as `read_line` takes it. */
+const PROMPT_ORIGIN = 4 | (19 << 16);
+
+await check('read_line refuses a buffer outside memory and a zero capacity', () => {
+  const { text } = makeInputConsole();
+  const host = new Host({ memory: new Memory(), terminal: text });
+
+  assert.throws(() => host.syscall(SYSCALL.read_line, 0x100000, 8, PROMPT_ORIGIN), RangeError);
+  assert.throws(() => host.syscall(SYSCALL.read_line, 0x100, 0, PROMPT_ORIGIN), RangeError);
+});
+
+await check('read_line reports a console with no line editor', () => {
+  const bare = new TextDisplay({ atlas: ATLAS });
+  bare.layout(pageOf(640, 240));
+  assert.equal(bare.canInput, false, 'a layer with no window has no keyboard');
+
+  const host = new Host({ memory: new Memory(), terminal: bare });
+  assert.equal(host.syscall(SYSCALL.read_line, 0x100, 16, PROMPT_ORIGIN), READ_LINE.unavailable);
+
+  const recorder = new Host({ memory: new Memory(), terminal: makeRecorder().terminal });
+  assert.equal(
+    recorder.syscall(SYSCALL.read_line, 0x100, 16, PROMPT_ORIGIN),
+    READ_LINE.unavailable,
+    'a recorder terminal has no keyboard either',
+  );
+});
+
+await check('read_line arms the editor at the caret and returns the typed line', async () => {
+  const { keyboard, text } = makeInputConsole();
+  const memory = new Memory();
+  const host = new Host({ memory, terminal: text });
+  const buffer = 0x200;
+
+  assert.equal(host.syscall(SYSCALL.read_line, buffer, 64, PROMPT_ORIGIN), READ_LINE.waiting);
+  assert.equal(text.inputActive, true, 'the console is reading a line');
+  assert.equal(text.column, 4, 'at the column the kernel asked for');
+  assert.equal(text.row, 19, 'and the row');
+
+  keyboard.key('h');
+  keyboard.key('i');
+  assert.equal(text.cell(4, 19), 'h', 'the console echoes what is typed');
+  assert.equal(text.cell(5, 19), 'i');
+  assert.equal(
+    host.syscall(SYSCALL.read_line, buffer, 64, PROMPT_ORIGIN),
+    READ_LINE.waiting,
+    'a line in progress is not a line',
+  );
+
+  keyboard.key('Enter');
+  await Promise.resolve();
+  assert.equal(host.syscall(SYSCALL.read_line, buffer, 64, PROMPT_ORIGIN), 2, 'two bytes arrived');
+  assert.equal(memory.readString(buffer, 2), 'hi', 'as the CP437 cells the console drew');
+  assert.equal(text.inputActive, false, 'the editor closed');
+
+  assert.equal(
+    host.syscall(SYSCALL.read_line, buffer, 64, PROMPT_ORIGIN),
+    READ_LINE.waiting,
+    'the next poll starts a new line',
+  );
+  assert.equal(text.inputActive, true);
+  assert.equal(text.column, 4, 'back at the prompt');
+});
+
+await check('read_line reports a cancelled or empty line', async () => {
+  const { keyboard, text } = makeInputConsole();
+  const host = new Host({ memory: new Memory(), terminal: text });
+
+  host.syscall(SYSCALL.read_line, 0x200, 32, PROMPT_ORIGIN);
+  keyboard.key('x');
+  keyboard.key('Escape');
+  await Promise.resolve();
+  assert.equal(host.syscall(SYSCALL.read_line, 0x200, 32, PROMPT_ORIGIN), READ_LINE.empty, 'Escape cancels the line');
+  assert.equal(
+    host.syscall(SYSCALL.read_line, 0x200, 32, PROMPT_ORIGIN),
+    READ_LINE.waiting,
+    'the next poll asks again',
+  );
+
+  keyboard.key('Enter');
+  await Promise.resolve();
+  assert.equal(
+    host.syscall(SYSCALL.read_line, 0x200, 32, PROMPT_ORIGIN),
+    READ_LINE.empty,
+    'Enter on an empty line is an empty line, not a missing one',
+  );
+});
+
+await check('the sanity kernel echoes a typed line and asks for the next one', async () => {
+  const { keyboard, text } = makeInputConsole();
+  let clock = 0;
+  const machine = new Machine({
+    terminal: text,
+    screen: new TextScreen({ text }),
+    kernel: SANITY_KERNEL,
+    now: () => clock,
+  });
+  machine.boot();
+
+  for (let step = 1; step <= 5; step += 1) {
+    clock = step * SANITY.stepMs;
+    machine.tick();
+  }
+  assert.equal(readRow(text, 19), `C:\\>${String.fromCharCode(0xdb)}`, 'the prompt is up');
+
+  machine.tick();
+  assert.equal(text.inputActive, true, 'and it is reading, instead of blinking');
+
+  keyboard.key('d');
+  keyboard.key('i');
+  keyboard.key('r');
+  keyboard.key('Enter');
+  await Promise.resolve();
+  machine.tick();
+
+  const echoed = readRow(text, 17);
+  assert.ok(
+    echoed.startsWith(`${String.fromCharCode(0xba)} > dir`),
+    'the line is echoed where the verdict was',
+  );
+  assert.equal(echoed.at(-1), String.fromCharCode(0xba), 'inside the frame');
+  assert.equal(readRow(text, 19), `C:\\>${String.fromCharCode(0xdb)}`, 'and the prompt is back');
+  assert.equal(text.inputActive, false, 'the frame is painted before the next read');
+
+  machine.tick();
+  assert.equal(text.inputActive, true, 'the next line is being read');
+  assert.equal(machine.status, 'running', 'a prompt is a machine waiting, not a halt');
+});
+
+await check('the compiled kernel reads a line the way the JavaScript kernel does', async () => {
+  const jsClock = { at: 0 };
+  const wasmClock = { at: 0 };
+  const jsInput = makeInputConsole();
+  const wasmInput = makeInputConsole();
+  const js = new Machine({
+    terminal: jsInput.text,
+    screen: new TextScreen({ text: jsInput.text }),
+    kernel: SANITY_KERNEL,
+    now: () => jsClock.at,
+  });
+  const loaded = loadWasmKernel(KERNEL_WASM);
+  const compiled = new Machine({
+    terminal: wasmInput.text,
+    screen: new TextScreen({ text: wasmInput.text }),
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+    now: () => wasmClock.at,
+  });
+
+  js.boot();
+  compiled.boot();
+  for (let step = 1; step <= 5; step += 1) {
+    jsClock.at = step * SANITY.stepMs;
+    wasmClock.at = jsClock.at;
+    js.tick();
+    compiled.tick();
+  }
+
+  js.tick();
+  compiled.tick();
+  assert.equal(wasmInput.text.inputActive, true, 'the compiled kernel arms the console editor too');
+
+  for (const key of ['h', 'i', '!']) {
+    jsInput.keyboard.key(key);
+    wasmInput.keyboard.key(key);
+  }
+  jsInput.keyboard.key('Enter');
+  wasmInput.keyboard.key('Enter');
+  await Promise.resolve();
+  js.tick();
+  compiled.tick();
+
+  for (let row = 0; row < jsInput.text.rows; row += 1) {
+    assert.equal(
+      readRow(wasmInput.text, row),
+      readRow(jsInput.text, row),
+      `row ${row} matches after the line`,
+    );
+  }
+  assert.ok(
+    readRow(wasmInput.text, 17).startsWith(`${String.fromCharCode(0xba)} > hi!`),
+    'both echoed the line',
+  );
+  assert.deepEqual(
+    wasmInput.text.getCellColor(4, 19),
+    jsInput.text.getCellColor(4, 19),
+    'and agree on the prompt colours',
+  );
 });
 
 report();

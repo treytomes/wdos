@@ -78,7 +78,9 @@ site; CI runs the same site step and publishes `dist/` to Pages, so
 browser entry point: it loads the atlas and the committed kernel module, boots
 the compiled kernel into the CP437 console through `src/os/wasm.js`, and ticks the
 machine once per animation frame, so the kernel paints its text plane — banner,
-glyph rows, a frame, a scroll and a prompt — at a pace you can watch.
+glyph rows, a frame, a scroll and a prompt — at a pace you can watch. The prompt
+reads: type a line and press Enter, and the kernel echoes it into the frame and
+asks for the next one.
 <https://treytomes.github.io/wdos/demo.html> shows each display type on its own,
 and all of them together, with a toolbar (or keys 1-6), and links back to the
 console.

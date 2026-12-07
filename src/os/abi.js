@@ -9,7 +9,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 2;
+export const ABI_VERSION = 3;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -27,6 +27,8 @@ export const INITIAL_PAGES = 16;
  * - `clear()`        blank the console.
  * - `consoleSize()`  the grid, columns in the low 16 bits, rows in the high.
  * - `present(chars, attrs)` copy the kernel's text planes onto the screen.
+ * - `read_line(buffer, capacity, origin)` a typed line, polled; see the return
+ *   codes below.
  */
 export const SYSCALL = Object.freeze({
   exit: 0,
@@ -35,6 +37,21 @@ export const SYSCALL = Object.freeze({
   clear: 3,
   consoleSize: 4,
   present: 5,
+  read_line: 6,
+});
+
+/**
+ * What `read_line` answers. A number above zero is a line and its length, so
+ * every other outcome has to be a number of its own: zero is "not yet", and the
+ * negatives say why nothing arrived.
+ */
+export const READ_LINE = Object.freeze({
+  /** Nothing is complete yet: keep polling, and paint nothing while you wait. */
+  waiting: 0,
+  /** The console has no line editor (a headless terminal), so stop asking. */
+  unavailable: -1,
+  /** The line was cancelled (Escape), or ended with nothing typed. */
+  empty: -2,
 });
 
 /** The exit code a clean halt reports. */

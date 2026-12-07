@@ -54,11 +54,10 @@ Every accessor is bounds-checked by `DataView`, so a bad address raises a
 kernel's arithmetic. Stage 1 has no allocator: the kernel owns the whole image and
 lays its data segment out itself, exactly as a `no_std` WASM kernel will.
 
-## The syscall ABI, version 2
+## The syscall ABI, version 3
 
-`host.syscall(number, first, second)` — integers in, integers out. A compiled
-kernel imports this one function; extra arguments are simply ignored, so an
-import signature with three operands stays valid.
+`host.syscall(number, first, second, third)` — integers in, integers out. A
+compiled kernel imports this one function.
 
 | Number | Name | Arguments | Returns |
 | ---: | --- | --- | --- |
@@ -68,6 +67,7 @@ import signature with three operands stays valid.
 | 3 | `clear` | — | `0` |
 | 4 | `consoleSize` | — | columns in the low 16 bits, rows in the high |
 | 5 | `present` | `chars`, `attrs` | `0` |
+| 6 | `read_line` | `buffer`, `capacity`, `origin` | a line's length, or a `READ_LINE` code |
 
 - `write` reads `length` UTF-8 bytes from `address` and appends them to the
   console. The text layer folds anything outside its CP437 code page to `?` on its
@@ -78,6 +78,16 @@ import signature with three operands stays valid.
   cells it has, paints a characters plane and an attributes plane in its own
   memory, and hands over the two addresses. `src/core/screen.js` copies the grid
   into the text layer, one CGA attribute byte per cell.
+- `read_line` is the console's own line editor, polled rather than blocking. The
+  first call puts the editor at `origin` — column in the low 16 bits, row in the
+  high — and starts reading; every call until Enter answers `0`, and a finished
+  line comes back as its byte count, written at `buffer`. The bytes are CP437
+  cells, exactly the codes the console drew, so a kernel copies them onto its
+  characters plane instead of decoding UTF-8; `capacity` cuts a longer line. The
+  negatives say why nothing arrived: `-1` the console has no line editor (a
+  headless terminal, so stop asking and carry on without input), `-2` the line was
+  cancelled or came back empty. A kernel that gets `0` paints nothing: presenting
+  its plane would erase the caret and the echoed line the editor is drawing.
 - An unknown number is a `RangeError`, never a silent no-op: a kernel compiled
   against a newer ABI should find out immediately.
 
@@ -101,7 +111,7 @@ step for step — the cheapest proof that a compiler did not change the behaviou
 ## The same program, compiled
 
 `kernel/` is that program in Rust: `#![no_std]`, no dependency beyond `core`, and
-a module of about four kilobytes for `wasm32-unknown-unknown`. It imports one
+a module of about five kilobytes for `wasm32-unknown-unknown`. It imports one
 function, `syscall`, and exports `memory`, `abi_version`, `boot` and `tick`.
 `npm run wasm` builds it and writes `assets/wasm/wdos-kernel.wasm`, which is
 committed, so a checkout and CI need no Rust toolchain. Building it needs `cargo`
@@ -151,6 +161,12 @@ the clock, and both kernels:
   the same screen as the JavaScript program step for step, a tick reaching it
   through the `syscall` import, and the loader refusing a module without the
   ABI's exports;
+- `read_line` refusing a buffer outside memory or a capacity below one, reporting
+  a console with no line editor, arming the editor at the caret it was handed,
+  returning the typed line once Enter is pressed, and answering `-2` for Escape
+  and for an empty Enter while arming the next line;
+- the sanity kernel echoing a typed line into its frame and asking for the next
+  one, and the compiled kernel reading a line exactly as the JavaScript one does;
 - `write` printing exactly the bytes it was given and reporting the byte count;
 - `timeMs` counting from boot with a controlled clock;
 - `clear` blanking the console;
@@ -160,7 +176,8 @@ the clock, and both kernels:
 
 ## Next
 
-The input syscall: `read_line`, served by the text layer's line editor, so the
-prompt the sanity kernel leaves on screen can be typed at. [core.md](core.md) is
-the design note for the core this stage built, and for the timer signal the input
-stage inherits.
+The shell: the prompt reads a line now, so the next step is to do something with
+one — a command table, a `CD` and a `DIR` with nothing behind them yet, and the
+syscall for a program to write to the same prompt. [core.md](core.md) is the
+design note for the core this stage built, and for the timer and input signals
+the shell inherits.
