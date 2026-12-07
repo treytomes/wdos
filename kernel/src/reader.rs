@@ -169,9 +169,9 @@ impl Arena {
         })
     }
 
-    /// @param code a character's code
+    /// @param code a character's code point
     /// @returns its index, or `ERR_FULL`
-    pub(crate) fn character(&mut self, code: u8) -> Result<u32, i32> {
+    pub(crate) fn character(&mut self, code: u32) -> Result<u32, i32> {
         self.slot(Slot {
             tag: CHAR,
             value: i64::from(code),
@@ -289,6 +289,11 @@ impl Reader {
         } else {
             None
         }
+    }
+
+    /// @returns the bytes left to read
+    fn rest(&self) -> &[u8] {
+        &input()[self.at..self.length]
     }
 
     /// @returns the next byte, consuming it
@@ -432,27 +437,39 @@ impl Reader {
             Some(b't') => arena.boolean(true),
             Some(b'f') => arena.boolean(false),
             Some(b'\\') => {
-                let first = self.bump().ok_or(ERR_READ)?;
+                // A character is a code point, so `#\é` takes both its bytes and
+                // a named one is still spelled in ASCII letters.
+                let (first, width) = decode_point(self.rest());
+                self.at += width;
+                if first >= 0x80 || !(first as u8).is_ascii_alphabetic() {
+                    return arena.character(first);
+                }
+
                 let mut name = [0u8; 16];
-                name[0] = first;
-                let mut length = 1usize;
-                while let Some(byte) = self.peek() {
-                    if !byte.is_ascii_alphabetic() || length >= name.len() {
-                        break;
+                let mut length = 0usize;
+                if width == 1 {
+                    name[0] = first as u8;
+                    length = 1;
+                }
+                while width == 1 && length < name.len() {
+                    match self.peek() {
+                        Some(byte) if byte.is_ascii_alphabetic() => {
+                            name[length] = byte;
+                            length += 1;
+                            self.at += 1;
+                        }
+                        _ => break,
                     }
-                    name[length] = byte;
-                    length += 1;
-                    self.at += 1;
                 }
 
                 if length == 1 {
                     return arena.character(first);
                 }
                 let code = match &name[..length] {
-                    b"space" => b' ',
-                    b"newline" => b'\n',
-                    b"tab" => b'\t',
-                    b"return" => b'\r',
+                    b"space" => u32::from(b' '),
+                    b"newline" => u32::from(b'\n'),
+                    b"tab" => u32::from(b'\t'),
+                    b"return" => u32::from(b'\r'),
                     _ => return Err(ERR_READ),
                 };
                 arena.character(code)
@@ -525,6 +542,60 @@ impl Reader {
             return arena.real(value);
         }
         arena.text(atom, SYMBOL)
+    }
+}
+
+/// @param bytes bytes with at least one, UTF-8 at the front
+/// @returns the code point they start with and how many bytes it took
+pub(crate) fn decode_point(bytes: &[u8]) -> (u32, usize) {
+    let first = match bytes.first() {
+        Some(byte) => *byte,
+        None => return (0, 1),
+    };
+    let width = match first {
+        0xC0..=0xDF => 2,
+        0xE0..=0xEF => 3,
+        0xF0..=0xF7 => 4,
+        _ => 1,
+    };
+    if width == 1 || bytes.len() < width {
+        return (u32::from(first), 1);
+    }
+
+    // The lead byte's low bits, then six more from each continuation.
+    let mut code = u32::from(first & (0xFFu8 >> (width + 1)));
+    for offset in 1..width {
+        let byte = bytes[offset];
+        if byte & 0xC0 != 0x80 {
+            return (u32::from(first), 1);
+        }
+        code = (code << 6) | u32::from(byte & 0x3F);
+    }
+    (code, width)
+}
+
+/// @param code the code point to write
+/// @param buffer room for the four bytes a code point can take
+/// @returns how many bytes it took
+pub(crate) fn encode_point(code: u32, buffer: &mut [u8; 4]) -> usize {
+    if code < 0x80 {
+        buffer[0] = code as u8;
+        1
+    } else if code < 0x800 {
+        buffer[0] = 0xC0 | (code >> 6) as u8;
+        buffer[1] = 0x80 | (code & 0x3F) as u8;
+        2
+    } else if code < 0x10000 {
+        buffer[0] = 0xE0 | (code >> 12) as u8;
+        buffer[1] = 0x80 | ((code >> 6) & 0x3F) as u8;
+        buffer[2] = 0x80 | (code & 0x3F) as u8;
+        3
+    } else {
+        buffer[0] = 0xF0 | (code >> 18) as u8;
+        buffer[1] = 0x80 | ((code >> 12) & 0x3F) as u8;
+        buffer[2] = 0x80 | ((code >> 6) & 0x3F) as u8;
+        buffer[3] = 0x80 | (code & 0x3F) as u8;
+        4
     }
 }
 
@@ -699,7 +770,7 @@ impl Writer {
         let slot = arena.get(index)?;
         match slot.tag {
             TEXT => self.text(arena.bytes_of(slot)?),
-            CHAR => self.put(slot.value as u8),
+            CHAR => self.character(slot.value as u32),
             _ => self.value(arena, index),
         }
     }
@@ -736,7 +807,7 @@ impl Writer {
             INT => self.integer(slot.value),
             CHAR => {
                 self.text(b"#\\")?;
-                self.character(slot.value as u8)
+                self.character(slot.value as u32)
             }
             REAL => self.real(f64::from_bits(slot.value as u64)),
             TEXT => {
@@ -827,15 +898,19 @@ impl Writer {
         }
     }
 
-    /// @param code the character's code
-    /// @returns `Ok`, or `ERR_FULL`
-    pub(crate) fn character(&mut self, code: u8) -> Result<(), i32> {
+    /// @param code the character's code point
+    /// @returns `Ok`, or an error
+    pub(crate) fn character(&mut self, code: u32) -> Result<(), i32> {
         match code {
-            b' ' => self.text(b"space"),
-            b'\n' => self.text(b"newline"),
-            b'\t' => self.text(b"tab"),
-            b'\r' => self.text(b"return"),
-            other => self.put(other),
+            0x20 => self.text(b"space"),
+            0x0A => self.text(b"newline"),
+            0x09 => self.text(b"tab"),
+            0x0D => self.text(b"return"),
+            _ => {
+                let mut bytes = [0u8; 4];
+                let width = encode_point(code, &mut bytes);
+                self.text(&bytes[..width])
+            }
         }
     }
 

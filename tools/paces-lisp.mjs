@@ -1092,6 +1092,9 @@ await check('the compiled evaluator answers the same values as the JavaScript on
     '(+ (* 1e308 10) 1)',
     '(number->string (* 1e308 10))',
     '1e999',
+    '(- 1e999 1e999)',
+    '(* 1e999 0)',
+    '(+ 1e999 1)',
   ];
 
   for (const program of programs) {
@@ -1120,6 +1123,9 @@ await check('a failure carries its words, and printing reaches the host', async 
     '(guard (e (#t (error-object-message e))) (< 1 "a"))',
     '(guard (e (#t (error-object-message e))) (string-length 5))',
     '(guard (e (#t (error-object-message e))) (substring "hi" "a"))',
+    '(guard (e (#t (error-object-message e))) (substring "hello" 3 99))',
+    '(guard (e (#t (error-object-message e))) (+ (- 1e999 1e999) 1))',
+    '(guard (e (#t (error-object-message e))) (string "x"))',
     '(guard (e (#t (error-object-message e))) (/ 1 0))',
     '(guard (e (#t (error-object-message e))) (quotient 1 0))',
     '(guard (e (#t (error-object-message e))) (car (list 1) (list 2)))',
@@ -1145,6 +1151,9 @@ await check('a failure carries its words, and printing reaches the host', async 
     '(write (list 1 "x"))',
     '(display (list 1 "x"))',
     '(define (shout x) (display x) (newline) x) (shout 7)',
+    '(display "héllo")',
+    '(display (string-ref "日本語" 2))',
+    '(write #\\é)',
   ];
 
   for (const program of printers) {
@@ -1157,6 +1166,43 @@ await check('a failure carries its words, and printing reaches the host', async 
   // A host reads only this call's output, so a second evaluation starts empty.
   await portedRun('(display "first")');
   assert.equal((await portedRun('(display "second")')).out, 'second\n', 'the output buffer is cleared per call');
+});
+
+await check('a string counts characters, not bytes', async () => {
+  const programs = [
+    '(string-length "héllo")',
+    '(string-length "日本語")',
+    '(string-length "😀")',
+    '(string-ref "héllo" 1)',
+    '(string-ref "日本語" 2)',
+    '(string-ref "😀" 0)',
+    '(substring "héllo" 1 3)',
+    '(substring "héllo" 1)',
+    '(substring "日本語" 1 2)',
+    '(string-append "hé" "llo")',
+    '(string #\\é)',
+    '(string #\\😀)',
+    '#\\é',
+    '(list #\\a #\\space #\\é)',
+    '(string-split "héllo" #\\l)',
+    '(string-split "hé" "")',
+    '(string-length (string #\\é #\\😀))',
+  ];
+
+  for (const program of programs) {
+    const expected = javascriptEval(program);
+    assert.equal(await portedEval(program), expected, `evaluating ${JSON.stringify(program)}`);
+  }
+
+  // A string is stored as its UTF-8 bytes and counted as its characters, so the
+  // two only differ for text outside ASCII.
+  assert.equal(await portedEval('(string-length "héllo")'), '5', 'five characters');
+  assert.equal(await portedEval('(string-ref "héllo" 1)'), '#\\é', 'the second character');
+
+  // Case is mapped for ASCII only: the prototype's `toUpperCase` knows every
+  // script, and a table that big has no place in the kernel.
+  assert.equal(await portedEval('(string-upcase "hé")'), '"Hé"', 'the kernel maps ASCII case');
+  assert.equal(javascriptEval('(string-upcase "hé")'), '"HÉ"', 'the prototype maps every script');
 });
 
 await check('the compiled evaluator answers errors as codes instead of trapping', async () => {

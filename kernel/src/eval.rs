@@ -49,9 +49,9 @@
 use core::ptr::{addr_of, addr_of_mut};
 
 use crate::reader::{
-    clear_stdout, failure_text, integer_of, real_of, set_failure_length, set_stdout_length,
-    stdout_base, stdout_length, Arena, Reader, Slot, Target, Writer, BOOL, CHAR, CONS, EMPTY_SLOT,
-    ERR_FULL, INPUT_CAPACITY, INT, NIL, REAL, SYMBOL, TEXT,
+    clear_stdout, decode_point, encode_point, failure_text, integer_of, real_of, set_failure_length,
+    set_stdout_length, stdout_base, stdout_length, Arena, Reader, Slot, Target, Writer, BOOL, CHAR,
+    CONS, EMPTY_SLOT, ERR_FULL, INPUT_CAPACITY, INT, NIL, REAL, SYMBOL, TEXT,
 };
 
 /// The tag a procedure's slot carries.
@@ -278,6 +278,58 @@ fn fail_about(prefix: &[u8], arena: &Arena, detail: u32) -> i32 {
 
 /// Record a failure about a value that is not the type the primitive wanted.
 ///
+/// @param bytes a string's bytes
+/// @returns how many characters it holds
+fn point_count(bytes: &[u8]) -> usize {
+    // A continuation byte is part of the character before it, so the ones that
+    // are not continuations are the characters.
+    bytes.iter().filter(|byte| (**byte & 0xC0) != 0x80).count()
+}
+
+/// @param bytes a string's bytes
+/// @param index which character
+/// @returns its code point and where its bytes start, or `None`
+fn point_at(bytes: &[u8], index: usize) -> Option<(u32, usize)> {
+    let mut at = 0usize;
+    let mut seen = 0usize;
+    while at < bytes.len() {
+        let (code, width) = decode_point(&bytes[at..]);
+        if seen == index {
+            return Some((code, at));
+        }
+        seen += 1;
+        at += width;
+    }
+    None
+}
+
+/// @param bytes a string's bytes
+/// @param index which character
+/// @returns where its bytes start, or the end of the string
+fn byte_offset(bytes: &[u8], index: usize) -> usize {
+    match point_at(bytes, index) {
+        Some((_, at)) => at,
+        None => bytes.len(),
+    }
+}
+
+/// Record a failure about a range that does not fit the string it names.
+///
+/// @param id the primitive's number
+/// @param start where the range began
+/// @param end where it ended
+/// @returns the code the caller returns
+fn range_words_failure(id: i64, start: i64, end: i64) -> i32 {
+    let mut writer = Writer::onto(Target::Failure, 0);
+    let _ = writer.text(primitive_name(id));
+    let _ = writer.text(b": bad range ");
+    let _ = writer.integer(start);
+    let _ = writer.text(b"..");
+    let _ = writer.integer(end);
+    set_failure_length(writer.at());
+    ERR_EVAL
+}
+
 /// @param id the primitive's number
 /// @param tail what was expected, with the words it leads with
 /// @param arena where the value lives
@@ -1582,20 +1634,25 @@ impl Machine {
 
             STRING_LENGTH => {
                 let bytes = text_of(arena, id, args[0])?;
-                arena.integer(bytes.len() as i64)
+                arena.integer(point_count(bytes) as i64)
             }
 
             SUBSTRING => {
+                // The range is counted in characters, as the prototype counts
+                // them, so a string of two-byte characters slices by halves.
                 let bytes = text_of(arena, id, args[0])?;
+                let count = point_count(bytes) as i64;
                 let start = whole_of(arena, id, args[1])?;
                 let end = match args.get(2) {
                     Some(arg) => whole_of(arena, id, *arg)?,
-                    None => bytes.len() as i64,
+                    None => count,
                 };
-                if start < 0 || end < start || end as usize > bytes.len() {
-                    return Err(named_failure(SUBSTRING, b"bad range"));
+                if start < 0 || end < start || end > count {
+                    return Err(range_words_failure(SUBSTRING, start, end));
                 }
-                arena.text(&bytes[start as usize..end as usize], TEXT)
+                let from = byte_offset(bytes, start as usize);
+                let to = byte_offset(bytes, end as usize);
+                arena.text(&bytes[from..to], TEXT)
             }
 
             STRING_UPCASE | STRING_DOWNCASE => {
@@ -1641,20 +1698,25 @@ impl Machine {
                     }
                 } else {
                     let separator_slot = arena.get(args[1])?;
-                    let single = [separator_slot.value as u8];
+                    let mut single = [0u8; 4];
+                    let width = encode_point(separator_slot.value as u32, &mut single);
                     let separator: &[u8] = match separator_slot.tag {
-                        CHAR => &single,
+                        CHAR => &single[..width],
                         TEXT => arena.bytes_of(separator_slot)?,
                         _ => return Err(fail(BAD_FORM)),
                     };
 
                     if separator.is_empty() {
-                        for byte in bytes {
+                        // An empty separator cuts between characters.
+                        let mut at = 0usize;
+                        while at < bytes.len() {
+                            let (_, width) = decode_point(&bytes[at..]);
                             if count >= items.len() {
                                 return Err(ERR_FULL);
                             }
-                            items[count] = arena.text(&[*byte], TEXT)?;
+                            items[count] = arena.text(&bytes[at..at + width], TEXT)?;
                             count += 1;
+                            at += width;
                         }
                     } else {
                         let mut start = 0usize;
@@ -1735,10 +1797,15 @@ impl Machine {
             STRING_REF => {
                 let bytes = text_of(arena, id, args[0])?;
                 let index = whole_of(arena, id, args[1])?;
-                if index < 0 || index as usize >= bytes.len() {
-                    return Err(range_failure(STRING_REF, index));
+                let point = if index < 0 {
+                    None
+                } else {
+                    point_at(bytes, index as usize)
+                };
+                match point {
+                    Some((code, _)) => arena.character(code),
+                    None => Err(range_failure(STRING_REF, index)),
                 }
-                arena.character(bytes[index as usize])
             }
 
             STRING_TO_SYMBOL => {
@@ -1763,9 +1830,11 @@ impl Machine {
                 for arg in args {
                     let slot = arena.get(*arg)?;
                     if slot.tag != CHAR {
-                        return Err(fail(BAD_FORM));
+                        return Err(named_about(id, b"not a character: ", arena, *arg));
                     }
-                    append(&mut buffer, &mut length, &[slot.value as u8])?;
+                    let mut encoded = [0u8; 4];
+                    let width = encode_point(slot.value as u32, &mut encoded);
+                    append(&mut buffer, &mut length, &encoded[..width])?;
                 }
                 arena.text(&buffer[..length], TEXT)
             }
@@ -2098,10 +2167,9 @@ fn format_number(value: Num, buffer: &mut [u8]) -> Result<usize, i32> {
         Num::Int(integer) => core::fmt::write(&mut sink, format_args!("{}", integer)),
         Num::Real(real) => {
             // `String(n)` is what the prototype's `number->string` answers, and
-            // for a value with no finite form that is not what `repr()` writes.
-            if real.is_nan() {
-                core::fmt::write(&mut sink, format_args!("NaN"))
-            } else if real.is_infinite() {
+            // for an infinity that is not what `repr()` writes. A NaN never
+            // reaches here: `number_of` refuses one.
+            if real.is_infinite() {
                 core::fmt::write(
                     &mut sink,
                     format_args!("{}", if real > 0.0 { "Infinity" } else { "-Infinity" }),
@@ -2151,12 +2219,22 @@ fn real_value(slot: Slot) -> Option<f64> {
 /// @param arena where the value lives
 /// @param id the primitive asking, for the message
 /// @param value the value to read
+/// A NaN is not a number a primitive takes, though a fold can make one: the
+/// prototype's `num` refuses it and prints it, which is how `+nan.0` reaches a
+/// message while `(* 1e999 0)` still answers one.
+///
 /// @returns the number, or a failure naming the primitive when it is something else
 fn number_of(arena: &Arena, id: i64, value: u32) -> Result<Num, i32> {
     let slot = arena.get(value)?;
     match slot.tag {
         INT => Ok(Num::Int(slot.value)),
-        REAL => Ok(Num::Real(f64::from_bits(slot.value as u64))),
+        REAL => {
+            let real = f64::from_bits(slot.value as u64);
+            if real.is_nan() {
+                return Err(named_about(id, b"not a number: ", arena, value));
+            }
+            Ok(Num::Real(real))
+        }
         _ => Err(named_about(id, b"not a number: ", arena, value)),
     }
 }

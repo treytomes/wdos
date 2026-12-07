@@ -236,9 +236,12 @@ a separate output buffer and `newline` the empty line between, read through
 `wdos_stdout()` and cleared per call, so a host sees what a program printed
 without the printed values mixed in. Type errors name the primitive that asked
 (`+: not a number: "a"`), and a value that leaves the finite reals prints the
-way `repr()` prints it (`+inf.0`, `-inf.0`, `+nan.0`) rather than failing. What
-is left of the language is non-ASCII string indices; the dialect has no macros
-to port.
+way `repr()` prints it (`+inf.0`, `-inf.0`, `+nan.0`) rather than failing — a
+NaN prints but no numeric primitive takes one, as the prototype's `num` refuses
+it. A string counts characters: `(string-length "héllo")` is 5, `(string-ref
+"héllo" 1)` is `#\é`, `#\😀` is one character, and `substring`, `string` and
+`string-split` walk code points out of the UTF-8 bytes. What the port still does
+less of than the prototype is case mapping, which here knows ASCII only.
 
 ## The site and the installed app
 

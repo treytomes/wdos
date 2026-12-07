@@ -225,20 +225,28 @@ the fold real, and `/` is true division, so `(/ 7 2)` is `3.5` while `(/ 8 2)` i
 `2` — printed the way the prototype prints its one number type. A real is stored
 as its `f64` bits in a slot and printed through `core`'s shortest-round-trip
 formatting, which agrees with `String(n)` wherever a form can reach: `1/3` is
-`0.3333333333333333` on both sides, and a value that leaves the finite reals has
-no printed form here yet, so it is an error where the prototype writes `+inf.0`.
+`0.3333333333333333` on both sides. A value that leaves the finite reals prints
+the way `repr()` prints it — `+inf.0`, `-inf.0`, `+nan.0`, and `1e999` reads as
+one — while `number->string` answers `String(n)` for the same value, which is
+`Infinity` and not `+inf.0`. A NaN is a value a fold can make and the printer
+writes `+nan.0`, but no numeric primitive takes one, exactly as the prototype's
+`num` refuses it: `(+ (- 1e999 1e999) 1)` reports `+: not a number: +nan.0`.
 
 A template is filled in by `quasiquote`: `unquote` evaluates the place it stands
 in, `unquote-splicing` splices a list there, and every nested `quasiquote` puts
 the template one level further out. The reader reads `` ` ``, `,` and `,@` as
 the forms they abbreviate, so a program can write the template it means.
 
-Strings are bytes, so their primitives are byte oriented — `string-length`,
-`string-ref` and `substring` count bytes, which is what the prototype's code
-points are for ASCII — and a string one call builds fits in 128 bytes.
-`string-append`, the case primitives, `string-split` and `string-join`,
-`string->number` and `number->string`, and the symbol conversions all print the
-text `repr()` prints.
+A string is its UTF-8 bytes and its characters are code points, which is how the
+prototype counts with `[...text]`: `(string-length "héllo")` is 5, `(string-ref
+"héllo" 1)` is `#\é`, and `(substring "héllo" 1 3)` is `"él"`. A character is
+stored as its code point, so `#\😀` reads as one, and the printer and `string`,
+`string-split` and `string-append` write the bytes back out. One call builds at
+most 128 bytes. `string-append`, the case primitives, `string-split` and
+`string-join`, `string->number` and `number->string`, and the symbol conversions
+all print the text `repr()` prints; case is mapped for ASCII only, since the
+prototype's `toUpperCase` knows every script and a table that big has no place in
+a kernel.
 
 Loops are two forms and one trick. `(let loop ((i 0)) body…)` builds the procedure
 in a frame that already binds `loop`, then calls it — recursion written as a
