@@ -38,7 +38,7 @@ This file captures the essential, verified information future OpenCode sessions 
 
 ## Build & Test Order Matters
 
-CI (`.github/workflows/pages.yml`) enforces this sequence:
+CI (`.github/workflows/ci.yml`) enforces this sequence:
 
 1. `npm ci` — install deps
 2. `npm run atlas -- --check` — verify the committed atlas matches the glyph sheet

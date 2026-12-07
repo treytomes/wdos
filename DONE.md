@@ -188,7 +188,7 @@ feature for free because the console keeps one text layer for every prompt.
 
 ## The site and the installed app
 
-The console is published: `.github/workflows/pages.yml` verifies the atlas against
+The console is published: `.github/workflows/ci.yml` verifies the atlas against
 the sheet, regenerates it, runs every pace, typechecks, assembles `dist/` and
 deploys to Pages, so <https://treytomes.github.io/wdos/> is the machine itself.
 `demo.html` shows each display mode on its own and all of them together, from a

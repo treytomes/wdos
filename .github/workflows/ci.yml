@@ -10,8 +10,11 @@ permissions:
   pages: write
   id-token: write
 
+# One deploy at a time on a branch, never cancelled mid-upload. The group is
+# scoped to the ref so a run stuck on one branch cannot hold up another, and so
+# the workflow's own registration is not tied to a shared group name.
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
