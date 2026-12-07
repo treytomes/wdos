@@ -25,6 +25,9 @@ const MODULES = [
   'paces-tiles.mjs',
   'paces-pwa.mjs',
   'paces-os.mjs',
+  'paces-path.mjs',
+  'paces-vfs.mjs',
+  'paces-tauri-env.mjs',
 ];
 
 if (process.argv.includes('--browser')) {

@@ -1,0 +1,39 @@
+/**
+ * The integers the filesystem speaks across the syscall boundary.
+ *
+ * A result at or above zero is success and means what the call says it means.
+ * The negatives are shared by providers, the VFS and the host so a "not found"
+ * from OPFS is the same number a memory provider returns in a pace. The ABI
+ * reserves `-1` for "pending", which an asynchronous provider returns while the
+ * host keeps polling a call that has not settled yet.
+ */
+
+/** Call results. */
+export const STATUS = Object.freeze({
+  ok: 0,
+  /** The call is still in flight; ask again next tick with the same arguments. */
+  pending: -1,
+  notFound: -2,
+  notDirectory: -3,
+  isDirectory: -4,
+  noSpace: -5,
+  badHandle: -6,
+  invalid: -7,
+  /** The file is locked or owned by another machine. */
+  busy: -8,
+});
+
+/** Bits for the `flags` argument of `open`. */
+export const OPEN = Object.freeze({
+  read: 1,
+  write: 2,
+  create: 4,
+  truncate: 8,
+});
+
+/** Values for the `whence` argument of `seek`. */
+export const SEEK = Object.freeze({
+  start: 0,
+  current: 1,
+  end: 2,
+});

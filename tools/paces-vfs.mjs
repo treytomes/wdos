@@ -1,0 +1,335 @@
+/**
+ * VFS paces: the mount table and the in-memory provider behind it.
+ *
+ * `src/fs/` is pure and headless — no DOM, no display, no storage — so every
+ * check here runs in Node against real providers. The first group exercises the
+ * memory provider's calls directly; the second checks that the VFS routes each
+ * path to the right mount and keeps their handles apart.
+ *
+ * Run by `npm run paces`, after the path checks.
+ */
+
+import assert from 'node:assert/strict';
+
+import { MemoryProvider } from '../src/fs/providers/memory.js';
+import { Vfs } from '../src/fs/vfs.js';
+import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
+
+/** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} one entry per check */
+const results = [];
+
+/**
+ * Run one check and record its outcome instead of throwing.
+ *
+ * @param {string} name what the check proves, printed beside the tally
+ * @param {() => void | Promise<void>} fn the check itself; it throws on failure
+ * @returns {Promise<void>} resolves once the outcome is recorded
+ */
+async function check(name, fn) {
+  try {
+    await fn();
+    results.push({ name, status: 'ok' });
+  } catch (error) {
+    results.push({
+      name,
+      status: 'fail',
+      error: error instanceof Error ? error : new Error(String(error)),
+    });
+  }
+}
+
+/** @param {string} text the text to encode @returns {Uint8Array} its UTF-8 bytes */
+function bytes(text) {
+  return new TextEncoder().encode(text);
+}
+
+/**
+ * @param {Uint8Array} data the bytes to decode
+ * @returns {string} the decoded text
+ */
+function text(data) {
+  return new TextDecoder().decode(data);
+}
+
+/**
+ * A provider with a deterministic clock, so modified timestamps are checkable.
+ *
+ * @returns {MemoryProvider} an empty provider whose clock reads zero
+ */
+function provider() {
+  return new MemoryProvider({ now: () => 0 });
+}
+
+/**
+ * Read a file from the current offset to EOF through a common call surface.
+ *
+ * @param {{ read: (h: number, b: Uint8Array) => number }} fs a provider or the VFS
+ * @param {number} handle the open handle
+ * @returns {string} everything left to read, decoded as UTF-8
+ */
+function readAll(fs, handle) {
+  /** @type {number[]} */
+  const out = [];
+  const buffer = new Uint8Array(8);
+  for (;;) {
+    const count = fs.read(handle, buffer);
+    if (count < 0) throw new Error(`read failed with ${count}`);
+    if (count === 0) break;
+    out.push(...buffer.subarray(0, count));
+  }
+  return text(Uint8Array.from(out));
+}
+
+/* ------------------------------------------------------------ provider: files */
+
+await check('create, write, read back and close a file', () => {
+  const fs = provider();
+  const out = fs.open('/hello.txt', OPEN.write | OPEN.create);
+  assert.ok(out >= 0, 'open with create returns a handle');
+  assert.equal(fs.write(out, bytes('hello')), 5);
+  assert.equal(fs.close(out), STATUS.ok);
+
+  const input = fs.open('/hello.txt', OPEN.read);
+  assert.ok(input >= 0, 'the created file can be opened for reading');
+  assert.equal(readAll(fs, input), 'hello');
+  assert.equal(fs.close(input), STATUS.ok);
+  assert.equal(fs.openHandles, 0, 'closing releases the handle');
+});
+
+await check('seek moves the offset from start, current and end', () => {
+  const fs = provider();
+  const out = fs.open('/abcde', OPEN.write | OPEN.create);
+  fs.write(out, bytes('abcde'));
+  fs.close(out);
+
+  const handle = fs.open('/abcde', OPEN.read);
+  assert.equal(fs.seek(handle, 2, SEEK.start), 2);
+  assert.equal(readAll(fs, handle), 'cde');
+
+  assert.equal(fs.seek(handle, -4, SEEK.end), 1);
+  assert.equal(readAll(fs, handle), 'bcde');
+
+  assert.equal(fs.seek(handle, -1, SEEK.start), STATUS.invalid);
+  assert.equal(fs.seek(handle, 0, 9), STATUS.invalid, 'an unknown whence is invalid');
+  assert.equal(fs.seek(999, 0, SEEK.start), STATUS.badHandle);
+  fs.close(handle);
+});
+
+await check('a write past the end fills the gap with zeros', () => {
+  const fs = provider();
+  const out = fs.open('/sparse', OPEN.write | OPEN.create);
+  fs.write(out, bytes('a'));
+  fs.seek(out, 3, SEEK.start);
+  fs.write(out, bytes('b'));
+  fs.close(out);
+
+  const input = fs.open('/sparse', OPEN.read);
+  const buffer = new Uint8Array(4);
+  assert.equal(fs.read(input, buffer), 4);
+  assert.deepEqual([...buffer], [97, 0, 0, 98]);
+  fs.close(input);
+});
+
+await check('truncate clears a file on open, not on every read', () => {
+  const fs = provider();
+  const out = fs.open('/trim', OPEN.write | OPEN.create);
+  fs.write(out, bytes('abcdef'));
+  fs.close(out);
+
+  const trimmed = fs.open('/trim', OPEN.write | OPEN.truncate);
+  assert.ok(trimmed >= 0);
+  fs.close(trimmed);
+
+  const input = fs.open('/trim', OPEN.read);
+  assert.equal(readAll(fs, input), '', 'the file is now empty');
+  fs.close(input);
+});
+
+/* ------------------------------------------------------- provider: directories */
+
+await check('scan lists ., .., then children in insertion order', () => {
+  const fs = provider();
+  assert.equal(fs.mkdir('/dir'), STATUS.ok);
+  for (const name of ['a', 'b']) {
+    const handle = fs.open(`/dir/${name}`, OPEN.write | OPEN.create);
+    fs.close(handle);
+  }
+
+  const handle = fs.open('/dir', OPEN.read);
+  assert.ok(handle >= 0, 'a directory can be opened for scanning');
+  const buffer = new Uint8Array(32);
+  for (const [index, expected] of ['.', '..', 'a', 'b'].entries()) {
+    const count = fs.scan(handle, index, buffer);
+    assert.equal(text(buffer.subarray(0, count)), expected, `entry ${index}`);
+  }
+  assert.equal(fs.scan(handle, 4, buffer), 0, 'the end of the listing is zero bytes');
+  fs.close(handle);
+});
+
+await check('a long scan name is cut to the buffer capacity', () => {
+  const fs = provider();
+  const handle = fs.open('/', OPEN.read);
+  const buffer = new Uint8Array(1);
+  assert.equal(fs.scan(handle, 0, buffer), 1);
+  assert.equal(text(buffer), '.');
+  fs.close(handle);
+});
+
+await check('remove deletes files and empty directories, not full ones', () => {
+  const fs = provider();
+  fs.mkdir('/dir');
+  const file = fs.open('/dir/a', OPEN.write | OPEN.create);
+  fs.close(file);
+
+  assert.equal(fs.remove('/dir'), STATUS.invalid, 'a non-empty directory stays');
+  assert.equal(fs.remove('/missing'), STATUS.notFound);
+  assert.equal(fs.remove('/dir/a'), STATUS.ok);
+  assert.equal(fs.remove('/dir'), STATUS.ok, 'an empty directory goes');
+  assert.equal(fs.open('/dir/a', OPEN.read), STATUS.notFound);
+  assert.equal(fs.remove('/'), STATUS.invalid, 'the root cannot be removed');
+});
+
+/* ------------------------------------------------------------ provider: errors */
+
+await check('wrong node kinds and bad handles answer the documented statuses', () => {
+  const fs = provider();
+  const dir = fs.open('/', OPEN.read);
+  const buffer = new Uint8Array(4);
+
+  assert.equal(fs.open('/missing', OPEN.read), STATUS.notFound, '-2 not found');
+  assert.equal(fs.read(dir, buffer), STATUS.isDirectory, '-4 reading a directory');
+  assert.equal(fs.seek(dir, 0, SEEK.start), STATUS.isDirectory);
+
+  const file = fs.open('/f', OPEN.write | OPEN.create);
+  fs.write(file, bytes('x'));
+  assert.equal(fs.scan(file, 0, buffer), STATUS.notDirectory, '-3 scanning a file');
+  assert.equal(fs.close(999), STATUS.badHandle, '-6 bad handle');
+  assert.equal(fs.read(999, buffer), STATUS.badHandle);
+  fs.close(file);
+  fs.close(dir);
+});
+
+await check('write permissions and read-only nodes are enforced', () => {
+  const fs = provider();
+  const readOnly = fs.open('/r', OPEN.write | OPEN.create);
+  fs.write(readOnly, bytes('x'));
+  fs.close(readOnly);
+
+  const root = fs.root;
+  const node = root.children.get('r');
+  assert.ok(node, 'the node is in the root');
+  node.readonly = true;
+
+  const input = fs.open('/r', OPEN.read);
+  assert.equal(fs.write(input, bytes('y')), STATUS.invalid);
+  assert.equal(fs.open('/r', OPEN.write), STATUS.invalid);
+  assert.equal(fs.open('/r', OPEN.write | OPEN.truncate), STATUS.invalid);
+  fs.close(input);
+});
+
+/* ------------------------------------------------------------------ vfs: mounts */
+
+await check('resolution picks the longest whole-component prefix', () => {
+  const vfs = new Vfs().mount('/', provider()).mount('/dev', provider());
+
+  assert.equal(vfs.resolve('/dev/console')?.mount, '/dev');
+  assert.equal(vfs.resolve('/dev/console')?.path, '/console');
+  assert.equal(vfs.resolve('/dev')?.path, '/', 'a mount root is the provider root');
+  assert.equal(vfs.resolve('/development.txt')?.mount, '/', 'a textual prefix is not a match');
+  assert.equal(vfs.resolve('/devices/x')?.mount, '/');
+  assert.equal(vfs.resolve('/')?.mount, '/');
+  assert.equal(vfs.resolve('/')?.path, '/');
+  assert.equal(vfs.resolve('/home/x')?.path, '/home/x');
+  assert.equal(vfs.resolve('x', '/home')?.path, '/home/x', 'relative paths use cwd before matching');
+});
+
+await check('a mount sees only its subpath, with .. already resolved', () => {
+  const vfs = new Vfs().mount('/', provider()).mount('/dev', provider());
+
+  assert.deepEqual(
+    { mount: vfs.resolve('/dev/console/../tty')?.mount, path: vfs.resolve('/dev/console/../tty')?.path },
+    { mount: '/dev', path: '/tty' },
+    'the provider is never handed a .. component',
+  );
+  assert.equal(vfs.resolve('/dev/../../x')?.mount, '/', 'climbing past /dev lands at the root');
+  assert.equal(vfs.resolve('/dev/../../x')?.path, '/x');
+
+  const fs = provider();
+  const out = fs.open('/../../x', OPEN.write | OPEN.create);
+  fs.close(out);
+  assert.equal(fs.open('/x', OPEN.read) >= 0, true, 'the provider clamps .. at its own root');
+});
+
+await check('handles stay on the mount that opened them', () => {
+  const root = provider();
+  const dev = provider();
+  /** @type {Array<[MemoryProvider, string]>} */
+  const trees = [
+    [root, 'root'],
+    [dev, 'dev'],
+  ];
+  for (const [fs, name] of trees) {
+    const out = fs.open('/same', OPEN.write | OPEN.create);
+    fs.write(out, bytes(name));
+    fs.close(out);
+  }
+  const vfs = new Vfs().mount('/', root).mount('/dev', dev);
+
+  const a = vfs.open('/same', OPEN.read);
+  const b = vfs.open('/dev/same', OPEN.read);
+  assert.ok(a >= 0 && b >= 0 && a !== b, 'the two opens get distinct VFS handles');
+  assert.equal(readAll(vfs, a), 'root');
+  assert.equal(readAll(vfs, b), 'dev');
+
+  assert.equal(vfs.close(a), STATUS.ok);
+  assert.equal(vfs.read(a, new Uint8Array(1)), STATUS.badHandle);
+  assert.equal(vfs.seek(b, 0, SEEK.start), 0, 'the second handle can rewind');
+  assert.equal(readAll(vfs, b), 'dev', 'closing one handle leaves the other open');
+  vfs.close(b);
+});
+
+await check('path-taking calls route through the mount table', () => {
+  const vfs = new Vfs().mount('/', provider()).mount('/dev', provider());
+
+  assert.equal(vfs.mkdir('/dev/dir'), STATUS.ok);
+  assert.equal(vfs.resolve('/dev/dir')?.mount, '/dev');
+  const out = vfs.open('/dev/dir/file', OPEN.write | OPEN.create);
+  assert.ok(out >= 0);
+  vfs.close(out);
+
+  assert.equal(vfs.remove('/dev/dir/file'), STATUS.ok);
+  assert.equal(vfs.remove('/dev/dir'), STATUS.ok);
+  assert.equal(vfs.open('/dev/dir/file', OPEN.read), STATUS.notFound);
+});
+
+await check('an empty mount table and closeAll fail and release cleanly', () => {
+  const bare = new Vfs();
+  assert.equal(bare.resolve('/x'), null);
+  assert.equal(bare.open('/x', OPEN.read), STATUS.notFound);
+  assert.equal(bare.mkdir('/d'), STATUS.notFound);
+  assert.equal(bare.remove('/d'), STATUS.notFound);
+
+  const vfs = new Vfs().mount('/', provider());
+  const handle = vfs.open('/x', OPEN.write | OPEN.create);
+  assert.ok(handle >= 0);
+  vfs.closeAll();
+  assert.equal(vfs.openHandles, 0);
+  assert.equal(vfs.read(handle, new Uint8Array(1)), STATUS.badHandle);
+});
+
+/* ------------------------------------------------------------------- report */
+
+const failed = results.filter((result) => result.status === 'fail');
+
+console.log('\nvfs paces');
+for (const result of results) {
+  const label = result.status === 'ok' ? 'ok  ' : 'FAIL';
+  console.log(`  ${label} vfs / ${result.name}`);
+  if (result.error) {
+    console.log(`       ${result.error.message.split('\n').join('\n       ')}`);
+  }
+}
+
+console.log(`\n${results.length - failed.length} vfs checks passed, ${failed.length} failed`);
+
+if (failed.length > 0) process.exitCode = 1;
