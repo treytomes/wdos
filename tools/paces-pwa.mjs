@@ -82,17 +82,12 @@ await check('page / the console declares the manifest and a theme color', async 
   assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes" \/>/, 'iOS opens it standalone');
 });
 
-await check('page / the console boots the compiled kernel', async () => {
+await check('page / the console boots the Lisp REPL', async () => {
   const script = await read('public/app.js');
   assert.match(script, /from '\.\/src\/os\/console\.js'/, 'the page imports the console');
-  assert.match(script, /from '\.\/src\/os\/wasm\.js'/, 'and the loader');
-  assert.match(script, /loadWasmKernel\(/, 'it instantiates the module through the loader');
-  assert.match(script, /assets\/wasm\/wdos-kernel\.wasm/, 'the committed module is what it boots');
-  assert.match(
-    script,
-    /createConsole\(\{ text, memory, kernel \}\)/,
-    'and hands the console the kernel and memory the loader returned',
-  );
+  assert.match(script, /from '\.\/src\/core\/repl\.js'/, 'and the REPL');
+  assert.match(script, /createConsole\(\{ text, kernel: REPL_KERNEL \}\)/, 'and boots it');
+  assert.doesNotMatch(script, /loadWasmKernel\(/, 'the page fetches no module of its own');
   assert.match(script, /wdos\.tick\(\)/, 'a frame loop ticks the machine');
   assert.match(script, /requestAnimationFrame\(frame\)/, 'on the page\'s own frame loop');
   assert.match(script, /onResize\(title\)/, 'and the tab title follows the grid');
@@ -211,10 +206,9 @@ await check('service worker / the shell precaches files that exist', async () =>
     'the glyph atlas is precached, so the console starts offline',
   );
   assert.ok(
-    entries.includes('./assets/wasm/wdos-kernel.wasm'),
-    'the kernel module is precached, so the console boots offline',
+    !entries.some((entry) => entry.endsWith('.wasm')),
+    'nothing ships a module the page never fetches',
   );
-  assert.ok(entries.includes('./src/os/wasm.js'), 'and so is the loader that instantiates it');
 
   for (const entry of entries) {
     const path = shellFile(entry);

@@ -8,7 +8,9 @@
  *
  * Stage 1 runs a JS kernel and a compiled one through the same numeric syscalls.
  * Nothing here knows what a kernel is written in; `Machine` only needs
- * `boot(host)` and `tick(host)`.
+ * `boot(host)` and `tick(host)`, and a caller that has a `.wasm` module loads it
+ * with `loadWasmKernel` from `./wasm.js` — kept out of this file so a page that
+ * boots a JS kernel never pulls the loader.
  */
 
 import { boot as defaultBoot, tick as defaultTick, KERNEL } from './kernel.js';
@@ -19,7 +21,6 @@ export { ABI_VERSION, CARET_ORIGIN, EXIT_OK, INITIAL_PAGES, PAGE_SIZE, READ_LINE
 export { Host } from './host.js';
 export { DATA_BASE, KERNEL, boot, puts, tick } from './kernel.js';
 export { Memory } from './memory.js';
-export { loadWasmKernel } from './wasm.js';
 
 /**
  * The two entry points a kernel image provides. A compiled WASM module gets the

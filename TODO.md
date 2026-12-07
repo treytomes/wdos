@@ -155,9 +155,11 @@ wdos's own rather than the port's:
   of the grid entirely: it never calls `consoleSize`, and a resize is a caret
   clamp rather than a re-layout.
 
-The REPL is not yet the page's boot kernel: `public/app.js` still boots the sanity
-kernel, and making Lisp the boot language is the step that retires the sanity run
-from the boot path (C2).
+The REPL is now the page's boot kernel: `public/app.js` boots `REPL_KERNEL`, so
+the sanity run has left the boot path and `src/core/sanity.js` remains only as the
+paces' fixture and the parity reference. What C2 still owns is the resize: the
+REPL already survives one, but the sanity kernel's `boot()`-on-resize is still the
+behaviour the compiled kernel keeps until the port lands.
 
 ### A2. File primitives over ABI v5
 

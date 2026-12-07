@@ -127,8 +127,9 @@ function, `syscall`, and exports `memory`, `abi_version`, `boot` and `tick`.
 `npm run wasm` builds it and writes `assets/wasm/wdos-kernel.wasm`, which is
 committed, so a checkout and CI need no Rust toolchain. Building it needs `cargo`
 and the target (`rustup target add wasm32-unknown-unknown`). The committed module
-is what ships and what the paces boot, so the deployed site and the checks see
-the same bytes.
+is what the paces boot, so the checks compare against exactly those bytes; the
+page itself boots the JavaScript REPL and ships no module, and the deployment
+comes back to this binary when the evaluator is ported (Track C3).
 
 `src/os/wasm.js` is the loader the ABI always promised. It instantiates the
 module with `Host#syscall` bound as the import, refuses a module built against a

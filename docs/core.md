@@ -189,9 +189,13 @@ that runs away is stopped by a step limit and, past that, a wall-clock budget
 (the console paints at 60 fps, so a form gets a quarter second). Nothing halts
 the machine, so a typo costs a line and not the session.
 
-The page still boots the sanity kernel: making the REPL the boot kernel is the
-step that retires `src/core/sanity.js` from the boot path (Track C), not this
-one. `createConsole({ text, kernel: REPL_KERNEL })` is all it takes to run it.
+The page boots this: `public/app.js` calls
+`createConsole({ text, kernel: REPL_KERNEL })` and ticks it once a frame, so the
+console's first line is `wdos lisp 0.1.0` and a prompt. `src/core/sanity.js`
+therefore leaves the boot path — it stays as the paces' fixture and as the
+reference the compiled kernel is compared against until the evaluator is ported
+behind the same syscalls (Track C3). The five-step sanity run is now something
+the paces assert, not something a visitor watches.
 
 ## Checks for this stage
 
@@ -216,9 +220,9 @@ one. `createConsole({ text, kernel: REPL_KERNEL })` is all it takes to run it.
   session, the scrollback and a single prompt.
 - No new `any`, no suppression; `npm run typecheck` covers `src/core/`, `src/lisp/`
   and the paces like everything else.
-- The deployed page is watched once by eye, because "slow enough to watch" is the
-  one property a headless check cannot assert: `public/app.js` boots the compiled
-  kernel into the console and ticks it once per animation frame.
+- The deployed page is watched once in a browser, because page-level wiring is
+  what a headless check cannot see: `public/app.js` boots `REPL_KERNEL` into the
+  console, and a typed `(+ 1 2)` prints `3` before the prompt returns.
 
 ## Not in this stage
 

@@ -1,17 +1,19 @@
 /**
- * The browser entry point: load the CP437 atlas and the compiled kernel, start
- * the display system, boot the kernel into the console and tick it once a frame
- * so the machine paints its text plane at a pace a person can watch.
+ * The browser entry point: load the CP437 atlas, start the display system, boot
+ * the Lisp REPL into the console and tick it once a frame so the prompt is
+ * always ready for the next line.
+ *
+ * The REPL is a JavaScript kernel image, so the page fetches nothing but the
+ * atlas and starts offline from the precache. The compiled kernel is still built
+ * and checked (the parity paces drive it) and comes back into the page when the
+ * evaluator is ported behind the same syscalls (Track C3).
  */
 
+import { REPL_KERNEL } from './src/core/repl.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createConsole } from './src/os/console.js';
 import * as native from './src/os/native.js';
 import { RequestQueue } from './src/os/requests.js';
-import { loadWasmKernel } from './src/os/wasm.js';
-
-/** The module `npm run site` copies into the deployed site, beside this file. */
-const KERNEL_URL = new URL('assets/wasm/wdos-kernel.wasm', import.meta.url);
 
 /**
  * Replace the page with the startup error, including its stack.
@@ -39,21 +41,9 @@ function registerOfflineShell() {
 }
 
 /**
- * Fetch the committed kernel and instantiate it against the host ABI. A module
- * built against a newer ABI fails here, before anything boots.
- *
- * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: import('./src/os/memory.js').Memory }>} the kernel image and the memory it owns
- */
-async function loadKernel() {
-  const response = await fetch(KERNEL_URL);
-  if (!response.ok) throw new Error(`the kernel module did not load: HTTP ${response.status}`);
-  return loadWasmKernel(await response.arrayBuffer());
-}
-
-/**
- * Load the atlas and the kernel, boot the kernel into the console, start the
- * display system and tick the machine once per animation frame. The kernel
- * decides when to paint, so the frame loop only supplies the clock.
+ * Load the atlas, boot the REPL into the console, start the display system and
+ * tick the machine once per animation frame. The kernel decides when to print,
+ * so the frame loop only supplies the clock.
  *
  * @returns {Promise<void>} Resolves once the console is running.
  */
@@ -63,8 +53,7 @@ async function main() {
   const screen = createDisplaySystem({ atlas });
   const text = screen.text;
 
-  const { kernel, memory } = await loadKernel();
-  const wdos = createConsole({ text, memory, kernel });
+  const wdos = createConsole({ text, kernel: REPL_KERNEL });
 
   /** Keep the tab title in step with the grid the text layer laid out. */
   const title = () => {

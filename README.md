@@ -78,13 +78,14 @@ until Ctrl+C; `--port <n>` pins its port.
 The atlas image is generated rather than committed, so build it before serving the
 site; CI runs the same site step and publishes `dist/` to Pages, so
 <https://treytomes.github.io/wdos/> is the console itself. `public/app.js` is the
-browser entry point: it loads the atlas and the committed kernel module, boots
-the compiled kernel into the CP437 console through `src/os/wasm.js`, and ticks the
-machine once per animation frame, so the kernel paints its text plane — banner,
-glyph rows, a frame, a scroll and a prompt — at a pace you can watch. The prompt
-is a shell: type `dir` or `cd` and press Enter, and the kernel prints its answer
-at the prompt through `write_cells`, so the console scrolls the way a DOS one
-does and asks for the next command.
+browser entry point: it loads the atlas, boots the Lisp REPL into the CP437
+console, and ticks the machine once per animation frame. The prompt is Lisp land:
+type a form such as `(* 6 7)` and press Enter, and the kernel prints its value at
+the prompt through `write_cells`, so the console scrolls the way a DOS one does
+and asks for the next line. `(+ 1 2)` → `3`; `(define (square n) (* n n))` then
+`(square 7)` → `49`, because a session's definitions survive from line to line.
+The compiled kernel still builds and is still what the parity paces drive, but
+the page needs no module of its own: the REPL is a JavaScript kernel image.
 <https://treytomes.github.io/wdos/demo.html> shows each display type on its own,
 and all of them together, with a toolbar (or keys 1-6), and links back to the
 console.

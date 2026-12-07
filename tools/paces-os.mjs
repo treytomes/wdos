@@ -25,9 +25,8 @@ import {
   READ_LINE,
   SYSCALL,
   createMachine,
-  loadWasmKernel,
 } from '../src/os/index.js';
-import { supportsAbi } from '../src/os/wasm.js';
+import { loadWasmKernel, supportsAbi } from '../src/os/wasm.js';
 import { createConsole } from '../src/os/console.js';
 import { ATLAS, check, group, pageOf, report } from './paces-fixtures.mjs';
 

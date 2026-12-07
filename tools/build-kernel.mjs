@@ -1,6 +1,7 @@
 /**
  * Build the Rust kernel for `wasm32-unknown-unknown` and copy it to
- * `assets/wasm/wdos-kernel.wasm`, where `npm run site` picks it up.
+ * `assets/wasm/wdos-kernel.wasm`, where the paces boot it and compare it to the
+ * JavaScript kernel step for step. The site does not ship it.
  *
  * The module is committed, so a checkout and CI need no Rust toolchain: this
  * script is for changing the kernel, not for building the site. It needs
