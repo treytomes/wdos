@@ -82,14 +82,16 @@ await check('page / the console declares the manifest and a theme color', async 
   assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes" \/>/, 'iOS opens it standalone');
 });
 
-await check('page / the console boots the Lisp REPL', async () => {
+await check('page / the console boots the compiled kernel', async () => {
   const script = await read('public/app.js');
   assert.match(script, /from '\.\/src\/os\/console\.js'/, 'the page imports the console');
-  assert.match(script, /from '\.\/src\/core\/repl\.js'/, 'and the REPL');
-  assert.match(script, /createConsole\(\{ text, kernel: REPL_KERNEL, vfs: files \}\)/, 'and boots it');
+  assert.doesNotMatch(script, /core\/repl\.js/, 'and not the JavaScript reference');
+  assert.match(script, /from '\.\/src\/os\/wasm\.js'/, 'it loads a compiled module');
+  assert.match(script, /fetch\('assets\/wasm\/wdos-kernel\.wasm'\)/, 'the kernel the build committed');
+  assert.match(script, /entry: 'lisp'/, 'and boots straight into the prompt');
+  assert.match(script, /createConsole\(\{/, 'into the console');
   assert.match(script, /createRoot\(/, 'the page builds its own root filesystem');
   assert.doesNotMatch(script, /installPrograms/, 'and lets the root seed itself');
-  assert.doesNotMatch(script, /loadWasmKernel\(/, 'the page fetches no module of its own');
   assert.match(script, /wdos\.tick\(\)/, 'a frame loop ticks the machine');
   assert.match(script, /requestAnimationFrame\(frame\)/, 'on the page\'s own frame loop');
   assert.match(script, /onResize\(title\)/, 'and the tab title follows the grid');
@@ -208,8 +210,8 @@ await check('service worker / the shell precaches files that exist', async () =>
     'the glyph atlas is precached, so the console starts offline',
   );
   assert.ok(
-    !entries.some((entry) => entry.endsWith('.wasm')),
-    'nothing ships a module the page never fetches',
+    entries.some((entry) => entry.endsWith('.wasm')),
+    'the compiled kernel is precached, so the prompt starts offline',
   );
 
   for (const entry of entries) {

@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 
 import { TextDisplay } from '../src/display/index.js';
 import { REPL, REPL_KERNEL } from '../src/core/repl.js';
+import { TextScreen } from '../src/core/screen.js';
 import { createRoot } from '../src/fs/root.js';
 import { seedRoot } from '../src/fs/seed.js';
 import { OPEN } from '../src/fs/status.js';
@@ -30,6 +31,7 @@ import {
 import { createBaseEnv, createCtx, evaluate } from '../src/lisp/evaluator.js';
 import { read } from '../src/lisp/reader.js';
 import { CARET_ORIGIN, Machine, SYSCALL } from '../src/os/index.js';
+import { loadWasmKernel } from '../src/os/wasm.js';
 import { ATLAS, check, group, pageOf, report } from './paces-fixtures.mjs';
 
 /** The prompt as a console row shows it: `readRow` trims the trailing blank. */
@@ -1241,6 +1243,76 @@ await check('the compiled evaluator answers errors as codes instead of trapping'
   const runaway = '(define (loop) (loop)) (loop)';
   assert.match(await portedEval(runaway), /^error -[12]$/u, 'a runaway form is an error');
   assert.throws(() => javascriptEval(runaway), RangeError, 'JavaScript overflows its stack instead');
+});
+
+/* --------------------------------------------------------- the compiled boot */
+
+group('lisp boot / compiled');
+
+/** The committed kernel, the module the page boots. */
+const KERNEL_BYTES = readFileSync(new URL('../assets/wasm/wdos-kernel.wasm', import.meta.url));
+
+/**
+ * The compiled kernel's prompt, booted into a laid-out console on a real tree.
+ *
+ * @param {import('../src/fs/vfs.js').Vfs} [vfs] the tree to boot on; a seeded root by default
+ * @returns {{ keyboard: { key: (key: string) => void }, text: TextDisplay, machine: Machine }} the console
+ */
+function compiledRepl(vfs) {
+  const { keyboard, text } = makeConsole();
+  /** @type {Machine} */
+  let machine;
+  const files = vfs ?? createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
+  const loaded = loadWasmKernel(KERNEL_BYTES, { entry: 'lisp' });
+  machine = new Machine({
+    terminal: text,
+    screen: new TextScreen({ text }),
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+    vfs: files,
+  });
+  machine.boot();
+  machine.tick();
+  return { keyboard, text, machine };
+}
+
+await check('the compiled prompt boots the programs /etc/init.lisp loads', async () => {
+  const repl = compiledRepl();
+  assert.equal(readRow(repl.text, 0), 'wdos lisp 0.1.0', 'the banner is the reference banner');
+  assert.equal(readRow(repl.text, 1), '>', 'and the prompt waits below it');
+
+  await typeLine(repl, '(echo (string-append "bo" "op"))');
+  assert.ok(rowWith(repl.text, 'boop') >= 0, 'echo, which the boot script loaded, prints');
+
+  await typeLine(repl, '(cat "/etc/init.lisp")');
+  assert.ok(
+    rowWith(repl.text, '(load "/bin/flags.lisp")') >= 0,
+    'cat shows the boot script itself, so the program came from a file',
+  );
+
+  await typeLine(repl, '(current-output)');
+  const value = readRows(repl.text).find((row) => row === '1');
+  assert.notEqual(value, undefined, 'and output has a descriptor, as it has in the reference');
+});
+
+await check('a machine with no /etc and no /bin runs the standard library', async () => {
+  const repl = compiledRepl(createRoot({ seed: false, sink: () => 0 }));
+  await typeLine(repl, '(echo "from the library")');
+  assert.ok(rowWith(repl.text, 'from the library') >= 0, 'the same programs are there anyway');
+});
+
+await check('a session that runs out of room says so, not an empty error', async () => {
+  const repl = compiledRepl();
+  let line;
+  for (let index = 1; index <= 2000 && line === undefined; index += 1) {
+    await typeLine(repl, `(define (f${index} x) x)`);
+    line = rowsWith(repl.text, 'error:')[0];
+  }
+
+  assert.notEqual(line, undefined, 'the session answered with an error');
+  const row = readRow(repl.text, line ?? 0);
+  assert.doesNotMatch(row, /^error:\s*$/u, 'with words after the colon');
+  assert.match(row, /no room left/u, 'the words say what happened');
 });
 
 report();

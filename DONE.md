@@ -250,9 +250,31 @@ from line to line. Output lines come first, then the value, definitions stay
 quiet, and a failure prints `error: <words>` and returns to the prompt; `exit`
 hands the console back to the shell. The pace types a session into it and
 compares every row with what `LispSession` answers for the same text, so the
-screen is the measure. The JavaScript REPL still owns the page because it owns
-the files: `/etc/init.lisp`, the `/bin` fallback and the standard library have no
-counterpart in the kernel yet, and that is what retires it.
+screen is the measure.
+
+The files came next, and with them the page. The prompt's session is given the
+ten calls `src/lisp/fs.js` gives it — `open`, `close`, `read`, file `write`,
+`scan`, `load`, `current-output`, `set-output!`, `errno?` and `errno-symbol` —
+each one a syscall away from the same tree the JavaScript bridge used: a path is
+resolved against the session's directory, a failure answers `(errno not-found)`
+rather than throwing, and `load` reads a file into the heap and evaluates it in
+the session's own frame, so a definition outlives the script that made it. The
+console is a file like any other, so output has a descriptor from the first line.
+
+Boot is then the prototype's three steps: `boot_lisp` reads `/etc/init.lisp` into
+the input buffer and evaluates it — the seed's script loads the programs in `/bin`
+— and a machine with no boot script loads every `.lisp` in `/bin`, and one with
+neither evaluates the standard library, which `npm run wasm` generates from
+`src/lisp/library.js` so the two cannot drift. Boot prints output lines only, so
+the screen is the banner and the prompt with the programs behind them.
+
+`public/app.js` now fetches `assets/wasm/wdos-kernel.wasm` and boots the compiled
+kernel with `{ entry: 'lisp' }`, so `src/core/repl.js` has left the page: the site
+build leaves it out of `dist/`, the offline shell precaches the module instead,
+and the paces keep the JavaScript REPL as the reference the compiled prompt is
+compared against. A session that fills its arena or its bindings now answers
+`error: out of space: this session has no room left` instead of an empty
+`error:`, and a pace fills one to prove it.
 
 ## The site and the installed app
 

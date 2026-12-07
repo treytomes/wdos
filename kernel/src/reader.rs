@@ -34,13 +34,13 @@ use core::ptr::{addr_of, addr_of_mut};
 pub const INPUT_CAPACITY: usize = 2048;
 
 /// Bytes of printed forms one call may produce.
-pub const OUTPUT_CAPACITY: usize = 4096;
+pub const OUTPUT_CAPACITY: usize = 1024;
 
 /// Bytes of text — symbol names and string contents — the arena holds.
-const TEXT_CAPACITY: usize = 4096;
+const TEXT_CAPACITY: usize = 9216;
 
 /// Values one call may build: every atom and every cons cell.
-const SLOT_CAPACITY: usize = 512;
+const SLOT_CAPACITY: usize = 1152;
 
 /// Elements one list literal may have, so the reader needs no recursion per item.
 const LIST_CAPACITY: usize = 64;
@@ -94,7 +94,7 @@ pub(crate) const EMPTY_SLOT: Slot = Slot {
 const FAILURE_CAPACITY: usize = 256;
 
 /// Bytes a program's own output may take, which a host reads from the module.
-const STDOUT_CAPACITY: usize = 1024;
+const STDOUT_CAPACITY: usize = 768;
 
 static mut INPUT: [u8; INPUT_CAPACITY] = [0; INPUT_CAPACITY];
 static mut OUTPUT: [u8; OUTPUT_CAPACITY] = [0; OUTPUT_CAPACITY];
@@ -105,9 +105,12 @@ static mut FAILURE_LENGTH: usize = 0;
 static mut TEXT_BYTES: [u8; TEXT_CAPACITY] = [0; TEXT_CAPACITY];
 static mut SLOTS: [Slot; SLOT_CAPACITY] = [EMPTY_SLOT; SLOT_CAPACITY];
 
-/// @returns the input buffer a host writes source into
-fn input() -> &'static [u8] {
-    unsafe { &*addr_of!(INPUT) }
+/// @param at where in the input buffer to write
+/// @param byte the byte to write there
+pub(crate) fn write_input(at: usize, byte: u8) {
+    unsafe {
+        *addr_of_mut!(INPUT).cast::<u8>().add(at) = byte;
+    }
 }
 
 /// @returns the value table, for reading
@@ -269,6 +272,7 @@ impl Arena {
 
 /// A cursor over the input buffer.
 pub(crate) struct Reader {
+    source: *const u8,
     at: usize,
     length: usize,
 }
@@ -277,7 +281,25 @@ impl Reader {
     /// @param length how many bytes of `INPUT` to read
     /// @returns a reader at the start of them
     pub(crate) fn open(length: usize) -> Self {
-        Reader { at: 0, length }
+        Reader {
+            source: addr_of!(INPUT) as *const u8,
+            at: 0,
+            length,
+        }
+    }
+
+    /// A reader over source that is not the input buffer, which is how a loaded
+    /// file is read while the line that asked for it is still in `INPUT`.
+    ///
+    /// @param address where the source starts in memory
+    /// @param length how many bytes of it to read
+    /// @returns a reader at the start of them
+    pub(crate) fn at_address(address: u32, length: usize) -> Self {
+        Reader {
+            source: address as usize as *const u8,
+            at: 0,
+            length,
+        }
     }
 
     /// Skip whitespace and comments, then report whether the source is done.
@@ -300,7 +322,7 @@ impl Reader {
     /// @returns the next byte, without consuming it
     pub(crate) fn peek(&self) -> Option<u8> {
         if self.at < self.length {
-            Some(input()[self.at])
+            Some(unsafe { *self.source.add(self.at) })
         } else {
             None
         }
@@ -308,7 +330,7 @@ impl Reader {
 
     /// @returns the bytes left to read
     fn rest(&self) -> &[u8] {
-        &input()[self.at..self.length]
+        unsafe { core::slice::from_raw_parts(self.source.add(self.at), self.length - self.at) }
     }
 
     /// @returns the next byte, consuming it
@@ -1046,10 +1068,7 @@ pub extern "C" fn wdos_parse(length: u32) -> i32 {
     }
 
     let mut arena = Arena::new();
-    let mut reader = Reader {
-        at: 0,
-        length: length as usize,
-    };
+    let mut reader = Reader::open(length as usize);
     let mut writer = Writer::new();
 
     match reader.read_all(&mut arena, &mut writer) {

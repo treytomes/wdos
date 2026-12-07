@@ -7,6 +7,10 @@
  * `tick`. This module is the only place that knows those names: it refuses a
  * module built against another ABI before anything boots, and hands the machine
  * the kernel's own memory, so `write` reads the bytes the kernel staged.
+ *
+ * A kernel may also export `boot_lisp`, which opens the Lisp prompt instead of the
+ * shell's. A page asks for it with `{ entry: 'lisp' }`; the paces keep the shell,
+ * because that is the screen they compare.
  */
 
 import { ABI_VERSION } from './abi.js';
@@ -31,11 +35,12 @@ export function supportsAbi(abi) {
  * that grows its heap moves the bytes the host reads.
  *
  * @param {BufferSource} bytes the `wasm32-unknown-unknown` module
+ * @param {{ entry?: 'shell' | 'lisp' }} [options] which prompt to boot into
  * @returns {{ kernel: import('./index.js').KernelImage, memory: Memory }} the kernel image and its memory
  * @throws {TypeError} when the module does not export the ABI's surface
  * @throws {RangeError} when the module was built against another ABI version
  */
-export function loadWasmKernel(bytes) {
+export function loadWasmKernel(bytes, options = {}) {
   /** @type {import('./host.js').Host | null} */
   let host = null;
 
@@ -58,7 +63,7 @@ export function loadWasmKernel(bytes) {
     },
   });
 
-  const { abi_version: abiVersion, boot, tick, memory } = instance.exports;
+  const { abi_version: abiVersion, boot, tick, boot_lisp: bootLisp, memory } = instance.exports;
   if (
     typeof abiVersion !== 'function' ||
     typeof boot !== 'function' ||
@@ -79,6 +84,10 @@ export function loadWasmKernel(bytes) {
     kernel: {
       boot(currentHost) {
         host = currentHost;
+        if (options.entry === 'lisp' && typeof bootLisp === 'function') {
+          bootLisp();
+          return;
+        }
         boot();
       },
       tick: () => Number(tick()),

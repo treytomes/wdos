@@ -28,6 +28,7 @@
 #![no_std]
 
 pub mod eval;
+pub mod library;
 mod memory;
 pub mod reader;
 
@@ -50,6 +51,7 @@ const SYSCALL_PRESENT: i32 = 5;
 const SYSCALL_READ_LINE: i32 = 6;
 const SYSCALL_WRITE_CELLS: i32 = 7;
 const SYSCALL_OPEN: i32 = 8;
+const SYSCALL_READ: i32 = 10;
 const SYSCALL_CLOSE: i32 = 9;
 const SYSCALL_SCAN: i32 = 13;
 
@@ -91,6 +93,11 @@ const MODE_LISP: u32 = 2;
 /// `src/core/repl.js` prints so a screen can be compared with it.
 const REPL_BANNER: &[u8] = b"wdos lisp 0.1.0\n";
 const LISP_PROMPT: &[u8] = b"> ";
+
+/// The boot script a seeded machine has, and the directory a machine without one
+/// loads its programs from.
+const INIT_PATH: &[u8] = b"/etc/init.lisp";
+const BIN_PATH: &[u8] = b"/bin";
 
 /// Attribute bytes: low nibble foreground, high nibble background.
 const ATTR_BANNER: u8 = 0x1f;
@@ -200,7 +207,7 @@ fn grow_to_heap_base() {
 ///
 /// Answers `None` at `HEAP_LIMIT`, which the caller reports as an error value: a
 /// program that allocates in a loop is told, not trapped.
-fn heap_alloc(bytes: u32) -> Option<u32> {
+pub(crate) fn heap_alloc(bytes: u32) -> Option<u32> {
     loop {
         let available = memory_size();
         if let Some(at) = state().heap.alloc(bytes, available) {
@@ -217,12 +224,12 @@ fn heap_alloc(bytes: u32) -> Option<u32> {
 
 /// One syscall with four arguments. Only `scan` passes a capacity there;
 /// everything else answers zero.
-fn ask4(number: i32, first: i32, second: i32, third: i32, fourth: i32) -> i32 {
+pub(crate) fn ask4(number: i32, first: i32, second: i32, third: i32, fourth: i32) -> i32 {
     unsafe { syscall(number, first, second, third, fourth) }
 }
 
 /// One syscall with three arguments.
-fn ask(number: i32, first: i32, second: i32, third: i32) -> i32 {
+pub(crate) fn ask(number: i32, first: i32, second: i32, third: i32) -> i32 {
     ask4(number, first, second, third, 0)
 }
 
@@ -808,16 +815,160 @@ fn run_line(length: u32) -> bool {
 }
 
 /// Hand the console to the Lisp prompt: blank it, forget the last session's
-/// definitions, print the banner and ask for the first line.
+/// definitions, give the session the filesystem, run what the machine boots and
+/// ask for the first line.
 fn start_lisp() {
     ask(SYSCALL_CLEAR, 0, 0, 0);
     crate::eval::wdos_session_reset();
+    let installed = crate::eval::wdos_install_files();
+    if installed < 0 {
+        print_failure();
+    }
     write_cells(REPL_BANNER);
+    boot_scripts();
     write_cells(LISP_PROMPT);
 
     let current = state();
     current.mode = MODE_LISP;
     current.printed = true;
+}
+
+/// Run `/etc/init.lisp`; with no script, run the programs in `/bin`; with neither,
+/// take the same Lisp from the standard library. Every branch is a file a person
+/// can read and edit, which is what makes the boot script a manifest.
+fn boot_scripts() {
+    if boot_script(INIT_PATH) {
+        return;
+    }
+    if boot_programs() {
+        return;
+    }
+    let outcome = crate::eval::wdos_library();
+    print_outcome(outcome);
+}
+
+/// Read a script into the input buffer and evaluate it, answering whether the
+/// file was there at all.
+///
+/// @param path the script's path
+/// @returns whether it was read
+fn boot_script(path: &[u8]) -> bool {
+    let length = read_into_input(path);
+    if length < 0 {
+        return false;
+    }
+    print_outcome(crate::eval::wdos_boot(length as u32));
+    true
+}
+
+/// Read every `.lisp` in `/bin`, in the order the directory lists them, as the
+/// fallback for a machine whose boot script is missing.
+///
+/// @returns whether `/bin` was there to read
+fn boot_programs() -> bool {
+    let fd = open_path(BIN_PATH);
+    if fd < 0 {
+        return false;
+    }
+
+    let mut buffer = [0u8; OUTPUT_CAPACITY as usize];
+    let mut entry = 2;
+    loop {
+        let count = ask4(
+            SYSCALL_SCAN,
+            fd,
+            entry,
+            buffer.as_mut_ptr() as i32,
+            (OUTPUT_CAPACITY - 1) as i32,
+        );
+        if count <= 0 {
+            break;
+        }
+        let count = count as usize;
+        entry += 1;
+        if count < 6 || &buffer[count - 5..count] != b".lisp" {
+            continue;
+        }
+
+        let mut path = [0u8; PATH_CAPACITY as usize];
+        let mut length = 0usize;
+        for byte in BIN_PATH {
+            path[length] = *byte;
+            length += 1;
+        }
+        path[length] = b'/';
+        length += 1;
+        let mut index = 0usize;
+        while index < count && length + 1 < path.len() {
+            path[length] = buffer[index];
+            length += 1;
+            index += 1;
+        }
+        boot_script(&path[..length]);
+    }
+    ask(SYSCALL_CLOSE, fd, 0, 0);
+    true
+}
+
+/// Open a path for reading.
+///
+/// @param path the absolute path
+/// @returns the handle, or a negative status
+fn open_path(path: &[u8]) -> i32 {
+    let mut staged = [0u8; PATH_CAPACITY as usize];
+    let mut length = 0usize;
+    while length < path.len() && length + 1 < staged.len() {
+        staged[length] = path[length];
+        length += 1;
+    }
+    staged[length] = 0;
+    ask(SYSCALL_OPEN, staged.as_ptr() as i32, OPEN_READ, 0)
+}
+
+/// Read a whole file into the input buffer.
+///
+/// @param path the absolute path
+/// @returns how many bytes it took, or a negative status
+fn read_into_input(path: &[u8]) -> i32 {
+    let fd = open_path(path);
+    if fd < 0 {
+        return fd;
+    }
+
+    let capacity = crate::reader::INPUT_CAPACITY - 1;
+    let at = crate::wdos_in();
+    let mut total = 0u32;
+    loop {
+        let room = capacity - total as usize;
+        if room == 0 {
+            break;
+        }
+        let count = ask4(
+            SYSCALL_READ,
+            fd,
+            (at + total) as i32,
+            room as i32,
+            0,
+        );
+        if count <= 0 {
+            break;
+        }
+        total += count as u32;
+    }
+    ask(SYSCALL_CLOSE, fd, 0, 0);
+    total as i32
+}
+
+/// Print what one evaluation answered: its lines, or the words of its failure.
+///
+/// @param outcome what the evaluator returned
+fn print_outcome(outcome: i32) {
+    if outcome > 0 {
+        ask(SYSCALL_WRITE_CELLS, crate::wdos_out() as i32, outcome, 0);
+    }
+    if outcome < 0 {
+        print_failure();
+    }
 }
 
 /// Wait for a line at the Lisp prompt: evaluate it, print what it produced, and
@@ -875,13 +1026,7 @@ fn eval_line(length: u32) {
         return;
     }
 
-    let outcome = crate::eval::wdos_repl(size);
-    if outcome > 0 {
-        ask(SYSCALL_WRITE_CELLS, crate::wdos_out() as i32, outcome, 0);
-    }
-    if outcome < 0 {
-        print_failure();
-    }
+    print_outcome(crate::eval::wdos_repl(size));
 }
 
 /// @param at where a word starts in module memory
@@ -1119,6 +1264,15 @@ fn run_sanity() -> i32 {
 #[no_mangle]
 pub extern "C" fn abi_version() -> i32 {
     ABI_VERSION
+}
+
+/// Boot straight into the Lisp prompt: the shell's screen, then the prompt, its
+/// session and its boot scripts. This is what the page boots.
+#[no_mangle]
+pub extern "C" fn boot_lisp() {
+    let packed = ask(SYSCALL_CONSOLE_SIZE, 0, 0, 0);
+    start(packed);
+    start_lisp();
 }
 
 /// Boot: check the map and open the shell's prompt. The five-step run is the

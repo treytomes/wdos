@@ -155,10 +155,12 @@ wdos's own rather than the port's:
   of the grid entirely: it never calls `consoleSize`, and a resize is a caret
   clamp rather than a re-layout.
 
-The REPL is now the page's boot kernel: `public/app.js` boots `REPL_KERNEL`, so
-the sanity run has left the boot path and `src/core/sanity.js` remains only as the
-paces' fixture and the parity reference. C2 closed the other half: the compiled
-kernel boots to a shell prompt, runs the demo as a `sanity` command, and lays its
+The compiled kernel is now the page's boot kernel: `public/app.js` fetches
+`assets/wasm/wdos-kernel.wasm` and boots it with `{ entry: 'lisp' }`, so
+`src/core/repl.js` has left the page and the sanity run has left the boot path —
+`src/core/sanity.js` remains as the paces' fixture and `src/core/repl.js` as the
+parity reference the compiled prompt is compared with. C2 closed the other half:
+the shell boots to its prompt, runs the demo as a `sanity` command, and lays its
 plane out again on a resize instead of replaying the boot over the session.
 
 ### A2. File primitives over ABI v5
@@ -389,12 +391,20 @@ change.
       `wdos_repl` over a session that keeps its definitions, and a pace types a
       session into it and compares every row with the lines the JavaScript
       session answers for the same text. `exit` returns to the shell.
-- [ ] What the prompt still leaves to the prototype: `src/core/repl.js` is the
-      page's kernel and knows the filesystem — it loads `/etc/init.lisp`, falls
-      back to `/bin` and installs the standard library — where the compiled
-      prompt starts with the primitives alone and has no `load`. Retiring the
-      JavaScript session from the page waits on that file layer, and the parity
-      group stays until then.
+- [x] The prompt's file layer: the shell installs the ten calls
+      `src/lisp/fs.js` installs — `open`, `close`, `read`, file `write`, `scan`,
+      `load`, `current-output`, `set-output!`, `errno?`, `errno-symbol` — over
+      the same syscalls, keeps `/dev/console` open as the output descriptor, and
+      `load` reads a file into the heap and evaluates it in the session's frame.
+      Boot reads `/etc/init.lisp` into the input buffer, falls back to every
+      `.lisp` in `/bin`, and falls back again to the standard library generated
+      from `src/lisp/library.js` by `npm run wasm`. `public/app.js` boots the
+      compiled kernel, so `src/core/repl.js` is the paces' reference and no
+      longer the page's kernel.
+- [ ] What the prompt still leaves to the prototype: `cd`, `cwd` and `pwd` are
+      the prototype's console conveniences and are not bound in the kernel yet,
+      and a session that fills its tables stops answering definitions until it
+      is reset — the message it gives says so.
 
 ---
 

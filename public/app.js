@@ -1,15 +1,16 @@
 /**
  * The browser entry point: load the CP437 atlas, start the display system, boot
- * the Lisp REPL into the console and tick it once a frame so the prompt is
- * always ready for the next line.
+ * the compiled kernel straight into the Lisp prompt and tick it once a frame so
+ * the prompt is always ready for the next line.
  *
- * The REPL is a JavaScript kernel image, so the page fetches nothing but the
- * atlas and starts offline from the precache. The compiled kernel is still built
- * and checked (the parity paces drive it) and comes back into the page when the
- * evaluator is ported behind the same syscalls (Track C3).
+ * The kernel is `assets/wasm/wdos-kernel.wasm`, built from `kernel/` and
+ * committed: the page fetches the module and the atlas, both of which the offline
+ * shell precaches, and reads nothing else. The prompt it boots runs the
+ * machine's own `/etc/init.lisp` (or, with no `/bin`, the standard library), so
+ * what a program defines comes from a file the page did not have to ship.
  */
 
-import { REPL_KERNEL } from './src/core/repl.js';
+import { loadWasmKernel } from './src/os/wasm.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
 import { createConsole } from './src/os/console.js';
@@ -42,7 +43,21 @@ function registerOfflineShell() {
 }
 
 /**
- * Load the atlas, boot the REPL into the console, start the display system and
+ * Fetch the committed kernel module and hand it back with its memory.
+ *
+ * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: import('./src/os/memory.js').Memory }>} the kernel and its memory
+ * @throws {Error} when the module cannot be fetched
+ */
+async function loadKernel() {
+  const response = await fetch('assets/wasm/wdos-kernel.wasm');
+  if (!response.ok) {
+    throw new Error(`the kernel did not load: ${response.status} ${response.statusText}`);
+  }
+  return loadWasmKernel(await response.arrayBuffer(), { entry: 'lisp' });
+}
+
+/**
+ * Load the atlas, boot the kernel into the console, start the display system and
  * tick the machine once per animation frame. The kernel decides when to print,
  * so the frame loop only supplies the clock.
  *
@@ -56,12 +71,19 @@ async function main() {
 
   /**
    * The filesystem the session runs on: a seeded memory tree at `/` with `/home`,
-   * `/tmp` and the console at `/dev`, so the REPL boots on a system — `/etc/init.lisp`
-   * and the programs it loads — instead of an empty disk. The tree seeds itself.
+   * `/tmp` and the console at `/dev`, so the prompt boots on a system —
+   * `/etc/init.lisp` and the programs it loads — instead of an empty disk. The
+   * tree seeds itself.
    */
   const files = createRoot({ sink: (bytes) => wdos.machine.host.printCells(bytes) });
 
-  const wdos = createConsole({ text, kernel: REPL_KERNEL, vfs: files });
+  const kernel = await loadKernel();
+  const wdos = createConsole({
+    text,
+    memory: kernel.memory,
+    kernel: kernel.kernel,
+    vfs: files,
+  });
 
   /** Keep the tab title in step with the grid the text layer laid out. */
   const title = () => {

@@ -51,8 +51,8 @@ use core::ptr::{addr_of, addr_of_mut};
 use crate::reader::{
     clear_stdout, decode_point, encode_point, failure_base, failure_text, integer_of, real_of,
     set_failure_length, set_stdout_length, stdout_base, stdout_bytes, stdout_length, Arena, Reader,
-    Slot, Target, Writer, BOOL, CHAR, CONS, EMPTY_SLOT, ERR_FULL, INPUT_CAPACITY, INT, NIL, REAL,
-    SYMBOL, TEXT,
+    write_input, Slot, Target, Writer, BOOL, CHAR, CONS, EMPTY_SLOT, ERR_FULL, INPUT_CAPACITY,
+    INT, NIL, REAL, SYMBOL, TEXT,
 };
 
 /// The tag a procedure's slot carries.
@@ -65,7 +65,7 @@ const ERROR: u8 = 9;
 const FRAME_CAPACITY: usize = 64;
 
 /// Bindings one call may define across all its frames.
-const BINDING_CAPACITY: usize = 512;
+const BINDING_CAPACITY: usize = 640;
 
 /// Elements one form may have before the evaluator gives up. Every recursive
 /// evaluation keeps its operands in fixed arrays, and the kernel's shadow stack
@@ -172,6 +172,55 @@ const ERROR_MESSAGE: i64 = 53;
 const DISPLAY: i64 = 54;
 const WRITE: i64 = 55;
 const NEWLINE: i64 = 56;
+
+/// The filesystem a machine has, bound by the shell and not by a bare session: a
+/// program that wants a disk asks a machine that has one. `write` here is the
+/// file call, which is why it replaces the printer's name at the prompt.
+const OPEN_FILE: i64 = 57;
+const CLOSE_FILE: i64 = 58;
+const READ_FILE: i64 = 59;
+const WRITE_FILE: i64 = 60;
+const SCAN_DIRECTORY: i64 = 61;
+const LOAD: i64 = 62;
+const CURRENT_OUTPUT: i64 = 63;
+const SET_OUTPUT: i64 = 64;
+const ERRNO_P: i64 = 65;
+const ERRNO_SYMBOL: i64 = 66;
+
+/// The names the shell installs, and the ids behind them.
+const FILES: [(&[u8], i64); 10] = [
+    (b"open", OPEN_FILE),
+    (b"close", CLOSE_FILE),
+    (b"read", READ_FILE),
+    (b"write", WRITE_FILE),
+    (b"scan", SCAN_DIRECTORY),
+    (b"load", LOAD),
+    (b"current-output", CURRENT_OUTPUT),
+    (b"set-output!", SET_OUTPUT),
+    (b"errno?", ERRNO_P),
+    (b"errno-symbol", ERRNO_SYMBOL),
+];
+
+/// Syscall numbers, mirrored from `src/os/abi.js`. The shell owns the same list;
+/// this one is what a primitive reaches the machine with.
+const SYS_OPEN: i32 = 8;
+const SYS_CLOSE: i32 = 9;
+const SYS_READ: i32 = 10;
+const SYS_WRITE_FILE: i32 = 11;
+const SYS_SCAN: i32 = 13;
+
+/// `open`'s flags, from `src/fs/status.js`.
+const OPEN_READ: i32 = 1;
+const OPEN_WRITE: i32 = 2;
+
+/// How long a path a program hands the filesystem may be.
+const PATH_LIMIT: usize = 96;
+
+/// Where a path and a run of bytes are staged for a syscall.
+const STAGE_CAPACITY: usize = 256;
+
+/// How much of a file `load` reads in one call, from the heap.
+const LOAD_CAPACITY: u32 = 8192;
 
 /// Bytes a string one call builds may take, so the work fits a stack buffer.
 const STRING_CAPACITY: usize = 128;
@@ -606,6 +655,35 @@ impl Machine {
             self.define(arena, frame, symbol, primitive)?;
         }
         Ok(frame)
+    }
+
+    /// Read and evaluate a file's forms, in the session's frame, printing what
+    /// they print and what they answer — the prototype's `load` does the same, so
+    /// a script's output arrives before the `#t` the line itself answers.
+    ///
+    /// @param arena where the file's values are built
+    /// @param base where its text starts in the heap
+    /// @param length how many bytes it took
+    /// @returns `Ok`, or the failure that stopped it
+    fn load_forms(&mut self, arena: &mut Arena, base: u32, length: usize) -> Result<(), i32> {
+        let frame = session().root;
+        let mut reader = Reader::at_address(base, length);
+        while !reader.at_end() {
+            let form = reader.form(arena)?;
+            let name = head_name(arena, form);
+            clear_stdout();
+
+            let value = self.eval(arena, form, frame, 0)?;
+            let mut writer = Writer::onto(Target::Output, stdout_length());
+            flush_lines(&mut writer)?;
+            set_stdout_length(writer.at());
+            if !quiet(name, arena, value) {
+                self.print(&mut writer, arena, value)?;
+                writer.put(b'\n')?;
+                set_stdout_length(writer.at());
+            }
+        }
+        Ok(())
     }
 
     /// Evaluate one form in a frame.
@@ -1856,6 +1934,164 @@ impl Machine {
                 arena.text(&buffer[..length], TEXT)
             }
 
+            OPEN_FILE => {
+                let address = stage_path(arena, id, args[0])?;
+                let flags = whole_of(arena, id, args[1])? as i32;
+                let fd = crate::ask(SYS_OPEN, address as i32, flags, 0);
+                if fd < 0 {
+                    errno_value(arena, fd)
+                } else {
+                    arena.integer(i64::from(fd))
+                }
+            }
+
+            CLOSE_FILE => {
+                let fd = whole_of(arena, id, args[0])? as i32;
+                let status = crate::ask(SYS_CLOSE, fd, 0, 0);
+                if status < 0 {
+                    errno_value(arena, status)
+                } else {
+                    arena.boolean(true)
+                }
+            }
+
+            READ_FILE => {
+                let fd = whole_of(arena, id, args[0])? as i32;
+                let wanted = whole_of(arena, id, args[1])?;
+                if wanted < 0 {
+                    return Err(named_failure(id, b"a negative count"));
+                }
+                let capacity = STAGE_CAPACITY.min(wanted as usize);
+                let buffer = stage();
+                let count = crate::ask4(SYS_READ, fd, buffer.as_ptr() as i32, capacity as i32, 0);
+                if count < 0 {
+                    errno_value(arena, count)
+                } else {
+                    arena.text(&buffer[..count as usize], TEXT)
+                }
+            }
+
+            WRITE_FILE => {
+                let fd = whole_of(arena, id, args[0])? as i32;
+                let bytes = text_of(arena, id, args[1])?;
+                if bytes.is_empty() {
+                    return arena.integer(0);
+                }
+                if bytes.len() > STAGE_CAPACITY {
+                    return Err(named_failure(id, b"more than one call moves"));
+                }
+                let buffer = stage();
+                let mut index = 0usize;
+                while index < bytes.len() {
+                    buffer[index] = bytes[index];
+                    index += 1;
+                }
+                let count = crate::ask4(
+                    SYS_WRITE_FILE,
+                    fd,
+                    buffer.as_ptr() as i32,
+                    bytes.len() as i32,
+                    0,
+                );
+                if count < 0 {
+                    errno_value(arena, count)
+                } else {
+                    arena.integer(i64::from(count))
+                }
+            }
+
+            SCAN_DIRECTORY => {
+                let fd = whole_of(arena, id, args[0])? as i32;
+                let index = whole_of(arena, id, args[1])?;
+                if index < 0 {
+                    return Err(named_failure(id, b"a negative index"));
+                }
+                let buffer = stage();
+                let count = crate::ask4(
+                    SYS_SCAN,
+                    fd,
+                    index as i32,
+                    buffer.as_ptr() as i32,
+                    STAGE_CAPACITY as i32,
+                );
+                if count < 0 {
+                    errno_value(arena, count)
+                } else {
+                    arena.text(&buffer[..count as usize], TEXT)
+                }
+            }
+
+            LOAD => {
+                // A script runs in the session's own frame, so what it defines is a
+                // name the prompt still has when it returns.
+                let address = stage_path(arena, id, args[0])?;
+                let fd = crate::ask(SYS_OPEN, address as i32, OPEN_READ, 0);
+                if fd < 0 {
+                    return errno_value(arena, fd);
+                }
+                let Some(base) = crate::heap_alloc(LOAD_CAPACITY) else {
+                    return Err(exhausted());
+                };
+
+                let mut total = 0usize;
+                let mut failed = 0i32;
+                loop {
+                    let room = LOAD_CAPACITY as usize - total;
+                    if room == 0 {
+                        break;
+                    }
+                    let count = crate::ask4(
+                        SYS_READ,
+                        fd,
+                        (base as usize + total) as i32,
+                        room as i32,
+                        0,
+                    );
+                    if count < 0 {
+                        failed = count;
+                        break;
+                    }
+                    if count == 0 {
+                        break;
+                    }
+                    total += count as usize;
+                }
+                crate::ask(SYS_CLOSE, fd, 0, 0);
+                if failed < 0 {
+                    return errno_value(arena, failed);
+                }
+
+                self.load_forms(arena, base, total)?;
+                arena.boolean(true)
+            }
+
+            CURRENT_OUTPUT => {
+                let current = files();
+                arena.integer(i64::from(current.output))
+            }
+
+            SET_OUTPUT => {
+                let next = whole_of(arena, id, args[0])? as i32;
+                let current = files();
+                let previous = current.output;
+                current.output = next;
+                arena.integer(i64::from(previous))
+            }
+
+            ERRNO_P => {
+                let hit = is_errno(arena, args[0]);
+                arena.boolean(hit)
+            }
+
+            ERRNO_SYMBOL => {
+                let slot = arena.get(args[0])?;
+                if !is_errno(arena, args[0]) {
+                    return Err(named_failure(id, b"not an errno"));
+                }
+                let rest = arena.get(slot.tail)?;
+                Ok(rest.head)
+            }
+
             ERROR_RAISE => {
                 // `(error a b)` raises the arguments as a message, worded the way
                 // `display` words them.
@@ -2029,6 +2265,9 @@ fn arity(id: i64) -> Result<(u8, u8), i32> {
         ERROR_RAISE => Ok((1, ANY)),
         ERROR_MESSAGE | DISPLAY | WRITE => Ok((1, 1)),
         NEWLINE => Ok((0, 0)),
+        OPEN_FILE | READ_FILE | WRITE_FILE | SCAN_DIRECTORY => Ok((2, 2)),
+        CLOSE_FILE | LOAD | SET_OUTPUT | ERRNO_P | ERRNO_SYMBOL => Ok((1, 1)),
+        CURRENT_OUTPUT => Ok((0, 0)),
         SUBSTRING => Ok((2, 3)),
         ABS | ZERO | EVEN | ODD | NOT | CAR | CDR | LENGTH | REVERSE | NULL | PAIR | LIST_P
         | NUMBER_P | SYMBOL_P | BOOLEAN_P | STRING_P | CHAR_P | PROCEDURE_P | STRING_LENGTH
@@ -2352,6 +2591,190 @@ pub extern "C" fn wdos_eval(length: u32) -> i32 {
     writer.at() as i32
 }
 
+/// Where a path and a run of bytes wait for the syscall that reads them.
+static mut STAGE: [u8; STAGE_CAPACITY] = [0; STAGE_CAPACITY];
+
+/// The filesystem as a program sees it: the directory relative paths resolve
+/// against, and the descriptor its output goes to.
+struct Files {
+    cwd: [u8; PATH_LIMIT],
+    cwd_len: usize,
+    output: i32,
+}
+
+static mut FILES_STATE: Files = Files {
+    cwd: [b'/'; PATH_LIMIT],
+    cwd_len: 1,
+    output: -1,
+};
+
+/// @returns the staging buffer, borrowed for the length of one call
+fn stage() -> &'static mut [u8; STAGE_CAPACITY] {
+    unsafe { &mut *addr_of_mut!(STAGE) }
+}
+
+/// @returns the filesystem's state, borrowed for the length of one call
+fn files() -> &'static mut Files {
+    unsafe { &mut *addr_of_mut!(FILES_STATE) }
+}
+
+/// The words a session reports when its own tables are full, so a prompt never
+/// shows an `error:` with nothing after it.
+///
+/// @returns the failure code
+fn exhausted() -> i32 {
+    fail(b"out of space: this session has no room left")
+}
+
+/// Give the code every failure needs words for: a full table stops a session
+/// before a form can say what it wanted, so the words are said here instead of
+/// leaving the prompt with an `error:` and nothing after it.
+///
+/// @param code what the reader or the evaluator answered
+/// @returns the code, with a message behind it
+fn failure_code(code: i32) -> i32 {
+    match code {
+        ERR_FULL => exhausted(),
+        other => other,
+    }
+}
+
+/// @param status a negative status from a syscall
+/// @returns the name a program compares against, as `ERRNO` spells it
+fn errno_name(status: i32) -> &'static [u8] {
+    match status {
+        -2 => b"not-found",
+        -3 => b"not-a-directory",
+        -4 => b"is-a-directory",
+        -5 => b"no-space",
+        -6 => b"bad-handle",
+        -7 => b"invalid",
+        -8 => b"busy",
+        _ => b"unknown",
+    }
+}
+
+/// The value a failed call answers: `(errno not-found)`, never an exception, so a
+/// program guards a call once and carries on.
+///
+/// @param arena where the value is built
+/// @param status the negative status
+/// @returns the list's slot
+fn errno_value(arena: &mut Arena, status: i32) -> Result<u32, i32> {
+    let head = arena.text(b"errno", SYMBOL)?;
+    let name = arena.text(errno_name(status), SYMBOL)?;
+    list_items(arena, &[head, name])
+}
+
+/// @param arena where the value lives
+/// @param value a value to test
+/// @returns whether it is `(errno <name>)`
+fn is_errno(arena: &Arena, value: u32) -> bool {
+    let Ok(slot) = arena.get(value) else {
+        return false;
+    };
+    if slot.tag != CONS {
+        return false;
+    }
+    let Ok(head) = arena.get(slot.head) else {
+        return false;
+    };
+    if head.tag != SYMBOL || arena.bytes_of(head).map_or(true, |name| name != b"errno") {
+        return false;
+    }
+    let Ok(rest) = arena.get(slot.tail) else {
+        return false;
+    };
+    if rest.tag != CONS {
+        return false;
+    }
+    match arena.get(rest.tail) {
+        Ok(last) => last.tag == NIL,
+        Err(_) => false,
+    }
+}
+
+/// Resolve a path against the current directory and write it out, absolute.
+///
+/// @param path what the program wrote
+/// @param buffer where the absolute path goes
+/// @returns how long it is, or a failure when it does not fit
+fn resolve_path(path: &[u8], buffer: &mut [u8; PATH_LIMIT]) -> Result<usize, i32> {
+    if path.is_empty() {
+        return Err(fail(b"not a path"));
+    }
+
+    let mut length = 0usize;
+    if path[0] != b'/' {
+        let current = files();
+        let mut index = 0usize;
+        while index < current.cwd_len && length < buffer.len() {
+            buffer[length] = current.cwd[index];
+            length += 1;
+            index += 1;
+        }
+    }
+
+    let mut at = 0usize;
+    while at < path.len() {
+        let start = at;
+        while at < path.len() && path[at] != b'/' {
+            at += 1;
+        }
+        let part = &path[start..at];
+        at += 1;
+        if part.is_empty() || part == b"." {
+            continue;
+        }
+        if part == b".." {
+            while length > 1 && buffer[length - 1] != b'/' {
+                length -= 1;
+            }
+            if length > 1 {
+                length -= 1;
+            }
+            continue;
+        }
+        if length + 2 + part.len() > buffer.len() {
+            return Err(fail(b"not a path"));
+        }
+        if length == 0 || buffer[length - 1] != b'/' {
+            buffer[length] = b'/';
+            length += 1;
+        }
+        for byte in part {
+            buffer[length] = *byte;
+            length += 1;
+        }
+    }
+
+    if length == 0 {
+        buffer[0] = b'/';
+        length = 1;
+    }
+    Ok(length)
+}
+
+/// Stage a path for a syscall: resolved, NUL-terminated, at the staging buffer.
+///
+/// @param arena where the argument lives
+/// @param id the primitive asking, for the message
+/// @param value the argument
+/// @returns the address the syscall reads the path from
+fn stage_path(arena: &Arena, id: i64, value: u32) -> Result<u32, i32> {
+    let bytes = text_of(arena, id, value)?;
+    let mut path = [0u8; PATH_LIMIT];
+    let length = resolve_path(bytes, &mut path)?;
+    let buffer = stage();
+    let mut index = 0usize;
+    while index < length {
+        buffer[index] = path[index];
+        index += 1;
+    }
+    buffer[length] = 0;
+    Ok(buffer.as_ptr() as u32)
+}
+
 /// What a session keeps between lines: how much of the arena and the machine it
 /// has spent, and the frame its definitions live in.
 ///
@@ -2483,8 +2906,26 @@ fn keep(current: &mut Session, arena: &Arena, machine: &Machine) {
 /// @returns how many bytes of transcript `wdos_out` holds, or an error code
 #[no_mangle]
 pub extern "C" fn wdos_repl(length: u32) -> i32 {
+    repl_run(length, false)
+}
+
+/// Read and evaluate a boot script, answering the lines it printed but none of the
+/// values it computed: a boot prints what its programs said, not `#t` after each
+/// `(load …)`.
+///
+/// @param length how many bytes of `INPUT` hold the script
+/// @returns how many bytes of transcript `wdos_out` holds, or an error code
+#[no_mangle]
+pub extern "C" fn wdos_boot(length: u32) -> i32 {
+    repl_run(length, true)
+}
+
+/// @param length how many bytes of `INPUT` hold the line
+/// @param out_only whether values stay out of the transcript
+/// @returns how many bytes of transcript `wdos_out` holds, or an error code
+fn repl_run(length: u32, out_only: bool) -> i32 {
     if length as usize > INPUT_CAPACITY {
-        return ERR_FULL;
+        return exhausted();
     }
 
     let current = session();
@@ -2494,19 +2935,9 @@ pub extern "C" fn wdos_repl(length: u32) -> i32 {
     let mut writer = Writer::new();
     clear_stdout();
 
-    // The environment is built once per session: its primitive bindings are what
-    // a definition is added to, so rebuilding it would forget them all.
-    let frame = if current.started {
-        current.root
-    } else {
-        match machine.root(&mut arena) {
-            Ok(frame) => {
-                current.root = frame;
-                current.started = true;
-                frame
-            }
-            Err(code) => return code,
-        }
+    let frame = match ensure_root(current, &mut machine, &mut arena) {
+        Ok(frame) => frame,
+        Err(code) => return failure_code(code),
     };
 
     while !reader.at_end() {
@@ -2514,7 +2945,7 @@ pub extern "C" fn wdos_repl(length: u32) -> i32 {
             Ok(form) => form,
             Err(code) => {
                 keep(current, &arena, &machine);
-                return code;
+                return failure_code(code);
             }
         };
         let name = head_name(&arena, form);
@@ -2525,15 +2956,15 @@ pub extern "C" fn wdos_repl(length: u32) -> i32 {
             Err(code) => {
                 let _ = flush_lines(&mut writer);
                 keep(current, &arena, &machine);
-                return code;
+                return failure_code(code);
             }
         };
         if let Err(code) = flush_lines(&mut writer) {
-            return code;
+            return failure_code(code);
         }
-        if !quiet(name, &arena, value) {
+        if !out_only && !quiet(name, &arena, value) {
             if let Err(code) = machine.print(&mut writer, &arena, value) {
-                return code;
+                return failure_code(code);
             }
             let _ = writer.put(b'\n');
         }
@@ -2541,6 +2972,124 @@ pub extern "C" fn wdos_repl(length: u32) -> i32 {
 
     keep(current, &arena, &machine);
     writer.at() as i32
+}
+
+/// Build the session's environment the first time it is asked for, and answer the
+/// frame every line of it evaluates in: the primitives, then whatever a definition
+/// has added since.
+///
+/// @param current the session
+/// @param machine where the frame is made
+/// @param arena where the primitive symbols are built
+/// @returns the root frame, or the code that stopped it
+fn ensure_root(current: &mut Session, machine: &mut Machine, arena: &mut Arena) -> Result<u32, i32> {
+    if current.started {
+        return Ok(current.root);
+    }
+    let frame = machine.root(arena)?;
+    current.root = frame;
+    current.started = true;
+    Ok(frame)
+}
+
+/// Bind the filesystem a machine has, as the shell does before its first prompt:
+/// the names `src/lisp/fs.js` installs, over the syscalls the ABI already has.
+/// `write` becomes the file call here, which is why it shadows the printer's.
+///
+/// @returns zero, or the code that stopped it
+#[no_mangle]
+pub extern "C" fn wdos_install_files() -> i32 {
+    let current = session();
+    let mut arena = Arena::resume(current.texts, current.slots);
+    let mut machine = Machine::resume(current.frames, current.bindings);
+
+    let frame = match ensure_root(current, &mut machine, &mut arena) {
+        Ok(frame) => frame,
+        Err(code) => return failure_code(code),
+    };
+
+    for (name, id) in FILES {
+        let symbol = match arena.text(name, SYMBOL) {
+            Ok(symbol) => symbol,
+            Err(code) => return failure_code(code),
+        };
+        let primitive = match arena.slot(Slot {
+            tag: PROCEDURE,
+            value: id,
+            ..EMPTY_SLOT
+        }) {
+            Ok(primitive) => primitive,
+            Err(code) => return failure_code(code),
+        };
+        if let Err(code) = machine.define(&arena, frame, symbol, primitive) {
+            return failure_code(code);
+        }
+    }
+
+    // The console is a file like any other, so output has a descriptor from the
+    // first line on.
+    let buffer = stage();
+    for (at, byte) in b"/dev/console\0".iter().enumerate() {
+        buffer[at] = *byte;
+    }
+    let fd = crate::ask(SYS_OPEN, buffer.as_ptr() as i32, OPEN_WRITE, 0);
+    files().output = if fd < 0 { -1 } else { fd };
+
+    keep(current, &arena, &machine);
+    0
+}
+
+/// Evaluate the standard library a machine with no `/bin` still gets: the same
+/// text `src/lisp/library.js` hands such a machine, in as many calls as the input
+/// buffer needs, split between top-level forms.
+///
+/// @returns zero, or the code that stopped it
+#[no_mangle]
+pub extern "C" fn wdos_library() -> i32 {
+    let source = crate::library::STANDARD_LIBRARY;
+    let mut at = 0usize;
+    while at < source.len() {
+        let mut end = (at + INPUT_CAPACITY - 1).min(source.len());
+        if end < source.len() {
+            let mut depth = 0i32;
+            let mut in_string = false;
+            let mut cut = at;
+            let mut index = at;
+            while index < end {
+                let byte = source[index];
+                if in_string {
+                    if byte == b'\\' {
+                        index += 1;
+                    } else if byte == b'"' {
+                        in_string = false;
+                    }
+                } else if byte == b'"' {
+                    in_string = true;
+                } else if byte == b'(' {
+                    depth += 1;
+                } else if byte == b')' {
+                    depth -= 1;
+                } else if depth == 0 && byte == b'\n' {
+                    cut = index + 1;
+                }
+                index += 1;
+            }
+            if cut > at {
+                end = cut;
+            }
+        }
+
+        let chunk = &source[at..end];
+        for (offset, byte) in chunk.iter().enumerate() {
+            write_input(offset, *byte);
+        }
+        let outcome = wdos_boot(chunk.len() as u32);
+        if outcome < 0 {
+            return outcome;
+        }
+        at = end;
+    }
+    0
 }
 
 /// Where a prompt reads the words of the last failure.

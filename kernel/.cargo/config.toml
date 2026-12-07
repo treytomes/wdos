@@ -1,6 +1,9 @@
 # The shadow stack the linker places below the data segment. The kernel's map
 # (`src/memory.rs`) is fixed at 0x20000, so the stack has to be pinned rather than
-# left at the linker's one-megabyte default: 64 KiB is deep enough for the reader
-# and evaluator to recurse, and leaves the data segment room to grow under the map.
+# left at the linker's one-megabyte default. 48 KiB is deep enough for the reader
+# and evaluator to recurse, and leaves the session's tables — the arena, the
+# bindings, the standard library the boot carries — room to sit under the map.
+# `boot` refuses an image whose end crosses the map, so this is checked, not
+# trusted: the map pace fails the moment the sum outgrows it.
 [target.wasm32-unknown-unknown]
-rustflags = ["-C", "link-arg=-zstack-size=65536"]
+rustflags = ["-C", "link-arg=-zstack-size=49152"]

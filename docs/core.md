@@ -164,9 +164,11 @@ parts.
 
 ## The second program: Lisp at the prompt
 
-`REPL_KERNEL` in `src/core/repl.js` is the same two entry points with a different
-language behind them: it prints a prompt, polls a line, evaluates it, prints what
-the program displayed and the value it produced, and asks again. There is no
+`src/core/repl.js` was the first kernel with a different language behind the same
+two entry points: it prints a prompt, polls a line, evaluates it, prints what the
+program displayed and the value it produced, and asks again. The page no longer
+boots it — `kernel/` does the same thing in Rust, behind the same syscalls — and
+it stays as the reference the parity paces compare the compiled prompt with. There is no
 step table and no plane. Every line goes through `write_cells` at the console's
 caret, which is the shell's output path already — so the console keeps the
 scrollback, the wrapping and the decision about when to scroll, and the kernel
@@ -217,14 +219,16 @@ that runs away is stopped by a step limit and, past that, a wall-clock budget
 (the console paints at 60 fps, so a form gets a quarter second). Nothing halts
 the machine, so a typo costs a line and not the session.
 
-The page boots this: `public/app.js` builds a root filesystem, writes the Lisp
-programs into `/bin`, calls
-`createConsole({ text, kernel: REPL_KERNEL, vfs: files })` and ticks it once a
-frame, so the console's first line is `wdos lisp 0.1.0` and a prompt. `src/core/sanity.js`
-therefore leaves the boot path — it stays as the paces' fixture and as the
-reference the compiled kernel is compared against until the evaluator is ported
-behind the same syscalls (Track C3). The five-step sanity run is now something
-the paces assert, not something a visitor watches.
+The page boots this: `public/app.js` builds a root filesystem, fetches
+`assets/wasm/wdos-kernel.wasm`, calls
+`createConsole({ text, memory, kernel, vfs: files })` and ticks it once a frame,
+so the console's first line is `wdos lisp 0.1.0` and a prompt. The kernel boot
+reads the machine's own `/etc/init.lisp`, falls back to the programs in `/bin`,
+and falls back again to the standard library it carries — the same three steps
+`src/core/repl.js` took, which is why the seed writes files rather than a kernel
+constant. `src/core/sanity.js` stays as the paces' fixture and as the shell's
+`sanity` command; the five-step run is something the paces assert, not something
+a visitor watches.
 
 ## Checks for this stage
 
@@ -256,9 +260,15 @@ the paces assert, not something a visitor watches.
   seeded booting into a working prompt.
 - No new `any`, no suppression; `npm run typecheck` covers `src/core/`, `src/lisp/`
   and the paces like everything else.
+- The compiled boot is paced at a console: the prompt on a seeded root runs
+  `echo` and `cat` from `/etc/init.lisp`'s programs, an unseeded root runs them
+  from the standard library instead, and a session that fills its tables answers
+  `error: out of space: this session has no room left` rather than a bare
+  `error:`.
 - The deployed page is watched once in a browser, because page-level wiring is
-  what a headless check cannot see: `public/app.js` boots `REPL_KERNEL` into the
-  console, and a typed `(+ 1 2)` prints `3` before the prompt returns.
+  what a headless check cannot see: `public/app.js` fetches the kernel module,
+  boots it into the console, and a typed `(+ 1 2)` prints `3` before the prompt
+  returns.
 
 ## Not in this stage
 

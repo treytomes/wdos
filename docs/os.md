@@ -201,8 +201,9 @@ A grid change is not a reboot. `tick` lays the plane out again for the new grid
 and carries on: the shell keeps its path and its typed line, a demo in progress
 repaints what it had already painted and finishes with the steps it had left, and
 `draw_prompt` puts the prompt back at the column the next line is typed from.
-`src/core/repl.js` goes further and never asks for the grid at all, so a resize
-costs it nothing but a caret clamp.
+The compiled prompt never asks for the grid at all, so a resize costs it nothing
+but a caret clamp — `src/core/repl.js` read the grid the same way when it was the
+page's kernel.
 
 ### The Lisp port: the reader, then the evaluator
 
@@ -318,10 +319,12 @@ machine.boot();
 The machine does not care which kernel it is running: `boot` and `tick` are the
 same two entry points, reached through the same numbered syscalls.
 
-`public/app.js` boots the deployed console with a JavaScript kernel instead: the
-REPL in `src/core/repl.js`, which prints through `write_cells` and never asks for
-the grid. `loadWasmKernel` is the path a compiled kernel takes when it replaces
-that REPL (Track C), and the parity paces take it today. `createConsole` puts a
+`public/app.js` boots the deployed console with this module:
+`loadWasmKernel(bytes, { entry: 'lisp' })` instantiates it, answers a `boot_lisp`
+call with the prompt's boot (the shell's screen, then the Lisp session, its
+filesystem primitives and `/etc/init.lisp`), and a kernel without that export
+still boots through `boot`. The shell stays reachable — `lisp` enters the prompt
+and `exit` leaves it — so one module covers both screens. `createConsole` puts a
 `TextScreen` behind the machine, so a kernel that presents a plane paints the
 console and one that only prints writes at its caret.
 
