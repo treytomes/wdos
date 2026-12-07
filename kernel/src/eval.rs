@@ -705,21 +705,30 @@ impl Machine {
         }
 
         match id {
-            ADD | SUBTRACT | MULTIPLY => {
+            ADD | MULTIPLY => {
                 let mut total: i64 = if id == MULTIPLY { 1 } else { 0 };
-                let mut first = true;
                 for arg in args {
                     let value = int_of(arena, *arg)?;
-                    total = if first && id == SUBTRACT {
-                        first = false;
-                        value
-                    } else if id == ADD {
+                    total = if id == ADD {
                         total.checked_add(value).ok_or(ERR_EVAL)?
-                    } else if id == MULTIPLY {
-                        total.checked_mul(value).ok_or(ERR_EVAL)?
                     } else {
-                        total.checked_sub(value).ok_or(ERR_EVAL)?
+                        total.checked_mul(value).ok_or(ERR_EVAL)?
                     };
+                }
+                arena.integer(total)
+            }
+
+            SUBTRACT => {
+                // `(- 5)` negates, as in the prototype: `-` is a fold, and its
+                // one-argument case is the fold's inverse.
+                let first = int_of(arena, args[0])?;
+                if args.len() == 1 {
+                    return arena.integer(first.checked_neg().ok_or(ERR_EVAL)?);
+                }
+                let mut total = first;
+                for arg in &args[1..] {
+                    let value = int_of(arena, *arg)?;
+                    total = total.checked_sub(value).ok_or(ERR_EVAL)?;
                 }
                 arena.integer(total)
             }
