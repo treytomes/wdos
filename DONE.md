@@ -153,6 +153,26 @@ with `truncate`, because v5 has no `unlink`: the entry stays and the bytes go.
 The shift from `cd`/`dir` to `ls`/`cat`/`cp`/`rm` is the DOS command set leaving
 the kernel. `tools/paces-lisp.mjs` drives it against a real tree.
 
+## A filesystem that exists at boot
+
+The machine no longer starts on an empty disk. `src/fs/root.js` mounts `/` on a
+memory tree, `/home` and `/tmp` on trees of their own, and `/dev` on the console
+provider, then seeds the root through `src/fs/seed.js`: `/etc`, `/bin`,
+`/etc/init.lisp` and the seven programs `/bin` holds. Every write is preceded by
+an existence check, so a second boot creates nothing and an edit to a program or
+the boot script survives — the seed reports `{ created, kept, failed }` rather
+than throwing.
+
+`/etc/init.lisp` is the boot script and the library is what it loads:
+`(load "/bin/cat.lisp")` and six more, each `read` plus `eval` over a file, so a
+program is a file a person can read, edit or stop loading. `(load "/home/x.lisp")`
+runs a script anywhere the machine can read. The REPL runs the boot script before
+its first prompt, falls back to scanning `/bin` when there is no script, and to
+`STANDARD_LIBRARY` when there is no tree at all; a machine that was never seeded
+prints `error: /etc/init.lisp: not-found` once and boots anyway. The kernel's own
+`cd`/`dir` are the fallback reference now, not the prompt. `tools/paces-lisp.mjs`
+holds the boot group.
+
 ## The site and the installed app
 
 The console is published: `.github/workflows/pages.yml` verifies the atlas against

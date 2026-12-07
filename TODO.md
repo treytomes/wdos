@@ -185,19 +185,21 @@ plane out again on a resize instead of replaying the boot over the session.
 
 ### A3. A filesystem that exists at boot
 
-- [ ] Mounts: `/` is a seeded memory tree, `/home` is OPFS when it exists, `/tmp`
-      is memory. Mounting `/` on OPFS (as [docs/fs.md](docs/fs.md) first
-      proposed) leaves a headless pace with no root and puts persistent-state
-      migration in the boot path; a seeded `/` keeps both out.
-- [ ] First boot creates `/etc`, `/home` and `/bin` when they are missing, and
-      writes `/etc/init.lisp` with the standard library (`cat`, `ls`, `cp`, `rm`,
-      prompt helpers) only when the file is absent. Seeding is idempotent and
-      never overwrites a file a user edited.
-- [ ] The REPL evaluates `/etc/init.lisp` before its first prompt, and
+- [x] Mounts: `/` is a seeded memory tree, `/tmp` is memory, and `/home` is a
+      mount of its own so OPFS takes it later without a file moving. Mounting
+      `/` on OPFS (as [docs/fs.md](docs/fs.md) first proposed) leaves a headless
+      pace with no root and puts persistent-state migration in the boot path; a
+      seeded `/` keeps both out. `createRoot` in `src/fs/root.js`.
+- [x] First boot creates `/etc` and `/bin` when they are missing, and writes
+      `/etc/init.lisp` and the programs it loads only when a file is absent.
+      Seeding is idempotent and never overwrites a file a user edited.
+      `src/fs/seed.js`.
+- [x] The REPL evaluates `/etc/init.lisp` before its first prompt, and
       `(load "path")` is `read` + `eval` over a file, so a script in `/home` is a
-      command list.
-- [ ] A seed failure (no writable root) prints once and leaves a usable REPL,
-      not a dead machine.
+      command list. A boot script that leaves a program out leaves it unbound.
+- [x] A seed failure prints once and leaves a usable REPL, not a dead machine: a
+      machine with no `/etc/init.lisp` says so in one line and falls back to
+      `/bin`, then to `STANDARD_LIBRARY`.
 
 ### A4. History at the prompt
 

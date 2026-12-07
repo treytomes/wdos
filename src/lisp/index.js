@@ -16,4 +16,11 @@
 export { LispSession } from './session.js';
 export { LispError, repr } from './values.js';
 export { FileBridge, errnoValue, ARENA_BASE, ARENA_SIZE } from './fs.js';
-export { STANDARD_LIBRARY, LIBRARY_NAMES, PROGRAMS, PROGRAM_FILES, installPrograms } from './library.js';
+export {
+  STANDARD_LIBRARY,
+  LIBRARY_NAMES,
+  PROGRAMS,
+  PROGRAM_FILES,
+  INIT_PATH,
+  INIT_SOURCE,
+} from './library.js';

@@ -39,9 +39,9 @@ const QUIET = new Set(['define', 'set!', 'display', 'write', 'newline', 'for-eac
  * @property {number} [stepLimit] evaluation steps one form may take
  * @property {number} [timeBudgetMs] wall-clock milliseconds one form may take
  * @property {() => number} [now] clock in milliseconds, `Date.now` by default
- * @property {(env: import('./values.js').Env) => void} [install] called once with the base
- *   environment, so a host can bind the primitives it has (the filesystem's) without
- *   this module knowing what they are
+ * @property {(env: import('./values.js').Env, session: LispSession) => void} [install] called once
+ *   with the base environment and this session, so a host can bind the primitives it has
+ *   (the filesystem's, `load` included) without this module knowing what they are
  */
 
 /**
@@ -61,7 +61,7 @@ export class LispSession {
   constructor(options = {}) {
     this.#budget = options;
     this.#env = createBaseEnv();
-    if (options.install) options.install(this.#env);
+    if (options.install) options.install(this.#env, this);
   }
 
   /**

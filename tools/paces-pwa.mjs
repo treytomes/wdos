@@ -87,8 +87,8 @@ await check('page / the console boots the Lisp REPL', async () => {
   assert.match(script, /from '\.\/src\/os\/console\.js'/, 'the page imports the console');
   assert.match(script, /from '\.\/src\/core\/repl\.js'/, 'and the REPL');
   assert.match(script, /createConsole\(\{ text, kernel: REPL_KERNEL, vfs: files \}\)/, 'and boots it');
-  assert.match(script, /installPrograms\(files\)/, 'and writes the Lisp programs into the tree it boots on');
   assert.match(script, /createRoot\(/, 'the page builds its own root filesystem');
+  assert.doesNotMatch(script, /installPrograms/, 'and lets the root seed itself');
   assert.doesNotMatch(script, /loadWasmKernel\(/, 'the page fetches no module of its own');
   assert.match(script, /wdos\.tick\(\)/, 'a frame loop ticks the machine');
   assert.match(script, /requestAnimationFrame\(frame\)/, 'on the page\'s own frame loop');

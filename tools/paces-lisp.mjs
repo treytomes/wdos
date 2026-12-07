@@ -14,13 +14,16 @@ import assert from 'node:assert/strict';
 import { TextDisplay } from '../src/display/index.js';
 import { REPL, REPL_KERNEL } from '../src/core/repl.js';
 import { createRoot } from '../src/fs/root.js';
+import { seedRoot } from '../src/fs/seed.js';
 import { OPEN } from '../src/fs/status.js';
+import { Vfs } from '../src/fs/vfs.js';
 import {
   FileBridge,
+  INIT_PATH,
   LispError,
   LispSession,
+  PROGRAM_FILES,
   STANDARD_LIBRARY,
-  installPrograms,
   repr,
 } from '../src/lisp/index.js';
 import { read } from '../src/lisp/reader.js';
@@ -576,7 +579,7 @@ function makeFiles() {
   machine = new Machine({ terminal: text, kernel: REPL_KERNEL, now: () => 0, vfs });
 
   const files = new FileBridge({ host: machine.host });
-  const session = new LispSession({ install: (env) => files.install(env) });
+  const session = new LispSession({ install: (env, into) => files.install(env, into) });
   const loaded = session.evaluate(STANDARD_LIBRARY);
   assert.equal(loaded.error, null, 'the library loads into a bare session');
 
@@ -685,17 +688,12 @@ await check('cd validates its target and pwd prints the directory', () => {
   assert.equal(value(session, '(cd "motd")'), '(errno not-a-directory)');
 });
 
-await check('the REPL loads its programs from /bin, not from the kernel', async () => {
+await check('the REPL loads its programs from /etc/init.lisp, not from the kernel', async () => {
   const { keyboard, text } = makeConsole();
   /** @type {Machine} */
   let machine;
   const vfs = createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
   machine = new Machine({ terminal: text, kernel: REPL_KERNEL, vfs });
-  const created = installPrograms(vfs);
-  assert.equal(created.length, 7, 'the library is seven files');
-  assert.deepEqual(installPrograms(vfs), [], 'and a second install writes nothing');
-
-  vfs.mkdir('/etc');
   writeFile(vfs, '/etc/motd', 'welcome\n');
 
   machine.boot();
@@ -706,7 +704,103 @@ await check('the REPL loads its programs from /bin, not from the kernel', async 
   assert.ok(rowWith(text, 'rm.lisp') >= 0);
 
   await typeLine({ keyboard, machine }, '(cat "/etc/motd")');
-  assert.ok(rowWith(text, 'welcome') >= 0, 'a program the REPL loaded read the file');
+  assert.ok(rowWith(text, 'welcome') >= 0, 'a program the boot script loaded read the file');
+});
+
+/* -------------------------------------------------------------------- boot */
+
+group('lisp boot');
+
+await check('a fresh root is a system: /etc, /bin and the files they hold', () => {
+  const vfs = createRoot({ seed: false });
+  const report = seedRoot(vfs);
+
+  assert.equal(report.failed, 0, 'nothing failed');
+  assert.deepEqual(report.created.slice(0, 2), ['/etc', '/bin'], 'the directories come first');
+  assert.equal(report.created.length, 2 + 1 + PROGRAM_FILES.length, 'two directories, the boot script and the programs');
+  assert.deepEqual(report.kept, [], 'an empty tree kept nothing');
+
+  const init = readFile(vfs, INIT_PATH);
+  assert.match(init, /\(load "\/bin\/flags\.lisp"\)/u, 'the boot script loads the flags first');
+  for (const file of PROGRAM_FILES) {
+    assert.ok(init.includes(`(load "/bin/${file}")`), `the boot script loads ${file}`);
+    assert.ok(readFile(vfs, `/bin/${file}`).length > 0, `${file} has source`);
+  }
+
+  for (const mount of ['/home', '/tmp']) {
+    const handle = vfs.open(mount, OPEN.read);
+    assert.ok(handle >= 0, `${mount} answers`);
+    vfs.close(handle);
+  }
+});
+
+await check('seeding again changes nothing and never overwrites an edit', () => {
+  const vfs = createRoot({ seed: false });
+  seedRoot(vfs);
+
+  const edited = ';; mine\n(define (ls directory) "mine")\n';
+  writeFile(vfs, '/bin/ls.lisp', edited);
+  writeFile(vfs, INIT_PATH, ';; my boot\n');
+
+  const again = seedRoot(vfs);
+  assert.deepEqual(again.created, [], 'a second boot creates nothing');
+  assert.equal(again.failed, 0, 'and fails at nothing');
+  assert.equal(readFile(vfs, '/bin/ls.lisp'), edited, 'the edit survives');
+  assert.equal(readFile(vfs, INIT_PATH), ';; my boot\n');
+  assert.ok(again.kept.includes(INIT_PATH), 'and is reported as kept');
+});
+
+await check('the boot script decides what loads', async () => {
+  const { keyboard, text } = makeConsole();
+  /** @type {Machine} */
+  let machine;
+  const vfs = createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
+  // Only echo: `ls` is left out, so the name is not there to call.
+  writeFile(vfs, INIT_PATH, '(load "/bin/flags.lisp")\n(load "/bin/echo.lisp")\n');
+  machine = new Machine({ terminal: text, kernel: REPL_KERNEL, vfs });
+  machine.boot();
+  machine.tick();
+
+  await typeLine({ keyboard, machine }, '(echo "boop")');
+  assert.ok(rowsWith(text, 'boop').length >= 1, 'what the script loaded is defined');
+
+  await typeLine({ keyboard, machine }, '(ls "/")');
+  const errors = rowsWith(text, 'error:');
+  assert.equal(errors.length, 1, 'one error line, for the program the script left out');
+  assert.match(readRow(text, errors[0] ?? 0), /ls/u, 'and it names the program');
+});
+
+await check('load runs a script from anywhere the machine can read', async () => {
+  const { keyboard, text } = makeConsole();
+  /** @type {Machine} */
+  let machine;
+  const vfs = createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
+  writeFile(vfs, '/home/greet.lisp', '(define (greet) "hello from home")\n(display "loaded")\n(newline)\n');
+  machine = new Machine({ terminal: text, kernel: REPL_KERNEL, vfs });
+  machine.boot();
+  machine.tick();
+
+  await typeLine({ keyboard, machine }, '(load "/home/greet.lisp")');
+  assert.ok(rowWith(text, 'loaded') >= 0, 'the script ran');
+
+  await typeLine({ keyboard, machine }, '(greet)');
+  assert.ok(rowWith(text, '"hello from home"') >= 0, 'and its definition is in the session');
+});
+
+await check('a machine whose root was never seeded still boots', async () => {
+  const { keyboard, text } = makeConsole();
+  const machine = new Machine({ terminal: text, kernel: REPL_KERNEL, vfs: new Vfs() });
+  machine.boot();
+  machine.tick();
+
+  assert.equal(
+    rowsWith(text, `error: ${INIT_PATH}: not-found`).length,
+    1,
+    'the missing boot script is said once',
+  );
+
+  await typeLine({ keyboard, machine }, '(+ 1 2)');
+  assert.ok(rowWith(text, '3') >= 0, 'and the REPL still runs');
 });
 
 report();

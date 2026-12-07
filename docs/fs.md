@@ -37,14 +37,29 @@ The VFS is a table of mounts, each a normalized absolute path and a provider:
 ```
   /         root         the seeded system tree, in memory
   /dev      devices      synthetic; enumerated from the provider
-  /home     OPFS         the persistent store; absent in a headless pace
+  /home     memory       its own tree; OPFS takes this mount when D1 lands
   /tmp      tmpfs        memory, discarded on reload
 ```
 
-The system tree is seeded at boot, so a check with no `navigator.storage` still
-has a root; OPFS holds `/home` alone, so a reload keeps a user's files without
-making the boot path depend on a browser API. [TODO.md](TODO.md) tracks the
-seeding step.
+The system tree is seeded before a machine ever opens it, so a check with no
+`navigator.storage` still boots on a real system. `/home` is a mount of its own
+even while it is memory, so OPFS can take that prefix without a file moving and
+without the boot path depending on a browser API. [TODO.md](TODO.md) tracks that
+step (D1).
+
+## Seeding: what a first boot puts on `/`
+
+`src/fs/seed.js` runs once per root, before any machine uses it: it makes `/etc`
+and `/bin`, writes `/etc/init.lisp` and the seven `.lisp` files `/bin` holds, and
+leaves anything that is already there exactly as it is — every write is preceded
+by an existence check, so a second boot creates nothing and an edit to a program
+or the boot script survives every later boot. `/home` and `/tmp` need no entries:
+they are mounts, and the table answers for them.
+
+The seed returns what it did — `{ created, kept, failed }` — instead of throwing.
+A root it cannot write to leaves `failed` above zero, the REPL then finds no
+`/etc/init.lisp`, says so once, and loads what it can; a broken seed costs a line
+and never the machine.
 
 Resolution is a longest-prefix match: `/dev/console` belongs to `/dev`, and so
 does `/dev` itself; `/development.txt` belongs to `/`, because the match is on
@@ -191,11 +206,14 @@ headers and no changes to the page.
 
 - `src/fs/` — path parsing and normalization, the mount table, the node and
   handle model. No DOM, no storage: given a provider, it works in a pace.
+- `src/fs/root.js` and `src/fs/seed.js` — the tree a machine boots on and what a
+  first boot writes into it.
 - `src/fs/providers/` — `memory` (a Map of names to bytes, used by every pace),
   `console` (the device table above), `opfs` (the tree and the worker bridge).
-- `src/lisp/fs.js` — the six calls, `cd`, `pwd`, `current-output` and
-  `set-output!` as Lisp primitives over one machine's syscall surface, with an
-  arena in that machine's memory for paths and byte runs.
+- `src/lisp/fs.js` — the six calls, `cd`, `pwd`, `current-output`,
+  `set-output!` and `load` as Lisp primitives over one machine's syscall surface,
+  with an arena in that machine's memory for paths and byte runs. `load` is
+  `read` plus `eval`: a script anywhere the machine can read is a command list.
 - `src/lisp/library.js` — the programs `/bin` holds (`echo`, `ls`, `cat`, `cp`,
   `rm`, `with-output` and the flag names) as Lisp source, and the writer that
   seeds them.
@@ -222,7 +240,12 @@ lets the same code run in Node for the paces and in the page for the shell.
   read back through the calls, `cat` reaching the console in chunks, `ls`
   skipping `.` and `..` and printing nothing for an empty directory, `cp`, `rm`,
   a redirect through `set-output!`, `cd` refusing a file, and the REPL loading
-  its programs from `/bin` before its first prompt.
+  its programs from `/etc/init.lisp` before its first prompt.
+- **Boot paces** — a fresh root comes up with `/etc`, `/bin` and their files, a
+  second seed creates nothing and keeps an edited program, a boot script that
+  leaves a program out leaves it unbound, `(load "/home/x.lisp")` defines what
+  the file defines, and a machine whose root was never seeded prints one line
+  and stays usable.
 - **Kernel parity** — the same script through the JS kernel and the compiled
   kernel, comparing screens as the existing `os` paces do.
 - **Browser paces** — the OPFS provider in the page: write, reload, read back,
@@ -246,5 +269,6 @@ The full sequence, its reasoning, and what each step is checked by live in
    `TYPE`/`DEL`/`COPY`. **Done**, and the file primitives with them: the
    programs are files in `/bin`, not kernel code.
 6. The allocator and memory map the evaluator needs, then the port to `no_std`.
-7. Only then OPFS behind `/home`, the pending convention, and the first program
-   that edits and runs scripts.
+7. OPFS behind `/home`, the pending convention, and the first program that edits
+   and runs scripts. **Partly done:** `/home` is its own mount, `load` runs a
+   script, and the mount is memory until the OPFS provider (D1) takes it.

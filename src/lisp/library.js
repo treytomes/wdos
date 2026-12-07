@@ -12,8 +12,6 @@
  * bytes to a descriptor and the console is just the descriptor it starts on.
  */
 
-import { OPEN } from '../fs/status.js';
-
 /** The names the library defines, in the order it defines them. */
 export const LIBRARY_NAMES = Object.freeze(['echo', 'ls', 'cat', 'cp', 'rm', 'with-output']);
 
@@ -122,39 +120,18 @@ export const PROGRAMS = Object.freeze({
 /** The names of the files `/bin` holds, in evaluation order. */
 export const PROGRAM_FILES = Object.freeze(Object.keys(PROGRAMS));
 
-/** The whole library as one string, for a machine that has no `/bin`. */
-export const STANDARD_LIBRARY = PROGRAM_FILES.map((file) => PROGRAMS[file] ?? '').join('\n');
+/** Where a machine's boot script lives. */
+export const INIT_PATH = '/etc/init.lisp';
 
 /**
- * Write the library into `/bin`, skipping a file that is already there: an edit a
- * person made is never overwritten.
- *
- * @param {import('../fs/vfs.js').Vfs} vfs the filesystem to seed
- * @returns {string[]} the paths it created, empty when `/bin` already had them
+ * The boot script a seeded `/etc` holds: what a machine runs before it asks for a
+ * line. It names what loads, so deleting a line removes a program and adding one
+ * installs it — the manifest is a file, not a rule in the kernel.
  */
-export function installPrograms(vfs) {
-  /** @type {string[]} */
-  const created = [];
-  const existing = vfs.open('/bin', OPEN.read);
-  if (existing >= 0) {
-    vfs.close(existing);
-  } else if (vfs.mkdir('/bin') < 0) {
-    return created;
-  }
+export const INIT_SOURCE = `;; /etc/init.lisp — what this machine runs before it asks for a line.
+;; Every line here is a file: delete one and that program is gone.
+${PROGRAM_FILES.map((file) => `(load "/bin/${file}")`).join('\n')}
+`;
 
-  for (const file of PROGRAM_FILES) {
-    const path = `/bin/${file}`;
-    const existing = vfs.open(path, OPEN.read);
-    if (existing >= 0) {
-      vfs.close(existing);
-      continue;
-    }
-
-    const handle = vfs.open(path, OPEN.write | OPEN.create | OPEN.truncate);
-    if (handle < 0) continue;
-    vfs.write(handle, new TextEncoder().encode(PROGRAMS[file] ?? ''));
-    vfs.close(handle);
-    created.push(path);
-  }
-  return created;
-}
+/** The whole library as one string, for a machine that has no `/bin`. */
+export const STANDARD_LIBRARY = PROGRAM_FILES.map((file) => PROGRAMS[file] ?? '').join('\n');

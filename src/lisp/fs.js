@@ -18,6 +18,7 @@ import { SYSCALL } from '../os/abi.js';
 import { LChar, LSymbol, LispError, repr } from './values.js';
 
 /** @typedef {import('./values.js').Ctx} Ctx */
+/** @typedef {import('./session.js').LispSession} LispSession */
 /** @typedef {import('./values.js').Env} Env */
 /** @typedef {import('./values.js').LispValue} LispValue */
 
@@ -113,6 +114,9 @@ export class FileBridge {
   /** The fd text output goes to, or -1 when the machine has no console device. */
   #output = -1;
 
+  /** @type {LispSession | null} the session `(load)` evaluates in, or null while the bridge is standalone. */
+  #session = null;
+
   /**
    * @param {object} options what the bridge reads and writes through
    * @param {import('../os/host.js').Host} options.host the machine's syscall surface
@@ -197,6 +201,31 @@ export class FileBridge {
   }
 
   /**
+   * Read a whole file into text.
+   *
+   * @param {string} path the file to read
+   * @returns {{ status: number, text: string }} zero and its text, or a status and `''`
+   */
+  #readFile(path) {
+    const fd = this.#host.syscall(SYSCALL.open, this.#stagePath(path), OPEN.read);
+    if (fd < 0) return { status: fd, text: '' };
+
+    let source = '';
+    for (let chunk = 0; chunk < 256; chunk += 1) {
+      const count = this.#host.syscall(SYSCALL.read, fd, this.#dataAt, this.#capacity);
+      if (count < 0) {
+        this.#host.syscall(SYSCALL.close, fd);
+        return { status: count, text: '' };
+      }
+      if (count === 0) break;
+      source += this.#readBytes(count);
+      if (count < this.#capacity) break;
+    }
+    this.#host.syscall(SYSCALL.close, fd);
+    return { status: STATUS.ok, text: source };
+  }
+
+  /**
    * Resolve a path against the current directory.
    *
    * @param {string} path what the program wrote
@@ -215,9 +244,12 @@ export class FileBridge {
    * Bind the primitives on an environment.
    *
    * @param {Env} env the base environment to add them to
+   * @param {LispSession | null} [session] the session `(load)` runs its files in,
+   *   so a script is read and evaluated in the environment it was loaded from
    * @returns {void}
    */
-  install(env) {
+  install(env, session = null) {
+    this.#session = session;
     /**
      * @param {string} name the name a program calls it by
      * @param {number} min fewest arguments it accepts
@@ -294,6 +326,18 @@ export class FileBridge {
 
       this.#cwd = path;
       return path;
+    });
+
+    def('load', 1, 1, (args, ctx) => {
+      const path = this.#resolve(text(args, 0, 'load'));
+      const file = this.#readFile(path);
+      if (file.status !== STATUS.ok) return errnoValue(file.status);
+      if (this.#session === null) throw new LispError('load: this bridge has no session to read into');
+
+      const result = this.#session.evaluate(file.text);
+      for (const line of result.lines) ctx.out.push(line.text);
+      if (result.error !== null) throw new LispError(`${path}: ${result.error}`);
+      return true;
     });
 
     def('cwd', 0, 0, () => this.#cwd);

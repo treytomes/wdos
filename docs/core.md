@@ -200,12 +200,16 @@ guards a call once and carries on. `(write fd text)` is `write_file` (`11`):
 text is bytes to a descriptor, and the console is simply the one the bridge opens
 when it is made.
 
-Before its first prompt the REPL lists `/bin`, reads every `.lisp` file there and
-evaluates it in the session, so `echo`, `ls`, `cat`, `cp`, `rm` and `with-output`
-are Lisp a person can open and edit rather than kernel code — the kernel holds
-only the reader, the evaluator and those loading calls, and a machine with no
-`/bin` (a pace, a bare session) evaluates the same text from `STANDARD_LIBRARY`.
-A file that will not load prints `error: <name>: …` and the REPL keeps going.
+Before its first prompt the REPL runs `/etc/init.lisp`. That file is seeded on
+first boot and names what loads — `(load "/bin/echo.lisp")` and six more — so
+`echo`, `ls`, `cat`, `cp`, `rm` and `with-output` are Lisp a person can open,
+edit and stop loading, not kernel code. `load` is `read` plus `eval` over a file,
+so the same call runs a script in `/home`, and the kernel holds only the reader,
+the evaluator and the three ways to find a library: the boot script, then a
+`/bin` scan for a machine whose script is missing, then `STANDARD_LIBRARY` for one
+with no tree at all. A machine that was never seeded says
+`error: /etc/init.lisp: not-found` once and boots anyway, and a program that will
+not load prints its error and leaves the REPL running.
 
 Failures are lines. A form that does not read, names something unbound, divides
 by zero or recurses too deep prints `error: …` and the prompt returns; a form
@@ -246,7 +250,10 @@ the paces assert, not something a visitor watches.
   primitives over a real tree: every call's value and every errno, bytes written
   and read back, `cat`, `ls`, `cp`, `rm`, `echo`, a redirect through
   `set-output!`, `cd` refusing a file, and a REPL that loaded its programs from
-  `/bin` reading a file they wrote.
+  `/etc/init.lisp` reading a file they wrote. A boot group covers the seed (a
+  fresh root, a second seed that changes nothing, an edit that survives), a boot
+  script that omits a program, `(load …)` from `/home`, and a root that was never
+  seeded booting into a working prompt.
 - No new `any`, no suppression; `npm run typecheck` covers `src/core/`, `src/lisp/`
   and the paces like everything else.
 - The deployed page is watched once in a browser, because page-level wiring is

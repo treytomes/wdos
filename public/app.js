@@ -12,7 +12,6 @@
 import { REPL_KERNEL } from './src/core/repl.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
-import { installPrograms } from './src/lisp/library.js';
 import { createConsole } from './src/os/console.js';
 import * as native from './src/os/native.js';
 import { RequestQueue } from './src/os/requests.js';
@@ -56,12 +55,11 @@ async function main() {
   const text = screen.text;
 
   /**
-   * The filesystem the session runs on: a memory tree at `/` with the console at
-   * `/dev`, and the Lisp programs written into `/bin` before the kernel boots, so
-   * the REPL reads `cat`, `ls`, `cp` and `rm` from files instead of carrying them.
+   * The filesystem the session runs on: a seeded memory tree at `/` with `/home`,
+   * `/tmp` and the console at `/dev`, so the REPL boots on a system — `/etc/init.lisp`
+   * and the programs it loads — instead of an empty disk. The tree seeds itself.
    */
   const files = createRoot({ sink: (bytes) => wdos.machine.host.printCells(bytes) });
-  installPrograms(files);
 
   const wdos = createConsole({ text, kernel: REPL_KERNEL, vfs: files });
 

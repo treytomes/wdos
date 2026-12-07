@@ -18,7 +18,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '39470fe51879';
+const VERSION = '66ff8f37e7e7';
 const CACHE = `wdos-${VERSION}`;
 
 /** The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs. */
@@ -51,6 +51,7 @@ const PRECACHE = [
   './src/fs/providers/console.js',
   './src/fs/providers/memory.js',
   './src/fs/root.js',
+  './src/fs/seed.js',
   './src/fs/status.js',
   './src/fs/vfs.js',
   './src/lisp/evaluator.js',

@@ -14,9 +14,16 @@
  * kernel never asks for the grid.
  */
 
-import { OPEN } from '../fs/status.js';
+import { ERRNO, OPEN, STATUS } from '../fs/status.js';
 import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
-import { ARENA_BASE, ARENA_SIZE, FileBridge, LispSession, STANDARD_LIBRARY } from '../lisp/index.js';
+import {
+  ARENA_BASE,
+  ARENA_SIZE,
+  FileBridge,
+  INIT_PATH,
+  LispSession,
+  STANDARD_LIBRARY,
+} from '../lisp/index.js';
 
 /** What the REPL is and how much room it gives one line. */
 export const REPL = Object.freeze({
@@ -204,7 +211,39 @@ function readDirectory(host, state, path) {
 }
 
 /**
+ * Run the boot script: `/etc/init.lisp`, read and evaluated like any other file.
+ *
+ * A machine with no boot script says so once — the system it booted on was never
+ * seeded — and the caller falls back, so a broken seed costs a line and not the
+ * machine.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {ReplState} state the machine's buffers
+ * @returns {boolean} false when there was no script to run
+ */
+function loadInit(host, state) {
+  const source = readFile(host, state, INIT_PATH);
+  if (source === null) {
+    print(host, state, `error: ${INIT_PATH}: ${ERRNO[STATUS.notFound] ?? 'not-found'}`);
+    return false;
+  }
+
+  // What the script displayed, not what its last form evaluated to: a boot script
+  // is a list of `(load …)` calls, and echoing each one's `#t` would bury the
+  // banner it is printed under.
+  const result = state.session.evaluate(source);
+  for (const line of result.lines) {
+    if (line.kind === 'out') print(host, state, line.text);
+  }
+  if (result.error !== null) print(host, state, `error: ${INIT_PATH}: ${result.error}`);
+  return true;
+}
+
+/**
  * Evaluate every Lisp file in `/bin`, in the order the directory lists them.
+ *
+ * The fallback for a machine whose `/etc/init.lisp` is missing: a boot script is
+ * what normally decides, but a tree with programs and no script should still run.
  *
  * @param {import('../os/host.js').Host} host the machine's syscall surface
  * @param {ReplState} state the machine's buffers
@@ -244,7 +283,7 @@ export function boot(host) {
   const files = new FileBridge({ host, base: REPL.arenaBase, size: REPL.arenaSize });
   const session = new LispSession({
     timeBudgetMs: REPL.evalBudgetMs,
-    install: (env) => files.install(env),
+    install: (env, into) => files.install(env, into),
   });
 
   /** @type {ReplState} */
@@ -253,11 +292,12 @@ export function boot(host) {
 
   print(host, state, `${REPL.name} ${REPL.version}`);
 
-  // The library is Lisp, loaded once before the first prompt from `/bin` when
-  // the machine has one: `echo`, `ls`, `cat`, `cp` and `rm` are files a person can
-  // read and edit, not primitives. A machine with no `/bin` gets the same text
-  // from `STANDARD_LIBRARY`, so both paths run one implementation.
-  if (!loadPrograms(host, state)) {
+  // What loads is a file, not a rule in this kernel: `/etc/init.lisp` decides,
+  // and every program it names is a `.lisp` in `/bin` that a person can read and
+  // edit. With no boot script the machine loads `/bin` itself; with no `/bin`
+  // either it takes the same text from `STANDARD_LIBRARY`, so a machine always
+  // ends up with a usable library and one implementation of it.
+  if (!loadInit(host, state) && !loadPrograms(host, state)) {
     const installed = session.evaluate(STANDARD_LIBRARY);
     if (installed.error !== null) print(host, state, `error: ${installed.error}`);
   }
