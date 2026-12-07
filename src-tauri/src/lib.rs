@@ -1,0 +1,378 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, UNIX_EPOCH};
+use tauri::State;
+
+/// Root directory that all `fs_*` commands are confined to.
+struct FsScope {
+    root: Mutex<PathBuf>,
+}
+
+impl FsScope {
+    fn new() -> Self {
+        let initial = std::env::var_os("WDOS_FS_ROOT")
+            .map(PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let canonical = fs::canonicalize(&initial).unwrap_or(initial);
+        Self {
+            root: Mutex::new(canonical),
+        }
+    }
+
+    fn root(&self) -> Result<PathBuf, String> {
+        self.root
+            .lock()
+            .map(|guard| guard.clone())
+            .map_err(|_| "filesystem scope lock poisoned".to_string())
+    }
+}
+
+#[derive(Serialize)]
+struct HostInfo {
+    runtime: &'static str,
+    os: &'static str,
+    arch: &'static str,
+    version: &'static str,
+}
+
+#[derive(Serialize)]
+struct FsEntry {
+    name: String,
+    kind: &'static str,
+    size: u64,
+}
+
+#[derive(Serialize)]
+struct FsStat {
+    name: String,
+    kind: &'static str,
+    size: u64,
+    readonly: bool,
+    modified_ms: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct HttpRequest {
+    url: String,
+    method: Option<String>,
+    headers: Option<HashMap<String, String>>,
+    body: Option<String>,
+    timeout_ms: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct HttpResponse {
+    status: u16,
+    ok: bool,
+    headers: HashMap<String, String>,
+    body: String,
+}
+
+fn file_kind(meta: &fs::Metadata) -> &'static str {
+    if meta.is_dir() {
+        "dir"
+    } else if meta.is_file() {
+        "file"
+    } else {
+        "other"
+    }
+}
+
+/// Resolve a user-supplied path against `root`, rejecting any `..` or symlink
+/// traversal that would escape `root`.
+fn resolve_scoped_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let canonical_root = fs::canonicalize(root)
+        .map_err(|e| format!("invalid filesystem root {}: {e}", root.display()))?;
+
+    let trimmed = rel.trim_start_matches(['/', '\\']);
+    let mut joined = canonical_root.clone();
+
+    for component in Path::new(trimmed).components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => joined.push(part),
+            Component::ParentDir => {
+                if joined == canonical_root {
+                    return Err(format!("path escapes root: {rel}"));
+                }
+                joined.pop();
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(format!("invalid path component in: {rel}"));
+            }
+        }
+    }
+
+    if joined.exists() {
+        let canonical = fs::canonicalize(&joined).map_err(|e| format!("{rel}: {e}"))?;
+        if !canonical.starts_with(&canonical_root) {
+            return Err(format!("path escapes root via symlink: {rel}"));
+        }
+        return Ok(canonical);
+    }
+
+    // For paths that do not exist yet (writes / mkdir), verify the nearest
+    // existing ancestor stays inside `canonical_root`.
+    let mut ancestor = joined.as_path();
+    while !ancestor.exists() {
+        ancestor = ancestor
+            .parent()
+            .ok_or_else(|| format!("path has no existing ancestor: {rel}"))?;
+    }
+    let canonical_ancestor = fs::canonicalize(ancestor).map_err(|e| format!("{rel}: {e}"))?;
+    if !canonical_ancestor.starts_with(&canonical_root) {
+        return Err(format!("path escapes root via symlink: {rel}"));
+    }
+
+    Ok(joined)
+}
+
+#[tauri::command]
+fn host_info() -> HostInfo {
+    HostInfo {
+        runtime: "tauri",
+        os: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+        version: env!("CARGO_PKG_VERSION"),
+    }
+}
+
+#[tauri::command]
+fn fs_get_root(scope: State<FsScope>) -> Result<String, String> {
+    let root = scope.root()?;
+    Ok(root.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn fs_set_root(scope: State<FsScope>, path: String) -> Result<String, String> {
+    let candidate = PathBuf::from(&path);
+    let canonical = fs::canonicalize(&candidate).map_err(|e| format!("{path}: {e}"))?;
+    if !canonical.is_dir() {
+        return Err(format!("{path}: not a directory"));
+    }
+    let mut guard = scope
+        .root
+        .lock()
+        .map_err(|_| "filesystem scope lock poisoned".to_string())?;
+    *guard = canonical.clone();
+    Ok(canonical.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn fs_stat(scope: State<FsScope>, path: String) -> Result<FsStat, String> {
+    let root = scope.root()?;
+    let target = resolve_scoped_path(&root, &path)?;
+    let meta = fs::metadata(&target).map_err(|e| format!("{path}: {e}"))?;
+    let modified_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64);
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "/".to_string());
+
+    Ok(FsStat {
+        name,
+        kind: file_kind(&meta),
+        size: meta.len(),
+        readonly: meta.permissions().readonly(),
+        modified_ms,
+    })
+}
+
+#[tauri::command]
+fn fs_list(scope: State<FsScope>, path: String) -> Result<Vec<FsEntry>, String> {
+    let root = scope.root()?;
+    let target = resolve_scoped_path(&root, &path)?;
+    let entries = fs::read_dir(&target).map_err(|e| format!("{path}: {e}"))?;
+    let mut items = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("{path}: {e}"))?;
+        let meta = entry.metadata().map_err(|e| format!("{path}: {e}"))?;
+        items.push(FsEntry {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            kind: file_kind(&meta),
+            size: meta.len(),
+        });
+    }
+    items.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(items)
+}
+
+#[tauri::command]
+fn fs_read_text(scope: State<FsScope>, path: String) -> Result<String, String> {
+    let root = scope.root()?;
+    let target = resolve_scoped_path(&root, &path)?;
+    fs::read_to_string(&target).map_err(|e| format!("{path}: {e}"))
+}
+
+#[tauri::command]
+fn fs_write_text(scope: State<FsScope>, path: String, contents: String) -> Result<(), String> {
+    let root = scope.root()?;
+    let target = resolve_scoped_path(&root, &path)?;
+    fs::write(&target, contents).map_err(|e| format!("{path}: {e}"))
+}
+
+#[tauri::command]
+fn fs_read_bytes(scope: State<FsScope>, path: String) -> Result<Vec<u8>, String> {
+    let root = scope.root()?;
+    let target = resolve_scoped_path(&root, &path)?;
+    fs::read(&target).map_err(|e| format!("{path}: {e}"))
+}
+
+#[tauri::command]
+fn fs_write_bytes(scope: State<FsScope>, path: String, contents: Vec<u8>) -> Result<(), String> {
+    let root = scope.root()?;
+    let target = resolve_scoped_path(&root, &path)?;
+    fs::write(&target, contents).map_err(|e| format!("{path}: {e}"))
+}
+
+#[tauri::command]
+fn fs_mkdir(scope: State<FsScope>, path: String) -> Result<(), String> {
+    let root = scope.root()?;
+    let target = resolve_scoped_path(&root, &path)?;
+    fs::create_dir_all(&target).map_err(|e| format!("{path}: {e}"))
+}
+
+#[tauri::command]
+fn fs_remove(scope: State<FsScope>, path: String) -> Result<(), String> {
+    let root = scope.root()?;
+    let target = resolve_scoped_path(&root, &path)?;
+    if target == root {
+        return Err("cannot remove filesystem root".to_string());
+    }
+    let meta = fs::metadata(&target).map_err(|e| format!("{path}: {e}"))?;
+    if meta.is_dir() {
+        fs::remove_dir(&target).map_err(|e| format!("{path}: {e}"))
+    } else {
+        fs::remove_file(&target).map_err(|e| format!("{path}: {e}"))
+    }
+}
+
+#[tauri::command]
+async fn http_request(
+    client: State<'_, reqwest::Client>,
+    request: HttpRequest,
+) -> Result<HttpResponse, String> {
+    let method_str = request.method.as_deref().unwrap_or("GET");
+    let method = reqwest::Method::from_bytes(method_str.as_bytes())
+        .map_err(|e| format!("invalid HTTP method {method_str}: {e}"))?;
+
+    let mut builder = client
+        .request(method, &request.url)
+        .timeout(Duration::from_millis(request.timeout_ms.unwrap_or(30_000)));
+
+    if let Some(headers) = request.headers {
+        for (name, value) in headers {
+            builder = builder.header(&name, &value);
+        }
+    }
+
+    if let Some(body) = request.body {
+        builder = builder.body(body);
+    }
+
+    let response = builder
+        .send()
+        .await
+        .map_err(|e| format!("request to {} failed: {e}", request.url))?;
+
+    let status = response.status();
+    let mut response_headers = HashMap::new();
+    for (name, value) in response.headers() {
+        if let Ok(text) = value.to_str() {
+            response_headers.insert(name.as_str().to_lowercase(), text.to_string());
+        }
+    }
+    let body = response
+        .text()
+        .await
+        .map_err(|e| format!("reading response body failed: {e}"))?;
+
+    Ok(HttpResponse {
+        status: status.as_u16(),
+        ok: status.is_success(),
+        headers: response_headers,
+        body,
+    })
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let http_client = reqwest::Client::builder()
+        .build()
+        .expect("failed to build HTTP client");
+
+    tauri::Builder::default()
+        .manage(FsScope::new())
+        .manage(http_client)
+        .invoke_handler(tauri::generate_handler![
+            host_info,
+            fs_get_root,
+            fs_set_root,
+            fs_stat,
+            fs_list,
+            fs_read_text,
+            fs_write_text,
+            fs_read_bytes,
+            fs_write_bytes,
+            fs_mkdir,
+            fs_remove,
+            http_request,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_scoped_path;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn make_temp_root(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("wdos-fs-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("sub/hello.txt"), "hi").unwrap();
+        fs::canonicalize(dir).unwrap()
+    }
+
+    #[test]
+    fn resolves_relative_and_leading_slash_paths() {
+        let root = make_temp_root("relative");
+        assert_eq!(resolve_scoped_path(&root, "").unwrap(), root);
+        assert_eq!(resolve_scoped_path(&root, "/").unwrap(), root);
+        assert_eq!(
+            resolve_scoped_path(&root, "/sub/hello.txt").unwrap(),
+            root.join("sub/hello.txt")
+        );
+        assert_eq!(
+            resolve_scoped_path(&root, "sub/../sub/hello.txt").unwrap(),
+            root.join("sub/hello.txt")
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_parent_escape() {
+        let root = make_temp_root("escape");
+        assert!(resolve_scoped_path(&root, "..").is_err());
+        assert!(resolve_scoped_path(&root, "sub/../../outside").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn allows_new_file_inside_root() {
+        let root = make_temp_root("newfile");
+        let resolved = resolve_scoped_path(&root, "sub/new.txt").unwrap();
+        assert_eq!(resolved, root.join("sub/new.txt"));
+        let _ = fs::remove_dir_all(&root);
+    }
+}

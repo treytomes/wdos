@@ -1,0 +1,221 @@
+/**
+ * Optional Tauri native host bridge.
+ *
+ * When running inside the Tauri desktop shell (with `withGlobalTauri: true`),
+ * `globalThis.__TAURI__.core.invoke` provides async IPC into Rust commands.
+ * In a browser or PWA, `isTauri()` is false and callers fall back to web APIs.
+ */
+
+/**
+ * @typedef {object} HostInfo
+ * @property {string} runtime `'tauri'` or `'browser'`
+ * @property {string} os host operating system name
+ * @property {string} arch host CPU architecture
+ * @property {string} version host shell version
+ */
+
+/**
+ * @typedef {object} FsEntry
+ * @property {string} name entry name
+ * @property {'file' | 'dir' | 'other'} kind entry kind
+ * @property {number} size size in bytes
+ */
+
+/**
+ * @typedef {object} FsStat
+ * @property {string} name entry name
+ * @property {'file' | 'dir' | 'other'} kind entry kind
+ * @property {number} size size in bytes
+ * @property {boolean} readonly whether the entry is read-only
+ * @property {number | null} modified_ms modification time in ms since Unix epoch
+ */
+
+/**
+ * @typedef {object} HttpRequestOptions
+ * @property {string} url target URL
+ * @property {string} [method] HTTP method (defaults to `'GET'`)
+ * @property {Record<string, string>} [headers] request headers
+ * @property {string} [body] request body
+ * @property {number} [timeout_ms] request timeout in milliseconds (Tauri only)
+ */
+
+/**
+ * @typedef {object} HttpResponse
+ * @property {number} status HTTP status code
+ * @property {boolean} ok true when status is 2xx
+ * @property {Record<string, string>} headers lowercased response headers
+ * @property {string} body response body as text
+ */
+
+/**
+ * Check whether the page is running inside a Tauri webview.
+ *
+ * @returns {boolean}
+ */
+export function isTauri() {
+  return typeof globalThis !== 'undefined' && '__TAURI_INTERNALS__' in globalThis;
+}
+
+/**
+ * Invoke a Tauri backend command by name.
+ *
+ * @template T
+ * @param {string} command Tauri command name
+ * @param {Record<string, unknown>} [args] command arguments
+ * @returns {Promise<T>}
+ */
+export async function invokeNative(command, args = {}) {
+  const invoke = /** @type {any} */ (globalThis).__TAURI__?.core?.invoke;
+  if (typeof invoke !== 'function') {
+    throw new Error(`Tauri native bridge unavailable for command: ${command}`);
+  }
+  return invoke(command, args);
+}
+
+/**
+ * Probe host runtime metadata, returning browser defaults outside Tauri.
+ *
+ * @returns {Promise<HostInfo>}
+ */
+export async function getHostInfo() {
+  if (isTauri()) {
+    return invokeNative('host_info');
+  }
+  return {
+    runtime: 'browser',
+    os: typeof navigator !== 'undefined' ? navigator.platform || 'web' : 'node',
+    arch: 'wasm32',
+    version: '0.1.0',
+  };
+}
+
+/**
+ * Return the active host filesystem root path.
+ *
+ * @returns {Promise<string>}
+ */
+export function fsGetRoot() {
+  return invokeNative('fs_get_root');
+}
+
+/**
+ * Change the active host filesystem root directory.
+ *
+ * @param {string} path directory path on the host
+ * @returns {Promise<string>} resolved canonical root path
+ */
+export function fsSetRoot(path) {
+  return invokeNative('fs_set_root', { path });
+}
+
+/**
+ * Stat a file or directory relative to the scoped host root.
+ *
+ * @param {string} path path relative to the scoped root
+ * @returns {Promise<FsStat>}
+ */
+export function fsStat(path) {
+  return invokeNative('fs_stat', { path });
+}
+
+/**
+ * List entries in a directory relative to the scoped host root.
+ *
+ * @param {string} [path] directory path relative to the scoped root
+ * @returns {Promise<FsEntry[]>}
+ */
+export function fsList(path = '') {
+  return invokeNative('fs_list', { path });
+}
+
+/**
+ * Read a UTF-8 text file relative to the scoped host root.
+ *
+ * @param {string} path file path relative to the scoped root
+ * @returns {Promise<string>}
+ */
+export function fsReadText(path) {
+  return invokeNative('fs_read_text', { path });
+}
+
+/**
+ * Write a UTF-8 text file relative to the scoped host root.
+ *
+ * @param {string} path file path relative to the scoped root
+ * @param {string} contents text contents to write
+ * @returns {Promise<void>}
+ */
+export function fsWriteText(path, contents) {
+  return invokeNative('fs_write_text', { path, contents });
+}
+
+/**
+ * Read a binary file relative to the scoped host root.
+ *
+ * @param {string} path file path relative to the scoped root
+ * @returns {Promise<Uint8Array>}
+ */
+export async function fsReadBytes(path) {
+  const bytes = await invokeNative('fs_read_bytes', { path });
+  return new Uint8Array(/** @type {number[]} */ (bytes));
+}
+
+/**
+ * Write a binary file relative to the scoped host root.
+ *
+ * @param {string} path file path relative to the scoped root
+ * @param {Uint8Array | number[]} contents bytes to write
+ * @returns {Promise<void>}
+ */
+export function fsWriteBytes(path, contents) {
+  return invokeNative('fs_write_bytes', { path, contents: Array.from(contents) });
+}
+
+/**
+ * Create a directory (and any missing parents) inside the scoped host root.
+ *
+ * @param {string} path directory path relative to the scoped root
+ * @returns {Promise<void>}
+ */
+export function fsMkdir(path) {
+  return invokeNative('fs_mkdir', { path });
+}
+
+/**
+ * Remove a file or empty directory inside the scoped host root.
+ *
+ * @param {string} path path relative to the scoped root
+ * @returns {Promise<void>}
+ */
+export function fsRemove(path) {
+  return invokeNative('fs_remove', { path });
+}
+
+/**
+ * Perform an HTTP/HTTPS request. Inside Tauri this routes through the native
+ * Rust client (bypassing browser CORS); in a browser it falls back to `fetch`.
+ *
+ * @param {HttpRequestOptions} request request options
+ * @returns {Promise<HttpResponse>}
+ */
+export async function httpRequest(request) {
+  if (isTauri()) {
+    return invokeNative('http_request', { request });
+  }
+  const response = await fetch(request.url, {
+    method: request.method ?? 'GET',
+    headers: request.headers,
+    body: request.body,
+  });
+  /** @type {Record<string, string>} */
+  const headers = {};
+  response.headers.forEach((value, key) => {
+    headers[key.toLowerCase()] = value;
+  });
+  return {
+    status: response.status,
+    ok: response.ok,
+    headers,
+    body: await response.text(),
+  };
+}

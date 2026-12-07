@@ -6,6 +6,8 @@
 
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createConsole } from './src/os/console.js';
+import * as native from './src/os/native.js';
+import { RequestQueue } from './src/os/requests.js';
 import { loadWasmKernel } from './src/os/wasm.js';
 
 /** The module `npm run site` copies into the deployed site, beside this file. */
@@ -29,6 +31,7 @@ function showError(error) {
  * no worker, and failing to register must never stop the console from starting.
  */
 function registerOfflineShell() {
+  if ('__TAURI_INTERNALS__' in window) return;
   if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
   navigator.serviceWorker.register('sw.js', { scope: './' }).catch((error) => {
     console.warn('wdos: the offline shell did not register:', error);
@@ -83,7 +86,14 @@ async function main() {
   document.getElementById('boot')?.remove();
 
   // Handy when poking at the console from the browser console.
-  globalThis.wdos = { screen, text, machine: wdos.machine, tick: () => wdos.tick() };
+  globalThis.wdos = {
+    screen,
+    text,
+    machine: wdos.machine,
+    tick: () => wdos.tick(),
+    native,
+    requests: new RequestQueue(),
+  };
 }
 
 main().catch(showError);

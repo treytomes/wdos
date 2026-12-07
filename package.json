@@ -12,7 +12,9 @@
     "site": "node tools/build-site.mjs",
     "wasm": "node tools/build-kernel.mjs",
     "paces": "node tools/paces-run.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "tauri:dev": "cargo tauri dev",
+    "tauri:build": "cargo tauri build"
   },
   "engines": {
     "node": ">=20"

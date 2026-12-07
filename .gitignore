@@ -12,6 +12,8 @@ out/
 # without a Rust toolchain
 !assets/wasm/*.wasm
 kernel/target/
+src-tauri/target/
+src-tauri/gen/
 
 # Generated display assets (the descriptor is committed, the image is rebuilt)
 assets/fonts/*.atlas.png
