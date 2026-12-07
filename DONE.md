@@ -234,8 +234,11 @@ words the failure wrote into the module's failure buffer: `car: empty list`,
 `(error …)` was given. Printing followed: `display` and `write` append a line to
 a separate output buffer and `newline` the empty line between, read through
 `wdos_stdout()` and cleared per call, so a host sees what a program printed
-without the printed values mixed in. Macros still answer an error until they
-land.
+without the printed values mixed in. Type errors name the primitive that asked
+(`+: not a number: "a"`), and a value that leaves the finite reals prints the
+way `repr()` prints it (`+inf.0`, `-inf.0`, `+nan.0`) rather than failing. What
+is left of the language is non-ASCII string indices; the dialect has no macros
+to port.
 
 ## The site and the installed app
 

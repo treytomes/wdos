@@ -1087,6 +1087,11 @@ await check('the compiled evaluator answers the same values as the JavaScript on
     "(guard (e (#t 'outer)) (guard (e (#t 'inner)) (car (list))))",
     "(guard (e (#t 'caught)) (let loop ((i 0)) (if (= i 3) (car (list)) (loop (+ i 1)))))",
     "(guard (e (#t 'caught)) (do ((i 0 (+ i 1))) ((= i 3)) (car (list))))",
+    '(* 1e308 10)',
+    '(- (* 1e308 10))',
+    '(+ (* 1e308 10) 1)',
+    '(number->string (* 1e308 10))',
+    '1e999',
   ];
 
   for (const program of programs) {
@@ -1111,6 +1116,10 @@ await check('a failure carries its words, and printing reaches the host', async 
     '(guard (e (#t (error-object-message e))) (1 2))',
     '(guard (e (#t (error-object-message e))) (list-ref (list 1) 4))',
     '(guard (e (#t (error-object-message e))) (string-ref "hi" 5))',
+    '(guard (e (#t (error-object-message e))) (+ 1 "a"))',
+    '(guard (e (#t (error-object-message e))) (< 1 "a"))',
+    '(guard (e (#t (error-object-message e))) (string-length 5))',
+    '(guard (e (#t (error-object-message e))) (substring "hi" "a"))',
     '(guard (e (#t (error-object-message e))) (/ 1 0))',
     '(guard (e (#t (error-object-message e))) (quotient 1 0))',
     '(guard (e (#t (error-object-message e))) (car (list 1) (list 2)))',
@@ -1186,12 +1195,6 @@ await check('the compiled evaluator answers errors as codes instead of trapping'
   const runaway = '(define (loop) (loop)) (loop)';
   assert.match(await portedEval(runaway), /^error -[12]$/u, 'a runaway form is an error');
   assert.throws(() => javascriptEval(runaway), RangeError, 'JavaScript overflows its stack instead');
-
-  // The other divergence is printing, not evaluation: a fold that leaves the
-  // finite reals has no form the kernel's printer will write yet, where the
-  // prototype prints `+inf.0`. An error beats an infinity nobody can print.
-  assert.match(await portedEval('(* 1e308 10)'), /^error -[12]$/u, 'an overflow is an error');
-  assert.equal(javascriptEval('(* 1e308 10)'), '+inf.0', 'the prototype prints an infinity');
 });
 
 report();

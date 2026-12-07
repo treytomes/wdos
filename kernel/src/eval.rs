@@ -276,6 +276,23 @@ fn fail_about(prefix: &[u8], arena: &Arena, detail: u32) -> i32 {
     ERR_EVAL
 }
 
+/// Record a failure about a value that is not the type the primitive wanted.
+///
+/// @param id the primitive's number
+/// @param tail what was expected, with the words it leads with
+/// @param arena where the value lives
+/// @param detail the value to print after the words, as `repr()` prints it
+/// @returns the code the caller returns
+fn named_about(id: i64, tail: &[u8], arena: &Arena, detail: u32) -> i32 {
+    let mut writer = Writer::onto(Target::Failure, 0);
+    let _ = writer.text(primitive_name(id));
+    let _ = writer.text(b": ");
+    let _ = writer.text(tail);
+    let _ = writer.value(arena, detail);
+    set_failure_length(writer.at());
+    ERR_EVAL
+}
+
 /// Record a failure a primitive names itself in.
 ///
 /// @param id the primitive's number
@@ -1242,7 +1259,7 @@ impl Machine {
 
                 // Integers stay exact; one real makes the whole fold real, as in
                 // the prototype, where every number is a double.
-                let first = number_of(arena, args[0])?;
+                let first = number_of(arena, id, args[0])?;
                 if id == SUBTRACT && args.len() == 1 {
                     return match first {
                         Num::Int(value) => arena.integer(value.checked_neg().ok_or(fail(OVERFLOW))?),
@@ -1260,7 +1277,7 @@ impl Machine {
                 };
 
                 for arg in &args[1..] {
-                    let next = number_of(arena, *arg)?;
+                    let next = number_of(arena, id, *arg)?;
                     let total = match real_total {
                         None => match next {
                             Num::Int(value) => {
@@ -1296,7 +1313,7 @@ impl Machine {
             DIVIDE => {
                 // True division: `/` is a fold over reals, so the answer is a
                 // real unless it is whole, and a zero divisor is the one error.
-                let mut total = number_of(arena, args[0])?.real();
+                let mut total = number_of(arena, id, args[0])?.real();
                 if args.len() == 1 {
                     if total == 0.0 {
                         return Err(fail(b"division by zero"));
@@ -1304,7 +1321,7 @@ impl Machine {
                     return number(arena, 1.0 / total);
                 }
                 for arg in &args[1..] {
-                    let divisor = number_of(arena, *arg)?.real();
+                    let divisor = number_of(arena, id, *arg)?.real();
                     if divisor == 0.0 {
                         return Err(fail(b"division by zero"));
                     }
@@ -1314,8 +1331,8 @@ impl Machine {
             }
 
             QUOTIENT | REMAINDER | MODULO => {
-                let dividend = number_of(arena, args[0])?.real();
-                let divisor = number_of(arena, args[1])?.real();
+                let dividend = number_of(arena, id, args[0])?.real();
+                let divisor = number_of(arena, id, args[1])?.real();
                 if divisor == 0.0 {
                     return Err(named_failure(id, b"division by zero"));
                 }
@@ -1339,15 +1356,15 @@ impl Machine {
                 number(arena, value)
             }
 
-            ABS => match number_of(arena, args[0])? {
+            ABS => match number_of(arena, id, args[0])? {
                 Num::Int(value) => arena.integer(value.checked_abs().ok_or(fail(OVERFLOW))?),
                 Num::Real(value) => number(arena, value.abs()),
             },
 
             MINIMUM | MAXIMUM => {
-                let mut best = number_of(arena, args[0])?;
+                let mut best = number_of(arena, id, args[0])?;
                 for arg in &args[1..] {
-                    let value = number_of(arena, *arg)?;
+                    let value = number_of(arena, id, *arg)?;
                     best = match (best, value) {
                         (Num::Int(before), Num::Int(after)) => Num::Int(
                             if (id == MINIMUM && after < before) || (id == MAXIMUM && after > before)
@@ -1379,9 +1396,9 @@ impl Machine {
             }
 
             NUMERIC_EQUAL | LESS | GREATER | LESS_EQUAL | GREATER_EQUAL => {
-                let mut before = number_of(arena, args[0])?.real();
+                let mut before = number_of(arena, id, args[0])?.real();
                 for arg in &args[1..] {
-                    let after = number_of(arena, *arg)?.real();
+                    let after = number_of(arena, id, *arg)?.real();
                     let holds = match id {
                         NUMERIC_EQUAL => before == after,
                         LESS => before < after,
@@ -1397,9 +1414,9 @@ impl Machine {
                 arena.boolean(true)
             }
 
-            ZERO => arena.boolean(number_of(arena, args[0])?.real() == 0.0),
-            EVEN => arena.boolean(whole_of(arena, args[0])? % 2 == 0),
-            ODD => arena.boolean(whole_of(arena, args[0])?.rem_euclid(2) == 1),
+            ZERO => arena.boolean(number_of(arena, id, args[0])?.real() == 0.0),
+            EVEN => arena.boolean(whole_of(arena, id, args[0])? % 2 == 0),
+            ODD => arena.boolean(whole_of(arena, id, args[0])?.rem_euclid(2) == 1),
             NOT => {
                 let truth = self.truthy(arena, args[0])?;
                 arena.boolean(!truth)
@@ -1496,7 +1513,7 @@ impl Machine {
 
             LIST_REF => {
                 let mut cursor = args[0];
-                let mut index = whole_of(arena, args[1])?;
+                let mut index = whole_of(arena, id, args[1])?;
                 let asked = index;
                 if index < 0 {
                     return Err(range_failure(LIST_REF, asked));
@@ -1557,22 +1574,22 @@ impl Machine {
                 let mut buffer = [0u8; STRING_CAPACITY];
                 let mut length = 0usize;
                 for arg in args {
-                    let bytes = text_of(arena, *arg)?;
+                    let bytes = text_of(arena, id, *arg)?;
                     append(&mut buffer, &mut length, bytes)?;
                 }
                 arena.text(&buffer[..length], TEXT)
             }
 
             STRING_LENGTH => {
-                let bytes = text_of(arena, args[0])?;
+                let bytes = text_of(arena, id, args[0])?;
                 arena.integer(bytes.len() as i64)
             }
 
             SUBSTRING => {
-                let bytes = text_of(arena, args[0])?;
-                let start = whole_of(arena, args[1])?;
+                let bytes = text_of(arena, id, args[0])?;
+                let start = whole_of(arena, id, args[1])?;
                 let end = match args.get(2) {
-                    Some(arg) => whole_of(arena, *arg)?,
+                    Some(arg) => whole_of(arena, id, *arg)?,
                     None => bytes.len() as i64,
                 };
                 if start < 0 || end < start || end as usize > bytes.len() {
@@ -1582,7 +1599,7 @@ impl Machine {
             }
 
             STRING_UPCASE | STRING_DOWNCASE => {
-                let bytes = text_of(arena, args[0])?;
+                let bytes = text_of(arena, id, args[0])?;
                 if bytes.len() > STRING_CAPACITY {
                     return Err(ERR_FULL);
                 }
@@ -1598,7 +1615,7 @@ impl Machine {
             }
 
             STRING_SPLIT => {
-                let bytes = text_of(arena, args[0])?;
+                let bytes = text_of(arena, id, args[0])?;
                 let mut items = [0u32; MAX_FORM];
                 let mut count = 0usize;
 
@@ -1668,7 +1685,7 @@ impl Machine {
 
             STRING_JOIN => {
                 let separator: &[u8] = match args.get(1) {
-                    Some(arg) => text_of(arena, *arg)?,
+                    Some(arg) => text_of(arena, id, *arg)?,
                     None => b"",
                 };
                 let mut buffer = [0u8; STRING_CAPACITY];
@@ -1686,7 +1703,7 @@ impl Machine {
                     if !first {
                         append(&mut buffer, &mut length, separator)?;
                     }
-                    let part = text_of(arena, cell.head)?;
+                    let part = text_of(arena, id, cell.head)?;
                     append(&mut buffer, &mut length, part)?;
                     first = false;
                     cursor = cell.tail;
@@ -1695,7 +1712,7 @@ impl Machine {
             }
 
             STRING_TO_NUMBER => {
-                let raw = trim(text_of(arena, args[0])?);
+                let raw = trim(text_of(arena, id, args[0])?);
                 if raw.is_empty() {
                     return arena.boolean(false);
                 }
@@ -1709,15 +1726,15 @@ impl Machine {
             }
 
             NUMBER_TO_STRING => {
-                let value = number_of(arena, args[0])?;
+                let value = number_of(arena, id, args[0])?;
                 let mut buffer = [0u8; 32];
                 let length = format_number(value, &mut buffer)?;
                 arena.text(&buffer[..length], TEXT)
             }
 
             STRING_REF => {
-                let bytes = text_of(arena, args[0])?;
-                let index = whole_of(arena, args[1])?;
+                let bytes = text_of(arena, id, args[0])?;
+                let index = whole_of(arena, id, args[1])?;
                 if index < 0 || index as usize >= bytes.len() {
                     return Err(range_failure(STRING_REF, index));
                 }
@@ -1725,7 +1742,7 @@ impl Machine {
             }
 
             STRING_TO_SYMBOL => {
-                let bytes = text_of(arena, args[0])?;
+                let bytes = text_of(arena, id, args[0])?;
                 arena.text(bytes, SYMBOL)
             }
 
@@ -2009,12 +2026,13 @@ fn symbol_is(arena: &Arena, value: u32, name: &[u8]) -> Result<bool, i32> {
 }
 
 /// @param arena where the value lives
+/// @param id the primitive asking, for the message
 /// @param value the value to read
-/// @returns a string's bytes, or `ERR_EVAL` when it is not a string
-fn text_of(arena: &Arena, value: u32) -> Result<&'static [u8], i32> {
+/// @returns a string's bytes, or a failure when it is not a string
+fn text_of(arena: &Arena, id: i64, value: u32) -> Result<&'static [u8], i32> {
     let slot = arena.get(value)?;
     if slot.tag != TEXT {
-        return Err(fail_about(b"not a string: ", arena, value));
+        return Err(named_about(id, b"not a string: ", arena, value));
     }
     arena.bytes_of(slot)
 }
@@ -2079,10 +2097,16 @@ fn format_number(value: Num, buffer: &mut [u8]) -> Result<usize, i32> {
     let outcome = match value {
         Num::Int(integer) => core::fmt::write(&mut sink, format_args!("{}", integer)),
         Num::Real(real) => {
-            if !real.is_finite() {
-                return Err(fail(BAD_FORM));
-            }
-            if real == 0.0 {
+            // `String(n)` is what the prototype's `number->string` answers, and
+            // for a value with no finite form that is not what `repr()` writes.
+            if real.is_nan() {
+                core::fmt::write(&mut sink, format_args!("NaN"))
+            } else if real.is_infinite() {
+                core::fmt::write(
+                    &mut sink,
+                    format_args!("{}", if real > 0.0 { "Infinity" } else { "-Infinity" }),
+                )
+            } else if real == 0.0 {
                 core::fmt::write(&mut sink, format_args!("0"))
             } else {
                 core::fmt::write(&mut sink, format_args!("{}", real))
@@ -2125,40 +2149,40 @@ fn real_value(slot: Slot) -> Option<f64> {
 /// A value that has to be a number.
 ///
 /// @param arena where the value lives
+/// @param id the primitive asking, for the message
 /// @param value the value to read
-/// @returns the number, or `ERR_EVAL` when it is something else
-fn number_of(arena: &Arena, value: u32) -> Result<Num, i32> {
+/// @returns the number, or a failure naming the primitive when it is something else
+fn number_of(arena: &Arena, id: i64, value: u32) -> Result<Num, i32> {
     let slot = arena.get(value)?;
     match slot.tag {
         INT => Ok(Num::Int(slot.value)),
         REAL => Ok(Num::Real(f64::from_bits(slot.value as u64))),
-        _ => Err(fail_about(b"not a number: ", arena, value)),
+        _ => Err(named_about(id, b"not a number: ", arena, value)),
     }
 }
 
 /// A value that has to be a whole number, as an index or a parity test needs.
 ///
 /// @param arena where the value lives
+/// @param id the primitive asking, for the message
 /// @param value the value to read
-/// @returns the number as an integer, or `ERR_EVAL` when it is not whole
-fn whole_of(arena: &Arena, value: u32) -> Result<i64, i32> {
-    match number_of(arena, value)? {
+/// @returns the number as an integer, or a failure when it is not whole
+fn whole_of(arena: &Arena, id: i64, value: u32) -> Result<i64, i32> {
+    match number_of(arena, id, value)? {
         Num::Int(value) => Ok(value),
         Num::Real(value) if is_whole(value) => Ok(value as i64),
-        _ => Err(fail_about(b"not a whole number: ", arena, value)),
+        _ => Err(named_about(id, b"not a whole number: ", arena, value)),
     }
 }
 
 /// Store a real: as an integer when it is whole and exact, so `(/ 4 2)` prints
-/// `2` the way the prototype prints it.
+/// `2` the way the prototype prints it, and as a real when it is not — a value
+/// that leaves the finite reals included, since the printer writes `+inf.0`.
 ///
 /// @param arena where the value is built
 /// @param value the real to store
-/// @returns the value's slot, or `ERR_EVAL` when it has no finite form
+/// @returns the value's slot
 fn number(arena: &mut Arena, value: f64) -> Result<u32, i32> {
-    if !value.is_finite() {
-        return Err(fail(BAD_FORM));
-    }
     if is_whole(value) {
         return arena.integer(value as i64);
     }

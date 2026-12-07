@@ -620,9 +620,10 @@ pub(crate) fn real_of(atom: &[u8]) -> Result<Option<f64>, i32> {
         return Ok(None);
     }
     let text = core::str::from_utf8(atom).map_err(|_| ERR_READ)?;
+    // A literal can leave the finite reals — `1e999` — and the prototype reads
+    // that as an infinity rather than refusing it.
     match text.parse::<f64>() {
-        Ok(value) if value.is_finite() => Ok(Some(value)),
-        Ok(_) => Err(ERR_READ),
+        Ok(value) => Ok(Some(value)),
         Err(_) => Ok(None),
     }
 }
@@ -804,7 +805,8 @@ impl Writer {
     /// values a form can produce here — including integral ones, which print
     /// without a trailing `.0` — except for exponents below `1e-6` or at `1e21`
     /// and up, where JavaScript switches notation. `-0` prints as `0`, as
-    /// `repr()` does, and a value with no finite form is an error, not `inf`.
+    /// `repr()` does, and a value with no finite form prints the way `repr()`
+    /// prints it too: `+inf.0`, `-inf.0`, `+nan.0`.
     ///
     /// @param value the real to print
     /// @returns `Ok`, or an error
@@ -812,8 +814,11 @@ impl Writer {
         if value == 0.0 {
             return self.put(b'0');
         }
-        if !value.is_finite() {
-            return Err(ERR_READ);
+        if value.is_nan() {
+            return self.text(b"+nan.0");
+        }
+        if value.is_infinite() {
+            return self.text(if value > 0.0 { b"+inf.0" } else { b"-inf.0" });
         }
         let mut sink = Sink { writer: self };
         match core::fmt::write(&mut sink, format_args!("{}", value)) {

@@ -360,21 +360,25 @@ change.
       output buffer and `newline` appends the empty line, read through
       `wdos_stdout()`/`wdos_stdout_length()` and cleared at the start of every
       call, so what a program printed is not mixed in with the values.
-- [ ] What the port still answers an error for: macros, non-ASCII string
-      indices, and a value that leaves the finite reals (`(* 1e308 10)` is an
-      error where the prototype prints `+inf.0`), plus the primitive's name in a
-      type error's message. Forms are capped at 16 elements and calls at 24 deep,
-      sized to the kernel's 64 KiB shadow stack.
+- [ ] What the port still answers an error for: non-ASCII string indices, which
+      the kernel counts as bytes where the prototype counts characters. A value
+      that leaves the finite reals is a value now — `(* 1e308 10)` prints
+      `+inf.0`, `1e999` reads as one, and `number->string` answers `Infinity` —
+      and a type error names the primitive that asked. The dialect has no macros
+      to port. Forms are capped at 16 elements and calls at 24 deep, sized to the
+      kernel's 64 KiB shadow stack.
 - [x] No panics in what is ported: no `unwrap`, every slice bounds-checked,
       recursion capped at a fixed depth, integer overflow a read error. The
       evaluator keeps that rule when it lands: a trapping `#[panic_handler]` is
       right for a bug and fatal for a person typing.
 - [x] Paces drive a program through both readers and both evaluators
-      (      `tools/paces-lisp.mjs`, group `lisp port`): twenty-one sources read to the
-      same text, 136 programs evaluate to the same printed values, procedures
-      print the same way, and every error is a code. A runaway form is the one
-      divergence, and the kernel is right: it answers a code where JavaScript
-      runs out of native stack.
+      (`tools/paces-lisp.mjs`, group `lisp port`): twenty-one sources read to the
+      same text, 141 programs evaluate to the same printed values, procedures
+      print the same way, every error is a code, and eighteen failure messages,
+      eight printing programs and the program's output buffer are compared
+      against the prototype. A runaway form is the one divergence, and the
+      kernel is right: it answers a code where JavaScript runs out of native
+      stack.
 - [ ] The compiled shell runs the ported evaluator instead of the JavaScript
       prototype at the prompt, its screens match step for step, and the JS parity
       is retired.

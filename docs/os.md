@@ -254,9 +254,9 @@ signature would cost every caller that never fails, so a failure writes its
 message into the module's failure buffer and unwinds with the code; a `guard`
 reads the words back, and `error-object-message` reports them — `car: empty
 list`, `unbound variable: foo`, `list-ref: index 4 out of range`, and whatever
-`(error …)` was given. A type error names what was expected and the value, but
-not the primitive that asked for it: `not a number: "a"` where the prototype
-writes `+: not a number: "a"`.
+`(error …)` was given. A type error names the primitive that wanted the type and
+the value it was handed, which is how the prototype words it: `+: not a number:
+"a"`, `string-length: not a string: 5`, `list-ref: not a whole number: 1.5`.
 
 Printing leaves the evaluator the same way: `display` and `write` append a line
 to a separate output buffer, and `newline` appends the empty line between them, so
