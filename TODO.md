@@ -349,9 +349,13 @@ compiler is involved.
       committed `assets/wasm/wdos-kernel.wasm`; `src/os/wasm.js` instantiates it
       against `Host#syscall`, checks the ABI before boot and adopts the module's
       memory, and `tools/paces-os.mjs` boots it into the text layer.
+- [x] The deployed console boots the compiled kernel: `public/app.js` fetches
+      `assets/wasm/wdos-kernel.wasm` and hands `createConsole` the kernel and memory
+      `loadWasmKernel` returned, so the page runs the module the paces boot. The
+      offline shell precaches the module and the loader, `tools/paces-os.mjs` boots
+      the console on it, and `tools/paces-pwa.mjs` checks the page wiring.
 
-Next: boot the compiled kernel in the deployed console, and the emulator core behind
-the kernel.
+Next: the emulator core behind the kernel.
 
 ## Out of scope for now
 

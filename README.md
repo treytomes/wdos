@@ -36,8 +36,8 @@ strictly back to front with a per-layer alpha, so a whole layer can fade without
 its contents changing, and the manager gives every layer a clean context so
 leaked state cannot reach the layer above. The loop warns when a paint passes its
 16 ms budget, and the device pixel ratio is capped at 2. The deployed page runs
-the text layer as a live console, and `demo.html` demonstrates each layer with a
-toolbar. The shell and the filesystem are still to come.
+the text layer as a live console booting the committed WebAssembly kernel, and
+`demo.html` demonstrates each layer with a toolbar. The shell and the filesystem are still to come.
 
 ## Requirements
 
@@ -75,8 +75,9 @@ until Ctrl+C; `--port <n>` pins its port.
 The atlas image is generated rather than committed, so build it before serving the
 site; CI runs the same site step and publishes `dist/` to Pages, so
 <https://treytomes.github.io/wdos/> is the console itself. `public/app.js` is the
-browser entry point: it loads the atlas, boots the stage-1 kernel into the CP437
-console and repaints it — boot output and all — when the page size changes.
+browser entry point: it loads the atlas and the committed kernel module, boots
+the compiled kernel into the CP437 console through `src/os/wasm.js`, and repaints
+it — boot output and all — when the page size changes.
 <https://treytomes.github.io/wdos/demo.html> shows each display type on its own,
 and all of them together, with a toolbar (or keys 1-6), and links back to the
 console.

@@ -2,12 +2,12 @@
  * The console a machine boots into: the kernel's text, framed and laid out for
  * the page.
  *
- * `public/app.js` hands this module a text layer; `createConsole` boots the
- * stage-1 kernel once, keeps every byte the kernel printed, and `paint` lays that
- * output inside the double-line frame. The boot output lives in the console's own
- * buffer rather than going straight into the text layer, because a resize
- * reprints the whole frame: the machine boots once and every repaint presents the
- * same boot, which is exactly what the machine lifecycle allows.
+ * `public/app.js` hands this module a text layer and the kernel it loaded;
+ * `createConsole` boots that kernel once, keeps every byte it printed, and `paint`
+ * lays that output inside the double-line frame. The boot output lives in the
+ * console's own buffer rather than going straight into the text layer, because a
+ * resize reprints the whole frame: the machine boots once and every repaint
+ * presents the same boot, which is exactly what the machine lifecycle allows.
  */
 
 import { color } from '../display/color.js';
@@ -81,11 +81,13 @@ function makeBuffer() {
  *
  * @param {object} options what the console prints through
  * @param {import('../display/text.js').TextDisplay} options.text the text layer to paint into
+ * @param {import('./memory.js').Memory} [options.memory] the kernel's memory; a fresh image by default
+ * @param {import('./index.js').KernelImage} [options.kernel] the kernel to boot; the JS stage-1 kernel by default
  * @returns {Console} the booted machine, its boot output and the paint step
  */
-export function createConsole({ text }) {
+export function createConsole({ text, memory, kernel }) {
   const buffer = makeBuffer();
-  const machine = createMachine({ terminal: buffer.terminal });
+  const machine = createMachine({ terminal: buffer.terminal, memory, kernel });
   machine.boot();
   const banner = buffer.lines();
 

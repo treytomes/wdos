@@ -115,6 +115,11 @@ machine.boot();
 The machine does not care which of the two kernels it is running: `boot` and
 `tick` are the same two entry points, reached through the same numbered syscalls.
 
+`public/app.js` boots the deployed console this way: it fetches the committed
+module, and hands `createConsole` the kernel and memory the loader returned. The
+offline shell precaches both, so the console boots the compiled kernel with no
+network at all.
+
 ## Verification
 
 `npm run paces` runs `tools/paces-os.mjs` last. It covers:
@@ -141,4 +146,5 @@ The machine does not care which of the two kernels it is running: `boot` and
 
 ## Next
 
-The compiled kernel booting the console itself, then the emulator core behind it.
+The emulator core behind the kernel: the console itself now boots the compiled
+module.

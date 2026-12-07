@@ -302,6 +302,34 @@ await check('a tick reaches the kernel through the syscall import', () => {
   assert.equal(machine.tick().ticks, 1);
 });
 
+await check('the page console boots the compiled kernel it is handed', () => {
+  const text = makeConsole();
+  const loaded = loadWasmKernel(KERNEL_WASM);
+  const wdos = createConsole({ text, memory: loaded.memory, kernel: loaded.kernel });
+  wdos.paint(pageOf(640, 240));
+
+  assert.equal(wdos.machine.kernel, loaded.kernel, 'the console boots the kernel it was given');
+  assert.equal(
+    wdos.machine.memory,
+    loaded.memory,
+    "and runs on the memory the module owns, the path public/app.js takes",
+  );
+
+  const rows = readRows(text);
+  const bannerRow = rows.findIndex((line) => line.includes('wdos kernel 0.1.0 (abi 1)'));
+  assert.ok(bannerRow > 0, 'the compiled kernel\'s banner sits inside the frame');
+  assert.ok(
+    rows[bannerRow + 1]?.includes(`memory: ${loaded.memory.pages} pages`),
+    'the status line counts the module memory the host adopted',
+  );
+  assert.ok(rows[bannerRow + 3]?.includes('ready.'), 'and the boot ends where the kernel says it does');
+  assert.equal(
+    rows[bannerRow + 4]?.slice(1, -1).trim(),
+    '',
+    'nothing follows it: the frame holds exactly the boot',
+  );
+});
+
 await check('the loader refuses a module without the ABI exports', () => {
   const empty = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
   assert.throws(() => loadWasmKernel(empty), /must export abi_version/u);
