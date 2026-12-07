@@ -321,7 +321,30 @@ this layer only decides how those surfaces are composited onto the page.
       so reading `color.black` needs no undefined check, and buffer and grid
       reads narrow or guard where an index can genuinely fall outside.
 
+## 14. Virtual WASM OS
+
+Stage 1 of the machine the display layer is presenting: the host boundary a kernel
+boots on, with the kernel still a plain ES module so the ABI is settled before a
+compiler is involved.
+
+- [x] `src/os/` boundary: `Memory` (paged `ArrayBuffer` with a little-endian
+      `DataView` ABI and UTF-8 string helpers), `Host` (one numeric `syscall` entry
+      point dispatching `write`, `timeMs`, `clear` and `exit`), and `Machine` /
+      `createMachine` over them.
+- [x] ABI v1 documented in `docs/os.md`; the kernel stages strings in its own linear
+      memory and the host decodes them, so the JS kernel and the future
+      `wasm32-unknown-unknown` kernel call the same numbers.
+- [x] Kernel lifecycle: `off` → `running` → `halted`, an exit code, and a host that
+      refuses syscalls after exit.
+- [x] Boot path covered by `npm run paces` (`tools/paces-os.mjs`): memory access and
+      growth, out-of-bounds rejection, UTF-8 staging, the banner on the text layer,
+      exit and post-exit refusal, the clock, and machine isolation.
+
+Next: the Rust `no_std` kernel compiled to `wasm32-unknown-unknown`, loaded against
+this ABI, and the emulator core behind it.
+
 ## Out of scope for now
 
-Sound, keyboard/mouse/gamepad input beyond text input, disk images, and the emulator
-core itself. This milestone is the display layer and its pacing script only.
+Sound, keyboard/mouse/gamepad input beyond text input, and disk images. The emulator
+core is the next milestone; the display layer and the stage-1 boot path are covered
+by `npm run paces`.

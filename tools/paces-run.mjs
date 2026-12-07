@@ -24,6 +24,7 @@ const MODULES = [
   'paces-glyphs.mjs',
   'paces-tiles.mjs',
   'paces-pwa.mjs',
+  'paces-os.mjs',
 ];
 
 if (process.argv.includes('--browser')) {

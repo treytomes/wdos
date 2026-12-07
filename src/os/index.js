@@ -1,0 +1,140 @@
+/**
+ * The virtual machine: linear memory, a syscall host and a bootable kernel image.
+ *
+ *   const text = new TextDisplay({ atlas });
+ *   const machine = createMachine({ terminal: text });
+ *   machine.boot();          // prints the kernel banner into the text layer
+ *   machine.tick();          // one unit of machine time
+ *
+ * Stage 1 runs a JS kernel through the same numeric syscalls a WASM kernel will
+ * import. Nothing here knows what a kernel is written in; `Machine` only needs
+ * `boot(host)` and `tick(host)`.
+ */
+
+import { boot as defaultBoot, tick as defaultTick, KERNEL } from './kernel.js';
+import { Host } from './host.js';
+import { Memory } from './memory.js';
+
+export { ABI_VERSION, EXIT_OK, INITIAL_PAGES, PAGE_SIZE, SYSCALL } from './abi.js';
+export { Host } from './host.js';
+export { DATA_BASE, KERNEL, boot, puts, tick } from './kernel.js';
+export { Memory } from './memory.js';
+
+/**
+ * The two entry points a kernel image provides. A compiled WASM module gets the
+ * same pair through a loader that instantiates it and binds `syscall`.
+ *
+ * @typedef {object} KernelImage
+ * @property {string} [name] the kernel's name, for a banner or a log line
+ * @property {(host: Host) => void} boot bring the machine up
+ * @property {(host: Host) => number} tick advance one unit of machine time
+ */
+
+/** @type {KernelImage} */
+const DEFAULT_KERNEL = { name: KERNEL.name, boot: defaultBoot, tick: defaultTick };
+
+/** Where a machine is in its lifecycle: `off`, then `running`, then `halted`. */
+/**
+ * @typedef {'off' | 'running' | 'halted'} MachineStatus
+ */
+
+/**
+ * A booted machine: its memory, the host that polices the syscall boundary and
+ * the kernel driving it.
+ */
+export class Machine {
+  /**
+   * @param {object} options how the machine is wired up
+   * @param {import('./host.js').Terminal} options.terminal where the kernel prints
+   * @param {Memory} [options.memory] linear memory to use; a fresh 64 KiB image by default
+   * @param {KernelImage} [options.kernel] the kernel to boot; the stage-1 kernel by default
+   * @param {() => number} [options.now] clock in milliseconds, for `timeMs`
+   * @throws {TypeError} when no terminal is supplied
+   */
+  constructor({ terminal, memory = new Memory(), kernel = DEFAULT_KERNEL, now }) {
+    this._memory = memory;
+    this._kernel = kernel;
+    this._host = new Host({ memory, terminal, now });
+    /** @type {MachineStatus} */
+    this._status = 'off';
+    this._ticks = 0;
+  }
+
+  /** @returns {Memory} the machine's linear memory */
+  get memory() {
+    return this._memory;
+  }
+
+  /** @returns {Host} the syscall surface the kernel sees */
+  get host() {
+    return this._host;
+  }
+
+  /** @returns {KernelImage} the kernel image this machine boots */
+  get kernel() {
+    return this._kernel;
+  }
+
+  /** @returns {MachineStatus} `off` before boot, `running`, or `halted` */
+  get status() {
+    return this._status;
+  }
+
+  /** @returns {number | null} the exit code, or null while the machine runs */
+  get exitCode() {
+    return this._host.exitCode;
+  }
+
+  /** @returns {number} how many ticks have run */
+  get ticks() {
+    return this._ticks;
+  }
+
+  /**
+   * Boot the kernel once. A kernel that calls `exit` during boot leaves the
+   * machine halted instead of running.
+   *
+   * @returns {this} the machine, for chaining
+   * @throws {Error} when the machine has already booted
+   */
+  boot() {
+    if (this._status !== 'off') {
+      throw new Error(`machine is already ${this._status}`);
+    }
+    this._status = 'running';
+    this._kernel.boot(this._host);
+    if (this._host.halted) this._status = 'halted';
+    return this;
+  }
+
+  /**
+   * Advance the machine by one unit of time. A halted machine refuses, so a
+   * loop cannot keep asking a dead kernel to do work.
+   *
+   * @returns {this} the machine, for chaining
+   * @throws {Error} when the machine is not running
+   */
+  tick() {
+    if (this._status !== 'running') {
+      throw new Error(`machine is not running (${this._status})`);
+    }
+    this._ticks += 1;
+    this._kernel.tick(this._host);
+    if (this._host.halted) this._status = 'halted';
+    return this;
+  }
+}
+
+/**
+ * Build a machine without booting it.
+ *
+ * @param {object} options how the machine is wired up, as `Machine` takes them
+ * @param {import('./host.js').Terminal} options.terminal where the kernel prints
+ * @param {Memory} [options.memory] linear memory to use
+ * @param {KernelImage} [options.kernel] the kernel to boot
+ * @param {() => number} [options.now] clock in milliseconds
+ * @returns {Machine} the machine, still `off`
+ */
+export function createMachine({ terminal, memory, kernel, now }) {
+  return new Machine({ terminal, memory, kernel, now });
+}

@@ -1,0 +1,259 @@
+/**
+ * Virtual-machine paces: the stage-1 boot path.
+ *
+ * `tools/paces.mjs` and the modules after it cover the display system. This
+ * module covers the host boundary under it: paged linear memory, the syscall
+ * host, and the JS kernel that boots on the same numbers a WASM kernel will
+ * import. Every check runs headless against the text layer's own cells, so a
+ * boot is verified by what actually reached the console.
+ *
+ * Run by `npm run paces`, last.
+ */
+
+import assert from 'node:assert/strict';
+
+import { TextDisplay } from '../src/display/index.js';
+import { Host, Machine, Memory, SYSCALL, createMachine } from '../src/os/index.js';
+import { ATLAS, check, group, pageOf, report } from './paces-fixtures.mjs';
+
+/**
+ * A terminal that records what a kernel printed, for checks that care about the
+ * byte stream rather than the cell grid.
+ *
+ * @typedef {object} Recorder
+ * @property {import('../src/os/host.js').Terminal} terminal the terminal to hand a host
+ * @property {string[]} lines every print, in order; a clear records an empty string
+ */
+
+/**
+ * @returns {Recorder} a recorder and the terminal wired to it
+ */
+function makeRecorder() {
+  /** @type {string[]} */
+  const lines = [];
+  return {
+    lines,
+    terminal: {
+      print(text) {
+        lines.push(text);
+      },
+      clear() {
+        lines.push('');
+      },
+    },
+  };
+}
+
+/**
+ * The visible text of one console row, trailing blanks trimmed, so a check can
+ * compare what a user would read.
+ *
+ * @param {TextDisplay} text the console
+ * @param {number} row the row to read
+ * @returns {string} that row's text
+ */
+function readRow(text, row) {
+  let line = '';
+  for (let column = 0; column < text.cols; column += 1) line += text.cell(column, row);
+  return line.replace(/ +$/u, '');
+}
+
+/**
+ * A text layer already laid out, as a kernel's terminal.
+ *
+ * @returns {TextDisplay} an 80x20 console
+ */
+function makeConsole() {
+  const text = new TextDisplay({ atlas: ATLAS });
+  text.layout(pageOf(640, 240));
+  return text;
+}
+
+/* ----------------------------------------------------------------- memory */
+
+group('os memory');
+
+await check('linear memory round-trips bytes and little-endian words', () => {
+  const memory = new Memory();
+
+  memory.writeU8(0, 0xff);
+  assert.equal(memory.readU8(0), 255);
+
+  memory.writeU32(3, 0xdeadbeef);
+  assert.equal(memory.readU32(3), 0xdeadbeef);
+  assert.deepEqual(
+    Array.from(memory.readBytes(3, 4)),
+    [0xef, 0xbe, 0xad, 0xde],
+    'a 32-bit value is little-endian, as WASM requires',
+  );
+
+  assert.equal(memory.writeBytes(0x20, [1, 2, 3]), 3);
+  assert.deepEqual(Array.from(memory.readBytes(0x20, 3)), [1, 2, 3]);
+
+  const copy = memory.readBytes(0x20, 1);
+  copy[0] = 9;
+  assert.equal(memory.readU8(0x20), 1, 'readBytes copies, so callers cannot write through it');
+});
+
+await check('memory grows by pages and keeps what was written', () => {
+  const memory = new Memory({ pages: 1 });
+  assert.equal(memory.byteLength, 4096);
+  assert.equal(memory.pages, 1);
+
+  const last = memory.byteLength - 1;
+  memory.writeU8(last, 0xab);
+
+  assert.equal(memory.grow(2), 3 * 4096);
+  assert.equal(memory.pages, 3);
+  assert.equal(memory.readU8(last), 0xab, 'growing keeps the old bytes');
+  assert.equal(memory.readU8(last + 1), 0, 'the new pages start zeroed');
+  assert.throws(() => memory.grow(0), RangeError, 'a zero-page growth is a mistake, not a no-op');
+});
+
+await check('addresses outside the image throw instead of returning undefined', () => {
+  const memory = new Memory({ pages: 1 });
+
+  assert.throws(() => memory.readU8(-1), RangeError);
+  assert.throws(() => memory.readU8(4096), RangeError);
+  assert.throws(() => memory.writeU32(4094, 1), RangeError, 'a 32-bit write needs four bytes');
+  assert.throws(() => memory.readBytes(4095, 2), RangeError);
+  assert.throws(() => memory.writeBytes(4095, [1, 2]), RangeError);
+  assert.throws(() => memory.readString(4090, 10), RangeError);
+});
+
+await check('strings stage as UTF-8 and decode back', () => {
+  const memory = new Memory();
+  const text = 'héllo — ✓';
+
+  const length = memory.writeString(0x40, text);
+  assert.ok(length > text.length, `UTF-8 needs more bytes than characters (${length})`);
+  assert.equal(memory.readString(0x40, length), text);
+  assert.equal(memory.writeString(0x40, ''), 0);
+});
+
+/* ------------------------------------------------------------------- boot */
+
+group('os boot');
+
+await check('boot clears the console and prints the kernel banner', () => {
+  const text = makeConsole();
+  const machine = createMachine({ terminal: text });
+
+  assert.equal(machine.status, 'off');
+  machine.boot();
+
+  assert.equal(machine.status, 'running');
+  assert.equal(machine.exitCode, null);
+  assert.equal(readRow(text, 0), 'wdos kernel 0.1.0 (abi 1)');
+  assert.equal(readRow(text, 1), 'memory: 16 pages, 64 KiB');
+  assert.equal(readRow(text, 2), 'console: text layer, CP437');
+  assert.equal(readRow(text, 3), 'ready.');
+  assert.equal(readRow(text, 4), '');
+  assert.throws(() => machine.boot(), /already running/, 'a machine boots once');
+});
+
+await check('a write syscall prints through the terminal it was given', () => {
+  const recorder = makeRecorder();
+  const machine = createMachine({ terminal: recorder.terminal });
+  machine.boot();
+
+  assert.equal(recorder.lines[0], '', 'boot clears the console first');
+  assert.ok(
+    recorder.lines.join('').includes('wdos kernel 0.1.0'),
+    'and the banner arrives through the terminal',
+  );
+});
+
+/* --------------------------------------------------------------- syscalls */
+
+group('os syscalls');
+
+await check('write prints exactly the bytes it is given', () => {
+  const recorder = makeRecorder();
+  const memory = new Memory();
+  const host = new Host({ memory, terminal: recorder.terminal });
+
+  const length = memory.writeString(0x80, 'héllo');
+  assert.equal(length, 6, 'five characters, six UTF-8 bytes');
+
+  assert.equal(host.syscall(SYSCALL.write, 0x80, length), 6);
+  assert.deepEqual(recorder.lines, ['héllo']);
+
+  assert.equal(host.syscall(SYSCALL.write, 0x80, 0), 0, 'a zero-length write prints nothing');
+  assert.deepEqual(recorder.lines, ['héllo']);
+});
+
+await check('timeMs counts from boot', () => {
+  let clock = 5000;
+  const host = new Host({
+    memory: new Memory(),
+    terminal: makeRecorder().terminal,
+    now: () => clock,
+  });
+
+  assert.equal(host.syscall(SYSCALL.timeMs), 0, 'a fresh host reads zero');
+  clock += 250;
+  assert.equal(host.syscall(SYSCALL.timeMs), 250);
+  clock += 0.4;
+  assert.equal(host.syscall(SYSCALL.timeMs), 250, 'the result is whole milliseconds');
+});
+
+await check('clear blanks the console', () => {
+  const text = makeConsole();
+  const machine = createMachine({ terminal: text });
+  machine.boot();
+
+  machine.host.syscall(SYSCALL.clear);
+  assert.equal(readRow(text, 0), '', 'the banner is gone');
+  assert.equal(text.cell(0, 0), ' ');
+  assert.equal(readRow(text, 3), '');
+});
+
+await check('exit halts the machine and refuses later work', () => {
+  const recorder = makeRecorder();
+  /** @type {import('../src/os/index.js').KernelImage} */
+  const quitting = {
+    name: 'quitting kernel',
+    boot(host) {
+      const length = host.memory.writeString(0x40, 'bye\n');
+      host.syscall(SYSCALL.write, 0x40, length);
+      host.syscall(SYSCALL.exit, 3);
+    },
+    tick() {
+      return 0;
+    },
+  };
+
+  const machine = new Machine({ terminal: recorder.terminal, kernel: quitting });
+  machine.boot();
+
+  assert.equal(machine.status, 'halted');
+  assert.equal(machine.exitCode, 3);
+  assert.deepEqual(recorder.lines, ['bye\n'], 'the kernel printed before it exited');
+  assert.throws(() => machine.tick(), /not running/, 'a halted machine runs no ticks');
+  assert.throws(
+    () => machine.host.syscall(SYSCALL.write, 0x40, 1),
+    /halted/,
+    'the host refuses syscalls after exit',
+  );
+  assert.throws(() => machine.boot(), /already halted/, 'and it does not boot again');
+});
+
+await check('unknown syscalls are rejected', () => {
+  const host = new Host({ memory: new Memory(), terminal: makeRecorder().terminal });
+  assert.throws(() => host.syscall(99), RangeError);
+  assert.throws(() => host.syscall(-1), RangeError);
+});
+
+await check('machines do not share memory', () => {
+  const first = createMachine({ terminal: makeConsole() });
+  const second = createMachine({ terminal: makeConsole() });
+  first.boot();
+  second.boot();
+
+  first.memory.writeU32(0x300, 7);
+  assert.equal(second.memory.readU32(0x300), 0, 'each machine has its own image');
+  assert.notEqual(first.memory, second.memory);
+});
+
+report();
