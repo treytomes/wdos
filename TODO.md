@@ -272,21 +272,24 @@ and the two commands that prove them.
 
 ## Track C — The kernel's own memory
 
-The kernel has no allocator: it owns its image and lays a data segment out by
-hand. A Lisp environment needs a heap that can grow, and an image needs a shape
-that survives a window that changed size. Settle both while the kernel is still
-small enough to change.
+The kernel's memory is a fixed map with a bump heap above the plane band. A Lisp
+environment needs a heap that can grow, and an image needs a shape that survives a
+window that changed size. Settle both while the kernel is still small enough to
+change.
 
 ### C1. A heap with a fixed map
 
-- [ ] Reserve the plane band `0x1000..0x3FFFF` for a characters plane, an
-      attributes plane and the line and output buffers: 258,048 bytes, enough for
-      two planes at up to 512x192 cells (196,608) with room to spare.
-- [ ] Put the Lisp heap at `0x40000` and let it grow upward: a bump allocator over
+- [x] Reserve a plane band below `0x40000` for a characters plane and an
+      attributes plane: two planes of 65,536 cells, a 256x256 grid, above a 64 KiB
+      shadow stack pinned in `kernel/.cargo/config.toml`. The typed line is a heap
+      allocation, so the band is purely geometry. The planned `0x1000` base sat
+      inside the linker's stack — data lives at `0x100000` with the default
+      one-megabyte stack — so the map moved up and the band shrank to fit.
+- [x] Put the Lisp heap at `0x40000` and let it grow upward: a bump allocator over
       the region above the band, with `memory.grow` when it runs out. Boot grows
-      to the heap base (64 WASM pages, or 4 KiB pages in the JS kernel) and no
-      further until something asks.
-- [ ] The map is fixed so an image is portable: a snapshot is the heap region plus
+      to the heap base and no further until something asks, and an allocation past
+      a 16 MiB limit answers `None` for the caller to report, never a trap.
+- [x] The map is fixed so an image is portable: a snapshot is the heap region plus
       the VFS, not the screen geometry, so restoring into a different window size
       is legal.
 

@@ -205,6 +205,39 @@ function makeScreen() {
   return { text, screen: new TextScreen({ text }) };
 }
 
+/**
+ * A host that remembers the syscalls a kernel made, so a check can read the
+ * addresses it handed over: the ABI is the only window onto the kernel's map.
+ */
+class SpyHost extends Host {
+  /** @type {Array<[number, number, number, number]>} */
+  calls = [];
+
+  /**
+   * @param {number} number the syscall number
+   * @param {number} [first] the first argument
+   * @param {number} [second] the second argument
+   * @param {number} [third] the third argument
+   * @returns {number} what the host answered
+   */
+  syscall(number, first = 0, second = 0, third = 0) {
+    this.calls.push([number, first, second, third]);
+    return super.syscall(number, first, second, third);
+  }
+
+  /**
+   * @param {number} number the syscall to find
+   * @returns {[number, number, number, number] | undefined} its last call, if any
+   */
+  last(number) {
+    for (let index = this.calls.length - 1; index >= 0; index -= 1) {
+      const call = this.calls[index];
+      if (call && call[0] === number) return call;
+    }
+    return undefined;
+  }
+}
+
 await check('the page console boots the kernel it is given and presents its plane', () => {
   let clock = 0;
   const text = makeConsole();
@@ -281,6 +314,53 @@ await check('the compiled kernel paints from the memory the module brought', () 
     'an attribute byte from the module reached the cell',
   );
   assert.equal(memory.byteLength % WASM_PAGE, 0, 'a module memory grows in WebAssembly pages');
+});
+
+await check('the fixed map holds: planes in the band, the typed line in the heap', () => {
+  let clock = 0;
+  const { text, screen } = makeScreen();
+  const { kernel, memory } = loadWasmKernel(KERNEL_WASM);
+  const host = new SpyHost({ memory, terminal: text, screen, now: () => clock });
+
+  kernel.boot(host);
+  clock = SANITY.stepMs;
+  kernel.tick(host);
+
+  const present = host.last(SYSCALL.present);
+  assert.ok(present, 'the kernel presented its plane');
+  assert.equal(present[1], 0x20000, "the characters plane sits at the map's fixed address");
+  assert.equal(present[2], 0x30000, 'and the attributes plane after it');
+  assert.ok(memory.byteLength >= 0x40000, 'boot grew the module to the heap base');
+
+  for (let step = 0; step < 5; step += 1) {
+    clock += SANITY.stepMs;
+    kernel.tick(host);
+  }
+  kernel.tick(host);
+
+  const line = host.last(SYSCALL.read_line);
+  assert.ok(line, 'the prompt asked for a line');
+  assert.equal(line[2], SANITY.lineCapacity, 'a whole line fits');
+  assert.ok(line[1] >= 0x40000, 'the typed line is allocated from the heap, above the band');
+});
+
+await check('a resize re-lays the fixed map instead of appending to it', () => {
+  let clock = 0;
+  const { text, screen } = makeScreen();
+  const { kernel, memory } = loadWasmKernel(KERNEL_WASM);
+  const host = new SpyHost({ memory, terminal: text, screen, now: () => clock });
+
+  kernel.boot(host);
+  const size = memory.byteLength;
+
+  text.layout(pageOf(900, 320));
+  clock += SANITY.stepMs;
+  kernel.tick(host);
+
+  assert.equal(memory.byteLength, size, 'the same map, no new pages');
+  const present = host.last(SYSCALL.present);
+  assert.ok(present, 'the kernel presented its plane again');
+  assert.equal(present[1], 0x20000, 'the plane is back at its fixed address');
 });
 
 await check('an adopted memory grows in module pages and keeps what was written', () => {

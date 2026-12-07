@@ -43,7 +43,9 @@ async function main() {
       '--manifest-path',
       join(ROOT, 'kernel', 'Cargo.toml'),
     ],
-    { cwd: ROOT, stdio: 'inherit' },
+    // From the crate, so cargo reads `kernel/.cargo/config.toml` and with it the
+    // shadow stack size the kernel's fixed map is built around.
+    { cwd: join(ROOT, 'kernel'), stdio: 'inherit' },
   );
 
   const { size } = await stat(ARTIFACT);

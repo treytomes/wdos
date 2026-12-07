@@ -51,8 +51,43 @@ counted in the same 4 KiB pages but grows in whole WebAssembly pages.
 
 Every accessor is bounds-checked by `DataView`, so a bad address raises a
 `RangeError` naming the address instead of quietly reading `undefined` into a
-kernel's arithmetic. Stage 1 has no allocator: the kernel owns the whole image and
-lays its data segment out itself, exactly as a `no_std` WASM kernel will.
+kernel's arithmetic.
+
+## The kernel's memory map
+
+A compiled kernel owns its image and lays it out on a map fixed in absolute
+addresses, so an image is portable: what a snapshot carries is the heap and the
+filesystem, never the screen geometry, so restoring it into a window of another
+size is legal. `kernel/src/memory.rs` is the map:
+
+| Address | Region |
+| --- | --- |
+| `0x000000` | shadow stack and data, placed by the linker |
+| `0x020000` | the characters plane: 65,536 bytes, one cell code per byte |
+| `0x030000` | the attributes plane: 65,536 bytes, one CGA attribute per byte |
+| `0x040000` | the heap: bump-allocated upward, never freed |
+
+Two planes of 65,536 cells is a grid of up to 256x256, larger than any console a
+2560-wide window gives. A grid that does not fit paints nothing rather than
+running one plane into the other: the band is a fixed region, not something that
+stretches with the geometry. Boot grows memory to the heap base — four
+WebAssembly pages — and no further until something asks.
+
+The stack has to sit below the map rather than at the linker's one-megabyte
+default, so `kernel/.cargo/config.toml` pins it at 64 KiB; `npm run wasm` builds
+from the crate for exactly that reason. `boot` refuses a module whose linked image
+reached into the map, because that is a build that broke the layout rather than a
+program that ran out of room: a crate that grows its statics past the boundary
+fails on its first boot instead of overwriting a plane.
+
+The heap is a bump allocator. Nothing is freed, and only a boot or an image reload
+empties it. An allocation that will not fit grows memory a page at a time, and one
+that reaches the 16 MiB limit answers `None`, which the caller turns into an error
+value — a program that allocates in a loop is told, not trapped. The allocator
+takes the memory size as an argument instead of reading it, so it is plain Rust
+that runs anywhere: `rustc --test kernel/src/memory.rs` runs its unit tests. No CI
+job does, because the build image has no Rust toolchain, which is also why the
+compiled module is committed.
 
 ## The syscall ABI, version 4
 
@@ -145,11 +180,12 @@ machine.boot();
 The machine does not care which kernel it is running: `boot` and `tick` are the
 same two entry points, reached through the same numbered syscalls.
 
-`public/app.js` boots the deployed console this way: it fetches the committed
-module, hands `createConsole` the kernel and memory the loader returned, and
-calls `tick()` once per animation frame. `createConsole` puts a `TextScreen`
-behind the machine, so the kernel's plane is the console; the offline shell
-precaches the module and the loader, so all of it works with no network at all.
+`public/app.js` boots the deployed console with a JavaScript kernel instead: the
+REPL in `src/core/repl.js`, which prints through `write_cells` and never asks for
+the grid. `loadWasmKernel` is the path a compiled kernel takes when it replaces
+that REPL (Track C), and the parity paces take it today. `createConsole` puts a
+`TextScreen` behind the machine, so a kernel that presents a plane paints the
+console and one that only prints writes at its caret.
 
 ## Verification
 
@@ -173,6 +209,9 @@ the clock, and both kernels:
   the same screen as the JavaScript program step for step, a tick reaching it
   through the `syscall` import, and the loader refusing a module without the
   ABI's exports;
+- the compiled kernel's fixed map: the planes at `0x20000` and `0x30000`, boot
+  growing memory to the heap base, the typed line allocated above the band, and a
+  resize re-laying the same map rather than appending to it;
 - `read_line` refusing a buffer outside memory or a capacity below one, reporting
   a console with no line editor, arming the editor at the caret it was handed,
   returning the typed line once Enter is pressed, and answering `-2` for Escape

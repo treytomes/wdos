@@ -1,8 +1,10 @@
 //! The wdos kernel, compiled to `wasm32-unknown-unknown`.
 //!
-//! It is the same program as `src/core/sanity.js`: it asks the host for the text
-//! grid, paints a characters plane and an attributes plane in its own memory,
-//! and presents them one step per timer tick until a prompt is on screen.
+//! It is the same program as `src/core/sanity.js`, laid out on the fixed map in
+//! `memory.rs`: it asks the host for the text grid, paints a characters plane and
+//! an attributes plane in the band, and presents them one step per timer tick
+//! until a prompt is on screen. The typed line is allocated from the heap above
+//! the band.
 //!
 //! A kernel cannot sleep, so slow is a property of the driver: each tick reads
 //! `timeMs` and does nothing until the step's deadline has passed. After the
@@ -14,6 +16,10 @@
 //! `npm run wasm` builds this crate and writes `assets/wasm/wdos-kernel.wasm`.
 
 #![no_std]
+
+mod memory;
+
+use memory::{Heap, ATTRS, CHARS, HEAP_BASE, HEAP_LIMIT, MAP_BASE, PAGE, PLANE_CELLS};
 
 /// The ABI this kernel is built against, mirrored from `src/os/abi.js`.
 const ABI_VERSION: i32 = 4;
@@ -42,9 +48,6 @@ const PATH_CAPACITY: u32 = 48;
 const STEP_MS: i32 = 200;
 const BLINK_MS: i32 = 500;
 
-/// Where the characters plane starts; the attributes plane follows it.
-const PLANE_BASE: u32 = 0x2000;
-
 /// The frame's top row: one below the status lines, one above the prompt.
 const FRAME_TOP: u32 = 4;
 
@@ -68,13 +71,16 @@ const BOX_HORIZONTAL: u8 = 0xcd;
 const BOX_VERTICAL: u8 = 0xba;
 const BLOCK: u8 = 0xdb;
 
-/// Bytes in one WebAssembly page: what the module's memory is counted in.
-const WASM_PAGE: u32 = 65536;
-
 // The host's single entry point, bound to `Host#syscall` by the loader.
 #[link(wasm_import_module = "env")]
 extern "C" {
     fn syscall(number: i32, first: i32, second: i32, third: i32) -> i32;
+}
+
+// The end of the data segment and the shadow stack, placed by the linker. The
+// map's invariant is that it stays at or below `MAP_BASE`.
+extern "C" {
+    static __heap_base: u8;
 }
 
 /// A panic is a kernel bug, so it traps rather than pulling in `core::fmt`.
@@ -90,7 +96,8 @@ struct State {
     chars: u32,
     attrs: u32,
     line: u32,
-    out: u32,
+    heap: Heap,
+    painting: bool,
     path: [u8; PATH_CAPACITY as usize],
     path_len: u32,
     step: u32,
@@ -109,7 +116,8 @@ static mut STATE: State = State {
     chars: 0,
     attrs: 0,
     line: 0,
-    out: 0,
+    heap: Heap::new(),
+    painting: false,
     path: [0u8; PATH_CAPACITY as usize],
     path_len: 0,
     step: 0,
@@ -126,6 +134,45 @@ fn state() -> &'static mut State {
     unsafe { &mut *core::ptr::addr_of_mut!(STATE) }
 }
 
+/// The module's memory, in bytes.
+fn memory_size() -> u32 {
+    core::arch::wasm32::memory_size(0) as u32 * PAGE
+}
+
+/// Where the linker put the end of the data segment and shadow stack.
+fn linked_end() -> u32 {
+    core::ptr::addr_of!(__heap_base) as usize as u32
+}
+
+/// Grow memory until it covers the heap base, so the whole map is addressable
+/// before anything is written to it.
+fn grow_to_heap_base() {
+    while memory_size() < HEAP_BASE {
+        if core::arch::wasm32::memory_grow(0, 1) == usize::MAX {
+            core::arch::wasm32::unreachable();
+        }
+    }
+}
+
+/// Allocate from the heap, growing memory a page at a time until the block fits.
+///
+/// Answers `None` at `HEAP_LIMIT`, which the caller reports as an error value: a
+/// program that allocates in a loop is told, not trapped.
+fn heap_alloc(bytes: u32) -> Option<u32> {
+    loop {
+        let available = memory_size();
+        if let Some(at) = state().heap.alloc(bytes, available) {
+            return Some(at);
+        }
+        if available >= HEAP_LIMIT {
+            return None;
+        }
+        if core::arch::wasm32::memory_grow(0, 1) == usize::MAX {
+            return None;
+        }
+    }
+}
+
 /// Write one byte of linear memory.
 fn write_byte(address: u32, value: u8) {
     unsafe { (address as *mut u8).write_volatile(value) }
@@ -140,7 +187,7 @@ fn read_byte(address: u32) -> u8 {
 /// small screen costs a step some detail instead of a trap.
 fn put(column: u32, row: u32, code: u8, attribute: u8) {
     let current = state();
-    if column >= current.cols || row >= current.rows {
+    if !current.painting || column >= current.cols || row >= current.rows {
         return;
     }
     let index = row * current.cols + column;
@@ -194,6 +241,9 @@ fn fill_row(row: u32, code: u8, attribute: u8) {
 /// Ask the host to copy the planes onto the screen.
 fn present() {
     let current = state();
+    if !current.painting {
+        return;
+    }
     let chars = current.chars;
     let attrs = current.attrs;
     unsafe {
@@ -643,26 +693,22 @@ fn reset(packed: i32) {
         return;
     }
 
-    let cells = cols * rows;
-    let chars = PLANE_BASE;
-    let attrs = chars + cells;
-    let line = attrs + cells;
-    let out = line + LINE_CAPACITY;
+    grow_to_heap_base();
 
-    let size = core::arch::wasm32::memory_size(0) as u32 * WASM_PAGE;
-    if out + OUTPUT_CAPACITY > size {
-        let pages = ((out + OUTPUT_CAPACITY - size) as usize + WASM_PAGE as usize - 1) / WASM_PAGE as usize;
-        core::arch::wasm32::memory_grow(0, pages);
-    }
+    let current = state();
+    current.heap.reset();
+    let Some(line) = heap_alloc(LINE_CAPACITY) else {
+        return;
+    };
 
     let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0, 0) };
     let current = state();
     current.cols = cols;
     current.rows = rows;
-    current.chars = chars;
-    current.attrs = attrs;
+    current.chars = CHARS;
+    current.attrs = ATTRS;
+    current.painting = cols * rows <= PLANE_CELLS;
     current.line = line;
-    current.out = out;
     current.path_len = 0;
     current.step = 0;
     current.cursor = true;
@@ -689,6 +735,12 @@ pub extern "C" fn abi_version() -> i32 {
 /// Boot: lay the plane out and present an empty screen.
 #[no_mangle]
 pub extern "C" fn boot() {
+    // The planes sit at fixed addresses, so an image that grew into the map would
+    // be overwritten by the first paint. That is a build that broke the layout,
+    // and refusing to run is the whole answer to it.
+    if linked_end() > MAP_BASE {
+        core::arch::wasm32::unreachable();
+    }
     let packed = unsafe { syscall(SYSCALL_CONSOLE_SIZE, 0, 0, 0) };
     reset(packed);
 }
