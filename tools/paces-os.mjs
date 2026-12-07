@@ -284,36 +284,76 @@ group('os wasm');
 /** The module the site ships, built from `kernel/` by `npm run wasm`. */
 const KERNEL_WASM = await readFile(new URL('../assets/wasm/wdos-kernel.wasm', import.meta.url));
 
-await check('the compiled kernel boots and presents an empty plane', () => {
-  const { text, screen } = makeScreen();
-  const { kernel, memory } = loadWasmKernel(KERNEL_WASM);
-  const machine = new Machine({ terminal: text, memory, kernel, screen });
+/** The block the kernels leave where the next line will be typed. */
+const CURSOR = String.fromCharCode(0xdb);
 
+/**
+ * A compiled machine on a console with a keyboard and a hand-set clock.
+ *
+ * @param {{ keyboard: { window: Window, key: (key: string) => void }, text: TextDisplay }} input the console
+ * @param {{ at: number }} clock the fake clock
+ * @returns {Machine} the machine, booted to its prompt
+ */
+function bootCompiled(input, clock) {
+  const loaded = loadWasmKernel(KERNEL_WASM);
+  const machine = new Machine({
+    terminal: input.text,
+    screen: new TextScreen({ text: input.text }),
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+    now: () => clock.at,
+  });
   machine.boot();
+  return machine;
+}
+
+/**
+ * Type the `sanity` command at a compiled shell's prompt and let it start. The
+ * five-step run the JavaScript kernel boots into is a command here, which is the
+ * whole point of it leaving the boot path.
+ *
+ * @param {Machine} machine the compiled shell, booted
+ * @param {{ keyboard: { window: Window, key: (key: string) => void }, text: TextDisplay }} input its console
+ * @returns {Promise<void>} resolves with the demo waiting for its first step
+ */
+async function typeSanity(machine, input) {
+  machine.tick();
+  for (const key of 'sanity') input.keyboard.key(key);
+  input.keyboard.key('Enter');
+  await Promise.resolve();
+  machine.tick();
+}
+
+await check('the compiled kernel boots to a shell prompt, not into the demo', () => {
+  const clock = { at: 0 };
+  const input = makeInputConsole();
+  const machine = bootCompiled(input, clock);
 
   assert.equal(machine.status, 'running');
-  assert.equal(readRow(text, 0), '', 'the screen is blank until the first step is due');
   assert.equal(machine.ticks, 0);
+  assert.ok(readRow(input.text, 0).startsWith('wdos shell'), 'a shell banner, not a sanity one');
+  assert.equal(readRow(input.text, 19), `C:\\>${CURSOR}`, 'and the prompt is up before any step');
+
+  machine.tick();
+  assert.equal(input.text.inputActive, true, 'the first tick hands the caret to the editor');
 });
 
-await check('the compiled kernel paints from the memory the module brought', () => {
-  let clock = 0;
-  const { text, screen } = makeScreen();
-  const { kernel, memory } = loadWasmKernel(KERNEL_WASM);
-  const machine = new Machine({ terminal: text, memory, kernel, screen, now: () => clock });
-  machine.boot();
+await check('the sanity command paints from the memory the module brought', async () => {
+  const clock = { at: 0 };
+  const input = makeInputConsole();
+  const machine = bootCompiled(input, clock);
+  await typeSanity(machine, input);
 
-  clock = SANITY.stepMs;
+  clock.at = SANITY.stepMs;
   machine.tick();
 
-  assert.equal(readRow(text, 0), `wdos sanity ${SANITY.version} (abi ${SANITY.abi})`);
-  assert.equal(readRow(text, 1), 'grid: 80 x 20 cells');
+  assert.equal(readRow(input.text, 0), `wdos sanity ${SANITY.version} (abi ${SANITY.abi})`);
+  assert.equal(readRow(input.text, 1), 'grid: 80 x 20 cells');
   assert.deepEqual(
-    text.getCellColor(0, 0),
+    input.text.getCellColor(0, 0),
     { fg: color.white, bg: color.blue },
     'an attribute byte from the module reached the cell',
   );
-  assert.equal(memory.byteLength % WASM_PAGE, 0, 'a module memory grows in WebAssembly pages');
 });
 
 await check('the fixed map holds: planes in the band, the typed line in the heap', () => {
@@ -386,15 +426,15 @@ await check('a tick reaches the kernel through the syscall import', () => {
   assert.equal(machine.tick().ticks, 1);
 });
 
-await check('the page console boots the compiled module and presents its plane', () => {
-  let clock = 0;
+await check('the page console boots the compiled module and prints its prompt', () => {
+  const clock = { at: 0 };
   const text = makeConsole();
   const loaded = loadWasmKernel(KERNEL_WASM);
   const wdos = createConsole({
     text,
     memory: loaded.memory,
     kernel: loaded.kernel,
-    now: () => clock,
+    now: () => clock.at,
   });
 
   assert.equal(wdos.machine.kernel, loaded.kernel, 'the console boots the kernel it was given');
@@ -404,47 +444,81 @@ await check('the page console boots the compiled module and presents its plane',
     'and runs on the memory the module owns, the path public/app.js takes',
   );
 
-  clock = SANITY.stepMs;
-  wdos.tick();
-
   const rows = readRows(text);
-  assert.ok(rows[0]?.startsWith('wdos sanity'), 'the compiled kernel painted the first step');
-  assert.equal(rows[1], 'grid: 80 x 20 cells');
+  assert.ok(rows[0]?.startsWith('wdos shell'), 'the shell banner is up before any tick');
+  assert.equal(rows[19], `C:\\>${CURSOR}`, 'with the prompt under it');
   assert.deepEqual(text.getCellColor(0, 0), { fg: color.white, bg: color.blue });
 });
 
-await check('the compiled kernel lays its plane out again after a resize', () => {
-  let clock = 0;
-  const text = makeConsole();
-  const loaded = loadWasmKernel(KERNEL_WASM);
-  const wdos = createConsole({ text, memory: loaded.memory, kernel: loaded.kernel, now: () => clock });
+await check('a resize re-lays the plane and the demo carries on instead of restarting', async () => {
+  const clock = { at: 0 };
+  const input = makeInputConsole();
+  const machine = bootCompiled(input, clock);
+  await typeSanity(machine, input);
 
-  clock = SANITY.stepMs;
-  wdos.tick();
+  for (let step = 1; step <= 2; step += 1) {
+    clock.at = step * SANITY.stepMs;
+    machine.tick();
+  }
+  assert.equal(input.text.cell(0, 2), ' ', 'two steps in: the glyph sheet has not been painted yet');
 
-  text.layout(pageOf(900, 320));
-  clock += SANITY.stepMs;
-  wdos.tick();
-  assert.equal(readRow(text, 0), '', 'the grid change restarts the run instead of stretching it');
+  input.text.layout(pageOf(900, 320));
+  clock.at += SANITY.stepMs;
+  machine.tick();
 
-  clock += SANITY.stepMs;
-  wdos.tick();
-  assert.equal(readRow(text, 1), 'grid: 112 x 26 cells', 'and the new grid is the one it paints');
+  assert.equal(input.text.cols, 112, 'the plane was re-laid for the new grid');
+  assert.equal(
+    readRow(input.text, 0),
+    `wdos sanity ${SANITY.version} (abi ${SANITY.abi})`,
+    'and what had been painted is back, not replayed from a boot',
+  );
+
+  for (let step = 0; step < 3; step += 1) {
+    clock.at += SANITY.stepMs;
+    machine.tick();
+  }
+  assert.equal(input.text.rows, 26);
+  assert.ok(
+    readRow(input.text, 25).startsWith('C:\\>'),
+    'three more steps finished the run, so it never restarted',
+  );
 });
 
-await check('the two kernels paint the same screen, step for step', () => {
+await check("a resize keeps the shell's session: the path survives it", async () => {
+  const clock = { at: 0 };
+  const input = makeInputConsole();
+  const machine = bootCompiled(input, clock);
+  machine.tick();
+
+  for (const key of 'cd sub') input.keyboard.key(key);
+  input.keyboard.key('Enter');
+  await Promise.resolve();
+  machine.tick();
+  machine.tick();
+  assert.ok(readRow(input.text, 19).includes('SUB'), 'the prompt moved into the directory');
+
+  input.text.layout(pageOf(900, 320));
+  clock.at += 16;
+  machine.tick();
+
+  assert.ok(readRow(input.text, 0).startsWith('wdos shell'), 'the shell screen is re-laid, not replayed');
+  assert.equal(readRow(input.text, 25), `C:\\SUB>${CURSOR}`, 'and the prompt kept the path it was in');
+});
+
+await check('the two kernels paint the same screen, step for step', async () => {
   const jsClock = { at: 0 };
   const compiledClock = { at: 0 };
-  const jsText = makeConsole();
-  const compiledText = makeConsole();
-  const js = createConsole({ text: jsText, kernel: SANITY_KERNEL, now: () => jsClock.at });
-  const loaded = loadWasmKernel(KERNEL_WASM);
-  const compiled = createConsole({
-    text: compiledText,
-    memory: loaded.memory,
-    kernel: loaded.kernel,
-    now: () => compiledClock.at,
+  const jsInput = makeInputConsole();
+  const compiledInput = makeInputConsole();
+  const js = new Machine({
+    terminal: jsInput.text,
+    screen: new TextScreen({ text: jsInput.text }),
+    kernel: SANITY_KERNEL,
+    now: () => jsClock.at,
   });
+  js.boot();
+  const compiled = bootCompiled(compiledInput, compiledClock);
+  await typeSanity(compiled, compiledInput);
 
   /** Rows whose colors are compared: the banner, the frame's top edge and the prompt. */
   const colorRows = [0, 4, 19];
@@ -455,46 +529,47 @@ await check('the two kernels paint the same screen, step for step', () => {
     js.tick();
     compiled.tick();
 
-    for (let row = 0; row < jsText.rows; row += 1) {
+    for (let row = 0; row < jsInput.text.rows; row += 1) {
       assert.equal(
-        readRow(compiledText, row),
-        readRow(jsText, row),
+        readRow(compiledInput.text, row),
+        readRow(jsInput.text, row),
         `row ${row} matches after step ${step}`,
       );
     }
     for (const row of colorRows) {
-      for (let column = 0; column < jsText.cols; column += 1) {
+      for (let column = 0; column < jsInput.text.cols; column += 1) {
         assert.deepEqual(
-          compiledText.getCellColor(column, row),
-          jsText.getCellColor(column, row),
+          compiledInput.text.getCellColor(column, row),
+          jsInput.text.getCellColor(column, row),
           `the color at ${column},${row} matches after step ${step}`,
         );
       }
     }
   }
 
-  assert.ok(readRow(compiledText, 19).startsWith('C:\\>'), 'both end at the prompt');
-  assert.equal(compiled.machine.status, 'running', 'a prompt is a machine waiting, not a halt');
+  assert.ok(readRow(compiledInput.text, 19).startsWith('C:\\>'), 'both end at the prompt');
+  assert.equal(compiled.status, 'running', 'a prompt is a machine waiting, not a halt');
 });
 
-await check('the two kernels still match on a tall grid, three-digit line numbers and all', () => {
+await check('the two kernels still match on a tall grid, three-digit line numbers and all', async () => {
   const page = pageOf(640, 2160);
   const jsClock = { at: 0 };
   const compiledClock = { at: 0 };
-  const jsText = makeConsole();
-  const compiledText = makeConsole();
-  jsText.layout(page);
-  compiledText.layout(page);
-  assert.equal(jsText.rows, 180, 'a tall page lays out 180 rows');
+  const jsInput = makeInputConsole();
+  const compiledInput = makeInputConsole();
+  jsInput.text.layout(page);
+  compiledInput.text.layout(page);
+  assert.equal(jsInput.text.rows, 180, 'a tall page lays out 180 rows');
 
-  const js = createConsole({ text: jsText, kernel: SANITY_KERNEL, now: () => jsClock.at });
-  const loaded = loadWasmKernel(KERNEL_WASM);
-  const compiled = createConsole({
-    text: compiledText,
-    memory: loaded.memory,
-    kernel: loaded.kernel,
-    now: () => compiledClock.at,
+  const js = new Machine({
+    terminal: jsInput.text,
+    screen: new TextScreen({ text: jsInput.text }),
+    kernel: SANITY_KERNEL,
+    now: () => jsClock.at,
   });
+  js.boot();
+  const compiled = bootCompiled(compiledInput, compiledClock);
+  await typeSanity(compiled, compiledInput);
 
   for (let step = 1; step <= 4; step += 1) {
     jsClock.at = step * SANITY.stepMs;
@@ -503,14 +578,17 @@ await check('the two kernels still match on a tall grid, three-digit line number
     compiled.tick();
   }
 
-  for (let row = 0; row < jsText.rows; row += 1) {
+  for (let row = 0; row < jsInput.text.rows; row += 1) {
     assert.equal(
-      readRow(compiledText, row),
-      readRow(jsText, row),
+      readRow(compiledInput.text, row),
+      readRow(jsInput.text, row),
       `row ${row} matches on the tall grid`,
     );
   }
-  assert.ok(readRow(compiledText, 177).includes('line 174'), 'the scrolled line number is three digits');
+  assert.ok(
+    readRow(compiledInput.text, 177).includes('line 174'),
+    'the scrolled line number is three digits',
+  );
 });
 
 await check('the loader accepts an older ABI and refuses a newer one', () => {
@@ -968,17 +1046,10 @@ await check('the compiled kernel reads a line the way the JavaScript kernel does
     kernel: SANITY_KERNEL,
     now: () => jsClock.at,
   });
-  const loaded = loadWasmKernel(KERNEL_WASM);
-  const compiled = new Machine({
-    terminal: wasmInput.text,
-    screen: new TextScreen({ text: wasmInput.text }),
-    memory: loaded.memory,
-    kernel: loaded.kernel,
-    now: () => wasmClock.at,
-  });
+  const compiled = bootCompiled(wasmInput, wasmClock);
 
   js.boot();
-  compiled.boot();
+  await typeSanity(compiled, wasmInput);
   for (let step = 1; step <= 5; step += 1) {
     jsClock.at = step * SANITY.stepMs;
     wasmClock.at = jsClock.at;
@@ -987,6 +1058,7 @@ await check('the compiled kernel reads a line the way the JavaScript kernel does
   }
 
   js.tick();
+  compiled.tick();
   compiled.tick();
   assert.equal(wasmInput.text.inputActive, true, 'the compiled kernel arms the console editor too');
 
@@ -1152,20 +1224,14 @@ await check('the compiled kernel runs the same commands as the JavaScript one', 
   const js = makePrompt();
   const compiledInput = makeInputConsole();
   const wasmClock = { at: 0 };
-  const loaded = loadWasmKernel(KERNEL_WASM);
-  const compiled = new Machine({
-    terminal: compiledInput.text,
-    screen: new TextScreen({ text: compiledInput.text }),
-    memory: loaded.memory,
-    kernel: loaded.kernel,
-    now: () => wasmClock.at,
-  });
+  const compiled = bootCompiled(compiledInput, wasmClock);
 
-  compiled.boot();
+  await typeSanity(compiled, compiledInput);
   for (let step = 1; step <= 5; step += 1) {
     wasmClock.at = step * SANITY.stepMs;
     compiled.tick();
   }
+  compiled.tick();
   compiled.tick();
 
   for (const line of ['cd sub', 'dir', 'nope', 'cd ..']) {
@@ -1177,7 +1243,10 @@ await check('the compiled kernel runs the same commands as the JavaScript one', 
     compiled.tick();
   }
 
-  for (let row = 0; row < js.text.rows; row += 1) {
+  // The compiled shell had to be typed at to start the demo, so its scrollback
+  // sits one line below the JavaScript kernel's. What has to match is the answer
+  // to the commands, which is the bottom of the screen.
+  for (let row = js.text.rows - 3; row < js.text.rows; row += 1) {
     assert.equal(
       readRow(compiledInput.text, row),
       readRow(js.text, row),

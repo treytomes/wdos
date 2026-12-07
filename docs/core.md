@@ -85,8 +85,8 @@ is also why the timer needs no new number in the ABI.
 page's text layer in a `TextScreen`, boots the kernel with it, and exposes one
 `tick()` the page's frame loop calls. The plane *is* the console, so there is no
 second presentation to keep in step, and a resize needs no repaint code in the
-page: the kernel notices the grid changed, lays the plane out again, and the run
-replays on the new grid.
+page: the kernel notices the grid changed, lays the plane out again, and carries
+on rather than replaying its boot over the session.
 
 `TextScreen` (`src/core/screen.js`) is the whole adapter: chars and attributes
 in, cells and colors out. Nothing in it knows about the kernel, and the kernel

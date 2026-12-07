@@ -157,9 +157,9 @@ wdos's own rather than the port's:
 
 The REPL is now the page's boot kernel: `public/app.js` boots `REPL_KERNEL`, so
 the sanity run has left the boot path and `src/core/sanity.js` remains only as the
-paces' fixture and the parity reference. What C2 still owns is the resize: the
-REPL already survives one, but the sanity kernel's `boot()`-on-resize is still the
-behaviour the compiled kernel keeps until the port lands.
+paces' fixture and the parity reference. C2 closed the other half: the compiled
+kernel boots to a shell prompt, runs the demo as a `sanity` command, and lays its
+plane out again on a resize instead of replaying the boot over the session.
 
 ### A2. File primitives over ABI v5
 
@@ -295,16 +295,17 @@ change.
 
 ### C2. A resize is not a reboot
 
-- [ ] `tick()` calls `boot()` (JS) or `reset()` (Rust) whenever `consoleSize`
-      changes today, which clears the console and replays the five-step demo over
-      a live session. A REPL recomputes `cols`, `rows` and the prompt row and
-      carries on; the text layer already keeps its buffer across a shrink and
-      clips rather than reflows.
-- [ ] A screen-painting program re-presents its plane on a grid change, but never
-      reboots: re-lay, do not replay.
-- [ ] The five-step sanity run leaves the boot path. It stays as the parity
-      fixture and as a `sanity` command the REPL can run, so the display proof
-      survives without owning every boot and every resize.
+- [x] `reset()` is gone: `tick()` lays the plane out again on a `consoleSize`
+      change and repaints, keeping the path, the typed line and a running demo.
+      The JavaScript REPL never asks for the grid at all, so a resize costs it
+      nothing but a caret clamp.
+- [x] A screen-painting program re-presents its plane on a grid change, but never
+      reboots: a demo caught by a resize repaints what it had already painted and
+      finishes with the steps it had left, so a five-step run still ends in three.
+- [x] The five-step sanity run left the boot path: `boot` opens the shell's prompt
+      and `sanity` runs the demo as a command. `src/core/sanity.js` stays the
+      parity fixture and the reference the command is compared against, so the
+      display proof survives without owning every boot.
 
 ### C3. Port the evaluator to `no_std`
 

@@ -1,10 +1,15 @@
 //! The wdos kernel, compiled to `wasm32-unknown-unknown`.
 //!
-//! It is the same program as `src/core/sanity.js`, laid out on the fixed map in
-//! `memory.rs`: it asks the host for the text grid, paints a characters plane and
-//! an attributes plane in the band, and presents them one step per timer tick
-//! until a prompt is on screen. The typed line is allocated from the heap above
-//! the band.
+//! It boots into a shell: a banner, a prompt at the caret of the last row, and a
+//! command table (`cd`, `dir`, `sanity`). It owns the plane band in `memory.rs`,
+//! so the shell paints its own screen and the typed line is allocated from the
+//! heap above the band.
+//!
+//! The five-step run `src/core/sanity.js` still boots into is the `sanity`
+//! command here, and the parity paces drive it through both kernels: the demo is
+//! a program, not a boot path. A grid change re-lays the plane and carries on —
+//! the path, the typed line and a running demo all survive it — which is why
+//! `tick` never calls `start` again.
 //!
 //! A kernel cannot sleep, so slow is a property of the driver: each tick reads
 //! `timeMs` and does nothing until the step's deadline has passed. After the
@@ -51,8 +56,13 @@ const BLINK_MS: i32 = 500;
 /// The frame's top row: one below the status lines, one above the prompt.
 const FRAME_TOP: u32 = 4;
 
-/// How many steps the run has before the prompt just blinks.
+/// How many steps the demo has before it leaves its prompt on screen.
 const STEP_COUNT: u32 = 5;
+
+/// What the machine is doing between ticks: waiting at the prompt, or painting
+/// the five-step demo the `sanity` command started.
+const MODE_PROMPT: u32 = 0;
+const MODE_SANITY: u32 = 1;
 
 /// Attribute bytes: low nibble foreground, high nibble background.
 const ATTR_BANNER: u8 = 0x1f;
@@ -101,6 +111,7 @@ struct State {
     path: [u8; PATH_CAPACITY as usize],
     path_len: u32,
     step: u32,
+    mode: u32,
     next_at: i32,
     cursor: bool,
     prompt_row: u32,
@@ -121,6 +132,7 @@ static mut STATE: State = State {
     path: [0u8; PATH_CAPACITY as usize],
     path_len: 0,
     step: 0,
+    mode: MODE_PROMPT,
     next_at: 0,
     cursor: true,
     prompt_row: 0,
@@ -405,9 +417,10 @@ fn step_prompt() {
     draw_prompt();
 }
 
-/// Draw the prompt row: `C:\>` and the block the kernel keeps while it waits. It
-/// blanks the row first, because the console's line editor echoed the last line
-/// there.
+/// Draw the prompt row: `C:` and the shell's current path, then the block the
+/// kernel keeps while it waits. It blanks the row first, because the console's
+/// line editor echoed the last line there, and it leaves the caret on the block
+/// for `read_line`, so a resize puts the prompt back where the next line goes.
 fn draw_prompt() {
     let current = state();
     let cols = current.cols;
@@ -422,12 +435,26 @@ fn draw_prompt() {
         put(column, row, 0x20, ATTR_PROMPT);
         column += 1;
     }
-    text_at(0, row, b"C:\\>", ATTR_PROMPT);
-    put(4, row, BLOCK, ATTR_CURSOR);
 
+    let mut column = text_at(0, row, b"C:", ATTR_PROMPT);
+    let current = state();
+    if current.path_len == 0 {
+        put(column, row, b'\\', ATTR_PROMPT);
+        column += 1;
+    } else {
+        let mut index = 0;
+        while index < current.path_len as usize && column < cols {
+            put(column, row, current.path[index], ATTR_PROMPT);
+            column += 1;
+            index += 1;
+        }
+    }
+    column = text_at(column, row, b">", ATTR_PROMPT);
+
+    put(column, row, BLOCK, ATTR_CURSOR);
     let current = state();
     current.prompt_row = row;
-    current.prompt_column = 4;
+    current.prompt_column = column;
 }
 
 /// Print a run of cells at the console's caret, through `write_cells`.
@@ -576,7 +603,11 @@ fn list_directory() {
 
 /// Run one line the prompt read: split it into a command name and its arguments
 /// and hand it to the command table. An empty line just asks for the next one.
-fn run_line(length: u32) {
+///
+/// Answers whether the command took the screen. A screen program prints its own
+/// prompt when it hands the screen back, so the shell must not print one over the
+/// top of it — that would scroll the console the program just painted.
+fn run_line(length: u32) -> bool {
     let start = state().line;
     let mut text = [0u8; LINE_CAPACITY as usize];
     let mut size = 0;
@@ -594,7 +625,7 @@ fn run_line(length: u32) {
         last -= 1;
     }
     if first == last {
-        return;
+        return false;
     }
 
     let mut end = first;
@@ -619,9 +650,13 @@ fn run_line(length: u32) {
         change_directory(args);
     } else if name_len == 3 && name[0] == b'D' && name[1] == b'I' && name[2] == b'R' {
         list_directory();
+    } else if name_len == 6 && name[..6] == *b"SANITY" {
+        start_demo();
+        return true;
     } else {
         output(b"Bad command or file name");
     }
+    false
 }
 
 /// Blink the prompt's block cursor, for a console that has no line editor to hand
@@ -674,26 +709,46 @@ fn read_command() -> i32 {
         return blink();
     }
 
-    if count > 0 {
-        run_line(count as u32);
+    if count > 0 && run_line(count as u32) {
+        return 1;
     }
     print_prompt();
     1
 }
 
-/// Lay the plane out for a grid and start the run at step 1.
-fn reset(packed: i32) {
-    unsafe {
-        syscall(SYSCALL_CLEAR, 0, 0, 0);
-    }
-
+/// Lay the plane out for a grid. The map is fixed, so this is geometry and the
+/// memory the map needs, and nothing else — no screen is painted and no session
+/// state is touched. Answers false when the console reports no grid at all.
+fn lay_out(packed: i32) -> bool {
     let cols = (packed & 0xffff) as u32;
     let rows = ((packed >> 16) & 0xffff) as u32;
     if cols == 0 || rows == 0 {
-        return;
+        return false;
     }
 
     grow_to_heap_base();
+
+    let current = state();
+    current.cols = cols;
+    current.rows = rows;
+    current.chars = CHARS;
+    current.attrs = ATTRS;
+    current.painting = cols * rows <= PLANE_CELLS;
+    current.prompt_row = rows - 1;
+    current.prompt_column = 4;
+    current.packed = packed;
+    true
+}
+
+/// Boot into the shell: blank the console, lay the plane out, stage the typed
+/// line on the heap and paint the banner and the prompt.
+fn start(packed: i32) {
+    unsafe {
+        syscall(SYSCALL_CLEAR, 0, 0, 0);
+    }
+    if !lay_out(packed) {
+        return;
+    }
 
     let current = state();
     current.heap.reset();
@@ -701,29 +756,104 @@ fn reset(packed: i32) {
         return;
     };
 
-    let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0, 0) };
     let current = state();
-    current.cols = cols;
-    current.rows = rows;
-    current.chars = CHARS;
-    current.attrs = ATTRS;
-    current.painting = cols * rows <= PLANE_CELLS;
     current.line = line;
     current.path_len = 0;
     current.step = 0;
+    current.mode = MODE_PROMPT;
     current.cursor = true;
-    current.prompt_row = rows - 1;
-    current.prompt_column = 4;
-    current.packed = packed;
     current.booted = true;
-    current.next_at = now + STEP_MS;
+    current.next_at = 0;
 
+    shell();
+}
+
+/// Blank the plane the shell paints.
+fn clear_plane() {
+    let rows = state().rows;
     let mut row = 0;
     while row < rows {
         fill_row(row, 0x20, ATTR_TEXT);
         row += 1;
     }
+}
+
+/// Paint the shell's own screen: the banner and the prompt, with nothing
+/// rehearsed above them.
+fn shell() {
+    clear_plane();
+
+    fill_row(0, 0x20, ATTR_BANNER);
+    let column = text_at(0, 0, b"wdos shell 0.1.0 (abi ", ATTR_BANNER);
+    let column = number_at(column, 0, ABI_VERSION as u32, ATTR_BANNER);
+    text_at(column, 0, b")", ATTR_BANNER);
+
+    draw_prompt();
     present();
+}
+
+/// Paint one step of the demo, whichever it is.
+fn paint_step(step: u32) {
+    match step {
+        0 => step_banner(),
+        1 => step_glyphs(),
+        2 => step_frame(),
+        3 => step_scroll(),
+        _ => step_prompt(),
+    }
+}
+
+/// A grid change is not a reboot: re-lay the plane and put back what was on it,
+/// keeping the path, the typed line and a running demo exactly where they were.
+fn relay() {
+    if state().mode == MODE_SANITY {
+        clear_plane();
+        let done = state().step;
+        let mut step = 0;
+        while step < done {
+            paint_step(step);
+            step += 1;
+        }
+        present();
+    } else {
+        shell();
+    }
+}
+
+/// `SANITY`: take the screen and start the five-step demo, which paints one step
+/// per tick and leaves the prompt it drew for the shell to carry on from.
+fn start_demo() {
+    let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0, 0) };
+    clear_plane();
+    present();
+
+    let current = state();
+    current.mode = MODE_SANITY;
+    current.step = 0;
+    current.next_at = now + STEP_MS;
+}
+
+/// One step of the demo, once its deadline has passed. A finished run needs no
+/// clock, so the shell takes over on the next tick rather than on the next
+/// deadline.
+fn run_sanity() -> i32 {
+    let step = state().step;
+    if step >= STEP_COUNT {
+        state().mode = MODE_PROMPT;
+        return 1;
+    }
+
+    let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0, 0) };
+    if now < state().next_at {
+        return 0;
+    }
+
+    paint_step(step);
+    let current = state();
+    current.step = step + 1;
+    current.next_at = now + STEP_MS;
+    present();
+    1
 }
 
 /// The ABI this kernel was built against; the loader refuses a newer one.
@@ -732,7 +862,8 @@ pub extern "C" fn abi_version() -> i32 {
     ABI_VERSION
 }
 
-/// Boot: lay the plane out and present an empty screen.
+/// Boot: check the map and open the shell's prompt. The five-step run is the
+/// `sanity` command now, so a boot no longer rehearses it.
 #[no_mangle]
 pub extern "C" fn boot() {
     // The planes sit at fixed addresses, so an image that grew into the map would
@@ -742,44 +873,32 @@ pub extern "C" fn boot() {
         core::arch::wasm32::unreachable();
     }
     let packed = unsafe { syscall(SYSCALL_CONSOLE_SIZE, 0, 0, 0) };
-    reset(packed);
+    start(packed);
 }
 
-/// One unit of machine time: paint the next step once its deadline has passed,
-/// then read a line at the prompt once every step has run.
+/// One unit of machine time. A grid change re-lays the plane and carries on; a
+/// running demo paints its next step; otherwise the prompt reads a line.
 #[no_mangle]
 pub extern "C" fn tick() -> i32 {
     let packed = unsafe { syscall(SYSCALL_CONSOLE_SIZE, 0, 0, 0) };
 
-    let (booted, current_packed, step) = {
+    let (booted, current_packed, mode) = {
         let current = state();
-        (current.booted, current.packed, current.step)
+        (current.booted, current.packed, current.mode)
     };
-    if !booted || packed != current_packed {
-        reset(packed);
+    if !booted {
+        start(packed);
+        return 1;
+    }
+    if packed != current_packed {
+        if lay_out(packed) {
+            relay();
+        }
         return 1;
     }
 
-    if step >= STEP_COUNT {
-        return read_command();
+    if mode == MODE_SANITY {
+        return run_sanity();
     }
-
-    let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0, 0) };
-    if now < state().next_at {
-        return 0;
-    }
-
-    match step {
-        0 => step_banner(),
-        1 => step_glyphs(),
-        2 => step_frame(),
-        3 => step_scroll(),
-        _ => step_prompt(),
-    }
-    let current = state();
-    current.step += 1;
-    current.next_at = now + if current.step < STEP_COUNT { STEP_MS } else { BLINK_MS };
-
-    present();
-    1
+    read_command()
 }

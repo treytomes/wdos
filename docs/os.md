@@ -148,11 +148,19 @@ Stage 1 settled the ABI with the kernel as a plain ES module (`src/os/kernel.js`
 and that module is still the reference: it owns its memory, stages a data
 segment, and prints the banner through syscall 1.
 
-What ships is the program in `src/core/sanity.js`, compiled: the kernel asks the
-host for the grid, paints a characters plane and an attributes plane in its own
-memory, and presents them one step per tick. The JavaScript file is the same
-program, and a pace runs both side by side and compares every cell and color,
-step for step — the cheapest proof that a compiler did not change the behavior.
+The compiled kernel is a shell, not the demo: `boot` opens a prompt, `cd` and
+`dir` answer, and `sanity` runs the five-step program in `src/core/sanity.js` as a
+command. That is the demo leaving the boot path — it is a program the shell can
+run, and the JavaScript file is still the same program, so a pace runs the two
+side by side and compares every cell and color step for step: the cheapest proof
+that a compiler did not change the behavior.
+
+A grid change is not a reboot. `tick` lays the plane out again for the new grid
+and carries on: the shell keeps its path and its typed line, a demo in progress
+repaints what it had already painted and finishes with the steps it had left, and
+`draw_prompt` puts the prompt back at the column the next line is typed from.
+`src/core/repl.js` goes further and never asks for the grid at all, so a resize
+costs it nothing but a caret clamp.
 
 ## The same program, compiled
 
@@ -205,10 +213,12 @@ the clock, and both kernels:
   plane, and laying the plane out again for a new grid after a resize;
 - the sanity kernel's five steps, on a fake clock: a tick before the deadline
   paints nothing, each tick after it paints one step, and the prompt blinks;
-- the compiled Rust kernel booting through the loader on the same ABI, painting
-  the same screen as the JavaScript program step for step, a tick reaching it
-  through the `syscall` import, and the loader refusing a module without the
-  ABI's exports;
+- the compiled Rust kernel booting through the loader on the same ABI to a shell
+  prompt, running the `sanity` command to paint the same screen as the JavaScript
+  program step for step, re-laying its plane on a grid change instead of
+  restarting the run, keeping its path across a resize, a tick reaching it through
+  the `syscall` import, and the loader refusing a module without the ABI's
+exports;
 - the compiled kernel's fixed map: the planes at `0x20000` and `0x30000`, boot
   growing memory to the heap base, the typed line allocated above the band, and a
   resize re-laying the same map rather than appending to it;
