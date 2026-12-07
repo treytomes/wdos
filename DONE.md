@@ -1,0 +1,151 @@
+# What wdos has built
+
+This is the record of finished work: what exists, what it does, and how it is
+checked. [TODO.md](TODO.md) carries what is still open; the design notes live in
+[docs/display.md](docs/display.md), [docs/core.md](docs/core.md) and
+[docs/os.md](docs/os.md).
+
+wdos began as a display experiment — can a browser page reproduce a DOS console
+faithfully? — and now boots a small machine behind that console: a kernel in the
+page, a prompt, a line editor and a shell that answers the line you type. Nothing
+is emulated hardware; the browser replaces it, and every surface is sized to the
+page rather than to a fixed video mode.
+
+## The display system
+
+The presentation layer came first, because everything else draws through it. It
+is a host-side compositor of eight layers, numbered 0 (front) to 7 (back), over
+black, with six modes per layer: `off`, `solidColor`, `text`, `pixel`, `tile` and
+`sprite`. All six are implemented, and a slot swaps in a display of the new type
+when you assign `display.mode`, detaching the object you were holding — so the
+pause scripts re-read the display after every mode change to prove it.
+
+A color is a plain `{ r, g, b, a }` object with 0–255 channels, the same units as
+`ImageData`; the palette is shared and frozen, `equals()` makes dirty checks
+value-based, and `toCss()` is the only place a color becomes a string. There are
+no hex strings anywhere in the layer code.
+
+The page is the surface. A `page` descriptor carries width, height and DPR from
+`visualViewport` where it exists, the canvas backing store is that size times the
+DPR, and every display implements one `layout(page)` hook: the text grid
+recomputes its columns and rows, the pixel buffer resizes and keeps its overlapping
+corner, the tile layer recomputes its visible grid, sprites keep world
+coordinates. One size change runs one layout pass over every slot's reserve, so no
+layer is ever left at the old geometry. A zero-sized page paints nothing instead
+of dividing by zero.
+
+Compositing is strictly back to front, and every layer draw gets a clean context —
+transform, layer alpha, `source-over`, smoothing off — so leaked state cannot
+reach the layer above. A frame over the 16 ms budget warns once a second, and the
+DPR is capped at 2. The loop sleeps: with nothing dirty or animating there is no
+pending frame and no timer, a layer change wakes it, and a blinking cursor costs
+one timer per phase flip rather than a frame per tick.
+
+Text is a CP437 grid of 8×12 cells with per-cell foreground and background, an
+inverse mode, wrapping and scrolling, the control codes 0x01–0x1F mapped to their
+glyphs, and a line editor (`input()`) with Backspace/Delete/arrow/Home/End
+editing, wrapping at the right edge, masking and Enter/Escape. The pixel layer has
+the full primitive set with alpha blending and scrolling; sprites are centred,
+scaled, rotated and tinted with culling and an `overlap()` helper; tiles support
+odd-row and odd-column offsets, overlap and viewport culling.
+
+All of that is held by paces rather than by hope: draw-call assertions, resize
+survival, a leaked-context test, frame timing, and a browser mode that rasterises
+real glyphs at the current DPR and drives the editor with real key events.
+
+## The font, and owning it
+
+The console draws from a 16×16 atlas of 8×12 cells, one cell per CP437 byte, white
+on transparent, with the descriptor committed and a SHA-256 of the pixel buffer
+inside it. The atlas image is generated, never committed, so it cannot disagree
+with a checksum.
+
+The face started as a vendored BDF that stated no licence. It has since been
+replaced by the project's own sheet, `assets/fonts/oem437_12.png` — pixel for
+pixel the same glyphs, so the console renders identically, but with no third-party
+terms to track. `tools/glyph-sheet.mjs` decodes that PNG with nothing but
+`node:zlib` and the five PNG filters, and feeds both the atlas generator and the
+glyph paces, so `npm run atlas -- --check` compares the descriptor against the
+sheet it was built from.
+
+## The machine behind the console
+
+The console stopped being a picture of a boot and became a machine running one.
+
+**The host boundary.** `src/os/` defines `Memory` (a paged buffer with a
+little-endian `DataView` ABI and UTF-8 helpers), `Host` (one numeric `syscall`
+entry point) and `Machine` (a lifecycle of `off` → `running` → `halted` with an
+exit code, and a host that refuses syscalls after exit). The ABI is numbered so a
+JavaScript kernel and a compiled one call the same numbers, and the loader checks
+the version before boot.
+
+**The kernel.** It exists twice, in `src/core/sanity.js` and in `kernel/` as
+`#![no_std]` Rust for `wasm32-unknown-unknown`, built by `npm run wasm` into
+`assets/wasm/wdos-kernel.wasm` — about seven kilobytes. Both versions paint the
+same screen, and a pace compares them cell by cell and color by color on a short
+grid and a tall one, so drift between them fails the build.
+
+**ABI v2, the plane.** The kernel asks the console for its size, paints a
+characters plane and an attributes plane in its own memory and hands `present` two
+addresses, so per-cell color costs no syscall per cell. Attributes are VGA bytes:
+foreground low nibble, background high, sixteen CGA colors.
+
+**The sanity run.** One step per 200 ms tick: a blue banner bar, a run of glyphs, a
+double-line frame, a scroll done by moving cells, the verdict `sanity: ok`, and a
+prompt with a blinking block cursor. A resize makes the kernel lay its plane out
+again and replay, rather than stretching what is on screen.
+
+**ABI v3, the line.** `read_line(buffer, capacity, origin)` is the console's line
+editor as a polled syscall: `0` while a line is in progress, the byte count once
+Enter is pressed, `-1` when the terminal has no editor, `-2` for a cancelled or
+empty line. The bytes are CP437 cells and `origin` places the caret, so the kernel
+describes its prompt once. After the prompt the kernel hands the caret over and
+paints nothing while you type; without a keyboard it keeps blinking, so a headless
+boot still ends the same way.
+
+**ABI v4, output, and the shell.** `write_cells(buffer, length)` prints cells at
+the console's caret — the same encoding `read_line` returns — so a program writes
+to the prompt the console owns. On top of it sits the shell: a command table with
+`CD` and `DIR`. `CD` tracks a virtual path (`CD` alone prints it, `..` lifts a
+level, a leading `\` roots, a name is uppercased), `DIR` prints
+` Directory of C:\…` and `(no files)`, and anything else answers
+`Bad command or file name`. Because output goes through `write_cells`, the console
+scrolls like a DOS one instead of the kernel repainting its plane.
+
+## The site and the installed app
+
+The console is published: `.github/workflows/pages.yml` verifies the atlas against
+the sheet, regenerates it, runs every pace, typechecks, assembles `dist/` and
+deploys to Pages, so <https://treytomes.github.io/wdos/> is the machine itself.
+`demo.html` shows each display mode on its own and all of them together, from a
+toolbar or keys 1-6.
+
+`public/manifest.webmanifest` makes the console installable, with icons generated
+from a 16×16 art grid by `tools/make-icons.mjs`. `public/sw.js` is the offline
+shell: it precaches the page, the demos, the modules, the atlas and the kernel,
+answers navigations from the network first so a deploy is picked up on the next
+load, and answers everything else from the cache first. Its cache version is
+derived from the precached files by `npm run shell`, so editing a precached file
+or adding one to the list moves the version without anyone remembering to bump it,
+and a stale version fails the paces.
+
+## How it is checked
+
+`npm run typecheck` runs `tsc --noEmit` over every `src/` and `tools/` module with
+`checkJs` in full `strict` mode and `noUncheckedIndexedAccess`: no `any`, no
+`@ts-ignore`, and `@ts-expect-error` only where a test deliberately passes an
+invalid argument to prove a runtime guard.
+
+`npm run paces` runs the pacing modules headlessly — the display checks, the
+layers, compositing, reactivity, the line editor, the glyph sheet, tiles, the
+installed app, and the OS: memory and its bounds, the boot path, the syscalls, the
+clock gate, every step's cells and colors, both kernels painting the same screen,
+the loader's ABI window, `read_line` and `write_cells`, and the shell's `CD` and
+`DIR` in both kernels. Each check reports pass or fail and the command exits
+non-zero on failure. `npm run paces -- --browser` serves the browser-only checks:
+real raster output, a glyph in its device-pixel cell at the current DPR, the 256
+glyphs with their joins and blocks tiling seamlessly, and real keydown events in
+the editor.
+
+The published site is the same code path: the workflow runs the paces before it
+uploads, so a deployment cannot ship a console the checks would reject.
