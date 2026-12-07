@@ -64,9 +64,10 @@ and tile layers through their checks without a browser, then runs
 `tools/paces-compositing.mjs` for draw order, layer alpha, context isolation, the
 DPR cap and the frame budget, `tools/paces-reactivity.mjs` for resize, zoom,
 zero-size and orientation/keyboard behavior, `tools/paces-input.mjs` for the
-text line editor, `tools/paces-glyphs.mjs` for the 256-glyph sheet and
-`tools/paces-tiles.mjs` for overlapping tiles and `tools/paces-pwa.mjs` for the
-installable app — manifest, icons, precache list and cache version; the Pages
+text line editor, `tools/paces-glyphs.mjs` for the 256-glyph sheet,
+`tools/paces-tiles.mjs` for overlapping tiles, `tools/paces-lisp.mjs` for the
+reader, the evaluator and the REPL at the prompt, and `tools/paces-pwa.mjs` for
+the installable app — manifest, icons, precache list and cache version; the Pages
 workflow runs it before every deploy. `npm run paces -- --browser` instead serves
 `tools/paces-browser/` and opens it in the default browser: real raster output, a
 glyph in its device-pixel cell at the current DPR, the 256 glyphs rasterising

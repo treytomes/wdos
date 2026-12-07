@@ -1,0 +1,520 @@
+/**
+ * Lisp paces: the reader, the evaluator, and the REPL at the prompt.
+ *
+ * `src/lisp/` is pure — no DOM, no display, no browser globals — so the first
+ * two groups drive it in Node with nothing behind it. The last group boots the
+ * REPL kernel into a laid-out text layer and types at it, so what it proves is
+ * what a person would see on the console.
+ *
+ * Run by `npm run paces`, after the VFS checks.
+ */
+
+import assert from 'node:assert/strict';
+
+import { TextDisplay } from '../src/display/index.js';
+import { REPL, REPL_KERNEL } from '../src/core/repl.js';
+import { LispError, LispSession, repr } from '../src/lisp/index.js';
+import { read } from '../src/lisp/reader.js';
+import { CARET_ORIGIN, Machine, SYSCALL } from '../src/os/index.js';
+import { ATLAS, check, group, pageOf, report } from './paces-fixtures.mjs';
+
+/** The prompt as a console row shows it: `readRow` trims the trailing blank. */
+const PROMPT = REPL.prompt.trimEnd();
+
+/* ---------------------------------------------------------------- fixtures */
+
+/**
+ * A window stub with a keyboard, so the console's line editor can attach without
+ * a browser.
+ *
+ * @returns {{ window: Window, key: (key: string) => void }} the stub and the keyboard on it
+ */
+function makeKeyboard() {
+  /** @type {Set<(event: KeyboardEvent) => void>} */
+  const listeners = new Set();
+
+  const target = {
+    /**
+     * @param {string} type the event type
+     * @param {(event: KeyboardEvent) => void} listener the handler
+     * @returns {void}
+     */
+    addEventListener(type, listener) {
+      if (type === 'keydown') listeners.add(listener);
+    },
+    /**
+     * @param {string} type the event type
+     * @param {(event: KeyboardEvent) => void} listener the handler
+     * @returns {void}
+     */
+    removeEventListener(type, listener) {
+      if (type === 'keydown') listeners.delete(listener);
+    },
+  };
+
+  return {
+    window: /** @type {Window} */ (/** @type {unknown} */ (target)),
+    /** @param {string} key the key to press */
+    key(key) {
+      const event = /** @type {KeyboardEvent} */ (
+        /** @type {unknown} */ ({
+          key,
+          ctrlKey: false,
+          metaKey: false,
+          isComposing: false,
+          preventDefault() {},
+        })
+      );
+      for (const listener of [...listeners]) listener(event);
+    },
+  };
+}
+
+/**
+ * A console with a keyboard behind it, laid out as an 80x20 grid.
+ *
+ * @returns {{ keyboard: { window: Window, key: (key: string) => void }, text: TextDisplay }} the console and its keyboard
+ */
+function makeConsole() {
+  const keyboard = makeKeyboard();
+  const text = new TextDisplay({ atlas: ATLAS, window: keyboard.window });
+  text.layout(pageOf(640, 240));
+  return { keyboard, text };
+}
+
+/**
+ * The visible text of one console row, trailing blanks trimmed.
+ *
+ * @param {TextDisplay} text the console
+ * @param {number} row the row to read
+ * @returns {string} that row's text
+ */
+function readRow(text, row) {
+  let line = '';
+  for (let column = 0; column < text.cols; column += 1) line += text.cell(column, row);
+  return line.replace(/ +$/u, '');
+}
+
+/**
+ * Every row of a console, top to bottom.
+ *
+ * @param {TextDisplay} text the console to read
+ * @returns {string[]} one trimmed line per row
+ */
+function readRows(text) {
+  return Array.from({ length: text.rows }, (_, row) => readRow(text, row));
+}
+
+/**
+ * The rows whose text contains `value`, so a check can follow output as the
+ * console scrolls instead of pinning it to a row number.
+ *
+ * @param {TextDisplay} text the console to read
+ * @param {string} value the text to look for
+ * @returns {number[]} the rows that hold it
+ */
+function rowsWith(text, value) {
+  return readRows(text).flatMap((row, index) => (row.includes(value) ? [index] : []));
+}
+
+/**
+ * The one row that holds a line, refused when it is missing or duplicated.
+ *
+ * @param {TextDisplay} text the console to read
+ * @param {string} value the line to find
+ * @returns {number} that row's index
+ */
+function rowWith(text, value) {
+  const found = rowsWith(text, value);
+  assert.equal(found.length, 1, `exactly one row holds ${JSON.stringify(value)}`);
+  const row = found[0];
+  assert.ok(row !== undefined);
+  return row;
+}
+
+/**
+ * A session's answer to one line, as the REPL would print it: the displayed
+ * output in order, then the value.
+ *
+ * @param {LispSession} session the session to ask
+ * @param {string} source the line to evaluate
+ * @returns {string[]} the lines it produced
+ */
+function printed(session, source) {
+  const result = session.evaluate(source);
+  assert.equal(result.error, null, `${source} should not fail: ${String(result.error)}`);
+  return result.lines.map((line) => line.text);
+}
+
+/**
+ * The value one line evaluates to, as printed.
+ *
+ * @param {LispSession} session the session to ask
+ * @param {string} source the line to evaluate
+ * @returns {string} the printed value
+ */
+function value(session, source) {
+  const lines = printed(session, source);
+  const last = lines[lines.length - 1];
+  assert.ok(last !== undefined, `${source} printed nothing`);
+  return last;
+}
+
+/**
+ * The error one line fails with.
+ *
+ * @param {LispSession} session the session to ask
+ * @param {string} source the line to evaluate
+ * @returns {string} the error message
+ */
+function failure(session, source) {
+  const result = session.evaluate(source);
+  assert.notEqual(result.error, null, `${source} should have failed`);
+  return String(result.error);
+}
+
+/**
+ * A REPL booted into a console, at its first prompt.
+ *
+ * @returns {{ keyboard: { key: (key: string) => void }, text: TextDisplay, machine: Machine }} the console and its machine
+ */
+function makeRepl() {
+  const { keyboard, text } = makeConsole();
+  const machine = new Machine({ terminal: text, kernel: REPL_KERNEL });
+  machine.boot();
+  machine.tick();
+  return { keyboard, text, machine };
+}
+
+/**
+ * Type a line and let the REPL run it: every key, Enter, then the tick that
+ * evaluates the line and the one that opens the next editor.
+ *
+ * @param {{ keyboard: { key: (key: string) => void }, machine: Machine }} repl the REPL at its prompt
+ * @param {string} line what to type
+ * @returns {Promise<void>} resolves once the REPL is reading again
+ */
+async function typeLine(repl, line) {
+  for (const key of line) repl.keyboard.key(key);
+  repl.keyboard.key('Enter');
+  await Promise.resolve();
+  repl.machine.tick();
+  repl.machine.tick();
+}
+
+/* ------------------------------------------------------------------ reader */
+
+group('lisp reader');
+
+await check('the reader round-trips the text it prints', () => {
+  const cases = [
+    ['(+ 1 2)', '(+ 1 2)'],
+    ['(a b 12 -3 4.5)', '(a b 12 -3 4.5)'],
+    ['(nested (list ()))', '(nested (list ()))'],
+    ['"a string"', '"a string"'],
+    ['"quote \\" inside"', '"quote \\" inside"'],
+    ['#t', '#t'],
+    ['#f', '#f'],
+    ['#\\a', '#\\a'],
+    ['#\\space', '#\\space'],
+    ["'(1 2)", '(quote (1 2))'],
+    ["'sym", '(quote sym)'],
+  ];
+
+  for (const [source, expected] of cases) {
+    assert.equal(read(String(source)).map(repr).join(' '), expected, `${String(source)} reads as itself`);
+  }
+});
+
+await check('comments are skipped and atoms are not folded', () => {
+  assert.deepEqual(read('; nothing here\n').map(repr), [], 'a comment-only line reads as no forms');
+  assert.equal(read('(+ 1 2) ; the answer\n').map(repr).join(' '), '(+ 1 2)');
+  assert.equal(read('Foo').map(repr).join(' '), 'Foo', 'a symbol keeps its case');
+  assert.equal(read('12abc').map(repr).join(' '), '12abc', 'a number prefix does not swallow the atom');
+});
+
+await check('an unbalanced form is reported as incomplete, a stray ) as invalid', () => {
+  assert.throws(
+    () => read('(define (f n)'),
+    (error) => error instanceof LispError && error.incomplete,
+    'a form that could still be finished is incomplete',
+  );
+  assert.throws(
+    () => read(')'),
+    (error) => error instanceof LispError && !error.incomplete,
+    'a closing parenthesis with nothing open is a plain error',
+  );
+});
+
+/* --------------------------------------------------------------- evaluator */
+
+group('lisp evaluator');
+
+await check('quote, if, define, lambda, let and begin all evaluate', () => {
+  const session = new LispSession();
+
+  assert.equal(value(session, "'(1 2 3)"), '(1 2 3)');
+  assert.equal(value(session, '(if #t 1 2)'), '1');
+  assert.equal(value(session, '(if #f 1 2)'), '2');
+  assert.equal(value(session, '(if #t 1)'), '1', 'a missing else is the empty list');
+  assert.equal(value(session, '(if 0 1 2)'), '1', 'only #f is false');
+  assert.equal(value(session, '((lambda (a b) (+ a b)) 2 3)'), '5');
+  assert.equal(value(session, '(let ((a 1) (b 2)) (+ a b))'), '3');
+  assert.equal(value(session, '(begin 1 2 3)'), '3');
+
+  assert.deepEqual(printed(session, '(define answer 42)'), [], 'define is not echoed');
+  assert.equal(value(session, 'answer'), '42', 'and it is defined');
+  assert.deepEqual(printed(session, '(define (square n) (* n n))'), [], 'a procedure definition is quiet too');
+  assert.equal(value(session, '(square 7)'), '49');
+});
+
+await check('every remaining special form answers', () => {
+  const session = new LispSession();
+
+  assert.equal(value(session, '(let* ((a 1) (b (+ a 1))) b)'), '2');
+  assert.equal(
+    value(session, '(let loop ((n 5) (acc 0)) (if (= n 0) acc (loop (- n 1) (+ acc n))))'),
+    '15',
+    'a named let loops',
+  );
+  assert.equal(value(session, "(cond ((= 1 2) 'no) ((= 1 1) 'yes) (else 'also-no))"), 'yes');
+  assert.equal(value(session, "(cond (#f 'no) (else 'fallback))"), 'fallback');
+  assert.equal(value(session, '(and 1 2)'), '2');
+  assert.equal(value(session, '(and 1 #f 3)'), '#f');
+  assert.equal(value(session, '(and)'), '#t');
+  assert.equal(value(session, '(or #f 3)'), '3');
+  assert.equal(value(session, '(or)'), '#f');
+  assert.equal(value(session, '(begin (define n 0) (when #t (set! n 1)) n)'), '1');
+  assert.equal(value(session, '(begin (define m 0) (unless #t (set! m 1)) m)'), '0');
+  assert.equal(value(session, '(do ((i 0 (+ i 1)) (total 0 (+ total i))) ((= i 4) total))'), '6');
+  assert.equal(value(session, '`(1 ,(+ 1 1) ,@(list 3 4))'), '(1 2 3 4)', 'quasiquote fills and splices');
+  assert.equal(value(session, "(guard (e (else 'caught)) (car '()))"), 'caught');
+  assert.equal(
+    value(session, "(guard (e (else (error-object-message e))) (car '()))"),
+    '"car: empty list"',
+    'and hands the error object to the clause',
+  );
+});
+
+await check('a closure captures the environment it was made in', () => {
+  const session = new LispSession();
+  printed(session, '(define (adder n) (lambda (x) (+ x n)))');
+
+  assert.equal(value(session, '((adder 3) 4)'), '7');
+  assert.equal(value(session, '((adder 10) 4)'), '14', 'two closures do not share the captured name');
+
+  printed(session, '(define (counter) (let ((n 0)) (lambda () (set! n (+ n 1)) n)))');
+  printed(session, '(define tick (counter))');
+  assert.equal(value(session, '(tick)'), '1');
+  assert.equal(value(session, '(tick)'), '2', 'the captured binding is state that survives the call');
+});
+
+await check('recursion and the primitives the shell will need', () => {
+  const session = new LispSession();
+  printed(session, '(define (factorial n) (if (= n 0) 1 (* n (factorial (- n 1)))))');
+
+  assert.equal(value(session, '(factorial 10)'), '3628800');
+  assert.equal(value(session, "(cons 1 (list 2 3))"), '(1 2 3)');
+  assert.equal(value(session, "(car '(1 2))"), '1');
+  assert.equal(value(session, "(cdr '(1 2))"), '(2)');
+  assert.equal(value(session, "(null? '())"), '#t');
+  assert.equal(value(session, "(null? '(1))"), '#f');
+  assert.equal(value(session, "(eq? 'a 'a)"), '#t');
+  assert.equal(value(session, '(eq? 1 2)'), '#f');
+  assert.equal(value(session, '(= 1 1)'), '#t');
+  assert.equal(value(session, '(< 1 2 3)'), '#t');
+  assert.equal(value(session, '(> 1 2)'), '#f');
+  assert.equal(value(session, '(+ 1 2 3)'), '6');
+  assert.equal(value(session, '(- 10 3)'), '7');
+  assert.equal(value(session, '(* 2 3 4)'), '24');
+  assert.equal(value(session, '(/ 8 2)'), '4');
+  assert.equal(value(session, '(quotient 7 2)'), '3');
+  assert.equal(value(session, '(modulo -1 5)'), '4');
+  assert.equal(value(session, "(map (lambda (n) (* n n)) '(1 2 3))"), '(1 4 9)');
+  assert.equal(value(session, '(string-append "a" "b")'), '"ab"');
+});
+
+await check('display writes output and newline ends a line', () => {
+  const session = new LispSession();
+
+  assert.deepEqual(printed(session, '(display "hello")'), ['hello'], 'display is quiet about its own value');
+  assert.deepEqual(printed(session, '(begin (display 1) (newline) (display 2))'), ['1', '', '2', '()']);
+  assert.deepEqual(printed(session, '(write "q")'), ['"q"'], 'write prints as code');
+});
+
+await check('a failed form is an error value, and the session outlives it', () => {
+  const session = new LispSession();
+  printed(session, '(define kept 7)');
+
+  assert.equal(failure(session, 'missing-name'), 'unbound variable: missing-name');
+  assert.equal(failure(session, "(car '())"), 'car: empty list');
+  assert.equal(failure(session, '(/ 1 0)'), 'division by zero');
+  assert.equal(failure(session, '(1 2)'), 'not a procedure: 1');
+  assert.equal(failure(session, '(car 1 2)'), 'car: expected 1 arguments, got 2');
+  assert.equal(value(session, 'kept'), '7', 'the definitions made before the error are still there');
+});
+
+await check('a runaway loop is stopped by the step limit', () => {
+  const session = new LispSession({ stepLimit: 5000 });
+
+  assert.match(failure(session, '(do ((i 0 (+ i 1))) (#f))'), /step limit exceeded/u);
+  assert.equal(value(session, '(+ 1 1)'), '2', 'and the session still works after it');
+});
+
+await check('recursion past the JavaScript stack is an error, not a crash', () => {
+  const session = new LispSession({ stepLimit: 5000 });
+  printed(session, '(define (deep n) (+ 1 (deep n)))');
+
+  assert.match(failure(session, '(deep 1)'), /too deep|step limit/u);
+  assert.equal(value(session, '(+ 1 1)'), '2', 'and the session outlives it');
+});
+
+await check('a form that outlives the clock is stopped by the time budget', () => {
+  const clock = { at: 0 };
+  const session = new LispSession({ timeBudgetMs: 10, now: () => (clock.at += 100) });
+  printed(session, '(define (spin) (spin))');
+
+  assert.match(failure(session, '(spin)'), /time limit exceeded/u);
+});
+
+/* --------------------------------------------------------------------- repl */
+
+group('lisp repl');
+
+await check('boot prints the banner and opens a prompt', () => {
+  const { text, machine } = makeRepl();
+
+  assert.equal(readRow(text, 0), `${REPL.name} ${REPL.version}`);
+  assert.equal(readRow(text, 1), PROMPT);
+  assert.equal(text.inputActive, true, 'and the console is reading a line');
+  assert.equal(machine.status, 'running');
+});
+
+await check('a typed form prints its value and asks for the next line', async () => {
+  const repl = makeRepl();
+
+  await typeLine(repl, '(+ 1 2)');
+
+  const rows = readRows(repl.text);
+  const typed = rowWith(repl.text, `${REPL.prompt}(+ 1 2)`);
+  assert.equal(rows[typed + 1], '3', 'the value lands on the next row');
+  assert.equal(rows[typed + 2], PROMPT, 'and the prompt comes back');
+  assert.equal(repl.text.inputActive, true, 'already reading the next line');
+});
+
+await check('definitions survive to the next line and print nothing', async () => {
+  const repl = makeRepl();
+
+  await typeLine(repl, '(define (square n) (* n n))');
+  assert.equal(readRows(repl.text).some((row) => row.includes('()')), false, 'a definition is not echoed');
+
+  await typeLine(repl, '(square 7)');
+  const rows = readRows(repl.text);
+  const call = rowWith(repl.text, `${REPL.prompt}(square 7)`);
+  assert.equal(rows[call + 1], '49', 'the definition made on the previous line is in scope');
+});
+
+await check('a failed line prints an error and leaves the REPL alive', async () => {
+  const repl = makeRepl();
+
+  await typeLine(repl, "(car '())");
+  const rows = readRows(repl.text);
+  const typed = rowWith(repl.text, `${REPL.prompt}(car '())`);
+  assert.equal(rows[typed + 1], 'error: car: empty list', 'the error is a line, not a halt');
+  assert.equal(rows[typed + 2], PROMPT);
+  assert.equal(repl.machine.status, 'running', 'the machine is still running');
+
+  await typeLine(repl, '(begin (define after 5) after)');
+  assert.equal(readRows(repl.text).includes('5'), true, 'and the next line still evaluates');
+});
+
+await check('program output is printed as cells, at the console caret', async () => {
+  const repl = makeRepl();
+
+  await typeLine(repl, '(display "hello")');
+
+  const rows = readRows(repl.text);
+  const typed = rowWith(repl.text, `${REPL.prompt}(display "hello")`);
+  assert.equal(rows[typed + 1], 'hello', 'the program wrote its own line');
+  assert.equal(rows[typed + 2], PROMPT);
+});
+
+await check('a line longer than the old 128-byte buffer is read whole', async () => {
+  const repl = makeRepl();
+  const payload = 'a'.repeat(180);
+  const definition = `(define long "${payload}")`;
+  assert.ok(definition.length > 128, 'the line is longer than the buffer this replaced');
+
+  await typeLine(repl, definition);
+  await typeLine(repl, '(string-length long)');
+
+  const rows = readRows(repl.text);
+  const call = rowWith(repl.text, `${REPL.prompt}(string-length long)`);
+  assert.equal(rows[call + 1], '180', 'every character of the line reached the evaluator');
+  assert.ok(REPL.lineCapacity >= definition.length);
+});
+
+await check('the same program paints the same screen on two machines', async () => {
+  const first = makeRepl();
+  const second = makeRepl();
+  const program = ['(define (cube n) (* n n n))', '(cube 4)', '(display "done")'];
+
+  for (const line of program) {
+    await typeLine(first, line);
+    await typeLine(second, line);
+  }
+
+  assert.deepEqual(readRows(second.text), readRows(first.text), 'every row matches');
+  assert.equal(readRows(first.text).includes('64'), true);
+});
+
+await check('a resize keeps the session and its scrollback', async () => {
+  const repl = makeRepl();
+  await typeLine(repl, '(define (half n) (/ n 2))');
+  const before = readRow(repl.text, 0);
+
+  repl.text.layout(pageOf(900, 320));
+  assert.equal(repl.text.rows, 26, 'the grid grew');
+  assert.equal(readRow(repl.text, 0), before, 'the console kept what it had instead of replaying a boot');
+
+  // The console ends its editor on a grid change and answers it with no line. The
+  // next tick says so and asks again, and the one after that opens a fresh
+  // editor: one prompt, not two, at the caret the console kept.
+  await Promise.resolve();
+  repl.machine.tick();
+  assert.equal(readRow(repl.text, 2), PROMPT, 'the prompt was rewritten, not doubled');
+  repl.machine.tick();
+  assert.equal(repl.text.inputActive, true, 'and the editor opened again');
+
+  await typeLine(repl, '(half 18)');
+  const rows = readRows(repl.text);
+  const call = rowWith(repl.text, `${REPL.prompt}(half 18)`);
+  assert.equal(rows[call + 1], '9', 'the definition made before the resize is still in scope');
+  assert.equal(repl.machine.status, 'running');
+});
+
+await check('read_line at the caret opens the editor where the console left it', async () => {
+  const { text } = makeConsole();
+  const machine = new Machine({ terminal: text, kernel: REPL_KERNEL });
+  machine.boot();
+  text.print('line one\nline two\n');
+
+  assert.equal(
+    machine.host.syscall(SYSCALL.read_line, 0x2000, 32, CARET_ORIGIN),
+    0,
+    'nothing is complete yet',
+  );
+  assert.equal(text.inputActive, true);
+  assert.equal(text.row, 3, 'the editor opened on the row the console was left on');
+  assert.equal(text.column, 0);
+});
+
+await check('the buffers the REPL stages sit inside linear memory', () => {
+  const { machine } = makeRepl();
+  const end = REPL.bufferBase + REPL.lineCapacity + REPL.outputCapacity;
+
+  assert.ok(machine.memory.byteLength >= end, 'boot grew memory to hold the line and the output');
+  assert.equal(REPL.lineCapacity, 256, 'a Lisp definition needs more than a DOS command');
+});
+
+report();

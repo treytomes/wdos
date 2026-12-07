@@ -28,8 +28,26 @@ import { READ_LINE, SYSCALL } from './abi.js';
  * @property {boolean} canInput whether a line editor can open
  * @property {number} column caret column; setting it places the editor
  * @property {number} row caret row; setting it places the editor
+ * @property {number} [cols] columns in the grid, when the console reports them
+ * @property {number} [rows] rows in the grid, when the console reports them
  * @property {(options?: { prompt?: string }) => Promise<string | null>} input read one line at the caret
  */
+
+/**
+ * Whether the line editor can open at the caret.
+ *
+ * A prompt printed at the very last cell leaves no room for the caret, so the
+ * editor would have nowhere to start. Only a console that reports its grid can
+ * say; one that does not is taken at its word.
+ *
+ * @param {LineConsole} console the console the editor would open on
+ * @returns {boolean} whether there is a cell to open on
+ */
+function hasRoomAtCaret(console) {
+  const { cols, rows } = console;
+  if (typeof cols !== 'number' || typeof rows !== 'number') return true;
+  return (rows - console.row) * cols - console.column >= 1;
+}
 
 /**
  * The screen the core presents through: a grid the kernel paints into its own
@@ -164,7 +182,8 @@ export class Host {
    *
    * @param {number} buffer byte offset the line is written at
    * @param {number} capacity how many bytes fit there; a longer line is cut
-   * @param {number} origin packed caret cell: column in the low 16 bits, row in the high
+   * @param {number} origin packed caret cell: column in the low 16 bits, row in the high, or
+   *   `CARET_ORIGIN` for wherever the console's caret already is
    * @returns {number} a positive byte count for a line, `READ_LINE.waiting` while
    *   nothing is complete, `READ_LINE.unavailable` without a line editor, or
    *   `READ_LINE.empty` for a cancelled or zero-length line
@@ -182,11 +201,21 @@ export class Host {
     if (this._read === null) {
       this._memory.readU8(buffer);
       this._memory.readU8(buffer + size - 1);
+
+      if (origin < 0) {
+        // The console's own caret, which is where a kernel that only prints has
+        // left its prompt. A caret with no cell after it cannot open an editor:
+        // answer "not yet" and let the next poll try again, so a very narrow
+        // grid degrades instead of throwing.
+        if (!hasRoomAtCaret(console)) return READ_LINE.waiting;
+      } else {
+        console.column = origin & 0xffff;
+        console.row = (origin >>> 16) & 0xffff;
+      }
+
       /** @type {{ buffer: number, capacity: number, line: string | null | undefined }} */
       const read = { buffer, capacity: size, line: undefined };
       this._read = read;
-      console.column = origin & 0xffff;
-      console.row = (origin >>> 16) & 0xffff;
       console.input().then((line) => {
         read.line = line;
       });

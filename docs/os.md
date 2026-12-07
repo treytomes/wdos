@@ -89,6 +89,11 @@ compiled kernel imports this one function.
   headless terminal, so stop asking and carry on without input), `-2` the line was
   cancelled or came back empty. A kernel that gets `0` paints nothing: presenting
   its plane would erase the caret and the echoed line the editor is drawing.
+  A kernel that only prints passes `CARET_ORIGIN` (`-1`) instead of a cell, and
+  the editor opens where the console's caret already is: `write_cells` owns the
+  caret, so such a kernel never learns — or needs — the grid. A caret with no
+  cell after it (a prompt that filled the last row of a very narrow grid) answers
+  `0`, and the next poll tries again once the grid has room.
 - `write_cells` prints `length` cells at the console's caret — the same CP437
   encoding `read_line` hands back, so a program's output lands where its prompt
   is and reads back exactly what was written. Nothing is decoded: a cell byte is

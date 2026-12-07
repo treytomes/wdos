@@ -30,7 +30,7 @@ const SYSCALL_WRITE_CELLS: i32 = 7;
 const READ_LINE_UNAVAILABLE: i32 = -1;
 
 /// Bytes reserved for the typed line, after the planes.
-const LINE_CAPACITY: u32 = 128;
+const LINE_CAPACITY: u32 = 256;
 
 /// Bytes reserved for one line of shell output, after the typed line.
 const OUTPUT_CAPACITY: u32 = 128;

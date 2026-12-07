@@ -54,7 +54,7 @@ CI (`.github/workflows/pages.yml`) enforces this sequence:
 - **Atlas is generated, not committed.** The atlas PNG and JSON are derived from `assets/fonts/oem437_12.png`. `npm run atlas -- --check` will fail if they drift. Run `npm run atlas` to regenerate.
 - **WASM kernel is committed.** The `assets/wasm/wdos-kernel.wasm` file is checked in. Rebuilding requires `cargo` and the wasm target — run `npm run wasm` only when the kernel source changes.
 - **Frame budget is 16 ms.** The display loop warns once per second when a paint exceeds it (configurable via `frameBudget` option in `createDisplaySystem()`).
-- **`npm run paces` exits non-zero on any failure.** The 12 pacing modules run sequentially and stop at the first failure.
+- **`npm run paces` exits non-zero on any failure.** The 13 pacing modules run sequentially and stop at the first failure.
 - **`npm run site` depends on atlas + paces passing.** The CI workflow runs them in order and will fail if earlier steps fail.
 - **No `npm test` alias.** Pacing checks are invoked via `npm run paces`. There is no other test runner.
 - **`tsc --noEmit` checks all of `src/` and `tools/`** (`include` is `src/**/*.js`, `tools/**/*.mjs`, `tools/**/*.js`, with `checkJs`, `strict` and `noUncheckedIndexedAccess`).

@@ -122,24 +122,42 @@ with the most product risk.
 
 ### A1. The reader, the evaluator and a REPL
 
-- [ ] `src/lisp/` — a pure reader, evaluator and printer with no DOM, no
+- [x] `src/lisp/` — a pure reader, evaluator and printer with no DOM, no
       `src/display/` and no browser globals, so a pace drives it directly:
       symbols, integers, strings, `quote` with `'` sugar, `;` comments, lists,
       `define`, `lambda`, `if`, `let`, `begin`, `cons`, `car`, `cdr`, `null?`,
       `eq?`, integer arithmetic, comparison, `display` and `newline`.
-- [ ] A kernel image (`boot`/`tick`) over `read_line` and `write_cells`, built the
+- [x] A kernel image (`boot`/`tick`) over `read_line` and `write_cells`, built the
       way `src/core/sanity.js` is: print a prompt, poll a line, evaluate, print
       the value, ask again. It owns no text plane — every line that should
       persist goes through `write_cells`, so the console keeps the scrollback and
       the caret, as the shell already does.
-- [ ] A failed evaluation prints an error value and the prompt returns. Nothing
+- [x] A failed evaluation prints an error value and the prompt returns. Nothing
       halts the machine, and no line can be lost by typing it wrong.
-- [ ] `tools/paces-lisp.mjs`: reader round-trips, every special form, closures
+- [x] `tools/paces-lisp.mjs`: reader round-trips, every special form, closures
       capturing their environment, `define` visible to the next line, an error
       leaving the REPL alive, and the same program painting the same screen
       through the console.
-- [ ] Bump the kernel's line capacity (128 bytes today) to 256: a Lisp definition
+- [x] Bump the kernel's line capacity (128 bytes today) to 256: a Lisp definition
       is longer than a DOS command, and there is no 80-column reason to cut it.
+
+Built by porting the Lisp environment in `~/projects/lexicon`
+(`src/lib/lisp/`) instead of writing a third one: the value types, reader,
+evaluator, special forms and primitives come across as they were, minus its
+turtle graphics, and `LispSession` becomes `src/lisp/session.js`. Two things are
+wdos's own rather than the port's:
+
+- **The evaluation clock is injected.** Lexicon read `Date.now()`; a session here
+  takes the clock, so a pace can run a form out of time budget without waiting.
+- **The REPL reads at the caret (`CARET_ORIGIN`).** A kernel that only prints has
+  no cell to name, and the console owns the caret, so `read_line` grew an
+  additive `-1` origin meaning "wherever the caret is". That keeps the REPL out
+  of the grid entirely: it never calls `consoleSize`, and a resize is a caret
+  clamp rather than a re-layout.
+
+The REPL is not yet the page's boot kernel: `public/app.js` still boots the sanity
+kernel, and making Lisp the boot language is the step that retires the sanity run
+from the boot path (C2).
 
 ### A2. File primitives over ABI v5
 

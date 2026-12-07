@@ -157,6 +157,42 @@ way — a plane and a present call each — but the text plane is the one the pr
 needs, and it is the one that proves per-cell color with the fewest moving
 parts.
 
+## The second program: Lisp at the prompt
+
+`REPL_KERNEL` in `src/core/repl.js` is the same two entry points with a different
+language behind them: it prints a prompt, polls a line, evaluates it, prints what
+the program displayed and the value it produced, and asks again. There is no
+step table and no plane. Every line goes through `write_cells` at the console's
+caret, which is the shell's output path already — so the console keeps the
+scrollback, the wrapping and the decision about when to scroll, and the kernel
+holds only two buffers in linear memory: the typed line and one line of output.
+
+The interpreter is `src/lisp/`: a reader, an evaluator with lexical scope and
+proper closures, the classic special forms, and the primitives a shell will
+need (`cons`, `car`, string and list procedures, `display`, `newline`). It is a
+port of the Lisp environment in `~/projects/lexicon`, with its turtle graphics
+left behind and its clock injected so a pace can drive time; nothing in it knows
+what a console is, which is why `tools/paces-lisp.mjs` can check the language
+without booting a machine.
+
+The REPL never asks for the grid. It passes `CARET_ORIGIN` to `read_line`, so the
+editor opens wherever the console's caret is, which makes a resize free: the
+console clamps its caret, and the next prompt is printed there. The console does
+end an editor it was holding when the grid changes, and the read then completes
+with no line; the REPL answers that by rewriting its prompt from column 0 instead
+of appending a second one, so a resize mid-line costs the typed line and never a
+second `> `.
+
+Failures are lines. A form that does not read, names something unbound, divides
+by zero or recurses too deep prints `error: …` and the prompt returns; a form
+that runs away is stopped by a step limit and, past that, a wall-clock budget
+(the console paints at 60 fps, so a form gets a quarter second). Nothing halts
+the machine, so a typo costs a line and not the session.
+
+The page still boots the sanity kernel: making the REPL the boot kernel is the
+step that retires `src/core/sanity.js` from the boot path (Track C), not this
+one. `createConsole({ text, kernel: REPL_KERNEL })` is all it takes to run it.
+
 ## Checks for this stage
 
 - `os core` drives all of it headless on a fake clock: a tick before the deadline
@@ -172,8 +208,14 @@ parts.
   its output goes through `write_cells` at the console's caret — the encoding
   `read_line` returns. The checks therefore read the rows the commands left
   behind, scrolled into place, instead of a frame the kernel repaints.
-- No new `any`, no suppression; `npm run typecheck` covers `src/core/` and the
-  paces like everything else.
+- `tools/paces-lisp.mjs` holds the language and the REPL: reader round-trips, a
+  failed read flagged incomplete, every special form, closures capturing their
+  environment, `define` visible to the next line, an error leaving the REPL
+  alive, a step and a time limit, a 195-byte definition arriving whole, the same
+  program painting the same screen on two machines, and a resize that keeps the
+  session, the scrollback and a single prompt.
+- No new `any`, no suppression; `npm run typecheck` covers `src/core/`, `src/lisp/`
+  and the paces like everything else.
 - The deployed page is watched once by eye, because "slow enough to watch" is the
   one property a headless check cannot assert: `public/app.js` boots the compiled
   kernel into the console and ticks it once per animation frame.

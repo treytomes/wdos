@@ -28,7 +28,7 @@ export const INITIAL_PAGES = 16;
  * - `consoleSize()`  the grid, columns in the low 16 bits, rows in the high.
  * - `present(chars, attrs)` copy the kernel's text planes onto the screen.
  * - `read_line(buffer, capacity, origin)` a typed line, polled; see the return
- *   codes below.
+ *   codes below, and `CARET_ORIGIN` for a kernel that only prints.
  * - `write_cells(buffer, length)` print CP437 cells at the console's caret, the
  *   same encoding `read_line` hands back.
  */
@@ -42,6 +42,17 @@ export const SYSCALL = Object.freeze({
   read_line: 6,
   write_cells: 7,
 });
+
+/**
+ * The `origin` a kernel passes to `read_line` when it wants the console's line
+ * editor at the caret the console already keeps.
+ *
+ * A kernel that paints a plane names the cell its prompt sits in. A kernel that
+ * only prints through `write_cells` never learns where the caret landed — the
+ * console owns it, as the design says it should — so a negative origin says "here,
+ * wherever here is". It is additive: a kernel that passes a cell is unaffected.
+ */
+export const CARET_ORIGIN = -1;
 
 /**
  * What `read_line` answers. A number above zero is a line and its length, so

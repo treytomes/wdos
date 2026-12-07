@@ -28,7 +28,7 @@ export const SANITY = Object.freeze({
   /** Where the characters plane starts; the attributes plane follows it. */
   planeBase: 0x2000,
   /** Bytes reserved for the line `read_line` writes after the planes. */
-  lineCapacity: 128,
+  lineCapacity: 256,
   /** Bytes reserved for one line of shell output, after the typed line. */
   outputCapacity: 128,
   /** Characters the current path may take, so the prompt always fits a row. */
