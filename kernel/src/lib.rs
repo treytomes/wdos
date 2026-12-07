@@ -22,6 +22,7 @@
 
 #![no_std]
 
+pub mod eval;
 mod memory;
 pub mod reader;
 

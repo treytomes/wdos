@@ -49,12 +49,41 @@ CI (`.github/workflows/ci.yml`) enforces this sequence:
 
 **Never run `npm run site` before `npm run atlas`.** The site assembly references the atlas PNG/JSON.
 
+### When CI stops running on push
+
+Once, for about an hour, every push to `main` created **no** `github-actions` check
+suite while `workflow_dispatch` ran fine — and pushes to a probe branch, a
+brand-new minimal `on: push` workflow and an API-made commit were all dropped the
+same way. It was not the YAML, the `branches:` filter or the workflow being
+disabled: the repo's push event stopped creating workflow runs, and a run from
+before the outage was stuck in `queued` with zero jobs and refused both `cancel`
+and `force-cancel` (`Cannot cancel a workflow re-run that has not yet queued`).
+
+Recognise it by comparing check suites on the pushed commit — `gh api
+repos/treytomes/wdos/commits/<sha>/check-suites` shows other apps' suites but no
+`github-actions` one — and by `gh api "repos/treytomes/wdos/actions/runs?head_sha=<sha>"`
+answering `0`. **A working `workflow_dispatch` alongside a silent push trigger is
+the symptom, not the remedy**: do not "fix" it by adding `schedule:` or
+`workflow_dispatch` as the way CI starts.
+
+What cleared it, in one pass: give the workflow a **fresh registration** (rename
+the file, e.g. `pages.yml` → `ci.yml`), **scope `concurrency.group` to the ref**
+(`pages-${{ github.ref }}`) so one wedged run cannot hold a group every push
+needs, and **toggle Actions** off and on for the repo
+(`PUT /actions/permissions {enabled:false}` then `{enabled:true}`) so GitHub
+re-provisions its event hooks. The first push after the toggle was still
+dropped; the next one was not. Verify with `gh api
+"repos/treytomes/wdos/actions/runs?head_sha=<full sha>"`: a `push`-event run must
+appear **without** a dispatch. GitHub keeps listing the deleted workflow file as
+an inactive entry afterwards; that is cosmetic and it no longer runs.
+
 ## Quirks & Gotchas
 
 - **Atlas is generated, not committed.** The atlas PNG and JSON are derived from `assets/fonts/oem437_12.png`. `npm run atlas -- --check` will fail if they drift. Run `npm run atlas` to regenerate.
 - **WASM kernel is committed.** The `assets/wasm/wdos-kernel.wasm` file is checked in. Rebuilding requires `cargo` and the wasm target — run `npm run wasm` only when the kernel source changes.
 - **Frame budget is 16 ms.** The display loop warns once per second when a paint exceeds it (configurable via `frameBudget` option in `createDisplaySystem()`).
 - **`npm run paces` exits non-zero on any failure.** The 13 pacing modules run sequentially and stop at the first failure.
+- **A silent push trigger is a repo-side outage, not a YAML bug.** See "When CI stops running on push" above before editing `.github/workflows/`.
 - **`npm run site` depends on atlas + paces passing.** The CI workflow runs them in order and will fail if earlier steps fail.
 - **No `npm test` alias.** Pacing checks are invoked via `npm run paces`. There is no other test runner.
 - **`tsc --noEmit` checks all of `src/` and `tools/`** (`include` is `src/**/*.js`, `tools/**/*.mjs`, `tools/**/*.js`, with `checkJs`, `strict` and `noUncheckedIndexedAccess`).

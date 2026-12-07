@@ -198,7 +198,18 @@ is a string comparison: fifteen sources — atoms, lists, quote sugar, character
 strings with escapes, a comment — read the same on both sides, and the errors
 the reader can answer (an unclosed list or string, an unknown character name)
 are codes, never traps. What is not ported yet — reals, brackets, quasiquote,
-dotted pairs, the evaluator — answers an error until it lands.
+dotted pairs — answers an error until it lands.
+
+Then the evaluator, in `kernel/src/eval.rs`: special forms, closures over a
+linked chain of frames, primitives bound by name in a root frame, and a
+`wdos_eval` that prints each form's value. The same pace compares 51 programs
+against `src/lisp/evaluator.js` — arithmetic, comparison, `let`/`let*`, `if`,
+`cond`, recursion (a factorial, a captured adder), lists and the predicates —
+and every value matches, procedures included. Errors are codes where the
+JavaScript one throws, and for a runaway form the kernel is the better of the
+two: it answers an error where JavaScript exhausts its native stack. Reals,
+`quasiquote`, `do`, `guard`, named `let` and the string primitives still answer
+an error until they land.
 
 ## The site and the installed app
 

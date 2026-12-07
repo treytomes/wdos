@@ -335,15 +335,28 @@ change.
       `wdos_parse` beside `wdos_in`/`wdos_out`, so a host asks it the same way it
       makes every other call. Values are slots and text is one arena, both
       `static` below `MAP_BASE` so they cannot land on the planes.
-- [ ] The evaluator, against the same syscalls, in its own module of the crate,
-      with the REPL printing its values and errors.
+- [x] The evaluator, against the same syscalls, in its own module of the crate:
+      `kernel/src/eval.rs` runs the special forms (`quote`, `if`, `define`,
+      `set!`, `lambda`, `let`, `let*`, `begin`, `and`, `or`, `when`, `unless`,
+      `cond`) and a core of primitives over flat frame and binding tables, and
+      `wdos_eval` prints each form's value.
+- [ ] The rest of the language, where the port answers an error today: reals (so
+      `/` is the exact quotient or an error), `quasiquote`, `do`, `guard`, named
+      `let`, and the string and character primitives. Forms are capped at 16
+      elements and calls at 24 deep, sized to the kernel's 64 KiB shadow stack.
 - [x] No panics in what is ported: no `unwrap`, every slice bounds-checked,
       recursion capped at a fixed depth, integer overflow a read error. The
       evaluator keeps that rule when it lands: a trapping `#[panic_handler]` is
       right for a bug and fatal for a person typing.
-- [x] Paces drive a program through both readers (`tools/paces-lisp.mjs`, group
-      `lisp port`) and compare the printed forms, including the errors; the full
-      parity run and retiring the JS parity wait for the evaluator.
+- [x] Paces drive a program through both readers and both evaluators
+      (`tools/paces-lisp.mjs`, group `lisp port`): fifteen sources read to the
+      same text, 51 programs evaluate to the same printed values, procedures
+      print the same way, and every error is a code. A runaway form is the one
+      divergence, and the kernel is right: it answers a code where JavaScript
+      runs out of native stack.
+- [ ] The compiled shell runs the ported evaluator instead of the JavaScript
+      prototype at the prompt, its screens match step for step, and the JS parity
+      is retired.
 
 ---
 

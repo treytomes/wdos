@@ -27,6 +27,7 @@ import {
   STANDARD_LIBRARY,
   repr,
 } from '../src/lisp/index.js';
+import { createBaseEnv, createCtx, evaluate } from '../src/lisp/evaluator.js';
 import { read } from '../src/lisp/reader.js';
 import { CARET_ORIGIN, Machine, SYSCALL } from '../src/os/index.js';
 import { ATLAS, check, group, pageOf, report } from './paces-fixtures.mjs';
@@ -819,7 +820,7 @@ const ported = WebAssembly.instantiate(readFileSync(new URL('../assets/wasm/wdos
   env: { syscall: () => 0 },
 }).then(
   (/** @type {{ instance: WebAssembly.Instance }} */ { instance }) =>
-    /** @type {{ memory: WebAssembly.Memory, wdos_in: () => number, wdos_out: () => number, wdos_parse: (length: number) => number }} */ (
+    /** @type {{ memory: WebAssembly.Memory, wdos_in: () => number, wdos_out: () => number, wdos_parse: (length: number) => number, wdos_eval: (length: number) => number }} */ (
       instance.exports
     ),
 );
@@ -867,11 +868,144 @@ await check('the compiled reader prints the same forms as the JavaScript one', a
   }
 });
 
+/**
+ * Evaluate a source string with the compiled evaluator and answer what it
+ * printed for each form.
+ *
+ * @param {string} source the text to read and evaluate
+ * @returns {Promise<string>} the printed values, space-separated, or `error -N`
+ */
+async function portedEval(source) {
+  const kernel = await ported;
+  const data = new TextEncoder().encode(source);
+  const memory = new Uint8Array(kernel.memory.buffer);
+  memory.set(data, kernel.wdos_in());
+
+  const length = kernel.wdos_eval(data.length);
+  if (length < 0) return `error ${length}`;
+  const at = kernel.wdos_out();
+  return new TextDecoder().decode(memory.subarray(at, at + length));
+}
+
+/**
+ * Evaluate a source string the way a session does: one scope for every form, in
+ * order, answering each form's printed value.
+ *
+ * @param {string} source the text to read and evaluate
+ * @param {number} [stepLimit] how many steps a form may take
+ * @returns {string} the printed values, space-separated
+ */
+function javascriptEval(source, stepLimit) {
+  const env = createBaseEnv();
+  const ctx = createCtx(stepLimit === undefined ? {} : { stepLimit });
+  return read(source)
+    .map((form) => repr(evaluate(form, env, ctx)))
+    .join(' ');
+}
+
 await check('the compiled reader answers errors instead of trapping', async () => {
   assert.equal(await portedRead('(a b'), 'error -1', 'an unclosed list');
   assert.equal(await portedRead('"abc'), 'error -1', 'an unclosed string');
-  assert.equal(await portedRead('#\\nope'), 'error -1', 'an unknown character name');
+      assert.equal(await portedRead('#\\nope'), 'error -1', 'an unknown character name');
   assert.equal(await portedRead(''), '', 'nothing reads as nothing');
+});
+
+await check('the compiled evaluator answers the same values as the JavaScript one', async () => {
+  const programs = [
+    '42',
+    "'x",
+    '#t',
+    '#\\a',
+    '"hi"',
+    "'()",
+    '(+ 1 2 3)',
+    '(- 10 3 2)',
+    '(* 3 4 5)',
+    '(/ 8 2)',
+    '(quotient 17 5)',
+    '(remainder 17 5)',
+    '(modulo -7 3)',
+    '(= 1 1)',
+    '(< 1 2 3)',
+    "(if (< 1 2) 'yes 'no)",
+    "(if (< 2 1) 'yes 'no)",
+    '(begin 1 2 3)',
+    '(and 1 2 3)',
+    '(and 1 #f 3)',
+    '(or #f 7)',
+    '(let ((a 2) (b 3)) (+ a b))',
+    '(let* ((a 2) (b (* a 3))) b)',
+    '(define (square x) (* x x)) (square 7)',
+    '(define (fact n) (if (= n 0) 1 (* n (fact (- n 1))))) (fact 6)',
+    '((lambda (x) (+ x 1)) 41)',
+    '(define (adder n) (lambda (x) (+ x n))) (define add5 (adder 5)) (add5 37)',
+    '(cons 1 (list 2 3))',
+    "(car (list 'a 'b))",
+    '(cdr (list 1 2 3))',
+    '(length (list 1 2 3 4))',
+    '(reverse (list 1 2 3))',
+    '(append (list 1) (list 2 3))',
+    "(list-ref (list 'a 'b 'c) 1)",
+    "(null? '())",
+    '(null? (list 1))',
+    "(eq? 'a 'a)",
+    '(equal? (list 1 2) (list 1 2))',
+    '(define x 1) (set! x 5) x',
+    '(when (< 1 2) 10 20)',
+    '(unless (< 1 2) 20)',
+    "(cond ((= 1 2) 'a) (else 'b))",
+    '(zero? 0)',
+    '(even? 4)',
+    '(odd? 3)',
+    '(abs -5)',
+    '(min 3 1 2)',
+    '(max 3 1 2)',
+    '(not #f)',
+    "(if '() 'empty 'no)",
+    '((lambda (f) (f 2)) (lambda (n) (* n n)))',
+    '(let ((f (lambda (n) (* n 2)))) (f 21))',
+  ];
+
+  for (const program of programs) {
+    const expected = javascriptEval(program);
+    assert.equal(await portedEval(program), expected, `evaluating ${JSON.stringify(program)}`);
+  }
+});
+
+await check('a procedure prints the way the JavaScript printer prints one', async () => {
+  assert.equal(await portedEval('(lambda (x) x)'), '#<procedure lambda>');
+  assert.equal(await portedEval('(define (double n) (* n 2)) double'), '() #<procedure double>');
+  assert.equal(javascriptEval('(lambda (x) x)'), '#<procedure lambda>');
+  assert.equal(javascriptEval('(define (double n) (* n 2)) double'), '() #<procedure double>');
+});
+
+await check('the compiled evaluator answers errors as codes instead of trapping', async () => {
+  const programs = [
+    '(car (list))',
+    '(undefined-name)',
+    '(+ 1 "a")',
+    '(1 2)',
+    '(/ 1 0)',
+    '(quotient 1 0)',
+    '(list-ref (list 1) 4)',
+    '(if)',
+  ];
+
+  for (const program of programs) {
+    assert.match(await portedEval(program), /^error -[12]$/u, `evaluating ${JSON.stringify(program)}`);
+    assert.throws(
+      () => javascriptEval(program, 20_000),
+      LispError,
+      `the JavaScript evaluator rejects ${JSON.stringify(program)} too`,
+    );
+  }
+
+  // A runaway form is the one place the two diverge, and the compiled one is the
+  // better: JavaScript runs out of native stack (a RangeError no `guard` can
+  // catch), where the evaluator in the kernel answers its own error code.
+  const runaway = '(define (loop) (loop)) (loop)';
+  assert.match(await portedEval(runaway), /^error -[12]$/u, 'a runaway form is an error');
+  assert.throws(() => javascriptEval(runaway), RangeError, 'JavaScript overflows its stack instead');
 });
 
 report();

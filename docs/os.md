@@ -193,9 +193,9 @@ repaints what it had already painted and finishes with the steps it had left, an
 `src/core/repl.js` goes further and never asks for the grid at all, so a resize
 costs it nothing but a caret clamp.
 
-### The Lisp port, starting with the reader
+### The Lisp port: the reader, then the evaluator
 
-`kernel/src/reader.rs` is the first slice of Track C3: the Lisp reader and
+`kernel/src/reader.rs` is where Track C3 started: the Lisp reader and
 printer from `src/lisp/` written the way the kernel has to be written — `no_std`,
 no allocation, no panics. Values live in a flat table of slots and text in one
 byte arena, both `static`, and every access goes through `addr_of!`/`addr_of_mut!`
@@ -208,6 +208,26 @@ numbers and its own memory. `wdos_in()` and `wdos_out()` name the buffers, and
 representation `repr()` in `src/lisp/values.js` produces, answering the byte
 count or a negative code. That is what makes a parity check a string comparison:
 `tools/paces-lisp.mjs` hands both readers the same source and compares the text.
+
+`kernel/src/eval.rs` takes the next step: it evaluates the forms that reader
+produced. A frame is a linked chain of frames, each holding a linked chain of
+bindings, all in two flat `static` tables; a closure is a slot that carries its
+parameter list, its body, the frame it was made in and its name; the primitives
+are integers, bound by name in a root frame. A `let` and a closure call each make
+one frame, `set!` walks the chain to the binding it changes, and `equal?`
+compares structure to a fixed depth. `wdos_eval` reads the source, evaluates every
+form in the root frame and prints each value, so the same pace can compare 51
+programs — recursion, closures, `let*`, `cond`, lists — value for value against
+`src/lisp/evaluator.js`.
+
+The port is honest about what it does not do yet, and answers an error rather
+than a guess: no reals (so `/` is the exact quotient or an error), no
+`quasiquote`, `do`, `guard` or named `let`, and no string or character
+primitives. Forms are capped at sixteen elements and calls at twenty-four deep,
+sized to the 64 KiB shadow stack the crate's `.cargo/config.toml` pins below the
+data segment. A runaway form is where the two evaluators part company in the
+kernel's favour: JavaScript runs out of native stack with a `RangeError` nothing
+can catch, where the kernel answers its own error code — the pace asserts both.
 
 ## The same program, compiled
 
