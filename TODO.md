@@ -36,20 +36,34 @@ These hold for the work that remains; the reasoning is in
   caret the console keeps; it does not paint the screen itself.
 - **One ABI, two kernels.** Anything the JavaScript kernel can do, the compiled
   one does too, and a pace compares their screens.
+- **One root, `/`.** No drive letters and no volumes the shell has to track: a
+  single absolute namespace with mounts hanging off it, `/dev` for devices, and
+  everything path-shaped resolved the Unix way. The reasoning is in
+  [docs/fs.md](docs/fs.md).
 
-## Next: the filesystem behind the prompt
+## Next: one root, `/`
 
-- [ ] A directory tree in the machine's memory that `CD` and `DIR` walk for real:
-      paths parsed and normalized, a current directory that survives commands, and
-      `DIR` listing names, sizes and dates instead of `(no files)`.
+[docs/fs.md](docs/fs.md) settles the shape: nodes, a mount table, path
+resolution, `/dev`, and OPFS as the writable provider behind a polled ABI.
+
+- [ ] Path parsing and normalization: absolute and relative paths, `.` and `..`
+      (clamped at the root), component and length errors — and a pace that drives
+      a normalization table rather than one example.
+- [ ] The mount table with a memory provider, so `CD` and `DIR` walk a real tree
+      and `DIR` lists names, sizes and dates instead of `(no files)`.
+- [ ] `/dev`: `console`, `tty`, `null` (and `random` later) as devices the VFS
+      enumerates, so `CD /dev` and `DIR /dev` are real before anything is stored.
 - [ ] Files as byte ranges with the DOS attributes that matter here (directory,
-      read-only, hidden), plus the commands that read and write them.
-- [ ] Drives and volumes: at least `C:` as a mounted volume, with the prompt
-      following the current drive.
-- [ ] ABI v5: the calls a filesystem needs — open, read, write, close, seek, and a
-      directory scan — documented in `docs/os.md` alongside v1–v4.
-- [ ] Paces for all of it: path parsing, listing, reading back what was written,
-      and the same behavior from the compiled kernel.
+      read-only, hidden), plus the commands that read and write them — `TYPE`,
+      `DEL`, and copying between paths.
+- [ ] ABI v5: `open`, `close`, `read`, `write`, `seek`, `scan`, with the pending
+      convention (`-1` and call again) documented in `docs/os.md` alongside v1–v4.
+- [ ] The OPFS provider behind `/home`: the tree on the main thread, sync access
+      handles in a dedicated worker, Web Locks for the per-file lock, and
+      `estimate()`/`persist()` surfaced rather than assumed.
+- [ ] Paces for all of it: path tables, the VFS over the memory provider, the
+      devices, reading back what was written, and the same behavior from the
+      compiled kernel.
 
 ## Next: the first program
 
