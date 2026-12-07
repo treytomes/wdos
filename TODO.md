@@ -395,11 +395,24 @@ compiler is involved.
       and an empty Enter, the kernel's echo and next prompt, and JS-versus-compiled
       parity after a line.
 
-Next: the shell — a command table behind the prompt, starting with `CD` and `DIR`,
-and the syscall a program uses to write to the same prompt.
+- [x] ABI v4: `write_cells(buffer, length)` prints `length` CP437 cells at the
+      console's caret — the same encoding `read_line` returns — so a program writes
+      to the prompt the console owns, and the console keeps the caret and scrolls.
+- [x] The shell behind the prompt: a command table (`CD`, `DIR`). `CD` tracks a
+      virtual path (`CD` alone prints it, `..` lifts a level, `\` roots, a name is
+      uppercased), `DIR` prints a header and `(no files)`, and anything else answers
+      `Bad command or file name`. Output goes through `write_cells`, so the console
+      scrolls like a DOS one instead of the kernel repainting its plane.
+- [x] `os shell` paces: `write_cells` with cells, a zero length and an out-of-bounds
+      buffer, `CD` moving the prompt and printing the path with no argument, `..`
+      and the root, `DIR` following the prompt, an unknown command, a mixed-case
+      command, an empty line, and JS-versus-compiled parity after four commands.
+
+Next: the filesystem behind the prompt — a directory tree `CD` and `DIR` can walk
+for real, and the first program the shell loads from it.
 
 ## Out of scope for now
 
-Sound, keyboard/mouse/gamepad input beyond text input, and disk images. The shell
-and the filesystem come next; the display layer, the boot path and the core's first
-devices are covered by `npm run paces`.
+Sound, keyboard/mouse/gamepad input beyond text input, and disk images. The
+filesystem comes next; the display layer, the boot path, the shell and the core's
+first devices are covered by `npm run paces`.
