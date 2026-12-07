@@ -251,23 +251,30 @@ and the two commands that prove them.
 
 ### B3. `cd` and `dir` — the last DOS-shaped code
 
-- [ ] `cd` resolves through the VFS and preserves case. Both kernels uppercase
-      every component today (`args.toUpperCase()` in `src/core/sanity.js`,
-      `to_ascii_uppercase` in `kernel/src/lib.rs`) while the VFS is
-      case-sensitive: wiring the command in as written makes `cd /home/trey` look
-      for `/HOME/TREY` and answer `-2`. This is a bug fix, not a feature.
-- [ ] The prompt drops the drive letter: `/dev>` in `/dev`, `/>` at `/`. `cd` with
-      no argument prints `/dev`; `dir` lists names from `scan` and stops printing
-      ` Directory of C:\…` and `(no files)`.
-- [ ] `cd ..` at `/` stays at `/`; a missing name prints the errno. `Bad command
-      or file name` survives only until the REPL takes the prompt.
-- [ ] A small grid degrades as it does now: a path too long for the prompt row is
-      cut, not wrapped.
-- [ ] Both kernels are rebuilt (`npm run wasm`) and the parity pace still compares
+- [x] `cd` resolves through the VFS and preserves case. The uppercase habit is
+      gone from both kernels (`args.toUpperCase()` in `src/core/sanity.js`,
+      `to_ascii_uppercase` in `kernel/src/lib.rs`): a component is passed through
+      as typed, so `cd /home/trey` finds the directory the VFS actually has.
+- [x] The prompt drops the drive letter: `/dev>` in `/dev`, `/>` at `/`. `cd` with
+      no argument prints `/dev`; `dir` lists names from `scan` and no longer
+      prints ` Directory of C:\…` or `(no files)`.
+- [x] `cd` asks the filesystem and prints its errno: `cannot cd: -2` for a path
+      that is not there, `-3` for a file, `-7` for a path no buffer could hold.
+      `cd ..` at `/` stays at `/`. `Bad command or file name` survives only until
+      the REPL takes the prompt.
+- [x] A small grid degrades as it did: the prompt row is blanked and written
+      through `put`, whose bounds check cuts a path too long for it rather than
+      wrapping.
+- [x] Both kernels are rebuilt (`npm run wasm`) and the parity pace still compares
       them step for step. This is the last program written twice.
-- [ ] Paces: `cd /dev` then `dir` listing the devices, `cd` printing `/dev`,
-      `cd ..` back to `/`, a mixed-case directory name surviving `cd`, and `dir`
-      on an empty directory printing nothing and succeeding.
+- [x] The prompt a shell prints leaves the console's caret at the line's start, so
+      both kernels pass `CARET_ORIGIN` for the prompt they printed and a cell for
+      the one they drew in their plane — a path longer than `C:\` no longer makes
+      the echo overwrite the prompt.
+- [x] Paces: `cd dev` then `dir` listing the devices, `cd` printing `/dev`,
+      `cd /` and `cd ..` back to `/`, `/home/trey` surviving `cd` in its own case,
+      `dir` on an empty directory printing nothing and succeeding, and both errno
+      answers.
 
 ---
 

@@ -1,10 +1,10 @@
 # The filesystem
 
-The shell behind the prompt already has a current directory and a `dir` that
-answers `(no files)`, because there is nothing behind it. This document settles
-what goes behind it: one root, `/`, with directories, files and devices hanging
-off it, and a storage provider that can be the Origin Private File System in a
-browser or a plain object in a test.
+The shell behind the prompt has a current directory, and `cd` and `dir` walk it
+through the six file calls of ABI v5. This document settles what they stand on:
+one root, `/`, with directories, files and devices hanging off it, and a storage
+provider that can be the Origin Private File System in a browser or a plain
+object in a test.
 
 The direction is Unix rather than DOS. A single absolute namespace is smaller
 than drive letters and does the same job: `cd /dev`, `cd ..`, `dir /` are the same three operations everywhere, and a program that is handed `/bin/first`
@@ -209,8 +209,10 @@ The full sequence, its reasoning, and what each step is checked by live in
 2. The synthetic `/dev` provider, so `cd /dev` and `dir /dev` are real before
    anything is stored.
 3. ABI v5, synchronous at first, with the host's fd table and the six calls.
+   **Done.**
 4. `cd` and `dir` over the VFS, with case preserved and the drive letter gone.
    This is the last DOS-shaped code, not the first of a DOS file command set.
+   **Done.**
 5. The Lisp reader, evaluator and REPL, which need none of the above except the
    file primitives; `ls`, `cat`, `cp` and `rm` are Lisp, never
    `TYPE`/`DEL`/`COPY`.

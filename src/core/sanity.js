@@ -14,7 +14,8 @@
  * instead.
  */
 
-import { ABI_VERSION, READ_LINE, SYSCALL } from '../os/abi.js';
+import { OPEN, STATUS } from '../fs/status.js';
+import { ABI_VERSION, CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
 
 /** What the kernel reports about itself, and how its screen behaves. */
 export const SANITY = Object.freeze({
@@ -71,9 +72,12 @@ const FRAME_TOP = 4;
  * @property {number} attrs byte offset of the attributes plane
  * @property {number} line byte offset `read_line` writes the typed line at
  * @property {number} out byte offset shell output is staged at
- * @property {string} path the directory the prompt shows; `''` is the root
+ * @property {string} path the directory the prompt shows: `/` at the root,
+ *   `/dev` below it — absolute, and never folded to upper case
  * @property {number} step how many steps have run
  * @property {number} nextAt the machine time the next step is due
+ * @property {boolean} printed whether the prompt was printed at the console's
+ *   caret rather than drawn in the plane, so the line editor opens where it ended
  * @property {boolean} cursor whether the prompt's cursor is showing
  * @property {number} promptRow the cursor's row
  * @property {number} promptColumn the cursor's column
@@ -254,11 +258,13 @@ function stepPrompt(host, state) {
 }
 
 /**
- * Draw the prompt row: `C:\\>` and the block the kernel keeps while it waits.
+ * Draw the prompt row: the path, `>` and the block the kernel keeps while it
+ * waits.
  *
  * The step that ends the run paints this once, in its plane; from then on the
  * shell prints its own prompts through `write_cells`, at the console's caret.
- * The row is blanked first so the prompt is never drawn over old cells.
+ * The row is blanked first so the prompt is never drawn over old cells, and a
+ * path too wide for the row is cut by `put`'s bounds check, not wrapped.
  *
  * @param {import('../os/host.js').Host} host the machine's syscall surface
  * @param {SanityState} state the machine's screen
@@ -268,21 +274,30 @@ function drawPrompt(host, state) {
   for (let column = 0; column < state.cols; column += 1) {
     put(host, state, column, row, 0x20, ATTR.prompt);
   }
-  text(host, state, 0, row, 'C:\\>', ATTR.prompt);
-  put(host, state, 4, row, BLOCK, ATTR.cursor);
+
+  let column = 0;
+  for (const char of state.path) {
+    put(host, state, column, row, char.charCodeAt(0) & 0xff, ATTR.prompt);
+    column += 1;
+  }
+  put(host, state, column, row, 0x3e, ATTR.prompt);
+  column += 1;
+  put(host, state, column, row, BLOCK, ATTR.cursor);
 
   state.promptRow = row;
-  state.promptColumn = 4;
+  state.promptColumn = column;
+  state.printed = false;
 }
 
 /**
- * The prompt the shell prints: the drive, the current path and the caret.
+ * The prompt the shell prints: the current path and the caret. There is no drive
+ * letter any more — a path is a path, and `/dev>` is what the console shows.
  *
  * @param {SanityState} state the machine's screen
  * @returns {string} the prompt text, ending where the caret goes
  */
 function promptText(state) {
-  return `C:${state.path === '' ? '\\' : state.path}>`;
+  return `${state.path}>`;
 }
 
 /**
@@ -323,6 +338,7 @@ function output(host, state, value, newline = true) {
  */
 function printPrompt(host, state) {
   output(host, state, promptText(state), false);
+  state.printed = true;
 }
 
 /**
@@ -352,10 +368,78 @@ function runLine(host, state, length) {
 }
 
 /**
- * `CD`: with no argument print the current directory; otherwise walk the path
- * the argument names. There is no filesystem behind it yet, so any name is
- * accepted and only `.`, `..` and a leading `\` are interpreted; a path longer
- * than the kernel's buffer leaves the current one alone.
+ * Resolve a typed path against the current one: absolute when it starts with
+ * `/`, otherwise walked from the prompt's directory. `.` and `..` are
+ * interpreted here rather than by the filesystem, so the shell knows which
+ * directory it ends up in; nothing is folded to upper case, because the VFS is
+ * case-sensitive and `/home/trey` is not `/HOME/TREY`.
+ *
+ * @param {string} current the prompt's directory, absolute
+ * @param {string} args what was typed after `cd`
+ * @returns {string} the absolute path, `/` at the root
+ */
+function resolvePath(current, args) {
+  /** @type {string[]} */
+  const parts = args.startsWith('/') ? [] : current.split('/').filter((part) => part !== '');
+  for (const part of args.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  return parts.length === 0 ? '/' : `/${parts.join('/')}`;
+}
+
+/**
+ * Stage a path in the kernel's output buffer, NUL-terminated, where `open` wants
+ * it. The bytes are still there when the call returns: the host copies the path
+ * out of memory before it touches the filesystem.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {SanityState} state the machine's screen
+ * @param {string} path the path to stage
+ * @returns {boolean} false when the path will not fit the buffer
+ */
+function stagePath(host, state, path) {
+  if (path.length + 1 > SANITY.outputCapacity) return false;
+
+  let length = 0;
+  for (const char of path) {
+    host.memory.writeU8(state.out + length, char.charCodeAt(0) & 0xff);
+    length += 1;
+  }
+  host.memory.writeU8(state.out + length, 0);
+  return true;
+}
+
+/**
+ * Ask the filesystem what a path is: a directory answers its first entry to
+ * `scan`, a file answers `-3`, and a path that is not there answers `-2`. One
+ * call is both the existence check and the kind check.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {SanityState} state the machine's screen
+ * @param {string} path the absolute path to test
+ * @returns {number} zero for a directory, or a negative status
+ */
+function probeDirectory(host, state, path) {
+  if (path.length > SANITY.pathCapacity) return STATUS.invalid;
+  if (!stagePath(host, state, path)) return STATUS.invalid;
+
+  const fd = host.syscall(SYSCALL.open, state.out, OPEN.read);
+  if (fd < 0) return fd;
+
+  const status = host.syscall(SYSCALL.scan, fd, 0, state.out, 1);
+  host.syscall(SYSCALL.close, fd);
+  return status < 0 ? status : STATUS.ok;
+}
+
+/**
+ * `CD`: with no argument print the current directory; otherwise resolve the path
+ * through the VFS and move the prompt into it. A path the filesystem refuses
+ * prints its errno and leaves the prompt where it was.
  *
  * @param {import('../os/host.js').Host} host the machine's syscall surface
  * @param {SanityState} state the machine's screen
@@ -364,28 +448,24 @@ function runLine(host, state, length) {
  */
 function changeDirectory(host, state, args) {
   if (args === '') {
-    output(host, state, `C:${state.path === '' ? '\\' : state.path}`);
+    output(host, state, state.path);
     return;
   }
 
-  /** @type {string[]} */
-  const parts = args.startsWith('\\') || state.path === '' ? [] : state.path.slice(1).split('\\');
-  for (const part of args.toUpperCase().split('\\')) {
-    if (part === '' || part === '.') continue;
-    if (part === '..') {
-      parts.pop();
-      continue;
-    }
-    parts.push(part);
+  const path = resolvePath(state.path, args);
+  const status = probeDirectory(host, state, path);
+  if (status < 0) {
+    output(host, state, `cannot cd: ${status}`);
+    return;
   }
-
-  const path = parts.length === 0 ? '' : `\\${parts.join('\\')}`;
-  if (path.length <= SANITY.pathCapacity) state.path = path;
+  state.path = path;
 }
 
 /**
- * `DIR`: list the directory the prompt is in. There is no filesystem yet, so a
- * listing is the header and the one honest answer.
+ * `DIR`: list the names `scan` hands back for the directory the prompt is in,
+ * one per line, in the provider's order. `.` and `..` belong to the filesystem,
+ * not to a listing, so they are skipped; an empty directory prints nothing at
+ * all and is not an error.
  *
  * @param {import('../os/host.js').Host} host the machine's syscall surface
  * @param {SanityState} state the machine's screen
@@ -393,8 +473,21 @@ function changeDirectory(host, state, args) {
  * @returns {void}
  */
 function listDirectory(host, state, _args) {
-  output(host, state, ` Directory of C:${state.path === '' ? '\\' : state.path}`);
-  output(host, state, '(no files)');
+  if (!stagePath(host, state, state.path)) return;
+
+  const fd = host.syscall(SYSCALL.open, state.out, OPEN.read);
+  if (fd < 0) {
+    output(host, state, `cannot dir: ${fd}`);
+    return;
+  }
+
+  for (let index = 2; ; index += 1) {
+    const count = host.syscall(SYSCALL.scan, fd, index, state.out, SANITY.outputCapacity - 1);
+    if (count <= 0) break;
+    const name = String.fromCharCode(...host.memory.readBytes(state.out, count));
+    output(host, state, name);
+  }
+  host.syscall(SYSCALL.close, fd);
 }
 
 /**
@@ -448,10 +541,9 @@ function blink(host, state) {
  * @returns {number} 1 when something was painted, 0 while the machine waits
  */
 function readCommand(host, state) {
-  // A row with no cell after the prompt has nowhere to put a caret.
-  if (state.promptColumn + 1 >= state.cols) return blink(host, state);
-
-  const origin = state.promptColumn | (state.promptRow << 16);
+  // A prompt drawn in the plane knows its cell; one printed through `write_cells`
+  // left the caret right after it, which is where the line starts.
+  const origin = state.printed ? CARET_ORIGIN : state.promptColumn | (state.promptRow << 16);
   const count = host.syscall(SYSCALL.read_line, state.line, SANITY.lineCapacity, origin);
   if (count === READ_LINE.waiting) return 0;
   if (count === READ_LINE.unavailable) return blink(host, state);
@@ -494,12 +586,13 @@ export function boot(host) {
     attrs,
     line,
     out,
-    path: '',
+    path: '/',
     step: 0,
     nextAt: host.syscall(SYSCALL.timeMs) + SANITY.stepMs,
     cursor: true,
     promptRow: rows - 1,
-    promptColumn: 4,
+    promptColumn: 2,
+    printed: false,
     packed,
   };
   states.set(host, state);

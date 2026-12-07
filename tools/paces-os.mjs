@@ -83,6 +83,30 @@ function readRow(text, row) {
  *
  * @returns {TextDisplay} an 80x20 console
  */
+/**
+ * The filesystem the shell paces walk: devices, a mixed-case home and an empty
+ * directory, created in a fixed order so listings are predictable.
+ *
+ * @returns {Vfs} a fresh table with the tree mounted at the root
+ */
+function devTree() {
+  const vfs = new Vfs().mount('/', new MemoryProvider({ now: () => 0 }));
+  vfs.mkdir('/dev');
+  vfs.mkdir('/home');
+  vfs.mkdir('/home/trey');
+  vfs.mkdir('/empty');
+  for (const name of ['console', 'null']) {
+    const fd = vfs.open(`/dev/${name}`, OPEN.write | OPEN.create);
+    vfs.close(fd);
+  }
+  return vfs;
+}
+
+/**
+ * A text layer already laid out, as a kernel's terminal.
+ *
+ * @returns {TextDisplay} an 80x20 console
+ */
 function makeConsole() {
   const text = new TextDisplay({ atlas: ATLAS });
   text.layout(pageOf(640, 240));
@@ -305,6 +329,7 @@ function bootCompiled(input, clock) {
     memory: loaded.memory,
     kernel: loaded.kernel,
     now: () => clock.at,
+    vfs: devTree(),
   });
   machine.boot();
   return machine;
@@ -335,7 +360,7 @@ await check('the compiled kernel boots to a shell prompt, not into the demo', ()
   assert.equal(machine.status, 'running');
   assert.equal(machine.ticks, 0);
   assert.ok(readRow(input.text, 0).startsWith('wdos shell'), 'a shell banner, not a sanity one');
-  assert.equal(readRow(input.text, 19), `C:\\>${CURSOR}`, 'and the prompt is up before any step');
+  assert.equal(readRow(input.text, 19), `/>${CURSOR}`, 'and the prompt is up before any step');
 
   machine.tick();
   assert.equal(input.text.inputActive, true, 'the first tick hands the caret to the editor');
@@ -449,7 +474,7 @@ await check('the page console boots the compiled module and prints its prompt', 
 
   const rows = readRows(text);
   assert.ok(rows[0]?.startsWith('wdos shell'), 'the shell banner is up before any tick');
-  assert.equal(rows[19], `C:\\>${CURSOR}`, 'with the prompt under it');
+  assert.equal(rows[19], `/>${CURSOR}`, 'with the prompt under it');
   assert.deepEqual(text.getCellColor(0, 0), { fg: color.white, bg: color.blue });
 });
 
@@ -482,7 +507,7 @@ await check('a resize re-lays the plane and the demo carries on instead of resta
   }
   assert.equal(input.text.rows, 26);
   assert.ok(
-    readRow(input.text, 25).startsWith('C:\\>'),
+    readRow(input.text, 25).startsWith('/>'),
     'three more steps finished the run, so it never restarted',
   );
 });
@@ -493,19 +518,19 @@ await check("a resize keeps the shell's session: the path survives it", async ()
   const machine = bootCompiled(input, clock);
   machine.tick();
 
-  for (const key of 'cd sub') input.keyboard.key(key);
+  for (const key of 'cd dev') input.keyboard.key(key);
   input.keyboard.key('Enter');
   await Promise.resolve();
   machine.tick();
   machine.tick();
-  assert.ok(readRow(input.text, 19).includes('SUB'), 'the prompt moved into the directory');
+  assert.ok(readRow(input.text, 19).includes('/dev'), 'the prompt moved into the directory');
 
   input.text.layout(pageOf(900, 320));
   clock.at += 16;
   machine.tick();
 
   assert.ok(readRow(input.text, 0).startsWith('wdos shell'), 'the shell screen is re-laid, not replayed');
-  assert.equal(readRow(input.text, 25), `C:\\SUB>${CURSOR}`, 'and the prompt kept the path it was in');
+  assert.equal(readRow(input.text, 25), `/dev>${CURSOR}`, 'and the prompt kept the path it was in');
 });
 
 await check('the two kernels paint the same screen, step for step', async () => {
@@ -550,7 +575,7 @@ await check('the two kernels paint the same screen, step for step', async () => 
     }
   }
 
-  assert.ok(readRow(compiledInput.text, 19).startsWith('C:\\>'), 'both end at the prompt');
+  assert.ok(readRow(compiledInput.text, 19).startsWith('/>'), 'both end at the prompt');
   assert.equal(compiled.status, 'running', 'a prompt is a machine waiting, not a halt');
 });
 
@@ -1020,21 +1045,21 @@ await check('the sanity kernel ends at a prompt and blinks its cursor', () => {
     'the verdict sits on the last inside row',
   );
   assert.ok(!verdict.includes('rolled'), 'and the line it replaced is gone, not half overwritten');
-  assert.equal(readRow(text, 19), `C:\\>${String.fromCharCode(0xdb)}`, 'a prompt with a block cursor');
+  assert.equal(readRow(text, 19), `/>${String.fromCharCode(0xdb)}`, 'a prompt with a block cursor');
   assert.deepEqual(
-    text.getCellColor(4, 19),
+    text.getCellColor(2, 19),
     { fg: color.black, bg: color.lightGray },
     'the cursor is an inverted cell',
   );
 
   clock.at = 5 * SANITY.stepMs + SANITY.blinkMs;
   machine.tick();
-  assert.equal(readRow(text, 19), 'C:\\>', 'the cursor blinked off');
-  assert.deepEqual(text.getCellColor(4, 19), { fg: color.white, bg: color.black });
+  assert.equal(readRow(text, 19), '/>', 'the cursor blinked off');
+  assert.deepEqual(text.getCellColor(2, 19), { fg: color.white, bg: color.black });
 
   clock.at += SANITY.blinkMs;
   machine.tick();
-  assert.equal(readRow(text, 19), `C:\\>${String.fromCharCode(0xdb)}`, 'and back on');
+  assert.equal(readRow(text, 19), `/>${String.fromCharCode(0xdb)}`, 'and back on');
   assert.equal(machine.status, 'running', 'a prompt is a machine waiting, not a halt');
 });
 
@@ -1195,6 +1220,7 @@ await check('the sanity kernel runs a typed line and asks for the next one', asy
     screen: new TextScreen({ text }),
     kernel: SANITY_KERNEL,
     now: () => clock,
+    vfs: devTree(),
   });
   machine.boot();
 
@@ -1202,7 +1228,7 @@ await check('the sanity kernel runs a typed line and asks for the next one', asy
     clock = step * SANITY.stepMs;
     machine.tick();
   }
-  assert.equal(readRow(text, 19), `C:\\>${String.fromCharCode(0xdb)}`, 'the prompt is up');
+  assert.equal(readRow(text, 19), `/>${String.fromCharCode(0xdb)}`, 'the prompt is up');
 
   machine.tick();
   assert.equal(text.inputActive, true, 'and it is reading, instead of blinking');
@@ -1214,10 +1240,11 @@ await check('the sanity kernel runs a typed line and asks for the next one', asy
   await Promise.resolve();
   machine.tick();
 
-  assert.equal(readRow(text, 16), 'C:\\>dir', 'the prompt and the typed line scrolled up together');
-  assert.equal(readRow(text, 17), ' Directory of C:\\', 'the command ran');
-  assert.equal(readRow(text, 18), '(no files)');
-  assert.equal(readRow(text, 19), 'C:\\>', 'and the prompt is back');
+  assert.equal(readRow(text, 15), '/>dir', 'the prompt and the typed line scrolled up together');
+  assert.equal(readRow(text, 16), 'dev', 'the command ran');
+  assert.equal(readRow(text, 17), 'home');
+  assert.equal(readRow(text, 18), 'empty');
+  assert.equal(readRow(text, 19), '/>', 'and the prompt is back');
   assert.equal(text.inputActive, false, 'the shell answers before the next read');
 
   machine.tick();
@@ -1269,9 +1296,9 @@ await check('the compiled kernel reads a line the way the JavaScript kernel does
       `row ${row} matches after the line`,
     );
   }
-  const echoed = readRows(jsInput.text).indexOf('C:\\>hi!');
+  const echoed = readRows(jsInput.text).indexOf('/>hi!');
   assert.ok(echoed >= 0, 'the typed line is on screen after its prompt');
-  assert.equal(readRow(wasmInput.text, echoed), 'C:\\>hi!', 'and the compiled kernel put it there too');
+  assert.equal(readRow(wasmInput.text, echoed), '/>hi!', 'and the compiled kernel put it there too');
   assert.deepEqual(
     wasmInput.text.getCellColor(4, 19),
     jsInput.text.getCellColor(4, 19),
@@ -1297,6 +1324,7 @@ function makePrompt() {
     screen: new TextScreen({ text }),
     kernel: SANITY_KERNEL,
     now: () => clock.at,
+    vfs: devTree(),
   });
   machine.boot();
   for (let step = 1; step <= 5; step += 1) {
@@ -1350,62 +1378,104 @@ await check('write_cells prints cells at the console caret', () => {
   assert.throws(() => host.syscall(SYSCALL.write_cells, 0x100000, 2), RangeError);
 });
 
-await check('CD moves the prompt into a directory', async () => {
+await check('CD moves the prompt into a directory, and keeps the name as typed', async () => {
   const prompt = makePrompt();
-  await typeLine(prompt, 'cd sub');
+  await typeLine(prompt, 'cd dev');
 
-  assert.equal(readRow(prompt.text, 19), 'C:\\SUB>', 'the prompt shows the new path');
+  assert.equal(readRow(prompt.text, 19), '/dev>', 'the prompt shows the new path');
   assert.equal(prompt.text.inputActive, true, 'and the next line is already being read');
+
+  await typeLine(prompt, 'cd /home/trey');
+  assert.equal(readRow(prompt.text, 19), '/home/trey>', 'a mixed-case name survives, because the VFS is case-sensitive');
 });
 
 await check('CD with no argument prints the current directory', async () => {
   const prompt = makePrompt();
   await typeLine(prompt, 'CD');
 
-  assert.equal(readRow(prompt.text, 18), 'C:\\', 'the path is printed above the prompt');
-  assert.equal(readRow(prompt.text, 19), 'C:\\>');
+  assert.equal(readRow(prompt.text, 18), '/', 'the path is printed above the prompt, with no drive letter');
+  assert.equal(readRow(prompt.text, 19), '/>');
+
+  await typeLine(prompt, 'cd dev');
+  await typeLine(prompt, 'cd');
+  assert.equal(readRow(prompt.text, 18), '/dev', 'and it follows the prompt');
 });
 
 await check('CD walks up and back to the root', async () => {
   const prompt = makePrompt();
-  await typeLine(prompt, 'cd sub');
-  await typeLine(prompt, 'cd deep');
-  assert.equal(readRow(prompt.text, 19), 'C:\\SUB\\DEEP>');
+  await typeLine(prompt, 'cd dev');
+  assert.equal(readRow(prompt.text, 19), '/dev>');
 
   await typeLine(prompt, 'cd ..');
-  assert.equal(readRow(prompt.text, 19), 'C:\\SUB>', '`..` drops one level');
+  assert.equal(readRow(prompt.text, 19), '/>', '`..` drops one level');
 
-  await typeLine(prompt, 'cd \\');
-  assert.equal(readRow(prompt.text, 19), 'C:\\>', 'a leading `\\` goes to the root');
+  await typeLine(prompt, 'cd ..');
+  assert.equal(readRow(prompt.text, 19), '/>', 'and the root stays the root');
+
+  await typeLine(prompt, 'cd /dev');
+  assert.equal(readRow(prompt.text, 19), '/dev>', 'a leading `/` starts from the root');
+
+  await typeLine(prompt, 'cd /');
+  assert.equal(readRow(prompt.text, 19), '/>');
 });
 
-await check('DIR lists the directory the prompt is in', async () => {
+await check('CD answers the filesystem when the path is not there', async () => {
+  const prompt = makePrompt();
+  await typeLine(prompt, 'cd nope');
+  assert.equal(readRow(prompt.text, 19), '/>', 'the prompt stayed where it was');
+  assert.deepEqual(rowsWith(prompt.text, 'cannot cd: -2'), [18], '-2: not found');
+
+  await typeLine(prompt, 'cd /dev/console');
+  assert.equal(readRow(prompt.text, 19), '/>', 'a file is not a directory');
+  assert.deepEqual(rowsWith(prompt.text, 'cannot cd: -3'), [18], '-3: not a directory');
+});
+
+await check('DIR lists the names in the directory, and nothing else', async () => {
   const prompt = makePrompt();
   await typeLine(prompt, 'dir');
 
-  assert.equal(readRow(prompt.text, 17), ' Directory of C:\\');
-  assert.equal(readRow(prompt.text, 18), '(no files)');
-  assert.equal(readRow(prompt.text, 19), 'C:\\>');
+  assert.equal(readRow(prompt.text, 15), '/>dir');
+  assert.equal(readRow(prompt.text, 16), 'dev');
+  assert.equal(readRow(prompt.text, 17), 'home');
+  assert.equal(readRow(prompt.text, 18), 'empty');
+  assert.equal(readRow(prompt.text, 19), '/>');
+  assert.deepEqual(rowsWith(prompt.text, ' Directory of'), [], 'no DOS header any more');
+  assert.deepEqual(rowsWith(prompt.text, '(no files)'), [], 'and no invented entry');
 
-  await typeLine(prompt, 'cd sub');
+  await typeLine(prompt, 'cd dev');
   await typeLine(prompt, 'dir');
-  assert.deepEqual(rowsWith(prompt.text, ' Directory of C:\\SUB'), [17], 'the listing follows the prompt');
+  assert.equal(readRow(prompt.text, 16), '/dev>dir', 'the listing follows the prompt');
+  assert.equal(readRow(prompt.text, 17), 'console');
+  assert.equal(readRow(prompt.text, 18), 'null');
+  assert.equal(readRow(prompt.text, 19), '/dev>');
+});
+
+await check('DIR on an empty directory prints nothing and is not an error', async () => {
+  const prompt = makePrompt();
+  await typeLine(prompt, 'cd /empty');
+  await typeLine(prompt, 'dir');
+
+  assert.equal(readRow(prompt.text, 18), '/empty>dir', 'the prompt and the line scrolled up together');
+  assert.equal(readRow(prompt.text, 19), '/empty>', 'and the prompt came straight back');
+  assert.deepEqual(rowsWith(prompt.text, 'cannot'), [], 'an empty listing is not a failure');
 });
 
 await check('an unknown command says so, and a command is read regardless of case', async () => {
-  const prompt = makePrompt();
-  await typeLine(prompt, 'foo');
-  assert.equal(readRow(prompt.text, 18), 'Bad command or file name');
+  const unknown = makePrompt();
+  await typeLine(unknown, 'foo');
+  assert.equal(readRow(unknown.text, 18), 'Bad command or file name');
 
-  await typeLine(prompt, 'dIr');
-  assert.equal(readRow(prompt.text, 18), '(no files)', 'the mixed-case command ran');
+  const mixed = makePrompt();
+  await typeLine(mixed, 'dIr');
+  assert.deepEqual(rowsWith(mixed.text, 'dev'), [16], 'the mixed-case command ran');
+  assert.deepEqual(rowsWith(mixed.text, 'Bad command'), [], 'and nothing complained');
 });
 
 await check('an empty line asks again without a complaint', async () => {
   const prompt = makePrompt();
   await typeLine(prompt, '');
 
-  assert.equal(readRow(prompt.text, 19), 'C:\\>', 'the prompt is back');
+  assert.equal(readRow(prompt.text, 19), '/>', 'the prompt is back');
   assert.deepEqual(rowsWith(prompt.text, 'Bad command'), [], 'and nothing complained');
   assert.equal(prompt.text.inputActive, true);
 });
@@ -1424,7 +1494,7 @@ await check('the compiled kernel runs the same commands as the JavaScript one', 
   compiled.tick();
   compiled.tick();
 
-  for (const line of ['cd sub', 'dir', 'nope', 'cd ..']) {
+  for (const line of ['cd dev', 'dir', 'nope', 'cd ..']) {
     await typeLine(js, line);
     for (const key of line) compiledInput.keyboard.key(key);
     compiledInput.keyboard.key('Enter');
@@ -1443,7 +1513,7 @@ await check('the compiled kernel runs the same commands as the JavaScript one', 
       `row ${row} matches after the commands`,
     );
   }
-  assert.equal(readRow(compiledInput.text, 19), 'C:\\>');
+  assert.equal(readRow(compiledInput.text, 19), '/>');
 });
 
 report();

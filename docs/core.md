@@ -138,7 +138,7 @@ kernel (`SANITY_KERNEL` in `src/core/sanity.js`), one step per tick, 200 ms apar
 | 2 | codes 0x20–0x7F in yellow, wrapped at the grid width | the CP437 atlas and the plane agree, cell by cell |
 | 3 | a double-line frame in light cyan, titled `sanity` | box-drawing joins tile, and the frame fits the grid |
 | 4 | numbered lines inside the frame, scrolled up one row by moving cells | a kernel scrolls by copying cells, not by asking the host |
-| 5 | `sanity: ok`, then `C:\>` with a black-on-grey block cursor | the kernel's own state machine finished |
+| 5 | `sanity: ok`, then the path and `>` (`/>` at the root) with a black-on-grey block cursor | the kernel's own state machine finished |
 
 After step 5 the machine keeps running, so the last step is not a halt: a prompt
 is a place the machine waits, and input is what it waits for. With a keyboard
@@ -146,11 +146,16 @@ behind the console, the kernel hands the caret to the line editor and reads; wit
 none it blinks the cursor every 500 ms instead. A line that arrives is the
 shell's: `src/core/sanity.js` splits it into a command and its arguments, looks
 the name up in a small table (`cd`, `dir`), and prints the answer through
-`write_cells` before asking for the next command. `cd` tracks a path with no
-filesystem behind it yet, `dir` lists the header and `(no files)`, and anything
-else answers `Bad command or file name`. Small grids degrade instead of
-trapping: a cell outside the plane is dropped, and a frame that cannot fit is
-skipped.
+`write_cells` before asking for the next command. `cd` resolves its path through
+the VFS — it opens the directory and asks for its first entry, so a name that is
+not there answers `-2`, a file answers `-3` and the prompt stays where it was;
+`dir` prints the names `scan` hands back, one per line, and an empty directory
+prints nothing at all. Nothing is folded to upper case, because the VFS is
+case-sensitive, and there is no drive letter left: the prompt is the path, so
+`/dev>` is what a console in `/dev` shows. Anything else answers `Bad command or
+file name`. Small grids degrade instead of trapping: a cell outside the plane is
+dropped, a path too wide for the prompt row is cut, and a frame that cannot fit
+is skipped.
 
 The pixel, sprite and tile layers are *not* in this step. They attach the same
 way — a plane and a present call each — but the text plane is the one the prompt

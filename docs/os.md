@@ -255,11 +255,14 @@ exports;
   and for an empty Enter while arming the next line;
 - the sanity kernel running a typed line and asking for the next one, and the
   compiled kernel reading a line exactly as the JavaScript one does;
-- the shell's command table: `cd` moving the prompt and printing the path when it
-  has no argument, `..` lifting a level and a leading `\` reaching the root, `dir`
-  printing its header and `(no files)`, an unknown command answering `Bad command
-  or file name`, a command read regardless of case, and an empty line asking again
-  without a complaint;
+- the shell's command table: `cd` moving the prompt into a real directory and
+  printing the path when it has no argument, `..` lifting a level and staying at
+  the root there, a leading `/` starting from the root, a mixed-case name
+  surviving `cd`, a missing name answering `cannot cd: -2` and a file `-3`, `dir`
+  listing the names `scan` returns with no header, an empty directory printing
+  nothing and succeeding, an unknown command answering `Bad command or file name`,
+  a command read regardless of case, and an empty line asking again without a
+  complaint;
 - `write_cells` printing the cells it is given rather than decoding them, printing
   nothing for a zero length, and refusing a buffer outside memory;
 - both kernels running the same commands and leaving the same screen;
@@ -272,7 +275,7 @@ exports;
 
 ## Next
 
-The filesystem the prompt only pretends to have: a directory tree behind `cd`
-and `dir`, so the path the shell tracks is real, and programs that can be loaded
-from it. [TODO.md](TODO.md) carries the sequence from here. [core.md](core.md) is the design note for the core this stage built, and
-for the timer and input signals the shell inherits.
+Programs that can be loaded from the filesystem the shell now walks, and a Lisp
+that reaches it directly: [TODO.md](TODO.md) carries the sequence from here.
+[core.md](core.md) is the design note for the core this stage built, and for the
+timer and input signals the shell inherits.

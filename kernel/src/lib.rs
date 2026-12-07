@@ -40,9 +40,18 @@ const SYSCALL_CONSOLE_SIZE: i32 = 4;
 const SYSCALL_PRESENT: i32 = 5;
 const SYSCALL_READ_LINE: i32 = 6;
 const SYSCALL_WRITE_CELLS: i32 = 7;
+const SYSCALL_OPEN: i32 = 8;
+const SYSCALL_CLOSE: i32 = 9;
+const SYSCALL_SCAN: i32 = 13;
+
+/// `open`'s read flag, from `src/fs/status.js`.
+const OPEN_READ: i32 = 1;
 
 /// What `read_line` answers besides a line and its length.
 const READ_LINE_UNAVAILABLE: i32 = -1;
+
+/// The origin that means "wherever the console's caret already is" (`CARET_ORIGIN`).
+const CARET_ORIGIN: i32 = -1;
 
 /// Bytes reserved for the typed line, after the planes.
 const LINE_CAPACITY: u32 = 256;
@@ -117,6 +126,7 @@ struct State {
     step: u32,
     mode: u32,
     next_at: i32,
+    printed: bool,
     cursor: bool,
     prompt_row: u32,
     prompt_column: u32,
@@ -138,9 +148,10 @@ static mut STATE: State = State {
     step: 0,
     mode: MODE_PROMPT,
     next_at: 0,
+    printed: false,
     cursor: true,
     prompt_row: 0,
-    prompt_column: 4,
+    prompt_column: 2,
     packed: 0,
     booted: false,
 };
@@ -189,10 +200,15 @@ fn heap_alloc(bytes: u32) -> Option<u32> {
     }
 }
 
-/// One syscall with three arguments. The fourth is the ABI's `scan` capacity,
-/// which only a directory listing passes.
+/// One syscall with four arguments. Only `scan` passes a capacity there;
+/// everything else answers zero.
+fn ask4(number: i32, first: i32, second: i32, third: i32, fourth: i32) -> i32 {
+    unsafe { syscall(number, first, second, third, fourth) }
+}
+
+/// One syscall with three arguments.
 fn ask(number: i32, first: i32, second: i32, third: i32) -> i32 {
-    unsafe { syscall(number, first, second, third, 0) }
+    ask4(number, first, second, third, 0)
 }
 
 /// Write one byte of linear memory.
@@ -425,14 +441,16 @@ fn step_prompt() {
     draw_prompt();
 }
 
-/// Draw the prompt row: `C:` and the shell's current path, then the block the
-/// kernel keeps while it waits. It blanks the row first, because the console's
-/// line editor echoed the last line there, and it leaves the caret on the block
-/// for `read_line`, so a resize puts the prompt back where the next line goes.
+/// Draw the prompt row: the current path and `>`, then the block the kernel
+/// keeps while it waits. It blanks the row first, because the console's line
+/// editor echoed the last line there, and it leaves the caret on the block for
+/// `read_line`, so a resize puts the prompt back where the next line goes. A
+/// path too wide for the row is cut by `put`'s bounds check, not wrapped.
 fn draw_prompt() {
-    let current = state();
-    let cols = current.cols;
-    let rows = current.rows;
+    let (cols, rows) = {
+        let current = state();
+        (current.cols, current.rows)
+    };
     if rows < 1 {
         return;
     }
@@ -444,25 +462,23 @@ fn draw_prompt() {
         column += 1;
     }
 
-    let mut column = text_at(0, row, b"C:", ATTR_PROMPT);
-    let current = state();
-    if current.path_len == 0 {
-        put(column, row, b'\\', ATTR_PROMPT);
-        column += 1;
-    } else {
-        let mut index = 0;
-        while index < current.path_len as usize && column < cols {
-            put(column, row, current.path[index], ATTR_PROMPT);
-            column += 1;
-            index += 1;
-        }
+    let (path_len, path) = {
+        let current = state();
+        (current.path_len as usize, current.path)
+    };
+    let mut index = 0;
+    while index < path_len {
+        put(index as u32, row, path[index], ATTR_PROMPT);
+        index += 1;
     }
-    column = text_at(column, row, b">", ATTR_PROMPT);
+    put(path_len as u32, row, b'>', ATTR_PROMPT);
 
-    put(column, row, BLOCK, ATTR_CURSOR);
+    let caret = path_len as u32 + 1;
+    put(caret, row, BLOCK, ATTR_CURSOR);
     let current = state();
     current.prompt_row = row;
-    current.prompt_column = column;
+    current.prompt_column = caret;
+    current.printed = false;
 }
 
 /// Print a run of cells at the console's caret, through `write_cells`.
@@ -483,32 +499,28 @@ fn output(line: &[u8]) {
     write_cells(&buffer[..length]);
 }
 
-/// Copy the current path into `buffer` after `length`, with a leading `\` at the
-/// root, and answer the length it now takes.
+/// Copy the current path into `buffer` after `length` and answer the length it
+/// now takes. A path is absolute and starts at `/`, so there is nothing to add
+/// at the root.
 fn copy_path(buffer: &mut [u8], mut length: usize) -> usize {
-    let current = state();
-    if current.path_len == 0 {
-        if length < buffer.len() {
-            buffer[length] = b'\\';
-            length += 1;
-        }
-        return length;
-    }
+    let (path_len, path) = {
+        let current = state();
+        (current.path_len as usize, current.path)
+    };
     let mut index = 0;
-    while index < current.path_len as usize && length < buffer.len() {
-        buffer[length] = current.path[index];
+    while index < path_len && length < buffer.len() {
+        buffer[length] = path[index];
         length += 1;
         index += 1;
     }
     length
 }
 
-/// Print `C:` and the current path, as `CD` with no argument does.
+/// Print the current path, as `CD` with no argument does. There is no drive
+/// letter: a path is a path.
 fn print_path() {
     let mut buffer = [0u8; OUTPUT_CAPACITY as usize];
-    buffer[0] = b'C';
-    buffer[1] = b':';
-    let mut length = copy_path(&mut buffer, 2);
+    let mut length = copy_path(&mut buffer, 0);
     buffer[length] = b'\n';
     length += 1;
     write_cells(&buffer[..length]);
@@ -518,18 +530,70 @@ fn print_path() {
 /// opens right after it.
 fn print_prompt() {
     let mut buffer = [0u8; OUTPUT_CAPACITY as usize];
-    buffer[0] = b'C';
-    buffer[1] = b':';
-    let mut length = copy_path(&mut buffer, 2);
+    let mut length = copy_path(&mut buffer, 0);
     buffer[length] = b'>';
     length += 1;
     write_cells(&buffer[..length]);
+    state().printed = true;
 }
 
-/// `CD`: with no argument print the current directory; otherwise walk the path
-/// the argument names. There is no filesystem behind it yet, so any name is
-/// accepted and only `.`, `..` and a leading `\` are interpreted; a path too
-/// long for the buffer leaves the current one alone.
+/// Print a status the way the shell answers one: `cannot cd: -2`, then a newline.
+fn print_errno(label: &[u8], errno: i32) {
+    let mut buffer = [0u8; OUTPUT_CAPACITY as usize];
+    let mut length = 0;
+    let mut index = 0;
+    while index < label.len() && length < buffer.len() {
+        buffer[length] = label[index];
+        length += 1;
+        index += 1;
+    }
+
+    if length < buffer.len() {
+        buffer[length] = b':';
+        length += 1;
+    }
+    if length < buffer.len() {
+        buffer[length] = b' ';
+        length += 1;
+    }
+
+    let mut value = errno;
+    if value < 0 {
+        if length < buffer.len() {
+            buffer[length] = b'-';
+            length += 1;
+        }
+        value = -value;
+    }
+
+    let mut digits = [0u8; 10];
+    let mut count = 0;
+    loop {
+        digits[count] = b'0' + (value % 10) as u8;
+        count += 1;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    while count > 0 {
+        count -= 1;
+        if length < buffer.len() {
+            buffer[length] = digits[count];
+            length += 1;
+        }
+    }
+    if length < buffer.len() {
+        buffer[length] = b'\n';
+        length += 1;
+    }
+    write_cells(&buffer[..length]);
+}
+
+/// `CD`: with no argument print the current directory; otherwise resolve the
+/// path against the current one and move the prompt into what the filesystem
+/// answers. Components keep their case, because the VFS is case-sensitive:
+/// `/home/trey` is not `/HOME/TREY`.
 fn change_directory(args: &[u8]) {
     if args.is_empty() {
         print_path();
@@ -537,21 +601,20 @@ fn change_directory(args: &[u8]) {
     }
 
     let mut buffer = [0u8; PATH_CAPACITY as usize];
-    let mut length = 0;
-    if args[0] != b'\\' {
-        let current = state();
-        let mut index = 0;
-        while index < current.path_len as usize {
-            buffer[length] = current.path[index];
-            length += 1;
-            index += 1;
+    let mut length = 1;
+    buffer[0] = b'/';
+    if args[0] != b'/' {
+        length = copy_path(&mut buffer, 0);
+        if length == 0 {
+            buffer[0] = b'/';
+            length = 1;
         }
     }
 
     let mut index = 0;
     while index < args.len() {
         let start = index;
-        while index < args.len() && args[index] != b'\\' {
+        while index < args.len() && args[index] != b'/' {
             index += 1;
         }
         let part = &args[start..index];
@@ -560,25 +623,36 @@ fn change_directory(args: &[u8]) {
             continue;
         }
         if part.len() == 2 && part[0] == b'.' && part[1] == b'.' {
-            while length > 0 && buffer[length - 1] != b'\\' {
+            while length > 1 && buffer[length - 1] != b'/' {
                 length -= 1;
             }
-            if length > 0 {
+            if length > 1 {
                 length -= 1;
             }
             continue;
         }
-        if length + 1 + part.len() > buffer.len() {
+        // The root is already `/`, so a component below it adds none.
+        let separator = if length > 0 && buffer[length - 1] == b'/' { 0 } else { 1 };
+        if length + separator + part.len() > buffer.len() {
+            print_errno(b"cannot cd", -7);
             return;
         }
-        buffer[length] = b'\\';
-        length += 1;
+        if separator == 1 {
+            buffer[length] = b'/';
+            length += 1;
+        }
         let mut at = 0;
         while at < part.len() {
-            buffer[length] = part[at].to_ascii_uppercase();
+            buffer[length] = part[at];
             length += 1;
             at += 1;
         }
+    }
+
+    let status = probe_directory(&buffer, length);
+    if status < 0 {
+        print_errno(b"cannot cd", status);
+        return;
     }
 
     let current = state();
@@ -590,21 +664,71 @@ fn change_directory(args: &[u8]) {
     }
 }
 
-/// `DIR`: list the directory the prompt is in. There is no filesystem yet, so a
-/// listing is the header and the one honest answer.
-fn list_directory() {
-    let mut buffer = [0u8; OUTPUT_CAPACITY as usize];
-    let heading = b" Directory of C:";
-    let mut length = 0;
-    while length < heading.len() {
-        buffer[length] = heading[length];
-        length += 1;
+/// Ask the filesystem about a path: a directory answers its first entry to
+/// `scan`, a file answers `-3`, and a path that is not there answers `-2`. One
+/// call is both the existence check and the kind check.
+fn probe_directory(path: &[u8], length: usize) -> i32 {
+    let mut staged = [0u8; PATH_CAPACITY as usize + 1];
+    let mut index = 0;
+    while index < length && index < staged.len() - 1 {
+        staged[index] = path[index];
+        index += 1;
     }
-    length = copy_path(&mut buffer, length);
-    buffer[length] = b'\n';
-    length += 1;
-    write_cells(&buffer[..length]);
-    output(b"(no files)");
+    staged[index] = 0;
+
+    let fd = ask(SYSCALL_OPEN, staged.as_ptr() as i32, OPEN_READ, 0);
+    if fd < 0 {
+        return fd;
+    }
+
+    let mut one = [0u8; 1];
+    let scanned = ask4(SYSCALL_SCAN, fd, 0, one.as_mut_ptr() as i32, 1);
+    ask(SYSCALL_CLOSE, fd, 0, 0);
+    if scanned < 0 { scanned } else { 0 }
+}
+
+/// `DIR`: list the names `scan` hands back for the directory the prompt is in,
+/// one per line, in the provider's order. `.` and `..` belong to the filesystem,
+/// not to a listing, so they are skipped; an empty directory prints nothing at
+/// all and is not an error.
+fn list_directory() {
+    let (path_len, path) = {
+        let current = state();
+        (current.path_len as usize, current.path)
+    };
+    let mut staged = [0u8; PATH_CAPACITY as usize + 1];
+    let mut index = 0;
+    while index < path_len && index < staged.len() - 1 {
+        staged[index] = path[index];
+        index += 1;
+    }
+    staged[index] = 0;
+
+    let fd = ask(SYSCALL_OPEN, staged.as_ptr() as i32, OPEN_READ, 0);
+    if fd < 0 {
+        print_errno(b"cannot dir", fd);
+        return;
+    }
+
+    let mut buffer = [0u8; OUTPUT_CAPACITY as usize];
+    let mut entry = 2;
+    loop {
+        let count = ask4(
+            SYSCALL_SCAN,
+            fd,
+            entry,
+            buffer.as_mut_ptr() as i32,
+            (OUTPUT_CAPACITY - 1) as i32,
+        );
+        if count <= 0 {
+            break;
+        }
+        let count = count as usize;
+        buffer[count] = b'\n';
+        write_cells(&buffer[..count + 1]);
+        entry += 1;
+    }
+    ask(SYSCALL_CLOSE, fd, 0, 0);
 }
 
 /// Run one line the prompt read: split it into a command name and its arguments
@@ -695,16 +819,17 @@ fn blink() -> i32 {
 fn read_command() -> i32 {
     let current = state();
     let line = current.line;
-    let cols = current.cols;
     let column = current.prompt_column;
     let row = current.prompt_row;
+    let printed = current.printed;
 
-    // A row with no cell after the prompt has nowhere to put a caret.
-    if column + 1 >= cols {
-        return blink();
-    }
-
-    let origin = (column | (row << 16)) as i32;
+    // A prompt drawn in the plane knows its cell; one printed through
+    // `write_cells` left the caret right after it, which is where the line starts.
+    let origin = if printed {
+        CARET_ORIGIN
+    } else {
+        (column | (row << 16)) as i32
+    };
     let count = ask(SYSCALL_READ_LINE, line as i32, LINE_CAPACITY as i32, origin);
     if count == 0 {
         return 0;
@@ -760,7 +885,8 @@ fn start(packed: i32) {
 
     let current = state();
     current.line = line;
-    current.path_len = 0;
+    current.path[0] = b'/';
+    current.path_len = 1;
     current.step = 0;
     current.mode = MODE_PROMPT;
     current.cursor = true;
