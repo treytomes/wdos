@@ -221,15 +221,18 @@ and the two commands that prove them.
 
 ### B1. Synthetic `/dev`
 
-- [ ] Mount `/dev` from a provider that enumerates `console`, `tty` and `null`
+- [x] Mount `/dev` from a provider that enumerates `console`, `tty` and `null`
       (and reserves `random`). `null` reads EOF and reports every write as
       written; `console` and `tty` read EOF and write to the console.
-- [ ] Device writes take the path `write` already uses: bytes in, the text layer
+      `src/fs/providers/console.js`, mounted by `createRoot`.
+- [x] Device writes take the path `write` already uses: bytes in, the text layer
       folding to CP437. `/dev` is a mount, so `dir /dev` and `cat /dev/null` are
-      path operations, not special cases in a shell.
-- [ ] Paces in `tools/paces-vfs.mjs`: `dir /dev` lists three names, reading the
-      device directory answers `-4`, `/dev/null` swallows a write and then reads
-      EOF, and a write to `/dev/console` lands on the console at the caret.
+      path operations, not special cases in a shell — the sink is the host's
+      `printCells`, so a device write lands at the caret like `write` does.
+- [x] Paces in `tools/paces-vfs.mjs`: `/dev` lists three names and refuses to
+      grow or shrink, reading the device directory answers `-4`, `/dev/null`
+      swallows a write and then reads EOF, and a write to `/dev/console` or
+      `/dev/tty` reaches the sink as the program wrote it while a read is `-7`.
 
 ### B2. ABI v5 and the host's fd table
 

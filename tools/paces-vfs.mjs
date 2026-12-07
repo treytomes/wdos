@@ -11,6 +11,7 @@
 
 import assert from 'node:assert/strict';
 
+import { ConsoleProvider } from '../src/fs/providers/console.js';
 import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { Vfs } from '../src/fs/vfs.js';
 import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
@@ -372,6 +373,70 @@ await check('an empty mount table and closeAll fail and release cleanly', () => 
   vfs.closeAll();
   assert.equal(vfs.openHandles, 0);
   assert.equal(vfs.read(handle, new Uint8Array(1)), STATUS.badHandle);
+});
+
+/* ------------------------------------------------------------------ devices */
+
+/**
+ * A tree with the device provider at `/dev`, its sink collecting what a program
+ * wrote.
+ *
+ * @param {string[]} [sink] collects the console's bytes
+ * @returns {Vfs} the table
+ */
+function deviceTree(sink = /** @type {string[]} */ ([])) {
+  const console = new ConsoleProvider({
+    sink: (data) => {
+      sink.push(text(data));
+      return data.length;
+    },
+  });
+  return new Vfs().mount('/', provider()).mount('/dev', console);
+}
+
+await check('a /dev directory lists its devices and will not take entries', () => {
+  const vfs = deviceTree();
+  const dev = vfs.open('/dev', OPEN.read);
+  assert.ok(dev >= 0, 'the directory opens');
+  assert.deepEqual(listNames(vfs, dev), ['console', 'tty', 'null'], 'three devices');
+  assert.equal(listNames(vfs, dev).includes('random'), false, 'a name is reserved for later, not served');
+  assert.equal(vfs.read(dev, new Uint8Array(4)), STATUS.isDirectory, 'reading the directory answers -4');
+  assert.equal(vfs.scan(dev, 99, new Uint8Array(8)), 0, 'past the last name is the end of the listing');
+
+  assert.equal(vfs.open('/dev/mouse', OPEN.read), STATUS.notFound, 'a device that does not exist is -2');
+  assert.equal(vfs.mkdir('/dev/dir'), STATUS.invalid, 'the device tree cannot grow');
+  assert.equal(vfs.remove('/dev/console'), STATUS.invalid, 'nor shrink');
+  vfs.close(dev);
+});
+
+await check('/dev/null swallows a write and reads as end of file', () => {
+  /** @type {string[]} */
+  const sink = [];
+  const vfs = deviceTree(sink);
+  const fd = vfs.open('/dev/null', OPEN.write);
+  assert.ok(fd >= 0);
+
+  assert.equal(vfs.write(fd, bytes('anything at all')), 15, 'every byte reports as written');
+  assert.deepEqual(sink, [], 'and none of it reached the console');
+  assert.equal(vfs.seek(fd, 0, SEEK.start), STATUS.ok, 'there is no offset to move, and moving it is not an error');
+  assert.equal(vfs.read(fd, new Uint8Array(4)), 0, 'reading is the end of the file');
+  vfs.close(fd);
+});
+
+await check('a write to /dev/console or /dev/tty reaches the console, a read does not', () => {
+  /** @type {string[]} */
+  const sink = [];
+  const vfs = deviceTree(sink);
+  const out = vfs.open('/dev/console', OPEN.write);
+  const tty = vfs.open('/dev/tty', OPEN.write);
+  assert.ok(out >= 0 && tty >= 0, 'both names open');
+
+  assert.equal(vfs.write(out, bytes('hello\n')), 6);
+  assert.equal(vfs.write(tty, bytes('world\n')), 6, 'tty is the same device under its Unix name');
+  assert.deepEqual(sink, ['hello\n', 'world\n'], 'the bytes arrive as the program wrote them');
+  assert.equal(vfs.read(out, new Uint8Array(4)), STATUS.invalid, 'the console is written to, never read');
+  vfs.close(out);
+  vfs.close(tty);
 });
 
 /* ------------------------------------------------------------------- report */
