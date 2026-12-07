@@ -13,7 +13,7 @@ This file captures the essential, verified information future OpenCode sessions 
 | `npm run typecheck` | Runs `tsc --noEmit` — catches JSDoc/TypeScript errors in `src/` and `tools/`. |
 | `npm run paces` | Headless pacing checks, run in order by `tools/paces-run.mjs`. Includes display, OS, path, VFS and Tauri-launcher checks. Exits non-zero on first failure. |
 | `npm run paces -- --browser` | Runs the same checks in a visible browser page; `Ctrl+C` stops it. |
-| `npm run site` | Assembles `dist/` (index.html, app.js, src, atlas). **Must run after `atlas`**; CI order is atlas → paces → typecheck → site. |
+| `npm run site` | Assembles `dist/`: index.html, app.js, `src/`, the atlas, and the compiled kernel `assets/wasm/wdos-kernel.wasm`, which the page fetches and boots. **Must run after `atlas` and after `wasm`**; CI order is atlas → paces → typecheck → site. |
 | `npm run icons` | Regenerates the installed-app icons (192px, 512px, maskable-512px) from the art grid. |
 | `npm run icons -- --check` | Fails if any committed icon PNG drifts from the art grid. |
 | `npm run tauri:dev` / `npm run tauri:build` | Launch desktop Tauri through `tools/tauri.mjs`, which strips Snap linker/module paths (`LD_*`, `GTK_PATH`, `GIO_MODULE_DIR`, `XDG_*`) that otherwise break the app and WebKit with `__libc_pthread_init` symbol errors. |

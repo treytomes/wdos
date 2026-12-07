@@ -1371,4 +1371,80 @@ await check('a session that runs out of room says so, not an empty error', async
   assert.match(row, /no room left/u, 'the words say what happened');
 });
 
+await check('a heap reset leaves no session pointing at the tables it freed', async () => {
+  /**
+   * A console that reports a grid and accepts every other call: enough to boot
+   * the prompt, since this check is about the reset path and not about painting.
+   *
+   * @param {number} number the syscall number
+   * @returns {number} its answer
+   */
+  const syscall = (number) =>
+    number === SYSCALL.consoleSize ? (25 << 16) | 80 : 0;
+  const { instance } = await WebAssembly.instantiate(KERNEL_BYTES, { env: { syscall } });
+  const kernel = /** @type {{ memory: WebAssembly.Memory, boot_lisp: () => void, wdos_in: () => number, wdos_out: () => number, wdos_repl: (length: number) => number, wdos_failure: () => number, wdos_failure_length: () => number }} */ (
+    instance.exports
+  );
+
+  // A call may grow memory, so the line goes in through a view read at the time.
+  /**
+   * @param {string} source the line to evaluate
+   * @returns {string} its transcript, or `error`
+   */
+  const run = (source) => {
+    const data = new TextEncoder().encode(source);
+    new Uint8Array(kernel.memory.buffer).set(data, kernel.wdos_in());
+    const length = kernel.wdos_repl(data.length);
+    if (length < 0) return 'error';
+    const answer = new Uint8Array(kernel.memory.buffer);
+    return new TextDecoder().decode(answer.subarray(kernel.wdos_out(), kernel.wdos_out() + length));
+  };
+
+  kernel.boot_lisp();
+  assert.equal(run('(define kept 7)'), '', 'a definition prints nothing');
+  assert.equal(run('kept'), '7\n', 'and the session remembers it');
+
+  // A second boot resets the heap, which hands the tables' addresses out again.
+  // The session has to be forgotten with it, or these names would read the new
+  // session's values through the old counters.
+  kernel.boot_lisp();
+  assert.equal(run('kept'), 'error', 'a name from before the reset is gone');
+
+  const failure = new Uint8Array(kernel.memory.buffer);
+  const words = new TextDecoder().decode(
+    failure.subarray(kernel.wdos_failure(), kernel.wdos_failure() + kernel.wdos_failure_length()),
+  );
+  assert.match(words, /unbound variable: kept/u, 'it is unbound, not pointing into reused slots');
+
+  assert.equal(run('(define fresh 9)'), '', 'the new session takes definitions');
+  assert.equal(run('fresh'), '9\n', 'and reads them back');
+});
+
+await check('a session that grows its heap keeps the host views straight', async () => {
+  /** @type {Machine} */
+  let machine;
+  const vfs = createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
+  const repl = makeRepl(vfs);
+  machine = repl.machine;
+
+  // Every load allocates a whole file buffer from the heap and never gives it
+  // back, so a run of them forces the module to grow its memory mid-session.
+  writeFile(vfs, '/tmp/tiny.lisp', '(+ 1 2)\n');
+  const before = machine.memory.byteLength;
+  for (let index = 0; index < 60; index += 1) await typeLine(repl, '(load "/tmp/tiny.lisp")');
+  assert.ok(
+    machine.memory.byteLength > before,
+    `the heap grew during the session (${before} -> ${machine.memory.byteLength})`,
+  );
+
+  // The host reads the path out of the module's memory on every call, so these
+  // only work if its views were made again after the growth.
+  await typeLine(repl, '(define out (open "/tmp/out.txt" 15))');
+  await typeLine(repl, '(write out (string-append "growth " "ok"))');
+  await typeLine(repl, '(close out)');
+  await typeLine(repl, '(cat "/tmp/out.txt")');
+
+  assert.ok(rowWith(repl.text, 'growth ok') >= 0, 'the bytes written after the growth came back');
+});
+
 report();

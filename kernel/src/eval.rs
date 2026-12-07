@@ -2812,9 +2812,10 @@ fn session() -> &'static mut Session {
     unsafe { &mut *addr_of_mut!(SESSION) }
 }
 
-/// Forget every definition, as a prompt that has just opened has none.
-#[no_mangle]
-pub extern "C" fn wdos_session_reset() {
+/// Forget every definition, as a prompt that has just opened has none, and leave
+/// the table allocation alone: the counters are what say where the session had
+/// got to, so zeroing them is the whole of it.
+pub(crate) fn session_forget() {
     let current = session();
     current.started = false;
     current.texts = 0;
@@ -2822,6 +2823,14 @@ pub extern "C" fn wdos_session_reset() {
     current.frames = 0;
     current.bindings = 0;
     current.root = 0;
+}
+
+/// Forget every definition, as a prompt that has just opened has none. A heap
+/// reset forgets them too, through `reset_heap` in `src/lib.rs`, because a reset
+/// hands the tables' addresses out again.
+#[no_mangle]
+pub extern "C" fn wdos_session_reset() {
+    session_forget();
 }
 
 /// The forms a prompt stays quiet about: their value is the empty list, and a

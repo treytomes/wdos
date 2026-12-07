@@ -64,8 +64,9 @@ impl Heap {
     }
 
     /// Empty the heap. The bytes stay as they are; the next allocation hands out
-    /// the same addresses again.
-    pub fn reset(&mut self) {
+    /// the same addresses again, which is why `reset_heap` in `src/lib.rs` — the
+    /// kernel's only caller — forgets the session's tables and counters with it.
+    pub(crate) fn reset(&mut self) {
         self.next = HEAP_BASE;
     }
 

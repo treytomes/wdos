@@ -249,13 +249,26 @@ pub(crate) fn table(index: usize, bytes: u32) -> Option<u32> {
 /// Forget where the tables were, so the next use allocates them again. Only a
 /// heap reset needs this: everything that was allocated is about to be handed out
 /// at the same addresses.
-pub(crate) fn tables_reset() {
+fn tables_reset() {
     unsafe {
         let bases = core::ptr::addr_of_mut!(TABLES).cast::<u32>();
         for index in 0..4 {
             *bases.add(index) = 0;
         }
     }
+}
+
+/// Reset the heap, and forget everything that indexes into it.
+///
+/// The session's tables are the heap's first allocations, so a reset hands their
+/// addresses out again: a session that kept its counters would read the next
+/// session's values through them, and a half-cleared one would read whatever the
+/// reallocation left behind. The reset and the forgetting happen together here,
+/// and this is the kernel's only caller of `Heap::reset`.
+fn reset_heap() {
+    state().heap.reset();
+    tables_reset();
+    crate::eval::session_forget();
 }
 
 /// One syscall with four arguments. Only `scan` passes a capacity there;
@@ -1189,9 +1202,7 @@ fn start(packed: i32) {
         return;
     }
 
-    let current = state();
-    current.heap.reset();
-    tables_reset();
+    reset_heap();
     let Some(line) = heap_alloc(LINE_CAPACITY) else {
         return;
     };
