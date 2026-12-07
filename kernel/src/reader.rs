@@ -8,8 +8,8 @@
 //! What it reads today: `;` comments, numbers (`3`, `-0.5`, `.25`, `1e3`),
 //! symbols, `#t`/`#f`, characters (`#\a`, `#\space`, `#\newline`, `#\tab`,
 //! `#\return`), strings with `\\ \" \n \t \r` escapes, lists in parentheses,
-//! and `'` sugar. What it does not read yet — `[` `]`, quasiquote, dotted
-//! pairs, `#;` datum comments — answers an error instead of guessing.
+//! ``'``, `` ` ``, `,` and `,@` sugar. What it does not read yet — `[` `]`,
+//! dotted pairs, `#;` datum comments — answers an error instead of guessing.
 //!
 //! A number is an integer when it has no `.` or exponent, so `3` stays exact and
 //! `3.0` is the real that prints as `3`, exactly as the prototype's one number
@@ -340,16 +340,42 @@ impl Reader {
             Some(b'(') => self.read_list(arena, depth),
             Some(b'\'') => {
                 self.at += 1;
-                let quoted = self.read_form(arena, depth + 1)?;
-                let rest = arena.nil()?;
-                let list = arena.cons(quoted, rest)?;
-                let symbol = arena.text(b"quote", SYMBOL)?;
-                arena.cons(symbol, list)
+                self.sugar(arena, b"quote", depth)
+            }
+            Some(b'`') => {
+                self.at += 1;
+                self.sugar(arena, b"quasiquote", depth)
+            }
+            Some(b',') => {
+                self.at += 1;
+                if self.peek() == Some(b'@') {
+                    self.at += 1;
+                    self.sugar(arena, b"unquote-splicing", depth)
+                } else {
+                    self.sugar(arena, b"unquote", depth)
+                }
             }
             Some(b'#') => self.read_hash(arena),
             Some(b'"') => self.read_string(arena),
             Some(_) => self.read_atom(arena),
         }
+    }
+
+    /// Read the form after a quoting character and wrap it in the form that
+    /// character is short for: `'x` is `(quote x)`, `` `x `` is
+    /// `(quasiquote x)`, `,x` is `(unquote x)` and `,@x` is
+    /// `(unquote-splicing x)`.
+    ///
+    /// @param arena where the form is built
+    /// @param name the wrapping symbol's name
+    /// @param depth how deep the form sits
+    /// @returns the wrapping form's index
+    fn sugar(&mut self, arena: &mut Arena, name: &[u8], depth: u32) -> Result<u32, i32> {
+        let inner = self.read_form(arena, depth + 1)?;
+        let rest = arena.nil()?;
+        let list = arena.cons(inner, rest)?;
+        let symbol = arena.text(name, SYMBOL)?;
+        arena.cons(symbol, list)
     }
 
     /// @param arena where the list is built
@@ -497,7 +523,7 @@ impl Reader {
 fn is_delimiter(byte: u8) -> bool {
     matches!(
         byte,
-        b' ' | b'\n' | b'\t' | b'\r' | b'(' | b')' | b'"' | b'\'' | b';' | b'#'
+        b' ' | b'\n' | b'\t' | b'\r' | b'(' | b')' | b'"' | b'\'' | b'`' | b',' | b';' | b'#'
     )
 }
 
@@ -505,7 +531,7 @@ fn is_delimiter(byte: u8) -> bool {
 ///
 /// @param atom the atom's bytes
 /// @returns the value, or `None` when the atom is a symbol
-fn integer_of(atom: &[u8]) -> Option<i64> {
+pub(crate) fn integer_of(atom: &[u8]) -> Option<i64> {
     let mut at = 0usize;
     let mut negative = false;
     match atom.first() {
@@ -537,7 +563,7 @@ fn integer_of(atom: &[u8]) -> Option<i64> {
 /// @param atom the atom's bytes
 /// @returns the value, `None` when the atom is a symbol, or `ERR_READ` when it
 /// is shaped like a number but has no real answer (`1e999` is not finite)
-fn real_of(atom: &[u8]) -> Result<Option<f64>, i32> {
+pub(crate) fn real_of(atom: &[u8]) -> Result<Option<f64>, i32> {
     let mut at = 0usize;
     if matches!(atom.first(), Some(b'+') | Some(b'-')) {
         at = 1;

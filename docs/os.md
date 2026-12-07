@@ -228,9 +228,21 @@ formatting, which agrees with `String(n)` wherever a form can reach: `1/3` is
 `0.3333333333333333` on both sides, and a value that leaves the finite reals has
 no printed form here yet, so it is an error where the prototype writes `+inf.0`.
 
+A template is filled in by `quasiquote`: `unquote` evaluates the place it stands
+in, `unquote-splicing` splices a list there, and every nested `quasiquote` puts
+the template one level further out. The reader reads `` ` ``, `,` and `,@` as
+the forms they abbreviate, so a program can write the template it means.
+
+Strings are bytes, so their primitives are byte oriented — `string-length`,
+`string-ref` and `substring` count bytes, which is what the prototype's code
+points are for ASCII — and a string one call builds fits in 128 bytes.
+`string-append`, the case primitives, `string-split` and `string-join`,
+`string->number` and `number->string`, and the symbol conversions all print the
+text `repr()` prints.
+
 The port still answers an error rather than a guess where it has nothing to
-offer: `quasiquote`, `do`, `guard`, named `let`, and the string and character
-primitives. Forms are capped at sixteen elements and calls at twenty-four deep,
+offer: `do`, `guard`, named `let`, and the output primitives (`display`,
+`write`, `newline`), which need a console. Forms are capped at sixteen elements and calls at twenty-four deep,
 sized to the 64 KiB shadow stack the crate's `.cargo/config.toml` pins below the
 data segment. A runaway form is where the two evaluators part company in the
 kernel's favour: JavaScript runs out of native stack with a `RangeError` nothing

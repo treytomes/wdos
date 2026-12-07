@@ -13,10 +13,17 @@
 //! real, and `/` is true division, so `(/ 7 2)` is `3.5` and `(/ 4 2)` is `2`,
 //! which is what the prototype's one number type prints for both.
 //!
-//! What it does not evaluate yet: `quasiquote`, `do`, `guard`, macros, named
-//! `let`, and the string and character primitives. A fold that leaves the finite
-//! reals (`1e308 * 10`) is an error, not an infinity nobody can print. What is
-//! not here answers an error instead of guessing.
+//! Templates fill in: `quasiquote` walks a template, evaluating the `unquote`d
+//! parts and splicing the `unquote-splicing`d ones, one level out for each
+//! nested `quasiquote`. Strings are bytes and their primitives are byte
+//! oriented — `string-length`, `string-ref` and `substring` count bytes, which is
+//! what the prototype's code points are for ASCII — and a string one call builds
+//! fits in `STRING_CAPACITY` bytes.
+//!
+//! What it does not evaluate yet: `do`, `guard`, macros, named `let`, and the
+//! output primitives (`display`, `write`, `newline`), which need a console. A
+//! fold that leaves the finite reals (`1e308 * 10`) is an error, not an infinity
+//! nobody can print. What is not here answers an error instead of guessing.
 //!
 //! There are no panics here either: every bound is checked, recursion is capped
 //! by a depth limit, runaway evaluation by a step limit, arithmetic overflow and
@@ -32,8 +39,8 @@
 use core::ptr::{addr_of, addr_of_mut};
 
 use crate::reader::{
-    Arena, Reader, Slot, Writer, BOOL, CHAR, CONS, ERR_FULL, INPUT_CAPACITY, INT, NIL, REAL, SYMBOL,
-    TEXT,
+    integer_of, real_of, Arena, Reader, Slot, Writer, BOOL, CHAR, CONS, ERR_FULL, INPUT_CAPACITY,
+    INT, NIL, REAL, SYMBOL, TEXT,
 };
 
 /// The tag a procedure's slot carries.
@@ -132,9 +139,28 @@ const BOOLEAN_P: i64 = 35;
 const STRING_P: i64 = 36;
 const CHAR_P: i64 = 37;
 const PROCEDURE_P: i64 = 38;
+const STRING_APPEND: i64 = 39;
+const STRING_LENGTH: i64 = 40;
+const SUBSTRING: i64 = 41;
+const STRING_UPCASE: i64 = 42;
+const STRING_DOWNCASE: i64 = 43;
+const STRING_SPLIT: i64 = 44;
+const STRING_JOIN: i64 = 45;
+const STRING_TO_NUMBER: i64 = 46;
+const NUMBER_TO_STRING: i64 = 47;
+const STRING_REF: i64 = 48;
+const STRING_TO_SYMBOL: i64 = 49;
+const SYMBOL_TO_STRING: i64 = 50;
+const STRING_FROM_CHARS: i64 = 51;
+
+/// Bytes a string one call builds may take, so the work fits a stack buffer.
+const STRING_CAPACITY: usize = 128;
+
+/// Elements a quasiquoted template may have at one level.
+const QUASI_CAPACITY: usize = 32;
 
 /// Every primitive the root frame binds: its name and its number.
-const PRIMITIVES: [(&[u8], i64); 38] = [
+const PRIMITIVES: [(&[u8], i64); 51] = [
     (b"+", ADD),
     (b"-", SUBTRACT),
     (b"*", MULTIPLY),
@@ -173,6 +199,19 @@ const PRIMITIVES: [(&[u8], i64); 38] = [
     (b"string?", STRING_P),
     (b"char?", CHAR_P),
     (b"procedure?", PROCEDURE_P),
+    (b"string-append", STRING_APPEND),
+    (b"string-length", STRING_LENGTH),
+    (b"substring", SUBSTRING),
+    (b"string-upcase", STRING_UPCASE),
+    (b"string-downcase", STRING_DOWNCASE),
+    (b"string-split", STRING_SPLIT),
+    (b"string-join", STRING_JOIN),
+    (b"string->number", STRING_TO_NUMBER),
+    (b"number->string", NUMBER_TO_STRING),
+    (b"string-ref", STRING_REF),
+    (b"string->symbol", STRING_TO_SYMBOL),
+    (b"symbol->string", SYMBOL_TO_STRING),
+    (b"string", STRING_FROM_CHARS),
 ];
 
 /// @returns the frame table, for reading
@@ -604,6 +643,13 @@ impl Machine {
                 arena.nil()
             }
 
+            b"quasiquote" => {
+                if items.len() != 2 {
+                    return Err(ERR_EVAL);
+                }
+                self.quasi(arena, items[1], frame, 1, depth)
+            }
+
             b"cond" => {
                 for clause in &items[1..] {
                     let mut parts = [0u32; MAX_FORM];
@@ -643,6 +689,83 @@ impl Machine {
             result = self.eval(arena, *form, frame, depth)?;
         }
         Ok(result)
+    }
+
+    /// Fill in a quasiquoted template: `unquote`d parts are evaluated, and at one
+    /// level down `unquote-splicing`d parts are spliced in where they stand.
+    ///
+    /// @param arena where the rebuilt template is built
+    /// @param form the template, one level's worth
+    /// @param frame the frame the unquoted parts run in
+    /// @param depth how many quasiquotes deep this level sits
+    /// @param eval_depth how many calls deep the evaluation sits
+    /// @returns the template with its unquoted parts filled in
+    fn quasi(
+        &mut self,
+        arena: &mut Arena,
+        form: u32,
+        frame: u32,
+        depth: u32,
+        eval_depth: u32,
+    ) -> Result<u32, i32> {
+        if eval_depth > MAX_DEPTH {
+            return Err(ERR_EVAL);
+        }
+        let slot = arena.get(form)?;
+        if slot.tag != CONS {
+            // An atom, a string or the empty list stands for itself.
+            return Ok(form);
+        }
+
+        let mut items = [0u32; QUASI_CAPACITY];
+        let count = list_into(arena, form, &mut items)?;
+
+        if count == 2 && symbol_is(arena, items[0], b"unquote")? {
+            if depth == 1 {
+                return self.eval(arena, items[1], frame, eval_depth);
+            }
+            let inner = self.quasi(arena, items[1], frame, depth - 1, eval_depth)?;
+            return wrap(arena, items[0], inner);
+        }
+        if count == 2 && symbol_is(arena, items[0], b"quasiquote")? {
+            let inner = self.quasi(arena, items[1], frame, depth + 1, eval_depth)?;
+            return wrap(arena, items[0], inner);
+        }
+
+        let mut out = [0u32; QUASI_CAPACITY * 2];
+        let mut used = 0usize;
+        for item in &items[..count] {
+            if depth == 1 && arena.get(*item)?.tag == CONS {
+                let mut parts = [0u32; 3];
+                let inner = list_into(arena, *item, &mut parts)?;
+                if inner == 2 && symbol_is(arena, parts[0], b"unquote-splicing")? {
+                    let value = self.eval(arena, parts[1], frame, eval_depth)?;
+                    let mut cursor = value;
+                    loop {
+                        let cell = arena.get(cursor)?;
+                        match cell.tag {
+                            NIL => break,
+                            CONS => {
+                                if used >= out.len() {
+                                    return Err(ERR_FULL);
+                                }
+                                out[used] = cell.head;
+                                used += 1;
+                                cursor = cell.tail;
+                            }
+                            _ => return Err(ERR_EVAL),
+                        }
+                    }
+                    continue;
+                }
+            }
+            if used >= out.len() {
+                return Err(ERR_FULL);
+            }
+            out[used] = self.quasi(arena, *item, frame, depth, eval_depth)?;
+            used += 1;
+        }
+        list_items(arena, &out[..used])
     }
 
     /// @param arena where values live
@@ -703,6 +826,7 @@ impl Machine {
     /// @param id the primitive's number
     /// @param args the evaluated arguments
     /// @returns the call's value
+    #[inline(never)]
     fn primitive(&mut self, arena: &mut Arena, id: i64, args: &[u32]) -> Result<u32, i32> {
         let (min, max) = arity(id)?;
         if args.len() < min as usize || args.len() > max as usize {
@@ -1021,6 +1145,206 @@ impl Machine {
             CHAR_P => arena.boolean(arena.get(args[0])?.tag == CHAR),
             PROCEDURE_P => arena.boolean(arena.get(args[0])?.tag == PROCEDURE),
 
+            STRING_APPEND => {
+                let mut buffer = [0u8; STRING_CAPACITY];
+                let mut length = 0usize;
+                for arg in args {
+                    let bytes = text_of(arena, *arg)?;
+                    append(&mut buffer, &mut length, bytes)?;
+                }
+                arena.text(&buffer[..length], TEXT)
+            }
+
+            STRING_LENGTH => {
+                let bytes = text_of(arena, args[0])?;
+                arena.integer(bytes.len() as i64)
+            }
+
+            SUBSTRING => {
+                let bytes = text_of(arena, args[0])?;
+                let start = whole_of(arena, args[1])?;
+                let end = match args.get(2) {
+                    Some(arg) => whole_of(arena, *arg)?,
+                    None => bytes.len() as i64,
+                };
+                if start < 0 || end < start || end as usize > bytes.len() {
+                    return Err(ERR_EVAL);
+                }
+                arena.text(&bytes[start as usize..end as usize], TEXT)
+            }
+
+            STRING_UPCASE | STRING_DOWNCASE => {
+                let bytes = text_of(arena, args[0])?;
+                if bytes.len() > STRING_CAPACITY {
+                    return Err(ERR_FULL);
+                }
+                let mut buffer = [0u8; STRING_CAPACITY];
+                for (index, byte) in bytes.iter().enumerate() {
+                    buffer[index] = if id == STRING_UPCASE {
+                        byte.to_ascii_uppercase()
+                    } else {
+                        byte.to_ascii_lowercase()
+                    };
+                }
+                arena.text(&buffer[..bytes.len()], TEXT)
+            }
+
+            STRING_SPLIT => {
+                let bytes = text_of(arena, args[0])?;
+                let mut items = [0u32; MAX_FORM];
+                let mut count = 0usize;
+
+                if args.len() == 1 {
+                    // Whitespace runs, with the empty pieces dropped.
+                    let mut at = 0usize;
+                    while at < bytes.len() {
+                        while at < bytes.len() && is_space(bytes[at]) {
+                            at += 1;
+                        }
+                        if at >= bytes.len() {
+                            break;
+                        }
+                        let start = at;
+                        while at < bytes.len() && !is_space(bytes[at]) {
+                            at += 1;
+                        }
+                        if count >= items.len() {
+                            return Err(ERR_FULL);
+                        }
+                        items[count] = arena.text(&bytes[start..at], TEXT)?;
+                        count += 1;
+                    }
+                } else {
+                    let separator_slot = arena.get(args[1])?;
+                    let single = [separator_slot.value as u8];
+                    let separator: &[u8] = match separator_slot.tag {
+                        CHAR => &single,
+                        TEXT => arena.bytes_of(separator_slot)?,
+                        _ => return Err(ERR_EVAL),
+                    };
+
+                    if separator.is_empty() {
+                        for byte in bytes {
+                            if count >= items.len() {
+                                return Err(ERR_FULL);
+                            }
+                            items[count] = arena.text(&[*byte], TEXT)?;
+                            count += 1;
+                        }
+                    } else {
+                        let mut start = 0usize;
+                        let mut at = 0usize;
+                        while at + separator.len() <= bytes.len() {
+                            if &bytes[at..at + separator.len()] == separator {
+                                if count >= items.len() {
+                                    return Err(ERR_FULL);
+                                }
+                                items[count] = arena.text(&bytes[start..at], TEXT)?;
+                                count += 1;
+                                at += separator.len();
+                                start = at;
+                            } else {
+                                at += 1;
+                            }
+                        }
+                        if count >= items.len() {
+                            return Err(ERR_FULL);
+                        }
+                        items[count] = arena.text(&bytes[start..], TEXT)?;
+                        count += 1;
+                    }
+                }
+
+                list_items(arena, &items[..count])
+            }
+
+            STRING_JOIN => {
+                let separator: &[u8] = match args.get(1) {
+                    Some(arg) => text_of(arena, *arg)?,
+                    None => b"",
+                };
+                let mut buffer = [0u8; STRING_CAPACITY];
+                let mut length = 0usize;
+                let mut cursor = args[0];
+                let mut first = true;
+                loop {
+                    let cell = arena.get(cursor)?;
+                    if cell.tag == NIL {
+                        break;
+                    }
+                    if cell.tag != CONS {
+                        return Err(ERR_EVAL);
+                    }
+                    if !first {
+                        append(&mut buffer, &mut length, separator)?;
+                    }
+                    let part = text_of(arena, cell.head)?;
+                    append(&mut buffer, &mut length, part)?;
+                    first = false;
+                    cursor = cell.tail;
+                }
+                arena.text(&buffer[..length], TEXT)
+            }
+
+            STRING_TO_NUMBER => {
+                let raw = trim(text_of(arena, args[0])?);
+                if raw.is_empty() {
+                    return arena.boolean(false);
+                }
+                if let Some(value) = integer_of(raw) {
+                    return arena.integer(value);
+                }
+                match real_of(raw) {
+                    Ok(Some(value)) => number(arena, value),
+                    _ => arena.boolean(false),
+                }
+            }
+
+            NUMBER_TO_STRING => {
+                let value = number_of(arena, args[0])?;
+                let mut buffer = [0u8; 32];
+                let length = format_number(value, &mut buffer)?;
+                arena.text(&buffer[..length], TEXT)
+            }
+
+            STRING_REF => {
+                let bytes = text_of(arena, args[0])?;
+                let index = whole_of(arena, args[1])?;
+                if index < 0 || index as usize >= bytes.len() {
+                    return Err(ERR_EVAL);
+                }
+                arena.character(bytes[index as usize])
+            }
+
+            STRING_TO_SYMBOL => {
+                let bytes = text_of(arena, args[0])?;
+                arena.text(bytes, SYMBOL)
+            }
+
+            SYMBOL_TO_STRING => {
+                let slot = arena.get(args[0])?;
+                if slot.tag != SYMBOL {
+                    return Err(ERR_EVAL);
+                }
+                let bytes = arena.bytes_of(slot)?;
+                arena.text(bytes, TEXT)
+            }
+
+            STRING_FROM_CHARS => {
+                // Characters string together into a string, as `string` does.
+
+                let mut buffer = [0u8; STRING_CAPACITY];
+                let mut length = 0usize;
+                for arg in args {
+                    let slot = arena.get(*arg)?;
+                    if slot.tag != CHAR {
+                        return Err(ERR_EVAL);
+                    }
+                    append(&mut buffer, &mut length, &[slot.value as u8])?;
+                }
+                arena.text(&buffer[..length], TEXT)
+            }
+
             _ => Err(ERR_EVAL),
         }
     }
@@ -1109,6 +1433,7 @@ fn is_special(name: &[u8]) -> bool {
     matches!(
         name,
         b"quote"
+            | b"quasiquote"
             | b"if"
             | b"define"
             | b"set!"
@@ -1131,13 +1456,17 @@ fn is_special(name: &[u8]) -> bool {
 fn arity(id: i64) -> Result<(u8, u8), i32> {
     const ANY: u8 = u8::MAX;
     match id {
-        ADD | LIST | APPEND => Ok((0, ANY)),
+        ADD | LIST | APPEND | STRING_APPEND | STRING_FROM_CHARS => Ok((0, ANY)),
         MULTIPLY => Ok((0, ANY)),
         SUBTRACT | DIVIDE | MINIMUM | MAXIMUM => Ok((1, ANY)),
         NUMERIC_EQUAL | LESS | GREATER | LESS_EQUAL | GREATER_EQUAL => Ok((1, ANY)),
-        QUOTIENT | REMAINDER | MODULO | CONS_CELL | LIST_REF | EQ | EQUAL => Ok((2, 2)),
+        QUOTIENT | REMAINDER | MODULO | CONS_CELL | LIST_REF | EQ | EQUAL | STRING_REF => Ok((2, 2)),
+        STRING_JOIN | STRING_SPLIT => Ok((1, 2)),
+        SUBSTRING => Ok((2, 3)),
         ABS | ZERO | EVEN | ODD | NOT | CAR | CDR | LENGTH | REVERSE | NULL | PAIR | LIST_P
-        | NUMBER_P | SYMBOL_P | BOOLEAN_P | STRING_P | CHAR_P | PROCEDURE_P => Ok((1, 1)),
+        | NUMBER_P | SYMBOL_P | BOOLEAN_P | STRING_P | CHAR_P | PROCEDURE_P | STRING_LENGTH
+        | STRING_UPCASE | STRING_DOWNCASE | STRING_TO_NUMBER | NUMBER_TO_STRING
+        | STRING_TO_SYMBOL | SYMBOL_TO_STRING => Ok((1, 1)),
         _ => Err(ERR_EVAL),
     }
 }
@@ -1164,13 +1493,24 @@ fn list_items(arena: &mut Arena, items: &[u32]) -> Result<u32, i32> {
 /// @param items where the elements go
 /// @returns how many there were
 fn form_items(arena: &Arena, list: u32, items: &mut [u32; MAX_FORM]) -> Result<usize, i32> {
+    list_into(arena, list, items)
+}
+
+/// Walk a proper list into any fixed array, which is how a template gets more
+/// room than a form does.
+///
+/// @param arena where the list lives
+/// @param list the first cell
+/// @param items where the elements go
+/// @returns how many there were
+fn list_into<const N: usize>(arena: &Arena, list: u32, items: &mut [u32; N]) -> Result<usize, i32> {
     let mut count = 0usize;
     let mut cursor = list;
     loop {
         let slot = arena.get(cursor)?;
         match slot.tag {
             CONS => {
-                if count >= MAX_FORM {
+                if count >= N {
                     return Err(ERR_FULL);
                 }
                 items[count] = slot.head;
@@ -1180,6 +1520,114 @@ fn form_items(arena: &Arena, list: u32, items: &mut [u32; MAX_FORM]) -> Result<u
             NIL => return Ok(count),
             _ => return Err(ERR_EVAL),
         }
+    }
+}
+
+/// `(head value)`: a two-element list, which is what quoting sugar stands for.
+///
+/// @param arena where the list is built
+/// @param head the first element's slot
+/// @param value the second element's slot
+/// @returns the list's first cell
+fn wrap(arena: &mut Arena, head: u32, value: u32) -> Result<u32, i32> {
+    let tail = arena.nil()?;
+    let rest = arena.cons(value, tail)?;
+    arena.cons(head, rest)
+}
+
+/// @param arena where the value lives
+/// @param value the value to test
+/// @param name the name it must have
+/// @returns whether it is the symbol with that name
+fn symbol_is(arena: &Arena, value: u32, name: &[u8]) -> Result<bool, i32> {
+    let slot = arena.get(value)?;
+    Ok(slot.tag == SYMBOL && arena.bytes_of(slot)? == name)
+}
+
+/// @param arena where the value lives
+/// @param value the value to read
+/// @returns a string's bytes, or `ERR_EVAL` when it is not a string
+fn text_of(arena: &Arena, value: u32) -> Result<&'static [u8], i32> {
+    let slot = arena.get(value)?;
+    if slot.tag != TEXT {
+        return Err(ERR_EVAL);
+    }
+    arena.bytes_of(slot)
+}
+
+/// Append bytes to a fixed buffer.
+///
+/// @param buffer where the bytes go
+/// @param length how many are already there, and where the new count lands
+/// @param bytes the bytes to add
+/// @returns `Ok`, or `ERR_FULL` when they do not fit
+fn append(buffer: &mut [u8], length: &mut usize, bytes: &[u8]) -> Result<(), i32> {
+    if *length + bytes.len() > buffer.len() {
+        return Err(ERR_FULL);
+    }
+    buffer[*length..*length + bytes.len()].copy_from_slice(bytes);
+    *length += bytes.len();
+    Ok(())
+}
+
+/// @param bytes a string's bytes
+/// @returns them without leading or trailing ASCII whitespace
+fn trim(bytes: &[u8]) -> &[u8] {
+    let mut start = 0usize;
+    let mut end = bytes.len();
+    while start < end && bytes[start].is_ascii_whitespace() {
+        start += 1;
+    }
+    while end > start && bytes[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    &bytes[start..end]
+}
+
+/// @param byte a string's byte
+/// @returns whether it separates words
+fn is_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
+}
+
+/// A byte buffer, as the sink `core::fmt` writes a number into.
+struct SliceSink<'a> {
+    buffer: &'a mut [u8],
+    length: usize,
+}
+
+impl core::fmt::Write for SliceSink<'_> {
+    /// @param text the formatted text
+    /// @returns `Ok`, or an error when the buffer is full
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        append(self.buffer, &mut self.length, text.as_bytes()).map_err(|_| core::fmt::Error)
+    }
+}
+
+/// Print a number into a buffer the way the printer prints it, which is what
+/// `number->string` answers with.
+///
+/// @param value the number to print
+/// @param buffer where its text goes
+/// @returns how many bytes it took
+fn format_number(value: Num, buffer: &mut [u8]) -> Result<usize, i32> {
+    let mut sink = SliceSink { buffer, length: 0 };
+    let outcome = match value {
+        Num::Int(integer) => core::fmt::write(&mut sink, format_args!("{}", integer)),
+        Num::Real(real) => {
+            if !real.is_finite() {
+                return Err(ERR_EVAL);
+            }
+            if real == 0.0 {
+                core::fmt::write(&mut sink, format_args!("0"))
+            } else {
+                core::fmt::write(&mut sink, format_args!("{}", real))
+            }
+        }
+    };
+    match outcome {
+        Ok(()) => Ok(sink.length),
+        Err(_) => Err(ERR_FULL),
     }
 }
 

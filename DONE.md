@@ -214,8 +214,16 @@ Reals followed: `3.5` and `1e3` read as reals, `(/ 7 2)` is `3.5` while
 printer writes `core`'s shortest round-trip form through a `core::fmt` sink, so
 `1/3` prints the same sixteen digits JavaScript prints. A value that leaves the
 finite reals is an error where the prototype writes `+inf.0` — an infinity
-nobody can print helps no one. `quasiquote`, `do`, `guard`, named `let` and the
-string primitives still answer an error until they land.
+nobody can print helps no one.
+
+Templates and text followed. The reader reads `` ` ``, `,` and `,@` as the forms
+they abbreviate, and `quasiquote` fills a template in — `unquote` evaluates in
+place, `unquote-splicing` splices, and a nested `quasiquote` puts the template
+one level further out. Strings are bytes with the prototype's primitives over
+them: append, length, substring, case, split, join, ref, the symbol conversions,
+and `string->number`/`number->string`, with a 128-byte limit on what one call
+builds. `do`, `guard`, named `let` and the output primitives (`display`,
+`write`, `newline`) still answer an error until they land.
 
 ## The site and the installed app
 
