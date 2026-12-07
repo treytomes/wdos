@@ -25,7 +25,7 @@ import {
  * as a sequence.
  *
  * @typedef {object} StubContext
- * @property {string} fillStyle the colour of the most recent fill
+ * @property {string} fillStyle the color of the most recent fill
  * @property {boolean} imageSmoothingEnabled the smoothing flag as last set
  * @property {string} globalCompositeOperation the composite mode as last set
  * @property {Array<[string, number, number, number, number]>} fills one entry per fillRect

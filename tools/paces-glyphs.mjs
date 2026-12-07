@@ -5,7 +5,7 @@
  * module is the §3 stress case: write every code point into its own cell of a
  * 16x16 page, then verify that each cell holds exactly its glyph, that each
  * glyph is drawn into its own 8x12 cell from its own atlas slot, and that the
- * glyphs in the vendored font are distinct — the only shared bitmap is the
+ * glyphs in the vendored sheet are distinct — the only shared bitmap is the
  * blank one used by NUL, space and NBSP.
  *
  * Run by `npm run paces`, after the line editor checks.
@@ -13,9 +13,9 @@
 
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { gunzipSync } from 'node:zlib';
 
 import { color, TextDisplay, toCss } from '../src/display/index.js';
+import { readGlyphSheet } from './glyph-sheet.mjs';
 
 const FONT_DIR = new URL('../assets/fonts/', import.meta.url);
 const DESCRIPTOR = JSON.parse(
@@ -83,7 +83,7 @@ async function check(name, fn) {
  * one render pass can be compared with the cells it should have painted.
  *
  * @typedef {object} RecordedContext
- * @property {string} fillStyle the colour the next fill uses
+ * @property {string} fillStyle the color the next fill uses
  * @property {[string, number, number, number, number][]} fills backgrounds, in draw order
  * @property {DrawCall[]} draws glyph blits, in draw order
  * @property {(x: number, y: number, width: number, height: number) => void} fillRect record one background
@@ -134,71 +134,13 @@ function hex(code) {
 }
 
 /**
- * True for the error a read throws when the file is simply not there, so the
- * next candidate can be tried instead of failing.
+ * The vendored sheet the atlas is built from, decoded to one bitmap per code
+ * page 437 byte. The atlas was generated from this same file, so a mismatch
+ * between the two is a stale descriptor.
  *
- * @param {unknown} error whatever the read threw
- * @returns {boolean} whether the file was missing
+ * @type {import('./glyph-sheet.mjs').GlyphSheet}
  */
-function isMissingFile(error) {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
-}
-
-/**
- * Read the vendored BDF, plain or gzipped.
- *
- * @returns {Promise<string>} the BDF text
- * @throws {Error} when neither the gzipped nor the plain font is present
- */
-async function readFontText() {
-  for (const name of ['cp437-8x12.bdf.gz', 'cp437-8x12.bdf']) {
-    try {
-      const data = await readFile(new URL(name, FONT_DIR));
-      return (name.endsWith('.gz') ? gunzipSync(data) : data).toString('utf8');
-    } catch (error) {
-      if (!isMissingFile(error)) throw error;
-    }
-  }
-  throw new Error('the vendored cp437-8x12 font is missing');
-}
-
-/**
- * The subset of BDF the atlas generator reads: ENCODING, BITMAP rows, ENDCHAR.
- *
- * @param {string} text the BDF text
- * @returns {Map<number, string[]>} each code point's bitmap rows, one hex byte per row
- * @throws {Error} on a glyph that ends without ENCODING/BITMAP, or a row that is not one hex byte
- */
-function parseBdf(text) {
-  const glyphs = new Map();
-  /** @type {number | null} */
-  let encoding = null;
-  /** @type {string[] | null} */
-  let bitmap = null;
-
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line.startsWith('ENCODING ')) {
-      encoding = Number.parseInt(line.slice('ENCODING '.length), 10);
-    } else if (line === 'BITMAP') {
-      bitmap = [];
-    } else if (line === 'ENDCHAR') {
-      if (encoding === null || bitmap === null) {
-        throw new Error('malformed BDF: glyph ended without ENCODING/BITMAP');
-      }
-      glyphs.set(encoding, bitmap);
-      encoding = null;
-      bitmap = null;
-    } else if (bitmap !== null) {
-      if (!/^[0-9a-fA-F]{1,2}$/.test(line)) {
-        throw new Error(`unexpected BDF bitmap row: ${JSON.stringify(line)}`);
-      }
-      bitmap.push(line);
-    }
-  }
-
-  return glyphs;
-}
+const SHEET = readGlyphSheet(await readFile(new URL('oem437_12.png', FONT_DIR)));
 
 /**
  * Fill a 16x16 page, one code point per cell, so each glyph can be checked on
@@ -303,8 +245,8 @@ await check('every glyph is drawn 8x12 into its own cell from its own atlas slot
 
 /*
  * The font check compares bitmaps rather than glyph shapes: each code point's
- * rows are joined into one hex key, so glyphs that are pixel-identical collide
- * in `bitmaps`. Exactly one key may repeat — the blank cell that NUL, space and
+ * pixels are joined into one key, so glyphs that are pixel-identical collide in
+ * `bitmaps`. Exactly one key may repeat — the blank cell that NUL, space and
  * NBSP share — which is what makes "253 visible bitmaps" a checkable claim.
  */
 await check('the font holds 256 distinct glyphs, each inside its 8x12 cell', async () => {
@@ -313,21 +255,24 @@ await check('the font holds 256 distinct glyphs, each inside its 8x12 cell', asy
   assert.equal(DESCRIPTOR.atlas.columns * DESCRIPTOR.glyph.width, DESCRIPTOR.atlas.width);
   assert.equal(DESCRIPTOR.atlas.rows * DESCRIPTOR.glyph.height, DESCRIPTOR.atlas.height);
 
-  const glyphs = parseBdf(await readFontText());
-  assert.equal(glyphs.size, GLYPH_COUNT);
+  assert.equal(SHEET.columns, DESCRIPTOR.atlas.columns, 'the sheet has the atlas grid');
+  assert.equal(SHEET.rows, DESCRIPTOR.atlas.rows);
+  assert.equal(SHEET.glyphWidth, DESCRIPTOR.glyph.width, 'the sheet has the atlas cell size');
+  assert.equal(SHEET.glyphHeight, DESCRIPTOR.glyph.height);
+  assert.equal(SHEET.glyphs.length, GLYPH_COUNT);
 
   const bitmaps = new Map();
   const blanks = [];
   for (let code = 0; code < GLYPH_COUNT; code += 1) {
-    const rows = glyphs.get(code);
-    assert.ok(rows, `the font has ${hex(code)}`);
-    assert.equal(rows.length, ATLAS.cellHeight, `${hex(code)} is ${ATLAS.cellHeight} rows tall`);
-    for (const row of rows) {
-      assert.ok(Number.parseInt(row, 16) <= 0xff, `${hex(code)} fits ${ATLAS.cellWidth} pixels wide`);
+    const bitmap = SHEET.glyphs[code];
+    assert.ok(bitmap, `the sheet has ${hex(code)}`);
+    assert.equal(bitmap.length, ATLAS.cellHeight, `${hex(code)} is ${ATLAS.cellHeight} rows tall`);
+    for (const row of bitmap) {
+      assert.equal(row.length, ATLAS.cellWidth, `${hex(code)} is ${ATLAS.cellWidth} pixels wide`);
     }
 
-    if (rows.every((row) => Number.parseInt(row, 16) === 0)) blanks.push(code);
-    const key = rows.map((row) => Number.parseInt(row, 16)).join(',');
+    if (bitmap.every((row) => row.every((ink) => !ink))) blanks.push(code);
+    const key = bitmap.map((row) => row.map((ink) => (ink ? '1' : '0')).join('')).join('/');
     if (bitmaps.has(key)) bitmaps.get(key).push(code);
     else bitmaps.set(key, [code]);
   }

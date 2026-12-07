@@ -1,7 +1,8 @@
 /**
  * Loading the CP437 glyph atlas.
  *
- * The atlas PNG is generated from the vendored BDF by `npm run atlas` and
+ * The atlas PNG is generated from the vendored glyph sheet
+ * (`assets/fonts/oem437_12.png`) by `npm run atlas` and
  * rebuilt by CI, so it is not committed; the descriptor is. The loader takes
  * both URLs, which makes it usable from the site, from a bundler and from a
  * test with a stubbed fetch/decode.
@@ -41,7 +42,7 @@ export const DEFAULT_IMAGE_URL = new URL(
  * @typedef {object} AtlasDescriptor
  * @property {{ width: number, height: number }} glyph - the size of one glyph cell
  * @property {{ columns: number, rows: number, width?: number, height?: number }} atlas - the sheet's grid, plus its pixel size when it differs from the grid
- * @property {string} [pixelsSha256] - checksum of the BDF pixel buffer the sheet was built from
+ * @property {string} [pixelsSha256] - checksum of the sheet's pixel buffer the atlas was built from
  */
 
 /**

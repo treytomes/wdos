@@ -52,10 +52,10 @@ a kernel writes a cell by writing two bytes, not by making a call per cell.
   attributes into `setCellColor`.
 
 An attribute byte is the VGA one: the low nibble is the foreground, the high
-nibble the background, both indexes into the sixteen CGA colours (0 black through
-15 white). That is why colour needs no syscall of its own — it is a field in the
-plane the kernel already owns, so a cell can change colour for free, and a whole
-screen of colour costs one `present`.
+nibble the background, both indexes into the sixteen CGA colors (0 black through
+15 white). That is why color needs no syscall of its own — it is a field in the
+plane the kernel already owns, so a cell can change color for free, and a whole
+screen of color costs one `present`.
 
 `write` (syscall 1) stays the streaming path for text: a kernel that only prints
 does not need a plane at all, and an adopted memory grows in module pages, so a
@@ -89,7 +89,7 @@ page: the kernel notices the grid changed, lays the plane out again, and the run
 replays on the new grid.
 
 `TextScreen` (`src/core/screen.js`) is the whole adapter: chars and attributes
-in, cells and colours out. Nothing in it knows about the kernel, and the kernel
+in, cells and colors out. Nothing in it knows about the kernel, and the kernel
 knows nothing about the text layer — which is what lets a pace drive it headless.
 
 ## ABI changes, and when
@@ -97,7 +97,7 @@ knows nothing about the text layer — which is what lets a pace drive it headle
 | Version | Calls | Why |
 | --- | --- | --- |
 | 1 | `exit`, `write`, `timeMs`, `clear` | settled; the reference kernel still boots on it |
-| 2 | `consoleSize`, `present` | the text plane, and the colour that rides in it |
+| 2 | `consoleSize`, `present` | the text plane, and the color that rides in it |
 | 3 | `read_line` | the prompt reads; served by the line editor that already existed |
 | 4 | `write_cells` | the shell's output, at the console's caret |
 
@@ -154,14 +154,14 @@ skipped.
 
 The pixel, sprite and tile layers are *not* in this step. They attach the same
 way — a plane and a present call each — but the text plane is the one the prompt
-needs, and it is the one that proves per-cell colour with the fewest moving
+needs, and it is the one that proves per-cell color with the fewest moving
 parts.
 
 ## Checks for this stage
 
 - `os core` drives all of it headless on a fake clock: a tick before the deadline
   changes nothing, a tick after it paints exactly one step, and each step is
-  asserted as cells *and* colours (`getCellColor` reads the attribute back).
+  asserted as cells *and* colors (`getCellColor` reads the attribute back).
 - `consoleSize` packing, `present` refusing a plane outside memory, and a machine
   with no screen refusing both calls are covered in the same group.
 - The input path is driven through a fake keyboard: `read_line` arming the

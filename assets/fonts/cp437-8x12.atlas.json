@@ -1,8 +1,9 @@
 {
   "name": "cp437-8x12",
-  "family": "CP437 8x12 (unix4lyfe)",
-  "source": "assets/fonts/cp437-8x12.bdf.gz",
-  "upstream": "https://unix4lyfe.org/cp437/",
+  "family": "CP437 8x12 (oem437 sheet)",
+  "source": "assets/fonts/oem437_12.png",
+  "origin": "project glyph sheet: 16x16 cells of 8x12, ink on a transparent background",
+  "licence": "owned by the project; no third-party terms",
   "generator": "tools/make-font-atlas.mjs",
   "encoding": "Code Page 437, glyph index = byte value 0-255",
   "glyph": {

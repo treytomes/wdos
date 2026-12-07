@@ -111,8 +111,8 @@ segment, and prints the banner through syscall 1.
 What ships is the program in `src/core/sanity.js`, compiled: the kernel asks the
 host for the grid, paints a characters plane and an attributes plane in its own
 memory, and presents them one step per tick. The JavaScript file is the same
-program, and a pace runs both side by side and compares every cell and colour,
-step for step — the cheapest proof that a compiler did not change the behaviour.
+program, and a pace runs both side by side and compares every cell and color,
+step for step — the cheapest proof that a compiler did not change the behavior.
 
 ## The same program, compiled
 

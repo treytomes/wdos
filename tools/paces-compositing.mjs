@@ -100,7 +100,7 @@ async function check(name, fn) {
  * silently ignored. Draws are recorded, not rasterised.
  *
  * @typedef {object} CanvasContextStub
- * @property {string} fillStyle the colour the next fill uses
+ * @property {string} fillStyle the color the next fill uses
  * @property {Array<unknown[]>} fills every `fillRect` call, style first
  * @property {Array<unknown[]>} draws every `drawImage` call
  * @property {Array<number[]>} transforms every `setTransform` call
@@ -323,7 +323,7 @@ function pageOf(width, height, dpr = 1) {
 /**
  * A manager with just the two layer types these checks use.
  *
- * @returns {DisplayManager} a manager that can build solid-colour and text layers
+ * @returns {DisplayManager} a manager that can build solid-color and text layers
  */
 function makeManager() {
   const manager = new DisplayManager();

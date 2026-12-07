@@ -42,14 +42,14 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
 | Mode | Value | Display | Surface | What it draws |
 | --- | ---: | --- | --- | --- |
 | `off` | 0 | `Display` | none | nothing |
-| `solidColor` | 1 | `SolidColorDisplay` | the page | one `fillRect`, honouring the colour's alpha |
+| `solidColor` | 1 | `SolidColorDisplay` | the page | one `fillRect`, honouring the color's alpha |
 | `text` | 2 | `TextDisplay` | page-sized CP437 cell grid, 8×12 cells | glyphs from the atlas, per-cell foreground and background, cursor |
 | `pixel` | 3 | `PixelDisplay` | RGBA buffer, one buffer pixel per CSS pixel | immediate-mode primitives, presented through an offscreen canvas |
 | `tile` | 4 | `TileDisplay` | cells keyed by coordinate | tiles sampled from a tile set, with optional odd-row/odd-column offsets |
 | `sprite` | 5 | `SpriteDisplay` | list of world-space sprites | centred, scaled, rotated, tinted images |
 
-- **Solid colour.** `.color` is a colour object; `.clear` resets it. One
-  `fillRect` covers the page, and a translucent colour or the layer's own `alpha`
+- **Solid color.** `.color` is a color object; `.clear` resets it. One
+  `fillRect` covers the page, and a translucent color or the layer's own `alpha`
   produces fades and modal dimming.
 - **Text.** The grid is derived from the page: `floor(width / 8)` columns by
   `floor(height / 12)` rows. `print()` wraps at the right column, scrolls at the
@@ -66,7 +66,7 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
 - **Pixel.** A page-sized RGBA buffer with `setPixel`, `pixel`, `drawLine`,
   `drawRect`, `fillRect`, `drawPoly`, `fillPoly`, `drawEllipse`, `fillEllipse`,
   `drawImage`, `clear(w, h)` and `scrollX`/`scrollY`. Primitives clip to the
-  buffer and blend source-over from each colour's alpha channel; the buffer keeps
+  buffer and blend source-over from each color's alpha channel; the buffer keeps
   its own alpha, so a translucent pixel layer shows what is behind it.
 - **Tile.** A tile set image plus `tileSize` and `cellSize` (defaults to the tile
   size), `setCell`/`setCellTileIndex`, `cell`, `clear`, and scrolling. Cells are
@@ -95,14 +95,14 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
 - **Text cells.** Cell `(column, row)` covers
   `x = column * 8 … +8`, `y = row * 12 … +12`, at 1× in CSS pixels, so glyphs are
   never resampled by the renderer.
-- **Colours.** `{ r, g, b, a }` objects with 0–255 channels, the same units as
+- **Colors.** `{ r, g, b, a }` objects with 0–255 channels, the same units as
   `ImageData`. `toCss()` is the only conversion to a CSS string, and it divides
-  alpha by 255 there and nowhere else. Colour objects are immutable and the
+  alpha by 255 there and nowhere else. Color objects are immutable and the
   common palette is frozen.
 - **Layer alpha.** Every display has an `alpha` from 0 to 1 that scales the whole
   layer without touching its contents. Values outside the range throw
   `RangeError`; non-numbers and `NaN` throw `TypeError`. The value survives a
-  resize and is not the same thing as a colour's own alpha channel.
+  resize and is not the same thing as a color's own alpha channel.
 
 ## The page
 
@@ -143,7 +143,7 @@ way:
 - **Tile** keeps its cells and recomputes the visible columns and rows.
 - **Sprite** keeps its world coordinates; only the page bounds used for culling
   change.
-- **Solid colour** simply fills the new page.
+- **Solid color** simply fills the new page.
 
 Layer alpha survives a layout. A browser-zoom or monitor-DPR change is a single
 re-layout: the CSS viewport either changes or it does not, and the DPR is compared
@@ -183,10 +183,10 @@ loop; `asleep` reports whether it is running with no callbacks pending.
   size.
 - **Top-left origin.** Mini Micro's origin is bottom-left. wdos uses the canvas
   and `ImageData` convention everywhere, with no flips at the API boundary.
-- **Colour objects, not hex strings.** Mini Micro's API takes `"#RRGGBBAA"`
+- **Color objects, not hex strings.** Mini Micro's API takes `"#RRGGBBAA"`
   strings; wdos takes `{ r, g, b, a }` objects and never parses hex internally.
 - **Attribute bit 7 is a bright background, never blink.** For the DOS core's
-  attribute bytes, the high bit selects the high-intensity background colour.
+  attribute bytes, the high bit selects the high-intensity background color.
   Blinking is hostile on a modern display and poor for accessibility; revisit
   only if a program genuinely depends on it as a signal.
 - **A shrink clips, it does not reflow.** Text keeps its backing buffer and simply
@@ -200,15 +200,15 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 | `src/display/display.js` | `Display` base class, mode constants |
 | `src/display/manager.js` | Eight slots, mode swapping, layout, compositing |
 | `src/display/page.js` | Canvas sizing, DPR, resize sources |
-| `src/display/color.js` | Colour objects, palette, `toCss` |
-| `src/display/solid-color.js` | Solid-colour layer |
+| `src/display/color.js` | Color objects, palette, `toCss` |
+| `src/display/solid-color.js` | Solid-color layer |
 | `src/display/text.js` | CP437 text grid, printing, cursor |
 | `src/display/pixel.js` | RGBA buffer and drawing primitives |
 | `src/display/tile.js` | Tile map with offsets, overlap and culling |
 | `src/display/sprite.js` | Sprite and sprite layer |
 | `src/display/font-atlas.js` | Atlas loading and descriptor validation |
 | `src/display/index.js` | `createDisplaySystem` and the defaults |
-| `tools/paces.mjs` | Colour, page, manager, text and loop checks |
+| `tools/paces.mjs` | Color, page, manager, text and loop checks |
 | `tools/paces-fixtures.mjs` | Shared recording stubs, slot accessors and report |
 | `tools/paces-layers.mjs` | Pixel, sprite and tile layer checks |
 | `tools/paces-compositing.mjs` | Draw order, layer alpha, DPR cap, frame budget |
@@ -219,7 +219,8 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 | `tools/paces-run.mjs` | `npm run paces` and its `--browser` mode |
 | `tools/paces-browser.mjs` | Serves the visible pacing page |
 | `tools/paces-browser/` | The visible page and its scenarios |
-| `tools/make-font-atlas.mjs` | BDF → atlas descriptor and PNG |
+| `tools/glyph-sheet.mjs` | OEM sheet PNG decoder, shared by the generator and the glyph paces |
+| `tools/make-font-atlas.mjs` | OEM sheet → atlas descriptor and PNG |
 | `public/demo.html`, `public/demo.js` | All six modes on the published page |
 
 ## Checking it
@@ -227,7 +228,7 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 `npm run paces` runs the eight headless pacing modules and exits non-zero on any
 failure; it needs no browser and no dependencies. `npm run atlas -- --check`
 regenerates the atlas in memory and fails if the committed descriptor no longer
-matches the vendored BDF. `npm run site` assembles `dist/` for a local static
+matches the vendored sheet. `npm run site` assembles `dist/` for a local static
 server, and CI runs all three before publishing to Pages. `npm run paces -- --browser`
 serves `tools/paces-browser/` instead and opens it: the checks there need a real
 canvas and keyboard, covering the atlas fetch, per-mode raster output, device-pixel

@@ -111,7 +111,7 @@ async function check(name, fn) {
  * real context saves and restores.
  *
  * @typedef {object} CanvasContextStub
- * @property {string} fillStyle the colour the next fill uses
+ * @property {string} fillStyle the color the next fill uses
  * @property {Array<unknown[]>} fills every `fillRect` call, style first
  * @property {Array<unknown[]>} draws every `drawImage` call
  * @property {Array<number[]>} transforms every `setTransform` call

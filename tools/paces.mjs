@@ -7,7 +7,7 @@
  * grouped by the part of the display system it covers; the process exits
  * non-zero when any check fails.
  *
- * This module covers colour, the page, the manager, solid colour, text and the
+ * This module covers color, the page, the manager, solid color, text and the
  * loop; `tools/paces-layers.mjs` covers the pixel, sprite and tile layers.
  * TODO §9 has the checklist it implements. The browser pacing page is the only
  * entry reported as skipped here, because it needs a real canvas and keyboard;
@@ -48,11 +48,11 @@ import {
   textAt,
 } from './paces-fixtures.mjs';
 
-/* ----------------------------------------------------------------- colour */
+/* ----------------------------------------------------------------- color */
 
-group('colour');
+group('color');
 
-await check('colour objects are frozen and every channel is a 0-255 integer', () => {
+await check('Color objects are frozen and every channel is a 0-255 integer', () => {
   const value = rgb(1, 2, 3);
   assert.ok(Object.isFrozen(value));
   assert.deepEqual({ ...value }, { r: 1, g: 2, b: 3, a: 255 });
@@ -69,7 +69,7 @@ await check('equals, withAlpha and lerp work on values, not identity', () => {
   assert.equal(equals(rgb(1, 2, 3), '#010203'), false);
   assert.equal(withAlpha(color.red, 51).a, 51);
   assert.deepEqual({ ...lerp(color.black, color.white, 0.5) }, { r: 128, g: 128, b: 128, a: 255 });
-  // @ts-expect-error deliberately passing a colour name, to check the guard
+  // @ts-expect-error deliberately passing a color name, to check the guard
   assert.throws(() => lerp(color.black, 'white', 0.5), TypeError);
 });
 
@@ -78,10 +78,10 @@ await check('toCss is the only string conversion and keeps alpha', () => {
   assert.equal(toCss(color.clear), 'rgba(0, 0, 0, 0)', 'alpha 0 is fully transparent');
   assert.equal(toCss(rgba(1, 2, 3, 51)), 'rgba(1, 2, 3, 0.2)');
   assert.equal(toCss(color.red), toCss(rgb(170, 0, 0)));
-  // @ts-expect-error deliberately passing a colour name, to check the guard
-  assert.throws(() => toCss('red'), /colour object/);
+  // @ts-expect-error deliberately passing a color name, to check the guard
+  assert.throws(() => toCss('red'), /color object/);
   // @ts-expect-error deliberately passing a CSS string, to check the guard
-  assert.throws(() => toCss('#ff0000'), /colour object/);
+  assert.throws(() => toCss('#ff0000'), /color object/);
 });
 
 /* ------------------------------------------------------------------- page */
@@ -229,11 +229,11 @@ await check('reset restores a stack and unknown modes are rejected', () => {
   }, RangeError);
 });
 
-/* ---------------------------------------------------------- solid colour */
+/* ---------------------------------------------------------- solid color */
 
-group('solid colour');
+group('solid color');
 
-await check('fills the page with a colour object, alpha included', () => {
+await check('fills the page with a color object, alpha included', () => {
   const manager = makeManager();
   manager.layout(pageOf(400, 300));
   manager.reset({ 7: displayMode.solidColor });
@@ -392,7 +392,7 @@ await check('shrink clips, grow restores, and every size keeps the grid in sync'
   }
 });
 
-await check('per-cell colours drive background fills and tinted glyphs', () => {
+await check('per-cell colors drive background fills and tinted glyphs', () => {
   const text = new TextDisplay({ atlas: ATLAS, createCanvas: () => makeCanvas() });
   text.layout(pageOf(64, 36));
 
@@ -415,9 +415,9 @@ await check('per-cell colours drive background fills and tinted glyphs', () => {
 
   assert.deepEqual(text.getCellColor(1, 1), { fg: color.yellow, bg: color.blue });
   assert.equal(text.cell(1, 1), 'A');
-  // @ts-expect-error deliberately passing a colour name, to check the guard
+  // @ts-expect-error deliberately passing a color name, to check the guard
   assert.throws(() => text.setCellColor(0, 0, 'red'), TypeError);
-  // @ts-expect-error deliberately passing a colour name, to check the guard
+  // @ts-expect-error deliberately passing a color name, to check the guard
   assert.throws(() => text.setCellColor(0, 0, color.red, 'blue'), TypeError);
   assert.throws(() => text.setCell(99, 0, 'A'), RangeError);
 });
@@ -595,7 +595,7 @@ group('loop');
 
 /**
  * Stands in for `window` plus the clock: frames and timers are queued and only
- * run when a check calls `runFrame` or `advance`, so idle and blink behaviour
+ * run when a check calls `runFrame` or `advance`, so idle and blink behavior
  * is observable instead of timing-dependent.
  *
  * @returns {import('./paces-fixtures.mjs').Scheduler} the scheduler, its window and the time it reports

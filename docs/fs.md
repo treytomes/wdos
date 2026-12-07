@@ -1,0 +1,203 @@
+# The filesystem
+
+The shell behind the prompt already has a current directory and a `DIR` that
+answers `(no files)`, because there is nothing behind it. This document settles
+what goes behind it: one root, `/`, with directories, files and devices hanging
+off it, and a storage provider that can be the Origin Private File System in a
+browser or a plain object in a test.
+
+The direction is Unix rather than DOS. A single absolute namespace is smaller
+than drive letters and does the same job: `CD /dev`, `CD ..`, `DIR /` are the
+same three operations everywhere, and a program that is handed `/bin/first`
+cannot tell which mount it came from. Volume names, if they ever matter, become
+directory entries under `/mnt` rather than letters the shell has to track.
+
+## Nodes, and what a path means
+
+Every path resolves to a node of exactly one kind:
+
+| Kind | What it is | Can it be opened? |
+| --- | --- | --- |
+| directory | names children; may be a mount point | yes, as a handle to scan |
+| file | a byte string with a length | yes, read and written |
+| device | no storage; the provider supplies the bytes | yes, read and written |
+
+There are no symlinks, no hard links and no permissions beyond DOS's read-only
+bit. Those are all answerable when a program asks for them and none of them are
+needed to run the first program, so none of them are invented now.
+
+A node is never addressed by identity, only by path. A handle from `open` is an
+index into a host-owned table, so a program holds a small integer that means
+nothing outside the machine it came from, and the host can close every handle
+when a machine halts.
+
+## The mount table
+
+The VFS is a table of mounts, each a normalized absolute path and a provider:
+
+```
+  /         root         the writable store (OPFS, or memory in a test)
+  /dev      devices      synthetic; enumerated from the provider
+  /home     OPFS         same store as / for now; the seam is real
+```
+
+Resolution is a longest-prefix match: `/dev/console` belongs to `/dev`, and so
+does `/dev` itself; `/development.txt` belongs to `/`, because the match is on
+whole components, not on characters. The remainder of the path after the mount
+prefix is handed to that provider, which resolves it in its own namespace. A
+provider never sees a path that leaves it: `..` at a mount root stays at that
+root, exactly as `..` at `/` stays at `/`.
+
+That is the whole reason for the table. The shell, the kernel and a program all
+speak paths, and only the VFS knows that one prefix is a browser API call and
+another is a switch statement.
+
+## Path resolution
+
+- A path starting with `/` is absolute. Anything else is resolved against the
+  current directory, which is a normalized absolute path the shell owns.
+- Components are split on `/`. Empty components and `.` are dropped, `..` pops
+  the previous component, and `..` at the root is itself dropped.
+- The result has no trailing slash, no `//` and no `.`; `/a/b`, `/a/b/` and
+  `/a/./b/../b` are the same path, and the shell's prompt can therefore print a
+  path it also compares against.
+- Names are case-sensitive and stored as typed. The DOS-shaped commands stay
+  uppercase (`CD`, `DIR`); the names they walk do not have to be.
+- A component may not be empty, `.` or `..`; a name longer than 255 bytes is an
+  error. The whole path has no such limit, but the prompt truncates what it
+  shows past its 48-byte capacity rather than wrapping the row.
+
+## Devices
+
+`/dev` is a directory the VFS enumerates from device providers rather than from
+storage. Each device implements the same five calls a file does, and decides for
+itself what they mean:
+
+| Path | Read | Write | Notes |
+| --- | --- | --- | --- |
+| `/dev/console` | never produces bytes | appends CP437 cells at the caret | the console `write` already reaches |
+| `/dev/tty` | as console | as console | the same device under its Unix name |
+| `/dev/null` | end of file | discarded, reports success | always exists |
+| `/dev/random` | random bytes | discarded | later; needs no ABI change |
+
+Devices are why the mount table earns its keep before OPFS exists: a memory-only
+VFS with `/dev/console` already gives the shell something real to `CD` into and
+`DIR` to list, and a pace can prove it without a browser.
+
+## Storage: the Origin Private File System
+
+OPFS is the only browser store that is a tree of files with real offsets, so it
+is the writable provider:
+
+- `navigator.storage.getDirectory()` returns a directory handle (Chrome 86,
+  Firefox 111, Safari 15.2). Names are looked up and created with
+  `getDirectoryHandle` / `getFileHandle`, removed with `removeEntry`, and listed
+  by async iteration. There is no permission prompt: the origin owns the tree.
+- In a dedicated worker, `createSyncAccessHandle()` gives `read`, `write`,
+  `truncate`, `getSize`, `flush` and `close` at explicit offsets — the
+  POSIX-shaped calls the ABI wants. It takes an exclusive lock on the file for
+  as long as the handle is open, across every tab of the origin; a second opener
+  fails with `NoModificationAllowedError`.
+- On the main thread there is only the async API: `getFile()` for a snapshot,
+  and `createWritable()`, which stages writes and commits atomically on
+  `close()`. `createWritable` reached Safari only in 26, so it is not the path
+  an older Safari can take; the worker's sync handles (Safari 15.2) are.
+
+The provider therefore has two implementations behind one async interface: sync
+handles in a worker where it can, the async API otherwise. Which one is in use
+never reaches the ABI.
+
+Three facts shape the rest of the design:
+
+- **The store is per origin.** `https://treytomes.github.io` and
+  `http://127.0.0.1:3001` are different filesystems, and the published site and
+  a local dev server do not share files. That is a feature for testing and a
+  surprise for a user, so the shell should be able to say which one it is on.
+- **It is disposable.** Files disappear when the user clears site data, and
+  quota is shared with IndexedDB and the Cache API. The provider surfaces
+  `navigator.storage.estimate()` and asks `persist()` once; a write that hits
+  the quota returns a "no space" error rather than throwing through the ABI.
+- **It is locked per file.** Two tabs of the same site can both have a machine
+  running. The provider takes a Web Lock named after the file before opening it
+  for writing, and reports "busy" instead of waiting forever.
+
+## The ABI: version 5, polled
+
+OPFS is asynchronous and the ABI is integers in, integers out, on a kernel that
+is synchronous. The machine already solved this for input: `read_line` returns
+`0` while it waits and the kernel polls. Filesystem calls follow the same rule,
+with a single status convention:
+
+- a result `>= 0` is success, and means what the call says it means;
+- `-1` is pending: the host is still working, call again next tick with the same
+  arguments and the same handle;
+- `-2` not found, `-3` not a directory, `-4` is a directory, `-5` no space,
+  `-6` bad handle, `-7` invalid argument, `-8` busy or locked elsewhere.
+
+| Number | Name | Arguments | Returns |
+| ---: | --- | --- | --- |
+| 8 | `open` | `path`, `flags` | a handle `>= 0`, or a negative status |
+| 9 | `close` | `handle` | `0`, or a negative status |
+| 10 | `read` | `handle`, `buffer`, `capacity` | bytes read (`0` at end of file), or pending |
+| 11 | `write` | `handle`, `buffer`, `length` | bytes written, or pending |
+| 12 | `seek` | `handle`, `offset`, `whence` | the new absolute offset, or pending |
+| 13 | `scan` | `handle`, `index`, `buffer`, `capacity` | name bytes written (`0` at the end), or pending |
+
+- `path` is UTF-8 bytes in the kernel's own memory, NUL-terminated. The host
+  copies them out before it does anything asynchronous, so the kernel may reuse
+  the buffer the moment the call returns.
+- `flags` are the DOS bits that matter: `1` read, `2` write, `4` create, `8`
+  truncate. `open` of a directory is legal and yields a handle `scan` can walk;
+  `read` on it is `-4`.
+- `read` and `write` move a per-handle offset, so a program that reads a whole
+  file never names an offset; `seek` is there for the programs that do.
+- `scan` is a directory listing by index, not a streaming iterator: index `0`
+  is `.`, `1` is `..`, and the rest are the provider's entries in its own order.
+  A kernel that keeps the index needs no state in the host between calls.
+
+Polling is the whole trade. The alternative — moving the machine into a worker
+and giving the kernel real blocking `read` on a sync access handle — is faster
+and more faithful, and it costs the console and the render loop their place on
+the main thread. The polled calls keep one machine implementation, work on every
+browser that has OPFS at all, and need no `SharedArrayBuffer`, no COOP/COEP
+headers and no changes to the page.
+
+## What runs where
+
+- `src/fs/` — path parsing and normalization, the mount table, the node and
+  handle model. No DOM, no storage: given a provider, it works in a pace.
+- `src/fs/providers/` — `memory` (a Map of names to bytes, used by every pace),
+  `devices` (the table above), `opfs` (the tree and the worker bridge).
+- `src/os/host.js` — the six calls as syscalls, plus the handle table and the
+  pending work list the tick drains.
+- `src/core/sanity.js` and `kernel/src/lib.rs` — `CD`, `DIR` and the file
+  commands on top of the same six calls, so the two kernels stay comparable.
+
+Nothing in `src/fs/` may import from `src/display/`, and nothing there may
+import a browser global it does not get as an injected provider. That is what
+lets the same code run in Node for the paces and in the page for the shell.
+
+## Verification
+
+- **Path paces** — normalization table: `/`, `//`, `.`, `..`, `..` at root,
+  relative paths against a known current directory, and the component and length
+  errors.
+- **VFS paces** — over the memory provider: create, write, read back, seek,
+  truncate, list with `.` and `..`, remove, and the negative statuses for the
+  wrong kind of node.
+- **Device paces** — `/dev/null` swallows and reports success, `/dev/console`
+  and `/dev/tty` write at the caret, `DIR /dev` lists what the table says.
+- **Kernel parity** — the same script through the JS kernel and the compiled
+  kernel, comparing screens as the existing `os` paces do.
+- **Browser paces** — the OPFS provider in the page: write, reload, read back,
+  and a second machine reporting "busy" on a locked file rather than hanging.
+
+## Order of work
+
+1. Path resolution, the mount table and the memory provider.
+2. `/dev`, so `CD /dev` and `DIR /dev` are real before anything is stored.
+3. `CD` and `DIR` over the VFS, replacing the placeholder that answers
+   `(no files)`; then `TYPE`, `DEL` and redirection.
+4. ABI v5 and the handle table, with the pending convention above.
+5. The OPFS provider behind `/home`, and the worker with sync access handles.
+6. Only then the first program, which is the point of all of it.

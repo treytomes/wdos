@@ -3,7 +3,7 @@
  *
  * A sprite's `x`/`y` is its centre, so rotation and scaling happen around the
  * middle of the image. `rotation` is in degrees clockwise, `scale` is a
- * positive multiplier, and `tint` multiplies every pixel's channels by a colour
+ * positive multiplier, and `tint` multiplies every pixel's channels by a color
  * object (its alpha scales the sprite's own alpha). Coordinates are CSS pixels
  * with the top-left origin, the same as every other layer.
  *
@@ -103,7 +103,7 @@ export class Sprite {
    * @param {number} [options.y=0] - centre y in world pixels
    * @param {number} [options.scale=1] - positive multiplier around the centre
    * @param {number} [options.rotation=0] - degrees clockwise
-   * @param {import('./color.js').Color | null} [options.tint=null] - colour
+   * @param {import('./color.js').Color | null} [options.tint=null] - color
    *   multiplied into every pixel; its alpha also scales the sprite's alpha
    * @param {boolean} [options.visible=true] - false keeps the sprite in the
    *   list but skips it when drawing
@@ -220,9 +220,9 @@ export class Sprite {
   }
 
   /**
-   * Colour object multiplied into every pixel, or null for no tint.
+   * Color object multiplied into every pixel, or null for no tint.
    *
-   * @returns {import('./color.js').Color | null} the tint colour
+   * @returns {import('./color.js').Color | null} the tint color
    */
   get tint() {
     return this._tint;
@@ -231,11 +231,11 @@ export class Sprite {
   /**
    * @param {import('./color.js').Color | null} value - the tint, or null to
    *   draw the image unchanged
-   * @throws {TypeError} when the value is neither null nor a colour object
+   * @throws {TypeError} when the value is neither null nor a color object
    */
   set tint(value) {
     if (value !== null && !isColor(value)) {
-      throw new TypeError('sprite tint must be a colour object { r, g, b, a } or null');
+      throw new TypeError('sprite tint must be a color object { r, g, b, a } or null');
     }
     this._tint = value;
     this._changed();
@@ -528,7 +528,7 @@ export class SpriteDisplay extends Display {
    * A canvas of the image with `tint` multiplied in, cached per tint.
    *
    * @param {SpriteImage} image - the sprite's source image
-   * @param {import('./color.js').Color} tint - the colour to multiply in
+   * @param {import('./color.js').Color} tint - the color to multiply in
    * @returns {Drawable | null} the tinted canvas, or null when the pixels or
    *   the canvas are unavailable
    */

@@ -367,8 +367,8 @@ await check('the two kernels paint the same screen, step for step', () => {
     now: () => compiledClock.at,
   });
 
-  /** Rows whose colours are compared: the banner, the frame's top edge and the prompt. */
-  const colourRows = [0, 4, 19];
+  /** Rows whose colors are compared: the banner, the frame's top edge and the prompt. */
+  const colorRows = [0, 4, 19];
 
   for (let step = 1; step <= 5; step += 1) {
     jsClock.at = step * SANITY.stepMs;
@@ -383,12 +383,12 @@ await check('the two kernels paint the same screen, step for step', () => {
         `row ${row} matches after step ${step}`,
       );
     }
-    for (const row of colourRows) {
+    for (const row of colorRows) {
       for (let column = 0; column < jsText.cols; column += 1) {
         assert.deepEqual(
           compiledText.getCellColor(column, row),
           jsText.getCellColor(column, row),
-          `the colour at ${column},${row} matches after step ${step}`,
+          `the color at ${column},${row} matches after step ${step}`,
         );
       }
     }
@@ -934,7 +934,7 @@ await check('the compiled kernel reads a line the way the JavaScript kernel does
   assert.deepEqual(
     wasmInput.text.getCellColor(4, 19),
     jsInput.text.getCellColor(4, 19),
-    'and agree on the prompt colours',
+    'and agree on the prompt colors',
   );
 });
 

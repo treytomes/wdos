@@ -5,7 +5,7 @@ filesystem, batch files and programs, built on WebAssembly and JavaScript.
 
 wdos is **not an x86 emulator**. There is no CPU, no BIOS and no memory map to
 virtualise; the hardware a real DOS machine needed is replaced by the browser.
-What wdos reproduces is the behaviour and feel of DOS — the console, the commands,
+What wdos reproduces is the behavior and feel of DOS — the console, the commands,
 the drive letters, the 8×12 character grid — implemented natively and compiled to
 WebAssembly.
 
@@ -21,11 +21,11 @@ WebAssembly.
 
 ## Status
 
-Early. The display system has the colour module, the reactive page-sized canvas,
-the eight-layer manager, a solid-colour layer, a pixel layer, a sprite layer, a
+Early. The display system has the color module, the reactive page-sized canvas,
+the eight-layer manager, a solid-color layer, a pixel layer, a sprite layer, a
 tile layer and the CP437 text layer, so every layer mode is implemented: a cell
 grid derived from the page, 256-glyph atlas rendering, `print` with wrapping and
-scrolling, a promise-based line editor, per-cell colours, inverse video and a
+scrolling, a promise-based line editor, per-cell colors, inverse video and a
 blinking cursor. The pixel layer owns a page-sized RGBA buffer with `setPixel`,
 lines, rectangles, polygons, ellipses, `drawImage`, scrolling and alpha blending,
 presented through an offscreen canvas at nearest-neighbour scale. The sprite
@@ -58,11 +58,11 @@ npm run paces -- --browser   # browser-only checks in a visible page (Ctrl+C sto
 python3 -m http.server 3001 --directory dist   # any static server, then open / 
 ```
 
-`npm run paces` drives the colour, page, manager, solid-colour, text, pixel, sprite
+`npm run paces` drives the color, page, manager, solid-color, text, pixel, sprite
 and tile layers through their checks without a browser, then runs
 `tools/paces-compositing.mjs` for draw order, layer alpha, context isolation, the
 DPR cap and the frame budget, `tools/paces-reactivity.mjs` for resize, zoom,
-zero-size and orientation/keyboard behaviour, `tools/paces-input.mjs` for the
+zero-size and orientation/keyboard behavior, `tools/paces-input.mjs` for the
 text line editor, `tools/paces-glyphs.mjs` for the 256-glyph sheet and
 `tools/paces-tiles.mjs` for overlapping tiles and `tools/paces-pwa.mjs` for the
 installable app — manifest, icons, precache list and cache version; the Pages
@@ -113,7 +113,7 @@ Without an atlas the system starts with only the background layer lit.
 
 | Path             | Purpose                                                    |
 | ---------------- | ---------------------------------------------------------- |
-| `src/display/`   | Page canvas, display manager, colour and layer types       |
+| `src/display/`   | Page canvas, display manager, color and layer types       |
 | `src/system/`    | Planned: shell, filesystem, program loader                 |
 | `assets/fonts/`  | Vendored CP437 8×12 font and the generated atlas           |
 | `kernel/`        | Rust `no_std` kernel for `wasm32-unknown-unknown`          |
@@ -127,7 +127,7 @@ Without an atlas the system starts with only the background layer lit.
 
 Eight layers, numbered 0 (front) to 7 (back), composited over black. Each layer
 can be `off`, `solidColor`, `text`, `pixel`, `tile` or `sprite`, and each owns a
-surface sized to the page rather than to a fixed resolution. Colours are plain
+surface sized to the page rather than to a fixed resolution. Colors are plain
 `{ r, g, b, a }` objects with 0–255 channels, and every display has an `alpha`
 from 0 to 1 for whole-layer fades.
 
@@ -147,18 +147,19 @@ work live in [TODO.md](TODO.md).
 
 ## Font
 
-The text display uses the 8×12 OEM code page 437 face, vendored from
-[unix4lyfe's CP437 fonts](https://unix4lyfe.org/cp437/). No licence is stated
-upstream (the files are dated 2003), so it is committed as a placeholder and will
-be replaced with an owned tileset if that becomes a problem. The vendored BDF,
-checksums, the licence status and the fallback option are documented in
-[LICENSES/README.md](LICENSES/README.md); the atlas format and regeneration steps
-are in [assets/fonts/README.md](assets/fonts/README.md). `npm run atlas` rebuilds
-the atlas image and descriptor, `npm run atlas -- --check` fails if the committed
-descriptor drifts from the font, and the image itself is generated rather than
-committed so it can never disagree with the checksummed source.
+The text display uses the 8×12 OEM code page 437 face, drawn from the project's
+own glyph sheet, `assets/fonts/oem437_12.png`: a 128×192 PNG holding a 16×16 grid
+of 8×12 cells, one per code page 437 byte, ink on a transparent background. It is
+an owned asset with no third-party terms, which is why it replaced the earlier
+unix4lyfe BDF (that face, pixel for pixel, so the console renders as it did). The
+sheet's checksum and provenance are in [assets/fonts/README.md](assets/fonts/README.md),
+and [LICENSES/README.md](LICENSES/README.md) records that no third-party material
+is vendored. `npm run atlas` rebuilds the atlas image and descriptor,
+`npm run atlas -- --check` fails if the committed descriptor drifts from the
+sheet, and the image itself is generated rather than committed so it can never
+disagree with the checksummed source.
 
 ## License
 
-The project licence is not chosen yet. Third-party material — the vendored CP437
-font — is documented in [LICENSES/README.md](LICENSES/README.md).
+The project licence is not chosen yet. The font source is the project's own sheet,
+and the third-party notice file is [LICENSES/README.md](LICENSES/README.md).

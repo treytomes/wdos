@@ -74,10 +74,10 @@ function pngSize(bytes) {
 
 /* ---------------------------------------------------------------- the page */
 
-await check('page / the console declares the manifest and a theme colour', async () => {
+await check('page / the console declares the manifest and a theme color', async () => {
   const html = await read('public/index.html');
   assert.match(html, /<link rel="manifest" href="manifest\.webmanifest" \/>/, 'the manifest is linked');
-  assert.match(html, /<meta name="theme-color" content="#000000" \/>/, 'the theme colour is set');
+  assert.match(html, /<meta name="theme-color" content="#000000" \/>/, 'the theme color is set');
   assert.match(html, /<link rel="apple-touch-icon" href="icons\/icon-192\.png" \/>/, 'iOS gets an icon');
   assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes" \/>/, 'iOS opens it standalone');
 });

@@ -8,13 +8,13 @@
  * wherever the kernel put them; the host is handed the two addresses.
  *
  * An attribute byte is the familiar VGA one: the low nibble is the foreground,
- * the high nibble the background, both indexes into the sixteen CGA colours.
+ * the high nibble the background, both indexes into the sixteen CGA colors.
  */
 
 import { color } from '../display/color.js';
 
 /**
- * The sixteen CGA colours in attribute order: 0 black through 15 white. An
+ * The sixteen CGA colors in attribute order: 0 black through 15 white. An
  * attribute's nibble is an index into this list.
  */
 export const CGA = Object.freeze([
@@ -41,7 +41,7 @@ const SPACE = 0x20;
 
 /**
  * Presents a kernel's text plane through a `TextDisplay`: the grid the kernel
- * draws is the grid the console shows, and each cell carries its own colours.
+ * draws is the grid the console shows, and each cell carries its own colors.
  */
 export class TextScreen {
   /**

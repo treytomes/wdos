@@ -1,12 +1,12 @@
 /**
- * A layer filled with one colour. Useful for backgrounds, fades and modal
- * dimming; translucent colours let the layers behind show through.
+ * A layer filled with one color. Useful for backgrounds, fades and modal
+ * dimming; translucent colors let the layers behind show through.
  */
 
 import { color as palette, equals, isColor, toCss } from './color.js';
 import { Display, displayMode } from './display.js';
 
-/** A layer filled with one colour. */
+/** A layer filled with one color. */
 export class SolidColorDisplay extends Display {
   /** The mode this class serves. @type {number} */
   static mode = displayMode.solidColor;
@@ -22,7 +22,7 @@ export class SolidColorDisplay extends Display {
   }
 
   /**
-   * The fill colour, black until something sets it.
+   * The fill color, black until something sets it.
    *
    * @returns {import('./color.js').Color} the current fill
    */
@@ -31,12 +31,12 @@ export class SolidColorDisplay extends Display {
   }
 
   /**
-   * @param {import('./color.js').Color} value the new fill colour
-   * @throws {TypeError} when the value is not a colour object
+   * @param {import('./color.js').Color} value the new fill color
+   * @throws {TypeError} when the value is not a color object
    */
   set color(value) {
     if (!isColor(value)) {
-      throw new TypeError('color must be a colour object { r, g, b, a } with channels 0-255');
+      throw new TypeError('color must be a color object { r, g, b, a } with channels 0-255');
     }
     if (!equals(value, this._color)) {
       this._color = value;
