@@ -1,0 +1,684 @@
+//! The reader and printer, in `no_std`: the first slice of Track C3.
+//!
+//! `src/lisp/` is the prototype; this module is the same reader, written the way
+//! the kernel has to be written. It reads a source string and prints every form
+//! back in the representation `repr()` in `src/lisp/values.js` produces, so a
+//! pace can ask both readers the same question and compare the answers.
+//!
+//! What it reads today: `;` comments, integers with an optional sign, symbols,
+//! `#t`/`#f`, characters (`#\a`, `#\space`, `#\newline`, `#\tab`, `#\return`),
+//! strings with `\\ \" \n \t \r` escapes, lists in parentheses, and `'` sugar.
+//! What it does not read yet — reals, `[` `]`, quasiquote, dotted pairs, `#;`
+//! datum comments — answers an error instead of guessing.
+//!
+//! There are no panics here: every failure is a negative code, the arena is
+//! checked before every write, recursion stops at a fixed depth, and integer
+//! overflow is a read error. A trapping kernel is right for a bug and fatal for a
+//! person typing.
+//!
+//! The buffers are `static mut` because a `no_std` kernel has nowhere else to put
+//! them and exactly one machine calls in at a time; each access goes through
+//! `addr_of!`/`addr_of_mut!`, so no reference outlives its call.
+
+use core::ptr::{addr_of, addr_of_mut};
+
+/// Bytes a host may write source into, before calling `wdos_parse`.
+///
+/// The buffers are small on purpose: they live below `MAP_BASE`, the band the
+/// kernel's planes own (see `memory.rs`), so a bigger arena would land on the
+/// screen.
+pub const INPUT_CAPACITY: usize = 2048;
+
+/// Bytes of printed forms one call may produce.
+pub const OUTPUT_CAPACITY: usize = 4096;
+
+/// Bytes of text — symbol names and string contents — the arena holds.
+const TEXT_CAPACITY: usize = 4096;
+
+/// Values one call may build: every atom and every cons cell.
+const SLOT_CAPACITY: usize = 512;
+
+/// Elements one list literal may have, so the reader needs no recursion per item.
+const LIST_CAPACITY: usize = 64;
+
+/// How deep a form may nest before the reader gives up.
+const DEPTH_LIMIT: u32 = 64;
+
+/// The source ended too early, or is not something this reader knows.
+pub const ERR_READ: i32 = -1;
+
+/// An arena, a list or the output buffer ran out of room.
+pub const ERR_FULL: i32 = -2;
+
+const NIL: u8 = 0;
+const BOOL: u8 = 1;
+const INT: u8 = 2;
+const CHAR: u8 = 3;
+const TEXT: u8 = 4;
+const SYMBOL: u8 = 5;
+const CONS: u8 = 6;
+
+/// One value, in a flat table: a tag and the fields that tag uses.
+#[derive(Clone, Copy)]
+struct Slot {
+    tag: u8,
+    /// An integer, a boolean as 0/1, or a character's code.
+    value: i64,
+    /// Where a symbol's name or a string's text starts in the text arena.
+    start: u32,
+    /// How many bytes that text takes.
+    length: u32,
+    /// The first element of a list.
+    head: u32,
+    /// The rest of a list.
+    tail: u32,
+}
+
+const EMPTY_SLOT: Slot = Slot {
+    tag: NIL,
+    value: 0,
+    start: 0,
+    length: 0,
+    head: 0,
+    tail: 0,
+};
+
+static mut INPUT: [u8; INPUT_CAPACITY] = [0; INPUT_CAPACITY];
+static mut OUTPUT: [u8; OUTPUT_CAPACITY] = [0; OUTPUT_CAPACITY];
+static mut TEXT_BYTES: [u8; TEXT_CAPACITY] = [0; TEXT_CAPACITY];
+static mut SLOTS: [Slot; SLOT_CAPACITY] = [EMPTY_SLOT; SLOT_CAPACITY];
+
+/// @returns the input buffer a host writes source into
+fn input() -> &'static [u8] {
+    unsafe { &*addr_of!(INPUT) }
+}
+
+/// @returns the value table, for reading
+fn slots() -> &'static [Slot] {
+    unsafe { &*addr_of!(SLOTS) }
+}
+
+/// @returns the text arena, for reading
+fn text_arena() -> &'static [u8] {
+    unsafe { &*addr_of!(TEXT_BYTES) }
+}
+
+/// Everything one call builds, and how much room is left.
+struct Arena {
+    used_text: u32,
+    used_slots: u32,
+}
+
+impl Arena {
+    /// @returns a fresh arena, which forgets whatever the last call built
+    fn new() -> Self {
+        Arena {
+            used_text: 0,
+            used_slots: 0,
+        }
+    }
+
+    /// @param slot the value to store
+    /// @returns its index, or `ERR_FULL` when the table is full
+    fn slot(&mut self, slot: Slot) -> Result<u32, i32> {
+        if self.used_slots as usize >= SLOT_CAPACITY {
+            return Err(ERR_FULL);
+        }
+        let index = self.used_slots;
+        unsafe {
+            (*addr_of_mut!(SLOTS))[index as usize] = slot;
+        }
+        self.used_slots += 1;
+        Ok(index)
+    }
+
+    /// @param value the integer to store
+    /// @returns its index, or `ERR_FULL`
+    fn integer(&mut self, value: i64) -> Result<u32, i32> {
+        self.slot(Slot {
+            tag: INT,
+            value,
+            ..EMPTY_SLOT
+        })
+    }
+
+    /// @param code a character's code
+    /// @returns its index, or `ERR_FULL`
+    fn character(&mut self, code: u8) -> Result<u32, i32> {
+        self.slot(Slot {
+            tag: CHAR,
+            value: i64::from(code),
+            ..EMPTY_SLOT
+        })
+    }
+
+    /// @param flag what the boolean holds
+    /// @returns its index, or `ERR_FULL`
+    fn boolean(&mut self, flag: bool) -> Result<u32, i32> {
+        self.slot(Slot {
+            tag: BOOL,
+            value: i64::from(flag),
+            ..EMPTY_SLOT
+        })
+    }
+
+    /// @returns a fresh empty list, or `ERR_FULL`
+    fn nil(&mut self) -> Result<u32, i32> {
+        self.slot(Slot { ..EMPTY_SLOT })
+    }
+
+    /// Copy bytes into the text arena and make a value that names them.
+    ///
+    /// @param data the bytes to copy
+    /// @param tag `TEXT` for a string, `SYMBOL` for a name
+    /// @returns its index, or `ERR_FULL`
+    fn text(&mut self, data: &[u8], tag: u8) -> Result<u32, i32> {
+        let start = self.used_text as usize;
+        if start + data.len() > TEXT_CAPACITY {
+            return Err(ERR_FULL);
+        }
+        unsafe {
+            let arena = &mut *addr_of_mut!(TEXT_BYTES);
+            for (offset, byte) in data.iter().enumerate() {
+                arena[start + offset] = *byte;
+            }
+        }
+        self.used_text += data.len() as u32;
+        self.slot(Slot {
+            tag,
+            start: start as u32,
+            length: data.len() as u32,
+            ..EMPTY_SLOT
+        })
+    }
+
+    /// @param head the first element
+    /// @param tail the rest
+    /// @returns the new cell's index, or `ERR_FULL`
+    fn cons(&mut self, head: u32, tail: u32) -> Result<u32, i32> {
+        self.slot(Slot {
+            tag: CONS,
+            head,
+            tail,
+            ..EMPTY_SLOT
+        })
+    }
+
+    /// @param index a value this arena built
+    /// @returns it, or `ERR_READ` for an index outside the table
+    fn get(&self, index: u32) -> Result<Slot, i32> {
+        if index >= self.used_slots {
+            return Err(ERR_READ);
+        }
+        Ok(slots()[index as usize])
+    }
+
+    /// @param slot a text or symbol value
+    /// @returns the bytes it names, or `ERR_READ` when they are out of range
+    fn bytes_of(&self, slot: Slot) -> Result<&'static [u8], i32> {
+        let start = slot.start as usize;
+        let end = start + slot.length as usize;
+        if end > self.used_text as usize {
+            return Err(ERR_READ);
+        }
+        Ok(&text_arena()[start..end])
+    }
+}
+
+/// A cursor over the input buffer.
+struct Reader {
+    at: usize,
+    length: usize,
+}
+
+impl Reader {
+    /// @returns the next byte, without consuming it
+    fn peek(&self) -> Option<u8> {
+        if self.at < self.length {
+            Some(input()[self.at])
+        } else {
+            None
+        }
+    }
+
+    /// @returns the next byte, consuming it
+    fn bump(&mut self) -> Option<u8> {
+        let byte = self.peek()?;
+        self.at += 1;
+        Some(byte)
+    }
+
+    /// Skip whitespace and `;` comments.
+    fn skip_space(&mut self) {
+        loop {
+            match self.peek() {
+                Some(b' ') | Some(b'\n') | Some(b'\t') | Some(b'\r') => self.at += 1,
+                Some(b';') => {
+                    while let Some(byte) = self.bump() {
+                        if byte == b'\n' {
+                            break;
+                        }
+                    }
+                }
+                _ => return,
+            }
+        }
+    }
+
+    /// Read every form and print each one.
+    ///
+    /// @param arena where the values are built
+    /// @param writer where the printed forms go
+    /// @returns `Ok` when the source is exhausted
+    fn read_all(&mut self, arena: &mut Arena, writer: &mut Writer) -> Result<(), i32> {
+        let mut first = true;
+        loop {
+            self.skip_space();
+            if self.peek().is_none() {
+                return Ok(());
+            }
+            let form = self.read_form(arena, 0)?;
+            if !first {
+                writer.put(b' ')?;
+            }
+            writer.value(arena, form)?;
+            first = false;
+        }
+    }
+
+    /// @param arena where the value is built
+    /// @param depth how deep the form sits
+    /// @returns the value's index
+    fn read_form(&mut self, arena: &mut Arena, depth: u32) -> Result<u32, i32> {
+        if depth > DEPTH_LIMIT {
+            return Err(ERR_READ);
+        }
+        self.skip_space();
+
+        match self.peek() {
+            None => Err(ERR_READ),
+            Some(b'(') => self.read_list(arena, depth),
+            Some(b'\'') => {
+                self.at += 1;
+                let quoted = self.read_form(arena, depth + 1)?;
+                let rest = arena.nil()?;
+                let list = arena.cons(quoted, rest)?;
+                let symbol = arena.text(b"quote", SYMBOL)?;
+                arena.cons(symbol, list)
+            }
+            Some(b'#') => self.read_hash(arena),
+            Some(b'"') => self.read_string(arena),
+            Some(_) => self.read_atom(arena),
+        }
+    }
+
+    /// @param arena where the list is built
+    /// @param depth how deep the list sits
+    /// @returns the first cell's index, or the empty list's
+    fn read_list(&mut self, arena: &mut Arena, depth: u32) -> Result<u32, i32> {
+        self.at += 1;
+        let mut items = [0u32; LIST_CAPACITY];
+        let mut count = 0usize;
+
+        loop {
+            self.skip_space();
+            match self.peek() {
+                None => return Err(ERR_READ),
+                Some(b')') => {
+                    self.at += 1;
+                    break;
+                }
+                Some(_) => {
+                    if count >= LIST_CAPACITY {
+                        return Err(ERR_FULL);
+                    }
+                    items[count] = self.read_form(arena, depth + 1)?;
+                    count += 1;
+                }
+            }
+        }
+
+        let mut tail = arena.nil()?;
+        while count > 0 {
+            count -= 1;
+            tail = arena.cons(items[count], tail)?;
+        }
+        Ok(tail)
+    }
+
+    /// Read `#t`, `#f` or a character.
+    ///
+    /// @param arena where the value is built
+    /// @returns its index
+    fn read_hash(&mut self, arena: &mut Arena) -> Result<u32, i32> {
+        self.at += 1;
+        match self.bump() {
+            Some(b't') => arena.boolean(true),
+            Some(b'f') => arena.boolean(false),
+            Some(b'\\') => {
+                let first = self.bump().ok_or(ERR_READ)?;
+                let mut name = [0u8; 16];
+                name[0] = first;
+                let mut length = 1usize;
+                while let Some(byte) = self.peek() {
+                    if !byte.is_ascii_alphabetic() || length >= name.len() {
+                        break;
+                    }
+                    name[length] = byte;
+                    length += 1;
+                    self.at += 1;
+                }
+
+                if length == 1 {
+                    return arena.character(first);
+                }
+                let code = match &name[..length] {
+                    b"space" => b' ',
+                    b"newline" => b'\n',
+                    b"tab" => b'\t',
+                    b"return" => b'\r',
+                    _ => return Err(ERR_READ),
+                };
+                arena.character(code)
+            }
+            _ => Err(ERR_READ),
+        }
+    }
+
+    /// Read a string literal, with the escapes the prototype knows.
+    ///
+    /// @param arena where the string is built
+    /// @returns its index
+    fn read_string(&mut self, arena: &mut Arena) -> Result<u32, i32> {
+        self.at += 1;
+        let mut text = [0u8; 256];
+        let mut length = 0usize;
+
+        loop {
+            let byte = self.bump().ok_or(ERR_READ)?;
+            let value = match byte {
+                b'"' => break,
+                b'\\' => match self.bump().ok_or(ERR_READ)? {
+                    b'n' => b'\n',
+                    b't' => b'\t',
+                    b'r' => b'\r',
+                    b'"' => b'"',
+                    b'\\' => b'\\',
+                    _ => return Err(ERR_READ),
+                },
+                other => other,
+            };
+            if length >= text.len() {
+                return Err(ERR_FULL);
+            }
+            text[length] = value;
+            length += 1;
+        }
+
+        arena.text(&text[..length], TEXT)
+    }
+
+    /// Read an atom: an integer when it is all digits, a symbol otherwise.
+    ///
+    /// @param arena where the value is built
+    /// @returns its index
+    fn read_atom(&mut self, arena: &mut Arena) -> Result<u32, i32> {
+        let mut name = [0u8; 128];
+        let mut length = 0usize;
+
+        while let Some(byte) = self.peek() {
+            if is_delimiter(byte) {
+                break;
+            }
+            if length >= name.len() {
+                return Err(ERR_FULL);
+            }
+            name[length] = byte;
+            length += 1;
+            self.at += 1;
+        }
+        if length == 0 {
+            return Err(ERR_READ);
+        }
+
+        let atom = &name[..length];
+        match integer_of(atom) {
+            Some(value) => arena.integer(value),
+            None => arena.text(atom, SYMBOL),
+        }
+    }
+}
+
+/// @param byte a byte of source
+/// @returns whether it ends an atom
+fn is_delimiter(byte: u8) -> bool {
+    matches!(
+        byte,
+        b' ' | b'\n' | b'\t' | b'\r' | b'(' | b')' | b'"' | b'\'' | b';' | b'#'
+    )
+}
+
+/// An integer when the atom is one, with overflow as "not an integer".
+///
+/// @param atom the atom's bytes
+/// @returns the value, or `None` when the atom is a symbol
+fn integer_of(atom: &[u8]) -> Option<i64> {
+    let mut at = 0usize;
+    let mut negative = false;
+    match atom.first() {
+        Some(b'-') => {
+            negative = true;
+            at = 1;
+        }
+        Some(b'+') => at = 1,
+        _ => {}
+    }
+    if at >= atom.len() {
+        return None;
+    }
+
+    let mut value: i64 = 0;
+    while at < atom.len() {
+        let digit = atom[at];
+        if !digit.is_ascii_digit() {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(i64::from(digit - b'0'))?;
+        at += 1;
+    }
+    Some(if negative { -value } else { value })
+}
+
+/// A cursor over the output buffer.
+struct Writer {
+    at: usize,
+}
+
+impl Writer {
+    /// @param byte the byte to append
+    /// @returns `Ok`, or `ERR_FULL` when the buffer is full
+    fn put(&mut self, byte: u8) -> Result<(), i32> {
+        if self.at >= OUTPUT_CAPACITY {
+            return Err(ERR_FULL);
+        }
+        unsafe {
+            (*addr_of_mut!(OUTPUT))[self.at] = byte;
+        }
+        self.at += 1;
+        Ok(())
+    }
+
+    /// @param bytes the bytes to append
+    /// @returns `Ok`, or `ERR_FULL`
+    fn text(&mut self, bytes: &[u8]) -> Result<(), i32> {
+        for byte in bytes {
+            self.put(*byte)?;
+        }
+        Ok(())
+    }
+
+    /// @param arena where the value lives
+    /// @param index the value to print
+    /// @returns `Ok`, or an error
+    fn value(&mut self, arena: &Arena, index: u32) -> Result<(), i32> {
+        self.value_at(arena, index, 0)
+    }
+
+    /// @param arena where the value lives
+    /// @param index the value to print
+    /// @param depth how deep it sits
+    /// @returns `Ok`, or an error
+    fn value_at(&mut self, arena: &Arena, index: u32, depth: u32) -> Result<(), i32> {
+        if depth > DEPTH_LIMIT {
+            return Err(ERR_READ);
+        }
+        let slot = arena.get(index)?;
+
+        match slot.tag {
+            NIL => self.text(b"()"),
+            BOOL => self.text(if slot.value != 0 { b"#t" } else { b"#f" }),
+            INT => self.integer(slot.value),
+            CHAR => {
+                self.text(b"#\\")?;
+                self.character(slot.value as u8)
+            }
+            TEXT => {
+                let bytes = arena.bytes_of(slot)?;
+                self.string(bytes)
+            }
+            SYMBOL => {
+                let bytes = arena.bytes_of(slot)?;
+                self.text(bytes)
+            }
+            CONS => {
+                self.put(b'(')?;
+                let mut first = true;
+                let mut cursor = index;
+                loop {
+                    let cell = arena.get(cursor)?;
+                    if cell.tag != CONS {
+                        return Err(ERR_READ);
+                    }
+                    if !first {
+                        self.put(b' ')?;
+                    }
+                    self.value_at(arena, cell.head, depth + 1)?;
+                    first = false;
+
+                    let tail = arena.get(cell.tail)?;
+                    match tail.tag {
+                        CONS => cursor = cell.tail,
+                        NIL => break,
+                        _ => return Err(ERR_READ),
+                    }
+                }
+                self.put(b')')
+            }
+            _ => Err(ERR_READ),
+        }
+    }
+
+    /// @param value the integer to print
+    /// @returns `Ok`, or `ERR_FULL`
+    fn integer(&mut self, value: i64) -> Result<(), i32> {
+        let mut digits = [0u8; 24];
+        let mut at = digits.len();
+        let negative = value < 0;
+        let mut magnitude = value.unsigned_abs();
+
+        if magnitude == 0 {
+            at -= 1;
+            digits[at] = b'0';
+        }
+        while magnitude > 0 {
+            at -= 1;
+            digits[at] = b'0' + (magnitude % 10) as u8;
+            magnitude /= 10;
+        }
+        if negative {
+            at -= 1;
+            digits[at] = b'-';
+        }
+        self.text(&digits[at..])
+    }
+
+    /// @param code the character's code
+    /// @returns `Ok`, or `ERR_FULL`
+    fn character(&mut self, code: u8) -> Result<(), i32> {
+        match code {
+            b' ' => self.text(b"space"),
+            b'\n' => self.text(b"newline"),
+            b'\t' => self.text(b"tab"),
+            b'\r' => self.text(b"return"),
+            other => self.put(other),
+        }
+    }
+
+    /// @param bytes the string's contents
+    /// @returns `Ok`, or an error
+    fn string(&mut self, bytes: &[u8]) -> Result<(), i32> {
+        self.put(b'"')?;
+        for byte in bytes {
+            match byte {
+                b'"' => self.text(b"\\\"")?,
+                b'\\' => self.text(b"\\\\")?,
+                b'\n' => self.text(b"\\n")?,
+                b'\t' => self.text(b"\\t")?,
+                b'\r' => self.text(b"\\r")?,
+                0x08 => self.text(b"\\b")?,
+                0x0c => self.text(b"\\f")?,
+                other if *other < 0x20 => {
+                    self.text(b"\\u00")?;
+                    self.put(hex_digit(other >> 4))?;
+                    self.put(hex_digit(other & 0x0f))?;
+                }
+                other => self.put(*other)?,
+            }
+        }
+        self.put(b'"')
+    }
+}
+
+/// @param value a nibble
+/// @returns its lowercase hexadecimal digit
+fn hex_digit(value: u8) -> u8 {
+    match value {
+        0..=9 => b'0' + value,
+        _ => b'a' + (value - 10),
+    }
+}
+
+/// Where a host writes source before calling [`wdos_parse`].
+#[no_mangle]
+pub extern "C" fn wdos_in() -> u32 {
+    addr_of_mut!(INPUT) as u32
+}
+
+/// Where a host reads the printed forms after calling [`wdos_parse`].
+#[no_mangle]
+pub extern "C" fn wdos_out() -> u32 {
+    addr_of_mut!(OUTPUT) as u32
+}
+
+/// Read every form in `INPUT[..length]` and print them space-separated.
+///
+/// @param length how many bytes of source to read
+/// @returns the number of bytes printed, or a negative error code
+#[no_mangle]
+pub extern "C" fn wdos_parse(length: u32) -> i32 {
+    if length as usize > INPUT_CAPACITY {
+        return ERR_FULL;
+    }
+
+    let mut arena = Arena::new();
+    let mut reader = Reader {
+        at: 0,
+        length: length as usize,
+    };
+    let mut writer = Writer { at: 0 };
+
+    match reader.read_all(&mut arena, &mut writer) {
+        Ok(()) => writer.at as i32,
+        Err(code) => code,
+    }
+}

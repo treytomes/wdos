@@ -193,6 +193,22 @@ repaints what it had already painted and finishes with the steps it had left, an
 `src/core/repl.js` goes further and never asks for the grid at all, so a resize
 costs it nothing but a caret clamp.
 
+### The Lisp port, starting with the reader
+
+`kernel/src/reader.rs` is the first slice of Track C3: the Lisp reader and
+printer from `src/lisp/` written the way the kernel has to be written — `no_std`,
+no allocation, no panics. Values live in a flat table of slots and text in one
+byte arena, both `static`, and every access goes through `addr_of!`/`addr_of_mut!`
+so no reference outlives a call. The buffers are small on purpose: they sit below
+`MAP_BASE`, because the kernel's planes own everything above it.
+
+A host asks it a question the same way it makes every other call — through
+numbers and its own memory. `wdos_in()` and `wdos_out()` name the buffers, and
+`wdos_parse(len)` reads `INPUT[..len]` and prints every form into `OUTPUT` in the
+representation `repr()` in `src/lisp/values.js` produces, answering the byte
+count or a negative code. That is what makes a parity check a string comparison:
+`tools/paces-lisp.mjs` hands both readers the same source and compares the text.
+
 ## The same program, compiled
 
 `kernel/` is that program in Rust: `#![no_std]`, no dependency beyond `core`, and

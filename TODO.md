@@ -330,14 +330,20 @@ change.
 
 ### C3. Port the evaluator to `no_std`
 
-- [ ] Rewrite the JS prototype in `kernel/src/` against the same syscalls, with
-      the reader, evaluator and printer in separate modules of the crate.
-- [ ] No panics: no `unwrap`, no slicing that can panic; arithmetic overflow,
-      division by zero and arity errors are returned as error values the REPL
-      prints. A trapping `#[panic_handler]` is right for a bug and fatal for a
-      user.
-- [ ] Paces drive the same program through both kernels, as the sanity kernel is
-      driven now, and compare values and screens; then retire the JS parity.
+- [x] The reader and printer first: `kernel/src/reader.rs` reads a source string
+      and prints every form in the representation `repr()` produces, exported as
+      `wdos_parse` beside `wdos_in`/`wdos_out`, so a host asks it the same way it
+      makes every other call. Values are slots and text is one arena, both
+      `static` below `MAP_BASE` so they cannot land on the planes.
+- [ ] The evaluator, against the same syscalls, in its own module of the crate,
+      with the REPL printing its values and errors.
+- [x] No panics in what is ported: no `unwrap`, every slice bounds-checked,
+      recursion capped at a fixed depth, integer overflow a read error. The
+      evaluator keeps that rule when it lands: a trapping `#[panic_handler]` is
+      right for a bug and fatal for a person typing.
+- [x] Paces drive a program through both readers (`tools/paces-lisp.mjs`, group
+      `lisp port`) and compare the printed forms, including the errors; the full
+      parity run and retiring the JS parity wait for the evaluator.
 
 ---
 

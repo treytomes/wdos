@@ -23,6 +23,9 @@
 #![no_std]
 
 mod memory;
+pub mod reader;
+
+pub use reader::{wdos_in, wdos_out, wdos_parse};
 
 use memory::{Heap, ATTRS, CHARS, HEAP_BASE, HEAP_LIMIT, MAP_BASE, PAGE, PLANE_CELLS};
 

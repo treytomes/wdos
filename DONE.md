@@ -186,6 +186,20 @@ remember nothing. `history` reads the ring out for a pace, and the REPL gets the
 feature for free because the console keeps one text layer for every prompt.
 `tools/paces-input.mjs` holds the five checks.
 
+## The Lisp port begins
+
+`kernel/src/reader.rs` is the Lisp reader and printer, rewritten for the kernel:
+`no_std`, no allocation, no panics. Values sit in a flat table of slots and text
+in one byte arena, both `static` below `MAP_BASE` so they cannot land on the
+screen; `wdos_in()`, `wdos_out()` and `wdos_parse(len)` are the whole interface,
+numbers and the module's own memory like every other kernel call. It prints the
+representation `repr()` produces, so the parity check in `tools/paces-lisp.mjs`
+is a string comparison: fifteen sources — atoms, lists, quote sugar, characters,
+strings with escapes, a comment — read the same on both sides, and the errors
+the reader can answer (an unclosed list or string, an unknown character name)
+are codes, never traps. What is not ported yet — reals, brackets, quasiquote,
+dotted pairs, the evaluator — answers an error until it lands.
+
 ## The site and the installed app
 
 The console is published: `.github/workflows/ci.yml` verifies the atlas against

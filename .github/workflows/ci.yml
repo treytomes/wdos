@@ -3,22 +3,12 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
-  # GitHub is not creating runs for pushes to this repository: a pushed commit
-  # gets check suites from every installed app except `github-actions`, a fresh
-  # `on: push` workflow never runs, and a dispatch on the same commit runs at
-  # once. The schedule is the fallback that keeps CI self-starting — it verifies
-  # and deploys the tip within a quarter of an hour, and skips itself when the
-  # tip already has a passing run. When push delivery recovers, pushes run the
-  # same build directly and the schedule finds nothing to do.
-  schedule:
-    - cron: '*/15 * * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
   pages: write
   id-token: write
-  actions: read
 
 # One deploy at a time on a branch, never cancelled mid-upload. The group is
 # scoped to the ref so a run stuck on one branch cannot hold up another.
@@ -27,31 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check:
-    name: Does the tip still need CI?
-    runs-on: ubuntu-latest
-    outputs:
-      run: ${{ steps.tip.outputs.run }}
-    steps:
-      - name: Check out
-        uses: actions/checkout@v4
-
-      - name: Look for a passing run on this commit
-        id: tip
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "${{ github.event_name }}" != "schedule" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          sha=$(git rev-parse HEAD)
-          passed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=20" --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')
-          echo "run=$([ "$passed" = "0" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-
   build:
-    needs: check
-    if: needs.check.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Check out

@@ -10,6 +10,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { TextDisplay } from '../src/display/index.js';
 import { REPL, REPL_KERNEL } from '../src/core/repl.js';
@@ -801,6 +802,76 @@ await check('a machine whose root was never seeded still boots', async () => {
 
   await typeLine({ keyboard, machine }, '(+ 1 2)');
   assert.ok(rowWith(text, '3') >= 0, 'and the REPL still runs');
+});
+
+/* ------------------------------------------------------------------- port */
+
+group('lisp port');
+
+/**
+ * The compiled kernel, which carries the `no_std` reader as well as the shell.
+ *
+ * Instantiating it here needs no machine: the reader makes no syscalls, so a
+ * stub import is enough to ask it the same question the JavaScript reader is
+ * asked below.
+ */
+const ported = WebAssembly.instantiate(readFileSync(new URL('../assets/wasm/wdos-kernel.wasm', import.meta.url)), {
+  env: { syscall: () => 0 },
+}).then(
+  (/** @type {{ instance: WebAssembly.Instance }} */ { instance }) =>
+    /** @type {{ memory: WebAssembly.Memory, wdos_in: () => number, wdos_out: () => number, wdos_parse: (length: number) => number }} */ (
+      instance.exports
+    ),
+);
+
+/**
+ * Read a source string with the compiled reader and answer what it printed.
+ *
+ * @param {string} source the text to read
+ * @returns {Promise<string>} the printed forms, space-separated, or `error -N`
+ */
+async function portedRead(source) {
+  const kernel = await ported;
+  const data = new TextEncoder().encode(source);
+  const memory = new Uint8Array(kernel.memory.buffer);
+  memory.set(data, kernel.wdos_in());
+
+  const length = kernel.wdos_parse(data.length);
+  if (length < 0) return `error ${length}`;
+  const at = kernel.wdos_out();
+  return new TextDecoder().decode(memory.subarray(at, at + length));
+}
+
+await check('the compiled reader prints the same forms as the JavaScript one', async () => {
+  const sources = [
+    '42',
+    '-7',
+    '+3',
+    'foo',
+    '()',
+    '(a b c)',
+    '((a) (b (c)))',
+    "'x",
+    '(quote (a b))',
+    '#t #f',
+    '#\\a #\\space #\\newline',
+    '"hello"',
+    '"a\\"b\\\\c"',
+    '(+ 1 2) ; a comment\n(* 3 4)',
+    '(define (square x) (* x x))',
+  ];
+
+  for (const source of sources) {
+    const expected = read(source).map(repr).join(' ');
+    assert.equal(await portedRead(source), expected, `reading ${JSON.stringify(source)}`);
+  }
+});
+
+await check('the compiled reader answers errors instead of trapping', async () => {
+  assert.equal(await portedRead('(a b'), 'error -1', 'an unclosed list');
+  assert.equal(await portedRead('"abc'), 'error -1', 'an unclosed string');
+  assert.equal(await portedRead('#\\nope'), 'error -1', 'an unknown character name');
+  assert.equal(await portedRead(''), '', 'nothing reads as nothing');
 });
 
 report();
