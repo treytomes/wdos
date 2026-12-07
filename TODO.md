@@ -252,18 +252,22 @@ this layer only decides how those surfaces are composited onto the page.
 
 ## Font source (8x12 CP437)
 
-**Chosen: [unix4lyfe CP437 fonts](https://unix4lyfe.org/cp437/)** — the archive's
-`cp437-8x12.bdf`, stored gzipped as `assets/fonts/cp437-8x12.bdf.gz`. Verified:
-256 glyphs, `FONTBOUNDINGBOX 8 12`, `CHARS 256`, one byte per pixel, MSB first.
+**The project's own sheet: `assets/fonts/oem437_12.png`** — a 128x192 PNG holding a
+16x16 grid of 8x12 cells, one per code page 437 byte, transparent where a cell is
+blank and white where it is ink. It is pixel for pixel the same face the atlas was
+already drawn from, so the console renders as it did; the earlier unix4lyfe BDF,
+which stated no licence, is no longer part of the repository.
 
-- [x] Vendored as `assets/fonts/cp437-8x12.bdf.gz`, with source URL, fetch date,
-      archive and file checksums recorded in `assets/fonts/README.md`.
-- [x] Licence note recorded in `assets/fonts/README.md`: the files state no licence
-      and are dated 2003; swap in an owned tileset if it becomes a problem — the
-      atlas format is all the renderer depends on.
-- [x] `tools/make-font-atlas.mjs` (`npm run atlas`): BDF (plain or gzipped) -> 16x16
-      RGBA atlas PNG plus the committed `cp437-8x12.atlas.json` with metrics and a
-      pixel-buffer SHA-256; `npm run atlas -- --check` fails if the descriptor drifts.
+- [x] Vendored as `assets/fonts/oem437_12.png` with its checksum and decode rules
+      recorded in `assets/fonts/README.md`; `LICENSES/README.md` records that the
+      font source carries no third-party terms and that the BDF is superseded.
+- [x] `tools/glyph-sheet.mjs` decodes the sheet without dependencies (node:zlib and
+      the PNG filters) and hands the generator and the glyph paces the same 256
+      bitmaps, so the descriptor is always checked against the sheet it came from.
+- [x] `tools/make-font-atlas.mjs` (`npm run atlas`): sheet -> 16x16 RGBA atlas PNG
+      plus the committed `cp437-8x12.atlas.json` with metrics, provenance and a
+      pixel-buffer SHA-256; `npm run atlas -- --check` fails if the descriptor drifts
+      from the sheet.
 - [x] Verified on screen in a real browser (1024x768 at DPR 2, then 900x640 and
       640x480 at DPR 1, all five checks passing each time): the browser pacing page
       draws all 256 glyphs on one page and checks their raster cells, then checks
