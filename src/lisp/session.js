@@ -29,7 +29,7 @@ import { LispError, isSymbol, repr } from './values.js';
  * other form, but a REPL that printed a fresh `()` after each definition would
  * bury the session in noise.
  */
-const QUIET = new Set(['define', 'set!', 'display', 'write', 'newline', 'for-each']);
+const QUIET = new Set(['define', 'set!', 'display', 'write', 'newline', 'for-each', 'pwd']);
 
 /**
  * How one form is budgeted. Every field is optional, and `createCtx` in the
@@ -39,6 +39,9 @@ const QUIET = new Set(['define', 'set!', 'display', 'write', 'newline', 'for-eac
  * @property {number} [stepLimit] evaluation steps one form may take
  * @property {number} [timeBudgetMs] wall-clock milliseconds one form may take
  * @property {() => number} [now] clock in milliseconds, `Date.now` by default
+ * @property {(env: import('./values.js').Env) => void} [install] called once with the base
+ *   environment, so a host can bind the primitives it has (the filesystem's) without
+ *   this module knowing what they are
  */
 
 /**
@@ -58,6 +61,7 @@ export class LispSession {
   constructor(options = {}) {
     this.#budget = options;
     this.#env = createBaseEnv();
+    if (options.install) options.install(this.#env);
   }
 
   /**

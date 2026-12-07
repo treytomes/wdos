@@ -161,6 +161,10 @@ capacity `scan` needs and 0 everywhere else.
 - `scan` walks a directory by index: `.` is 0, `..` is 1, then the names in the
   order the provider keeps them, written as UTF-8 bytes; `0` means the end of the
   listing. `read` on a directory is `-4`, `scan` on a file is `-3`.
+- A machine built without a `vfs` gets its own root (`src/fs/root.js`): a memory
+  filesystem at `/` and `/dev` over its console, whose sink is the host's
+  `printCells`. So a kernel prints to a descriptor rather than through a special
+  call, and `/dev/console` is the same path a script redirects away from.
 - An unknown number is a `RangeError`, never a silent no-op: a kernel compiled
   against a newer ABI should find out immediately.
 

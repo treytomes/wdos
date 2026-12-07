@@ -13,7 +13,16 @@ import assert from 'node:assert/strict';
 
 import { TextDisplay } from '../src/display/index.js';
 import { REPL, REPL_KERNEL } from '../src/core/repl.js';
-import { LispError, LispSession, repr } from '../src/lisp/index.js';
+import { createRoot } from '../src/fs/root.js';
+import { OPEN } from '../src/fs/status.js';
+import {
+  FileBridge,
+  LispError,
+  LispSession,
+  STANDARD_LIBRARY,
+  installPrograms,
+  repr,
+} from '../src/lisp/index.js';
 import { read } from '../src/lisp/reader.js';
 import { CARET_ORIGIN, Machine, SYSCALL } from '../src/os/index.js';
 import { ATLAS, check, group, pageOf, report } from './paces-fixtures.mjs';
@@ -515,6 +524,189 @@ await check('the buffers the REPL stages sit inside linear memory', () => {
 
   assert.ok(machine.memory.byteLength >= end, 'boot grew memory to hold the line and the output');
   assert.equal(REPL.lineCapacity, 256, 'a Lisp definition needs more than a DOS command');
+});
+
+/* ------------------------------------------------------------------- files */
+
+group('lisp files');
+
+/**
+ * Put a file in a tree, the way a program would.
+ *
+ * @param {import('../src/fs/vfs.js').Vfs} vfs the filesystem to write into
+ * @param {string} path where the file goes
+ * @param {string} content what it holds
+ * @returns {void}
+ */
+function writeFile(vfs, path, content) {
+  const handle = vfs.open(path, OPEN.write | OPEN.create | OPEN.truncate);
+  assert.ok(handle >= 0, `the check could create ${path}`);
+  vfs.write(handle, new TextEncoder().encode(content));
+  vfs.close(handle);
+}
+
+/**
+ * Read a file the way a program would.
+ *
+ * @param {import('../src/fs/vfs.js').Vfs} vfs the filesystem to read from
+ * @param {string} path what to read
+ * @returns {string} its bytes as text
+ */
+function readFile(vfs, path) {
+  const handle = vfs.open(path, OPEN.read);
+  assert.ok(handle >= 0, `${path} should be there`);
+  const buffer = new Uint8Array(4096);
+  const count = vfs.read(handle, buffer);
+  vfs.close(handle);
+  return new TextDecoder().decode(buffer.subarray(0, count));
+}
+
+/**
+ * A machine with a real tree, a bridge over its syscalls and the library loaded:
+ * everything a Lisp program needs to touch a file, with the console it prints to
+ * attached to the same host.
+ *
+ * @returns {{ machine: Machine, vfs: import('../src/fs/vfs.js').Vfs, session: LispSession, text: TextDisplay }} the parts
+ */
+function makeFiles() {
+  const { text } = makeConsole();
+  /** @type {Machine} */
+  let machine;
+  const vfs = createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
+  machine = new Machine({ terminal: text, kernel: REPL_KERNEL, now: () => 0, vfs });
+
+  const files = new FileBridge({ host: machine.host });
+  const session = new LispSession({ install: (env) => files.install(env) });
+  const loaded = session.evaluate(STANDARD_LIBRARY);
+  assert.equal(loaded.error, null, 'the library loads into a bare session');
+
+  return { machine, vfs, session, text };
+}
+
+await check('every file call answers a value, and a failure is an errno', () => {
+  const { session } = makeFiles();
+
+  assert.equal(value(session, '(open "/nope" 1)'), '(errno not-found)');
+  assert.equal(value(session, '(errno? (open "/nope" 1))'), '#t');
+  assert.equal(value(session, '(errno-symbol (open "/nope" 1))'), 'not-found');
+  assert.equal(value(session, '(errno? 3)'), '#f', 'a handle is not an error');
+
+  assert.equal(value(session, '(read 99 4)'), '(errno bad-handle)');
+  assert.equal(value(session, '(close 99)'), '(errno bad-handle)');
+  assert.equal(value(session, '(seek 99 0 0)'), '(errno bad-handle)');
+  assert.equal(value(session, '(scan 99 0)'), '(errno bad-handle)');
+
+  const directory = value(session, '(open "/" 1)');
+  assert.ok(directory.length > 0, 'a directory opens');
+  assert.equal(value(session, `(read ${directory} 4)`), '(errno is-a-directory)');
+});
+
+await check('a file written through the calls reads back byte for byte', () => {
+  const { session, vfs } = makeFiles();
+
+  const fd = value(session, '(open "/hello.txt" 15)');
+  assert.match(fd, /^\d+$/u, 'read, write, create and truncate answer a handle');
+  assert.equal(value(session, `(write ${fd} "hi!")`), '3');
+  assert.equal(value(session, `(seek ${fd} 0 0)`), '0', 'the offset rewinds');
+  assert.equal(value(session, `(read ${fd} 8)`), '"hi!"');
+  assert.equal(value(session, `(read ${fd} 8)`), '""', 'and then the file ends');
+  assert.equal(value(session, `(close ${fd})`), '#t');
+  assert.equal(readFile(vfs, '/hello.txt'), 'hi!', 'the bytes are in the file');
+
+  assert.equal(value(session, `(scan ${fd} 2)`), '(errno bad-handle)', 'the handle was closed');
+});
+
+await check('cat prints a file to the console, a chunk at a time', () => {
+  const { session, vfs, text } = makeFiles();
+  const long = `${'0123456789'.repeat(40)}\n`;
+  writeFile(vfs, '/long.txt', long);
+
+  assert.equal(value(session, '(cat "/long.txt")'), '#t');
+  assert.deepEqual(rowsWith(text, '0123456789'), [0, 1, 2, 3, 4], 'four hundred bytes reach the console');
+
+  assert.equal(value(session, '(cat "/missing")'), '(errno not-found)', 'a missing file is an answer, not a crash');
+});
+
+await check('ls lists names, one per line, and an empty directory prints nothing', () => {
+  const { session, vfs, text } = makeFiles();
+  vfs.mkdir('/devices');
+  writeFile(vfs, '/devices/console.txt', '');
+
+  assert.equal(value(session, '(ls "/devices")'), '#t');
+  assert.deepEqual(rowsWith(text, 'console.txt'), [0]);
+  assert.equal(readRow(text, 1), '', 'the . and .. entries are not listed, and nothing else was written');
+
+  vfs.mkdir('/empty');
+  const before = rowsWith(text, '>').length;
+  assert.equal(value(session, '(ls "/empty")'), '#t');
+  assert.equal(rowsWith(text, '>').length, before, 'an empty listing printed nothing');
+});
+
+await check('cp copies a file and rm empties one', () => {
+  const { session, vfs } = makeFiles();
+  writeFile(vfs, '/from.txt', 'alpha\nbeta\n');
+
+  assert.equal(value(session, '(cp "/from.txt" "/to.txt")'), '#t');
+  assert.equal(readFile(vfs, '/to.txt'), 'alpha\nbeta\n', 'the copy holds what the source held');
+
+  assert.equal(value(session, '(rm "/to.txt")'), '#t');
+  assert.equal(readFile(vfs, '/to.txt'), '', 'v5 has no unlink, so the bytes go and the name stays');
+  assert.equal(value(session, '(rm "/nothing")'), '(errno not-found)');
+});
+
+await check('echo writes a line, and a script redirects by opening a file', () => {
+  const { session, vfs, text } = makeFiles();
+
+  assert.equal(value(session, '(echo "on the console")'), '#t');
+  assert.deepEqual(rowsWith(text, 'on the console'), [0]);
+
+  const fd = value(session, '(open "/out.txt" 14)');
+  assert.equal(value(session, `(with-output ${fd} (lambda () (echo "in the file")))`), '#t');
+  assert.equal(value(session, `(close ${fd})`), '#t');
+  assert.equal(readFile(vfs, '/out.txt'), 'in the file\n', 'the same call wrote the file');
+  assert.deepEqual(rowsWith(text, 'in the file'), [], 'and nothing reached the console');
+
+  assert.equal(value(session, '(write (current-output) "still here")'), '10', 'output went back to the console');
+});
+
+await check('cd validates its target and pwd prints the directory', () => {
+  const { session, vfs, text } = makeFiles();
+  vfs.mkdir('/etc');
+  writeFile(vfs, '/etc/motd', 'welcome\n');
+
+  assert.equal(value(session, '(cd "/etc")'), '"/etc"');
+  assert.equal(value(session, '(cwd)'), '"/etc"');
+  assert.deepEqual(printed(session, '(pwd)'), ['/etc'], 'pwd prints it and says nothing else');
+  assert.equal(value(session, '(cat "motd")'), '#t', 'a relative path resolves against it');
+  assert.deepEqual(rowsWith(text, 'welcome'), [0]);
+
+  assert.equal(value(session, '(cd "/missing")'), '(errno not-found)');
+  assert.equal(value(session, '(cwd)'), '"/etc"', 'a failed cd leaves the directory alone');
+  assert.equal(value(session, '(cd "motd")'), '(errno not-a-directory)');
+});
+
+await check('the REPL loads its programs from /bin, not from the kernel', async () => {
+  const { keyboard, text } = makeConsole();
+  /** @type {Machine} */
+  let machine;
+  const vfs = createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
+  machine = new Machine({ terminal: text, kernel: REPL_KERNEL, vfs });
+  const created = installPrograms(vfs);
+  assert.equal(created.length, 7, 'the library is seven files');
+  assert.deepEqual(installPrograms(vfs), [], 'and a second install writes nothing');
+
+  vfs.mkdir('/etc');
+  writeFile(vfs, '/etc/motd', 'welcome\n');
+
+  machine.boot();
+  machine.tick();
+
+  await typeLine({ keyboard, machine }, '(ls "/bin")');
+  assert.ok(rowWith(text, 'cat.lisp') >= 0, 'the listing is on the console');
+  assert.ok(rowWith(text, 'rm.lisp') >= 0);
+
+  await typeLine({ keyboard, machine }, '(cat "/etc/motd")');
+  assert.ok(rowWith(text, 'welcome') >= 0, 'a program the REPL loaded read the file');
 });
 
 report();

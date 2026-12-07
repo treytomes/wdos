@@ -163,18 +163,25 @@ plane out again on a resize instead of replaying the boot over the session.
 
 ### A2. File primitives over ABI v5
 
-- [ ] Bind the six syscalls as Lisp procedures — `(open path flags)`,
+- [x] Bind the six syscalls as Lisp procedures — `(open path flags)`,
       `(close fd)`, `(read fd n)`, `(write fd bytes)`, `(seek fd offset whence)`,
       `(scan fd index)` — returning an error value with an errno symbol for a
-      negative status, never throwing.
-- [ ] `cat`, `ls`, `cp`, `rm` and `echo` are Lisp written on those primitives and
+      negative status, never throwing: `(errno not-found)`, `(errno? value)`,
+      `(errno-symbol value)`. `src/lisp/fs.js`.
+- [x] `cat`, `ls`, `cp`, `rm` and `echo` are Lisp written on those primitives and
       loaded from `/bin`, not kernel code. `cat` reads to EOF through a buffer;
-      `ls` walks `scan` from index 2 until it gets zero bytes.
-- [ ] Text output is bytes to `/dev/console`, so a script redirects by opening a
-      file instead of the console; there is no parser between the two.
-- [ ] `cd` is a Lisp binding that validates its target with `open` + `close` and
-      stores the path; `pwd` prints it. The kernel's own `cd`/`dir` remain only as
-      a fallback when `/etc/init.lisp` cannot load.
+      `ls` walks `scan` from index 2 until it gets zero bytes. The sources are
+      `src/lisp/library.js`, written into `/bin` by `installPrograms` and read
+      back by the REPL before its first prompt.
+- [x] Text output is bytes to `/dev/console`, so a script redirects by opening a
+      file instead of the console; there is no parser between the two:
+      `(set-output! fd)` and `with-output`.
+- [x] `cd` is a Lisp binding that validates its target with `open` + `close` and
+      stores the path; `pwd` prints it. It probes with `scan` like the shell's
+      `cd`, so a file answers `(errno not-a-directory)`. The kernel's own
+      `cd`/`dir` remain only as a fallback when `/etc/init.lisp` cannot load.
+- [ ] Version 6: an `unlink` call, so `rm` removes an entry instead of emptying
+      it. `Vfs.remove` is already there; no syscall reaches it.
 
 ### A3. A filesystem that exists at boot
 

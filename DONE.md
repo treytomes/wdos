@@ -128,6 +128,31 @@ modified timestamp, a read-only bit and the negative statuses from
 `tools/paces-vfs.mjs` the provider and the mount routing; [docs/fs.md](docs/fs.md)
 is the design and [TODO.md](TODO.md) what comes next.
 
+## The filesystem, from Lisp
+
+ABI v5 is reachable from the prompt. `src/lisp/fs.js` binds `open`, `close`,
+`read`, `write`, `seek` and `scan` as Lisp procedures over one machine's syscall
+surface, staging paths and byte runs in a 4 KiB arena inside that machine's
+memory, and adds `cd`, `cwd`, `pwd`, `current-output`, `set-output!`, `errno?` and
+`errno-symbol`. Nothing throws for a disk: a negative status is the value
+`(errno not-found)`, so a program guards a call once and carries on.
+
+`src/fs/providers/console.js` is the device tree v5 can serve — `/dev/console`,
+`/dev/tty` and `/dev/null` over a sink the machine hands it — and
+`src/fs/root.js` is the tree a machine boots on when nobody passes one: memory at
+`/`, devices at `/dev`. Text is bytes to a descriptor, so `(write (current-output)
+"x")` and a script's redirect are the same call, and the console prints through
+`host.printCells` at the same caret `write` uses.
+
+The library is files: `src/lisp/library.js` holds `echo`, `ls`, `cat`, `cp`, `rm`,
+`with-output` and the flag names as Lisp, `installPrograms` writes them into
+`/bin`, and the REPL lists `/bin`, reads each `.lisp` and evaluates it before its
+first prompt — a machine without `/bin` evaluates the same text from
+`STANDARD_LIBRARY`, so both paths run one implementation. `rm` opens its target
+with `truncate`, because v5 has no `unlink`: the entry stays and the bytes go.
+The shift from `cd`/`dir` to `ls`/`cat`/`cp`/`rm` is the DOS command set leaving
+the kernel. `tools/paces-lisp.mjs` drives it against a real tree.
+
 ## The site and the installed app
 
 The console is published: `.github/workflows/pages.yml` verifies the atlas against

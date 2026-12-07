@@ -306,11 +306,25 @@ export class Host {
     }
     if (count === 0) return 0;
 
-    const cells = this._memory.readBytes(address, count);
+    return this.printCells(this._memory.readBytes(address, count));
+  }
+
+  /**
+   * Print cells at the console's caret, the way `write_cells` does.
+   *
+   * This is the one place a cell meets a console, so the `/dev/console` device
+   * writes through it too: a byte a program wrote to that device is printed
+   * exactly as a byte a kernel staged in memory would be.
+   *
+   * @param {Uint8Array} cells CP437 cells, one byte per cell
+   * @returns {number} the number of cells printed
+   */
+  printCells(cells) {
+    if (cells.length === 0) return 0;
     let text = '';
     for (const code of cells) text += String.fromCharCode(code);
     this._terminal.print(text);
-    return count;
+    return cells.length;
   }
 
   /**

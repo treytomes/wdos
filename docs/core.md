@@ -188,15 +188,35 @@ with no line; the REPL answers that by rewriting its prompt from column 0 instea
 of appending a second one, so a resize mid-line costs the typed line and never a
 second `> `.
 
+### The filesystem, and the library that is files
+
+The REPL holds three buffers in linear memory: the typed line at `0x1000`, one
+line of output after it, and a 4 KiB arena at `0x2000` that the file primitives
+stage paths and byte runs in. `src/lisp/fs.js` binds the six v5 calls — `open`,
+`close`, `read`, `write`, `seek`, `scan` — plus `cd`, `cwd`, `pwd`,
+`current-output` and `set-output!`, and every one of them answers a value: a
+negative status becomes `(errno not-found)`, never an exception, so a program
+guards a call once and carries on. `(write fd text)` is `write_file` (`11`):
+text is bytes to a descriptor, and the console is simply the one the bridge opens
+when it is made.
+
+Before its first prompt the REPL lists `/bin`, reads every `.lisp` file there and
+evaluates it in the session, so `echo`, `ls`, `cat`, `cp`, `rm` and `with-output`
+are Lisp a person can open and edit rather than kernel code — the kernel holds
+only the reader, the evaluator and those loading calls, and a machine with no
+`/bin` (a pace, a bare session) evaluates the same text from `STANDARD_LIBRARY`.
+A file that will not load prints `error: <name>: …` and the REPL keeps going.
+
 Failures are lines. A form that does not read, names something unbound, divides
 by zero or recurses too deep prints `error: …` and the prompt returns; a form
 that runs away is stopped by a step limit and, past that, a wall-clock budget
 (the console paints at 60 fps, so a form gets a quarter second). Nothing halts
 the machine, so a typo costs a line and not the session.
 
-The page boots this: `public/app.js` calls
-`createConsole({ text, kernel: REPL_KERNEL })` and ticks it once a frame, so the
-console's first line is `wdos lisp 0.1.0` and a prompt. `src/core/sanity.js`
+The page boots this: `public/app.js` builds a root filesystem, writes the Lisp
+programs into `/bin`, calls
+`createConsole({ text, kernel: REPL_KERNEL, vfs: files })` and ticks it once a
+frame, so the console's first line is `wdos lisp 0.1.0` and a prompt. `src/core/sanity.js`
 therefore leaves the boot path — it stays as the paces' fixture and as the
 reference the compiled kernel is compared against until the evaluator is ported
 behind the same syscalls (Track C3). The five-step sanity run is now something
@@ -222,7 +242,11 @@ the paces assert, not something a visitor watches.
   environment, `define` visible to the next line, an error leaving the REPL
   alive, a step and a time limit, a 195-byte definition arriving whole, the same
   program painting the same screen on two machines, and a resize that keeps the
-  session, the scrollback and a single prompt.
+  session, the scrollback and a single prompt. The same module drives the file
+  primitives over a real tree: every call's value and every errno, bytes written
+  and read back, `cat`, `ls`, `cp`, `rm`, `echo`, a redirect through
+  `set-output!`, `cd` refusing a file, and a REPL that loaded its programs from
+  `/bin` reading a file they wrote.
 - No new `any`, no suppression; `npm run typecheck` covers `src/core/`, `src/lisp/`
   and the paces like everything else.
 - The deployed page is watched once in a browser, because page-level wiring is

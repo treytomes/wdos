@@ -14,8 +14,9 @@
  * kernel never asks for the grid.
  */
 
-import { LispSession } from '../lisp/index.js';
+import { OPEN } from '../fs/status.js';
 import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
+import { ARENA_BASE, ARENA_SIZE, FileBridge, LispSession, STANDARD_LIBRARY } from '../lisp/index.js';
 
 /** What the REPL is and how much room it gives one line. */
 export const REPL = Object.freeze({
@@ -29,6 +30,10 @@ export const REPL = Object.freeze({
   outputCapacity: 256,
   /** Where the typed line is staged in linear memory; output is staged after it. */
   bufferBase: 0x1000,
+  /** Where the filesystem arena starts, past the line and the output buffer. */
+  arenaBase: ARENA_BASE,
+  /** How many bytes the arena has: one path, and one run of bytes per call. */
+  arenaSize: ARENA_SIZE,
   /**
    * Milliseconds one form may run. The page paints at 60 fps, so a form that
    * runs away is stopped long before it is felt as a frozen tab.
@@ -44,6 +49,7 @@ export const REPL = Object.freeze({
  * @property {number} line byte offset `read_line` writes the typed line at
  * @property {number} out byte offset output is staged at
  * @property {LispSession} session the environment this machine's lines share
+ * @property {FileBridge} files the filesystem, its current directory and its output fd
  */
 
 /** @type {WeakMap<import('../os/host.js').Host, ReplState>} */
@@ -122,6 +128,104 @@ function runLine(host, state, length) {
 }
 
 /**
+ * Stage a path in the output buffer, NUL-terminated, where `open` wants it.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {ReplState} state the machine's buffers
+ * @param {string} path the path to stage
+ * @returns {boolean} false when it will not fit
+ */
+function stagePath(host, state, path) {
+  let length = 0;
+  for (const char of path) {
+    if (length >= REPL.outputCapacity - 1) return false;
+    host.memory.writeU8(state.out + length, char.charCodeAt(0) & 0xff);
+    length += 1;
+  }
+  host.memory.writeU8(state.out + length, 0);
+  return true;
+}
+
+/**
+ * Read a whole file as text, or answer null when it is not there.
+ *
+ * The reads land in the output buffer between prints, so a program's file costs
+ * no memory the REPL was not already using.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {ReplState} state the machine's buffers
+ * @param {string} path the file to read
+ * @returns {string | null} its text, or null when it cannot be read
+ */
+function readFile(host, state, path) {
+  if (!stagePath(host, state, path)) return null;
+  const fd = host.syscall(SYSCALL.open, state.out, OPEN.read);
+  if (fd < 0) return null;
+
+  let source = '';
+  for (let chunk = 0; chunk < 256; chunk += 1) {
+    const count = host.syscall(SYSCALL.read, fd, state.out, REPL.outputCapacity);
+    if (count <= 0) break;
+    for (const byte of host.memory.readBytes(state.out, count)) {
+      source += String.fromCharCode(byte);
+    }
+    if (count < REPL.outputCapacity) break;
+  }
+  host.syscall(SYSCALL.close, fd);
+  return source;
+}
+
+/**
+ * List a directory's names, or answer null when it is not one.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {ReplState} state the machine's buffers
+ * @param {string} path the directory to list
+ * @returns {string[] | null} its entries, past `.` and `..`
+ */
+function readDirectory(host, state, path) {
+  if (!stagePath(host, state, path)) return null;
+  const fd = host.syscall(SYSCALL.open, state.out, OPEN.read);
+  if (fd < 0) return null;
+
+  /** @type {string[]} */
+  const names = [];
+  for (let index = 2; index < 258; index += 1) {
+    const count = host.syscall(SYSCALL.scan, fd, index, state.out, REPL.outputCapacity);
+    if (count <= 0) break;
+    let name = '';
+    for (const byte of host.memory.readBytes(state.out, count)) {
+      name += String.fromCharCode(byte);
+    }
+    names.push(name);
+  }
+  host.syscall(SYSCALL.close, fd);
+  return names;
+}
+
+/**
+ * Evaluate every Lisp file in `/bin`, in the order the directory lists them.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {ReplState} state the machine's buffers
+ * @returns {boolean} false when the machine has no `/bin` to load from
+ */
+function loadPrograms(host, state) {
+  const names = readDirectory(host, state, '/bin');
+  if (names === null) return false;
+
+  for (const name of names) {
+    if (!name.endsWith('.lisp')) continue;
+    const source = readFile(host, state, `/bin/${name}`);
+    if (source === null) continue;
+
+    const result = state.session.evaluate(source);
+    if (result.error !== null) print(host, state, `error: ${name}: ${result.error}`);
+  }
+  return true;
+}
+
+/**
  * Boot the REPL: blank the console, stage the buffers and print the banner and
  * the first prompt.
  *
@@ -134,13 +238,30 @@ export function boot(host) {
 
   const line = REPL.bufferBase;
   const out = line + REPL.lineCapacity;
-  while (memory.byteLength < out + REPL.outputCapacity) memory.grow(1);
+  const arena = REPL.arenaBase + REPL.arenaSize;
+  while (memory.byteLength < arena) memory.grow(1);
+
+  const files = new FileBridge({ host, base: REPL.arenaBase, size: REPL.arenaSize });
+  const session = new LispSession({
+    timeBudgetMs: REPL.evalBudgetMs,
+    install: (env) => files.install(env),
+  });
 
   /** @type {ReplState} */
-  const state = { line, out, session: new LispSession({ timeBudgetMs: REPL.evalBudgetMs }) };
+  const state = { line, out, session, files };
   states.set(host, state);
 
   print(host, state, `${REPL.name} ${REPL.version}`);
+
+  // The library is Lisp, loaded once before the first prompt from `/bin` when
+  // the machine has one: `echo`, `ls`, `cat`, `cp` and `rm` are files a person can
+  // read and edit, not primitives. A machine with no `/bin` gets the same text
+  // from `STANDARD_LIBRARY`, so both paths run one implementation.
+  if (!loadPrograms(host, state)) {
+    const installed = session.evaluate(STANDARD_LIBRARY);
+    if (installed.error !== null) print(host, state, `error: ${installed.error}`);
+  }
+
   printPrompt(host, state);
 }
 

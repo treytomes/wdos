@@ -1,0 +1,175 @@
+/**
+ * The `/dev` provider: the devices that have no storage behind them.
+ *
+ * Two entries, and nothing else. `console` is the machine's console — a byte
+ * written to it is a cell printed at the caret, which is what makes Lisp output
+ * and a file's bytes the same thing: a program writes to one fd or another and
+ * nothing parses anything in between. `null` takes bytes and forgets them, so a
+ * script can send output nowhere without a special case.
+ *
+ * The provider knows nothing about a console: it takes a sink, and the wiring
+ * that mounts it hands it the one the machine actually prints through.
+ */
+
+import { OPEN, STATUS } from '../status.js';
+
+/** @typedef {import('../vfs.js').Provider} Provider */
+
+/** The names this tree holds, in the order `scan` lists them after `.` and `..`. */
+export const DEVICES = Object.freeze(['console', 'tty', 'null']);
+
+/** The device names that are the console under another name. */
+const CONSOLE = new Set(['console', 'tty']);
+
+/** The root of the device tree, as a directory handle's name. */
+const ROOT = '';
+
+/** @type {ReadonlySet<string>} */
+const NAMES = new Set(DEVICES);
+
+/**
+ * A provider over a fixed set of character devices.
+ *
+ * @implements {Provider}
+ */
+export class ConsoleProvider {
+  /** Where the console's bytes go; answers how many it took. */
+  #sink;
+
+  /** @type {Map<number, { name: string, flags: number }>} */
+  #handles = new Map();
+
+  #next = 1;
+
+  /**
+   * @param {object} [options] what the devices are wired to
+   * @param {((bytes: Uint8Array) => number) | null} [options.sink] where the console's bytes go
+   */
+  constructor({ sink = null } = {}) {
+    this.#sink = sink ?? (() => 0);
+  }
+
+  /** @returns {number} how many handles are open */
+  get openHandles() {
+    return this.#handles.size;
+  }
+
+  /**
+   * @param {string} name an entry's name, or `ROOT` for the directory
+   * @param {number} [flags=OPEN.read] bits from {@link OPEN}
+   * @returns {number} a handle, or a negative {@link STATUS}
+   */
+  #handle(name, flags = OPEN.read) {
+    const handle = this.#next;
+    this.#next += 1;
+    this.#handles.set(handle, { name, flags });
+    return handle;
+  }
+
+  /**
+   * Open one of the devices, or the directory above them.
+   *
+   * @param {string} path absolute path in the provider's namespace
+   * @param {number} [flags=OPEN.read] bits from {@link OPEN}
+   * @returns {number} a handle at or above zero, or a negative {@link STATUS}
+   */
+  open(path, flags = OPEN.read) {
+    const name = path.startsWith('/') ? path.slice(1) : path;
+    if (name === ROOT) return this.#handle(ROOT, flags);
+    if (!NAMES.has(name)) return STATUS.notFound;
+    return this.#handle(name, flags);
+  }
+
+  /**
+   * @param {number} handle the handle to release
+   * @returns {number} a zero status, or a negative {@link STATUS}
+   */
+  close(handle) {
+    if (!this.#handles.delete(handle)) return STATUS.badHandle;
+    return STATUS.ok;
+  }
+
+  /**
+   * Read from a device. The console is written to, never read from, and `null`
+   * is always empty: zero bytes is the end of it.
+   *
+   * @param {number} handle the handle to read
+   * @param {Uint8Array} buffer destination, whose length is the capacity
+   * @returns {number} bytes read, or a negative {@link STATUS}
+   */
+  read(handle, buffer) {
+    const open = this.#handles.get(handle);
+    if (!open) return STATUS.badHandle;
+    if (open.name === ROOT) return STATUS.isDirectory;
+    if (CONSOLE.has(open.name)) return STATUS.invalid;
+    if (buffer.length > 0) buffer.set(new Uint8Array(buffer.length));
+    return 0;
+  }
+
+  /**
+   * Write to a device: the console prints, `null` swallows.
+   *
+   * @param {number} handle the handle to write
+   * @param {Uint8Array} bytes what to write
+   * @returns {number} bytes written, or a negative {@link STATUS}
+   */
+  write(handle, bytes) {
+    const open = this.#handles.get(handle);
+    if (!open) return STATUS.badHandle;
+    if (open.name === ROOT) return STATUS.isDirectory;
+    if (CONSOLE.has(open.name)) return this.#sink(bytes) >= 0 ? bytes.length : STATUS.busy;
+    return bytes.length;
+  }
+
+  /**
+   * Seek on a device: there is no offset to move, and moving it is not an error.
+   *
+   * @param {number} handle the handle to move
+   * @param {number} _offset ignored
+   * @param {number} _whence ignored
+   * @returns {number} zero, or a negative {@link STATUS}
+   */
+  seek(handle, _offset, _whence) {
+    const open = this.#handles.get(handle);
+    if (!open) return STATUS.badHandle;
+    if (open.name === ROOT) return STATUS.isDirectory;
+    return 0;
+  }
+
+  /**
+   * List the device names, `.` and `..` first.
+   *
+   * @param {number} handle the handle of the directory
+   * @param {number} index which entry
+   * @param {Uint8Array} buffer destination for the name's bytes
+   * @returns {number} name bytes written, zero at the end, or a negative {@link STATUS}
+   */
+  scan(handle, index, buffer) {
+    const open = this.#handles.get(handle);
+    if (!open) return STATUS.badHandle;
+    if (open.name !== ROOT) return STATUS.notDirectory;
+    if (index < 0) return STATUS.invalid;
+
+    const name = index < 2 ? (index === 0 ? '.' : '..') : DEVICES[index - 2];
+    if (name === undefined) return 0;
+    if (name.length > buffer.length) return STATUS.invalid;
+    for (let at = 0; at < name.length; at += 1) buffer[at] = name.charCodeAt(at);
+    return name.length;
+  }
+
+  /**
+   * @param {string} _path devices are not made
+   * @returns {number} `-7`: a device tree cannot grow
+   */
+  mkdir(_path) {
+    return STATUS.invalid;
+  }
+
+  /**
+   * @param {string} _path devices are not removed
+   * @returns {number} `-7`: a device tree cannot shrink
+   */
+  remove(_path) {
+    return STATUS.invalid;
+  }
+}

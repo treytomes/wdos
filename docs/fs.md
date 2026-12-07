@@ -90,6 +90,23 @@ Devices are why the mount table earns its keep before OPFS exists: a memory-only
 VFS with `/dev/console` already gives the shell something real to `cd` into and
 `dir` to list, and a pace can prove it without a browser.
 
+`src/fs/providers/console.js` is the rows above that ABI v5 can already serve:
+`/dev/console`, the same device as `/dev/tty`, `/dev/null`, and the directory
+itself. It stores nothing — a handle names a device and nothing else does
+anything with it. Writing to the console calls the sink the machine was built
+with, `(bytes) => host.printCells(bytes)`, so the bytes reach the caret by the
+same path `write` uses and no provider ever knows what a screen is. Reading the
+console is `-7`, `/dev/null` reads as end of file, `seek` succeeds and does
+nothing, and the device tree cannot grow: `mkdir` and `remove` answer `-7`.
+`src/fs/root.js` is the tree a machine boots on when nobody hands it one: a
+memory filesystem mounted at `/` and this provider at `/dev`.
+
+A program reaches a device with `write_file` (`11`), which moves bytes, not
+cells — the Lisp `(write fd text)` is that call. There is no unlink in v5, so
+`rm` opens its target with `truncate` and leaves an empty file behind instead of
+removing the entry. `Vfs.remove` exists and no syscall reaches it; that is
+version 6 work, listed with the rest in [TODO.md](TODO.md).
+
 ## Storage: the Origin Private File System
 
 OPFS is the only browser store that is a tree of files with real offsets, so it
@@ -175,7 +192,13 @@ headers and no changes to the page.
 - `src/fs/` — path parsing and normalization, the mount table, the node and
   handle model. No DOM, no storage: given a provider, it works in a pace.
 - `src/fs/providers/` — `memory` (a Map of names to bytes, used by every pace),
-  `devices` (the table above), `opfs` (the tree and the worker bridge).
+  `console` (the device table above), `opfs` (the tree and the worker bridge).
+- `src/lisp/fs.js` — the six calls, `cd`, `pwd`, `current-output` and
+  `set-output!` as Lisp primitives over one machine's syscall surface, with an
+  arena in that machine's memory for paths and byte runs.
+- `src/lisp/library.js` — the programs `/bin` holds (`echo`, `ls`, `cat`, `cp`,
+  `rm`, `with-output` and the flag names) as Lisp source, and the writer that
+  seeds them.
 - `src/os/host.js` — the six calls as syscalls, plus the handle table and the
   pending work list the tick drains.
 - `src/core/sanity.js` and `kernel/src/lib.rs` — `cd`, `dir` and the file
@@ -195,6 +218,11 @@ lets the same code run in Node for the paces and in the page for the shell.
   wrong kind of node.
 - **Device paces** — `/dev/null` swallows and reports success, `/dev/console`
   and `/dev/tty` write at the caret, `dir /dev` lists what the table says.
+- **Lisp file paces** — every call's value and every errno, a file written and
+  read back through the calls, `cat` reaching the console in chunks, `ls`
+  skipping `.` and `..` and printing nothing for an empty directory, `cp`, `rm`,
+  a redirect through `set-output!`, `cd` refusing a file, and the REPL loading
+  its programs from `/bin` before its first prompt.
 - **Kernel parity** — the same script through the JS kernel and the compiled
   kernel, comparing screens as the existing `os` paces do.
 - **Browser paces** — the OPFS provider in the page: write, reload, read back,
@@ -207,7 +235,7 @@ The full sequence, its reasoning, and what each step is checked by live in
 
 1. Path resolution, the mount table and the memory provider. **Done.**
 2. The synthetic `/dev` provider, so `cd /dev` and `dir /dev` are real before
-   anything is stored.
+   anything is stored. **Done.**
 3. ABI v5, synchronous at first, with the host's fd table and the six calls.
    **Done.**
 4. `cd` and `dir` over the VFS, with case preserved and the drive letter gone.
@@ -215,7 +243,8 @@ The full sequence, its reasoning, and what each step is checked by live in
    **Done.**
 5. The Lisp reader, evaluator and REPL, which need none of the above except the
    file primitives; `ls`, `cat`, `cp` and `rm` are Lisp, never
-   `TYPE`/`DEL`/`COPY`.
+   `TYPE`/`DEL`/`COPY`. **Done**, and the file primitives with them: the
+   programs are files in `/bin`, not kernel code.
 6. The allocator and memory map the evaluator needs, then the port to `no_std`.
 7. Only then OPFS behind `/home`, the pending convention, and the first program
    that edits and runs scripts.

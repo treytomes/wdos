@@ -23,6 +23,22 @@ export const STATUS = Object.freeze({
   busy: -8,
 });
 
+/**
+ * What each negative status is called when a Lisp program is handed one: a
+ * symbol to compare against, rather than a bare number. `errno?` in
+ * `src/lisp/fs.js` is what tests for it.
+ */
+/** @type {Readonly<Record<number, string>>} */
+export const ERRNO = Object.freeze({
+  [STATUS.notFound]: 'not-found',
+  [STATUS.notDirectory]: 'not-a-directory',
+  [STATUS.isDirectory]: 'is-a-directory',
+  [STATUS.noSpace]: 'no-space',
+  [STATUS.badHandle]: 'bad-handle',
+  [STATUS.invalid]: 'invalid',
+  [STATUS.busy]: 'busy',
+});
+
 /** Bits for the `flags` argument of `open`. */
 export const OPEN = Object.freeze({
   read: 1,

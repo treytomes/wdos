@@ -11,6 +11,8 @@
 
 import { REPL_KERNEL } from './src/core/repl.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
+import { createRoot } from './src/fs/root.js';
+import { installPrograms } from './src/lisp/library.js';
 import { createConsole } from './src/os/console.js';
 import * as native from './src/os/native.js';
 import { RequestQueue } from './src/os/requests.js';
@@ -53,7 +55,15 @@ async function main() {
   const screen = createDisplaySystem({ atlas });
   const text = screen.text;
 
-  const wdos = createConsole({ text, kernel: REPL_KERNEL });
+  /**
+   * The filesystem the session runs on: a memory tree at `/` with the console at
+   * `/dev`, and the Lisp programs written into `/bin` before the kernel boots, so
+   * the REPL reads `cat`, `ls`, `cp` and `rm` from files instead of carrying them.
+   */
+  const files = createRoot({ sink: (bytes) => wdos.machine.host.printCells(bytes) });
+  installPrograms(files);
+
+  const wdos = createConsole({ text, kernel: REPL_KERNEL, vfs: files });
 
   /** Keep the tab title in step with the grid the text layer laid out. */
   const title = () => {
@@ -78,6 +88,7 @@ async function main() {
   globalThis.wdos = {
     screen,
     text,
+    files,
     machine: wdos.machine,
     tick: () => wdos.tick(),
     native,

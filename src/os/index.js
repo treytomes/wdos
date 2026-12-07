@@ -13,6 +13,7 @@
  * boots a JS kernel never pulls the loader.
  */
 
+import { createRoot } from '../fs/root.js';
 import { boot as defaultBoot, tick as defaultTick, KERNEL } from './kernel.js';
 import { Host } from './host.js';
 import { Memory } from './memory.js';
@@ -52,13 +53,17 @@ export class Machine {
    * @param {Memory} [options.memory] linear memory to use; a fresh 64 KiB image by default
    * @param {KernelImage} [options.kernel] the kernel to boot; the stage-1 kernel by default
    * @param {() => number} [options.now] clock in milliseconds, for `timeMs`
-   * @param {import('../fs/vfs.js').Vfs | null} [options.vfs] the filesystem this machine's file handles belong to
+   * @param {import('../fs/vfs.js').Vfs | null} [options.vfs] the filesystem this machine's file handles belong to; a fresh root tree by default
    * @throws {TypeError} when no terminal is supplied
    */
   constructor({ terminal, memory = new Memory(), kernel = DEFAULT_KERNEL, screen = null, now, vfs = null }) {
     this._memory = memory;
     this._kernel = kernel;
-    this._host = new Host({ memory, terminal, screen, now, vfs });
+    // A machine without a filesystem handed to it gets its own: a memory tree at
+    // `/` and its console at `/dev`, so a kernel that wants files has them and
+    // printing to the console is a write to a descriptor like any other.
+    const filesystem = vfs ?? createRoot({ sink: (bytes) => this._host.printCells(bytes) });
+    this._host = new Host({ memory, terminal, screen, now, vfs: filesystem });
     /** @type {MachineStatus} */
     this._status = 'off';
     this._ticks = 0;
@@ -138,7 +143,7 @@ export class Machine {
  * @param {Memory} [options.memory] linear memory to use
  * @param {KernelImage} [options.kernel] the kernel to boot
  * @param {() => number} [options.now] clock in milliseconds
- * @param {import('../fs/vfs.js').Vfs | null} [options.vfs] the filesystem this machine's file handles belong to
+ * @param {import('../fs/vfs.js').Vfs | null} [options.vfs] the filesystem this machine's file handles belong to; a fresh root tree by default
  * @returns {Machine} the machine, still `off`
  */
 export function createMachine({ terminal, screen, memory, kernel, now, vfs }) {

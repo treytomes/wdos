@@ -80,6 +80,26 @@ export class Vfs {
    * @throws {TypeError} when the provider is missing a required method
    * @throws {RangeError} when the path is relative or already mounted
    */
+  /**
+   * Whether something is mounted at a path, so a caller that mounts a device can
+   * leave a tree that already has one alone.
+   *
+   * @param {string} path the mount point to test
+   * @returns {boolean} true when a provider is mounted there
+   */
+  mounted(path) {
+    return this._mounts.some((entry) => entry.path === path);
+  }
+
+  /**
+   * Mount a provider at a path.
+   *
+   * @param {string} path the mount point; it must be absolute
+   * @param {Provider} provider the filesystem behind it
+   * @returns {this} the table, so mounts chain
+   * @throws {RangeError} when the path is relative or already mounted
+   * @throws {TypeError} when the provider is missing a call
+   */
   mount(path, provider) {
     const normalized = normalize(path);
     if (!normalized.startsWith('/')) throw new RangeError('a mount point must be absolute');
