@@ -1,110 +1,52 @@
 #!/usr/bin/env node
 /**
- * Build the CP437 8x12 glyph atlas from assets/fonts/cp437-8x12.bdf.
+ * Build the CP437 8x12 glyph atlas from assets/fonts/oem437_12.png.
  *
  *   npm run atlas            write the atlas PNG and descriptor
  *   npm run atlas -- --check regenerate in memory and fail if the committed
- *                            descriptor no longer matches the BDF
+ *                            descriptor no longer matches the sheet
  *
  * Output: a 16x16 grid of 8x12 cells (128x192 px), RGBA, white glyphs on a
  * transparent background, glyph index = CP437 byte value. No dependencies: the
- * PNG is encoded here with node:zlib.
+ * sheet is decoded and the PNG encoded with node:zlib.
  */
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deflateSync, gunzipSync } from 'node:zlib';
+import { deflateSync } from 'node:zlib';
+
+import { GLYPH_COUNT, readGlyphSheet } from './glyph-sheet.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
 const PNG_PATH = join(ROOT, 'assets/fonts/cp437-8x12.atlas.png');
 const JSON_PATH = join(ROOT, 'assets/fonts/cp437-8x12.atlas.json');
+const SHEET_PATH = join(ROOT, 'assets/fonts/oem437_12.png');
 
 const GLYPH_W = 8;
 const GLYPH_H = 12;
 const COLUMNS = 16;
 const ROWS = 16;
-const GLYPH_COUNT = COLUMNS * ROWS;
-
-// --- BDF -------------------------------------------------------------------
-
-/**
- * Parse a BDF font into CP437 code -> bitmap rows.
- *
- * @param {string} text the whole BDF file, plain or already gunzipped.
- * @returns {Map<number, string[]>} encoding -> one hex byte string per pixel row.
- * @throws {Error} when a glyph ends without ENCODING/BITMAP, or a bitmap row is not one or two hex digits.
- */
-function parseBdf(text) {
-  const glyphs = new Map();
-  /** @type {number | null} */
-  let encoding = null;
-  /** @type {string[] | null} */
-  let bitmap = null;
-
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line.startsWith('ENCODING ')) {
-      encoding = Number.parseInt(line.slice('ENCODING '.length), 10);
-    } else if (line === 'BITMAP') {
-      bitmap = [];
-    } else if (line === 'ENDCHAR') {
-      if (encoding === null || bitmap === null) {
-        throw new Error('malformed BDF: glyph ended without ENCODING/BITMAP');
-      }
-      glyphs.set(encoding, bitmap);
-      encoding = null;
-      bitmap = null;
-    } else if (bitmap !== null) {
-      if (!/^[0-9a-fA-F]{1,2}$/.test(line)) {
-        throw new Error(`unexpected BDF bitmap row: ${JSON.stringify(line)}`);
-      }
-      bitmap.push(line);
-    }
-  }
-
-  return glyphs;
-}
-
-/**
- * Expand one glyph's hex rows into pixel booleans, most significant bit first.
- *
- * @param {string[]} hexRows the glyph's bitmap rows, one hex byte each.
- * @param {number} index the CP437 code, used only in error messages.
- * @returns {boolean[][]} 12 rows of 8 columns; true is ink.
- * @throws {Error} when the glyph does not have exactly 12 rows.
- */
-function glyphPixels(hexRows, index) {
-  if (hexRows.length !== GLYPH_H) {
-    throw new Error(
-      `glyph ${index}: expected ${GLYPH_H} bitmap rows, found ${hexRows.length}`,
-    );
-  }
-  const rows = [];
-  for (const hex of hexRows) {
-    const value = Number.parseInt(hex, 16);
-    const row = [];
-    for (let x = 0; x < GLYPH_W; x += 1) {
-      row.push(((value >> (GLYPH_W - 1 - x)) & 1) === 1);
-    }
-    rows.push(row);
-  }
-  return rows;
-}
 
 // --- atlas -----------------------------------------------------------------
 
 /**
- * Paint every glyph into the 16x16 atlas buffer, white on transparent.
+ * Paint every glyph of the sheet into the 16x16 atlas buffer, white on
+ * transparent.
  *
- * @param {Map<number, string[]>} glyphs CP437 code -> hex bitmap rows.
+ * @param {import('./glyph-sheet.mjs').GlyphSheet} sheet the decoded sheet.
  * @returns {{ width: number, height: number, pixels: Buffer }} RGBA pixels, row-major.
- * @throws {Error} when the font has fewer than 256 glyphs or is missing one.
+ * @throws {Error} when the sheet is not a 16x16 grid of 8x12 cells.
  */
-function buildAtlas(glyphs) {
-  if (glyphs.size < GLYPH_COUNT) {
-    throw new Error(`BDF has ${glyphs.size} glyphs, expected ${GLYPH_COUNT}`);
+function buildAtlas(sheet) {
+  if (sheet.columns !== COLUMNS || sheet.rows !== ROWS) {
+    throw new Error(`sheet is a ${sheet.columns}x${sheet.rows} grid, expected ${COLUMNS}x${ROWS}`);
+  }
+  if (sheet.glyphWidth !== GLYPH_W || sheet.glyphHeight !== GLYPH_H) {
+    throw new Error(
+      `sheet cells are ${sheet.glyphWidth}x${sheet.glyphHeight}, expected ${GLYPH_W}x${GLYPH_H}`,
+    );
   }
 
   const width = COLUMNS * GLYPH_W;
@@ -112,14 +54,13 @@ function buildAtlas(glyphs) {
   const pixels = Buffer.alloc(width * height * 4); // transparent black
 
   for (let index = 0; index < GLYPH_COUNT; index += 1) {
-    const rows = glyphs.get(index);
-    if (!rows) throw new Error(`BDF is missing glyph ${index}`);
-    const bits = glyphPixels(rows, index);
+    const bitmap = sheet.glyphs[index];
+    if (!bitmap) throw new Error(`sheet is missing glyph ${index}`);
     const originX = (index % COLUMNS) * GLYPH_W;
     const originY = Math.floor(index / COLUMNS) * GLYPH_H;
 
     for (let y = 0; y < GLYPH_H; y += 1) {
-      const row = bits[y] ?? [];
+      const row = bitmap[y] ?? [];
       for (let x = 0; x < GLYPH_W; x += 1) {
         if (!row[x]) continue;
         const offset = ((originY + y) * width + (originX + x)) * 4;
@@ -218,7 +159,8 @@ function encodePng({ width, height, pixels }) {
  * @property {string} name
  * @property {string} family
  * @property {string} source
- * @property {string} upstream
+ * @property {string} origin
+ * @property {string} licence
  * @property {string} generator
  * @property {string} encoding
  * @property {{ width: number, height: number, advance: number, baseline: number }} glyph
@@ -231,15 +173,16 @@ function encodePng({ width, height, pixels }) {
  * The committed JSON sidecar: metrics, provenance and a hash of the pixels.
  *
  * @param {{ width: number, height: number, pixels: Buffer }} atlas the generated atlas.
- * @param {string} source repository path of the BDF the atlas came from.
+ * @param {string} source repository path of the sheet the atlas came from.
  * @returns {AtlasDescriptorJson} the descriptor written to cp437-8x12.atlas.json.
  */
 function buildDescriptor({ width, height, pixels }, source) {
   return {
     name: 'cp437-8x12',
-    family: 'CP437 8x12 (unix4lyfe)',
+    family: 'CP437 8x12 (oem437 sheet)',
     source,
-    upstream: 'https://unix4lyfe.org/cp437/',
+    origin: 'project glyph sheet: 16x16 cells of 8x12, ink on a transparent background',
+    licence: 'owned by the project; no third-party terms',
     generator: 'tools/make-font-atlas.mjs',
     encoding: 'Code Page 437, glyph index = byte value 0-255',
     glyph: { width: GLYPH_W, height: GLYPH_H, advance: GLYPH_W, baseline: GLYPH_H },
@@ -285,7 +228,7 @@ function checkPngHeader(buffer, expected) {
 
 /**
  * True for the error a read throws when the file is simply not there, so the
- * next candidate can be tried instead of failing.
+ * caller can report it as a missing asset rather than a crash.
  *
  * @param {unknown} error whatever the read threw
  * @returns {boolean} whether the file was missing
@@ -295,31 +238,27 @@ function isMissingFile(error) {
 }
 
 /**
- * Read the vendored BDF, plain or gzipped, whichever is present.
+ * Read the vendored sheet.
  *
- * @returns {Promise<{ text: string, source: string }>} the font source and the path it came from.
- * @throws {Error} when neither file exists, or a read fails for another reason.
+ * @returns {Promise<import('./glyph-sheet.mjs').GlyphSheet>} the decoded sheet.
+ * @throws {Error} when assets/fonts/oem437_12.png is missing.
  */
-async function readFont() {
-  for (const name of ['cp437-8x12.bdf', 'cp437-8x12.bdf.gz']) {
-    const path = join(ROOT, 'assets/fonts', name);
-    try {
-      let data = await readFile(path);
-      if (name.endsWith('.gz')) data = gunzipSync(data);
-      return { text: data.toString('utf8'), source: `assets/fonts/${name}` };
-    } catch (error) {
-      if (!isMissingFile(error)) throw error;
+async function readSheet() {
+  try {
+    return readGlyphSheet(await readFile(SHEET_PATH));
+  } catch (error) {
+    if (isMissingFile(error)) {
+      throw new Error('assets/fonts/oem437_12.png is missing');
     }
+    throw error;
   }
-  throw new Error('neither assets/fonts/cp437-8x12.bdf nor cp437-8x12.bdf.gz exists');
 }
 
 const checkMode = process.argv.includes('--check');
 
-const font = await readFont();
-const glyphs = parseBdf(font.text);
-const atlas = buildAtlas(glyphs);
-const descriptor = buildDescriptor(atlas, font.source);
+const sheet = await readSheet();
+const atlas = buildAtlas(sheet);
+const descriptor = buildDescriptor(atlas, 'assets/fonts/oem437_12.png');
 const png = encodePng(atlas);
 
 if (checkMode) {
@@ -335,7 +274,7 @@ if (checkMode) {
   if (existingDescriptor) {
     for (const [key, value] of Object.entries(descriptor)) {
       if (JSON.stringify(existingDescriptor[key]) !== JSON.stringify(value)) {
-        problems.push(`descriptor field "${key}" does not match the BDF`);
+        problems.push(`descriptor field "${key}" does not match the sheet`);
       }
     }
   }
