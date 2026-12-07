@@ -197,6 +197,7 @@ const FILES: [(&[u8], i64); 10] = [
 const SYS_OPEN: i32 = 8;
 const SYS_CLOSE: i32 = 9;
 const SYS_READ: i32 = 10;
+const SYS_SEEK: i32 = 12;
 const SYS_WRITE_FILE: i32 = 11;
 const SYS_SCAN: i32 = 13;
 
@@ -210,8 +211,14 @@ const PATH_LIMIT: usize = 96;
 /// Where a path and a run of bytes are staged for a syscall.
 const STAGE_CAPACITY: usize = 256;
 
-/// How much of a file `load` reads in one call, from the heap.
-const LOAD_CAPACITY: u32 = 8192;
+/// `seek`'s whence values, from `src/fs/status.js`.
+const SEEK_START: i32 = 0;
+const SEEK_END: i32 = 2;
+
+/// The most of the heap one loaded file may take. A file bigger than this is
+/// refused rather than cut, because a script whose end went missing would be a
+/// bug in the kernel and not in the script.
+const LOAD_LIMIT: i32 = 1024 * 1024;
 
 /// Bytes a string one call builds may take, so the work fits a stack buffer.
 const STRING_CAPACITY: usize = 128;
@@ -2030,45 +2037,59 @@ impl Machine {
 
             LOAD => {
                 // A script runs in the session's own frame, so what it defines is a
-                // name the prompt still has when it returns.
+                // name the prompt still has when it returns. The heap takes exactly
+                // as much as the file is, which is what lets a large script load at
+                // all — and what makes one grow the heap a host then has to read
+                // through views made after the growth.
                 let address = stage_path(arena, id, args[0])?;
                 let fd = crate::ask(SYS_OPEN, address as i32, OPEN_READ, 0);
                 if fd < 0 {
                     return errno_value(arena, fd);
                 }
-                let Some(base) = crate::heap_alloc(LOAD_CAPACITY) else {
+
+                // A seek to the end answers the size, and a seek back hands the
+                // file over from its first byte again.
+                let size = crate::ask4(SYS_SEEK, fd, 0, SEEK_END, 0);
+                if size < 0 {
+                    crate::ask(SYS_CLOSE, fd, 0, 0);
+                    return errno_value(arena, size);
+                }
+                if size > LOAD_LIMIT {
+                    crate::ask(SYS_CLOSE, fd, 0, 0);
+                    return Err(named_failure(id, b"that file is too big to load"));
+                }
+
+                let Some(base) = crate::heap_alloc((size as u32).max(1)) else {
+                    crate::ask(SYS_CLOSE, fd, 0, 0);
                     return Err(exhausted());
                 };
+                let rewound = crate::ask4(SYS_SEEK, fd, 0, SEEK_START, 0);
+                if rewound < 0 {
+                    crate::ask(SYS_CLOSE, fd, 0, 0);
+                    return errno_value(arena, rewound);
+                }
 
-                let mut total = 0usize;
-                let mut failed = 0i32;
-                loop {
-                    let room = LOAD_CAPACITY as usize - total;
-                    if room == 0 {
-                        break;
-                    }
+                let mut total = 0u32;
+                while total < size as u32 {
                     let count = crate::ask4(
                         SYS_READ,
                         fd,
-                        (base as usize + total) as i32,
-                        room as i32,
+                        (base as usize + total as usize) as i32,
+                        size - total as i32,
                         0,
                     );
                     if count < 0 {
-                        failed = count;
-                        break;
+                        crate::ask(SYS_CLOSE, fd, 0, 0);
+                        return errno_value(arena, count);
                     }
                     if count == 0 {
                         break;
                     }
-                    total += count as usize;
+                    total += count as u32;
                 }
                 crate::ask(SYS_CLOSE, fd, 0, 0);
-                if failed < 0 {
-                    return errno_value(arena, failed);
-                }
 
-                self.load_forms(arena, base, total)?;
+                self.load_forms(arena, base, total as usize)?;
                 arena.boolean(true)
             }
 

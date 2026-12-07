@@ -1427,11 +1427,12 @@ await check('a session that grows its heap keeps the host views straight', async
   const repl = makeRepl(vfs);
   machine = repl.machine;
 
-  // Every load allocates a whole file buffer from the heap and never gives it
-  // back, so a run of them forces the module to grow its memory mid-session.
-  writeFile(vfs, '/tmp/tiny.lisp', '(+ 1 2)\n');
+  // A load takes the heap for as much as the file is and never gives it back, so
+  // a few large files force the module to grow its memory mid-session — no long
+  // run of small ones needed.
+  writeFile(vfs, '/tmp/big.lisp', `;; ${'x'.repeat(60_000)}\n`);
   const before = machine.memory.byteLength;
-  for (let index = 0; index < 60; index += 1) await typeLine(repl, '(load "/tmp/tiny.lisp")');
+  for (let index = 0; index < 8; index += 1) await typeLine(repl, '(load "/tmp/big.lisp")');
   assert.ok(
     machine.memory.byteLength > before,
     `the heap grew during the session (${before} -> ${machine.memory.byteLength})`,
