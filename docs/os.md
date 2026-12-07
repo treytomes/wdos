@@ -37,12 +37,17 @@ WASM mandates.
 
 | Property | Value |
 | --- | --- |
-| page size | 4096 bytes, fixed as WASM fixes it |
+| page size | 4096 bytes, the ABI's page |
 | initial size | 16 pages (64 KiB) |
 | growth | `grow(pages)`, byte-for-byte, old addresses stay valid |
 | reads and writes | bytes: `readU8`/`writeU8`; 32-bit words: `readU32`/`writeU32` |
 | byte runs | `readBytes` (a copy), `writeBytes` |
 | text | `writeString` stages UTF-8 and returns the byte length; `readString` decodes |
+
+The ABI page is deliberately smaller than a WebAssembly page (64 KiB): a JS
+kernel counts its heap in 4 KiB pages, while a compiled kernel brings the memory
+it was linked with and the loader adopts that image as-is, so an adopted image is
+counted in the same 4 KiB pages but grows in whole WebAssembly pages.
 
 Every accessor is bounds-checked by `DataView`, so a bad address raises a
 `RangeError` naming the address instead of quietly reading `undefined` into a
@@ -71,8 +76,7 @@ import signature with three operands stays valid.
   against a newer ABI should find out immediately.
 
 `ABI_VERSION` is exported from `src/os/abi.js` and reported in the kernel banner.
-A future loader compares it against the kernel's build-time constant before
-booting.
+The loader compares it against the kernel's build-time constant before booting.
 
 ## Why the kernel is still JavaScript
 
@@ -82,10 +86,34 @@ is settled and covered first. The stage-1 kernel already behaves like the WASM
 one: it owns its memory, stages a data segment, and prints the banner through
 syscall 1.
 
-The loader that replaces it instantiates a `wasm32-unknown-unknown` module with
-its linear memory attached to `Memory` and its `syscall` import bound to
-`Host#syscall`; `Machine` then takes the module's exports as its `boot` and `tick`.
-Nothing in `Machine`, `Host` or `Memory` needs to change for that.
+The compiled kernel in the next section is that replacement, and nothing in
+`Machine` or `Host` changed for it: the loader binds the module's `syscall`
+import to `Host#syscall` and adopts the memory the module exports.
+
+## The same kernel, compiled
+
+`kernel/` is that stage-1 kernel in Rust: `#![no_std]`, no dependency beyond
+`core`, and a module of about a kilobyte for `wasm32-unknown-unknown`. It imports
+one function, `syscall`, and exports `memory`, `abi_version`, `boot` and `tick`;
+its banner is the same text the JS kernel prints. `npm run wasm` builds it and
+writes `assets/wasm/wdos-kernel.wasm`, which is committed, so a checkout and CI
+need no Rust toolchain. Building it needs `cargo` and the target
+(`rustup target add wasm32-unknown-unknown`). The committed module is what ships
+and what the paces boot, so the deployed site and the checks see the same bytes.
+
+`src/os/wasm.js` is the loader the ABI always promised. It instantiates the
+module with `Host#syscall` bound as the import, refuses a module built against a
+different `ABI_VERSION` before anything boots, and hands the machine the module's
+own memory, so `write` reads the bytes the kernel staged:
+
+```js
+const { kernel, memory } = loadWasmKernel(bytes);
+const machine = createMachine({ terminal, memory, kernel });
+machine.boot();
+```
+
+The machine does not care which of the two kernels it is running: `boot` and
+`tick` are the same two entry points, reached through the same numbered syscalls.
 
 ## Verification
 
@@ -100,6 +128,10 @@ Nothing in `Machine`, `Host` or `Memory` needs to change for that.
   the text layer's own cells;
 - the page console (`src/os/console.js`) booting the kernel, painting its banner
   inside the frame, and repainting the same boot at a new page size;
+- the compiled Rust kernel booting through the loader on the same ABI: its banner
+  in the text layer, the memory it reports matching the module memory the host
+  adopted, a tick reaching it through the `syscall` import, and the loader
+  refusing a module without the ABI's exports;
 - `write` printing exactly the bytes it was given and reporting the byte count;
 - `timeMs` counting from boot with a controlled clock;
 - `clear` blanking the console;
@@ -109,5 +141,4 @@ Nothing in `Machine`, `Host` or `Memory` needs to change for that.
 
 ## Next
 
-The Rust `no_std` kernel compiled to `wasm32-unknown-unknown` against this ABI,
-then the emulator core behind it.
+The compiled kernel booting the console itself, then the emulator core behind it.

@@ -3,19 +3,30 @@
  *
  * `tools/paces.mjs` and the modules after it cover the display system. This
  * module covers the host boundary under it: paged linear memory, the syscall
- * host, and the JS kernel that boots on the same numbers a WASM kernel will
- * import. Every check runs headless against the text layer's own cells, so a
+ * host, and the two stage-1 kernels, JS and compiled, that boot on the same
+ * numbers. Every check runs headless against the text layer's own cells, so a
  * boot is verified by what actually reached the console.
  *
  * Run by `npm run paces`, last.
  */
 
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 import { TextDisplay } from '../src/display/index.js';
-import { Host, Machine, Memory, SYSCALL, createMachine } from '../src/os/index.js';
+import {
+  Host,
+  Machine,
+  Memory,
+  SYSCALL,
+  createMachine,
+  loadWasmKernel,
+} from '../src/os/index.js';
 import { createConsole } from '../src/os/console.js';
 import { ATLAS, check, group, pageOf, report } from './paces-fixtures.mjs';
+
+/** One WebAssembly page, in bytes: a module memory is counted in these. */
+const WASM_PAGE = 65536;
 
 /**
  * A terminal that records what a kernel printed, for checks that care about the
@@ -231,6 +242,69 @@ await check('a resize repaints the frame with the same boot', () => {
   );
   assert.equal(wdos.machine.status, 'running', 'and the repaint boots no second machine');
   assert.equal(wdos.machine.ticks, 0);
+});
+
+/* -------------------------------------------------------------------- wasm */
+
+group('os wasm');
+
+/** The module the site ships, built from `kernel/` by `npm run wasm`. */
+const KERNEL_WASM = await readFile(new URL('../assets/wasm/wdos-kernel.wasm', import.meta.url));
+
+await check('the compiled kernel boots on the ABI the JS kernel speaks', () => {
+  const text = makeConsole();
+  const { kernel, memory } = loadWasmKernel(KERNEL_WASM);
+  const machine = new Machine({ terminal: text, memory, kernel });
+
+  machine.boot();
+
+  assert.equal(machine.status, 'running');
+  assert.equal(readRow(text, 0), 'wdos kernel 0.1.0 (abi 1)');
+  assert.equal(readRow(text, 2), 'console: text layer, CP437');
+  assert.equal(readRow(text, 3), 'ready.');
+  assert.equal(readRow(text, 4), '');
+});
+
+await check('the banner counts the memory the module actually brought', () => {
+  const text = makeConsole();
+  const { kernel, memory } = loadWasmKernel(KERNEL_WASM);
+  const machine = new Machine({ terminal: text, memory, kernel });
+  machine.boot();
+
+  assert.equal(
+    readRow(text, 1),
+    `memory: ${memory.pages} pages, ${Math.round(memory.byteLength / 1024)} KiB`,
+    "the host reads the kernel's own memory, not a separate image",
+  );
+  assert.equal(memory.byteLength % WASM_PAGE, 0, 'a module memory grows in WebAssembly pages');
+});
+
+await check('an adopted memory grows in module pages and keeps what was written', () => {
+  const { memory } = loadWasmKernel(KERNEL_WASM);
+  const before = memory.byteLength;
+  memory.writeU32(0x100, 0x2a);
+
+  const after = memory.grow(1);
+  assert.equal(after % WASM_PAGE, 0, 'a module memory grows in whole WebAssembly pages');
+  assert.ok(after > before, 'the image got bigger');
+  assert.equal(memory.readU32(0x100), 0x2a, 'growing moves the buffer, not the bytes');
+});
+
+await check('a tick reaches the kernel through the syscall import', () => {
+  const text = makeConsole();
+  const { kernel, memory } = loadWasmKernel(KERNEL_WASM);
+  const machine = new Machine({ terminal: text, memory, kernel });
+  machine.boot();
+
+  const elapsed = kernel.tick(machine.host);
+  assert.equal(typeof elapsed, 'number');
+  assert.ok(elapsed >= 0);
+  assert.equal(machine.tick().ticks, 1);
+});
+
+await check('the loader refuses a module without the ABI exports', () => {
+  const empty = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+  assert.throws(() => loadWasmKernel(empty), /must export abi_version/u);
 });
 
 /* --------------------------------------------------------------- syscalls */

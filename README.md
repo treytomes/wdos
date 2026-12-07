@@ -48,6 +48,7 @@ toolbar. The shell and the filesystem are still to come.
 ```bash
 npm start        # prints the project banner
 npm run atlas    # regenerates the CP437 glyph atlas from the vendored font
+npm run wasm     # builds the Rust kernel to assets/wasm/ (needs cargo)
 npm run site     # assembles dist/: index.html, app.js, src/ and the atlas
 npm run icons    # regenerates the installed-app icons from their art grid
 npm run shell    # rewrites the offline-shell cache version from the precached files
@@ -109,6 +110,7 @@ Without an atlas the system starts with only the background layer lit.
 | `src/display/`   | Page canvas, display manager, colour and layer types       |
 | `src/system/`    | Planned: shell, filesystem, program loader                 |
 | `assets/fonts/`  | Vendored CP437 8×12 font and the generated atlas           |
+| `kernel/`        | Rust `no_std` kernel for `wasm32-unknown-unknown`          |
 | `docs/`          | Display architecture and design notes                      |
 | `LICENSES/`      | Third-party notices and licence status                     |
 | `public/`        | Page, demos, entry points, manifest, icons and the offline shell |

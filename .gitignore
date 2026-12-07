@@ -8,6 +8,11 @@ out/
 *.wasm
 *.wasm.map
 
+# The kernel module is built by `npm run wasm` and committed, so the site builds
+# without a Rust toolchain
+!assets/wasm/*.wasm
+kernel/target/
+
 # Generated display assets (the descriptor is committed, the image is rebuilt)
 assets/fonts/*.atlas.png
 

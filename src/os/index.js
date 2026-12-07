@@ -6,8 +6,8 @@
  *   machine.boot();          // prints the kernel banner into the text layer
  *   machine.tick();          // one unit of machine time
  *
- * Stage 1 runs a JS kernel through the same numeric syscalls a WASM kernel will
- * import. Nothing here knows what a kernel is written in; `Machine` only needs
+ * Stage 1 runs a JS kernel and a compiled one through the same numeric syscalls.
+ * Nothing here knows what a kernel is written in; `Machine` only needs
  * `boot(host)` and `tick(host)`.
  */
 
@@ -19,6 +19,7 @@ export { ABI_VERSION, EXIT_OK, INITIAL_PAGES, PAGE_SIZE, SYSCALL } from './abi.j
 export { Host } from './host.js';
 export { DATA_BASE, KERNEL, boot, puts, tick } from './kernel.js';
 export { Memory } from './memory.js';
+export { loadWasmKernel } from './wasm.js';
 
 /**
  * The two entry points a kernel image provides. A compiled WASM module gets the

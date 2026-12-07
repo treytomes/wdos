@@ -1,0 +1,74 @@
+/**
+ * Load a compiled kernel: instantiate a `wasm32-unknown-unknown` module against
+ * the stage-1 ABI and adopt the memory it exports.
+ *
+ * A kernel built against `src/os/abi.js` imports one function, `syscall(number,
+ * first, second)`, and exports `memory`, `abi_version`, `boot` and `tick`. This
+ * module is the only place that knows those names: it refuses a module built
+ * against another ABI before anything boots, and hands the machine the kernel's
+ * own memory, so `write` reads the bytes the kernel staged.
+ */
+
+import { ABI_VERSION } from './abi.js';
+import { Memory } from './memory.js';
+
+/**
+ * Instantiate a compiled kernel and return the machine parts it belongs with.
+ *
+ * Boot it with the memory this returns: it is the module's own, and a kernel
+ * that grows its heap moves the bytes the host reads.
+ *
+ * @param {BufferSource} bytes the `wasm32-unknown-unknown` module
+ * @returns {{ kernel: import('./index.js').KernelImage, memory: Memory }} the kernel image and its memory
+ * @throws {TypeError} when the module does not export the ABI's surface
+ * @throws {RangeError} when the module was built against another ABI version
+ */
+export function loadWasmKernel(bytes) {
+  /** @type {import('./host.js').Host | null} */
+  let host = null;
+
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+    env: {
+      /**
+       * The kernel's whole interface to the outside world, bound on boot.
+       *
+       * @param {number} number the syscall number
+       * @param {number} first status, address, or unused
+       * @param {number} second length, for `write`
+       * @returns {number} the call's result
+       */
+      syscall(number, first, second) {
+        if (!host) throw new Error('the kernel called a syscall before the machine booted');
+        return host.syscall(number, first, second);
+      },
+    },
+  });
+
+  const { abi_version: abiVersion, boot, tick, memory } = instance.exports;
+  if (
+    typeof abiVersion !== 'function' ||
+    typeof boot !== 'function' ||
+    typeof tick !== 'function' ||
+    !(memory instanceof WebAssembly.Memory)
+  ) {
+    throw new TypeError(
+      'the kernel must export abi_version(), boot(), tick() and its memory; build it against docs/os.md',
+    );
+  }
+
+  const abi = Number(abiVersion());
+  if (abi !== ABI_VERSION) {
+    throw new RangeError(`the kernel is built against abi ${abi}; this host speaks abi ${ABI_VERSION}`);
+  }
+
+  return {
+    kernel: {
+      boot(currentHost) {
+        host = currentHost;
+        boot();
+      },
+      tick: () => Number(tick()),
+    },
+    memory: Memory.adopt(memory),
+  };
+}

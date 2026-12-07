@@ -344,9 +344,14 @@ compiler is involved.
       `src/os/console.js`, which boots the machine once, keeps its boot output in the
       console's own buffer and paints it inside the frame; a resize repaints the boot
       rather than booting a second machine.
+- [x] The same kernel in Rust (`kernel/`): `#![no_std]`, one `syscall` import and
+      `memory`/`abi_version`/`boot`/`tick` exports, built by `npm run wasm` to the
+      committed `assets/wasm/wdos-kernel.wasm`; `src/os/wasm.js` instantiates it
+      against `Host#syscall`, checks the ABI before boot and adopts the module's
+      memory, and `tools/paces-os.mjs` boots it into the text layer.
 
-Next: the Rust `no_std` kernel compiled to `wasm32-unknown-unknown`, loaded against
-this ABI, and the emulator core behind it.
+Next: boot the compiled kernel in the deployed console, and the emulator core behind
+the kernel.
 
 ## Out of scope for now
 

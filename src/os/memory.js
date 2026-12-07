@@ -8,11 +8,16 @@
  * `RangeError` at the address that caused it instead of as `undefined` slipping
  * into the maths.
  *
- * Pages are `PAGE_SIZE` bytes, as WASM fixes them, and values are little-endian,
- * which is also what WASM mandates and what `DataView` defaults to.
+ * Pages are `PAGE_SIZE` bytes and values are little-endian, as WASM mandates.
+ * The ABI page is smaller than WebAssembly's own 64 KiB page: a JS kernel sizes
+ * its heap in ABI pages, while a compiled kernel brings its memory with it and
+ * the loader adopts that image instead (`adopt`).
  */
 
 import { INITIAL_PAGES, PAGE_SIZE } from './abi.js';
+
+/** One WebAssembly page, in bytes. An adopted module memory grows in these. */
+const WASM_PAGE = 65536;
 
 /** @type {TextEncoder | null} */
 let encoder = null;
@@ -54,18 +59,51 @@ export class Memory {
     if (!Number.isInteger(pages) || pages < 1) {
       throw new RangeError(`pages must be a positive integer, got ${String(pages)}`);
     }
-    this._bytes = new Uint8Array(new ArrayBuffer(pages * PAGE_SIZE));
-    this._view = new DataView(this._bytes.buffer);
+    /** @type {ArrayBuffer | null} the bytes this memory owns, or null once adopted */
+    this._buffer = new ArrayBuffer(pages * PAGE_SIZE);
+    /** @type {WebAssembly.Memory | null} a module's memory to read instead */
+    this._wasm = null;
+  }
+
+  /**
+   * Adopt the memory a compiled kernel exports. The module owns the bytes and
+   * may grow them; this view reads whatever the module has now.
+   *
+   * @param {WebAssembly.Memory} wasmMemory the kernel's exported memory
+   * @returns {Memory} a view over it, counted in ABI pages
+   */
+  static adopt(wasmMemory) {
+    const memory = new Memory({ pages: 1 });
+    memory._buffer = null;
+    memory._wasm = wasmMemory;
+    return memory;
+  }
+
+  /** @returns {ArrayBuffer} the bytes as they are now */
+  get _current() {
+    if (this._buffer) return this._buffer;
+    if (this._wasm) return this._wasm.buffer;
+    throw new Error('memory has neither its own buffer nor an adopted module');
+  }
+
+  /** @returns {Uint8Array} a view over the bytes as they are now */
+  get _bytes() {
+    return new Uint8Array(this._current);
+  }
+
+  /** @returns {DataView} a view over the bytes as they are now */
+  get _view() {
+    return new DataView(this._current);
   }
 
   /** @returns {number} how many pages are allocated */
   get pages() {
-    return this._bytes.byteLength / PAGE_SIZE;
+    return this.byteLength / PAGE_SIZE;
   }
 
   /** @returns {number} the addressable size in bytes */
   get byteLength() {
-    return this._bytes.byteLength;
+    return this._current.byteLength;
   }
 
   /**
@@ -80,11 +118,20 @@ export class Memory {
     if (!Number.isInteger(pages) || pages < 1) {
       throw new RangeError(`pages must be a positive integer, got ${String(pages)}`);
     }
-    const next = new Uint8Array(new ArrayBuffer(this._bytes.byteLength + pages * PAGE_SIZE));
-    next.set(this._bytes);
-    this._bytes = next;
-    this._view = new DataView(next.buffer);
-    return next.byteLength;
+    const current = this.byteLength;
+    const wanted = current + pages * PAGE_SIZE;
+    if (this._wasm) {
+      // A module's memory grows in WebAssembly's 64 KiB pages, so an adopted
+      // image grows in those steps and can end up larger than the ABI pages asked for.
+      const added = Math.ceil(wanted / WASM_PAGE) * WASM_PAGE - current;
+      this._wasm.grow(added / WASM_PAGE);
+      return this.byteLength;
+    }
+
+    const next = new ArrayBuffer(wanted);
+    new Uint8Array(next).set(this._bytes);
+    this._buffer = next;
+    return this.byteLength;
   }
 
   /**
@@ -191,9 +238,9 @@ export class Memory {
     if (!Number.isInteger(address) || !Number.isInteger(length) || length < 0) {
       throw new RangeError(`bad memory range ${String(address)}+${String(length)}`);
     }
-    if (address < 0 || address + length > this._bytes.byteLength) {
+    if (address < 0 || address + length > this.byteLength) {
       throw new RangeError(
-        `memory range ${address}+${length} is outside the ${this._bytes.byteLength}-byte image`,
+        `memory range ${address}+${length} is outside the ${this.byteLength}-byte image`,
       );
     }
   }

@@ -14,6 +14,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const dist = join(root, 'dist');
 const atlasPng = join(root, 'assets/fonts/cp437-8x12.atlas.png');
 const atlasJson = join(root, 'assets/fonts/cp437-8x12.atlas.json');
+const wasmKernel = join(root, 'assets/wasm/wdos-kernel.wasm');
 
 /**
  * Assemble the site. Fails before touching dist/ when the atlas is missing, so
@@ -31,15 +32,23 @@ async function main() {
     );
   }
 
+  try {
+    await stat(wasmKernel);
+  } catch {
+    throw new Error('the wasm kernel is missing; run `npm run wasm` before `npm run site`');
+  }
+
   await rm(dist, { recursive: true, force: true });
   await mkdir(join(dist, 'assets/fonts'), { recursive: true });
+  await mkdir(join(dist, 'assets/wasm'), { recursive: true });
 
   await cp(join(root, 'public'), dist, { recursive: true });
   await cp(join(root, 'src'), join(dist, 'src'), { recursive: true });
   await cp(atlasPng, join(dist, 'assets/fonts/cp437-8x12.atlas.png'));
   await cp(atlasJson, join(dist, 'assets/fonts/cp437-8x12.atlas.json'));
+  await cp(wasmKernel, join(dist, 'assets/wasm/wdos-kernel.wasm'));
 
-  console.log('site assembled in dist/: index.html, app.js, src/, assets/fonts/');
+  console.log('site assembled in dist/: index.html, app.js, src/, assets/fonts/, assets/wasm/');
 }
 
 main().catch((error) => {
