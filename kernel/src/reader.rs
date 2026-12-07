@@ -5,11 +5,15 @@
 //! back in the representation `repr()` in `src/lisp/values.js` produces, so a
 //! pace can ask both readers the same question and compare the answers.
 //!
-//! What it reads today: `;` comments, integers with an optional sign, symbols,
-//! `#t`/`#f`, characters (`#\a`, `#\space`, `#\newline`, `#\tab`, `#\return`),
-//! strings with `\\ \" \n \t \r` escapes, lists in parentheses, and `'` sugar.
-//! What it does not read yet — reals, `[` `]`, quasiquote, dotted pairs, `#;`
-//! datum comments — answers an error instead of guessing.
+//! What it reads today: `;` comments, numbers (`3`, `-0.5`, `.25`, `1e3`),
+//! symbols, `#t`/`#f`, characters (`#\a`, `#\space`, `#\newline`, `#\tab`,
+//! `#\return`), strings with `\\ \" \n \t \r` escapes, lists in parentheses,
+//! and `'` sugar. What it does not read yet — `[` `]`, quasiquote, dotted
+//! pairs, `#;` datum comments — answers an error instead of guessing.
+//!
+//! A number is an integer when it has no `.` or exponent, so `3` stays exact and
+//! `3.0` is the real that prints as `3`, exactly as the prototype's one number
+//! type prints both.
 //!
 //! There are no panics here: every failure is a negative code, the arena is
 //! checked before every write, recursion stops at a fixed depth, and integer
@@ -57,6 +61,9 @@ pub(crate) const CHAR: u8 = 3;
 pub(crate) const TEXT: u8 = 4;
 pub(crate) const SYMBOL: u8 = 5;
 pub(crate) const CONS: u8 = 6;
+
+/// A real number, its `f64` bits stored in a slot's `value`.
+pub(crate) const REAL: u8 = 8;
 
 /// One value, in a flat table: a tag and the fields that tag uses.
 #[derive(Clone, Copy)]
@@ -138,6 +145,16 @@ impl Arena {
         self.slot(Slot {
             tag: INT,
             value,
+            ..EMPTY_SLOT
+        })
+    }
+
+    /// @param value the real to store
+    /// @returns its index, or `ERR_FULL`
+    pub(crate) fn real(&mut self, value: f64) -> Result<u32, i32> {
+        self.slot(Slot {
+            tag: REAL,
+            value: value.to_bits() as i64,
             ..EMPTY_SLOT
         })
     }
@@ -465,10 +482,13 @@ impl Reader {
         }
 
         let atom = &name[..length];
-        match integer_of(atom) {
-            Some(value) => arena.integer(value),
-            None => arena.text(atom, SYMBOL),
+        if let Some(value) = integer_of(atom) {
+            return arena.integer(value);
         }
+        if let Some(value) = real_of(atom)? {
+            return arena.real(value);
+        }
+        arena.text(atom, SYMBOL)
     }
 }
 
@@ -510,6 +530,65 @@ fn integer_of(atom: &[u8]) -> Option<i64> {
         at += 1;
     }
     Some(if negative { -value } else { value })
+}
+
+/// A real when the atom is one: a decimal, with or without an exponent.
+///
+/// @param atom the atom's bytes
+/// @returns the value, `None` when the atom is a symbol, or `ERR_READ` when it
+/// is shaped like a number but has no real answer (`1e999` is not finite)
+fn real_of(atom: &[u8]) -> Result<Option<f64>, i32> {
+    let mut at = 0usize;
+    if matches!(atom.first(), Some(b'+') | Some(b'-')) {
+        at = 1;
+    }
+
+    let mut digits = 0usize;
+    while at < atom.len() && atom[at].is_ascii_digit() {
+        at += 1;
+        digits += 1;
+    }
+    let mut real = false;
+    if at < atom.len() && atom[at] == b'.' {
+        real = true;
+        at += 1;
+        while at < atom.len() && atom[at].is_ascii_digit() {
+            at += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return Ok(None);
+    }
+    if at < atom.len() && (atom[at] == b'e' || atom[at] == b'E') {
+        real = true;
+        at += 1;
+        if at < atom.len() && (atom[at] == b'+' || atom[at] == b'-') {
+            at += 1;
+        }
+        let mut exponent = 0usize;
+        while at < atom.len() && atom[at].is_ascii_digit() {
+            at += 1;
+            exponent += 1;
+        }
+        if exponent == 0 {
+            return Ok(None);
+        }
+    }
+    if at != atom.len() {
+        return Ok(None);
+    }
+
+    // A plain integer already went through `integer_of`.
+    if !real {
+        return Ok(None);
+    }
+    let text = core::str::from_utf8(atom).map_err(|_| ERR_READ)?;
+    match text.parse::<f64>() {
+        Ok(value) if value.is_finite() => Ok(Some(value)),
+        Ok(_) => Err(ERR_READ),
+        Err(_) => Ok(None),
+    }
 }
 
 /// A cursor over the output buffer.
@@ -575,6 +654,7 @@ impl Writer {
                 self.text(b"#\\")?;
                 self.character(slot.value as u8)
             }
+            REAL => self.real(f64::from_bits(slot.value as u64)),
             TEXT => {
                 let bytes = arena.bytes_of(slot)?;
                 self.string(bytes)
@@ -635,6 +715,30 @@ impl Writer {
         self.text(&digits[at..])
     }
 
+    /// Print a real the way `repr()` prints one.
+    ///
+    /// `core`'s shortest-round-trip formatting agrees with `String(n)` for the
+    /// values a form can produce here — including integral ones, which print
+    /// without a trailing `.0` — except for exponents below `1e-6` or at `1e21`
+    /// and up, where JavaScript switches notation. `-0` prints as `0`, as
+    /// `repr()` does, and a value with no finite form is an error, not `inf`.
+    ///
+    /// @param value the real to print
+    /// @returns `Ok`, or an error
+    pub(crate) fn real(&mut self, value: f64) -> Result<(), i32> {
+        if value == 0.0 {
+            return self.put(b'0');
+        }
+        if !value.is_finite() {
+            return Err(ERR_READ);
+        }
+        let mut sink = Sink { writer: self };
+        match core::fmt::write(&mut sink, format_args!("{}", value)) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(ERR_FULL),
+        }
+    }
+
     /// @param code the character's code
     /// @returns `Ok`, or `ERR_FULL`
     pub(crate) fn character(&mut self, code: u8) -> Result<(), i32> {
@@ -669,6 +773,19 @@ impl Writer {
             }
         }
         self.put(b'"')
+    }
+}
+
+/// The output buffer, as the sink `core::fmt` writes a real into.
+struct Sink<'a> {
+    writer: &'a mut Writer,
+}
+
+impl core::fmt::Write for Sink<'_> {
+    /// @param text the formatted text
+    /// @returns `Ok`, or an error when the buffer is full
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        self.writer.text(text.as_bytes()).map_err(|_| core::fmt::Error)
     }
 }
 

@@ -197,19 +197,25 @@ representation `repr()` produces, so the parity check in `tools/paces-lisp.mjs`
 is a string comparison: fifteen sources — atoms, lists, quote sugar, characters,
 strings with escapes, a comment — read the same on both sides, and the errors
 the reader can answer (an unclosed list or string, an unknown character name)
-are codes, never traps. What is not ported yet — reals, brackets, quasiquote,
-dotted pairs — answers an error until it lands.
+are codes, never traps. What is not ported yet — brackets, quasiquote, dotted
+pairs — answers an error until it lands.
 
 Then the evaluator, in `kernel/src/eval.rs`: special forms, closures over a
 linked chain of frames, primitives bound by name in a root frame, and a
-`wdos_eval` that prints each form's value. The same pace compares 51 programs
+`wdos_eval` that prints each form's value. The same pace compares 83 programs
 against `src/lisp/evaluator.js` — arithmetic, comparison, `let`/`let*`, `if`,
 `cond`, recursion (a factorial, a captured adder), lists and the predicates —
 and every value matches, procedures included. Errors are codes where the
 JavaScript one throws, and for a runaway form the kernel is the better of the
-two: it answers an error where JavaScript exhausts its native stack. Reals,
-`quasiquote`, `do`, `guard`, named `let` and the string primitives still answer
-an error until they land.
+two: it answers an error where JavaScript exhausts its native stack.
+
+Reals followed: `3.5` and `1e3` read as reals, `(/ 7 2)` is `3.5` while
+`(/ 8 2)` still prints `2`, a fold stays exact until a real joins it, and the
+printer writes `core`'s shortest round-trip form through a `core::fmt` sink, so
+`1/3` prints the same sixteen digits JavaScript prints. A value that leaves the
+finite reals is an error where the prototype writes `+inf.0` — an infinity
+nobody can print helps no one. `quasiquote`, `do`, `guard`, named `let` and the
+string primitives still answer an error until they land.
 
 ## The site and the installed app
 

@@ -8,11 +8,15 @@
 //!
 //! What it evaluates: `quote`, `if`, `define` (both forms), `set!`, `lambda`,
 //! `let`, `let*`, `begin`, `and`, `or`, `when`, `unless`, `cond`, and a core of
-//! primitives — arithmetic, comparison, lists, and the predicates. What it does
-//! not evaluate yet: reals (`/` answers the exact quotient or an error, because
-//! there is no real to answer with), `quasiquote`, `do`, `guard`, macros, named
-//! `let`, strings and characters beyond holding them. Those answer an error
-//! instead of guessing.
+//! primitives — arithmetic, comparison, lists, and the predicates. A number is an
+//! integer or a real: integers stay exact, one real in a fold makes the fold
+//! real, and `/` is true division, so `(/ 7 2)` is `3.5` and `(/ 4 2)` is `2`,
+//! which is what the prototype's one number type prints for both.
+//!
+//! What it does not evaluate yet: `quasiquote`, `do`, `guard`, macros, named
+//! `let`, and the string and character primitives. A fold that leaves the finite
+//! reals (`1e308 * 10`) is an error, not an infinity nobody can print. What is
+//! not here answers an error instead of guessing.
 //!
 //! There are no panics here either: every bound is checked, recursion is capped
 //! by a depth limit, runaway evaluation by a step limit, arithmetic overflow and
@@ -28,7 +32,8 @@
 use core::ptr::{addr_of, addr_of_mut};
 
 use crate::reader::{
-    Arena, Reader, Slot, Writer, BOOL, CHAR, CONS, ERR_FULL, INPUT_CAPACITY, INT, NIL, SYMBOL, TEXT,
+    Arena, Reader, Slot, Writer, BOOL, CHAR, CONS, ERR_FULL, INPUT_CAPACITY, INT, NIL, REAL, SYMBOL,
+    TEXT,
 };
 
 /// The tag a procedure's slot carries.
@@ -705,101 +710,153 @@ impl Machine {
         }
 
         match id {
-            ADD | MULTIPLY => {
-                let mut total: i64 = if id == MULTIPLY { 1 } else { 0 };
-                for arg in args {
-                    let value = int_of(arena, *arg)?;
-                    total = if id == ADD {
-                        total.checked_add(value).ok_or(ERR_EVAL)?
-                    } else {
-                        total.checked_mul(value).ok_or(ERR_EVAL)?
+            ADD | MULTIPLY | SUBTRACT => {
+                if args.is_empty() {
+                    return arena.integer(if id == MULTIPLY { 1 } else { 0 });
+                }
+
+                // Integers stay exact; one real makes the whole fold real, as in
+                // the prototype, where every number is a double.
+                let first = number_of(arena, args[0])?;
+                if id == SUBTRACT && args.len() == 1 {
+                    return match first {
+                        Num::Int(value) => arena.integer(value.checked_neg().ok_or(ERR_EVAL)?),
+                        Num::Real(value) => number(arena, -value),
                     };
                 }
-                arena.integer(total)
-            }
 
-            SUBTRACT => {
-                // `(- 5)` negates, as in the prototype: `-` is a fold, and its
-                // one-argument case is the fold's inverse.
-                let first = int_of(arena, args[0])?;
-                if args.len() == 1 {
-                    return arena.integer(first.checked_neg().ok_or(ERR_EVAL)?);
-                }
-                let mut total = first;
+                let mut real_total = match first {
+                    Num::Real(value) => Some(value),
+                    Num::Int(_) => None,
+                };
+                let mut int_total = match first {
+                    Num::Int(value) => value,
+                    Num::Real(_) => 0,
+                };
+
                 for arg in &args[1..] {
-                    let value = int_of(arena, *arg)?;
-                    total = total.checked_sub(value).ok_or(ERR_EVAL)?;
+                    let next = number_of(arena, *arg)?;
+                    let total = match real_total {
+                        None => match next {
+                            Num::Int(value) => {
+                                int_total = if id == ADD {
+                                    int_total.checked_add(value).ok_or(ERR_EVAL)?
+                                } else if id == SUBTRACT {
+                                    int_total.checked_sub(value).ok_or(ERR_EVAL)?
+                                } else {
+                                    int_total.checked_mul(value).ok_or(ERR_EVAL)?
+                                };
+                                continue;
+                            }
+                            Num::Real(_) => int_total as f64,
+                        },
+                        Some(total) => total,
+                    };
+                    let value = next.real();
+                    real_total = Some(if id == ADD {
+                        total + value
+                    } else if id == SUBTRACT {
+                        total - value
+                    } else {
+                        total * value
+                    });
                 }
-                arena.integer(total)
+
+                match real_total {
+                    Some(total) => number(arena, total),
+                    None => arena.integer(int_total),
+                }
             }
 
             DIVIDE => {
-                let mut total = int_of(arena, args[0])?;
+                // True division: `/` is a fold over reals, so the answer is a
+                // real unless it is whole, and a zero divisor is the one error.
+                let mut total = number_of(arena, args[0])?.real();
                 if args.len() == 1 {
-                    if total == 0 {
+                    if total == 0.0 {
                         return Err(ERR_EVAL);
                     }
-                    // There are no reals yet, so only the exact quotient has an
-                    // answer: 1/x is not one for x other than 1.
-                    return if total == 1 {
-                        arena.integer(1)
-                    } else {
-                        Err(ERR_EVAL)
-                    };
+                    return number(arena, 1.0 / total);
                 }
                 for arg in &args[1..] {
-                    let value = int_of(arena, *arg)?;
-                    if value == 0 || total % value != 0 {
+                    let divisor = number_of(arena, *arg)?.real();
+                    if divisor == 0.0 {
                         return Err(ERR_EVAL);
                     }
-                    total /= value;
+                    total /= divisor;
                 }
-                arena.integer(total)
+                number(arena, total)
             }
 
             QUOTIENT | REMAINDER | MODULO => {
-                let dividend = int_of(arena, args[0])?;
-                let divisor = int_of(arena, args[1])?;
-                if divisor == 0 {
+                let dividend = number_of(arena, args[0])?.real();
+                let divisor = number_of(arena, args[1])?.real();
+                if divisor == 0.0 {
                     return Err(ERR_EVAL);
                 }
+
+                // `quotient` truncates toward zero and `remainder` takes its
+                // sign from the dividend, which is JavaScript's `%` on doubles;
+                // `modulo` takes the divisor's sign.
+                let quotient = truncate(dividend / divisor);
+                let rest = dividend - quotient * divisor;
                 let value = match id {
-                    QUOTIENT => dividend.checked_div(divisor).ok_or(ERR_EVAL)?,
-                    REMAINDER => dividend.checked_rem(divisor).ok_or(ERR_EVAL)?,
+                    QUOTIENT => quotient,
+                    REMAINDER => rest,
                     _ => {
-                        let rest = dividend % divisor;
-                        if rest != 0 && (rest < 0) != (divisor < 0) {
+                        if rest != 0.0 && (rest < 0.0) != (divisor < 0.0) {
                             rest + divisor
                         } else {
                             rest
                         }
                     }
                 };
-                arena.integer(value)
+                number(arena, value)
             }
 
-            ABS => {
-                let value = int_of(arena, args[0])?;
-                arena.integer(value.checked_abs().ok_or(ERR_EVAL)?)
-            }
+            ABS => match number_of(arena, args[0])? {
+                Num::Int(value) => arena.integer(value.checked_abs().ok_or(ERR_EVAL)?),
+                Num::Real(value) => number(arena, value.abs()),
+            },
 
             MINIMUM | MAXIMUM => {
-                let mut best = int_of(arena, args[0])?;
+                let mut best = number_of(arena, args[0])?;
                 for arg in &args[1..] {
-                    let value = int_of(arena, *arg)?;
-                    best = if (id == MINIMUM && value < best) || (id == MAXIMUM && value > best) {
-                        value
-                    } else {
-                        best
+                    let value = number_of(arena, *arg)?;
+                    best = match (best, value) {
+                        (Num::Int(before), Num::Int(after)) => Num::Int(
+                            if (id == MINIMUM && after < before) || (id == MAXIMUM && after > before)
+                            {
+                                after
+                            } else {
+                                before
+                            },
+                        ),
+                        (before, after) => {
+                            let before = before.real();
+                            let after = after.real();
+                            Num::Real(
+                                if (id == MINIMUM && after < before)
+                                    || (id == MAXIMUM && after > before)
+                                {
+                                    after
+                                } else {
+                                    before
+                                },
+                            )
+                        }
                     };
                 }
-                arena.integer(best)
+                match best {
+                    Num::Int(value) => arena.integer(value),
+                    Num::Real(value) => number(arena, value),
+                }
             }
 
             NUMERIC_EQUAL | LESS | GREATER | LESS_EQUAL | GREATER_EQUAL => {
-                let mut before = int_of(arena, args[0])?;
+                let mut before = number_of(arena, args[0])?.real();
                 for arg in &args[1..] {
-                    let after = int_of(arena, *arg)?;
+                    let after = number_of(arena, *arg)?.real();
                     let holds = match id {
                         NUMERIC_EQUAL => before == after,
                         LESS => before < after,
@@ -815,9 +872,9 @@ impl Machine {
                 arena.boolean(true)
             }
 
-            ZERO => arena.boolean(int_of(arena, args[0])? == 0),
-            EVEN => arena.boolean(int_of(arena, args[0])? % 2 == 0),
-            ODD => arena.boolean(int_of(arena, args[0])?.rem_euclid(2) == 1),
+            ZERO => arena.boolean(number_of(arena, args[0])?.real() == 0.0),
+            EVEN => arena.boolean(whole_of(arena, args[0])? % 2 == 0),
+            ODD => arena.boolean(whole_of(arena, args[0])?.rem_euclid(2) == 1),
             NOT => {
                 let truth = self.truthy(arena, args[0])?;
                 arena.boolean(!truth)
@@ -908,7 +965,7 @@ impl Machine {
 
             LIST_REF => {
                 let mut cursor = args[0];
-                let mut index = int_of(arena, args[1])?;
+                let mut index = whole_of(arena, args[1])?;
                 if index < 0 {
                     return Err(ERR_EVAL);
                 }
@@ -954,7 +1011,10 @@ impl Machine {
 
             EQUAL => arena.boolean(self.equal(arena, args[0], args[1], 0)?),
 
-            NUMBER_P => arena.boolean(arena.get(args[0])?.tag == INT),
+            NUMBER_P => {
+                let slot = arena.get(args[0])?;
+                arena.boolean(slot.tag == INT || slot.tag == REAL)
+            }
             SYMBOL_P => arena.boolean(arena.get(args[0])?.tag == SYMBOL),
             BOOLEAN_P => arena.boolean(arena.get(args[0])?.tag == BOOL),
             STRING_P => arena.boolean(arena.get(args[0])?.tag == TEXT),
@@ -975,9 +1035,12 @@ impl Machine {
     fn same(&self, arena: &Arena, left: u32, right: u32) -> Result<bool, i32> {
         let a = arena.get(left)?;
         let b = arena.get(right)?;
+        if let (Some(left), Some(right)) = (real_value(a), real_value(b)) {
+            return Ok(left == right);
+        }
         Ok(match (a.tag, b.tag) {
             (NIL, NIL) => true,
-            (INT, INT) | (BOOL, BOOL) | (CHAR, CHAR) => a.value == b.value,
+            (BOOL, BOOL) | (CHAR, CHAR) => a.value == b.value,
             (SYMBOL, SYMBOL) => arena.bytes_of(a)? == arena.bytes_of(b)?,
             (PROCEDURE, PROCEDURE) => left == right,
             _ => left == right,
@@ -997,12 +1060,15 @@ impl Machine {
         }
         let a = arena.get(left)?;
         let b = arena.get(right)?;
+        if let (Some(left), Some(right)) = (real_value(a), real_value(b)) {
+            return Ok(left == right);
+        }
         if a.tag != b.tag {
             return Ok(false);
         }
         match a.tag {
             NIL => Ok(true),
-            INT | BOOL | CHAR => Ok(a.value == b.value),
+            BOOL | CHAR => Ok(a.value == b.value),
             SYMBOL | TEXT => Ok(arena.bytes_of(a)? == arena.bytes_of(b)?),
             CONS => {
                 if !self.equal(arena, a.head, b.head, depth + 1)? {
@@ -1117,17 +1183,97 @@ fn form_items(arena: &Arena, list: u32, items: &mut [u32; MAX_FORM]) -> Result<u
     }
 }
 
-/// An integer value's number.
+/// A number, kept apart so integers stay exact and reals stay reals.
+#[derive(Clone, Copy)]
+enum Num {
+    Int(i64),
+    Real(f64),
+}
+
+impl Num {
+    /// @returns the number as a real, which is what a fold or a comparison uses
+    fn real(self) -> f64 {
+        match self {
+            Num::Int(value) => value as f64,
+            Num::Real(value) => value,
+        }
+    }
+}
+
+/// @param slot a value's slot
+/// @returns the number it holds, or `None` when it holds something else
+fn real_value(slot: Slot) -> Option<f64> {
+    match slot.tag {
+        INT => Some(slot.value as f64),
+        REAL => Some(f64::from_bits(slot.value as u64)),
+        _ => None,
+    }
+}
+
+/// A value that has to be a number.
 ///
 /// @param arena where the value lives
 /// @param value the value to read
-/// @returns the number, or `ERR_EVAL` when it is not an integer
-fn int_of(arena: &Arena, value: u32) -> Result<i64, i32> {
+/// @returns the number, or `ERR_EVAL` when it is something else
+fn number_of(arena: &Arena, value: u32) -> Result<Num, i32> {
     let slot = arena.get(value)?;
-    if slot.tag != INT {
+    match slot.tag {
+        INT => Ok(Num::Int(slot.value)),
+        REAL => Ok(Num::Real(f64::from_bits(slot.value as u64))),
+        _ => Err(ERR_EVAL),
+    }
+}
+
+/// A value that has to be a whole number, as an index or a parity test needs.
+///
+/// @param arena where the value lives
+/// @param value the value to read
+/// @returns the number as an integer, or `ERR_EVAL` when it is not whole
+fn whole_of(arena: &Arena, value: u32) -> Result<i64, i32> {
+    match number_of(arena, value)? {
+        Num::Int(value) => Ok(value),
+        Num::Real(value) if is_whole(value) => Ok(value as i64),
+        _ => Err(ERR_EVAL),
+    }
+}
+
+/// Store a real: as an integer when it is whole and exact, so `(/ 4 2)` prints
+/// `2` the way the prototype prints it.
+///
+/// @param arena where the value is built
+/// @param value the real to store
+/// @returns the value's slot, or `ERR_EVAL` when it has no finite form
+fn number(arena: &mut Arena, value: f64) -> Result<u32, i32> {
+    if !value.is_finite() {
         return Err(ERR_EVAL);
     }
-    Ok(slot.value)
+    if is_whole(value) {
+        return arena.integer(value as i64);
+    }
+    arena.real(value)
+}
+
+/// The largest real an `i64` holds exactly, so what is under it can round-trip
+/// through one.
+const EXACT_INTEGER_LIMIT: f64 = 9_007_199_254_740_992.0;
+
+/// @param value a real
+/// @returns whether it is a whole number an `i64` holds exactly
+fn is_whole(value: f64) -> bool {
+    value.abs() <= EXACT_INTEGER_LIMIT && value == truncate(value)
+}
+
+/// Truncate toward zero, as `f64::trunc` would: `no_std` here has no `libm`, and
+/// every value past the exact-integer limit is whole already.
+///
+/// @param value a real
+/// @returns it without its fraction
+fn truncate(value: f64) -> f64 {
+    if value.abs() <= EXACT_INTEGER_LIMIT {
+        (value as i64) as f64
+    } else {
+        value
+    }
 }
 
 /// Evaluate every form in `INPUT[..length]` and print each one's value.

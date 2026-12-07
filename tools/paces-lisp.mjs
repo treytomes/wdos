@@ -848,6 +848,10 @@ await check('the compiled reader prints the same forms as the JavaScript one', a
     '42',
     '-7',
     '+3',
+    '3.5',
+    '-0.5',
+    '.25',
+    '1e3',
     'foo',
     '()',
     '(a b c)',
@@ -918,7 +922,35 @@ await check('the compiled evaluator answers the same values as the JavaScript on
     '#\\a',
     '"hi"',
     "'()",
+    '3.5',
+    '2.0',
     '(+ 1 2 3)',
+    '(/ 7 2)',
+    '(/ 1 3)',
+    '(/ 2)',
+    '(/ 8 2)',
+    '(/ 1.5 0.5)',
+    '(+ 1 2.5)',
+    '(* 1.5 4)',
+    '(* 1 2.5 2)',
+    '(- 1.25 0.25)',
+    '(- 2.5)',
+    '(< 1 1.5 2)',
+    '(= 2 2.0)',
+    '(abs -2.5)',
+    '(min 1.5 2)',
+    '(max 1.5 2)',
+    '(quotient 7.5 2)',
+    '(remainder -7.5 2)',
+    '(modulo -7.5 2)',
+    '(even? 4.0)',
+    '(number? 1.5)',
+    '(zero? 0.0)',
+    '(eq? 2 2.0)',
+    '(equal? 2 2.0)',
+    '(list 1.5 2)',
+    '(list-ref (list 1 2) 1.0)',
+    '(define (half n) (/ n 2)) (half 5)',
     '(- 5)',
     '(- -3)',
     '(- 0)',
@@ -989,6 +1021,7 @@ await check('the compiled evaluator answers errors as codes instead of trapping'
     '(+ 1 "a")',
     '(1 2)',
     '(/ 1 0)',
+    '(/ 0)',
     '(quotient 1 0)',
     '(list-ref (list 1) 4)',
     '(if)',
@@ -1003,12 +1036,18 @@ await check('the compiled evaluator answers errors as codes instead of trapping'
     );
   }
 
-  // A runaway form is the one place the two diverge, and the compiled one is the
+  // A runaway form is one place the two diverge, and the compiled one is the
   // better: JavaScript runs out of native stack (a RangeError no `guard` can
   // catch), where the evaluator in the kernel answers its own error code.
   const runaway = '(define (loop) (loop)) (loop)';
   assert.match(await portedEval(runaway), /^error -[12]$/u, 'a runaway form is an error');
   assert.throws(() => javascriptEval(runaway), RangeError, 'JavaScript overflows its stack instead');
+
+  // The other divergence is printing, not evaluation: a fold that leaves the
+  // finite reals has no form the kernel's printer will write yet, where the
+  // prototype prints `+inf.0`. An error beats an infinity nobody can print.
+  assert.match(await portedEval('(* 1e308 10)'), /^error -[12]$/u, 'an overflow is an error');
+  assert.equal(javascriptEval('(* 1e308 10)'), '+inf.0', 'the prototype prints an infinity');
 });
 
 report();

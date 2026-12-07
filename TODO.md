@@ -340,17 +340,22 @@ change.
       `set!`, `lambda`, `let`, `let*`, `begin`, `and`, `or`, `when`, `unless`,
       `cond`) and a core of primitives over flat frame and binding tables, and
       `wdos_eval` prints each form's value.
-- [ ] The rest of the language, where the port answers an error today: reals (so
-      `/` is the exact quotient or an error), `quasiquote`, `do`, `guard`, named
-      `let`, and the string and character primitives. Forms are capped at 16
-      elements and calls at 24 deep, sized to the kernel's 64 KiB shadow stack.
+- [x] Reals: `3.5` and `1e3` read as reals, `(/ 7 2)` is `3.5` while
+      `(/ 8 2)` prints `2`, mixed folds stay exact until a real joins them, and
+      the printer uses `core`'s shortest round-trip formatting behind a
+      `core::fmt` sink, so `1/3` prints the digits JavaScript prints.
+- [ ] What the port still answers an error for: `quasiquote`, `do`, `guard`,
+      named `let`, the string and character primitives, and a value that leaves
+      the finite reals (`(* 1e308 10)` is an error where the prototype prints
+      `+inf.0`). Forms are capped at 16 elements and calls at 24 deep, sized to
+      the kernel's 64 KiB shadow stack.
 - [x] No panics in what is ported: no `unwrap`, every slice bounds-checked,
       recursion capped at a fixed depth, integer overflow a read error. The
       evaluator keeps that rule when it lands: a trapping `#[panic_handler]` is
       right for a bug and fatal for a person typing.
 - [x] Paces drive a program through both readers and both evaluators
-      (`tools/paces-lisp.mjs`, group `lisp port`): fifteen sources read to the
-      same text, 51 programs evaluate to the same printed values, procedures
+      (      `tools/paces-lisp.mjs`, group `lisp port`): nineteen sources read to the
+      same text, 83 programs evaluate to the same printed values, procedures
       print the same way, and every error is a code. A runaway form is the one
       divergence, and the kernel is right: it answers a code where JavaScript
       runs out of native stack.
