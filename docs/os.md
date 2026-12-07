@@ -173,8 +173,8 @@ the clock, and both kernels:
   and for an empty Enter while arming the next line;
 - the sanity kernel running a typed line and asking for the next one, and the
   compiled kernel reading a line exactly as the JavaScript one does;
-- the shell's command table: `CD` moving the prompt and printing the path when it
-  has no argument, `..` lifting a level and a leading `\` reaching the root, `DIR`
+- the shell's command table: `cd` moving the prompt and printing the path when it
+  has no argument, `..` lifting a level and a leading `\` reaching the root, `dir`
   printing its header and `(no files)`, an unknown command answering `Bad command
   or file name`, a command read regardless of case, and an empty line asking again
   without a complaint;
@@ -190,7 +190,7 @@ the clock, and both kernels:
 
 ## Next
 
-The filesystem the prompt only pretends to have: a directory tree behind `CD`
-and `DIR`, so the path the shell tracks is real, and programs that can be loaded
-from it. [core.md](core.md) is the design note for the core this stage built, and
+The filesystem the prompt only pretends to have: a directory tree behind `cd`
+and `dir`, so the path the shell tracks is real, and programs that can be loaded
+from it. [TODO.md](TODO.md) carries the sequence from here. [core.md](core.md) is the design note for the core this stage built, and
 for the timer and input signals the shell inherits.

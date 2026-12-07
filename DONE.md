@@ -106,11 +106,27 @@ boot still ends the same way.
 **ABI v4, output, and the shell.** `write_cells(buffer, length)` prints cells at
 the console's caret — the same encoding `read_line` returns — so a program writes
 to the prompt the console owns. On top of it sits the shell: a command table with
-`CD` and `DIR`. `CD` tracks a virtual path (`CD` alone prints it, `..` lifts a
-level, a leading `\` roots, a name is uppercased), `DIR` prints
+`cd` and `dir`. `cd` tracks a virtual path (`cd` alone prints it, `..` lifts a
+level, a leading `\` roots, a name is uppercased), `dir` prints
 ` Directory of C:\…` and `(no files)`, and anything else answers
 `Bad command or file name`. Because output goes through `write_cells`, the console
 scrolls like a DOS one instead of the kernel repainting its plane.
+
+## The filesystem, started
+
+The filesystem behind the prompt has its first layer, checked headlessly and not
+yet reachable from a syscall. `src/fs/path.js` normalizes and validates a path:
+empty components and `.` drop, `..` pops but clamps at the floor, `/a/b/` and
+`/a/./b/../b` both become `/a/b`, case is preserved, and a component over 255
+UTF-8 bytes or containing NUL is an error. `src/fs/vfs.js` is a table of mounts
+resolved by longest *whole-component* prefix — `/dev/console` belongs to `/dev`,
+`/development.txt` to `/` — and a provider only ever sees the subpath, so `..`
+cannot climb out of a mount. `src/fs/providers/memory.js` is the `Map`-backed tree
+`open`, `read`, `write`, `seek`, `scan`, `mkdir` and `remove` operate on, with a
+modified timestamp, a read-only bit and the negative statuses from
+`src/fs/status.js`. `tools/paces-path.mjs` holds the normalization tables and
+`tools/paces-vfs.mjs` the provider and the mount routing; [docs/fs.md](docs/fs.md)
+is the design and [TODO.md](TODO.md) what comes next.
 
 ## The site and the installed app
 
@@ -138,10 +154,10 @@ invalid argument to prove a runtime guard.
 
 `npm run paces` runs the pacing modules headlessly — the display checks, the
 layers, compositing, reactivity, the line editor, the glyph sheet, tiles, the
-installed app, and the OS: memory and its bounds, the boot path, the syscalls, the
-clock gate, every step's cells and colors, both kernels painting the same screen,
-the loader's ABI window, `read_line` and `write_cells`, and the shell's `CD` and
-`DIR` in both kernels. Each check reports pass or fail and the command exits
+installed app, the path tables, the VFS and its provider, and the OS: memory and
+its bounds, the boot path, the syscalls, the clock gate, every step's cells and
+colors, both kernels painting the same screen, the loader's ABI window,
+`read_line` and `write_cells`, and the shell's `cd` and `dir` in both kernels. Each check reports pass or fail and the command exits
 non-zero on failure. `npm run paces -- --browser` serves the browser-only checks:
 real raster output, a glyph in its device-pixel cell at the current DPR, the 256
 glyphs with their joins and blocks tiling seamlessly, and real keydown events in

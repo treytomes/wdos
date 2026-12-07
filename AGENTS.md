@@ -1,0 +1,82 @@
+# wdos — Agent Ramp-Up Guide
+
+This file captures the essential, verified information future OpenCode sessions need to work in this repo without guessing. Every line answers "Would an agent likely miss this without help?" — if not, it's left out.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm start` | Prints the project banner (`wdos 0.1.0 — WASM-based DOS`) |
+| `npm run atlas` | Regenerates the CP437 glyph atlas PNG + JSON from the glyph sheet `assets/fonts/oem437_12.png`. The image is **generated, not committed**; CI re-generates it each run. |
+| `npm run atlas -- --check` | Fails if the committed atlas descriptor drifts from the glyph sheet. Run before committing. |
+| `npm run wasm` | Builds the Rust kernel to `assets/wasm/wdos-kernel.wasm`. Needs `cargo` + `rustup target add wasm32-unknown-unknown`. The committed WASM is checked in so CI needs no Rust. |
+| `npm run typecheck` | Runs `tsc --noEmit` — catches JSDoc/TypeScript errors in `src/` and `tools/`. |
+| `npm run paces` | Headless pacing checks, run in order by `tools/paces-run.mjs`. Includes display, OS, path, VFS and Tauri-launcher checks. Exits non-zero on first failure. |
+| `npm run paces -- --browser` | Runs the same checks in a visible browser page; `Ctrl+C` stops it. |
+| `npm run site` | Assembles `dist/` (index.html, app.js, src, atlas). **Must run after `atlas`**; CI order is atlas → paces → typecheck → site. |
+| `npm run icons` | Regenerates the installed-app icons (192px, 512px, maskable-512px) from the art grid. |
+| `npm run icons -- --check` | Fails if any committed icon PNG drifts from the art grid. |
+| `npm run tauri:dev` / `npm run tauri:build` | Launch desktop Tauri through `tools/tauri.mjs`, which strips Snap linker/module paths (`LD_*`, `GTK_PATH`, `GIO_MODULE_DIR`, `XDG_*`) that otherwise break the app and WebKit with `__libc_pthread_init` symbol errors. |
+| `python3 -m http.server 3001 --directory dist` | Serves the built site locally; then open http://localhost:3001/ in a browser. |
+
+## Monorepo Structure
+
+| Path | Purpose |
+|---|---|
+| `src/display/` | Page canvas, display manager, colour and all layer types (text, pixel, sprite, tile). Entry point for the display system. |
+| `src/fs/` | Path normalizer, mount table (VFS) and storage providers. No DOM, no `src/display/`, no browser globals: the paces import it directly. |
+| `src/os/` | Linear memory, the syscall host, the machine lifecycle and the WASM kernel loader. |
+| `src/core/` | The sanity kernel (`sanity.js`) and the text-plane adapter (`screen.js`). |
+| `src/` | Small shim (`src/index.js` prints the banner). |
+| `kernel/` | Rust `no_std` kernel compiled to WASM (`wasm32-unknown-unknown`). The committed `.wasm` file is checked in; rebuild only when changing the kernel. |
+| `assets/fonts/` | The project's own CP437 8×12 glyph sheet (`oem437_12.png`) + generated atlas PNG + JSON descriptor. The atlas PNG is **generated, not committed** — run `npm run atlas` to regenerate. |
+| `public/` | Page, demos, entry points, manifest, icons, and the offline shell cache. Icons are generated from the art grid by `tools/make-icons.mjs`. |
+| `tools/` | Build scripts: font atlas, icons, shell version, site assembly, pacing checks. |
+| `dist/` | Built site output — published to GitHub Pages. Never edit directly; regenerate with `npm run site`. |
+| `docs/` | Display architecture and design notes. |
+| `TODO.md` | Remaining work and design decisions. |
+
+## Build & Test Order Matters
+
+CI (`.github/workflows/pages.yml`) enforces this sequence:
+
+1. `npm ci` — install deps
+2. `npm run atlas -- --check` — verify the committed atlas matches the glyph sheet
+3. `npm run atlas` — regenerate atlas if check failed
+4. `npm run paces` — headless pacing checks; fails fast on first error
+5. `npm run typecheck` — `tsc --noEmit`
+6. `npm run site` — assemble dist/ (depends on atlas being up to date)
+
+**Never run `npm run site` before `npm run atlas`.** The site assembly references the atlas PNG/JSON.
+
+## Quirks & Gotchas
+
+- **Atlas is generated, not committed.** The atlas PNG and JSON are derived from `assets/fonts/oem437_12.png`. `npm run atlas -- --check` will fail if they drift. Run `npm run atlas` to regenerate.
+- **WASM kernel is committed.** The `assets/wasm/wdos-kernel.wasm` file is checked in. Rebuilding requires `cargo` and the wasm target — run `npm run wasm` only when the kernel source changes.
+- **Frame budget is 16 ms.** The display loop warns once per second when a paint exceeds it (configurable via `frameBudget` option in `createDisplaySystem()`).
+- **`npm run paces` exits non-zero on any failure.** The 12 pacing modules run sequentially and stop at the first failure.
+- **`npm run site` depends on atlas + paces passing.** The CI workflow runs them in order and will fail if earlier steps fail.
+- **No `npm test` alias.** Pacing checks are invoked via `npm run paces`. There is no other test runner.
+- **`tsc --noEmit` checks all of `src/` and `tools/`** (`include` is `src/**/*.js`, `tools/**/*.mjs`, `tools/**/*.js`, with `checkJs`, `strict` and `noUncheckedIndexedAccess`).
+- **The atlas PNG is generated without a canvas/no image library** — it uses Node's `zlib` deflate. The JSON descriptor includes a SHA-256 hash of the pixel buffer.
+- **Icons are 2-bit indexed PNGs, hand-encoded** with a 4-color palette. `npm run icons -- --check` compares committed PNGs against the art grid.
+- **Commands are lowercase (`cd`, `dir`) and paths are case-sensitive.** The command table matches a name regardless of case, but nothing may fold a path; the uppercase habit in both kernels is a bug `TODO.md` removes.
+
+## Environment
+
+- **Node.js 20+** is required (engine set in `package.json`).
+- `python3 -m http.server 3001 --directory dist` is the recommended way to serve the site locally for browsing.
+- The pacing checks run headless in Node; they do not need a browser unless using `--browser`.
+- The project uses `type: "module"` and `module: "NodeNext"` in `tsconfig.json`.
+
+## What to Touch and What Not To
+
+| Touch | How |
+|---|---|
+| Changing the font/atlas | Edit `assets/fonts/oem437_12.png` (a 16×16 grid of 8×12 cells), then run `npm run atlas` (or `npm run atlas -- --check` to verify). |
+| Changing the kernel | Modify `kernel/src/` then run `npm run wasm`. The `.wasm` file in `assets/wasm/` is the committed artifact. |
+| Adding/fixing icons | Edit the 16×16 art grid in `tools/make-icons.mjs` (`SCREEN` / `MASKABLE` arrays), then run `npm run icons`. |
+| Adding a new pacing check | Add it to the `MODULES` array in `tools/paces-run.mjs` in the correct order. |
+| Changing the filesystem | Keep `src/fs/` free of `src/display/` and browser globals; add cases to `tools/paces-path.mjs` or `tools/paces-vfs.mjs`. |
+| Changing the frame budget | Edit the `frameBudget` option passed to `createDisplaySystem()` in `src/display/index.js`; also update the default in `tools/paces.mjs` and the check in `tools/paces-compositing.mjs`. |
+| Verifying the setup before making changes | Run `npm run atlas -- --check && npm run typecheck && npm run paces` to ensure everything is green. |

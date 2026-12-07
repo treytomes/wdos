@@ -1,13 +1,15 @@
 # TODO — the system behind the prompt
 
 What is finished lives in [DONE.md](DONE.md): the display system, the font and its
-atlas, the WASM machine, the console and the shell. This file is what is still
-open, and the decisions that constrain how it gets built.
+atlas, the WASM machine, the console, the initial prompt, and the start of the
+filesystem — path parsing, the mount table and the memory provider. This file is
+what is still open, and the decisions that constrain how it gets built. (Desktop
+shell tasks live in [TODO-TAURI.md](TODO-TAURI.md).)
 
 ## Goals and constraints
 
-- **A DOS-like console in the browser** with no plugins or native installs, where
-  the canvas *is* the page: full viewport, no scrolling, no other page content.
+- **A CP437 console in the browser (and Tauri)** where the canvas *is* the page:
+  full viewport, no scrolling, no other page content.
 - **Eight layers**, numbered 0 (frontmost) to 7 (backmost), composited over black,
   with six modes each: `off`, `solidColor`, `text`, `pixel`, `tile`, `sprite`.
 - **Text is 8x12 OEM code page 437**, all 256 glyphs, drawn from the project's own
@@ -15,13 +17,17 @@ open, and the decisions that constrain how it gets built.
 - **Host-side compositing only**: no emulated hardware semantics leak upward.
 - **Everything reactive**: every display follows the page size, the device pixel
   ratio and browser zoom, and never draws stale geometry after a resize.
-- **A DOS-shaped machine**: a kernel behind an ABI, a shell in front of it, and
-  programs loaded from the filesystem it can walk.
+- **A Unix-style, Lisp-driven virtual OS**: a `wasm32` kernel behind a numeric
+  syscall ABI, a Unix-style VFS rooted at `/`, a Lisp REPL as the terminal
+  language, and Lisp compiling down to WebAssembly (and JS at the host edge).
+- **Unix spelling**: commands are lowercase (`cd`, `dir`, `ls`, `cat`), paths are
+  separated by `/`, and there are no drive letters anywhere.
 
 ## Settled decisions
 
 These hold for the work that remains; the reasoning is in
-[docs/display.md](docs/display.md) and [docs/core.md](docs/core.md).
+[docs/display.md](docs/display.md), [docs/core.md](docs/core.md),
+[docs/os.md](docs/os.md) and [docs/fs.md](docs/fs.md).
 
 - **Coordinate origin: top-left.** `(0, 0)` is the page's top-left corner, `x`
   grows right and `y` grows down, matching the canvas and `ImageData`. Text row 0
@@ -34,62 +40,307 @@ These hold for the work that remains; the reasoning is in
   program's own layout survives a transient resize.
 - **The console owns the caret.** A program prints through `write_cells` at the
   caret the console keeps; it does not paint the screen itself.
-- **One ABI, two kernels.** Anything the JavaScript kernel can do, the compiled
-  one does too, and a pace compares their screens.
+- **One ABI, portable outlets.** The kernel and programs speak only linear memory
+  and numbered syscalls, so the same `.wasm` binary runs in the browser PWA and
+  the Tauri desktop shell.
 - **One root, `/`.** No drive letters and no volumes the shell has to track: a
   single absolute namespace with mounts hanging off it, `/dev` for devices, and
-  everything path-shaped resolved the Unix way. The reasoning is in
-  [docs/fs.md](docs/fs.md).
+  everything path-shaped resolved the Unix way.
+- **Lisp is the shell and target language.** Do not build a `COMMAND.COM`-style
+  command parser, a `.BAT` runner, or DOS file commands (`TYPE`, `DEL`, `COPY`).
+  The two commands a kernel keeps are `cd` and `dir`, lowercase, and only until
+  the REPL takes the prompt; `ls`, `cat`, `cp` and `rm` are Lisp in `/bin`, not
+  kernel code.
+- **Commands are lowercase; names are case-sensitive.** `cd /home/trey` walks a
+  directory whose name is exactly that. The command table matches a name
+  regardless of case (it always has), but nothing in the system folds a path —
+  the uppercase habit in both kernels today is a bug, not a convention.
+- **Files hold bytes; the console folds.** A file is a byte string. The console
+  device accepts bytes and lets the text layer fold them to CP437, exactly as
+  `write` already does. `write_cells` and `read_line` stay the caret-exact cell
+  path a kernel uses for its own prompt.
+- **The kernel sees a host fd; VFS handles stay private.** `Host` owns one fd
+  table per machine and maps an fd to a VFS handle; `Vfs` keeps its own table to
+  itself, as it does today. A halted machine closes its own fds and nothing else.
+- **The kernel passes absolute paths.** It already owns its current directory, so
+  `..` and `.` are resolved before the ABI call. `cd` validates a target by
+  opening it, and `Vfs.resolve(path, cwd)` keeps its `cwd` argument for direct JS
+  callers. The cost is a second normalizer in Rust; a shared table of cases keeps
+  the two in step.
+- **A resize re-lays, it does not replay.** A grid change recomputes the kernel's
+  columns, rows and prompt row and carries on; it never clears the console or
+  re-runs a boot demo over a live session.
+- **The compiled kernel becomes the only kernel.** `src/core/sanity.js` is the
+  reference the parity pace compares against until `cd` and `dir` land on ABI v5.
+  After that it is frozen as an ABI-conformance fixture and the Rust kernel is the
+  program. The Lisp evaluator is prototyped in JS — the pattern the sanity kernel
+  already proved — and ported to `no_std` Rust exactly once.
 
-## Next: one root, `/`
+## What the order actually is
 
-[docs/fs.md](docs/fs.md) settles the shape: nodes, a mount table, path
-resolution, `/dev`, and OPFS as the writable provider behind a polled ABI.
+The old list read as a waterfall: VFS, `/dev`, ABI v5, `cd`/`dir`, OPFS, then
+Lisp. Three of those links are looser than they look, and the sequence below uses
+that:
 
-- [ ] Path parsing and normalization: absolute and relative paths, `.` and `..`
-      (clamped at the root), component and length errors — and a pace that drives
-      a normalization table rather than one example.
-- [ ] The mount table with a memory provider, so `CD` and `DIR` walk a real tree
-      and `DIR` lists names, sizes and dates instead of `(no files)`.
-- [ ] `/dev`: `console`, `tty`, `null` (and `random` later) as devices the VFS
-      enumerates, so `CD /dev` and `DIR /dev` are real before anything is stored.
-- [ ] Files as byte ranges with the DOS attributes that matter here (directory,
-      read-only, hidden), plus the commands that read and write them — `TYPE`,
-      `DEL`, and copying between paths.
-- [ ] ABI v5: `open`, `close`, `read`, `write`, `seek`, `scan`, with the pending
-      convention (`-1` and call again) documented in `docs/os.md` alongside v1–v4.
-- [ ] The OPFS provider behind `/home`: the tree on the main thread, sync access
-      handles in a dedicated worker, Web Locks for the per-file lock, and
-      `estimate()`/`persist()` surfaced rather than assumed.
-- [ ] Paces for all of it: path tables, the VFS over the memory provider, the
-      devices, reading back what was written, and the same behavior from the
-      compiled kernel.
+- **A REPL needs no new ABI.** `read_line` (6) and `write_cells` (7) are already
+  v4 and are exactly a Lisp prompt. The reader, evaluator, printer, `define`,
+  `lambda` and the heap can land before the filesystem; only the file primitives
+  need v5.
+- **ABI v5 can be synchronous.** A memory root and `/dev` have nothing to wait
+  for, so `-1` stays reserved and unimplemented. The pending convention belongs
+  next to OPFS, which is the only asynchronous provider — and it is where v5 is
+  genuinely under-specified (see D1).
+- **OPFS is last.** Nothing in the Lisp story needs it. A memory root seeded at
+  boot, plus `/home` on OPFS when it arrives, is enough to run a system and script
+  it.
 
-## Next: the first program
+So the work splits into four tracks that overlap rather than stack: Lisp at the
+prompt can start today, one root `/` lands under it, the kernel's own memory is
+prepared for an image, and persistence waits.
 
-- [ ] A program image the shell loads from the filesystem and runs — the first
-      thing this machine executes that is not the kernel.
-- [ ] An ABI surface for a program rather than for a kernel: argv, exit code,
-      standard output through the console, and the filesystem calls above.
-- [ ] The loader: where programs live, how they are found, and what happens when
-      one asks for more memory than is free.
-- [ ] `kernel/` gains a second crate, so a program can be built from Rust the way
-      the kernel is, and a pace runs the JS and compiled paths side by side.
+## Order of work
 
-## Next: the shell grows up
+| # | Work | Track | Why here |
+| ---: | --- | --- | --- |
+| 1 | Lisp reader, evaluator and REPL in JS | A1 | The biggest unknown, and it needs nothing from the VFS |
+| 2 | Synthetic `/dev` provider | B1 | Small, synchronous, and gives Lisp something real to `cat` |
+| 3 | ABI v5, synchronous, host fd table | B2 | The one gate for anything file-shaped |
+| 4 | `cd` and `dir` over the VFS | B3 | The last DOS-shaped code; also fixes the `cd` case bug |
+| 5 | Lisp file primitives | A2 | Needs 3 and 4; turns `ls`, `cat`, `cp`, `rm` into Lisp |
+| 6 | Heap, fixed memory map, resize keeps state | C1–C2 | Prerequisite for the port and for images |
+| 7 | Seed `/etc`, `/home`, `/bin` and `/etc/init.lisp` | A3 | Turns a REPL into a system |
+| 8 | Port the evaluator to `no_std` Rust | C3 | The JS-then-Rust pattern, applied once more |
+| 9 | OPFS behind `/home`, and the pending convention | D1 | Only once something has to persist |
+| 10 | Lisp to WASM, images, host mounts | D2 | Unchanged, still last |
 
-- [ ] Batch files (`.BAT`): a file of commands run line by line, so a program and
-      the shell can be exercised together.
-- [ ] Command history and recall, and editing the line the console already
-      supports, so `F3`-style repeats need no new editor.
-- [ ] Redirection of a program's output to a file, which is the filesystem and the
-      shell meeting.
-- [ ] Errors that say what went wrong, in the style the prompt already uses
-      (`Bad command or file name`).
+A1 and B1 start in parallel: neither touches the other's files, and A1 is the part
+with the most product risk.
+
+---
+
+## Track A — Lisp at the prompt
+
+### A1. The reader, the evaluator and a REPL
+
+- [ ] `src/lisp/` — a pure reader, evaluator and printer with no DOM, no
+      `src/display/` and no browser globals, so a pace drives it directly:
+      symbols, integers, strings, `quote` with `'` sugar, `;` comments, lists,
+      `define`, `lambda`, `if`, `let`, `begin`, `cons`, `car`, `cdr`, `null?`,
+      `eq?`, integer arithmetic, comparison, `display` and `newline`.
+- [ ] A kernel image (`boot`/`tick`) over `read_line` and `write_cells`, built the
+      way `src/core/sanity.js` is: print a prompt, poll a line, evaluate, print
+      the value, ask again. It owns no text plane — every line that should
+      persist goes through `write_cells`, so the console keeps the scrollback and
+      the caret, as the shell already does.
+- [ ] A failed evaluation prints an error value and the prompt returns. Nothing
+      halts the machine, and no line can be lost by typing it wrong.
+- [ ] `tools/paces-lisp.mjs`: reader round-trips, every special form, closures
+      capturing their environment, `define` visible to the next line, an error
+      leaving the REPL alive, and the same program painting the same screen
+      through the console.
+- [ ] Bump the kernel's line capacity (128 bytes today) to 256: a Lisp definition
+      is longer than a DOS command, and there is no 80-column reason to cut it.
+
+### A2. File primitives over ABI v5
+
+- [ ] Bind the six syscalls as Lisp procedures — `(open path flags)`,
+      `(close fd)`, `(read fd n)`, `(write fd bytes)`, `(seek fd offset whence)`,
+      `(scan fd index)` — returning an error value with an errno symbol for a
+      negative status, never throwing.
+- [ ] `cat`, `ls`, `cp`, `rm` and `echo` are Lisp written on those primitives and
+      loaded from `/bin`, not kernel code. `cat` reads to EOF through a buffer;
+      `ls` walks `scan` from index 2 until it gets zero bytes.
+- [ ] Text output is bytes to `/dev/console`, so a script redirects by opening a
+      file instead of the console; there is no parser between the two.
+- [ ] `cd` is a Lisp binding that validates its target with `open` + `close` and
+      stores the path; `pwd` prints it. The kernel's own `cd`/`dir` remain only as
+      a fallback when `/etc/init.lisp` cannot load.
+
+### A3. A filesystem that exists at boot
+
+- [ ] Mounts: `/` is a seeded memory tree, `/home` is OPFS when it exists, `/tmp`
+      is memory. Mounting `/` on OPFS (as [docs/fs.md](docs/fs.md) first
+      proposed) leaves a headless pace with no root and puts persistent-state
+      migration in the boot path; a seeded `/` keeps both out.
+- [ ] First boot creates `/etc`, `/home` and `/bin` when they are missing, and
+      writes `/etc/init.lisp` with the standard library (`cat`, `ls`, `cp`, `rm`,
+      prompt helpers) only when the file is absent. Seeding is idempotent and
+      never overwrites a file a user edited.
+- [ ] The REPL evaluates `/etc/init.lisp` before its first prompt, and
+      `(load "path")` is `read` + `eval` over a file, so a script in `/home` is a
+      command list.
+- [ ] A seed failure (no writable root) prints once and leaves a usable REPL,
+      not a dead machine.
+
+### A4. History at the prompt
+
+- [ ] Arrow Up/Down recall in `TextDisplay.input`: a ring of accepted lines and a
+      saved draft of the line being edited. This is new code — the editor has
+      Backspace, Delete, arrows, Home and End, and no history at all, so nothing
+      here is a reuse. Paces in `tools/paces-input.mjs`.
+
+---
+
+## Track B — One root, `/`
+
+The first two filesystem steps are done: `src/fs/path.js` normalizes and
+validates, `src/fs/vfs.js` is the longest-whole-component mount table,
+`src/fs/providers/memory.js` is the `Map`-backed tree, and `tools/paces-path.mjs`
+and `tools/paces-vfs.mjs` hold them. What remains is the device provider, the ABI,
+and the two commands that prove them.
+
+### B1. Synthetic `/dev`
+
+- [ ] Mount `/dev` from a provider that enumerates `console`, `tty` and `null`
+      (and reserves `random`). `null` reads EOF and reports every write as
+      written; `console` and `tty` read EOF and write to the console.
+- [ ] Device writes take the path `write` already uses: bytes in, the text layer
+      folding to CP437. `/dev` is a mount, so `dir /dev` and `cat /dev/null` are
+      path operations, not special cases in a shell.
+- [ ] Paces in `tools/paces-vfs.mjs`: `dir /dev` lists three names, reading the
+      device directory answers `-4`, `/dev/null` swallows a write and then reads
+      EOF, and a write to `/dev/console` lands on the console at the caret.
+
+### B2. ABI v5 and the host's fd table
+
+- [ ] `ABI_VERSION = 5` and syscalls `8..13` — `open`, `close`, `read`, `write`,
+      `seek`, `scan` — numbered as [docs/fs.md](docs/fs.md) does. `scan` needs a
+      fourth argument, so `syscall` grows to five parameters and the Rust import
+      to four; adding a parameter is link-compatible for an older module.
+- [ ] `Host` owns the fd table: a kernel integer is an fd, an fd maps to a mount,
+      a provider handle and its flags, and a halted machine closes its own fds and
+      nothing else. Two machines on one VFS must not see each other's.
+- [ ] Resolution answers a status, never an exception. `Vfs.resolve` calls
+      `normalize`, which throws on a component over 255 bytes or a NUL, so it has
+      to become a status-returning path (`-7`) before `open` can be wired to it.
+      An empty path is `-7` too, not the current directory.
+- [ ] `open` copies the NUL-terminated path out of linear memory before doing
+      anything else, and no path error may throw out of `syscall`.
+- [ ] `Vfs.resolve` returns the chosen `Mount`, not just its provider, so `open`
+      does not search the table again after the provider has opened; a failed
+      second lookup would leak the provider's handle today.
+- [ ] `MemoryProvider.scan` rebuilds `[...children.keys()]` on every call — O(n²)
+      over a listing. Cache the key array per directory, invalidated on `mkdir`,
+      `remove` and a create-on-open, before `ls` walks every entry.
+- [ ] Synchronous for now: `-1` is reserved and no provider returns it. The
+      pending convention waits for OPFS (D1).
+- [ ] Document v5 in [docs/os.md](docs/os.md) beside v1–v4, and cover every call
+      and every status in `tools/paces-os.mjs`, including `-2..-8` and `-7` for a
+      bad path.
+
+### B3. `cd` and `dir` — the last DOS-shaped code
+
+- [ ] `cd` resolves through the VFS and preserves case. Both kernels uppercase
+      every component today (`args.toUpperCase()` in `src/core/sanity.js`,
+      `to_ascii_uppercase` in `kernel/src/lib.rs`) while the VFS is
+      case-sensitive: wiring the command in as written makes `cd /home/trey` look
+      for `/HOME/TREY` and answer `-2`. This is a bug fix, not a feature.
+- [ ] The prompt drops the drive letter: `/dev>` in `/dev`, `/>` at `/`. `cd` with
+      no argument prints `/dev`; `dir` lists names from `scan` and stops printing
+      ` Directory of C:\…` and `(no files)`.
+- [ ] `cd ..` at `/` stays at `/`; a missing name prints the errno. `Bad command
+      or file name` survives only until the REPL takes the prompt.
+- [ ] A small grid degrades as it does now: a path too long for the prompt row is
+      cut, not wrapped.
+- [ ] Both kernels are rebuilt (`npm run wasm`) and the parity pace still compares
+      them step for step. This is the last program written twice.
+- [ ] Paces: `cd /dev` then `dir` listing the devices, `cd` printing `/dev`,
+      `cd ..` back to `/`, a mixed-case directory name surviving `cd`, and `dir`
+      on an empty directory printing nothing and succeeding.
+
+---
+
+## Track C — The kernel's own memory
+
+The kernel has no allocator: it owns its image and lays a data segment out by
+hand. A Lisp environment needs a heap that can grow, and an image needs a shape
+that survives a window that changed size. Settle both while the kernel is still
+small enough to change.
+
+### C1. A heap with a fixed map
+
+- [ ] Reserve the plane band `0x1000..0x3FFFF` for a characters plane, an
+      attributes plane and the line and output buffers: 258,048 bytes, enough for
+      two planes at up to 512x192 cells (196,608) with room to spare.
+- [ ] Put the Lisp heap at `0x40000` and let it grow upward: a bump allocator over
+      the region above the band, with `memory.grow` when it runs out. Boot grows
+      to the heap base (64 WASM pages, or 4 KiB pages in the JS kernel) and no
+      further until something asks.
+- [ ] The map is fixed so an image is portable: a snapshot is the heap region plus
+      the VFS, not the screen geometry, so restoring into a different window size
+      is legal.
+
+### C2. A resize is not a reboot
+
+- [ ] `tick()` calls `boot()` (JS) or `reset()` (Rust) whenever `consoleSize`
+      changes today, which clears the console and replays the five-step demo over
+      a live session. A REPL recomputes `cols`, `rows` and the prompt row and
+      carries on; the text layer already keeps its buffer across a shrink and
+      clips rather than reflows.
+- [ ] A screen-painting program re-presents its plane on a grid change, but never
+      reboots: re-lay, do not replay.
+- [ ] The five-step sanity run leaves the boot path. It stays as the parity
+      fixture and as a `sanity` command the REPL can run, so the display proof
+      survives without owning every boot and every resize.
+
+### C3. Port the evaluator to `no_std`
+
+- [ ] Rewrite the JS prototype in `kernel/src/` against the same syscalls, with
+      the reader, evaluator and printer in separate modules of the crate.
+- [ ] No panics: no `unwrap`, no slicing that can panic; arithmetic overflow,
+      division by zero and arity errors are returned as error values the REPL
+      prints. A trapping `#[panic_handler]` is right for a bug and fatal for a
+      user.
+- [ ] Paces drive the same program through both kernels, as the sanity kernel is
+      driven now, and compare values and screens; then retire the JS parity.
+
+---
+
+## Track D — Deferred, and why
+
+### D1. OPFS behind `/home`, and the pending convention
+
+- [ ] The provider has two backends behind one async interface, as
+      [docs/fs.md](docs/fs.md) describes: sync access handles in a worker, the
+      async tree on the main thread, with a Web Lock per file before opening for
+      write.
+- [ ] Pending is the one place v5 is under-specified today. A retried `open` has
+      no handle yet, so "call again with the same arguments" re-issues the
+      provider call from scratch; `src/os/requests.js` cannot express it because
+      the ABI must return one integer that is both "pending" and a future fd. The
+      fix is a per-machine in-flight table in `Host` keyed by `(number, args)`,
+      answering `-1` while the entry lives — not the generic queue.
+- [ ] `-8` on lock contention, `-5` from a quota error,
+      `navigator.storage.estimate()` and `persist()` surfaced to the user, and a
+      browser pace that writes, reloads and reads back.
+
+### D2. Lisp to WASM, images, host mounts
+
+- [ ] Compile Lisp down to `wasm32` against the numeric `env.syscall` ABI (and JS
+      at the host edge), replacing the last of the Rust kernel.
+- [ ] Image persistence: snapshot and restore linear memory plus VFS state so the
+      live Lisp environment travels as a portable image.
+- [ ] Plug external host providers into the mount table (`/mnt/host`, `/dev/net`,
+      `/dev/db`): Tauri's `fs_*` / `http_request` bridge (`src/os/native.js`) in
+      the desktop shell, and `showDirectoryPicker` / `fetch` in the browser PWA.
+
+---
+
+## Open questions
+
+- **One line or many?** A REPL that reads one line per form cannot type a
+  multi-line definition. The first pass says a line is a form and an unbalanced
+  `(` is an error; a continuation prompt is the improvement, and it needs the
+  reader to report "incomplete" rather than "invalid".
+- **How much of `cd`/`dir` survives Lisp?** `dir` becomes `ls`. `cd` becomes a
+  binding, with the kernel's own command kept only as a fallback when
+  `/etc/init.lisp` cannot load — or dropped entirely.
+- **What does a halted REPL mean?** `(exit)` halts the machine and the console
+  goes quiet until reload. That is correct for a program and wrong for a shell;
+  decide whether `exit` from the REPL halts or drops to the kernel prompt.
 
 ## Out of scope for now
 
-Sound, keyboard, mouse and gamepad input beyond text input, and disk images. The
-filesystem comes first; programs and batch files follow it, and the display layer,
-the boot path, the shell and the core's first devices stay covered by
-`npm run paces`.
+Sound, mouse and gamepad input beyond text input, and raw disk images. The VFS
+and ABI v5 come first; the Lisp REPL and the Lisp-to-WASM compiler follow, and
+the display layer, boot path, VFS and ABI stay covered by `npm run paces`.

@@ -145,9 +145,9 @@ is a place the machine waits, and input is what it waits for. With a keyboard
 behind the console, the kernel hands the caret to the line editor and reads; with
 none it blinks the cursor every 500 ms instead. A line that arrives is the
 shell's: `src/core/sanity.js` splits it into a command and its arguments, looks
-the name up in a small table (`CD`, `DIR`), and prints the answer through
-`write_cells` before asking for the next command. `CD` tracks a path with no
-filesystem behind it yet, `DIR` lists the header and `(no files)`, and anything
+the name up in a small table (`cd`, `dir`), and prints the answer through
+`write_cells` before asking for the next command. `cd` tracks a path with no
+filesystem behind it yet, `dir` lists the header and `(no files)`, and anything
 else answers `Bad command or file name`. Small grids degrade instead of
 trapping: a cell outside the plane is dropped, and a frame that cannot fit is
 skipped.
@@ -168,7 +168,7 @@ parts.
   editor at the caret the kernel asked for, waiting through a line in progress,
   returning the typed bytes, answering `-2` for Escape and for an empty Enter,
   and both kernels running the same commands onto the same screen.
-- The shell behind the prompt is the kernel's own command table (`CD`, `DIR`), and
+- The shell behind the prompt is the kernel's own command table (`cd`, `dir`), and
   its output goes through `write_cells` at the console's caret — the encoding
   `read_line` returns. The checks therefore read the rows the commands left
   behind, scrolled into place, instead of a frame the kernel repaints.

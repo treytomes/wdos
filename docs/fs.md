@@ -1,14 +1,13 @@
 # The filesystem
 
-The shell behind the prompt already has a current directory and a `DIR` that
+The shell behind the prompt already has a current directory and a `dir` that
 answers `(no files)`, because there is nothing behind it. This document settles
 what goes behind it: one root, `/`, with directories, files and devices hanging
 off it, and a storage provider that can be the Origin Private File System in a
 browser or a plain object in a test.
 
 The direction is Unix rather than DOS. A single absolute namespace is smaller
-than drive letters and does the same job: `CD /dev`, `CD ..`, `DIR /` are the
-same three operations everywhere, and a program that is handed `/bin/first`
+than drive letters and does the same job: `cd /dev`, `cd ..`, `dir /` are the same three operations everywhere, and a program that is handed `/bin/first`
 cannot tell which mount it came from. Volume names, if they ever matter, become
 directory entries under `/mnt` rather than letters the shell has to track.
 
@@ -36,10 +35,16 @@ when a machine halts.
 The VFS is a table of mounts, each a normalized absolute path and a provider:
 
 ```
-  /         root         the writable store (OPFS, or memory in a test)
+  /         root         the seeded system tree, in memory
   /dev      devices      synthetic; enumerated from the provider
-  /home     OPFS         same store as / for now; the seam is real
+  /home     OPFS         the persistent store; absent in a headless pace
+  /tmp      tmpfs        memory, discarded on reload
 ```
+
+The system tree is seeded at boot, so a check with no `navigator.storage` still
+has a root; OPFS holds `/home` alone, so a reload keeps a user's files without
+making the boot path depend on a browser API. [TODO.md](TODO.md) tracks the
+seeding step.
 
 Resolution is a longest-prefix match: `/dev/console` belongs to `/dev`, and so
 does `/dev` itself; `/development.txt` belongs to `/`, because the match is on
@@ -61,8 +66,9 @@ another is a switch statement.
 - The result has no trailing slash, no `//` and no `.`; `/a/b`, `/a/b/` and
   `/a/./b/../b` are the same path, and the shell's prompt can therefore print a
   path it also compares against.
-- Names are case-sensitive and stored as typed. The DOS-shaped commands stay
-  uppercase (`CD`, `DIR`); the names they walk do not have to be.
+- Names are case-sensitive and stored as typed, and no command folds them. The
+  commands are lowercase (`cd`, `dir`), as on a Unix system: `cd /home/trey`
+  walks a directory whose name is exactly that.
 - A component may not be empty, `.` or `..`; a name longer than 255 bytes is an
   error. The whole path has no such limit, but the prompt truncates what it
   shows past its 48-byte capacity rather than wrapping the row.
@@ -81,8 +87,8 @@ itself what they mean:
 | `/dev/random` | random bytes | discarded | later; needs no ABI change |
 
 Devices are why the mount table earns its keep before OPFS exists: a memory-only
-VFS with `/dev/console` already gives the shell something real to `CD` into and
-`DIR` to list, and a pace can prove it without a browser.
+VFS with `/dev/console` already gives the shell something real to `cd` into and
+`dir` to list, and a pace can prove it without a browser.
 
 ## Storage: the Origin Private File System
 
@@ -155,7 +161,9 @@ with a single status convention:
   is `.`, `1` is `..`, and the rest are the provider's entries in its own order.
   A kernel that keeps the index needs no state in the host between calls.
 
-Polling is the whole trade. The alternative — moving the machine into a worker
+The first v5 lands synchronous: a memory root and `/dev` have nothing to wait
+for, so `-1` stays reserved until an asynchronous provider exists. Polling is the
+whole trade when it does. The alternative — moving the machine into a worker
 and giving the kernel real blocking `read` on a sync access handle — is faster
 and more faithful, and it costs the console and the render loop their place on
 the main thread. The polled calls keep one machine implementation, work on every
@@ -170,7 +178,7 @@ headers and no changes to the page.
   `devices` (the table above), `opfs` (the tree and the worker bridge).
 - `src/os/host.js` — the six calls as syscalls, plus the handle table and the
   pending work list the tick drains.
-- `src/core/sanity.js` and `kernel/src/lib.rs` — `CD`, `DIR` and the file
+- `src/core/sanity.js` and `kernel/src/lib.rs` — `cd`, `dir` and the file
   commands on top of the same six calls, so the two kernels stay comparable.
 
 Nothing in `src/fs/` may import from `src/display/`, and nothing there may
@@ -186,7 +194,7 @@ lets the same code run in Node for the paces and in the page for the shell.
   truncate, list with `.` and `..`, remove, and the negative statuses for the
   wrong kind of node.
 - **Device paces** — `/dev/null` swallows and reports success, `/dev/console`
-  and `/dev/tty` write at the caret, `DIR /dev` lists what the table says.
+  and `/dev/tty` write at the caret, `dir /dev` lists what the table says.
 - **Kernel parity** — the same script through the JS kernel and the compiled
   kernel, comparing screens as the existing `os` paces do.
 - **Browser paces** — the OPFS provider in the page: write, reload, read back,
@@ -194,10 +202,18 @@ lets the same code run in Node for the paces and in the page for the shell.
 
 ## Order of work
 
-1. Path resolution, the mount table and the memory provider.
-2. `/dev`, so `CD /dev` and `DIR /dev` are real before anything is stored.
-3. `CD` and `DIR` over the VFS, replacing the placeholder that answers
-   `(no files)`; then `TYPE`, `DEL` and redirection.
-4. ABI v5 and the handle table, with the pending convention above.
-5. The OPFS provider behind `/home`, and the worker with sync access handles.
-6. Only then the first program, which is the point of all of it.
+The full sequence, its reasoning, and what each step is checked by live in
+[TODO.md](TODO.md). In short:
+
+1. Path resolution, the mount table and the memory provider. **Done.**
+2. The synthetic `/dev` provider, so `cd /dev` and `dir /dev` are real before
+   anything is stored.
+3. ABI v5, synchronous at first, with the host's fd table and the six calls.
+4. `cd` and `dir` over the VFS, with case preserved and the drive letter gone.
+   This is the last DOS-shaped code, not the first of a DOS file command set.
+5. The Lisp reader, evaluator and REPL, which need none of the above except the
+   file primitives; `ls`, `cat`, `cp` and `rm` are Lisp, never
+   `TYPE`/`DEL`/`COPY`.
+6. The allocator and memory map the evaluator needs, then the port to `no_std`.
+7. Only then OPFS behind `/home`, the pending convention, and the first program
+   that edits and runs scripts.

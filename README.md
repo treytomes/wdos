@@ -1,13 +1,13 @@
 # wdos
 
 A DOS-style system for the browser: a full-screen text console, a command shell, a
-filesystem, batch files and programs, built on WebAssembly and JavaScript.
+filesystem rooted at `/` and programs, built on WebAssembly and JavaScript.
 
 wdos is **not an x86 emulator**. There is no CPU, no BIOS and no memory map to
 virtualise; the hardware a real DOS machine needed is replaced by the browser.
 What wdos reproduces is the behavior and feel of DOS — the console, the commands,
-the drive letters, the 8×12 character grid — implemented natively and compiled to
-WebAssembly.
+the 8×12 character grid — implemented natively and compiled to WebAssembly, on a
+single Unix-style root rather than drive letters.
 
 ## Goals
 
@@ -16,7 +16,8 @@ WebAssembly.
   it as it changes size.
 - Text drawn from the original 8×12 OEM code page 437 glyphs, so box drawing and
   block characters tile seamlessly.
-- A command shell, a mountable filesystem with DOS-style paths, and batch files.
+- A command shell, a filesystem rooted at `/` with mount points, and Lisp
+  scripts as the system's language.
 - Programs as WebAssembly modules behind a small, DOS-shaped system interface.
 
 ## Status
@@ -80,7 +81,7 @@ browser entry point: it loads the atlas and the committed kernel module, boots
 the compiled kernel into the CP437 console through `src/os/wasm.js`, and ticks the
 machine once per animation frame, so the kernel paints its text plane — banner,
 glyph rows, a frame, a scroll and a prompt — at a pace you can watch. The prompt
-is a shell: type `DIR` or `CD` and press Enter, and the kernel prints its answer
+is a shell: type `dir` or `cd` and press Enter, and the kernel prints its answer
 at the prompt through `write_cells`, so the console scrolls the way a DOS one
 does and asks for the next command.
 <https://treytomes.github.io/wdos/demo.html> shows each display type on its own,
@@ -114,8 +115,10 @@ Without an atlas the system starts with only the background layer lit.
 | Path             | Purpose                                                    |
 | ---------------- | ---------------------------------------------------------- |
 | `src/display/`   | Page canvas, display manager, color and layer types       |
-| `src/system/`    | Planned: shell, filesystem, program loader                 |
-| `assets/fonts/`  | Vendored CP437 8×12 font and the generated atlas           |
+| `src/fs/`        | Path, mount table, VFS and storage providers              |
+| `src/os/`        | Linear memory, syscall host, machine and WASM loader      |
+| `src/core/`      | The sanity kernel and the text-plane adapter              |
+| `assets/fonts/`  | The CP437 8×12 glyph sheet and the generated atlas        |
 | `kernel/`        | Rust `no_std` kernel for `wasm32-unknown-unknown`          |
 | `docs/`          | Display architecture and design notes                      |
 | `LICENSES/`      | Third-party notices and licence status                     |
