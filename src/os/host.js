@@ -130,6 +130,8 @@ export class Host {
       }
       case SYSCALL.read_line:
         return this._readLine(first, second, third);
+      case SYSCALL.write_cells:
+        return this._writeCells(first, second);
       default:
         throw new RangeError(`unknown syscall ${number}`);
     }
@@ -215,6 +217,33 @@ export class Host {
     if (typeof candidate.input !== 'function') return null;
     if (typeof candidate.column !== 'number' || typeof candidate.row !== 'number') return null;
     return /** @type {LineConsole} */ (candidate);
+  }
+
+  /**
+   * Print a run of cell codes at the console's caret: the output side of
+   * `read_line`, in the same encoding.
+   *
+   * The bytes are CP437 cells, exactly the codes `read_line` hands back, so a
+   * program echoes what it read without decoding anything, and the console keeps
+   * the caret and decides when scrolling is due.
+   *
+   * @param {number} address byte offset of the first cell
+   * @param {number} length how many cells to print
+   * @returns {number} the number of cells printed
+   * @throws {RangeError} when the length is not a run of cells inside memory
+   */
+  _writeCells(address, length) {
+    const count = Math.trunc(length);
+    if (!Number.isFinite(count) || count < 0) {
+      throw new RangeError(`write_cells needs a run of cells, got ${String(length)}`);
+    }
+    if (count === 0) return 0;
+
+    const cells = this._memory.readBytes(address, count);
+    let text = '';
+    for (const code of cells) text += String.fromCharCode(code);
+    this._terminal.print(text);
+    return count;
   }
 
   /**

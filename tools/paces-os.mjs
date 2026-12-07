@@ -437,8 +437,9 @@ await check('the two kernels still match on a tall grid, three-digit line number
 await check('the loader accepts an older ABI and refuses a newer one', () => {
   assert.equal(supportsAbi(1), true, 'a stage-1 module still boots on this host');
   assert.equal(supportsAbi(2), true, 'and a plane-painting one does');
-  assert.equal(supportsAbi(3), true, 'and a module built for the current ABI does');
-  assert.equal(supportsAbi(4), false, 'a newer module is refused before it boots');
+  assert.equal(supportsAbi(3), true, 'and a module that reads a line does');
+  assert.equal(supportsAbi(4), true, 'and a module built for the current ABI does');
+  assert.equal(supportsAbi(5), false, 'a newer module is refused before it boots');
 });
 
 await check('the loader refuses a module without the ABI exports', () => {
@@ -839,7 +840,7 @@ await check('read_line reports a cancelled or empty line', async () => {
   );
 });
 
-await check('the sanity kernel echoes a typed line and asks for the next one', async () => {
+await check('the sanity kernel runs a typed line and asks for the next one', async () => {
   const { keyboard, text } = makeInputConsole();
   let clock = 0;
   const machine = new Machine({
@@ -866,14 +867,11 @@ await check('the sanity kernel echoes a typed line and asks for the next one', a
   await Promise.resolve();
   machine.tick();
 
-  const echoed = readRow(text, 17);
-  assert.ok(
-    echoed.startsWith(`${String.fromCharCode(0xba)} > dir`),
-    'the line is echoed where the verdict was',
-  );
-  assert.equal(echoed.at(-1), String.fromCharCode(0xba), 'inside the frame');
-  assert.equal(readRow(text, 19), `C:\\>${String.fromCharCode(0xdb)}`, 'and the prompt is back');
-  assert.equal(text.inputActive, false, 'the frame is painted before the next read');
+  assert.equal(readRow(text, 16), 'C:\\>dir', 'the prompt and the typed line scrolled up together');
+  assert.equal(readRow(text, 17), ' Directory of C:\\', 'the command ran');
+  assert.equal(readRow(text, 18), '(no files)');
+  assert.equal(readRow(text, 19), 'C:\\>', 'and the prompt is back');
+  assert.equal(text.inputActive, false, 'the shell answers before the next read');
 
   machine.tick();
   assert.equal(text.inputActive, true, 'the next line is being read');
@@ -930,15 +928,184 @@ await check('the compiled kernel reads a line the way the JavaScript kernel does
       `row ${row} matches after the line`,
     );
   }
-  assert.ok(
-    readRow(wasmInput.text, 17).startsWith(`${String.fromCharCode(0xba)} > hi!`),
-    'both echoed the line',
-  );
+  const echoed = readRows(jsInput.text).indexOf('C:\\>hi!');
+  assert.ok(echoed >= 0, 'the typed line is on screen after its prompt');
+  assert.equal(readRow(wasmInput.text, echoed), 'C:\\>hi!', 'and the compiled kernel put it there too');
   assert.deepEqual(
     wasmInput.text.getCellColor(4, 19),
     jsInput.text.getCellColor(4, 19),
     'and agree on the prompt colours',
   );
+});
+
+/* ------------------------------------------------------------------- shell */
+
+group('os shell');
+
+/**
+ * A machine at its prompt, ready for a command: the sanity run stepped to the
+ * end, with a keyboard behind the console.
+ *
+ * @returns {{ keyboard: { window: Window, key: (key: string) => void }, text: TextDisplay, machine: Machine, clock: { at: number } }} the console, its machine and the fake clock
+ */
+function makePrompt() {
+  const { keyboard, text } = makeInputConsole();
+  const clock = { at: 0 };
+  const machine = new Machine({
+    terminal: text,
+    screen: new TextScreen({ text }),
+    kernel: SANITY_KERNEL,
+    now: () => clock.at,
+  });
+  machine.boot();
+  for (let step = 1; step <= 5; step += 1) {
+    clock.at = step * SANITY.stepMs;
+    machine.tick();
+  }
+  machine.tick();
+  return { keyboard, text, machine, clock };
+}
+
+/**
+ * Type a line at the prompt and run it, the way a person would: every key, then
+ * Enter, then two units of machine time — one that runs the line and puts the
+ * prompt back, and one that hands the caret to the editor for the next command.
+ *
+ * @param {{ keyboard: { key: (key: string) => void }, machine: Machine }} prompt the machine at its prompt
+ * @param {string} line what to type
+ * @returns {Promise<void>} resolves once the shell has answered and is reading again
+ */
+async function typeLine(prompt, line) {
+  for (const key of line) prompt.keyboard.key(key);
+  prompt.keyboard.key('Enter');
+  await Promise.resolve();
+  prompt.machine.tick();
+  prompt.machine.tick();
+}
+
+/**
+ * The rows whose text contains `value`, so a check can follow output as the
+ * console scrolls instead of pinning it to a row number.
+ *
+ * @param {TextDisplay} text the console to read
+ * @param {string} value the text to look for
+ * @returns {number[]} the rows that hold it
+ */
+function rowsWith(text, value) {
+  return readRows(text).flatMap((row, index) => (row.includes(value) ? [index] : []));
+}
+
+await check('write_cells prints cells at the console caret', () => {
+  const recorder = makeRecorder();
+  const memory = new Memory();
+  const host = new Host({ memory, terminal: recorder.terminal });
+  memory.writeBytes(0x300, [0x41, 0x42, 0x0a]);
+
+  assert.equal(host.syscall(SYSCALL.write_cells, 0x300, 3), 3);
+  assert.deepEqual(recorder.lines, ['AB\n'], 'the cells are printed as cells, not decoded');
+
+  assert.equal(host.syscall(SYSCALL.write_cells, 0x300, 0), 0, 'an empty run prints nothing');
+  assert.deepEqual(recorder.lines, ['AB\n']);
+  assert.throws(() => host.syscall(SYSCALL.write_cells, 0x100000, 2), RangeError);
+});
+
+await check('CD moves the prompt into a directory', async () => {
+  const prompt = makePrompt();
+  await typeLine(prompt, 'cd sub');
+
+  assert.equal(readRow(prompt.text, 19), 'C:\\SUB>', 'the prompt shows the new path');
+  assert.equal(prompt.text.inputActive, true, 'and the next line is already being read');
+});
+
+await check('CD with no argument prints the current directory', async () => {
+  const prompt = makePrompt();
+  await typeLine(prompt, 'CD');
+
+  assert.equal(readRow(prompt.text, 18), 'C:\\', 'the path is printed above the prompt');
+  assert.equal(readRow(prompt.text, 19), 'C:\\>');
+});
+
+await check('CD walks up and back to the root', async () => {
+  const prompt = makePrompt();
+  await typeLine(prompt, 'cd sub');
+  await typeLine(prompt, 'cd deep');
+  assert.equal(readRow(prompt.text, 19), 'C:\\SUB\\DEEP>');
+
+  await typeLine(prompt, 'cd ..');
+  assert.equal(readRow(prompt.text, 19), 'C:\\SUB>', '`..` drops one level');
+
+  await typeLine(prompt, 'cd \\');
+  assert.equal(readRow(prompt.text, 19), 'C:\\>', 'a leading `\\` goes to the root');
+});
+
+await check('DIR lists the directory the prompt is in', async () => {
+  const prompt = makePrompt();
+  await typeLine(prompt, 'dir');
+
+  assert.equal(readRow(prompt.text, 17), ' Directory of C:\\');
+  assert.equal(readRow(prompt.text, 18), '(no files)');
+  assert.equal(readRow(prompt.text, 19), 'C:\\>');
+
+  await typeLine(prompt, 'cd sub');
+  await typeLine(prompt, 'dir');
+  assert.deepEqual(rowsWith(prompt.text, ' Directory of C:\\SUB'), [17], 'the listing follows the prompt');
+});
+
+await check('an unknown command says so, and a command is read regardless of case', async () => {
+  const prompt = makePrompt();
+  await typeLine(prompt, 'foo');
+  assert.equal(readRow(prompt.text, 18), 'Bad command or file name');
+
+  await typeLine(prompt, 'dIr');
+  assert.equal(readRow(prompt.text, 18), '(no files)', 'the mixed-case command ran');
+});
+
+await check('an empty line asks again without a complaint', async () => {
+  const prompt = makePrompt();
+  await typeLine(prompt, '');
+
+  assert.equal(readRow(prompt.text, 19), 'C:\\>', 'the prompt is back');
+  assert.deepEqual(rowsWith(prompt.text, 'Bad command'), [], 'and nothing complained');
+  assert.equal(prompt.text.inputActive, true);
+});
+
+await check('the compiled kernel runs the same commands as the JavaScript one', async () => {
+  const js = makePrompt();
+  const compiledInput = makeInputConsole();
+  const wasmClock = { at: 0 };
+  const loaded = loadWasmKernel(KERNEL_WASM);
+  const compiled = new Machine({
+    terminal: compiledInput.text,
+    screen: new TextScreen({ text: compiledInput.text }),
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+    now: () => wasmClock.at,
+  });
+
+  compiled.boot();
+  for (let step = 1; step <= 5; step += 1) {
+    wasmClock.at = step * SANITY.stepMs;
+    compiled.tick();
+  }
+  compiled.tick();
+
+  for (const line of ['cd sub', 'dir', 'nope', 'cd ..']) {
+    await typeLine(js, line);
+    for (const key of line) compiledInput.keyboard.key(key);
+    compiledInput.keyboard.key('Enter');
+    await Promise.resolve();
+    compiled.tick();
+    compiled.tick();
+  }
+
+  for (let row = 0; row < js.text.rows; row += 1) {
+    assert.equal(
+      readRow(compiledInput.text, row),
+      readRow(js.text, row),
+      `row ${row} matches after the commands`,
+    );
+  }
+  assert.equal(readRow(compiledInput.text, 19), 'C:\\>');
 });
 
 report();

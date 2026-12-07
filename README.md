@@ -37,7 +37,8 @@ its contents changing, and the manager gives every layer a clean context so
 leaked state cannot reach the layer above. The loop warns when a paint passes its
 16 ms budget, and the device pixel ratio is capped at 2. The deployed page runs
 the text layer as a live console booting the committed WebAssembly kernel, and
-`demo.html` demonstrates each layer with a toolbar. The shell and the filesystem are still to come.
+`demo.html` demonstrates each layer with a toolbar. The filesystem behind the shell
+is still to come.
 
 ## Requirements
 
@@ -79,8 +80,9 @@ browser entry point: it loads the atlas and the committed kernel module, boots
 the compiled kernel into the CP437 console through `src/os/wasm.js`, and ticks the
 machine once per animation frame, so the kernel paints its text plane — banner,
 glyph rows, a frame, a scroll and a prompt — at a pace you can watch. The prompt
-reads: type a line and press Enter, and the kernel echoes it into the frame and
-asks for the next one.
+is a shell: type `DIR` or `CD` and press Enter, and the kernel prints its answer
+at the prompt through `write_cells`, so the console scrolls the way a DOS one
+does and asks for the next command.
 <https://treytomes.github.io/wdos/demo.html> shows each display type on its own,
 and all of them together, with a toolbar (or keys 1-6), and links back to the
 console.

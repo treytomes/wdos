@@ -99,6 +99,7 @@ knows nothing about the text layer — which is what lets a pace drive it headle
 | 1 | `exit`, `write`, `timeMs`, `clear` | settled; the reference kernel still boots on it |
 | 2 | `consoleSize`, `present` | the text plane, and the colour that rides in it |
 | 3 | `read_line` | the prompt reads; served by the line editor that already existed |
+| 4 | `write_cells` | the shell's output, at the console's caret |
 
 `read_line(buffer, capacity, origin)` is non-blocking: `0` while nothing is
 complete, the byte count once the user presses Enter, and negatives for the two
@@ -113,6 +114,13 @@ It is served by the existing line editor (`TextDisplay.input`, covered by
 `read_key` can come when the kernel owns editing. A console without a window — a
 headless terminal in a pace, or a recorder — answers `-1`, and the kernel keeps
 blinking its prompt instead of reading.
+
+`write_cells(buffer, length)` is the other half: it prints `length` cells at the
+console's caret, in the same CP437 encoding `read_line` hands back. Nothing is
+decoded, so a program prints a cell byte for byte, and the console owns the
+caret, the wrap and the scroll. That is what lets a command's output land where
+the prompt is and push the screen up like a DOS console, without the kernel
+painting a plane of its own while a human is typing.
 
 Version 2 also relaxes the loader: it accepts a kernel built against an ABI **no
 newer** than the host's, so an older module keeps booting, and still refuses one
@@ -135,10 +143,14 @@ kernel (`SANITY_KERNEL` in `src/core/sanity.js`), one step per tick, 200 ms apar
 After step 5 the machine keeps running, so the last step is not a halt: a prompt
 is a place the machine waits, and input is what it waits for. With a keyboard
 behind the console, the kernel hands the caret to the line editor and reads; with
-none it blinks the cursor every 500 ms instead. A line that arrives is echoed on
-the frame's last inside row, where the verdict was, and the prompt comes back for
-the next one. Small grids degrade instead of trapping: a cell outside the plane
-is dropped, and a frame that cannot fit is skipped.
+none it blinks the cursor every 500 ms instead. A line that arrives is the
+shell's: `src/core/sanity.js` splits it into a command and its arguments, looks
+the name up in a small table (`CD`, `DIR`), and prints the answer through
+`write_cells` before asking for the next command. `CD` tracks a path with no
+filesystem behind it yet, `DIR` lists the header and `(no files)`, and anything
+else answers `Bad command or file name`. Small grids degrade instead of
+trapping: a cell outside the plane is dropped, and a frame that cannot fit is
+skipped.
 
 The pixel, sprite and tile layers are *not* in this step. They attach the same
 way — a plane and a present call each — but the text plane is the one the prompt
@@ -155,7 +167,11 @@ parts.
 - The input path is driven through a fake keyboard: `read_line` arming the
   editor at the caret the kernel asked for, waiting through a line in progress,
   returning the typed bytes, answering `-2` for Escape and for an empty Enter,
-  and both kernels echoing the same line into the same frame.
+  and both kernels running the same commands onto the same screen.
+- The shell behind the prompt is the kernel's own command table (`CD`, `DIR`), and
+  its output goes through `write_cells` at the console's caret — the encoding
+  `read_line` returns. The checks therefore read the rows the commands left
+  behind, scrolled into place, instead of a frame the kernel repaints.
 - No new `any`, no suppression; `npm run typecheck` covers `src/core/` and the
   paces like everything else.
 - The deployed page is watched once by eye, because "slow enough to watch" is the

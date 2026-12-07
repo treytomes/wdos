@@ -14,7 +14,7 @@
  * instead.
  */
 
-import { ABI_VERSION, SYSCALL } from '../os/abi.js';
+import { ABI_VERSION, READ_LINE, SYSCALL } from '../os/abi.js';
 
 /** What the kernel reports about itself, and how its screen behaves. */
 export const SANITY = Object.freeze({
@@ -29,6 +29,10 @@ export const SANITY = Object.freeze({
   planeBase: 0x2000,
   /** Bytes reserved for the line `read_line` writes after the planes. */
   lineCapacity: 128,
+  /** Bytes reserved for one line of shell output, after the typed line. */
+  outputCapacity: 128,
+  /** Characters the current path may take, so the prompt always fits a row. */
+  pathCapacity: 48,
 });
 
 /** Attribute bytes: low nibble foreground, high nibble background. */
@@ -66,6 +70,8 @@ const FRAME_TOP = 4;
  * @property {number} chars byte offset of the characters plane
  * @property {number} attrs byte offset of the attributes plane
  * @property {number} line byte offset `read_line` writes the typed line at
+ * @property {number} out byte offset shell output is staged at
+ * @property {string} path the directory the prompt shows; `''` is the root
  * @property {number} step how many steps have run
  * @property {number} nextAt the machine time the next step is due
  * @property {boolean} cursor whether the prompt's cursor is showing
@@ -248,11 +254,11 @@ function stepPrompt(host, state) {
 }
 
 /**
- * Draw the prompt row: `C:\>` and the block the kernel keeps while it waits.
+ * Draw the prompt row: `C:\\>` and the block the kernel keeps while it waits.
  *
- * It blanks the whole row first, because the row is also where the console's
- * line editor echoed the line that just arrived: the next command is typed on a
- * clean prompt, not over the last one.
+ * The step that ends the run paints this once, in its plane; from then on the
+ * shell prints its own prompts through `write_cells`, at the console's caret.
+ * The row is blanked first so the prompt is never drawn over old cells.
  *
  * @param {import('../os/host.js').Host} host the machine's syscall surface
  * @param {SanityState} state the machine's screen
@@ -270,31 +276,140 @@ function drawPrompt(host, state) {
 }
 
 /**
- * Echo a completed line on the frame's last inside row, where the verdict was.
+ * The prompt the shell prints: the drive, the current path and the caret.
  *
- * The bytes are already CP437 cells, so the kernel copies them onto its
- * characters plane instead of decoding them.
+ * @param {SanityState} state the machine's screen
+ * @returns {string} the prompt text, ending where the caret goes
+ */
+function promptText(state) {
+  return `C:${state.path === '' ? '\\' : state.path}>`;
+}
+
+/**
+ * Print one line at the console's caret, through `write_cells`.
+ *
+ * The shell prints in the same encoding `read_line` reads — CP437 cells — so a
+ * command's output is exactly what a line typed back in would contain, and the
+ * console keeps the caret and decides when to scroll.
  *
  * @param {import('../os/host.js').Host} host the machine's syscall surface
  * @param {SanityState} state the machine's screen
- * @param {number} length how many bytes the line occupies in the buffer
+ * @param {string} value the line to print; anything past the buffer is cut
+ * @param {boolean} [newline=true] end the line, or leave the caret after it
+ * @returns {void}
  */
-function echoLine(host, state, length) {
-  const bottom = state.rows - 2;
-  if (bottom <= FRAME_TOP + 1) return;
-  const row = bottom - 1;
-
-  for (let column = 1; column < state.cols - 1; column += 1) {
-    put(host, state, column, row, 0x20, ATTR.text);
+function output(host, state, value, newline = true) {
+  const room = newline ? SANITY.outputCapacity - 1 : SANITY.outputCapacity;
+  let length = 0;
+  for (const char of value) {
+    if (length >= room) break;
+    host.memory.writeU8(state.out + length, char.charCodeAt(0) & 0xff);
+    length += 1;
   }
-  text(host, state, 2, row, '>', ATTR.text);
-
-  const start = 4;
-  const limit = Math.min(length, state.cols - start - 1);
-  for (let index = 0; index < limit; index += 1) {
-    put(host, state, start + index, row, host.memory.readU8(state.line + index), ATTR.text);
+  if (newline) {
+    host.memory.writeU8(state.out + length, 0x0a);
+    length += 1;
   }
+  if (length > 0) host.syscall(SYSCALL.write_cells, state.out, length);
 }
+
+/**
+ * Print the prompt at the console's caret, without a newline, so the line editor
+ * opens right after it.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {SanityState} state the machine's screen
+ * @returns {void}
+ */
+function printPrompt(host, state) {
+  output(host, state, promptText(state), false);
+}
+
+/**
+ * Run one line the prompt read: split it into a command name and its arguments
+ * and hand it to the command table. An empty line is not an error; it just asks
+ * for the next one.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {SanityState} state the machine's screen
+ * @param {number} length how many cells the line occupies in the buffer
+ * @returns {void}
+ */
+function runLine(host, state, length) {
+  const cells = host.memory.readBytes(state.line, length);
+  const line = String.fromCharCode(...cells).trim();
+  if (line === '') return;
+
+  const space = line.indexOf(' ');
+  const name = (space === -1 ? line : line.slice(0, space)).toUpperCase();
+  const args = space === -1 ? '' : line.slice(space + 1).trim();
+  const command = COMMANDS.find((entry) => entry.name === name);
+  if (!command) {
+    output(host, state, 'Bad command or file name');
+    return;
+  }
+  command.run(host, state, args);
+}
+
+/**
+ * `CD`: with no argument print the current directory; otherwise walk the path
+ * the argument names. There is no filesystem behind it yet, so any name is
+ * accepted and only `.`, `..` and a leading `\` are interpreted; a path longer
+ * than the kernel's buffer leaves the current one alone.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {SanityState} state the machine's screen
+ * @param {string} args everything after the command name, trimmed
+ * @returns {void}
+ */
+function changeDirectory(host, state, args) {
+  if (args === '') {
+    output(host, state, `C:${state.path === '' ? '\\' : state.path}`);
+    return;
+  }
+
+  /** @type {string[]} */
+  const parts = args.startsWith('\\') || state.path === '' ? [] : state.path.slice(1).split('\\');
+  for (const part of args.toUpperCase().split('\\')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+
+  const path = parts.length === 0 ? '' : `\\${parts.join('\\')}`;
+  if (path.length <= SANITY.pathCapacity) state.path = path;
+}
+
+/**
+ * `DIR`: list the directory the prompt is in. There is no filesystem yet, so a
+ * listing is the header and the one honest answer.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {SanityState} state the machine's screen
+ * @param {string} _args unused: `DIR` takes no arguments yet
+ * @returns {void}
+ */
+function listDirectory(host, state, _args) {
+  output(host, state, ` Directory of C:${state.path === '' ? '\\' : state.path}`);
+  output(host, state, '(no files)');
+}
+
+/**
+ * The command table: the whole shell for now. A command is a name and the
+ * routine that runs it, and every line the prompt reads goes through here.
+ *
+ * @type {ReadonlyArray<{
+ *   name: string,
+ *   run: (host: import('../os/host.js').Host, state: SanityState, args: string) => void,
+ * }>}
+ */
+const COMMANDS = Object.freeze([
+  { name: 'CD', run: changeDirectory },
+  { name: 'DIR', run: listDirectory },
+]);
 
 /**
  * Blink the prompt's block cursor, for a console that has no line editor to hand
@@ -324,10 +439,9 @@ function blink(host, state) {
 }
 
 /**
- * Wait for a line at the prompt: poll `read_line`, echo the line into the frame
- * and put the prompt back. Nothing is painted while the user is typing, because
- * presenting the plane would erase the caret and the echoed line the console's
- * own editor is drawing.
+ * Wait for a line at the prompt, run it, and put the prompt back. The console's
+ * editor draws what is typed; the shell prints its answer through `write_cells`,
+ * so output lands where the prompt is and scrolls like a program's would.
  *
  * @param {import('../os/host.js').Host} host the machine's syscall surface
  * @param {SanityState} state the machine's screen
@@ -339,12 +453,11 @@ function readCommand(host, state) {
 
   const origin = state.promptColumn | (state.promptRow << 16);
   const count = host.syscall(SYSCALL.read_line, state.line, SANITY.lineCapacity, origin);
-  if (count === 0) return 0;
-  if (count === -1) return blink(host, state);
+  if (count === READ_LINE.waiting) return 0;
+  if (count === READ_LINE.unavailable) return blink(host, state);
 
-  if (count > 0) echoLine(host, state, count);
-  drawPrompt(host, state);
-  present(host, state);
+  if (count > 0) runLine(host, state, count);
+  printPrompt(host, state);
   return 1;
 }
 
@@ -369,8 +482,9 @@ export function boot(host) {
   const chars = SANITY.planeBase;
   const attrs = chars + cells;
   const line = attrs + cells;
+  const out = line + SANITY.lineCapacity;
 
-  while (memory.byteLength < line + SANITY.lineCapacity) memory.grow(1);
+  while (memory.byteLength < out + SANITY.outputCapacity) memory.grow(1);
 
   /** @type {SanityState} */
   const state = {
@@ -379,6 +493,8 @@ export function boot(host) {
     chars,
     attrs,
     line,
+    out,
+    path: '',
     step: 0,
     nextAt: host.syscall(SYSCALL.timeMs) + SANITY.stepMs,
     cursor: true,

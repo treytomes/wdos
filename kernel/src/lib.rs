@@ -16,7 +16,7 @@
 #![no_std]
 
 /// The ABI this kernel is built against, mirrored from `src/os/abi.js`.
-const ABI_VERSION: i32 = 3;
+const ABI_VERSION: i32 = 4;
 
 /// Syscall numbers, mirrored from `src/os/abi.js`.
 const SYSCALL_TIME_MS: i32 = 2;
@@ -24,12 +24,19 @@ const SYSCALL_CLEAR: i32 = 3;
 const SYSCALL_CONSOLE_SIZE: i32 = 4;
 const SYSCALL_PRESENT: i32 = 5;
 const SYSCALL_READ_LINE: i32 = 6;
+const SYSCALL_WRITE_CELLS: i32 = 7;
 
 /// What `read_line` answers besides a line and its length.
 const READ_LINE_UNAVAILABLE: i32 = -1;
 
 /// Bytes reserved for the typed line, after the planes.
 const LINE_CAPACITY: u32 = 128;
+
+/// Bytes reserved for one line of shell output, after the typed line.
+const OUTPUT_CAPACITY: u32 = 128;
+
+/// Characters the current path may take, so the prompt always fits a row.
+const PATH_CAPACITY: u32 = 48;
 
 /// Milliseconds between steps, and between cursor blinks.
 const STEP_MS: i32 = 200;
@@ -83,6 +90,9 @@ struct State {
     chars: u32,
     attrs: u32,
     line: u32,
+    out: u32,
+    path: [u8; PATH_CAPACITY as usize],
+    path_len: u32,
     step: u32,
     next_at: i32,
     cursor: bool,
@@ -99,6 +109,9 @@ static mut STATE: State = State {
     chars: 0,
     attrs: 0,
     line: 0,
+    out: 0,
+    path: [0u8; PATH_CAPACITY as usize],
+    path_len: 0,
     step: 0,
     next_at: 0,
     cursor: true,
@@ -367,35 +380,197 @@ fn draw_prompt() {
     current.prompt_column = 4;
 }
 
-/// Echo a completed line on the frame's last inside row, where the verdict was.
-fn echo_line(length: u32) {
+/// Print a run of cells at the console's caret, through `write_cells`.
+fn write_cells(cells: &[u8]) {
+    unsafe {
+        syscall(SYSCALL_WRITE_CELLS, cells.as_ptr() as i32, cells.len() as i32, 0);
+    }
+}
+
+/// Print one line at the console's caret, ending it with a newline cell.
+fn output(line: &[u8]) {
+    let mut buffer = [0u8; OUTPUT_CAPACITY as usize];
+    let mut length = 0;
+    while length < line.len() && length + 1 < buffer.len() {
+        buffer[length] = line[length];
+        length += 1;
+    }
+    buffer[length] = b'\n';
+    length += 1;
+    write_cells(&buffer[..length]);
+}
+
+/// Copy the current path into `buffer` after `length`, with a leading `\` at the
+/// root, and answer the length it now takes.
+fn copy_path(buffer: &mut [u8], mut length: usize) -> usize {
     let current = state();
-    let cols = current.cols;
-    let rows = current.rows;
-    if rows < 2 {
-        return;
+    if current.path_len == 0 {
+        if length < buffer.len() {
+            buffer[length] = b'\\';
+            length += 1;
+        }
+        return length;
     }
-    let bottom = rows - 2;
-    if bottom <= FRAME_TOP + 1 {
-        return;
-    }
-    let row = bottom - 1;
-
-    let mut column = 1;
-    while column < cols - 1 {
-        put(column, row, 0x20, ATTR_TEXT);
-        column += 1;
-    }
-    text_at(2, row, b">", ATTR_TEXT);
-
-    let start = 4;
-    let line = state().line;
-    let room = cols - start - 1;
-    let limit = if length < room { length } else { room };
     let mut index = 0;
-    while index < limit {
-        put(start + index, row, read_byte(line + index), ATTR_TEXT);
+    while index < current.path_len as usize && length < buffer.len() {
+        buffer[length] = current.path[index];
+        length += 1;
         index += 1;
+    }
+    length
+}
+
+/// Print `C:` and the current path, as `CD` with no argument does.
+fn print_path() {
+    let mut buffer = [0u8; OUTPUT_CAPACITY as usize];
+    buffer[0] = b'C';
+    buffer[1] = b':';
+    let mut length = copy_path(&mut buffer, 2);
+    buffer[length] = b'\n';
+    length += 1;
+    write_cells(&buffer[..length]);
+}
+
+/// Print the prompt at the console's caret, without a newline, so the line editor
+/// opens right after it.
+fn print_prompt() {
+    let mut buffer = [0u8; OUTPUT_CAPACITY as usize];
+    buffer[0] = b'C';
+    buffer[1] = b':';
+    let mut length = copy_path(&mut buffer, 2);
+    buffer[length] = b'>';
+    length += 1;
+    write_cells(&buffer[..length]);
+}
+
+/// `CD`: with no argument print the current directory; otherwise walk the path
+/// the argument names. There is no filesystem behind it yet, so any name is
+/// accepted and only `.`, `..` and a leading `\` are interpreted; a path too
+/// long for the buffer leaves the current one alone.
+fn change_directory(args: &[u8]) {
+    if args.is_empty() {
+        print_path();
+        return;
+    }
+
+    let mut buffer = [0u8; PATH_CAPACITY as usize];
+    let mut length = 0;
+    if args[0] != b'\\' {
+        let current = state();
+        let mut index = 0;
+        while index < current.path_len as usize {
+            buffer[length] = current.path[index];
+            length += 1;
+            index += 1;
+        }
+    }
+
+    let mut index = 0;
+    while index < args.len() {
+        let start = index;
+        while index < args.len() && args[index] != b'\\' {
+            index += 1;
+        }
+        let part = &args[start..index];
+        index += 1;
+        if part.is_empty() || (part.len() == 1 && part[0] == b'.') {
+            continue;
+        }
+        if part.len() == 2 && part[0] == b'.' && part[1] == b'.' {
+            while length > 0 && buffer[length - 1] != b'\\' {
+                length -= 1;
+            }
+            if length > 0 {
+                length -= 1;
+            }
+            continue;
+        }
+        if length + 1 + part.len() > buffer.len() {
+            return;
+        }
+        buffer[length] = b'\\';
+        length += 1;
+        let mut at = 0;
+        while at < part.len() {
+            buffer[length] = part[at].to_ascii_uppercase();
+            length += 1;
+            at += 1;
+        }
+    }
+
+    let current = state();
+    let mut at = 0;
+    current.path_len = length as u32;
+    while at < length {
+        current.path[at] = buffer[at];
+        at += 1;
+    }
+}
+
+/// `DIR`: list the directory the prompt is in. There is no filesystem yet, so a
+/// listing is the header and the one honest answer.
+fn list_directory() {
+    let mut buffer = [0u8; OUTPUT_CAPACITY as usize];
+    let heading = b" Directory of C:";
+    let mut length = 0;
+    while length < heading.len() {
+        buffer[length] = heading[length];
+        length += 1;
+    }
+    length = copy_path(&mut buffer, length);
+    buffer[length] = b'\n';
+    length += 1;
+    write_cells(&buffer[..length]);
+    output(b"(no files)");
+}
+
+/// Run one line the prompt read: split it into a command name and its arguments
+/// and hand it to the command table. An empty line just asks for the next one.
+fn run_line(length: u32) {
+    let start = state().line;
+    let mut text = [0u8; LINE_CAPACITY as usize];
+    let mut size = 0;
+    while size < length as usize && size < text.len() {
+        text[size] = read_byte(start + size as u32);
+        size += 1;
+    }
+
+    let mut first = 0;
+    while first < size && text[first] == b' ' {
+        first += 1;
+    }
+    let mut last = size;
+    while last > first && text[last - 1] == b' ' {
+        last -= 1;
+    }
+    if first == last {
+        return;
+    }
+
+    let mut end = first;
+    while end < last && text[end] != b' ' {
+        end += 1;
+    }
+    let mut name = [0u8; 8];
+    let mut name_len = 0;
+    while first < end && name_len < name.len() {
+        name[name_len] = text[first].to_ascii_uppercase();
+        name_len += 1;
+        first += 1;
+    }
+
+    let mut arg_start = end;
+    while arg_start < last && text[arg_start] == b' ' {
+        arg_start += 1;
+    }
+    let args = &text[arg_start..last];
+
+    if name_len == 2 && name[0] == b'C' && name[1] == b'D' {
+        change_directory(args);
+    } else if name_len == 3 && name[0] == b'D' && name[1] == b'I' && name[2] == b'R' {
+        list_directory();
+    } else {
+        output(b"Bad command or file name");
     }
 }
 
@@ -450,10 +625,9 @@ fn read_command() -> i32 {
     }
 
     if count > 0 {
-        echo_line(count as u32);
+        run_line(count as u32);
     }
-    draw_prompt();
-    present();
+    print_prompt();
     1
 }
 
@@ -473,10 +647,11 @@ fn reset(packed: i32) {
     let chars = PLANE_BASE;
     let attrs = chars + cells;
     let line = attrs + cells;
+    let out = line + LINE_CAPACITY;
 
     let size = core::arch::wasm32::memory_size(0) as u32 * WASM_PAGE;
-    if line + LINE_CAPACITY > size {
-        let pages = ((line + LINE_CAPACITY - size) as usize + WASM_PAGE as usize - 1) / WASM_PAGE as usize;
+    if out + OUTPUT_CAPACITY > size {
+        let pages = ((out + OUTPUT_CAPACITY - size) as usize + WASM_PAGE as usize - 1) / WASM_PAGE as usize;
         core::arch::wasm32::memory_grow(0, pages);
     }
 
@@ -487,6 +662,8 @@ fn reset(packed: i32) {
     current.chars = chars;
     current.attrs = attrs;
     current.line = line;
+    current.out = out;
+    current.path_len = 0;
     current.step = 0;
     current.cursor = true;
     current.prompt_row = rows - 1;

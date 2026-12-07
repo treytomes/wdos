@@ -54,7 +54,7 @@ Every accessor is bounds-checked by `DataView`, so a bad address raises a
 kernel's arithmetic. Stage 1 has no allocator: the kernel owns the whole image and
 lays its data segment out itself, exactly as a `no_std` WASM kernel will.
 
-## The syscall ABI, version 3
+## The syscall ABI, version 4
 
 `host.syscall(number, first, second, third)` — integers in, integers out. A
 compiled kernel imports this one function.
@@ -68,6 +68,7 @@ compiled kernel imports this one function.
 | 4 | `consoleSize` | — | columns in the low 16 bits, rows in the high |
 | 5 | `present` | `chars`, `attrs` | `0` |
 | 6 | `read_line` | `buffer`, `capacity`, `origin` | a line's length, or a `READ_LINE` code |
+| 7 | `write_cells` | `buffer`, `length` | the number of cells printed |
 
 - `write` reads `length` UTF-8 bytes from `address` and appends them to the
   console. The text layer folds anything outside its CP437 code page to `?` on its
@@ -88,6 +89,11 @@ compiled kernel imports this one function.
   headless terminal, so stop asking and carry on without input), `-2` the line was
   cancelled or came back empty. A kernel that gets `0` paints nothing: presenting
   its plane would erase the caret and the echoed line the editor is drawing.
+- `write_cells` prints `length` cells at the console's caret — the same CP437
+  encoding `read_line` hands back, so a program's output lands where its prompt
+  is and reads back exactly what was written. Nothing is decoded: a cell byte is
+  drawn as that glyph. The console keeps the caret, wraps the row and scrolls at
+  the bottom, so a program never touches the frame.
 - An unknown number is a `RangeError`, never a silent no-op: a kernel compiled
   against a newer ABI should find out immediately.
 
@@ -111,7 +117,7 @@ step for step — the cheapest proof that a compiler did not change the behaviou
 ## The same program, compiled
 
 `kernel/` is that program in Rust: `#![no_std]`, no dependency beyond `core`, and
-a module of about five kilobytes for `wasm32-unknown-unknown`. It imports one
+a module of about seven kilobytes for `wasm32-unknown-unknown`. It imports one
 function, `syscall`, and exports `memory`, `abi_version`, `boot` and `tick`.
 `npm run wasm` builds it and writes `assets/wasm/wdos-kernel.wasm`, which is
 committed, so a checkout and CI need no Rust toolchain. Building it needs `cargo`
@@ -165,8 +171,16 @@ the clock, and both kernels:
   a console with no line editor, arming the editor at the caret it was handed,
   returning the typed line once Enter is pressed, and answering `-2` for Escape
   and for an empty Enter while arming the next line;
-- the sanity kernel echoing a typed line into its frame and asking for the next
-  one, and the compiled kernel reading a line exactly as the JavaScript one does;
+- the sanity kernel running a typed line and asking for the next one, and the
+  compiled kernel reading a line exactly as the JavaScript one does;
+- the shell's command table: `CD` moving the prompt and printing the path when it
+  has no argument, `..` lifting a level and a leading `\` reaching the root, `DIR`
+  printing its header and `(no files)`, an unknown command answering `Bad command
+  or file name`, a command read regardless of case, and an empty line asking again
+  without a complaint;
+- `write_cells` printing the cells it is given rather than decoding them, printing
+  nothing for a zero length, and refusing a buffer outside memory;
+- both kernels running the same commands and leaving the same screen;
 - `write` printing exactly the bytes it was given and reporting the byte count;
 - `timeMs` counting from boot with a controlled clock;
 - `clear` blanking the console;
@@ -176,8 +190,7 @@ the clock, and both kernels:
 
 ## Next
 
-The shell: the prompt reads a line now, so the next step is to do something with
-one — a command table, a `CD` and a `DIR` with nothing behind them yet, and the
-syscall for a program to write to the same prompt. [core.md](core.md) is the
-design note for the core this stage built, and for the timer and input signals
-the shell inherits.
+The filesystem the prompt only pretends to have: a directory tree behind `CD`
+and `DIR`, so the path the shell tracks is real, and programs that can be loaded
+from it. [core.md](core.md) is the design note for the core this stage built, and
+for the timer and input signals the shell inherits.

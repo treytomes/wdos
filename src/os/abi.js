@@ -9,7 +9,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 3;
+export const ABI_VERSION = 4;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -29,6 +29,8 @@ export const INITIAL_PAGES = 16;
  * - `present(chars, attrs)` copy the kernel's text planes onto the screen.
  * - `read_line(buffer, capacity, origin)` a typed line, polled; see the return
  *   codes below.
+ * - `write_cells(buffer, length)` print CP437 cells at the console's caret, the
+ *   same encoding `read_line` hands back.
  */
 export const SYSCALL = Object.freeze({
   exit: 0,
@@ -38,6 +40,7 @@ export const SYSCALL = Object.freeze({
   consoleSize: 4,
   present: 5,
   read_line: 6,
+  write_cells: 7,
 });
 
 /**
