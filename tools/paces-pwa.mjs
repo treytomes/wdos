@@ -82,6 +82,13 @@ await check('page / the console declares the manifest and a theme colour', async
   assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes" \/>/, 'iOS opens it standalone');
 });
 
+await check('page / the console boots the stage-1 kernel', async () => {
+  const script = await read('public/app.js');
+  assert.match(script, /from '\.\/src\/os\/console\.js'/, 'the page imports the console');
+  assert.match(script, /createConsole\(/, 'and builds it');
+  assert.match(script, /\.paint\(screen\.page\)/, 'painting follows the page size');
+});
+
 await check('page / the console registers the offline shell', async () => {
   const script = await read('public/app.js');
   assert.match(script, /navigator\.serviceWorker\.register\('sw\.js'/, 'sw.js is registered');

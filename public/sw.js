@@ -18,7 +18,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '0cf85cdd8ec3';
+const VERSION = '94cf4be07d62';
 const CACHE = `wdos-${VERSION}`;
 
 /** The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs. */
@@ -45,6 +45,12 @@ const PRECACHE = [
   './src/display/sprite.js',
   './src/display/text.js',
   './src/display/tile.js',
+  './src/os/abi.js',
+  './src/os/console.js',
+  './src/os/host.js',
+  './src/os/index.js',
+  './src/os/kernel.js',
+  './src/os/memory.js',
 ];
 
 self.addEventListener('install', (event) => {

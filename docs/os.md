@@ -98,6 +98,8 @@ Nothing in `Machine`, `Host` or `Memory` needs to change for that.
 - UTF-8 staging and decoding, including multi-byte characters;
 - a boot that clears the console and prints the banner, memory size and all, in
   the text layer's own cells;
+- the page console (`src/os/console.js`) booting the kernel, painting its banner
+  inside the frame, and repainting the same boot at a new page size;
 - `write` printing exactly the bytes it was given and reporting the byte count;
 - `timeMs` counting from boot with a controlled clock;
 - `clear` blanking the console;

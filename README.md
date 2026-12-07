@@ -74,10 +74,11 @@ until Ctrl+C; `--port <n>` pins its port.
 The atlas image is generated rather than committed, so build it before serving the
 site; CI runs the same site step and publishes `dist/` to Pages, so
 <https://treytomes.github.io/wdos/> is the console itself. `public/app.js` is the
-browser entry point: it loads the atlas, paints the CP437 grid and repaints it when
-the page size changes. <https://treytomes.github.io/wdos/demo.html> shows each
-display type on its own, and all of them together, with a toolbar (or keys 1-6),
-and links back to the console.
+browser entry point: it loads the atlas, boots the stage-1 kernel into the CP437
+console and repaints it — boot output and all — when the page size changes.
+<https://treytomes.github.io/wdos/demo.html> shows each display type on its own,
+and all of them together, with a toolbar (or keys 1-6), and links back to the
+console.
 
 `public/sw.js` is the offline shell: it precaches the console, the demos, the
 display modules, the atlas and the icons, answers navigations from the network

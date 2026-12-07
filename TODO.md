@@ -303,9 +303,10 @@ this layer only decides how those surfaces are composited onto the page.
       (`npm run shell`) hashes every precache entry's name and bytes into `VERSION`,
       so editing a precached file or adding one to the list moves it automatically,
       and a stale version fails `npm run paces`.
-- [x] `tools/paces-pwa.mjs` — eight installed-app checks: the page's meta links and
-      worker registration, the manifest, the icon sizes and the generator match, the
-      precache entries, the worker's event wiring, and the derived cache version.
+- [x] `tools/paces-pwa.mjs` — nine installed-app checks: the page's meta links, the
+      kernel boot and worker registration, the manifest, the icon sizes and the
+      generator match, the precache entries, the worker's event wiring, and the
+      derived cache version.
 - [x] Verified offline in a browser with CDP network emulation: the page was served
       by the service worker with the network off and booted the console. The published
       Pages assets were checked too (manifest, worker and icons, with their content
@@ -339,6 +340,10 @@ compiler is involved.
 - [x] Boot path covered by `npm run paces` (`tools/paces-os.mjs`): memory access and
       growth, out-of-bounds rejection, UTF-8 staging, the banner on the text layer,
       exit and post-exit refusal, the clock, and machine isolation.
+- [x] The deployed console boots the kernel: `public/app.js` builds the console in
+      `src/os/console.js`, which boots the machine once, keeps its boot output in the
+      console's own buffer and paints it inside the frame; a resize repaints the boot
+      rather than booting a second machine.
 
 Next: the Rust `no_std` kernel compiled to `wasm32-unknown-unknown`, loaded against
 this ABI, and the emulator core behind it.

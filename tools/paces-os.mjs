@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 
 import { TextDisplay } from '../src/display/index.js';
 import { Host, Machine, Memory, SYSCALL, createMachine } from '../src/os/index.js';
+import { createConsole } from '../src/os/console.js';
 import { ATLAS, check, group, pageOf, report } from './paces-fixtures.mjs';
 
 /**
@@ -162,6 +163,74 @@ await check('a write syscall prints through the terminal it was given', () => {
     recorder.lines.join('').includes('wdos kernel 0.1.0'),
     'and the banner arrives through the terminal',
   );
+});
+
+/* ---------------------------------------------------------------- console */
+
+group('os console');
+
+/**
+ * The visible rows of a console, top to bottom.
+ *
+ * @param {TextDisplay} text the console to read
+ * @returns {string[]} one trimmed line per row
+ */
+function readRows(text) {
+  return Array.from({ length: text.rows }, (_, row) => readRow(text, row));
+}
+
+await check('the page console paints the kernel banner inside its frame', () => {
+  const text = makeConsole();
+  const wdos = createConsole({ text });
+  wdos.paint(pageOf(640, 240));
+
+  assert.equal(wdos.machine.status, 'running', 'the console boots the machine');
+
+  const rows = readRows(text);
+  const bannerRow = rows.findIndex((line) => line.includes('wdos kernel 0.1.0 (abi 1)'));
+  assert.ok(bannerRow > 0, 'the banner sits inside the frame, not over its border');
+  assert.ok(rows[bannerRow + 1]?.includes('memory: 16 pages, 64 KiB'), 'the memory line follows');
+  assert.ok(rows[bannerRow + 3]?.includes('ready.'), 'and the boot ends where the kernel says it does');
+  assert.equal(
+    rows[bannerRow + 4]?.slice(1, -1).trim(),
+    '',
+    'nothing follows it: the frame holds exactly the boot',
+  );
+
+  // The frame is drawn in CP437, so its corners read back as 0xC9/0xBB and 0xC8/0xBC.
+  const corner = (/** @type {number} */ code) => String.fromCharCode(code);
+  assert.ok(
+    rows[0]?.startsWith(corner(0xc9)) && rows[0]?.endsWith(corner(0xbb)),
+    'the top border frames it',
+  );
+  assert.ok(
+    rows[text.rows - 1]?.startsWith(corner(0xc8)) && rows[text.rows - 1]?.endsWith(corner(0xbc)),
+    'and so does the bottom border',
+  );
+});
+
+await check('a resize repaints the frame with the same boot', () => {
+  const text = makeConsole();
+  const wdos = createConsole({ text });
+  wdos.paint(pageOf(640, 240));
+
+  const page = pageOf(900, 320);
+  text.layout(page);
+  wdos.paint(page);
+
+  const rows = readRows(text);
+  assert.equal(text.cols, 112);
+  assert.equal(text.rows, 26);
+  assert.ok(
+    rows.some((line) => line.includes('112 x 26 cells, page 900 x 320 px')),
+    'the status line follows the new page',
+  );
+  assert.ok(
+    rows.some((line) => line.includes('wdos kernel 0.1.0 (abi 1)')),
+    'the boot survives the repaint',
+  );
+  assert.equal(wdos.machine.status, 'running', 'and the repaint boots no second machine');
+  assert.equal(wdos.machine.ticks, 0);
 });
 
 /* --------------------------------------------------------------- syscalls */
