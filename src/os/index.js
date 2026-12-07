@@ -47,15 +47,16 @@ export class Machine {
   /**
    * @param {object} options how the machine is wired up
    * @param {import('./host.js').Terminal} options.terminal where the kernel prints
+   * @param {import('./host.js').Screen | null} [options.screen] the grid a painting kernel presents through
    * @param {Memory} [options.memory] linear memory to use; a fresh 64 KiB image by default
    * @param {KernelImage} [options.kernel] the kernel to boot; the stage-1 kernel by default
    * @param {() => number} [options.now] clock in milliseconds, for `timeMs`
    * @throws {TypeError} when no terminal is supplied
    */
-  constructor({ terminal, memory = new Memory(), kernel = DEFAULT_KERNEL, now }) {
+  constructor({ terminal, memory = new Memory(), kernel = DEFAULT_KERNEL, screen = null, now }) {
     this._memory = memory;
     this._kernel = kernel;
-    this._host = new Host({ memory, terminal, now });
+    this._host = new Host({ memory, terminal, screen, now });
     /** @type {MachineStatus} */
     this._status = 'off';
     this._ticks = 0;
@@ -131,11 +132,12 @@ export class Machine {
  *
  * @param {object} options how the machine is wired up, as `Machine` takes them
  * @param {import('./host.js').Terminal} options.terminal where the kernel prints
+ * @param {import('./host.js').Screen | null} [options.screen] the grid a painting kernel presents through
  * @param {Memory} [options.memory] linear memory to use
  * @param {KernelImage} [options.kernel] the kernel to boot
  * @param {() => number} [options.now] clock in milliseconds
  * @returns {Machine} the machine, still `off`
  */
-export function createMachine({ terminal, memory, kernel, now }) {
-  return new Machine({ terminal, memory, kernel, now });
+export function createMachine({ terminal, screen, memory, kernel, now }) {
+  return new Machine({ terminal, screen, memory, kernel, now });
 }

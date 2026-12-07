@@ -20,6 +20,16 @@ import { SYSCALL } from './abi.js';
  */
 
 /**
+ * The screen the core presents through: a grid the kernel paints into its own
+ * memory and hands over. `TextScreen` in `src/core/screen.js` satisfies it.
+ *
+ * @typedef {object} Screen
+ * @property {number} cols the grid's columns
+ * @property {number} rows the grid's rows
+ * @property {(memory: import('./memory.js').Memory, chars: number, attrs: number) => number} present copy the kernel's text planes
+ */
+
+/**
  * The kernel's window onto the machine: its memory, its console and the numbers
  * it may ask for.
  */
@@ -28,15 +38,17 @@ export class Host {
    * @param {object} options what the host is wired to
    * @param {import('./memory.js').Memory} options.memory the machine's linear memory
    * @param {Terminal} options.terminal where `write` and `clear` go
+   * @param {Screen | null} [options.screen] the grid the kernel presents through
    * @param {() => number} [options.now] clock in milliseconds, used by `timeMs`
    * @throws {TypeError} when the terminal cannot print
    */
-  constructor({ memory, terminal, now = () => performance.now() }) {
+  constructor({ memory, terminal, screen = null, now = () => performance.now() }) {
     if (!terminal || typeof terminal.print !== 'function') {
       throw new TypeError('a host needs a terminal with print(text)');
     }
     this._memory = memory;
     this._terminal = terminal;
+    this._screen = screen;
     this._now = now;
     this._bootedAt = now();
     this._halted = false;
@@ -86,9 +98,31 @@ export class Host {
       case SYSCALL.clear:
         this._terminal.clear();
         return 0;
+      case SYSCALL.consoleSize: {
+        const screen = this._requireScreen('console_size');
+        return screen.cols | (screen.rows << 16);
+      }
+      case SYSCALL.present: {
+        const screen = this._requireScreen('present');
+        screen.present(this._memory, first, second);
+        return 0;
+      }
       default:
         throw new RangeError(`unknown syscall ${number}`);
     }
+  }
+
+  /**
+   * The screen, or a clear refusal: a machine without a screen can run a kernel
+   * that prints, but not one that paints.
+   *
+   * @param {string} name the syscall asking
+   * @returns {Screen} the machine's screen
+   * @throws {Error} when the machine has no screen
+   */
+  _requireScreen(name) {
+    if (!this._screen) throw new Error(`syscall ${name} needs a machine with a screen`);
+    return this._screen;
   }
 
   /**

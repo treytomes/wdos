@@ -13,6 +13,18 @@ import { ABI_VERSION } from './abi.js';
 import { Memory } from './memory.js';
 
 /**
+ * Whether this host can run a kernel built against `abi`. New syscalls are
+ * additive, so an older module keeps booting; a newer one does not, because the
+ * host does not know the numbers it calls.
+ *
+ * @param {number} abi the kernel's build-time ABI version
+ * @returns {boolean} true when the host speaks that ABI or a newer one
+ */
+export function supportsAbi(abi) {
+  return abi <= ABI_VERSION;
+}
+
+/**
  * Instantiate a compiled kernel and return the machine parts it belongs with.
  *
  * Boot it with the memory this returns: it is the module's own, and a kernel
@@ -57,7 +69,7 @@ export function loadWasmKernel(bytes) {
   }
 
   const abi = Number(abiVersion());
-  if (abi !== ABI_VERSION) {
+  if (!supportsAbi(abi)) {
     throw new RangeError(`the kernel is built against abi ${abi}; this host speaks abi ${ABI_VERSION}`);
   }
 

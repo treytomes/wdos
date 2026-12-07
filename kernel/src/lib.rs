@@ -1,8 +1,12 @@
-//! The stage-1 wdos kernel, compiled to `wasm32-unknown-unknown`.
+//! The wdos kernel, compiled to `wasm32-unknown-unknown`.
 //!
-//! It is the same program as `src/os/kernel.js`: it stages its text in linear
-//! memory, asks the host to print it by number, and reports the ABI it was built
-//! against. `docs/os.md` is the ABI; `src/os/wasm.js` is the loader, which
+//! It is the same program as `src/core/sanity.js`: it asks the host for the text
+//! grid, paints a characters plane and an attributes plane in its own memory,
+//! and presents them one step per timer tick until a prompt is on screen.
+//!
+//! A kernel cannot sleep, so slow is a property of the driver: each tick reads
+//! `timeMs` and does nothing until the step's deadline has passed. `docs/core.md`
+//! is the design, `docs/os.md` the ABI, and `src/os/wasm.js` the loader that
 //! checks the exports below before anything boots.
 //!
 //! `npm run wasm` builds this crate and writes `assets/wasm/wdos-kernel.wasm`.
@@ -10,18 +14,46 @@
 #![no_std]
 
 /// The ABI this kernel is built against, mirrored from `src/os/abi.js`.
-const ABI_VERSION: i32 = 1;
+const ABI_VERSION: i32 = 2;
 
 /// Syscall numbers, mirrored from `src/os/abi.js`.
-const SYSCALL_WRITE: i32 = 1;
 const SYSCALL_TIME_MS: i32 = 2;
 const SYSCALL_CLEAR: i32 = 3;
+const SYSCALL_CONSOLE_SIZE: i32 = 4;
+const SYSCALL_PRESENT: i32 = 5;
 
-/// Bytes in one ABI page: what the banner counts.
-const PAGE_SIZE: i32 = 4096;
+/// Milliseconds between steps, and between cursor blinks.
+const STEP_MS: i32 = 200;
+const BLINK_MS: i32 = 500;
 
-/// Bytes in one WebAssembly page: what `memory.size` counts.
-const WASM_PAGE: i32 = 65536;
+/// Where the characters plane starts; the attributes plane follows it.
+const PLANE_BASE: u32 = 0x2000;
+
+/// The frame's top row: one below the status lines, one above the prompt.
+const FRAME_TOP: u32 = 4;
+
+/// How many steps the run has before the prompt just blinks.
+const STEP_COUNT: u32 = 5;
+
+/// Attribute bytes: low nibble foreground, high nibble background.
+const ATTR_BANNER: u8 = 0x1f;
+const ATTR_TEXT: u8 = 0x07;
+const ATTR_GLYPHS: u8 = 0x0e;
+const ATTR_FRAME: u8 = 0x0b;
+const ATTR_PROMPT: u8 = 0x0f;
+const ATTR_CURSOR: u8 = 0x70;
+
+/// CP437 codes for the double-line frame, and the prompt's block cursor.
+const BOX_TOP_LEFT: u8 = 0xc9;
+const BOX_TOP_RIGHT: u8 = 0xbb;
+const BOX_BOTTOM_LEFT: u8 = 0xc8;
+const BOX_BOTTOM_RIGHT: u8 = 0xbc;
+const BOX_HORIZONTAL: u8 = 0xcd;
+const BOX_VERTICAL: u8 = 0xba;
+const BLOCK: u8 = 0xdb;
+
+/// Bytes in one WebAssembly page: what the module's memory is counted in.
+const WASM_PAGE: u32 = 65536;
 
 // The host's single entry point, bound to `Host#syscall` by the loader.
 #[link(wasm_import_module = "env")]
@@ -35,15 +67,75 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
     core::arch::wasm32::unreachable()
 }
 
-/// Print UTF-8 text through the write syscall.
-fn puts(text: &str) {
-    unsafe {
-        syscall(SYSCALL_WRITE, text.as_ptr() as i32, text.len() as i32);
-    }
+/// What the machine has on screen and what it does next.
+struct State {
+    cols: u32,
+    rows: u32,
+    chars: u32,
+    attrs: u32,
+    step: u32,
+    next_at: i32,
+    cursor: bool,
+    prompt_row: u32,
+    prompt_column: u32,
+    packed: i32,
+    booted: bool,
 }
 
-/// Print an unsigned decimal, without an allocator or `core::fmt`.
-fn print_u32(mut value: u32) {
+// One machine boots one kernel, and this is that machine's screen.
+static mut STATE: State = State {
+    cols: 0,
+    rows: 0,
+    chars: 0,
+    attrs: 0,
+    step: 0,
+    next_at: 0,
+    cursor: true,
+    prompt_row: 0,
+    prompt_column: 4,
+    packed: 0,
+    booted: false,
+};
+
+/// The state above, borrowed for the length of one call.
+fn state() -> &'static mut State {
+    unsafe { &mut *core::ptr::addr_of_mut!(STATE) }
+}
+
+/// Write one byte of linear memory.
+fn write_byte(address: u32, value: u8) {
+    unsafe { (address as *mut u8).write_volatile(value) }
+}
+
+/// Read one byte of linear memory.
+fn read_byte(address: u32) -> u8 {
+    unsafe { (address as *const u8).read_volatile() }
+}
+
+/// Write one cell. A cell outside the grid is dropped rather than clamped, so a
+/// small screen costs a step some detail instead of a trap.
+fn put(column: u32, row: u32, code: u8, attribute: u8) {
+    let current = state();
+    if column >= current.cols || row >= current.rows {
+        return;
+    }
+    let index = row * current.cols + column;
+    write_byte(current.chars + index, code);
+    write_byte(current.attrs + index, attribute);
+}
+
+/// Write text into the plane, one byte per character.
+fn text_at(column: u32, row: u32, bytes: &[u8], attribute: u8) -> u32 {
+    let mut offset = 0;
+    while offset < bytes.len() {
+        put(column + offset as u32, row, bytes[offset], attribute);
+        offset += 1;
+    }
+    column + bytes.len() as u32
+}
+
+/// Write an unsigned decimal into the plane; returns the column after it.
+fn number_at(mut column: u32, row: u32, mut value: u32, attribute: u8) -> u32 {
     let mut digits = [0u8; 10];
     let mut length = 0;
 
@@ -56,40 +148,296 @@ fn print_u32(mut value: u32) {
         }
     }
 
-    digits[..length].reverse();
-    unsafe {
-        syscall(SYSCALL_WRITE, digits.as_ptr() as i32, length as i32);
+    let mut left = length;
+    while left > 0 {
+        left -= 1;
+        put(column, row, digits[left], attribute);
+        column += 1;
+    }
+    column
+}
+
+/// Fill one row with a repeated code.
+fn fill_row(row: u32, code: u8, attribute: u8) {
+    let cols = state().cols;
+    let mut column = 0;
+    while column < cols {
+        put(column, row, code, attribute);
+        column += 1;
     }
 }
 
-/// The ABI this kernel was built against; the loader refuses a mismatch.
+/// Ask the host to copy the planes onto the screen.
+fn present() {
+    let current = state();
+    let chars = current.chars;
+    let attrs = current.attrs;
+    unsafe {
+        syscall(SYSCALL_PRESENT, chars as i32, attrs as i32);
+    }
+}
+
+/// Step 1: a blue banner bar, and the grid the kernel was given.
+fn step_banner() {
+    fill_row(0, 0x20, ATTR_BANNER);
+    let column = text_at(0, 0, b"wdos sanity 0.1.0 (abi ", ATTR_BANNER);
+    let column = number_at(column, 0, ABI_VERSION as u32, ATTR_BANNER);
+    text_at(column, 0, b")", ATTR_BANNER);
+
+    let column = text_at(0, 1, b"grid: ", ATTR_TEXT);
+    let current = state();
+    let column = number_at(column, 1, current.cols, ATTR_TEXT);
+    let column = text_at(column, 1, b" x ", ATTR_TEXT);
+    let column = number_at(column, 1, current.rows, ATTR_TEXT);
+    text_at(column, 1, b" cells", ATTR_TEXT);
+}
+
+/// Step 2: the printable half of CP437, in yellow, wrapped at the grid's width.
+fn step_glyphs() {
+    let current = state();
+    let cols = current.cols;
+    let rows = current.rows;
+    let mut index = 0;
+    let mut code = 0x20u8;
+    while code <= 0x7f {
+        let row = 2 + index / cols;
+        if row >= rows {
+            break;
+        }
+        put(index % cols, row, code, ATTR_GLYPHS);
+        index += 1;
+        if code == 0x7f {
+            break;
+        }
+        code += 1;
+    }
+}
+
+/// Step 3: a double-line frame around the screen's working area.
+fn step_frame() {
+    let current = state();
+    let cols = current.cols;
+    let rows = current.rows;
+    if rows < 2 {
+        return;
+    }
+    let bottom = rows - 2;
+    if bottom <= FRAME_TOP + 1 {
+        return;
+    }
+    let last = cols - 1;
+
+    let mut column = 0;
+    while column < cols {
+        put(column, FRAME_TOP, BOX_HORIZONTAL, ATTR_FRAME);
+        put(column, bottom, BOX_HORIZONTAL, ATTR_FRAME);
+        column += 1;
+    }
+    let mut row = FRAME_TOP;
+    while row <= bottom {
+        put(0, row, BOX_VERTICAL, ATTR_FRAME);
+        put(last, row, BOX_VERTICAL, ATTR_FRAME);
+        row += 1;
+    }
+
+    put(0, FRAME_TOP, BOX_TOP_LEFT, ATTR_FRAME);
+    put(last, FRAME_TOP, BOX_TOP_RIGHT, ATTR_FRAME);
+    put(0, bottom, BOX_BOTTOM_LEFT, ATTR_FRAME);
+    put(last, bottom, BOX_BOTTOM_RIGHT, ATTR_FRAME);
+    text_at(2, FRAME_TOP, b" sanity ", ATTR_FRAME);
+}
+
+/// Write `line NN` at a row, two digits.
+fn write_line(row: u32, line: u32, suffix: &[u8]) {
+    let column = text_at(2, row, b"line ", ATTR_TEXT);
+    // Two digits at least, so the numbers line up; a tall grid needs a third.
+    let column = if line < 10 {
+        put(column, row, b'0', ATTR_TEXT);
+        number_at(column + 1, row, line, ATTR_TEXT)
+    } else {
+        number_at(column, row, line, ATTR_TEXT)
+    };
+    if column < state().cols {
+        text_at(column, row, suffix, ATTR_TEXT);
+    }
+}
+
+/// Step 4: fill the frame, then scroll its contents up one row the way a kernel
+/// has to — by moving cells — and draw the row that scrolled into view.
+fn step_scroll() {
+    let current = state();
+    let cols = current.cols;
+    let rows = current.rows;
+    if rows < 2 {
+        return;
+    }
+    let bottom = rows - 2;
+    if bottom <= FRAME_TOP + 2 {
+        return;
+    }
+
+    let mut line = 0;
+    let mut row = FRAME_TOP + 1;
+    while row < bottom {
+        line += 1;
+        write_line(row, line, b"");
+        row += 1;
+    }
+
+    row = FRAME_TOP + 1;
+    while row < bottom - 1 {
+        let mut column = 1;
+        while column < cols - 1 {
+            let source = (row + 1) * cols + column;
+            let chars = state().chars;
+            let attrs = state().attrs;
+            put(
+                column,
+                row,
+                read_byte(chars + source),
+                read_byte(attrs + source),
+            );
+            column += 1;
+        }
+        row += 1;
+    }
+
+    let mut column = 1;
+    while column < cols - 1 {
+        put(column, bottom - 1, 0x20, ATTR_TEXT);
+        column += 1;
+    }
+    write_line(bottom - 1, line + 1, b" scrolled");
+}
+
+/// Step 5: the verdict and the prompt, with the cursor left on the prompt.
+fn step_prompt() {
+    let current = state();
+    let rows = current.rows;
+    if rows < 2 {
+        return;
+    }
+    let bottom = rows - 2;
+    if bottom > FRAME_TOP + 1 {
+        let row = bottom - 1;
+        let mut column = 1;
+        while column < state().cols - 1 {
+            put(column, row, 0x20, ATTR_TEXT);
+            column += 1;
+        }
+        text_at(2, row, b"sanity: ok", ATTR_TEXT);
+    }
+
+    let row = rows - 1;
+    text_at(0, row, b"C:\\>", ATTR_PROMPT);
+    put(4, row, BLOCK, ATTR_CURSOR);
+    let current = state();
+    current.prompt_row = row;
+    current.prompt_column = 4;
+}
+
+/// Lay the plane out for a grid and start the run at step 1.
+fn reset(packed: i32) {
+    unsafe {
+        syscall(SYSCALL_CLEAR, 0, 0);
+    }
+
+    let cols = (packed & 0xffff) as u32;
+    let rows = ((packed >> 16) & 0xffff) as u32;
+    if cols == 0 || rows == 0 {
+        return;
+    }
+
+    let cells = cols * rows;
+    let chars = PLANE_BASE;
+    let attrs = chars + cells;
+
+    let size = core::arch::wasm32::memory_size(0) as u32 * WASM_PAGE;
+    if attrs + cells > size {
+        let pages = ((attrs + cells - size) as usize + WASM_PAGE as usize - 1) / WASM_PAGE as usize;
+        core::arch::wasm32::memory_grow(0, pages);
+    }
+
+    let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0) };
+    let current = state();
+    current.cols = cols;
+    current.rows = rows;
+    current.chars = chars;
+    current.attrs = attrs;
+    current.step = 0;
+    current.cursor = true;
+    current.prompt_row = rows - 1;
+    current.prompt_column = 4;
+    current.packed = packed;
+    current.booted = true;
+    current.next_at = now + STEP_MS;
+
+    let mut row = 0;
+    while row < rows {
+        fill_row(row, 0x20, ATTR_TEXT);
+        row += 1;
+    }
+    present();
+}
+
+/// The ABI this kernel was built against; the loader refuses a newer one.
 #[no_mangle]
 pub extern "C" fn abi_version() -> i32 {
     ABI_VERSION
 }
 
-/// Boot: blank the console and announce the machine.
+/// Boot: lay the plane out and present an empty screen.
 #[no_mangle]
 pub extern "C" fn boot() {
-    unsafe {
-        syscall(SYSCALL_CLEAR, 0, 0);
-    }
-
-    puts("wdos kernel 0.1.0 (abi 1)\n");
-
-    let bytes = core::arch::wasm32::memory_size(0) as u32 * WASM_PAGE as u32;
-    puts("memory: ");
-    print_u32(bytes / PAGE_SIZE as u32);
-    puts(" pages, ");
-    print_u32(bytes / 1024);
-    puts(" KiB\n");
-
-    puts("console: text layer, CP437\n");
-    puts("ready.\n");
+    let packed = unsafe { syscall(SYSCALL_CONSOLE_SIZE, 0, 0) };
+    reset(packed);
 }
 
-/// One unit of machine time: stage 1 schedules nothing, so a tick reads the clock.
+/// One unit of machine time: paint the next step once its deadline has passed,
+/// or blink the prompt's cursor once every step has run.
 #[no_mangle]
 pub extern "C" fn tick() -> i32 {
-    unsafe { syscall(SYSCALL_TIME_MS, 0, 0) }
+    let packed = unsafe { syscall(SYSCALL_CONSOLE_SIZE, 0, 0) };
+
+    let (booted, current_packed) = {
+        let current = state();
+        (current.booted, current.packed)
+    };
+    if !booted || packed != current_packed {
+        reset(packed);
+        return 1;
+    }
+
+    let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0) };
+    if now < state().next_at {
+        return 0;
+    }
+
+    let step = state().step;
+    if step < STEP_COUNT {
+        match step {
+            0 => step_banner(),
+            1 => step_glyphs(),
+            2 => step_frame(),
+            3 => step_scroll(),
+            _ => step_prompt(),
+        }
+        let current = state();
+        current.step += 1;
+        current.next_at = now + if current.step < STEP_COUNT { STEP_MS } else { BLINK_MS };
+    } else {
+        let current = state();
+        current.cursor = !current.cursor;
+        let (row, column, cursor) = (current.prompt_row, current.prompt_column, current.cursor);
+        put(
+            column,
+            row,
+            if cursor { BLOCK } else { 0x20 },
+            if cursor { ATTR_CURSOR } else { ATTR_PROMPT },
+        );
+        state().next_at = now + BLINK_MS;
+    }
+
+    present();
+    1
 }

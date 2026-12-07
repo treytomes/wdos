@@ -76,8 +76,9 @@ The atlas image is generated rather than committed, so build it before serving t
 site; CI runs the same site step and publishes `dist/` to Pages, so
 <https://treytomes.github.io/wdos/> is the console itself. `public/app.js` is the
 browser entry point: it loads the atlas and the committed kernel module, boots
-the compiled kernel into the CP437 console through `src/os/wasm.js`, and repaints
-it — boot output and all — when the page size changes.
+the compiled kernel into the CP437 console through `src/os/wasm.js`, and ticks the
+machine once per animation frame, so the kernel paints its text plane — banner,
+glyph rows, a frame, a scroll and a prompt — at a pace you can watch.
 <https://treytomes.github.io/wdos/demo.html> shows each display type on its own,
 and all of them together, with a toolbar (or keys 1-6), and links back to the
 console.

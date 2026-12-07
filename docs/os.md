@@ -54,7 +54,7 @@ Every accessor is bounds-checked by `DataView`, so a bad address raises a
 kernel's arithmetic. Stage 1 has no allocator: the kernel owns the whole image and
 lays its data segment out itself, exactly as a `no_std` WASM kernel will.
 
-## The syscall ABI, version 1
+## The syscall ABI, version 2
 
 `host.syscall(number, first, second)` — integers in, integers out. A compiled
 kernel imports this one function; extra arguments are simply ignored, so an
@@ -66,77 +66,91 @@ import signature with three operands stays valid.
 | 1 | `write` | `address`, `length` | the number of bytes printed |
 | 2 | `timeMs` | — | whole milliseconds since boot |
 | 3 | `clear` | — | `0` |
+| 4 | `consoleSize` | — | columns in the low 16 bits, rows in the high |
+| 5 | `present` | `chars`, `attrs` | `0` |
 
 - `write` reads `length` UTF-8 bytes from `address` and appends them to the
   console. The text layer folds anything outside its CP437 code page to `?` on its
   own, so the ABI does not care what the console can draw.
 - `timeMs` comes from an injected clock, so the pacing checks drive time instead
   of waiting for it.
+- `consoleSize` and `present` are the core's first pair: the kernel asks how many
+  cells it has, paints a characters plane and an attributes plane in its own
+  memory, and hands over the two addresses. `src/core/screen.js` copies the grid
+  into the text layer, one CGA attribute byte per cell.
 - An unknown number is a `RangeError`, never a silent no-op: a kernel compiled
   against a newer ABI should find out immediately.
 
 `ABI_VERSION` is exported from `src/os/abi.js` and reported in the kernel banner.
-The loader compares it against the kernel's build-time constant before booting.
+The loader accepts a kernel built against an ABI no newer than the host's, so an
+older module keeps booting while a module built against a newer ABI is refused
+before anything runs.
 
-## Why the kernel is still JavaScript
+## The kernel that ships, and its reference
 
-Stage 1 ships the kernel as a plain ES module (`src/os/kernel.js`) on purpose. The
-ABI is the part that is expensive to change once a compiler is in the loop, so it
-is settled and covered first. The stage-1 kernel already behaves like the WASM
-one: it owns its memory, stages a data segment, and prints the banner through
-syscall 1.
+Stage 1 settled the ABI with the kernel as a plain ES module (`src/os/kernel.js`),
+and that module is still the reference: it owns its memory, stages a data
+segment, and prints the banner through syscall 1.
 
-The compiled kernel in the next section is that replacement, and nothing in
-`Machine` or `Host` changed for it: the loader binds the module's `syscall`
-import to `Host#syscall` and adopts the memory the module exports.
+What ships is the program in `src/core/sanity.js`, compiled: the kernel asks the
+host for the grid, paints a characters plane and an attributes plane in its own
+memory, and presents them one step per tick. The JavaScript file is the same
+program, and a pace runs both side by side and compares every cell and colour,
+step for step — the cheapest proof that a compiler did not change the behaviour.
 
-## The same kernel, compiled
+## The same program, compiled
 
-`kernel/` is that stage-1 kernel in Rust: `#![no_std]`, no dependency beyond
-`core`, and a module of about a kilobyte for `wasm32-unknown-unknown`. It imports
-one function, `syscall`, and exports `memory`, `abi_version`, `boot` and `tick`;
-its banner is the same text the JS kernel prints. `npm run wasm` builds it and
-writes `assets/wasm/wdos-kernel.wasm`, which is committed, so a checkout and CI
-need no Rust toolchain. Building it needs `cargo` and the target
-(`rustup target add wasm32-unknown-unknown`). The committed module is what ships
-and what the paces boot, so the deployed site and the checks see the same bytes.
+`kernel/` is that program in Rust: `#![no_std]`, no dependency beyond `core`, and
+a module of about four kilobytes for `wasm32-unknown-unknown`. It imports one
+function, `syscall`, and exports `memory`, `abi_version`, `boot` and `tick`.
+`npm run wasm` builds it and writes `assets/wasm/wdos-kernel.wasm`, which is
+committed, so a checkout and CI need no Rust toolchain. Building it needs `cargo`
+and the target (`rustup target add wasm32-unknown-unknown`). The committed module
+is what ships and what the paces boot, so the deployed site and the checks see
+the same bytes.
 
 `src/os/wasm.js` is the loader the ABI always promised. It instantiates the
 module with `Host#syscall` bound as the import, refuses a module built against a
-different `ABI_VERSION` before anything boots, and hands the machine the module's
+newer `ABI_VERSION` before anything boots, and hands the machine the module's
 own memory, so `write` reads the bytes the kernel staged:
 
 ```js
 const { kernel, memory } = loadWasmKernel(bytes);
-const machine = createMachine({ terminal, memory, kernel });
+const machine = createMachine({ terminal, memory, kernel, screen });
 machine.boot();
 ```
 
-The machine does not care which of the two kernels it is running: `boot` and
-`tick` are the same two entry points, reached through the same numbered syscalls.
+The machine does not care which kernel it is running: `boot` and `tick` are the
+same two entry points, reached through the same numbered syscalls.
 
 `public/app.js` boots the deployed console this way: it fetches the committed
-module, and hands `createConsole` the kernel and memory the loader returned. The
-offline shell precaches both, so the console boots the compiled kernel with no
-network at all.
+module, hands `createConsole` the kernel and memory the loader returned, and
+calls `tick()` once per animation frame. `createConsole` puts a `TextScreen`
+behind the machine, so the kernel's plane is the console; the offline shell
+precaches the module and the loader, so all of it works with no network at all.
 
 ## Verification
 
-`npm run paces` runs `tools/paces-os.mjs` last. It covers:
+`npm run paces` runs `tools/paces-os.mjs` last. It covers the ABI, the planes,
+the clock, and both kernels:
 
 - byte and 32-bit word accessors with the little-endian layout, byte runs, and
   that `readBytes` copies rather than exposing the image;
 - growth keeping old bytes and zeroing new pages, and out-of-bounds access
   raising `RangeError` instead of returning `undefined`;
 - UTF-8 staging and decoding, including multi-byte characters;
-- a boot that clears the console and prints the banner, memory size and all, in
-  the text layer's own cells;
-- the page console (`src/os/console.js`) booting the kernel, painting its banner
-  inside the frame, and repainting the same boot at a new page size;
-- the compiled Rust kernel booting through the loader on the same ABI: its banner
-  in the text layer, the memory it reports matching the module memory the host
-  adopted, a tick reaching it through the `syscall` import, and the loader
-  refusing a module without the ABI's exports;
+- a boot of the reference kernel that clears the console and prints the banner,
+  memory size and all, in the text layer's own cells;
+- `consoleSize` packing the grid, and `present` copying both planes into cells
+  and attributes, refusing a plane outside memory;
+- the page console (`src/os/console.js`) booting a painting kernel, presenting its
+  plane, and laying the plane out again for a new grid after a resize;
+- the sanity kernel's five steps, on a fake clock: a tick before the deadline
+  paints nothing, each tick after it paints one step, and the prompt blinks;
+- the compiled Rust kernel booting through the loader on the same ABI, painting
+  the same screen as the JavaScript program step for step, a tick reaching it
+  through the `syscall` import, and the loader refusing a module without the
+  ABI's exports;
 - `write` printing exactly the bytes it was given and reporting the byte count;
 - `timeMs` counting from boot with a controlled clock;
 - `clear` blanking the console;
@@ -146,5 +160,7 @@ network at all.
 
 ## Next
 
-The emulator core behind the kernel: the console itself now boots the compiled
-module.
+The input syscall: `read_line`, served by the text layer's line editor, so the
+prompt the sanity kernel leaves on screen can be typed at. [core.md](core.md) is
+the design note for the core this stage built, and for the timer signal the input
+stage inherits.

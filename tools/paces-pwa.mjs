@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 
 import { access, readFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { iconFiles } from './make-icons.mjs';
@@ -93,7 +93,9 @@ await check('page / the console boots the compiled kernel', async () => {
     /createConsole\(\{ text, memory, kernel \}\)/,
     'and hands the console the kernel and memory the loader returned',
   );
-  assert.match(script, /\.paint\(screen\.page\)/, 'painting follows the page size');
+  assert.match(script, /wdos\.tick\(\)/, 'a frame loop ticks the machine');
+  assert.match(script, /requestAnimationFrame\(frame\)/, 'on the page\'s own frame loop');
+  assert.match(script, /onResize\(title\)/, 'and the tab title follows the grid');
 });
 
 await check('page / the console registers the offline shell', async () => {
@@ -101,6 +103,35 @@ await check('page / the console registers the offline shell', async () => {
   assert.match(script, /navigator\.serviceWorker\.register\('sw\.js'/, 'sw.js is registered');
   assert.match(script, /isSecureContext/, 'registration is limited to secure origins');
   assert.match(script, /\.catch\(/, 'a failed registration does not crash the console');
+});
+
+await check('page / every module the page imports is precached', async () => {
+  const shell = await read('public/sw.js');
+  const precached = new Set([...shell.matchAll(/'(\.[^']+)'/gu)].map((match) => match[1]));
+
+  // Walk the page's module graph from `app.js` through its relative imports.
+  // A module the page loads but the shell never precached is only fetched on a
+  // first visit, so it is missing exactly when the network is.
+  const seen = new Set();
+  const queue = ['./app.js'];
+  while (queue.length > 0) {
+    const module = /** @type {string} */ (queue.pop());
+    if (seen.has(module)) continue;
+    seen.add(module);
+
+    // The entry point lives in `public/`; the modules it imports are the
+    // repository's own `src/`, which the site build copies beside it.
+    const source = await read(module === './app.js' ? 'public/app.js' : module.slice(2));
+    for (const match of source.matchAll(/from\s+'(\.[^']+)'/gu)) {
+      const specifier = match[1];
+      if (specifier === undefined) continue;
+      const resolved = normalize(join(dirname(module), specifier)).replace(/^\.\//u, '');
+      if (resolved.endsWith('.js')) queue.push(`./${resolved}`);
+    }
+  }
+
+  const missing = [...seen].filter((module) => !precached.has(module));
+  assert.deepEqual(missing, [], 'the shell precaches every module the page loads');
 });
 
 /* ------------------------------------------------------------ the manifest */

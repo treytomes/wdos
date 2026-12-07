@@ -340,10 +340,9 @@ compiler is involved.
 - [x] Boot path covered by `npm run paces` (`tools/paces-os.mjs`): memory access and
       growth, out-of-bounds rejection, UTF-8 staging, the banner on the text layer,
       exit and post-exit refusal, the clock, and machine isolation.
-- [x] The deployed console boots the kernel: `public/app.js` builds the console in
-      `src/os/console.js`, which boots the machine once, keeps its boot output in the
-      console's own buffer and paints it inside the frame; a resize repaints the boot
-      rather than booting a second machine.
+- [x] The deployed console booted the kernel: `src/os/console.js` kept the boot output
+      in its own buffer and painted it inside a frame. Superseded by the plane console
+      below, which presents what the kernel draws instead of a captured boot.
 - [x] The same kernel in Rust (`kernel/`): `#![no_std]`, one `syscall` import and
       `memory`/`abi_version`/`boot`/`tick` exports, built by `npm run wasm` to the
       committed `assets/wasm/wdos-kernel.wasm`; `src/os/wasm.js` instantiates it
@@ -355,10 +354,38 @@ compiler is involved.
       offline shell precaches the module and the loader, `tools/paces-os.mjs` boots
       the console on it, and `tools/paces-pwa.mjs` checks the page wiring.
 
-Next: the emulator core behind the kernel.
+### The emulator core behind the kernel
+
+- [x] Design note (`docs/core.md`): how the core attaches to the machine's memory, the
+      host and the ABI, and why the timer is a clock the kernel reads rather than a
+      sleep it waits on.
+- [x] ABI v2: `consoleSize` returns the grid, and the kernel paints a characters plane
+      and an attributes plane in its own memory and hands `present` the two addresses,
+      so per-cell colour costs no syscall per cell. Attributes are VGA bytes: foreground
+      in the low nibble, background in the high, sixteen CGA colours.
+- [x] `src/core/screen.js` presents the planes into the text layer; a machine without a
+      screen refuses both calls, and a plane outside memory is a `RangeError`.
+- [x] The sanity kernel, one step per 200 ms tick, ending at a prompt with a blinking
+      cursor: blue banner bar, glyph rows, a double-line frame, a scroll done by moving
+      cells, `sanity: ok` and `C:\>`. In JavaScript (`src/core/sanity.js`) and Rust
+      (`kernel/src/lib.rs`), with a pace that compares the two screens cell by cell on
+      a short grid and a tall one.
+- [x] The page console presents the plane: `src/os/console.js` boots the compiled kernel
+      with a `TextScreen` and exposes one `tick()`, which `public/app.js` calls once per
+      animation frame. A resize makes the kernel lay the plane out again and replay.
+- [x] `os core`, `os console` and `os wasm` paces: the grid packing, plane bounds, the
+      clock gate, each step's cells and colours, the prompt and its blink, the restart
+      on resize in both kernels, and the loader accepting an older ABI while refusing a
+      newer one.
+- [x] The offline shell precaches `src/core/screen.js`, and a pace walks the page's
+      module graph so a module the page imports can never be left out of the precache
+      again.
+
+Next: the input syscall — `read_line`, served by the text layer's line editor — so the
+prompt can be typed at.
 
 ## Out of scope for now
 
-Sound, keyboard/mouse/gamepad input beyond text input, and disk images. The emulator
-core is the next milestone; the display layer and the stage-1 boot path are covered
-by `npm run paces`.
+Sound, keyboard/mouse/gamepad input beyond text input, and disk images. The input
+syscall, the shell and the filesystem come next; the display layer, the boot path and
+the core's first device are covered by `npm run paces`.

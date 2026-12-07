@@ -14,6 +14,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 import { TextDisplay } from '../src/display/index.js';
+import { color } from '../src/display/color.js';
+import { SANITY, SANITY_KERNEL } from '../src/core/sanity.js';
+import { TextScreen } from '../src/core/screen.js';
 import {
   Host,
   Machine,
@@ -22,6 +25,7 @@ import {
   createMachine,
   loadWasmKernel,
 } from '../src/os/index.js';
+import { supportsAbi } from '../src/os/wasm.js';
 import { createConsole } from '../src/os/console.js';
 import { ATLAS, check, group, pageOf, report } from './paces-fixtures.mjs';
 
@@ -156,7 +160,7 @@ await check('boot clears the console and prints the kernel banner', () => {
 
   assert.equal(machine.status, 'running');
   assert.equal(machine.exitCode, null);
-  assert.equal(readRow(text, 0), 'wdos kernel 0.1.0 (abi 1)');
+  assert.equal(readRow(text, 0), 'wdos kernel 0.1.0 (abi 2)');
   assert.equal(readRow(text, 1), 'memory: 16 pages, 64 KiB');
   assert.equal(readRow(text, 2), 'console: text layer, CP437');
   assert.equal(readRow(text, 3), 'ready.');
@@ -190,58 +194,53 @@ function readRows(text) {
   return Array.from({ length: text.rows }, (_, row) => readRow(text, row));
 }
 
-await check('the page console paints the kernel banner inside its frame', () => {
+/**
+ * A laid-out console and the screen adapter the page console presents through.
+ *
+ * @returns {{ text: TextDisplay, screen: TextScreen }} the pair a core machine needs
+ */
+function makeScreen() {
   const text = makeConsole();
-  const wdos = createConsole({ text });
-  wdos.paint(pageOf(640, 240));
+  return { text, screen: new TextScreen({ text }) };
+}
+
+await check('the page console boots the kernel it is given and presents its plane', () => {
+  let clock = 0;
+  const text = makeConsole();
+  const wdos = createConsole({ text, kernel: SANITY_KERNEL, now: () => clock });
 
   assert.equal(wdos.machine.status, 'running', 'the console boots the machine');
+  assert.equal(readRow(text, 0), '', 'boot presents an empty plane');
 
-  const rows = readRows(text);
-  const bannerRow = rows.findIndex((line) => line.includes('wdos kernel 0.1.0 (abi 1)'));
-  assert.ok(bannerRow > 0, 'the banner sits inside the frame, not over its border');
-  assert.ok(rows[bannerRow + 1]?.includes('memory: 16 pages, 64 KiB'), 'the memory line follows');
-  assert.ok(rows[bannerRow + 3]?.includes('ready.'), 'and the boot ends where the kernel says it does');
-  assert.equal(
-    rows[bannerRow + 4]?.slice(1, -1).trim(),
-    '',
-    'nothing follows it: the frame holds exactly the boot',
-  );
-
-  // The frame is drawn in CP437, so its corners read back as 0xC9/0xBB and 0xC8/0xBC.
-  const corner = (/** @type {number} */ code) => String.fromCharCode(code);
-  assert.ok(
-    rows[0]?.startsWith(corner(0xc9)) && rows[0]?.endsWith(corner(0xbb)),
-    'the top border frames it',
-  );
-  assert.ok(
-    rows[text.rows - 1]?.startsWith(corner(0xc8)) && rows[text.rows - 1]?.endsWith(corner(0xbc)),
-    'and so does the bottom border',
-  );
+  clock = SANITY.stepMs;
+  wdos.tick();
+  assert.equal(readRow(text, 0), `wdos sanity ${SANITY.version} (abi ${SANITY.abi})`);
+  assert.equal(readRow(text, 1), 'grid: 80 x 20 cells');
+  assert.deepEqual(text.getCellColor(0, 0), { fg: color.white, bg: color.blue });
 });
 
-await check('a resize repaints the frame with the same boot', () => {
+await check('a resize lays the plane out again for the new grid', () => {
+  let clock = 0;
   const text = makeConsole();
-  const wdos = createConsole({ text });
-  wdos.paint(pageOf(640, 240));
+  const wdos = createConsole({ text, kernel: SANITY_KERNEL, now: () => clock });
 
-  const page = pageOf(900, 320);
-  text.layout(page);
-  wdos.paint(page);
+  clock = SANITY.stepMs;
+  wdos.tick();
+  assert.equal(readRow(text, 0), `wdos sanity ${SANITY.version} (abi ${SANITY.abi})`);
 
-  const rows = readRows(text);
+  text.layout(pageOf(900, 320));
   assert.equal(text.cols, 112);
   assert.equal(text.rows, 26);
-  assert.ok(
-    rows.some((line) => line.includes('112 x 26 cells, page 900 x 320 px')),
-    'the status line follows the new page',
-  );
-  assert.ok(
-    rows.some((line) => line.includes('wdos kernel 0.1.0 (abi 1)')),
-    'the boot survives the repaint',
-  );
-  assert.equal(wdos.machine.status, 'running', 'and the repaint boots no second machine');
-  assert.equal(wdos.machine.ticks, 0);
+
+  clock += SANITY.stepMs;
+  wdos.tick();
+  assert.equal(readRow(text, 0), '', 'the run restarts instead of painting a stale plane');
+
+  clock += SANITY.stepMs;
+  wdos.tick();
+  assert.equal(readRow(text, 0), `wdos sanity ${SANITY.version} (abi ${SANITY.abi})`);
+  assert.equal(readRow(text, 1), 'grid: 112 x 26 cells', 'the new grid is the one it paints');
+  assert.equal(wdos.machine.status, 'running', 'a resize boots no second machine');
 });
 
 /* -------------------------------------------------------------------- wasm */
@@ -251,30 +250,34 @@ group('os wasm');
 /** The module the site ships, built from `kernel/` by `npm run wasm`. */
 const KERNEL_WASM = await readFile(new URL('../assets/wasm/wdos-kernel.wasm', import.meta.url));
 
-await check('the compiled kernel boots on the ABI the JS kernel speaks', () => {
-  const text = makeConsole();
+await check('the compiled kernel boots and presents an empty plane', () => {
+  const { text, screen } = makeScreen();
   const { kernel, memory } = loadWasmKernel(KERNEL_WASM);
-  const machine = new Machine({ terminal: text, memory, kernel });
+  const machine = new Machine({ terminal: text, memory, kernel, screen });
 
   machine.boot();
 
   assert.equal(machine.status, 'running');
-  assert.equal(readRow(text, 0), 'wdos kernel 0.1.0 (abi 1)');
-  assert.equal(readRow(text, 2), 'console: text layer, CP437');
-  assert.equal(readRow(text, 3), 'ready.');
-  assert.equal(readRow(text, 4), '');
+  assert.equal(readRow(text, 0), '', 'the screen is blank until the first step is due');
+  assert.equal(machine.ticks, 0);
 });
 
-await check('the banner counts the memory the module actually brought', () => {
-  const text = makeConsole();
+await check('the compiled kernel paints from the memory the module brought', () => {
+  let clock = 0;
+  const { text, screen } = makeScreen();
   const { kernel, memory } = loadWasmKernel(KERNEL_WASM);
-  const machine = new Machine({ terminal: text, memory, kernel });
+  const machine = new Machine({ terminal: text, memory, kernel, screen, now: () => clock });
   machine.boot();
 
-  assert.equal(
-    readRow(text, 1),
-    `memory: ${memory.pages} pages, ${Math.round(memory.byteLength / 1024)} KiB`,
-    "the host reads the kernel's own memory, not a separate image",
+  clock = SANITY.stepMs;
+  machine.tick();
+
+  assert.equal(readRow(text, 0), `wdos sanity ${SANITY.version} (abi ${SANITY.abi})`);
+  assert.equal(readRow(text, 1), 'grid: 80 x 20 cells');
+  assert.deepEqual(
+    text.getCellColor(0, 0),
+    { fg: color.white, bg: color.blue },
+    'an attribute byte from the module reached the cell',
   );
   assert.equal(memory.byteLength % WASM_PAGE, 0, 'a module memory grows in WebAssembly pages');
 });
@@ -291,9 +294,9 @@ await check('an adopted memory grows in module pages and keeps what was written'
 });
 
 await check('a tick reaches the kernel through the syscall import', () => {
-  const text = makeConsole();
+  const { text, screen } = makeScreen();
   const { kernel, memory } = loadWasmKernel(KERNEL_WASM);
-  const machine = new Machine({ terminal: text, memory, kernel });
+  const machine = new Machine({ terminal: text, memory, kernel, screen });
   machine.boot();
 
   const elapsed = kernel.tick(machine.host);
@@ -302,32 +305,137 @@ await check('a tick reaches the kernel through the syscall import', () => {
   assert.equal(machine.tick().ticks, 1);
 });
 
-await check('the page console boots the compiled kernel it is handed', () => {
+await check('the page console boots the compiled module and presents its plane', () => {
+  let clock = 0;
   const text = makeConsole();
   const loaded = loadWasmKernel(KERNEL_WASM);
-  const wdos = createConsole({ text, memory: loaded.memory, kernel: loaded.kernel });
-  wdos.paint(pageOf(640, 240));
+  const wdos = createConsole({
+    text,
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+    now: () => clock,
+  });
 
   assert.equal(wdos.machine.kernel, loaded.kernel, 'the console boots the kernel it was given');
   assert.equal(
     wdos.machine.memory,
     loaded.memory,
-    "and runs on the memory the module owns, the path public/app.js takes",
+    'and runs on the memory the module owns, the path public/app.js takes',
   );
 
+  clock = SANITY.stepMs;
+  wdos.tick();
+
   const rows = readRows(text);
-  const bannerRow = rows.findIndex((line) => line.includes('wdos kernel 0.1.0 (abi 1)'));
-  assert.ok(bannerRow > 0, 'the compiled kernel\'s banner sits inside the frame');
-  assert.ok(
-    rows[bannerRow + 1]?.includes(`memory: ${loaded.memory.pages} pages`),
-    'the status line counts the module memory the host adopted',
-  );
-  assert.ok(rows[bannerRow + 3]?.includes('ready.'), 'and the boot ends where the kernel says it does');
-  assert.equal(
-    rows[bannerRow + 4]?.slice(1, -1).trim(),
-    '',
-    'nothing follows it: the frame holds exactly the boot',
-  );
+  assert.ok(rows[0]?.startsWith('wdos sanity'), 'the compiled kernel painted the first step');
+  assert.equal(rows[1], 'grid: 80 x 20 cells');
+  assert.deepEqual(text.getCellColor(0, 0), { fg: color.white, bg: color.blue });
+});
+
+await check('the compiled kernel lays its plane out again after a resize', () => {
+  let clock = 0;
+  const text = makeConsole();
+  const loaded = loadWasmKernel(KERNEL_WASM);
+  const wdos = createConsole({ text, memory: loaded.memory, kernel: loaded.kernel, now: () => clock });
+
+  clock = SANITY.stepMs;
+  wdos.tick();
+
+  text.layout(pageOf(900, 320));
+  clock += SANITY.stepMs;
+  wdos.tick();
+  assert.equal(readRow(text, 0), '', 'the grid change restarts the run instead of stretching it');
+
+  clock += SANITY.stepMs;
+  wdos.tick();
+  assert.equal(readRow(text, 1), 'grid: 112 x 26 cells', 'and the new grid is the one it paints');
+});
+
+await check('the two kernels paint the same screen, step for step', () => {
+  const jsClock = { at: 0 };
+  const compiledClock = { at: 0 };
+  const jsText = makeConsole();
+  const compiledText = makeConsole();
+  const js = createConsole({ text: jsText, kernel: SANITY_KERNEL, now: () => jsClock.at });
+  const loaded = loadWasmKernel(KERNEL_WASM);
+  const compiled = createConsole({
+    text: compiledText,
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+    now: () => compiledClock.at,
+  });
+
+  /** Rows whose colours are compared: the banner, the frame's top edge and the prompt. */
+  const colourRows = [0, 4, 19];
+
+  for (let step = 1; step <= 5; step += 1) {
+    jsClock.at = step * SANITY.stepMs;
+    compiledClock.at = jsClock.at;
+    js.tick();
+    compiled.tick();
+
+    for (let row = 0; row < jsText.rows; row += 1) {
+      assert.equal(
+        readRow(compiledText, row),
+        readRow(jsText, row),
+        `row ${row} matches after step ${step}`,
+      );
+    }
+    for (const row of colourRows) {
+      for (let column = 0; column < jsText.cols; column += 1) {
+        assert.deepEqual(
+          compiledText.getCellColor(column, row),
+          jsText.getCellColor(column, row),
+          `the colour at ${column},${row} matches after step ${step}`,
+        );
+      }
+    }
+  }
+
+  assert.ok(readRow(compiledText, 19).startsWith('C:\\>'), 'both end at the prompt');
+  assert.equal(compiled.machine.status, 'running', 'a prompt is a machine waiting, not a halt');
+});
+
+await check('the two kernels still match on a tall grid, three-digit line numbers and all', () => {
+  const page = pageOf(640, 2160);
+  const jsClock = { at: 0 };
+  const compiledClock = { at: 0 };
+  const jsText = makeConsole();
+  const compiledText = makeConsole();
+  jsText.layout(page);
+  compiledText.layout(page);
+  assert.equal(jsText.rows, 180, 'a tall page lays out 180 rows');
+
+  const js = createConsole({ text: jsText, kernel: SANITY_KERNEL, now: () => jsClock.at });
+  const loaded = loadWasmKernel(KERNEL_WASM);
+  const compiled = createConsole({
+    text: compiledText,
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+    now: () => compiledClock.at,
+  });
+
+  for (let step = 1; step <= 4; step += 1) {
+    jsClock.at = step * SANITY.stepMs;
+    compiledClock.at = jsClock.at;
+    js.tick();
+    compiled.tick();
+  }
+
+  for (let row = 0; row < jsText.rows; row += 1) {
+    assert.equal(
+      readRow(compiledText, row),
+      readRow(jsText, row),
+      `row ${row} matches on the tall grid`,
+    );
+  }
+  assert.ok(readRow(compiledText, 177).includes('line 174'), 'the scrolled line number is three digits');
+});
+
+await check('the loader accepts an older ABI and refuses a newer one', () => {
+  assert.equal(supportsAbi(1), true, 'a stage-1 module still boots on this host');
+  assert.equal(supportsAbi(2), true, 'and a module built for the current ABI does');
+  assert.equal(supportsAbi(3), false, 'a newer module is refused before it boots');
 });
 
 await check('the loader refuses a module without the ABI exports', () => {
@@ -425,6 +533,158 @@ await check('machines do not share memory', () => {
   first.memory.writeU32(0x300, 7);
   assert.equal(second.memory.readU32(0x300), 0, 'each machine has its own image');
   assert.notEqual(first.memory, second.memory);
+});
+
+/* -------------------------------------------------------------------- core */
+
+group('os core');
+
+/**
+ * A sanity machine on a hand-set clock.
+ *
+ * @returns {{ text: TextDisplay, machine: Machine, clock: { at: number } }} the machine and its clock
+ */
+function makeSanity() {
+  const { text, screen } = makeScreen();
+  const clock = { at: 0 };
+  const machine = new Machine({ terminal: text, screen, kernel: SANITY_KERNEL, now: () => clock.at });
+  machine.boot();
+  return { text, machine, clock };
+}
+
+/**
+ * Release `count` steps: the clock reaches each deadline, then the driver ticks.
+ *
+ * @param {Machine} machine the sanity machine
+ * @param {{ at: number }} clock its clock
+ * @param {number} count how many steps to release
+ */
+function release(machine, clock, count) {
+  for (let index = 1; index <= count; index += 1) {
+    clock.at = index * SANITY.stepMs;
+    machine.tick();
+  }
+}
+
+await check('consoleSize packs columns low and rows high', () => {
+  const { text, screen } = makeScreen();
+  const host = new Host({ memory: new Memory(), terminal: text, screen });
+
+  const packed = host.syscall(SYSCALL.consoleSize);
+  assert.equal(packed & 0xffff, 80, 'the columns are the low half');
+  assert.equal(packed >>> 16, 20, 'the rows are the high half');
+});
+
+await check('present copies both planes into cells and attributes', () => {
+  const { text, screen } = makeScreen();
+  const memory = new Memory();
+  const host = new Host({ memory, terminal: text, screen });
+  const chars = 0x1000;
+  const attrs = chars + 80 * 20;
+
+  memory.writeU8(chars, 0x41);
+  memory.writeU8(attrs, 0x4e);
+  assert.equal(host.syscall(SYSCALL.present, chars, attrs), 0);
+
+  assert.equal(text.cell(0, 0), 'A', 'the character plane reached the cell');
+  assert.deepEqual(
+    text.getCellColor(0, 0),
+    { fg: color.yellow, bg: color.red },
+    'low nibble foreground, high nibble background',
+  );
+});
+
+await check('present refuses a plane outside memory', () => {
+  const { text, screen } = makeScreen();
+  const host = new Host({ memory: new Memory(), terminal: text, screen });
+  assert.throws(() => host.syscall(SYSCALL.present, 0x100000, 0x100000), RangeError);
+});
+
+await check('a machine without a screen refuses the screen calls', () => {
+  const host = new Host({ memory: new Memory(), terminal: makeRecorder().terminal });
+  assert.throws(() => host.syscall(SYSCALL.consoleSize), /needs a machine with a screen/u);
+  assert.throws(() => host.syscall(SYSCALL.present, 0, 0), /needs a machine with a screen/u);
+});
+
+await check('the sanity kernel waits for the clock, then paints one step a tick', () => {
+  const { text, machine, clock } = makeSanity();
+
+  assert.equal(readRow(text, 0), '', 'boot leaves a blank screen');
+  machine.tick();
+  assert.equal(readRow(text, 0), '', 'a tick before the deadline paints nothing');
+
+  release(machine, clock, 1);
+  assert.equal(readRow(text, 0), `wdos sanity ${SANITY.version} (abi ${SANITY.abi})`);
+  assert.equal(readRow(text, 1), 'grid: 80 x 20 cells');
+  assert.deepEqual(
+    text.getCellColor(0, 0),
+    { fg: color.white, bg: color.blue },
+    'the banner is a blue bar with white text',
+  );
+  assert.equal(machine.status, 'running');
+});
+
+await check('the glyphs step paints CP437 codes in yellow', () => {
+  const { text, machine, clock } = makeSanity();
+  release(machine, clock, 2);
+
+  assert.equal(text.cell(0, 2), ' ', 'the run starts with code 0x20, the space');
+  assert.equal(text.cell(1, 2), '!', 'then 0x21');
+  assert.equal(text.cell(33, 2), 'A', '0x41 sits 33 cells along');
+  assert.equal(text.cell(0, 3), String.fromCharCode(0x70), 'and the run wraps onto the next row');
+  assert.equal(text.cell(15, 3), String.fromCharCode(0x7f), 'as far as 0x7F');
+  assert.deepEqual(text.getCellColor(33, 2), { fg: color.yellow, bg: color.black });
+});
+
+await check('the frame step draws a double-line box the width of the grid', () => {
+  const { text, machine, clock } = makeSanity();
+  release(machine, clock, 3);
+
+  assert.equal(text.cell(0, 4), String.fromCharCode(0xc9), 'a top-left corner');
+  assert.equal(text.cell(79, 4), String.fromCharCode(0xbb), 'a top-right corner');
+  assert.equal(text.cell(0, 18), String.fromCharCode(0xc8), 'a bottom-left corner');
+  assert.equal(text.cell(79, 18), String.fromCharCode(0xbc), 'a bottom-right corner');
+  assert.equal(text.cell(40, 18), String.fromCharCode(0xcd), 'an unbroken bottom edge');
+  assert.equal(text.cell(3, 4), 's', 'and its title, inset from the corner');
+  assert.deepEqual(text.getCellColor(0, 4), { fg: color.lightCyan, bg: color.black });
+});
+
+await check('the scroll step shifts the frame contents up one row', () => {
+  const { text, machine, clock } = makeSanity();
+  release(machine, clock, 4);
+
+  assert.ok(readRow(text, 5).includes('line 02'), 'the first line scrolled off the top');
+  assert.ok(readRow(text, 17).includes('line 14'), 'and the new line came in at the bottom');
+  assert.equal(text.cell(0, 5), String.fromCharCode(0xba), 'the frame edge stayed put');
+  assert.equal(text.cell(0, 17), String.fromCharCode(0xba), 'on both scrolled rows');
+});
+
+await check('the sanity kernel ends at a prompt and blinks its cursor', () => {
+  const { text, machine, clock } = makeSanity();
+  release(machine, clock, 5);
+
+  const verdict = readRow(text, 17);
+  assert.ok(
+    verdict.startsWith(`${String.fromCharCode(0xba)} sanity: ok`),
+    'the verdict sits on the last inside row',
+  );
+  assert.ok(!verdict.includes('rolled'), 'and the line it replaced is gone, not half overwritten');
+  assert.equal(readRow(text, 19), `C:\\>${String.fromCharCode(0xdb)}`, 'a prompt with a block cursor');
+  assert.deepEqual(
+    text.getCellColor(4, 19),
+    { fg: color.black, bg: color.lightGray },
+    'the cursor is an inverted cell',
+  );
+
+  clock.at = 5 * SANITY.stepMs + SANITY.blinkMs;
+  machine.tick();
+  assert.equal(readRow(text, 19), 'C:\\>', 'the cursor blinked off');
+  assert.deepEqual(text.getCellColor(4, 19), { fg: color.white, bg: color.black });
+
+  clock.at += SANITY.blinkMs;
+  machine.tick();
+  assert.equal(readRow(text, 19), `C:\\>${String.fromCharCode(0xdb)}`, 'and back on');
+  assert.equal(machine.status, 'running', 'a prompt is a machine waiting, not a halt');
 });
 
 report();

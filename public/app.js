@@ -1,7 +1,7 @@
 /**
  * The browser entry point: load the CP437 atlas and the compiled kernel, start
- * the display system, boot that kernel into the console and paint it to the page
- * size.
+ * the display system, boot the kernel into the console and tick it once a frame
+ * so the machine paints its text plane at a pace a person can watch.
  */
 
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
@@ -36,8 +36,8 @@ function registerOfflineShell() {
 }
 
 /**
- * Fetch the committed kernel and instantiate it against the stage-1 ABI. A
- * module built against another ABI version fails here, before anything boots.
+ * Fetch the committed kernel and instantiate it against the host ABI. A module
+ * built against a newer ABI fails here, before anything boots.
  *
  * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: import('./src/os/memory.js').Memory }>} the kernel image and the memory it owns
  */
@@ -48,9 +48,9 @@ async function loadKernel() {
 }
 
 /**
- * Load the atlas and the kernel, boot the kernel, start the display system and
- * paint the console at the size the page reports, repainting whenever that size
- * changes.
+ * Load the atlas and the kernel, boot the kernel into the console, start the
+ * display system and tick the machine once per animation frame. The kernel
+ * decides when to paint, so the frame loop only supplies the clock.
  *
  * @returns {Promise<void>} Resolves once the console is running.
  */
@@ -60,25 +60,30 @@ async function main() {
   const screen = createDisplaySystem({ atlas });
   const text = screen.text;
 
-  // The compiled kernel boots once; its output stays in the console's buffer, so
-  // a resize reprints the frame and the boot together and never boots a second
-  // machine.
   const { kernel, memory } = await loadKernel();
-  const console_ = createConsole({ text, memory, kernel });
+  const wdos = createConsole({ text, memory, kernel });
 
-  /** Repaint at the current page size and keep the tab title in step. */
-  const repaint = () => {
-    console_.paint(screen.page);
+  /** Keep the tab title in step with the grid the text layer laid out. */
+  const title = () => {
     document.title = `wdos - ${text.cols}x${text.rows}`;
   };
-  screen.page.onResize(repaint);
-  repaint();
+  screen.page.onResize(title);
+  title();
+
+  // One unit of machine time per frame. A tick that paints marks the text layer
+  // dirty, and the display system's own loop renders it.
+  const frame = () => {
+    wdos.tick();
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+
   screen.start();
 
   document.getElementById('boot')?.remove();
 
   // Handy when poking at the console from the browser console.
-  globalThis.wdos = { screen, text, machine: console_.machine, paint: repaint };
+  globalThis.wdos = { screen, text, machine: wdos.machine, tick: () => wdos.tick() };
 }
 
 main().catch(showError);

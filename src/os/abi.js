@@ -9,7 +9,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 1;
+export const ABI_VERSION = 2;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -25,12 +25,16 @@ export const INITIAL_PAGES = 16;
  * - `write(ptr, len)` print `len` UTF-8 bytes from `ptr`; returns the byte count.
  * - `timeMs()`       milliseconds the machine has been booted.
  * - `clear()`        blank the console.
+ * - `consoleSize()`  the grid, columns in the low 16 bits, rows in the high.
+ * - `present(chars, attrs)` copy the kernel's text planes onto the screen.
  */
 export const SYSCALL = Object.freeze({
   exit: 0,
   write: 1,
   timeMs: 2,
   clear: 3,
+  consoleSize: 4,
+  present: 5,
 });
 
 /** The exit code a clean halt reports. */
