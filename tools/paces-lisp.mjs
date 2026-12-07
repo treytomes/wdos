@@ -820,7 +820,7 @@ const ported = WebAssembly.instantiate(readFileSync(new URL('../assets/wasm/wdos
   env: { syscall: () => 0 },
 }).then(
   (/** @type {{ instance: WebAssembly.Instance }} */ { instance }) =>
-    /** @type {{ memory: WebAssembly.Memory, wdos_in: () => number, wdos_out: () => number, wdos_parse: (length: number) => number, wdos_eval: (length: number) => number }} */ (
+    /** @type {{ memory: WebAssembly.Memory, wdos_in: () => number, wdos_out: () => number, wdos_parse: (length: number) => number, wdos_eval: (length: number) => number, wdos_stdout: () => number, wdos_stdout_length: () => number }} */ (
       instance.exports
     ),
 );
@@ -876,21 +876,54 @@ await check('the compiled reader prints the same forms as the JavaScript one', a
 
 /**
  * Evaluate a source string with the compiled evaluator and answer what it
- * printed for each form.
+ * printed and what it wrote for the host.
  *
  * @param {string} source the text to read and evaluate
- * @returns {Promise<string>} the printed values, space-separated, or `error -N`
+ * @returns {Promise<{ printed: string, out: string }>} the printed values and the program's output
  */
-async function portedEval(source) {
+async function portedRun(source) {
   const kernel = await ported;
   const data = new TextEncoder().encode(source);
   const memory = new Uint8Array(kernel.memory.buffer);
   memory.set(data, kernel.wdos_in());
 
   const length = kernel.wdos_eval(data.length);
-  if (length < 0) return `error ${length}`;
-  const at = kernel.wdos_out();
-  return new TextDecoder().decode(memory.subarray(at, at + length));
+  const printed =
+    length < 0
+      ? `error ${length}`
+      : new TextDecoder().decode(memory.subarray(kernel.wdos_out(), kernel.wdos_out() + length));
+
+  const at = kernel.wdos_stdout();
+  const out = new TextDecoder().decode(memory.subarray(at, at + kernel.wdos_stdout_length()));
+  return { printed, out };
+}
+
+/**
+ * Evaluate a source string with the compiled evaluator and answer what it
+ * printed for each form.
+ *
+ * @param {string} source the text to read and evaluate
+ * @returns {Promise<string>} the printed values, space-separated, or `error -N`
+ */
+async function portedEval(source) {
+  return (await portedRun(source)).printed;
+}
+
+/**
+ * Evaluate a source string the way a session does, answering both what it
+ * printed and what it wrote, so the output buffer has something to be compared
+ * with.
+ *
+ * @param {string} source the text to read and evaluate
+ * @returns {{ printed: string, out: string }} the printed values and the program's output
+ */
+function javascriptRun(source) {
+  const env = createBaseEnv();
+  const ctx = createCtx();
+  const printed = read(source)
+    .map((form) => repr(evaluate(form, env, ctx)))
+    .join(' ');
+  return { printed, out: ctx.out.map((line) => `${line}\n`).join('') };
 }
 
 /**
@@ -1067,6 +1100,54 @@ await check('a procedure prints the way the JavaScript printer prints one', asyn
   assert.equal(await portedEval('(define (double n) (* n 2)) double'), '() #<procedure double>');
   assert.equal(javascriptEval('(lambda (x) x)'), '#<procedure lambda>');
   assert.equal(javascriptEval('(define (double n) (* n 2)) double'), '() #<procedure double>');
+});
+
+await check('a failure carries its words, and printing reaches the host', async () => {
+  const failures = [
+    '(guard (e (#t (error-object-message e))) (car (list)))',
+    '(guard (e (#t (error-object-message e))) (cdr (list)))',
+    '(guard (e (#t (error-object-message e))) (car 5))',
+    '(guard (e (#t (error-object-message e))) (undefined-name))',
+    '(guard (e (#t (error-object-message e))) (1 2))',
+    '(guard (e (#t (error-object-message e))) (list-ref (list 1) 4))',
+    '(guard (e (#t (error-object-message e))) (string-ref "hi" 5))',
+    '(guard (e (#t (error-object-message e))) (/ 1 0))',
+    '(guard (e (#t (error-object-message e))) (quotient 1 0))',
+    '(guard (e (#t (error-object-message e))) (car (list 1) (list 2)))',
+    '(guard (e (#t (error-object-message e))) ((lambda (x) x)))',
+    '(guard (e (#t (error-object-message e))) (error "boom"))',
+    '(guard (e (#t (error-object-message e))) (error 1 2))',
+    '(guard (e (#t (error-object-message e))) e)',
+  ];
+
+  for (const program of failures) {
+    const expected = javascriptRun(program);
+    const actual = await portedRun(program);
+    assert.equal(actual.printed, expected.printed, `the words a guard reports for ${JSON.stringify(program)}`);
+    assert.equal(actual.out, expected.out, `nothing printed for ${JSON.stringify(program)}`);
+  }
+
+  const printers = [
+    '(display "hi")',
+    '(write "hi")',
+    '(newline)',
+    '(display 1.5)',
+    '(display "a") (newline) (display "b")',
+    '(write (list 1 "x"))',
+    '(display (list 1 "x"))',
+    '(define (shout x) (display x) (newline) x) (shout 7)',
+  ];
+
+  for (const program of printers) {
+    const expected = javascriptRun(program);
+    const actual = await portedRun(program);
+    assert.equal(actual.out, expected.out, `the output of ${JSON.stringify(program)}`);
+    assert.equal(actual.printed, expected.printed, `the value of ${JSON.stringify(program)}`);
+  }
+
+  // A host reads only this call's output, so a second evaluation starts empty.
+  await portedRun('(display "first")');
+  assert.equal((await portedRun('(display "second")')).out, 'second\n', 'the output buffer is cleared per call');
 });
 
 await check('the compiled evaluator answers errors as codes instead of trapping', async () => {

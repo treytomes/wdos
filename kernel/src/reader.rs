@@ -90,8 +90,18 @@ pub(crate) const EMPTY_SLOT: Slot = Slot {
     tail: 0,
 };
 
+/// Bytes the message of a failure may take: what a `guard` reads back.
+const FAILURE_CAPACITY: usize = 256;
+
+/// Bytes a program's own output may take, which a host reads from the module.
+const STDOUT_CAPACITY: usize = 1024;
+
 static mut INPUT: [u8; INPUT_CAPACITY] = [0; INPUT_CAPACITY];
 static mut OUTPUT: [u8; OUTPUT_CAPACITY] = [0; OUTPUT_CAPACITY];
+static mut FAILURE: [u8; FAILURE_CAPACITY] = [0; FAILURE_CAPACITY];
+static mut STDOUT: [u8; STDOUT_CAPACITY] = [0; STDOUT_CAPACITY];
+static mut STDOUT_LENGTH: usize = 0;
+static mut FAILURE_LENGTH: usize = 0;
 static mut TEXT_BYTES: [u8; TEXT_CAPACITY] = [0; TEXT_CAPACITY];
 static mut SLOTS: [Slot; SLOT_CAPACITY] = [EMPTY_SLOT; SLOT_CAPACITY];
 
@@ -617,15 +627,37 @@ pub(crate) fn real_of(atom: &[u8]) -> Result<Option<f64>, i32> {
     }
 }
 
-/// A cursor over the output buffer.
+/// Which buffer a writer fills.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Target {
+    /// The printed forms a host reads after `wdos_parse` or `wdos_eval`.
+    Forms,
+    /// The message of a failure, which a `guard` reads back.
+    Failure,
+    /// What a program printed, which a host reads separately.
+    Output,
+}
+
+/// A cursor over one of the module's buffers.
 pub(crate) struct Writer {
     at: usize,
+    target: Target,
 }
 
 impl Writer {
-    /// @returns a writer at the start of the output buffer
+    /// @returns a writer at the start of the forms buffer
     pub(crate) fn new() -> Self {
-        Writer { at: 0 }
+        Writer {
+            at: 0,
+            target: Target::Forms,
+        }
+    }
+
+    /// @param target which buffer to fill
+    /// @param at where to start in it
+    /// @returns a writer there
+    pub(crate) fn onto(target: Target, at: usize) -> Self {
+        Writer { at, target }
     }
 
     /// @returns how many bytes have been written
@@ -636,14 +668,39 @@ impl Writer {
     /// @param byte the byte to append
     /// @returns `Ok`, or `ERR_FULL` when the buffer is full
     pub(crate) fn put(&mut self, byte: u8) -> Result<(), i32> {
-        if self.at >= OUTPUT_CAPACITY {
+        let capacity = match self.target {
+            Target::Forms => OUTPUT_CAPACITY,
+            Target::Failure => FAILURE_CAPACITY,
+            Target::Output => STDOUT_CAPACITY,
+        };
+        if self.at >= capacity {
             return Err(ERR_FULL);
         }
+        let at = self.at;
         unsafe {
-            (*addr_of_mut!(OUTPUT))[self.at] = byte;
+            match self.target {
+                Target::Forms => (*addr_of_mut!(OUTPUT))[at] = byte,
+                Target::Failure => (*addr_of_mut!(FAILURE))[at] = byte,
+                Target::Output => (*addr_of_mut!(STDOUT))[at] = byte,
+            }
         }
         self.at += 1;
         Ok(())
+    }
+
+    /// Write a value the way `display` writes it: a string's bytes, a
+    /// character itself, anything else as `repr()` prints it.
+    ///
+    /// @param arena where the value lives
+    /// @param index the value to write
+    /// @returns `Ok`, or an error
+    pub(crate) fn display_value(&mut self, arena: &Arena, index: u32) -> Result<(), i32> {
+        let slot = arena.get(index)?;
+        match slot.tag {
+            TEXT => self.text(arena.bytes_of(slot)?),
+            CHAR => self.put(slot.value as u8),
+            _ => self.value(arena, index),
+        }
     }
 
     /// @param bytes the bytes to append
@@ -802,6 +859,42 @@ impl Writer {
     }
 }
 
+/// @returns where a host reads what a program printed
+pub(crate) fn stdout_base() -> u32 {
+    addr_of_mut!(STDOUT) as u32
+}
+
+/// @returns how many bytes of program output the last call wrote
+pub(crate) fn stdout_length() -> usize {
+    unsafe { *addr_of!(STDOUT_LENGTH) }
+}
+
+/// @param length the new length of the program's output
+pub(crate) fn set_stdout_length(length: usize) {
+    unsafe {
+        *addr_of_mut!(STDOUT_LENGTH) = length;
+    }
+}
+
+/// Forget what the last call printed, so a host reads only this call's output.
+pub(crate) fn clear_stdout() {
+    set_stdout_length(0);
+}
+
+/// @returns the message the last failure left
+pub(crate) fn failure_text() -> &'static [u8] {
+    let length = unsafe { *addr_of!(FAILURE_LENGTH) };
+    let buffer: &'static [u8; FAILURE_CAPACITY] = unsafe { &*addr_of!(FAILURE) };
+    &buffer[..length]
+}
+
+/// @param length how long the last failure's message is
+pub(crate) fn set_failure_length(length: usize) {
+    unsafe {
+        *addr_of_mut!(FAILURE_LENGTH) = length;
+    }
+}
+
 /// The output buffer, as the sink `core::fmt` writes a real into.
 struct Sink<'a> {
     writer: &'a mut Writer,
@@ -851,7 +944,7 @@ pub extern "C" fn wdos_parse(length: u32) -> i32 {
         at: 0,
         length: length as usize,
     };
-    let mut writer = Writer { at: 0 };
+    let mut writer = Writer::new();
 
     match reader.read_all(&mut arena, &mut writer) {
         Ok(()) => writer.at as i32,

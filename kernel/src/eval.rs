@@ -22,10 +22,13 @@
 //!
 //! Loops and recovery: a named `let` is a procedure called where it is made, `do`
 //! repeats test, body and step until the test holds, and `guard` binds an error
-//! object and tries its clauses when its body fails. The kernel's failures are
-//! codes rather than messages, so the object a `guard` binds carries a
-//! placeholder message: the control flow is the prototype's, the text is not there
-//! to carry yet.
+//! object and tries its clauses when its body fails. A failure walks out of the
+//! evaluator as a code, but writes its words into the module's failure buffer
+//! first, so the object a `guard` binds carries the text the prototype reports.
+//!
+//! `display` and `write` append a line to the program's own output buffer, which a
+//! host reads separately from the printed values, and `newline` appends the empty
+//! line they leave between.
 //!
 //! What it does not evaluate yet: macros and the output primitives (`display`,
 //! `write`, `newline`), which need a console. A fold that leaves the finite reals
@@ -46,8 +49,9 @@
 use core::ptr::{addr_of, addr_of_mut};
 
 use crate::reader::{
-    integer_of, real_of, Arena, Reader, Slot, Writer, BOOL, CHAR, CONS, EMPTY_SLOT, ERR_FULL,
-    INPUT_CAPACITY, INT, NIL, REAL, SYMBOL, TEXT,
+    clear_stdout, failure_text, integer_of, real_of, set_failure_length, set_stdout_length,
+    stdout_base, stdout_length, Arena, Reader, Slot, Target, Writer, BOOL, CHAR, CONS, EMPTY_SLOT,
+    ERR_FULL, INPUT_CAPACITY, INT, NIL, REAL, SYMBOL, TEXT,
 };
 
 /// The tag a procedure's slot carries.
@@ -164,6 +168,9 @@ const SYMBOL_TO_STRING: i64 = 50;
 const STRING_FROM_CHARS: i64 = 51;
 const ERROR_RAISE: i64 = 52;
 const ERROR_MESSAGE: i64 = 53;
+const DISPLAY: i64 = 54;
+const WRITE: i64 = 55;
+const NEWLINE: i64 = 56;
 
 /// Bytes a string one call builds may take, so the work fits a stack buffer.
 const STRING_CAPACITY: usize = 128;
@@ -172,7 +179,7 @@ const STRING_CAPACITY: usize = 128;
 const QUASI_CAPACITY: usize = 32;
 
 /// Every primitive the root frame binds: its name and its number.
-const PRIMITIVES: [(&[u8], i64); 53] = [
+const PRIMITIVES: [(&[u8], i64); 56] = [
     (b"+", ADD),
     (b"-", SUBTRACT),
     (b"*", MULTIPLY),
@@ -226,7 +233,118 @@ const PRIMITIVES: [(&[u8], i64); 53] = [
     (b"string", STRING_FROM_CHARS),
     (b"error", ERROR_RAISE),
     (b"error-object-message", ERROR_MESSAGE),
+    (b"display", DISPLAY),
+    (b"write", WRITE),
+    (b"newline", NEWLINE),
 ];
+
+/// What a failure says when nothing better is known: a form the evaluator could
+/// not make sense of.
+const BAD_FORM: &[u8] = b"malformed form";
+
+/// What an integer's own arithmetic says when it runs out of range.
+const OVERFLOW: &[u8] = b"integer overflow";
+
+/// Record a failure's message and answer the code that unwinds with it.
+///
+/// A failure walks out of the evaluator as an `i32` code, which cannot carry
+/// words, and threading a message through every signature would cost every
+/// caller that never fails. So the failure writes its words into the module's
+/// failure buffer and unwinds with the code; a `guard` reads the words back when
+/// it catches, which is the only place they are wanted.
+///
+/// @param message what went wrong, in words a person can act on
+/// @returns the code the caller returns
+fn fail(message: &[u8]) -> i32 {
+    let mut writer = Writer::onto(Target::Failure, 0);
+    let _ = writer.text(message);
+    set_failure_length(writer.at());
+    ERR_EVAL
+}
+
+/// Record a failure's message and the value it is about.
+///
+/// @param prefix what went wrong, with the words it leads with
+/// @param arena where the value lives
+/// @param detail the value to print after the prefix, as `repr()` prints it
+/// @returns the code the caller returns
+fn fail_about(prefix: &[u8], arena: &Arena, detail: u32) -> i32 {
+    let mut writer = Writer::onto(Target::Failure, 0);
+    let _ = writer.text(prefix);
+    let _ = writer.value(arena, detail);
+    set_failure_length(writer.at());
+    ERR_EVAL
+}
+
+/// Record a failure a primitive names itself in.
+///
+/// @param id the primitive's number
+/// @param tail what went wrong, after `name: `
+/// @returns the code the caller returns
+fn named_failure(id: i64, tail: &[u8]) -> i32 {
+    let mut writer = Writer::onto(Target::Failure, 0);
+    let _ = writer.text(primitive_name(id));
+    let _ = writer.text(b": ");
+    let _ = writer.text(tail);
+    set_failure_length(writer.at());
+    ERR_EVAL
+}
+
+/// Record a failure about an index that is not in range.
+///
+/// @param id the primitive's number
+/// @param index the index it was given
+/// @returns the code the caller returns
+fn range_failure(id: i64, index: i64) -> i32 {
+    let mut writer = Writer::onto(Target::Failure, 0);
+    let _ = writer.text(primitive_name(id));
+    let _ = writer.text(b": index ");
+    let _ = writer.integer(index);
+    let _ = writer.text(b" out of range");
+    set_failure_length(writer.at());
+    ERR_EVAL
+}
+
+/// Record the failure of a call whose arguments do not fit its arity, worded the
+/// way the prototype words it.
+///
+/// @param id the primitive's number
+/// @param min fewest arguments it accepts
+/// @param max most arguments it accepts, `u8::MAX` for any
+/// @param got how many it was given
+/// @returns the code the caller returns
+fn arity_failure(id: i64, min: u8, max: u8, got: usize) -> i32 {
+    const ANY: u8 = u8::MAX;
+
+    let mut writer = Writer::onto(Target::Failure, 0);
+    let _ = writer.text(primitive_name(id));
+    let _ = writer.text(b": expected ");
+    let _ = writer.integer(i64::from(min));
+    if max == ANY {
+        let _ = writer.text(b"..n");
+    } else if min != max {
+        let _ = writer.text(b"..");
+        let _ = writer.integer(i64::from(max));
+    }
+    let _ = writer.text(b" arguments, got ");
+    let _ = writer.integer(got as i64);
+    set_failure_length(writer.at());
+    ERR_EVAL
+}
+
+/// @param id a primitive's number
+/// @returns the name it is bound by
+fn primitive_name(id: i64) -> &'static [u8] {
+    let mut at = 0usize;
+    while at < PRIMITIVES.len() {
+        let entry = PRIMITIVES[at];
+        if entry.1 == id {
+            return entry.0;
+        }
+        at += 1;
+    }
+    b"primitive"
+}
 
 /// @returns the frame table, for reading
 fn frames() -> &'static [Frame] {
@@ -271,7 +389,7 @@ impl Machine {
     fn step(&mut self) -> Result<(), i32> {
         self.steps += 1;
         if self.steps > STEP_LIMIT {
-            return Err(ERR_EVAL);
+            return Err(fail(BAD_FORM));
         }
         Ok(())
     }
@@ -312,7 +430,7 @@ impl Machine {
     /// @returns `Ok`, or `ERR_FULL`
     fn define(&mut self, arena: &Arena, frame: u32, name: u32, value: u32) -> Result<(), i32> {
         if frame >= self.used_frames {
-            return Err(ERR_EVAL);
+            return Err(fail(BAD_FORM));
         }
         let head = frames()[frame as usize].head;
         let binding = self.binding(Binding { name, value, next: head })?;
@@ -334,13 +452,13 @@ impl Machine {
         let mut scope = frame;
         while scope != NO_FRAME {
             if scope >= self.used_frames {
-                return Err(ERR_EVAL);
+                return Err(fail(BAD_FORM));
             }
             let mut at = frames()[scope as usize].head;
             while at != NO_FRAME {
                 let binding = at as usize;
                 if binding >= self.used_bindings as usize {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 let bound = bindings()[binding];
                 if arena.bytes_of(arena.get(bound.name)?)? == bytes {
@@ -350,7 +468,7 @@ impl Machine {
             }
             scope = frames()[scope as usize].parent;
         }
-        Err(ERR_EVAL)
+        Err(fail_about(b"unbound variable: ", arena, wanted))
     }
 
     /// Change a name's value where it is bound, as `set!` does.
@@ -367,13 +485,13 @@ impl Machine {
         let mut scope = frame;
         while scope != NO_FRAME {
             if scope >= self.used_frames {
-                return Err(ERR_EVAL);
+                return Err(fail(BAD_FORM));
             }
             let mut at = frames()[scope as usize].head;
             while at != NO_FRAME {
                 let binding = at as usize;
                 if binding >= self.used_bindings as usize {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 if arena.bytes_of(arena.get(bindings()[binding].name)?)? == bytes {
                     bindings_mut()[binding].value = value;
@@ -383,7 +501,7 @@ impl Machine {
             }
             scope = frames()[scope as usize].parent;
         }
-        Err(ERR_EVAL)
+        Err(fail_about(b"set!: unbound variable: ", arena, wanted))
     }
 
     /// Build the root frame: every primitive, bound by name.
@@ -413,7 +531,7 @@ impl Machine {
     /// @returns the value's slot
     fn eval(&mut self, arena: &mut Arena, form: u32, frame: u32, depth: u32) -> Result<u32, i32> {
         if depth > MAX_DEPTH {
-            return Err(ERR_EVAL);
+            return Err(fail(BAD_FORM));
         }
         self.step()?;
 
@@ -473,14 +591,14 @@ impl Machine {
         match name {
             b"quote" => {
                 if items.len() != 2 {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 Ok(items[1])
             }
 
             b"if" => {
                 if items.len() < 3 || items.len() > 4 {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 let test = self.eval(arena, items[1], frame, depth)?;
                 if self.truthy(arena, test)? {
@@ -494,7 +612,7 @@ impl Machine {
 
             b"define" => {
                 if items.len() < 3 {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 let target = arena.get(items[1])?;
                 if target.tag == SYMBOL {
@@ -503,21 +621,21 @@ impl Machine {
                     return arena.nil();
                 }
                 if target.tag != CONS {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
 
                 let mut target_items = [0u32; MAX_FORM];
                 let signature = form_items(arena, items[1], &mut target_items)?;
                 if signature == 0 {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 let proc_name = arena.get(target_items[0])?;
                 if proc_name.tag != SYMBOL {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 for param in &target_items[1..signature] {
                     if arena.get(*param)?.tag != SYMBOL {
-                        return Err(ERR_EVAL);
+                        return Err(fail(BAD_FORM));
                     }
                 }
                 let params_list = list_items(arena, &target_items[1..signature])?;
@@ -536,11 +654,11 @@ impl Machine {
 
             b"set!" => {
                 if items.len() != 3 {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 let target = arena.get(items[1])?;
                 if target.tag != SYMBOL {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 let value = self.eval(arena, items[2], frame, depth)?;
                 self.assign(arena, items[1], value, frame)?;
@@ -549,17 +667,17 @@ impl Machine {
 
             b"lambda" => {
                 if items.len() < 3 {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 let params = arena.get(items[1])?;
                 if params.tag != NIL && params.tag != CONS {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 let mut param_items = [0u32; MAX_FORM];
                 let count = form_items(arena, items[1], &mut param_items)?;
                 for param in &param_items[..count] {
                     if arena.get(*param)?.tag != SYMBOL {
-                        return Err(ERR_EVAL);
+                        return Err(fail(BAD_FORM));
                     }
                 }
                 let params_list = list_items(arena, &param_items[..count])?;
@@ -577,14 +695,14 @@ impl Machine {
 
             b"let" | b"let*" => {
                 if items.len() < 3 {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 let bindings_form = arena.get(items[1])?;
                 if bindings_form.tag == SYMBOL {
                     // Named `let` builds a procedure and calls it, which is how a
                     // loop is written when there is no mutation in reach.
                     if name == b"let*" {
-                        return Err(ERR_EVAL);
+                        return Err(fail(BAD_FORM));
                     }
                     return self.named_let(arena, items, frame, depth);
                 }
@@ -598,24 +716,24 @@ impl Machine {
                         break;
                     }
                     if pair.tag != CONS {
-                        return Err(ERR_EVAL);
+                        return Err(fail(BAD_FORM));
                     }
                     // Each element is one binding, `(name init)`: exactly two.
                     let entry = arena.get(pair.head)?;
                     if entry.tag != CONS {
-                        return Err(ERR_EVAL);
+                        return Err(fail(BAD_FORM));
                     }
                     let key = arena.get(entry.head)?;
                     if key.tag != SYMBOL {
-                        return Err(ERR_EVAL);
+                        return Err(fail(BAD_FORM));
                     }
                     let init = arena.get(entry.tail)?;
                     if init.tag != CONS {
-                        return Err(ERR_EVAL);
+                        return Err(fail(BAD_FORM));
                     }
                     let more = arena.get(init.tail)?;
                     if more.tag != NIL {
-                        return Err(ERR_EVAL);
+                        return Err(fail(BAD_FORM));
                     }
                     let scope = if sequential { inner } else { frame };
                     let value = self.eval(arena, init.head, scope, depth)?;
@@ -651,7 +769,7 @@ impl Machine {
 
             b"when" | b"unless" => {
                 if items.len() < 3 {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 let test = self.eval(arena, items[1], frame, depth)?;
                 let pass = self.truthy(arena, test)?;
@@ -667,7 +785,7 @@ impl Machine {
 
             b"quasiquote" => {
                 if items.len() != 2 {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 self.quasi(arena, items[1], frame, 1, depth)
             }
@@ -677,7 +795,7 @@ impl Machine {
                     let mut parts = [0u32; MAX_FORM];
                     let count = form_items(arena, *clause, &mut parts)?;
                     if count == 0 {
-                        return Err(ERR_EVAL);
+                        return Err(fail(BAD_FORM));
                     }
                     let test = arena.get(parts[0])?;
                     if test.tag == SYMBOL && arena.bytes_of(test)? == b"else" {
@@ -694,7 +812,7 @@ impl Machine {
                 arena.nil()
             }
 
-            _ => Err(ERR_EVAL),
+            _ => Err(fail(BAD_FORM)),
         }
     }
 
@@ -730,7 +848,7 @@ impl Machine {
         depth: u32,
     ) -> Result<u32, i32> {
         if items.len() < 3 {
-            return Err(ERR_EVAL);
+            return Err(fail(BAD_FORM));
         }
 
         let mut names = [0u32; MAX_FORM];
@@ -743,19 +861,19 @@ impl Machine {
                 break;
             }
             if cell.tag != CONS {
-                return Err(ERR_EVAL);
+                return Err(fail(BAD_FORM));
             }
             let entry = arena.get(cell.head)?;
             if entry.tag != CONS {
-                return Err(ERR_EVAL);
+                return Err(fail(BAD_FORM));
             }
             let key = arena.get(entry.head)?;
             if key.tag != SYMBOL {
-                return Err(ERR_EVAL);
+                return Err(fail(BAD_FORM));
             }
             let init = arena.get(entry.tail)?;
             if init.tag != CONS || arena.get(init.tail)?.tag != NIL {
-                return Err(ERR_EVAL);
+                return Err(fail(BAD_FORM));
             }
             if count >= MAX_FORM {
                 return Err(ERR_FULL);
@@ -797,14 +915,14 @@ impl Machine {
         depth: u32,
     ) -> Result<u32, i32> {
         if items.len() < 3 {
-            return Err(ERR_EVAL);
+            return Err(fail(BAD_FORM));
         }
         let specs = arena.get(items[1])?;
         if specs.tag != NIL && specs.tag != CONS {
-            return Err(ERR_EVAL);
+            return Err(fail(BAD_FORM));
         }
         if arena.get(items[2])?.tag != CONS {
-            return Err(ERR_EVAL);
+            return Err(fail(BAD_FORM));
         }
 
         let loop_frame = self.frame(frame)?;
@@ -817,19 +935,19 @@ impl Machine {
                 break;
             }
             if cell.tag != CONS {
-                return Err(ERR_EVAL);
+                return Err(fail(BAD_FORM));
             }
             let spec = arena.get(cell.head)?;
             if spec.tag != CONS {
-                return Err(ERR_EVAL);
+                return Err(fail(BAD_FORM));
             }
             let key = arena.get(spec.head)?;
             if key.tag != SYMBOL {
-                return Err(ERR_EVAL);
+                return Err(fail(BAD_FORM));
             }
             let init = arena.get(spec.tail)?;
             if init.tag != CONS {
-                return Err(ERR_EVAL);
+                return Err(fail(BAD_FORM));
             }
             if count >= MAX_FORM {
                 return Err(ERR_FULL);
@@ -844,7 +962,7 @@ impl Machine {
         let mut test = [0u32; MAX_FORM];
         let test_count = list_into(arena, items[2], &mut test)?;
         if test_count == 0 {
-            return Err(ERR_EVAL);
+            return Err(fail(BAD_FORM));
         }
 
         loop {
@@ -885,9 +1003,8 @@ impl Machine {
     /// to its variable and try its clauses in order. A clause that matches none
     /// raises the original failure again.
     ///
-    /// The kernel's failures are codes, not messages, so the object it binds
-    /// carries a placeholder message: the control flow is the prototype's, the
-    /// text is not there to carry yet.
+    /// The object it binds carries the words the failure wrote into the failure
+    /// buffer, which is what the prototype's message is.
     ///
     /// @param arena where values are built
     /// @param items the form's elements, head included
@@ -902,15 +1019,15 @@ impl Machine {
         depth: u32,
     ) -> Result<u32, i32> {
         if items.len() < 3 {
-            return Err(ERR_EVAL);
+            return Err(fail(BAD_FORM));
         }
         let spec = arena.get(items[1])?;
         if spec.tag != CONS {
-            return Err(ERR_EVAL);
+            return Err(fail(BAD_FORM));
         }
         let variable = arena.get(spec.head)?;
         if variable.tag != SYMBOL {
-            return Err(ERR_EVAL);
+            return Err(fail(BAD_FORM));
         }
 
         let code = match self.body(arena, &items[2..], frame, depth) {
@@ -923,7 +1040,9 @@ impl Machine {
         }
 
         let scope = self.frame(frame)?;
-        let message = arena.text(b"an error", TEXT)?;
+        // The words the failure left, copied before a clause of this guard can
+        // fail and write over them.
+        let message = arena.text(failure_text(), TEXT)?;
         let object = arena.slot(Slot {
             tag: ERROR,
             value: 0,
@@ -939,12 +1058,12 @@ impl Machine {
                 break;
             }
             if cell.tag != CONS {
-                return Err(ERR_EVAL);
+                return Err(fail(BAD_FORM));
             }
             let mut clause = [0u32; MAX_FORM];
             let count = list_into(arena, cell.head, &mut clause)?;
             if count == 0 {
-                return Err(ERR_EVAL);
+                return Err(fail(BAD_FORM));
             }
             if symbol_is(arena, clause[0], b"else")? {
                 return self.body(arena, &clause[1..count], scope, depth);
@@ -959,7 +1078,10 @@ impl Machine {
             }
             cursor = cell.tail;
         }
-        Err(code)
+        // No clause matched: raise the original failure again, with the words
+        // this guard has already copied.
+        let words = arena.get(message)?;
+        Err(fail(arena.bytes_of(words)?))
     }
 
     /// Fill in a quasiquoted template: `unquote`d parts are evaluated, and at one
@@ -980,7 +1102,7 @@ impl Machine {
         eval_depth: u32,
     ) -> Result<u32, i32> {
         if eval_depth > MAX_DEPTH {
-            return Err(ERR_EVAL);
+            return Err(fail(BAD_FORM));
         }
         let slot = arena.get(form)?;
         if slot.tag != CONS {
@@ -1024,7 +1146,7 @@ impl Machine {
                                 used += 1;
                                 cursor = cell.tail;
                             }
-                            _ => return Err(ERR_EVAL),
+                            _ => return Err(fail(BAD_FORM)),
                         }
                     }
                     continue;
@@ -1064,11 +1186,11 @@ impl Machine {
         depth: u32,
     ) -> Result<u32, i32> {
         if depth > MAX_DEPTH {
-            return Err(ERR_EVAL);
+            return Err(fail(BAD_FORM));
         }
         let slot = arena.get(proc)?;
         if slot.tag != PROCEDURE {
-            return Err(ERR_EVAL);
+            return Err(fail_about(b"not a procedure: ", arena, proc));
         }
         if slot.value != 0 {
             return self.primitive(arena, slot.value, args);
@@ -1077,6 +1199,14 @@ impl Machine {
         let mut params = [0u32; MAX_FORM];
         let count = form_items(arena, slot.head, &mut params)?;
         if count != args.len() {
+            let mut writer = Writer::onto(Target::Failure, 0);
+            let name = arena.get(slot.length)?;
+            let _ = writer.text(arena.bytes_of(name)?);
+            let _ = writer.text(b": expected ");
+            let _ = writer.integer(count as i64);
+            let _ = writer.text(b" arguments, got ");
+            let _ = writer.integer(args.len() as i64);
+            set_failure_length(writer.at());
             return Err(ERR_EVAL);
         }
         let scope = self.frame(slot.start as u32)?;
@@ -1101,7 +1231,7 @@ impl Machine {
     fn primitive(&mut self, arena: &mut Arena, id: i64, args: &[u32]) -> Result<u32, i32> {
         let (min, max) = arity(id)?;
         if args.len() < min as usize || args.len() > max as usize {
-            return Err(ERR_EVAL);
+            return Err(arity_failure(id, min, max, args.len()));
         }
 
         match id {
@@ -1115,7 +1245,7 @@ impl Machine {
                 let first = number_of(arena, args[0])?;
                 if id == SUBTRACT && args.len() == 1 {
                     return match first {
-                        Num::Int(value) => arena.integer(value.checked_neg().ok_or(ERR_EVAL)?),
+                        Num::Int(value) => arena.integer(value.checked_neg().ok_or(fail(OVERFLOW))?),
                         Num::Real(value) => number(arena, -value),
                     };
                 }
@@ -1135,11 +1265,11 @@ impl Machine {
                         None => match next {
                             Num::Int(value) => {
                                 int_total = if id == ADD {
-                                    int_total.checked_add(value).ok_or(ERR_EVAL)?
+                                    int_total.checked_add(value).ok_or(fail(OVERFLOW))?
                                 } else if id == SUBTRACT {
-                                    int_total.checked_sub(value).ok_or(ERR_EVAL)?
+                                    int_total.checked_sub(value).ok_or(fail(OVERFLOW))?
                                 } else {
-                                    int_total.checked_mul(value).ok_or(ERR_EVAL)?
+                                    int_total.checked_mul(value).ok_or(fail(OVERFLOW))?
                                 };
                                 continue;
                             }
@@ -1169,14 +1299,14 @@ impl Machine {
                 let mut total = number_of(arena, args[0])?.real();
                 if args.len() == 1 {
                     if total == 0.0 {
-                        return Err(ERR_EVAL);
+                        return Err(fail(b"division by zero"));
                     }
                     return number(arena, 1.0 / total);
                 }
                 for arg in &args[1..] {
                     let divisor = number_of(arena, *arg)?.real();
                     if divisor == 0.0 {
-                        return Err(ERR_EVAL);
+                        return Err(fail(b"division by zero"));
                     }
                     total /= divisor;
                 }
@@ -1187,7 +1317,7 @@ impl Machine {
                 let dividend = number_of(arena, args[0])?.real();
                 let divisor = number_of(arena, args[1])?.real();
                 if divisor == 0.0 {
-                    return Err(ERR_EVAL);
+                    return Err(named_failure(id, b"division by zero"));
                 }
 
                 // `quotient` truncates toward zero and `remainder` takes its
@@ -1210,7 +1340,7 @@ impl Machine {
             }
 
             ABS => match number_of(arena, args[0])? {
-                Num::Int(value) => arena.integer(value.checked_abs().ok_or(ERR_EVAL)?),
+                Num::Int(value) => arena.integer(value.checked_abs().ok_or(fail(OVERFLOW))?),
                 Num::Real(value) => number(arena, value.abs()),
             },
 
@@ -1278,23 +1408,29 @@ impl Machine {
             CONS_CELL => {
                 let tail = arena.get(args[1])?;
                 if tail.tag != NIL && tail.tag != CONS {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 arena.cons(args[0], args[1])
             }
 
             CAR => {
                 let slot = arena.get(args[0])?;
+                if slot.tag == NIL {
+                    return Err(fail(b"car: empty list"));
+                }
                 if slot.tag != CONS {
-                    return Err(ERR_EVAL);
+                    return Err(fail_about(b"car: not a list: ", arena, args[0]));
                 }
                 Ok(slot.head)
             }
 
             CDR => {
                 let slot = arena.get(args[0])?;
+                if slot.tag == NIL {
+                    return Err(fail(b"cdr: empty list"));
+                }
                 if slot.tag != CONS {
-                    return Err(ERR_EVAL);
+                    return Err(fail_about(b"cdr: not a list: ", arena, args[0]));
                 }
                 Ok(slot.tail)
             }
@@ -1312,7 +1448,7 @@ impl Machine {
                             cursor = slot.tail;
                         }
                         NIL => return arena.integer(count),
-                        _ => return Err(ERR_EVAL),
+                        _ => return Err(fail(BAD_FORM)),
                     }
                 }
             }
@@ -1323,7 +1459,7 @@ impl Machine {
                 for arg in args {
                     let slot = arena.get(*arg)?;
                     if slot.tag != NIL && slot.tag != CONS {
-                        return Err(ERR_EVAL);
+                        return Err(fail(BAD_FORM));
                     }
                     let mut cursor = *arg;
                     loop {
@@ -1353,7 +1489,7 @@ impl Machine {
                             tail = arena.cons(cell.head, tail)?;
                             cursor = cell.tail;
                         }
-                        _ => return Err(ERR_EVAL),
+                        _ => return Err(fail(BAD_FORM)),
                     }
                 }
             }
@@ -1361,16 +1497,17 @@ impl Machine {
             LIST_REF => {
                 let mut cursor = args[0];
                 let mut index = whole_of(arena, args[1])?;
+                let asked = index;
                 if index < 0 {
-                    return Err(ERR_EVAL);
+                    return Err(range_failure(LIST_REF, asked));
                 }
                 loop {
                     let cell = arena.get(cursor)?;
                     if cell.tag == NIL {
-                        return Err(ERR_EVAL);
+                        return Err(range_failure(LIST_REF, asked));
                     }
                     if cell.tag != CONS {
-                        return Err(ERR_EVAL);
+                        return Err(fail_about(b"list-ref: not a list: ", arena, args[0]));
                     }
                     if index == 0 {
                         return Ok(cell.head);
@@ -1439,7 +1576,7 @@ impl Machine {
                     None => bytes.len() as i64,
                 };
                 if start < 0 || end < start || end as usize > bytes.len() {
-                    return Err(ERR_EVAL);
+                    return Err(named_failure(SUBSTRING, b"bad range"));
                 }
                 arena.text(&bytes[start as usize..end as usize], TEXT)
             }
@@ -1491,7 +1628,7 @@ impl Machine {
                     let separator: &[u8] = match separator_slot.tag {
                         CHAR => &single,
                         TEXT => arena.bytes_of(separator_slot)?,
-                        _ => return Err(ERR_EVAL),
+                        _ => return Err(fail(BAD_FORM)),
                     };
 
                     if separator.is_empty() {
@@ -1544,7 +1681,7 @@ impl Machine {
                         break;
                     }
                     if cell.tag != CONS {
-                        return Err(ERR_EVAL);
+                        return Err(fail(BAD_FORM));
                     }
                     if !first {
                         append(&mut buffer, &mut length, separator)?;
@@ -1582,7 +1719,7 @@ impl Machine {
                 let bytes = text_of(arena, args[0])?;
                 let index = whole_of(arena, args[1])?;
                 if index < 0 || index as usize >= bytes.len() {
-                    return Err(ERR_EVAL);
+                    return Err(range_failure(STRING_REF, index));
                 }
                 arena.character(bytes[index as usize])
             }
@@ -1595,7 +1732,7 @@ impl Machine {
             SYMBOL_TO_STRING => {
                 let slot = arena.get(args[0])?;
                 if slot.tag != SYMBOL {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 let bytes = arena.bytes_of(slot)?;
                 arena.text(bytes, TEXT)
@@ -1609,24 +1746,59 @@ impl Machine {
                 for arg in args {
                     let slot = arena.get(*arg)?;
                     if slot.tag != CHAR {
-                        return Err(ERR_EVAL);
+                        return Err(fail(BAD_FORM));
                     }
                     append(&mut buffer, &mut length, &[slot.value as u8])?;
                 }
                 arena.text(&buffer[..length], TEXT)
             }
 
-            ERROR_RAISE => Err(ERR_EVAL),
+            ERROR_RAISE => {
+                // `(error a b)` raises the arguments as a message, worded the way
+                // `display` words them.
+                let mut writer = Writer::onto(Target::Failure, 0);
+                let mut first = true;
+                for arg in args {
+                    if !first {
+                        let _ = writer.put(b' ');
+                    }
+                    let _ = writer.display_value(arena, *arg);
+                    first = false;
+                }
+                set_failure_length(writer.at());
+                Err(ERR_EVAL)
+            }
 
             ERROR_MESSAGE => {
                 let slot = arena.get(args[0])?;
                 if slot.tag != ERROR {
-                    return Err(ERR_EVAL);
+                    return Err(fail(BAD_FORM));
                 }
                 Ok(slot.head)
             }
 
-            _ => Err(ERR_EVAL),
+            DISPLAY | WRITE => {
+                // One call is one line: what the form printed, then a newline.
+                let mut writer = Writer::onto(Target::Output, stdout_length());
+                let outcome = if id == DISPLAY {
+                    writer.display_value(arena, args[0])
+                } else {
+                    writer.value(arena, args[0])
+                };
+                outcome?;
+                writer.put(b'\n')?;
+                set_stdout_length(writer.at());
+                arena.nil()
+            }
+
+            NEWLINE => {
+                let mut writer = Writer::onto(Target::Output, stdout_length());
+                writer.put(b'\n')?;
+                set_stdout_length(writer.at());
+                arena.nil()
+            }
+
+            _ => Err(fail(BAD_FORM)),
         }
     }
 
@@ -1661,7 +1833,7 @@ impl Machine {
     /// @returns whether they are equal
     fn equal(&self, arena: &Arena, left: u32, right: u32, depth: u32) -> Result<bool, i32> {
         if depth > MAX_DEPTH {
-            return Err(ERR_EVAL);
+            return Err(fail(BAD_FORM));
         }
         let a = arena.get(left)?;
         let b = arena.get(right)?;
@@ -1752,13 +1924,14 @@ fn arity(id: i64) -> Result<(u8, u8), i32> {
         QUOTIENT | REMAINDER | MODULO | CONS_CELL | LIST_REF | EQ | EQUAL | STRING_REF => Ok((2, 2)),
         STRING_JOIN | STRING_SPLIT => Ok((1, 2)),
         ERROR_RAISE => Ok((1, ANY)),
-        ERROR_MESSAGE => Ok((1, 1)),
+        ERROR_MESSAGE | DISPLAY | WRITE => Ok((1, 1)),
+        NEWLINE => Ok((0, 0)),
         SUBSTRING => Ok((2, 3)),
         ABS | ZERO | EVEN | ODD | NOT | CAR | CDR | LENGTH | REVERSE | NULL | PAIR | LIST_P
         | NUMBER_P | SYMBOL_P | BOOLEAN_P | STRING_P | CHAR_P | PROCEDURE_P | STRING_LENGTH
         | STRING_UPCASE | STRING_DOWNCASE | STRING_TO_NUMBER | NUMBER_TO_STRING
         | STRING_TO_SYMBOL | SYMBOL_TO_STRING => Ok((1, 1)),
-        _ => Err(ERR_EVAL),
+        _ => Err(fail(BAD_FORM)),
     }
 }
 
@@ -1809,7 +1982,7 @@ fn list_into<const N: usize>(arena: &Arena, list: u32, items: &mut [u32; N]) -> 
                 cursor = slot.tail;
             }
             NIL => return Ok(count),
-            _ => return Err(ERR_EVAL),
+            _ => return Err(fail(BAD_FORM)),
         }
     }
 }
@@ -1841,7 +2014,7 @@ fn symbol_is(arena: &Arena, value: u32, name: &[u8]) -> Result<bool, i32> {
 fn text_of(arena: &Arena, value: u32) -> Result<&'static [u8], i32> {
     let slot = arena.get(value)?;
     if slot.tag != TEXT {
-        return Err(ERR_EVAL);
+        return Err(fail_about(b"not a string: ", arena, value));
     }
     arena.bytes_of(slot)
 }
@@ -1907,7 +2080,7 @@ fn format_number(value: Num, buffer: &mut [u8]) -> Result<usize, i32> {
         Num::Int(integer) => core::fmt::write(&mut sink, format_args!("{}", integer)),
         Num::Real(real) => {
             if !real.is_finite() {
-                return Err(ERR_EVAL);
+                return Err(fail(BAD_FORM));
             }
             if real == 0.0 {
                 core::fmt::write(&mut sink, format_args!("0"))
@@ -1959,7 +2132,7 @@ fn number_of(arena: &Arena, value: u32) -> Result<Num, i32> {
     match slot.tag {
         INT => Ok(Num::Int(slot.value)),
         REAL => Ok(Num::Real(f64::from_bits(slot.value as u64))),
-        _ => Err(ERR_EVAL),
+        _ => Err(fail_about(b"not a number: ", arena, value)),
     }
 }
 
@@ -1972,7 +2145,7 @@ fn whole_of(arena: &Arena, value: u32) -> Result<i64, i32> {
     match number_of(arena, value)? {
         Num::Int(value) => Ok(value),
         Num::Real(value) if is_whole(value) => Ok(value as i64),
-        _ => Err(ERR_EVAL),
+        _ => Err(fail_about(b"not a whole number: ", arena, value)),
     }
 }
 
@@ -1984,7 +2157,7 @@ fn whole_of(arena: &Arena, value: u32) -> Result<i64, i32> {
 /// @returns the value's slot, or `ERR_EVAL` when it has no finite form
 fn number(arena: &mut Arena, value: f64) -> Result<u32, i32> {
     if !value.is_finite() {
-        return Err(ERR_EVAL);
+        return Err(fail(BAD_FORM));
     }
     if is_whole(value) {
         return arena.integer(value as i64);
@@ -2029,6 +2202,7 @@ pub extern "C" fn wdos_eval(length: u32) -> i32 {
     let mut machine = Machine::new();
     let mut reader = Reader::open(length as usize);
     let mut writer = Writer::new();
+    clear_stdout();
 
     let frame = match machine.root(&mut arena) {
         Ok(frame) => frame,
@@ -2057,4 +2231,16 @@ pub extern "C" fn wdos_eval(length: u32) -> i32 {
     }
 
     writer.at() as i32
+}
+
+/// Where a host reads what the program printed.
+#[no_mangle]
+pub extern "C" fn wdos_stdout() -> u32 {
+    stdout_base()
+}
+
+/// @returns how many bytes of program output the last call wrote
+#[no_mangle]
+pub extern "C" fn wdos_stdout_length() -> u32 {
+    stdout_length() as u32
 }

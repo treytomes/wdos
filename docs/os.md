@@ -249,9 +249,21 @@ its value, and each round spends a step of the budget.
 `guard` is recovery without an exception table: the body's failure is an error
 code, so `guard` catches that code, binds an error object to its variable and
 tries its clauses in order, and a clause that matches none raises the original
-failure again. The kernel's failures are codes rather than messages, so the
-object carries a placeholder message — the control flow is the prototype's and
-the text is not there to carry yet.
+failure again. A code cannot carry words and a message threaded through every
+signature would cost every caller that never fails, so a failure writes its
+message into the module's failure buffer and unwinds with the code; a `guard`
+reads the words back, and `error-object-message` reports them — `car: empty
+list`, `unbound variable: foo`, `list-ref: index 4 out of range`, and whatever
+`(error …)` was given. A type error names what was expected and the value, but
+not the primitive that asked for it: `not a number: "a"` where the prototype
+writes `+: not a number: "a"`.
+
+Printing leaves the evaluator the same way: `display` and `write` append a line
+to a separate output buffer, and `newline` appends the empty line between them, so
+a host reads what a program printed from `wdos_stdout()` and
+`wdos_stdout_length()` without the printed values getting in the way. The buffer
+is cleared at the start of every call, so each evaluation starts with an empty
+screen.
 
 The port still answers an error rather than a guess where it has nothing to
 offer: macros and the output primitives (`display`, `write`, `newline`), which

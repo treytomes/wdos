@@ -353,14 +353,18 @@ change.
 - [x] Loops and recovery: a named `let` builds its procedure in a frame that
       binds the name and calls it, `do` repeats test, body and step until the
       test holds (a name with no step keeps its value), and `guard` catches the
-      failure code, binds an error object and tries its clauses. The object's
-      message is a placeholder, because the port's failures are codes and not
-      messages: `#<error an error>` where the prototype carries the words.
-- [ ] What the port still answers an error for: macros, the output primitives
-      (`display`, `write`, `newline`), non-ASCII string indices, and a value that
-      leaves the finite reals (`(* 1e308 10)` is an error where the prototype
-      prints `+inf.0`), plus the message a `guard` binds. Forms are capped at 16
-      elements and calls at 24 deep, sized to the kernel's 64 KiB shadow stack.
+      failure code, binds an error object and tries its clauses. A failure writes
+      its words into the module's failure buffer first, so the object reports
+      what actually failed, as the prototype's message does.
+- [x] Printing for a host: `display` and `write` append a line to a separate
+      output buffer and `newline` appends the empty line, read through
+      `wdos_stdout()`/`wdos_stdout_length()` and cleared at the start of every
+      call, so what a program printed is not mixed in with the values.
+- [ ] What the port still answers an error for: macros, non-ASCII string
+      indices, and a value that leaves the finite reals (`(* 1e308 10)` is an
+      error where the prototype prints `+inf.0`), plus the primitive's name in a
+      type error's message. Forms are capped at 16 elements and calls at 24 deep,
+      sized to the kernel's 64 KiB shadow stack.
 - [x] No panics in what is ported: no `unwrap`, every slice bounds-checked,
       recursion capped at a fixed depth, integer overflow a read error. The
       evaluator keeps that rule when it lands: a trapping `#[panic_handler]` is

@@ -228,10 +228,14 @@ Loops and recovery came next: a named `let` builds its procedure in a frame that
 binds the name and calls it, `do` repeats test, body and step until the test
 holds, and `guard` catches the body's failure code, binds an error object and
 tries its clauses in order, raising the original failure when none matches. The
-kernel's failures are codes, not messages, so a guard's object carries a
-placeholder message — the flow is the prototype's, the words are not there yet.
-Macros and the output primitives (`display`, `write`, `newline`) still answer an
-error until they land.
+kernel's failures are codes, not messages, so a guard's object carries the
+words the failure wrote into the module's failure buffer: `car: empty list`,
+`unbound variable: foo`, `list-ref: index 4 out of range`, and whatever
+`(error …)` was given. Printing followed: `display` and `write` append a line to
+a separate output buffer and `newline` the empty line between, read through
+`wdos_stdout()` and cleared per call, so a host sees what a program printed
+without the printed values mixed in. Macros still answer an error until they
+land.
 
 ## The site and the installed app
 
