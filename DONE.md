@@ -269,12 +269,21 @@ neither evaluates the standard library, which `npm run wasm` generates from
 the screen is the banner and the prompt with the programs behind them.
 
 `public/app.js` now fetches `assets/wasm/wdos-kernel.wasm` and boots the compiled
-kernel with `{ entry: 'lisp' }`, so `src/core/repl.js` has left the page: the site
-build leaves it out of `dist/`, the offline shell precaches the module instead,
-and the paces keep the JavaScript REPL as the reference the compiled prompt is
-compared against. A session that fills its arena or its bindings now answers
-`error: out of space: this session has no room left` instead of an empty
-`error:`, and a pace fills one to prove it.
+kernel with `{ entry: 'lisp' }`, so the page has no page-side Lisp runtime and
+`src/core/repl.js` is gone: the screen paces that booted it now boot the compiled
+prompt, and the offline shell precaches the module instead of a source file. A
+session that fills its arena or its bindings answers `error: out of space: this
+session has no room left` instead of an empty `error:`, and a pace fills one to
+prove it.
+
+The session's tables moved above the map. The arena, the value table, the frames
+and the bindings used to be `static` arrays in the data segment, so growing the
+arena for the standard library pushed the linked image into the plane band and
+the shadow stack had to be trimmed to 48 KiB to make room. They are allocated
+from the heap above `MAP_BASE` on first use now — `table` in `kernel/src/lib.rs`,
+forgotten on every heap reset — so what sits under the map is the stack and the
+data segment alone, and the stack is back at its 64 KiB: the map pace checks the
+sum, and nothing was given up to make it fit.
 
 ## The site and the installed app
 

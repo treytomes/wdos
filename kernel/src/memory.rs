@@ -8,8 +8,12 @@
 //!   0x00000  shadow stack and data — the linker's, pinned by the crate's config
 //!   0x20000  the characters plane: PLANE_CELLS bytes, one code per cell
 //!   0x30000  the attributes plane: PLANE_CELLS bytes, one CGA byte per cell
-//!   0x40000  the heap: bump-allocated upward, never freed
+//!   0x40000  the heap: the session's tables, then bump-allocated upward
 //! ```
+//!
+//! The session's arena, value table, frames and bindings are the heap's first
+//! allocations (`table` in `src/lib.rs`), so they sit above the map and cannot
+//! crowd the shadow stack pinned below it.
 //!
 //! The band holds two planes for a grid of up to 65,536 cells — 256x256, which is
 //! larger than any console a 2560-wide window gives. A kernel whose grid does not

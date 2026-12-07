@@ -202,7 +202,7 @@ and carries on: the shell keeps its path and its typed line, a demo in progress
 repaints what it had already painted and finishes with the steps it had left, and
 `draw_prompt` puts the prompt back at the column the next line is typed from.
 The compiled prompt never asks for the grid at all, so a resize costs it nothing
-but a caret clamp — `src/core/repl.js` read the grid the same way when it was the
+but a caret clamp, which is what the JavaScript prompt did when it was the
 page's kernel.
 
 ### The Lisp port: the reader, then the evaluator

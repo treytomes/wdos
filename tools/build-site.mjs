@@ -5,8 +5,8 @@
  * The layout mirrors the repository, so `import './src/display/index.js'` works
  * both from dist/ and when serving the repository root. The compiled kernel is
  * shipped beside the page, because the page boots it: the module is fetched once
- * and precached with the rest of the shell. `src/core/repl.js` is the reference
- * the parity paces compare against, so the site leaves it out.
+ * and precached with the rest of the shell. The page's kernel is that module
+ * alone: the Lisp prompt is compiled, so there is no page-side Lisp runtime.
  */
 
 import { cp, mkdir, rm, stat } from 'node:fs/promises';
@@ -18,9 +18,6 @@ const dist = join(root, 'dist');
 const atlasPng = join(root, 'assets/fonts/cp437-8x12.atlas.png');
 const atlasJson = join(root, 'assets/fonts/cp437-8x12.atlas.json');
 const kernelWasm = join(root, 'assets/wasm/wdos-kernel.wasm');
-
-/** The one module the site does not copy: a pace's reference, not the page's. */
-const REFERENCE_ONLY = 'repl.js';
 
 /**
  * Assemble the site. Fails before touching dist/ when the atlas is missing, so
@@ -42,10 +39,7 @@ async function main() {
   await mkdir(join(dist, 'assets/fonts'), { recursive: true });
 
   await cp(join(root, 'public'), dist, { recursive: true });
-  await cp(join(root, 'src'), join(dist, 'src'), {
-    recursive: true,
-    filter: (source) => !source.endsWith(`/core/${REFERENCE_ONLY}`),
-  });
+  await cp(join(root, 'src'), join(dist, 'src'), { recursive: true });
   await cp(atlasPng, join(dist, 'assets/fonts/cp437-8x12.atlas.png'));
   await cp(atlasJson, join(dist, 'assets/fonts/cp437-8x12.atlas.json'));
   await mkdir(join(dist, 'assets/wasm'), { recursive: true });

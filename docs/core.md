@@ -164,11 +164,12 @@ parts.
 
 ## The second program: Lisp at the prompt
 
-`src/core/repl.js` was the first kernel with a different language behind the same
-two entry points: it prints a prompt, polls a line, evaluates it, prints what the
-program displayed and the value it produced, and asks again. The page no longer
-boots it — `kernel/` does the same thing in Rust, behind the same syscalls — and
-it stays as the reference the parity paces compare the compiled prompt with. There is no
+The Lisp prompt is the second program: it prints a prompt, polls a line,
+evaluates it, prints what the program displayed and the value it produced, and
+asks again. It began as a JavaScript kernel and is compiled now — `kernel/` does
+the same thing in Rust, behind the same syscalls — so the page has no page-side
+Lisp runtime at all, and the paces compare the compiled prompt with the
+JavaScript session they kept for that purpose. There is no
 step table and no plane. Every line goes through `write_cells` at the console's
 caret, which is the shell's output path already — so the console keeps the
 scrollback, the wrapping and the decision about when to scroll, and the kernel
@@ -225,8 +226,8 @@ The page boots this: `public/app.js` builds a root filesystem, fetches
 so the console's first line is `wdos lisp 0.1.0` and a prompt. The kernel boot
 reads the machine's own `/etc/init.lisp`, falls back to the programs in `/bin`,
 and falls back again to the standard library it carries — the same three steps
-`src/core/repl.js` took, which is why the seed writes files rather than a kernel
-constant. `src/core/sanity.js` stays as the paces' fixture and as the shell's
+the JavaScript prompt took, which is why the seed writes files rather than a
+kernel constant. `src/core/sanity.js` stays as the paces' fixture and as the shell's
 `sanity` command; the five-step run is something the paces assert, not something
 a visitor watches.
 

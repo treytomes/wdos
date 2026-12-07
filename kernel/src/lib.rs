@@ -222,6 +222,42 @@ pub(crate) fn heap_alloc(bytes: u32) -> Option<u32> {
     }
 }
 
+/// The session's tables, which live above the fixed map rather than in the data
+/// segment: a table in the shadow stack's region would crowd the map, and the
+/// stack is pinned deep enough for the evaluator to recurse instead.
+///
+/// Indexes are the ones `reader.rs` and `eval.rs` agree on.
+static mut TABLES: [u32; 4] = [0; 4];
+
+/// The address of one of them, allocated on first use and kept until the heap is
+/// reset. Answers `None` when the heap cannot grow that far, which the caller
+/// reports as a full table.
+///
+/// @param index which table
+/// @param bytes how much it needs
+/// @returns its address, or `None`
+pub(crate) fn table(index: usize, bytes: u32) -> Option<u32> {
+    unsafe {
+        let slot = core::ptr::addr_of_mut!(TABLES).cast::<u32>().add(index);
+        if *slot == 0 {
+            *slot = heap_alloc(bytes)?;
+        }
+        Some(*slot)
+    }
+}
+
+/// Forget where the tables were, so the next use allocates them again. Only a
+/// heap reset needs this: everything that was allocated is about to be handed out
+/// at the same addresses.
+pub(crate) fn tables_reset() {
+    unsafe {
+        let bases = core::ptr::addr_of_mut!(TABLES).cast::<u32>();
+        for index in 0..4 {
+            *bases.add(index) = 0;
+        }
+    }
+}
+
 /// One syscall with four arguments. Only `scan` passes a capacity there;
 /// everything else answers zero.
 pub(crate) fn ask4(number: i32, first: i32, second: i32, third: i32, fourth: i32) -> i32 {
@@ -1155,6 +1191,7 @@ fn start(packed: i32) {
 
     let current = state();
     current.heap.reset();
+    tables_reset();
     let Some(line) = heap_alloc(LINE_CAPACITY) else {
         return;
     };
@@ -1210,17 +1247,23 @@ fn paint_step(step: u32) {
 /// A grid change is not a reboot: re-lay the plane and put back what was on it,
 /// keeping the path, the typed line and a running demo exactly where they were.
 fn relay() {
-    if state().mode == MODE_SANITY {
-        clear_plane();
-        let done = state().step;
-        let mut step = 0;
-        while step < done {
-            paint_step(step);
-            step += 1;
+    match state().mode {
+        MODE_SANITY => {
+            clear_plane();
+            let done = state().step;
+            let mut step = 0;
+            while step < done {
+                paint_step(step);
+                step += 1;
+            }
+            present();
         }
-        present();
-    } else {
-        shell();
+        // The prompt keeps its screen across a grid change, as the JavaScript
+        // reference did: the console keeps the scrollback, the session keeps its
+        // definitions, and the prompt is written again on the row the editor was
+        // on — from column 0, because the prompt that was there is still there.
+        MODE_LISP => write_cells(b"\r> "),
+        _ => shell(),
     }
 }
 

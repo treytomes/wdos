@@ -37,10 +37,10 @@ pub const INPUT_CAPACITY: usize = 2048;
 pub const OUTPUT_CAPACITY: usize = 1024;
 
 /// Bytes of text — symbol names and string contents — the arena holds.
-const TEXT_CAPACITY: usize = 9216;
+const TEXT_CAPACITY: usize = 16384;
 
 /// Values one call may build: every atom and every cons cell.
-const SLOT_CAPACITY: usize = 1152;
+const SLOT_CAPACITY: usize = 2048;
 
 /// Elements one list literal may have, so the reader needs no recursion per item.
 const LIST_CAPACITY: usize = 64;
@@ -102,8 +102,9 @@ static mut FAILURE: [u8; FAILURE_CAPACITY] = [0; FAILURE_CAPACITY];
 static mut STDOUT: [u8; STDOUT_CAPACITY] = [0; STDOUT_CAPACITY];
 static mut STDOUT_LENGTH: usize = 0;
 static mut FAILURE_LENGTH: usize = 0;
-static mut TEXT_BYTES: [u8; TEXT_CAPACITY] = [0; TEXT_CAPACITY];
-static mut SLOTS: [Slot; SLOT_CAPACITY] = [EMPTY_SLOT; SLOT_CAPACITY];
+/// Where the text arena and the value table sit in the heap, by index.
+const TEXT_TABLE: usize = 0;
+const SLOT_TABLE: usize = 1;
 
 /// @param at where in the input buffer to write
 /// @param byte the byte to write there
@@ -113,14 +114,31 @@ pub(crate) fn write_input(at: usize, byte: u8) {
     }
 }
 
-/// @returns the value table, for reading
-fn slots() -> &'static [Slot] {
-    unsafe { &*addr_of!(SLOTS) }
+/// @returns where the text arena is once it has been allocated
+fn text_pointer() -> Option<*mut u8> {
+    crate::table(TEXT_TABLE, TEXT_CAPACITY as u32).map(|at| at as usize as *mut u8)
 }
 
-/// @returns the text arena, for reading
+/// @returns where the value table is once it has been allocated
+fn slot_pointer() -> Option<*mut Slot> {
+    crate::table(SLOT_TABLE, (SLOT_CAPACITY * core::mem::size_of::<Slot>()) as u32)
+        .map(|at| at as usize as *mut Slot)
+}
+
+/// @returns the value table, for reading; empty when the heap cannot hold it
+fn slots() -> &'static [Slot] {
+    match slot_pointer() {
+        Some(base) => unsafe { core::slice::from_raw_parts(base, SLOT_CAPACITY) },
+        None => &[],
+    }
+}
+
+/// @returns the text arena, for reading; empty when the heap cannot hold it
 fn text_arena() -> &'static [u8] {
-    unsafe { &*addr_of!(TEXT_BYTES) }
+    match text_pointer() {
+        Some(base) => unsafe { core::slice::from_raw_parts(base, TEXT_CAPACITY) },
+        None => &[],
+    }
 }
 
 /// Everything one call builds, and how much room is left.
@@ -160,8 +178,11 @@ impl Arena {
             return Err(ERR_FULL);
         }
         let index = self.used_slots;
+        let Some(base) = slot_pointer() else {
+            return Err(ERR_FULL);
+        };
         unsafe {
-            (*addr_of_mut!(SLOTS))[index as usize] = slot;
+            *base.add(index as usize) = slot;
         }
         self.used_slots += 1;
         Ok(index)
@@ -222,10 +243,12 @@ impl Arena {
         if start + data.len() > TEXT_CAPACITY {
             return Err(ERR_FULL);
         }
+        let Some(arena) = text_pointer() else {
+            return Err(ERR_FULL);
+        };
         unsafe {
-            let arena = &mut *addr_of_mut!(TEXT_BYTES);
             for (offset, byte) in data.iter().enumerate() {
-                arena[start + offset] = *byte;
+                *arena.add(start + offset) = *byte;
             }
         }
         self.used_text += data.len() as u32;

@@ -7,7 +7,8 @@
  *
  * Nothing in this directory knows about a console, `src/display/` or a browser
  * global, so a pace drives it directly and the kernel image in
- * `src/core/repl.js` is the only place a Lisp value becomes cells.
+ * The compiled prompt in `kernel/` is the machine that turns a Lisp value into
+ * cells; this module is the pure half both sides agree on.
  *
  * The dialect, the error messages and the value types come from the Lisp
  * environment in `~/projects/lexicon`; this is that interpreter, ported.

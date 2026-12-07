@@ -46,7 +46,7 @@
 //! the reader's slot fields for its own meaning, so the printer that lives there
 //! stays unaware of procedures.
 
-use core::ptr::{addr_of, addr_of_mut};
+use core::ptr::addr_of_mut;
 
 use crate::reader::{
     clear_stdout, decode_point, encode_point, failure_base, failure_text, integer_of, real_of,
@@ -62,10 +62,10 @@ const PROCEDURE: u8 = 7;
 const ERROR: u8 = 9;
 
 /// Frames one call may make: the root, and one per closure call and `let`.
-const FRAME_CAPACITY: usize = 64;
+const FRAME_CAPACITY: usize = 128;
 
 /// Bindings one call may define across all its frames.
-const BINDING_CAPACITY: usize = 640;
+const BINDING_CAPACITY: usize = 1024;
 
 /// Elements one form may have before the evaluator gives up. Every recursive
 /// evaluation keeps its operands in fixed arrays, and the kernel's shadow stack
@@ -89,11 +89,6 @@ struct Frame {
     head: u32,
 }
 
-const EMPTY_FRAME: Frame = Frame {
-    parent: NO_FRAME,
-    head: NO_FRAME,
-};
-
 const NO_FRAME: u32 = u32::MAX;
 
 /// One name bound to one value, in a frame's chain of bindings.
@@ -106,14 +101,10 @@ struct Binding {
     next: u32,
 }
 
-const EMPTY_BINDING: Binding = Binding {
-    name: NO_FRAME,
-    value: NO_FRAME,
-    next: NO_FRAME,
-};
-
-static mut FRAMES: [Frame; FRAME_CAPACITY] = [EMPTY_FRAME; FRAME_CAPACITY];
-static mut BINDINGS: [Binding; BINDING_CAPACITY] = [EMPTY_BINDING; BINDING_CAPACITY];
+/// Where the frame table and the binding table sit in the heap, by index; they
+/// share the allocation `reader.rs` starts, beside the arena.
+const FRAME_TABLE: usize = 2;
+const BINDING_TABLE: usize = 3;
 
 /// The primitives, by number; the dispatcher and the name table agree on these.
 const ADD: i64 = 1;
@@ -466,23 +457,48 @@ fn primitive_name(id: i64) -> &'static [u8] {
 }
 
 /// @returns the frame table, for reading
-fn frames() -> &'static [Frame] {
-    unsafe { &*addr_of!(FRAMES) }
+/// @returns where the frame table is once it has been allocated
+fn frame_pointer() -> Option<*mut Frame> {
+    crate::table(FRAME_TABLE, (FRAME_CAPACITY * core::mem::size_of::<Frame>()) as u32)
+        .map(|at| at as usize as *mut Frame)
 }
 
-/// @returns the frame table, for writing
-fn frames_mut() -> &'static mut [Frame; FRAME_CAPACITY] {
-    unsafe { &mut *addr_of_mut!(FRAMES) }
+/// @returns where the binding table is once it has been allocated
+fn binding_pointer() -> Option<*mut Binding> {
+    crate::table(BINDING_TABLE, (BINDING_CAPACITY * core::mem::size_of::<Binding>()) as u32)
+        .map(|at| at as usize as *mut Binding)
+}
+
+/// @returns the frame table, for reading; empty when the heap cannot hold it
+fn frames() -> &'static [Frame] {
+    match frame_pointer() {
+        Some(base) => unsafe { core::slice::from_raw_parts(base, FRAME_CAPACITY) },
+        None => &[],
+    }
+}
+
+/// @returns the frame table, for writing; empty when the heap cannot hold it
+fn frames_mut() -> &'static mut [Frame] {
+    match frame_pointer() {
+        Some(base) => unsafe { core::slice::from_raw_parts_mut(base, FRAME_CAPACITY) },
+        None => &mut [],
+    }
 }
 
 /// @returns the binding table, for reading
 fn bindings() -> &'static [Binding] {
-    unsafe { &*addr_of!(BINDINGS) }
+    match binding_pointer() {
+        Some(base) => unsafe { core::slice::from_raw_parts(base, BINDING_CAPACITY) },
+        None => &[],
+    }
 }
 
 /// @returns the binding table, for writing
-fn bindings_mut() -> &'static mut [Binding; BINDING_CAPACITY] {
-    unsafe { &mut *addr_of_mut!(BINDINGS) }
+fn bindings_mut() -> &'static mut [Binding] {
+    match binding_pointer() {
+        Some(base) => unsafe { core::slice::from_raw_parts_mut(base, BINDING_CAPACITY) },
+        None => &mut [],
+    }
 }
 
 /// Everything one call builds and the budget it has, which a fresh call resets.
@@ -657,9 +673,11 @@ impl Machine {
         Ok(frame)
     }
 
-    /// Read and evaluate a file's forms, in the session's frame, printing what
-    /// they print and what they answer — the prototype's `load` does the same, so
-    /// a script's output arrives before the `#t` the line itself answers.
+    /// Read and evaluate a file's forms, in the session's frame.
+    ///
+    /// A script's values are not printed and its output is left queued: the line
+    /// that asked for the load flushes what the script displayed before it prints
+    /// the load's own answer, which is the order the prototype had.
     ///
     /// @param arena where the file's values are built
     /// @param base where its text starts in the heap
@@ -670,18 +688,7 @@ impl Machine {
         let mut reader = Reader::at_address(base, length);
         while !reader.at_end() {
             let form = reader.form(arena)?;
-            let name = head_name(arena, form);
-            clear_stdout();
-
-            let value = self.eval(arena, form, frame, 0)?;
-            let mut writer = Writer::onto(Target::Output, stdout_length());
-            flush_lines(&mut writer)?;
-            set_stdout_length(writer.at());
-            if !quiet(name, arena, value) {
-                self.print(&mut writer, arena, value)?;
-                writer.put(b'\n')?;
-                set_stdout_length(writer.at());
-            }
+            self.eval(arena, form, frame, 0)?;
         }
         Ok(())
     }

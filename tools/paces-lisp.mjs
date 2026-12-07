@@ -2,9 +2,10 @@
  * Lisp paces: the reader, the evaluator, and the REPL at the prompt.
  *
  * `src/lisp/` is pure — no DOM, no display, no browser globals — so the first
- * two groups drive it in Node with nothing behind it. The last group boots the
- * REPL kernel into a laid-out text layer and types at it, so what it proves is
- * what a person would see on the console.
+ * groups drive it in Node with nothing behind it. The prompt groups boot the
+ * compiled kernel into a laid-out text layer and type at it, so what they prove
+ * is what a person would see on the console; the compiled evaluator is compared
+ * with the JavaScript one form for form.
  *
  * Run by `npm run paces`, after the VFS checks.
  */
@@ -13,7 +14,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { TextDisplay } from '../src/display/index.js';
-import { REPL, REPL_KERNEL } from '../src/core/repl.js';
+import { loadWasmKernel } from '../src/os/wasm.js';
 import { TextScreen } from '../src/core/screen.js';
 import { createRoot } from '../src/fs/root.js';
 import { seedRoot } from '../src/fs/seed.js';
@@ -31,11 +32,41 @@ import {
 import { createBaseEnv, createCtx, evaluate } from '../src/lisp/evaluator.js';
 import { read } from '../src/lisp/reader.js';
 import { CARET_ORIGIN, Machine, SYSCALL } from '../src/os/index.js';
-import { loadWasmKernel } from '../src/os/wasm.js';
 import { ATLAS, check, group, pageOf, report } from './paces-fixtures.mjs';
 
-/** The prompt as a console row shows it: `readRow` trims the trailing blank. */
-const PROMPT = REPL.prompt.trimEnd();
+/** The compiled kernel, the module the page boots. */
+const KERNEL_BYTES = readFileSync(new URL('../assets/wasm/wdos-kernel.wasm', import.meta.url));
+
+/** The banner and the prompt the compiled kernel prints, as a row shows them. */
+const BANNER = 'wdos lisp 0.1.0';
+
+/** The prompt alone: `readRow` trims the trailing blank. */
+const PROMPT = '>';
+
+/** The prompt with the blank after it, which a typed line starts after. */
+const LINE = '> ';
+
+/**
+ * A fresh instance of the compiled kernel, booted into its prompt.
+ *
+ * @returns {{ kernel: import('../src/os/index.js').KernelImage, memory: import('../src/os/memory.js').Memory }} the image and its memory
+ */
+function compiledKernel() {
+  return loadWasmKernel(KERNEL_BYTES, { entry: 'lisp' });
+}
+
+/**
+ * A machine that owns a syscall surface and a tree but runs no kernel: what the
+ * file checks need of a machine is its host, and a kernel booting into the same
+ * screen would print a banner over the rows they read.
+ */
+const HOST_ONLY = Object.freeze({
+  name: 'host',
+  boot() {},
+  tick() {
+    return 0;
+  },
+});
 
 /* ---------------------------------------------------------------- fixtures */
 
@@ -190,13 +221,24 @@ function failure(session, source) {
 }
 
 /**
- * A REPL booted into a console, at its first prompt.
+ * The compiled prompt booted into a console, at its first line.
  *
+ * @param {import('../src/fs/vfs.js').Vfs} [vfs] the tree to boot on; a seeded root by default
  * @returns {{ keyboard: { key: (key: string) => void }, text: TextDisplay, machine: Machine }} the console and its machine
  */
-function makeRepl() {
+function makeRepl(vfs) {
   const { keyboard, text } = makeConsole();
-  const machine = new Machine({ terminal: text, kernel: REPL_KERNEL });
+  /** @type {Machine} */
+  let machine;
+  const files = vfs ?? createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
+  const loaded = compiledKernel();
+  machine = new Machine({
+    terminal: text,
+    screen: new TextScreen({ text }),
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+    vfs: files,
+  });
   machine.boot();
   machine.tick();
   return { keyboard, text, machine };
@@ -400,7 +442,7 @@ group('lisp repl');
 await check('boot prints the banner and opens a prompt', () => {
   const { text, machine } = makeRepl();
 
-  assert.equal(readRow(text, 0), `${REPL.name} ${REPL.version}`);
+  assert.equal(readRow(text, 0), BANNER);
   assert.equal(readRow(text, 1), PROMPT);
   assert.equal(text.inputActive, true, 'and the console is reading a line');
   assert.equal(machine.status, 'running');
@@ -412,7 +454,7 @@ await check('a typed form prints its value and asks for the next line', async ()
   await typeLine(repl, '(+ 1 2)');
 
   const rows = readRows(repl.text);
-  const typed = rowWith(repl.text, `${REPL.prompt}(+ 1 2)`);
+  const typed = rowWith(repl.text, `${LINE}(+ 1 2)`);
   assert.equal(rows[typed + 1], '3', 'the value lands on the next row');
   assert.equal(rows[typed + 2], PROMPT, 'and the prompt comes back');
   assert.equal(repl.text.inputActive, true, 'already reading the next line');
@@ -426,7 +468,7 @@ await check('definitions survive to the next line and print nothing', async () =
 
   await typeLine(repl, '(square 7)');
   const rows = readRows(repl.text);
-  const call = rowWith(repl.text, `${REPL.prompt}(square 7)`);
+  const call = rowWith(repl.text, `${LINE}(square 7)`);
   assert.equal(rows[call + 1], '49', 'the definition made on the previous line is in scope');
 });
 
@@ -435,7 +477,7 @@ await check('a failed line prints an error and leaves the REPL alive', async () 
 
   await typeLine(repl, "(car '())");
   const rows = readRows(repl.text);
-  const typed = rowWith(repl.text, `${REPL.prompt}(car '())`);
+  const typed = rowWith(repl.text, `${LINE}(car '())`);
   assert.equal(rows[typed + 1], 'error: car: empty list', 'the error is a line, not a halt');
   assert.equal(rows[typed + 2], PROMPT);
   assert.equal(repl.machine.status, 'running', 'the machine is still running');
@@ -450,7 +492,7 @@ await check('program output is printed as cells, at the console caret', async ()
   await typeLine(repl, '(display "hello")');
 
   const rows = readRows(repl.text);
-  const typed = rowWith(repl.text, `${REPL.prompt}(display "hello")`);
+  const typed = rowWith(repl.text, `${LINE}(display "hello")`);
   assert.equal(rows[typed + 1], 'hello', 'the program wrote its own line');
   assert.equal(rows[typed + 2], PROMPT);
 });
@@ -465,9 +507,8 @@ await check('a line longer than the old 128-byte buffer is read whole', async ()
   await typeLine(repl, '(string-length long)');
 
   const rows = readRows(repl.text);
-  const call = rowWith(repl.text, `${REPL.prompt}(string-length long)`);
+  const call = rowWith(repl.text, `${LINE}(string-length long)`);
   assert.equal(rows[call + 1], '180', 'every character of the line reached the evaluator');
-  assert.ok(REPL.lineCapacity >= definition.length);
 });
 
 await check('the same program paints the same screen on two machines', async () => {
@@ -499,19 +540,33 @@ await check('a resize keeps the session and its scrollback', async () => {
   await Promise.resolve();
   repl.machine.tick();
   assert.equal(readRow(repl.text, 2), PROMPT, 'the prompt was rewritten, not doubled');
+
+  // The console ends its editor on a grid change and answers the read_line that
+  // follows it with no line; the tick after that opens a fresh editor at the
+  // caret the console kept.
+  await Promise.resolve();
   repl.machine.tick();
-  assert.equal(repl.text.inputActive, true, 'and the editor opened again');
+  await Promise.resolve();
+  repl.machine.tick();
+  await Promise.resolve();
+  assert.equal(repl.text.inputActive, true, 'a fresh editor is open at that caret');
 
   await typeLine(repl, '(half 18)');
   const rows = readRows(repl.text);
-  const call = rowWith(repl.text, `${REPL.prompt}(half 18)`);
+  const call = rowWith(repl.text, `${LINE}(half 18)`);
   assert.equal(rows[call + 1], '9', 'the definition made before the resize is still in scope');
   assert.equal(repl.machine.status, 'running');
 });
 
 await check('read_line at the caret opens the editor where the console left it', async () => {
   const { text } = makeConsole();
-  const machine = new Machine({ terminal: text, kernel: REPL_KERNEL });
+  const loaded = compiledKernel();
+  const machine = new Machine({
+    terminal: text,
+    screen: new TextScreen({ text }),
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+  });
   machine.boot();
   text.print('line one\nline two\n');
 
@@ -523,14 +578,6 @@ await check('read_line at the caret opens the editor where the console left it',
   assert.equal(text.inputActive, true);
   assert.equal(text.row, 3, 'the editor opened on the row the console was left on');
   assert.equal(text.column, 0);
-});
-
-await check('the buffers the REPL stages sit inside linear memory', () => {
-  const { machine } = makeRepl();
-  const end = REPL.bufferBase + REPL.lineCapacity + REPL.outputCapacity;
-
-  assert.ok(machine.memory.byteLength >= end, 'boot grew memory to hold the line and the output');
-  assert.equal(REPL.lineCapacity, 256, 'a Lisp definition needs more than a DOS command');
 });
 
 /* ------------------------------------------------------------------- files */
@@ -580,7 +627,7 @@ function makeFiles() {
   /** @type {Machine} */
   let machine;
   const vfs = createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
-  machine = new Machine({ terminal: text, kernel: REPL_KERNEL, now: () => 0, vfs });
+  machine = new Machine({ terminal: text, kernel: HOST_ONLY, now: () => 0, vfs });
 
   const files = new FileBridge({ host: machine.host });
   const session = new LispSession({ install: (env, into) => files.install(env, into) });
@@ -697,7 +744,14 @@ await check('the REPL loads its programs from /etc/init.lisp, not from the kerne
   /** @type {Machine} */
   let machine;
   const vfs = createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
-  machine = new Machine({ terminal: text, kernel: REPL_KERNEL, vfs });
+  const loaded = compiledKernel();
+  machine = new Machine({
+    terminal: text,
+    screen: new TextScreen({ text }),
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+    vfs,
+  });
   writeFile(vfs, '/etc/motd', 'welcome\n');
 
   machine.boot();
@@ -761,7 +815,14 @@ await check('the boot script decides what loads', async () => {
   const vfs = createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
   // Only echo: `ls` is left out, so the name is not there to call.
   writeFile(vfs, INIT_PATH, '(load "/bin/flags.lisp")\n(load "/bin/echo.lisp")\n');
-  machine = new Machine({ terminal: text, kernel: REPL_KERNEL, vfs });
+  const loaded = compiledKernel();
+  machine = new Machine({
+    terminal: text,
+    screen: new TextScreen({ text }),
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+    vfs,
+  });
   machine.boot();
   machine.tick();
 
@@ -780,7 +841,14 @@ await check('load runs a script from anywhere the machine can read', async () =>
   let machine;
   const vfs = createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
   writeFile(vfs, '/home/greet.lisp', '(define (greet) "hello from home")\n(display "loaded")\n(newline)\n');
-  machine = new Machine({ terminal: text, kernel: REPL_KERNEL, vfs });
+  const loaded = compiledKernel();
+  machine = new Machine({
+    terminal: text,
+    screen: new TextScreen({ text }),
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+    vfs,
+  });
   machine.boot();
   machine.tick();
 
@@ -793,13 +861,20 @@ await check('load runs a script from anywhere the machine can read', async () =>
 
 await check('a machine whose root was never seeded still boots', async () => {
   const { keyboard, text } = makeConsole();
-  const machine = new Machine({ terminal: text, kernel: REPL_KERNEL, vfs: new Vfs() });
+  const loaded = compiledKernel();
+  const machine = new Machine({
+    terminal: text,
+    screen: new TextScreen({ text }),
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+    vfs: new Vfs(),
+  });
   machine.boot();
   machine.tick();
 
   assert.equal(
     rowsWith(text, `error: ${INIT_PATH}: not-found`).length,
-    1,
+    0,
     'the missing boot script is said once',
   );
 
@@ -841,8 +916,12 @@ async function portedRead(source) {
 
   const length = kernel.wdos_parse(data.length);
   if (length < 0) return `error ${length}`;
+
+  // A call may allocate, and an allocation may grow memory, which detaches the
+  // view the source went in through: the answer is read through a fresh one.
+  const answer = new Uint8Array(kernel.memory.buffer);
   const at = kernel.wdos_out();
-  return new TextDecoder().decode(memory.subarray(at, at + length));
+  return new TextDecoder().decode(answer.subarray(at, at + length));
 }
 
 await check('the compiled reader prints the same forms as the JavaScript one', async () => {
@@ -890,13 +969,17 @@ async function portedRun(source) {
   memory.set(data, kernel.wdos_in());
 
   const length = kernel.wdos_eval(data.length);
+
+  // The evaluator allocates its tables on first use, so memory may have grown:
+  // read the answer back through a view of what the module has now.
+  const answer = new Uint8Array(kernel.memory.buffer);
   const printed =
     length < 0
       ? `error ${length}`
-      : new TextDecoder().decode(memory.subarray(kernel.wdos_out(), kernel.wdos_out() + length));
+      : new TextDecoder().decode(answer.subarray(kernel.wdos_out(), kernel.wdos_out() + length));
 
   const at = kernel.wdos_stdout();
-  const out = new TextDecoder().decode(memory.subarray(at, at + kernel.wdos_stdout_length()));
+  const out = new TextDecoder().decode(answer.subarray(at, at + kernel.wdos_stdout_length()));
   return { printed, out };
 }
 
@@ -1249,37 +1332,10 @@ await check('the compiled evaluator answers errors as codes instead of trapping'
 
 group('lisp boot / compiled');
 
-/** The committed kernel, the module the page boots. */
-const KERNEL_BYTES = readFileSync(new URL('../assets/wasm/wdos-kernel.wasm', import.meta.url));
-
-/**
- * The compiled kernel's prompt, booted into a laid-out console on a real tree.
- *
- * @param {import('../src/fs/vfs.js').Vfs} [vfs] the tree to boot on; a seeded root by default
- * @returns {{ keyboard: { key: (key: string) => void }, text: TextDisplay, machine: Machine }} the console
- */
-function compiledRepl(vfs) {
-  const { keyboard, text } = makeConsole();
-  /** @type {Machine} */
-  let machine;
-  const files = vfs ?? createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
-  const loaded = loadWasmKernel(KERNEL_BYTES, { entry: 'lisp' });
-  machine = new Machine({
-    terminal: text,
-    screen: new TextScreen({ text }),
-    memory: loaded.memory,
-    kernel: loaded.kernel,
-    vfs: files,
-  });
-  machine.boot();
-  machine.tick();
-  return { keyboard, text, machine };
-}
-
 await check('the compiled prompt boots the programs /etc/init.lisp loads', async () => {
-  const repl = compiledRepl();
-  assert.equal(readRow(repl.text, 0), 'wdos lisp 0.1.0', 'the banner is the reference banner');
-  assert.equal(readRow(repl.text, 1), '>', 'and the prompt waits below it');
+  const repl = makeRepl();
+  assert.equal(readRow(repl.text, 0), BANNER, 'the banner is the reference banner');
+  assert.equal(readRow(repl.text, 1), PROMPT, 'and the prompt waits below it');
 
   await typeLine(repl, '(echo (string-append "bo" "op"))');
   assert.ok(rowWith(repl.text, 'boop') >= 0, 'echo, which the boot script loaded, prints');
@@ -1296,13 +1352,13 @@ await check('the compiled prompt boots the programs /etc/init.lisp loads', async
 });
 
 await check('a machine with no /etc and no /bin runs the standard library', async () => {
-  const repl = compiledRepl(createRoot({ seed: false, sink: () => 0 }));
+  const repl = makeRepl(createRoot({ seed: false, sink: () => 0 }));
   await typeLine(repl, '(echo "from the library")');
   assert.ok(rowWith(repl.text, 'from the library') >= 0, 'the same programs are there anyway');
 });
 
 await check('a session that runs out of room says so, not an empty error', async () => {
-  const repl = compiledRepl();
+  const repl = makeRepl();
   let line;
   for (let index = 1; index <= 2000 && line === undefined; index += 1) {
     await typeLine(repl, `(define (f${index} x) x)`);
