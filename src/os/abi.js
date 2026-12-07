@@ -9,7 +9,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 4;
+export const ABI_VERSION = 5;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -31,6 +31,22 @@ export const INITIAL_PAGES = 16;
  *   codes below, and `CARET_ORIGIN` for a kernel that only prints.
  * - `write_cells(buffer, length)` print CP437 cells at the console's caret, the
  *   same encoding `read_line` hands back.
+ *
+ * Version 5 added the filesystem, numbered as `docs/fs.md` does:
+ *
+ * - `open(path, flags)` a handle for a file or a directory, or a negative status.
+ * - `close(handle)` release a handle; zero, or a negative status.
+ * - `read(handle, buffer, capacity)` bytes read into memory, zero at end of file.
+ * - `write_file(handle, buffer, length)` bytes written from memory, or a status.
+ * - `seek(handle, offset, whence)` move a handle's offset; the new offset.
+ * - `scan(handle, index, buffer, capacity)` one directory entry name, zero at
+ *   the end.
+ *
+ * `write` is 1 for the console and 11 for a handle, so the constant here is
+ * `write_file`: the two calls mean different things and a kernel that mixed them
+ * up would print a file's bytes at the prompt. The file calls answer the status
+ * codes in `src/fs/status.js` rather than throwing, and `scan` is the one call
+ * that needs the fourth argument this ABI now passes.
  */
 export const SYSCALL = Object.freeze({
   exit: 0,
@@ -41,6 +57,12 @@ export const SYSCALL = Object.freeze({
   present: 5,
   read_line: 6,
   write_cells: 7,
+  open: 8,
+  close: 9,
+  read: 10,
+  write_file: 11,
+  seek: 12,
+  scan: 13,
 });
 
 /**

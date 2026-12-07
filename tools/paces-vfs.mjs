@@ -52,6 +52,25 @@ function text(data) {
 }
 
 /**
+ * Every name a directory handle lists, past the `.` and `..` every scan starts
+ * with.
+ *
+ * @param {Vfs} vfs the table the handle belongs to
+ * @param {number} handle an open directory
+ * @returns {string[]} the entries, in the provider's order
+ */
+function listNames(vfs, handle) {
+  const buffer = new Uint8Array(64);
+  /** @type {string[]} */
+  const names = [];
+  for (let index = 2; ; index += 1) {
+    const count = vfs.scan(handle, index, buffer);
+    if (count <= 0) return names;
+    names.push(text(buffer.subarray(0, count)));
+  }
+}
+
+/**
  * A provider with a deterministic clock, so modified timestamps are checkable.
  *
  * @returns {MemoryProvider} an empty provider whose clock reads zero
@@ -232,12 +251,12 @@ await check('write permissions and read-only nodes are enforced', () => {
 await check('resolution picks the longest whole-component prefix', () => {
   const vfs = new Vfs().mount('/', provider()).mount('/dev', provider());
 
-  assert.equal(vfs.resolve('/dev/console')?.mount, '/dev');
+  assert.equal(vfs.resolve('/dev/console')?.mount.path, '/dev');
   assert.equal(vfs.resolve('/dev/console')?.path, '/console');
   assert.equal(vfs.resolve('/dev')?.path, '/', 'a mount root is the provider root');
-  assert.equal(vfs.resolve('/development.txt')?.mount, '/', 'a textual prefix is not a match');
-  assert.equal(vfs.resolve('/devices/x')?.mount, '/');
-  assert.equal(vfs.resolve('/')?.mount, '/');
+  assert.equal(vfs.resolve('/development.txt')?.mount.path, '/', 'a textual prefix is not a match');
+  assert.equal(vfs.resolve('/devices/x')?.mount.path, '/');
+  assert.equal(vfs.resolve('/')?.mount.path, '/');
   assert.equal(vfs.resolve('/')?.path, '/');
   assert.equal(vfs.resolve('/home/x')?.path, '/home/x');
   assert.equal(vfs.resolve('x', '/home')?.path, '/home/x', 'relative paths use cwd before matching');
@@ -247,11 +266,11 @@ await check('a mount sees only its subpath, with .. already resolved', () => {
   const vfs = new Vfs().mount('/', provider()).mount('/dev', provider());
 
   assert.deepEqual(
-    { mount: vfs.resolve('/dev/console/../tty')?.mount, path: vfs.resolve('/dev/console/../tty')?.path },
+    { mount: vfs.resolve('/dev/console/../tty')?.mount.path, path: vfs.resolve('/dev/console/../tty')?.path },
     { mount: '/dev', path: '/tty' },
     'the provider is never handed a .. component',
   );
-  assert.equal(vfs.resolve('/dev/../../x')?.mount, '/', 'climbing past /dev lands at the root');
+  assert.equal(vfs.resolve('/dev/../../x')?.mount.path, '/', 'climbing past /dev lands at the root');
   assert.equal(vfs.resolve('/dev/../../x')?.path, '/x');
 
   const fs = provider();
@@ -292,7 +311,7 @@ await check('path-taking calls route through the mount table', () => {
   const vfs = new Vfs().mount('/', provider()).mount('/dev', provider());
 
   assert.equal(vfs.mkdir('/dev/dir'), STATUS.ok);
-  assert.equal(vfs.resolve('/dev/dir')?.mount, '/dev');
+  assert.equal(vfs.resolve('/dev/dir')?.mount.path, '/dev');
   const out = vfs.open('/dev/dir/file', OPEN.write | OPEN.create);
   assert.ok(out >= 0);
   vfs.close(out);
@@ -300,6 +319,44 @@ await check('path-taking calls route through the mount table', () => {
   assert.equal(vfs.remove('/dev/dir/file'), STATUS.ok);
   assert.equal(vfs.remove('/dev/dir'), STATUS.ok);
   assert.equal(vfs.open('/dev/dir/file', OPEN.read), STATUS.notFound);
+});
+
+await check('a bad path is invalid, never an exception', () => {
+  const vfs = new Vfs().mount('/', provider());
+
+  assert.equal(vfs.open('', OPEN.read), STATUS.invalid, 'an empty path is not the current directory');
+  assert.equal(vfs.open(`/${'x'.repeat(256)}`, OPEN.read), STATUS.invalid, 'a component is 255 bytes at most');
+  assert.equal(vfs.open('/nope', OPEN.read), STATUS.notFound, 'a missing file is still not found');
+  assert.equal(vfs.mkdir(''), STATUS.invalid);
+  assert.equal(vfs.remove(`/${'x'.repeat(256)}`), STATUS.invalid);
+
+  assert.deepEqual(vfs.locate(''), { status: STATUS.invalid }, 'locate answers the status open would give');
+  assert.deepEqual(vfs.locate(`/${'x'.repeat(256)}`), { status: STATUS.invalid });
+  assert.deepEqual(new Vfs().locate('/x'), { status: STATUS.notFound }, 'a path no mount covers is not found');
+
+  const located = vfs.locate('/dev');
+  if (!('resolution' in located)) throw new Error('a mounted path resolves');
+  assert.equal(located.resolution.mount.path, '/', 'and hands back the mount itself');
+});
+
+await check('scan lists a directory and forgets its cache when it changes', () => {
+  const vfs = new Vfs().mount('/', provider());
+
+  assert.equal(vfs.mkdir('/d'), STATUS.ok);
+  const dir = vfs.open('/d', OPEN.read);
+  assert.ok(dir >= 0);
+
+  assert.deepEqual(listNames(vfs, dir), [], 'a new directory holds no names');
+  const file = vfs.open('/d/a', OPEN.write | OPEN.create);
+  vfs.close(file);
+  assert.deepEqual(listNames(vfs, dir), ['a'], 'a file created after a listing appears in the next one');
+
+  assert.equal(vfs.mkdir('/d/b'), STATUS.ok);
+  assert.deepEqual(listNames(vfs, dir), ['a', 'b']);
+
+  assert.equal(vfs.remove('/d/a'), STATUS.ok);
+  assert.deepEqual(listNames(vfs, dir), ['b'], 'and a removed one is gone');
+  vfs.close(dir);
 });
 
 await check('an empty mount table and closeAll fail and release cleanly', () => {

@@ -27,7 +27,11 @@ mod memory;
 use memory::{Heap, ATTRS, CHARS, HEAP_BASE, HEAP_LIMIT, MAP_BASE, PAGE, PLANE_CELLS};
 
 /// The ABI this kernel is built against, mirrored from `src/os/abi.js`.
-const ABI_VERSION: i32 = 4;
+///
+/// Version 5 added the filesystem calls. This kernel imports `syscall` with
+/// four arguments so it can make all six of them; nothing here calls one yet —
+/// `cd`, `dir` and the file commands land in the next step.
+const ABI_VERSION: i32 = 5;
 
 /// Syscall numbers, mirrored from `src/os/abi.js`.
 const SYSCALL_TIME_MS: i32 = 2;
@@ -84,7 +88,7 @@ const BLOCK: u8 = 0xdb;
 // The host's single entry point, bound to `Host#syscall` by the loader.
 #[link(wasm_import_module = "env")]
 extern "C" {
-    fn syscall(number: i32, first: i32, second: i32, third: i32) -> i32;
+    fn syscall(number: i32, first: i32, second: i32, third: i32, fourth: i32) -> i32;
 }
 
 // The end of the data segment and the shadow stack, placed by the linker. The
@@ -185,6 +189,12 @@ fn heap_alloc(bytes: u32) -> Option<u32> {
     }
 }
 
+/// One syscall with three arguments. The fourth is the ABI's `scan` capacity,
+/// which only a directory listing passes.
+fn ask(number: i32, first: i32, second: i32, third: i32) -> i32 {
+    unsafe { syscall(number, first, second, third, 0) }
+}
+
 /// Write one byte of linear memory.
 fn write_byte(address: u32, value: u8) {
     unsafe { (address as *mut u8).write_volatile(value) }
@@ -258,9 +268,7 @@ fn present() {
     }
     let chars = current.chars;
     let attrs = current.attrs;
-    unsafe {
-        syscall(SYSCALL_PRESENT, chars as i32, attrs as i32, 0);
-    }
+    ask(SYSCALL_PRESENT, chars as i32, attrs as i32, 0);
 }
 
 /// Step 1: a blue banner bar, and the grid the kernel was given.
@@ -459,9 +467,7 @@ fn draw_prompt() {
 
 /// Print a run of cells at the console's caret, through `write_cells`.
 fn write_cells(cells: &[u8]) {
-    unsafe {
-        syscall(SYSCALL_WRITE_CELLS, cells.as_ptr() as i32, cells.len() as i32, 0);
-    }
+    ask(SYSCALL_WRITE_CELLS, cells.as_ptr() as i32, cells.len() as i32, 0);
 }
 
 /// Print one line at the console's caret, ending it with a newline cell.
@@ -662,7 +668,7 @@ fn run_line(length: u32) -> bool {
 /// Blink the prompt's block cursor, for a console that has no line editor to hand
 /// the caret to. A machine with a keyboard stops blinking once it starts reading.
 fn blink() -> i32 {
-    let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0, 0) };
+    let now = ask(SYSCALL_TIME_MS, 0, 0, 0);
     if now < state().next_at {
         return 0;
     }
@@ -699,9 +705,7 @@ fn read_command() -> i32 {
     }
 
     let origin = (column | (row << 16)) as i32;
-    let count = unsafe {
-        syscall(SYSCALL_READ_LINE, line as i32, LINE_CAPACITY as i32, origin)
-    };
+    let count = ask(SYSCALL_READ_LINE, line as i32, LINE_CAPACITY as i32, origin);
     if count == 0 {
         return 0;
     }
@@ -743,9 +747,7 @@ fn lay_out(packed: i32) -> bool {
 /// Boot into the shell: blank the console, lay the plane out, stage the typed
 /// line on the heap and paint the banner and the prompt.
 fn start(packed: i32) {
-    unsafe {
-        syscall(SYSCALL_CLEAR, 0, 0, 0);
-    }
+    ask(SYSCALL_CLEAR, 0, 0, 0);
     if !lay_out(packed) {
         return;
     }
@@ -823,7 +825,7 @@ fn relay() {
 /// `SANITY`: take the screen and start the five-step demo, which paints one step
 /// per tick and leaves the prompt it drew for the shell to carry on from.
 fn start_demo() {
-    let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0, 0) };
+    let now = ask(SYSCALL_TIME_MS, 0, 0, 0);
     clear_plane();
     present();
 
@@ -843,7 +845,7 @@ fn run_sanity() -> i32 {
         return 1;
     }
 
-    let now = unsafe { syscall(SYSCALL_TIME_MS, 0, 0, 0) };
+    let now = ask(SYSCALL_TIME_MS, 0, 0, 0);
     if now < state().next_at {
         return 0;
     }
@@ -872,7 +874,7 @@ pub extern "C" fn boot() {
     if linked_end() > MAP_BASE {
         core::arch::wasm32::unreachable();
     }
-    let packed = unsafe { syscall(SYSCALL_CONSOLE_SIZE, 0, 0, 0) };
+    let packed = ask(SYSCALL_CONSOLE_SIZE, 0, 0, 0);
     start(packed);
 }
 
@@ -880,7 +882,7 @@ pub extern "C" fn boot() {
 /// running demo paints its next step; otherwise the prompt reads a line.
 #[no_mangle]
 pub extern "C" fn tick() -> i32 {
-    let packed = unsafe { syscall(SYSCALL_CONSOLE_SIZE, 0, 0, 0) };
+    let packed = ask(SYSCALL_CONSOLE_SIZE, 0, 0, 0);
 
     let (booted, current_packed, mode) = {
         let current = state();

@@ -89,10 +89,11 @@ that runs anywhere: `rustc --test kernel/src/memory.rs` runs its unit tests. No 
 job does, because the build image has no Rust toolchain, which is also why the
 compiled module is committed.
 
-## The syscall ABI, version 4
+## The syscall ABI, version 5
 
-`host.syscall(number, first, second, third)` — integers in, integers out. A
-compiled kernel imports this one function.
+`host.syscall(number, first, second, third, fourth)` — integers in, integers out.
+A compiled kernel imports this one function, with its fourth argument the
+capacity `scan` needs and 0 everywhere else.
 
 | Number | Name | Arguments | Returns |
 | ---: | --- | --- | --- |
@@ -104,6 +105,12 @@ compiled kernel imports this one function.
 | 5 | `present` | `chars`, `attrs` | `0` |
 | 6 | `read_line` | `buffer`, `capacity`, `origin` | a line's length, or a `READ_LINE` code |
 | 7 | `write_cells` | `buffer`, `length` | the number of cells printed |
+| 8 | `open` | `path`, `flags` | a handle at or above zero, or a negative status |
+| 9 | `close` | `handle` | `0`, or a negative status |
+| 10 | `read` | `handle`, `buffer`, `capacity` | bytes read, `0` at the end, or a negative status |
+| 11 | `write_file` | `handle`, `buffer`, `length` | bytes written, or a negative status |
+| 12 | `seek` | `handle`, `offset`, `whence` | the new absolute offset, or a negative status |
+| 13 | `scan` | `handle`, `index`, `buffer`, `capacity` | name bytes, `0` at the end, or a negative status |
 
 - `write` reads `length` UTF-8 bytes from `address` and appends them to the
   console. The text layer folds anything outside its CP437 code page to `?` on its
@@ -134,6 +141,26 @@ compiled kernel imports this one function.
   is and reads back exactly what was written. Nothing is decoded: a cell byte is
   drawn as that glyph. The console keeps the caret, wraps the row and scrolls at
   the bottom, so a program never touches the frame.
+- The six file calls are the filesystem's (`src/fs/`, documented in `fs.md`).
+  `open` copies a NUL-terminated UTF-8 path out of the kernel's memory — at most
+  4096 bytes, so a kernel that forgets the terminator gets a status instead of a
+  host walking off its image — and touches the filesystem only afterwards, so a
+  kernel may reuse the buffer the moment the call returns. `flags` are `OPEN`'s
+  bits: `read` 1, `write` 2, `create` 4, `truncate` 8; 0 means `read`, and any
+  other bit is invalid.
+- A handle is the host's integer, not the provider's: each machine keeps its own
+  table, so a number means nothing to another machine on the same filesystem, and
+  `exit` closes every handle the halting machine still holds. What a handle may
+  do is the provider's call — a write-only handle refuses `read` — and the host
+  only checks that the fd exists and that the buffer fits in memory.
+- Every failure is a status, never an exception: `-2` not found, `-3` not a
+  directory, `-4` is a directory, `-5` no space, `-6` bad handle, `-7` invalid
+  (missing NUL, empty path, a component over 255 bytes, bad flags), `-8` busy.
+  `STATUS`, `OPEN` and `SEEK` live in `src/fs/status.js`. The one exception is a
+  machine wired without a filesystem, which is a wiring bug and says so.
+- `scan` walks a directory by index: `.` is 0, `..` is 1, then the names in the
+  order the provider keeps them, written as UTF-8 bytes; `0` means the end of the
+  listing. `read` on a directory is `-4`, `scan` on a file is `-3`.
 - An unknown number is a `RangeError`, never a silent no-op: a kernel compiled
   against a newer ABI should find out immediately.
 
@@ -165,7 +192,7 @@ costs it nothing but a caret clamp.
 ## The same program, compiled
 
 `kernel/` is that program in Rust: `#![no_std]`, no dependency beyond `core`, and
-a module of about seven kilobytes for `wasm32-unknown-unknown`. It imports one
+a module of under nine kilobytes for `wasm32-unknown-unknown`. It imports one
 function, `syscall`, and exports `memory`, `abi_version`, `boot` and `tick`.
 `npm run wasm` builds it and writes `assets/wasm/wdos-kernel.wasm`, which is
 committed, so a checkout and CI need no Rust toolchain. Building it needs `cargo`
@@ -198,7 +225,7 @@ console and one that only prints writes at its caret.
 ## Verification
 
 `npm run paces` runs `tools/paces-os.mjs` last. It covers the ABI, the planes,
-the clock, and both kernels:
+the clock, the file table, and both kernels:
 
 - byte and 32-bit word accessors with the little-endian layout, byte runs, and
   that `readBytes` copies rather than exposing the image;

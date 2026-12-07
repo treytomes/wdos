@@ -47,12 +47,13 @@ export function loadWasmKernel(bytes) {
        * @param {number} number the syscall number
        * @param {number} first status, address, or unused
        * @param {number} second length, for `write`
-       * @param {number} [third] the packed origin, for `read_line`
+       * @param {number} [third] the packed origin for `read_line`, or an index for `scan`
+       * @param {number} [fourth] the capacity, for `scan`
        * @returns {number} the call's result
        */
-      syscall(number, first, second, third = 0) {
+      syscall(number, first, second, third = 0, fourth = 0) {
         if (!host) throw new Error('the kernel called a syscall before the machine booted');
-        return host.syscall(number, first, second, third);
+        return host.syscall(number, first, second, third, fourth);
       },
     },
   });

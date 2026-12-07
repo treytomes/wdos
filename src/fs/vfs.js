@@ -34,7 +34,14 @@ import { STATUS } from './status.js';
 
 /** @typedef {{ path: string, provider: Provider }} Mount */
 
-/** @typedef {{ mount: string, path: string, provider: Provider }} Resolution */
+/**
+ * Where a path lives. It carries the mount itself rather than its name, so a
+ * caller that has resolved once hands the provider its subpath without searching
+ * the table again — a second search could fail and leave the provider's handle
+ * open with nobody holding it.
+ *
+ * @typedef {{ mount: Mount, path: string }} Resolution
+ */
 
 /** @type {readonly string[]} methods a mount must supply */
 const REQUIRED = ['open', 'close', 'read', 'write', 'seek', 'scan', 'mkdir', 'remove'];
@@ -123,7 +130,33 @@ export class Vfs {
     if (!best) return null;
 
     const rest = best.path === '/' ? absolute : absolute.slice(best.path.length) || '/';
-    return { mount: best.path, path: normalize(rest), provider: best.provider };
+    return { mount: best, path: normalize(rest) };
+  }
+
+  /**
+   * Resolve a path the way a syscall has to: answering a status instead of
+   * throwing.
+   *
+   * `normalize` throws on a component that is too long or holds a NUL, and an
+   * empty path has no meaning at all. None of that may escape `syscall`, so this
+   * turns every one of them into `STATUS.invalid` and an unmatched path into
+   * `STATUS.notFound`.
+   *
+   * @param {string} path absolute or relative path
+   * @param {string} [cwd='/'] current directory for relative paths
+   * @returns {{ resolution: Resolution } | { status: number }} where it lives, or why not
+   */
+  locate(path, cwd = '/') {
+    if (typeof path !== 'string' || path === '') return { status: STATUS.invalid };
+    /** @type {Resolution | null} */
+    let resolved;
+    try {
+      resolved = this.resolve(path, cwd);
+    } catch {
+      return { status: STATUS.invalid };
+    }
+    if (!resolved) return { status: STATUS.notFound };
+    return { resolution: resolved };
   }
 
   /**
@@ -132,15 +165,14 @@ export class Vfs {
    * @returns {number} a VFS handle, or a negative status
    */
   open(path, flags) {
-    const resolved = this.resolve(path);
-    if (!resolved) return STATUS.notFound;
+    const found = this.locate(path);
+    if ('status' in found) return found.status;
 
-    const handle = resolved.provider.open(resolved.path, flags);
+    const { mount, path: providerPath } = found.resolution;
+    const handle = mount.provider.open(providerPath, flags);
     if (handle < 0) return handle;
 
     const vfsHandle = this._next++;
-    const mount = this._mounts.find((entry) => entry.path === resolved.mount);
-    if (!mount) return STATUS.notFound;
     this._handles.set(vfsHandle, { mount, handle });
     return vfsHandle;
   }
@@ -209,9 +241,9 @@ export class Vfs {
    * @returns {number} a zero status, or a negative status
    */
   mkdir(path) {
-    const resolved = this.resolve(path);
-    if (!resolved) return STATUS.notFound;
-    return resolved.provider.mkdir(resolved.path);
+    const found = this.locate(path);
+    if ('status' in found) return found.status;
+    return found.resolution.mount.provider.mkdir(found.resolution.path);
   }
 
   /**
@@ -219,9 +251,9 @@ export class Vfs {
    * @returns {number} a zero status, or a negative status
    */
   remove(path) {
-    const resolved = this.resolve(path);
-    if (!resolved) return STATUS.notFound;
-    return resolved.provider.remove(resolved.path);
+    const found = this.locate(path);
+    if ('status' in found) return found.status;
+    return found.resolution.mount.provider.remove(found.resolution.path);
   }
 
   /** Close every handle, so a halted machine leaves nothing open. */

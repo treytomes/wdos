@@ -8,7 +8,15 @@
  * arguments, integer results.
  */
 
+import { OPEN, STATUS } from '../fs/status.js';
 import { READ_LINE, SYSCALL } from './abi.js';
+
+/**
+ * The most bytes `open` will read out of memory looking for a path's NUL. A
+ * kernel that forgets the terminator gets `STATUS.invalid` instead of a host
+ * that walks off the end of its image.
+ */
+const PATH_LIMIT = 4096;
 
 /**
  * The output device a machine writes to. `TextDisplay` satisfies it as it
@@ -70,9 +78,10 @@ export class Host {
    * @param {Terminal} options.terminal where `write` and `clear` go
    * @param {Screen | null} [options.screen] the grid the kernel presents through
    * @param {() => number} [options.now] clock in milliseconds, used by `timeMs`
+   * @param {import('../fs/vfs.js').Vfs | null} [options.vfs] the filesystem this machine's handles belong to
    * @throws {TypeError} when the terminal cannot print
    */
-  constructor({ memory, terminal, screen = null, now = () => performance.now() }) {
+  constructor({ memory, terminal, screen = null, now = () => performance.now(), vfs = null }) {
     if (!terminal || typeof terminal.print !== 'function') {
       throw new TypeError('a host needs a terminal with print(text)');
     }
@@ -80,6 +89,21 @@ export class Host {
     this._terminal = terminal;
     this._screen = screen;
     this._now = now;
+    this._vfs = vfs;
+    /**
+     * The machine's file handles: a kernel integer mapped to the VFS handle it
+     * really means. The table belongs to one machine, so two machines on one VFS
+     * cannot reach each other's files by guessing a number, and a halt can close
+     * exactly what this machine opened.
+     *
+     * `flags` records what each open asked for, which the provider already
+     * enforces; it is kept here so a handle's mode is answerable without the
+     * filesystem.
+     *
+     * @type {Map<number, { handle: number, flags: number }>}
+     */
+    this._fds = new Map();
+    this._nextFd = 1;
     this._bootedAt = now();
     this._halted = false;
     /** @type {number | null} */
@@ -115,12 +139,13 @@ export class Host {
    * @param {number} [first=0] the first argument: status for `exit`, address for `write`
    * @param {number} [second=0] the second argument: length for `write`
    * @param {number} [third=0] the third argument: the packed origin for `read_line`
+   * @param {number} [fourth=0] the fourth argument: the capacity for `scan`
    * @returns {number} the call's result: bytes written, milliseconds, a line's
-   *   length, a `READ_LINE` code, or 0
+   *   length, a `READ_LINE` code, a handle, an offset, or 0
    * @throws {Error} when the machine has already halted
    * @throws {RangeError} when the number is not a syscall this ABI defines
    */
-  syscall(number, first = 0, second = 0, third = 0) {
+  syscall(number, first = 0, second = 0, third = 0, fourth = 0) {
     if (this._halted) {
       throw new Error(`syscall ${number} after the machine halted with ${String(this._exitCode)}`);
     }
@@ -129,6 +154,7 @@ export class Host {
       case SYSCALL.exit:
         this._halted = true;
         this._exitCode = Math.trunc(first);
+        this.closeFiles();
         return 0;
       case SYSCALL.write:
         return this._write(first, second);
@@ -150,6 +176,18 @@ export class Host {
         return this._readLine(first, second, third);
       case SYSCALL.write_cells:
         return this._writeCells(first, second);
+      case SYSCALL.open:
+        return this._open(first, second);
+      case SYSCALL.close:
+        return this._close(first);
+      case SYSCALL.read:
+        return this._readFile(first, second, third);
+      case SYSCALL.write_file:
+        return this._writeFile(first, second, third);
+      case SYSCALL.seek:
+        return this._seek(first, second, third);
+      case SYSCALL.scan:
+        return this._scan(first, second, third, fourth);
       default:
         throw new RangeError(`unknown syscall ${number}`);
     }
@@ -289,5 +327,207 @@ export class Host {
     const text = this._memory.readString(address, length);
     if (text.length > 0) this._terminal.print(text);
     return length;
+  }
+
+  /**
+   * `open`: copy a NUL-terminated path out of memory, then open it.
+   *
+   * The copy happens before the filesystem is touched at all, so a kernel may
+   * reuse the buffer the moment the call returns. Every path problem is a status
+   * rather than an exception: a missing terminator, an empty path, a component
+   * that is too long or holds a NUL, a path no mount covers.
+   *
+   * @param {number} address byte offset of the path, NUL-terminated UTF-8
+   * @param {number} flags bits from {@link OPEN}
+   * @returns {number} a handle at or above zero, or a negative {@link STATUS}
+   * @throws {Error} when the machine has no filesystem
+   */
+  _open(address, flags) {
+    const found = this._pathAt(address);
+    if ('status' in found) return found.status;
+
+    const requested = Math.trunc(flags) || OPEN.read;
+    const known = OPEN.read | OPEN.write | OPEN.create | OPEN.truncate;
+    if (requested < 0 || (requested & known) !== requested) return STATUS.invalid;
+
+    const handle = this._requireVfs('open').open(found.path, requested);
+    if (handle < 0) return handle;
+
+    const fd = this._nextFd;
+    this._nextFd += 1;
+    this._fds.set(fd, { handle, flags: requested });
+    return fd;
+  }
+
+  /**
+   * `close`: release a file handle.
+   *
+   * @param {number} handle the fd `open` answered
+   * @returns {number} {@link STATUS.ok}, or a negative {@link STATUS}
+   * @throws {Error} when the machine has no filesystem
+   */
+  _close(handle) {
+    const fd = Math.trunc(handle);
+    const open = this._fds.get(fd);
+    if (!open) return STATUS.badHandle;
+
+    const status = this._requireVfs('close').close(open.handle);
+    if (status < 0) return status;
+    this._fds.delete(fd);
+    return STATUS.ok;
+  }
+
+  /**
+   * `read`: bytes from a handle, into the kernel's memory at its offset.
+   *
+   * @param {number} handle the fd to read
+   * @param {number} buffer byte offset to write the bytes at
+   * @param {number} capacity how many bytes fit there
+   * @returns {number} bytes read (`0` at end of file), or a negative {@link STATUS}
+   * @remarks What a handle may do is the provider's call, not the host's: the
+   *   host only checks that the fd exists and that the buffer fits in memory.
+   * @throws {Error} when the machine has no filesystem
+   */
+  _readFile(handle, buffer, capacity) {
+    const open = this._fds.get(Math.trunc(handle));
+    if (!open) return STATUS.badHandle;
+
+    const size = Math.trunc(capacity);
+    if (!Number.isFinite(size) || size < 0) return STATUS.invalid;
+    if (size === 0) return 0;
+    if (!this._hasRoom(buffer, size)) return STATUS.invalid;
+
+    const bytes = new Uint8Array(size);
+    const count = this._requireVfs('read').read(open.handle, bytes);
+    if (count < 0) return count;
+    this._memory.writeBytes(buffer, bytes.subarray(0, count));
+    return count;
+  }
+
+  /**
+   * `write_file`: bytes from the kernel's memory into a handle, at its offset.
+   *
+   * @param {number} handle the fd to write
+   * @param {number} buffer byte offset the bytes start at
+   * @param {number} length how many bytes to write
+   * @returns {number} bytes written, or a negative {@link STATUS}
+   * @throws {Error} when the machine has no filesystem
+   */
+  _writeFile(handle, buffer, length) {
+    const open = this._fds.get(Math.trunc(handle));
+    if (!open) return STATUS.badHandle;
+
+    const size = Math.trunc(length);
+    if (!Number.isFinite(size) || size < 0) return STATUS.invalid;
+    if (size === 0) return 0;
+    if (!this._hasRoom(buffer, size)) return STATUS.invalid;
+
+    return this._requireVfs('write_file').write(open.handle, this._memory.readBytes(buffer, size));
+  }
+
+  /**
+   * `seek`: move a handle's offset.
+   *
+   * @param {number} handle the fd to move
+   * @param {number} offset signed displacement, in bytes
+   * @param {number} whence one of {@link import('../fs/status.js').SEEK}
+   * @returns {number} the new absolute offset, or a negative {@link STATUS}
+   * @throws {Error} when the machine has no filesystem
+   */
+  _seek(handle, offset, whence) {
+    const open = this._fds.get(Math.trunc(handle));
+    if (!open) return STATUS.badHandle;
+    return this._requireVfs('seek').seek(open.handle, Math.trunc(offset), Math.trunc(whence));
+  }
+
+  /**
+   * `scan`: one directory entry name, by index.
+   *
+   * @param {number} handle the fd of a directory
+   * @param {number} index which entry, zero being `.` and one `..`
+   * @param {number} buffer byte offset the name is written at
+   * @param {number} capacity how many bytes fit there
+   * @returns {number} name bytes written (`0` at the end), or a negative {@link STATUS}
+   * @throws {Error} when the machine has no filesystem
+   */
+  _scan(handle, index, buffer, capacity) {
+    const open = this._fds.get(Math.trunc(handle));
+    if (!open) return STATUS.badHandle;
+
+    const size = Math.trunc(capacity);
+    if (!Number.isFinite(size) || size < 1) return STATUS.invalid;
+    if (!this._hasRoom(buffer, size)) return STATUS.invalid;
+
+    const bytes = new Uint8Array(size);
+    const count = this._requireVfs('scan').scan(open.handle, Math.trunc(index), bytes);
+    if (count < 0) return count;
+    this._memory.writeBytes(buffer, bytes.subarray(0, count));
+    return count;
+  }
+
+  /**
+   * Whether a run of bytes is inside the kernel's memory.
+   *
+   * @param {number} address byte offset of the first byte
+   * @param {number} length how many bytes the run needs
+   * @returns {boolean} true when every byte of the run is addressable
+   */
+  _hasRoom(address, length) {
+    try {
+      this._memory.readU8(address);
+      this._memory.readU8(address + length - 1);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Read a NUL-terminated path out of the kernel's memory.
+   *
+   * @param {number} address byte offset of the first byte
+   * @returns {{ path: string } | { status: number }} the path, or why it is not one
+   */
+  _pathAt(address) {
+    const start = Math.trunc(address);
+    if (!Number.isFinite(start) || start < 0) return { status: STATUS.invalid };
+
+    /** @type {number[]} */
+    const bytes = [];
+    for (let at = start; at < start + PATH_LIMIT; at += 1) {
+      let byte;
+      try {
+        byte = this._memory.readU8(at);
+      } catch {
+        return { status: STATUS.invalid };
+      }
+      if (byte === 0) {
+        if (bytes.length === 0) return { status: STATUS.invalid };
+        return { path: new TextDecoder().decode(new Uint8Array(bytes)) };
+      }
+      bytes.push(byte);
+    }
+    return { status: STATUS.invalid };
+  }
+
+  /**
+   * The machine's filesystem, or a clear refusal: a machine wired without one is
+   * a bug in the wiring, not a program asking for a file that is not there.
+   *
+   * @param {string} name the syscall asking
+   * @returns {import('../fs/vfs.js').Vfs} the machine's filesystem
+   * @throws {Error} when the machine has no filesystem
+   */
+  _requireVfs(name) {
+    if (!this._vfs) throw new Error(`syscall ${name} needs a machine with a filesystem`);
+    return this._vfs;
+  }
+
+  /** CLOSE every file this machine opened: a halted machine holds nothing open. */
+  closeFiles() {
+    for (const [, open] of this._fds) {
+      this._vfs?.close(open.handle);
+    }
+    this._fds.clear();
   }
 }

@@ -27,6 +27,9 @@ import {
   createMachine,
 } from '../src/os/index.js';
 import { loadWasmKernel, supportsAbi } from '../src/os/wasm.js';
+import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
+import { MemoryProvider } from '../src/fs/providers/memory.js';
+import { Vfs } from '../src/fs/vfs.js';
 import { createConsole } from '../src/os/console.js';
 import { ATLAS, check, group, pageOf, report } from './paces-fixtures.mjs';
 
@@ -595,8 +598,8 @@ await check('the loader accepts an older ABI and refuses a newer one', () => {
   assert.equal(supportsAbi(1), true, 'a stage-1 module still boots on this host');
   assert.equal(supportsAbi(2), true, 'and a plane-painting one does');
   assert.equal(supportsAbi(3), true, 'and a module that reads a line does');
-  assert.equal(supportsAbi(4), true, 'and a module built for the current ABI does');
-  assert.equal(supportsAbi(5), false, 'a newer module is refused before it boots');
+  assert.equal(supportsAbi(5), true, 'and a module built for the current ABI does');
+  assert.equal(supportsAbi(6), false, 'a newer module is refused before it boots');
 });
 
 await check('the loader refuses a module without the ABI exports', () => {
@@ -694,6 +697,193 @@ await check('machines do not share memory', () => {
   first.memory.writeU32(0x300, 7);
   assert.equal(second.memory.readU32(0x300), 0, 'each machine has its own image');
   assert.notEqual(first.memory, second.memory);
+});
+
+/* ------------------------------------------------------------------- files */
+
+group('os files');
+
+/**
+ * A machine with a filesystem: a fresh tree at the root and a host that owns the
+ * fd table over it.
+ *
+ * @returns {{ host: Host, memory: Memory, vfs: Vfs }} the machine's parts
+ */
+function makeFiles() {
+  const memory = new Memory();
+  const vfs = new Vfs().mount('/', new MemoryProvider({ now: () => 0 }));
+  const host = new Host({ memory, terminal: makeRecorder().terminal, vfs });
+  return { host, memory, vfs };
+}
+
+/**
+ * Stage a NUL-terminated path in the kernel's memory.
+ *
+ * @param {Memory} memory the machine's image
+ * @param {number} address where the path starts
+ * @param {string} path the path to stage
+ * @returns {number} the address the path was staged at
+ */
+function stagePath(memory, address, path) {
+  memory.writeBytes(address, [...new TextEncoder().encode(path), 0]);
+  return address;
+}
+
+await check('a file is opened, written, read back and closed', () => {
+  const { host, memory } = makeFiles();
+  const path = stagePath(memory, 0x100, '/hello.txt');
+
+  const fd = host.syscall(SYSCALL.open, path, OPEN.read | OPEN.write | OPEN.create);
+  assert.ok(fd >= 0, `open answered ${String(fd)}`);
+
+  memory.writeBytes(0x200, [0x68, 0x69]);
+  assert.equal(host.syscall(SYSCALL.write_file, fd, 0x200, 2), 2, 'two bytes written');
+  assert.equal(host.syscall(SYSCALL.seek, fd, 0, SEEK.start), 0, 'the offset rewinds');
+  assert.equal(host.syscall(SYSCALL.read, fd, 0x300, 8), 2, 'two bytes come back');
+  assert.equal(memory.readString(0x300, 2), 'hi');
+  assert.equal(host.syscall(SYSCALL.read, fd, 0x300, 8), 0, 'and then the end of the file');
+
+  assert.equal(host.syscall(SYSCALL.write_file, fd, 0x200, 1), 1, 'a write handle writes at its offset');
+  const writeOnly = host.syscall(SYSCALL.open, path, OPEN.write);
+  assert.equal(host.syscall(SYSCALL.read, writeOnly, 0x300, 8), STATUS.invalid, 'a write-only handle cannot read');
+  host.syscall(SYSCALL.close, writeOnly);
+
+  assert.equal(host.syscall(SYSCALL.close, fd), STATUS.ok);
+  assert.equal(host.syscall(SYSCALL.close, fd), STATUS.badHandle, 'a closed fd is gone');
+});
+
+await check('scan lists . and .. and then the names, and stops at the end', () => {
+  const { host, memory } = makeFiles();
+  for (const name of ['a', 'b']) {
+    const fd = host.syscall(SYSCALL.open, stagePath(memory, 0x100, `/${name}`), OPEN.write | OPEN.create);
+    host.syscall(SYSCALL.close, fd);
+  }
+
+  const dir = host.syscall(SYSCALL.open, stagePath(memory, 0x100, '/'), OPEN.read);
+  assert.ok(dir >= 0, 'a directory opens for scanning');
+
+  /** @type {string[]} */
+  const names = [];
+  for (let index = 0; index < 8; index += 1) {
+    const count = host.syscall(SYSCALL.scan, dir, index, 0x300, 8);
+    if (count <= 0) {
+      assert.equal(count, 0, 'the end of the listing is zero, not an error');
+      break;
+    }
+    names.push(memory.readString(0x300, count));
+  }
+  assert.deepEqual(names, ['.', '..', 'a', 'b']);
+  assert.equal(host.syscall(SYSCALL.close, dir), STATUS.ok);
+});
+
+await check('the wrong kind of handle answers a status, not a crash', () => {
+  const { host, memory } = makeFiles();
+  const dir = host.syscall(SYSCALL.open, stagePath(memory, 0x100, '/'), OPEN.read);
+  assert.equal(host.syscall(SYSCALL.read, dir, 0x300, 8), STATUS.isDirectory, '-4: is a directory');
+  assert.equal(host.syscall(SYSCALL.seek, dir, 0, SEEK.start), STATUS.isDirectory);
+
+  const file = host.syscall(SYSCALL.open, stagePath(memory, 0x100, '/f'), OPEN.write | OPEN.create);
+  assert.equal(host.syscall(SYSCALL.write_file, file, 0x200, 1), 1);
+  host.syscall(SYSCALL.close, file);
+
+  const read = host.syscall(SYSCALL.open, stagePath(memory, 0x100, '/f'), OPEN.read);
+  assert.equal(host.syscall(SYSCALL.scan, read, 0, 0x300, 8), STATUS.notDirectory, '-3: not a directory');
+  assert.equal(host.syscall(SYSCALL.write_file, read, 0x200, 1), STATUS.invalid, 'a read handle cannot write, per the provider');
+
+  assert.equal(host.syscall(SYSCALL.read, 99, 0x300, 8), STATUS.badHandle, '-6: bad handle');
+  assert.equal(host.syscall(SYSCALL.seek, 99, 0, SEEK.start), STATUS.badHandle);
+  assert.equal(host.syscall(SYSCALL.scan, 99, 0, 0x300, 8), STATUS.badHandle);
+});
+
+await check('a path that is not a path is invalid, never an exception', () => {
+  const { host, memory } = makeFiles();
+
+  assert.equal(host.syscall(SYSCALL.open, stagePath(memory, 0x100, ''), OPEN.read), STATUS.invalid, 'an empty path');
+  assert.equal(host.syscall(SYSCALL.open, stagePath(memory, 0x100, '/nope'), OPEN.read), STATUS.notFound, '-2: not found');
+  assert.equal(
+    host.syscall(SYSCALL.open, stagePath(memory, 0x100, `/${'x'.repeat(256)}`), OPEN.read),
+    STATUS.invalid,
+    '-7: a component over 255 bytes',
+  );
+  assert.equal(host.syscall(SYSCALL.open, 0x100000, OPEN.read), STATUS.invalid, 'a path outside memory');
+  assert.equal(host.syscall(SYSCALL.open, stagePath(memory, 0x100, '/a'), 64), STATUS.invalid, 'flags the ABI does not define');
+
+  memory.writeBytes(0x2000, new Array(4200).fill(0x61));
+  assert.equal(host.syscall(SYSCALL.open, 0x2000, OPEN.read), STATUS.invalid, 'a path with no NUL in 4 KiB');
+
+  assert.equal(host.syscall(SYSCALL.read, 1, 0x100000, 8), STATUS.badHandle, 'an unknown fd is checked first');
+});
+
+await check("two machines on one filesystem do not share a file table", () => {
+  const memory = new Memory();
+  const vfs = new Vfs().mount('/', new MemoryProvider({ now: () => 0 }));
+  const first = new Host({ memory, terminal: makeRecorder().terminal, vfs });
+  const second = new Host({ memory: new Memory(), terminal: makeRecorder().terminal, vfs });
+
+  const fd = first.syscall(SYSCALL.open, stagePath(memory, 0x100, '/shared'), OPEN.write | OPEN.create);
+  assert.ok(fd >= 0);
+  assert.equal(second.syscall(SYSCALL.read, fd, 0x300, 8), STATUS.badHandle, 'the number means nothing to the other machine');
+  assert.equal(second.syscall(SYSCALL.close, fd), STATUS.badHandle);
+  assert.equal(vfs.openHandles, 1, 'the first machine still holds its handle');
+});
+
+await check('a halted machine closes the files it opened, and only its own', () => {
+  const memory = new Memory();
+  const vfs = new Vfs().mount('/', new MemoryProvider({ now: () => 0 }));
+  const first = new Host({ memory, terminal: makeRecorder().terminal, vfs });
+  const second = new Host({ memory: new Memory(), terminal: makeRecorder().terminal, vfs });
+
+  const mine = first.syscall(SYSCALL.open, stagePath(memory, 0x100, '/mine'), OPEN.write | OPEN.create);
+  const theirs = second.syscall(
+    SYSCALL.open,
+    stagePath(second.memory, 0x100, '/theirs'),
+    OPEN.write | OPEN.create,
+  );
+  assert.equal(vfs.openHandles, 2);
+
+  first.syscall(SYSCALL.exit, 0);
+  assert.equal(vfs.openHandles, 1, 'exit closed the halted machine\'s handle');
+  assert.equal(second.syscall(SYSCALL.close, theirs), STATUS.ok, 'and left the other machine working');
+  assert.ok(mine >= 0);
+});
+
+await check('a status from a provider reaches the kernel unchanged', () => {
+  const memory = new Memory();
+  /** @type {import('../src/fs/vfs.js').Provider} */
+  const refusing = {
+    open: () => STATUS.noSpace,
+    close: () => STATUS.ok,
+    read: () => STATUS.noSpace,
+    write: () => STATUS.busy,
+    seek: () => STATUS.noSpace,
+    scan: () => STATUS.noSpace,
+    mkdir: () => STATUS.noSpace,
+    remove: () => STATUS.noSpace,
+  };
+  const host = new Host({ memory, terminal: makeRecorder().terminal, vfs: new Vfs().mount('/', refusing) });
+  assert.equal(
+    host.syscall(SYSCALL.open, stagePath(memory, 0x100, '/x'), OPEN.write | OPEN.create),
+    STATUS.noSpace,
+    '-5: no space is the provider\'s answer, not the host\'s',
+  );
+
+  /** Opening a handle and then refusing its writes is the busy case. */
+  const busy = new Host({
+    memory: new Memory(),
+    terminal: makeRecorder().terminal,
+    vfs: new Vfs().mount('/', { ...refusing, open: () => 7 }),
+  });
+  const fd = busy.syscall(SYSCALL.open, stagePath(busy.memory, 0x100, '/x'), OPEN.write);
+  assert.ok(fd >= 0);
+  assert.equal(busy.syscall(SYSCALL.write_file, fd, 0x200, 1), STATUS.busy, '-8: busy or locked elsewhere');
+});
+
+await check('a machine wired without a filesystem says so', () => {
+  const memory = new Memory();
+  const host = new Host({ memory, terminal: makeRecorder().terminal });
+  stagePath(memory, 0x100, '/x');
+
+  assert.throws(() => host.syscall(SYSCALL.open, 0x100, OPEN.read), /needs a machine with a filesystem/u);
 });
 
 /* -------------------------------------------------------------------- core */

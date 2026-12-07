@@ -29,11 +29,12 @@ import { createMachine } from './index.js';
  * @param {import('./memory.js').Memory} [options.memory] the kernel's memory; a fresh image by default
  * @param {import('./index.js').KernelImage} [options.kernel] the kernel to boot; the JS stage-1 kernel by default
  * @param {() => number} [options.now] clock in milliseconds, for `timeMs`
+ * @param {import('../fs/vfs.js').Vfs | null} [options.vfs] the filesystem the machine's file handles belong to
  * @returns {Console} the booted machine, its screen and its tick
  */
-export function createConsole({ text, memory, kernel, now }) {
+export function createConsole({ text, memory, kernel, now, vfs }) {
   const screen = new TextScreen({ text });
-  const machine = createMachine({ terminal: text, screen, memory, kernel, now });
+  const machine = createMachine({ terminal: text, screen, memory, kernel, now, vfs });
   machine.boot();
 
   return {

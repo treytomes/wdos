@@ -14,11 +14,14 @@ import { OPEN, SEEK, STATUS } from '../status.js';
 
 /**
  * A directory node: names children in insertion order, which is the order
- * `scan` walks them.
+ * `scan` walks them. `names` is the key array `scan` walks, built on first use
+ * and dropped whenever the children change: `scan` is called once per entry, so
+ * rebuilding it every time made listing a directory of n names cost n².
  *
  * @typedef {object} DirectoryNode
  * @property {'directory'} kind
  * @property {Map<string, FsNode>} children
+ * @property {string[] | null} names the children's names, or null when stale
  * @property {boolean} readonly
  * @property {number} modified milliseconds since the epoch
  */
@@ -92,6 +95,18 @@ function zeros(length) {
 }
 
 /**
+ * The child names of a directory, in insertion order, from the cache when it is
+ * still good.
+ *
+ * @param {DirectoryNode} node the directory to list
+ * @returns {string[]} its children's names
+ */
+function namesOf(node) {
+  if (node.names === null) node.names = [...node.children.keys()];
+  return node.names;
+}
+
+/**
  * A filesystem tree in memory, with the same call surface a provider needs.
  *
  * @example
@@ -107,7 +122,7 @@ export class MemoryProvider {
   constructor({ now = () => Date.now() } = {}) {
     this._now = now;
     /** @type {DirectoryNode} */
-    this._root = { kind: 'directory', children: new Map(), readonly: false, modified: now() };
+    this._root = { kind: 'directory', children: new Map(), names: null, readonly: false, modified: now() };
     /** @type {Map<number, OpenHandle>} */
     this._handles = new Map();
     this._next = 1;
@@ -154,6 +169,7 @@ export class MemoryProvider {
         modified: this._now(),
       };
       parent.parent.children.set(parent.name, node);
+      parent.parent.names = null;
     }
 
     if (node.kind === 'file' && writing && (flags & OPEN.truncate) !== 0) {
@@ -277,7 +293,7 @@ export class MemoryProvider {
     let name;
     if (index === 0) name = '.';
     else if (index === 1) name = '..';
-    else name = [...open.node.children.keys()][index - 2];
+    else name = namesOf(open.node)[index - 2];
     if (name === undefined) return STATUS.ok;
 
     const bytes = new TextEncoder().encode(name);
@@ -309,9 +325,11 @@ export class MemoryProvider {
     parent.parent.children.set(parent.name, {
       kind: 'directory',
       children: new Map(),
+      names: null,
       readonly: false,
       modified: this._now(),
     });
+    parent.parent.names = null;
     return STATUS.ok;
   }
 
@@ -339,6 +357,7 @@ export class MemoryProvider {
     if (node.kind === 'directory' && node.children.size > 0) return STATUS.invalid;
 
     parent.parent.children.delete(parent.name);
+    parent.parent.names = null;
     return STATUS.ok;
   }
 }

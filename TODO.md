@@ -223,30 +223,31 @@ and the two commands that prove them.
 
 ### B2. ABI v5 and the host's fd table
 
-- [ ] `ABI_VERSION = 5` and syscalls `8..13` — `open`, `close`, `read`, `write`,
-      `seek`, `scan` — numbered as [docs/fs.md](docs/fs.md) does. `scan` needs a
-      fourth argument, so `syscall` grows to five parameters and the Rust import
-      to four; adding a parameter is link-compatible for an older module.
-- [ ] `Host` owns the fd table: a kernel integer is an fd, an fd maps to a mount,
-      a provider handle and its flags, and a halted machine closes its own fds and
-      nothing else. Two machines on one VFS must not see each other's.
-- [ ] Resolution answers a status, never an exception. `Vfs.resolve` calls
-      `normalize`, which throws on a component over 255 bytes or a NUL, so it has
-      to become a status-returning path (`-7`) before `open` can be wired to it.
-      An empty path is `-7` too, not the current directory.
-- [ ] `open` copies the NUL-terminated path out of linear memory before doing
-      anything else, and no path error may throw out of `syscall`.
-- [ ] `Vfs.resolve` returns the chosen `Mount`, not just its provider, so `open`
-      does not search the table again after the provider has opened; a failed
-      second lookup would leak the provider's handle today.
-- [ ] `MemoryProvider.scan` rebuilds `[...children.keys()]` on every call — O(n²)
-      over a listing. Cache the key array per directory, invalidated on `mkdir`,
-      `remove` and a create-on-open, before `ls` walks every entry.
-- [ ] Synchronous for now: `-1` is reserved and no provider returns it. The
+- [x] `ABI_VERSION = 5` and syscalls `8..13` — `open`, `close`, `read`,
+      `write_file`, `seek`, `scan` — numbered as [docs/fs.md](docs/fs.md) does.
+      `scan` needs a fourth argument, so `syscall` grows to five parameters and
+      the Rust import to four; adding a parameter is link-compatible for an older
+      module. The compiled kernel asks through a four-argument `ask()` helper and
+      calls none of the six yet.
+- [x] `Host` owns the fd table: a kernel integer is an fd, an fd maps to the VFS
+      handle it really means and its open flags, and a halted machine closes its
+      own fds and nothing else. Two machines on one VFS must not see each other's.
+- [x] Resolution answers a status, never an exception. `Vfs.locate` wraps
+      `resolve` — which still throws at untrusted callers — and gives `-7` for a
+      component over 255 bytes, a NUL, an empty path or a path that is not a
+      string, and `-2` when no mount covers it.
+- [x] `open` copies the NUL-terminated path out of linear memory before doing
+      anything else, at most 4 KiB, and no path error throws out of `syscall`.
+- [x] `Vfs.resolve` returns the chosen `Mount`, not just its provider, so `open`
+      does not search the table again after the provider has opened; the second
+      lookup that could leak the provider's handle is gone.
+- [x] `MemoryProvider.scan` cached the key array per directory, invalidated on
+      `mkdir`, `remove` and a create-on-open, so listing n names is O(n).
+- [x] Synchronous for now: `-1` is reserved and no provider returns it. The
       pending convention waits for OPFS (D1).
-- [ ] Document v5 in [docs/os.md](docs/os.md) beside v1–v4, and cover every call
-      and every status in `tools/paces-os.mjs`, including `-2..-8` and `-7` for a
-      bad path.
+- [x] Documented v5 in [docs/os.md](docs/os.md) beside v1–v4, and covered every
+      call and every status in `tools/paces-os.mjs`, including `-2..-8` and `-7`
+      for a bad path.
 
 ### B3. `cd` and `dir` — the last DOS-shaped code
 
