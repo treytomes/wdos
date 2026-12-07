@@ -147,18 +147,19 @@ work live in [TODO.md](TODO.md).
 
 ## Font
 
-The text display uses the 8×12 OEM code page 437 face, vendored from
-[unix4lyfe's CP437 fonts](https://unix4lyfe.org/cp437/). No licence is stated
-upstream (the files are dated 2003), so it is committed as a placeholder and will
-be replaced with an owned tileset if that becomes a problem. The vendored BDF,
-checksums, the licence status and the fallback option are documented in
-[LICENSES/README.md](LICENSES/README.md); the atlas format and regeneration steps
-are in [assets/fonts/README.md](assets/fonts/README.md). `npm run atlas` rebuilds
-the atlas image and descriptor, `npm run atlas -- --check` fails if the committed
-descriptor drifts from the font, and the image itself is generated rather than
-committed so it can never disagree with the checksummed source.
+The text display uses the 8×12 OEM code page 437 face, drawn from the project's
+own glyph sheet, `assets/fonts/oem437_12.png`: a 128×192 PNG holding a 16×16 grid
+of 8×12 cells, one per code page 437 byte, ink on a transparent background. It is
+an owned asset with no third-party terms, which is why it replaced the earlier
+unix4lyfe BDF (that face, pixel for pixel, so the console renders as it did). The
+sheet's checksum and provenance are in [assets/fonts/README.md](assets/fonts/README.md),
+and [LICENSES/README.md](LICENSES/README.md) records that no third-party material
+is vendored. `npm run atlas` rebuilds the atlas image and descriptor,
+`npm run atlas -- --check` fails if the committed descriptor drifts from the
+sheet, and the image itself is generated rather than committed so it can never
+disagree with the checksummed source.
 
 ## License
 
-The project licence is not chosen yet. Third-party material — the vendored CP437
-font — is documented in [LICENSES/README.md](LICENSES/README.md).
+The project licence is not chosen yet. The font source is the project's own sheet,
+and the third-party notice file is [LICENSES/README.md](LICENSES/README.md).
