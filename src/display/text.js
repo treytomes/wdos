@@ -5,9 +5,9 @@
  * cell size. The backing buffer only ever grows, so shrinking the page clips
  * the grid without losing cells and growing it again reveals them.
  *
- * Every cell carries a glyph and a foreground/background colour. The atlas is
- * white on transparent, so coloured text is drawn from a tinted copy of the
- * atlas, cached per colour object.
+ * Every cell carries a glyph and a foreground/background color. The atlas is
+ * white on transparent, so colored text is drawn from a tinted copy of the
+ * atlas, cached per color object.
  */
 
 import { color as palette, isColor, toCss } from './color.js';
@@ -53,7 +53,7 @@ function defaultCreateCanvas(width, height) {
 
 /**
  * True for every value a "no background" can arrive as: null, undefined, or a
- * colour whose alpha is zero.
+ * color whose alpha is zero.
  *
  * @param {import('./color.js').Color|null|undefined} value the background to test
  * @returns {boolean} whether nothing should be drawn behind the cell
@@ -217,9 +217,9 @@ export class TextDisplay extends Display {
   }
 
   /**
-   * Colour used for text printed from now on.
+   * Color used for text printed from now on.
    *
-   * @returns {import('./color.js').Color} the current foreground colour
+   * @returns {import('./color.js').Color} the current foreground color
    */
   get color() {
     return this._color;
@@ -227,11 +227,11 @@ export class TextDisplay extends Display {
 
   /**
    * @param {import('./color.js').Color} value foreground for later printing
-   * @throws {TypeError} when the value is not a colour object with 0-255 channels
+   * @throws {TypeError} when the value is not a color object with 0-255 channels
    */
   set color(value) {
     if (!isColor(value)) {
-      throw new TypeError('color must be a colour object { r, g, b, a } with channels 0-255');
+      throw new TypeError('color must be a color object { r, g, b, a } with channels 0-255');
     }
     this._color = value;
   }
@@ -239,18 +239,18 @@ export class TextDisplay extends Display {
   /**
    * Background for text printed from now on; null is transparent.
    *
-   * @returns {import('./color.js').Color|null} the current background colour
+   * @returns {import('./color.js').Color|null} the current background color
    */
   get backgroundColor() {
     return this._backgroundColor;
   }
 
   /**
-   * A fully transparent colour is stored as null, so `isTransparent()` agrees
+   * A fully transparent color is stored as null, so `isTransparent()` agrees
    * with the getter.
    *
    * @param {import('./color.js').Color|null} value background for later printing
-   * @throws {TypeError} when the value is neither a colour object nor null
+   * @throws {TypeError} when the value is neither a color object nor null
    */
   set backgroundColor(value) {
     if (isTransparent(value)) {
@@ -258,7 +258,7 @@ export class TextDisplay extends Display {
     } else if (isColor(value)) {
       this._backgroundColor = value;
     } else {
-      throw new TypeError('backgroundColor must be a colour object or null');
+      throw new TypeError('backgroundColor must be a color object or null');
     }
   }
 
@@ -568,7 +568,7 @@ export class TextDisplay extends Display {
   }
 
   /**
-   * Set one visible cell's glyph, keeping its colours.
+   * Set one visible cell's glyph, keeping its colors.
    *
    * @param {number} column column within the visible grid
    * @param {number} row row within the visible grid
@@ -589,18 +589,18 @@ export class TextDisplay extends Display {
    *
    * @param {number} column column within the visible grid
    * @param {number} row row within the visible grid
-   * @param {import('./color.js').Color} foreground glyph colour
+   * @param {import('./color.js').Color} foreground glyph color
    * @param {import('./color.js').Color|null} [background=null] cell background
    * @returns {this} the display, for chaining
-   * @throws {TypeError} when either colour is not a colour object (or null)
+   * @throws {TypeError} when either color is not a color object (or null)
    * @throws {RangeError} when the cell is outside the visible grid
    */
   setCellColor(column, row, foreground, background = null) {
     if (!isColor(foreground)) {
-      throw new TypeError('foreground must be a colour object { r, g, b, a } with channels 0-255');
+      throw new TypeError('foreground must be a color object { r, g, b, a } with channels 0-255');
     }
     if (!isTransparent(background) && !isColor(background)) {
-      throw new TypeError('background must be a colour object or null');
+      throw new TypeError('background must be a color object or null');
     }
     const index = this._indexFor(column, row);
     this._fg[index] = foreground;
@@ -610,7 +610,7 @@ export class TextDisplay extends Display {
   }
 
   /**
-   * One visible cell's colours.
+   * One visible cell's colors.
    *
    * @param {number} column column within the visible grid
    * @param {number} [row] row within the visible grid; defaults to the cursor row
@@ -641,7 +641,7 @@ export class TextDisplay extends Display {
   }
 
   /**
-   * Blank the visible grid with the current colours and move the cursor home.
+   * Blank the visible grid with the current colors and move the cursor home.
    *
    * @returns {this} the display, for chaining
    */
@@ -657,8 +657,8 @@ export class TextDisplay extends Display {
 
   /**
    * Draw the visible cells and the cursor. Backgrounds are one fill each;
-   * glyphs come from a tinted atlas copy per foreground colour, cached in
-   * `_tinted`, so a solidly coloured page blits one image.
+   * glyphs come from a tinted atlas copy per foreground color, cached in
+   * `_tinted`, so a solidly colored page blits one image.
    *
    * @param {CanvasRenderingContext2D} ctx the page's context, already scaled to device pixels
    * @param {import('./page.js').PageLike} _page the current page (the layer is already laid out)
@@ -712,16 +712,16 @@ export class TextDisplay extends Display {
   }
 
   /**
-   * A copy of the atlas in one colour, made once per colour object: draw the
+   * A copy of the atlas in one color, made once per color object: draw the
    * white glyphs, then keep only the ink (`source-in`) and repaint it.
    *
-   * @param {import('./color.js').Color|null} colour foreground to tint with
+   * @param {import('./color.js').Color|null} color foreground to tint with
    * @returns {HTMLCanvasElement|OffscreenCanvas|null} the tinted copy, or null
-   *   when there is no colour, no atlas, or no canvas to draw into
+   *   when there is no color, no atlas, or no canvas to draw into
    */
-  _tintedAtlas(colour) {
-    if (!colour) return null;
-    const cached = this._tinted.get(colour);
+  _tintedAtlas(color) {
+    if (!color) return null;
+    const cached = this._tinted.get(color);
     if (cached) return cached;
 
     const atlas = this._atlas;
@@ -735,17 +735,17 @@ export class TextDisplay extends Display {
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(atlas.image, 0, 0);
     ctx.globalCompositeOperation = 'source-in';
-    ctx.fillStyle = toCss(colour);
+    ctx.fillStyle = toCss(color);
     ctx.fillRect(0, 0, atlas.width, atlas.height);
     ctx.globalCompositeOperation = 'source-over';
 
-    this._tinted.set(colour, canvas);
+    this._tinted.set(color, canvas);
     return canvas;
   }
 
   /**
    * Store one glyph at the cursor and advance it, wrapping and scrolling as
-   * needed. Inverse video swaps the two colours here, so cells keep the pair
+   * needed. Inverse video swaps the two colors here, so cells keep the pair
    * they were printed with.
    *
    * @param {number} code a CP437 code, 0x00-0xFF

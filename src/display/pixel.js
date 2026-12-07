@@ -7,8 +7,8 @@
  * with nearest-neighbour sampling so pixels stay square. Coordinates are in
  * buffer pixels with the top-left origin, the same as every other layer.
  *
- * Colours are `{ r, g, b, a }` objects. Pixels are blended source-over using
- * the colour's alpha channel, and the buffer keeps its own alpha, so a
+ * Colors are `{ r, g, b, a }` objects. Pixels are blended source-over using
+ * the color's alpha channel, and the buffer keeps its own alpha, so a
  * translucent layer shows what is behind it.
  */
 
@@ -38,16 +38,16 @@ function defaultCreateCanvas(width, height) {
 }
 
 /**
- * Fail fast on anything that is not a colour object.
+ * Fail fast on anything that is not a color object.
  *
  * @param {unknown} value The value to check.
- * @param {string} [label='colour'] Name to use in the error message.
- * @returns {import('./color.js').Color} The same value, narrowed to a colour.
+ * @param {string} [label='color'] Name to use in the error message.
+ * @returns {import('./color.js').Color} The same value, narrowed to a color.
  * @throws {TypeError} When the value is not `{ r, g, b, a }` with 0-255 channels.
  */
-function assertColor(value, label = 'colour') {
+function assertColor(value, label = 'color') {
   if (!isColor(value)) {
-    throw new TypeError(`${label} must be a colour object { r, g, b, a } with channels 0-255`);
+    throw new TypeError(`${label} must be a color object { r, g, b, a } with channels 0-255`);
   }
   return value;
 }
@@ -121,15 +121,15 @@ export class PixelDisplay extends Display {
   }
 
   /**
-   * @returns {import('./color.js').Color} The colour `clear()` fills with.
+   * @returns {import('./color.js').Color} The color `clear()` fills with.
    */
   get color() {
     return this._color;
   }
 
   /**
-   * @param {import('./color.js').Color} value The colour a later `clear()` fills the buffer with.
-   * @throws {TypeError} When the value is not a colour object.
+   * @param {import('./color.js').Color} value The color a later `clear()` fills the buffer with.
+   * @throws {TypeError} When the value is not a color object.
    */
   set color(value) {
     this._color = assertColor(value, 'color');
@@ -151,11 +151,11 @@ export class PixelDisplay extends Display {
   }
 
   /**
-   * Fill the buffer, or resize it first: `clear()`, `clear(colour)` or
-   * `clear(width, height, colour?)`. A resize keeps the overlapping top-left
+   * Fill the buffer, or resize it first: `clear()`, `clear(color)` or
+   * `clear(width, height, color?)`. A resize keeps the overlapping top-left
    * corner.
    *
-   * @param {...(import('./color.js').Color | number)} args `()` the current colour, `(colour)`, or `(width, height, colour?)`.
+   * @param {...(import('./color.js').Color | number)} args `()` the current color, `(color)`, or `(width, height, color?)`.
    * @returns {this} The layer, for chaining.
    */
   clear(...args) {
@@ -163,14 +163,14 @@ export class PixelDisplay extends Display {
     let width = null;
     /** @type {number | null} */
     let height = null;
-    let colour = this._color;
+    let color = this._color;
 
     if (isColor(args[0])) {
-      colour = args[0];
+      color = args[0];
     } else if (Number.isFinite(args[0]) || Number.isFinite(args[1])) {
       width = Math.max(1, Math.round(Number(args[0]) || 1));
       height = Math.max(1, Math.round(Number(args[1]) || 1));
-      if (isColor(args[2])) colour = args[2];
+      if (isColor(args[2])) color = args[2];
     }
 
     if (width !== null && height !== null) {
@@ -178,7 +178,7 @@ export class PixelDisplay extends Display {
     }
     if (this._width === 0 || this._height === 0) return this;
 
-    const source = assertColor(colour);
+    const source = assertColor(color);
     const { r, g, b, a } = source;
     const data = this._data;
     for (let i = 0; i < data.length; i += 4) {
@@ -196,7 +196,7 @@ export class PixelDisplay extends Display {
    *
    * @param {number} x Horizontal buffer coordinate, rounded to a whole pixel.
    * @param {number} y Vertical buffer coordinate, rounded to a whole pixel.
-   * @returns {import('./color.js').Color | null} The pixel's colour including its alpha, or null outside the buffer.
+   * @returns {import('./color.js').Color | null} The pixel's color including its alpha, or null outside the buffer.
    */
   pixel(x, y) {
     if (!this._contains(x, y)) return null;
@@ -215,14 +215,14 @@ export class PixelDisplay extends Display {
    *
    * @param {number} x Horizontal buffer coordinate, rounded to a whole pixel.
    * @param {number} y Vertical buffer coordinate, rounded to a whole pixel.
-   * @param {import('./color.js').Color} colour The source colour; its alpha decides how much shows through.
+   * @param {import('./color.js').Color} color The source color; its alpha decides how much shows through.
    * @returns {this} The layer, for chaining.
-   * @throws {TypeError} When the colour is not a colour object.
+   * @throws {TypeError} When the color is not a color object.
    */
-  setPixel(x, y, colour) {
+  setPixel(x, y, color) {
     const px = Math.round(Number(x));
     const py = Math.round(Number(y));
-    const value = assertColor(colour);
+    const value = assertColor(color);
     if (!this._contains(px, py)) return this;
     this._blend(px, py, value);
     this.markDirty();
@@ -239,12 +239,12 @@ export class PixelDisplay extends Display {
    * @param {number} y0 Start y, in buffer pixels.
    * @param {number} x1 End x, in buffer pixels.
    * @param {number} y1 End y, in buffer pixels.
-   * @param {import('./color.js').Color} colour The line colour.
+   * @param {import('./color.js').Color} color The line color.
    * @returns {this} The layer, for chaining.
-   * @throws {TypeError} When the colour is not a colour object.
+   * @throws {TypeError} When the color is not a color object.
    */
-  drawLine(x0, y0, x1, y1, colour) {
-    const value = assertColor(colour);
+  drawLine(x0, y0, x1, y1, color) {
+    const value = assertColor(color);
     let x = Math.round(Number(x0));
     let y = Math.round(Number(y0));
     const endX = Math.round(Number(x1));
@@ -284,12 +284,12 @@ export class PixelDisplay extends Display {
    * @param {number} y0 One corner's y, in buffer pixels.
    * @param {number} x1 The opposite corner's x, in buffer pixels.
    * @param {number} y1 The opposite corner's y, in buffer pixels.
-   * @param {import('./color.js').Color} colour The outline colour.
+   * @param {import('./color.js').Color} color The outline color.
    * @returns {this} The layer, for chaining.
-   * @throws {TypeError} When the colour is not a colour object.
+   * @throws {TypeError} When the color is not a color object.
    */
-  drawRect(x0, y0, x1, y1, colour) {
-    const value = assertColor(colour);
+  drawRect(x0, y0, x1, y1, color) {
+    const value = assertColor(color);
     const rect = this._normalizedRect(x0, y0, x1, y1);
     if (!rect) return this;
 
@@ -311,12 +311,12 @@ export class PixelDisplay extends Display {
    * @param {number} y0 One corner's y, in buffer pixels.
    * @param {number} x1 The opposite corner's x, in buffer pixels.
    * @param {number} y1 The opposite corner's y, in buffer pixels.
-   * @param {import('./color.js').Color} colour The fill colour.
+   * @param {import('./color.js').Color} color The fill color.
    * @returns {this} The layer, for chaining.
-   * @throws {TypeError} When the colour is not a colour object.
+   * @throws {TypeError} When the color is not a color object.
    */
-  fillRect(x0, y0, x1, y1, colour) {
-    const value = assertColor(colour);
+  fillRect(x0, y0, x1, y1, color) {
+    const value = assertColor(color);
     const rect = this._normalizedRect(x0, y0, x1, y1);
     if (!rect) return this;
 
@@ -336,14 +336,14 @@ export class PixelDisplay extends Display {
    * draw one line.
    *
    * @param {Array<[number, number]>} points The vertices, in buffer pixels.
-   * @param {import('./color.js').Color} colour The outline colour.
+   * @param {import('./color.js').Color} color The outline color.
    * @returns {this} The layer, for chaining.
    * @throws {TypeError} When the points are not an array of `[x, y]` pairs.
    * @throws {RangeError} When a coordinate is not a finite number.
-   * @throws {TypeError} When the colour is not a colour object.
+   * @throws {TypeError} When the color is not a color object.
    */
-  drawPoly(points, colour) {
-    const value = assertColor(colour);
+  drawPoly(points, color) {
+    const value = assertColor(color);
     const corners = this._normalizedPoints(points);
     if (corners.length === 0) return this;
     if (corners.length === 1) {
@@ -369,14 +369,14 @@ export class PixelDisplay extends Display {
    * outline.
    *
    * @param {Array<[number, number]>} points The vertices, in buffer pixels.
-   * @param {import('./color.js').Color} colour The fill colour.
+   * @param {import('./color.js').Color} color The fill color.
    * @returns {this} The layer, for chaining.
    * @throws {TypeError} When the points are not an array of `[x, y]` pairs.
    * @throws {RangeError} When a coordinate is not a finite number.
-   * @throws {TypeError} When the colour is not a colour object.
+   * @throws {TypeError} When the color is not a color object.
    */
-  fillPoly(points, colour) {
-    const value = assertColor(colour);
+  fillPoly(points, color) {
+    const value = assertColor(color);
     const corners = this._normalizedPoints(points);
     if (corners.length < 3) return this.drawPoly(points, value);
 
@@ -428,12 +428,12 @@ export class PixelDisplay extends Display {
    * @param {number} y0 One corner's y, in buffer pixels.
    * @param {number} x1 The opposite corner's x, in buffer pixels.
    * @param {number} y1 The opposite corner's y, in buffer pixels.
-   * @param {import('./color.js').Color} colour The outline colour.
+   * @param {import('./color.js').Color} color The outline color.
    * @returns {this} The layer, for chaining.
-   * @throws {TypeError} When the colour is not a colour object.
+   * @throws {TypeError} When the color is not a color object.
    */
-  drawEllipse(x0, y0, x1, y1, colour) {
-    const value = assertColor(colour);
+  drawEllipse(x0, y0, x1, y1, color) {
+    const value = assertColor(color);
     const rect = this._normalizedRect(x0, y0, x1, y1);
     if (!rect) return this;
 
@@ -474,12 +474,12 @@ export class PixelDisplay extends Display {
    * @param {number} y0 One corner's y, in buffer pixels.
    * @param {number} x1 The opposite corner's x, in buffer pixels.
    * @param {number} y1 The opposite corner's y, in buffer pixels.
-   * @param {import('./color.js').Color} colour The fill colour.
+   * @param {import('./color.js').Color} color The fill color.
    * @returns {this} The layer, for chaining.
-   * @throws {TypeError} When the colour is not a colour object.
+   * @throws {TypeError} When the color is not a color object.
    */
-  fillEllipse(x0, y0, x1, y1, colour) {
-    const value = assertColor(colour);
+  fillEllipse(x0, y0, x1, y1, color) {
+    const value = assertColor(color);
     const rect = this._normalizedRect(x0, y0, x1, y1);
     if (!rect) return this;
 
@@ -801,19 +801,19 @@ export class PixelDisplay extends Display {
    *
    * @param {number} x Horizontal buffer coordinate.
    * @param {number} y Vertical buffer coordinate.
-   * @param {import('./color.js').Color} colour The source colour.
+   * @param {import('./color.js').Color} color The source color.
    */
-  _blend(x, y, colour) {
-    const alpha = colour.a;
+  _blend(x, y, color) {
+    const alpha = color.a;
     if (alpha === 0) return;
 
     const i = (y * this._width + x) * 4;
     const data = this._data;
 
     if (alpha === 255) {
-      data[i] = colour.r;
-      data[i + 1] = colour.g;
-      data[i + 2] = colour.b;
+      data[i] = color.r;
+      data[i + 1] = color.g;
+      data[i + 2] = color.b;
       data[i + 3] = 255;
       return;
     }
@@ -830,9 +830,9 @@ export class PixelDisplay extends Display {
     if (outAlpha === 0) return;
 
     const keep = destinationAlpha * (1 - sourceAlpha);
-    data[i] = Math.round((colour.r * sourceAlpha + dr * keep) / outAlpha);
-    data[i + 1] = Math.round((colour.g * sourceAlpha + dg * keep) / outAlpha);
-    data[i + 2] = Math.round((colour.b * sourceAlpha + db * keep) / outAlpha);
+    data[i] = Math.round((color.r * sourceAlpha + dr * keep) / outAlpha);
+    data[i + 1] = Math.round((color.g * sourceAlpha + dg * keep) / outAlpha);
+    data[i + 2] = Math.round((color.b * sourceAlpha + db * keep) / outAlpha);
     data[i + 3] = Math.round(outAlpha * 255);
   }
 }

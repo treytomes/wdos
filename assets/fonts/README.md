@@ -5,7 +5,7 @@
 The 8x12 OEM code page 437 glyph sheet, one PNG: a 16x16 grid of 8x12 cells,
 128x192 pixels, glyph index equal to the CP437 byte value. Palette index 0 is
 fully transparent and the ink is opaque white, so an empty cell has no pixels at
-all and the ink is one colour.
+all and the ink is one color.
 
 - Supplied by the project owner on 2026-12-07, copied here unchanged from the
   project's own asset set (`oem437_12.png`).

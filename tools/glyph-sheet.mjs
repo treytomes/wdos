@@ -14,13 +14,13 @@ import { inflateSync } from 'node:zlib';
 /** The PNG signature every file starts with. */
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-/** Bytes per pixel for each PNG colour type at bit depth 8. */
+/** Bytes per pixel for each PNG color type at bit depth 8. */
 const CHANNELS = new Map([
   [0, 1], // greyscale
-  [2, 3], // truecolour
+  [2, 3], // truecolor
   [3, 1], // indexed
   [4, 2], // greyscale with alpha
-  [6, 4], // truecolour with alpha
+  [6, 4], // truecolor with alpha
 ]);
 
 /**
@@ -118,14 +118,14 @@ function unfilterLine(filter, line, at, stride, bpp, raw) {
 /**
  * Decode a PNG into RGBA pixels.
  *
- * Supports what the sheet uses and a little more: 8-bit greyscale, truecolour,
+ * Supports what the sheet uses and a little more: 8-bit greyscale, truecolor,
  * indexed, or either with alpha, non-interlaced. Anything else is refused
  * rather than guessed at.
  *
  * @param {Uint8Array} bytes the PNG file
  * @returns {Image} the decoded image
  * @throws {Error} when the header is missing or not an 8-bit non-interlaced
- *   image in a colour type this decoder handles
+ *   image in a color type this decoder handles
  */
 export function decodePng(bytes) {
   const chunks = readChunks(bytes);
@@ -140,8 +140,8 @@ export function decodePng(bytes) {
   const channels = CHANNELS.get(colorType);
   if (bitDepth !== 8 || channels === undefined || interlace !== 0) {
     throw new Error(
-      `glyph sheet: PNG is bit depth ${bitDepth}, colour type ${colorType}, interlace ${interlace}; ` +
-        'expected an 8-bit non-interlaced greyscale, truecolour or indexed image',
+      `glyph sheet: PNG is bit depth ${bitDepth}, color type ${colorType}, interlace ${interlace}; ` +
+        'expected an 8-bit non-interlaced greyscale, truecolor or indexed image',
     );
   }
   if (width <= 0 || height <= 0) throw new Error('glyph sheet: PNG has no pixels');

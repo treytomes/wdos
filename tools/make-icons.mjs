@@ -15,7 +15,7 @@ import { deflateSync } from 'node:zlib';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
-/** '.' is the background; the rest are the console's own colours. */
+/** '.' is the background; the rest are the console's own colors. */
 /** @type {Record<'.' | 'c' | 'g' | 'y', [number, number, number]>} */
 const COLORS = {
   '.': [0x00, 0x00, 0x00],
@@ -24,7 +24,7 @@ const COLORS = {
   y: [0xff, 0xd4, 0x79],
 };
 
-/** Four colours, two bits each: the PNG palette and the index each letter uses. */
+/** Four colors, two bits each: the PNG palette and the index each letter uses. */
 const PALETTE = [COLORS['.'], COLORS.c, COLORS.g, COLORS.y];
 /** @type {Record<string, number>} */
 const INDEX = { '.': 0, c: 1, g: 2, y: 3 };
@@ -128,7 +128,7 @@ function png(size, indices) {
   header.writeUInt32BE(size, 0);
   header.writeUInt32BE(size, 4);
   header[8] = 2; // bits per pixel: four palette entries
-  header[9] = 3; // colour type: indexed
+  header[9] = 3; // color type: indexed
   header[10] = 0; // deflate
   header[11] = 0; // adaptive filtering
   header[12] = 0; // not interlaced

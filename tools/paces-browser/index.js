@@ -1,7 +1,7 @@
 /**
  * The visible pacing page: what only a real browser can check.
  *
- * The headless modules own the API contracts — colour maths, layer swapping,
+ * The headless modules own the API contracts — Color maths, layer swapping,
  * glyph codes, wrapping, alpha validation, relayout. This page covers the other
  * half: the atlas fetched and decoded over HTTP, every layer mode actually
  * rasterising, a glyph landing in its device-pixel cell at the current DPR, the

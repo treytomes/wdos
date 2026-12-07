@@ -43,7 +43,7 @@ import {
 group('pixel');
 
 /**
- * The colour at a cell, for checks that write and then read inside the buffer.
+ * The color at a cell, for checks that write and then read inside the buffer.
  * `PixelDisplay#pixel` returns null outside it, which the null-check below
  * exercises on purpose.
  *
@@ -107,7 +107,7 @@ await check('the buffer follows the page and pixels round-trip', () => {
   assert.equal(shadeAt(pixel, 32, 0), null, 'reads outside the buffer are null');
   pixel.setPixel(-1, 0, color.red);
   assert.equal(shadeAt(pixel, -1, 0), null, 'writes outside the buffer are ignored');
-  // @ts-expect-error deliberately passing a colour name, to check the guard
+  // @ts-expect-error deliberately passing a color name, to check the guard
   assert.throws(() => pixel.setPixel(0, 0, 'red'), TypeError);
 });
 
@@ -346,7 +346,7 @@ await check('a sprite holds validated properties and wakes its layer', () => {
     sprite.rotation = NaN;
   }, RangeError);
   assert.throws(() => {
-    // @ts-expect-error deliberately passing a colour name, to check the guard
+    // @ts-expect-error deliberately passing a color name, to check the guard
     sprite.tint = 'red';
   }, TypeError);
   assert.throws(() => {
@@ -465,7 +465,7 @@ await check('sortByY draws upper sprites first', () => {
   assert.deepEqual(ys(unsorted), [70, 10], 'without sorting, array order wins');
 });
 
-await check('tint multiplies pixels and is cached per colour', () => {
+await check('tint multiplies pixels and is cached per color', () => {
   const display = spriteDisplay();
   display.layout(pageOf(100, 100));
   display.add(new Sprite({ image: spriteImage(), x: 50, y: 50, tint: rgba(255, 128, 0) }));

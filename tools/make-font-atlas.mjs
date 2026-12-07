@@ -120,7 +120,7 @@ function pngChunk(type, data) {
 }
 
 /**
- * Encode the atlas as a truecolour-with-alpha PNG, unfiltered.
+ * Encode the atlas as a truecolor-with-alpha PNG, unfiltered.
  *
  * @param {{ width: number, height: number, pixels: Buffer }} atlas the RGBA buffer to encode.
  * @returns {Buffer} the complete PNG file.
@@ -130,7 +130,7 @@ function encodePng({ width, height, pixels }) {
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // colour type: truecolour with alpha
+  ihdr[9] = 6; // color type: truecolor with alpha
   ihdr[10] = 0; // deflate
   ihdr[11] = 0; // adaptive filtering
   ihdr[12] = 0; // no interlace
@@ -220,7 +220,7 @@ function checkPngHeader(buffer, expected) {
     throw new Error(`atlas is ${width}x${height}, expected ${expected.width}x${expected.height}`);
   }
   if (bitDepth !== 8 || colorType !== 6) {
-    throw new Error(`atlas is bit depth ${bitDepth}/colour type ${colorType}, expected 8/6`);
+    throw new Error(`atlas is bit depth ${bitDepth}/color type ${colorType}, expected 8/6`);
   }
 }
 

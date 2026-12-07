@@ -83,7 +83,7 @@ async function check(name, fn) {
  * one render pass can be compared with the cells it should have painted.
  *
  * @typedef {object} RecordedContext
- * @property {string} fillStyle the colour the next fill uses
+ * @property {string} fillStyle the color the next fill uses
  * @property {[string, number, number, number, number][]} fills backgrounds, in draw order
  * @property {DrawCall[]} draws glyph blits, in draw order
  * @property {(x: number, y: number, width: number, height: number) => void} fillRect record one background

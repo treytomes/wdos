@@ -3,7 +3,7 @@
  * toolbar (and the URL hash) to switch between them.
  *
  * Each demo builds its scene from the page size, so it follows resizes the same
- * way the console does. The sprite, tile and solid-colour demos animate, which
+ * way the console does. The sprite, tile and solid-color demos animate, which
  * keeps the display loop awake only while they are on screen.
  */
 
@@ -240,7 +240,7 @@ const tiles = makeTileSet();
 
 /**
  * Fill the text layer with a tour of `TextDisplay`: sizing, wrapping, per-cell
- * colours and a slice of the glyph sheet.
+ * Colors and a slice of the glyph sheet.
  *
  * @param {import('../src/display/text.js').TextDisplay} text The text layer.
  * @param {import('../src/display/page.js').Page} page The page size, for the status line.
@@ -257,7 +257,7 @@ function textScene(text, page) {
 
   text.color = color.yellow;
   text.print('print() wraps at the right column and scrolls at the bottom row.\n');
-  text.print('Each cell carries its own foreground and background colour:\n\n');
+  text.print('Each cell carries its own foreground and background color:\n\n');
 
   const swatches = [
     color.red,
@@ -458,7 +458,7 @@ function tileScene(display, page) {
 
 /**
  * Fill the solid layer with a slowly breathing blue and return the hook that
- * recolours it with a setter that only redraws when the colour changes.
+ * recolors it with a setter that only redraws when the color changes.
  *
  * @param {import('../src/display/solid-color.js').SolidColorDisplay} display The solid layer.
  * @returns {Scene} The animation hook.
