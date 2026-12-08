@@ -480,6 +480,19 @@ open prompt, and the bottom row where the print scrolls) and one in
 `tools/paces-lisp.mjs` (a real REPL with half a line typed and a line written to
 `/dev/console`) hold it.
 
+That was then tried in a real browser — headless Firefox through geckodriver,
+because the page tools were not available — and the page did not boot at all:
+`navigator.storage.persist()` never settles there, so `openHome` waited forever
+and the prompt never appeared. `openHome` now waits two seconds for the store's
+directory, estimate and persistence ask; an ask that has not answered makes the
+line read `not persisted`, and a directory that has not answered leaves `/home` in
+memory with the reason. With that fixed the browser shows the whole thing: typed
+`dir /m` at the prompt, pressed Ctrl+O, and got
+`no directory mounted: there is no picker here` on the line above, with `> dir /m`
+still on the prompt and `x` typed onto its end. Firefox has no
+`showDirectoryPicker`, so its message is the no-picker one; a Chromium cancel is
+covered by the paces, not by a browser I could open.
+
 The prompt polls. Neither evaluator can suspend inside a form, so the retry is
 the line: the file primitives log the calls the line made — number, arguments,
 answer, and the bytes a `read` or `scan` delivered, since those two move an

@@ -104,6 +104,39 @@ export function storeLine({
 }
 
 /**
+ * How long a browser's answer about the store may take before the boot stops
+ * waiting for it. A browser is allowed to leave a promise pending for as long as
+ * it likes — headless Firefox never settles `persist()` — and a store is not worth
+ * a machine that never boots.
+ */
+const WAIT_MS = 2000;
+
+/** What {@link within} answers when the wait ran out. @type {unique symbol} */
+const LATE = Symbol('late');
+
+/**
+ * A promise, or {@link LATE} when it has not answered in time.
+ *
+ * @template T
+ * @param {Promise<T>} promise what to wait for
+ * @param {number} [ms=WAIT_MS] how long to wait
+ * @returns {Promise<T | typeof LATE>} the answer, or {@link LATE}
+ */
+async function within(promise, ms = WAIT_MS) {
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  /** @type {Promise<typeof LATE>} */
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(LATE), ms);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Mount the browser's store, and say what it is.
  *
  * A browser with no `getDirectory` has no store to mount; one whose file handles
@@ -138,11 +171,15 @@ export async function openHome({
     };
   }
 
+  /** @type {unknown} */
   let root;
   try {
-    root = await storage.getDirectory();
+    root = await within(storage.getDirectory());
   } catch {
     return { provider: null, line: storeLine({ problem: 'this browser refused the origin its store' }) };
+  }
+  if (root === LATE) {
+    return { provider: null, line: storeLine({ problem: 'this browser did not answer about its store' }) };
   }
 
   const provider = new OpfsProvider({
@@ -154,18 +191,23 @@ export async function openHome({
   const room = { usage: null, quota: null };
   try {
     if (typeof storage.estimate === 'function') {
-      const estimate = await storage.estimate();
-      if (typeof estimate.usage === 'number') room.usage = estimate.usage;
-      if (typeof estimate.quota === 'number') room.quota = estimate.quota;
+      const estimate = await within(storage.estimate());
+      if (estimate !== LATE) {
+        if (typeof estimate.usage === 'number') room.usage = estimate.usage;
+        if (typeof estimate.quota === 'number') room.quota = estimate.quota;
+      }
     }
   } catch {
     // A browser that cannot say how much room there is still has a store.
   }
 
+  // The ask can stay pending forever, and the machine still has a store: no
+  // promise was made, so the line says it is not persisted rather than guessing.
   let persisted = null;
   if (typeof storage.persist === 'function') {
     try {
-      persisted = (await storage.persist()) === true;
+      const answer = await within(storage.persist());
+      persisted = answer === true;
     } catch {
       persisted = false;
     }

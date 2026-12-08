@@ -105,33 +105,6 @@ async function main() {
   // the banner and the prompt; a prompt can `cat` it again at any time.
   writeNote(files, home.line);
 
-  const kernel = await loadKernel();
-  const wdos = createConsole({
-    text,
-    memory: kernel.memory,
-    kernel: kernel.kernel,
-    vfs: files,
-  });
-
-  /** Keep the tab title in step with the grid the text layer laid out. */
-  const title = () => {
-    document.title = `wdos - ${text.cols}x${text.rows}`;
-  };
-  screen.page.onResize(title);
-  title();
-
-  // One unit of machine time per frame. A tick that paints marks the text layer
-  // dirty, and the display system's own loop renders it.
-  const frame = () => {
-    wdos.tick();
-    requestAnimationFrame(frame);
-  };
-  requestAnimationFrame(frame);
-
-  screen.start();
-
-  document.getElementById('boot')?.remove();
-
   /**
    * Say one line at the console, the way a program would: through the console
    * device, so it lands at the caret `write` uses and nothing has a second way to
@@ -164,18 +137,46 @@ async function main() {
   };
 
   // Ctrl+O opens the picker, so a directory can be mounted from inside the machine
-  // without leaving the prompt. Captured before the console, which ignores a ctrl
-  // chord anyway; the line being typed is untouched.
+  // without leaving the prompt. Registered before the console boots, so this is the
+  // first listener on the window and the console never sees the chord at all; the
+  // line being typed is untouched either way.
   window.addEventListener(
     'keydown',
     (event) => {
       if (!isPickKey(event)) return;
       event.preventDefault();
-      event.stopPropagation();
+      event.stopImmediatePropagation?.();
       void pickDirectory();
     },
     true,
   );
+
+  const kernel = await loadKernel();
+  const wdos = createConsole({
+    text,
+    memory: kernel.memory,
+    kernel: kernel.kernel,
+    vfs: files,
+  });
+
+  /** Keep the tab title in step with the grid the text layer laid out. */
+  const title = () => {
+    document.title = `wdos - ${text.cols}x${text.rows}`;
+  };
+  screen.page.onResize(title);
+  title();
+
+  // One unit of machine time per frame. A tick that paints marks the text layer
+  // dirty, and the display system's own loop renders it.
+  const frame = () => {
+    wdos.tick();
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+
+  screen.start();
+
+  document.getElementById('boot')?.remove();
 
   // Handy when poking at the console from the browser console.
   globalThis.wdos = {

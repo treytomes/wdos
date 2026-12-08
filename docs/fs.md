@@ -234,6 +234,12 @@ Two facts shape the rest of the design:
   `http://127.0.0.1:3001` are different filesystems, and the published site and
   a local dev server do not share files. That is a feature for testing and a
   surprise for a user, so the shell should be able to say which one it is on.
+- **A browser's answer is bounded.** Headless Firefox never settles
+  `navigator.storage.persist()`, and a boot that awaited it never reached its
+  prompt. `openHome` waits two seconds for the directory, the estimate and the
+  persistence ask: an ask that has not answered makes the line say `not persisted`
+  and a directory that has not answered leaves `/home` in memory with the reason.
+  A store is worth having; it is not worth a machine that never boots.
 - **It is disposable.** Files disappear when the user clears site data, and
   quota is shared with IndexedDB and the Cache API; a write that hits the quota
   is `-5` rather than an exception through the ABI.

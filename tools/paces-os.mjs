@@ -708,6 +708,29 @@ await check('the page says what its store is, and leaves the words for the boot 
     where: null,
   });
   assert.equal(quiet.line, 'home: this origin, 0.0 MB used, not persisted\n', 'a partial estimate is still reported');
+
+  // A browser may leave a promise pending for as long as it likes. Headless
+  // Firefox never settles `persist()`, and a boot that waits for it never ends,
+  // so the store is worth having but not worth waiting forever.
+  const stuckAsk = await openHome({
+    storage: {
+      getDirectory: async () => ({}),
+      estimate: async () => ({ usage: 2 * 1024 * 1024, quota: 4 * 1024 * 1024 }),
+      persist: () => new Promise(() => {}),
+    },
+    handles,
+    where: 'example.test',
+  });
+  assert.ok(stuckAsk.provider instanceof OpfsProvider, 'an ask that never settles still leaves the store mounted');
+  assert.ok(stuckAsk.line.includes('not persisted'), 'with no promise made, so the line says it is not persisted');
+
+  const stuckStore = await openHome({
+    storage: { getDirectory: () => new Promise(() => {}), persist: async () => true },
+    handles,
+    where: 'example.test',
+  });
+  assert.equal(stuckStore.provider, null, 'a store that never answers is memory, not a boot that hangs');
+  assert.ok(stuckStore.line.includes('did not answer'), 'and the line says the answer never came');
 });
 
 await check('the boot script prints the store note where there is one, and nothing where there is not', async () => {
