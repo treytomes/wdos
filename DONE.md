@@ -260,7 +260,8 @@ resolved against the session's directory, a failure answers `(errno not-found)`
 rather than throwing, and `load` reads a file into the heap and evaluates it in
 the session's own frame, so a definition outlives the script that made it. The
 heap takes as much as the file is — its size comes from a seek to the end — so a
-large script loads whole, and only one over a megabyte is refused. The
+large script loads whole, and only one over a megabyte is refused. A provider
+that refuses that seek is read forward instead, into a block that doubles. The
 console is a file like any other, so output has a descriptor from the first line.
 
 Boot is then the prototype's three steps: `boot_lisp` reads `/etc/init.lisp` into

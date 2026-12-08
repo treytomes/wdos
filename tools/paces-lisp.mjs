@@ -18,7 +18,7 @@ import { loadWasmKernel } from '../src/os/wasm.js';
 import { TextScreen } from '../src/core/screen.js';
 import { createRoot } from '../src/fs/root.js';
 import { seedRoot } from '../src/fs/seed.js';
-import { OPEN } from '../src/fs/status.js';
+import { OPEN, STATUS } from '../src/fs/status.js';
 import { Vfs } from '../src/fs/vfs.js';
 import {
   FileBridge,
@@ -1418,6 +1418,121 @@ await check('a heap reset leaves no session pointing at the tables it freed', as
 
   assert.equal(run('(define fresh 9)'), '', 'the new session takes definitions');
   assert.equal(run('fresh'), '9\n', 'and reads them back');
+});
+
+/**
+ * A provider that keeps no offset: it answers `read` forward and refuses `seek`,
+ * which is what a stream or a device does.
+ *
+ * @param {Record<string, string>} files the files it serves, by name
+ * @returns {import('../src/fs/vfs.js').Provider} the provider a mount takes
+ */
+function makeSeeklessProvider(files) {
+  /** @type {Map<number, { name: string, at: number }>} */
+  const handles = new Map();
+  let next = 1;
+
+  return {
+    /**
+     * @param {string} path the path inside the mount
+     * @returns {number} a handle, or a negative status
+     */
+    open(path, flags) {
+      const name = path.replace(/^\/+/, '');
+      if (!(name in files)) return STATUS.notFound;
+      const handle = next;
+      next += 1;
+      handles.set(handle, { name, at: 0 });
+      return handle;
+    },
+    /**
+     * @param {number} handle the handle to release
+     * @returns {number} a status
+     */
+    close(handle) {
+      return handles.delete(handle) ? STATUS.ok : STATUS.badHandle;
+    },
+    /**
+     * @param {number} handle the handle to read
+     * @param {Uint8Array} buffer where the bytes go
+     * @returns {number} how many were read, or a negative status
+     */
+    read(handle, buffer) {
+      const open = handles.get(handle);
+      if (!open) return STATUS.badHandle;
+      const bytes = new TextEncoder().encode(files[open.name] ?? '');
+      const slice = bytes.subarray(open.at, open.at + buffer.length);
+      buffer.set(slice, 0);
+      open.at += slice.length;
+      return slice.length;
+    },
+    /** @returns {number} a refusal, because there is no offset to move */
+    write() {
+      return STATUS.invalid;
+    },
+    /** @returns {number} a refusal: this provider has no offset to seek on */
+    seek() {
+      return STATUS.invalid;
+    },
+    /**
+     * @param {number} handle the handle to list
+     * @param {number} index which entry
+     * @param {Uint8Array} buffer where the name goes
+     * @returns {number} how many bytes were written, or a negative status
+     */
+    scan(handle, index, buffer) {
+      if (!handles.has(handle)) return STATUS.badHandle;
+      if (index > 1) return STATUS.notFound;
+      const bytes = new TextEncoder().encode(index === 0 ? '.' : '..');
+      const room = bytes.subarray(0, buffer.length);
+      buffer.set(room, 0);
+      return room.length;
+    },
+    /** @returns {number} a refusal: nothing here can be made */
+    mkdir() {
+      return STATUS.invalid;
+    },
+    /** @returns {number} a refusal: nothing here can be removed */
+    remove() {
+      return STATUS.invalid;
+    },
+  };
+}
+
+await check('load reads forward when a provider refuses to seek to the end', async () => {
+  /** @type {{ machine: Machine | null }} */
+  const out = { machine: null };
+  const vfs = createRoot({ sink: (bytes) => out.machine?.host.printCells(bytes) ?? bytes.length });
+  vfs.mount('/stream', makeSeeklessProvider({
+    'greet.lisp': '(define (greet) "from a stream")\n(display "read forward")\n(newline)\n',
+  }));
+
+  const repl = makeRepl(vfs);
+  out.machine = repl.machine;
+
+  await typeLine(repl, '(load "/stream/greet.lisp")');
+  assert.ok(rowWith(repl.text, 'read forward') >= 0, 'the script ran without a size to go on');
+
+  await typeLine(repl, '(greet)');
+  assert.ok(rowWith(repl.text, '"from a stream"') >= 0, 'and its definition is in the session');
+});
+
+await check('load refuses a file over a megabyte instead of cutting it', async () => {
+  /** @type {{ machine: Machine | null }} */
+  const out = { machine: null };
+  const vfs = createRoot({ sink: (bytes) => out.machine?.host.printCells(bytes) ?? bytes.length });
+  const repl = makeRepl(vfs);
+  out.machine = repl.machine;
+
+  writeFile(vfs, '/tmp/huge.lisp', `;; ${'x'.repeat(1_100_000)}\n`);
+  await typeLine(repl, '(load "/tmp/huge.lisp")');
+
+  const line = rowsWith(repl.text, 'error:').at(-1) ?? -1;
+  assert.ok(line >= 0, 'the load failed');
+  assert.match(readRow(repl.text, line), /error: load: that file is too big to load/u, 'and says why');
+
+  await typeLine(repl, '(+ 1 2)');
+  assert.equal(rowsWith(repl.text, '3').length, 1, 'and the session carries on');
 });
 
 await check('a session that grows its heap keeps the host views straight', async () => {

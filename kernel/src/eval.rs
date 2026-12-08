@@ -220,6 +220,10 @@ const SEEK_END: i32 = 2;
 /// bug in the kernel and not in the script.
 const LOAD_LIMIT: i32 = 1024 * 1024;
 
+/// How much room a provider that cannot answer its own size is given to start
+/// with: the block doubles until the file ends or `LOAD_LIMIT` does.
+const LOAD_CHUNK: u32 = 8192;
+
 /// Bytes a string one call builds may take, so the work fits a stack buffer.
 const STRING_CAPACITY: usize = 128;
 
@@ -452,9 +456,13 @@ fn arity_failure(id: i64, min: u8, max: u8, got: usize) -> i32 {
 /// @param id a primitive's number
 /// @returns the name it is bound by
 fn primitive_name(id: i64) -> &'static [u8] {
+    // The filesystem names are installed by the shell rather than by a bare
+    // session, so they live in their own table — and a failure from one of them
+    // still has to say which call it came from.
+    let table: &[(&[u8], i64)] = if id >= OPEN_FILE { &FILES } else { &PRIMITIVES };
     let mut at = 0usize;
-    while at < PRIMITIVES.len() {
-        let entry = PRIMITIVES[at];
+    while at < table.len() {
+        let entry = table[at];
         if entry.1 == id {
             return entry.0;
         }
@@ -2050,42 +2058,103 @@ impl Machine {
                 // A seek to the end answers the size, and a seek back hands the
                 // file over from its first byte again.
                 let size = crate::ask4(SYS_SEEK, fd, 0, SEEK_END, 0);
-                if size < 0 {
+
+                if size >= 0 {
+                    if size > LOAD_LIMIT {
+                        crate::ask(SYS_CLOSE, fd, 0, 0);
+                        return Err(named_failure(id, b"that file is too big to load"));
+                    }
+
+                    let Some(base) = crate::heap_alloc((size as u32).max(1)) else {
+                        crate::ask(SYS_CLOSE, fd, 0, 0);
+                        return Err(exhausted());
+                    };
+                    let rewound = crate::ask4(SYS_SEEK, fd, 0, SEEK_START, 0);
+                    if rewound < 0 {
+                        crate::ask(SYS_CLOSE, fd, 0, 0);
+                        return errno_value(arena, rewound);
+                    }
+
+                    let mut total = 0u32;
+                    while total < size as u32 {
+                        let count = crate::ask4(
+                            SYS_READ,
+                            fd,
+                            (base as usize + total as usize) as i32,
+                            size - total as i32,
+                            0,
+                        );
+                        if count < 0 {
+                            crate::ask(SYS_CLOSE, fd, 0, 0);
+                            return errno_value(arena, count);
+                        }
+                        if count == 0 {
+                            break;
+                        }
+                        total += count as u32;
+                    }
                     crate::ask(SYS_CLOSE, fd, 0, 0);
-                    return errno_value(arena, size);
-                }
-                if size > LOAD_LIMIT {
-                    crate::ask(SYS_CLOSE, fd, 0, 0);
-                    return Err(named_failure(id, b"that file is too big to load"));
+
+                    self.load_forms(arena, base, total as usize)?;
+                    return arena.boolean(true);
                 }
 
-                let Some(base) = crate::heap_alloc((size as u32).max(1)) else {
+                // A provider that keeps no offset — a stream, a device — refuses
+                // the probe, so the file is read forward instead: a block that
+                // doubles as it fills, with the same limit at the end of it.
+                let mut capacity = LOAD_CHUNK;
+                let Some(mut base) = crate::heap_alloc(capacity) else {
                     crate::ask(SYS_CLOSE, fd, 0, 0);
                     return Err(exhausted());
                 };
-                let rewound = crate::ask4(SYS_SEEK, fd, 0, SEEK_START, 0);
-                if rewound < 0 {
-                    crate::ask(SYS_CLOSE, fd, 0, 0);
-                    return errno_value(arena, rewound);
-                }
-
                 let mut total = 0u32;
-                while total < size as u32 {
-                    let count = crate::ask4(
-                        SYS_READ,
-                        fd,
-                        (base as usize + total as usize) as i32,
-                        size - total as i32,
-                        0,
-                    );
-                    if count < 0 {
+                loop {
+                    let room = capacity - total;
+                    if room > 0 {
+                        let count = crate::ask4(
+                            SYS_READ,
+                            fd,
+                            (base as usize + total as usize) as i32,
+                            room as i32,
+                            0,
+                        );
+                        if count < 0 {
+                            crate::ask(SYS_CLOSE, fd, 0, 0);
+                            return errno_value(arena, count);
+                        }
+                        if count == 0 {
+                            break;
+                        }
+                        total += count as u32;
+                        continue;
+                    }
+
+                    // Full. At the limit, one more byte tells a file that ended
+                    // exactly there from one that goes on.
+                    if capacity >= LOAD_LIMIT as u32 {
+                        let mut probe = [0u8; 1];
+                        let count = crate::ask4(SYS_READ, fd, probe.as_mut_ptr() as i32, 1, 0);
+                        if count <= 0 {
+                            break;
+                        }
                         crate::ask(SYS_CLOSE, fd, 0, 0);
-                        return errno_value(arena, count);
+                        return Err(named_failure(id, b"that file is too big to load"));
                     }
-                    if count == 0 {
-                        break;
+
+                    let next = (capacity * 2).min(LOAD_LIMIT as u32);
+                    let Some(moved) = crate::heap_alloc(next) else {
+                        crate::ask(SYS_CLOSE, fd, 0, 0);
+                        return Err(exhausted());
+                    };
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(
+                            base as usize as *const u8,
+                            moved as usize as *mut u8,
+                            total as usize,
+                        );
                     }
-                    total += count as u32;
+                    base = moved;
+                    capacity = next;
                 }
                 crate::ask(SYS_CLOSE, fd, 0, 0);
 
