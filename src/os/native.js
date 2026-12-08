@@ -192,6 +192,27 @@ export function fsRemove(path) {
 }
 
 /**
+ * The host's filesystem as a mount's bridge: every call answers a promise, and
+ * every path is relative to the root the desktop shell scoped itself to.
+ *
+ * `src/fs/providers/host.js` is what turns these into a provider; this is only
+ * the six commands, so a pace hands the provider its own set and nothing in
+ * `src/fs/` has to know Tauri exists.
+ *
+ * @returns {import('../fs/providers/host.js').HostBridge} the calls a host mount makes
+ */
+export function fsBridge() {
+  return {
+    stat: fsStat,
+    list: fsList,
+    read: fsReadBytes,
+    write: fsWriteBytes,
+    mkdir: fsMkdir,
+    remove: fsRemove,
+  };
+}
+
+/**
  * Perform an HTTP/HTTPS request. Inside Tauri this routes through the native
  * Rust client (bypassing browser CORS); in a browser it falls back to `fetch`.
  *

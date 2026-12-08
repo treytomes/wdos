@@ -234,6 +234,41 @@ Two facts shape the rest of the design:
   quota is shared with IndexedDB and the Cache API; a write that hits the quota
   is `-5` rather than an exception through the ABI.
 
+## The desktop host: `/mnt/host`
+
+The desktop shell runs the same page in a WebKit window with Rust behind it, and
+`src/os/native.js` is the bridge: `fs_stat`, `fs_list`, `fs_read_bytes`,
+`fs_write_bytes`, `fs_mkdir` and `fs_remove`, each an async IPC call into a root
+the app scoped for itself. `src/fs/providers/host.js` turns those into the mount
+at `/mnt/host`, and `createRoot({ host })` is what puts it there; `public/app.js`
+passes `native.fsBridge()` only when it is inside Tauri, so a browser has no
+`/mnt` at all. The root tree gets an empty `/mnt/host` directory so a `dir` can
+walk to the mount: a listing walks directories, and a mount is not a name in one.
+
+The bridge is whole-file — a path's bytes in, a path's bytes out, with no handle
+and no offset on the other side — so a handle keeps the file in memory and
+commits it on `close`, and `create` puts nothing on the disk until a write is
+closed. That is the shape `createWritable()` gives the OPFS mount, for the same
+reason: a program that writes a file and reads it back uses two handles. Only
+`open`, `scan`, `close`, `mkdir` and `remove` cross the bridge; reads and writes
+are answered from the handle, so a listing asks once per handle rather than once
+per name. The whole file is in memory while a handle is open, which is what a
+copy through this mount costs.
+
+A desktop answers a failure with a string, `"{path}: {error}"`, so `hostStatus`
+reads the words Rust's `io::Error` prints — `No such file or directory`, `Is a
+directory`, `Permission denied`, `Directory not empty` — and answers `-2`, `-4`
+or `-7`. Anything it does not know is `-7` too: an argument the store refused is
+the only safe reading of failure words nobody recognises.
+
+Two calls are stricter than the bridge, so a program cannot tell the mounts
+apart: `mkdir` refuses a name that is already there, which the desktop's
+`create_dir_all` calls success, and it requires the parent to exist, which
+`create_dir_all` would have made; a `remove` of a directory that still holds
+entries is `-7`, as it is on the memory mount. `tools/paces-host.mjs` drives the
+real provider against a tree in memory that throws the desktop's words, so no
+check needs Tauri.
+
 ## The ABI: version 6, polled
 
 OPFS is asynchronous and the ABI is integers in, integers out, on a kernel that

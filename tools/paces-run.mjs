@@ -27,6 +27,7 @@ const MODULES = [
   'paces-os.mjs',
   'paces-path.mjs',
   'paces-vfs.mjs',
+  'paces-host.mjs',
   'paces-opfs.mjs',
   'paces-lisp.mjs',
   'paces-tauri-env.mjs',

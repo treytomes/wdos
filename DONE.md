@@ -364,6 +364,24 @@ root, it writes a token through the page's own `/home`, reloads, reads the token
 back, removes the file, and reports `pass`. It passes in Chromium — 53 bytes
 written, the same 53 read after the reload, the origin's tree empty afterwards.
 
+The desktop shell has its computer's disk on the same table. `src/os/native.js`
+already carried the six `fs_*` commands — stat, list, read bytes, write bytes,
+mkdir, remove — each an async IPC call into a root the app scoped for itself;
+`src/fs/providers/host.js` is the provider that makes them a mount, and
+`createRoot({ host })` puts it at `/mnt/host` with an empty `/mnt/host` directory
+on the root tree so a `dir` can walk to it. Only the desktop passes a bridge:
+in a browser there is no `/mnt` at all. The bridge is whole-file, so a handle
+keeps the file and commits it on `close`, `create` writes nothing until then, and
+only open, scan, close, mkdir and remove are round trips — a listing asks once
+per handle, not once per name. Failures arrive as the strings Rust's `io::Error`
+prints, and `hostStatus` reads them into `-2`, `-3`, `-4` or `-7`; `mkdir` and
+`remove` are stricter than `create_dir_all` and `remove_dir` for one reason, so a
+program cannot tell the mounts apart. `tools/paces-host.mjs` drives the real
+provider against a tree in memory that throws those same words — seven checks,
+none of which needs Tauri — including one that opens, reads and closes a host
+file through a machine's own syscalls, waiting out the `-1` the open answers
+with and taking the read from the bytes that open brought in.
+
 The prompt polls. Neither evaluator can suspend inside a form, so the retry is
 the line: the file primitives log the calls the line made — number, arguments,
 answer, and the bytes a `read` or `scan` delivered, since those two move an

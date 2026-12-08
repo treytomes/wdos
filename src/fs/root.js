@@ -16,6 +16,7 @@
 
 import { seedRoot } from './seed.js';
 import { ConsoleProvider } from './providers/console.js';
+import { HostProvider } from './providers/host.js';
 import { MemoryProvider } from './providers/memory.js';
 import { Vfs } from './vfs.js';
 
@@ -25,9 +26,16 @@ import { Vfs } from './vfs.js';
  * @param {() => number} [options.now] timestamp source for the memory trees
  * @param {boolean} [options.seed=true] whether to put `/etc` and `/bin` on it
  * @param {import('./vfs.js').Provider | null} [options.home=null] what answers under `/home`; a memory tree when nobody says
+ * @param {import('./providers/host.js').HostBridge | null} [options.host=null] the desktop host's calls, when the machine runs in the desktop shell
  * @returns {Vfs} a fresh table with `/`, `/home`, `/tmp` and `/dev` mounted
  */
-export function createRoot({ sink = null, now = () => Date.now(), seed = true, home = null } = {}) {
+export function createRoot({
+  sink = null,
+  now = () => Date.now(),
+  seed = true,
+  home = null,
+  host = null,
+} = {}) {
   const vfs = new Vfs()
     .mount('/', new MemoryProvider({ now }))
     .mount('/home', home ?? new MemoryProvider({ now }))
@@ -35,5 +43,18 @@ export function createRoot({ sink = null, now = () => Date.now(), seed = true, h
     .mount('/dev', new ConsoleProvider({ sink }));
 
   if (seed) seedRoot(vfs);
+
+  // The desktop shell's own disk, where the table keeps room for it. The root
+  // tree gets `/mnt` and an empty `/mnt/host` for one reason: a `dir` walks the
+  // directories a mount does not own, so without an entry there the host would
+  // be mounted at a path nothing lists. The mount then answers `/mnt/host` and
+  // everything under it, and a browser has neither directory at all. The root
+  // tree is memory, so each `mkdir` is an answer and not a promise.
+  if (host !== null) {
+    vfs.mkdir('/mnt');
+    vfs.mkdir('/mnt/host');
+    vfs.mount('/mnt/host', new HostProvider(host));
+  }
+
   return vfs;
 }

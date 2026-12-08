@@ -482,9 +482,14 @@ change.
       at the host edge), replacing the last of the Rust kernel.
 - [ ] Image persistence: snapshot and restore linear memory plus VFS state so the
       live Lisp environment travels as a portable image.
-- [ ] Plug external host providers into the mount table (`/mnt/host`, `/dev/net`,
-      `/dev/db`): Tauri's `fs_*` / `http_request` bridge (`src/os/native.js`) in
-      the desktop shell, and `showDirectoryPicker` / `fetch` in the browser PWA.
+- [x] Plug the desktop host into the mount table at `/mnt/host`: the `fs_*`
+      bridge in `src/os/native.js`, whole-file and async, behind
+      `src/fs/providers/host.js`, mounted by `createRoot({ host })` only when the
+      page is inside Tauri. `tools/paces-host.mjs` drives the real provider
+      against a tree in memory, so no check needs Tauri.
+- [ ] The other host providers: `http_request` as a `/dev/net` device, a
+      `/dev/db` over whatever store the host offers, and in the browser
+      `showDirectoryPicker` as a mount of a directory the user picks.
 
 ---
 

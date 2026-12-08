@@ -84,6 +84,10 @@ async function main() {
   const files = createRoot({
     sink: (bytes) => wdos.machine.host.printCells(bytes),
     home: home.provider,
+    // The desktop shell can reach the computer's own disk through its Rust
+    // commands, scoped to the root the app was given. A browser mounts nothing:
+    // `/mnt/host` simply is not there.
+    host: native.isTauri() ? native.fsBridge() : null,
   });
 
   // The line goes into `/etc/store.txt`, where the boot script prints it between
