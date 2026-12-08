@@ -46,7 +46,8 @@
         display: flex;
         gap: 0.35rem;
       }
-      #image button {
+      #image button,
+      #image select {
         padding: 0.25rem 0.6rem;
         color: #8fd4dd;
         background: rgb(0 0 0 / 70%);
@@ -55,7 +56,8 @@
         font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         cursor: pointer;
       }
-      #image button:hover {
+      #image button:hover,
+      #image select:hover {
         color: #001014;
         background: #6fd3e0;
       }
@@ -77,7 +79,10 @@
     <pre id="boot">Loading CP437 glyph atlas…</pre>
     <div id="image">
       <button id="session-save" type="button">save image</button>
-      <button id="session-restore" type="button">restore image</button>
+      <select id="session-images" aria-label="an image in /home to restore">
+        <option value="">restore image:</option>
+      </select>
+      <button id="session-restore" type="button">from a file</button>
       <input
         id="session-file"
         type="file"

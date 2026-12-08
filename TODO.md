@@ -538,7 +538,11 @@ change.
       check, scripts back into the tree, session started over, load — so the
       control and the word mean the same thing. `src/os/image.js` exports
       `restoreImage` for that call, and `tools/paces-lisp.mjs` restores into a
-      session that has been typed at.
+      session that has been typed at. Save writes `/home/session.img` as well as
+      handing the file over, so the browser's store keeps the session for the next
+      visit, and a list beside the button offers the images `/home` holds; a third
+      button takes a file from the disk. The list is filled again whenever it is
+      reached for, because the store answers asynchronously.
 - [x] Plug the desktop host into the mount table at `/mnt/host`: the `fs_*`
       bridge in `src/os/native.js`, whole-file and async, behind
       `src/fs/providers/host.js`, mounted by `createRoot({ host })` only when the

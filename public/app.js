@@ -17,7 +17,7 @@ import { createRoot } from './src/fs/root.js';
 import { openHome, writeNote } from './src/os/home.js';
 import { isPickKey, mountPicked, pickedLine } from './src/os/picker.js';
 import { pageStore } from './src/os/store.js';
-import { OPEN } from './src/fs/status.js';
+import { OPEN, SEEK } from './src/fs/status.js';
 import { createConsole } from './src/os/console.js';
 import * as native from './src/os/native.js';
 import { RequestQueue } from './src/os/requests.js';
@@ -161,8 +161,9 @@ async function main() {
   });
 
   // The control beside the console: one button writes the session to a file the
-  // person keeps, and one takes such a file back. Neither takes a path, so neither
-  // needs typing: a save hands over the bytes, and a restore goes through the
+  // person keeps and to `/home/session.img`, where the browser's store keeps it; a
+  // list offers the images `/home` already holds; and the last button takes a file
+  // from the disk. None of them takes a path to type: a restore goes through the
   // kernel, which starts the session over and puts the image's scripts back the
   // same way `restore <path>` does. The console says what happened in both cases,
   // because the kernel prints the lines it always prints.
@@ -170,6 +171,9 @@ async function main() {
   const restoreButton = document.getElementById('session-restore');
   const restoreFile = /** @type {HTMLInputElement | null} */ (
     document.getElementById('session-file')
+  );
+  const imageList = /** @type {HTMLSelectElement | null} */ (
+    document.getElementById('session-images')
   );
 
   /**
@@ -184,22 +188,129 @@ async function main() {
     await say(`error: cannot ${what}: ${reason}`);
   };
 
+  /**
+   * The images `/home` holds.
+   *
+   * @returns {Promise<string[]>} one absolute path per file whose name ends `.img`
+   */
+  const homeImages = async () => {
+    /** @type {string[]} */
+    const found = [];
+    const fd = await files.open('/home', OPEN.read);
+    if (typeof fd !== 'number' || fd < 0) return found;
+
+    const buffer = new Uint8Array(256);
+    const decoder = new TextDecoder();
+    // `.` is entry 0 and `..` is 1, as `scan` counts them.
+    for (let index = 2; ; index += 1) {
+      const count = await files.scan(fd, index, buffer);
+      if (typeof count !== 'number' || count <= 0) break;
+      const name = decoder.decode(buffer.subarray(0, count));
+      if (name.endsWith('.img')) found.push(`/home/${name}`);
+    }
+    await files.close(fd);
+    return found;
+  };
+
+  /**
+   * Fill the list with the images `/home` holds, under the label that says what it
+   * is. The choice a person already made survives a refresh that still offers it.
+   *
+   * @returns {Promise<void>} resolves once the list is current
+   */
+  const listImages = async () => {
+    if (imageList === null) return;
+    const paths = await homeImages();
+    const chosen = imageList.value;
+    imageList.replaceChildren(
+      new Option(paths.length > 0 ? 'restore image:' : 'no image in /home', ''),
+      ...paths.map((path) => new Option(path.slice('/home/'.length), path)),
+    );
+    if (chosen !== '' && paths.includes(chosen)) imageList.value = chosen;
+  };
+
+  /**
+   * The bytes of a file the tree holds, read the way a program reads one: the size
+   * from the end of the file, then the bytes from its start.
+   *
+   * @param {string} path absolute path
+   * @returns {Promise<Uint8Array>} its bytes
+   * @throws {Error} when the file will not open or will not report its size
+   */
+  const readTreeFile = async (path) => {
+    const fd = await files.open(path, OPEN.read);
+    if (typeof fd !== 'number' || fd < 0) throw new Error(`${path}: ${String(fd)}`);
+
+    const size = await files.seek(fd, 0, SEEK.end);
+    if (typeof size !== 'number' || size <= 0) {
+      await files.close(fd);
+      throw new Error(`${path}: ${String(size)}`);
+    }
+    await files.seek(fd, 0, SEEK.start);
+
+    const bytes = new Uint8Array(size);
+    let total = 0;
+    while (total < bytes.length) {
+      const count = await files.read(fd, bytes.subarray(total));
+      if (typeof count !== 'number' || count <= 0) break;
+      total += count;
+    }
+    await files.close(fd);
+    return bytes.subarray(0, total);
+  };
+
   saveButton?.addEventListener('click', async () => {
     try {
       const bytes = saveImage(wdos.machine);
+
+      // The download is the copy a person carries away; `/home/session.img` is the
+      // copy the machine keeps, in the store the browser gives back next time.
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
       const link = document.createElement('a');
       link.href = url;
       link.download = 'session.img';
       link.click();
       URL.revokeObjectURL(url);
-      await say(`saved session.img: ${String(bytes.length)} bytes`);
+
+      const fd = await files.open('/home/session.img', OPEN.write | OPEN.create | OPEN.truncate);
+      let kept = 0;
+      if (typeof fd === 'number' && fd >= 0) {
+        kept = await files.write(fd, bytes);
+        await files.close(fd);
+        if (typeof kept !== 'number') kept = 0;
+      }
+
+      const stored = kept === bytes.length;
+      await say(
+        `saved session.img: ${String(bytes.length)} bytes${stored ? ' and /home/session.img' : ''}`,
+      );
+      if (!stored) await say(`error: cannot write /home/session.img`);
+      await listImages();
     } catch (error) {
       await sayFailure('save', error);
     }
   });
 
+  imageList?.addEventListener('change', async () => {
+    const path = imageList.value;
+    if (path === '') return;
+    imageList.value = '';
+    try {
+      restoreImage(wdos.machine, await readTreeFile(path));
+    } catch (error) {
+      await sayFailure('restore', error);
+    }
+  });
+
   restoreButton?.addEventListener('click', () => restoreFile?.click());
+
+  // The list is what `/home` holds now, which for a machine that has saved once is
+  // the image it saved. The store is read asynchronously, so the list is filled
+  // again whenever a person reaches for it: the first fill can come back before the
+  // browser's store has answered, and a stale list of images is worse than none.
+  void listImages();
+  imageList?.addEventListener('focus', () => void listImages());
+  imageList?.addEventListener('pointerdown', () => void listImages());
 
   restoreFile?.addEventListener('change', async () => {
     const file = restoreFile.files?.[0];

@@ -168,7 +168,10 @@ caller that restores an image into a session a person has typed at needs this on
 `wdos_image_load` alone is the raw load and expects a fresh session. The page's
 control beside the console is that caller: `src/os/image.js` exports
 `restoreImage(machine, bytes)` over it, and `saveImage(machine)` over
-`wdos_image`.
+`wdos_image`. Save writes the same bytes to `/home/session.img` as well as
+handing them to the browser, and restore offers that list before a file from the
+disk: the store is where a session outlives the tab, and a file is where it leaves
+the machine.
 
 The prompt answers two words of its own for this, beside `exit` and `reset`:
 

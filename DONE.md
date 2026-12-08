@@ -543,8 +543,13 @@ after `restored /home/short.img: 2031 bytes`. The machine that loads an image
 learns what it lacks without having been there to see the line the save printed.
 
 The page has the same two words as a control beside the console: `save image`
-hands the session to the browser as `session.img` and says so at the console, and
-`restore image` takes a file back. The button does not load an image raw; it calls
+hands the session to the browser as a download and writes the same bytes to
+`/home/session.img`, where the browser's store keeps them, and says both at the
+console: `saved session.img: 133017 bytes and /home/session.img`. The list beside
+the button offers the images `/home` already holds, so a restore needs no dialog,
+and `from a file` takes one from the disk. The list is filled when a person reaches
+for it as well as at start, because the store answers asynchronously and a stale
+list of images is worse than none. The button does not load an image raw; it calls
 `wdos_image_resume`, which is the prompt's own path — the image is checked, its
 scripts go back into the tree, the session starts over, the lines are printed —
 so a session that has been typed at restores the way the word does and the line
