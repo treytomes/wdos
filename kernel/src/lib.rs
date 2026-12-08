@@ -1730,6 +1730,9 @@ fn eval_source(length: u32, retry: bool) -> Option<i32> {
 /// What the prompt says when its session has been started over.
 const SESSION_RESET: &[u8] = b"session reset\n";
 
+/// What the prompt says when it started the session over for an image.
+const SESSION_RESTART: &[u8] = b"session started over\n";
+
 /// Start the prompt's session over: the heap and the tables that index it go
 /// back to what they were before boot, the filesystem bindings and the boot
 /// scripts are made again, and the editor gets a fresh line buffer. It is the
@@ -1739,13 +1742,27 @@ const SESSION_RESET: &[u8] = b"session reset\n";
 ///
 /// The console keeps every row it has printed; only what the session knew goes.
 fn reset_session() {
+    if !begin_session() {
+        return;
+    }
+    write_cells(SESSION_RESET);
+}
+
+/// Put the session's heap back where a boot leaves it: the typed line first, then
+/// the reader's tables, the file bindings and what the boot scripts define.
+///
+/// Nothing is printed. A restore counts on this being exactly what a boot does,
+/// down to the addresses of the buffers, because that is what an image's bytes
+/// expect.
+///
+/// @returns whether there was room for the typed line
+fn begin_session() -> bool {
     reset_heap();
 
     // The line comes off the heap before anything the boot allocates, exactly as a
-    // boot does it: an image restored into a reset prompt expects the buffers
-    // where a fresh boot put them.
+    // boot does it.
     let Some(line) = heap_alloc(LINE_CAPACITY) else {
-        return;
+        return false;
     };
     state().line = line;
 
@@ -1762,7 +1779,7 @@ fn reset_session() {
     current.source = 0;
     current.source_len = 0;
     current.relaid = false;
-    write_cells(SESSION_RESET);
+    true
 }
 
 /// @param at where a word starts in module memory
@@ -1920,61 +1937,82 @@ pub extern "C" fn wdos_image() -> i32 {
     need as i32
 }
 
-/// Load the image a host staged at `IMAGE_STAGE`: check it, copy its heap back
-/// into the map and put the session where it says it was.
-///
-/// The machine that loads it is a fresh one whose boot ran the same way, so its
-/// own buffer and table allocations are the addresses the image's bytes expect.
+/// What a staged image says, once it has been checked: everything the load needs,
+/// read before anything is overwritten so a bad file costs a line and not the
+/// session.
+struct ImageHeader {
+    mark: u32,
+    dir_len: u32,
+    source: u32,
+    source_len: u32,
+    session: [u32; 6],
+}
+
+/// Check the image staged at `IMAGE_STAGE` without touching anything.
 ///
 /// @param length how many bytes the host staged
-/// @returns zero, or a negative status
-#[no_mangle]
-pub extern "C" fn wdos_image_load(length: i32) -> i32 {
-    if length < 0 || (length as u32) < IMAGE_HEADER {
-        return -7;
+/// @returns what the image says, or the status that refuses it
+fn check_image(length: u32) -> Result<ImageHeader, i32> {
+    if length < IMAGE_HEADER {
+        return Err(-7);
     }
-    let length = length as u32;
 
     let mut index = 0u32;
     while index < 4 {
         if read_byte(IMAGE_STAGE + index) != IMAGE_MAGIC[index as usize] {
-            return -7;
+            return Err(-7);
         }
         index += 1;
     }
 
     let word = |number: u32| read_word(IMAGE_STAGE + 4 + number * 4);
-    let abi = word(0);
     let mark = word(1);
     let dir_len = word(8);
     let source = word(9);
     let source_len = word(10);
 
-    if abi != ABI_VERSION as u32 {
-        return -7;
+    if word(0) != ABI_VERSION as u32 {
+        return Err(-7);
     }
     if mark < crate::memory::HEAP_BASE || mark > crate::memory::HEAP_LIMIT {
-        return -7;
+        return Err(-7);
     }
     if dir_len > crate::eval::IMAGE_DIR_CAPACITY as u32 {
-        return -7;
+        return Err(-7);
     }
     let used = mark - crate::memory::HEAP_BASE;
     if length != IMAGE_HEADER + dir_len + used {
-        return -7;
+        return Err(-7);
     }
     // A form being typed is part of the image only if its buffer is: an address
     // outside the heap is an image this kernel cannot trust.
     if source != 0
         && (source < crate::memory::HEAP_BASE || source.saturating_add(source_len) > mark)
     {
-        return -7;
+        return Err(-7);
     }
-    if !grow_to(mark) {
+
+    Ok(ImageHeader {
+        mark,
+        dir_len,
+        source,
+        source_len,
+        session: [word(2), word(3), word(4), word(5), word(6), word(7)],
+    })
+}
+
+/// Put a checked image into the map: its heap over the region a boot left, its
+/// counters over the session's, and the form it was typing.
+///
+/// @param header what `check_image` read
+/// @returns zero, or a negative status
+fn load_image(header: &ImageHeader) -> i32 {
+    if !grow_to(header.mark) {
         return -5;
     }
 
-    let heap_at = IMAGE_STAGE + IMAGE_HEADER + dir_len;
+    let used = header.mark - crate::memory::HEAP_BASE;
+    let heap_at = IMAGE_STAGE + IMAGE_HEADER + header.dir_len;
     unsafe {
         core::ptr::copy_nonoverlapping(
             heap_at as *const u8,
@@ -1983,19 +2021,41 @@ pub extern "C" fn wdos_image_load(length: i32) -> i32 {
         );
     }
 
-    let session = [word(2), word(3), word(4), word(5), word(6), word(7)];
     let dir = unsafe {
-        core::slice::from_raw_parts((IMAGE_STAGE + IMAGE_HEADER) as *const u8, dir_len as usize)
+        core::slice::from_raw_parts(
+            (IMAGE_STAGE + IMAGE_HEADER) as *const u8,
+            header.dir_len as usize,
+        )
     };
-    crate::eval::restore_session(&session, dir);
+    crate::eval::restore_session(&header.session, dir);
 
     let current = state();
-    current.heap.resume(mark);
-    current.source = source;
-    current.source_len = source_len;
+    current.heap.resume(header.mark);
+    current.source = header.source;
+    current.source_len = header.source_len;
     current.waiting = false;
     current.relaid = false;
     0
+}
+
+/// Load the image a host staged at `IMAGE_STAGE`: check it, copy its heap back
+/// into the map and put the session where it says it was.
+///
+/// The machine that loads it is a fresh one whose boot ran the same way, so its
+/// own buffer and table allocations are the addresses the image's bytes expect.
+/// `restore` at the prompt starts the session over for this reason.
+///
+/// @param length how many bytes the host staged
+/// @returns zero, or a negative status
+#[no_mangle]
+pub extern "C" fn wdos_image_load(length: i32) -> i32 {
+    if length < 0 {
+        return -7;
+    }
+    match check_image(length as u32) {
+        Ok(header) => load_image(&header),
+        Err(status) => status,
+    }
 }
 
 /// The open flags a file write needs, as `src/fs/status.js` reads them.
@@ -2055,10 +2115,10 @@ fn decimal_at(at: usize, value: u32, message: &mut [u8]) -> usize {
 /// or `error: cannot save /home/s.img: -5`.
 ///
 /// @param verb what it leads with
-/// @param before where the path is in the input buffer
-/// @param path_len how long the path is
+/// @param path the path it is about, already copied: a restore starts the session
+///   over, and that reads the input buffer again
 /// @param number bytes carried, or the status that stopped it
-fn say_image(verb: &[u8], before: u32, path_len: u32, number: i32) {
+fn say_image(verb: &[u8], path: &[u8], number: i32) {
     let mut message = [0u8; 192];
     let mut at = 0usize;
 
@@ -2069,9 +2129,9 @@ fn say_image(verb: &[u8], before: u32, path_len: u32, number: i32) {
     }
     push(&mut message, &mut at, b' ');
 
-    let mut index = 0u32;
-    while index < path_len {
-        push(&mut message, &mut at, read_byte(before + index));
+    let mut index = 0usize;
+    while index < path.len() {
+        push(&mut message, &mut at, path[index]);
         index += 1;
     }
 
@@ -2096,30 +2156,27 @@ fn say_image(verb: &[u8], before: u32, path_len: u32, number: i32) {
     write_cells(&message[..at]);
 }
 
-/// Stage a path the prompt holds, with the terminator a syscall needs.
+/// Copy a path the prompt holds out of the input buffer, with the terminator a
+/// syscall needs.
+///
+/// The copy is the point: a restore starts the session over, and the boot scripts
+/// then read their own text into the input buffer.
 ///
 /// @param at where the path starts in the input buffer
 /// @param length how many bytes it is
-/// @param flags what to open it for
-/// @returns the handle, or a negative status
-fn open_prompt_path(at: u32, length: u32, flags: i32) -> i32 {
-    let mut staged = [0u8; PATH_CAPACITY as usize];
+/// @param path where to put it, with room for the terminator
+/// @returns how many bytes it took, or `None` when it does not fit
+fn stage_prompt_path(at: u32, length: u32, path: &mut [u8]) -> Option<u32> {
+    if length as usize + 1 >= path.len() {
+        return None;
+    }
     let mut index = 0usize;
-    while index < length as usize && index + 1 < staged.len() {
-        staged[index] = read_byte(at + index as u32);
+    while index < length as usize {
+        path[index] = read_byte(at + index as u32);
         index += 1;
     }
-    staged[index] = 0;
-    ask(SYSCALL_OPEN, staged.as_ptr() as i32, flags, 0)
-}
-
-/// Whether a prompt word can name this path: the prompt stages it in the same
-/// buffer the shell's own commands use.
-///
-/// @param length how many bytes the path takes
-/// @returns whether it fits, with room for the terminator
-fn path_fits(length: u32) -> bool {
-    length as usize + 1 < PATH_CAPACITY as usize
+    path[index] = 0;
+    Some(length)
 }
 
 /// `save <path>`: write the session's image to a file, and say what happened.
@@ -2127,34 +2184,41 @@ fn path_fits(length: u32) -> bool {
 /// @param at where the path starts in the input buffer
 /// @param length how long it is
 fn save_image(at: u32, length: u32) {
-    if !path_fits(length) {
+    let mut path = [0u8; PATH_CAPACITY as usize];
+    let Some(path_len) = stage_prompt_path(at, length, &mut path) else {
         write_cells(b"error: path too long\n");
         return;
-    }
+    };
+    let shown = &path[..path_len as usize];
 
     let need = wdos_image_need();
     if need < 0 {
-        say_image(b"error: cannot save", at, length, need);
+        say_image(b"error: cannot save", shown, need);
         return;
     }
     let written = wdos_image();
     if written < 0 {
-        say_image(b"error: cannot save", at, length, written);
+        say_image(b"error: cannot save", shown, written);
         return;
     }
 
-    let fd = open_prompt_path(at, length, OPEN_WRITE | OPEN_CREATE | OPEN_TRUNCATE);
+    let fd = ask(
+        SYSCALL_OPEN,
+        path.as_ptr() as i32,
+        OPEN_WRITE | OPEN_CREATE | OPEN_TRUNCATE,
+        0,
+    );
     if fd < 0 {
-        say_image(b"error: cannot save", at, length, fd);
+        say_image(b"error: cannot save", shown, fd);
         return;
     }
     let wrote = ask4(SYSCALL_WRITE_FILE, fd, IMAGE_STAGE as i32, written, 0);
     ask(SYSCALL_CLOSE, fd, 0, 0);
     if wrote < 0 {
-        say_image(b"error: cannot save", at, length, wrote);
+        say_image(b"error: cannot save", shown, wrote);
         return;
     }
-    say_image(b"saved", at, length, written);
+    say_image(b"saved", shown, written);
 }
 
 /// `restore <path>`: read a session's image back from a file and carry on from
@@ -2163,14 +2227,16 @@ fn save_image(at: u32, length: u32) {
 /// @param at where the path starts in the input buffer
 /// @param length how long it is
 fn restore_image(at: u32, length: u32) {
-    if !path_fits(length) {
+    let mut path = [0u8; PATH_CAPACITY as usize];
+    let Some(path_len) = stage_prompt_path(at, length, &mut path) else {
         write_cells(b"error: path too long\n");
         return;
-    }
+    };
+    let shown = &path[..path_len as usize];
 
-    let fd = open_prompt_path(at, length, OPEN_READ);
+    let fd = ask(SYSCALL_OPEN, path.as_ptr() as i32, OPEN_READ, 0);
     if fd < 0 {
-        say_image(b"error: cannot restore", at, length, fd);
+        say_image(b"error: cannot restore", shown, fd);
         return;
     }
 
@@ -2185,7 +2251,7 @@ fn restore_image(at: u32, length: u32) {
         let room = core::cmp::min(IMAGE_READ_ROOM, limit - total);
         if !grow_to(IMAGE_STAGE + total + room) {
             ask(SYSCALL_CLOSE, fd, 0, 0);
-            say_image(b"error: cannot restore", at, length, -5);
+            say_image(b"error: cannot restore", shown, -5);
             return;
         }
         let count = ask4(SYSCALL_READ, fd, (IMAGE_STAGE + total) as i32, room as i32, 0);
@@ -2196,12 +2262,31 @@ fn restore_image(at: u32, length: u32) {
     }
     ask(SYSCALL_CLOSE, fd, 0, 0);
 
-    let status = wdos_image_load(total as i32);
-    if status != 0 {
-        say_image(b"error: cannot restore", at, length, status);
+    // The image is checked before the session is touched, so a file that is not an
+    // image costs a line and nothing else.
+    let header = match check_image(total) {
+        Ok(header) => header,
+        Err(status) => {
+            say_image(b"error: cannot restore", shown, status);
+            return;
+        }
+    };
+
+    // An image expects the heap a boot leaves, so the session starts over for it:
+    // whatever this prompt had made since is gone, which is the price of the
+    // image's addresses landing where they point.
+    if !begin_session() {
+        write_cells(b"error: no room to start the session over\n");
         return;
     }
-    say_image(b"restored", at, length, total as i32);
+    write_cells(SESSION_RESTART);
+
+    let status = load_image(&header);
+    if status != 0 {
+        say_image(b"error: cannot restore", shown, status);
+        return;
+    }
+    say_image(b"restored", shown, total as i32);
 }
 
 /// @param at where the line starts in the input buffer

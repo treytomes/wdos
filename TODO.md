@@ -501,10 +501,11 @@ change.
 - [x] Reached from the prompt: `save <path>` writes the session's image to a file
       the machine can see and `restore <path>` reads it back, as one line each
       (`saved /home/session.img: 1312 bytes`, `error: cannot restore …: -2`).
-      `reset` now allocates the typed line before anything the boot allocates, so
-      its prompt has the layout a freshly booted one has and an image loads into
-      it; the pace saves, resets, restores and calls the definition the file
-      carried.
+      `restore` starts the session over first, because an image's bytes are at the
+      addresses a boot hands out, and says so (`session started over`); the image
+      is checked before the session is touched, so a file that is not one keeps
+      the session. `reset` allocates the typed line before anything the boot
+      allocates, so its prompt has the layout a freshly booted one has.
 - [ ] The VFS half of an image, so a restored session finds the scripts that
       defined its programs, and a button or a menu for it on the page.
 - [x] Plug the desktop host into the mount table at `/mnt/host`: the `fs_*`

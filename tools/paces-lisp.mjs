@@ -773,6 +773,56 @@ await check('save and restore at the prompt carry the session through a file', a
   assert.equal(readRows(repl.text)[call + 1], '18', 'the definition is the one the file carried');
 });
 
+await check('restore starts a fresh session for the image', async () => {
+  const repl = makeRepl();
+  await typeLine(repl, '(define (twice n) (* n 2))');
+  await typeLine(repl, 'save /home/session.img');
+  await typeLine(repl, '(define (other n) (+ n 1))');
+  // A listing and a file read move the session on: they make frames, bindings and
+  // the buffer a `read` answers into, which the image knows nothing about.
+  await typeLine(repl, '(ls "/")');
+  await typeLine(repl, '(cat "/etc/init.lisp")');
+  await typeLine(repl, '(other 41)');
+
+  await typeLine(repl, 'restore /home/session.img');
+  const restart = rowWith(repl.text, 'session started over');
+  assert.match(
+    readRows(repl.text)[restart + 1] ?? '',
+    /^restored \/home\/session\.img: \d+ bytes$/u,
+    'the prompt says it started the session over and what it read',
+  );
+
+  await typeLine(repl, '(twice 9)');
+  const call = rowWith(repl.text, `${LINE}(twice 9)`);
+  assert.equal(readRows(repl.text)[call + 1], '18', 'the definition the file carried answers');
+
+  await typeLine(repl, '(other 1)');
+  const gone = rowWith(repl.text, `${LINE}(other 1)`);
+  assert.match(
+    readRows(repl.text)[gone + 1] ?? '',
+    /^error:/u,
+    'and the one the session had made since is gone with it',
+  );
+});
+
+await check('a file that is not an image costs a line, not the session', async () => {
+  const repl = makeRepl();
+  await typeLine(repl, '(define kept 7)');
+  await typeLine(repl, '(let ((fd (open "/home/notes.txt" 15))) (write fd "hello") (close fd))');
+
+  await typeLine(repl, 'restore /home/notes.txt');
+  const row = rowWith(repl.text, 'error: cannot restore');
+  assert.equal(readRows(repl.text)[row], 'error: cannot restore /home/notes.txt: -7');
+
+  await typeLine(repl, 'kept');
+  const kept = rowWith(repl.text, `${LINE}kept`);
+  assert.equal(
+    readRows(repl.text)[kept + 1],
+    '7',
+    'the session it did not start over still knows what it knew',
+  );
+});
+
 await check('restore says what stopped it when the file is not there', async () => {
   const repl = makeRepl();
   await typeLine(repl, 'restore /home/nope.img');

@@ -119,16 +119,24 @@ The prompt answers two words of its own for this, beside `exit` and `reset`:
 > (define (twice n) (* n 2))
 > save /home/session.img
 saved /home/session.img: 1312 bytes
-> reset
-session reset
+> (define (other n) (+ n 1))
 > restore /home/session.img
+session started over
 restored /home/session.img: 1312 bytes
 > (twice 21)
 42
 ```
 
-A path the words cannot stage, or a file that will not open, is one line of its
-own: `error: cannot restore /home/nope.img: -2`, with the status the syscall
+`restore` starts the session over, whether it has to or not: an image's bytes are
+at the addresses a boot hands out, so the prompt puts the heap back where a boot
+leaves it and only then loads. What the session had made since is gone, which is
+why the prompt says so in a line of its own — a person can see the price instead
+of meeting it as a `malformed form` three lines later.
+
+The image is checked before that happens, so a file that is not one costs a line
+and nothing else: `error: cannot restore /home/notes.txt: -7`. A path the words
+cannot stage, or a file that will not open, is one line too
+(`error: cannot restore /home/nope.img: -2`), with the status the syscall
 answered. Neither word is a Lisp symbol, because the prompt answers first, and a
 line inside a form is not one of them either.
 

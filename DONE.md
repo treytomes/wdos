@@ -529,7 +529,18 @@ what the saved one defined, with the directory it had left the session in.
 The prompt reaches it two words at a time: `save /home/session.img` writes the
 session to a file the machine can see and says how much it wrote, and
 `restore /home/session.img` reads it back and says how much it read. A missing
-file is one line, `error: cannot restore /home/nope.img: -2`, not a halt. Taking
+file is one line, `error: cannot restore /home/nope.img: -2`, not a halt.
+
+`restore` starts the session over before it loads, so it means the same thing
+whatever the prompt had done before it: an image's bytes are at the addresses a
+a boot hands out, and a prompt that has been used since holds its buffers
+somewhere else. The prompt says so in a line of its own, `session started over`,
+so the price of an image landing where its addresses point is visible and not a
+`malformed form` three lines later. The image is checked before anything is
+started over, so a file that is not an image costs a line and nothing else. The
+path is copied out of the input buffer first as well: the boot scripts read their
+own text into that buffer, and the first version of this printed the restore's
+answer with a path taken from `/etc/init.lisp`. Taking
 the prompt words made a real fault show: `reset` allocated its typed line after
 the boot scripts instead of before, so a reset prompt's heap was not laid out like
 a freshly booted one and an image loaded into it read a definition of the wrong
