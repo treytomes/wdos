@@ -28,6 +28,7 @@ import {
   createMachine,
 } from '../src/os/index.js';
 import { loadWasmKernel, supportsAbi } from '../src/os/wasm.js';
+import { openHome, storeLine, writeNote } from '../src/os/home.js';
 import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
 import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { Vfs } from '../src/fs/vfs.js';
@@ -645,6 +646,115 @@ await check('the compiled evaluator caps nested calls where the port has no cap'
     ['0'],
     'the port has no depth bound',
   );
+});
+
+await check('the page says what its store is, and leaves the words for the boot script', async () => {
+  assert.equal(
+    storeLine({ where: '127.0.0.1:3000', usage: 3 * 1024 * 1024, quota: 60 * 1024 ** 3, persisted: true }),
+    'home: 127.0.0.1:3000, 3.0 MB of 60.0 GB used, persisted\n',
+    'a store says which origin it is, how much of it is used, and that the browser keeps it',
+  );
+  assert.equal(
+    storeLine({ persisted: false }),
+    'home: this origin, not persisted\n',
+    'and a browser with nothing more to say still says the one thing that matters',
+  );
+  assert.equal(
+    storeLine({ problem: 'this browser gives the origin no store' }),
+    'home: memory only, this browser gives the origin no store\n',
+    'a browser with no store says /home is memory, and why',
+  );
+
+  /** A storage manager that answers what a working browser would. */
+  const storage = {
+    getDirectory: async () => ({}),
+    estimate: async () => ({ usage: 4 * 1024 * 1024, quota: 8 * 1024 * 1024 }),
+    persist: async () => true,
+  };
+  /** A `FileSystemFileHandle` that can write. */
+  const handles = { prototype: { createWritable() {} } };
+
+  const mounted = await openHome({ storage, handles, where: 'example.test' });
+  assert.ok(mounted.provider instanceof OpfsProvider, 'the origin store is what /home mounts');
+  assert.equal(
+    mounted.line,
+    'home: example.test, 4.0 MB of 8.0 MB used, persisted\n',
+    'and the line reports what it asked the browser',
+  );
+
+  const none = await openHome({ storage: null, handles: null, where: 'example.test' });
+  assert.equal(none.provider, null, 'a browser with no store keeps /home in memory');
+  assert.ok(none.line.includes('memory only'), 'and the line is the one that says so');
+
+  const readOnly = await openHome({ storage, handles: { prototype: {} }, where: 'example.test' });
+  assert.equal(readOnly.provider, null, 'a store this browser cannot write is not mounted');
+  assert.ok(readOnly.line.includes('cannot write'), 'because every write would be an error');
+
+  const refused = await openHome({
+    storage: {
+      getDirectory: async () => {
+        throw new Error('no store for you');
+      },
+    },
+    handles,
+    where: 'example.test',
+  });
+  assert.equal(refused.provider, null, 'a store the origin refuses is memory as well');
+  assert.ok(refused.line.includes('refused'), 'and the line says which of the reasons it was');
+
+  const quiet = await openHome({
+    storage: { getDirectory: async () => ({}), persist: async () => false, estimate: async () => ({ usage: 1 }) },
+    handles,
+    where: null,
+  });
+  assert.equal(quiet.line, 'home: this origin, 0.0 MB used, not persisted\n', 'a partial estimate is still reported');
+});
+
+await check('the boot script prints the store note where there is one, and nothing where there is not', async () => {
+  const clock = { at: 0 };
+  const note = 'home: 127.0.0.1:3000, 3.0 MB of 60.0 GB used, persisted\n';
+
+  const input = makeInputConsole();
+  /** @type {Machine | null} */
+  let machine = null;
+  const vfs = createRoot({
+    sink: (bytes) => machine?.host.printCells(bytes) ?? bytes.length,
+  });
+  assert.equal(writeNote(vfs, note), true, 'the page can leave a note on a seeded root');
+  machine = bootCompiled(input, clock, vfs);
+
+  // The kernel boots to the shell; `lisp` clears the console and starts the
+  // prompt, which is the boot the page's own entry takes.
+  machine.tick();
+  for (const key of 'lisp') input.keyboard.key(key);
+  input.keyboard.key('Enter');
+  await Promise.resolve();
+  for (let index = 0; index < 4; index += 1) machine.tick();
+
+  /** @type {string[]} */
+  const rows = [];
+  for (let row = 0; row < 20; row += 1) rows.push(readRow(input.text, row));
+  assert.equal(rows[0], 'wdos lisp 0.1.0', 'the banner is still the first line');
+  assert.ok(rows.includes(note.trimEnd()), 'the note prints between the banner and the prompt');
+  assert.ok(rows.includes('>'), 'and the prompt comes back after it');
+
+  const bare = makeInputConsole();
+  /** @type {Machine | null} */
+  let bareMachine = null;
+  const plain = createRoot({
+    sink: (bytes) => bareMachine?.host.printCells(bytes) ?? bytes.length,
+  });
+  bareMachine = bootCompiled(bare, clock, plain);
+  bareMachine.tick();
+  for (const key of 'lisp') bare.keyboard.key(key);
+  bare.keyboard.key('Enter');
+  await Promise.resolve();
+  for (let index = 0; index < 4; index += 1) bareMachine.tick();
+
+  assert.equal(readRow(bare.text, 0), 'wdos lisp 0.1.0', 'a root with no note still reaches the prompt');
+  for (let row = 0; row < 20; row += 1) {
+    assert.equal(readRow(bare.text, row).startsWith('home:'), false, `row ${row} says nothing about a store`);
+  }
 });
 
 await check('a line that reads /home waits for the store and finishes when it settles', async () => {

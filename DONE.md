@@ -344,6 +344,26 @@ a success where the memory provider answers `-7`. The page asks
 and the file is still there after a reload. A browser with no OPFS keeps `/home`
 in memory and says so once.
 
+The page says what the store is. `src/os/home.js` decides once, before the machine
+boots: a browser with no `getDirectory`, one the origin refuses its tree, or one
+whose file handles have no `createWritable` keeps `/home` in memory, and every
+case ends in one console line — the origin, the room
+`navigator.storage.estimate()` reports, and whether one `persist()` was granted:
+
+    home: 127.0.0.1:3061, 0.0 MB of 276.5 GB used, not persisted
+
+The line goes into `/etc/store.txt`, and the seeded `/etc/init.lisp` prints it
+when it is there, so it lands between the banner and the prompt and a prompt can
+`cat` it later; a machine with no store prints nothing. The page takes no worker:
+a provider in a worker still answers over `postMessage`, so the kernel polls it
+the same way and the sync-access-handle backend buys only the browsers without
+`createWritable` — which the page refuses instead, rather than mounting a store
+that answers `-7` to every program. `tools/paces-browser/store.js` is the check
+for the claim none of the headless paces can make: served from the repository
+root, it writes a token through the page's own `/home`, reloads, reads the token
+back, removes the file, and reports `pass`. It passes in Chromium — 53 bytes
+written, the same 53 read after the reload, the origin's tree empty afterwards.
+
 The prompt polls. Neither evaluator can suspend inside a form, so the retry is
 the line: the file primitives log the calls the line made — number, arguments,
 answer, and the bytes a `read` or `scan` delivered, since those two move an

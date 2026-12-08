@@ -122,6 +122,9 @@ server.listen(port, '127.0.0.1', () => {
   const bound = typeof address === 'object' && address !== null ? address.port : port;
   const url = `http://127.0.0.1:${bound}${PAGE}`;
   console.log(`browser paces: ${url}`);
+  console.log(
+    `browser paces: the store's reload check is http://127.0.0.1:${bound}/tools/paces-browser/store.html`,
+  );
   console.log('The scenarios run visibly on the page; quit with Ctrl+C.');
   if (!process.argv.includes('--no-open')) open(url);
 });

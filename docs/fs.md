@@ -147,18 +147,26 @@ handle, `navigator.locks` and a worker bridge — so the paces drive the real
 provider in Node against a fake store, and `src/fs/` still touches no global it
 was not given.
 
-The page wires it up in `public/app.js`: `openHome()` asks
-`navigator.storage.getDirectory()` for the origin's tree, hands the result to
-`OpfsProvider` with `navigator.locks`, and passes it to `createRoot` as `home`.
-A browser without OPFS, or an origin that refuses it, keeps `/home` in memory
-and says so on the console — the prompt works either way, only one of them
-survives a reload.
+The page wires it up in `public/app.js` through `openHome()` in
+`src/os/home.js`: it asks `navigator.storage.getDirectory()` for the origin's
+tree, hands the result to `OpfsProvider` with `navigator.locks`, and passes it to
+`createRoot` as `home`. A browser without OPFS, or an origin that refuses it,
+keeps `/home` in memory and says so on the console — the prompt works either
+way, only one of them survives a reload.
 
-`sync` is the accessor the wiring passes when it has a worker to ask, and while
-it is set every call answers at once, as a worker's handle does. Without one the
-provider reads a `getFile()` snapshot and writes through `createWritable()`, so
-every call answers a promise and a kernel sees `-1` until it settles. Which
-backend is in use never reaches the ABI.
+`sync` is the accessor a provider inside a worker passes, and while it is set
+every call answers at once, as a worker's handle does. The page does not take
+that path. A provider in a worker still answers the page over `postMessage`, so
+the kernel sees the same `-1` and polls the same way — the ABI cannot tell the
+two backends apart — and what a worker buys is only the browsers that have OPFS
+and no `createWritable` (Safari before 26), at the cost of a message protocol, a
+second copy of the status mapping and every write paced twice. So the page stays
+on the main-thread backend — a `getFile()` snapshot to read and
+`createWritable()` to write, every call a promise a kernel sees `-1` for until it
+settles — and `openHome` refuses a store whose handles cannot write, keeping
+`/home` in memory rather than answering `-7` to every program that tries. A
+browser that matters with no `createWritable` is the trigger to revisit; the
+provider already takes the bridge.
 
 Two consequences of the async tree are worth knowing. A read handle reads the
 snapshot it was opened on and a write handle stages until `close` commits, so a
@@ -193,10 +201,28 @@ ends; `close` releases it. Reading takes no lock, so two programs may read one
 file.
 
 A write the origin cannot afford throws `QuotaExceededError`, which is `-5`
-from the staged stream and from a worker's access handle alike. What is not built
-yet is telling the user how much room is left: `navigator.storage.estimate()` and
-a one-time `persist()` are still to come, and so is the pace that writes,
-reloads and reads back in a real browser.
+from the staged stream and from a worker's access handle alike.
+
+What is left is said out loud, by a page that asked. `src/os/home.js` calls
+`navigator.storage.estimate()` and one `persist()` before the machine boots, and
+turns the answers into one line the console prints between the banner and the
+prompt:
+
+    home: 127.0.0.1:3061, 0.0 MB of 276.5 GB used, not persisted
+
+or `home: memory only, …` with the reason, when there is no store to mount: no
+`getDirectory`, one the origin refused, or one whose handles cannot write. The
+line is a snapshot of the boot — the estimate is not asked again, so it says what
+the origin held when the page started. It is left in `/etc/store.txt`, and
+`/etc/init.lisp` opens that file, prints it and closes it when it is there, so a
+machine with no store prints nothing and a prompt can `cat` the note later.
+
+`tools/paces-browser/store.js` is the one check a headless pace cannot make.
+Served from the repository root — `npm run paces -- --browser` prints its URL
+beside the pacing page — it mounts the page's own `/home`, writes a token through
+the VFS, reloads, reads the token back, removes the file and says `pass` on the
+page and in its title. Run in Chromium: 53 bytes written, the same 53 read after
+the reload, and the origin's `home` directory empty afterwards.
 
 Two facts shape the rest of the design:
 

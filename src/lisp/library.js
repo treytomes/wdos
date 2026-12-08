@@ -127,6 +127,16 @@ export const INIT_PATH = '/etc/init.lisp';
 export const INIT_SOURCE = `;; /etc/init.lisp — what this machine runs before it asks for a line.
 ;; Every line here is a file: delete one and that program is gone.
 ${PROGRAM_FILES.map((file) => `(load "/bin/${file}")`).join('\n')}
+
+;; The page leaves what it knows about the browser's store here, one line: how
+;; much room the origin has and whether it promised to keep the files. A machine
+;; with no store keeps no such file, and then this prints nothing.
+(let ((note (open "/etc/store.txt" open-read)))
+  (if (errno? note)
+      #f
+      (let ((line (read note 256)))
+        (close note)
+        (if (errno? line) #f (display line)))))
 `;
 
 /** The whole library as one string, for a machine that has no `/bin`. */

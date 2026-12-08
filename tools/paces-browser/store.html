@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <link rel="icon" href="data:," />
+    <title>wdos store check</title>
+    <style>
+      html,
+      body {
+        min-height: 100%;
+        margin: 0;
+      }
+      body {
+        display: grid;
+        align-content: center;
+        gap: 0.75rem;
+        padding: 2rem;
+        color: #c8e6ea;
+        background: #000;
+        font: 14px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      h1 {
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 600;
+        color: #7fd3c8;
+      }
+      p {
+        max-width: 46rem;
+        margin: 0;
+        color: #6f9aa1;
+      }
+      pre {
+        max-width: 46rem;
+        margin: 0;
+        padding: 0.75rem 1rem;
+        overflow: auto;
+        white-space: pre-wrap;
+        border: 1px solid #1d4b52;
+        border-radius: 3px;
+      }
+      body[data-store-check='pass'] pre {
+        color: #9be39b;
+      }
+      body[data-store-check='fail'] pre {
+        color: #f19a9a;
+      }
+    </style>
+  </head>
+  <body data-store-check="running">
+    <h1>the store's own check</h1>
+    <p>
+      Writes a file through the page's own <code>/home</code> mount, reloads the page, and reads
+      the file back: the one store claim a headless pace cannot make.
+    </p>
+    <pre id="results" aria-live="polite">store check: starting…</pre>
+    <noscript>wdos needs JavaScript enabled.</noscript>
+    <script type="module" src="store.js"></script>
+  </body>
+</html>

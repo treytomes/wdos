@@ -13,7 +13,7 @@
 import { loadWasmKernel } from './src/os/wasm.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
-import { OpfsProvider } from './src/fs/providers/opfs.js';
+import { openHome, writeNote } from './src/os/home.js';
 import { createConsole } from './src/os/console.js';
 import * as native from './src/os/native.js';
 import { RequestQueue } from './src/os/requests.js';
@@ -44,30 +44,6 @@ function registerOfflineShell() {
 }
 
 /**
- * The browser's own store, as the provider `/home` mounts, or null when this
- * browser cannot give us one.
- *
- * OPFS is the one place a program's files survive a reload, and it is
- * asynchronous: its calls answer promises, the kernel sees `-1`, and the prompt
- * runs the line again when the store has answered. A browser without it — or one
- * that refuses the origin its store — keeps `/home` in memory, which is what
- * every check and the desktop shell run on anyway.
- *
- * @returns {Promise<OpfsProvider | null>} the provider, or null
- */
-async function openHome() {
-  const storage = globalThis.navigator?.storage;
-  if (!storage || typeof storage.getDirectory !== 'function') return null;
-  try {
-    const root = await storage.getDirectory();
-    return new OpfsProvider({ root, locks: globalThis.navigator?.locks ?? null });
-  } catch (error) {
-    console.warn('wdos: /home stays in memory:', error);
-    return null;
-  }
-}
-
-/**
  * Fetch the committed kernel module and hand it back with its memory.
  *
  * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: import('./src/os/memory.js').Memory }>} the kernel and its memory
@@ -94,6 +70,10 @@ async function main() {
   const screen = createDisplaySystem({ atlas });
   const text = screen.text;
 
+  // What `/home` is comes back with the line that says so: the origin, the room
+  // it has left, and whether the browser will keep the files.
+  const home = await openHome();
+
   /**
    * The filesystem the session runs on: a seeded memory tree at `/` with `/tmp`
    * and the console at `/dev`, so the prompt boots on a system —
@@ -103,8 +83,12 @@ async function main() {
    */
   const files = createRoot({
     sink: (bytes) => wdos.machine.host.printCells(bytes),
-    home: await openHome(),
+    home: home.provider,
   });
+
+  // The line goes into `/etc/store.txt`, where the boot script prints it between
+  // the banner and the prompt; a prompt can `cat` it again at any time.
+  writeNote(files, home.line);
 
   const kernel = await loadKernel();
   const wdos = createConsole({

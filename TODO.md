@@ -459,10 +459,22 @@ change.
       retry })`, `ERR_WAIT` with the same log in `kernel/src/lib.rs`, and one pace
       each: `tools/paces-lisp.mjs` reads `/home` through the OPFS provider,
       `tools/paces-os.mjs` does it in the compiled prompt.
-- [ ] `-8` on lock contention and `-5` from a quota error are mapped and paced,
-      from the staged stream and from a worker's access handle alike. Left:
-      `navigator.storage.estimate()` and `persist()` surfaced to the user, and a
-      browser pace that writes, reloads and reads back.
+- [x] `-8` on lock contention and `-5` from a quota error are mapped and paced,
+      from the staged stream and from a worker's access handle alike.
+- [x] The page decides what `/home` is, and says so. `src/os/home.js` refuses a
+      store it cannot write, asks `navigator.storage.estimate()` and one
+      `persist()`, and leaves one line — the origin, the room left, whether the
+      files will be kept — in `/etc/store.txt` for `/etc/init.lisp` to print
+      between the banner and the prompt. `tools/paces-browser/store.js` writes a
+      token through the page's own mount, reloads and reads it back, which is the
+      one claim a headless pace cannot make.
+- [x] No worker. The provider keeps its `sync` backend for a provider that runs
+      inside a worker, but a worker still answers the page over `postMessage`, so
+      the kernel sees the same `-1` and polls the same way; what a worker would
+      buy is only the browsers with OPFS and no `createWritable`, and the page
+      refuses such a store rather than mounting one that cannot write. A browser
+      that matters without `createWritable` is the trigger to revisit. See
+      [docs/fs.md](docs/fs.md).
 
 ### D2. Lisp to WASM, images, host mounts
 
