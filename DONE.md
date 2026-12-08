@@ -467,6 +467,19 @@ directory mounted:` and the reason. `isPickKey` and `pickedLine` are the two pie
 of that, both paced headlessly; the page's own `await wdos.mountPicked()` is the
 same pick for a caller outside the console.
 
+Printing while a prompt is open no longer lands on the line being typed. It did,
+and a browser check was not possible here, so the case was reproduced through the
+real kernel and console in Node first: `print` now takes the prompt off the grid,
+writes the text where it was, and draws the prompt and the typed line again below
+it. The cells in front of the editor's own prompt — the kernel's `> `, which the
+editor does not own — are kept and moved with it, so the marker is not lost either.
+An answer therefore appears as a line of its own above the prompt, the line the
+user was typing is unchanged and still editable, and the editor's origin moves so
+the next key repaints in the new place. Two checks in `tools/paces-input.mjs` (the
+open prompt, and the bottom row where the print scrolls) and one in
+`tools/paces-lisp.mjs` (a real REPL with half a line typed and a line written to
+`/dev/console`) hold it.
+
 The prompt polls. Neither evaluator can suspend inside a form, so the retry is
 the line: the file primitives log the calls the line made — number, arguments,
 answer, and the bytes a `read` or `scan` delivered, since those two move an

@@ -396,6 +396,12 @@ console, written through `/dev/console` like any program's output — `mounted
 same pick is `await wdos.mountPicked()` for a caller outside the console; it cannot
 be a Lisp command, because a picker answers a promise and a Lisp call cannot wait.
 
+Output while a prompt is open does not land on the line being typed. `TextDisplay`
+takes the prompt off the grid, writes the text where the prompt was, and draws the
+prompt and the typed line again below it — with the kernel's own `> ` in front,
+because those cells are kept and moved with it. So the answer is a line of its own
+above the prompt, and the line the user was typing is unchanged and still editable.
+
 ## The ABI: version 6, polled
 
 OPFS is asynchronous and the ABI is integers in, integers out, on a kernel that

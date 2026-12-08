@@ -89,6 +89,15 @@ function glyphCode(char) {
 }
 
 /**
+ * The cells in front of a prompt, kept while output is written over them.
+ *
+ * @typedef {object} KeptCells
+ * @property {Uint8Array} cells their CP437 codes
+ * @property {import('./color.js').Color[]} fg their foregrounds
+ * @property {(import('./color.js').Color|null)[]} bg their backgrounds
+ */
+
+/**
  * The state of one in-progress `input()` call, held while the line editor reads.
  *
  * @typedef {object} InputState
@@ -580,11 +589,21 @@ export class TextDisplay extends Display {
    * every other byte is drawn as its CP437 glyph, including 0x01-0x1F, which
    * the code page maps to symbols.
    *
+   * While a prompt is being read, the text goes *above* it: the prompt line is
+   * taken off the grid, the text is written where it was, and the prompt and the
+   * typed line are drawn again below. Output from outside — an answer to a key
+   * that opened a dialog, a program writing to the console — therefore lands on a
+   * line of its own, and what the user typed is still there, still editable.
+   *
    * @param {string} [value=''] text to write; anything above 0xFF becomes '?'
    * @returns {this} the display, for chaining
    */
   print(value = '') {
-    for (const char of String(value)) {
+    const text = String(value);
+    const state = this._input;
+    const prefix = state && text !== '' ? this._takeUpForOutput(state) : null;
+
+    for (const char of text) {
       const code = char.codePointAt(0) ?? 0;
       if (code === NEWLINE) {
         this._column = 0;
@@ -595,7 +614,81 @@ export class TextDisplay extends Display {
         this._write(code > LAST_GLYPH ? QUESTION_MARK : code);
       }
     }
+
+    if (state && prefix) this._restoreInput(state, prefix);
     return this;
+  }
+
+  /**
+   * Take the prompt line off the grid and put the caret at the start of the row it
+   * was on, so output is written where it can be read.
+   *
+   * The cells in front of the editor's own prompt are kept as well: a kernel that
+   * prints `> ` itself and then reads a line owns those cells, and the line has to
+   * keep its marker when it moves.
+   *
+   * @param {InputState} state the open line editor
+   * @returns {KeptCells} what was in front of the prompt
+   */
+  _takeUpForOutput(state) {
+    const row = state.originRow * this._backingCols;
+    const width = Math.max(0, Math.min(state.originColumn, this._cols));
+    const cells = new Uint8Array(width);
+    /** @type {import('./color.js').Color[]} */
+    const fg = [];
+    /** @type {(import('./color.js').Color|null)[]} */
+    const bg = [];
+    for (let column = 0; column < width; column += 1) {
+      cells[column] = this._cells[row + column] ?? SPACE;
+      fg.push(this._fg[row + column] ?? this._color);
+      bg.push(this._bg[row + column] ?? null);
+    }
+
+    for (let column = 0; column < width; column += 1) {
+      this._cells[row + column] = SPACE;
+      this._fg[row + column] = this._color;
+      this._bg[row + column] = this._backgroundColor;
+    }
+    for (let index = 0; index < state.drawn; index += 1) {
+      const cell = this._inputCell(state, index);
+      if (!cell) break;
+      const at = cell.row * this._backingCols + cell.column;
+      this._cells[at] = SPACE;
+      this._fg[at] = this._color;
+      this._bg[at] = this._backgroundColor;
+    }
+
+    this._row = state.originRow;
+    this._column = 0;
+    return { cells, fg, bg };
+  }
+
+  /**
+   * Draw the prompt and the typed line again where the output left the caret.
+   *
+   * The editor's origin moves with them, so the next key repaints the line in its
+   * new place instead of over the output, and any cells that were in front of the
+   * prompt go back in front of it.
+   *
+   * @param {InputState} state the open line editor
+   * @param {KeptCells} prefix what was in front of the prompt
+   * @returns {void}
+   */
+  _restoreInput(state, prefix) {
+    const row = this._row * this._backingCols;
+    const start = this._column;
+    for (let index = 0; index < prefix.cells.length; index += 1) {
+      const column = start + index;
+      if (column >= this._cols) break;
+      this._cells[row + column] = prefix.cells[index] ?? SPACE;
+      this._fg[row + column] = prefix.fg[index] ?? this._color;
+      this._bg[row + column] = prefix.bg[index] ?? null;
+    }
+
+    state.originRow = this._row;
+    state.originColumn = Math.min(start + prefix.cells.length, this._cols);
+    state.drawn = 0;
+    this._drawInput(state);
   }
 
   /**

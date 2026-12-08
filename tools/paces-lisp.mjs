@@ -833,6 +833,43 @@ await check('the REPL loads its programs from /etc/init.lisp, not from the kerne
   assert.ok(rowWith(text, 'welcome') >= 0, 'a program the boot script loaded read the file');
 });
 
+await check('a line written to /dev/console lands above the prompt, not on it', async () => {
+  /** @type {Machine} */
+  let machine;
+  const vfs = createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
+  const loaded = compiledKernel();
+  const { keyboard, text } = makeConsole();
+  machine = new Machine({
+    terminal: text,
+    screen: new TextScreen({ text }),
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+    vfs,
+  });
+  machine.boot();
+  machine.tick();
+
+  // Half a line at the prompt, the way a user leaves one while a dialog is open.
+  for (const key of 'dir /m') keyboard.key(key);
+  const typed = rowWith(text, 'dir /m');
+  assert.ok(typed >= 0, 'the typed line is on the console');
+
+  // What the page does with the answer to Ctrl+O: one line to the console device.
+  const fd = await vfs.open('/dev/console', OPEN.write);
+  assert.ok(typeof fd === 'number' && fd >= 0, 'the console is a device that can be written');
+  await vfs.write(/** @type {number} */ (fd), new TextEncoder().encode('mounted /mnt/docs\n'));
+  await vfs.close(/** @type {number} */ (fd));
+
+  const answer = rowWith(text, 'mounted /mnt/docs');
+  assert.ok(answer >= 0, 'the answer is a line of its own');
+  assert.equal(readRow(text, answer), 'mounted /mnt/docs', 'nothing of the typed line is in it');
+
+  const stillThere = rowWith(text, 'dir /m');
+  assert.ok(stillThere >= 0, 'the typed line is still there');
+  assert.equal(readRow(text, stillThere), '> dir /m', 'with the prompt\'s own marker in front of it');
+  assert.ok(answer < stillThere, 'and above the line, where it can be read');
+});
+
 /* -------------------------------------------------------------------- boot */
 
 group('lisp boot');

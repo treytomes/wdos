@@ -203,6 +203,57 @@ await check('input echoes a prompt and the typed line, then resolves on Enter', 
   assert.equal(text.cell(7, 2), ' ', 'no duplicate text after submitting');
 });
 
+await check('output while a prompt is open goes above it, and the line survives', async () => {
+  const keyboard = makeKeyboard();
+  const text = makeText(keyboard);
+  text.row = 2;
+  text.column = 2;
+  const pending = text.input({ prompt: '> ' });
+  keyboard.key('d');
+  keyboard.key('i');
+  keyboard.key('r');
+  assert.equal(rowText(text, 2), '  > dir', 'the line being typed is on the prompt row');
+
+  text.print('mounted /mnt/docs\n');
+
+  assert.equal(rowText(text, 2), 'mounted /mnt/docs', 'the answer takes the row the prompt was on');
+  assert.equal(rowText(text, 3), '  > dir', 'and the prompt moves down, with what was typed and its offset');
+  assert.equal(text.row, 3);
+  assert.equal(text.column, 7, 'the caret is still at the end of the typed line');
+
+  keyboard.key('x');
+  assert.equal(rowText(text, 3), '  > dirx', 'typing carries on in the new place instead of over the answer');
+
+  keyboard.key('Enter');
+  assert.equal(await pending, 'dirx', 'and the line is still the one the next read gets');
+});
+
+await check('output at the bottom row scrolls, and the prompt follows it down', async () => {
+  const keyboard = makeKeyboard();
+  const text = makeText(keyboard);
+  text.layout(pageOf(80, 36));
+  assert.equal(text.cols, 10);
+  assert.equal(text.rows, 3);
+
+  text.print('one\ntwo\n');
+  assert.equal(rowText(text, 2), '', 'the caret starts on the bottom row');
+
+  const pending = text.input({ prompt: '$ ' });
+  keyboard.key('h');
+  keyboard.key('i');
+  assert.equal(rowText(text, 2), '$ hi');
+
+  text.print('answer\n');
+
+  assert.equal(rowText(text, 1), 'answer', 'the answer scrolled up with the page');
+  assert.equal(rowText(text, 2), '$ hi', 'and the prompt is still on the bottom row, with its text');
+  assert.equal(text.row, 2);
+  assert.equal(text.column, 4);
+
+  keyboard.key('Enter');
+  assert.equal(await pending, 'hi', 'the typed text was never lost');
+});
+
 /* -------------------------------------------------------------- editing keys */
 
 await check('Backspace, Delete, arrows, Home and End edit the line', async () => {

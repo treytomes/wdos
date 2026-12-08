@@ -97,6 +97,15 @@ await check('page / the console boots the compiled kernel', async () => {
   assert.match(script, /onResize\(title\)/, 'and the tab title follows the grid');
 });
 
+await check('page / Ctrl+O opens the picker and says so through the console', async () => {
+  const script = await read('public/app.js');
+  assert.match(script, /isPickKey\(event\)/, 'the page asks the helper which key it is');
+  assert.match(script, /addEventListener\(\s*'keydown'/, 'a key listener opens the picker');
+  assert.match(script, /'\/dev\/console'/, 'and the answer is written to the console device');
+  assert.match(script, /pickedLine\(picked\)/, 'as the one line the picker module formats');
+  assert.match(script, /showDirectoryPicker/, 'the browser picker is what asks for the directory');
+});
+
 await check('page / the console registers the offline shell', async () => {
   const script = await read('public/app.js');
   assert.match(script, /navigator\.serviceWorker\.register\('sw\.js'/, 'sw.js is registered');
