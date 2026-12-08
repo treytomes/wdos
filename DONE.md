@@ -531,6 +531,12 @@ session to a file the machine can see and says how much it wrote, and
 `restore /home/session.img` reads it back and says how much it read. A missing
 file is one line, `error: cannot restore /home/nope.img: -2`, not a halt.
 
+The record holds twelve scripts, and a thirteenth used to go quietly. It does not
+now: the prompt answers `script not recorded: /home/x5.lisp` at the moment it gives
+the script up, and `save` adds the count to its line, `saved /home/lost.img: 2031
+bytes (2 scripts not carried)`. A person can see that the image is smaller than the
+session it came from, instead of finding out at the next restore.
+
 An image carries the scripts its programs came from. The session records each one
 as it loads — the boot scripts as a copy in the heap, because the input buffer is
 filled again by the next one, and each `load` at the address its text already sits

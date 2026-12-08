@@ -846,6 +846,41 @@ await check('a restore puts the scripts back into a tree that had none', async (
   assert.equal(readRows(second.text)[sum + 1], '3');
 });
 
+await check('a script the record is full refuses is named, and the image says so', async () => {
+  const repl = makeRepl();
+  const paths = [1, 2, 3, 4, 5, 6].map((number) => `/home/x${String(number)}.lisp`);
+  for (const [index, path] of paths.entries()) {
+    const name = `x${String(index + 1)}`;
+    await typeLine(
+      repl,
+      `(let ((fd (open "${path}" 15))) (write fd "(define (${name}) 1)") (close fd))`,
+    );
+  }
+
+  // The record holds twelve, and the boot scripts have most of them: a session
+  // that loads more than it can carry loses one, and the prompt says which.
+  for (const path of paths) await typeLine(repl, `(load "${path}")`);
+  const lost = rowsWith(repl.text, 'script not recorded: ');
+  assert.ok(lost.length > 0, 'the record is full and the prompt says so');
+  for (const row of lost) {
+    assert.match(
+      readRows(repl.text)[row] ?? '',
+      /^script not recorded: \/home\/x\d\.lisp$/u,
+      'the line names the script it lost',
+    );
+  }
+
+  // What the image carries and what it left behind is one line, so a person is not
+  // left to guess from a count of scripts nobody asked for.
+  await typeLine(repl, 'save /home/lost.img');
+  const saved = rowWith(repl.text, 'saved /home/lost.img');
+  assert.match(
+    readRows(repl.text)[saved] ?? '',
+    new RegExp(`^saved \\/home\\/lost\\.img: \\d+ bytes \\(${String(lost.length)} scripts not carried\\)$`, 'u'),
+    'the image says how many scripts it could not carry',
+  );
+});
+
 await check('a file that is not an image costs a line, not the session', async () => {
   const repl = makeRepl();
   await typeLine(repl, '(define kept 7)');

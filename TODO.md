@@ -518,6 +518,11 @@ change.
       restore goes on. `tools/paces-lisp.mjs` restores into a tree with nothing
       seeded in it, loads a program there, and resets to show the library comes
       from the image's scripts.
+- [x] A script the record cannot hold is named, not dropped in silence: the
+      prompt answers `script not recorded: /home/x5.lisp` when it gives one up, and
+      `save` adds `(2 scripts not carried)` to its line. The record holds twelve,
+      so a session that loads more than that would otherwise carry an image
+      smaller than itself and look complete.
 - [ ] A button or a menu for images on the page, so a person with a mouse can save
       and restore without typing the words.
 - [x] Plug the desktop host into the mount table at `/mnt/host`: the `fs_*`

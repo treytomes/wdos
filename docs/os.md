@@ -100,6 +100,14 @@ says where the block is. A boot records `/etc/init.lisp` and every `/bin` progra
 it read, and `load` records each script a program reads, so what an image carries
 is the scripts the session's programs came from.
 
+The record holds twelve, which is the boot scripts and the ones a program loads on
+purpose. A thirteenth is not carried, and that must not pass in silence: the
+prompt answers `script not recorded: /home/x5.lisp` at the moment it gives the
+script up, and `save` adds the count to its own line,
+`saved /home/lost.img: 2031 bytes (2 scripts not carried)`. A line that names what
+an image lost is the difference between an image that is smaller than the session
+and one that looks complete.
+
 The staging area is `IMAGE_STAGE` (`0x01000000`, the heap's 16 MiB limit), so the
 heap can never reach it and an image never lands on the bytes it carries. Both
 calls grow memory to cover what they need and answer `-5` when they cannot, `-7`

@@ -202,6 +202,10 @@ struct State {
     /// The heap block that records the scripts this session loaded, so an image
     /// can put them back where they came from. Zero until the first one arrives.
     scripts: u32,
+    /// How many scripts the record refused because it was full. The record holds
+    /// twelve, so a session can lose one, and an image that lost a script must not
+    /// look like one that did not.
+    dropped: u32,
 }
 
 // One machine boots one kernel, and this is that machine's screen.
@@ -234,6 +238,7 @@ static mut STATE: State = State {
     resume_at: 2,
     io: 0,
     scripts: 0,
+    dropped: 0,
 };
 
 /// The state above, borrowed for the length of one call.
@@ -335,6 +340,7 @@ fn reset_heap() {
     // The record of loaded scripts was an allocation too, and the next session
     // starts with nothing recorded until it loads something itself.
     state().scripts = 0;
+    state().dropped = 0;
 }
 
 /// One syscall with four arguments. Only `scan` passes a capacity there;
@@ -1914,7 +1920,12 @@ fn record_script(path: &[u8], at: u32, len: u32) {
         }
         index += 1;
     }
+    // A record that is full loses this script, and the prompt says which one: an
+    // image without it is different from an image with it, and only the line tells
+    // a person so.
     if slot >= SCRIPT_CAPACITY {
+        state().dropped += 1;
+        say_dropped(path);
         return;
     }
 
@@ -1935,6 +1946,22 @@ fn record_script(path: &[u8], at: u32, len: u32) {
     if slot == count {
         write_word(block, count + 1);
     }
+}
+
+/// Say that a script did not fit in the record, and which one.
+///
+/// @param path the script's path
+fn say_dropped(path: &[u8]) {
+    let mut message = [0u8; 96];
+    let mut at = 0usize;
+    for byte in *b"script not recorded: " {
+        push(&mut message, &mut at, byte);
+    }
+    for byte in path {
+        push(&mut message, &mut at, *byte);
+    }
+    push(&mut message, &mut at, b'\n');
+    write_cells(&message[..at]);
 }
 
 /// @param entry the record entry to read
@@ -2221,6 +2248,9 @@ fn load_image(header: &ImageHeader) -> i32 {
     current.source = header.source;
     current.source_len = header.source_len;
     current.scripts = header.scripts;
+    // An image carries what the record held, not what it refused: the session that
+    // loads it has dropped nothing yet.
+    current.dropped = 0;
     current.waiting = false;
     current.relaid = false;
     0
@@ -2503,7 +2533,47 @@ fn save_image(at: u32, length: u32) {
         say_image(b"error: cannot save", shown, wrote);
         return;
     }
-    say_image(b"saved", shown, written);
+    say_saved(shown, written, state().dropped);
+}
+
+/// Say an image was written, and how many scripts it could not carry.
+///
+/// @param path where the image went
+/// @param written how many bytes it was
+/// @param dropped how many scripts the record refused
+fn say_saved(path: &[u8], written: i32, dropped: u32) {
+    let mut message = [0u8; 192];
+    let mut at = 0usize;
+    for byte in *b"saved " {
+        push(&mut message, &mut at, byte);
+    }
+    for byte in path {
+        push(&mut message, &mut at, *byte);
+    }
+    push(&mut message, &mut at, b':');
+    push(&mut message, &mut at, b' ');
+    at = decimal_at(at, written.unsigned_abs(), &mut message);
+    for byte in *b" bytes" {
+        push(&mut message, &mut at, byte);
+    }
+    if dropped > 0 {
+        for byte in *b" (" {
+            push(&mut message, &mut at, byte);
+        }
+        at = decimal_at(at, dropped, &mut message);
+        if dropped == 1 {
+            for byte in *b" script not carried" {
+                push(&mut message, &mut at, byte);
+            }
+        } else {
+            for byte in *b" scripts not carried" {
+                push(&mut message, &mut at, byte);
+            }
+        }
+        push(&mut message, &mut at, b')');
+    }
+    push(&mut message, &mut at, b'\n');
+    write_cells(&message[..at]);
 }
 
 /// `restore <path>`: read a session's image back from a file and carry on from
