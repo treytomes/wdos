@@ -215,6 +215,8 @@ export class Host {
         return this._scan(first, second, third, fourth);
       case SYSCALL.unlink:
         return this._unlink(first);
+      case SYSCALL.mkdir:
+        return this._mkdir(first);
       default:
         throw new RangeError(`unknown syscall ${number}`);
     }
@@ -530,6 +532,24 @@ export class Host {
     if ('status' in found) return found.status;
     return this._join(`${String(SYSCALL.unlink)}:${found.path}`, () =>
       this._requireVfs('unlink').remove(found.path),
+    );
+  }
+
+  /**
+   * `mkdir`: make a directory, copying the path out of memory first.
+   *
+   * A name that is already there is `STATUS.invalid`, as the memory mount
+   * answers, and a parent that is not there is `STATUS.notFound`.
+   *
+   * @param {number} address byte offset of the path, NUL-terminated UTF-8
+   * @returns {number} {@link STATUS.ok}, or a negative {@link STATUS}
+   * @throws {Error} when the machine has no filesystem
+   */
+  _mkdir(address) {
+    const found = this._pathAt(address);
+    if ('status' in found) return found.status;
+    return this._join(`${String(SYSCALL.mkdir)}:${found.path}`, () =>
+      this._requireVfs('mkdir').mkdir(found.path),
     );
   }
 

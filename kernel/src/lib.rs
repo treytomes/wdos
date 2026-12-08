@@ -38,10 +38,12 @@ use memory::{Heap, ATTRS, CHARS, HEAP_BASE, HEAP_LIMIT, MAP_BASE, PAGE, PLANE_CE
 
 /// The ABI this kernel is built against, mirrored from `src/os/abi.js`.
 ///
-/// Version 5 added the filesystem calls, and version 6 the one that removes a
-/// directory entry. This kernel imports `syscall` with four arguments so it can
-/// make every one of them.
-const ABI_VERSION: i32 = 6;
+/// Version 5 added the filesystem calls, version 6 the one that removes a
+/// directory entry, and version 7 the one that makes one — which a restore needs,
+/// because a tree that never had `/etc` must have it made before a script can go
+/// back there. This kernel imports `syscall` with four arguments so it can make
+/// every one of them.
+const ABI_VERSION: i32 = 7;
 
 /// Syscall numbers, mirrored from `src/os/abi.js`.
 const SYSCALL_TIME_MS: i32 = 2;
@@ -54,6 +56,7 @@ const SYSCALL_OPEN: i32 = 8;
 const SYSCALL_READ: i32 = 10;
 const SYSCALL_CLOSE: i32 = 9;
 const SYSCALL_SCAN: i32 = 13;
+const SYSCALL_MKDIR: i32 = 15;
 
 /// `open`'s read flag, from `src/fs/status.js`.
 const OPEN_READ: i32 = 1;
@@ -196,6 +199,9 @@ struct State {
     /// command's own array because a call's identity includes its buffer: only an
     /// attempt that names the same address joins the call already out.
     io: u32,
+    /// The heap block that records the scripts this session loaded, so an image
+    /// can put them back where they came from. Zero until the first one arrives.
+    scripts: u32,
 }
 
 // One machine boots one kernel, and this is that machine's screen.
@@ -227,6 +233,7 @@ static mut STATE: State = State {
     handle: -1,
     resume_at: 2,
     io: 0,
+    scripts: 0,
 };
 
 /// The state above, borrowed for the length of one call.
@@ -325,6 +332,9 @@ fn reset_heap() {
     // allocation, and the next session starts with nothing open.
     clear_resume();
     state().io = 0;
+    // The record of loaded scripts was an allocation too, and the next session
+    // starts with nothing recorded until it loads something itself.
+    state().scripts = 0;
 }
 
 /// One syscall with four arguments. Only `scan` passes a capacity there;
@@ -1429,6 +1439,9 @@ fn boot_script(path: &[u8]) -> bool {
     if length < 0 {
         return false;
     }
+    // The script goes into the input buffer, which the next one fills again: a
+    // copy in the heap is what lets an image carry it.
+    keep_script(path, length as u32);
     print_outcome(crate::eval::wdos_boot(length as u32));
     true
 }
@@ -1804,8 +1817,18 @@ pub const IMAGE_STAGE: u32 = crate::memory::HEAP_LIMIT;
 /// one.
 const IMAGE_MAGIC: [u8; 4] = *b"WDI1";
 
-/// An image's header: its magic, then eleven words.
-const IMAGE_HEADER: u32 = 48;
+/// An image's header: its magic, then twelve words.
+const IMAGE_HEADER: u32 = 52;
+
+/// How many scripts one session can remember for an image to put back.
+const SCRIPT_CAPACITY: u32 = 12;
+
+/// What one entry takes in the record: the text's address and length, the path's
+/// length, and the path itself with room for a terminator.
+const SCRIPT_ENTRY: u32 = 12 + PATH_CAPACITY;
+
+/// The record's size: a count, then the entries.
+const SCRIPT_RECORD: u32 = 4 + SCRIPT_CAPACITY * SCRIPT_ENTRY;
 
 /// Grow memory until it covers `end`.
 ///
@@ -1840,6 +1863,136 @@ fn write_word(at: u32, value: u32) {
         write_byte(at + index, ((value >> (index * 8)) & 0xFF) as u8);
         index += 1;
     }
+}
+
+/// The block a session records the scripts it loaded in, made when the first one
+/// arrives.
+///
+/// It is a heap allocation, so an image's heap section already carries it and the
+/// header only has to say where it sits.
+///
+/// @returns where the block is, or `None` when the heap is full
+fn script_record() -> Option<u32> {
+    let current = state();
+    if current.scripts != 0 {
+        return Some(current.scripts);
+    }
+    let block = heap_alloc(SCRIPT_RECORD)?;
+    let mut index = 0u32;
+    while index < SCRIPT_RECORD {
+        write_byte(block + index, 0);
+        index += 1;
+    }
+    current.scripts = block;
+    Some(block)
+}
+
+/// Remember a script the session loaded: its path, and where its text is in the
+/// heap, which is the copy an image carries.
+///
+/// A path the record already holds is moved to the newer text, because the last
+/// load of a script is the one the session is running.
+///
+/// @param path the script's path, without a terminator
+/// @param at where its text is in the heap
+/// @param len how long the text is
+fn record_script(path: &[u8], at: u32, len: u32) {
+    if len == 0 || path.is_empty() || path.len() + 1 > PATH_CAPACITY as usize {
+        return;
+    }
+    let Some(block) = script_record() else {
+        return;
+    };
+
+    let count = read_word(block);
+    let mut slot = count;
+    let mut index = 0u32;
+    while index < count && index < SCRIPT_CAPACITY {
+        if path_is(block + 4 + index * SCRIPT_ENTRY, path) {
+            slot = index;
+            break;
+        }
+        index += 1;
+    }
+    if slot >= SCRIPT_CAPACITY {
+        return;
+    }
+
+    let entry = block + 4 + slot * SCRIPT_ENTRY;
+    write_word(entry, at);
+    write_word(entry + 4, len);
+    write_word(entry + 8, path.len() as u32);
+    let mut index = 0u32;
+    while index < PATH_CAPACITY {
+        let byte = if (index as usize) < path.len() {
+            path[index as usize]
+        } else {
+            0
+        };
+        write_byte(entry + 12 + index, byte);
+        index += 1;
+    }
+    if slot == count {
+        write_word(block, count + 1);
+    }
+}
+
+/// @param entry the record entry to read
+/// @param path the path to compare it with
+/// @returns whether the entry holds that path
+fn path_is(entry: u32, path: &[u8]) -> bool {
+    if read_word(entry + 8) != path.len() as u32 {
+        return false;
+    }
+    let mut index = 0usize;
+    while index < path.len() {
+        if read_byte(entry + 12 + index as u32) != path[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Remember a script a program loaded with `load`: the path there is a C string,
+/// and the text is already in the heap.
+///
+/// @param address where the path starts in the arena
+/// @param at where the text is in the heap
+/// @param len how long the text is
+pub(crate) fn record_script_path(address: u32, at: u32, len: u32) {
+    let mut path = [0u8; PATH_CAPACITY as usize];
+    let mut length = 0usize;
+    while length + 1 < path.len() {
+        let byte = read_byte(address + length as u32);
+        if byte == 0 {
+            break;
+        }
+        path[length] = byte;
+        length += 1;
+    }
+    record_script(&path[..length], at, len);
+}
+
+/// Keep a boot script the input buffer holds for an image: a copy in the heap is
+/// what a restore can put back, and the next script fills that buffer again.
+///
+/// @param path the script's path
+/// @param length how many bytes are in the buffer
+fn keep_script(path: &[u8], length: u32) {
+    if length == 0 {
+        return;
+    }
+    let Some(copy) = heap_alloc(length) else {
+        return;
+    };
+    let from = crate::wdos_in();
+    let mut index = 0u32;
+    while index < length {
+        write_byte(copy + index, read_byte(from + index));
+        index += 1;
+    }
+    record_script(path, copy, length);
 }
 
 /// The words the session of this prompt would put in an image.
@@ -1904,6 +2057,7 @@ pub extern "C" fn wdos_image() -> i32 {
         dir_len,
         state().source,
         state().source_len,
+        state().scripts,
     ];
 
     let mut at = IMAGE_STAGE;
@@ -1945,6 +2099,7 @@ struct ImageHeader {
     dir_len: u32,
     source: u32,
     source_len: u32,
+    scripts: u32,
     session: [u32; 6],
 }
 
@@ -1992,11 +2147,43 @@ fn check_image(length: u32) -> Result<ImageHeader, i32> {
         return Err(-7);
     }
 
+    // The record of loaded scripts is a heap block, so it has to sit in the heap
+    // the image carries, with every script it names also inside it.
+    let scripts = word(11);
+    if scripts != 0 {
+        let fits = scripts >= crate::memory::HEAP_BASE
+            && scripts
+                .checked_add(SCRIPT_RECORD)
+                .is_some_and(|end| end <= mark);
+        if !fits {
+            return Err(-7);
+        }
+        let block = IMAGE_STAGE + IMAGE_HEADER + dir_len + (scripts - crate::memory::HEAP_BASE);
+        let count = read_word(block);
+        if count > SCRIPT_CAPACITY {
+            return Err(-7);
+        }
+        let mut index = 0u32;
+        while index < count {
+            let entry = block + 4 + index * SCRIPT_ENTRY;
+            let at = read_word(entry);
+            let len = read_word(entry + 4);
+            if read_word(entry + 8) + 1 > PATH_CAPACITY
+                || at < crate::memory::HEAP_BASE
+                || at.saturating_add(len) > mark
+            {
+                return Err(-7);
+            }
+            index += 1;
+        }
+    }
+
     Ok(ImageHeader {
         mark,
         dir_len,
         source,
         source_len,
+        scripts,
         session: [word(2), word(3), word(4), word(5), word(6), word(7)],
     })
 }
@@ -2033,9 +2220,93 @@ fn load_image(header: &ImageHeader) -> i32 {
     current.heap.resume(header.mark);
     current.source = header.source;
     current.source_len = header.source_len;
+    current.scripts = header.scripts;
     current.waiting = false;
     current.relaid = false;
     0
+}
+
+/// Make the directories a path's own need, so a file can be written under them.
+///
+/// Every prefix is asked for in turn, and a directory that is already there
+/// answers a status, which is no failure: a restore writes over the tree it came
+/// from as often as it writes into one with nothing in it.
+///
+/// @param path the file's path, with its terminator
+fn make_dirs(path: &[u8]) {
+    let mut prefix = [0u8; PATH_CAPACITY as usize];
+    let mut index = 1usize;
+    while index < path.len() && path[index] != 0 {
+        if path[index] == b'/' {
+            let mut byte = 0usize;
+            while byte < index {
+                prefix[byte] = path[byte];
+                byte += 1;
+            }
+            prefix[index] = 0;
+            ask(SYSCALL_MKDIR, prefix.as_ptr() as i32, 0, 0);
+        }
+        index += 1;
+    }
+}
+
+/// Put the scripts an image carries back into the tree, from the staged copy, so
+/// the session that loads it finds them where they came from.
+///
+/// This runs before the session starts over, which is what lets a restore onto a
+/// tree with no `/etc` boot from the image's own scripts instead of failing to.
+///
+/// @param header what `check_image` read
+/// @returns how many of them could not be written
+fn write_scripts(header: &ImageHeader) -> u32 {
+    if header.scripts == 0 {
+        return 0;
+    }
+
+    let heap_at = IMAGE_STAGE + IMAGE_HEADER + header.dir_len;
+    let block = heap_at + (header.scripts - crate::memory::HEAP_BASE);
+    let count = read_word(block);
+    let mut stuck = 0u32;
+    let mut index = 0u32;
+    while index < count && index < SCRIPT_CAPACITY {
+        let entry = block + 4 + index * SCRIPT_ENTRY;
+        let at = read_word(entry);
+        let len = read_word(entry + 4);
+        let path_len = read_word(entry + 8);
+        index += 1;
+
+        let mut path = [0u8; PATH_CAPACITY as usize];
+        let mut byte = 0u32;
+        while byte < path_len && byte + 1 < PATH_CAPACITY {
+            path[byte as usize] = read_byte(entry + 12 + byte);
+            byte += 1;
+        }
+        path[byte as usize] = 0;
+
+        make_dirs(&path);
+        let fd = ask(
+            SYSCALL_OPEN,
+            path.as_ptr() as i32,
+            OPEN_WRITE | OPEN_CREATE | OPEN_TRUNCATE,
+            0,
+        );
+        if fd < 0 {
+            stuck += 1;
+            continue;
+        }
+        let wrote = ask4(
+            SYSCALL_WRITE_FILE,
+            fd,
+            (heap_at + (at - crate::memory::HEAP_BASE)) as i32,
+            len as i32,
+            0,
+        );
+        ask(SYSCALL_CLOSE, fd, 0, 0);
+        if wrote != len as i32 {
+            stuck += 1;
+        }
+    }
+    stuck
 }
 
 /// Load the image a host staged at `IMAGE_STAGE`: check it, copy its heap back
@@ -2109,6 +2380,20 @@ fn decimal_at(at: usize, value: u32, message: &mut [u8]) -> usize {
         }
     }
     out
+}
+
+/// Say how many of an image's scripts the tree would not take.
+///
+/// @param count how many could not be written
+fn say_stuck(count: u32) {
+    let mut message = [0u8; 64];
+    let mut at = 0usize;
+    for byte in *b"could not write scripts: " {
+        push(&mut message, &mut at, byte);
+    }
+    at = decimal_at(at, count, &mut message);
+    push(&mut message, &mut at, b'\n');
+    write_cells(&message[..at]);
 }
 
 /// Say one line at the prompt about an image: `saved /home/s.img: 1312 bytes`,
@@ -2272,6 +2557,11 @@ fn restore_image(at: u32, length: u32) {
         }
     };
 
+    // The scripts the image carries go back into the tree first, so the boot that
+    // starting over runs finds them: a machine whose tree had none boots the
+    // image's own scripts, and one that still has them gets the same bytes.
+    let stuck = write_scripts(&header);
+
     // An image expects the heap a boot leaves, so the session starts over for it:
     // whatever this prompt had made since is gone, which is the price of the
     // image's addresses landing where they point.
@@ -2285,6 +2575,9 @@ fn restore_image(at: u32, length: u32) {
     if status != 0 {
         say_image(b"error: cannot restore", shown, status);
         return;
+    }
+    if stuck > 0 {
+        say_stuck(stuck);
     }
     say_image(b"restored", shown, total as i32);
 }

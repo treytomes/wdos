@@ -506,8 +506,20 @@ change.
       is checked before the session is touched, so a file that is not one keeps
       the session. `reset` allocates the typed line before anything the boot
       allocates, so its prompt has the layout a freshly booted one has.
-- [ ] The VFS half of an image, so a restored session finds the scripts that
-      defined its programs, and a button or a menu for it on the page.
+- [x] The VFS half of an image, so a restored session finds the scripts that
+      defined its programs. The session records every script it loads — the boot
+      scripts as a heap copy taken from the input buffer, and each `load` at the
+      address its text already sits at — in a heap block the image carries with
+      the rest of its heap. `restore` writes those files back into the tree from
+      the staged image before the session starts over, making the directories
+      they need with the new `mkdir` syscall (ABI 7), so a tree that never had
+      `/etc` boots the image's own scripts instead of failing to. A script the
+      tree will not take is one line, `could not write scripts: 1`, and the
+      restore goes on. `tools/paces-lisp.mjs` restores into a tree with nothing
+      seeded in it, loads a program there, and resets to show the library comes
+      from the image's scripts.
+- [ ] A button or a menu for images on the page, so a person with a mouse can save
+      and restore without typing the words.
 - [x] Plug the desktop host into the mount table at `/mnt/host`: the `fs_*`
       bridge in `src/os/native.js`, whole-file and async, behind
       `src/fs/providers/host.js`, mounted by `createRoot({ host })` only when the

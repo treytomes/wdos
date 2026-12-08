@@ -9,7 +9,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 6;
+export const ABI_VERSION = 7;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -46,6 +46,12 @@ export const INITIAL_PAGES = 16;
  *
  * - `unlink(path)` remove a directory entry, or a negative status.
  *
+ * Version 7 added one more:
+ *
+ * - `mkdir(path)` make a directory, or a negative status. A session image puts
+ *   the scripts it carries back where they came from, and a tree that never had
+ *   `/etc` needs it made before `/etc/init.lisp` can be written.
+ *
  * `write` is 1 for the console and 11 for a handle, so the constant here is
  * `write_file`: the two calls mean different things and a kernel that mixed them
  * up would print a file's bytes at the prompt. The file calls answer the status
@@ -68,6 +74,7 @@ export const SYSCALL = Object.freeze({
   seek: 12,
   scan: 13,
   unlink: 14,
+  mkdir: 15,
 });
 
 /**

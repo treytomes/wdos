@@ -531,6 +531,18 @@ session to a file the machine can see and says how much it wrote, and
 `restore /home/session.img` reads it back and says how much it read. A missing
 file is one line, `error: cannot restore /home/nope.img: -2`, not a halt.
 
+An image carries the scripts its programs came from. The session records each one
+as it loads — the boot scripts as a copy in the heap, because the input buffer is
+filled again by the next one, and each `load` at the address its text already sits
+at — in a heap block that travels with the heap section. `restore` writes those
+files back into the tree from the staged image before the session starts over, so
+a machine whose tree has nothing in it boots the image's own `/etc/init.lisp` and
+`/bin` programs rather than failing to read them, and a session that resets
+afterwards still has the library. A tree that will not take a script costs one
+line and the restore goes on; a script under a directory that is not there needs
+the directory, so the ABI gained `mkdir` (version 7) and the restore makes each
+prefix it needs.
+
 `restore` starts the session over before it loads, so it means the same thing
 whatever the prompt had done before it: an image's bytes are at the addresses a
 a boot hands out, and a prompt that has been used since holds its buffers

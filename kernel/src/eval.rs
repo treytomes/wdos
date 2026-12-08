@@ -2131,6 +2131,9 @@ impl Machine {
                     }
                     file_now(SYS_CLOSE, fd, 0, 0, 0)?;
 
+                    // The text is in the heap now, which is the copy an image
+                    // carries: a restored session can put the script back.
+                    crate::record_script_path(address, base, total);
                     self.load_forms(arena, base, total as usize)?;
                     return arena.boolean(true);
                 }
@@ -2194,6 +2197,8 @@ impl Machine {
                 }
                 file_now(SYS_CLOSE, fd, 0, 0, 0)?;
 
+                // The block that doubled as it filled is where the text ended up.
+                crate::record_script_path(address, base, total);
                 self.load_forms(arena, base, total as usize)?;
                 arena.boolean(true)
             }

@@ -408,7 +408,7 @@ prompt and the typed line again below it — with the kernel's own `> ` in front
 because those cells are kept and moved with it. So the answer is a line of its own
 above the prompt, and the line the user was typing is unchanged and still editable.
 
-## The ABI: version 6, polled
+## The ABI: version 7, polled
 
 OPFS is asynchronous and the ABI is integers in, integers out, on a kernel that
 is synchronous. The machine already solved this for input: `read_line` returns
@@ -430,6 +430,7 @@ with a single status convention:
 | 12 | `seek` | `handle`, `offset`, `whence` | the new absolute offset, or pending |
 | 13 | `scan` | `handle`, `index`, `buffer`, `capacity` | name bytes written (`0` at the end), or pending |
 | 14 | `unlink` | `path` | `0`, or a negative status |
+| 15 | `mkdir` | `path` | `0`, or a negative status |
 
 - `path` is UTF-8 bytes in the kernel's own memory, NUL-terminated. The host
   copies them out before it does anything asynchronous, so the kernel may reuse

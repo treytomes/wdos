@@ -805,6 +805,47 @@ await check('restore starts a fresh session for the image', async () => {
   );
 });
 
+await check('a restore puts the scripts back into a tree that had none', async () => {
+  const first = makeRepl();
+  await typeLine(first, '(define (twice n) (* n 2))');
+  const image = saveImage(first.machine);
+  assert.ok(image.length > 0, 'the session images');
+
+  // A tree with nothing seeded in it: no `/etc` and no `/bin`, so the machine that
+  // boots on it has nowhere to load a program from.
+  const bare = createRoot({ seed: false });
+  const handle = handleOf(bare.open('/s.img', OPEN.write | OPEN.create | OPEN.truncate));
+  assert.ok(handle >= 0, 'the bare tree takes the image file');
+  bare.write(handle, image);
+  bare.close(handle);
+
+  const second = makeRepl(bare);
+  await typeLine(second, '(load "/bin/echo.lisp")');
+  const before = rowWith(second.text, `${LINE}(load "/bin/echo.lisp")`);
+  assert.equal(readRows(second.text)[before + 1], '(errno not-found)', 'there is no program to load');
+
+  await typeLine(second, 'restore /s.img');
+  rowWith(second.text, `restored /s.img: ${String(image.length)} bytes`);
+
+  // What the image carries is the session, and the scripts its programs came from.
+  await typeLine(second, '(twice 21)');
+  const twice = rowWith(second.text, `${LINE}(twice 21)`);
+  assert.equal(readRows(second.text)[twice + 1], '42', 'the definitions travelled');
+
+  await typeLine(second, '(load "/bin/echo.lisp")');
+  const loads = rowsWith(second.text, `${LINE}(load "/bin/echo.lisp")`);
+  assert.equal(loads.length, 2, 'the line ran twice');
+  assert.equal(readRows(second.text)[(loads[1] ?? 0) + 1], '#t', 'the script is back in the tree');
+
+  // A session that starts over boots from those scripts, so the library is the
+  // image's own and not something this tree had.
+  await typeLine(second, 'reset');
+  rowWith(second.text, 'session reset');
+  await typeLine(second, '(+ 1 2)');
+  const sum = rowWith(second.text, `${LINE}(+ 1 2)`);
+  assert.equal(readRows(second.text)[sum + 1], '3');
+});
+
 await check('a file that is not an image costs a line, not the session', async () => {
   const repl = makeRepl();
   await typeLine(repl, '(define kept 7)');

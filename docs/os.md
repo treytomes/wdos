@@ -86,11 +86,19 @@ The session of the Lisp prompt can be written out and read back: `wdos_image`
 copies it into a staging area, and `wdos_image_load` puts it back in a fresh
 prompt. An image is
 
-- a four-byte magic and eleven little-endian words — the ABI version, the heap's
+- a four-byte magic and twelve little-endian words — the ABI version, the heap's
   mark, the session's counters and root frame, the directory its file calls
-  resolve against, and the buffer and length of a form that was being typed —
+  resolve against, the buffer and length of a form that was being typed, and the
+  address of the record of loaded scripts —
 - that directory's bytes,
 - and the heap from `0x40000` up to its mark, byte for byte.
+
+The record of loaded scripts is a heap block the session fills as it loads: one
+entry per script, with the path and where its text sits in the heap. It is part
+of the heap, so an image carries it without another section, and the header only
+says where the block is. A boot records `/etc/init.lisp` and every `/bin` program
+it read, and `load` records each script a program reads, so what an image carries
+is the scripts the session's programs came from.
 
 The staging area is `IMAGE_STAGE` (`0x01000000`, the heap's 16 MiB limit), so the
 heap can never reach it and an image never lands on the bytes it carries. Both
@@ -98,6 +106,14 @@ calls grow memory to cover what they need and answer `-5` when they cannot, `-7`
 for an image that is not one (`WDI1`, this ABI, a mark inside the map, a length
 that does not match, a form buffer outside the heap), and `-8` for a session with
 a file call still out, which is not a moment to take a picture of.
+
+`restore` writes those scripts back into the tree from the staged image before the
+session starts over, which is what makes an image an image of the machine and not
+only of the prompt: a tree that never had `/etc` gets it made, and the boot the
+restore runs finds `/etc/init.lisp` there instead of failing to read it. A script
+the tree will not take costs one line, `could not write scripts: 1`, and the
+restore goes on. That is why the ABI has `mkdir`: a restore cannot put a script
+under a directory it cannot make.
 
 Two things travel as nothing. **The screen does not**, so an image restored into a
 window of another size is legal, and the machine that loads it keeps its own
@@ -149,7 +165,7 @@ that runs anywhere: `rustc --test kernel/src/memory.rs` runs its unit tests. No 
 job does, because the build image has no Rust toolchain, which is also why the
 compiled module is committed.
 
-## The syscall ABI, version 6
+## The syscall ABI, version 7
 
 `host.syscall(number, first, second, third, fourth)` — integers in, integers out.
 A compiled kernel imports this one function, with its fourth argument the
@@ -172,6 +188,7 @@ capacity `scan` needs and 0 everywhere else.
 | 12 | `seek` | `handle`, `offset`, `whence` | the new absolute offset, or a negative status |
 | 13 | `scan` | `handle`, `index`, `buffer`, `capacity` | name bytes, `0` at the end, or a negative status |
 | 14 | `unlink` | `path` | `0`, or a negative status |
+| 15 | `mkdir` | `path` | `0`, or a negative status |
 
 - `write` reads `length` UTF-8 bytes from `address` and appends them to the
   console. The text layer folds anything outside its CP437 code page to `?` on its
@@ -237,6 +254,8 @@ capacity `scan` needs and 0 everywhere else.
   it names, so the path no longer lists or opens; `-2` is a name that is not
   there, and a non-empty directory or the root is `-7`. An empty directory goes,
   as `Vfs.remove` does.
+- `mkdir` makes one directory below a parent that is already there; a name that
+  exists is `-7`, as the memory mount answers, and a missing parent is `-2`.
 - A machine built without a `vfs` gets its own root (`src/fs/root.js`): a memory
   filesystem at `/` and `/dev` over its console, whose sink is the host's
   `printCells`. So a kernel prints to a descriptor rather than through a special
