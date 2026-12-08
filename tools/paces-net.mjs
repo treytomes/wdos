@@ -5,9 +5,10 @@
  * provider runs here against a transport in memory that answers the statuses and
  * bodies a desktop's `http_request` answers — no Tauri, no socket, no network.
  * What is checked is what the device's shape decides: a path is a URL, the body
- * of one request is the file, a status is the errno, and a read of a URL through
- * a machine's own syscalls costs the same one pending answer an open anywhere
- * else does.
+ * of one request is the file, a status is the errno, a request that outlives its
+ * deadline is `-8` whether the device or the bridge stopped waiting, and a read
+ * of a URL through a machine's own syscalls costs the same one pending answer an
+ * open anywhere else does.
  *
  * Run by `npm run paces`, after the host-mount checks.
  */
@@ -259,6 +260,23 @@ await check('a URL that never answers is -8, and the bridge is told when to give
     'the request carries the same deadline, so the desktop can stop waiting too',
   );
   assert.equal(provider.openHandles, 0, 'and no handle was left behind');
+
+  // The same answer where a program actually sees it: open through a machine's
+  // own syscalls, told to ask again, and answered `-8` on the retry.
+  const vfs = new Vfs()
+    .mount('/', new MemoryProvider({ now: () => 0 }))
+    .mount('/dev/net', new NetProvider({ request: stalled, timeout: 25 }));
+  const memory = new Memory();
+  const machine = new Host({ memory, terminal: { print() {}, clear() {} }, vfs });
+  memory.writeBytes(0x100, [...bytes('/dev/net/example.com/slow'), 0]);
+
+  assert.equal(machine.syscall(SYSCALL.open, 0x100, OPEN.read), STATUS.pending, 'so a `(cat ...)` is told to ask again');
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(
+    machine.syscall(SYSCALL.open, 0x100, OPEN.read),
+    STATUS.busy,
+    'and the retry is a status a program can read, as `(errno busy)`',
+  );
 });
 
 await check('a bridge that gives up first still answers busy', async () => {
@@ -291,37 +309,8 @@ await check('a bridge that gives up first still answers busy', async () => {
     STATUS.busy,
     'and an aborted fetch is read the same way',
   );
-
-  // Everything else keeps its own status: the check above already holds `-7`
-  // for a refused connection, and this is the word that must not become `-8`.
-  const refused = async () => {
-    throw new Error('request to https://example.com/slow failed: connection refused');
-  };
-  assert.equal(
-    await new NetProvider({ request: refused, timeout: 5000 }).open('/example.com/slow', OPEN.read),
-    STATUS.invalid,
-    'while a failure that names itself stays -7',
-  );
-});
-
-await check('a slow URL ends a program\'s read with a status, not a hang', async () => {
-  /** @type {() => Promise<never>} */
-  const stalled = () => new Promise(() => {});
-  const vfs = new Vfs()
-    .mount('/', new MemoryProvider({ now: () => 0 }))
-    .mount('/dev/net', new NetProvider({ request: stalled, timeout: 25 }));
-
-  const memory = new Memory();
-  const machine = new Host({ memory, terminal: { print() {}, clear() {} }, vfs });
-  memory.writeBytes(0x100, [...bytes('/dev/net/example.com/slow'), 0]);
-
-  assert.equal(machine.syscall(SYSCALL.open, 0x100, OPEN.read), STATUS.pending, 'the kernel is told to ask again');
-  await new Promise((resolve) => setTimeout(resolve, 80));
-  assert.equal(
-    machine.syscall(SYSCALL.open, 0x100, OPEN.read),
-    STATUS.busy,
-    'and the retry is a status a program can read, as `(errno busy)`',
-  );
+  // A failure that names something else keeps its own status: the `refused` case
+  // above holds `-7`, which is the word that must not become `-8`.
 });
 
 await check('a URL read answers a machine through the same syscalls', async () => {

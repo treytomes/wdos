@@ -73,11 +73,17 @@ const EMPTY = new Uint8Array(0);
  * Whether a failed request ran out of time rather than failing for its own
  * reason.
  *
- * The desktop rejects a timeout with `reqwest`'s words — `request to <url>
- * failed: … operation timed out` — and a plain `fetch` gives up on an abort
- * signal with a `TimeoutError`; both say the wait ran out, and both are `-8`. A
- * message that does not is a failure a program should not retry unchanged, and
- * stays `-7`.
+ * The two transports the page can hand this device say it in one of two ways:
+ * the desktop rejects with `reqwest`'s words — `request to <url> failed: …
+ * operation timed out` — and a `fetch` ended by `AbortSignal.timeout` rejects
+ * with a `TimeoutError`, whose message is `signal timed out`. So the rule is one
+ * name and one phrase, and nothing else: a failure that says neither is a request
+ * a program should not retry unchanged, and stays `-7`.
+ *
+ * This is a proxy, and the honest source is one call away: `reqwest::Error` has
+ * `is_timeout()`, so the desktop could report the kind of failure instead of a
+ * sentence. Until `http_request` does, matching words here is the only signal the
+ * bridge exposes — see `TODO.md`.
  *
  * @param {unknown} error what the bridge rejected with
  * @returns {boolean} true when the wait is what ended the request
@@ -85,10 +91,10 @@ const EMPTY = new Uint8Array(0);
 function timedOut(error) {
   if (typeof error === 'object' && error !== null) {
     const name = /** @type {{ name?: unknown }} */ (error).name;
-    if (name === 'TimeoutError' || name === 'AbortError') return true;
+    if (name === 'TimeoutError') return true;
   }
   const message = error instanceof Error ? error.message : String(error);
-  return /timed out|time out|timeout|deadline|abort/i.test(message);
+  return /timed out|timeout/i.test(message);
 }
 
 /**

@@ -37,6 +37,7 @@ The VFS is a table of mounts, each a normalized absolute path and a provider:
 ```
   /         root         the seeded system tree, in memory
   /dev      devices      synthetic; enumerated from the provider
+  /dev/db   records      the platform's storage; one file per key
   /dev/net  net          a URL is a path; the desktop's `http_request`
   /home     opfs         its own tree; the provider when a browser passes one
   /mnt/host host         the desktop's own disk, through its `fs_*` bridge
@@ -325,11 +326,42 @@ the host mount reads an errno out of `io::Error`. A failure that names something
 else — a connection refused, a name that does not resolve — stays `-7`, because
 retrying it unchanged is not the answer to it.
 
+That reading is one name and one phrase, and it is a proxy: the desktop knows the
+answer exactly, because `reqwest::Error` has `is_timeout()`. So the honest fix is
+for `http_request` to report the kind of failure instead of a sentence, and that
+is on `TODO.md` rather than done — until then the words are the only signal the
+bridge exposes.
+
 There is nothing to list. `/dev/net` is a directory with no entries, because a
 host is a URL a program already knows rather than a name the device could hand
 back; `dir /dev/net` says so instead of pretending a tree is there. `/dev`'s
 provider does list `net` — the wiring that mounts the device asks it to — so a
 `dir /dev` shows the mount beside the console it also cannot read.
+
+## The record device: `/dev/db`
+
+A program that wants to remember something between boots should not have to find a
+file and hope nothing else writes it, so the store is a device: `/dev/db/<key>` is
+one record, read and written like a file, and `dir /dev/db` is the list of keys.
+`src/fs/providers/db.js` takes a `Store` — `get`, `set`, `remove` and `keys`, all
+promises — so a pace hands in a map and the page hands in `src/os/store.js`, which
+is the platform's own `localStorage`: the app's WebKit data in the desktop window,
+the origin's storage in the browser. Both survive a relaunch and neither needs a
+new host command, and a browser that refuses `localStorage` outright simply has no
+`/dev/db`.
+
+A key is one path component. Records are flat on purpose: a key that is also the
+parent of another cannot be a file and a directory at once, and whichever it
+picked would make the other unreachable, so `/dev/db/a/b` is `-2` and `mkdir` is
+`-7` — a record is made by writing one. The root cannot be removed. A write goes
+to the handle and reaches the store on `close`, which is the staging the host
+mount has, so a program that writes a record and reads it back uses two handles.
+
+Storage that holds text is not a problem: `webStore` keeps a record as base64
+under a `wdos.db.` prefix, so a record with a `0x00` or a `0xff` in it survives,
+and another key in the same storage is not a record. The store is allowed to be
+slow — every call is a promise — so a program's `open` and `close` are the two
+places it can be told to wait.
 
 ## The ABI: version 6, polled
 

@@ -9,11 +9,12 @@
  * handed over — `/etc/init.lisp` and the programs in `/bin` — so a machine starts
  * on a system, not on an empty disk.
  *
- * Two more mounts exist only where the shell can answer them: the desktop's own
- * disk at `/mnt/host`, and its network at `/dev/net` (`host` and `net`). Neither
- * is a directory on any tree — a mount is answered by its provider — but a `dir`
- * walks directories, so `/mnt` and `/mnt/host` are made on the root tree and the
- * `/dev` provider is asked to list `net`. A browser has none of them.
+ * More mounts exist only where the shell can answer them: the desktop's own disk
+ * at `/mnt/host`, its network at `/dev/net`, and the platform's storage at
+ * `/dev/db` (`host`, `net` and `db`). None is a directory on any tree — a mount
+ * is answered by its provider — but a `dir` walks directories, so `/mnt` and
+ * `/mnt/host` are made on the root tree and the `/dev` provider is asked to list
+ * the device names the wiring mounted. A browser has the store and nothing else.
  *
  * A caller that wants a different tree (a pace that shares one, a bare machine
  * with no filesystem at all) builds its own Vfs and passes it to the machine
@@ -22,6 +23,7 @@
 
 import { seedRoot } from './seed.js';
 import { ConsoleProvider, DEVICES } from './providers/console.js';
+import { DbProvider } from './providers/db.js';
 import { HostProvider } from './providers/host.js';
 import { MemoryProvider } from './providers/memory.js';
 import { NetProvider } from './providers/net.js';
@@ -35,6 +37,7 @@ import { Vfs } from './vfs.js';
  * @param {import('./vfs.js').Provider | null} [options.home=null] what answers under `/home`; a memory tree when nobody says
  * @param {import('./providers/host.js').HostBridge | null} [options.host=null] the desktop host's calls, when the machine runs in the desktop shell
  * @param {import('./providers/net.js').Request | null} [options.net=null] the desktop host's `http_request`, when the machine may read a URL
+ * @param {import('./providers/db.js').Store | null} [options.db=null] the platform's storage, when the machine may keep records
  * @returns {Vfs} a fresh table with `/`, `/home`, `/tmp` and `/dev` mounted
  */
 export function createRoot({
@@ -44,12 +47,18 @@ export function createRoot({
   home = null,
   host = null,
   net = null,
+  db = null,
 } = {}) {
+  /** @type {string[]} */
+  const devices = [...DEVICES];
+  if (net !== null) devices.push('net');
+  if (db !== null) devices.push('db');
+
   const vfs = new Vfs()
     .mount('/', new MemoryProvider({ now }))
     .mount('/home', home ?? new MemoryProvider({ now }))
     .mount('/tmp', new MemoryProvider({ now }))
-    .mount('/dev', new ConsoleProvider({ sink, names: net === null ? DEVICES : [...DEVICES, 'net'] }));
+    .mount('/dev', new ConsoleProvider({ sink, names: devices }));
 
   if (seed) seedRoot(vfs);
 
@@ -69,6 +78,11 @@ export function createRoot({
   // and `/dev`'s provider lists its name: `/dev/net` itself is answered by the
   // mount, not by a directory anything made.
   if (net !== null) vfs.mount('/dev/net', new NetProvider({ request: net }));
+
+  // Records live in the platform's storage, which both the desktop window and
+  // the browser have, so this device is mounted wherever a store was handed in
+  // and `/dev/db` is simply absent when one was not.
+  if (db !== null) vfs.mount('/dev/db', new DbProvider({ store: db }));
 
   return vfs;
 }

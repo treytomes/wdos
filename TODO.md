@@ -493,8 +493,15 @@ change.
       `(cat ...)` that stays pending for the bridge's thirty, and the deadline is
       handed to the bridge as `timeout_ms` too. `tools/paces-net.mjs` drives the
       real provider against a fake transport, so no check needs Tauri or a network.
-- [ ] The other host providers: a `/dev/db` over whatever store the host offers,
-      and in the browser `showDirectoryPicker` as a mount of a directory the user
+- [x] A `/dev/db` at the platform's own store: one flat key per record, read and
+      written like a file, over `src/os/store.js` (`localStorage`, base64 for
+      bytes) and handed in as a `Store` so a pace uses a map. `close` is what
+      writes, `mkdir` is `-7`, and a key with a `/` in it is not a key.
+      `tools/paces-db.mjs` covers both the device and the text-only store.
+- [ ] Report a failed request's kind from `http_request` — `reqwest::Error::is_timeout()`
+      — instead of matching its message in the page, so `/dev/net` no longer
+      guesses a timeout from the words a transport happens to print.
+- [ ] `showDirectoryPicker` in the browser as a mount of a directory the user
       picks. A browser does not get `/dev/net` from its own `fetch`: CORS would
       hide the status a program is meant to read.
 

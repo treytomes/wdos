@@ -413,7 +413,26 @@ a refused connection keeps its `-7`. Three checks hold it: a stalled transport
 answers `-8` in a few milliseconds with the deadline on the request; a machine
 that opened the URL through its own syscalls sees `-1` and then `-8` instead of a
 hang; and a rejection that names the wait running out — `operation timed out`, or a
-`TimeoutError` — is `-8`, where one that names a refusal is still `-7`.
+`TimeoutError` — is `-8`, where one that names a refusal is still `-7`. That last
+reading is a proxy for `reqwest::Error::is_timeout()`, which `http_request` does
+not report yet, and `TODO.md` says so.
+
+Records outlive the machine in a device too. `/dev/db/<key>` is one record, read
+and written like a file, `dir /dev/db` is the list of keys, and
+`src/fs/providers/db.js` takes a `Store` — `get`, `set`, `remove`, `keys`, all
+promises — so the page hands in `src/os/store.js` over `localStorage` and a pace
+hands in a map. It is the one device a browser gets as well as the desktop, because
+the storage is the platform's own on both. Keys are flat by design: one path
+component each, `mkdir` is `-7`, `/dev/db/a/b` is `-2`, and the root cannot be
+removed, since a key that is also a parent could be a file or a directory and not
+both. A write reaches the store on `close`, as on the host mount, so a program that
+writes a record and reads it back uses two handles. `webStore` keeps a record as
+base64 under a `wdos.db.` prefix, so a `0x00` in a record survives a text-only
+storage and another key in the same storage is not a record. Seven checks in
+`tools/paces-db.mjs`: the mount and its place in `dir /dev`, the staged write, the
+`-2` until a create, the sorted listing asked for once per handle, the remove and
+the refusals, a slow store waited out by a machine's own `open` and `close`, and
+the bytes round trip through `localStorage`.
 
 The prompt polls. Neither evaluator can suspend inside a form, so the retry is
 the line: the file primitives log the calls the line made — number, arguments,

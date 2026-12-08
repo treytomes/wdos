@@ -14,6 +14,7 @@ import { loadWasmKernel } from './src/os/wasm.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
 import { openHome, writeNote } from './src/os/home.js';
+import { pageStore } from './src/os/store.js';
 import { createConsole } from './src/os/console.js';
 import * as native from './src/os/native.js';
 import { RequestQueue } from './src/os/requests.js';
@@ -92,6 +93,10 @@ async function main() {
     // see anything behind.
     host: native.isTauri() ? native.fsBridge() : null,
     net: native.isTauri() ? native.httpRequest : null,
+    // Records live in the platform's storage, which the desktop window and the
+    // browser both have: `/dev/db` is there in either, and absent only when the
+    // browser refuses a `localStorage` at all.
+    db: pageStore(),
   });
 
   // The line goes into `/etc/store.txt`, where the boot script prints it between
