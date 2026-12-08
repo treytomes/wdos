@@ -1357,6 +1357,43 @@ await check('a machine with no /etc and no /bin runs the standard library', asyn
   assert.ok(rowWith(repl.text, 'from the library') >= 0, 'the same programs are there anyway');
 });
 
+await check('cd, cwd and pwd walk the tree the file calls resolve against', async () => {
+  const repl = makeRepl();
+  const lastRow = () =>
+    readRows(repl.text)
+      .filter((row) => row !== '' && row !== PROMPT)
+      .at(-1);
+
+  await typeLine(repl, '(cwd)');
+  assert.equal(lastRow(), '"/"', 'a session starts at the root');
+
+  await typeLine(repl, '(cd "/etc")');
+  assert.equal(lastRow(), '"/etc"', 'cd answers the directory it moved to');
+  await typeLine(repl, '(cwd)');
+  assert.equal(lastRow(), '"/etc"', 'and the session is there');
+
+  await typeLine(repl, '(pwd)');
+  assert.equal(lastRow(), '/etc', 'pwd prints it and says nothing else');
+
+  await typeLine(repl, '(cat "init.lisp")');
+  assert.ok(
+    rowWith(repl.text, '(load "/bin/flags.lisp")') >= 0,
+    'a relative path resolves against the new directory',
+  );
+
+  await typeLine(repl, '(cd "/missing")');
+  assert.equal(lastRow(), '(errno not-found)', 'a missing directory is an errno');
+  await typeLine(repl, '(cwd)');
+  assert.equal(lastRow(), '"/etc"', 'and a failed cd leaves the directory alone');
+
+  await typeLine(repl, '(cd "/etc/init.lisp")');
+  assert.equal(lastRow(), '(errno not-a-directory)', 'a file is not a directory');
+
+  await typeLine(repl, '(cd "/")');
+  await typeLine(repl, '(pwd)');
+  assert.equal(lastRow(), '/', 'and back to the root');
+});
+
 await check('a session that runs out of room says so, not an empty error', async () => {
   const repl = makeRepl();
   let line;

@@ -408,8 +408,12 @@ change.
       session with the standard library behind it. The message a full session
       gives now says to type it, and a pace fills the tables, has a definition
       refused, resets, and checks a definition and the boot scripts work again.
-- [ ] What the prompt still leaves to the prototype: `cd`, `cwd` and `pwd` are
-      the prototype's console conveniences and are not bound in the kernel yet.
+- [x] The prototype's console conveniences are bound: `cd` moves the directory
+      the file calls resolve against with the shell's own probe — open, list,
+      close, so a file answers not-a-directory — and answers the path it moved
+      to; `cwd` answers it, `pwd` prints it and returns the empty list. A pace
+      walks `/` to `/etc`, resolves a relative name from there, and checks both
+      errnos leave the directory where it was.
 
 ---
 

@@ -178,8 +178,15 @@ const SET_OUTPUT: i64 = 64;
 const ERRNO_P: i64 = 65;
 const ERRNO_SYMBOL: i64 = 66;
 
+/// The console's own conveniences, which the prototype's bridge binds beside the
+/// file calls: they move the directory `open` and `load` resolve against, so a
+/// session can walk the tree the way the shell's `cd` does.
+const CHANGE_DIR: i64 = 67;
+const CWD: i64 = 68;
+const PWD: i64 = 69;
+
 /// The names the shell installs, and the ids behind them.
-const FILES: [(&[u8], i64); 10] = [
+const FILES: [(&[u8], i64); 13] = [
     (b"open", OPEN_FILE),
     (b"close", CLOSE_FILE),
     (b"read", READ_FILE),
@@ -190,6 +197,9 @@ const FILES: [(&[u8], i64); 10] = [
     (b"set-output!", SET_OUTPUT),
     (b"errno?", ERRNO_P),
     (b"errno-symbol", ERRNO_SYMBOL),
+    (b"cd", CHANGE_DIR),
+    (b"cwd", CWD),
+    (b"pwd", PWD),
 ];
 
 /// Syscall numbers, mirrored from `src/os/abi.js`. The shell owns the same list;
@@ -2162,6 +2172,69 @@ impl Machine {
                 arena.boolean(true)
             }
 
+            CHANGE_DIR => {
+                // The probe is the shell's `cd`: resolve the path, open it, list
+                // it, close it. A file answers not-a-directory to the listing, and
+                // the directory stays where it was.
+                let bytes = text_of(arena, id, args[0])?;
+                let mut path = [0u8; PATH_LIMIT];
+                let length = resolve_path(bytes, &mut path)?;
+
+                let buffer = stage();
+                let mut at = 0usize;
+                while at < length {
+                    buffer[at] = path[at];
+                    at += 1;
+                }
+                buffer[length] = 0;
+
+                let fd = crate::ask(SYS_OPEN, buffer.as_ptr() as i32, OPEN_READ, 0);
+                if fd < 0 {
+                    return errno_value(arena, fd);
+                }
+                let mut one = [0u8; 1];
+                let scanned = crate::ask4(SYS_SCAN, fd, 0, one.as_mut_ptr() as i32, 1);
+                let status = crate::ask(SYS_CLOSE, fd, 0, 0);
+                if scanned < 0 {
+                    return errno_value(arena, scanned);
+                }
+                if status < 0 {
+                    return errno_value(arena, status);
+                }
+
+                let current = files();
+                current.cwd_len = length;
+                let mut at = 0usize;
+                while at < length {
+                    current.cwd[at] = path[at];
+                    at += 1;
+                }
+                arena.text(&path[..length], TEXT)
+            }
+
+            CWD => {
+                let current = files();
+                let length = current.cwd_len;
+                let mut buffer = [0u8; PATH_LIMIT];
+                let mut at = 0usize;
+                while at < length {
+                    buffer[at] = current.cwd[at];
+                    at += 1;
+                }
+                arena.text(&buffer[..length], TEXT)
+            }
+
+            PWD => {
+                // A command, not a value: it prints the directory and leaves the
+                // prompt's quiet list to keep the empty list off the screen.
+                let current = files();
+                let mut writer = Writer::onto(Target::Output, stdout_length());
+                writer.text(&current.cwd[..current.cwd_len])?;
+                writer.put(b'\n')?;
+                set_stdout_length(writer.at());
+                arena.nil()
+            }
+
             CURRENT_OUTPUT => {
                 let current = files();
                 arena.integer(i64::from(current.output))
@@ -2364,7 +2437,8 @@ fn arity(id: i64) -> Result<(u8, u8), i32> {
         NEWLINE => Ok((0, 0)),
         OPEN_FILE | READ_FILE | WRITE_FILE | SCAN_DIRECTORY => Ok((2, 2)),
         CLOSE_FILE | LOAD | SET_OUTPUT | ERRNO_P | ERRNO_SYMBOL => Ok((1, 1)),
-        CURRENT_OUTPUT => Ok((0, 0)),
+        CURRENT_OUTPUT | CWD | PWD => Ok((0, 0)),
+        CHANGE_DIR => Ok((1, 1)),
         SUBSTRING => Ok((2, 3)),
         ABS | ZERO | EVEN | ODD | NOT | CAR | CDR | LENGTH | REVERSE | NULL | PAIR | LIST_P
         | NUMBER_P | SYMBOL_P | BOOLEAN_P | STRING_P | CHAR_P | PROCEDURE_P | STRING_LENGTH

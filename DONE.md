@@ -253,9 +253,10 @@ compares every row with what `LispSession` answers for the same text, so the
 screen is the measure.
 
 The files came next, and with them the page. The prompt's session is given the
-ten calls `src/lisp/fs.js` gives it — `open`, `close`, `read`, file `write`,
-`scan`, `load`, `current-output`, `set-output!`, `errno?` and `errno-symbol` —
-each one a syscall away from the same tree the JavaScript bridge used: a path is
+thirteen calls `src/lisp/fs.js` gives it — `open`, `close`, `read`, file `write`,
+`scan`, `load`, `current-output`, `set-output!`, `errno?`, `errno-symbol`, `cd`,
+`cwd` and `pwd` — each one a syscall away from the same tree the JavaScript
+bridge used: a path is
 resolved against the session's directory, a failure answers `(errno not-found)`
 rather than throwing, and `load` reads a file into the heap and evaluates it in
 the session's own frame, so a definition outlives the script that made it. The
@@ -263,6 +264,13 @@ heap takes as much as the file is — its size comes from a seek to the end — 
 large script loads whole, and only one over a megabyte is refused. A provider
 that refuses that seek is read forward instead, into a block that doubles. The
 console is a file like any other, so output has a descriptor from the first line.
+`cd` moves that directory with the shell's own probe — resolve the path, open it,
+list it, close it, so a file answers not-a-directory and the directory stays —
+and answers the path it moved to; `cwd` answers it as a string, and `pwd` prints
+it and returns the empty list, which the prompt's quiet list keeps off the
+screen. A pace walks `/` to `/etc`, reads a file by a relative name from there,
+checks that a missing directory and a file are both errnos that leave the
+directory alone, and walks back to the root.
 
 Boot is then the prototype's three steps: `boot_lisp` reads `/etc/init.lisp` into
 the input buffer and evaluates it — the seed's script loads the programs in `/bin`
