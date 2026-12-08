@@ -167,8 +167,8 @@ is synchronous. The machine already solved this for input: `read_line` returns
 with a single status convention:
 
 - a result `>= 0` is success, and means what the call says it means;
-- `-1` is pending: the host is still working, call again next tick with the same
-  arguments and the same handle;
+- `-1` is pending: the host is still working, so call again with the same
+  arguments and the same handle; the retry is the poll;
 - `-2` not found, `-3` not a directory, `-4` is a directory, `-5` no space,
   `-6` bad handle, `-7` invalid argument, `-8` busy or locked elsewhere.
 
@@ -194,9 +194,34 @@ with a single status convention:
   is `.`, `1` is `..`, and the rest are the provider's entries in its own order.
   A kernel that keeps the index needs no state in the host between calls.
 
-The first v5 lands synchronous: a memory root and `/dev` have nothing to wait
-for, so `-1` stays reserved until an asynchronous provider exists. Polling is the
-whole trade when it does. The alternative — moving the machine into a worker
+### When a call cannot answer at once
+
+`-1` is a join, not a start. The first call starts the work, answers `-1` and
+remembers the request under its identity: the call's number and the arguments
+that call means. For `open` that is the copied path and the flags — not the
+address it was staged at, so a kernel that restages a path asks for the same
+open. The table is one machine's, so two machines on one mount never share a
+request.
+
+A retry with the same identity answers `-1` again and asks the provider nothing.
+That is the whole rule a kernel follows: `open` until the answer is not `-1`. The
+retry that finds the request settled takes the answer and drops the entry, so a
+handle appears on a retry rather than on the call that started the wait, and it
+is counted only for an open that succeeded.
+
+- A machine may have 32 requests in flight. A call made while the table is full
+  is `-8`: a kernel that is not picking its answers up should not start more.
+- A halt clears the table. An answer nobody picked up is closed like any other
+  fd, and a handle that arrives after the halt is closed as it arrives, so an
+  open that was out when the machine stopped leaks nothing.
+- `open` is the call that uses this today, because it is the one the ABI cannot
+  retry with a handle. `read`, `write`, `seek` and `scan` have one, so they join
+  the same table the day a provider makes them wait.
+- `src/os/requests.js` is not this table. It answers a request id that a caller
+  polls by number, and a syscall has no second return value to spare: the one
+  integer is the answer, so the retry is the poll.
+
+Polling is the whole trade. The alternative — moving the machine into a worker
 and giving the kernel real blocking `read` on a sync access handle — is faster
 and more faithful, and it costs the console and the render loop their place on
 the main thread. The polled calls keep one machine implementation, work on every
@@ -218,8 +243,8 @@ headers and no changes to the page.
 - `src/lisp/library.js` — the programs `/bin` holds (`echo`, `ls`, `cat`, `cp`,
   `rm`, `with-output` and the flag names) as Lisp source, and the writer that
   seeds them.
-- `src/os/host.js` — the six calls as syscalls, plus the handle table and the
-  pending work list the tick drains.
+- `src/os/host.js` — the seven calls as syscalls, plus the handle table and the
+  in-flight table a retried call joins.
 - `src/core/sanity.js` and `kernel/src/lib.rs` — `cd`, `dir` and the file
   commands on top of the same six calls, so the two kernels stay comparable.
 
@@ -237,6 +262,11 @@ lets the same code run in Node for the paces and in the page for the shell.
   wrong kind of node.
 - **Device paces** — `/dev/null` swallows and reports success, `/dev/console`
   and `/dev/tty` write at the caret, `dir /dev` lists what the table says.
+- **In-flight paces** — a fake asynchronous provider, headless: the first `open`
+  answers `-1` and so does every retry, with one provider call for the whole
+  request; the settled retry takes an fd; 32 unclaimed calls fill the table and
+  the next is `-8`; and both halt orders — answer still out, answer waiting for
+  a retry — leave no handle open.
 - **Lisp file paces** — every call's value and every errno, a file written and
   read back through the calls, `cat` reaching the console in chunks, `ls`
   skipping `.` and `..` and printing nothing for an empty directory, `cp`, `rm`,
@@ -272,4 +302,6 @@ The full sequence, its reasoning, and what each step is checked by live in
 6. The allocator and memory map the evaluator needs, then the port to `no_std`.
 7. OPFS behind `/home`, the pending convention, and the first program that edits
    and runs scripts. **Partly done:** `/home` is its own mount, `load` runs a
-   script, and the mount is memory until the OPFS provider (D1) takes it.
+   script, and the pending convention is settled and checked for `open`, which is
+   the call that needs it (see above). The mount is memory until the OPFS
+   provider (D1) takes it.

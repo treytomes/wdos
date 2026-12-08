@@ -306,6 +306,21 @@ empty file behind. A pace writes `/tmp/gone.txt`, lists it once, removes it,
 checks the listing no longer holds the name and that opening it answers
 `(errno not-found)`, and removes it again to see the same answer.
 
+A filesystem call that cannot answer at once now says so without losing its
+place. The ABI has one integer to return, so a retried `open` could not tell
+"still working" from "start again": the host starts the work, answers `-1`, and
+remembers the request under the call and the arguments that mean it — for `open`,
+the copied path and the flags, not the address they were staged at. Every retry
+with the same identity answers `-1` and asks the provider nothing; the retry that
+finds the request settled takes the fd it produced and drops the entry, so a file
+that was not there yet arrives on a later tick and a handle is counted only for
+an open that succeeded. The table holds 32 calls per machine and answers `-8`
+past that, a halt clears it, and a handle that lands after the halt is closed as
+it arrives. Seeding says plainly that it needs a provider which answers at once.
+Paces hold a fake asynchronous provider open, prove one provider call across
+retries, take the fd, fill the table, and check both halt orders leave nothing
+open.
+
 The session's tables moved above the map. The arena, the value table, the frames
 and the bindings used to be `static` arrays in the data segment, so growing the
 arena for the standard library pushed the linked image into the plane band and

@@ -18,11 +18,12 @@ import { STATUS } from './status.js';
 /**
  * What a provider must offer. Buffers are plain `Uint8Array`s: `capacity` is
  * the buffer's length and results are counts or negative {@link STATUS} codes.
- * A provider may answer {@link STATUS.pending} while an async call is in
- * flight; the host polls in that case.
+ * A provider that cannot answer at once returns a promise instead of a number,
+ * which is how a mount waits for OPFS; `open` is the one call with that shape so
+ * far, because it is the one the host has to join across retries.
  *
  * @typedef {object} Provider
- * @property {(path: string, flags: number) => number} open
+ * @property {(path: string, flags: number) => number | Promise<number>} open
  * @property {(handle: number) => number} close
  * @property {(handle: number, buffer: Uint8Array) => number} read
  * @property {(handle: number, bytes: Uint8Array) => number} write
@@ -182,7 +183,8 @@ export class Vfs {
   /**
    * @param {string} path absolute or relative path
    * @param {number} flags bits from {@link import('./status.js').OPEN}
-   * @returns {number} a VFS handle, or a negative status
+   * @returns {number | Promise<number>} a VFS handle, a negative status, or the
+   *   handle arriving after a provider that cannot answer at once
    */
   open(path, flags) {
     const found = this.locate(path);
@@ -190,8 +192,19 @@ export class Vfs {
 
     const { mount, path: providerPath } = found.resolution;
     const handle = mount.provider.open(providerPath, flags);
-    if (handle < 0) return handle;
+    if (typeof handle !== 'number') return handle.then((settled) => this._adopt(mount, settled));
+    return this._adopt(mount, handle);
+  }
 
+  /**
+   * Give a provider's handle a VFS number, or pass a status through.
+   *
+   * @param {Mount} mount the mount that answered
+   * @param {number} handle the provider's handle, or a negative status
+   * @returns {number} the VFS handle, or the status
+   */
+  _adopt(mount, handle) {
+    if (handle < 0) return handle;
     const vfsHandle = this._next++;
     this._handles.set(vfsHandle, { mount, handle });
     return vfsHandle;

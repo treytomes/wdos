@@ -32,7 +32,7 @@ import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
 import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { Vfs } from '../src/fs/vfs.js';
 import { createConsole } from '../src/os/console.js';
-import { ATLAS, check, group, pageOf, report } from './paces-fixtures.mjs';
+import { ATLAS, check, group, handleOf, pageOf, report } from './paces-fixtures.mjs';
 
 /** One WebAssembly page, in bytes: a module memory is counted in these. */
 const WASM_PAGE = 65536;
@@ -97,7 +97,7 @@ function devTree() {
   vfs.mkdir('/home/trey');
   vfs.mkdir('/empty');
   for (const name of ['console', 'null']) {
-    const fd = vfs.open(`/dev/${name}`, OPEN.write | OPEN.create);
+    const fd = handleOf(vfs.open(`/dev/${name}`, OPEN.write | OPEN.create));
     vfs.close(fd);
   }
   return vfs;
@@ -813,6 +813,55 @@ function stagePath(memory, address, path) {
   return address;
 }
 
+/**
+ * A promise a check settles by hand, so "still in flight" is a state it can hold
+ * the machine in instead of a race it waits out.
+ *
+ * @returns {{ promise: Promise<number>, settle: (value: number) => void }} the promise and its key
+ */
+function deferred() {
+  /** @type {(value: number) => void} */
+  let settle = () => {};
+  const promise = new Promise((resolve) => {
+    settle = resolve;
+  });
+  return { promise, settle };
+}
+
+/** @returns {Promise<void>} one turn of the event loop, so settled promises have run */
+function quiet() {
+  return new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
+/**
+ * A provider that answers `open` later: the shape an asynchronous mount has,
+ * without a browser. It counts its calls, so a check can prove a retry joined
+ * the request already in flight instead of starting a second one.
+ *
+ * @param {() => Promise<number>} answer what each open answers, once it can
+ * @returns {{ provider: import('../src/fs/vfs.js').Provider, calls: () => number }} the provider and its tally
+ */
+function asyncOpen(answer) {
+  let calls = 0;
+  /** @type {import('../src/fs/vfs.js').Provider} */
+  const provider = {
+    open() {
+      calls += 1;
+      return answer();
+    },
+    close: () => STATUS.ok,
+    read: () => 0,
+    write: () => 0,
+    seek: () => 0,
+    scan: () => 0,
+    mkdir: () => STATUS.ok,
+    remove: () => STATUS.ok,
+  };
+  return { provider, calls: () => calls };
+}
+
 await check('a file is opened, written, read back and closed', () => {
   const { host, memory } = makeFiles();
   const path = stagePath(memory, 0x100, '/hello.txt');
@@ -968,6 +1017,107 @@ await check('a machine wired without a filesystem says so', () => {
   stagePath(memory, 0x100, '/x');
 
   assert.throws(() => host.syscall(SYSCALL.open, 0x100, OPEN.read), /needs a machine with a filesystem/u);
+});
+
+await check('an async open answers pending, and the retry takes the handle it started', async () => {
+  const memory = new Memory();
+  const opening = deferred();
+  const { provider, calls } = asyncOpen(() => opening.promise);
+  const vfs = new Vfs().mount('/', provider);
+  const host = new Host({ memory, terminal: makeRecorder().terminal, vfs });
+  const path = stagePath(memory, 0x100, '/late.txt');
+
+  assert.equal(host.syscall(SYSCALL.open, path, OPEN.read), STATUS.pending, '-1: still in flight');
+  assert.equal(host.syscall(SYSCALL.open, path, OPEN.read), STATUS.pending, 'and the retry waits too');
+  assert.equal(calls(), 1, 'a retry is not a second request');
+  assert.equal(host.inFlight, 1, 'one call is out');
+  assert.equal(vfs.openHandles, 0, 'nothing is open until the opener answers');
+
+  opening.settle(4);
+  await quiet();
+
+  const fd = host.syscall(SYSCALL.open, path, OPEN.read);
+  assert.ok(fd >= 0, `the retry answered ${String(fd)}`);
+  assert.equal(host.inFlight, 0, 'the answer was picked up and the entry dropped');
+  assert.equal(vfs.openHandles, 1, 'and the handle belongs to the machine now');
+  assert.equal(host.syscall(SYSCALL.close, fd), STATUS.ok);
+});
+
+await check('the same path staged elsewhere joins the open already in flight', async () => {
+  const memory = new Memory();
+  const opening = deferred();
+  const { provider, calls } = asyncOpen(() => opening.promise);
+  const host = new Host({ memory, terminal: makeRecorder().terminal, vfs: new Vfs().mount('/', provider) });
+
+  const first = stagePath(memory, 0x100, '/one.txt');
+  const again = stagePath(memory, 0x200, '/one.txt');
+  assert.equal(host.syscall(SYSCALL.open, first, OPEN.read), STATUS.pending);
+  assert.equal(host.syscall(SYSCALL.open, again, OPEN.read), STATUS.pending);
+  assert.equal(calls(), 1, 'the path and the flags are the request, not where they were staged');
+
+  opening.settle(1);
+  await quiet();
+  assert.ok(host.syscall(SYSCALL.open, again, OPEN.read) >= 0, 'either copy of the path picks the answer up');
+
+  const other = stagePath(memory, 0x300, '/two.txt');
+  assert.equal(host.syscall(SYSCALL.open, other, OPEN.read), STATUS.pending, 'a different path is a different request');
+  assert.equal(calls(), 2);
+  await quiet();
+  assert.ok(host.syscall(SYSCALL.open, other, OPEN.read) >= 0);
+});
+
+await check('a halt while an open is out leaves no handle open behind it', async () => {
+  const memory = new Memory();
+  const opening = deferred();
+  const { provider } = asyncOpen(() => opening.promise);
+  const vfs = new Vfs().mount('/', provider);
+  const host = new Host({ memory, terminal: makeRecorder().terminal, vfs });
+
+  assert.equal(host.syscall(SYSCALL.open, stagePath(memory, 0x100, '/x'), OPEN.read), STATUS.pending);
+  host.syscall(SYSCALL.exit, 0);
+  assert.equal(host.inFlight, 0, 'a halted machine keeps no call in flight');
+
+  opening.settle(9);
+  await quiet();
+  assert.equal(vfs.openHandles, 0, 'the handle arrived after the halt, so the host closed it');
+});
+
+await check('a halt closes an answer nobody picked up', async () => {
+  const memory = new Memory();
+  const opening = deferred();
+  const { provider } = asyncOpen(() => opening.promise);
+  const vfs = new Vfs().mount('/', provider);
+  const host = new Host({ memory, terminal: makeRecorder().terminal, vfs });
+
+  host.syscall(SYSCALL.open, stagePath(memory, 0x100, '/x'), OPEN.read);
+  opening.settle(2);
+  await quiet();
+  assert.equal(vfs.openHandles, 1, 'the handle is waiting for a retry that has not come');
+  assert.equal(host.inFlight, 1);
+
+  host.syscall(SYSCALL.exit, 0);
+  assert.equal(vfs.openHandles, 0, 'and the halt closed it like any other handle');
+  assert.equal(host.inFlight, 0);
+});
+
+await check('a machine that never picks its answers up runs out of room, not memory', () => {
+  const memory = new Memory();
+  const held = deferred();
+  const { provider } = asyncOpen(() => held.promise);
+  const host = new Host({ memory, terminal: makeRecorder().terminal, vfs: new Vfs().mount('/', provider) });
+
+  let refused = 0;
+  for (let index = 0; index < 40; index += 1) {
+    const path = stagePath(memory, 0x100 + index * 16, `/f${String(index)}`);
+    const answer = host.syscall(SYSCALL.open, path, OPEN.read);
+    if (answer === STATUS.busy) {
+      refused += 1;
+      continue;
+    }
+    assert.equal(answer, STATUS.pending, 'the table takes 32 calls');
+  }
+  assert.equal(refused, 8, 'and answers -8 to the rest');
+  assert.equal(host.inFlight, 32);
 });
 
 /* -------------------------------------------------------------------- core */

@@ -32,7 +32,7 @@ import {
 import { createBaseEnv, createCtx, evaluate } from '../src/lisp/evaluator.js';
 import { read } from '../src/lisp/reader.js';
 import { CARET_ORIGIN, Machine, SYSCALL } from '../src/os/index.js';
-import { ATLAS, check, group, pageOf, report } from './paces-fixtures.mjs';
+import { ATLAS, check, group, handleOf, pageOf, report } from './paces-fixtures.mjs';
 
 /** The compiled kernel, the module the page boots. */
 const KERNEL_BYTES = readFileSync(new URL('../assets/wasm/wdos-kernel.wasm', import.meta.url));
@@ -593,7 +593,7 @@ group('lisp files');
  * @returns {void}
  */
 function writeFile(vfs, path, content) {
-  const handle = vfs.open(path, OPEN.write | OPEN.create | OPEN.truncate);
+  const handle = handleOf(vfs.open(path, OPEN.write | OPEN.create | OPEN.truncate));
   assert.ok(handle >= 0, `the check could create ${path}`);
   vfs.write(handle, new TextEncoder().encode(content));
   vfs.close(handle);
@@ -607,7 +607,7 @@ function writeFile(vfs, path, content) {
  * @returns {string} its bytes as text
  */
 function readFile(vfs, path) {
-  const handle = vfs.open(path, OPEN.read);
+  const handle = handleOf(vfs.open(path, OPEN.read));
   assert.ok(handle >= 0, `${path} should be there`);
   const buffer = new Uint8Array(4096);
   const count = vfs.read(handle, buffer);
@@ -787,7 +787,7 @@ await check('a fresh root is a system: /etc, /bin and the files they hold', () =
   }
 
   for (const mount of ['/home', '/tmp']) {
-    const handle = vfs.open(mount, OPEN.read);
+    const handle = handleOf(vfs.open(mount, OPEN.read));
     assert.ok(handle >= 0, `${mount} answers`);
     vfs.close(handle);
   }

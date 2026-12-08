@@ -15,6 +15,7 @@ import { ConsoleProvider } from '../src/fs/providers/console.js';
 import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { Vfs } from '../src/fs/vfs.js';
 import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
+import { handleOf } from './paces-fixtures.mjs';
 
 /** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} one entry per check */
 const results = [];
@@ -295,8 +296,8 @@ await check('handles stay on the mount that opened them', () => {
   }
   const vfs = new Vfs().mount('/', root).mount('/dev', dev);
 
-  const a = vfs.open('/same', OPEN.read);
-  const b = vfs.open('/dev/same', OPEN.read);
+  const a = handleOf(vfs.open('/same', OPEN.read));
+  const b = handleOf(vfs.open('/dev/same', OPEN.read));
   assert.ok(a >= 0 && b >= 0 && a !== b, 'the two opens get distinct VFS handles');
   assert.equal(readAll(vfs, a), 'root');
   assert.equal(readAll(vfs, b), 'dev');
@@ -313,7 +314,7 @@ await check('path-taking calls route through the mount table', () => {
 
   assert.equal(vfs.mkdir('/dev/dir'), STATUS.ok);
   assert.equal(vfs.resolve('/dev/dir')?.mount.path, '/dev');
-  const out = vfs.open('/dev/dir/file', OPEN.write | OPEN.create);
+  const out = handleOf(vfs.open('/dev/dir/file', OPEN.write | OPEN.create));
   assert.ok(out >= 0);
   vfs.close(out);
 
@@ -344,11 +345,11 @@ await check('scan lists a directory and forgets its cache when it changes', () =
   const vfs = new Vfs().mount('/', provider());
 
   assert.equal(vfs.mkdir('/d'), STATUS.ok);
-  const dir = vfs.open('/d', OPEN.read);
+  const dir = handleOf(vfs.open('/d', OPEN.read));
   assert.ok(dir >= 0);
 
   assert.deepEqual(listNames(vfs, dir), [], 'a new directory holds no names');
-  const file = vfs.open('/d/a', OPEN.write | OPEN.create);
+  const file = handleOf(vfs.open('/d/a', OPEN.write | OPEN.create));
   vfs.close(file);
   assert.deepEqual(listNames(vfs, dir), ['a'], 'a file created after a listing appears in the next one');
 
@@ -368,7 +369,7 @@ await check('an empty mount table and closeAll fail and release cleanly', () => 
   assert.equal(bare.remove('/d'), STATUS.notFound);
 
   const vfs = new Vfs().mount('/', provider());
-  const handle = vfs.open('/x', OPEN.write | OPEN.create);
+  const handle = handleOf(vfs.open('/x', OPEN.write | OPEN.create));
   assert.ok(handle >= 0);
   vfs.closeAll();
   assert.equal(vfs.openHandles, 0);
@@ -396,7 +397,7 @@ function deviceTree(sink = /** @type {string[]} */ ([])) {
 
 await check('a /dev directory lists its devices and will not take entries', () => {
   const vfs = deviceTree();
-  const dev = vfs.open('/dev', OPEN.read);
+  const dev = handleOf(vfs.open('/dev', OPEN.read));
   assert.ok(dev >= 0, 'the directory opens');
   assert.deepEqual(listNames(vfs, dev), ['console', 'tty', 'null'], 'three devices');
   assert.equal(listNames(vfs, dev).includes('random'), false, 'a name is reserved for later, not served');
@@ -413,7 +414,7 @@ await check('/dev/null swallows a write and reads as end of file', () => {
   /** @type {string[]} */
   const sink = [];
   const vfs = deviceTree(sink);
-  const fd = vfs.open('/dev/null', OPEN.write);
+  const fd = handleOf(vfs.open('/dev/null', OPEN.write));
   assert.ok(fd >= 0);
 
   assert.equal(vfs.write(fd, bytes('anything at all')), 15, 'every byte reports as written');
@@ -427,8 +428,8 @@ await check('a write to /dev/console or /dev/tty reaches the console, a read doe
   /** @type {string[]} */
   const sink = [];
   const vfs = deviceTree(sink);
-  const out = vfs.open('/dev/console', OPEN.write);
-  const tty = vfs.open('/dev/tty', OPEN.write);
+  const out = handleOf(vfs.open('/dev/console', OPEN.write));
+  const tty = handleOf(vfs.open('/dev/tty', OPEN.write));
   assert.ok(out >= 0 && tty >= 0, 'both names open');
 
   assert.equal(vfs.write(out, bytes('hello\n')), 6);

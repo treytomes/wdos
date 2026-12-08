@@ -159,6 +159,10 @@ capacity `scan` needs and 0 everywhere else.
   (missing NUL, empty path, a component over 255 bytes, bad flags), `-8` busy.
   `STATUS`, `OPEN` and `SEEK` live in `src/fs/status.js`. The one exception is a
   machine wired without a filesystem, which is a wiring bug and says so.
+- `-1` is pending, and the same call with the same arguments joins the request
+  already in flight: the retry takes the answer when it arrives, so an `open`
+  that had to wait hands its fd back on a later tick instead of opening the file
+  again. [fs.md](fs.md) settles the shape, which today only `open` uses.
 - `scan` walks a directory by index: `.` is 0, `..` is 1, then the names in the
   order the provider keeps them, written as UTF-8 bytes; `0` means the end of the
   listing. `read` on a directory is `-4`, `scan` on a file is `-3`.

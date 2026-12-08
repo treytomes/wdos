@@ -19,6 +19,13 @@ import { READ_LINE, SYSCALL } from './abi.js';
 const PATH_LIMIT = 4096;
 
 /**
+ * The most calls one machine may have in flight at once. An entry is a request
+ * the machine has not picked up yet, so a kernel that opened and never asked
+ * again would otherwise pin a handle for as long as it runs.
+ */
+const MAX_IN_FLIGHT = 32;
+
+/**
  * The output device a machine writes to. `TextDisplay` satisfies it as it
  * stands, and a check can pass a recorder instead.
  *
@@ -104,6 +111,19 @@ export class Host {
      */
     this._fds = new Map();
     this._nextFd = 1;
+    /**
+     * Calls this machine has started and not been handed back yet, keyed by the
+     * call and the arguments that identify it.
+     *
+     * A filesystem call that cannot answer at once returns `STATUS.pending`, and
+     * a kernel cannot tell that number from a handle: all it can do is ask again.
+     * The retry must therefore be the same request rather than a second one, and
+     * this table is what makes it one. An entry carries its answer once it
+     * settles; the retry that finds it settled takes the answer and drops it.
+     *
+     * @type {Map<string, { settled: boolean, result: number }>}
+     */
+    this._inFlight = new Map();
     this._bootedAt = now();
     this._halted = false;
     /** @type {number | null} */
@@ -130,6 +150,11 @@ export class Host {
   /** @returns {number | null} the exit code, or null while the machine runs */
   get exitCode() {
     return this._exitCode;
+  }
+
+  /** @returns {number} how many calls are in flight or waiting to be picked up */
+  get inFlight() {
+    return this._inFlight.size;
   }
 
   /**
@@ -366,13 +391,89 @@ export class Host {
     const known = OPEN.read | OPEN.write | OPEN.create | OPEN.truncate;
     if (requested < 0 || (requested & known) !== requested) return STATUS.invalid;
 
-    const handle = this._requireVfs('open').open(found.path, requested);
-    if (handle < 0) return handle;
+    // The path and the flags are the identity of the open, not the address they
+    // were staged at: a kernel that restages a path asks for the same open.
+    const key = `${String(SYSCALL.open)}:${found.path}:${String(requested)}`;
+    return this._join(key, () => this._takeHandle(found.path, requested));
+  }
 
+  /**
+   * Open a copied path through the filesystem and give the result a kernel fd.
+   *
+   * @param {string} path the path, already out of the kernel's memory
+   * @param {number} flags bits from {@link OPEN}
+   * @returns {number | Promise<number>} an fd, a negative {@link STATUS}, or the
+   *   fd arriving once a provider that cannot answer at once has answered
+   * @throws {Error} when the machine has no filesystem
+   */
+  _takeHandle(path, flags) {
+    const handle = this._requireVfs('open').open(path, flags);
+    if (typeof handle === 'number') return handle >= 0 ? this._addFd(handle, flags) : handle;
+
+    return handle.then((settled) => {
+      if (settled < 0) return settled;
+      // A handle that arrives after the halt has no machine to belong to.
+      if (this._halted) {
+        this._vfs?.close(settled);
+        return STATUS.badHandle;
+      }
+      return this._addFd(settled, flags);
+    });
+  }
+
+  /**
+   * @param {number} handle the filesystem handle an open produced
+   * @param {number} flags the flags it was opened with
+   * @returns {number} this machine's fd for it
+   */
+  _addFd(handle, flags) {
     const fd = this._nextFd;
     this._nextFd += 1;
-    this._fds.set(fd, { handle, flags: requested });
+    this._fds.set(fd, { handle, flags });
     return fd;
+  }
+
+  /**
+   * Answer a call that may not settle at once, joining work already in flight.
+   *
+   * Only the first call starts anything: a retry while the work is out answers
+   * {@link STATUS.pending} without touching the filesystem, and the retry that
+   * finds it settled takes the answer and drops the entry. A table this full
+   * means the machine is not picking its answers up, so new work is
+   * {@link STATUS.busy} rather than another entry.
+   *
+   * @param {string} key the call and the arguments that identify it
+   * @param {() => number | Promise<number>} start does the work if nobody has
+   * @returns {number} the answer, or {@link STATUS.pending} while it is coming
+   */
+  _join(key, start) {
+    const entry = this._inFlight.get(key);
+    if (entry) {
+      if (!entry.settled) return STATUS.pending;
+      this._inFlight.delete(key);
+      return entry.result;
+    }
+    if (this._inFlight.size >= MAX_IN_FLIGHT) return STATUS.busy;
+
+    const answer = start();
+    if (typeof answer === 'number') return answer;
+
+    /** @type {{ settled: boolean, result: number }} */
+    const fresh = { settled: false, result: STATUS.pending };
+    this._inFlight.set(key, fresh);
+    answer.then(
+      (result) => {
+        fresh.result = result;
+        fresh.settled = true;
+      },
+      () => {
+        // Nothing a provider throws may escape a syscall, so a rejected call is
+        // an invalid argument like any other.
+        fresh.result = STATUS.invalid;
+        fresh.settled = true;
+      },
+    );
+    return STATUS.pending;
   }
 
   /**
@@ -562,5 +663,8 @@ export class Host {
       this._vfs?.close(open.handle);
     }
     this._fds.clear();
+    // Calls still out answer into a table nobody reads, and `_takeHandle` closes
+    // a handle that arrives after this point, so a halt leaves nothing open.
+    this._inFlight.clear();
   }
 }

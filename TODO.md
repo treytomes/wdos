@@ -427,12 +427,15 @@ change.
       [docs/fs.md](docs/fs.md) describes: sync access handles in a worker, the
       async tree on the main thread, with a Web Lock per file before opening for
       write.
-- [ ] Pending is the one place v5 is under-specified today. A retried `open` has
-      no handle yet, so "call again with the same arguments" re-issues the
-      provider call from scratch; `src/os/requests.js` cannot express it because
-      the ABI must return one integer that is both "pending" and a future fd. The
-      fix is a per-machine in-flight table in `Host` keyed by `(number, args)`,
-      answering `-1` while the entry lives — not the generic queue.
+- [x] Pending is the one place v5 was under-specified. A retried `open` has no
+      handle yet, so "call again with the same arguments" re-issued the provider
+      call from scratch; `src/os/requests.js` could not express it because the
+      ABI must return one integer that is both "pending" and a future fd. `Host`
+      now keeps a per-machine in-flight table keyed by the call and the arguments
+      that mean it, answers `-1` while the entry lives and hands the fd to the
+      retry that finds it settled — not the generic queue. [docs/fs.md](docs/fs.md)
+      settles the shape and `tools/paces-os.mjs` proves it over a fake async
+      provider.
 - [ ] `-8` on lock contention, `-5` from a quota error,
       `navigator.storage.estimate()` and `persist()` surfaced to the user, and a
       browser pace that writes, reloads and reads back.

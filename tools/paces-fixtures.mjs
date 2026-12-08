@@ -173,6 +173,19 @@ export async function check(name, fn) {
 }
 
 /**
+ * A handle a filesystem answered at once. Every tree a pace builds is a tree in
+ * memory, so a promise from one would be a fail, not a slow answer.
+ *
+ * @param {number | Promise<number>} handle what `Vfs#open` answered
+ * @returns {number} the handle, for a call that needs a number
+ * @throws {TypeError} when the provider answered later than a check allows
+ */
+export function handleOf(handle) {
+  if (typeof handle !== 'number') throw new TypeError('this filesystem answers at once');
+  return handle;
+}
+
+/**
  * Record a check this headless run cannot perform, with the reason and what
  * performs it instead.
  *
