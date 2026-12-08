@@ -1371,6 +1371,30 @@ await check('a session that runs out of room says so, not an empty error', async
   assert.match(row, /no room left/u, 'the words say what happened');
 });
 
+await check('reset at the prompt starts a full session over', async () => {
+  const repl = makeRepl();
+
+  let filled = false;
+  for (let index = 1; index <= 2000 && !filled; index += 1) {
+    await typeLine(repl, `(define (g${index} x) x)`);
+    filled = rowsWith(repl.text, 'no room left').length > 0;
+  }
+  assert.ok(filled, 'the session filled its tables');
+
+  await typeLine(repl, '(define (fresh x) x)');
+  assert.ok(rowsWith(repl.text, 'no room left').length >= 2, 'and refuses another definition');
+
+  await typeLine(repl, 'reset');
+  assert.ok(rowWith(repl.text, 'session reset') >= 0, 'the prompt started it over');
+
+  await typeLine(repl, '(define (fresh x) (* x 3))');
+  await typeLine(repl, '(fresh 1234)');
+  assert.equal(rowsWith(repl.text, '3702').length, 1, 'and a definition works again');
+
+  await typeLine(repl, '(echo (string-append "ba" "ck"))');
+  assert.ok(rowWith(repl.text, 'back') >= 0, 'with the boot scripts loaded again');
+});
+
 await check('a heap reset leaves no session pointing at the tables it freed', async () => {
   /**
    * A console that reports a grid and accepts every other call: enough to boot

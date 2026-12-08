@@ -276,8 +276,17 @@ kernel with `{ entry: 'lisp' }`, so the page has no page-side Lisp runtime and
 `src/core/repl.js` is gone: the screen paces that booted it now boot the compiled
 prompt, and the offline shell precaches the module instead of a source file. A
 session that fills its arena or its bindings answers `error: out of space: this
-session has no room left` instead of an empty `error:`, and a pace fills one to
-prove it.
+session has no room left; type reset to start over` instead of an empty `error:`,
+and a pace fills one to prove it.
+
+`reset`, typed at the prompt, is the way back. It is the reset the host exposes —
+the heap and the tables that index it go back to what they were before boot —
+followed by the filesystem bindings and the boot scripts, so the next line
+evaluates in a fresh session with the standard library behind it, and the editor
+gets a new line buffer from the heap. The console keeps what it printed; before
+this, a full session answered nothing until the page was reloaded. A pace fills
+the tables, has a definition refused, types `reset`, and checks that a new
+definition computes and that `echo` from the boot scripts is back.
 
 The session's tables moved above the map. The arena, the value table, the frames
 and the bindings used to be `static` arrays in the data segment, so growing the

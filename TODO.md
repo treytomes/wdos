@@ -401,10 +401,15 @@ change.
       from `src/lisp/library.js` by `npm run wasm`. `public/app.js` boots the
       compiled kernel, and `src/core/repl.js` — the page's Lisp kernel until
       then — is gone: its screen paces boot the compiled prompt instead.
+- [x] A session that fills its tables starts over from the prompt: `reset`
+      throws away the heap and the tables that index it — the same reset
+      `wdos_session_reset` gives the host — then installs the filesystem bindings
+      and runs the boot scripts again, so the next line evaluates in a fresh
+      session with the standard library behind it. The message a full session
+      gives now says to type it, and a pace fills the tables, has a definition
+      refused, resets, and checks a definition and the boot scripts work again.
 - [ ] What the prompt still leaves to the prototype: `cd`, `cwd` and `pwd` are
-      the prototype's console conveniences and are not bound in the kernel yet,
-      and a session that fills its tables stops answering definitions until it
-      is reset — the message it gives says so.
+      the prototype's console conveniences and are not bound in the kernel yet.
 
 ---
 

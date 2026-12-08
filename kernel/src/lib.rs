@@ -1045,9 +1045,11 @@ fn lisp_tick() -> i32 {
 
 /// Evaluate one typed line in the session and print the lines it produced.
 ///
-/// `exit` is the one word the compiled prompt knows that the prototype's machine
-/// does not: it hands the console back to the shell. A Lisp program never reads
-/// it as a symbol, because the prompt answers it first.
+/// Two words answer before the session sees the line, and neither is one the
+/// prototype's machine knows: `exit` hands the console back to the shell, and
+/// `reset` starts the session over, which is the only way back from a session
+/// whose tables are full short of reloading the page. A Lisp program never reads
+/// either as a symbol, because the prompt answers first.
 ///
 /// @param length how many bytes the typed line occupies
 fn eval_line(length: u32) {
@@ -1074,8 +1076,37 @@ fn eval_line(length: u32) {
         current.printed = false;
         return;
     }
+    if last - first == 5 && words_at(crate::wdos_in() + first, b"reset") {
+        reset_session();
+        return;
+    }
 
     print_outcome(crate::eval::wdos_repl(size));
+}
+
+/// What the prompt says when its session has been started over.
+const SESSION_RESET: &[u8] = b"session reset\n";
+
+/// Start the prompt's session over: the heap and the tables that index it go
+/// back to what they were before boot, the filesystem bindings and the boot
+/// scripts are made again, and the editor gets a fresh line buffer. It is the
+/// reset `wdos_session_reset` is the host's face of, reached from the prompt as
+/// `reset` — before it, a session that filled its tables answered definitions
+/// again only after a reload.
+///
+/// The console keeps every row it has printed; only what the session knew goes.
+fn reset_session() {
+    reset_heap();
+    if crate::eval::wdos_install_files() < 0 {
+        print_failure();
+    }
+    boot_scripts();
+
+    let Some(line) = heap_alloc(LINE_CAPACITY) else {
+        return;
+    };
+    state().line = line;
+    write_cells(SESSION_RESET);
 }
 
 /// @param at where a word starts in module memory

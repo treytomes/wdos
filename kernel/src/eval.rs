@@ -2720,7 +2720,7 @@ fn files() -> &'static mut Files {
 ///
 /// @returns the failure code
 fn exhausted() -> i32 {
-    fail(b"out of space: this session has no room left")
+    fail(b"out of space: this session has no room left; type reset to start over")
 }
 
 /// Give the code every failure needs words for: a full table stops a session
@@ -3133,13 +3133,16 @@ pub extern "C" fn wdos_install_files() -> i32 {
     }
 
     // The console is a file like any other, so output has a descriptor from the
-    // first line on.
-    let buffer = stage();
-    for (at, byte) in b"/dev/console\0".iter().enumerate() {
-        buffer[at] = *byte;
+    // first line on. A session started over keeps the descriptor it had: the
+    // handle lives in the machine, and the reset frees nothing the machine holds.
+    if files().output < 0 {
+        let buffer = stage();
+        for (at, byte) in b"/dev/console\0".iter().enumerate() {
+            buffer[at] = *byte;
+        }
+        let fd = crate::ask(SYS_OPEN, buffer.as_ptr() as i32, OPEN_WRITE, 0);
+        files().output = if fd < 0 { -1 } else { fd };
     }
-    let fd = crate::ask(SYS_OPEN, buffer.as_ptr() as i32, OPEN_WRITE, 0);
-    files().output = if fd < 0 { -1 } else { fd };
 
     keep(current, &arena, &machine);
     0
