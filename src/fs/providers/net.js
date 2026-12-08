@@ -29,6 +29,13 @@
  * up at the same moment (`timeout_ms`), and the device answers whether or not it
  * listens: a transport that ignores the field, or one that never settles at all,
  * still gets the program its error.
+ *
+ * A bridge that gives up first is `-8` too, because the wait ran out either way —
+ * `http_request` rejects a request that timed out with words that say so, and
+ * `timedOut` reads them the way `hostStatus` reads an errno out of `io::Error`.
+ * A failure that names something else — a refused connection, a name that does
+ * not resolve — stays `-7`, because it is still a request a program should not
+ * retry unchanged.
  */
 
 import { OPEN, SEEK, STATUS } from '../status.js';
@@ -61,6 +68,28 @@ const TIMED_OUT = Symbol('timed out');
 
 /** The bytes a directory handle holds. */
 const EMPTY = new Uint8Array(0);
+
+/**
+ * Whether a failed request ran out of time rather than failing for its own
+ * reason.
+ *
+ * The desktop rejects a timeout with `reqwest`'s words — `request to <url>
+ * failed: … operation timed out` — and a plain `fetch` gives up on an abort
+ * signal with a `TimeoutError`; both say the wait ran out, and both are `-8`. A
+ * message that does not is a failure a program should not retry unchanged, and
+ * stays `-7`.
+ *
+ * @param {unknown} error what the bridge rejected with
+ * @returns {boolean} true when the wait is what ended the request
+ */
+function timedOut(error) {
+  if (typeof error === 'object' && error !== null) {
+    const name = /** @type {{ name?: unknown }} */ (error).name;
+    if (name === 'TimeoutError' || name === 'AbortError') return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return /timed out|time out|timeout|deadline|abort/i.test(message);
+}
 
 /**
  * The status a response means. `ok` is the bridge's own word for 2xx; the
@@ -168,8 +197,8 @@ export class NetProvider {
     let response;
     try {
       response = await this.#fetch(url);
-    } catch {
-      return STATUS.invalid;
+    } catch (error) {
+      return timedOut(error) ? STATUS.busy : STATUS.invalid;
     }
     if (response === TIMED_OUT) return STATUS.busy;
 

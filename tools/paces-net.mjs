@@ -261,6 +261,49 @@ await check('a URL that never answers is -8, and the bridge is told when to give
   assert.equal(provider.openHandles, 0, 'and no handle was left behind');
 });
 
+await check('a bridge that gives up first still answers busy', async () => {
+  // The desktop's own timeout, in the words `http_request` rejects with: the
+  // device's timer never fires, so this is the only place the answer can come
+  // from and it must be the same one.
+  const desktop = () =>
+    new Promise((_resolve, reject) => {
+      setTimeout(() => {
+        reject(
+          new Error(
+            'request to https://example.com/slow failed: error sending request for url (https://example.com/slow): operation timed out',
+          ),
+        );
+      }, 10);
+    });
+  assert.equal(
+    await new NetProvider({ request: desktop, timeout: 5000 }).open('/example.com/slow', OPEN.read),
+    STATUS.busy,
+    '-8: the wait ran out in the bridge, and that is the same answer as here',
+  );
+
+  // A `fetch` that an abort signal ended says so with an error's name, not only
+  // its message.
+  const aborted = async () => {
+    throw Object.assign(new Error('signal timed out'), { name: 'TimeoutError' });
+  };
+  assert.equal(
+    await new NetProvider({ request: aborted, timeout: 5000 }).open('/example.com/slow', OPEN.read),
+    STATUS.busy,
+    'and an aborted fetch is read the same way',
+  );
+
+  // Everything else keeps its own status: the check above already holds `-7`
+  // for a refused connection, and this is the word that must not become `-8`.
+  const refused = async () => {
+    throw new Error('request to https://example.com/slow failed: connection refused');
+  };
+  assert.equal(
+    await new NetProvider({ request: refused, timeout: 5000 }).open('/example.com/slow', OPEN.read),
+    STATUS.invalid,
+    'while a failure that names itself stays -7',
+  );
+});
+
 await check('a slow URL ends a program\'s read with a status, not a hang', async () => {
   /** @type {() => Promise<never>} */
   const stalled = () => new Promise(() => {});

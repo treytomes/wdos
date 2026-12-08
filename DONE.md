@@ -407,9 +407,13 @@ no program can tell from a stopped machine. The same deadline goes down to the
 bridge as `timeout_ms`, so the desktop's `reqwest` request is abandoned and not
 just ignored, but the answer is the device's own timer either way: a transport
 that ignores the field, or one that never settles at all, still gets the program
-its error. Two checks hold that: a stalled transport answers `-8` in a few
-milliseconds with the deadline on the request, and a machine that opened the URL
-through its own syscalls sees `-1` and then `-8` instead of a hang.
+its error. A bridge that gives up before the device does is `-8` too: the words
+`http_request` rejects a timed-out request with are read as the same status, while
+a refused connection keeps its `-7`. Three checks hold it: a stalled transport
+answers `-8` in a few milliseconds with the deadline on the request; a machine
+that opened the URL through its own syscalls sees `-1` and then `-8` instead of a
+hang; and a rejection that names the wait running out — `operation timed out`, or a
+`TimeoutError` — is `-8`, where one that names a refusal is still `-7`.
 
 The prompt polls. Neither evaluator can suspend inside a form, so the retry is
 the line: the file primitives log the calls the line made — number, arguments,

@@ -317,6 +317,14 @@ abandoned rather than merely ignored, but it answers on its own timer either way
 a transport that ignores the field, or one that never settles at all, still gets
 the program its error.
 
+A bridge that gives up before the device does is `-8` as well. `http_request`
+rejects a request that timed out with `reqwest`'s words — `request to <url>
+failed: … operation timed out` — and a `fetch` ended by its abort signal with a
+`TimeoutError`, and both mean the wait ran out, so the device reads them the way
+the host mount reads an errno out of `io::Error`. A failure that names something
+else — a connection refused, a name that does not resolve — stays `-7`, because
+retrying it unchanged is not the answer to it.
+
 There is nothing to list. `/dev/net` is a directory with no entries, because a
 host is a URL a program already knows rather than a name the device could hand
 back; `dir /dev/net` says so instead of pretending a tree is there. `/dev`'s
