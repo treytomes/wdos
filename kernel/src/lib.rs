@@ -96,9 +96,8 @@ const MODE_LISP: u32 = 2;
 /// there. `cd` is three calls and replays, so it needs no phase.
 const RESUME_NONE: u32 = 0;
 const RESUME_DIR: u32 = 1;
-const RESUME_DIR_CLOSE: u32 = 2;
-const RESUME_CAT: u32 = 3;
-const RESUME_CAT_CLOSE: u32 = 4;
+const RESUME_CAT: u32 = 2;
+const RESUME_CLOSE: u32 = 3;
 
 /// The Lisp prompt's banner and the line it waits at, cell for cell what
 /// `src/core/repl.js` prints so a screen can be compared with it.
@@ -300,7 +299,10 @@ fn reset_heap() {
     tables_reset();
     crate::eval::session_forget();
     log_forget();
-    resume_forget();
+    // The command a wait was in the middle of went with the heap: its buffer was an
+    // allocation, and the next session starts with nothing open.
+    clear_resume();
+    state().io = 0;
 }
 
 /// One syscall with four arguments. Only `scan` passes a capacity there;
@@ -577,24 +579,10 @@ pub(crate) fn file(number: i32, first: i32, second: i32, third: i32, fourth: i32
     answer
 }
 
-/// Forget the command a wait was in the middle of, because the heap that holds its
-/// buffers has been reset. The handle went with the session, so the next one starts
-/// with nothing open.
-fn resume_forget() {
-    let current = state();
-    current.resume = RESUME_NONE;
-    current.handle = -1;
-    current.resume_at = 2;
-    current.io = 0;
-}
-
-/// Finish a command that stopped on a wait: nothing it held is carried into the
-/// next line.
+/// Finish a command that stopped on a wait: the next line starts from nothing. The
+/// handle and the place it left are only read while `resume` names a command.
 fn clear_resume() {
-    let current = state();
-    current.resume = RESUME_NONE;
-    current.handle = -1;
-    current.resume_at = 2;
+    state().resume = RESUME_NONE;
 }
 
 /// The heap buffer a `scan` or a `read` answers into, allocated on first use.
@@ -1138,12 +1126,7 @@ fn change_directory(args: &[u8]) {
 /// call is both the existence check and the kind check.
 fn probe_directory(path: &[u8], length: usize) -> i32 {
     let mut staged = [0u8; PATH_CAPACITY as usize + 1];
-    let mut index = 0;
-    while index < length && index < staged.len() - 1 {
-        staged[index] = path[index];
-        index += 1;
-    }
-    staged[index] = 0;
+    stage(path, length, &mut staged);
 
     // Every call goes through the log, so the command can be run again: an
     // answer that is still out stops the command here, and the handle it opened
@@ -1166,46 +1149,47 @@ fn probe_directory(path: &[u8], length: usize) -> i32 {
     }
 }
 
-/// `DIR`: list the names `scan` hands back for the directory the prompt is in,
-/// one per line, in the provider's order. `.` and `..` belong to the filesystem,
-/// not to a listing, so they are skipped; an empty directory prints nothing at
-/// all and is not an error.
+/// `DIR`: open the directory the prompt is in and list it.
+fn list_directory() {
+    let (path_len, path) = {
+        let current = state();
+        (current.path_len as usize, current.path)
+    };
+    let mut staged = [0u8; PATH_CAPACITY as usize + 1];
+    stage(&path, path_len, &mut staged);
+
+    let fd = shell_file(SYSCALL_OPEN, staged.as_ptr() as i32, OPEN_READ, 0, 0);
+    if waiting() {
+        return;
+    }
+    if fd < 0 {
+        print_errno(b"cannot dir", fd);
+        return;
+    }
+
+    let current = state();
+    current.resume = RESUME_DIR;
+    current.handle = fd;
+    current.resume_at = 2;
+    list_names();
+}
+
+/// Print the names `scan` hands back for the directory the prompt is in, one per
+/// line, in the provider's order, then close it. `.` and `..` belong to the
+/// filesystem, not to a listing, so they are skipped; an empty directory prints
+/// nothing at all and is not an error.
 ///
-/// A listing is one `scan` per name, so a directory of any size is one call at a
+/// A listing is one call per name, so a directory of any size is one call at a
 /// time: a name that has not arrived leaves the handle open and the place after the
 /// last name printed, and the attempt that asks again starts there. Nothing is
 /// replayed and nothing is remembered but the place, so a long listing cannot
 /// outgrow the line log and stop part-way through.
-fn list_directory() {
-    let fd = if state().resume == RESUME_DIR {
-        state().handle
-    } else {
-        let (path_len, path) = {
-            let current = state();
-            (current.path_len as usize, current.path)
-        };
-        let mut staged = [0u8; PATH_CAPACITY as usize + 1];
-        stage(&path, path_len, &mut staged);
-
-        let fd = shell_file(SYSCALL_OPEN, staged.as_ptr() as i32, OPEN_READ, 0, 0);
-        if waiting() {
-            return;
-        }
-        if fd < 0 {
-            print_errno(b"cannot dir", fd);
-            return;
-        }
-
-        let current = state();
-        current.resume = RESUME_DIR;
-        current.handle = fd;
-        current.resume_at = 2;
-        fd
-    };
+fn list_names() {
+    let fd = state().handle;
 
     let Some(buffer) = io_buffer() else {
         print_errno(b"cannot dir", -7);
-        close_handle(RESUME_DIR_CLOSE);
+        close_handle();
         return;
     };
     let at_buffer = buffer.as_mut_ptr() as i32;
@@ -1215,10 +1199,8 @@ fn list_directory() {
         let entry = state().resume_at;
         let count = shell_file(SYSCALL_SCAN, fd, entry as i32, at_buffer, capacity);
         if waiting() {
-            // The next name has not arrived, so the command stops with the handle
-            // open and the name it is waiting for named in the state: the attempt
-            // that asks again scans that name, and the ones before it stay where
-            // they were printed.
+            // The next name has not arrived: the command stops with the handle
+            // open, and the place in the state is the name to ask for again.
             return;
         }
         if count <= 0 {
@@ -1230,7 +1212,7 @@ fn list_directory() {
         state().resume_at = entry + 1;
     }
 
-    close_handle(RESUME_DIR_CLOSE);
+    close_handle();
 }
 
 /// `CAT`: copy a file to the console, a chunk at a time. The path resolves
@@ -1239,11 +1221,6 @@ fn list_directory() {
 /// on from the byte the last chunk ended at, so a file of any size is safe on a
 /// mount that answers late.
 fn print_file(args: &[u8]) {
-    if state().resume == RESUME_CAT {
-        copy_file();
-        return;
-    }
-
     if args.is_empty() {
         output(b"CAT needs a file name");
         return;
@@ -1285,7 +1262,7 @@ fn copy_file() {
 
     let Some(buffer) = io_buffer() else {
         print_errno(b"cannot cat", -7);
-        close_handle(RESUME_CAT_CLOSE);
+        close_handle();
         return;
     };
     let at_buffer = buffer.as_mut_ptr() as i32;
@@ -1306,18 +1283,15 @@ fn copy_file() {
         write_cells(&buffer[..count as usize]);
     }
 
-    close_handle(RESUME_CAT_CLOSE);
+    close_handle();
 }
 
 /// Close the handle a stopped command left open and finish the command. A `close`
 /// that has not answered keeps it stopped: the fd is the only argument that call
 /// has, so the retry joins the close already in flight.
-///
-/// @param phase which command is closing, so the next attempt comes back here
-///   instead of to the listing or the copy
-fn close_handle(phase: u32) {
+fn close_handle() {
     let fd = state().handle;
-    state().resume = phase;
+    state().resume = RESUME_CLOSE;
     shell_file(SYSCALL_CLOSE, fd, 0, 0, 0);
     if waiting() {
         return;
@@ -1819,9 +1793,9 @@ fn finish_command(length: u32) -> i32 {
 /// attempt left in the state.
 fn resume_command() {
     match state().resume {
-        RESUME_DIR => list_directory(),
+        RESUME_DIR => list_names(),
         RESUME_CAT => copy_file(),
-        phase => close_handle(phase),
+        _ => close_handle(),
     }
 }
 

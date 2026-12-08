@@ -772,32 +772,18 @@ await check('the shell screen cd, dir and cat wait for the store', async () => {
 });
 
 /**
- * The OPFS mount answering every call a turn late, the way the worker bridge does.
+ * The OPFS mount whose scans and reads answer a turn late, the way a worker round
+ * trip does.
  *
- * The fake store caches a directory's names on the handle it opened, so its `scan`
- * answers at once after the first one and a listing runs through the line log
- * without ever waiting. One turn per call is the shape a long `dir` or a big `cat`
- * has on a mount where every name and every chunk is a round trip.
+ * The fake store caches a directory's names on the handle it opened and a file's
+ * bytes on the handle it read, so from the second call on those two would answer at
+ * once and a long listing or a big file would run through the line log without ever
+ * waiting. One turn each is the shape they have on a real mount.
  */
 class OneTurnOpfs extends OpfsProvider {
-  /** @param {string} path @param {number} [flags] @returns {Promise<number>} the fd, a turn later */
-  open(path, flags) {
-    return Promise.resolve().then(() => super.open(path, flags));
-  }
-
-  /** @param {number} handle @returns {Promise<number>} the status, a turn later */
-  close(handle) {
-    return Promise.resolve().then(() => super.close(handle));
-  }
-
-  /** @param {number} handle @param {Uint8Array} buffer @returns {Promise<number>} bytes read */
+  /** @param {number} handle @param {Uint8Array} buffer @returns {Promise<number>} bytes read, a turn later */
   read(handle, buffer) {
     return Promise.resolve().then(() => super.read(handle, buffer));
-  }
-
-  /** @param {number} handle @param {Uint8Array} bytes @returns {Promise<number>} bytes written */
-  write(handle, bytes) {
-    return Promise.resolve().then(() => super.write(handle, bytes));
   }
 
   /**
@@ -806,11 +792,6 @@ class OneTurnOpfs extends OpfsProvider {
    */
   scan(handle, index, buffer) {
     return Promise.resolve().then(() => super.scan(handle, index, buffer));
-  }
-
-  /** @param {string} path @returns {Promise<number>} the status, a turn later */
-  remove(path) {
-    return Promise.resolve().then(() => super.remove(path));
   }
 }
 
