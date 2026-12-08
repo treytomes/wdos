@@ -594,6 +594,56 @@ await check('the compiled shell runs the ported evaluator at a Lisp prompt', asy
   assert.ok(readRow(input.text, 0).startsWith('wdos shell'), 'exit hands the console back to the shell');
 });
 
+await check('the compiled evaluator caps nested calls where the port has no cap', async () => {
+  const clock = { at: 0 };
+  const input = makeInputConsole();
+  const machine = bootCompiled(input, clock);
+
+  /**
+   * Type one line at the Lisp prompt and let the kernel answer it.
+   *
+   * @param {string} line the text to type
+   * @returns {Promise<void>} resolves once the kernel has ticked on it
+   */
+  const type = async (line) => {
+    machine.tick();
+    for (const key of line) input.keyboard.key(key);
+    input.keyboard.key('Enter');
+    await Promise.resolve();
+    for (let index = 0; index < 4; index += 1) machine.tick();
+  };
+
+  /**
+   * @param {string} wanted a row's exact text, trailing blanks trimmed
+   * @returns {boolean} whether any row holds it
+   */
+  const shows = (wanted) => {
+    for (let row = 0; row < 20; row += 1) {
+      if (readRow(input.text, row) === wanted) return true;
+    }
+    return false;
+  };
+
+  await type('lisp');
+  await type('(define (down n) (if (= n 0) 0 (down (- n 1))))');
+  await type('(down 23)');
+  assert.ok(shows('0'), '23 nested calls answer');
+
+  await type('(down 24)');
+  assert.ok(shows('error: malformed form'), 'a 24th is one too deep, in the reader\'s words for a bad form');
+
+  // The port walks its own stack, so nothing stops it here: the same recursion
+  // runs at 24 and deeper, which is why a listing of eighty names answers `#t`
+  // there and stops at its 23rd name in the kernel (see [docs/fs.md]).
+  const session = new LispSession();
+  assert.equal(session.evaluate('(define (down n) (if (= n 0) 0 (down (- n 1))))').error, null);
+  assert.deepEqual(
+    session.evaluate('(down 24)').lines.map((line) => line.text),
+    ['0'],
+    'the port has no depth bound',
+  );
+});
+
 await check('a line that reads /home waits for the store and finishes when it settles', async () => {
   const clock = { at: 0 };
   const input = makeInputConsole();
