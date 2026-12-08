@@ -321,6 +321,25 @@ Paces hold a fake asynchronous provider open, prove one provider call across
 retries, take the fd, fill the table, and check both halt orders leave nothing
 open.
 
+`/home` has a store. `src/fs/providers/opfs.js` is the Origin Private File System
+behind the mount the table reserved for it, and `createRoot({ home })` puts it
+there without any other path moving. Its browser surface is handed in — a
+directory handle, `navigator.locks`, a worker bridge — so the real provider runs
+headless against a fake tree, and the DOMExceptions OPFS throws become the
+numbers the ABI speaks: `NotFoundError` `-2`, `QuotaExceededError` `-5`, a lock
+held elsewhere `-8`, `InvalidModificationError` `-7`. A file opened for writing
+takes the Web Lock named `wdos:<path>` with `ifAvailable` and frees it on close,
+so a second tab is told busy instead of hanging.
+
+Two backends sit behind that one interface. With a worker's sync access handle
+every call answers at once; without one the provider reads a `getFile()` snapshot
+and writes through `createWritable()`, so every call answers a promise and the
+kernel sees `-1` until the host hands it the answer. A staged write is committed
+by `close`, so a program that writes a file and reads it back uses two handles,
+and `mkdir` asks before it creates, because OPFS would call an existing directory
+a success where the memory provider answers `-7`. The page still keeps `/home` in
+memory: a pending call needs a prompt that polls, and that is the next step.
+
 The session's tables moved above the map. The arena, the value table, the frames
 and the bindings used to be `static` arrays in the data segment, so growing the
 arena for the standard library pushed the linked image into the plane band and

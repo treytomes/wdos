@@ -19,18 +19,19 @@ import { STATUS } from './status.js';
  * What a provider must offer. Buffers are plain `Uint8Array`s: `capacity` is
  * the buffer's length and results are counts or negative {@link STATUS} codes.
  * A provider that cannot answer at once returns a promise instead of a number,
- * which is how a mount waits for OPFS; `open` is the one call with that shape so
- * far, because it is the one the host has to join across retries.
+ * which is how a mount waits for OPFS. The VFS passes that answer through, and
+ * the host joins the retry to the request in flight, so a call is either a
+ * number or the promise of one and never a half-registered handle.
  *
  * @typedef {object} Provider
  * @property {(path: string, flags: number) => number | Promise<number>} open
- * @property {(handle: number) => number} close
- * @property {(handle: number, buffer: Uint8Array) => number} read
- * @property {(handle: number, bytes: Uint8Array) => number} write
- * @property {(handle: number, offset: number, whence: number) => number} seek
- * @property {(handle: number, index: number, buffer: Uint8Array) => number} scan
- * @property {(path: string) => number} mkdir
- * @property {(path: string) => number} remove
+ * @property {(handle: number) => number | Promise<number>} close
+ * @property {(handle: number, buffer: Uint8Array) => number | Promise<number>} read
+ * @property {(handle: number, bytes: Uint8Array) => number | Promise<number>} write
+ * @property {(handle: number, offset: number, whence: number) => number | Promise<number>} seek
+ * @property {(handle: number, index: number, buffer: Uint8Array) => number | Promise<number>} scan
+ * @property {(path: string) => number | Promise<number>} mkdir
+ * @property {(path: string) => number | Promise<number>} remove
  */
 
 /** @typedef {{ path: string, provider: Provider }} Mount */
@@ -212,12 +213,20 @@ export class Vfs {
 
   /**
    * @param {number} handle the VFS handle to release
-   * @returns {number} a zero status, or a negative status
+   * @returns {number | Promise<number>} a zero status, or a negative status
    */
   close(handle) {
     const open = this._handles.get(handle);
     if (!open) return STATUS.badHandle;
+
     const status = open.mount.provider.close(open.handle);
+    if (typeof status !== 'number') {
+      return status.then((settled) => {
+        if (settled < 0) return settled;
+        this._handles.delete(handle);
+        return STATUS.ok;
+      });
+    }
     if (status < 0) return status;
     this._handles.delete(handle);
     return STATUS.ok;
@@ -226,7 +235,7 @@ export class Vfs {
   /**
    * @param {number} handle an open VFS handle
    * @param {Uint8Array} buffer destination, whose length is the capacity
-   * @returns {number} bytes read, or a negative status
+   * @returns {number | Promise<number>} bytes read, or a negative status
    */
   read(handle, buffer) {
     const open = this._handles.get(handle);
@@ -237,7 +246,7 @@ export class Vfs {
   /**
    * @param {number} handle an open VFS handle
    * @param {Uint8Array} bytes the bytes to write
-   * @returns {number} bytes written, or a negative status
+   * @returns {number | Promise<number>} bytes written, or a negative status
    */
   write(handle, bytes) {
     const open = this._handles.get(handle);
@@ -249,7 +258,7 @@ export class Vfs {
    * @param {number} handle an open VFS handle
    * @param {number} offset signed displacement
    * @param {number} whence one of {@link import('./status.js').SEEK}
-   * @returns {number} the new absolute offset, or a negative status
+   * @returns {number | Promise<number>} the new absolute offset, or a negative status
    */
   seek(handle, offset, whence) {
     const open = this._handles.get(handle);
@@ -261,7 +270,7 @@ export class Vfs {
    * @param {number} handle a handle on a directory
    * @param {number} index which entry to fetch
    * @param {Uint8Array} buffer destination, whose length is the capacity
-   * @returns {number} bytes written, or a negative status
+   * @returns {number | Promise<number>} bytes written, or a negative status
    */
   scan(handle, index, buffer) {
     const open = this._handles.get(handle);
@@ -271,7 +280,7 @@ export class Vfs {
 
   /**
    * @param {string} path absolute or relative path
-   * @returns {number} a zero status, or a negative status
+   * @returns {number | Promise<number>} a zero status, or a negative status
    */
   mkdir(path) {
     const found = this.locate(path);
@@ -281,7 +290,7 @@ export class Vfs {
 
   /**
    * @param {string} path absolute or relative path
-   * @returns {number} a zero status, or a negative status
+   * @returns {number | Promise<number>} a zero status, or a negative status
    */
   remove(path) {
     const found = this.locate(path);

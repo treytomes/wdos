@@ -15,7 +15,7 @@ import { ConsoleProvider } from '../src/fs/providers/console.js';
 import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { Vfs } from '../src/fs/vfs.js';
 import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
-import { handleOf } from './paces-fixtures.mjs';
+import { answered, handleOf } from './paces-fixtures.mjs';
 
 /** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} one entry per check */
 const results = [];
@@ -66,7 +66,7 @@ function listNames(vfs, handle) {
   /** @type {string[]} */
   const names = [];
   for (let index = 2; ; index += 1) {
-    const count = vfs.scan(handle, index, buffer);
+    const count = answered(vfs.scan(handle, index, buffer));
     if (count <= 0) return names;
     names.push(text(buffer.subarray(0, count)));
   }
@@ -84,7 +84,7 @@ function provider() {
 /**
  * Read a file from the current offset to EOF through a common call surface.
  *
- * @param {{ read: (h: number, b: Uint8Array) => number }} fs a provider or the VFS
+ * @param {{ read: (h: number, b: Uint8Array) => number | Promise<number> }} fs a provider or the VFS
  * @param {number} handle the open handle
  * @returns {string} everything left to read, decoded as UTF-8
  */
@@ -93,7 +93,7 @@ function readAll(fs, handle) {
   const out = [];
   const buffer = new Uint8Array(8);
   for (;;) {
-    const count = fs.read(handle, buffer);
+    const count = answered(fs.read(handle, buffer));
     if (count < 0) throw new Error(`read failed with ${count}`);
     if (count === 0) break;
     out.push(...buffer.subarray(0, count));

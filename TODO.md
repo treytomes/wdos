@@ -423,10 +423,12 @@ change.
 
 ### D1. OPFS behind `/home`, and the pending convention
 
-- [ ] The provider has two backends behind one async interface, as
+- [x] The provider has two backends behind one async interface, as
       [docs/fs.md](docs/fs.md) describes: sync access handles in a worker, the
       async tree on the main thread, with a Web Lock per file before opening for
-      write.
+      write. `src/fs/providers/opfs.js`, with its browser surface handed in, and
+      `createRoot({ home })` is the mount. The page keeps memory for now: a `-1`
+      needs a prompt that polls.
 - [x] Pending is the one place v5 was under-specified. A retried `open` has no
       handle yet, so "call again with the same arguments" re-issued the provider
       call from scratch; `src/os/requests.js` could not express it because the
@@ -436,7 +438,8 @@ change.
       retry that finds it settled — not the generic queue. [docs/fs.md](docs/fs.md)
       settles the shape and `tools/paces-os.mjs` proves it over a fake async
       provider.
-- [ ] `-8` on lock contention, `-5` from a quota error,
+- [ ] `-8` on lock contention and `-5` from a quota error are mapped and paced,
+      from the staged stream and from a worker's access handle alike. Left:
       `navigator.storage.estimate()` and `persist()` surfaced to the user, and a
       browser pace that writes, reloads and reads back.
 

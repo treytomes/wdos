@@ -485,13 +485,26 @@ export class Host {
    */
   _close(handle) {
     const fd = Math.trunc(handle);
-    const open = this._fds.get(fd);
-    if (!open) return STATUS.badHandle;
 
-    const status = this._requireVfs('close').close(open.handle);
-    if (status < 0) return status;
-    this._fds.delete(fd);
-    return STATUS.ok;
+    // The fd is looked up inside the call, not before it: a close that is still
+    // in flight has already given the filesystem its handle back, so a retry
+    // must take the answer the entry carries rather than `badHandle`.
+    return this._join(`${String(SYSCALL.close)}:${String(fd)}`, () => {
+      const open = this._fds.get(fd);
+      if (!open) return STATUS.badHandle;
+
+      const status = this._requireVfs('close').close(open.handle);
+      if (typeof status !== 'number') {
+        return status.then((settled) => {
+          if (settled < 0) return settled;
+          this._fds.delete(fd);
+          return STATUS.ok;
+        });
+      }
+      if (status < 0) return status;
+      this._fds.delete(fd);
+      return STATUS.ok;
+    });
   }
 
   /**
@@ -508,7 +521,9 @@ export class Host {
   _unlink(address) {
     const found = this._pathAt(address);
     if ('status' in found) return found.status;
-    return this._requireVfs('unlink').remove(found.path);
+    return this._join(`${String(SYSCALL.unlink)}:${found.path}`, () =>
+      this._requireVfs('unlink').remove(found.path),
+    );
   }
 
   /**
@@ -523,7 +538,8 @@ export class Host {
    * @throws {Error} when the machine has no filesystem
    */
   _readFile(handle, buffer, capacity) {
-    const open = this._fds.get(Math.trunc(handle));
+    const fd = Math.trunc(handle);
+    const open = this._fds.get(fd);
     if (!open) return STATUS.badHandle;
 
     const size = Math.trunc(capacity);
@@ -531,11 +547,21 @@ export class Host {
     if (size === 0) return 0;
     if (!this._hasRoom(buffer, size)) return STATUS.invalid;
 
-    const bytes = new Uint8Array(size);
-    const count = this._requireVfs('read').read(open.handle, bytes);
-    if (count < 0) return count;
-    this._memory.writeBytes(buffer, bytes.subarray(0, count));
-    return count;
+    const key = `${String(SYSCALL.read)}:${String(fd)}:${String(buffer)}:${String(size)}`;
+    return this._join(key, () => {
+      const bytes = new Uint8Array(size);
+      const count = this._requireVfs('read').read(open.handle, bytes);
+      if (typeof count !== 'number') {
+        return count.then((settled) => {
+          if (settled < 0) return settled;
+          this._memory.writeBytes(buffer, bytes.subarray(0, settled));
+          return settled;
+        });
+      }
+      if (count < 0) return count;
+      this._memory.writeBytes(buffer, bytes.subarray(0, count));
+      return count;
+    });
   }
 
   /**
@@ -548,7 +574,8 @@ export class Host {
    * @throws {Error} when the machine has no filesystem
    */
   _writeFile(handle, buffer, length) {
-    const open = this._fds.get(Math.trunc(handle));
+    const fd = Math.trunc(handle);
+    const open = this._fds.get(fd);
     if (!open) return STATUS.badHandle;
 
     const size = Math.trunc(length);
@@ -556,7 +583,13 @@ export class Host {
     if (size === 0) return 0;
     if (!this._hasRoom(buffer, size)) return STATUS.invalid;
 
-    return this._requireVfs('write_file').write(open.handle, this._memory.readBytes(buffer, size));
+    const key = `${String(SYSCALL.write_file)}:${String(fd)}:${String(buffer)}:${String(size)}`;
+    return this._join(key, () => {
+      // The bytes leave the kernel's memory before the filesystem is touched, so
+      // a kernel may reuse the buffer the moment the call answers `-1`.
+      const bytes = this._memory.readBytes(buffer, size);
+      return this._requireVfs('write_file').write(open.handle, bytes);
+    });
   }
 
   /**
@@ -569,9 +602,14 @@ export class Host {
    * @throws {Error} when the machine has no filesystem
    */
   _seek(handle, offset, whence) {
-    const open = this._fds.get(Math.trunc(handle));
+    const fd = Math.trunc(handle);
+    const open = this._fds.get(fd);
     if (!open) return STATUS.badHandle;
-    return this._requireVfs('seek').seek(open.handle, Math.trunc(offset), Math.trunc(whence));
+
+    const at = Math.trunc(offset);
+    const from = Math.trunc(whence);
+    const key = `${String(SYSCALL.seek)}:${String(fd)}:${String(at)}:${String(from)}`;
+    return this._join(key, () => this._requireVfs('seek').seek(open.handle, at, from));
   }
 
   /**
@@ -585,18 +623,30 @@ export class Host {
    * @throws {Error} when the machine has no filesystem
    */
   _scan(handle, index, buffer, capacity) {
-    const open = this._fds.get(Math.trunc(handle));
+    const fd = Math.trunc(handle);
+    const open = this._fds.get(fd);
     if (!open) return STATUS.badHandle;
 
     const size = Math.trunc(capacity);
     if (!Number.isFinite(size) || size < 1) return STATUS.invalid;
     if (!this._hasRoom(buffer, size)) return STATUS.invalid;
 
-    const bytes = new Uint8Array(size);
-    const count = this._requireVfs('scan').scan(open.handle, Math.trunc(index), bytes);
-    if (count < 0) return count;
-    this._memory.writeBytes(buffer, bytes.subarray(0, count));
-    return count;
+    const at = Math.trunc(index);
+    const key = `${String(SYSCALL.scan)}:${String(fd)}:${String(at)}:${String(buffer)}:${String(size)}`;
+    return this._join(key, () => {
+      const bytes = new Uint8Array(size);
+      const count = this._requireVfs('scan').scan(open.handle, at, bytes);
+      if (typeof count !== 'number') {
+        return count.then((settled) => {
+          if (settled < 0) return settled;
+          this._memory.writeBytes(buffer, bytes.subarray(0, settled));
+          return settled;
+        });
+      }
+      if (count < 0) return count;
+      this._memory.writeBytes(buffer, bytes.subarray(0, count));
+      return count;
+    });
   }
 
   /**

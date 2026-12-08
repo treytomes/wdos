@@ -181,8 +181,21 @@ export async function check(name, fn) {
  * @throws {TypeError} when the provider answered later than a check allows
  */
 export function handleOf(handle) {
-  if (typeof handle !== 'number') throw new TypeError('this filesystem answers at once');
-  return handle;
+  return answered(handle);
+}
+
+/**
+ * A number a filesystem answered at once: a count, an offset, a status. The
+ * async mounts answer a promise, which a check that means to stay synchronous
+ * cannot wait for.
+ *
+ * @param {number | Promise<number>} answer what a call answered
+ * @returns {number} the answer
+ * @throws {TypeError} when the provider answered later than a check allows
+ */
+export function answered(answer) {
+  if (typeof answer !== 'number') throw new TypeError('this filesystem answers at once');
+  return answer;
 }
 
 /**

@@ -32,7 +32,7 @@ import {
 import { createBaseEnv, createCtx, evaluate } from '../src/lisp/evaluator.js';
 import { read } from '../src/lisp/reader.js';
 import { CARET_ORIGIN, Machine, SYSCALL } from '../src/os/index.js';
-import { ATLAS, check, group, handleOf, pageOf, report } from './paces-fixtures.mjs';
+import { ATLAS, answered, check, group, handleOf, pageOf, report } from './paces-fixtures.mjs';
 
 /** The compiled kernel, the module the page boots. */
 const KERNEL_BYTES = readFileSync(new URL('../assets/wasm/wdos-kernel.wasm', import.meta.url));
@@ -610,7 +610,7 @@ function readFile(vfs, path) {
   const handle = handleOf(vfs.open(path, OPEN.read));
   assert.ok(handle >= 0, `${path} should be there`);
   const buffer = new Uint8Array(4096);
-  const count = vfs.read(handle, buffer);
+  const count = answered(vfs.read(handle, buffer));
   vfs.close(handle);
   return new TextDecoder().decode(buffer.subarray(0, count));
 }

@@ -174,6 +174,8 @@ capacity `scan` needs and 0 everywhere else.
   filesystem at `/` and `/dev` over its console, whose sink is the host's
   `printCells`. So a kernel prints to a descriptor rather than through a special
   call, and `/dev/console` is the same path a script redirects away from.
+  `createRoot({ home })` is the seam a browser passes an OPFS provider through,
+  so `/home` is the store and no other path moves.
 - An unknown number is a `RangeError`, never a silent no-op: a kernel compiled
   against a newer ABI should find out immediately.
 

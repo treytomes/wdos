@@ -37,15 +37,15 @@ The VFS is a table of mounts, each a normalized absolute path and a provider:
 ```
   /         root         the seeded system tree, in memory
   /dev      devices      synthetic; enumerated from the provider
-  /home     memory       its own tree; OPFS takes this mount when D1 lands
+  /home     opfs         its own tree; the provider when a browser passes one
   /tmp      tmpfs        memory, discarded on reload
 ```
 
 The system tree is seeded before a machine ever opens it, so a check with no
-`navigator.storage` still boots on a real system. `/home` is a mount of its own
-even while it is memory, so OPFS can take that prefix without a file moving and
-without the boot path depending on a browser API. [TODO.md](TODO.md) tracks that
-step (D1).
+`navigator.storage` still boots on a real system. `/home` is a mount of its own,
+so OPFS takes that prefix without a file moving and without the boot path
+depending on a browser API: `createRoot({ home })` takes the provider and puts it
+there, and leaves a memory tree in its place when nobody passes one.
 
 ## Seeding: what a first boot puts on `/`
 
@@ -141,23 +141,65 @@ is the writable provider:
   `close()`. `createWritable` reached Safari only in 26, so it is not the path
   an older Safari can take; the worker's sync handles (Safari 15.2) are.
 
-The provider therefore has two implementations behind one async interface: sync
-handles in a worker where it can, the async API otherwise. Which one is in use
-never reaches the ABI.
+`src/fs/providers/opfs.js` is the provider, and it has both behind one
+interface. Its browser surface is handed in rather than imported — a directory
+handle, `navigator.locks` and a worker bridge — so the paces drive the real
+provider in Node against a fake store, and `src/fs/` still touches no global it
+was not given.
 
-Three facts shape the rest of the design:
+`sync` is the accessor the wiring passes when it has a worker to ask, and while
+it is set every call answers at once, as a worker's handle does. Without one the
+provider reads a `getFile()` snapshot and writes through `createWritable()`, so
+every call answers a promise and a kernel sees `-1` until it settles. Which
+backend is in use never reaches the ABI.
+
+Two consequences of the async tree are worth knowing. A read handle reads the
+snapshot it was opened on and a write handle stages until `close` commits, so a
+program that writes a file and reads it back uses two handles; the memory
+provider is the one that can do both on one. And the listing `scan` walks is read
+once per handle, because OPFS lists by async iteration and a kernel scanning a
+directory would otherwise re-list it for every entry.
+
+### What a browser failure becomes
+
+Every one of those calls throws `DOMException`s, and the ABI has one integer for
+each answer. `statusOf` is the only place that translation lives:
+
+| The browser throws | The call answers | Meaning |
+| --- | --- | --- |
+| `NotFoundError` | `-2` | no such name, or no such parent |
+| `TypeMismatchError` | `-3`, `-4` or `-7` | a file asked to be a directory, or the reverse |
+| `QuotaExceededError` | `-5` | the origin's storage is full |
+| `NoModificationAllowedError` | `-8` | another tab holds the file's access handle |
+| `InvalidModificationError` | `-7` | a non-empty directory, or a name already there |
+| anything else | `-7` | an argument the store refused |
+
+`mkdir` is the one place the provider asks before it creates: OPFS answers an
+existing directory and calls it success, and this provider answers `-7`, as the
+memory provider does, so a program cannot tell which store it is on.
+
+### Locks and quota
+
+A file opened for writing takes the Web Lock named `wdos:<path>` with
+`ifAvailable`, so a lock another tab holds is `-8` rather than a wait that never
+ends; `close` releases it. Reading takes no lock, so two programs may read one
+file.
+
+A write the origin cannot afford throws `QuotaExceededError`, which is `-5`
+from the staged stream and from a worker's access handle alike. What is not built
+yet is telling the user how much room is left: `navigator.storage.estimate()` and
+a one-time `persist()` are still to come, and so is the pace that writes,
+reloads and reads back in a real browser.
+
+Two facts shape the rest of the design:
 
 - **The store is per origin.** `https://treytomes.github.io` and
   `http://127.0.0.1:3001` are different filesystems, and the published site and
   a local dev server do not share files. That is a feature for testing and a
   surprise for a user, so the shell should be able to say which one it is on.
 - **It is disposable.** Files disappear when the user clears site data, and
-  quota is shared with IndexedDB and the Cache API. The provider surfaces
-  `navigator.storage.estimate()` and asks `persist()` once; a write that hits
-  the quota returns a "no space" error rather than throwing through the ABI.
-- **It is locked per file.** Two tabs of the same site can both have a machine
-  running. The provider takes a Web Lock named after the file before opening it
-  for writing, and reports "busy" instead of waiting forever.
+  quota is shared with IndexedDB and the Cache API; a write that hits the quota
+  is `-5` rather than an exception through the ABI.
 
 ## The ABI: version 6, polled
 
@@ -214,9 +256,9 @@ is counted only for an open that succeeded.
 - A halt clears the table. An answer nobody picked up is closed like any other
   fd, and a handle that arrives after the halt is closed as it arrives, so an
   open that was out when the machine stopped leaks nothing.
-- `open` is the call that uses this today, because it is the one the ABI cannot
-  retry with a handle. `read`, `write`, `seek` and `scan` have one, so they join
-  the same table the day a provider makes them wait.
+- All seven file calls join it, not just `open`: the async mount answers a
+  promise for `read`, `write`, `seek`, `scan`, `close` and `unlink` too, and the
+  host holds the bytes or the name until it settles.
 - `src/os/requests.js` is not this table. It answers a request id that a caller
   polls by number, and a syscall has no second return value to spare: the one
   integer is the answer, so the retry is the poll.
@@ -235,7 +277,8 @@ headers and no changes to the page.
 - `src/fs/root.js` and `src/fs/seed.js` — the tree a machine boots on and what a
   first boot writes into it.
 - `src/fs/providers/` — `memory` (a Map of names to bytes, used by every pace),
-  `console` (the device table above), `opfs` (the tree and the worker bridge).
+  `console` (the device table above), `opfs` (the browser store, with the worker
+  bridge and the lock manager handed in).
 - `src/lisp/fs.js` — the file calls, `cd`, `pwd`, `current-output`,
   `set-output!` and `load` as Lisp primitives over one machine's syscall surface,
   with an arena in that machine's memory for paths and byte runs. `load` is
@@ -279,8 +322,15 @@ lets the same code run in Node for the paces and in the page for the shell.
   and stays usable.
 - **Kernel parity** — the same script through the JS kernel and the compiled
   kernel, comparing screens as the existing `os` paces do.
-- **Browser paces** — the OPFS provider in the page: write, reload, read back,
-  and a second machine reporting "busy" on a locked file rather than hanging.
+- **OPFS paces** — the provider over a fake store, headless: a file written and
+  read back through the staged tree and through a worker's access handle, a
+  directory listed once, `mkdir` and `remove` answering what memory answers, a
+  held lock answering `-8` to a second opener and freeing on close, a quota
+  refusal answering `-5` from both backends, and a machine whose `/home` is the
+  provider taking its fd, its bytes and its close on retries across `-1`.
+- **Browser paces** — still to come: the provider in the page, writing,
+  reloading, reading back, and a second tab reporting "busy" on a locked file
+  rather than hanging.
 
 ## Order of work
 
@@ -301,7 +351,9 @@ The full sequence, its reasoning, and what each step is checked by live in
    programs are files in `/bin`, not kernel code.
 6. The allocator and memory map the evaluator needs, then the port to `no_std`.
 7. OPFS behind `/home`, the pending convention, and the first program that edits
-   and runs scripts. **Partly done:** `/home` is its own mount, `load` runs a
-   script, and the pending convention is settled and checked for `open`, which is
-   the call that needs it (see above). The mount is memory until the OPFS
-   provider (D1) takes it.
+   and runs scripts. **Partly done:** `/home` is its own mount and
+   `createRoot({ home })` takes the OPFS provider, the pending convention is
+   settled and checked for all seven file calls, and `load` runs a script. What
+   is left is the page handing over its store — a pending call needs a prompt
+   that polls, and the Lisp file primitives still answer an errno for `-1` — plus
+   the quota readout and the browser pace (D1).

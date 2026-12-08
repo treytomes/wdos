@@ -28,22 +28,19 @@ const DIRECTORIES = Object.freeze(['/etc', '/bin']);
  */
 
 /**
- * Open a path at once. Seeding runs before any machine, on the tree the caller
- * built, so a provider that answers a promise is a wiring error rather than a
- * reason to make the seed asynchronous.
+ * The number a call answered at once. Seeding runs before any machine, on the
+ * tree the caller built, so a provider that answers a promise is a wiring error
+ * rather than a reason to make the seed asynchronous.
  *
- * @param {import('./vfs.js').Vfs} vfs the filesystem to open on
- * @param {string} path the path to open
- * @param {number} flags bits from {@link import('./status.js').OPEN}
- * @returns {number} a handle, or a negative status
+ * @param {number | Promise<number>} answer what a filesystem call answered
+ * @returns {number} the answer
  * @throws {TypeError} when the tree is backed by an asynchronous provider
  */
-function openNow(vfs, path, flags) {
-  const handle = vfs.open(path, flags);
-  if (typeof handle !== 'number') {
+function atOnce(answer) {
+  if (typeof answer !== 'number') {
     throw new TypeError('a seed writes to a provider that answers at once');
   }
-  return handle;
+  return answer;
 }
 
 /**
@@ -63,11 +60,11 @@ export function seedRoot(vfs) {
   let failed = 0;
 
   for (const path of DIRECTORIES) {
-    if (vfs.mkdir(path) >= 0) {
+    if (atOnce(vfs.mkdir(path)) >= 0) {
       created.push(path);
       continue;
     }
-    const existing = openNow(vfs, path, OPEN.read);
+    const existing = atOnce(vfs.open(path, OPEN.read));
     if (existing >= 0) {
       vfs.close(existing);
       kept.push(path);
@@ -81,14 +78,14 @@ export function seedRoot(vfs) {
   for (const file of PROGRAM_FILES) files.push([`/bin/${file}`, PROGRAMS[file] ?? '']);
 
   for (const [path, source] of files) {
-    const existing = openNow(vfs, path, OPEN.read);
+    const existing = atOnce(vfs.open(path, OPEN.read));
     if (existing >= 0) {
       vfs.close(existing);
       kept.push(path);
       continue;
     }
 
-    const handle = openNow(vfs, path, OPEN.write | OPEN.create | OPEN.truncate);
+    const handle = atOnce(vfs.open(path, OPEN.write | OPEN.create | OPEN.truncate));
     if (handle < 0) {
       failed += 1;
       continue;
