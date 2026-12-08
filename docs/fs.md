@@ -298,6 +298,19 @@ or a console write happen exactly once however many attempts the line takes.
   line too big to run again must not be. The shell's own `dir` and `cat` are not
   lines: they carry on from where they stopped, so the bounds are a program's,
   not a command's.
+- Measured in Chromium against the OPFS mount at `/home`, the session's own room
+  runs out first: `(cat "/home/f")` prints 1,536 bytes — three 512-byte chunks —
+  and answers `#t`, a 2,048-byte file prints all of its bytes and then the prompt
+  answers `error: out of space: this session has no room left; type reset to start
+  over`, and a 40 KB file stops at those same two kilobytes. `(ls "/home/d")`
+  lists 20 names and answers `#t`; 24 names stop after 23 with `error: malformed
+  form`, and eighty stop in the same place. `(errno pending)` is never the answer,
+  because it needs 31 chunks — 15,872 bytes — for `cat` and about thirty names for
+  `ls`: a retry evaluates the line again and the strings that builds are kept, so
+  even three 512-byte `cat`s in a row leave no room for a fourth. The ceiling
+  costs the line and not the session — after either error `(+ 1 2)` answers `3`
+  and a 512-byte `cat` prints again — which is why a big file belongs in the
+  shell's `cat` or in a program that reads the handle itself.
 - The wait is not a Lisp condition. It unwinds as `PendingCall`, a plain `Error`
   in the JS port and `ERR_WAIT` in the kernel, so `guard` — which catches
   `LispError` alone — cannot swallow it.
