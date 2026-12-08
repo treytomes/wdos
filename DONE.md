@@ -360,6 +360,20 @@ must not be stopped. One pace reads `/home` through the OPFS provider from the
 Lisp prompt and another from the compiled one, and both list the file, read it,
 see the errno for a name that is not there and unlink it.
 
+That was proved in a real browser, and the first run found something the paces
+did not. Typed at the page's prompt, `(open "/home/notes.txt" 14)` answered an
+fd, `(write fd …)` and `(close fd)` committed it, and the origin's tree held the
+file; after a reload `(cat …)` gave the bytes back. But `(cd "/home")` answered
+`(errno bad-handle)`, and the syscalls under it said why: the kernel's `cd`
+opened the directory, asked it for a listing that was still out, and then closed
+the handle anyway, so the retried `scan` found a dead fd. `file_now` in
+`kernel/src/eval.rs` answers `ERR_WAIT` the moment a call has not settled, and
+`cd` and `load` — the two operations that make several file calls — go through
+it, leaving the handle open for the attempt that asks again. Both paces now
+`(cd "/home/docs")` and assert the path comes back, which is the shape this bug
+had. The kernel's shell screen still runs its own `cd`, `dir` and `cat` once;
+`TODO.md` keeps that open.
+
 The session's tables moved above the map. The arena, the value table, the frames
 and the bindings used to be `static` arrays in the data segment, so growing the
 arena for the standard library pushed the linked image into the plane band and

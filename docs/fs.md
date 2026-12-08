@@ -299,6 +299,15 @@ or a console write happen exactly once however many attempts the line takes.
 - The wait is not a Lisp condition. It unwinds as `PendingCall`, a plain `Error`
   in the JS port and `ERR_WAIT` in the kernel, so `guard` — which catches
   `LispError` alone — cannot swallow it.
+- An operation that makes more than one call has to stop at the wait itself, not
+  only at the end of the line. `cd` opens a directory, lists it and closes it, and
+  a `scan` that has not answered means the `close` must not run: the retry asks
+  for that listing again, and a handle closed under it answers `bad-handle`. The
+  JS bridge gets this for free because every call goes through the log; the
+  kernel's `load` and `cd` call `file_now`, which returns `ERR_WAIT` the moment a
+  call is still out, and its failure paths leave the handle to the replay.
+  (The kernel's *shell* screen has no line replay yet, so its own `cd`, `dir` and
+  `cat` are not async-safe — `TODO.md` keeps that open.)
 
 The cost is explicit: file effects are exactly once, Lisp-level effects before a
 wait can run again (there is no per-form memoisation), and a line that spends

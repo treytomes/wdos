@@ -2081,14 +2081,14 @@ impl Machine {
                 // all — and what makes one grow the heap a host then has to read
                 // through views made after the growth.
                 let address = stage_path(arena, id, args[0])?;
-                let fd = crate::file(SYS_OPEN, address as i32, OPEN_READ, 0, 0);
+                let fd = file_now(SYS_OPEN, address as i32, OPEN_READ, 0, 0)?;
                 if fd < 0 {
                     return errno_value(arena, fd);
                 }
 
                 // A seek to the end answers the size, and a seek back hands the
                 // file over from its first byte again.
-                let size = crate::file(SYS_SEEK, fd, 0, SEEK_END, 0);
+                let size = file_now(SYS_SEEK, fd, 0, SEEK_END, 0)?;
 
                 if size >= 0 {
                     if size > LOAD_LIMIT {
@@ -2100,7 +2100,7 @@ impl Machine {
                         crate::file(SYS_CLOSE, fd, 0, 0, 0);
                         return Err(exhausted());
                     };
-                    let rewound = crate::file(SYS_SEEK, fd, 0, SEEK_START, 0);
+                    let rewound = file_now(SYS_SEEK, fd, 0, SEEK_START, 0)?;
                     if rewound < 0 {
                         crate::file(SYS_CLOSE, fd, 0, 0, 0);
                         return errno_value(arena, rewound);
@@ -2108,13 +2108,13 @@ impl Machine {
 
                     let mut total = 0u32;
                     while total < size as u32 {
-                        let count = crate::file(
+                        let count = file_now(
                             SYS_READ,
                             fd,
                             (base as usize + total as usize) as i32,
                             size - total as i32,
                             0,
-                        );
+                        )?;
                         if count < 0 {
                             crate::file(SYS_CLOSE, fd, 0, 0, 0);
                             return errno_value(arena, count);
@@ -2124,7 +2124,7 @@ impl Machine {
                         }
                         total += count as u32;
                     }
-                    crate::file(SYS_CLOSE, fd, 0, 0, 0);
+                    file_now(SYS_CLOSE, fd, 0, 0, 0)?;
 
                     self.load_forms(arena, base, total as usize)?;
                     return arena.boolean(true);
@@ -2142,13 +2142,13 @@ impl Machine {
                 loop {
                     let room = capacity - total;
                     if room > 0 {
-                        let count = crate::file(
+                        let count = file_now(
                             SYS_READ,
                             fd,
                             (base as usize + total as usize) as i32,
                             room as i32,
                             0,
-                        );
+                        )?;
                         if count < 0 {
                             crate::file(SYS_CLOSE, fd, 0, 0, 0);
                             return errno_value(arena, count);
@@ -2164,7 +2164,7 @@ impl Machine {
                     // exactly there from one that goes on.
                     if capacity >= LOAD_LIMIT as u32 {
                         let mut probe = [0u8; 1];
-                        let count = crate::file(SYS_READ, fd, probe.as_mut_ptr() as i32, 1, 0);
+                        let count = file_now(SYS_READ, fd, probe.as_mut_ptr() as i32, 1, 0)?;
                         if count <= 0 {
                             break;
                         }
@@ -2187,7 +2187,7 @@ impl Machine {
                     base = moved;
                     capacity = next;
                 }
-                crate::file(SYS_CLOSE, fd, 0, 0, 0);
+                file_now(SYS_CLOSE, fd, 0, 0, 0)?;
 
                 self.load_forms(arena, base, total as usize)?;
                 arena.boolean(true)
@@ -2209,13 +2209,13 @@ impl Machine {
                 }
                 buffer[length] = 0;
 
-                let fd = crate::file(SYS_OPEN, buffer.as_ptr() as i32, OPEN_READ, 0, 0);
+                let fd = file_now(SYS_OPEN, buffer.as_ptr() as i32, OPEN_READ, 0, 0)?;
                 if fd < 0 {
                     return errno_value(arena, fd);
                 }
                 let mut one = [0u8; 1];
-                let scanned = crate::file(SYS_SCAN, fd, 0, one.as_mut_ptr() as i32, 1);
-                let status = crate::file(SYS_CLOSE, fd, 0, 0, 0);
+                let scanned = file_now(SYS_SCAN, fd, 0, one.as_mut_ptr() as i32, 1)?;
+                let status = file_now(SYS_CLOSE, fd, 0, 0, 0)?;
                 if scanned < 0 {
                     return errno_value(arena, scanned);
                 }
@@ -2814,6 +2814,23 @@ static mut FILES_STATE: Files = Files {
 /// @returns the staging buffer, borrowed for the length of one call
 fn stage() -> &'static mut [u8; STAGE_CAPACITY] {
     unsafe { &mut *addr_of_mut!(STAGE) }
+}
+
+/// Make one file call, and stop the evaluation when the answer is still out.
+///
+/// The line it belongs to is run again once the filesystem settles, and the call
+/// is answered from the log then, so nothing may run on the half-answer — not
+/// even the `close` a failure path would do, because the handle it names belongs
+/// to the replay. This is the difference between an operation that makes several
+/// file calls and one that makes a single call, which `step` unwinds on its own.
+///
+/// @returns the call's answer when it settled, or `ERR_WAIT`
+fn file_now(number: i32, first: i32, second: i32, third: i32, fourth: i32) -> Result<i32, i32> {
+    let answer = crate::file(number, first, second, third, fourth);
+    if crate::waiting() {
+        return Err(ERR_WAIT);
+    }
+    Ok(answer)
 }
 
 /// @returns the buffer a read or a scan delivers into, borrowed for one call

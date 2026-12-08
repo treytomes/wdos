@@ -653,6 +653,9 @@ await check('a line that reads /home waits for the store and finishes when it se
   assert.deepEqual(listing.lines.map((line) => line.text), ['#t'], 'and ls answers that it is done');
   rowWith(text, 'note.txt');
 
+  const changed = await settle(session, '(cd "/home/docs")');
+  assert.deepEqual(changed.lines.map((line) => line.text), ['"/home/docs"'], 'cd opens, lists and closes through the wait');
+
   const read = await settle(session, '(cat "/home/docs/note.txt")');
   assert.deepEqual(read.lines.map((line) => line.text), ['#t'], 'cat answers that it is done');
   rowWith(text, 'from the store');

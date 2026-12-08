@@ -660,6 +660,17 @@ await check('a line that reads /home waits for the store and finishes when it se
   }
   assert.ok(shows('from the store'), 'the file text reaches the console through the replay');
 
+  // `cd` makes three calls — open, list, close — so a wait at the listing must
+  // stop before the close: the replay asks for that listing again, and a handle
+  // closed under it answers bad-handle instead of the directory.
+  await type('(cd "/home/docs")');
+  for (let index = 0; index < 10; index += 1) {
+    await settle();
+    machine.tick();
+  }
+  assert.ok(shows('"/home/docs"'), 'cd moves into a directory on the store');
+  assert.equal(shows('(errno bad-handle)'), false, 'and keeps the handle it probes open');
+
   await type('(+ 1 2)');
   assert.ok(shows('3'), 'a line with nothing to wait for still answers at once');
 });
