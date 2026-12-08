@@ -22,6 +22,13 @@
  * A response's status is the answer's status: 2xx is the body, 404 and 410 are
  * `-2` because the name is not there, and anything else — including a transport
  * failure the bridge rejected with — is `-7`.
+ *
+ * A request that has not answered in `timeout` milliseconds is `-8`: the bridge's
+ * own default is thirty seconds, which is thirty seconds of a `(cat ...)` that a
+ * program cannot tell from a machine that has stopped. The bridge is told to give
+ * up at the same moment (`timeout_ms`), and the device answers whether or not it
+ * listens: a transport that ignores the field, or one that never settles at all,
+ * still gets the program its error.
  */
 
 import { OPEN, SEEK, STATUS } from '../status.js';
@@ -31,8 +38,15 @@ import { OPEN, SEEK, STATUS } from '../status.js';
 /**
  * The part of `http_request` this device uses: one request, one body.
  *
- * @typedef {(request: { url: string }) => Promise<{ status?: number, ok?: boolean, body?: string }>} Request
+ * @typedef {(request: { url: string, timeout_ms?: number }) => Promise<{ status?: number, ok?: boolean, body?: string }>} Request
  */
+
+/**
+ * What an answer from {@link NetProvider.#fetch} is when the wait ran out.
+ *
+ * @type {unique symbol}
+ */
+const TIMED_OUT = Symbol('timed out');
 
 /**
  * One open handle: the URL it read, the bytes it got, and where it is.
@@ -90,6 +104,9 @@ export class NetProvider {
   /** @type {number} */
   #limit;
 
+  /** @type {number} */
+  #timeout;
+
   /** @type {Map<number, Open>} */
   #handles = new Map();
 
@@ -100,11 +117,13 @@ export class NetProvider {
    * @param {Request} options.request the `http_request` call
    * @param {string} [options.scheme='https'] the scheme every path means
    * @param {number} [options.limit=4194304] the largest body this device will hold
+   * @param {number} [options.timeout=10000] how long a request may take before it is `-8`
    */
-  constructor({ request, scheme = 'https', limit = 4 * 1024 * 1024 }) {
+  constructor({ request, scheme = 'https', limit = 4 * 1024 * 1024, timeout = 10_000 }) {
     this.#request = request;
     this.#scheme = scheme;
     this.#limit = limit;
+    this.#timeout = timeout;
   }
 
   /** @returns {number} how many handles are open */
@@ -145,13 +164,14 @@ export class NetProvider {
     const url = this.urlOf(path);
     if (url === null) return STATUS.invalid;
 
-    /** @type {{ status?: number, ok?: boolean, body?: string }} */
+    /** @type {{ status?: number, ok?: boolean, body?: string } | typeof TIMED_OUT} */
     let response;
     try {
-      response = await this.#request({ url });
+      response = await this.#fetch(url);
     } catch {
       return STATUS.invalid;
     }
+    if (response === TIMED_OUT) return STATUS.busy;
 
     const status = statusOf(response);
     if (status !== STATUS.ok) return status;
@@ -160,6 +180,32 @@ export class NetProvider {
     if (data.length > this.#limit) return STATUS.noSpace;
 
     return this.#handle({ url, kind: 'file', flags, data, offset: 0 });
+  }
+
+  /**
+   * Ask the bridge for a URL, and stop waiting when it takes too long.
+   *
+   * The bridge is told the same deadline — `timeout_ms` is what the desktop's
+   * `http_request` passes to `reqwest` — but the answer is this one either way,
+   * because a transport that ignores the field or never settles would otherwise
+   * hold a program's `cat` open for as long as the bridge felt like waiting.
+   *
+   * @param {string} url the URL to read
+   * @returns {Promise<{ status?: number, ok?: boolean, body?: string } | typeof TIMED_OUT>} the answer, or {@link TIMED_OUT}
+   */
+  async #fetch(url) {
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let timer;
+    /** @type {Promise<typeof TIMED_OUT>} */
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(TIMED_OUT), this.#timeout);
+    });
+
+    try {
+      return await Promise.race([this.#request({ url, timeout_ms: this.#timeout }), late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**

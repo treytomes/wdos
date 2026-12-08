@@ -488,9 +488,11 @@ change.
       page is inside Tauri. `tools/paces-host.mjs` drives the real provider
       against a tree in memory, so no check needs Tauri.
 - [x] `http_request` as a device at `/dev/net`: a URL is a path, the body is the
-      file, and `src/fs/providers/net.js` takes the request as one promise.
-      `tools/paces-net.mjs` drives the real provider against a fake transport, so
-      no check needs Tauri or a network.
+      file, and `src/fs/providers/net.js` takes the request as one promise. A
+      request that has not answered in ten seconds is `-8` (`busy`) rather than a
+      `(cat ...)` that stays pending for the bridge's thirty, and the deadline is
+      handed to the bridge as `timeout_ms` too. `tools/paces-net.mjs` drives the
+      real provider against a fake transport, so no check needs Tauri or a network.
 - [ ] The other host providers: a `/dev/db` over whatever store the host offers,
       and in the browser `showDirectoryPicker` as a mount of a directory the user
       picks. A browser does not get `/dev/net` from its own `fetch`: CORS would

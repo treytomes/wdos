@@ -308,6 +308,15 @@ not connect at all — is `-7`. Writing, `mkdir` and `remove` are `-7`, and so i
 path that climbs (`..`) or that has an empty component: a program names a URL the
 way a person writes one, not a path that happens to parse.
 
+A request that has not answered in ten seconds is `-8`, which a program reads as
+`(errno busy)` — something to try again, rather than a name that is wrong. The
+bridge's own default is thirty seconds, and thirty seconds of a `(cat ...)` that
+answers pending is indistinguishable from a machine that has stopped. The device
+passes the same deadline down as `timeout_ms`, so the desktop's request is
+abandoned rather than merely ignored, but it answers on its own timer either way:
+a transport that ignores the field, or one that never settles at all, still gets
+the program its error.
+
 There is nothing to list. `/dev/net` is a directory with no entries, because a
 host is a URL a program already knows rather than a name the device could hand
 back; `dir /dev/net` says so instead of pretending a tree is there. `/dev`'s

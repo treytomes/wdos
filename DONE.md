@@ -400,6 +400,17 @@ URL a path builds, a body read in pieces and seeks, 404/410/500/refused, the
 read-only refusals, the size limit, and a machine reading a URL through its own
 syscalls with one `-1` and no second request.
 
+The device also bounds the wait. A request that has not answered in ten seconds
+is `-8`, `(errno busy)` to a program — something to try again — where the
+bridge's default would have left a `(cat ...)` answering pending for thirty, which
+no program can tell from a stopped machine. The same deadline goes down to the
+bridge as `timeout_ms`, so the desktop's `reqwest` request is abandoned and not
+just ignored, but the answer is the device's own timer either way: a transport
+that ignores the field, or one that never settles at all, still gets the program
+its error. Two checks hold that: a stalled transport answers `-8` in a few
+milliseconds with the deadline on the request, and a machine that opened the URL
+through its own syscalls sees `-1` and then `-8` instead of a hang.
+
 The prompt polls. Neither evaluator can suspend inside a form, so the retry is
 the line: the file primitives log the calls the line made — number, arguments,
 answer, and the bytes a `read` or `scan` delivered, since those two move an

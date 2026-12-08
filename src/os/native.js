@@ -36,7 +36,7 @@
  * @property {string} [method] HTTP method (defaults to `'GET'`)
  * @property {Record<string, string>} [headers] request headers
  * @property {string} [body] request body
- * @property {number} [timeout_ms] request timeout in milliseconds (Tauri only)
+ * @property {number} [timeout_ms] request timeout in milliseconds; the desktop's `http_request` gives up on it, and a plain `fetch` gets it as an abort signal
  */
 
 /**
@@ -227,6 +227,7 @@ export async function httpRequest(request) {
     method: request.method ?? 'GET',
     headers: request.headers,
     body: request.body,
+    signal: request.timeout_ms === undefined ? undefined : AbortSignal.timeout(request.timeout_ms),
   });
   /** @type {Record<string, string>} */
   const headers = {};

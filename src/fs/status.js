@@ -19,7 +19,10 @@ export const STATUS = Object.freeze({
   noSpace: -5,
   badHandle: -6,
   invalid: -7,
-  /** The file is locked or owned by another machine. */
+  /**
+   * The file is locked or owned by another machine, or a device was asked for
+   * something it is still waiting on — a URL that has not answered in time.
+   */
   busy: -8,
 });
 

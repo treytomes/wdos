@@ -14,12 +14,12 @@
 
 import assert from 'node:assert/strict';
 
+import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { NetProvider } from '../src/fs/providers/net.js';
 import { createRoot } from '../src/fs/root.js';
+import { Vfs } from '../src/fs/vfs.js';
 import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
 import { Host, Memory, SYSCALL } from '../src/os/index.js';
-
-/** @typedef {import('../src/fs/vfs.js').Vfs} Vfs */
 
 /** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} one entry per check */
 const results = [];
@@ -232,6 +232,53 @@ await check('a body over the limit is refused before it fills the session', asyn
 
   const small = new NetProvider({ request: async () => ({ status: 200, ok: true, body: '0123456789' }), limit: 4 });
   assert.equal(await small.open('/example.com/big', OPEN.read), STATUS.noSpace, '-5: more bytes than this device holds');
+});
+
+await check('a URL that never answers is -8, and the bridge is told when to give up', async () => {
+  /** @type {{ url: string, timeout_ms?: number }[]} */
+  const asked = [];
+  /**
+   * A transport that accepted the request and then never settled.
+   *
+   * @param {{ url: string, timeout_ms?: number }} options what was asked for
+   * @returns {Promise<never>} a promise that never settles, as a stalled socket does
+   */
+  const stalled = (options) => {
+    asked.push(options);
+    return new Promise(() => {});
+  };
+
+  const provider = new NetProvider({ request: stalled, timeout: 30 });
+  const started = Date.now();
+  assert.equal(await provider.open('/example.com/slow', OPEN.read), STATUS.busy, '-8: the device gave up on the request');
+  const took = Date.now() - started;
+  assert.ok(took < 1000, `and it took ${took} ms rather than the bridge's thirty seconds`);
+  assert.deepEqual(
+    asked,
+    [{ url: 'https://example.com/slow', timeout_ms: 30 }],
+    'the request carries the same deadline, so the desktop can stop waiting too',
+  );
+  assert.equal(provider.openHandles, 0, 'and no handle was left behind');
+});
+
+await check('a slow URL ends a program\'s read with a status, not a hang', async () => {
+  /** @type {() => Promise<never>} */
+  const stalled = () => new Promise(() => {});
+  const vfs = new Vfs()
+    .mount('/', new MemoryProvider({ now: () => 0 }))
+    .mount('/dev/net', new NetProvider({ request: stalled, timeout: 25 }));
+
+  const memory = new Memory();
+  const machine = new Host({ memory, terminal: { print() {}, clear() {} }, vfs });
+  memory.writeBytes(0x100, [...bytes('/dev/net/example.com/slow'), 0]);
+
+  assert.equal(machine.syscall(SYSCALL.open, 0x100, OPEN.read), STATUS.pending, 'the kernel is told to ask again');
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(
+    machine.syscall(SYSCALL.open, 0x100, OPEN.read),
+    STATUS.busy,
+    'and the retry is a status a program can read, as `(errno busy)`',
+  );
 });
 
 await check('a URL read answers a machine through the same syscalls', async () => {
