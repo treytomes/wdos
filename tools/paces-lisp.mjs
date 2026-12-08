@@ -1430,6 +1430,8 @@ await check('a heap reset leaves no session pointing at the tables it freed', as
 function makeSeeklessProvider(files) {
   /** @type {Map<number, { name: string, at: number }>} */
   const handles = new Map();
+  /** @type {Map<string, Uint8Array>} */
+  const encoded = new Map();
   let next = 1;
 
   return {
@@ -1460,7 +1462,11 @@ function makeSeeklessProvider(files) {
     read(handle, buffer) {
       const open = handles.get(handle);
       if (!open) return STATUS.badHandle;
-      const bytes = new TextEncoder().encode(files[open.name] ?? '');
+      let bytes = encoded.get(open.name);
+      if (!bytes) {
+        bytes = new TextEncoder().encode(files[open.name] ?? '');
+        encoded.set(open.name, bytes);
+      }
       const slice = bytes.subarray(open.at, open.at + buffer.length);
       buffer.set(slice, 0);
       open.at += slice.length;
@@ -1504,7 +1510,9 @@ await check('load reads forward when a provider refuses to seek to the end', asy
   const out = { machine: null };
   const vfs = createRoot({ sink: (bytes) => out.machine?.host.printCells(bytes) ?? bytes.length });
   vfs.mount('/stream', makeSeeklessProvider({
-    'greet.lisp': '(define (greet) "from a stream")\n(display "read forward")\n(newline)\n',
+    // Longer than the first block, so the definitions only survive if the copy
+    // into the larger block carried every byte over.
+    'greet.lisp': `;; ${'y'.repeat(20_000)}\n(define (greet) "from a stream")\n(display "read forward")\n(newline)\n`,
   }));
 
   const repl = makeRepl(vfs);
@@ -1515,6 +1523,24 @@ await check('load reads forward when a provider refuses to seek to the end', asy
 
   await typeLine(repl, '(greet)');
   assert.ok(rowWith(repl.text, '"from a stream"') >= 0, 'and its definition is in the session');
+});
+
+await check('load reads forward up to its limit when there is no size to check', async () => {
+  /** @type {{ machine: Machine | null }} */
+  const out = { machine: null };
+  const vfs = createRoot({ sink: (bytes) => out.machine?.host.printCells(bytes) ?? bytes.length });
+  vfs.mount('/stream', makeSeeklessProvider({ 'huge.lisp': `;; ${'x'.repeat(1_100_000)}\n` }));
+
+  const repl = makeRepl(vfs);
+  out.machine = repl.machine;
+
+  await typeLine(repl, '(load "/stream/huge.lisp")');
+  const line = rowsWith(repl.text, 'error:').at(-1) ?? -1;
+  assert.ok(line >= 0, 'reading forward stopped at the limit');
+  assert.match(readRow(repl.text, line), /error: load: that file is too big to load/u, 'and says why');
+
+  await typeLine(repl, '(+ 1 2)');
+  assert.equal(rowsWith(repl.text, '3').length, 1, 'and the session carries on');
 });
 
 await check('load refuses a file over a megabyte instead of cutting it', async () => {
