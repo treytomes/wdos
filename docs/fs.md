@@ -40,7 +40,8 @@ The VFS is a table of mounts, each a normalized absolute path and a provider:
   /dev/db   records      the platform's storage; one file per key
   /dev/net  net          a URL is a path; the desktop's `http_request`
   /home     opfs         its own tree; the provider when a browser passes one
-  /mnt/host host         the desktop's own disk, through its `fs_*` bridge
+    /mnt/host host           the desktop's own disk, through its `fs_*` bridge
+  /mnt/<n>  picked         a directory the user chose with `showDirectoryPicker`
   /tmp      tmpfs        memory, discarded on reload
 ```
 
@@ -367,6 +368,28 @@ under a `wdos.db.` prefix, so a record with a `0x00` or a `0xff` in it survives,
 and another key in the same storage is not a record. The store is allowed to be
 slow — every call is a promise — so a program's `open` and `close` are the two
 places it can be told to wait.
+
+## A directory the user picked: `/mnt/<name>`
+
+A browser can hand a page a directory outside its own storage — Documents, a
+project, a folder on a stick — but only through `showDirectoryPicker` and only
+inside a user gesture, so this mount cannot be in the boot path. `src/os/picker.js`
+takes the picker as a function and mounts what it answers at `/mnt/<its name>` —
+`/mnt/docs` for a directory called `docs` — as an `OpfsProvider`, because a picked
+directory and OPFS answer the same File System Access calls. `/mnt` and the name
+under it are made on the root tree first, the way `/mnt/host` is: a mount is not an
+entry in a directory, and `dir /` has to reach it.
+
+The permission is asked here rather than deeper. `queryPermission` comes first, so
+a grant the browser remembers is not a dialog, and `requestPermission` only for a
+`prompt` — which the picker's own gesture is what allows. A cancel, a refusal and a
+browser with no picker are answers rather than errors: `{ mounted: null, reason }`
+with `cancelled`, `denied` or `unsupported`, and the tree is untouched, because a
+user closing a dialog is not something a program should see. A name that is already
+mounted answers `{ mounted, already: true }`.
+
+The page offers it as `await wdos.mountPicked()` instead of a command, because the
+picker needs the gesture of whatever calls it and there is no chrome to press yet.
 
 ## The ABI: version 6, polled
 

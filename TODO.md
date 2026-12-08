@@ -502,9 +502,13 @@ change.
       rejects with `{ timed_out, message }` from `reqwest::Error::is_timeout()`,
       `httpFailure` in `src/os/native.js` turns that into an error with `timedOut`
       on it, and `/dev/net` answers on the flag. No page code matches a message.
-- [ ] `showDirectoryPicker` in the browser as a mount of a directory the user
-      picks. A browser does not get `/dev/net` from its own `fetch`: CORS would
-      hide the status a program is meant to read.
+- [x] `showDirectoryPicker` in the browser, mounted at `/mnt/<its name>` over
+      `OpfsProvider`, with the permission asked inside the picker's own gesture and
+      a cancel or a refusal answered (`{ mounted: null, reason }`) instead of
+      thrown. `tools/paces-picked.mjs` runs the real mounting against a fake
+      picker and the fake tree the OPFS paces use.
+- [ ] A way to pick from inside the machine — a command or a key — so a picked
+      directory is not only something the page's own function can mount.
 
 ---
 

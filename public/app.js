@@ -14,6 +14,7 @@ import { loadWasmKernel } from './src/os/wasm.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
 import { openHome, writeNote } from './src/os/home.js';
+import { mountPicked } from './src/os/picker.js';
 import { pageStore } from './src/os/store.js';
 import { createConsole } from './src/os/console.js';
 import * as native from './src/os/native.js';
@@ -139,6 +140,15 @@ async function main() {
     tick: () => wdos.tick(),
     native,
     requests: new RequestQueue(),
+    // A directory the user picks is mounted at `/mnt/<its name>`. It is offered
+    // rather than run at boot because a picker needs a user gesture: `await
+    // wdos.mountPicked()` from a click handler is the whole of the wiring here.
+    mountPicked: () =>
+      mountPicked({
+        pick: () => /** @type {any} */ (globalThis).showDirectoryPicker({ mode: 'readwrite' }),
+        vfs: files,
+        locks: globalThis.navigator?.locks ?? null,
+      }),
   };
 }
 

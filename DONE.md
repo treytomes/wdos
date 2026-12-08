@@ -438,8 +438,25 @@ base64 under a `wdos.db.` prefix, so a `0x00` in a record survives a text-only
 storage and another key in the same storage is not a record. Seven checks in
 `tools/paces-db.mjs`: the mount and its place in `dir /dev`, the staged write, the
 `-2` until a create, the sorted listing asked for once per handle, the remove and
-the refusals, a slow store waited out by a machine's own `open` and `close`, and
-the bytes round trip through `localStorage`.
+the refusals, a slow store waited out by a machine's own `open` and `close`, and the bytes round trip through `localStorage`.
+
+A directory the user picks is a mount too, in the browser. `src/os/picker.js`
+takes the picker as a function, asks the permission inside the picker's own gesture
+— `queryPermission` first, so a remembered grant is not a dialog, and
+`requestPermission` only for a `prompt` — and mounts what it answers at
+`/mnt/<its name>` as an `OpfsProvider`, because a picked directory and OPFS answer
+the same File System Access calls. `/mnt` and the name under it are made on the
+root tree first, the way `/mnt/host` is, since a mount is not an entry in a
+directory. A cancel, a refusal and a browser with no picker are answers and not
+throws: `{ mounted: null, reason }` with `cancelled`, `denied` or `unsupported`,
+and the tree is left exactly as it was; picking the same name twice answers
+`{ mounted, already: true }`. The page offers it as `await wdos.mountPicked()`,
+because the gesture has to be the caller's. Six checks in
+`tools/paces-picked.mjs` run the real mounting against a fake picker and the fake
+directory tree the OPFS paces already use: the mount under its own name and a file
+in it read through the tree, a cancel, a refusal and a grant, the second pick of a
+name, a file written through the mount while holding its Web Lock, and a missing
+picker or a name that is not one path component.
 
 The prompt polls. Neither evaluator can suspend inside a form, so the retry is
 the line: the file primitives log the calls the line made — number, arguments,
