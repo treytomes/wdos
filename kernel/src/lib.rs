@@ -1829,12 +1829,24 @@ const IMAGE_HEADER: u32 = 56;
 /// How many scripts one session can remember for an image to put back.
 const SCRIPT_CAPACITY: u32 = 12;
 
+/// How many scripts the record can name as ones it could not hold. A session
+/// that loses more than this counts them and names the first of them.
+const SCRIPT_LOST: u32 = 8;
+
 /// What one entry takes in the record: the text's address and length, the path's
 /// length, and the path itself with room for a terminator.
 const SCRIPT_ENTRY: u32 = 12 + PATH_CAPACITY;
 
-/// The record's size: a count, then the entries.
-const SCRIPT_RECORD: u32 = 4 + SCRIPT_CAPACITY * SCRIPT_ENTRY;
+/// The record's first word, so an image of another layout is refused rather than
+/// read as this one. `SCR2`: the second shape this record has had.
+const SCRIPT_MAGIC: u32 = 0x53435232;
+
+/// Where the scripts the record refused start in it.
+const SCRIPT_LOST_AT: u32 = 12 + SCRIPT_CAPACITY * SCRIPT_ENTRY;
+
+/// The record's size: its magic, the count it holds, the count it lost, the
+/// entries, then the paths of the scripts it could not hold.
+const SCRIPT_RECORD: u32 = SCRIPT_LOST_AT + SCRIPT_LOST * PATH_CAPACITY;
 
 /// Grow memory until it covers `end`.
 ///
@@ -1889,6 +1901,7 @@ fn script_record() -> Option<u32> {
         write_byte(block + index, 0);
         index += 1;
     }
+    write_word(block, SCRIPT_MAGIC);
     current.scripts = block;
     Some(block)
 }
@@ -1910,11 +1923,11 @@ fn record_script(path: &[u8], at: u32, len: u32) {
         return;
     };
 
-    let count = read_word(block);
+    let count = read_word(block + 4);
     let mut slot = count;
     let mut index = 0u32;
     while index < count && index < SCRIPT_CAPACITY {
-        if path_is(block + 4 + index * SCRIPT_ENTRY, path) {
+        if path_is(block + 12 + index * SCRIPT_ENTRY, path) {
             slot = index;
             break;
         }
@@ -1924,12 +1937,11 @@ fn record_script(path: &[u8], at: u32, len: u32) {
     // image without it is different from an image with it, and only the line tells
     // a person so.
     if slot >= SCRIPT_CAPACITY {
-        state().dropped += 1;
-        say_dropped(path);
+        keep_lost(block, path);
         return;
     }
 
-    let entry = block + 4 + slot * SCRIPT_ENTRY;
+    let entry = block + 12 + slot * SCRIPT_ENTRY;
     write_word(entry, at);
     write_word(entry + 4, len);
     write_word(entry + 8, path.len() as u32);
@@ -1944,8 +1956,33 @@ fn record_script(path: &[u8], at: u32, len: u32) {
         index += 1;
     }
     if slot == count {
-        write_word(block, count + 1);
+        write_word(block + 4, count + 1);
     }
+}
+
+/// Remember a script the record could not hold: the count of them, the path of
+/// each one the record has room to name, and the line a person reads.
+///
+/// @param block where the record is in the heap
+/// @param path the path the record refused
+fn keep_lost(block: u32, path: &[u8]) {
+    let named = read_word(block + 8);
+    write_word(block + 8, named + 1);
+    if named < SCRIPT_LOST {
+        let entry = block + SCRIPT_LOST_AT + named * PATH_CAPACITY;
+        let mut index = 0u32;
+        while index < PATH_CAPACITY {
+            let byte = if (index as usize) < path.len() {
+                path[index as usize]
+            } else {
+                0
+            };
+            write_byte(entry + index, byte);
+            index += 1;
+        }
+    }
+    state().dropped += 1;
+    say_dropped(path);
 }
 
 /// Say that a script did not fit in the record, and which one.
@@ -2190,13 +2227,16 @@ fn check_image(length: u32) -> Result<ImageHeader, i32> {
             return Err(-7);
         }
         let block = IMAGE_STAGE + IMAGE_HEADER + dir_len + (scripts - crate::memory::HEAP_BASE);
-        let count = read_word(block);
-        if count > SCRIPT_CAPACITY {
+        if read_word(block) != SCRIPT_MAGIC {
+            return Err(-7);
+        }
+        let count = read_word(block + 4);
+        if count > SCRIPT_CAPACITY || read_word(block + 8) > SCRIPT_LOST {
             return Err(-7);
         }
         let mut index = 0u32;
         while index < count {
-            let entry = block + 4 + index * SCRIPT_ENTRY;
+            let entry = block + 12 + index * SCRIPT_ENTRY;
             let at = read_word(entry);
             let len = read_word(entry + 4);
             if read_word(entry + 8) + 1 > PATH_CAPACITY
@@ -2300,11 +2340,11 @@ fn write_scripts(header: &ImageHeader) -> u32 {
 
     let heap_at = IMAGE_STAGE + IMAGE_HEADER + header.dir_len;
     let block = heap_at + (header.scripts - crate::memory::HEAP_BASE);
-    let count = read_word(block);
+    let count = read_word(block + 4);
     let mut stuck = 0u32;
     let mut index = 0u32;
     while index < count && index < SCRIPT_CAPACITY {
-        let entry = block + 4 + index * SCRIPT_ENTRY;
+        let entry = block + 12 + index * SCRIPT_ENTRY;
         let at = read_word(entry);
         let len = read_word(entry + 4);
         let path_len = read_word(entry + 8);
@@ -2417,27 +2457,69 @@ fn decimal_at(at: usize, value: u32, message: &mut [u8]) -> usize {
     out
 }
 
-/// Say that an image was saved without scripts, and how many.
+/// Say what an image was saved without: how many scripts, then the path of each,
+/// so a person knows what to load again.
 ///
-/// @param dropped how many the session's record refused when it was taken
-fn say_short(dropped: u32) {
+/// @param header what `check_image` read
+fn say_missing(header: &ImageHeader) {
+    if header.dropped == 0 {
+        return;
+    }
+
     let mut message = [0u8; 64];
     let mut at = 0usize;
     for byte in *b"image was saved without " {
         push(&mut message, &mut at, byte);
     }
-    at = decimal_at(at, dropped, &mut message);
-    if dropped == 1 {
-        for byte in *b" script" {
+    at = decimal_at(at, header.dropped, &mut message);
+    if header.dropped == 1 {
+        for byte in *b" script\n" {
             push(&mut message, &mut at, byte);
         }
     } else {
-        for byte in *b" scripts" {
+        for byte in *b" scripts\n" {
             push(&mut message, &mut at, byte);
         }
     }
-    push(&mut message, &mut at, b'\n');
     write_cells(&message[..at]);
+
+    let block = IMAGE_STAGE + IMAGE_HEADER + header.dir_len + (header.scripts - crate::memory::HEAP_BASE);
+    let named = core::cmp::min(read_word(block + 8), SCRIPT_LOST);
+    let mut index = 0u32;
+    while index < named {
+        let entry = block + SCRIPT_LOST_AT + index * PATH_CAPACITY;
+        index += 1;
+
+        let mut line = [0u8; 96];
+        let mut at = 0usize;
+        for byte in *b"load again: " {
+            push(&mut line, &mut at, byte);
+        }
+        let mut byte = 0u32;
+        while byte + 1 < PATH_CAPACITY {
+            let next = read_byte(entry + byte);
+            if next == 0 {
+                break;
+            }
+            push(&mut line, &mut at, next);
+            byte += 1;
+        }
+        push(&mut line, &mut at, b'\n');
+        write_cells(&line[..at]);
+    }
+
+    if header.dropped > named {
+        let mut line = [0u8; 64];
+        let mut at = 0usize;
+        for byte in *b"and " {
+            push(&mut line, &mut at, byte);
+        }
+        at = decimal_at(at, header.dropped - named, &mut line);
+        for byte in *b" more, not named\n" {
+            push(&mut line, &mut at, byte);
+        }
+        write_cells(&line[..at]);
+    }
 }
 
 /// Say how many of an image's scripts the tree would not take.
@@ -2678,11 +2760,10 @@ fn restore_image(at: u32, length: u32) {
         say_stuck(stuck);
     }
     say_image(b"restored", shown, total as i32);
-    // An image that gave up a script at save time carries the count, so the person
-    // who restores it learns what is missing instead of finding out later.
-    if header.dropped > 0 {
-        say_short(header.dropped);
-    }
+    // An image that gave up a script at save time carries the count and the names,
+    // so the person who restores it learns what is missing instead of finding out
+    // later.
+    say_missing(&header);
 }
 
 /// @param at where the line starts in the input buffer

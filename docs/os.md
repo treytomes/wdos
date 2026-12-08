@@ -129,6 +129,23 @@ restores it learns what it was saved without: after `restored /home/short.img:
 2031 bytes` comes `image was saved without 2 scripts`. An image that gave up
 nothing says nothing.
 
+The record also names what it refused, so the restore says which scripts to load
+again:
+
+```
+> restore /short.img
+session started over
+restored /short.img: 2031 bytes
+image was saved without 2 scripts
+load again: /home/x5.lisp
+load again: /home/x6.lisp
+```
+
+The record starts with `SCR2`, so an image from a record of another layout is
+refused rather than read as this one. It names up to eight scripts and counts the
+rest; a session that lost more than eight ends the list with `and 2 more, not
+named`, so the count never hides behind the names.
+
 Two things travel as nothing. **The screen does not**, so an image restored into a
 window of another size is legal, and the machine that loads it keeps its own
 banner and scrollback. **A handle does not** either: an image carries what the

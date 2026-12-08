@@ -922,6 +922,56 @@ await check('an image that lost a script says so when it is restored', async () 
   );
 });
 
+await check('a restore names the scripts the image was saved without', async () => {
+  const first = makeRepl();
+  const paths = [1, 2, 3, 4, 5, 6].map((number) => `/home/n${String(number)}.lisp`);
+  for (const [index, path] of paths.entries()) {
+    const name = `n${String(index + 1)}`;
+    await typeLine(
+      first,
+      `(let ((fd (open "${path}" 15))) (write fd "(define (${name}) 1)") (close fd))`,
+    );
+  }
+  for (const path of paths) await typeLine(first, `(load "${path}")`);
+
+  const lostRows = rowsWith(first.text, 'script not recorded: ');
+  assert.ok(lostRows.length > 0, 'the record is full and the session lost a script');
+  const expected = lostRows.map((row) =>
+    `load again: ${(readRows(first.text)[row] ?? '').replace('script not recorded: ', '')}`,
+  );
+
+  await typeLine(first, 'save /home/names.img');
+  rowWith(first.text, 'saved /home/names.img');
+
+  // The names are in the image, so the machine that restores it can say which
+  // scripts to load again, not only how many are missing.
+  const image = saveImage(first.machine);
+  const bare = createRoot({ seed: false });
+  const handle = handleOf(bare.open('/names.img', OPEN.write | OPEN.create | OPEN.truncate));
+  assert.ok(handle >= 0, 'the bare tree takes the image');
+  bare.write(handle, image);
+  bare.close(handle);
+
+  const second = makeRepl(bare);
+  await typeLine(second, 'restore /names.img');
+  const restored = rowWith(second.text, 'restored /names.img');
+  const rows = readRows(second.text);
+  assert.equal(
+    rows[restored + 1],
+    `image was saved without ${String(expected.length)} scripts`,
+    'the count comes first',
+  );
+  assert.deepEqual(
+    rows.slice(restored + 2, restored + 2 + expected.length),
+    expected,
+    'and then a line for each script, in the order the session lost them',
+  );
+  assert.ok(
+    !(rows[restored + 2 + expected.length] ?? '').startsWith('load again: '),
+    'no script is named twice',
+  );
+});
+
 await check('a file that is not an image costs a line, not the session', async () => {
   const repl = makeRepl();
   await typeLine(repl, '(define kept 7)');

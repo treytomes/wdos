@@ -525,7 +525,11 @@ change.
       smaller than itself and look complete. The count travels in the image
       too (header word 12), so `restore` follows its own line with
       `image was saved without 2 scripts` and the machine that loads an image
-      learns what it lacks without having been there.
+      learns what it lacks without having been there. The record names the scripts
+      it refused (up to eight, after a `SCR2` word that tells its layout from the
+      first one), so the restore follows the count with `load again:
+      /home/x5.lisp` for each, and `and 2 more, not named` when a session lost
+      more than it can name.
 - [ ] A button or a menu for images on the page, so a person with a mouse can save
       and restore without typing the words.
 - [x] Plug the desktop host into the mount table at `/mnt/host`: the `fs_*`
