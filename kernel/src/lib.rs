@@ -1664,11 +1664,12 @@ fn append_line(length: u32) -> Option<u32> {
 /// Answer the source the prompt has in hand: the words `exit` and `reset` first,
 /// then the evaluator, which reads the source out of the input buffer.
 ///
-/// Two words answer before the session sees the line, and neither is one the
-/// prototype's machine knows: `exit` hands the console back to the shell, and
+/// Four words answer before the session sees the line, and none is one the
+/// prototype's machine knows: `exit` hands the console back to the shell,
 /// `reset` starts the session over, which is the only way back from a session
-/// whose tables are full short of reloading the page. A Lisp program never reads
-/// either as a symbol, because the prompt answers first.
+/// whose tables are full short of reloading the page, and `save <path>` and
+/// `restore <path>` carry the session out to a file and back. A Lisp program
+/// never reads any of them as symbols, because the prompt answers first.
 ///
 /// @param length how many bytes of the source the prompt has read
 /// @param retry whether this is the same source asked again after a wait
@@ -1710,6 +1711,19 @@ fn eval_source(length: u32, retry: bool) -> Option<i32> {
         return None;
     }
 
+    // An image can only be reached from the prompt: `save <path>` writes the
+    // session, `restore <path>` reads it back.
+    let line = crate::wdos_in() + first;
+    let end = crate::wdos_in() + last;
+    if let Some((at, path_len)) = after_word(line, end, b"save ") {
+        save_image(at, path_len);
+        return None;
+    }
+    if let Some((at, path_len)) = after_word(line, end, b"restore ") {
+        restore_image(at, path_len);
+        return None;
+    }
+
     Some(crate::eval::wdos_repl(size))
 }
 
@@ -1726,16 +1740,21 @@ const SESSION_RESET: &[u8] = b"session reset\n";
 /// The console keeps every row it has printed; only what the session knew goes.
 fn reset_session() {
     reset_heap();
+
+    // The line comes off the heap before anything the boot allocates, exactly as a
+    // boot does it: an image restored into a reset prompt expects the buffers
+    // where a fresh boot put them.
+    let Some(line) = heap_alloc(LINE_CAPACITY) else {
+        return;
+    };
+    state().line = line;
+
     if crate::eval::wdos_install_files() < 0 {
         print_failure();
     }
     boot_scripts();
 
-    let Some(line) = heap_alloc(LINE_CAPACITY) else {
-        return;
-    };
     let current = state();
-    current.line = line;
     current.waiting = false;
     current.wait_len = 0;
     // The heap was reset, so the source buffer it held is gone with it; the next
@@ -1977,6 +1996,239 @@ pub extern "C" fn wdos_image_load(length: i32) -> i32 {
     current.waiting = false;
     current.relaid = false;
     0
+}
+
+/// The open flags a file write needs, as `src/fs/status.js` reads them.
+const OPEN_WRITE: i32 = 2;
+const OPEN_CREATE: i32 = 4;
+const OPEN_TRUNCATE: i32 = 8;
+
+/// The syscall number of the file write: `write_file`, ABI 11.
+const SYSCALL_WRITE_FILE: i32 = 11;
+
+/// How many bytes of the staging area one `read` of an image asks for.
+const IMAGE_READ_ROOM: u32 = 4096;
+
+/// Add one byte to a message, without running past its end.
+///
+/// @param message the buffer to write into
+/// @param at how far it has got
+/// @param byte the byte to add
+fn push(message: &mut [u8], at: &mut usize, byte: u8) {
+    if *at < message.len() {
+        message[*at] = byte;
+        *at += 1;
+    }
+}
+
+/// Digits of a number, for a message a person reads.
+///
+/// @param at where in `message` to write them
+/// @param value the number
+/// @param message the buffer to write into
+/// @returns where they end
+fn decimal_at(at: usize, value: u32, message: &mut [u8]) -> usize {
+    let mut digits = [0u8; 10];
+    let mut count = 0usize;
+    let mut left = value;
+    loop {
+        digits[count] = b'0' + (left % 10) as u8;
+        count += 1;
+        left /= 10;
+        if left == 0 || count == digits.len() {
+            break;
+        }
+    }
+
+    let mut out = at;
+    while count > 0 {
+        count -= 1;
+        if out < message.len() {
+            message[out] = digits[count];
+            out += 1;
+        }
+    }
+    out
+}
+
+/// Say one line at the prompt about an image: `saved /home/s.img: 1312 bytes`,
+/// or `error: cannot save /home/s.img: -5`.
+///
+/// @param verb what it leads with
+/// @param before where the path is in the input buffer
+/// @param path_len how long the path is
+/// @param number bytes carried, or the status that stopped it
+fn say_image(verb: &[u8], before: u32, path_len: u32, number: i32) {
+    let mut message = [0u8; 192];
+    let mut at = 0usize;
+
+    let mut index = 0usize;
+    while index < verb.len() {
+        push(&mut message, &mut at, verb[index]);
+        index += 1;
+    }
+    push(&mut message, &mut at, b' ');
+
+    let mut index = 0u32;
+    while index < path_len {
+        push(&mut message, &mut at, read_byte(before + index));
+        index += 1;
+    }
+
+    push(&mut message, &mut at, b':');
+    push(&mut message, &mut at, b' ');
+    if number < 0 {
+        push(&mut message, &mut at, b'-');
+    }
+    let digits = if number < 0 {
+        number.unsigned_abs()
+    } else {
+        number as u32
+    };
+    at = decimal_at(at, digits, &mut message);
+    if number >= 0 {
+        for byte in *b" bytes" {
+            push(&mut message, &mut at, byte);
+        }
+    }
+    push(&mut message, &mut at, b'\n');
+
+    write_cells(&message[..at]);
+}
+
+/// Stage a path the prompt holds, with the terminator a syscall needs.
+///
+/// @param at where the path starts in the input buffer
+/// @param length how many bytes it is
+/// @param flags what to open it for
+/// @returns the handle, or a negative status
+fn open_prompt_path(at: u32, length: u32, flags: i32) -> i32 {
+    let mut staged = [0u8; PATH_CAPACITY as usize];
+    let mut index = 0usize;
+    while index < length as usize && index + 1 < staged.len() {
+        staged[index] = read_byte(at + index as u32);
+        index += 1;
+    }
+    staged[index] = 0;
+    ask(SYSCALL_OPEN, staged.as_ptr() as i32, flags, 0)
+}
+
+/// Whether a prompt word can name this path: the prompt stages it in the same
+/// buffer the shell's own commands use.
+///
+/// @param length how many bytes the path takes
+/// @returns whether it fits, with room for the terminator
+fn path_fits(length: u32) -> bool {
+    length as usize + 1 < PATH_CAPACITY as usize
+}
+
+/// `save <path>`: write the session's image to a file, and say what happened.
+///
+/// @param at where the path starts in the input buffer
+/// @param length how long it is
+fn save_image(at: u32, length: u32) {
+    if !path_fits(length) {
+        write_cells(b"error: path too long\n");
+        return;
+    }
+
+    let need = wdos_image_need();
+    if need < 0 {
+        say_image(b"error: cannot save", at, length, need);
+        return;
+    }
+    let written = wdos_image();
+    if written < 0 {
+        say_image(b"error: cannot save", at, length, written);
+        return;
+    }
+
+    let fd = open_prompt_path(at, length, OPEN_WRITE | OPEN_CREATE | OPEN_TRUNCATE);
+    if fd < 0 {
+        say_image(b"error: cannot save", at, length, fd);
+        return;
+    }
+    let wrote = ask4(SYSCALL_WRITE_FILE, fd, IMAGE_STAGE as i32, written, 0);
+    ask(SYSCALL_CLOSE, fd, 0, 0);
+    if wrote < 0 {
+        say_image(b"error: cannot save", at, length, wrote);
+        return;
+    }
+    say_image(b"saved", at, length, written);
+}
+
+/// `restore <path>`: read a session's image back from a file and carry on from
+/// where it left off.
+///
+/// @param at where the path starts in the input buffer
+/// @param length how long it is
+fn restore_image(at: u32, length: u32) {
+    if !path_fits(length) {
+        write_cells(b"error: path too long\n");
+        return;
+    }
+
+    let fd = open_prompt_path(at, length, OPEN_READ);
+    if fd < 0 {
+        say_image(b"error: cannot restore", at, length, fd);
+        return;
+    }
+
+    // Into the staging area a chunk at a time, up to the most an image can take:
+    // the header, the directory and the largest heap it could carry.
+    let limit = IMAGE_HEADER + crate::eval::IMAGE_DIR_CAPACITY as u32 + crate::memory::HEAP_LIMIT;
+    let mut total = 0u32;
+    loop {
+        if total >= limit {
+            break;
+        }
+        let room = core::cmp::min(IMAGE_READ_ROOM, limit - total);
+        if !grow_to(IMAGE_STAGE + total + room) {
+            ask(SYSCALL_CLOSE, fd, 0, 0);
+            say_image(b"error: cannot restore", at, length, -5);
+            return;
+        }
+        let count = ask4(SYSCALL_READ, fd, (IMAGE_STAGE + total) as i32, room as i32, 0);
+        if count <= 0 {
+            break;
+        }
+        total += count as u32;
+    }
+    ask(SYSCALL_CLOSE, fd, 0, 0);
+
+    let status = wdos_image_load(total as i32);
+    if status != 0 {
+        say_image(b"error: cannot restore", at, length, status);
+        return;
+    }
+    say_image(b"restored", at, length, total as i32);
+}
+
+/// @param at where the line starts in the input buffer
+/// @param end where it ends
+/// @param word what the line must start with
+/// @returns where the argument starts and how long it is, when the line starts
+///   with that word and has one
+fn after_word(at: u32, end: u32, word: &[u8]) -> Option<(u32, u32)> {
+    if end <= at + word.len() as u32 {
+        return None;
+    }
+    if !words_at(at, word) {
+        return None;
+    }
+
+    let mut start = at + word.len() as u32;
+    let mut last = end;
+    while start < last && read_byte(start) == b' ' {
+        start += 1;
+    }
+    while last > start && read_byte(last - 1) == b' ' {
+        last -= 1;
+    }
+    if start == last {
+        return None;
+    }
+    Some((start, last - start))
 }
 
 /// Print the words of the last failure as the prompt reports one: `error: …`.

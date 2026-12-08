@@ -109,7 +109,28 @@ opened.
 An image is loaded into a freshly booted prompt, never into a session that has
 been used: the boot's own allocations — the typed line's buffer, the reader's
 tables — are the addresses the image's bytes expect, which is what the fixed map
-buys. `src/os/image.js` is the host's side of both calls.
+buys. `reset` makes the same allocations in the same order, so its prompt is laid
+out like a freshly booted one and takes an image too. `src/os/image.js` is the
+host's side of both calls.
+
+The prompt answers two words of its own for this, beside `exit` and `reset`:
+
+```
+> (define (twice n) (* n 2))
+> save /home/session.img
+saved /home/session.img: 1312 bytes
+> reset
+session reset
+> restore /home/session.img
+restored /home/session.img: 1312 bytes
+> (twice 21)
+42
+```
+
+A path the words cannot stage, or a file that will not open, is one line of its
+own: `error: cannot restore /home/nope.img: -2`, with the status the syscall
+answered. Neither word is a Lisp symbol, because the prompt answers first, and a
+line inside a form is not one of them either.
 
 The heap is a bump allocator. Nothing is freed, and only a boot or an image reload
 empties it. An allocation that will not fit grows memory a page at a time, and one

@@ -498,8 +498,15 @@ change.
       a program had open is not open in the machine that loads it. `src/os/image.js`
       is the host's side, and `tools/paces-lisp.mjs` saves a session, loads it into
       a fresh machine, and calls what the saved one defined.
+- [x] Reached from the prompt: `save <path>` writes the session's image to a file
+      the machine can see and `restore <path>` reads it back, as one line each
+      (`saved /home/session.img: 1312 bytes`, `error: cannot restore …: -2`).
+      `reset` now allocates the typed line before anything the boot allocates, so
+      its prompt has the layout a freshly booted one has and an image loads into
+      it; the pace saves, resets, restores and calls the definition the file
+      carried.
 - [ ] The VFS half of an image, so a restored session finds the scripts that
-      defined its programs, and a way to reach it from the prompt or the page.
+      defined its programs, and a button or a menu for it on the page.
 - [x] Plug the desktop host into the mount table at `/mnt/host`: the `fs_*`
       bridge in `src/os/native.js`, whole-file and async, behind
       `src/fs/providers/host.js`, mounted by `createRoot({ host })` only when the

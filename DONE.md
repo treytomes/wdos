@@ -526,6 +526,17 @@ refuses to be taken at all (`-8`). `src/os/image.js` is the host's side;
 `tools/paces-lisp.mjs` saves a session, loads it into a fresh machine, and calls
 what the saved one defined, with the directory it had left the session in.
 
+The prompt reaches it two words at a time: `save /home/session.img` writes the
+session to a file the machine can see and says how much it wrote, and
+`restore /home/session.img` reads it back and says how much it read. A missing
+file is one line, `error: cannot restore /home/nope.img: -2`, not a halt. Taking
+the prompt words made a real fault show: `reset` allocated its typed line after
+the boot scripts instead of before, so a reset prompt's heap was not laid out like
+a freshly booted one and an image loaded into it read a definition of the wrong
+shape. `reset` now allocates the line first, exactly as a boot does, and a pace
+saves, resets, restores across the reset and calls the definition the file
+carried.
+
 The prompt polls. Neither evaluator can suspend inside a form, so the retry is
 the line: the file primitives log the calls the line made — number, arguments,
 answer, and the bytes a `read` or `scan` delivered, since those two move an

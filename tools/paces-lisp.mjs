@@ -739,6 +739,48 @@ await check('an image this kernel cannot use is refused, not loaded', async () =
   assert.equal(readRows(clean.text)[typed + 1], '5', 'and a fresh prompt still evaluates');
 });
 
+await check('save and restore at the prompt carry the session through a file', async () => {
+  const repl = makeRepl();
+  await typeLine(repl, '(define (twice n) (* n 2))');
+  await typeLine(repl, 'save /home/session.img');
+
+  const saved = rowWith(repl.text, 'saved /home/session.img');
+  assert.match(
+    readRows(repl.text)[saved] ?? '',
+    /^saved \/home\/session\.img: \d+ bytes$/u,
+    'the prompt says what it wrote, and how much',
+  );
+
+  await typeLine(repl, '(ls "/home")');
+  assert.equal(readRows(repl.text).includes('session.img'), true, 'the file is in /home, listed by its own name');
+
+  // A reset throws the session away, which is what the file is for.
+  await typeLine(repl, 'reset');
+  await typeLine(repl, '(twice 21)');
+  const gone = rowWith(repl.text, `${LINE}(twice 21)`);
+  assert.match(readRows(repl.text)[gone + 1] ?? '', /^error:/u, 'the reset session forgot the definition');
+
+  await typeLine(repl, 'restore /home/session.img');
+  const restored = rowWith(repl.text, 'restored /home/session.img');
+  assert.match(
+    readRows(repl.text)[restored] ?? '',
+    /^restored \/home\/session\.img: \d+ bytes$/u,
+    'and the file put it back',
+  );
+
+  await typeLine(repl, '(twice 9)');
+  const call = rowWith(repl.text, `${LINE}(twice 9)`);
+  assert.equal(readRows(repl.text)[call + 1], '18', 'the definition is the one the file carried');
+});
+
+await check('restore says what stopped it when the file is not there', async () => {
+  const repl = makeRepl();
+  await typeLine(repl, 'restore /home/nope.img');
+
+  const row = rowWith(repl.text, 'error: cannot restore');
+  assert.equal(readRows(repl.text)[row], 'error: cannot restore /home/nope.img: -2');
+});
+
 /* ------------------------------------------------------------------- files */
 
 group('lisp files');
