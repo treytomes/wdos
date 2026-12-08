@@ -74,9 +74,13 @@ function parentOf(path) {
  * counted so a check can prove that `scan` lists once per handle or that a
  * staged write reaches the disk on `close` and not before.
  *
+ * `others` is the third kind the Rust bridge sends — a device, a socket, a fifo —
+ * which this provider must refuse rather than read as a file.
+ *
  * @returns {{
  *   files: Map<string, Uint8Array>,
  *   dirs: Set<string>,
+ *   others: Set<string>,
  *   calls: { name: string, path: string }[],
  *   stat: (path: string) => Promise<{ name: string, kind: string, size: number, readonly: boolean }>,
  *   list: (path: string) => Promise<{ name: string, kind: string }[]>,
@@ -91,6 +95,8 @@ function fakeHost() {
   const files = new Map();
   /** @type {Set<string>} */
   const dirs = new Set(['']);
+  /** @type {Set<string>} */
+  const others = new Set();
   /** @type {{ name: string, path: string }[]} */
   const calls = [];
 
@@ -112,6 +118,7 @@ function fakeHost() {
   return {
     files,
     dirs,
+    others,
     calls,
     async stat(path) {
       record('stat', path);
@@ -121,6 +128,9 @@ function fakeHost() {
       }
       if (dirs.has(path)) {
         return { name: path === '' ? '/' : (path.split('/').pop() ?? path), kind: 'dir', size: 0, readonly: false };
+      }
+      if (others.has(path)) {
+        return { name: path.split('/').pop() ?? path, kind: 'other', size: 0, readonly: false };
       }
       throw missing(path);
     },
@@ -138,10 +148,10 @@ function fakeHost() {
         if (parentOf(key) !== path) continue;
         names.add(key.slice(path === '' ? 0 : path.length + 1));
       }
-      return [...names].map((name) => ({
-        name,
-        kind: files.has(path === '' ? name : `${path}/${name}`) ? 'file' : 'dir',
-      }));
+      return [...names].map((name) => {
+        const full = path === '' ? name : `${path}/${name}`;
+        return { name, kind: files.has(full) ? 'file' : others.has(full) ? 'other' : 'dir' };
+      });
     },
     async read(path) {
       record('read', path);
@@ -295,6 +305,61 @@ await check('the host answers the same errnos a memory mount does', async () => 
   const directory = await vfs.open('/mnt/host/made', OPEN.read);
   const buffer = new Uint8Array(4);
   assert.equal(await vfs.read(/** @type {number} */ (directory), buffer), STATUS.isDirectory, '-4: a directory reads as one');
+});
+
+await check('a create under a missing parent fails at open, as it does on memory', async () => {
+  const { vfs, host } = mountOf();
+
+  assert.equal(
+    await vfs.open('/mnt/host/gone/new.txt', OPEN.write | OPEN.create),
+    STATUS.notFound,
+    '-2: the parent is not there, and the handle is refused rather than handed out',
+  );
+  assert.equal(
+    host.calls.filter((call) => call.name === 'write').length,
+    0,
+    'so no write was staged, and nothing reaches the host',
+  );
+
+  host.dirs.add('there');
+  const made = await vfs.open('/mnt/host/there/new.txt', OPEN.write | OPEN.create);
+  assert.ok(made >= 0, 'a parent that is there takes the create');
+  await vfs.write(/** @type {number} */ (made), bytes('new'));
+  assert.equal(host.files.has('there/new.txt'), false, 'still nothing on the host until close');
+  assert.equal(await vfs.close(/** @type {number} */ (made)), STATUS.ok, 'and close commits it');
+  assert.equal(text(host.files.get('there/new.txt') ?? new Uint8Array(0)), 'new');
+
+  const memory = createRoot();
+  assert.equal(
+    await memory.open('/nope/new.txt', OPEN.write | OPEN.create),
+    STATUS.notFound,
+    'which is the answer the memory mount gives for the same path',
+  );
+});
+
+await check('the kinds the bridge sends are the only ones it knows', async () => {
+  const { vfs, host } = mountOf();
+  host.files.set('a.txt', bytes('a'));
+  host.dirs.add('sub');
+  host.others.add('socket');
+
+  assert.ok((await vfs.open('/mnt/host/a.txt', OPEN.read)) >= 0, "'file' opens as a file");
+  assert.ok((await vfs.open('/mnt/host/sub', OPEN.read)) >= 0, "'dir' opens as a directory");
+  assert.equal(await vfs.open('/mnt/host/socket', OPEN.read), STATUS.invalid, "'other' is a device, not a file: -7");
+
+  const wording = new HostProvider({
+    stat: async () => ({ kind: 'directory' }),
+    list: async () => [],
+    read: async () => new Uint8Array(0),
+    write: async () => {},
+    mkdir: async () => {},
+    remove: async () => {},
+  });
+  assert.equal(
+    await wording.open('/x', OPEN.read),
+    STATUS.invalid,
+    "and a word the bridge never sends is refused rather than read as a file",
+  );
 });
 
 await check("a failure's words become the status the ABI speaks", () => {

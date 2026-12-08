@@ -261,13 +261,21 @@ directory`, `Permission denied`, `Directory not empty` — and answers `-2`, `-4
 or `-7`. Anything it does not know is `-7` too: an argument the store refused is
 the only safe reading of failure words nobody recognises.
 
-Two calls are stricter than the bridge, so a program cannot tell the mounts
-apart: `mkdir` refuses a name that is already there, which the desktop's
-`create_dir_all` calls success, and it requires the parent to exist, which
-`create_dir_all` would have made; a `remove` of a directory that still holds
-entries is `-7`, as it is on the memory mount. `tools/paces-host.mjs` drives the
-real provider against a tree in memory that throws the desktop's words, so no
-check needs Tauri.
+Three calls are stricter than the bridge, so a program cannot tell the mounts
+apart. A create asks for the parent before it hands out a handle, so a path under
+a directory that is not there is `-2` at `open`, as the memory mount answers,
+instead of a handle whose `close` fails; that is the one extra round trip a
+create costs. `mkdir` refuses a name that is already there, which the desktop's
+`create_dir_all` calls success, and needs the parent to exist, which
+`create_dir_all` would have made. And a `remove` of a directory that still holds
+entries is `-7`, as it is on the memory mount.
+
+The kinds are the bridge's own three words and no others: `'file'` and `'dir'`
+open, and `'other'` — a device, a socket, a fifo — is `-7`, which is also the
+answer to any word the bridge has not sent before, so a changed vocabulary is a
+refusal rather than a file. `tools/paces-host.mjs` drives the real provider
+against a tree in memory that throws the desktop's words and sends its kinds, so
+no check needs Tauri.
 
 ## The ABI: version 6, polled
 

@@ -28,9 +28,14 @@ import { OPEN, SEEK, STATUS } from '../status.js';
  * The calls a host bridge answers, each a promise, each path relative to the
  * scoped host root.
  *
+ * `kind` is one of the three strings `src-tauri/src/lib.rs` sends — `'file'`,
+ * `'dir'` and `'other'` — and this provider compares against those words and no
+ * others, so a bridge that starts saying something else is refused rather than
+ * read as a file.
+ *
  * @typedef {object} HostBridge
- * @property {(path: string) => Promise<{ name?: string, kind?: string, size?: number, readonly?: boolean }>} stat
- * @property {(path: string) => Promise<{ name: string, kind?: string }[]>} list
+ * @property {(path: string) => Promise<{ name?: string, kind: string, size?: number, readonly?: boolean }>} stat
+ * @property {(path: string) => Promise<{ name: string, kind: string }[]>} list
  * @property {(path: string) => Promise<Uint8Array>} read
  * @property {(path: string, bytes: Uint8Array) => Promise<void>} write
  * @property {(path: string) => Promise<void>} mkdir
@@ -166,6 +171,22 @@ export class HostProvider {
   }
 
   /**
+   * Whether a path's parent is a directory, which a create and a `mkdir` both
+   * need before they make anything.
+   *
+   * @param {string} target the path whose parent is in question
+   * @returns {Promise<number>} {@link STATUS.ok}, or the status to answer
+   */
+  async #parentStatus(target) {
+    try {
+      const above = await this.#bridge.stat(parentOf(target));
+      return above.kind === 'dir' ? STATUS.ok : STATUS.notFound;
+    } catch (error) {
+      return hostStatus(error);
+    }
+  }
+
+  /**
    * Open a path: a file, a directory, or the root of the mount.
    *
    * The whole file is read here, because the bridge has no offset to read from;
@@ -201,6 +222,14 @@ export class HostProvider {
     } catch (error) {
       const status = hostStatus(error);
       if (status !== STATUS.notFound || !writing || (flags & OPEN.create) === 0) return status;
+
+      // A create needs a parent that is there, and says so here rather than at
+      // `close`: the desktop refuses the write with the same words, but a program
+      // holding a handle it cannot commit has been told the wrong thing. This is
+      // the one extra round trip a create costs.
+      const parent = await this.#parentStatus(target);
+      if (parent !== STATUS.ok) return parent;
+
       return this.#handle({
         path: target,
         kind: 'file',
@@ -212,7 +241,7 @@ export class HostProvider {
       });
     }
 
-    if (stat.kind === 'dir' || stat.kind === 'directory') {
+    if (stat.kind === 'dir') {
       if (writing) return STATUS.isDirectory;
       return this.#handle({
         path: target,
@@ -224,7 +253,10 @@ export class HostProvider {
         names: null,
       });
     }
-    if (stat.kind !== undefined && stat.kind !== 'file') return STATUS.invalid;
+
+    // `'other'` — a device, a socket, a fifo — is not a file this provider can
+    // read or write, and a kind it does not know is not one either.
+    if (stat.kind !== 'file') return STATUS.invalid;
     if (writing && stat.readonly === true) return STATUS.invalid;
 
     let data = EMPTY;
@@ -393,15 +425,8 @@ export class HostProvider {
       if (status !== STATUS.notFound) return status;
     }
 
-    const parent = parentOf(target);
-    try {
-      const above = await this.#bridge.stat(parent);
-      if (above.kind !== undefined && above.kind !== 'dir' && above.kind !== 'directory') {
-        return STATUS.notFound;
-      }
-    } catch (error) {
-      return hostStatus(error);
-    }
+    const parent = await this.#parentStatus(target);
+    if (parent !== STATUS.ok) return parent;
 
     try {
       await this.#bridge.mkdir(target);
