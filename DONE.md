@@ -374,11 +374,10 @@ it, leaving the handle open for the attempt that asks again. Both paces now
 had.
 
 The shell screen ran its own `cd`, `dir` and `cat` once, so a wait there printed
-`cannot cd: -1` and left the handle open. It replays now, the way the prompt does:
-`read_command` keeps the typed line when a file call is still out, `cd` and `dir`
-stop at the wait with the handle open, `cat` is a command the shell did not have
-at all, and `write_cells` is a logged call — so the names a `dir` printed before
-the wait are answered from the log instead of being printed again.
+`cannot cd: -1` and left the handle open. It waits now, the way the prompt does:
+`read_command` keeps the typed line when a file call is still out, the commands
+stop at the wait with the handle open, and `cat` is a command the shell did not
+have at all.
 
 That last part needed a fix in the host. A `read` or a `scan` delivered its bytes
 when the provider's promise settled, and a kernel rebuilds its buffer when it runs
@@ -388,6 +387,21 @@ takes the answer (`Host#_join`'s `deliver`), which is where the ABI always said
 they would be. Two paces run the shell screen against the OPFS mount — one
 straight from `boot()`, one reached with `exit` from the prompt as the page
 reaches it — and both count that a name and a file's text appear exactly once.
+
+A `dir` or a `cat` is a loop, though, and a loop is exactly what the line log
+cannot hold: replaying one spends an entry per name and a run of bytes per chunk,
+so a listing stopped at about thirty names and a file at 32 KiB, with an
+`(errno pending)` from then on. They carry on instead of replaying. The kernel
+keeps the command it was in the middle of in its state — which command, the handle
+it opened, and the next name to ask the directory for — and the next attempt
+resumes there: `dir` scans the name it was waiting for, and `cat` reads the bytes
+that come next, because the handle's offset has already moved past the chunks it
+printed. `write_cells` is a direct call for the same reason, and the `scan` and
+`read` buffers are one heap buffer rather than a frame's array: a call's identity
+includes the buffer's address, and a resumed command reaches its next call from a
+different frame. `cd` keeps the replay, being three calls. One pace lists eighty
+names and prints 35 KB over the OPFS mount, asserting the last name, the last line
+and the prompt, so both bounds are crossed rather than approached.
 
 The session's tables moved above the map. The arena, the value table, the frames
 and the bindings used to be `static` arrays in the data segment, so growing the

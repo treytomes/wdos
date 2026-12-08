@@ -438,14 +438,16 @@ change.
       retry that finds it settled — not the generic queue. [docs/fs.md](docs/fs.md)
       settles the shape and `tools/paces-os.mjs` proves it over a fake async
       provider.
-- [x] The shell screen polls too. Its commands are typed lines like the prompt's,
-      so `read_command` stops a line at a `-1` and runs it again from the log;
-      `cd`, `dir` and `cat` stop at the wait with the handle still open, `cat`
-      being new to the shell, and `write_cells` is a logged call so a listing
-      printed before a wait is not printed twice. The host now delivers a `read`
-      or `scan` answer's bytes into the call that takes the answer, which is what
-      made `dir` over OPFS print eight NULs instead of `note.txt`.
-      `tools/paces-os.mjs` runs all three against an OPFS mount.
+- [x] The shell screen polls too. `read_command` stops a line at a `-1`, `cd`
+      replays from the log, and `dir` and `cat` — `cat` being new to the shell —
+      keep the handle they opened and the name or the offset they reached in the
+      kernel's state and carry on from there. A listing of any length and a file
+      of any size therefore stay inside the ABI's patience instead of the log's
+      64 calls and 32 KiB, which a replayed listing hit at about thirty names.
+      Their console writes are direct, and the host delivers a `read` or `scan`
+      answer's bytes into the call that takes the answer, which is what made `dir`
+      over OPFS print eight NULs instead of `note.txt`. One `tools/paces-os.mjs`
+      pace lists eighty names and prints 35 KB over an OPFS mount.
 - [x] The prompt polls both evaluators. A synchronous evaluator cannot wait
       inside a form, so the unit of retry is the line: the file primitives log
       the calls it made and a line that stops on `-1` is evaluated again,

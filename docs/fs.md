@@ -295,7 +295,9 @@ or a console write happen exactly once however many attempts the line takes.
 - Limits keep the log bounded: 64 calls and 32 KiB of `read` and `scan` bytes.
   A line that outgrows either stops replaying, and from then on a `-1` is
   answered to the program as `(errno pending)` rather than stopping the line. A
-  line too big to run again must not be.
+  line too big to run again must not be. The shell's own `dir` and `cat` are not
+  lines: they carry on from where they stopped, so the bounds are a program's,
+  not a command's.
 - The wait is not a Lisp condition. It unwinds as `PendingCall`, a plain `Error`
   in the JS port and `ERR_WAIT` in the kernel, so `guard` — which catches
   `LispError` alone — cannot swallow it.
@@ -306,12 +308,19 @@ or a console write happen exactly once however many attempts the line takes.
   JS bridge gets this for free because every call goes through the log; the
   kernel's `load` and `cd` call `file_now`, which returns `ERR_WAIT` the moment a
   call is still out, and its failure paths leave the handle to the replay.
-  The kernel's *shell* screen replays its command the same way: `read_command`
-  keeps the typed line when a call is still out and runs it again from the log,
-  and its `cd`, `dir` and `cat` stop at the wait with the handle still open. Its
-  console writes go through the log too — `write_cells` is a logged call — so the
-  names a `dir` printed before the wait do not appear a second time when the
-  command runs again.
+  The kernel's *shell* screen meets the same waits and answers them two ways,
+  because it can. `cd` is three calls — open, list, close — so it replays from the
+  log like a prompt line: `read_command` keeps the typed line and runs it again.
+  `dir` and `cat` are loops with no fixed size, and a loop is what the log's bounds
+  forbid, so they carry on instead of replaying: the kernel keeps the command it
+  was in the middle of, the handle it opened and the name it is waiting for in its
+  own state, and the attempt that asks again resumes there. `dir` scans the name
+  that has not arrived and `cat` reads the bytes that come next — the handle's
+  offset has already moved past the chunks it printed — so a hundred names or a
+  megabyte of bytes is one call at a time and never touches the log. Their console
+  writes are direct rather than logged for the same reason: nothing in a `dir` or
+  a `cat` prints between two calls of a line that runs again, so nothing needs
+  answering from the log.
 - The bytes belong to the attempt that takes the answer, not the one that started
   the work. A kernel rebuilds its buffer when it runs a line again, so the host
   puts a `read` or a `scan` answer's bytes back into the call that picks the
@@ -321,9 +330,10 @@ or a console write happen exactly once however many attempts the line takes.
   left.
 
 The cost is explicit: file effects are exactly once, Lisp-level effects before a
-wait can run again (there is no per-form memoisation), and a line that spends
-more than 64 calls on a slow mount gets an errno instead of a wait. This is why
-the prompt's unit of work is a line and not a file: the prompt is what retries.
+wait can run again (there is no per-form memoisation), and a program at the prompt
+that spends more than 64 calls on a slow mount gets an errno instead of a wait.
+This is why the prompt's unit of work is a line and not a file: the prompt is what
+retries.
 
 Polling is the whole trade. The alternative — moving the machine into a worker
 and giving the kernel real blocking `read` on a sync access handle — is faster

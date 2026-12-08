@@ -771,6 +771,141 @@ await check('the shell screen cd, dir and cat wait for the store', async () => {
   assert.ok(await waitFor('cannot cd: -3'), 'a file is not a directory');
 });
 
+/**
+ * The OPFS mount answering every call a turn late, the way the worker bridge does.
+ *
+ * The fake store caches a directory's names on the handle it opened, so its `scan`
+ * answers at once after the first one and a listing runs through the line log
+ * without ever waiting. One turn per call is the shape a long `dir` or a big `cat`
+ * has on a mount where every name and every chunk is a round trip.
+ */
+class OneTurnOpfs extends OpfsProvider {
+  /** @param {string} path @param {number} [flags] @returns {Promise<number>} the fd, a turn later */
+  open(path, flags) {
+    return Promise.resolve().then(() => super.open(path, flags));
+  }
+
+  /** @param {number} handle @returns {Promise<number>} the status, a turn later */
+  close(handle) {
+    return Promise.resolve().then(() => super.close(handle));
+  }
+
+  /** @param {number} handle @param {Uint8Array} buffer @returns {Promise<number>} bytes read */
+  read(handle, buffer) {
+    return Promise.resolve().then(() => super.read(handle, buffer));
+  }
+
+  /** @param {number} handle @param {Uint8Array} bytes @returns {Promise<number>} bytes written */
+  write(handle, bytes) {
+    return Promise.resolve().then(() => super.write(handle, bytes));
+  }
+
+  /**
+   * @param {number} handle @param {number} index @param {Uint8Array} buffer
+   * @returns {Promise<number>} the name's length, a turn later
+   */
+  scan(handle, index, buffer) {
+    return Promise.resolve().then(() => super.scan(handle, index, buffer));
+  }
+
+  /** @param {string} path @returns {Promise<number>} the status, a turn later */
+  remove(path) {
+    return Promise.resolve().then(() => super.remove(path));
+  }
+}
+
+await check('a long dir and a big cat over the store are not cut short', async () => {
+  const clock = { at: 0 };
+  const input = makeInputConsole();
+  const root = store();
+  const many = await root.getDirectoryHandle('many', { create: true });
+
+  // Past the line log both ways: eighty names where a replayed listing stops at
+  // about thirty, and a file of 35 KB where the log keeps 32 KiB of answers.
+  const text = Array.from(
+    { length: 3500 },
+    (unused, index) => `line ${String(index).padStart(4, '0')}`,
+  ).join('\n');
+  addFile(many, 'blob.txt').data = new TextEncoder().encode(`${text}\n`);
+  for (let index = 0; index < 80; index += 1) {
+    addFile(many, `name-${String(index).padStart(2, '0')}.txt`);
+  }
+
+  /** @type {Machine | null} */
+  let machine = null;
+  const vfs = createRoot({
+    home: new OneTurnOpfs({ root }),
+    sink: (bytes) => machine?.host.printCells(bytes) ?? bytes.length,
+  });
+  machine = bootCompiled(input, clock, vfs);
+
+  /**
+   * Type one line at the shell's prompt and let the machine take it.
+   *
+   * @param {string} line the text to type
+   * @returns {Promise<void>} resolves after the tick that saw the line
+   */
+  const type = async (line) => {
+    machine.tick();
+    for (const key of line) input.keyboard.key(key);
+    input.keyboard.key('Enter');
+    await Promise.resolve();
+    machine.tick();
+  };
+
+  /**
+   * @param {string} wanted a row's exact text, trailing blanks trimmed
+   * @returns {boolean} whether any row holds it
+   */
+  const shows = (wanted) => {
+    for (let row = 0; row < input.text.rows; row += 1) {
+      if (readRow(input.text, row) === wanted) return true;
+    }
+    return false;
+  };
+
+  /**
+   * @param {string} value text to look for
+   * @returns {number} how many rows hold it
+   */
+  const count = (value) => {
+    let total = 0;
+    for (let row = 0; row < input.text.rows; row += 1) {
+      if (readRow(input.text, row).includes(value)) total += 1;
+    }
+    return total;
+  };
+
+  /**
+   * Let the machine run, one answer from the store per tick, until a row appears.
+   *
+   * @param {string} wanted the row to wait for
+   * @param {number} ticks how many ticks to allow
+   * @returns {Promise<boolean>} whether it appeared
+   */
+  const until = async (wanted, ticks) => {
+    for (let index = 0; index < ticks; index += 1) {
+      if (shows(wanted)) return true;
+      await settle();
+      machine.tick();
+    }
+    return shows(wanted);
+  };
+
+  await type('cd /home/many');
+  assert.ok(await until('/home/many>', 40), 'cd moves the shell into the larger directory');
+
+  await type('dir');
+  assert.ok(await until('name-79.txt', 600), 'dir lists names past the 64 calls a replay keeps');
+  assert.ok(await until('/home/many>', 40), 'and the prompt comes back after the last name');
+  assert.equal(count('cannot'), 0, 'no scan was answered with an errno in place of a wait');
+
+  await type('cat blob.txt');
+  assert.ok(await until('line 3499', 1200), 'cat prints past the 32 KiB a replay keeps');
+  assert.ok(await until('/home/many>', 60), 'and the prompt comes back after the last chunk');
+  assert.equal(count('cannot'), 0, 'no read was answered with an errno in place of a wait');
+});
+
 await check('the shell screen reached from the prompt waits the same way', async () => {
   const clock = { at: 0 };
   const input = makeInputConsole();

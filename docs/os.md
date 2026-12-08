@@ -343,8 +343,11 @@ half-way, so the prompt stops the line and runs it again. In the crate a `-1`
 logs the call and unwinds `Machine::step` with `ERR_WAIT`, which only
 `lisp_tick` catches; it rewinds the log and replays the line, so `guard` in the
 program sees nothing. The log is 64 calls and 32 KiB of delivered bytes, past
-which the line runs on with `(errno pending)`; the wasm build's sha and the pace
-that reads `/home` through this path are in [fs.md](fs.md).
+which the line runs on with `(errno pending)`. The shell's own `dir` and `cat` are
+loops rather than forms, so they do not replay: they keep the handle and the place
+they reached in the kernel's state and carry on from there, which is what makes a
+long listing or a big file safe on a mount that answers late. The wasm build's sha
+and the paces that read `/home` through this path are in [fs.md](fs.md).
 
 `public/app.js` boots the deployed console with this module:
 `loadWasmKernel(bytes, { entry: 'lisp' })` instantiates it, answers a `boot_lisp`
