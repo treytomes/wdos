@@ -37,7 +37,9 @@ The VFS is a table of mounts, each a normalized absolute path and a provider:
 ```
   /         root         the seeded system tree, in memory
   /dev      devices      synthetic; enumerated from the provider
+  /dev/net  net          a URL is a path; the desktop's `http_request`
   /home     opfs         its own tree; the provider when a browser passes one
+  /mnt/host host         the desktop's own disk, through its `fs_*` bridge
   /tmp      tmpfs        memory, discarded on reload
 ```
 
@@ -276,6 +278,41 @@ answer to any word the bridge has not sent before, so a changed vocabulary is a
 refusal rather than a file. `tools/paces-host.mjs` drives the real provider
 against a tree in memory that throws the desktop's words and sends its kinds, so
 no check needs Tauri.
+
+## The net device: `/dev/net`
+
+The ABI takes a path, not a URL, so the path is the URL. The first component is
+the host and the rest is the request path: `/dev/net/example.com/docs/index.html`
+reads `https://example.com/docs/index.html`, and `/dev/net/example.com` reads
+`https://example.com/`. A `?` in the path is a query, because the path is
+appended to the URL as it stands. `(cat "/dev/net/example.com/docs/index.html")`
+is therefore the whole of the API: a program that can read a file can read a
+page.
+
+`src/fs/providers/net.js` takes one request as a promise — the page hands it
+`native.httpRequest`, which is `http_request` in the desktop shell — so a pace
+drives the real provider against a transport in memory and nothing here knows
+Tauri, `fetch` or a global. A browser is not given the device in `fetch`'s place:
+CORS would answer a program's read with a status it cannot see behind, so the
+browser simply has no `/dev/net`.
+
+The bridge answers a body and no offsets, so the whole body is read at `open` and
+the handle serves it from there; a body over the device's `limit` (4 MiB) is `-5`
+rather than a session that grows until it dies. `open` is the only call that
+crosses the network, so the ABI's pending convention does its work once: the
+kernel is told `-1`, and the retry finds the handle.
+
+A response's status is the file's status: 2xx is the body, 404 and 410 are `-2`
+because the name is not there, and anything else — including a request that could
+not connect at all — is `-7`. Writing, `mkdir` and `remove` are `-7`, and so is a
+path that climbs (`..`) or that has an empty component: a program names a URL the
+way a person writes one, not a path that happens to parse.
+
+There is nothing to list. `/dev/net` is a directory with no entries, because a
+host is a URL a program already knows rather than a name the device could hand
+back; `dir /dev/net` says so instead of pretending a tree is there. `/dev`'s
+provider does list `net` — the wiring that mounts the device asks it to — so a
+`dir /dev` shows the mount beside the console it also cannot read.
 
 ## The ABI: version 6, polled
 

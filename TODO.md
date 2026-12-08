@@ -487,9 +487,14 @@ change.
       `src/fs/providers/host.js`, mounted by `createRoot({ host })` only when the
       page is inside Tauri. `tools/paces-host.mjs` drives the real provider
       against a tree in memory, so no check needs Tauri.
-- [ ] The other host providers: `http_request` as a `/dev/net` device, a
-      `/dev/db` over whatever store the host offers, and in the browser
-      `showDirectoryPicker` as a mount of a directory the user picks.
+- [x] `http_request` as a device at `/dev/net`: a URL is a path, the body is the
+      file, and `src/fs/providers/net.js` takes the request as one promise.
+      `tools/paces-net.mjs` drives the real provider against a fake transport, so
+      no check needs Tauri or a network.
+- [ ] The other host providers: a `/dev/db` over whatever store the host offers,
+      and in the browser `showDirectoryPicker` as a mount of a directory the user
+      picks. A browser does not get `/dev/net` from its own `fetch`: CORS would
+      hide the status a program is meant to read.
 
 ---
 

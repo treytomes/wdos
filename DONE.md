@@ -382,6 +382,24 @@ none of which needs Tauri — including one that opens, reads and closes a host
 file through a machine's own syscalls, waiting out the `-1` the open answers
 with and taking the read from the bytes that open brought in.
 
+The network is a device too. `src/fs/providers/net.js` mounts at `/dev/net` and
+makes the path the URL — the first component is the host, the rest is the request
+path, so `(cat "/dev/net/example.com/docs/index.html")` reads
+`https://example.com/docs/index.html` — and takes `native.httpRequest` as one
+promise, which is `http_request` in the desktop shell. The body of one request is
+the file: it is fetched at `open` and served from the handle, so open is the only
+call that crosses the network and the kernel's pending answer does its work once.
+A response's status is the file's status — 2xx the body, 404 and 410 `-2`,
+everything else including a refused connection `-7` — and writing, `mkdir`,
+`remove` and a climbing path are `-7`. There is nothing to list under `/dev/net`,
+because a host is a URL and not a name, but `/dev`'s provider lists `net` so the
+mount shows up beside the console. A browser is not offered its own `fetch` in
+its place: CORS would hide the status a program is meant to read. Seven checks in
+`tools/paces-net.mjs` run the real provider against a transport in memory — the
+URL a path builds, a body read in pieces and seeks, 404/410/500/refused, the
+read-only refusals, the size limit, and a machine reading a URL through its own
+syscalls with one `-1` and no second request.
+
 The prompt polls. Neither evaluator can suspend inside a form, so the retry is
 the line: the file primitives log the calls the line made — number, arguments,
 answer, and the bytes a `read` or `scan` delivered, since those two move an

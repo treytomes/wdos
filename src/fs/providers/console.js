@@ -1,7 +1,7 @@
 /**
  * The `/dev` provider: the devices that have no storage behind them.
  *
- * Two entries, and nothing else. `console` is the machine's console — a byte
+ * Three entries, and nothing else. `console` is the machine's console — a byte
  * written to it is a cell printed at the caret, which is what makes Lisp output
  * and a file's bytes the same thing: a program writes to one fd or another and
  * nothing parses anything in between. `null` takes bytes and forgets them, so a
@@ -9,6 +9,13 @@
  *
  * The provider knows nothing about a console: it takes a sink, and the wiring
  * that mounts it hands it the one the machine actually prints through.
+ *
+ * A caller can name more entries than these three. `net` is the case that
+ * matters: the network is mounted at `/dev/net` by something else, and `dir /dev`
+ * still has to show it, so the wiring that mounts that device asks this tree to
+ * list its name. This provider answers `not-found` for a name it did not list —
+ * which is why the name is only ever added together with the mount that answers
+ * it.
  */
 
 import { OPEN, STATUS } from '../status.js';
@@ -24,8 +31,6 @@ const CONSOLE = new Set(['console', 'tty']);
 /** The root of the device tree, as a directory handle's name. */
 const ROOT = '';
 
-/** @type {ReadonlySet<string>} */
-const NAMES = new Set(DEVICES);
 
 /**
  * A provider over a fixed set of character devices.
@@ -36,17 +41,27 @@ export class ConsoleProvider {
   /** Where the console's bytes go; answers how many it took. */
   #sink;
 
+  /** The names this tree lists, in `scan` order, `.` and `..` aside. */
+  /** @type {readonly string[]} */
+  #names;
+
+  /** @type {ReadonlySet<string>} */
+  #set;
+
   /** @type {Map<number, { name: string, flags: number }>} */
   #handles = new Map();
 
   #next = 1;
 
   /**
-   * @param {object} [options] what the devices are wired to
+   * @param {object} [options] what the devices are wired to and which names it holds
    * @param {((bytes: Uint8Array) => number) | null} [options.sink] where the console's bytes go
+   * @param {readonly string[]} [options.names=DEVICES] the entries, mounts included
    */
-  constructor({ sink = null } = {}) {
+  constructor({ sink = null, names = DEVICES } = {}) {
     this.#sink = sink ?? (() => 0);
+    this.#names = Object.freeze([...names]);
+    this.#set = new Set(this.#names);
   }
 
   /** @returns {number} how many handles are open */
@@ -76,7 +91,7 @@ export class ConsoleProvider {
   open(path, flags = OPEN.read) {
     const name = path.startsWith('/') ? path.slice(1) : path;
     if (name === ROOT) return this.#handle(ROOT, flags);
-    if (!NAMES.has(name)) return STATUS.notFound;
+    if (!this.#set.has(name)) return STATUS.notFound;
     return this.#handle(name, flags);
   }
 
@@ -150,7 +165,7 @@ export class ConsoleProvider {
     if (open.name !== ROOT) return STATUS.notDirectory;
     if (index < 0) return STATUS.invalid;
 
-    const name = index < 2 ? (index === 0 ? '.' : '..') : DEVICES[index - 2];
+    const name = index < 2 ? (index === 0 ? '.' : '..') : this.#names[index - 2];
     if (name === undefined) return 0;
     if (name.length > buffer.length) return STATUS.invalid;
     for (let at = 0; at < name.length; at += 1) buffer[at] = name.charCodeAt(at);
