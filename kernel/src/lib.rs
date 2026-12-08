@@ -38,10 +38,10 @@ use memory::{Heap, ATTRS, CHARS, HEAP_BASE, HEAP_LIMIT, MAP_BASE, PAGE, PLANE_CE
 
 /// The ABI this kernel is built against, mirrored from `src/os/abi.js`.
 ///
-/// Version 5 added the filesystem calls. This kernel imports `syscall` with
-/// four arguments so it can make all six of them; nothing here calls one yet —
-/// `cd`, `dir` and the file commands land in the next step.
-const ABI_VERSION: i32 = 5;
+/// Version 5 added the filesystem calls, and version 6 the one that removes a
+/// directory entry. This kernel imports `syscall` with four arguments so it can
+/// make every one of them.
+const ABI_VERSION: i32 = 6;
 
 /// Syscall numbers, mirrored from `src/os/abi.js`.
 const SYSCALL_TIME_MS: i32 = 2;

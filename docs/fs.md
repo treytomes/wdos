@@ -1,7 +1,7 @@
 # The filesystem
 
 The shell behind the prompt has a current directory, and `cd` and `dir` walk it
-through the six file calls of ABI v5. This document settles what they stand on:
+through the file calls of ABI v6. This document settles what they stand on:
 one root, `/`, with directories, files and devices hanging off it, and a storage
 provider that can be the Origin Private File System in a browser or a plain
 object in a test.
@@ -105,7 +105,7 @@ Devices are why the mount table earns its keep before OPFS exists: a memory-only
 VFS with `/dev/console` already gives the shell something real to `cd` into and
 `dir` to list, and a pace can prove it without a browser.
 
-`src/fs/providers/console.js` is the rows above that ABI v5 can already serve:
+`src/fs/providers/console.js` is the rows above that the ABI can already serve:
 `/dev/console`, the same device as `/dev/tty`, `/dev/null`, and the directory
 itself. It stores nothing — a handle names a device and nothing else does
 anything with it. Writing to the console calls the sink the machine was built
@@ -117,10 +117,10 @@ nothing, and the device tree cannot grow: `mkdir` and `remove` answer `-7`.
 memory filesystem mounted at `/` and this provider at `/dev`.
 
 A program reaches a device with `write_file` (`11`), which moves bytes, not
-cells — the Lisp `(write fd text)` is that call. There is no unlink in v5, so
-`rm` opens its target with `truncate` and leaves an empty file behind instead of
-removing the entry. `Vfs.remove` exists and no syscall reaches it; that is
-version 6 work, listed with the rest in [TODO.md](TODO.md).
+cells — the Lisp `(write fd text)` is that call. `unlink` (`14`) removes a
+directory entry, so the Lisp `rm` deletes a name instead of emptying a file: an
+empty directory goes too, a full one is `-7`, and the root cannot be removed.
+`Vfs.remove` is the call behind it.
 
 ## Storage: the Origin Private File System
 
@@ -159,7 +159,7 @@ Three facts shape the rest of the design:
   running. The provider takes a Web Lock named after the file before opening it
   for writing, and reports "busy" instead of waiting forever.
 
-## The ABI: version 5, polled
+## The ABI: version 6, polled
 
 OPFS is asynchronous and the ABI is integers in, integers out, on a kernel that
 is synchronous. The machine already solved this for input: `read_line` returns
@@ -180,6 +180,7 @@ with a single status convention:
 | 11 | `write` | `handle`, `buffer`, `length` | bytes written, or pending |
 | 12 | `seek` | `handle`, `offset`, `whence` | the new absolute offset, or pending |
 | 13 | `scan` | `handle`, `index`, `buffer`, `capacity` | name bytes written (`0` at the end), or pending |
+| 14 | `unlink` | `path` | `0`, or a negative status |
 
 - `path` is UTF-8 bytes in the kernel's own memory, NUL-terminated. The host
   copies them out before it does anything asynchronous, so the kernel may reuse
@@ -210,7 +211,7 @@ headers and no changes to the page.
   first boot writes into it.
 - `src/fs/providers/` — `memory` (a Map of names to bytes, used by every pace),
   `console` (the device table above), `opfs` (the tree and the worker bridge).
-- `src/lisp/fs.js` — the six calls, `cd`, `pwd`, `current-output`,
+- `src/lisp/fs.js` — the file calls, `cd`, `pwd`, `current-output`,
   `set-output!` and `load` as Lisp primitives over one machine's syscall surface,
   with an arena in that machine's memory for paths and byte runs. `load` is
   `read` plus `eval`: a script anywhere the machine can read is a command list.

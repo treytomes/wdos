@@ -185,8 +185,12 @@ const CHANGE_DIR: i64 = 67;
 const CWD: i64 = 68;
 const PWD: i64 = 69;
 
+/// Version 6's one call: a name leaves its directory, so the path no longer
+/// lists or opens.
+const UNLINK: i64 = 70;
+
 /// The names the shell installs, and the ids behind them.
-const FILES: [(&[u8], i64); 13] = [
+const FILES: [(&[u8], i64); 14] = [
     (b"open", OPEN_FILE),
     (b"close", CLOSE_FILE),
     (b"read", READ_FILE),
@@ -200,6 +204,7 @@ const FILES: [(&[u8], i64); 13] = [
     (b"cd", CHANGE_DIR),
     (b"cwd", CWD),
     (b"pwd", PWD),
+    (b"unlink", UNLINK),
 ];
 
 /// Syscall numbers, mirrored from `src/os/abi.js`. The shell owns the same list;
@@ -210,6 +215,7 @@ const SYS_READ: i32 = 10;
 const SYS_SEEK: i32 = 12;
 const SYS_WRITE_FILE: i32 = 11;
 const SYS_SCAN: i32 = 13;
+const SYS_UNLINK: i32 = 14;
 
 /// `open`'s flags, from `src/fs/status.js`.
 const OPEN_READ: i32 = 1;
@@ -2053,6 +2059,16 @@ impl Machine {
                 }
             }
 
+            UNLINK => {
+                let address = stage_path(arena, id, args[0])?;
+                let status = crate::ask(SYS_UNLINK, address as i32, 0, 0);
+                if status < 0 {
+                    errno_value(arena, status)
+                } else {
+                    arena.boolean(true)
+                }
+            }
+
             LOAD => {
                 // A script runs in the session's own frame, so what it defines is a
                 // name the prompt still has when it returns. The heap takes exactly
@@ -2436,7 +2452,7 @@ fn arity(id: i64) -> Result<(u8, u8), i32> {
         ERROR_MESSAGE | DISPLAY | WRITE => Ok((1, 1)),
         NEWLINE => Ok((0, 0)),
         OPEN_FILE | READ_FILE | WRITE_FILE | SCAN_DIRECTORY => Ok((2, 2)),
-        CLOSE_FILE | LOAD | SET_OUTPUT | ERRNO_P | ERRNO_SYMBOL => Ok((1, 1)),
+        CLOSE_FILE | LOAD | SET_OUTPUT | ERRNO_P | ERRNO_SYMBOL | UNLINK => Ok((1, 1)),
         CURRENT_OUTPUT | CWD | PWD => Ok((0, 0)),
         CHANGE_DIR => Ok((1, 1)),
         SUBSTRING => Ok((2, 3)),

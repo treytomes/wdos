@@ -89,7 +89,7 @@ that runs anywhere: `rustc --test kernel/src/memory.rs` runs its unit tests. No 
 job does, because the build image has no Rust toolchain, which is also why the
 compiled module is committed.
 
-## The syscall ABI, version 5
+## The syscall ABI, version 6
 
 `host.syscall(number, first, second, third, fourth)` — integers in, integers out.
 A compiled kernel imports this one function, with its fourth argument the
@@ -111,6 +111,7 @@ capacity `scan` needs and 0 everywhere else.
 | 11 | `write_file` | `handle`, `buffer`, `length` | bytes written, or a negative status |
 | 12 | `seek` | `handle`, `offset`, `whence` | the new absolute offset, or a negative status |
 | 13 | `scan` | `handle`, `index`, `buffer`, `capacity` | name bytes, `0` at the end, or a negative status |
+| 14 | `unlink` | `path` | `0`, or a negative status |
 
 - `write` reads `length` UTF-8 bytes from `address` and appends them to the
   console. The text layer folds anything outside its CP437 code page to `?` on its
@@ -141,7 +142,7 @@ capacity `scan` needs and 0 everywhere else.
   is and reads back exactly what was written. Nothing is decoded: a cell byte is
   drawn as that glyph. The console keeps the caret, wraps the row and scrolls at
   the bottom, so a program never touches the frame.
-- The six file calls are the filesystem's (`src/fs/`, documented in `fs.md`).
+- The seven file calls are the filesystem's (`src/fs/`, documented in `fs.md`).
   `open` copies a NUL-terminated UTF-8 path out of the kernel's memory — at most
   4096 bytes, so a kernel that forgets the terminator gets a status instead of a
   host walking off its image — and touches the filesystem only afterwards, so a
@@ -161,6 +162,10 @@ capacity `scan` needs and 0 everywhere else.
 - `scan` walks a directory by index: `.` is 0, `..` is 1, then the names in the
   order the provider keeps them, written as UTF-8 bytes; `0` means the end of the
   listing. `read` on a directory is `-4`, `scan` on a file is `-3`.
+- `unlink` takes the same NUL-terminated path `open` does and removes the entry
+  it names, so the path no longer lists or opens; `-2` is a name that is not
+  there, and a non-empty directory or the root is `-7`. An empty directory goes,
+  as `Vfs.remove` does.
 - A machine built without a `vfs` gets its own root (`src/fs/root.js`): a memory
   filesystem at `/` and `/dev` over its console, whose sink is the host's
   `printCells`. So a kernel prints to a descriptor rather than through a special

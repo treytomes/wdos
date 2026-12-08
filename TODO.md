@@ -182,8 +182,10 @@ plane out again on a resize instead of replaying the boot over the session.
       stores the path; `pwd` prints it. It probes with `scan` like the shell's
       `cd`, so a file answers `(errno not-a-directory)`. The kernel's own
       `cd`/`dir` remain only as a fallback when `/etc/init.lisp` cannot load.
-- [ ] Version 6: an `unlink` call, so `rm` removes an entry instead of emptying
-      it. `Vfs.remove` is already there; no syscall reaches it.
+- [x] Version 6's `unlink` call (`14`), so `rm` removes an entry instead of
+      emptying it: the host's syscall reaches `Vfs.remove`, the prompt binds
+      `unlink`, and `rm` in `/bin` is that call. A pace removes a name and checks
+      it no longer lists or opens, at the prompt and in the prototype.
 
 ### A3. A filesystem that exists at boot
 

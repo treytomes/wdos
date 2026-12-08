@@ -696,7 +696,7 @@ await check('ls lists names, one per line, and an empty directory prints nothing
   assert.equal(rowsWith(text, '>').length, before, 'an empty listing printed nothing');
 });
 
-await check('cp copies a file and rm empties one', () => {
+await check('cp copies a file and rm removes the entry', () => {
   const { session, vfs } = makeFiles();
   writeFile(vfs, '/from.txt', 'alpha\nbeta\n');
 
@@ -704,7 +704,8 @@ await check('cp copies a file and rm empties one', () => {
   assert.equal(readFile(vfs, '/to.txt'), 'alpha\nbeta\n', 'the copy holds what the source held');
 
   assert.equal(value(session, '(rm "/to.txt")'), '#t');
-  assert.equal(readFile(vfs, '/to.txt'), '', 'v5 has no unlink, so the bytes go and the name stays');
+  assert.equal(vfs.remove('/to.txt'), STATUS.notFound, 'the name is gone, not emptied');
+  assert.equal(readFile(vfs, '/from.txt'), 'alpha\nbeta\n', 'and the source is untouched');
   assert.equal(value(session, '(rm "/nothing")'), '(errno not-found)');
 });
 
@@ -1392,6 +1393,46 @@ await check('cd, cwd and pwd walk the tree the file calls resolve against', asyn
   await typeLine(repl, '(cd "/")');
   await typeLine(repl, '(pwd)');
   assert.equal(lastRow(), '/', 'and back to the root');
+});
+
+await check('rm removes the name, so it no longer lists or opens', async () => {
+  const repl = makeRepl();
+  const lastRow = () =>
+    readRows(repl.text)
+      .filter((row) => row !== '' && row !== PROMPT)
+      .at(-1);
+  // The console keeps its scrollback, so a listing is read as the rows below a
+  // marker line rather than the whole screen.
+  /**
+   * @param {string} marker the line the listing starts after
+   * @returns {number} how many rows below it hold the removed name
+   */
+  const listedAfter = (marker) => {
+    const rows = readRows(repl.text);
+    return rows
+      .slice(rows.lastIndexOf(marker) + 1)
+      .filter((row) => row === 'gone.txt').length;
+  };
+
+  await typeLine(repl, '(write (open "/tmp/gone.txt" (+ open-write open-create)) "bytes")');
+  assert.equal(lastRow(), '5', 'the file holds five bytes');
+
+  await typeLine(repl, '(echo "before")');
+  await typeLine(repl, '(ls "/tmp")');
+  assert.equal(listedAfter('before'), 1, 'and it is in the listing once');
+
+  await typeLine(repl, '(rm "/tmp/gone.txt")');
+  assert.equal(lastRow(), '#t', 'rm answers true');
+
+  await typeLine(repl, '(echo "after")');
+  await typeLine(repl, '(ls "/tmp")');
+  assert.equal(listedAfter('after'), 0, 'the name is gone from the listing');
+
+  await typeLine(repl, '(open "/tmp/gone.txt" open-read)');
+  assert.equal(lastRow(), '(errno not-found)', 'and the path no longer opens');
+
+  await typeLine(repl, '(rm "/tmp/gone.txt")');
+  assert.equal(lastRow(), '(errno not-found)', 'removing it again finds nothing');
 });
 
 await check('a session that runs out of room says so, not an empty error', async () => {

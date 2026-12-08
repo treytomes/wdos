@@ -188,6 +188,8 @@ export class Host {
         return this._seek(first, second, third);
       case SYSCALL.scan:
         return this._scan(first, second, third, fourth);
+      case SYSCALL.unlink:
+        return this._unlink(first);
       default:
         throw new RangeError(`unknown syscall ${number}`);
     }
@@ -389,6 +391,23 @@ export class Host {
     if (status < 0) return status;
     this._fds.delete(fd);
     return STATUS.ok;
+  }
+
+  /**
+   * `unlink`: remove a directory entry, copying the path out of memory first.
+   *
+   * Like `open`, the path is read before the filesystem is touched, so a kernel
+   * may reuse its buffer. A missing name is `STATUS.notFound`; a non-empty
+   * directory and the root are `STATUS.invalid`.
+   *
+   * @param {number} address byte offset of the path, NUL-terminated UTF-8
+   * @returns {number} {@link STATUS.ok}, or a negative {@link STATUS}
+   * @throws {Error} when the machine has no filesystem
+   */
+  _unlink(address) {
+    const found = this._pathAt(address);
+    if ('status' in found) return found.status;
+    return this._requireVfs('unlink').remove(found.path);
   }
 
   /**

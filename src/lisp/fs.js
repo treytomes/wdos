@@ -1,5 +1,5 @@
 /**
- * The filesystem, as Lisp sees it: the six ABI v5 calls, a current directory and
+ * The filesystem, as Lisp sees it: the ABI's file calls, a current directory and
  * an output fd, over one machine's syscall surface.
  *
  * Everything here answers a value: a failed call is `(errno not-found)`, never an
@@ -310,6 +310,12 @@ export class FileBridge {
       if (index < 0) throw new LispError(`scan: a negative index: ${String(index)}`);
       const count = this.#host.syscall(SYSCALL.scan, fd, index, this.#dataAt, this.#capacity);
       return count < 0 ? errnoValue(count) : this.#readBytes(count);
+    });
+
+    def('unlink', 1, 1, (args) => {
+      const path = this.#resolve(text(args, 0, 'unlink'));
+      const status = this.#host.syscall(SYSCALL.unlink, this.#stagePath(path));
+      return status < 0 ? errnoValue(status) : true;
     });
 
     def('cd', 1, 1, (args) => {

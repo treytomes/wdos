@@ -253,9 +253,10 @@ compares every row with what `LispSession` answers for the same text, so the
 screen is the measure.
 
 The files came next, and with them the page. The prompt's session is given the
-thirteen calls `src/lisp/fs.js` gives it — `open`, `close`, `read`, file `write`,
-`scan`, `load`, `current-output`, `set-output!`, `errno?`, `errno-symbol`, `cd`,
-`cwd` and `pwd` — each one a syscall away from the same tree the JavaScript
+fourteen calls `src/lisp/fs.js` gives it — `open`, `close`, `read`, file `write`,
+`scan`, `unlink`, `load`, `current-output`, `set-output!`, `errno?`,
+`errno-symbol`, `cd`, `cwd` and `pwd` — each one a syscall away from the same
+tree the JavaScript
 bridge used: a path is
 resolved against the session's directory, a failure answers `(errno not-found)`
 rather than throwing, and `load` reads a file into the heap and evaluates it in
@@ -295,6 +296,15 @@ gets a new line buffer from the heap. The console keeps what it printed; before
 this, a full session answered nothing until the page was reloaded. A pace fills
 the tables, has a definition refused, types `reset`, and checks that a new
 definition computes and that `echo` from the boot scripts is back.
+
+A name can leave its directory now. ABI v6 added one call, `unlink` (`14`), the
+syscall `Vfs.remove` had been waiting for: the host copies the NUL-terminated
+path out of memory and hands it to the tree, so `-2` is a name that is not there
+and a non-empty directory or the root is `-7`. The prompt binds `unlink` over
+it, and `rm` in `/bin` is that call instead of an open-for-truncate that left an
+empty file behind. A pace writes `/tmp/gone.txt`, lists it once, removes it,
+checks the listing no longer holds the name and that opening it answers
+`(errno not-found)`, and removes it again to see the same answer.
 
 The session's tables moved above the map. The arena, the value table, the frames
 and the bindings used to be `static` arrays in the data segment, so growing the

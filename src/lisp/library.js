@@ -96,14 +96,10 @@ export const PROGRAMS = Object.freeze({
 `,
 
   'rm.lisp': `
-;; (rm "/tmp/x") empties a file. ABI v5 has no unlink, so the name stays and the
-;; bytes go: a call that removes the entry is not in the ABI yet.
+;; (rm "/tmp/x") removes the name from its directory, so the path no longer
+;; lists or opens. An empty directory goes the same way; a full one does not.
 (define (rm path)
-  (let ((fd (open path (+ open-write open-truncate))))
-    (if (errno? fd)
-        fd
-        (let ((status (close fd)))
-          (if (errno? status) status #t)))))
+  (unlink path))
 `,
 
   'with-output.lisp': `

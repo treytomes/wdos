@@ -9,7 +9,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 5;
+export const ABI_VERSION = 6;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -42,6 +42,10 @@ export const INITIAL_PAGES = 16;
  * - `scan(handle, index, buffer, capacity)` one directory entry name, zero at
  *   the end.
  *
+ * Version 6 added one call:
+ *
+ * - `unlink(path)` remove a directory entry, or a negative status.
+ *
  * `write` is 1 for the console and 11 for a handle, so the constant here is
  * `write_file`: the two calls mean different things and a kernel that mixed them
  * up would print a file's bytes at the prompt. The file calls answer the status
@@ -63,6 +67,7 @@ export const SYSCALL = Object.freeze({
   write_file: 11,
   seek: 12,
   scan: 13,
+  unlink: 14,
 });
 
 /**
