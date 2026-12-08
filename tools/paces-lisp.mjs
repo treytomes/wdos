@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 
 import { TextDisplay } from '../src/display/index.js';
 import { loadWasmKernel } from '../src/os/wasm.js';
+import { loadImage, saveImage } from '../src/os/image.js';
 import { TextScreen } from '../src/core/screen.js';
 import { createRoot } from '../src/fs/root.js';
 import { seedRoot } from '../src/fs/seed.js';
@@ -662,6 +663,80 @@ await check('read_line at the caret opens the editor where the console left it',
   assert.equal(text.inputActive, true);
   assert.equal(text.row, 3, 'the editor opened on the row the console was left on');
   assert.equal(text.column, 0);
+});
+
+/* ------------------------------------------------------------------- image */
+
+group('lisp image');
+
+await check('an image carries the definitions and the directory into a fresh prompt', async () => {
+  const saved = makeRepl();
+  await typeLine(saved, '(define (twice n) (* n 2))');
+  await typeLine(saved, '(display "saved")');
+  await typeLine(saved, '(cd "/dev")');
+
+  const image = saveImage(saved.machine);
+  assert.ok(image.length > 0, 'the image is bytes a file could hold');
+
+  const restored = makeRepl();
+  loadImage(restored.machine, image);
+
+  // The screen is not in an image: the machine that loads it keeps its own.
+  const rows = readRows(restored.text);
+  assert.equal(rows.filter((row) => row === BANNER).length, 1, 'one banner, the one this machine printed');
+  assert.equal(rows.includes('saved'), false, 'and none of the rows the saved session printed');
+
+  await typeLine(restored, '(twice 21)');
+  const call = rowWith(restored.text, `${LINE}(twice 21)`);
+  assert.equal(readRows(restored.text)[call + 1], '42', 'the definition came with the image');
+
+  await typeLine(restored, '(cwd)');
+  const cwd = rowWith(restored.text, `${LINE}(cwd)`);
+  assert.equal(readRows(restored.text)[cwd + 1], '"/dev"', 'and so did the directory its files resolve against');
+});
+
+await check('a form that was being typed travels with the image', async () => {
+  const saved = makeRepl();
+  await typeLine(saved, '(define (twice n)');
+  rowWith(saved.text, '..');
+
+  const image = saveImage(saved.machine);
+  const restored = makeRepl();
+  loadImage(restored.machine, image);
+
+  await typeLine(restored, '(* n 2))');
+  await typeLine(restored, '(twice 21)');
+
+  const call = rowWith(restored.text, `${LINE}(twice 21)`);
+  assert.equal(readRows(restored.text)[call + 1], '42', 'the half-typed form finished in the machine that loaded it');
+});
+
+await check('an image this kernel cannot use is refused, not loaded', async () => {
+  const saved = makeRepl();
+  await typeLine(saved, '(define kept 7)');
+  const image = saveImage(saved.machine);
+
+  const renamed = Uint8Array.from(image);
+  const first = renamed[0];
+  assert.ok(first !== 0x21);
+  renamed[0] = 0x21;
+  assert.throws(() => loadImage(makeRepl().machine, renamed), /refused/u, 'a file that is not an image');
+
+  assert.throws(
+    () => loadImage(makeRepl().machine, image.slice(0, image.length - 1)),
+    /refused/u,
+    'an image that lost its last byte',
+  );
+
+  const grown = new Uint8Array(image.length + 4);
+  grown.set(image);
+  assert.throws(() => loadImage(makeRepl().machine, grown), /refused/u, 'an image with bytes after it');
+
+  // A refused image left nothing behind: the next machine boots and answers.
+  const clean = makeRepl();
+  await typeLine(clean, '(+ 2 3)');
+  const typed = rowWith(clean.text, `${LINE}(+ 2 3)`);
+  assert.equal(readRows(clean.text)[typed + 1], '5', 'and a fresh prompt still evaluates');
 });
 
 /* ------------------------------------------------------------------- files */

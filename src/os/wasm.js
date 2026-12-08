@@ -63,7 +63,16 @@ export function loadWasmKernel(bytes, options = {}) {
     },
   });
 
-  const { abi_version: abiVersion, boot, tick, boot_lisp: bootLisp, memory } = instance.exports;
+  const {
+    abi_version: abiVersion,
+    boot,
+    tick,
+    boot_lisp: bootLisp,
+    memory,
+    wdos_image_need: imageNeed,
+    wdos_image: imageSave,
+    wdos_image_load: imageLoad,
+  } = instance.exports;
   if (
     typeof abiVersion !== 'function' ||
     typeof boot !== 'function' ||
@@ -80,6 +89,13 @@ export function loadWasmKernel(bytes, options = {}) {
     throw new RangeError(`the kernel is built against abi ${abi}; this host speaks abi ${ABI_VERSION}`);
   }
 
+  // A kernel that can carry its session as an image says so by exporting the
+  // three calls; one that cannot has no image, which is not a fault.
+  const hasImage =
+    typeof imageNeed === 'function' &&
+    typeof imageSave === 'function' &&
+    typeof imageLoad === 'function';
+
   return {
     kernel: {
       boot(currentHost) {
@@ -91,6 +107,13 @@ export function loadWasmKernel(bytes, options = {}) {
         boot();
       },
       tick: () => Number(tick()),
+      image: hasImage
+        ? {
+            need: () => Number(/** @type {() => number} */ (imageNeed)()),
+            save: () => Number(/** @type {() => number} */ (imageSave)()),
+            load: (length) => Number(/** @type {(length: number) => number} */ (imageLoad)(length)),
+          }
+        : null,
     },
     memory: Memory.adopt(memory),
   };

@@ -31,6 +31,8 @@ export { Memory } from './memory.js';
  * @property {string} [name] the kernel's name, for a banner or a log line
  * @property {(host: Host) => void} boot bring the machine up
  * @property {(host: Host) => number} tick advance one unit of machine time
+ * @property {{ need: () => number, save: () => number, load: (length: number) => number } | null} [image] the calls that
+ *   carry its session as an image, when the kernel has them
  */
 
 /** @type {KernelImage} */

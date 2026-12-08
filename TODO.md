@@ -489,6 +489,17 @@ change.
       at the host edge), replacing the last of the Rust kernel.
 - [ ] Image persistence: snapshot and restore linear memory plus VFS state so the
       live Lisp environment travels as a portable image.
+- [x] The memory half of an image. The kernel writes the session's heap, and the
+      words that index it — the counters, the root frame, the directory its file
+      calls resolve against, and a half-typed form — into the staging area above
+      its heap limit (`wdos_image_need`, `wdos_image`, `wdos_image_load`), and a
+      fresh prompt loads them and carries on. The screen and the open handles are
+      deliberately not in it: an image fits a window of another size, and a file
+      a program had open is not open in the machine that loads it. `src/os/image.js`
+      is the host's side, and `tools/paces-lisp.mjs` saves a session, loads it into
+      a fresh machine, and calls what the saved one defined.
+- [ ] The VFS half of an image, so a restored session finds the scripts that
+      defined its programs, and a way to reach it from the prompt or the page.
 - [x] Plug the desktop host into the mount table at `/mnt/host`: the `fs_*`
       bridge in `src/os/native.js`, whole-file and async, behind
       `src/fs/providers/host.js`, mounted by `createRoot({ host })` only when the

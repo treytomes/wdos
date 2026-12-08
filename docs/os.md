@@ -80,6 +80,37 @@ reached into the map, because that is a build that broke the layout rather than 
 program that ran out of room: a crate that grows its statics past the boundary
 fails on its first boot instead of overwriting a plane.
 
+### Images
+
+The session of the Lisp prompt can be written out and read back: `wdos_image`
+copies it into a staging area, and `wdos_image_load` puts it back in a fresh
+prompt. An image is
+
+- a four-byte magic and eleven little-endian words — the ABI version, the heap's
+  mark, the session's counters and root frame, the directory its file calls
+  resolve against, and the buffer and length of a form that was being typed —
+- that directory's bytes,
+- and the heap from `0x40000` up to its mark, byte for byte.
+
+The staging area is `IMAGE_STAGE` (`0x01000000`, the heap's 16 MiB limit), so the
+heap can never reach it and an image never lands on the bytes it carries. Both
+calls grow memory to cover what they need and answer `-5` when they cannot, `-7`
+for an image that is not one (`WDI1`, this ABI, a mark inside the map, a length
+that does not match, a form buffer outside the heap), and `-8` for a session with
+a file call still out, which is not a moment to take a picture of.
+
+Two things travel as nothing. **The screen does not**, so an image restored into a
+window of another size is legal, and the machine that loads it keeps its own
+banner and scrollback. **A handle does not** either: an image carries what the
+session knew, so a file a program had open is not open in the machine that loads
+it, and the restored session's `/dev/console` descriptor is the one its own boot
+opened.
+
+An image is loaded into a freshly booted prompt, never into a session that has
+been used: the boot's own allocations — the typed line's buffer, the reader's
+tables — are the addresses the image's bytes expect, which is what the fixed map
+buys. `src/os/image.js` is the host's side of both calls.
+
 The heap is a bump allocator. Nothing is freed, and only a boot or an image reload
 empties it. An allocation that will not fit grows memory a page at a time, and one
 that reaches the 16 MiB limit answers `None`, which the caller turns into an error

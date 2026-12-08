@@ -512,6 +512,20 @@ produces, resize the console in the middle of a second one, give a third up with
 an empty line, and check that a stray `)` is still an immediate error rather than
 a form to finish.
 
+A session can leave as an image. `wdos_image` writes the heap and the words that
+index it — the counters, the root frame, the directory the file calls resolve
+against, and a form that was still being typed — into a staging area above the
+heap's limit, and `wdos_image_load` puts them back into a freshly booted prompt,
+which carries on with the definitions and the directory. The screen and the open
+handles are deliberately left out: an image fits a window of another size, and a
+file a program had open is not open in the machine that loads it. The fixed map
+is what makes this work at all: a boot allocates the same buffers at the same
+addresses, so the image's bytes land where its addresses expect them. A bad image
+is refused with `-7` rather than loaded, and a session with a file call still out
+refuses to be taken at all (`-8`). `src/os/image.js` is the host's side;
+`tools/paces-lisp.mjs` saves a session, loads it into a fresh machine, and calls
+what the saved one defined, with the directory it had left the session in.
+
 The prompt polls. Neither evaluator can suspend inside a form, so the retry is
 the line: the file primitives log the calls the line made — number, arguments,
 answer, and the bytes a `read` or `scan` delivered, since those two move an

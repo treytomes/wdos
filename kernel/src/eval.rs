@@ -3096,6 +3096,61 @@ pub(crate) fn session_forget() {
     current.root = 0;
 }
 
+/// The most bytes an image carries of the session's directory.
+pub(crate) const IMAGE_DIR_CAPACITY: usize = PATH_LIMIT;
+
+/// What an image carries of the session, so a prompt can pick up where another
+/// one left off.
+///
+/// @param words where to write the words an image holds: `started`, `texts`,
+///   `slots`, `frames`, `bindings`, `root`
+/// @param dir where to write the directory its file calls resolve against
+/// @returns how many bytes of `dir` the directory took
+pub(crate) fn image_of_session(words: &mut [u32; 6], dir: &mut [u8]) -> u32 {
+    let current = session();
+    words[0] = u32::from(current.started);
+    words[1] = current.texts;
+    words[2] = current.slots;
+    words[3] = current.frames;
+    words[4] = current.bindings;
+    words[5] = current.root;
+
+    let files = files();
+    let mut at = 0usize;
+    while at < files.cwd_len && at < dir.len() {
+        dir[at] = files.cwd[at];
+        at += 1;
+    }
+    at as u32
+}
+
+/// Put a session back where an image left it: the counters that index its heap,
+/// the frame its lines evaluate in and the directory its file calls resolve
+/// against.
+///
+/// The output descriptor stays this machine's own: a handle names a table the
+/// host owns, so an image carries what the session knew and not what it had open.
+///
+/// @param words the words an image holds, in the order `image_of_session` wrote them
+/// @param dir the directory it carried
+pub(crate) fn restore_session(words: &[u32], dir: &[u8]) {
+    let current = session();
+    current.started = words.first().is_some_and(|word| *word != 0);
+    current.texts = words.get(1).copied().unwrap_or(0);
+    current.slots = words.get(2).copied().unwrap_or(0);
+    current.frames = words.get(3).copied().unwrap_or(0);
+    current.bindings = words.get(4).copied().unwrap_or(0);
+    current.root = words.get(5).copied().unwrap_or(0);
+
+    let files = files();
+    let mut at = 0usize;
+    while at < dir.len() && at < files.cwd.len() {
+        files.cwd[at] = dir[at];
+        at += 1;
+    }
+    files.cwd_len = at;
+}
+
 /// Forget every definition, as a prompt that has just opened has none. A heap
 /// reset forgets them too, through `reset_heap` in `src/lib.rs`, because a reset
 /// hands the tables' addresses out again.

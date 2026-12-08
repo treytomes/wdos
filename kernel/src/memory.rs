@@ -70,6 +70,19 @@ impl Heap {
         self.next = HEAP_BASE;
     }
 
+    /// @returns where the next allocation starts: the mark an image carries
+    pub(crate) fn mark(&self) -> u32 {
+        self.next
+    }
+
+    /// Continue from a mark an image carried, so the bytes it holds sit where the
+    /// addresses in it expect them.
+    ///
+    /// @param next the first free byte the image ended at
+    pub(crate) fn resume(&mut self, next: u32) {
+        self.next = next;
+    }
+
     /// Allocate `bytes`, eight-byte aligned, if it still ends by `available`.
     ///
     /// Answers the address, or `None` without moving the heap when the region

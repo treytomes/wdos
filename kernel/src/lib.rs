@@ -1760,6 +1760,225 @@ fn words_at(at: u32, word: &[u8]) -> bool {
     true
 }
 
+/// Where a host stages an image: above the heap's limit, so the heap can never
+/// reach it and an image never lands on the bytes it carries.
+pub const IMAGE_STAGE: u32 = crate::memory::HEAP_LIMIT;
+
+/// The four bytes an image starts with, so a file a person opens is not read as
+/// one.
+const IMAGE_MAGIC: [u8; 4] = *b"WDI1";
+
+/// An image's header: its magic, then eleven words.
+const IMAGE_HEADER: u32 = 48;
+
+/// Grow memory until it covers `end`.
+///
+/// @param end the first byte the caller needs
+/// @returns whether the memory now covers it
+fn grow_to(end: u32) -> bool {
+    while memory_size() < end {
+        if core::arch::wasm32::memory_grow(0, 1) == usize::MAX {
+            return false;
+        }
+    }
+    true
+}
+
+/// @param at where in linear memory
+/// @returns the little-endian word there
+fn read_word(at: u32) -> u32 {
+    let mut value = 0u32;
+    let mut index = 0u32;
+    while index < 4 {
+        value |= u32::from(read_byte(at + index)) << (index * 8);
+        index += 1;
+    }
+    value
+}
+
+/// @param at where in linear memory
+/// @param value the word to write there, little-endian
+fn write_word(at: u32, value: u32) {
+    let mut index = 0u32;
+    while index < 4 {
+        write_byte(at + index, ((value >> (index * 8)) & 0xFF) as u8);
+        index += 1;
+    }
+}
+
+/// The words the session of this prompt would put in an image.
+///
+/// @returns them, and the session's directory, which the caller writes after them
+fn session_words() -> ([u32; 6], [u8; crate::eval::IMAGE_DIR_CAPACITY], u32) {
+    let mut words = [0u32; 6];
+    let mut dir = [0u8; crate::eval::IMAGE_DIR_CAPACITY];
+    let dir_len = crate::eval::image_of_session(&mut words, &mut dir);
+    (words, dir, dir_len)
+}
+
+/// How many bytes the image of this session takes: the header, the directory and
+/// the heap from its base to its mark.
+fn image_need() -> u32 {
+    let current = state();
+    let used = current.heap.mark().saturating_sub(crate::memory::HEAP_BASE);
+    let (_, _, dir_len) = session_words();
+    IMAGE_HEADER + dir_len + used
+}
+
+/// @returns how many bytes `wdos_image` writes, or a negative status
+#[no_mangle]
+pub extern "C" fn wdos_image_need() -> i32 {
+    // A line whose file call is still out is not a moment to take a picture of:
+    // the answer it waits for belongs to the host, not to the heap.
+    if state().waiting {
+        return -8;
+    }
+    image_need() as i32
+}
+
+/// Write the live session into the staging area: a header, the session's words
+/// and directory, then the heap from its base up to its mark.
+///
+/// The screen is not in it, so an image restored into a window of another size is
+/// legal; a handle is not in it either, so a file a program had open is not open
+/// in the machine that loads it.
+///
+/// @returns how many bytes it wrote, or a negative status
+#[no_mangle]
+pub extern "C" fn wdos_image() -> i32 {
+    if state().waiting {
+        return -8;
+    }
+
+    let (words, dir, dir_len) = session_words();
+    let need = image_need();
+    if !grow_to(IMAGE_STAGE.saturating_add(need)) {
+        return -5;
+    }
+
+    let order = [
+        ABI_VERSION as u32,
+        state().heap.mark(),
+        words[0],
+        words[1],
+        words[2],
+        words[3],
+        words[4],
+        words[5],
+        dir_len,
+        state().source,
+        state().source_len,
+    ];
+
+    let mut at = IMAGE_STAGE;
+    let mut index = 0usize;
+    while index < IMAGE_MAGIC.len() {
+        write_byte(at + index as u32, IMAGE_MAGIC[index]);
+        index += 1;
+    }
+    at += 4;
+    let mut word = 0usize;
+    while word < order.len() {
+        write_word(at, order[word]);
+        at += 4;
+        word += 1;
+    }
+    let mut index = 0u32;
+    while index < dir_len {
+        write_byte(at + index, dir[index as usize]);
+        index += 1;
+    }
+    at += dir_len;
+
+    let used = state().heap.mark() - crate::memory::HEAP_BASE;
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            crate::memory::HEAP_BASE as *const u8,
+            at as *mut u8,
+            used as usize,
+        );
+    }
+    need as i32
+}
+
+/// Load the image a host staged at `IMAGE_STAGE`: check it, copy its heap back
+/// into the map and put the session where it says it was.
+///
+/// The machine that loads it is a fresh one whose boot ran the same way, so its
+/// own buffer and table allocations are the addresses the image's bytes expect.
+///
+/// @param length how many bytes the host staged
+/// @returns zero, or a negative status
+#[no_mangle]
+pub extern "C" fn wdos_image_load(length: i32) -> i32 {
+    if length < 0 || (length as u32) < IMAGE_HEADER {
+        return -7;
+    }
+    let length = length as u32;
+
+    let mut index = 0u32;
+    while index < 4 {
+        if read_byte(IMAGE_STAGE + index) != IMAGE_MAGIC[index as usize] {
+            return -7;
+        }
+        index += 1;
+    }
+
+    let word = |number: u32| read_word(IMAGE_STAGE + 4 + number * 4);
+    let abi = word(0);
+    let mark = word(1);
+    let dir_len = word(8);
+    let source = word(9);
+    let source_len = word(10);
+
+    if abi != ABI_VERSION as u32 {
+        return -7;
+    }
+    if mark < crate::memory::HEAP_BASE || mark > crate::memory::HEAP_LIMIT {
+        return -7;
+    }
+    if dir_len > crate::eval::IMAGE_DIR_CAPACITY as u32 {
+        return -7;
+    }
+    let used = mark - crate::memory::HEAP_BASE;
+    if length != IMAGE_HEADER + dir_len + used {
+        return -7;
+    }
+    // A form being typed is part of the image only if its buffer is: an address
+    // outside the heap is an image this kernel cannot trust.
+    if source != 0
+        && (source < crate::memory::HEAP_BASE || source.saturating_add(source_len) > mark)
+    {
+        return -7;
+    }
+    if !grow_to(mark) {
+        return -5;
+    }
+
+    let heap_at = IMAGE_STAGE + IMAGE_HEADER + dir_len;
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            heap_at as *const u8,
+            crate::memory::HEAP_BASE as *mut u8,
+            used as usize,
+        );
+    }
+
+    let session = [word(2), word(3), word(4), word(5), word(6), word(7)];
+    let dir = unsafe {
+        core::slice::from_raw_parts((IMAGE_STAGE + IMAGE_HEADER) as *const u8, dir_len as usize)
+    };
+    crate::eval::restore_session(&session, dir);
+
+    let current = state();
+    current.heap.resume(mark);
+    current.source = source;
+    current.source_len = source_len;
+    current.waiting = false;
+    current.relaid = false;
+    0
+}
+
 /// Print the words of the last failure as the prompt reports one: `error: …`.
 fn print_failure() {
     let mut message = [0u8; OUTPUT_CAPACITY as usize];
