@@ -11,7 +11,7 @@
 
 import { createBaseEnv, createCtx, evaluate as evaluateForm } from './evaluator.js';
 import { read } from './reader.js';
-import { LispError, isSymbol, repr } from './values.js';
+import { LispError, PendingCall, isSymbol, repr } from './values.js';
 
 /** @typedef {import('./values.js').ReplLine} ReplLine */
 
@@ -22,6 +22,8 @@ import { LispError, isSymbol, repr } from './values.js';
  * @property {ReplLine[]} lines what to print: displayed output, then the value
  * @property {string | null} error the message for a failed evaluation, or null
  * @property {boolean} incomplete whether more input could finish the form
+ * @property {boolean} waiting whether the filesystem has not answered yet, so the
+ *   same source should be evaluated again once it has
  */
 
 /**
@@ -42,6 +44,9 @@ const QUIET = new Set(['define', 'set!', 'display', 'write', 'newline', 'for-eac
  * @property {(env: import('./values.js').Env, session: LispSession) => void} [install] called once
  *   with the base environment and this session, so a host can bind the primitives it has
  *   (the filesystem's, `load` included) without this module knowing what they are
+ * @property {(retry: boolean) => void} [begin] called before a source string is
+ *   evaluated: `retry` is true when this is another attempt at the same line, so
+ *   a filesystem can replay what it already answered instead of doing it twice
  */
 
 /**
@@ -70,10 +75,18 @@ export class LispSession {
    * A failure returns the output printed so far together with the message, so an
    * error on the third form cannot swallow what the first two displayed.
    *
+   * A line whose filesystem call has not answered stops with `waiting`, and the
+   * caller evaluates the same source again with `retry: true` once it has. The
+   * partial lines of a waiting attempt are dropped: the attempt that finishes
+   * produces all of them, and the file calls behind them never happen twice.
+   *
    * @param {string} source the text to read and evaluate
+   * @param {{ retry?: boolean }} [options] whether this is another attempt at the same source
    * @returns {EvalResult} the lines to print, and the error if there was one
    */
-  evaluate(source) {
+  evaluate(source, { retry = false } = {}) {
+    this.#budget.begin?.(retry);
+
     /** @type {ReplLine[]} */
     const lines = [];
     /** @type {import('./values.js').LispValue[]} */
@@ -85,6 +98,7 @@ export class LispSession {
         lines,
         error: describe(error),
         incomplete: error instanceof LispError && error.incomplete,
+        waiting: false,
       };
     }
 
@@ -95,12 +109,15 @@ export class LispSession {
         flush(lines, ctx);
         if (!isQuiet(form, value)) lines.push({ kind: 'value', text: repr(value) });
       } catch (error) {
+        if (error instanceof PendingCall) {
+          return { lines: [], error: null, incomplete: false, waiting: true };
+        }
         flush(lines, ctx);
-        return { lines, error: describe(error), incomplete: false };
+        return { lines, error: describe(error), incomplete: false, waiting: false };
       }
     }
 
-    return { lines, error: null, incomplete: false };
+    return { lines, error: null, incomplete: false, waiting: false };
   }
 }
 

@@ -426,9 +426,9 @@ change.
 - [x] The provider has two backends behind one async interface, as
       [docs/fs.md](docs/fs.md) describes: sync access handles in a worker, the
       async tree on the main thread, with a Web Lock per file before opening for
-      write. `src/fs/providers/opfs.js`, with its browser surface handed in, and
-      `createRoot({ home })` is the mount. The page keeps memory for now: a `-1`
-      needs a prompt that polls.
+      write.       `src/fs/providers/opfs.js`, with its browser surface handed in,
+      `createRoot({ home })` is the mount, and `public/app.js` hands the page's
+      store to it, keeping `/home` in memory only when the browser has none.
 - [x] Pending is the one place v5 was under-specified. A retried `open` has no
       handle yet, so "call again with the same arguments" re-issued the provider
       call from scratch; `src/os/requests.js` could not express it because the
@@ -438,6 +438,17 @@ change.
       retry that finds it settled — not the generic queue. [docs/fs.md](docs/fs.md)
       settles the shape and `tools/paces-os.mjs` proves it over a fake async
       provider.
+- [x] The prompt polls both evaluators. A synchronous evaluator cannot wait
+      inside a form, so the unit of retry is the line: the file primitives log
+      the calls it made and a line that stops on `-1` is evaluated again,
+      answering the logged calls from the log so they happen once. `read` and
+      `scan` replay their delivered bytes, the call that stopped stays `pending`
+      and is re-asked live, and 64 calls or 32 KiB of bytes is the limit past
+      which the line stops replaying and the program gets `(errno pending)`.
+      `src/lisp/fs.js` with `PendingCall` and `LispSession.evaluate(source, {
+      retry })`, `ERR_WAIT` with the same log in `kernel/src/lib.rs`, and one pace
+      each: `tools/paces-lisp.mjs` reads `/home` through the OPFS provider,
+      `tools/paces-os.mjs` does it in the compiled prompt.
 - [ ] `-8` on lock contention and `-5` from a quota error are mapped and paced,
       from the staged stream and from a worker's access handle alike. Left:
       `navigator.storage.estimate()` and `persist()` surfaced to the user, and a

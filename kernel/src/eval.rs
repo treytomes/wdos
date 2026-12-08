@@ -569,6 +569,11 @@ impl Machine {
     ///
     /// @returns `Ok`, or `ERR_EVAL` when the budget is gone
     fn step(&mut self) -> Result<(), i32> {
+        // A call the host has not answered yet unwinds the evaluation here, at
+        // the next step, so nothing else in the form runs on a half-answer.
+        if crate::waiting() {
+            return Err(ERR_WAIT);
+        }
         self.steps += 1;
         if self.steps > STEP_LIMIT {
             return Err(fail(BAD_FORM));
@@ -1975,7 +1980,7 @@ impl Machine {
             OPEN_FILE => {
                 let address = stage_path(arena, id, args[0])?;
                 let flags = whole_of(arena, id, args[1])? as i32;
-                let fd = crate::ask(SYS_OPEN, address as i32, flags, 0);
+                let fd = crate::file(SYS_OPEN, address as i32, flags, 0, 0);
                 if fd < 0 {
                     errno_value(arena, fd)
                 } else {
@@ -1985,7 +1990,7 @@ impl Machine {
 
             CLOSE_FILE => {
                 let fd = whole_of(arena, id, args[0])? as i32;
-                let status = crate::ask(SYS_CLOSE, fd, 0, 0);
+                let status = crate::file(SYS_CLOSE, fd, 0, 0, 0);
                 if status < 0 {
                     errno_value(arena, status)
                 } else {
@@ -2000,8 +2005,8 @@ impl Machine {
                     return Err(named_failure(id, b"a negative count"));
                 }
                 let capacity = STAGE_CAPACITY.min(wanted as usize);
-                let buffer = stage();
-                let count = crate::ask4(SYS_READ, fd, buffer.as_ptr() as i32, capacity as i32, 0);
+                let buffer = intake();
+                let count = crate::file(SYS_READ, fd, buffer.as_ptr() as i32, capacity as i32, 0);
                 if count < 0 {
                     errno_value(arena, count)
                 } else {
@@ -2024,7 +2029,7 @@ impl Machine {
                     buffer[index] = bytes[index];
                     index += 1;
                 }
-                let count = crate::ask4(
+                let count = crate::file(
                     SYS_WRITE_FILE,
                     fd,
                     buffer.as_ptr() as i32,
@@ -2044,8 +2049,8 @@ impl Machine {
                 if index < 0 {
                     return Err(named_failure(id, b"a negative index"));
                 }
-                let buffer = stage();
-                let count = crate::ask4(
+                let buffer = intake();
+                let count = crate::file(
                     SYS_SCAN,
                     fd,
                     index as i32,
@@ -2061,7 +2066,7 @@ impl Machine {
 
             UNLINK => {
                 let address = stage_path(arena, id, args[0])?;
-                let status = crate::ask(SYS_UNLINK, address as i32, 0, 0);
+                let status = crate::file(SYS_UNLINK, address as i32, 0, 0, 0);
                 if status < 0 {
                     errno_value(arena, status)
                 } else {
@@ -2076,34 +2081,34 @@ impl Machine {
                 // all — and what makes one grow the heap a host then has to read
                 // through views made after the growth.
                 let address = stage_path(arena, id, args[0])?;
-                let fd = crate::ask(SYS_OPEN, address as i32, OPEN_READ, 0);
+                let fd = crate::file(SYS_OPEN, address as i32, OPEN_READ, 0, 0);
                 if fd < 0 {
                     return errno_value(arena, fd);
                 }
 
                 // A seek to the end answers the size, and a seek back hands the
                 // file over from its first byte again.
-                let size = crate::ask4(SYS_SEEK, fd, 0, SEEK_END, 0);
+                let size = crate::file(SYS_SEEK, fd, 0, SEEK_END, 0);
 
                 if size >= 0 {
                     if size > LOAD_LIMIT {
-                        crate::ask(SYS_CLOSE, fd, 0, 0);
+                        crate::file(SYS_CLOSE, fd, 0, 0, 0);
                         return Err(named_failure(id, b"that file is too big to load"));
                     }
 
                     let Some(base) = crate::heap_alloc((size as u32).max(1)) else {
-                        crate::ask(SYS_CLOSE, fd, 0, 0);
+                        crate::file(SYS_CLOSE, fd, 0, 0, 0);
                         return Err(exhausted());
                     };
-                    let rewound = crate::ask4(SYS_SEEK, fd, 0, SEEK_START, 0);
+                    let rewound = crate::file(SYS_SEEK, fd, 0, SEEK_START, 0);
                     if rewound < 0 {
-                        crate::ask(SYS_CLOSE, fd, 0, 0);
+                        crate::file(SYS_CLOSE, fd, 0, 0, 0);
                         return errno_value(arena, rewound);
                     }
 
                     let mut total = 0u32;
                     while total < size as u32 {
-                        let count = crate::ask4(
+                        let count = crate::file(
                             SYS_READ,
                             fd,
                             (base as usize + total as usize) as i32,
@@ -2111,7 +2116,7 @@ impl Machine {
                             0,
                         );
                         if count < 0 {
-                            crate::ask(SYS_CLOSE, fd, 0, 0);
+                            crate::file(SYS_CLOSE, fd, 0, 0, 0);
                             return errno_value(arena, count);
                         }
                         if count == 0 {
@@ -2119,7 +2124,7 @@ impl Machine {
                         }
                         total += count as u32;
                     }
-                    crate::ask(SYS_CLOSE, fd, 0, 0);
+                    crate::file(SYS_CLOSE, fd, 0, 0, 0);
 
                     self.load_forms(arena, base, total as usize)?;
                     return arena.boolean(true);
@@ -2130,14 +2135,14 @@ impl Machine {
                 // doubles as it fills, with the same limit at the end of it.
                 let mut capacity = LOAD_CHUNK;
                 let Some(mut base) = crate::heap_alloc(capacity) else {
-                    crate::ask(SYS_CLOSE, fd, 0, 0);
+                    crate::file(SYS_CLOSE, fd, 0, 0, 0);
                     return Err(exhausted());
                 };
                 let mut total = 0u32;
                 loop {
                     let room = capacity - total;
                     if room > 0 {
-                        let count = crate::ask4(
+                        let count = crate::file(
                             SYS_READ,
                             fd,
                             (base as usize + total as usize) as i32,
@@ -2145,7 +2150,7 @@ impl Machine {
                             0,
                         );
                         if count < 0 {
-                            crate::ask(SYS_CLOSE, fd, 0, 0);
+                            crate::file(SYS_CLOSE, fd, 0, 0, 0);
                             return errno_value(arena, count);
                         }
                         if count == 0 {
@@ -2159,17 +2164,17 @@ impl Machine {
                     // exactly there from one that goes on.
                     if capacity >= LOAD_LIMIT as u32 {
                         let mut probe = [0u8; 1];
-                        let count = crate::ask4(SYS_READ, fd, probe.as_mut_ptr() as i32, 1, 0);
+                        let count = crate::file(SYS_READ, fd, probe.as_mut_ptr() as i32, 1, 0);
                         if count <= 0 {
                             break;
                         }
-                        crate::ask(SYS_CLOSE, fd, 0, 0);
+                        crate::file(SYS_CLOSE, fd, 0, 0, 0);
                         return Err(named_failure(id, b"that file is too big to load"));
                     }
 
                     let next = (capacity * 2).min(LOAD_LIMIT as u32);
                     let Some(moved) = crate::heap_alloc(next) else {
-                        crate::ask(SYS_CLOSE, fd, 0, 0);
+                        crate::file(SYS_CLOSE, fd, 0, 0, 0);
                         return Err(exhausted());
                     };
                     unsafe {
@@ -2182,7 +2187,7 @@ impl Machine {
                     base = moved;
                     capacity = next;
                 }
-                crate::ask(SYS_CLOSE, fd, 0, 0);
+                crate::file(SYS_CLOSE, fd, 0, 0, 0);
 
                 self.load_forms(arena, base, total as usize)?;
                 arena.boolean(true)
@@ -2204,13 +2209,13 @@ impl Machine {
                 }
                 buffer[length] = 0;
 
-                let fd = crate::ask(SYS_OPEN, buffer.as_ptr() as i32, OPEN_READ, 0);
+                let fd = crate::file(SYS_OPEN, buffer.as_ptr() as i32, OPEN_READ, 0, 0);
                 if fd < 0 {
                     return errno_value(arena, fd);
                 }
                 let mut one = [0u8; 1];
-                let scanned = crate::ask4(SYS_SCAN, fd, 0, one.as_mut_ptr() as i32, 1);
-                let status = crate::ask(SYS_CLOSE, fd, 0, 0);
+                let scanned = crate::file(SYS_SCAN, fd, 0, one.as_mut_ptr() as i32, 1);
+                let status = crate::file(SYS_CLOSE, fd, 0, 0, 0);
                 if scanned < 0 {
                     return errno_value(arena, scanned);
                 }
@@ -2410,6 +2415,11 @@ impl Machine {
 /// The evaluator's one error code, distinct from the reader's `ERR_READ` only in
 /// meaning: a form that cannot be evaluated.
 pub const ERR_EVAL: i32 = -1;
+
+/// The code a file call that is still in flight leaves behind: the form cannot
+/// continue, but nothing failed, so `guard` must not catch it and the prompt must
+/// not print it. Distinct from `ERR_READ` (-1) and `ERR_FULL` (-2).
+pub const ERR_WAIT: i32 = -3;
 
 /// @param name a form's head
 /// @returns whether the evaluator treats it as a special form
@@ -2781,6 +2791,12 @@ pub extern "C" fn wdos_eval(length: u32) -> i32 {
 /// Where a path and a run of bytes wait for the syscall that reads them.
 static mut STAGE: [u8; STAGE_CAPACITY] = [0; STAGE_CAPACITY];
 
+/// Where a `read` or a `scan` puts its bytes. It is kept apart from `STAGE` on
+/// purpose: a line that waits is evaluated again, and the paths and written runs
+/// that run is staged with must not write over an answer the host has already
+/// delivered into this buffer.
+static mut INTAKE: [u8; STAGE_CAPACITY] = [0; STAGE_CAPACITY];
+
 /// The filesystem as a program sees it: the directory relative paths resolve
 /// against, and the descriptor its output goes to.
 struct Files {
@@ -2798,6 +2814,11 @@ static mut FILES_STATE: Files = Files {
 /// @returns the staging buffer, borrowed for the length of one call
 fn stage() -> &'static mut [u8; STAGE_CAPACITY] {
     unsafe { &mut *addr_of_mut!(STAGE) }
+}
+
+/// @returns the buffer a read or a scan delivers into, borrowed for one call
+fn intake() -> &'static mut [u8; STAGE_CAPACITY] {
+    unsafe { &mut *addr_of_mut!(INTAKE) }
 }
 
 /// @returns the filesystem's state, borrowed for the length of one call
@@ -2830,6 +2851,7 @@ fn failure_code(code: i32) -> i32 {
 /// @returns the name a program compares against, as `ERRNO` spells it
 fn errno_name(status: i32) -> &'static [u8] {
     match status {
+        -1 => b"pending",
         -2 => b"not-found",
         -3 => b"not-a-directory",
         -4 => b"is-a-directory",
@@ -3102,7 +3124,20 @@ fn keep(current: &mut Session, arena: &Arena, machine: &Machine) {
 /// @returns how many bytes of transcript `wdos_out` holds, or an error code
 #[no_mangle]
 pub extern "C" fn wdos_repl(length: u32) -> i32 {
-    repl_run(length, false)
+    repl_run(length, false, false)
+}
+
+/// Evaluate the same typed line again, after a file call it stopped on settled.
+///
+/// The line is answered from the log the first attempt left, so its writes,
+/// unlinks and console output happen once.
+///
+/// @param length how many bytes of `INPUT` hold the line
+/// @returns how many bytes of transcript `wdos_out` holds, an error code, or
+///   `ERR_WAIT` when a call is still out
+#[no_mangle]
+pub extern "C" fn wdos_retry(length: u32) -> i32 {
+    repl_run(length, false, true)
 }
 
 /// Read and evaluate a boot script, answering the lines it printed but none of the
@@ -3113,15 +3148,22 @@ pub extern "C" fn wdos_repl(length: u32) -> i32 {
 /// @returns how many bytes of transcript `wdos_out` holds, or an error code
 #[no_mangle]
 pub extern "C" fn wdos_boot(length: u32) -> i32 {
-    repl_run(length, true)
+    repl_run(length, true, false)
 }
 
 /// @param length how many bytes of `INPUT` hold the line
 /// @param out_only whether values stay out of the transcript
 /// @returns how many bytes of transcript `wdos_out` holds, or an error code
-fn repl_run(length: u32, out_only: bool) -> i32 {
+fn repl_run(length: u32, out_only: bool, retry: bool) -> i32 {
     if length as usize > INPUT_CAPACITY {
         return exhausted();
+    }
+
+    // A fresh line forgets what the last one answered; a retry replays it.
+    if retry {
+        crate::line_rewind();
+    } else {
+        crate::line_begin();
     }
 
     let current = session();
@@ -3147,6 +3189,13 @@ fn repl_run(length: u32, out_only: bool) -> i32 {
         let name = head_name(&arena, form);
         clear_stdout();
 
+        // A call that answered `-1` while the last form was printed leaves the
+        // line unfinished: stop here, and let the prompt try it again.
+        if crate::waiting() {
+            keep(current, &arena, &machine);
+            return ERR_WAIT;
+        }
+
         let value = match machine.eval(&mut arena, form, frame, 0) {
             Ok(value) => value,
             Err(code) => {
@@ -3164,6 +3213,11 @@ fn repl_run(length: u32, out_only: bool) -> i32 {
             }
             let _ = writer.put(b'\n');
         }
+    }
+
+    if crate::waiting() {
+        keep(current, &arena, &machine);
+        return ERR_WAIT;
     }
 
     keep(current, &arena, &machine);
@@ -3230,7 +3284,7 @@ pub extern "C" fn wdos_install_files() -> i32 {
         for (at, byte) in b"/dev/console\0".iter().enumerate() {
             buffer[at] = *byte;
         }
-        let fd = crate::ask(SYS_OPEN, buffer.as_ptr() as i32, OPEN_WRITE, 0);
+        let fd = crate::file(SYS_OPEN, buffer.as_ptr() as i32, OPEN_WRITE, 0, 0);
         files().output = if fd < 0 { -1 } else { fd };
     }
 

@@ -337,8 +337,28 @@ and writes through `createWritable()`, so every call answers a promise and the
 kernel sees `-1` until the host hands it the answer. A staged write is committed
 by `close`, so a program that writes a file and reads it back uses two handles,
 and `mkdir` asks before it creates, because OPFS would call an existing directory
-a success where the memory provider answers `-7`. The page still keeps `/home` in
-memory: a pending call needs a prompt that polls, and that is the next step.
+a success where the memory provider answers `-7`. The page asks
+`navigator.storage.getDirectory()` for the origin's tree, hands it and
+`navigator.locks` to the provider, and passes the result to `createRoot` as
+`home`: a program that writes `/home/notes.txt` writes the browser's own store,
+and the file is still there after a reload. A browser with no OPFS keeps `/home`
+in memory and says so once.
+
+The prompt polls. Neither evaluator can suspend inside a form, so the retry is
+the line: the file primitives log the calls the line made — number, arguments,
+answer, and the bytes a `read` or `scan` delivered, since those two move an
+offset — and a line that stops on `-1` is evaluated again from the top. Replayed
+calls answer from the log, so a write or an `unlink` happens exactly once; the
+call that stopped is logged as pending and asked again live, where the host joins
+the request already in flight. `src/lisp/fs.js` unwinds with `PendingCall`, a
+plain `Error` a `guard` cannot catch, and `LispSession.evaluate(source, {
+retry: true })` runs the line again; `kernel/src/lib.rs` does the same with
+`ERR_WAIT` out of `Machine::step` and the log in `lisp_tick`. 64 calls or 32 KiB
+of replayed bytes is the limit: past it the line stops replaying and a `-1`
+reaches the program as `(errno pending)`, because a line too big to run again
+must not be stopped. One pace reads `/home` through the OPFS provider from the
+Lisp prompt and another from the compiled one, and both list the file, read it,
+see the errno for a name that is not there and unlink it.
 
 The session's tables moved above the map. The arena, the value table, the frames
 and the bindings used to be `static` arrays in the data segment, so growing the

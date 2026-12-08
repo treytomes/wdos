@@ -32,6 +32,9 @@ import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
 import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { Vfs } from '../src/fs/vfs.js';
 import { createConsole } from '../src/os/console.js';
+import { createRoot } from '../src/fs/root.js';
+import { OpfsProvider } from '../src/fs/providers/opfs.js';
+import { addFile, quiet as settle, store } from './opfs-fake.mjs';
 import { ATLAS, check, group, handleOf, pageOf, report } from './paces-fixtures.mjs';
 
 /** One WebAssembly page, in bytes: a module memory is counted in these. */
@@ -322,7 +325,7 @@ const CURSOR = String.fromCharCode(0xdb);
  * @param {{ at: number }} clock the fake clock
  * @returns {Machine} the machine, booted to its prompt
  */
-function bootCompiled(input, clock) {
+function bootCompiled(input, clock, vfs = devTree()) {
   const loaded = loadWasmKernel(KERNEL_WASM);
   const machine = new Machine({
     terminal: input.text,
@@ -330,7 +333,7 @@ function bootCompiled(input, clock) {
     memory: loaded.memory,
     kernel: loaded.kernel,
     now: () => clock.at,
-    vfs: devTree(),
+    vfs,
   });
   machine.boot();
   return machine;
@@ -589,6 +592,76 @@ await check('the compiled shell runs the ported evaluator at a Lisp prompt', asy
 
   await type('exit');
   assert.ok(readRow(input.text, 0).startsWith('wdos shell'), 'exit hands the console back to the shell');
+});
+
+await check('a line that reads /home waits for the store and finishes when it settles', async () => {
+  const clock = { at: 0 };
+  const input = makeInputConsole();
+  const root = store();
+  const docs = await root.getDirectoryHandle('docs', { create: true });
+  addFile(docs, 'note.txt').data = new TextEncoder().encode('from the store\n');
+
+  /** @type {Machine | null} */
+  let machine = null;
+  const vfs = createRoot({
+    home: new OpfsProvider({ root }),
+    sink: (bytes) => machine?.host.printCells(bytes) ?? bytes.length,
+  });
+  machine = bootCompiled(input, clock, vfs);
+
+  /**
+   * Type one line at whatever prompt is open, and let the machine answer it.
+   *
+   * @param {string} line the text to type
+   * @returns {Promise<void>} resolves once the kernel has ticked on it
+   */
+  const type = async (line) => {
+    machine.tick();
+    for (const key of line) input.keyboard.key(key);
+    input.keyboard.key('Enter');
+    await Promise.resolve();
+    machine.tick();
+  };
+
+  /**
+   * @param {string} wanted a row's exact text, trailing blanks trimmed
+   * @returns {boolean} whether any row holds it
+   */
+  const shows = (wanted) => {
+    for (let row = 0; row < 20; row += 1) {
+      if (readRow(input.text, row) === wanted) return true;
+    }
+    return false;
+  };
+
+  await type('lisp');
+  assert.ok(shows('>'), 'the Lisp prompt is up');
+
+  await type('(ls "/home/docs")');
+  assert.ok(shows('> (ls "/home/docs")'), 'the line echoed');
+  assert.equal(shows('note.txt'), false, 'and nothing answered: the call is still out');
+
+  machine.tick();
+  assert.equal(shows('note.txt'), false, 'a tick that changes nothing paints nothing');
+
+  // A line with several calls waits once per call: the open, then the listing,
+  // each settling between ticks while the prompt retries the line.
+  for (let index = 0; index < 10; index += 1) {
+    await settle();
+    machine.tick();
+  }
+  assert.ok(shows('note.txt'), 'the listing arrives once the store answers');
+  assert.ok(shows('>'), 'and the prompt is back');
+
+  await type('(cat "/home/docs/note.txt")');
+  for (let index = 0; index < 10; index += 1) {
+    await settle();
+    machine.tick();
+  }
+  assert.ok(shows('from the store'), 'the file text reaches the console through the replay');
+
+  await type('(+ 1 2)');
+  assert.ok(shows('3'), 'a line with nothing to wait for still answers at once');
 });
 
 await check('the two kernels paint the same screen, step for step', async () => {

@@ -27,6 +27,23 @@ export class LispError extends Error {
 }
 
 /** An identifier. Two symbols are the same name, not the same object. */
+/**
+ * The line a primitive is running stopped because the filesystem has not
+ * answered yet.
+ *
+ * This is not a Lisp failure and must never become one. The attempt that ends
+ * this way is run again, and the second attempt replays the file calls the first
+ * one made, so nothing happens twice. It is a plain `Error` rather than a
+ * `LispError` because a `guard` catches `LispError` alone and must not be able to
+ * swallow the wait.
+ */
+export class PendingCall extends Error {
+  constructor() {
+    super('the filesystem has not answered yet');
+    this.name = 'PendingCall';
+  }
+}
+
 export class LSymbol {
   /** @param {string} name the identifier as written */
   constructor(name) {

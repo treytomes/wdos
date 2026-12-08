@@ -30,6 +30,7 @@ export const STATUS = Object.freeze({
  */
 /** @type {Readonly<Record<number, string>>} */
 export const ERRNO = Object.freeze({
+  [STATUS.pending]: 'pending',
   [STATUS.notFound]: 'not-found',
   [STATUS.notDirectory]: 'not-a-directory',
   [STATUS.isDirectory]: 'is-a-directory',

@@ -154,6 +154,10 @@ struct State {
     prompt_column: u32,
     packed: i32,
     booted: bool,
+    /// Whether the line at the prompt is waiting on a file call that is still
+    /// in flight, and how long it is so the retry can re-run it.
+    waiting: bool,
+    wait_len: u32,
 }
 
 // One machine boots one kernel, and this is that machine's screen.
@@ -176,6 +180,8 @@ static mut STATE: State = State {
     prompt_column: 2,
     packed: 0,
     booted: false,
+    waiting: false,
+    wait_len: 0,
 };
 
 /// The state above, borrowed for the length of one call.
@@ -269,6 +275,7 @@ fn reset_heap() {
     state().heap.reset();
     tables_reset();
     crate::eval::session_forget();
+    log_forget();
 }
 
 /// One syscall with four arguments. Only `scan` passes a capacity there;
@@ -280,6 +287,269 @@ pub(crate) fn ask4(number: i32, first: i32, second: i32, third: i32, fourth: i32
 /// One syscall with three arguments.
 pub(crate) fn ask(number: i32, first: i32, second: i32, third: i32) -> i32 {
     ask4(number, first, second, third, 0)
+}
+
+/// The answer a file call gives while the host is still working on it, from
+/// `src/fs/status.js`.
+const PENDING: i32 = -1;
+
+/// The file calls, `open` through `unlink`, mirrored from `src/os/abi.js`.
+const FILE_FIRST: i32 = 8;
+const FILE_LAST: i32 = 14;
+
+/// Where a `read`'s buffer and a `scan`'s buffer sit in a call's arguments.
+const READ_BUFFER: usize = 1;
+const SCAN_BUFFER: usize = 2;
+
+/// File calls one line may log before it stops being replayable. A prompt line
+/// that makes more than this is a program, and a program that waits is told
+/// `(errno pending)` rather than replayed wrongly.
+const LOG_ENTRIES: usize = 64;
+
+/// Bytes of `read` and `scan` answers one line may keep.
+const LOG_BYTES: u32 = 32 * 1024;
+
+/// One file call a line has made: what it asked, what it answered, and where the
+/// bytes it produced sit in the log's arena.
+#[derive(Clone, Copy)]
+struct Logged {
+    number: i32,
+    args: [i32; 4],
+    answer: i32,
+    at: u32,
+    len: u32,
+}
+
+/// The calls the current line has made, in the order it made them.
+static mut LOG: [Logged; LOG_ENTRIES] = [Logged {
+    number: 0,
+    args: [0; 4],
+    answer: 0,
+    at: 0,
+    len: 0,
+}; LOG_ENTRIES];
+
+/// How many of those entries are real, how far the current attempt has replayed
+/// them, and how much of the arena they use.
+static mut LOG_LEN: usize = 0;
+static mut LOG_CURSOR: usize = 0;
+static mut LOG_BYTES_AT: u32 = 0;
+static mut LOG_BYTES_USED: u32 = 0;
+
+/// Whether the log can no longer answer for the line, because a table or the
+/// arena filled, and whether a call is still out.
+static mut LOG_STUCK: bool = false;
+static mut WAITING: bool = false;
+
+/// Start a line: nothing the last one answered is remembered.
+pub(crate) fn line_begin() {
+    unsafe {
+        *core::ptr::addr_of_mut!(LOG_LEN) = 0;
+        *core::ptr::addr_of_mut!(LOG_CURSOR) = 0;
+        *core::ptr::addr_of_mut!(LOG_BYTES_USED) = 0;
+        *core::ptr::addr_of_mut!(LOG_STUCK) = false;
+        *core::ptr::addr_of_mut!(WAITING) = false;
+    }
+}
+
+/// Start the same line again: replay what it has already answered, and ask again
+/// for the call it stopped on.
+pub(crate) fn line_rewind() {
+    unsafe {
+        *core::ptr::addr_of_mut!(LOG_CURSOR) = 0;
+        *core::ptr::addr_of_mut!(WAITING) = false;
+    }
+}
+
+/// @returns whether a file call is still in flight, so evaluation has to stop
+pub(crate) fn waiting() -> bool {
+    unsafe { *core::ptr::addr_of!(WAITING) }
+}
+
+/// The arena the bytes of a line's reads and scans are kept in.
+///
+/// It comes from the heap, like the session's tables, so the map's fixed layout
+/// is untouched. A heap reset takes it away with everything else.
+///
+/// @returns the arena, or `None` when the heap cannot grow that far
+fn log_arena() -> Option<&'static mut [u8]> {
+    unsafe {
+        let at = core::ptr::addr_of_mut!(LOG_BYTES_AT);
+        if *at == 0 {
+            *at = heap_alloc(LOG_BYTES)?;
+        }
+        let base = *at;
+        Some(core::slice::from_raw_parts_mut(
+            base as *mut u8,
+            LOG_BYTES as usize,
+        ))
+    }
+}
+
+/// Forget the log's arena, because the heap it came from has been reset.
+fn log_forget() {
+    unsafe {
+        *core::ptr::addr_of_mut!(LOG_BYTES_AT) = 0;
+    }
+    line_begin();
+}
+
+/// Remember one call's answer, or mark the line unreplayable when the table is
+/// full.
+fn log_record(index: usize, number: i32, args: [i32; 4], answer: i32) {
+    if index >= LOG_ENTRIES {
+        unsafe { *core::ptr::addr_of_mut!(LOG_STUCK) = true };
+        return;
+    }
+    unsafe {
+        core::ptr::addr_of_mut!(LOG)
+            .cast::<Logged>()
+            .add(index)
+            .write(Logged {
+                number,
+                args,
+                answer,
+                at: 0,
+                len: 0,
+            });
+        *core::ptr::addr_of_mut!(LOG_LEN) = index + 1;
+    }
+}
+
+/// Keep the bytes a `read` or a `scan` produced, so a replay puts them back
+/// where the kernel had them.
+fn log_bytes(index: usize, number: i32, args: [i32; 4], count: i32) {
+    if count <= 0 || (number != SYSCALL_READ && number != SYSCALL_SCAN) {
+        return;
+    }
+
+    let from = match number {
+        SYSCALL_READ => args[READ_BUFFER],
+        _ => args[SCAN_BUFFER],
+    } as u32;
+    let length = count as u32;
+    let used = unsafe { *core::ptr::addr_of!(LOG_BYTES_USED) };
+    if length > LOG_BYTES || used + length > LOG_BYTES || from + length > memory_size() {
+        unsafe { *core::ptr::addr_of_mut!(LOG_STUCK) = true };
+        return;
+    }
+    let Some(arena) = log_arena() else {
+        unsafe { *core::ptr::addr_of_mut!(LOG_STUCK) = true };
+        return;
+    };
+
+    let mut offset = 0u32;
+    while offset < length {
+        arena[(used + offset) as usize] = read_byte(from + offset);
+        offset += 1;
+    }
+
+    unsafe {
+        let slot = core::ptr::addr_of_mut!(LOG).cast::<Logged>().add(index);
+        let mut entry = slot.read();
+        entry.at = used;
+        entry.len = length;
+        slot.write(entry);
+        *core::ptr::addr_of_mut!(LOG_BYTES_USED) = used + length;
+    }
+}
+
+/// Put a logged run of bytes back into the buffer the call read from.
+fn log_restore(entry: Logged) {
+    if entry.len == 0 {
+        return;
+    }
+    let to = match entry.number {
+        SYSCALL_READ => entry.args[READ_BUFFER],
+        _ => entry.args[SCAN_BUFFER],
+    } as u32;
+    if to + entry.len > memory_size() {
+        return;
+    }
+    let Some(arena) = log_arena() else { return };
+
+    let mut offset = 0u32;
+    while offset < entry.len {
+        write_byte(to + offset, arena[(entry.at + offset) as usize]);
+        offset += 1;
+    }
+}
+
+/// One file call, answered from the line's log when it has been made before.
+///
+/// The evaluator is recursive and synchronous, so a call the host cannot answer
+/// yet cannot be resumed in place: the line is evaluated again instead, and this
+/// log is what keeps the second attempt from doing the first one's work twice.
+/// A call found in the log answers there and then; the call the last attempt
+/// stopped on is asked again, which joins the request the host already has in
+/// flight rather than starting a second one.
+///
+/// @param number the syscall, from `open` (8) to `unlink` (14)
+/// @returns what the call answered, `-1` included
+pub(crate) fn file(number: i32, first: i32, second: i32, third: i32, fourth: i32) -> i32 {
+    if number < FILE_FIRST || number > FILE_LAST {
+        return ask4(number, first, second, third, fourth);
+    }
+
+    let args = [first, second, third, fourth];
+    let mut index = unsafe { *core::ptr::addr_of!(LOG_CURSOR) };
+    let logged = unsafe { *core::ptr::addr_of!(LOG_LEN) };
+
+    if index < logged {
+        let entry = unsafe {
+            core::ptr::addr_of!(LOG)
+                .cast::<Logged>()
+                .add(index)
+                .read()
+        };
+        if entry.number == number && entry.args == args {
+            if entry.answer != PENDING {
+                log_restore(entry);
+                unsafe { *core::ptr::addr_of_mut!(LOG_CURSOR) = index + 1 };
+                return entry.answer;
+            }
+
+            let answer = ask4(number, first, second, third, fourth);
+            unsafe { *core::ptr::addr_of_mut!(LOG_CURSOR) = index + 1 };
+            if answer == PENDING {
+                unsafe { *core::ptr::addr_of_mut!(WAITING) = true };
+                return PENDING;
+            }
+            unsafe {
+                let slot = core::ptr::addr_of_mut!(LOG).cast::<Logged>().add(index);
+                let mut settled = slot.read();
+                settled.answer = answer;
+                slot.write(settled);
+            }
+            log_bytes(index, number, args, answer);
+            return answer;
+        }
+
+        // Not the call the log expected, so this is not the line it described:
+        // forget it and run this one for real.
+        unsafe {
+            *core::ptr::addr_of_mut!(LOG_LEN) = 0;
+            *core::ptr::addr_of_mut!(LOG_CURSOR) = 0;
+        }
+        index = 0;
+    }
+
+    let answer = ask4(number, first, second, third, fourth);
+    if unsafe { *core::ptr::addr_of!(LOG_STUCK) } || index >= LOG_ENTRIES {
+        // The line cannot be replayed, so it must not stop: the call answers
+        // `(errno pending)` and the program carries on.
+        unsafe { *core::ptr::addr_of_mut!(LOG_STUCK) = true };
+        return answer;
+    }
+
+    log_record(index, number, args, answer);
+    unsafe { *core::ptr::addr_of_mut!(LOG_CURSOR) = index + 1 };
+    if answer == PENDING {
+        unsafe { *core::ptr::addr_of_mut!(WAITING) = true };
+    } else {
+        log_bytes(index, number, args, answer);
+    }
+    answer
 }
 
 /// Write one byte of linear memory.
@@ -880,6 +1150,8 @@ fn start_lisp() {
     let current = state();
     current.mode = MODE_LISP;
     current.printed = true;
+    current.waiting = false;
+    current.wait_len = 0;
 }
 
 /// Run `/etc/init.lisp`; with no script, run the programs in `/bin`; with neither,
@@ -1024,6 +1296,13 @@ fn print_outcome(outcome: i32) {
 /// ask again. A failed form prints its message and the prompt returns, so a typo
 /// costs a line and never the session.
 fn lisp_tick() -> i32 {
+    // A line whose file call was still out stops the prompt: no editor is read
+    // and nothing is painted, so the retry below is the only thing that runs.
+    if state().waiting {
+        let length = state().wait_len;
+        return finish_line(eval_line(length, true));
+    }
+
     let line = state().line;
     let count = ask(SYSCALL_READ_LINE, line as i32, LINE_CAPACITY as i32, CARET_ORIGIN);
     if count == 0 || count == READ_LINE_UNAVAILABLE {
@@ -1032,15 +1311,39 @@ fn lisp_tick() -> i32 {
         return 0;
     }
     if count > 0 {
-        eval_line(count as u32);
-        write_cells(LISP_PROMPT);
-        return 1;
+        state().wait_len = count as u32;
+        return finish_line(eval_line(count as u32, false));
     }
 
     // Escape, or Enter on nothing: the prompt already on screen is the one we
     // want, so it is rewritten from column 0 rather than appended.
     write_cells(b"\r> ");
     1
+}
+
+/// Print what a line produced and put the prompt back, or keep the line for
+/// another tick when a call it made has not settled yet.
+///
+/// @param outcome what evaluation answered, or `None` for a line the prompt
+///   itself answered (`exit`, `reset`)
+/// @returns one painted tick, or zero when there was nothing new to paint
+fn finish_line(outcome: Option<i32>) -> i32 {
+    match outcome {
+        None => {
+            write_cells(LISP_PROMPT);
+            1
+        }
+        Some(code) if code == crate::eval::ERR_WAIT => {
+            state().waiting = true;
+            0
+        }
+        Some(code) => {
+            state().waiting = false;
+            print_outcome(code);
+            write_cells(LISP_PROMPT);
+            1
+        }
+    }
 }
 
 /// Evaluate one typed line in the session and print the lines it produced.
@@ -1052,13 +1355,19 @@ fn lisp_tick() -> i32 {
 /// either as a symbol, because the prompt answers first.
 ///
 /// @param length how many bytes the typed line occupies
-fn eval_line(length: u32) {
+/// @param retry whether this is the same line asked again after a wait
+/// @returns what evaluation answered, or `None` for `exit` and `reset`
+fn eval_line(length: u32, retry: bool) -> Option<i32> {
     let start = state().line;
     let capacity = crate::reader::INPUT_CAPACITY as u32;
     let mut size = 0u32;
     while size < length && size < capacity {
         write_byte(crate::wdos_in() + size, read_byte(start + size));
         size += 1;
+    }
+
+    if retry {
+        return Some(crate::eval::wdos_retry(size));
     }
 
     let mut first = 0u32;
@@ -1074,14 +1383,14 @@ fn eval_line(length: u32) {
         let current = state();
         current.mode = MODE_PROMPT;
         current.printed = false;
-        return;
+        return None;
     }
     if last - first == 5 && words_at(crate::wdos_in() + first, b"reset") {
         reset_session();
-        return;
+        return None;
     }
 
-    print_outcome(crate::eval::wdos_repl(size));
+    Some(crate::eval::wdos_repl(size))
 }
 
 /// What the prompt says when its session has been started over.
@@ -1105,7 +1414,10 @@ fn reset_session() {
     let Some(line) = heap_alloc(LINE_CAPACITY) else {
         return;
     };
-    state().line = line;
+    let current = state();
+    current.line = line;
+    current.waiting = false;
+    current.wait_len = 0;
     write_cells(SESSION_RESET);
 }
 
@@ -1247,6 +1559,8 @@ fn start(packed: i32) {
     current.cursor = true;
     current.booted = true;
     current.next_at = 0;
+    current.waiting = false;
+    current.wait_len = 0;
 
     shell();
 }
@@ -1304,7 +1618,12 @@ fn relay() {
         // reference did: the console keeps the scrollback, the session keeps its
         // definitions, and the prompt is written again on the row the editor was
         // on — from column 0, because the prompt that was there is still there.
-        MODE_LISP => write_cells(b"\r> "),
+        // A line that is waiting writes nothing: its prompt has not come back yet.
+        MODE_LISP => {
+            if !state().waiting {
+                write_cells(b"\r> ");
+            }
+        }
         _ => shell(),
     }
 }

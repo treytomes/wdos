@@ -32,6 +32,8 @@ import {
 import { createBaseEnv, createCtx, evaluate } from '../src/lisp/evaluator.js';
 import { read } from '../src/lisp/reader.js';
 import { CARET_ORIGIN, Machine, SYSCALL } from '../src/os/index.js';
+import { OpfsProvider } from '../src/fs/providers/opfs.js';
+import { addFile, quiet, store } from './opfs-fake.mjs';
 import { ATLAS, answered, check, group, handleOf, pageOf, report } from './paces-fixtures.mjs';
 
 /** The compiled kernel, the module the page boots. */
@@ -616,21 +618,83 @@ function readFile(vfs, path) {
 }
 
 /**
+ * Run one line until it stops waiting. A store answers between attempts, so a
+ * line is retried a handful of times at most; the guard is what keeps a broken
+ * mount from hanging the check.
+ *
+ * @param {LispSession} session the session to evaluate in
+ * @param {string} source the line
+ * @returns {Promise<import('../src/lisp/session.js').EvalResult>} the attempt that finished
+ */
+async function settle(session, source) {
+  let result = session.evaluate(source);
+  for (let attempt = 0; result.waiting && attempt < 8; attempt += 1) {
+    await quiet();
+    result = session.evaluate(source, { retry: true });
+  }
+  return result;
+}
+
+await check('a line that reads /home waits for the store and finishes when it settles', async () => {
+  const root = store();
+  const docs = await root.getDirectoryHandle('docs', { create: true });
+  addFile(docs, 'note.txt').data = new TextEncoder().encode('from the store');
+
+  const { session, text } = makeFiles(new OpfsProvider({ root }));
+
+  let listing = session.evaluate('(ls "/home/docs")');
+  assert.equal(listing.waiting, true, 'the store has not answered yet');
+  assert.deepEqual(listing.lines, [], 'and nothing is printed for a line that stopped');
+  for (let attempt = 0; listing.waiting && attempt < 8; attempt += 1) {
+    await quiet();
+    listing = session.evaluate('(ls "/home/docs")', { retry: true });
+  }
+  assert.equal(listing.waiting, false, 'the retry finishes the line');
+  assert.deepEqual(listing.lines.map((line) => line.text), ['#t'], 'and ls answers that it is done');
+  rowWith(text, 'note.txt');
+
+  const read = await settle(session, '(cat "/home/docs/note.txt")');
+  assert.deepEqual(read.lines.map((line) => line.text), ['#t'], 'cat answers that it is done');
+  rowWith(text, 'from the store');
+
+  const missing = await settle(session, '(open "/home/nope" 1)');
+  assert.deepEqual(missing.lines.map((line) => line.text), ['(errno not-found)'], 'a missing name is still an errno');
+
+  const removed = await settle(session, '(rm "/home/docs/note.txt")');
+  assert.deepEqual(removed.lines.map((line) => line.text), ['#t'], 'unlink waited and then answered');
+  const gone = await settle(session, '(cat "/home/docs/note.txt")');
+  assert.deepEqual(gone.lines.map((line) => line.text), ['(errno not-found)'], 'and the name is gone');
+  rowWith(text, 'from the store');
+
+  const memory = session.evaluate('(+ 1 2)');
+  assert.equal(memory.waiting, false, 'a line on a tree in memory never waits');
+});
+
+/**
  * A machine with a real tree, a bridge over its syscalls and the library loaded:
  * everything a Lisp program needs to touch a file, with the console it prints to
  * attached to the same host.
  *
  * @returns {{ machine: Machine, vfs: import('../src/fs/vfs.js').Vfs, session: LispSession, text: TextDisplay }} the parts
  */
-function makeFiles() {
+/**
+ * A session with the file primitives and the standard library loaded.
+ *
+ * @param {import('../src/fs/vfs.js').Provider | null} [home] what answers under `/home`; a memory tree by default
+ * @returns {{ machine: Machine, vfs: import('../src/fs/vfs.js').Vfs, session: LispSession, text: import('../src/display/index.js').TextDisplay }} the parts
+ */
+function makeFiles(home = null) {
   const { text } = makeConsole();
   /** @type {Machine} */
   let machine;
-  const vfs = createRoot({ sink: (bytes) => machine.host.printCells(bytes) });
+  const vfs = createRoot({ sink: (bytes) => machine.host.printCells(bytes), home });
   machine = new Machine({ terminal: text, kernel: HOST_ONLY, now: () => 0, vfs });
 
   const files = new FileBridge({ host: machine.host });
-  const session = new LispSession({ install: (env, into) => files.install(env, into) });
+  const session = new LispSession({
+    install: (env, into) => files.install(env, into),
+    begin: (retry) => (retry ? files.retryLine() : files.beginLine()),
+  });
   const loaded = session.evaluate(STANDARD_LIBRARY);
   assert.equal(loaded.error, null, 'the library loads into a bare session');
 

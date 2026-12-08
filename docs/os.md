@@ -162,7 +162,11 @@ capacity `scan` needs and 0 everywhere else.
 - `-1` is pending, and the same call with the same arguments joins the request
   already in flight: the retry takes the answer when it arrives, so an `open`
   that had to wait hands its fd back on a later tick instead of opening the file
-  again. [fs.md](fs.md) settles the shape, which today only `open` uses.
+  again. All seven file calls answer it. [fs.md](fs.md) settles the shape: a
+  synchronous evaluator cannot wait inside a form, so the prompt stops the *line*
+  and evaluates it again, replaying the file calls it already made — the log in
+  `src/lisp/fs.js` for the JS primitives, and `ERR_WAIT` with the same log in
+  `kernel/src/lib.rs` for the compiled prompt.
 - `scan` walks a directory by index: `.` is 0, `..` is 1, then the names in the
   order the provider keeps them, written as UTF-8 bytes; `0` means the end of the
   listing. `read` on a directory is `-4`, `scan` on a file is `-3`.
@@ -330,10 +334,20 @@ machine.boot();
 The machine does not care which kernel it is running: `boot` and `tick` are the
 same two entry points, reached through the same numbered syscalls.
 
+A pending file call is handled the same way in both kernels, because the
+constraint is the evaluator and not the language: neither can suspend a form
+half-way, so the prompt stops the line and runs it again. In the crate a `-1`
+logs the call and unwinds `Machine::step` with `ERR_WAIT`, which only
+`lisp_tick` catches; it rewinds the log and replays the line, so `guard` in the
+program sees nothing. The log is 64 calls and 32 KiB of delivered bytes, past
+which the line runs on with `(errno pending)`; the wasm build's sha and the pace
+that reads `/home` through this path are in [fs.md](fs.md).
+
 `public/app.js` boots the deployed console with this module:
 `loadWasmKernel(bytes, { entry: 'lisp' })` instantiates it, answers a `boot_lisp`
 call with the prompt's boot (the shell's screen, then the Lisp session, its
-filesystem primitives and `/etc/init.lisp`), and a kernel without that export
+filesystem primitives, the page's OPFS store at `/home` and `/etc/init.lisp`),
+and a kernel without that export
 still boots through `boot`. The shell stays reachable — `lisp` enters the prompt
 and `exit` leaves it — so one module covers both screens. `createConsole` puts a
 `TextScreen` behind the machine, so a kernel that presents a plane paints the

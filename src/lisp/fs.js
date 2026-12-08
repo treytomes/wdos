@@ -15,7 +15,7 @@
 import { ERRNO, OPEN, STATUS } from '../fs/status.js';
 import { normalize } from '../fs/path.js';
 import { SYSCALL } from '../os/abi.js';
-import { LChar, LSymbol, LispError, repr } from './values.js';
+import { LChar, LSymbol, LispError, PendingCall, repr } from './values.js';
 
 /** @typedef {import('./values.js').Ctx} Ctx */
 /** @typedef {import('./session.js').LispSession} LispSession */
@@ -27,6 +27,26 @@ export const ARENA_BASE = 0x2000;
 
 /** How many bytes a bridge stages at once, and the most one call moves. */
 export const ARENA_SIZE = 4096;
+
+/** The most file calls one line may make and still be replayed. */
+const LINE_CALLS = 64;
+
+/** The most bytes of `read` and `scan` answers one line may keep to replay. */
+const LINE_BYTES = 32768;
+
+/**
+ * One file call the line already made, with the answer it got.
+ *
+ * `bytes` is what a `read` or a `scan` delivered into the kernel's memory, kept
+ * so a replay can put it back: the call moved an offset, so asking again would
+ * answer the next bytes, not those.
+ *
+ * @typedef {object} LoggedCall
+ * @property {number} number the syscall, from {@link SYSCALL}
+ * @property {number[]} args its four arguments, which must match on the replay
+ * @property {number} answer what it answered
+ * @property {Uint8Array | null} bytes what a read or scan delivered
+ */
 
 /**
  * The value a failed call answers: `(errno not-found)`.
@@ -117,6 +137,22 @@ export class FileBridge {
   /** @type {LispSession | null} the session `(load)` evaluates in, or null while the bridge is standalone. */
   #session = null;
 
+  /** @type {LoggedCall[]} the calls this line has made, in the order it made them. */
+  #log = [];
+
+  /** Which logged call the current attempt has reached. */
+  #cursor = 0;
+
+  /** How many bytes of read and scan answers the log holds. */
+  #logged = 0;
+
+  /**
+   * Whether this line has grown past what can be replayed. From then on a `-1`
+   * is reported to the program as `(errno pending)` instead of stopping the
+   * line: a line that cannot be run again must not be stopped for one.
+   */
+  #stuck = false;
+
   /**
    * @param {object} options what the bridge reads and writes through
    * @param {import('../os/host.js').Host} options.host the machine's syscall surface
@@ -147,7 +183,7 @@ export class FileBridge {
    * @returns {number} its fd, or -1 when the machine has no console device
    */
   #openConsole() {
-    const fd = this.#host.syscall(SYSCALL.open, this.#stagePath('/dev/console'), OPEN.write);
+    const fd = this.#file(SYSCALL.open, this.#stagePath('/dev/console'), OPEN.write);
     return fd < 0 ? -1 : fd;
   }
 
@@ -186,6 +222,83 @@ export class FileBridge {
     return at;
   }
 
+  /** Start a fresh line: the log belongs to the line being evaluated, not the session. */
+  beginLine() {
+    this.#log = [];
+    this.#cursor = 0;
+    this.#logged = 0;
+    this.#stuck = false;
+  }
+
+  /** Run the same line again: keep what it already answered, and start at the top. */
+  retryLine() {
+    this.#cursor = 0;
+  }
+
+  /**
+   * Make one file syscall, replaying what this line already answered.
+   *
+   * A call the line made before is answered from the log rather than made again,
+   * so a write, an unlink or a console write happens exactly once however many
+   * attempts a line takes. A call that has not answered yet stops the attempt
+   * with {@link PendingCall}; the next attempt reaches it again, and the host
+   * joins it to the request already in flight.
+   *
+   * @param {number} number the syscall, from {@link SYSCALL}
+   * @param {number} [first=0] its first argument
+   * @param {number} [second=0] its second argument
+   * @param {number} [third=0] its third argument
+   * @param {number} [fourth=0] its fourth argument
+   * @returns {number} the call's answer
+   * @throws {PendingCall} when the call has not answered and the line can be run again
+   */
+  #file(number, first = 0, second = 0, third = 0, fourth = 0) {
+    if (this.#stuck) return this.#host.syscall(number, first, second, third, fourth);
+
+    const args = [first, second, third, fourth];
+    const entry = this.#log[this.#cursor];
+    if (entry) {
+      if (entry.number === number && entry.args.every((value, index) => value === args[index])) {
+        this.#cursor += 1;
+        if (entry.answer !== STATUS.pending) {
+          if (entry.bytes) this.#host.memory.writeBytes(second, entry.bytes);
+          return entry.answer;
+        }
+
+        // This is the call the line stopped on. Ask again: the host joins it to
+        // the request the first attempt started, so nothing opens twice.
+        const settled = this.#host.syscall(number, first, second, third, fourth);
+        if (settled === STATUS.pending) throw new PendingCall();
+        const delivered = (number === SYSCALL.read || number === SYSCALL.scan) && settled > 0;
+        entry.answer = settled;
+        entry.bytes = delivered ? this.#host.memory.readBytes(second, settled).slice() : null;
+        if (entry.bytes) this.#logged += entry.bytes.length;
+        return settled;
+      }
+      // The line did not make the same calls twice. Nothing after this point can
+      // be replayed, so the log is dropped and this call starts the line again.
+      this.beginLine();
+    }
+
+    const answer = this.#host.syscall(number, first, second, third, fourth);
+    const delivering = (number === SYSCALL.read || number === SYSCALL.scan) && answer > 0;
+    const bytes = delivering ? this.#host.memory.readBytes(second, answer).slice() : null;
+
+    if (this.#cursor >= LINE_CALLS || (bytes !== null && this.#logged + bytes.length > LINE_BYTES)) {
+      this.#stuck = true;
+    }
+    if (answer === STATUS.pending && !this.#stuck) {
+      this.#log.push({ number, args, answer, bytes: null });
+      this.#cursor += 1;
+      throw new PendingCall();
+    }
+
+    this.#log.push({ number, args, answer, bytes });
+    this.#cursor += 1;
+    if (bytes) this.#logged += bytes.length;
+    return answer;
+  }
+
   /**
    * Read a staged run back as text, one character per cell.
    *
@@ -207,21 +320,21 @@ export class FileBridge {
    * @returns {{ status: number, text: string }} zero and its text, or a status and `''`
    */
   #readFile(path) {
-    const fd = this.#host.syscall(SYSCALL.open, this.#stagePath(path), OPEN.read);
+    const fd = this.#file(SYSCALL.open, this.#stagePath(path), OPEN.read);
     if (fd < 0) return { status: fd, text: '' };
 
     let source = '';
     for (let chunk = 0; chunk < 256; chunk += 1) {
-      const count = this.#host.syscall(SYSCALL.read, fd, this.#dataAt, this.#capacity);
+      const count = this.#file(SYSCALL.read, fd, this.#dataAt, this.#capacity);
       if (count < 0) {
-        this.#host.syscall(SYSCALL.close, fd);
+        this.#file(SYSCALL.close, fd);
         return { status: count, text: '' };
       }
       if (count === 0) break;
       source += this.#readBytes(count);
       if (count < this.#capacity) break;
     }
-    this.#host.syscall(SYSCALL.close, fd);
+    this.#file(SYSCALL.close, fd);
     return { status: STATUS.ok, text: source };
   }
 
@@ -264,12 +377,12 @@ export class FileBridge {
     def('open', 2, 2, (args) => {
       const path = this.#resolve(text(args, 0, 'open'));
       const flags = integer(args, 1, 'open');
-      const fd = this.#host.syscall(SYSCALL.open, this.#stagePath(path), flags);
+      const fd = this.#file(SYSCALL.open, this.#stagePath(path), flags);
       return fd < 0 ? errnoValue(fd) : fd;
     });
 
     def('close', 1, 1, (args) => {
-      const status = this.#host.syscall(SYSCALL.close, integer(args, 0, 'close'));
+      const status = this.#file(SYSCALL.close, integer(args, 0, 'close'));
       return status < 0 ? errnoValue(status) : true;
     });
 
@@ -277,7 +390,7 @@ export class FileBridge {
       const fd = integer(args, 0, 'read');
       const wanted = integer(args, 1, 'read');
       if (wanted < 0) throw new LispError(`read: a negative count: ${String(wanted)}`);
-      const count = this.#host.syscall(
+      const count = this.#file(
         SYSCALL.read,
         fd,
         this.#dataAt,
@@ -290,12 +403,12 @@ export class FileBridge {
       const fd = integer(args, 0, 'write');
       const length = this.#stageBytes(text(args, 1, 'write'));
       if (length === 0) return 0;
-      const count = this.#host.syscall(SYSCALL.write_file, fd, this.#dataAt, length);
+      const count = this.#file(SYSCALL.write_file, fd, this.#dataAt, length);
       return count < 0 ? errnoValue(count) : count;
     });
 
     def('seek', 3, 3, (args) => {
-      const offset = this.#host.syscall(
+      const offset = this.#file(
         SYSCALL.seek,
         integer(args, 0, 'seek'),
         integer(args, 1, 'seek'),
@@ -308,25 +421,25 @@ export class FileBridge {
       const fd = integer(args, 0, 'scan');
       const index = integer(args, 1, 'scan');
       if (index < 0) throw new LispError(`scan: a negative index: ${String(index)}`);
-      const count = this.#host.syscall(SYSCALL.scan, fd, index, this.#dataAt, this.#capacity);
+      const count = this.#file(SYSCALL.scan, fd, index, this.#dataAt, this.#capacity);
       return count < 0 ? errnoValue(count) : this.#readBytes(count);
     });
 
     def('unlink', 1, 1, (args) => {
       const path = this.#resolve(text(args, 0, 'unlink'));
-      const status = this.#host.syscall(SYSCALL.unlink, this.#stagePath(path));
+      const status = this.#file(SYSCALL.unlink, this.#stagePath(path));
       return status < 0 ? errnoValue(status) : true;
     });
 
     def('cd', 1, 1, (args) => {
       const path = this.#resolve(text(args, 0, 'cd'));
-      const fd = this.#host.syscall(SYSCALL.open, this.#stagePath(path), OPEN.read);
+      const fd = this.#file(SYSCALL.open, this.#stagePath(path), OPEN.read);
       if (fd < 0) return errnoValue(fd);
 
       // Only a directory can be listed, so the probe that tells a directory from a
       // file is `scan`: a file answers not-a-directory and the directory stays.
-      const entry = this.#host.syscall(SYSCALL.scan, fd, 0, this.#dataAt, this.#capacity);
-      const status = this.#host.syscall(SYSCALL.close, fd);
+      const entry = this.#file(SYSCALL.scan, fd, 0, this.#dataAt, this.#capacity);
+      const status = this.#file(SYSCALL.close, fd);
       if (entry < 0) return errnoValue(entry);
       if (status < 0) return errnoValue(status);
 

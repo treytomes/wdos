@@ -147,6 +147,13 @@ handle, `navigator.locks` and a worker bridge — so the paces drive the real
 provider in Node against a fake store, and `src/fs/` still touches no global it
 was not given.
 
+The page wires it up in `public/app.js`: `openHome()` asks
+`navigator.storage.getDirectory()` for the origin's tree, hands the result to
+`OpfsProvider` with `navigator.locks`, and passes it to `createRoot` as `home`.
+A browser without OPFS, or an origin that refuses it, keeps `/home` in memory
+and says so on the console — the prompt works either way, only one of them
+survives a reload.
+
 `sync` is the accessor the wiring passes when it has a worker to ask, and while
 it is set every call answers at once, as a worker's handle does. Without one the
 provider reads a `getFile()` snapshot and writes through `createWritable()`, so
@@ -263,6 +270,41 @@ is counted only for an open that succeeded.
   polls by number, and a syscall has no second return value to spare: the one
   integer is the answer, so the retry is the poll.
 
+### Who polls: the line, replayed
+
+A kernel polls by calling again, and both evaluators run a form to completion —
+neither can suspend in the middle of one. So the retry is the *line*: the
+filesystem primitives keep a log of the file calls the line has made, and a line
+that stops on `-1` is evaluated again from the top. A replayed call answers from
+the log instead of asking the provider, which is what makes a write, an `unlink`
+or a console write happen exactly once however many attempts the line takes.
+
+- An entry is the call's number, its four arguments, its answer, and — for
+  `read` and `scan` — the bytes it delivered. Those two move an offset and an
+  index, so asking again would answer the *next* bytes; the replay puts the
+  logged ones back into the kernel's memory instead.
+- The call the line stopped on is logged as `pending` and asked again live on
+  the next attempt, where the host joins it to the request already in flight.
+- A call whose number or arguments differ from the entry is a line that is not
+  making the same calls twice: the log is dropped and the line continues from
+  there, live. Nothing after such a point can be replayed, and nothing before it
+  is replayed again either.
+- A fresh line clears the log, and a retry rewinds to its first entry. The log
+  belongs to the line, not the session, so a line that fails or finishes leaves
+  nothing behind.
+- Limits keep the log bounded: 64 calls and 32 KiB of `read` and `scan` bytes.
+  A line that outgrows either stops replaying, and from then on a `-1` is
+  answered to the program as `(errno pending)` rather than stopping the line. A
+  line too big to run again must not be.
+- The wait is not a Lisp condition. It unwinds as `PendingCall`, a plain `Error`
+  in the JS port and `ERR_WAIT` in the kernel, so `guard` — which catches
+  `LispError` alone — cannot swallow it.
+
+The cost is explicit: file effects are exactly once, Lisp-level effects before a
+wait can run again (there is no per-form memoisation), and a line that spends
+more than 64 calls on a slow mount gets an errno instead of a wait. This is why
+the prompt's unit of work is a line and not a file: the prompt is what retries.
+
 Polling is the whole trade. The alternative — moving the machine into a worker
 and giving the kernel real blocking `read` on a sync access handle — is faster
 and more faithful, and it costs the console and the render loop their place on
@@ -351,9 +393,7 @@ The full sequence, its reasoning, and what each step is checked by live in
    programs are files in `/bin`, not kernel code.
 6. The allocator and memory map the evaluator needs, then the port to `no_std`.
 7. OPFS behind `/home`, the pending convention, and the first program that edits
-   and runs scripts. **Partly done:** `/home` is its own mount and
-   `createRoot({ home })` takes the OPFS provider, the pending convention is
-   settled and checked for all seven file calls, and `load` runs a script. What
-   is left is the page handing over its store — a pending call needs a prompt
-   that polls, and the Lisp file primitives still answer an errno for `-1` — plus
-   the quota readout and the browser pace (D1).
+   and runs scripts. **Done**, but for the quota readout and the browser pace
+   (D1): `/home` is its own mount, `createRoot({ home })` takes the OPFS
+   provider, the page hands over its store, both evaluators poll a `-1` by
+   replaying the line, and `load` runs a script.
