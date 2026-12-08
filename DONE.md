@@ -458,6 +458,15 @@ in it read through the tree, a cancel, a refusal and a grant, the second pick of
 name, a file written through the mount while holding its Web Lock, and a missing
 picker or a name that is not one path component.
 
+It is reachable from inside the machine: **Ctrl+O** opens the picker. The console
+already leaves every ctrl chord alone — `_inputKey` returns early on one — so the
+line being typed survives the press, and the page listens for the chord before the
+console does. The result is one line at the console, through `/dev/console` like
+any program's output: `mounted /mnt/docs`, `already mounted at /mnt/docs`, or `no
+directory mounted:` and the reason. `isPickKey` and `pickedLine` are the two pieces
+of that, both paced headlessly; the page's own `await wdos.mountPicked()` is the
+same pick for a caller outside the console.
+
 The prompt polls. Neither evaluator can suspend inside a form, so the retry is
 the line: the file primitives log the calls the line made — number, arguments,
 answer, and the bytes a `read` or `scan` delivered, since those two move an

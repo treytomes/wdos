@@ -388,8 +388,13 @@ with `cancelled`, `denied` or `unsupported`, and the tree is untouched, because 
 user closing a dialog is not something a program should see. A name that is already
 mounted answers `{ mounted, already: true }`.
 
-The page offers it as `await wdos.mountPicked()` instead of a command, because the
-picker needs the gesture of whatever calls it and there is no chrome to press yet.
+It is reached from inside the machine by **Ctrl+O**: the page listens for that chord
+before the console does, and the console already leaves every ctrl chord alone, so
+the line being typed is still there after the press. The result is one line at the
+console, written through `/dev/console` like any program's output — `mounted
+/mnt/docs`, `already mounted at /mnt/docs`, or `no directory mounted:` and why. The
+same pick is `await wdos.mountPicked()` for a caller outside the console; it cannot
+be a Lisp command, because a picker answers a promise and a Lisp call cannot wait.
 
 ## The ABI: version 6, polled
 

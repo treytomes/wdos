@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 
 import { createRoot } from '../src/fs/root.js';
 import { OPEN, STATUS } from '../src/fs/status.js';
-import { mountPicked } from '../src/os/picker.js';
+import { isPickKey, mountPicked, pickedLine } from '../src/os/picker.js';
 import { FakeDirectory, addFile, domError, lockManager } from './opfs-fake.mjs';
 
 /** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} one entry per check */
@@ -199,6 +199,29 @@ await check('a picker that is not there, and a name that is not a path, mount no
     'and a name that is not one path component is refused rather than mounted somewhere else',
   );
   assert.equal(vfs.mounts.length, 4, 'with the table unchanged either way');
+});
+
+await check('the key that opens the picker is Ctrl+O and nothing else', () => {
+  assert.equal(isPickKey({ ctrlKey: true, key: 'o' }), true, 'Ctrl+O opens it');
+  assert.equal(isPickKey({ ctrlKey: true, key: 'O' }), true, 'whatever the letter\'s case');
+
+  assert.equal(isPickKey({ key: 'o' }), false, 'a plain `o` is a character a line may need');
+  assert.equal(isPickKey({ ctrlKey: true, key: 'p' }), false, 'another ctrl chord is not it');
+  assert.equal(isPickKey({ ctrlKey: true, shiftKey: true, key: 'o' }), false, 'nor is Ctrl+Shift+O');
+  assert.equal(isPickKey({ ctrlKey: true, altKey: true, key: 'o' }), false, 'nor Ctrl+Alt+O');
+  assert.equal(isPickKey({ metaKey: true, key: 'o' }), false, 'and a meta chord belongs to the browser');
+});
+
+await check('a pick is one line at the console', () => {
+  assert.equal(pickedLine({ mounted: '/mnt/docs' }), 'mounted /mnt/docs', 'a mount says where it went');
+  assert.equal(
+    pickedLine({ mounted: '/mnt/docs', already: true }),
+    'already mounted at /mnt/docs',
+    'a second pick says it was there',
+  );
+  assert.match(pickedLine({ mounted: null, reason: 'cancelled' }), /cancelled/, 'a cancel says so');
+  assert.match(pickedLine({ mounted: null, reason: 'denied' }), /refused/, 'a refusal says what was refused');
+  assert.match(pickedLine({ mounted: null, reason: 'unsupported' }), /no picker/, 'and no picker says that');
 });
 
 /* ------------------------------------------------------------------ report */

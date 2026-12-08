@@ -14,8 +14,9 @@ import { loadWasmKernel } from './src/os/wasm.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
 import { openHome, writeNote } from './src/os/home.js';
-import { mountPicked } from './src/os/picker.js';
+import { isPickKey, mountPicked, pickedLine } from './src/os/picker.js';
 import { pageStore } from './src/os/store.js';
+import { OPEN } from './src/fs/status.js';
 import { createConsole } from './src/os/console.js';
 import * as native from './src/os/native.js';
 import { RequestQueue } from './src/os/requests.js';
@@ -131,6 +132,51 @@ async function main() {
 
   document.getElementById('boot')?.remove();
 
+  /**
+   * Say one line at the console, the way a program would: through the console
+   * device, so it lands at the caret `write` uses and nothing has a second way to
+   * print.
+   *
+   * @param {string} line the text of the line
+   * @returns {Promise<void>} resolves once it is written
+   */
+  const say = async (line) => {
+    const fd = await files.open('/dev/console', OPEN.write);
+    if (typeof fd !== 'number' || fd < 0) return;
+    await files.write(fd, new TextEncoder().encode(`${line}\n`));
+    await files.close(fd);
+  };
+
+  /**
+   * Ask for a directory and mount it at `/mnt/<its name>`, then say what happened.
+   * This is the whole of the picking: the gesture is the key press or the caller's.
+   *
+   * @returns {Promise<import('./src/os/picker.js').Picked>} where it went, or why not
+   */
+  const pickDirectory = async () => {
+    const picked = await mountPicked({
+      pick: () => /** @type {any} */ (globalThis).showDirectoryPicker({ mode: 'readwrite' }),
+      vfs: files,
+      locks: globalThis.navigator?.locks ?? null,
+    });
+    await say(pickedLine(picked));
+    return picked;
+  };
+
+  // Ctrl+O opens the picker, so a directory can be mounted from inside the machine
+  // without leaving the prompt. Captured before the console, which ignores a ctrl
+  // chord anyway; the line being typed is untouched.
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (!isPickKey(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void pickDirectory();
+    },
+    true,
+  );
+
   // Handy when poking at the console from the browser console.
   globalThis.wdos = {
     screen,
@@ -140,15 +186,8 @@ async function main() {
     tick: () => wdos.tick(),
     native,
     requests: new RequestQueue(),
-    // A directory the user picks is mounted at `/mnt/<its name>`. It is offered
-    // rather than run at boot because a picker needs a user gesture: `await
-    // wdos.mountPicked()` from a click handler is the whole of the wiring here.
-    mountPicked: () =>
-      mountPicked({
-        pick: () => /** @type {any} */ (globalThis).showDirectoryPicker({ mode: 'readwrite' }),
-        vfs: files,
-        locks: globalThis.navigator?.locks ?? null,
-      }),
+    // The same pick Ctrl+O makes, for a caller outside the console.
+    mountPicked: pickDirectory,
   };
 }
 

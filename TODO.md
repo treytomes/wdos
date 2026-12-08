@@ -507,8 +507,11 @@ change.
       a cancel or a refusal answered (`{ mounted: null, reason }`) instead of
       thrown. `tools/paces-picked.mjs` runs the real mounting against a fake
       picker and the fake tree the OPFS paces use.
-- [ ] A way to pick from inside the machine — a command or a key — so a picked
-      directory is not only something the page's own function can mount.
+- [x] A way to pick from inside the machine: **Ctrl+O** opens the picker and the
+      result is one line at the console, written through `/dev/console`. The
+      console leaves every ctrl chord alone, so the typed line survives the press,
+      and the page listens for the chord before the console sees it. It is not a
+      Lisp command because a picker answers a promise and a Lisp call cannot wait.
 
 ---
 

@@ -104,6 +104,36 @@ function nameable(name) {
 }
 
 /**
+ * Whether a key is the one that opens the picker.
+ *
+ * Ctrl+O and nothing else. The console already leaves every ctrl chord alone —
+ * `src/display/text.js` returns early on one — so the line being typed is still
+ * there after the press, which is what makes this key safe to add without a
+ * command of its own.
+ *
+ * @param {{ ctrlKey?: boolean, metaKey?: boolean, altKey?: boolean, shiftKey?: boolean, key?: string }} event a keydown
+ * @returns {boolean} true when this key should open the picker
+ */
+export function isPickKey(event) {
+  return event.ctrlKey === true && !event.metaKey && !event.altKey && !event.shiftKey && event.key?.toLowerCase() === 'o';
+}
+
+/**
+ * What to say at the console about a pick, as one line.
+ *
+ * @param {Picked} picked what the pick did
+ * @returns {string} the line
+ */
+export function pickedLine(picked) {
+  if (picked.mounted !== null) {
+    return picked.already === true ? `already mounted at ${picked.mounted}` : `mounted ${picked.mounted}`;
+  }
+  if (picked.reason === 'cancelled') return 'no directory mounted: the pick was cancelled';
+  if (picked.reason === 'denied') return 'no directory mounted: the browser refused the permission';
+  return 'no directory mounted: there is no picker here';
+}
+
+/**
  * Ask for a directory and mount it.
  *
  * @param {object} options where the picker and the table are
