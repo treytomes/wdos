@@ -881,6 +881,47 @@ await check('a script the record is full refuses is named, and the image says so
   );
 });
 
+await check('an image that lost a script says so when it is restored', async () => {
+  const first = makeRepl();
+  const paths = [1, 2, 3, 4, 5, 6].map((number) => `/home/l${String(number)}.lisp`);
+  for (const [index, path] of paths.entries()) {
+    const name = `l${String(index + 1)}`;
+    await typeLine(
+      first,
+      `(let ((fd (open "${path}" 15))) (write fd "(define (${name}) 1)") (close fd))`,
+    );
+  }
+  for (const path of paths) await typeLine(first, `(load "${path}")`);
+  const lost = rowsWith(first.text, 'script not recorded: ').length;
+  assert.ok(lost > 0, 'the record is full and the session lost a script');
+
+  await typeLine(first, 'save /home/short.img');
+  const saved = rowWith(first.text, 'saved /home/short.img');
+  assert.match(
+    readRows(first.text)[saved] ?? '',
+    new RegExp(`\\(${String(lost)} scripts not carried\\)$`, 'u'),
+    'the save line counts them',
+  );
+
+  // The count is in the image, so the machine that restores it learns what the
+  // session gave up without having been there.
+  const image = saveImage(first.machine);
+  const bare = createRoot({ seed: false });
+  const handle = handleOf(bare.open('/short.img', OPEN.write | OPEN.create | OPEN.truncate));
+  assert.ok(handle >= 0, 'the bare tree takes the image');
+  bare.write(handle, image);
+  bare.close(handle);
+
+  const second = makeRepl(bare);
+  await typeLine(second, 'restore /short.img');
+  const restored = rowWith(second.text, 'restored /short.img');
+  assert.equal(
+    readRows(second.text)[restored + 1],
+    `image was saved without ${String(lost)} scripts`,
+    'the restore says what the image was saved without',
+  );
+});
+
 await check('a file that is not an image costs a line, not the session', async () => {
   const repl = makeRepl();
   await typeLine(repl, '(define kept 7)');

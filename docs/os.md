@@ -86,10 +86,11 @@ The session of the Lisp prompt can be written out and read back: `wdos_image`
 copies it into a staging area, and `wdos_image_load` puts it back in a fresh
 prompt. An image is
 
-- a four-byte magic and twelve little-endian words — the ABI version, the heap's
-  mark, the session's counters and root frame, the directory its file calls
-  resolve against, the buffer and length of a form that was being typed, and the
-  address of the record of loaded scripts —
+- a four-byte magic and thirteen little-endian words — the ABI version, the
+  heap's mark, the session's counters and root frame, the directory its file calls
+  resolve against, the buffer and length of a form that was being typed, the
+  address of the record of loaded scripts, and how many scripts that record
+  refused —
 - that directory's bytes,
 - and the heap from `0x40000` up to its mark, byte for byte.
 
@@ -122,6 +123,11 @@ restore runs finds `/etc/init.lisp` there instead of failing to read it. A scrip
 the tree will not take costs one line, `could not write scripts: 1`, and the
 restore goes on. That is why the ABI has `mkdir`: a restore cannot put a script
 under a directory it cannot make.
+
+The count of scripts the record refused is in the image too, so a person who
+restores it learns what it was saved without: after `restored /home/short.img:
+2031 bytes` comes `image was saved without 2 scripts`. An image that gave up
+nothing says nothing.
 
 Two things travel as nothing. **The screen does not**, so an image restored into a
 window of another size is legal, and the machine that loads it keeps its own

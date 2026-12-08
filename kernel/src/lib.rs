@@ -1823,8 +1823,8 @@ pub const IMAGE_STAGE: u32 = crate::memory::HEAP_LIMIT;
 /// one.
 const IMAGE_MAGIC: [u8; 4] = *b"WDI1";
 
-/// An image's header: its magic, then twelve words.
-const IMAGE_HEADER: u32 = 52;
+/// An image's header: its magic, then thirteen words.
+const IMAGE_HEADER: u32 = 56;
 
 /// How many scripts one session can remember for an image to put back.
 const SCRIPT_CAPACITY: u32 = 12;
@@ -2085,6 +2085,7 @@ pub extern "C" fn wdos_image() -> i32 {
         state().source,
         state().source_len,
         state().scripts,
+        state().dropped,
     ];
 
     let mut at = IMAGE_STAGE;
@@ -2127,6 +2128,9 @@ struct ImageHeader {
     source: u32,
     source_len: u32,
     scripts: u32,
+    /// How many scripts the record refused when this image was taken: an image
+    /// says so rather than passing for a whole session.
+    dropped: u32,
     session: [u32; 6],
 }
 
@@ -2211,6 +2215,7 @@ fn check_image(length: u32) -> Result<ImageHeader, i32> {
         source,
         source_len,
         scripts,
+        dropped: word(12),
         session: [word(2), word(3), word(4), word(5), word(6), word(7)],
     })
 }
@@ -2410,6 +2415,29 @@ fn decimal_at(at: usize, value: u32, message: &mut [u8]) -> usize {
         }
     }
     out
+}
+
+/// Say that an image was saved without scripts, and how many.
+///
+/// @param dropped how many the session's record refused when it was taken
+fn say_short(dropped: u32) {
+    let mut message = [0u8; 64];
+    let mut at = 0usize;
+    for byte in *b"image was saved without " {
+        push(&mut message, &mut at, byte);
+    }
+    at = decimal_at(at, dropped, &mut message);
+    if dropped == 1 {
+        for byte in *b" script" {
+            push(&mut message, &mut at, byte);
+        }
+    } else {
+        for byte in *b" scripts" {
+            push(&mut message, &mut at, byte);
+        }
+    }
+    push(&mut message, &mut at, b'\n');
+    write_cells(&message[..at]);
 }
 
 /// Say how many of an image's scripts the tree would not take.
@@ -2650,6 +2678,11 @@ fn restore_image(at: u32, length: u32) {
         say_stuck(stuck);
     }
     say_image(b"restored", shown, total as i32);
+    // An image that gave up a script at save time carries the count, so the person
+    // who restores it learns what is missing instead of finding out later.
+    if header.dropped > 0 {
+        say_short(header.dropped);
+    }
 }
 
 /// @param at where the line starts in the input buffer

@@ -522,7 +522,10 @@ change.
       prompt answers `script not recorded: /home/x5.lisp` when it gives one up, and
       `save` adds `(2 scripts not carried)` to its line. The record holds twelve,
       so a session that loads more than that would otherwise carry an image
-      smaller than itself and look complete.
+      smaller than itself and look complete. The count travels in the image
+      too (header word 12), so `restore` follows its own line with
+      `image was saved without 2 scripts` and the machine that loads an image
+      learns what it lacks without having been there.
 - [ ] A button or a menu for images on the page, so a person with a mouse can save
       and restore without typing the words.
 - [x] Plug the desktop host into the mount table at `/mnt/host`: the `fs_*`

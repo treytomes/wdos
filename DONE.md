@@ -537,6 +537,11 @@ the script up, and `save` adds the count to its line, `saved /home/lost.img: 203
 bytes (2 scripts not carried)`. A person can see that the image is smaller than the
 session it came from, instead of finding out at the next restore.
 
+That count is in the image as well (header word 12), so `restore` says what the
+image was saved without: `image was saved without 2 scripts`, on its own line
+after `restored /home/short.img: 2031 bytes`. The machine that loads an image
+learns what it lacks without having been there to see the line the save printed.
+
 An image carries the scripts its programs came from. The session records each one
 as it loads — the boot scripts as a copy in the heap, because the input buffer is
 filled again by the next one, and each `load` at the address its text already sits
