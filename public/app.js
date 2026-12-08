@@ -11,6 +11,7 @@
  */
 
 import { loadWasmKernel } from './src/os/wasm.js';
+import { restoreImage, saveImage } from './src/os/image.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
 import { openHome, writeNote } from './src/os/home.js';
@@ -157,6 +158,58 @@ async function main() {
     memory: kernel.memory,
     kernel: kernel.kernel,
     vfs: files,
+  });
+
+  // The control beside the console: one button writes the session to a file the
+  // person keeps, and one takes such a file back. Neither takes a path, so neither
+  // needs typing: a save hands over the bytes, and a restore goes through the
+  // kernel, which starts the session over and puts the image's scripts back the
+  // same way `restore <path>` does. The console says what happened in both cases,
+  // because the kernel prints the lines it always prints.
+  const saveButton = document.getElementById('session-save');
+  const restoreButton = document.getElementById('session-restore');
+  const restoreFile = /** @type {HTMLInputElement | null} */ (
+    document.getElementById('session-file')
+  );
+
+  /**
+   * Say what a control could not do, as one line at the console.
+   *
+   * @param {string} what the words the line starts with
+   * @param {unknown} error what the call threw
+   * @returns {Promise<void>} resolves once the line is written
+   */
+  const sayFailure = async (what, error) => {
+    const reason = error instanceof Error ? error.message : String(error);
+    await say(`error: cannot ${what}: ${reason}`);
+  };
+
+  saveButton?.addEventListener('click', async () => {
+    try {
+      const bytes = saveImage(wdos.machine);
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'session.img';
+      link.click();
+      URL.revokeObjectURL(url);
+      await say(`saved session.img: ${String(bytes.length)} bytes`);
+    } catch (error) {
+      await sayFailure('save', error);
+    }
+  });
+
+  restoreButton?.addEventListener('click', () => restoreFile?.click());
+
+  restoreFile?.addEventListener('change', async () => {
+    const file = restoreFile.files?.[0];
+    restoreFile.value = '';
+    if (file === undefined) return;
+    try {
+      restoreImage(wdos.machine, new Uint8Array(await file.arrayBuffer()));
+    } catch (error) {
+      await sayFailure('restore', error);
+    }
   });
 
   /** Keep the tab title in step with the grid the text layer laid out. */

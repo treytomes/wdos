@@ -530,8 +530,15 @@ change.
       first one), so the restore follows the count with `load again:
       /home/x5.lisp` for each, and `and 2 more, not named` when a session lost
       more than it can name.
-- [ ] A button or a menu for images on the page, so a person with a mouse can save
-      and restore without typing the words.
+- [x] A control for images on the page, so a person with a mouse can save and
+      restore without typing the words: two small buttons at the bottom left of the
+      console, `save image` and `restore image`. Save hands the bytes to the browser
+      as `session.img` and says so at the console; restore takes a file and goes
+      through the kernel's `wdos_image_resume`, which is the prompt's own path —
+      check, scripts back into the tree, session started over, load — so the
+      control and the word mean the same thing. `src/os/image.js` exports
+      `restoreImage` for that call, and `tools/paces-lisp.mjs` restores into a
+      session that has been typed at.
 - [x] Plug the desktop host into the mount table at `/mnt/host`: the `fs_*`
       bridge in `src/os/native.js`, whole-file and async, behind
       `src/fs/providers/host.js`, mounted by `createRoot({ host })` only when the

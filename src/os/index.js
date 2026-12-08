@@ -31,8 +31,10 @@ export { Memory } from './memory.js';
  * @property {string} [name] the kernel's name, for a banner or a log line
  * @property {(host: Host) => void} boot bring the machine up
  * @property {(host: Host) => number} tick advance one unit of machine time
- * @property {{ need: () => number, save: () => number, load: (length: number) => number } | null} [image] the calls that
- *   carry its session as an image, when the kernel has them
+ * @property {{ need: () => number, save: () => number, load: (length: number) => number, resume?: (length: number) => number } | null} [image] the calls that
+ *   carry its session as an image, when the kernel has them. `resume` is the one
+ *   that puts an image back on the kernel's own terms — the session starts over,
+ *   as the prompt's `restore` does — and a page's control uses it.
  */
 
 /** @type {KernelImage} */

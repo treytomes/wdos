@@ -542,6 +542,14 @@ image was saved without: `image was saved without 2 scripts`, on its own line
 after `restored /home/short.img: 2031 bytes`. The machine that loads an image
 learns what it lacks without having been there to see the line the save printed.
 
+The page has the same two words as a control beside the console: `save image`
+hands the session to the browser as `session.img` and says so at the console, and
+`restore image` takes a file back. The button does not load an image raw; it calls
+`wdos_image_resume`, which is the prompt's own path — the image is checked, its
+scripts go back into the tree, the session starts over, the lines are printed —
+so a session that has been typed at restores the way the word does and the line
+reads `restored image: 2031 bytes`, because a button has no path to name.
+
 A count is not much to act on, so the record now names what it refused: the block
 carries up to eight paths after its entries, and the restore prints one line each,
 `load again: /home/x5.lisp`, so a person knows what to load again. A session that

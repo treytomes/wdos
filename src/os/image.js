@@ -10,6 +10,10 @@
  * An image is loaded into a fresh machine whose boot ran the same way: its own
  * allocations are the addresses the image's bytes expect. That is why loading is
  * a boot followed by a load, not a load into a session that has been used.
+ *
+ * `loadImage` is that raw load. `restoreImage` is the one a person's action should
+ * use: the kernel starts the session over for the image and puts its scripts back,
+ * exactly as the prompt's `restore <path>` does.
  */
 
 /** Where the kernel stages an image: `IMAGE_STAGE` in `kernel/src/lib.rs`. */
@@ -54,5 +58,35 @@ export function loadImage(machine, bytes) {
   machine.memory.writeBytes(IMAGE_STAGE, data);
 
   const status = image.load(data.length);
+  if (status !== 0) throw new Error(`the kernel refused the image: ${status}`);
+}
+
+/**
+ * Restore an image into a machine's prompt, as the prompt's `restore <path>` does:
+ * the session starts over, the image's scripts go back into the tree, and the
+ * console says what happened.
+ *
+ * This is the call a page's control wants. `loadImage` is the raw load, and it
+ * needs a machine whose session is still the one its boot made; a session a person
+ * has typed at has its buffers somewhere else.
+ *
+ * @param {import('./index.js').Machine} machine the machine to restore into
+ * @param {Uint8Array | ArrayLike<number>} bytes the image
+ * @returns {void}
+ * @throws {Error} when the kernel cannot restore an image itself, or refuses this one
+ */
+export function restoreImage(machine, bytes) {
+  const image = machine.kernel.image ?? null;
+  if (image === null) throw new Error('this kernel cannot carry an image');
+  if (image.resume === undefined) {
+    throw new Error('this kernel cannot put an image back by itself');
+  }
+
+  const data = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
+  const end = IMAGE_STAGE + data.length;
+  while (machine.memory.byteLength < end) machine.memory.grow(1);
+  machine.memory.writeBytes(IMAGE_STAGE, data);
+
+  const status = image.resume(data.length);
   if (status !== 0) throw new Error(`the kernel refused the image: ${status}`);
 }

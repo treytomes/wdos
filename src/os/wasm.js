@@ -72,6 +72,7 @@ export function loadWasmKernel(bytes, options = {}) {
     wdos_image_need: imageNeed,
     wdos_image: imageSave,
     wdos_image_load: imageLoad,
+    wdos_image_resume: imageResume,
   } = instance.exports;
   if (
     typeof abiVersion !== 'function' ||
@@ -90,11 +91,14 @@ export function loadWasmKernel(bytes, options = {}) {
   }
 
   // A kernel that can carry its session as an image says so by exporting the
-  // three calls; one that cannot has no image, which is not a fault.
+  // three calls; one that cannot has no image, which is not a fault. A kernel that
+  // can put an image back on its own — starting the session over first, as the
+  // prompt word does — exports a fourth, and a page's control needs that one.
   const hasImage =
     typeof imageNeed === 'function' &&
     typeof imageSave === 'function' &&
     typeof imageLoad === 'function';
+  const hasResume = hasImage && typeof imageResume === 'function';
 
   return {
     kernel: {
@@ -112,6 +116,12 @@ export function loadWasmKernel(bytes, options = {}) {
             need: () => Number(/** @type {() => number} */ (imageNeed)()),
             save: () => Number(/** @type {() => number} */ (imageSave)()),
             load: (length) => Number(/** @type {(length: number) => number} */ (imageLoad)(length)),
+            ...(hasResume
+              ? {
+                  resume: (length) =>
+                    Number(/** @type {(length: number) => number} */ (imageResume)(length)),
+                }
+              : {}),
           }
         : null,
     },

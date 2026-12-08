@@ -2727,14 +2727,27 @@ fn restore_image(at: u32, length: u32) {
     }
     ask(SYSCALL_CLOSE, fd, 0, 0);
 
+    let status = land_image(total, shown);
+    if status != 0 {
+        say_image(b"error: cannot restore", shown, status);
+    }
+}
+
+/// Put a staged image into the session: check it, write its scripts back, start
+/// the session over, then load it.
+///
+/// The prompt's `restore <path>` and the page's control both come through here, so
+/// an image means the same thing from either of them.
+///
+/// @param total how many bytes the caller staged at `IMAGE_STAGE`
+/// @param name what the line that says it worked calls the image
+/// @returns zero, or a negative status
+fn land_image(total: u32, name: &[u8]) -> i32 {
     // The image is checked before the session is touched, so a file that is not an
     // image costs a line and nothing else.
     let header = match check_image(total) {
         Ok(header) => header,
-        Err(status) => {
-            say_image(b"error: cannot restore", shown, status);
-            return;
-        }
+        Err(status) => return status,
     };
 
     // The scripts the image carries go back into the tree first, so the boot that
@@ -2746,24 +2759,40 @@ fn restore_image(at: u32, length: u32) {
     // whatever this prompt had made since is gone, which is the price of the
     // image's addresses landing where they point.
     if !begin_session() {
-        write_cells(b"error: no room to start the session over\n");
-        return;
+        return -5;
     }
     write_cells(SESSION_RESTART);
 
     let status = load_image(&header);
     if status != 0 {
-        say_image(b"error: cannot restore", shown, status);
-        return;
+        return status;
     }
     if stuck > 0 {
         say_stuck(stuck);
     }
-    say_image(b"restored", shown, total as i32);
+    say_image(b"restored", name, total as i32);
     // An image that gave up a script at save time carries the count and the names,
     // so the person who restores it learns what is missing instead of finding out
     // later.
     say_missing(&header);
+    0
+}
+
+/// Put an image a host staged at `IMAGE_STAGE` into the session, the same way the
+/// prompt's `restore <path>` does: its scripts back into the tree, the session
+/// started over, then the image.
+///
+/// A page's control has no path to name, so its line reads `restored image: N
+/// bytes`.
+///
+/// @param length how many bytes the host staged
+/// @returns zero, or a negative status
+#[no_mangle]
+pub extern "C" fn wdos_image_resume(length: i32) -> i32 {
+    if length < 0 {
+        return -7;
+    }
+    land_image(length as u32, b"image")
 }
 
 /// @param at where the line starts in the input buffer

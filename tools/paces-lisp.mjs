@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 
 import { TextDisplay } from '../src/display/index.js';
 import { loadWasmKernel } from '../src/os/wasm.js';
-import { loadImage, saveImage } from '../src/os/image.js';
+import { loadImage, restoreImage, saveImage } from '../src/os/image.js';
 import { TextScreen } from '../src/core/screen.js';
 import { createRoot } from '../src/fs/root.js';
 import { seedRoot } from '../src/fs/seed.js';
@@ -920,6 +920,30 @@ await check('an image that lost a script says so when it is restored', async () 
     `image was saved without ${String(lost)} scripts`,
     'the restore says what the image was saved without',
   );
+});
+
+await check('a caller can restore an image into a used session, as the page control does', async () => {
+  const first = makeRepl();
+  await typeLine(first, '(define (twice n) (* n 2))');
+  const image = saveImage(first.machine);
+
+  // The session a control restores into has been typed at, so its buffers are not
+  // where a boot left them: `restoreImage` starts it over first, as the word does.
+  const second = makeRepl();
+  await typeLine(second, '(define (other n) (+ n 1))');
+  await typeLine(second, '(other 41)');
+  restoreImage(second.machine, image);
+
+  rowWith(second.text, 'session started over');
+  rowWith(second.text, `restored image: ${String(image.length)} bytes`);
+
+  await typeLine(second, '(twice 21)');
+  const twice = rowWith(second.text, `${LINE}(twice 21)`);
+  assert.equal(readRows(second.text)[twice + 1], '42', 'the image\u2019s definitions are the session\u2019s');
+
+  await typeLine(second, '(other 1)');
+  const other = rowWith(second.text, `${LINE}(other 1)`);
+  assert.match(readRows(second.text)[other + 1] ?? '', /^error:/u, 'and what it defined since is gone');
 });
 
 await check('a restore names the scripts the image was saved without', async () => {

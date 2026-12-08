@@ -160,6 +160,16 @@ buys. `reset` makes the same allocations in the same order, so its prompt is lai
 out like a freshly booted one and takes an image too. `src/os/image.js` is the
 host's side of both calls.
 
+`wdos_image_resume` is the third call a host has: it takes an image it has already
+staged and puts it back the way the prompt's `restore <path>` does — the image is
+checked, its scripts go back into the tree, the session starts over, and the lines
+are printed. Its line names no path, so it reads `restored image: 2031 bytes`. A
+caller that restores an image into a session a person has typed at needs this one;
+`wdos_image_load` alone is the raw load and expects a fresh session. The page's
+control beside the console is that caller: `src/os/image.js` exports
+`restoreImage(machine, bytes)` over it, and `saveImage(machine)` over
+`wdos_image`.
+
 The prompt answers two words of its own for this, beside `exit` and `reset`:
 
 ```

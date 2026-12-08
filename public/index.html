@@ -38,6 +38,30 @@
         color: #001014;
         background: #6fd3e0;
       }
+      #image {
+        position: fixed;
+        left: 0.75rem;
+        bottom: 0.75rem;
+        z-index: 2;
+        display: flex;
+        gap: 0.35rem;
+      }
+      #image button {
+        padding: 0.25rem 0.6rem;
+        color: #8fd4dd;
+        background: rgb(0 0 0 / 70%);
+        border: 1px solid #1d4b52;
+        border-radius: 3px;
+        font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        cursor: pointer;
+      }
+      #image button:hover {
+        color: #001014;
+        background: #6fd3e0;
+      }
+      #image input {
+        display: none;
+      }
       #boot,
       #error {
         margin: 0;
@@ -51,6 +75,16 @@
   </head>
   <body>
     <pre id="boot">Loading CP437 glyph atlas…</pre>
+    <div id="image">
+      <button id="session-save" type="button">save image</button>
+      <button id="session-restore" type="button">restore image</button>
+      <input
+        id="session-file"
+        type="file"
+        accept=".img,application/octet-stream"
+        aria-label="a session image to restore"
+      />
+    </div>
     <a id="demos" href="demo.html">display demos</a>
     <noscript>wdos needs JavaScript enabled.</noscript>
     <script type="module" src="app.js"></script>
