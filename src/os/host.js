@@ -121,7 +121,7 @@ export class Host {
      * this table is what makes it one. An entry carries its answer once it
      * settles; the retry that finds it settled takes the answer and drops it.
      *
-     * @type {Map<string, { settled: boolean, result: number }>}
+     * @type {Map<string, { settled: boolean, result: number, deliver: ((result: number) => void) | null }>}
      */
     this._inFlight = new Map();
     this._bootedAt = now();
@@ -443,7 +443,9 @@ export class Host {
    * {@link STATUS.busy} rather than another entry.
    *
    * @param {string} key the call and the arguments that identify it
-   * @param {() => number | Promise<number>} start does the work if nobody has
+   * @param {(entry: { deliver: ((result: number) => void) | null }) => number | Promise<number>} start
+   *   does the work if nobody has; it may leave a `deliver` on the entry for the
+   *   answer's bytes, which the call that takes the answer runs
    * @returns {number} the answer, or {@link STATUS.pending} while it is coming
    */
   _join(key, start) {
@@ -451,15 +453,20 @@ export class Host {
     if (entry) {
       if (!entry.settled) return STATUS.pending;
       this._inFlight.delete(key);
+      // A call that answers bytes answers them into the attempt that takes the
+      // answer, not the attempt that started the work: a kernel's buffer is
+      // rebuilt every time it runs a line again, so what was delivered when the
+      // promise settled can be gone by the time the answer is picked up. The
+      // buffer is part of the key, so it is the same one either way.
+      entry.deliver?.(entry.result);
       return entry.result;
     }
     if (this._inFlight.size >= MAX_IN_FLIGHT) return STATUS.busy;
 
-    const answer = start();
+    /** @type {{ settled: boolean, result: number, deliver: ((result: number) => void) | null }} */
+    const fresh = { settled: false, result: STATUS.pending, deliver: null };
+    const answer = start(fresh);
     if (typeof answer === 'number') return answer;
-
-    /** @type {{ settled: boolean, result: number }} */
-    const fresh = { settled: false, result: STATUS.pending };
     this._inFlight.set(key, fresh);
     answer.then(
       (result) => {
@@ -548,8 +555,11 @@ export class Host {
     if (!this._hasRoom(buffer, size)) return STATUS.invalid;
 
     const key = `${String(SYSCALL.read)}:${String(fd)}:${String(buffer)}:${String(size)}`;
-    return this._join(key, () => {
+    return this._join(key, (entry) => {
       const bytes = new Uint8Array(size);
+      entry.deliver = (settled) => {
+        if (settled > 0) this._memory.writeBytes(buffer, bytes.subarray(0, settled));
+      };
       const count = this._requireVfs('read').read(open.handle, bytes);
       if (typeof count !== 'number') {
         return count.then((settled) => {
@@ -633,8 +643,11 @@ export class Host {
 
     const at = Math.trunc(index);
     const key = `${String(SYSCALL.scan)}:${String(fd)}:${String(at)}:${String(buffer)}:${String(size)}`;
-    return this._join(key, () => {
+    return this._join(key, (entry) => {
       const bytes = new Uint8Array(size);
+      entry.deliver = (settled) => {
+        if (settled > 0) this._memory.writeBytes(buffer, bytes.subarray(0, settled));
+      };
       const count = this._requireVfs('scan').scan(open.handle, at, bytes);
       if (typeof count !== 'number') {
         return count.then((settled) => {

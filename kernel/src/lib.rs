@@ -487,7 +487,7 @@ fn log_restore(entry: Logged) {
 /// @param number the syscall, from `open` (8) to `unlink` (14)
 /// @returns what the call answered, `-1` included
 pub(crate) fn file(number: i32, first: i32, second: i32, third: i32, fourth: i32) -> i32 {
-    if number < FILE_FIRST || number > FILE_LAST {
+    if number != SYSCALL_WRITE_CELLS && (number < FILE_FIRST || number > FILE_LAST) {
         return ask4(number, first, second, third, fourth);
     }
 
@@ -824,7 +824,11 @@ fn draw_prompt() {
 
 /// Print a run of cells at the console's caret, through `write_cells`.
 fn write_cells(cells: &[u8]) {
-    ask(SYSCALL_WRITE_CELLS, cells.as_ptr() as i32, cells.len() as i32, 0);
+    // Logged like any file call: a command stopped by a wait runs again, and the
+    // text the first attempt put on screen is answered from the log instead of
+    // appearing twice. The prompt's own programs get that property from the file
+    // `write` they already print through.
+    file(SYSCALL_WRITE_CELLS, cells.as_ptr() as i32, cells.len() as i32, 0, 0);
 }
 
 /// Print one line at the console's caret, ending it with a newline cell.
@@ -931,21 +935,22 @@ fn print_errno(label: &[u8], errno: i32) {
     write_cells(&buffer[..length]);
 }
 
-/// `CD`: with no argument print the current directory; otherwise resolve the
-/// path against the current one and move the prompt into what the filesystem
-/// answers. Components keep their case, because the VFS is case-sensitive:
-/// `/home/trey` is not `/HOME/TREY`.
-fn change_directory(args: &[u8]) {
-    if args.is_empty() {
-        print_path();
-        return;
+/// Resolve the path a command was given against the current directory:
+/// components keep their case, because the VFS is case-sensitive and `/home/trey`
+/// is not `/HOME/TREY`; `.` is the directory itself and `..` walks back one.
+///
+/// @param args the path as typed
+/// @param buffer where the absolute path is written
+/// @returns its length, or zero when it does not fit
+fn resolve_path(args: &[u8], buffer: &mut [u8]) -> usize {
+    if buffer.is_empty() {
+        return 0;
     }
 
-    let mut buffer = [0u8; PATH_CAPACITY as usize];
     let mut length = 1;
     buffer[0] = b'/';
-    if args[0] != b'/' {
-        length = copy_path(&mut buffer, 0);
+    if args.first() != Some(&b'/') {
+        length = copy_path(buffer, 0);
         if length == 0 {
             buffer[0] = b'/';
             length = 1;
@@ -975,8 +980,7 @@ fn change_directory(args: &[u8]) {
         // The root is already `/`, so a component below it adds none.
         let separator = if length > 0 && buffer[length - 1] == b'/' { 0 } else { 1 };
         if length + separator + part.len() > buffer.len() {
-            print_errno(b"cannot cd", -7);
-            return;
+            return 0;
         }
         if separator == 1 {
             buffer[length] = b'/';
@@ -989,8 +993,31 @@ fn change_directory(args: &[u8]) {
             at += 1;
         }
     }
+    length
+}
+
+/// `CD`: with no argument print the current directory; otherwise resolve the
+/// path against the current one and move the prompt into what the filesystem
+/// answers.
+fn change_directory(args: &[u8]) {
+    if args.is_empty() {
+        print_path();
+        return;
+    }
+
+    let mut buffer = [0u8; PATH_CAPACITY as usize];
+    let length = resolve_path(args, &mut buffer);
+    if length == 0 {
+        print_errno(b"cannot cd", -7);
+        return;
+    }
 
     let status = probe_directory(&buffer, length);
+    if waiting() {
+        // The listing has not answered: the command runs again with what it
+        // already knows, and the prompt waits with it.
+        return;
+    }
     if status < 0 {
         print_errno(b"cannot cd", status);
         return;
@@ -1017,15 +1044,25 @@ fn probe_directory(path: &[u8], length: usize) -> i32 {
     }
     staged[index] = 0;
 
-    let fd = ask(SYSCALL_OPEN, staged.as_ptr() as i32, OPEN_READ, 0);
-    if fd < 0 {
+    // Every call goes through the log, so the command can be run again: an
+    // answer that is still out stops the command here, and the handle it opened
+    // stays open for the attempt that asks again.
+    let fd = file(SYSCALL_OPEN, staged.as_ptr() as i32, OPEN_READ, 0, 0);
+    if waiting() || fd < 0 {
         return fd;
     }
 
     let mut one = [0u8; 1];
-    let scanned = ask4(SYSCALL_SCAN, fd, 0, one.as_mut_ptr() as i32, 1);
-    ask(SYSCALL_CLOSE, fd, 0, 0);
-    if scanned < 0 { scanned } else { 0 }
+    let scanned = file(SYSCALL_SCAN, fd, 0, one.as_mut_ptr() as i32, 1);
+    if waiting() {
+        return scanned;
+    }
+    file(SYSCALL_CLOSE, fd, 0, 0, 0);
+    if scanned < 0 {
+        scanned
+    } else {
+        0
+    }
 }
 
 /// `DIR`: list the names `scan` hands back for the directory the prompt is in,
@@ -1045,7 +1082,10 @@ fn list_directory() {
     }
     staged[index] = 0;
 
-    let fd = ask(SYSCALL_OPEN, staged.as_ptr() as i32, OPEN_READ, 0);
+    let fd = file(SYSCALL_OPEN, staged.as_ptr() as i32, OPEN_READ, 0, 0);
+    if waiting() {
+        return;
+    }
     if fd < 0 {
         print_errno(b"cannot dir", fd);
         return;
@@ -1054,13 +1094,19 @@ fn list_directory() {
     let mut buffer = [0u8; OUTPUT_CAPACITY as usize];
     let mut entry = 2;
     loop {
-        let count = ask4(
+        let count = file(
             SYSCALL_SCAN,
             fd,
             entry,
             buffer.as_mut_ptr() as i32,
             (OUTPUT_CAPACITY - 1) as i32,
         );
+        if waiting() {
+            // The next name has not arrived, so the command stops with the handle
+            // open; the names already printed are answered from the log when it
+            // runs again, and do not appear twice.
+            return;
+        }
         if count <= 0 {
             break;
         }
@@ -1069,7 +1115,66 @@ fn list_directory() {
         write_cells(&buffer[..count + 1]);
         entry += 1;
     }
-    ask(SYSCALL_CLOSE, fd, 0, 0);
+    file(SYSCALL_CLOSE, fd, 0, 0, 0);
+}
+
+/// `CAT`: copy a file to the console, a chunk at a time. The path resolves
+/// against the current directory the way `cd` does, and a chunk that has not
+/// arrived stops the command instead of ending it: the same line runs again and
+/// reads on from the log.
+fn print_file(args: &[u8]) {
+    if args.is_empty() {
+        output(b"CAT needs a file name");
+        return;
+    }
+
+    let mut path = [0u8; PATH_CAPACITY as usize];
+    let length = resolve_path(args, &mut path);
+    if length == 0 {
+        print_errno(b"cannot cat", -7);
+        return;
+    }
+
+    let mut staged = [0u8; PATH_CAPACITY as usize + 1];
+    let mut index = 0usize;
+    while index < length && index < staged.len() - 1 {
+        staged[index] = path[index];
+        index += 1;
+    }
+    staged[index] = 0;
+
+    let fd = file(SYSCALL_OPEN, staged.as_ptr() as i32, OPEN_READ, 0, 0);
+    if waiting() {
+        return;
+    }
+    if fd < 0 {
+        print_errno(b"cannot cat", fd);
+        return;
+    }
+
+    let mut buffer = [0u8; OUTPUT_CAPACITY as usize];
+    loop {
+        let count = file(
+            SYSCALL_READ,
+            fd,
+            buffer.as_mut_ptr() as i32,
+            (OUTPUT_CAPACITY - 1) as i32,
+            0,
+        );
+        if waiting() {
+            return;
+        }
+        if count < 0 {
+            file(SYSCALL_CLOSE, fd, 0, 0, 0);
+            print_errno(b"cannot cat", count);
+            return;
+        }
+        if count == 0 {
+            break;
+        }
+        write_cells(&buffer[..count as usize]);
+    }
+    file(SYSCALL_CLOSE, fd, 0, 0, 0);
 }
 
 /// Run one line the prompt read: split it into a command name and its arguments
@@ -1124,6 +1229,8 @@ fn run_line(length: u32) -> bool {
         change_directory(args);
     } else if name_len == 3 && name[0] == b'D' && name[1] == b'I' && name[2] == b'R' {
         list_directory();
+    } else if name_len == 3 && name[..3] == *b"CAT" {
+        print_file(args);
     } else if name_len == 6 && name[..6] == *b"SANITY" {
         start_demo();
         return true;
@@ -1486,6 +1593,15 @@ fn blink() -> i32 {
 /// own editor draws.
 fn read_command() -> i32 {
     let current = state();
+    // A command whose file call was still out stopped the prompt: no editor is
+    // read and nothing is painted, so the retry below is the only thing that runs.
+    if current.waiting {
+        let length = current.wait_len;
+        current.waiting = false;
+        line_rewind();
+        return finish_command(length);
+    }
+
     let line = current.line;
     let column = current.prompt_column;
     let row = current.prompt_row;
@@ -1506,7 +1622,36 @@ fn read_command() -> i32 {
         return blink();
     }
 
-    if count > 0 && run_line(count as u32) {
+    if count > 0 {
+        current.wait_len = count as u32;
+        // A fresh line: nothing the last command answered is remembered.
+        line_begin();
+        return finish_command(count as u32);
+    }
+    print_prompt();
+    1
+}
+
+/// Run one typed line of the shell, or keep it for another tick when a file call
+/// it made has not answered yet.
+///
+/// The shell's commands run over the same filesystem the Lisp prompt does, so
+/// they meet the same `-1`: `cd` opens and lists a directory, `dir` scans it and
+/// `cat` reads a file, and any of those calls can still be out. The line is kept
+/// and run again, with the calls it already made answered from the log — the
+/// names it printed included, which is why `write_cells` is a logged call.
+///
+/// @param length how many bytes the typed line occupies
+/// @returns one painted tick, or zero when the command is still waiting
+fn finish_command(length: u32) -> i32 {
+    let took = run_line(length);
+    let current = state();
+    if waiting() {
+        current.waiting = true;
+        current.wait_len = length;
+        return 0;
+    }
+    if took {
         return 1;
     }
     print_prompt();

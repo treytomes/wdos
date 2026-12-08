@@ -438,6 +438,14 @@ change.
       retry that finds it settled — not the generic queue. [docs/fs.md](docs/fs.md)
       settles the shape and `tools/paces-os.mjs` proves it over a fake async
       provider.
+- [x] The shell screen polls too. Its commands are typed lines like the prompt's,
+      so `read_command` stops a line at a `-1` and runs it again from the log;
+      `cd`, `dir` and `cat` stop at the wait with the handle still open, `cat`
+      being new to the shell, and `write_cells` is a logged call so a listing
+      printed before a wait is not printed twice. The host now delivers a `read`
+      or `scan` answer's bytes into the call that takes the answer, which is what
+      made `dir` over OPFS print eight NULs instead of `note.txt`.
+      `tools/paces-os.mjs` runs all three against an OPFS mount.
 - [x] The prompt polls both evaluators. A synchronous evaluator cannot wait
       inside a form, so the unit of retry is the line: the file primitives log
       the calls it made and a line that stops on `-1` is evaluated again,
@@ -449,14 +457,6 @@ change.
       retry })`, `ERR_WAIT` with the same log in `kernel/src/lib.rs`, and one pace
       each: `tools/paces-lisp.mjs` reads `/home` through the OPFS provider,
       `tools/paces-os.mjs` does it in the compiled prompt.
-- [ ] The compiled *shell* screen is not replay-aware. The Lisp prompt stops a
-      line at a `-1` and runs it again, but the shell's own commands (`cd`, `dir`,
-      `cat`) run once: over the memory tree they never wait, and over an async
-      mount they would answer `-1` and leave the handle behind. They need the
-      same log the prompt has, or a per-command state machine that resumes.
-      `dir` and `boot_programs` also print as they scan, so a replay needs their
-      output buffered or logged (in the prompt it is logged, because every
-      console write there is a file write).
 - [ ] `-8` on lock contention and `-5` from a quota error are mapped and paced,
       from the staged stream and from a worker's access handle alike. Left:
       `navigator.storage.estimate()` and `persist()` surfaced to the user, and a

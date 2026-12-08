@@ -675,6 +675,178 @@ await check('a line that reads /home waits for the store and finishes when it se
   assert.ok(shows('3'), 'a line with nothing to wait for still answers at once');
 });
 
+await check('the shell screen cd, dir and cat wait for the store', async () => {
+  const clock = { at: 0 };
+  const input = makeInputConsole();
+  const root = store();
+  const docs = await root.getDirectoryHandle('docs', { create: true });
+  addFile(docs, 'note.txt').data = new TextEncoder().encode('from the store\n');
+
+  /** @type {Machine | null} */
+  let machine = null;
+  const vfs = createRoot({
+    home: new OpfsProvider({ root }),
+    sink: (bytes) => machine?.host.printCells(bytes) ?? bytes.length,
+  });
+  machine = bootCompiled(input, clock, vfs);
+
+  /**
+   * Type one line at the shell's prompt and let the machine take it.
+   *
+   * @param {string} line the text to type
+   * @returns {Promise<void>} resolves after the tick that saw the line
+   */
+  const type = async (line) => {
+    machine.tick();
+    for (const key of line) input.keyboard.key(key);
+    input.keyboard.key('Enter');
+    await Promise.resolve();
+    machine.tick();
+  };
+
+  /**
+   * @param {string} wanted a row's exact text, trailing blanks trimmed
+   * @returns {boolean} whether any row holds it
+   */
+  const shows = (wanted) => {
+    for (let row = 0; row < input.text.rows; row += 1) {
+      if (readRow(input.text, row) === wanted) return true;
+    }
+    return false;
+  };
+
+  /**
+   * @param {string} value text to look for
+   * @returns {number} how many rows hold it
+   */
+  const count = (value) => {
+    let total = 0;
+    for (let row = 0; row < input.text.rows; row += 1) {
+      if (readRow(input.text, row).includes(value)) total += 1;
+    }
+    return total;
+  };
+
+  /**
+   * Let the machine run until a row appears, one answer from the store per tick.
+   *
+   * @param {string} wanted the row to wait for
+   * @returns {Promise<boolean>} whether it appeared
+   */
+  const waitFor = async (wanted) => {
+    for (let index = 0; index < 20; index += 1) {
+      await settle();
+      machine.tick();
+      if (shows(wanted)) return true;
+    }
+    return shows(wanted);
+  };
+
+  /** @returns {Promise<void>} a few more ticks, so a duplicate would show up */
+  const idle = async () => {
+    for (let index = 0; index < 6; index += 1) {
+      await settle();
+      machine.tick();
+    }
+  };
+
+  await type('cd /home/docs');
+  assert.equal(shows('/home/docs>'), false, 'the directory probe has not answered yet');
+  assert.ok(await waitFor('/home/docs>'), 'cd moves the shell into the store');
+
+  await type('dir');
+  assert.ok(await waitFor('note.txt'), 'dir lists what the store holds');
+  await idle();
+  assert.equal(count('note.txt'), 1, 'and names it once, however many attempts the scan took');
+
+  await type('cat note.txt');
+  assert.ok(await waitFor('from the store'), 'cat prints the file');
+  await idle();
+  assert.equal(count('from the store'), 1, 'and prints it once');
+
+  await type('cat /home/nope');
+  assert.ok(await waitFor('cannot cat: -2'), 'a name that is not there is an errno, not a wait');
+
+  await type('cd /home/docs/note.txt');
+  assert.ok(await waitFor('cannot cd: -3'), 'a file is not a directory');
+});
+
+await check('the shell screen reached from the prompt waits the same way', async () => {
+  const clock = { at: 0 };
+  const input = makeInputConsole();
+  const root = store();
+  const docs = await root.getDirectoryHandle('docs', { create: true });
+  addFile(docs, 'note.txt').data = new TextEncoder().encode('from the store\n');
+
+  /** @type {Machine | null} */
+  let machine = null;
+  const vfs = createRoot({
+    home: new OpfsProvider({ root }),
+    sink: (bytes) => machine?.host.printCells(bytes) ?? bytes.length,
+  });
+  const loaded = loadWasmKernel(KERNEL_WASM, { entry: 'lisp' });
+  machine = new Machine({
+    terminal: input.text,
+    screen: new TextScreen({ text: input.text }),
+    memory: loaded.memory,
+    kernel: loaded.kernel,
+    now: () => clock.at,
+    vfs,
+  });
+  machine.boot();
+
+  /**
+   * @param {string} line the text to type
+   * @returns {Promise<void>} resolves after the tick that saw the line
+   */
+  const type = async (line) => {
+    machine.tick();
+    for (const key of line) input.keyboard.key(key);
+    input.keyboard.key('Enter');
+    await Promise.resolve();
+    machine.tick();
+  };
+  /**
+   * @param {number} [count] how many ticks to run
+   * @returns {Promise<void>} resolves once they have
+   */
+  const settleTick = async (count = 12) => {
+    for (let index = 0; index < count; index += 1) {
+      await settle();
+      machine.tick();
+    }
+  };
+  const dump = () => {
+    const out = [];
+    for (let row = 0; row < input.text.rows; row += 1) out.push(readRow(input.text, row));
+    return out;
+  };
+
+  /**
+   * @param {string} value text to look for
+   * @returns {number} how many rows hold it
+   */
+  const count = (value) => dump().filter((row) => row.includes(value)).length;
+
+  // The page boots into the prompt and `exit` hands the console to the shell, so
+  // this is the way a person reaches these commands.
+  await type('exit');
+  await settleTick(4);
+  assert.ok(dump().some((row) => row.startsWith('/>')), 'exit hands the screen to the shell');
+
+  await type('cd /home/docs');
+  await settleTick(12);
+  assert.ok(dump().some((row) => row === '/home/docs>'), 'cd moves the shell into the store');
+
+  await type('dir');
+  await settleTick(12);
+  assert.equal(count('note.txt'), 1, 'dir names the file once');
+
+  await type('cat note.txt');
+  await settleTick(12);
+  assert.equal(count('from the store'), 1, 'cat prints it once');
+});
+
 await check('the two kernels paint the same screen, step for step', async () => {
   const jsClock = { at: 0 };
   const compiledClock = { at: 0 };

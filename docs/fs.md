@@ -306,8 +306,19 @@ or a console write happen exactly once however many attempts the line takes.
   JS bridge gets this for free because every call goes through the log; the
   kernel's `load` and `cd` call `file_now`, which returns `ERR_WAIT` the moment a
   call is still out, and its failure paths leave the handle to the replay.
-  (The kernel's *shell* screen has no line replay yet, so its own `cd`, `dir` and
-  `cat` are not async-safe — `TODO.md` keeps that open.)
+  The kernel's *shell* screen replays its command the same way: `read_command`
+  keeps the typed line when a call is still out and runs it again from the log,
+  and its `cd`, `dir` and `cat` stop at the wait with the handle still open. Its
+  console writes go through the log too — `write_cells` is a logged call — so the
+  names a `dir` printed before the wait do not appear a second time when the
+  command runs again.
+- The bytes belong to the attempt that takes the answer, not the one that started
+  the work. A kernel rebuilds its buffer when it runs a line again, so the host
+  puts a `read` or a `scan` answer's bytes back into the call that picks the
+  answer up, not into the attempt that was still out when they arrived. Without
+  that, `dir` over OPFS printed eight NULs: `note.txt` is eight bytes, they had
+  been delivered before the retry rebuilt the buffer, and only the length was
+  left.
 
 The cost is explicit: file effects are exactly once, Lisp-level effects before a
 wait can run again (there is no per-form memoisation), and a line that spends

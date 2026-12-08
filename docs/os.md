@@ -166,7 +166,10 @@ capacity `scan` needs and 0 everywhere else.
   synchronous evaluator cannot wait inside a form, so the prompt stops the *line*
   and evaluates it again, replaying the file calls it already made — the log in
   `src/lisp/fs.js` for the JS primitives, and `ERR_WAIT` with the same log in
-  `kernel/src/lib.rs` for the compiled prompt.
+  `kernel/src/lib.rs` for the compiled prompt. The kernel's shell screen does the
+  same for its own commands. The retry is what takes an answer that carries
+  bytes: `read` and `scan` are delivered into the call that picks the answer up,
+  because the buffer a stopped attempt used has been rebuilt by then.
 - `scan` walks a directory by index: `.` is 0, `..` is 1, then the names in the
   order the provider keeps them, written as UTF-8 bytes; `0` means the end of the
   listing. `read` on a directory is `-4`, `scan` on a file is `-3`.
