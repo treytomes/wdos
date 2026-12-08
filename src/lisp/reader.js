@@ -6,9 +6,10 @@
  * never touches a console, so a pace can read source and print it back without
  * a machine.
  *
- * Unclosed input raises a `LispError` flagged `incomplete`, which is what a
- * continuation prompt would read; the REPL treats a line as a whole form for
- * now, so it reports the error the way it reports any other.
+ * Unclosed input raises a `LispError` flagged `incomplete`: the source could
+ * still become a form, so a prompt reads another line before it calls it a
+ * fault. The compiled prompt does that, and so do these checks; a source that is
+ * given up on reports the error the way it reports any other.
  */
 
 import { LChar, LSymbol, LispError } from './values.js';

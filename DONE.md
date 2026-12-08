@@ -493,6 +493,20 @@ still on the prompt and `x` typed onto its end. Firefox has no
 `showDirectoryPicker`, so its message is the no-picker one; a Chromium cancel is
 covered by the paces, not by a browser I could open.
 
+A form is no longer one line. The prompt keeps what has been typed in a 1 KiB
+heap buffer and asks the reader whether it stops in the middle of a form; while it
+does, the prompt prints `.. ` and waits for another line, and the whole source is
+evaluated once when the last line closes it. The kernel reader grew `-4` for
+"unfinished", apart from `-1` for "not a form", and remembers where it stopped so
+the prompt can say `missing ) at end of input`, `unterminated string` or
+`unexpected end of input after #` — the same words the JavaScript reader gives, so
+the prototype and the compiled prompt answer a given text alike. An empty line at
+`.. ` gives the form up with that error, which is the way out of a mislaid
+parenthesis, and a source over 1 KiB says `error: form too long` instead of being
+cut. Paces type a definition over two lines into the compiled prompt, read the
+value it produces, give a second one up with an empty line, and check that a stray
+`)` is still an immediate error rather than a form to finish.
+
 The prompt polls. Neither evaluator can suspend inside a form, so the retry is
 the line: the file primitives log the calls the line made — number, arguments,
 answer, and the bytes a `read` or `scan` delivered, since those two move an

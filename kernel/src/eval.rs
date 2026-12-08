@@ -2865,8 +2865,55 @@ fn exhausted() -> i32 {
 fn failure_code(code: i32) -> i32 {
     match code {
         ERR_FULL => exhausted(),
+        crate::reader::ERR_INCOMPLETE => fail(incomplete_message(crate::reader::incomplete_place())),
         other => other,
     }
+}
+
+/// @param place what the reader stopped in the middle of
+/// @returns the words the prototype's reader uses for that place, so both prompts
+///   say the same thing about the same text
+fn incomplete_message(place: u8) -> &'static [u8] {
+    match place {
+        crate::reader::INCOMPLETE_LIST => b"missing ) at end of input",
+        crate::reader::INCOMPLETE_STRING => b"unterminated string",
+        crate::reader::INCOMPLETE_HASH => b"unexpected end of input after #",
+        crate::reader::INCOMPLETE_CHAR => b"unexpected end of input after #\\",
+        _ => b"unexpected end of input",
+    }
+}
+
+/// Whether the source stops in the middle of a form, which is what a prompt asks
+/// before it evaluates: another line could still finish it.
+///
+/// The reader builds values as it goes, so the check reads over an arena that
+/// starts where the session's does and keeps nothing it made. A fault the reader
+/// does find is the evaluator's to report, with the words it uses.
+///
+/// The source is read where the prompt keeps it, not out of `INPUT`: the prompt
+/// asks before it stages the source for the evaluator.
+///
+/// @param address where the source starts in module memory
+/// @param length how many bytes of it are there
+/// @returns 1 when more source could finish the form, 0 when it is whole or faulty
+pub(crate) fn incomplete_source(address: u32, length: u32) -> i32 {
+    let current = session();
+    let mut arena = Arena::resume(current.texts, current.slots);
+    let mut reader = Reader::at_address(address, length as usize);
+
+    while !reader.at_end() {
+        match reader.form(&mut arena) {
+            Ok(_) => {}
+            Err(code) => {
+                return if code == crate::reader::ERR_INCOMPLETE {
+                    1
+                } else {
+                    0
+                }
+            }
+        }
+    }
+    0
 }
 
 /// @param status a negative status from a syscall

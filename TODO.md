@@ -140,6 +140,13 @@ with the most product risk.
       through the console.
 - [x] Bump the kernel's line capacity (128 bytes today) to 256: a Lisp definition
       is longer than a DOS command, and there is no 80-column reason to cut it.
+- [x] A form may be typed over several lines. The prompt keeps the source in a
+      1 KiB buffer, asks the reader whether it stops in the middle of a form and
+      prints `.. ` until it is whole; the reader answers `-4` for that, apart from
+      `-1` for text that is not a form, and the prompt's words match the
+      JavaScript reader's. An empty line gives the form up with the error, and a
+      source over 1 KiB is refused instead of cut. Paces type a definition over
+      two lines into the compiled prompt and read the value it produces.
 
 Built by porting the Lisp environment in `~/projects/lexicon`
 (`src/lib/lisp/`) instead of writing a third one: the value types, reader,
@@ -517,10 +524,6 @@ change.
 
 ## Open questions
 
-- **One line or many?** A REPL that reads one line per form cannot type a
-  multi-line definition. The first pass says a line is a form and an unbalanced
-  `(` is an error; a continuation prompt is the improvement, and it needs the
-  reader to report "incomplete" rather than "invalid".
 - **How much of `cd`/`dir` survives Lisp?** `dir` becomes `ls`. `cd` becomes a
   binding, with the kernel's own command kept only as a fallback when
   `/etc/init.lisp` cannot load — or dropped entirely.

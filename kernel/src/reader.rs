@@ -54,6 +54,35 @@ pub const ERR_READ: i32 = -1;
 /// An arena, a list or the output buffer ran out of room.
 pub const ERR_FULL: i32 = -2;
 
+/// The source stopped in the middle of a form. A prompt reads more before it
+/// calls this a failure, so it is a code of its own rather than `ERR_READ`; it is
+/// -4 because -3 is the evaluator's "still waiting" and a prompt tells them apart.
+pub const ERR_INCOMPLETE: i32 = -4;
+
+/// Where the source of the last incomplete read stopped.
+pub(crate) const INCOMPLETE_FORM: u8 = 0;
+pub(crate) const INCOMPLETE_LIST: u8 = 1;
+pub(crate) const INCOMPLETE_STRING: u8 = 2;
+pub(crate) const INCOMPLETE_HASH: u8 = 3;
+pub(crate) const INCOMPLETE_CHAR: u8 = 4;
+
+static mut INCOMPLETE_AT: u8 = INCOMPLETE_FORM;
+
+/// @param place what the source stopped in the middle of
+/// @returns `ERR_INCOMPLETE`, with that place remembered so a prompt can say what
+///   is missing
+fn incomplete(place: u8) -> i32 {
+    unsafe {
+        INCOMPLETE_AT = place;
+    }
+    ERR_INCOMPLETE
+}
+
+/// @returns what the last incomplete source stopped in the middle of
+pub(crate) fn incomplete_place() -> u8 {
+    unsafe { INCOMPLETE_AT }
+}
+
 pub(crate) const NIL: u8 = 0;
 pub(crate) const BOOL: u8 = 1;
 pub(crate) const INT: u8 = 2;
@@ -411,7 +440,9 @@ impl Reader {
         self.skip_space();
 
         match self.peek() {
-            None => Err(ERR_READ),
+            // Nothing left where a form should start is not a fault: more source
+            // could still hold it.
+            None => Err(incomplete(INCOMPLETE_FORM)),
             Some(b'(') => self.read_list(arena, depth),
             Some(b'\'') => {
                 self.at += 1;
@@ -464,7 +495,7 @@ impl Reader {
         loop {
             self.skip_space();
             match self.peek() {
-                None => return Err(ERR_READ),
+                None => return Err(incomplete(INCOMPLETE_LIST)),
                 Some(b')') => {
                     self.at += 1;
                     break;
@@ -497,6 +528,9 @@ impl Reader {
             Some(b't') => arena.boolean(true),
             Some(b'f') => arena.boolean(false),
             Some(b'\\') => {
+                if self.rest().is_empty() {
+                    return Err(incomplete(INCOMPLETE_CHAR));
+                }
                 // A character is a code point, so `#\é` takes both its bytes and
                 // a named one is still spelled in ASCII letters.
                 let (first, width) = decode_point(self.rest());
@@ -534,6 +568,7 @@ impl Reader {
                 };
                 arena.character(code)
             }
+            None => Err(incomplete(INCOMPLETE_HASH)),
             _ => Err(ERR_READ),
         }
     }
@@ -548,10 +583,15 @@ impl Reader {
         let mut length = 0usize;
 
         loop {
-            let byte = self.bump().ok_or(ERR_READ)?;
+            let byte = self
+                .bump()
+                .ok_or_else(|| incomplete(INCOMPLETE_STRING))?;
             let value = match byte {
                 b'"' => break,
-                b'\\' => match self.bump().ok_or(ERR_READ)? {
+                b'\\' => match self
+                    .bump()
+                    .ok_or_else(|| incomplete(INCOMPLETE_STRING))?
+                {
                     b'n' => b'\n',
                     b't' => b'\t',
                     b'r' => b'\r',

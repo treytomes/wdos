@@ -67,6 +67,16 @@ const CARET_ORIGIN: i32 = -1;
 /// Bytes reserved for the typed line, after the planes.
 const LINE_CAPACITY: u32 = 256;
 
+/// Bytes one prompt source may take: a form a person splits over lines, still
+/// well under the input buffer the reader works from.
+const SOURCE_CAPACITY: u32 = 1024;
+
+/// What the prompt prints while the form it has is not finished.
+const LISP_MORE: &[u8] = b".. ";
+
+/// What the prompt says when a form will not fit in one source.
+const FORM_TOO_LONG: &[u8] = b"error: form too long\n";
+
 /// Bytes reserved for one line of shell output, after the typed line.
 const OUTPUT_CAPACITY: u32 = 128;
 
@@ -168,6 +178,11 @@ struct State {
     /// in flight, and how long it is so the retry can re-run it.
     waiting: bool,
     wait_len: u32,
+    /// The source the prompt is reading: a line that stops in the middle of a
+    /// form is kept whole, so the next line can finish it. It is a heap buffer,
+    /// made when the first line needs it and dropped when the session resets.
+    source: u32,
+    source_len: u32,
     /// The shell command a wait stopped, and how far it got: the handle it has
     /// open and the next name to ask a directory for.
     resume: u32,
@@ -201,6 +216,8 @@ static mut STATE: State = State {
     booted: false,
     waiting: false,
     wait_len: 0,
+    source: 0,
+    source_len: 0,
     resume: RESUME_NONE,
     handle: -1,
     resume_at: 2,
@@ -1529,7 +1546,7 @@ fn lisp_tick() -> i32 {
     // and nothing is painted, so the retry below is the only thing that runs.
     if state().waiting {
         let length = state().wait_len;
-        return finish_line(eval_line(length, true));
+        return finish_line(eval_source(length, true));
     }
 
     let line = state().line;
@@ -1540,12 +1557,33 @@ fn lisp_tick() -> i32 {
         return 0;
     }
     if count > 0 {
-        state().wait_len = count as u32;
-        return finish_line(eval_line(count as u32, false));
+        let Some(total) = append_line(count as u32) else {
+            // The form will not fit: what was typed is not kept, and the prompt
+            // says so once and asks again.
+            state().source_len = 0;
+            write_cells(FORM_TOO_LONG);
+            write_cells(LISP_PROMPT);
+            return 1;
+        };
+        state().wait_len = total;
+        // A form can be split over lines: while the source stops in the middle of
+        // one, the prompt asks for the rest instead of answering it.
+        if crate::eval::incomplete_source(state().source, total) == 1 {
+            write_cells(LISP_MORE);
+            return 1;
+        }
+        return finish_line(eval_source(total, false));
     }
 
-    // Escape, or Enter on nothing: the prompt already on screen is the one we
-    // want, so it is rewritten from column 0 rather than appended.
+    // Escape, or Enter on nothing. A form that is still being read is given up
+    // on, which reports what is missing; with nothing in hand the prompt already
+    // on screen is the one we want, so it is rewritten from column 0 rather than
+    // appended.
+    let total = state().source_len;
+    if total > 0 {
+        state().wait_len = total;
+        return finish_line(eval_source(total, false));
+    }
     write_cells(b"\r> ");
     1
 }
@@ -1559,6 +1597,7 @@ fn lisp_tick() -> i32 {
 fn finish_line(outcome: Option<i32>) -> i32 {
     match outcome {
         None => {
+            state().source_len = 0;
             write_cells(LISP_PROMPT);
             1
         }
@@ -1568,6 +1607,7 @@ fn finish_line(outcome: Option<i32>) -> i32 {
         }
         Some(code) => {
             state().waiting = false;
+            state().source_len = 0;
             print_outcome(code);
             write_cells(LISP_PROMPT);
             1
@@ -1575,7 +1615,42 @@ fn finish_line(outcome: Option<i32>) -> i32 {
     }
 }
 
-/// Evaluate one typed line in the session and print the lines it produced.
+/// Add the line the editor just took to the source the prompt is reading, with a
+/// newline between two typed lines so a token cannot run into the next.
+///
+/// @param length how many bytes the line holds
+/// @returns the source's new length, or `None` when it will not fit
+fn append_line(length: u32) -> Option<u32> {
+    let current = state();
+    if current.source == 0 {
+        current.source = heap_alloc(SOURCE_CAPACITY)?;
+    }
+
+    let room = core::cmp::min(SOURCE_CAPACITY, crate::reader::INPUT_CAPACITY as u32);
+    let mut total = current.source_len;
+    if total > 0 {
+        if total + 1 > room {
+            return None;
+        }
+        write_byte(current.source + total, b'\n');
+        total += 1;
+    }
+    if total + length > room {
+        return None;
+    }
+
+    let line = current.line;
+    let mut index = 0u32;
+    while index < length {
+        write_byte(current.source + total + index, read_byte(line + index));
+        index += 1;
+    }
+    current.source_len = total + length;
+    Some(total + length)
+}
+
+/// Answer the source the prompt has in hand: the words `exit` and `reset` first,
+/// then the evaluator, which reads the source out of the input buffer.
 ///
 /// Two words answer before the session sees the line, and neither is one the
 /// prototype's machine knows: `exit` hands the console back to the shell, and
@@ -1583,11 +1658,11 @@ fn finish_line(outcome: Option<i32>) -> i32 {
 /// whose tables are full short of reloading the page. A Lisp program never reads
 /// either as a symbol, because the prompt answers first.
 ///
-/// @param length how many bytes the typed line occupies
-/// @param retry whether this is the same line asked again after a wait
+/// @param length how many bytes of the source the prompt has read
+/// @param retry whether this is the same source asked again after a wait
 /// @returns what evaluation answered, or `None` for `exit` and `reset`
-fn eval_line(length: u32, retry: bool) -> Option<i32> {
-    let start = state().line;
+fn eval_source(length: u32, retry: bool) -> Option<i32> {
+    let start = state().source;
     let capacity = crate::reader::INPUT_CAPACITY as u32;
     let mut size = 0u32;
     while size < length && size < capacity {
@@ -1598,6 +1673,10 @@ fn eval_line(length: u32, retry: bool) -> Option<i32> {
     if retry {
         return Some(crate::eval::wdos_retry(size));
     }
+
+    // The prompt is answering this source now: whatever happens next starts a
+    // new one.
+    state().source_len = 0;
 
     let mut first = 0u32;
     while first < size && read_byte(crate::wdos_in() + first) == b' ' {
@@ -1647,6 +1726,10 @@ fn reset_session() {
     current.line = line;
     current.waiting = false;
     current.wait_len = 0;
+    // The heap was reset, so the source buffer it held is gone with it; the next
+    // line makes a new one.
+    current.source = 0;
+    current.source_len = 0;
     write_cells(SESSION_RESET);
 }
 

@@ -173,7 +173,8 @@ JavaScript session they kept for that purpose. There is no
 step table and no plane. Every line goes through `write_cells` at the console's
 caret, which is the shell's output path already — so the console keeps the
 scrollback, the wrapping and the decision about when to scroll, and the kernel
-holds only two buffers in linear memory: the typed line and one line of output.
+holds only three buffers in linear memory: the typed line, the form being read
+and one line of output.
 
 The interpreter is `src/lisp/`: a reader, an evaluator with lexical scope and
 proper closures, the classic special forms, and the primitives a shell will
@@ -190,6 +191,18 @@ end an editor it was holding when the grid changes, and the read then completes
 with no line; the REPL answers that by rewriting its prompt from column 0 instead
 of appending a second one, so a resize mid-line costs the typed line and never a
 second `> `.
+
+A form may be typed over several lines. The prompt keeps the source it has in a
+1 KiB buffer and asks the reader whether that source stops in the middle of a
+form: while it does, the prompt prints `.. ` and reads another line, and the
+whole source is evaluated once, when the last line closes it. The reader answers
+`-4` for a source that stops in the middle (`missing ) at end of input`,
+`unterminated string`, `unexpected end of input after #`), which is a different
+code from `-1` for text that is not a form at all, and the prompt's words for it
+are the JavaScript reader's words, so a line a person types reads the same way in
+both. An empty line at `.. ` gives the form up and reports what is missing, so a
+mislaid parenthesis costs one line, not the session. A source over 1 KiB is
+refused with `error: form too long` rather than cut.
 
 ### The filesystem, and the library that is files
 
@@ -249,7 +262,9 @@ a visitor watches.
 - `tools/paces-lisp.mjs` holds the language and the REPL: reader round-trips, a
   failed read flagged incomplete, every special form, closures capturing their
   environment, `define` visible to the next line, an error leaving the REPL
-  alive, a step and a time limit, a 195-byte definition arriving whole, the same
+  alive, a step and a time limit, a 195-byte definition arriving whole, a form
+  typed over two lines with `.. ` between them, an empty line giving that form
+  up, the same
   program painting the same screen on two machines, and a resize that keeps the
   session, the scrollback and a single prompt. The same module drives the file
   primitives over a real tree: every call's value and every errno, bytes written

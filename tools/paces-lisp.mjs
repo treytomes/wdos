@@ -513,6 +513,58 @@ await check('a line longer than the old 128-byte buffer is read whole', async ()
   assert.equal(rows[call + 1], '180', 'every character of the line reached the evaluator');
 });
 
+await check('a form split over two lines is read once the last line is in', async () => {
+  const repl = makeRepl();
+
+  await typeLine(repl, '(define (twice n)');
+  let rows = readRows(repl.text);
+  const first = rowWith(repl.text, `${LINE}(define (twice n)`);
+  assert.equal(rows[first + 1], '..', 'the prompt asks for the rest of the form');
+  assert.equal(repl.text.inputActive, true, 'and it is already reading the next line');
+
+  await typeLine(repl, '(* n 2))');
+  rows = readRows(repl.text);
+  assert.equal(rows[first + 1], '.. (* n 2))', 'the next line is echoed after the continuation prompt');
+  assert.equal(rows[first + 2], PROMPT, 'and a definition still prints nothing');
+
+  await typeLine(repl, '(twice 21)');
+  rows = readRows(repl.text);
+  const call = rowWith(repl.text, `${LINE}(twice 21)`);
+  assert.equal(rows[call + 1], '42', 'the form answered once, as if it had been typed on one line');
+
+  // The prototype reads the same text in one go and answers the same thing.
+  const session = new LispSession();
+  const split = session.evaluate('(define (twice n)');
+  assert.equal(split.incomplete, true, 'the prototype says more source could finish it');
+  assert.equal(split.error, 'missing ) at end of input', 'and names what is missing');
+  printed(session, '(define (twice n)\n(* n 2))');
+  assert.equal(value(session, '(twice 21)'), '42');
+});
+
+await check('an empty line gives up a form that is still open', async () => {
+  const repl = makeRepl();
+
+  await typeLine(repl, '(define (f n)');
+  const more = rowWith(repl.text, '..');
+  await typeLine(repl, '');
+
+  const rows = readRows(repl.text);
+  assert.equal(rows[more + 1], 'error: missing ) at end of input', 'what was missing is reported');
+  assert.equal(rows[more + 2], PROMPT, 'and the prompt is back');
+
+  await typeLine(repl, '(+ 1 1)');
+  const typed = rowWith(repl.text, `${LINE}(+ 1 1)`);
+  assert.equal(readRows(repl.text)[typed + 1], '2', 'the next line starts a new form');
+});
+
+await check('a stray ) is an error at once, not a form to finish', async () => {
+  const repl = makeRepl();
+
+  await typeLine(repl, ')');
+  assert.equal(readRows(repl.text).includes('..'), false, 'nothing asks for more source');
+  assert.equal(repl.text.inputActive, true, 'and the prompt came back');
+});
+
 await check('the same program paints the same screen on two machines', async () => {
   const first = makeRepl();
   const second = makeRepl();
@@ -1133,9 +1185,12 @@ function javascriptEval(source, stepLimit) {
 }
 
 await check('the compiled reader answers errors instead of trapping', async () => {
-  assert.equal(await portedRead('(a b'), 'error -1', 'an unclosed list');
-  assert.equal(await portedRead('"abc'), 'error -1', 'an unclosed string');
-      assert.equal(await portedRead('#\\nope'), 'error -1', 'an unknown character name');
+  assert.equal(await portedRead('(a b'), 'error -4', 'an unclosed list is unfinished, not faulty');
+  assert.equal(await portedRead('"abc'), 'error -4', 'and so is an unclosed string');
+  assert.equal(await portedRead('#'), 'error -4', 'and a `#` with nothing after it');
+  assert.equal(await portedRead('#\\'), 'error -4', 'and a character literal with nothing in it');
+  assert.equal(await portedRead('#\\nope'), 'error -1', 'an unknown character name is a fault');
+  assert.equal(await portedRead(')'), 'error -1', 'and so is a closing parenthesis with nothing open');
   assert.equal(await portedRead(''), '', 'nothing reads as nothing');
 });
 
