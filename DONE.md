@@ -503,9 +503,14 @@ the prompt can say `missing ) at end of input`, `unterminated string` or
 the prototype and the compiled prompt answer a given text alike. An empty line at
 `.. ` gives the form up with that error, which is the way out of a mislaid
 parenthesis, and a source over 1 KiB says `error: form too long` instead of being
-cut. Paces type a definition over two lines into the compiled prompt, read the
-value it produces, give a second one up with an empty line, and check that a stray
-`)` is still an immediate error rather than a form to finish.
+cut. A grid change in the middle of a form keeps the source and the `.. ` prompt:
+the console ends its editor on the resize and the read that answers with no line
+is no line of a person's, so the prompt writes the continuation prompt again
+rather than the shell prompt, and never reports a form that nobody gave up. Paces
+type a definition over two lines into the compiled prompt, read the value it
+produces, resize the console in the middle of a second one, give a third up with
+an empty line, and check that a stray `)` is still an immediate error rather than
+a form to finish.
 
 The prompt polls. Neither evaluator can suspend inside a form, so the retry is
 the line: the file primitives log the calls the line made — number, arguments,

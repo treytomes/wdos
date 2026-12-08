@@ -183,6 +183,10 @@ struct State {
     /// made when the first line needs it and dropped when the session resets.
     source: u32,
     source_len: u32,
+    /// Whether the last tick re-laid the plane. A grid change ends the console's
+    /// editor, and the read that was waiting answers with no line: that answer is
+    /// not a person giving a form up, so the prompt keeps it for one answer.
+    relaid: bool,
     /// The shell command a wait stopped, and how far it got: the handle it has
     /// open and the next name to ask a directory for.
     resume: u32,
@@ -218,6 +222,7 @@ static mut STATE: State = State {
     wait_len: 0,
     source: 0,
     source_len: 0,
+    relaid: false,
     resume: RESUME_NONE,
     handle: -1,
     resume_at: 2,
@@ -1557,6 +1562,7 @@ fn lisp_tick() -> i32 {
         return 0;
     }
     if count > 0 {
+        state().relaid = false;
         let Some(total) = append_line(count as u32) else {
             // The form will not fit: what was typed is not kept, and the prompt
             // says so once and asks again.
@@ -1576,11 +1582,17 @@ fn lisp_tick() -> i32 {
     }
 
     // Escape, or Enter on nothing. A form that is still being read is given up
-    // on, which reports what is missing; with nothing in hand the prompt already
-    // on screen is the one we want, so it is rewritten from column 0 rather than
-    // appended.
+    // on, which reports what is missing — unless the console ended the read
+    // itself on a grid change, which is no line of a person's and must not throw
+    // away what was typed. With nothing in hand the prompt already on screen is
+    // the one we want, so it is rewritten from column 0 rather than appended.
     let total = state().source_len;
     if total > 0 {
+        if state().relaid {
+            // The re-lay wrote the continuation prompt already.
+            state().relaid = false;
+            return 1;
+        }
         state().wait_len = total;
         return finish_line(eval_source(total, false));
     }
@@ -1730,6 +1742,7 @@ fn reset_session() {
     // line makes a new one.
     current.source = 0;
     current.source_len = 0;
+    current.relaid = false;
     write_cells(SESSION_RESET);
 }
 
@@ -1991,7 +2004,15 @@ fn relay() {
         // A line that is waiting writes nothing: its prompt has not come back yet.
         MODE_LISP => {
             if !state().waiting {
-                write_cells(b"\r> ");
+                // A form that is still being read keeps the prompt it had: the
+                // grid moved the caret, not the prompt, and the next answer from
+                // the console is the one the grid ended, not a person's line.
+                if state().source_len > 0 {
+                    state().relaid = true;
+                    write_cells(b"\r.. ");
+                } else {
+                    write_cells(b"\r> ");
+                }
             }
         }
         _ => shell(),

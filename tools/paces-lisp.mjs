@@ -579,6 +579,36 @@ await check('the same program paints the same screen on two machines', async () 
   assert.equal(readRows(first.text).includes('64'), true);
 });
 
+await check('a resize in the middle of a form keeps the continuation prompt', async () => {
+  const repl = makeRepl();
+
+  await typeLine(repl, '(define (twice n)');
+  rowWith(repl.text, '..');
+
+  repl.text.layout(pageOf(900, 320));
+  assert.equal(repl.text.rows, 26, 'the grid grew');
+
+  // The console ended its editor on the grid change, so the read that was
+  // waiting answers with no line. Ticks until an editor is back: the form stays
+  // open across all of them.
+  for (let tick = 0; tick < 4 && !repl.text.inputActive; tick += 1) {
+    await Promise.resolve();
+    repl.machine.tick();
+  }
+
+  const rows = readRows(repl.text);
+  assert.equal(rows.filter((row) => row === '..').length, 1, 'the continuation prompt is the one on screen');
+  assert.equal(rows.includes('>'), false, 'and it was not replaced by a prompt for a new form');
+  assert.equal(rows.some((row) => row.startsWith('error:')), false, 'nor did the form become an error');
+  assert.equal(repl.text.inputActive, true, 'a fresh editor is open');
+
+  await typeLine(repl, '(* n 2))');
+  await typeLine(repl, '(twice 21)');
+
+  const call = rowWith(repl.text, `${LINE}(twice 21)`);
+  assert.equal(readRows(repl.text)[call + 1], '42', 'the form was read whole after the resize');
+});
+
 await check('a resize keeps the session and its scrollback', async () => {
   const repl = makeRepl();
   await typeLine(repl, '(define (half n) (/ n 2))');

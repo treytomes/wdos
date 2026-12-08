@@ -202,7 +202,10 @@ code from `-1` for text that is not a form at all, and the prompt's words for it
 are the JavaScript reader's words, so a line a person types reads the same way in
 both. An empty line at `.. ` gives the form up and reports what is missing, so a
 mislaid parenthesis costs one line, not the session. A source over 1 KiB is
-refused with `error: form too long` rather than cut.
+refused with `error: form too long` rather than cut. A resize in the middle of a
+form keeps both the source and the `.. ` prompt: the grid ends the console's
+editor and the read answers with no line, which is not a person giving the form
+up, so the prompt writes the continuation prompt again and reads on.
 
 ### The filesystem, and the library that is files
 
