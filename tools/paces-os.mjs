@@ -630,7 +630,10 @@ await check('the compiled evaluator caps nested calls where the port has no cap'
   assert.ok(shows('0'), '23 nested calls answer');
 
   await type('(down 24)');
-  assert.ok(shows('error: malformed form'), 'a 24th is one too deep, in the reader\'s words for a bad form');
+  assert.ok(
+    shows('error: too deep: this form nests more calls than the evaluator allows'),
+    'a 24th is one too deep, and the words say so instead of blaming the form',
+  );
 
   // The port walks its own stack, so nothing stops it here: the same recursion
   // runs at 24 and deeper, which is why a listing of eighty names answers `#t`

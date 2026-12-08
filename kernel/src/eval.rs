@@ -310,6 +310,11 @@ const PRIMITIVES: [(&[u8], i64); 56] = [
 /// not make sense of.
 const BAD_FORM: &[u8] = b"malformed form";
 
+/// What a form says when it nests calls deeper than the evaluator goes. The cap
+/// is there to keep the kernel's fixed stack, not because the form is wrong, so
+/// it must not borrow the words for a form that could not be read.
+const TOO_DEEP: &[u8] = b"too deep: this form nests more calls than the evaluator allows";
+
 /// What an integer's own arithmetic says when it runs out of range.
 const OVERFLOW: &[u8] = b"integer overflow";
 
@@ -738,7 +743,7 @@ impl Machine {
     /// @returns the value's slot
     fn eval(&mut self, arena: &mut Arena, form: u32, frame: u32, depth: u32) -> Result<u32, i32> {
         if depth > MAX_DEPTH {
-            return Err(fail(BAD_FORM));
+            return Err(fail(TOO_DEEP));
         }
         self.step()?;
 

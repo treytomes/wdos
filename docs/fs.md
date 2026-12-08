@@ -305,22 +305,21 @@ or a console write happen exactly once however many attempts the line takes.
   `error: out of space: this session has no room left; type reset to start over`,
   and a 40 KB file stops at those same two kilobytes. A listing meets the
   evaluator's depth: `(ls "/home/d")` lists 20 names and answers `#t`, and 24
-  names print their first 23 and then `error: malformed form`, as eighty do. Those
-  are the evaluator's words for a form it cannot make sense of, but nothing was
-  misread: the library's `ls` is a loop of nested calls, one per name, and
-  `MAX_DEPTH` in `kernel/src/eval.rs` allows 24, so the 24th name is one too deep.
-  The same module run in node over a directory of its own puts the edge there
-  exactly — 22 names answer `#t`, and 23 print all 23 and then fail — and a
-  countdown defined at the prompt shows it with no file at all: `(down 23)`
-  answers `0` and `(down 24)` answers `error: malformed form`. The JavaScript port
-  has no depth bound, and lists all eighty. `(errno pending)` was never the
-  answer: it needs 31 chunks — 15,872 bytes — for `cat` and about thirty names for
-  `ls`, past both limits, and the arena a line uses is never given back — a retry
-  keeps the strings it built — so even three 512-byte `cat`s in a row leave no
-  room for a fourth. Neither error ends the session: after either `(+ 1 2)`
-  answers `3` and a 512-byte `cat` prints again. Which is why a big file belongs
-  in the shell's `cat`, which reads it a chunk at a time, or in a program that
-  reads the handle itself.
+  names print their first 23 and then `error: too deep: this form nests more calls
+  than the evaluator allows`, as eighty do. That cap is `MAX_DEPTH` in
+  `kernel/src/eval.rs`, 24 nested calls, and the library's `ls` is a loop of them,
+  one per name, so the 24th name is one too deep. The same module run in node over
+  a directory of its own puts the edge there exactly — 22 names answer `#t`, and
+  23 print all 23 and then fail — and a countdown defined at the prompt shows it
+  with no file at all: `(down 23)` answers `0` and `(down 24)` answers the same
+  error. The JavaScript port has no depth bound, and lists all eighty.
+  `(errno pending)` was never the answer: it needs 31 chunks — 15,872 bytes — for
+  `cat` and about thirty names for `ls`, past both limits, and the arena a line
+  uses is never given back — a retry keeps the strings it built — so even three
+  512-byte `cat`s in a row leave no room for a fourth. Neither error ends the
+  session: after either `(+ 1 2)` answers `3` and a 512-byte `cat` prints again.
+  Which is why a big file belongs in the shell's `cat`, which reads it a chunk at a
+  time, or in a program that reads the handle itself.
 - The wait is not a Lisp condition. It unwinds as `PendingCall`, a plain `Error`
   in the JS port and `ERR_WAIT` in the kernel, so `guard` — which catches
   `LispError` alone — cannot swallow it.
