@@ -19,7 +19,9 @@
  * kernel is told `-1` while they are in flight. Reads, writes and seeks are
  * answered from the handle the open brought in, and a write reaches the store on
  * `close`: the same staging the host mount has, so a program that writes a record
- * and reads it back uses two handles here too.
+ * and reads it back uses two handles here too. `truncate` is staged the same way,
+ * because it is a change to the record like any other and a program that opens to
+ * truncate and then fails has not changed anything.
  */
 
 import { OPEN, SEEK, STATUS } from '../status.js';
@@ -128,7 +130,18 @@ export class DbProvider {
       return STATUS.invalid;
     }
     if (stored !== null) {
-      return this.#handle({ key, kind: 'file', flags, data: stored, offset: 0, dirty: false, names: null });
+      const truncated = writing && (flags & OPEN.truncate) !== 0;
+      return this.#handle({
+        key,
+        kind: 'file',
+        flags,
+        // A copy, so a store that keeps the array it handed out cannot change
+        // the bytes under an open handle.
+        data: truncated ? EMPTY : stored.slice(),
+        offset: 0,
+        dirty: truncated,
+        names: null,
+      });
     }
     if (!writing || (flags & OPEN.create) === 0) return STATUS.notFound;
     return this.#handle({ key, kind: 'file', flags, data: EMPTY, offset: 0, dirty: false, names: null });

@@ -326,11 +326,13 @@ the host mount reads an errno out of `io::Error`. A failure that names something
 else — a connection refused, a name that does not resolve — stays `-7`, because
 retrying it unchanged is not the answer to it.
 
-That reading is one name and one phrase, and it is a proxy: the desktop knows the
-answer exactly, because `reqwest::Error` has `is_timeout()`. So the honest fix is
-for `http_request` to report the kind of failure instead of a sentence, and that
-is on `TODO.md` rather than done — until then the words are the only signal the
-bridge exposes.
+Nothing in the page reads a message. `http_request` rejects a failed request with
+`{ timed_out, message }` — `reqwest::Error::is_timeout()` is the answer the desktop
+actually has, and a sentence is not — and `httpFailure` in `src/os/native.js` turns
+that, or a `fetch` its abort signal ended, into an `Error` with `timedOut` on it.
+So the device branches on a flag: `-8` for a request that ran out, `-7` for one
+that failed for its own reason. A sentence that says "timed out" without the flag
+is `-7`, because a transport's words are not its contract.
 
 There is nothing to list. `/dev/net` is a directory with no entries, because a
 host is a URL a program already knows rather than a name the device could hand
@@ -355,7 +357,10 @@ parent of another cannot be a file and a directory at once, and whichever it
 picked would make the other unreachable, so `/dev/db/a/b` is `-2` and `mkdir` is
 `-7` — a record is made by writing one. The root cannot be removed. A write goes
 to the handle and reaches the store on `close`, which is the staging the host
-mount has, so a program that writes a record and reads it back uses two handles.
+mount has, so a program that writes a record and reads it back uses two handles. A
+`truncate` is staged the same way — the handle starts empty and `close` is what
+makes the record empty — so a program that opens to truncate and then fails has
+changed nothing.
 
 Storage that holds text is not a problem: `webStore` keeps a record as base64
 under a `wdos.db.` prefix, so a record with a `0x00` or a `0xff` in it survives,

@@ -498,9 +498,10 @@ change.
       bytes) and handed in as a `Store` so a pace uses a map. `close` is what
       writes, `mkdir` is `-7`, and a key with a `/` in it is not a key.
       `tools/paces-db.mjs` covers both the device and the text-only store.
-- [ ] Report a failed request's kind from `http_request` — `reqwest::Error::is_timeout()`
-      — instead of matching its message in the page, so `/dev/net` no longer
-      guesses a timeout from the words a transport happens to print.
+- [x] Report a failed request's kind instead of its words: `http_request`
+      rejects with `{ timed_out, message }` from `reqwest::Error::is_timeout()`,
+      `httpFailure` in `src/os/native.js` turns that into an error with `timedOut`
+      on it, and `/dev/net` answers on the flag. No page code matches a message.
 - [ ] `showDirectoryPicker` in the browser as a mount of a directory the user
       picks. A browser does not get `/dev/net` from its own `fetch`: CORS would
       hide the status a program is meant to read.

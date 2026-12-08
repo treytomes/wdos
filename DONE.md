@@ -413,9 +413,15 @@ a refused connection keeps its `-7`. Three checks hold it: a stalled transport
 answers `-8` in a few milliseconds with the deadline on the request; a machine
 that opened the URL through its own syscalls sees `-1` and then `-8` instead of a
 hang; and a rejection that names the wait running out — `operation timed out`, or a
-`TimeoutError` — is `-8`, where one that names a refusal is still `-7`. That last
-reading is a proxy for `reqwest::Error::is_timeout()`, which `http_request` does
-not report yet, and `TODO.md` says so.
+`TimeoutError` — is `-8`, where one that names a refusal is still `-7`.
+
+The reading is a flag and not a sentence now. `http_request` rejects a failed
+request with `{ timed_out, message }`, because `reqwest::Error` has `is_timeout()`
+and a message cannot carry an answer, and `httpFailure` turns that — or a `fetch`
+its abort signal ended — into an error with `timedOut` on it. `/dev/net` answers
+`-8` for the flag and `-7` for everything else, and a pace holds the other side of
+it: a failure whose message says "timed out" but carries no flag is `-7`, so no
+message can ever become `busy`.
 
 Records outlive the machine in a device too. `/dev/db/<key>` is one record, read
 and written like a file, `dir /dev/db` is the list of keys, and
@@ -426,7 +432,8 @@ the storage is the platform's own on both. Keys are flat by design: one path
 component each, `mkdir` is `-7`, `/dev/db/a/b` is `-2`, and the root cannot be
 removed, since a key that is also a parent could be a file or a directory and not
 both. A write reaches the store on `close`, as on the host mount, so a program that
-writes a record and reads it back uses two handles. `webStore` keeps a record as
+writes a record and reads it back uses two handles, and a `truncate` is staged the
+same way instead of emptying the record the moment it is opened. `webStore` keeps a record as
 base64 under a `wdos.db.` prefix, so a `0x00` in a record survives a text-only
 storage and another key in the same storage is not a record. Seven checks in
 `tools/paces-db.mjs`: the mount and its place in `dir /dev`, the staged write, the

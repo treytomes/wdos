@@ -72,6 +72,36 @@ struct HttpResponse {
     body: String,
 }
 
+/// Why a request produced no response.
+///
+/// A program acts on this rather than reads it: `timed_out` is the difference
+/// between `busy` — the same request may work in a moment — and a request whose
+/// argument was wrong. A sentence cannot carry that without the page matching
+/// words, so the failure is a shape.
+#[derive(Serialize)]
+struct HttpError {
+    timed_out: bool,
+    message: String,
+}
+
+impl HttpError {
+    /// A failure that is not about waiting: a method, a header, an argument.
+    fn refused(message: String) -> Self {
+        Self {
+            timed_out: false,
+            message,
+        }
+    }
+
+    /// The failure `reqwest` reported, which knows whether the wait ran out.
+    fn of(error: &reqwest::Error, what: &str) -> Self {
+        Self {
+            timed_out: error.is_timeout(),
+            message: format!("{what}: {error}"),
+        }
+    }
+}
+
 fn file_kind(meta: &fs::Metadata) -> &'static str {
     if meta.is_dir() {
         "dir"
@@ -259,10 +289,10 @@ fn fs_remove(scope: State<FsScope>, path: String) -> Result<(), String> {
 async fn http_request(
     client: State<'_, reqwest::Client>,
     request: HttpRequest,
-) -> Result<HttpResponse, String> {
+) -> Result<HttpResponse, HttpError> {
     let method_str = request.method.as_deref().unwrap_or("GET");
     let method = reqwest::Method::from_bytes(method_str.as_bytes())
-        .map_err(|e| format!("invalid HTTP method {method_str}: {e}"))?;
+        .map_err(|e| HttpError::refused(format!("invalid HTTP method {method_str}: {e}")))?;
 
     let mut builder = client
         .request(method, &request.url)
@@ -281,7 +311,7 @@ async fn http_request(
     let response = builder
         .send()
         .await
-        .map_err(|e| format!("request to {} failed: {e}", request.url))?;
+        .map_err(|e| HttpError::of(&e, &format!("request to {} failed", request.url)))?;
 
     let status = response.status();
     let mut response_headers = HashMap::new();
@@ -293,7 +323,7 @@ async fn http_request(
     let body = response
         .text()
         .await
-        .map_err(|e| format!("reading response body failed: {e}"))?;
+        .map_err(|e| HttpError::of(&e, &format!("reading {} failed", request.url)))?;
 
     Ok(HttpResponse {
         status: status.as_u16(),

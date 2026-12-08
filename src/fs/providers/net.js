@@ -30,12 +30,12 @@
  * listens: a transport that ignores the field, or one that never settles at all,
  * still gets the program its error.
  *
- * A bridge that gives up first is `-8` too, because the wait ran out either way —
- * `http_request` rejects a request that timed out with words that say so, and
- * `timedOut` reads them the way `hostStatus` reads an errno out of `io::Error`.
- * A failure that names something else — a refused connection, a name that does
- * not resolve — stays `-7`, because it is still a request a program should not
- * retry unchanged.
+ * A bridge that gives up first is `-8` too, because the wait ran out either way
+ * and the bridge says which it was: `http_request` rejects with `{ timed_out,
+ * message }`, and the error a request rejects with here carries that as
+ * `timedOut`. A failure that was not the wait — a refused connection, a name that
+ * does not resolve — stays `-7`, because it is still a request a program should
+ * not retry unchanged.
  */
 
 import { OPEN, SEEK, STATUS } from '../status.js';
@@ -73,28 +73,17 @@ const EMPTY = new Uint8Array(0);
  * Whether a failed request ran out of time rather than failing for its own
  * reason.
  *
- * The two transports the page can hand this device say it in one of two ways:
- * the desktop rejects with `reqwest`'s words — `request to <url> failed: …
- * operation timed out` — and a `fetch` ended by `AbortSignal.timeout` rejects
- * with a `TimeoutError`, whose message is `signal timed out`. So the rule is one
- * name and one phrase, and nothing else: a failure that says neither is a request
- * a program should not retry unchanged, and stays `-7`.
+ * The bridge says so: `http_request` rejects with `{ timed_out, message }` —
+ * `reqwest::Error::is_timeout()` is the answer, and the page turns it into an
+ * `Error` with `timedOut` on it (`httpFailure` in `src/os/native.js`), whether the
+ * transport was the desktop's or `fetch`'s. So this reads a flag and never a word,
+ * and a failure that does not say it ran out stays `-7`.
  *
- * This is a proxy, and the honest source is one call away: `reqwest::Error` has
- * `is_timeout()`, so the desktop could report the kind of failure instead of a
- * sentence. Until `http_request` does, matching words here is the only signal the
- * bridge exposes — see `TODO.md`.
- *
- * @param {unknown} error what the bridge rejected with
+ * @param {unknown} error what the request rejected with
  * @returns {boolean} true when the wait is what ended the request
  */
-function timedOut(error) {
-  if (typeof error === 'object' && error !== null) {
-    const name = /** @type {{ name?: unknown }} */ (error).name;
-    if (name === 'TimeoutError') return true;
-  }
-  const message = error instanceof Error ? error.message : String(error);
-  return /timed out|timeout/i.test(message);
+function ranOut(error) {
+  return typeof error === 'object' && error !== null && /** @type {{ timedOut?: unknown }} */ (error).timedOut === true;
 }
 
 /**
@@ -204,7 +193,7 @@ export class NetProvider {
     try {
       response = await this.#fetch(url);
     } catch (error) {
-      return timedOut(error) ? STATUS.busy : STATUS.invalid;
+      return ranOut(error) ? STATUS.busy : STATUS.invalid;
     }
     if (response === TIMED_OUT) return STATUS.busy;
 

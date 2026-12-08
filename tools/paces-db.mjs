@@ -159,6 +159,28 @@ await check('a record is a file, and close is what writes it', async () => {
   const other = await vfs.open('/dev/db/settings', OPEN.read);
   assert.equal(text(store.map.get('settings') ?? new Uint8Array(0)), '{"theme":"dark"}', 'and the store still holds one record');
   assert.equal(await vfs.close(/** @type {number} */ (other)), STATUS.ok);
+
+  // A truncate is a change staged on the handle like a write is.
+  const cut = await vfs.open('/dev/db/settings', OPEN.write | OPEN.truncate);
+  assert.ok(cut >= 0, 'a truncate opens the record that is there');
+  assert.equal(await vfs.read(/** @type {number} */ (cut), new Uint8Array(4)), 0, 'and it is empty at once');
+  await vfs.write(/** @type {number} */ (cut), bytes('{}'));
+  assert.equal(
+    text(store.map.get('settings') ?? new Uint8Array(0)),
+    '{"theme":"dark"}',
+    'while the store keeps the old record until close',
+  );
+  assert.equal(await vfs.close(/** @type {number} */ (cut)), STATUS.ok);
+  assert.equal(text(store.map.get('settings') ?? new Uint8Array(0)), '{}', 'which is when it becomes the short one');
+
+  // The bytes belong to the handle: a store that hands out the array it keeps
+  // must not let a write on one handle show through another.
+  const watched = await vfs.open('/dev/db/settings', OPEN.read);
+  const editing = await vfs.open('/dev/db/settings', OPEN.write);
+  await vfs.write(/** @type {number} */ (editing), bytes('XY'));
+  const before = new Uint8Array(4);
+  const seen = await vfs.read(/** @type {number} */ (watched), before);
+  assert.equal(text(before.subarray(0, /** @type {number} */ (seen))), '{}', 'so a write on one is not a change another sees');
 });
 
 await check('a missing record is -2 until a create asks for it', async () => {

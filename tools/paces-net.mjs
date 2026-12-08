@@ -21,6 +21,7 @@ import { createRoot } from '../src/fs/root.js';
 import { Vfs } from '../src/fs/vfs.js';
 import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
 import { Host, Memory, SYSCALL } from '../src/os/index.js';
+import { httpFailure } from '../src/os/native.js';
 
 /** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} one entry per check */
 const results = [];
@@ -280,15 +281,16 @@ await check('a URL that never answers is -8, and the bridge is told when to give
 });
 
 await check('a bridge that gives up first still answers busy', async () => {
-  // The desktop's own timeout, in the words `http_request` rejects with: the
-  // device's timer never fires, so this is the only place the answer can come
-  // from and it must be the same one.
+  // What `httpRequest` rejects with when the desktop's own timeout fires before
+  // the device's: the flag the bridge puts on the failure, and nothing read out of
+  // the sentence it also carries.
   const desktop = () =>
     new Promise((_resolve, reject) => {
       setTimeout(() => {
         reject(
-          new Error(
-            'request to https://example.com/slow failed: error sending request for url (https://example.com/slow): operation timed out',
+          Object.assign(
+            new Error('request to https://example.com/slow failed: operation timed out'),
+            { timedOut: true },
           ),
         );
       }, 10);
@@ -299,18 +301,32 @@ await check('a bridge that gives up first still answers busy', async () => {
     '-8: the wait ran out in the bridge, and that is the same answer as here',
   );
 
-  // A `fetch` that an abort signal ended says so with an error's name, not only
-  // its message.
-  const aborted = async () => {
-    throw Object.assign(new Error('signal timed out'), { name: 'TimeoutError' });
+  // And the other way round: a failure that says "timed out" but carries no flag
+  // is the transport's words, not its answer, so the device does not read them.
+  const words = async () => {
+    throw new Error('request to https://example.com/slow failed: operation timed out');
   };
   assert.equal(
-    await new NetProvider({ request: aborted, timeout: 5000 }).open('/example.com/slow', OPEN.read),
-    STATUS.busy,
-    'and an aborted fetch is read the same way',
+    await new NetProvider({ request: words, timeout: 5000 }).open('/example.com/slow', OPEN.read),
+    STATUS.invalid,
+    '-7: only the flag says the wait ran out, so no message can become `busy`',
   );
-  // A failure that names something else keeps its own status: the `refused` case
-  // above holds `-7`, which is the word that must not become `-8`.
+});
+
+await check('a transport failure says whether the wait ran out', () => {
+  const noise = 'request to https://example.com/slow failed: operation timed out';
+
+  assert.equal(httpFailure({ timed_out: true, message: noise }).timedOut, true, 'the desktop knows, so its failure says so');
+  assert.equal(httpFailure({ timed_out: false, message: 'invalid HTTP method FROB' }).timedOut, false, 'and a refused request says not');
+  assert.equal(httpFailure({ message: 'something else' }).timedOut, false, 'a failure without the flag is not a timeout');
+
+  const aborted = httpFailure(Object.assign(new Error('signal timed out'), { name: 'TimeoutError' }));
+  assert.equal(aborted.timedOut, true, 'a `fetch` ended by its abort signal says the same');
+  assert.equal(aborted.message, 'signal timed out', 'with its message kept for a person');
+
+  assert.equal(httpFailure(new TypeError('Failed to fetch')).timedOut, false, 'a network that never got there is not a timeout');
+  assert.equal(httpFailure('command not found').message, 'command not found', 'and a bare string still becomes an error');
+  assert.equal(httpFailure('command not found').timedOut, false);
 });
 
 await check('a URL read answers a machine through the same syscalls', async () => {

@@ -48,6 +48,21 @@
  */
 
 /**
+ * What the desktop rejects a request with: a message for a person, and whether
+ * the wait is what ended the request.
+ *
+ * @typedef {object} HttpFailure
+ * @property {boolean} [timed_out] true when the request ran out of time
+ * @property {string} [message] what went wrong
+ */
+
+/**
+ * A failure a caller can branch on without reading it.
+ *
+ * @typedef {Error & { timedOut: boolean }} HttpFailureError
+ */
+
+/**
  * Check whether the page is running inside a Tauri webview.
  *
  * @returns {boolean}
@@ -213,31 +228,66 @@ export function fsBridge() {
 }
 
 /**
+ * A transport's rejection as one error with a flag on it.
+ *
+ * The desktop rejects a request with `{ timed_out, message }`, because
+ * `reqwest::Error` knows the answer and a sentence does not, and `fetch` gives up
+ * on its abort signal with a `TimeoutError`. Both mean the same thing, so both
+ * become an `Error` whose `timedOut` a device branches on: nothing above this
+ * line has to match a word.
+ *
+ * @param {unknown} error what a transport rejected with
+ * @returns {HttpFailureError} the failure, saying what kind it was
+ */
+export function httpFailure(error) {
+  const shaped = typeof error === 'object' && error !== null ? /** @type {HttpFailure} */ (error) : null;
+  const failure = /** @type {HttpFailureError} */ (
+    new Error(shaped?.message ?? (error instanceof Error ? error.message : String(error)))
+  );
+  failure.timedOut = shaped?.timed_out === true || (error instanceof Error && error.name === 'TimeoutError');
+  return failure;
+}
+
+/**
  * Perform an HTTP/HTTPS request. Inside Tauri this routes through the native
  * Rust client (bypassing browser CORS); in a browser it falls back to `fetch`.
  *
+ * A request that produced no response rejects with an error whose `timedOut`
+ * says whether the wait is what ended it, so a caller can answer `busy` for one
+ * and its own failure for the other without reading either's words.
+ *
  * @param {HttpRequestOptions} request request options
  * @returns {Promise<HttpResponse>}
+ * @throws {HttpFailureError} when the request produced no response
  */
 export async function httpRequest(request) {
   if (isTauri()) {
-    return invokeNative('http_request', { request });
+    try {
+      return await invokeNative('http_request', { request });
+    } catch (error) {
+      throw httpFailure(error);
+    }
   }
-  const response = await fetch(request.url, {
-    method: request.method ?? 'GET',
-    headers: request.headers,
-    body: request.body,
-    signal: request.timeout_ms === undefined ? undefined : AbortSignal.timeout(request.timeout_ms),
-  });
-  /** @type {Record<string, string>} */
-  const headers = {};
-  response.headers.forEach((value, key) => {
-    headers[key.toLowerCase()] = value;
-  });
-  return {
-    status: response.status,
-    ok: response.ok,
-    headers,
-    body: await response.text(),
-  };
+
+  try {
+    const response = await fetch(request.url, {
+      method: request.method ?? 'GET',
+      headers: request.headers,
+      body: request.body,
+      signal: request.timeout_ms === undefined ? undefined : AbortSignal.timeout(request.timeout_ms),
+    });
+    /** @type {Record<string, string>} */
+    const headers = {};
+    response.headers.forEach((value, key) => {
+      headers[key.toLowerCase()] = value;
+    });
+    return {
+      status: response.status,
+      ok: response.ok,
+      headers,
+      body: await response.text(),
+    };
+  } catch (error) {
+    throw httpFailure(error);
+  }
 }
