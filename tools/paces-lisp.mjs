@@ -276,7 +276,9 @@ async function typeWaiting(repl, line) {
   for (const key of line) repl.keyboard.key(key);
   repl.keyboard.key('Enter');
   await Promise.resolve();
-  for (let attempt = 0; attempt < 16; attempt += 1) {
+  // An image is tens of KiB read a chunk at a time, so a restore costs a tick per
+  // chunk: the ceiling is generous so a line that copies a file can finish.
+  for (let attempt = 0; attempt < 240; attempt += 1) {
     repl.machine.tick();
     await quiet();
   }
@@ -2361,6 +2363,34 @@ await check('a script written at the prompt on /home compiles and runs', async (
 
   await typeWaiting(repl, 'run /home/w.wasm');
   assert.equal(readRows(repl.text).filter((row) => row === '42').length, 1, 'and the module it made runs');
+});
+
+await check('save and restore wait for a mount that answers late', async () => {
+  const root = store();
+  const repl = makeRepl(createRoot({ seed: false, home: new OpfsProvider({ root }), sink: () => 0 }));
+
+  await typeLine(repl, '(define (twice n) (* n 2))');
+  await typeWaiting(repl, 'save /home/session.img');
+  assert.equal(
+    rowsWith(repl.text, 'saved /home/session.img: ').length,
+    1,
+    'the image went to the store, and said so once',
+  );
+  assert.equal(rowsWith(repl.text, 'error: cannot save').length, 0, 'with no failure line');
+
+  // A definition the image does not carry, so the answer below can only come
+  // from the image.
+  await typeLine(repl, '(define (thrice n) (* n 3))');
+  await typeWaiting(repl, 'restore /home/session.img');
+  assert.equal(
+    rowsWith(repl.text, 'restored /home/session.img: ').length,
+    1,
+    'the image came back out of the store, and said so once',
+  );
+  assert.equal(rowsWith(repl.text, 'error: cannot restore').length, 0, 'with no failure line');
+
+  await typeLine(repl, '(twice 21)');
+  assert.equal(readRows(repl.text).filter((row) => row === '42').length, 1, 'the session the image carried answers');
 });
 
 report();

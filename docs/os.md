@@ -538,7 +538,7 @@ boolean, so it is `display`'s text and not the prompt's line. A file that is not
 a module answers `error: cannot run /home/twice.lisp: -7`, and the session
 carries on either way. Both words answer before the evaluator sees the line, as
 `save` and `restore` do, and neither takes a script over 8 KiB or a module over
-64 KiB: the staging area is above the heap's 16 MiB limit, so a compiled program
+16 KiB: the staging area is above the heap's 16 MiB limit, so a compiled program
 can never land on the session it was compiled from. Both words wait for a mount that answers late. Their file calls go through
 `file()`, the same logged call a line of Lisp uses: a call that answers `-1`
 stops the word with `ERR_WAIT`, the prompt keeps the line and paints nothing, and
@@ -549,9 +549,22 @@ already has in flight. So `/home` on OPFS, the store a page mounts, compiles and
 runs a script exactly as `/tmp` does; the word is finished once, so nothing is
 printed twice and no file is opened twice. The two limits are the log's: a script
 of 8 KiB and a module of 16 KiB are the most one line can keep while it waits,
-and a larger file is `-5` rather than a wait that cannot be replayed. `save` and
-`restore` still read and write with the raw calls, so a mount that answers late
-gives them `-1`; [TODO.md](TODO.md) carries that as the piece left.
+and a larger file is `-5` rather than a wait that cannot be replayed.
+
+`save` and `restore` wait the same way, and they are the pair where a wait matters
+most: `/home` is where a session image is worth keeping, and it is the store that
+answers late. `save <path>` takes the image before it touches the file, so a retry
+takes the same picture of an unchanged session and writes the same bytes; the write
+is one call, so an image of any size can wait.
+
+`restore <path>` opens the image through the log, then reads it in 4 KiB chunks the
+way the shell's `cat` reads a file: the handle and the place it has read to are in
+the state, so a read that is still out costs one tick, nothing is read twice, and
+the image is landed only after the last read has answered — an attempt that stopped
+short has changed nothing. It cannot go through the log as a whole, because a
+session that has booted writes an image of about 94 KiB and the log's arena is 32
+KiB; a chunk per tick is what makes an image of any size a file the prompt can
+restore from `/home`.
 
 A form the compiler cannot take is refused with its own name rather than
 miscompiled: strings, characters, lists, `quote` of anything but a literal,

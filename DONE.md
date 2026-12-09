@@ -716,8 +716,20 @@ answers: one compiled line, no failure line, and `42` from the module. A second
 pace writes the script itself at the prompt on the same store — `(write (open
 "/home/w.lisp" 14) …)` — and compiles and runs what it wrote. A script
 of 8 KiB and a module of 16 KiB are the most a waiting line can keep, and a
-larger file is `-5`. `save` and `restore` still read with the raw calls, so a late
-mount gives them `-1`; that is the item [TODO.md](TODO.md) has left.
+larger file is `-5`.
+
+The image words wait too, and they are the pair where a wait matters most, since
+`/home` is where a session image is worth keeping. `save` takes the image before
+it touches the file, so a retry writes the same bytes, and its one write is a
+single call, so an image of any size can wait. `restore` opens the image through
+the log, then copies it in 4 KiB chunks from the handle and the place it keeps in
+the state, the way the shell's `cat` reads a file: a read that is still out costs
+one tick, nothing is read twice, and the image is landed only after the last read
+has answered. The chunks are what make an image work at all — a booted session
+writes about 94 KiB, and the log's arena is 32 KiB. The pace saves a session to
+the fake store at `/home`, restores it, and reads the definition back as `42`.
+
+Nothing of the prompt's file work reads a raw call now.
 
 ## The site and the installed app
 

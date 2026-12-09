@@ -526,10 +526,18 @@ change.
       `tools/paces-lisp.mjs` mounts the fake store at `/home`, types `compile` and
       `run`, and ticks until the prompt answers: one `compiled /home/s.wasm: …`
       line, no failure line, and `42` from the module.
-- [ ] The image words still do not wait. `save` and `restore` read and write with
-      the raw syscalls, so a mount that answers late gives them `-1`. They are the
-      same shape as the compiled words now: `file()` for their calls, a code for
-      their finish, and the prompt's retry for a line that stopped.
+- [x] The image words wait. `save` and `restore` touch their file through
+      `file()`, so `/home` — the store a page mounts, and the place an image is
+      worth keeping — answers them like any other file. `save` takes the image
+      before it touches the file, so a retry writes the same bytes, and its one
+      write is a single call, so an image of any size can wait. `restore` opens
+      the image through the log, then copies it in 4 KiB chunks from the handle
+      and the place it keeps in the state, the way the shell's `cat` reads a file:
+      a read that is still out costs one tick, and the image is landed only after
+      the last read has answered, so an attempt that stopped short changes
+      nothing. The chunks are why a 94 KiB image works at all — the log's arena is
+      32 KiB. `tools/paces-lisp.mjs` saves a session to the fake store at `/home`,
+      restores it, and reads the definition back.
 - [x] A Lisp `write` to a file under `/home` keeps its bytes.
       `(write (open "/home/t.lisp" 14) "…")` used to answer and leave a 0-byte
       file: on the main thread `createWritable()` stages into a copy the store

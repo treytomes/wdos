@@ -115,6 +115,7 @@ const RESUME_NONE: u32 = 0;
 const RESUME_DIR: u32 = 1;
 const RESUME_CAT: u32 = 2;
 const RESUME_CLOSE: u32 = 3;
+const RESUME_IMAGE: u32 = 4;
 
 /// The Lisp prompt's banner and the line it waits at, cell for cell what
 /// `src/core/repl.js` prints so a screen can be compared with it.
@@ -1574,6 +1575,17 @@ fn lisp_tick() -> i32 {
     // and nothing is painted, so the retry below is the only thing that runs.
     if state().waiting {
         let length = state().wait_len;
+        // The line is being run again, not waited on: a word that asked the
+        // prompt to wait (`save` takes its image before it touches the file) must
+        // not read this as a call still out, and the log must not keep the call
+        // that has just answered marked as out.
+        state().waiting = false;
+        crate::line_rewind();
+        // A `restore` that has its handle and its place carries on from them: an
+        // image is more than the log can carry.
+        if state().resume == RESUME_IMAGE {
+            return finish_line(Some(resume_image()));
+        }
         return finish_line(eval_source(length, true));
     }
 
@@ -1697,11 +1709,11 @@ fn append_line(length: u32) -> Option<u32> {
 /// one. A Lisp program never reads any of them as symbols, because the prompt
 /// answers first.
 ///
-/// `compile` and `run` read a file, so a mount that answers late stops them the
-/// way it stops a line of Lisp: the word answers `ERR_WAIT`, the prompt keeps the
-/// line, and the next tick runs it again from its start while the log answers the
-/// calls it already made. That is what makes `/home` — the store a page mounts —
-/// a path these words can use.
+/// `save`, `restore`, `compile` and `run` read or write a file, so a mount that
+/// answers late stops them the way it stops a line of Lisp: the word answers
+/// `ERR_WAIT`, the prompt keeps the line, and the next tick runs it again from its
+/// start while the log answers the calls it already made. That is what makes
+/// `/home` — the store a page mounts — a path these words can use.
 ///
 /// @param length how many bytes of the source the prompt has read
 /// @param retry whether this is the same source asked again after a wait
@@ -1731,6 +1743,14 @@ fn eval_source(length: u32, retry: bool) -> Option<i32> {
         // The line runs again whole. A word re-enters its own code and the log
         // answers the calls already made; a line of Lisp re-enters the evaluator,
         // which reads the same log.
+        if let Some((at, path_len)) = after_word(line, end, b"save ") {
+            crate::line_rewind();
+            return Some(save_image(at, path_len));
+        }
+        if let Some((at, path_len)) = after_word(line, end, b"restore ") {
+            crate::line_rewind();
+            return Some(restore_image(at, path_len));
+        }
         if let Some((at, path_len)) = after_word(line, end, b"compile ") {
             crate::line_rewind();
             return Some(compile_script(at, path_len));
@@ -1759,14 +1779,14 @@ fn eval_source(length: u32, retry: bool) -> Option<i32> {
     }
 
     // An image can only be reached from the prompt: `save <path>` writes the
-    // session, `restore <path>` reads it back.
+    // session, `restore <path>` reads it back. Both touch a file, so both can wait.
     if let Some((at, path_len)) = after_word(line, end, b"save ") {
-        save_image(at, path_len);
-        return None;
+        crate::line_begin();
+        return Some(save_image(at, path_len));
     }
     if let Some((at, path_len)) = after_word(line, end, b"restore ") {
-        restore_image(at, path_len);
-        return None;
+        crate::line_begin();
+        return Some(restore_image(at, path_len));
     }
 
     // A program can leave the interpreter: `compile` writes a module of a script,
@@ -2862,44 +2882,59 @@ fn run_module_line(at: u32, length: u32) -> i32 {
 
 /// `save <path>`: write the session's image to a file, and say what happened.
 ///
+/// The image is taken before the file is touched, and taking it again on a retry
+/// writes the same bytes at the same place: the session has not changed while the
+/// mount was answering. The write itself is one call, so no bytes go to the log's
+/// arena and an image of any size can wait.
+///
 /// @param at where the path starts in the input buffer
 /// @param length how long it is
-fn save_image(at: u32, length: u32) {
+/// @returns zero once it has said what happened, or `ERR_WAIT` when the mount has
+///   not answered: the prompt runs the line again
+fn save_image(at: u32, length: u32) -> i32 {
     let mut path = [0u8; PATH_CAPACITY as usize];
     let Some(path_len) = stage_prompt_path(at, length, &mut path) else {
         write_cells(b"error: path too long\n");
-        return;
+        return 0;
     };
     let shown = &path[..path_len as usize];
 
     let need = wdos_image_need();
     if need < 0 {
         say_image(b"error: cannot save", shown, need);
-        return;
+        return 0;
     }
     let written = wdos_image();
     if written < 0 {
         say_image(b"error: cannot save", shown, written);
-        return;
+        return 0;
     }
 
-    let fd = ask(
+    let fd = file(
         SYSCALL_OPEN,
         path.as_ptr() as i32,
         OPEN_WRITE | OPEN_CREATE | OPEN_TRUNCATE,
         0,
+        0,
     );
+    if fd == PENDING {
+        return crate::eval::ERR_WAIT;
+    }
     if fd < 0 {
         say_image(b"error: cannot save", shown, fd);
-        return;
+        return 0;
     }
-    let wrote = ask4(SYSCALL_WRITE_FILE, fd, IMAGE_STAGE as i32, written, 0);
-    ask(SYSCALL_CLOSE, fd, 0, 0);
+    let wrote = file(SYSCALL_WRITE_FILE, fd, IMAGE_STAGE as i32, written, 0);
+    if wrote == PENDING {
+        return crate::eval::ERR_WAIT;
+    }
+    file(SYSCALL_CLOSE, fd, 0, 0, 0);
     if wrote < 0 {
         say_image(b"error: cannot save", shown, wrote);
-        return;
+        return 0;
     }
     say_saved(shown, written, state().dropped);
+    0
 }
 
 /// Say an image was written, and how many scripts it could not carry.
@@ -2942,51 +2977,124 @@ fn say_saved(path: &[u8], written: i32, dropped: u32) {
     write_cells(&message[..at]);
 }
 
+/// The path a `restore` that is waiting to read its image was given.
+///
+/// The word's own stack is gone by the time a read has answered, and the line that
+/// says how it went still needs the name, so the last path it staged is kept here.
+static mut RESUME_PATH: [u8; PATH_CAPACITY as usize] = [0u8; PATH_CAPACITY as usize];
+
+/// How many bytes of {@link RESUME_PATH} are the path.
+static mut RESUME_PATH_LEN: u32 = 0;
+
 /// `restore <path>`: read a session's image back from a file and carry on from
 /// where it left off.
 ///
+/// The `open` goes through `file`, so a mount that has not answered yet leaves the
+/// word a line the prompt runs again with the open already made. The reads do not:
+/// an image is tens of KiB, more than the log's arena carries, so the handle and
+/// the place it has read to go in the state and the prompt carries the copy on from
+/// there, the way the shell's `cat` does. The image is landed only after the last
+/// read has answered, so an attempt that stopped short has changed nothing.
+///
 /// @param at where the path starts in the input buffer
 /// @param length how long it is
-fn restore_image(at: u32, length: u32) {
+/// @returns zero once it has said what happened, or `ERR_WAIT` when the mount has
+///   not answered: the prompt carries the copy on
+fn restore_image(at: u32, length: u32) -> i32 {
     let mut path = [0u8; PATH_CAPACITY as usize];
     let Some(path_len) = stage_prompt_path(at, length, &mut path) else {
         write_cells(b"error: path too long\n");
-        return;
+        return 0;
     };
     let shown = &path[..path_len as usize];
 
-    let fd = ask(SYSCALL_OPEN, path.as_ptr() as i32, OPEN_READ, 0);
+    let fd = file(SYSCALL_OPEN, path.as_ptr() as i32, OPEN_READ, 0, 0);
+    if fd == PENDING {
+        return crate::eval::ERR_WAIT;
+    }
     if fd < 0 {
         say_image(b"error: cannot restore", shown, fd);
-        return;
+        return 0;
     }
 
-    // Into the staging area a chunk at a time, up to the most an image can take:
-    // the header, the directory and the largest heap it could carry.
+    // The reads are not the log's, so the log stops here: what follows is carried
+    // on from the state if it has to wait.
+    crate::line_begin();
+    unsafe {
+        let slot = core::ptr::addr_of_mut!(RESUME_PATH);
+        let mut index = 0u32;
+        while index < path_len {
+            (*slot)[index as usize] = path[index as usize];
+            index += 1;
+        }
+        *core::ptr::addr_of_mut!(RESUME_PATH_LEN) = path_len;
+    }
+    state().handle = fd;
+    state().resume_at = 0;
+    state().resume = RESUME_IMAGE;
+    copy_image(shown)
+}
+
+/// Read the rest of an image into the staging area, a chunk at a time, and land it
+/// once the last read has answered.
+///
+/// Each call moves the handle's offset and the place in the state, so a read that
+/// is still out costs nothing: the copy stops, and the retry asks for the bytes
+/// that come next. Nothing of the image is used until it is whole.
+///
+/// @param shown the path the image was named at, for what is printed
+/// @returns zero once the image is landed or refused, or `ERR_WAIT` when a call is
+///   still out
+fn copy_image(shown: &[u8]) -> i32 {
+    let fd = state().handle;
+    // The most an image can take: the header, the directory and the largest heap
+    // it could carry.
     let limit = IMAGE_HEADER + crate::eval::IMAGE_DIR_CAPACITY as u32 + crate::memory::HEAP_LIMIT;
-    let mut total = 0u32;
+
     loop {
+        let total = state().resume_at;
         if total >= limit {
             break;
         }
         let room = core::cmp::min(IMAGE_READ_ROOM, limit - total);
         if !grow_to(IMAGE_STAGE + total + room) {
-            ask(SYSCALL_CLOSE, fd, 0, 0);
+            shell_file(SYSCALL_CLOSE, fd, 0, 0, 0);
+            clear_resume();
             say_image(b"error: cannot restore", shown, -5);
-            return;
+            return 0;
         }
-        let count = ask4(SYSCALL_READ, fd, (IMAGE_STAGE + total) as i32, room as i32, 0);
+        let count = shell_file(SYSCALL_READ, fd, (IMAGE_STAGE + total) as i32, room as i32, 0);
+        if waiting() {
+            return crate::eval::ERR_WAIT;
+        }
         if count <= 0 {
             break;
         }
-        total += count as u32;
+        state().resume_at = total + count as u32;
     }
-    ask(SYSCALL_CLOSE, fd, 0, 0);
 
-    let status = land_image(total, shown);
+    shell_file(SYSCALL_CLOSE, fd, 0, 0, 0);
+    if waiting() {
+        return crate::eval::ERR_WAIT;
+    }
+    clear_resume();
+
+    let status = land_image(state().resume_at, shown);
     if status != 0 {
         say_image(b"error: cannot restore", shown, status);
     }
+    0
+}
+
+/// Carry on a `restore` a wait stopped, from the handle, the place and the path
+/// the state kept.
+///
+/// @returns zero once the image is landed or refused, or `ERR_WAIT` when a call is
+///   still out
+fn resume_image() -> i32 {
+    let path = unsafe { *core::ptr::addr_of!(RESUME_PATH) };
+    let length = unsafe { *core::ptr::addr_of!(RESUME_PATH_LEN) } as usize;
+    copy_image(&path[..length])
 }
 
 /// Put a staged image into the session: check it, write its scripts back, start
