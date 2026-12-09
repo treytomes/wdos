@@ -414,6 +414,15 @@ for (const source of [
   '(begin (write (list 1 2)) (newline) (display "done"))',
   '(define (show x) (write x) (newline)) (show 5)',
   '(let loop ((i 0)) (if (< i 3) (begin (write i) (loop (+ i 1))) (quote ())))',
+  '(define (show x) (display x)) (for-each show (list 1 2 3))',
+  '(define (show x) (display x)) (for-each show (quote ()))',
+  '(define (show x) (write x)) (for-each show (list "a" 1))',
+  '(define (show x) (write x)) (for-each show (list (list 1 2) (list 3)))',
+  '(define (show x) (display x)) (for-each show (append (list 1) (list 2)))',
+  '(define (show x) (display x)) (for-each show (list "ab" "cd"))',
+  '(define (show x) x) (for-each show (list 1 2))',
+  '(define (show x) (display x)) (for-each show (list 1 2)) (display "done")',
+  '(define (bump x) (+ x 1)) (define (show x) (display (bump x))) (for-each show (list 1 2))',
   '(define (build n) (if (= n 0) (quote ()) (cons n (build (- n 1))))) (display (build 3))',
   '(let loop ((i 0) (acc (quote ()))) (if (= i 3) (display acc) (loop (+ i 1) (cons i acc))))',
   '(echo 42)',
@@ -452,6 +461,11 @@ const REFUSALS = [
   { source: '(write)', expected: 'write: expected one argument' },
   { source: '(write 1 2)', expected: 'write: expected one argument' },
   { source: '(newline 1)', expected: 'newline: expected no arguments' },
+  { source: '(for-each show (list 1))', expected: 'unbound variable: show' },
+  { source: '(for-each show)', expected: 'for-each: expected a procedure and a list' },
+  { source: '(for-each display (list 1 2))', expected: 'for-each of the primitive display' },
+  { source: '(for-each (lambda (x) x) (list 1))', expected: 'for-each of (lambda (x) x)' },
+  { source: '(define (show x y) x) (for-each show (list 1))', expected: 'show takes 2 arguments' },
 ];
 
 for (const { source, expected } of REFUSALS) {

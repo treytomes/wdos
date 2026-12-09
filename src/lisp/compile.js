@@ -30,6 +30,8 @@
  *   written form instead, which quotes a string, and `newline` prints an empty
  *   line. The host prints a value through syscall 20, which has the printer the
  *   evaluator uses.
+ * - `for-each` over a list, with a top-level procedure the compiler calls once
+ *   for each item, so a program can walk what it built and print it.
  *
  * What it refuses, with the form's name in the error: characters, `quote` of a
  * symbol, closures (a `lambda` that is not a top-level definition), `define`
@@ -2785,6 +2787,79 @@ function emitNewline(func, args) {
 }
 
 /**
+ * `(for-each f l)`: `f` on each item of the list, in order, and the empty list as
+ * the answer.
+ *
+ * The compiler has no procedure value, so `f` must be a top-level procedure of
+ * one argument: its body is a function in the module, and the loop calls it
+ * directly, so an iteration costs no stack.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ * @throws {LispError} when the procedure is not one the compiler can call
+ */
+function emitForEach(func, args) {
+  if (args.length !== 2) throw new LispError('compile: for-each: expected a procedure and a list');
+  const callee = at(args, 0);
+  if (!(callee instanceof LSymbol)) refuse(`for-each of ${repr(callee)}, which is not a top-level procedure`);
+  const name = callee.name;
+  if (func.local(name) !== undefined || func.loop(name)) refuse(`for-each of the local ${name}`);
+  if (PRIMITIVES.has(name) || SPECIALS.has(name)) refuse(`for-each of the primitive ${name}`);
+  const definition = definitions.get(name);
+  if (!definition) throw new LispError(`compile: unbound variable: ${name}`);
+  if (definition.arity !== 1) {
+    throw new LispError(`compile: ${name} takes ${definition.arity} arguments and is used as a procedure`);
+  }
+
+  emitExpr(func, at(args, 1));
+  const cell = func.temp();
+  func.set(cell);
+
+  const exit = func.openLabel();
+  func.op(OP.block);
+  func.code.push(EMPTY_BLOCK);
+  const again = func.openLabel();
+  func.op(OP.loop);
+  func.code.push(EMPTY_BLOCK);
+
+  // A proper list ends at the empty one, and a tail that is not a pair ends the
+  // walk too: the evaluator raises there, and a compiled program has no types.
+  const stop = () => func.code.push(OP.br_if, ...uleb(func.labels.length - 1 - exit));
+  func.get(cell);
+  func.op(OP.i64_reinterpret_f64);
+  func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
+  func.op(OP.i64_eq);
+  stop();
+  func.get(cell);
+  emitTagged(func, CONS_TAG);
+  func.op(OP.i32_eqz);
+  stop();
+
+  // (f (car cell))
+  func.get(cell);
+  untagPointer(func);
+  func.op(OP.f64_load);
+  func.code.push(0, 0);
+  func.call(definition.index);
+  func.op(OP.drop);
+
+  // cell = (cdr cell)
+  func.get(cell);
+  untagPointer(func);
+  func.op(OP.f64_load);
+  func.code.push(0, 8);
+  func.set(cell);
+  func.branch(again);
+
+  func.closeLabel();
+  func.op(OP.end);
+  func.closeLabel();
+  func.op(OP.end);
+  func.bits(EMPTY_BITS);
+}
+
+/**
  * Write the value on the stack at the console, then a newline.
  *
  * The host prints it: a string's text, a number as the evaluator writes it, a
@@ -2841,6 +2916,7 @@ PRIMITIVES.set('display', emitDisplay);
 PRIMITIVES.set('echo', emitEcho);
 PRIMITIVES.set('write', emitWrite);
 PRIMITIVES.set('newline', emitNewline);
+PRIMITIVES.set('for-each', emitForEach);
 PRIMITIVES.set('string-length', emitStringLength);
 PRIMITIVES.set('string-append', emitStringAppend);
 PRIMITIVES.set('substring', emitSubstring);
