@@ -518,9 +518,26 @@ for (const source of [
   '(display (guard (e (#t "caught")) (car (quote ()))))',
   '(guard (e ((> 1 2) "no") (else "yes")) (car (quote ())))',
   '(guard (e (#t "caught")) (guard (e (#t "inner")) (+ 1 2)))',
+  '(guard (e (#t "caught")) (list-ref (list 1 2) 5))',
+  '(guard (e (#t "caught")) (list-ref (quote ()) 0))',
+  '(guard (e (#t "caught")) (list-ref (list 1) 1))',
+  '(guard (e (#t "caught")) (list-ref (list 1 2) 1))',
+  '(define (safe3 x) (guard (e (#t "bad")) (list-ref x 3))) (safe3 (list 1 2))',
 ]) {
   await agree(source);
 }
+
+await check('a compiled list-ref out of range carries its message', () => {
+  assert.equal(
+    runCompiled('(guard (e (#t (error-object-message e))) (list-ref (list 1) 5))').value,
+    'list-ref: index out of range',
+  );
+});
+
+await check('a failure with no guard answers the empty list', () => {
+  assert.deepEqual(runCompiled('(car (quote ()))').value, []);
+  assert.deepEqual(runCompiled('(list-ref (list 1) 5)').value, []);
+});
 
 group('lisp compile / refusals');
 

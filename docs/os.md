@@ -621,15 +621,22 @@ program sees. Both refusals and silences are in [TODO.md](TODO.md), which keeps
 what is left of the port.
 
 `guard` catches a failure without an exception table. `car` and `cdr` check the
-pair tag, and `(error text)` sets a failure flag and the message, so the guard's
-body branches to its clauses with the message bound to the variable. A failure
-inside a procedure the body calls returns from that procedure with the flag set,
-and the caller's check after the call catches it, so a guard catches a failure
-however deep it happened. The variable is the message string, not an error
-object, and `error-object-message` is the identity, so a clause reads the text
-the evaluator's object carries. `(error text)` takes one argument, where the
-evaluator joins any number with spaces, and a `car` of something that is not a
-list says `car: not a list` where the evaluator adds the value.
+pair tag, `list-ref` checks that the list still has a cell at the index, and
+`(error text)` sets a failure flag and the message, so the guard's body branches
+to its clauses with the message bound to the variable. A failure inside a
+procedure the body calls returns from that procedure with the flag set, and the
+caller's check after the call catches it, so a guard catches a failure however
+deep it happened. The variable is the message string, not an error object, and
+`error-object-message` is the identity, so a clause reads the text the
+evaluator's object carries. `(error text)` takes one argument, where the
+evaluator joins any number with spaces; a `car` of something that is not a list
+says `car: not a list` where the evaluator adds the value; and a `list-ref` out
+of range says `list-ref: index out of range` where the evaluator adds the index.
+
+A failure with no guard returns the empty list from the function that saw it,
+and from `run` when no caller catches it, so the program stops there and answers
+the empty list. The message is lost: the host prints the empty list, not the
+text a guard would have read.
 
 ## Verification
 

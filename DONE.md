@@ -736,11 +736,13 @@ in eight bytes of the data segment and is stored where its `define` is, so
 `set!` of it keeps state between forms. `expt` asks the host through syscall 21,
 because WASM has no power instruction and a routine in the module would round
 differently from the `**` the evaluator uses. `guard` catches a failure without
-an exception table: `car` and `cdr` check the pair tag and `(error text)` sets a
-failure flag, so the body branches to the clauses with the message bound, and a
-failure inside a called procedure returns from it and is caught on the way out.
-The pace compares 265 programs with the evaluator, output included, and checks
-38 refusals.
+an exception table: `car` and `cdr` check the pair tag, `list-ref` checks the
+cell at the index, and `(error text)` sets a failure flag, so the body branches
+to the clauses with the message bound, and a failure inside a called procedure
+returns from it and is caught on the way out. A failure with no guard returns
+the empty list from the function that saw it, and from `run` when no caller
+catches it, so the program stops and answers the empty list. The pace compares
+270 programs with the evaluator, output included, and checks 38 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

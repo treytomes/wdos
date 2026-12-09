@@ -1391,7 +1391,7 @@ function buildHelpers() {
     func.code.push(1);
   });
 
-  // list_ref(value, n): the nth value.
+  // list_ref(value, n): the nth value, or a failure when the list is shorter.
   add([F64, I32], F64, [F64, I32], (func) => {
     func.op(OP.local_get);
     func.code.push(0);
@@ -1408,6 +1408,7 @@ function buildHelpers() {
     func.op(OP.i32_ge_u);
     func.op(OP.br_if);
     func.code.push(1);
+    emitListRefCheck(func, 2);
     func.op(OP.local_get);
     func.code.push(2);
     untagPointer(func);
@@ -1427,6 +1428,7 @@ function buildHelpers() {
     func.code.push(0);
     func.op(OP.end);
     func.op(OP.end);
+    emitListRefCheck(func, 2);
     func.op(OP.local_get);
     func.code.push(2);
     untagPointer(func);
@@ -1593,6 +1595,29 @@ function emitFailureCheck(func) {
     func.bits(EMPTY_BITS);
     func.op(OP.return);
   }
+  func.closeLabel();
+  func.op(OP.end);
+}
+
+/**
+ * Fail when the value in `local` is not a pair, with the message a `list-ref`
+ * out of range gives. The helper runs before the caller's check, so the flag it
+ * sets is caught by the nearest guard on the way out.
+ *
+ * @param {Func} func the body being built
+ * @param {number} local the local holding the value
+ * @returns {void}
+ */
+function emitListRefCheck(func, local) {
+  func.get(local);
+  emitTagged(func, CONS_TAG);
+  func.op(OP.i32_eqz);
+  func.op(OP.if);
+  func.code.push(EMPTY_BLOCK);
+  func.openLabel();
+  emitFail(func, 'list-ref: index out of range');
+  func.bits(EMPTY_BITS);
+  func.op(OP.return);
   func.closeLabel();
   func.op(OP.end);
 }
@@ -2998,6 +3023,7 @@ function emitListRef(func, args) {
   emitExpr(func, at(args, 1));
   func.op(OP.i32_trunc_f64_s);
   func.call(helperIndex('listRef'));
+  emitFailureCheck(func);
 }
 
 /**
