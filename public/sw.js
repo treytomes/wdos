@@ -18,7 +18,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'ce11072e58cb';
+const VERSION = 'f5da84c91b4e';
 const CACHE = `wdos-${VERSION}`;
 
 /** The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs. */

@@ -749,8 +749,9 @@ by name. A character is its code point in a NaN payload of its own, so `#\a` is
 a value, `char?` tests the tag, and the host prints a character as `display` and
 `write` do; `eq?` compares two strings by their text and every other value by
 its bits, and an empty list is a fresh value, so two are `eq?` only when one is
-held in two names. The pace compares 345 programs with the evaluator, output
-included, and checks 46 refusals.
+held in two names. `char=?`, `char->integer`, `integer->char`, `string-ref` and
+`string` are compiled too, the last two by code point. The pace compares 385
+programs with the evaluator, output included, and checks 55 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

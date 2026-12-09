@@ -646,8 +646,12 @@ refused by name. A splice that is not a list fails with
 `unquote-splicing: not a list`, where the evaluator adds the value.
 
 A character is its code point in a NaN payload of its own, so `#\a` is a value
-like any other: `char?` tests the tag, and the host prints a character as
-`display` and `write` do — the character itself, or `#\a`. `eq?` compares two
+like any other: `char?` tests the tag, `char=?` compares two of them,
+`char->integer` reads the code point and `integer->char` makes one — a number
+that is not a character code fails with a message a guard catches. The host
+prints a character as `display` and `write` do — the character itself, or
+`#\a`. `string-ref` and `string` count characters, not bytes, so a non-ASCII
+character is one of each. `eq?` compares two
 strings by their text, as the evaluator compares JavaScript strings, and every
 other value by its bits. An empty list is a fresh value each time one is made,
 as the evaluator's arrays are, so two empty lists are `eq?` only when one value

@@ -722,6 +722,17 @@ export function createBaseEnv() {
   def('string?', 1, 1, (args) => typeof args[0] === 'string');
   def('symbol?', 1, 1, (args) => args[0] instanceof LSymbol);
   def('char?', 1, 1, (args) => args[0] instanceof LChar);
+  def('char=?', 2, 2, (args) => {
+    const a = args[0];
+    const b = args[1];
+    if (!(a instanceof LChar)) {
+      throw new LispError(`char=?: not a character: ${a === undefined ? 'nothing' : repr(a)}`);
+    }
+    if (!(b instanceof LChar)) {
+      throw new LispError(`char=?: not a character: ${b === undefined ? 'nothing' : repr(b)}`);
+    }
+    return a.value === b.value;
+  });
   def('boolean?', 1, 1, (args) => typeof args[0] === 'boolean');
   def('procedure?', 1, 1, (args) => args[0] !== undefined && isProcedure(args[0]));
   def('list?', 1, 1, (args) => Array.isArray(args[0]));
@@ -851,6 +862,20 @@ export function createBaseEnv() {
   def('apply', 2, 2, (args, ctx) => call(args[0] ?? [], listOf(args[1], 'apply'), ctx));
 
   // Strings and characters
+  def('char->integer', 1, 1, (args) => {
+    const value = args[0];
+    if (!(value instanceof LChar)) {
+      throw new LispError(`char->integer: not a character: ${value === undefined ? 'nothing' : repr(value)}`);
+    }
+    return value.value.codePointAt(0) ?? 0;
+  });
+  def('integer->char', 1, 1, (args) => {
+    const value = num(args[0], 'integer->char');
+    if (!Number.isInteger(value) || value < 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) {
+      throw new LispError(`integer->char: not a character code: ${repr(value)}`);
+    }
+    return new LChar(String.fromCodePoint(value));
+  });
   def('string-append', 0, Infinity, (args) => args.map((arg) => textOf(arg, 'string-append')).join(''));
   def('string=?', 2, 2, (args) => textOf(args[0], 'string=?') === textOf(args[1], 'string=?'));
   def('string-length', 1, 1, (args) => [...textOf(args[0], 'string-length')].length);

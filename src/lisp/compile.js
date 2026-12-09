@@ -46,7 +46,9 @@
  *   in and `(unquote-splicing x)` spliced at the first level. A symbol in the
  *   template, or a nested `quasiquote`, is refused by name.
  * - Characters: `#\a` is its code point in a NaN payload of its own, `char?`
- *   tests the tag, and the host prints a character as `display` and `write` do.
+ *   tests the tag, `char=?` compares two, `char->integer` and `integer->char`
+ *   convert, and the host prints a character as `display` and `write` do.
+ *   `string-ref` and `string` count characters, not bytes.
  * - `eq?`: two strings compare by their text, as the evaluator compares
  *   JavaScript strings, and everything else compares by its bits. An empty list
  *   is a fresh value each time, as the evaluator's arrays are, so two are `eq?`
@@ -130,6 +132,7 @@ const OP = Object.freeze({
   i32_ne: 0x47,
   i32_gt_u: 0x4b,
   i32_ge_u: 0x4f,
+  i32_lt_u: 0x49,
   i32_and: 0x71,
   i32_or: 0x72,
   i32_add: 0x6a,
@@ -173,6 +176,7 @@ const OP = Object.freeze({
   f64_min: 0xa4,
   f64_max: 0xa5,
   f64_convert_i32_s: 0xb7,
+  f64_convert_i32_u: 0xb8,
   i32_trunc_f64_s: 0xaa,
   i64_reinterpret_f64: 0xbd,
 });
@@ -720,6 +724,8 @@ const HELPER = Object.freeze({
   listReverse: 9,
   listRef: 10,
   listIs: 11,
+  utf8Put: 12,
+  utf8First: 13,
 });
 
 /** The index of the first helper, set by `compileProgram`. @type {number} */
@@ -1539,6 +1545,230 @@ function buildHelpers() {
     func.op(OP.end);
     func.op(OP.end);
     func.i32(0);
+  });
+
+  // utf8_put(cp, dst): write one code point at `dst`, and answer its bytes.
+  add([I32, I32], I32, [], (func) => {
+    func.get(0);
+    func.i32(0x80);
+    func.op(OP.i32_lt_u);
+    func.op(OP.if);
+    func.code.push(I32);
+    func.get(1);
+    func.get(0);
+    func.op(OP.i32_store8);
+    func.code.push(0, 0);
+    func.i32(1);
+    func.op(OP.else);
+    func.get(0);
+    func.i32(0x800);
+    func.op(OP.i32_lt_u);
+    func.op(OP.if);
+    func.code.push(I32);
+    func.get(1);
+    func.get(0);
+    func.i32(6);
+    func.op(OP.i32_shr_u);
+    func.i32(0xc0);
+    func.op(OP.i32_or);
+    func.op(OP.i32_store8);
+    func.code.push(0, 0);
+    func.get(1);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.get(0);
+    func.i32(0x3f);
+    func.op(OP.i32_and);
+    func.i32(0x80);
+    func.op(OP.i32_or);
+    func.op(OP.i32_store8);
+    func.code.push(0, 0);
+    func.i32(2);
+    func.op(OP.else);
+    func.get(0);
+    func.i32(0x10000);
+    func.op(OP.i32_lt_u);
+    func.op(OP.if);
+    func.code.push(I32);
+    func.get(1);
+    func.get(0);
+    func.i32(12);
+    func.op(OP.i32_shr_u);
+    func.i32(0xe0);
+    func.op(OP.i32_or);
+    func.op(OP.i32_store8);
+    func.code.push(0, 0);
+    func.get(1);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.get(0);
+    func.i32(6);
+    func.op(OP.i32_shr_u);
+    func.i32(0x3f);
+    func.op(OP.i32_and);
+    func.i32(0x80);
+    func.op(OP.i32_or);
+    func.op(OP.i32_store8);
+    func.code.push(0, 0);
+    func.get(1);
+    func.i32(2);
+    func.op(OP.i32_add);
+    func.get(0);
+    func.i32(0x3f);
+    func.op(OP.i32_and);
+    func.i32(0x80);
+    func.op(OP.i32_or);
+    func.op(OP.i32_store8);
+    func.code.push(0, 0);
+    func.i32(3);
+    func.op(OP.else);
+    func.get(1);
+    func.get(0);
+    func.i32(18);
+    func.op(OP.i32_shr_u);
+    func.i32(0xf0);
+    func.op(OP.i32_or);
+    func.op(OP.i32_store8);
+    func.code.push(0, 0);
+    func.get(1);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.get(0);
+    func.i32(12);
+    func.op(OP.i32_shr_u);
+    func.i32(0x3f);
+    func.op(OP.i32_and);
+    func.i32(0x80);
+    func.op(OP.i32_or);
+    func.op(OP.i32_store8);
+    func.code.push(0, 0);
+    func.get(1);
+    func.i32(2);
+    func.op(OP.i32_add);
+    func.get(0);
+    func.i32(6);
+    func.op(OP.i32_shr_u);
+    func.i32(0x3f);
+    func.op(OP.i32_and);
+    func.i32(0x80);
+    func.op(OP.i32_or);
+    func.op(OP.i32_store8);
+    func.code.push(0, 0);
+    func.get(1);
+    func.i32(3);
+    func.op(OP.i32_add);
+    func.get(0);
+    func.i32(0x3f);
+    func.op(OP.i32_and);
+    func.i32(0x80);
+    func.op(OP.i32_or);
+    func.op(OP.i32_store8);
+    func.code.push(0, 0);
+    func.i32(4);
+    func.op(OP.end);
+    func.op(OP.end);
+    func.op(OP.end);
+  });
+
+  // utf8_first(ptr): the code point a one-character block starts with.
+  add([I32], I32, [I32], (func) => {
+    func.get(0);
+    func.i32(4);
+    func.op(OP.i32_add);
+    func.op(OP.i32_load8_u);
+    func.code.push(0, 0);
+    func.set(1);
+    func.get(1);
+    func.i32(0x80);
+    func.op(OP.i32_lt_u);
+    func.op(OP.if);
+    func.code.push(I32);
+    func.get(1);
+    func.op(OP.else);
+    func.get(1);
+    func.i32(0xe0);
+    func.op(OP.i32_lt_u);
+    func.op(OP.if);
+    func.code.push(I32);
+    func.get(1);
+    func.i32(0x1f);
+    func.op(OP.i32_and);
+    func.i32(6);
+    func.op(OP.i32_shl);
+    func.get(0);
+    func.i32(5);
+    func.op(OP.i32_add);
+    func.op(OP.i32_load8_u);
+    func.code.push(0, 0);
+    func.i32(0x3f);
+    func.op(OP.i32_and);
+    func.op(OP.i32_or);
+    func.op(OP.else);
+    func.get(1);
+    func.i32(0xf0);
+    func.op(OP.i32_lt_u);
+    func.op(OP.if);
+    func.code.push(I32);
+    func.get(1);
+    func.i32(0x0f);
+    func.op(OP.i32_and);
+    func.i32(12);
+    func.op(OP.i32_shl);
+    func.get(0);
+    func.i32(5);
+    func.op(OP.i32_add);
+    func.op(OP.i32_load8_u);
+    func.code.push(0, 0);
+    func.i32(0x3f);
+    func.op(OP.i32_and);
+    func.i32(6);
+    func.op(OP.i32_shl);
+    func.op(OP.i32_or);
+    func.get(0);
+    func.i32(6);
+    func.op(OP.i32_add);
+    func.op(OP.i32_load8_u);
+    func.code.push(0, 0);
+    func.i32(0x3f);
+    func.op(OP.i32_and);
+    func.op(OP.i32_or);
+    func.op(OP.else);
+    func.get(1);
+    func.i32(0x07);
+    func.op(OP.i32_and);
+    func.i32(18);
+    func.op(OP.i32_shl);
+    func.get(0);
+    func.i32(5);
+    func.op(OP.i32_add);
+    func.op(OP.i32_load8_u);
+    func.code.push(0, 0);
+    func.i32(0x3f);
+    func.op(OP.i32_and);
+    func.i32(12);
+    func.op(OP.i32_shl);
+    func.op(OP.i32_or);
+    func.get(0);
+    func.i32(6);
+    func.op(OP.i32_add);
+    func.op(OP.i32_load8_u);
+    func.code.push(0, 0);
+    func.i32(0x3f);
+    func.op(OP.i32_and);
+    func.i32(6);
+    func.op(OP.i32_shl);
+    func.op(OP.i32_or);
+    func.get(0);
+    func.i32(7);
+    func.op(OP.i32_add);
+    func.op(OP.i32_load8_u);
+    func.code.push(0, 0);
+    func.i32(0x3f);
+    func.op(OP.i32_and);
+    func.op(OP.i32_or);
+    func.op(OP.end);
+    func.op(OP.end);
+    func.op(OP.end);
   });
 
   return helpers;
@@ -2991,6 +3221,174 @@ function emitCharP(func, args) {
 }
 
 /**
+ * `(char=? a b)`: whether two characters are the same code point. The evaluator
+ * compares their values; a character is its code point, so the bits say it.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitCharEq(func, args) {
+  if (args.length !== 2) throw new LispError('compile: char=?: expected two arguments');
+  emitExpr(func, at(args, 0));
+  func.op(OP.i64_reinterpret_f64);
+  emitExpr(func, at(args, 1));
+  func.op(OP.i64_reinterpret_f64);
+  func.op(OP.i64_eq);
+  emitBoolean(func);
+}
+
+/**
+ * `(char->integer c)`: the code point a character holds.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitCharToInteger(func, args) {
+  if (args.length !== 1) throw new LispError('compile: char->integer: expected one argument');
+  emitExpr(func, at(args, 0));
+  func.op(OP.i64_reinterpret_f64);
+  func.code.push(OP.i64_const, ...sleb(ADDRESS_MASK));
+  func.op(OP.i64_and);
+  func.op(OP.i32_wrap_i64);
+  func.op(OP.f64_convert_i32_u);
+}
+
+/**
+ * `(integer->char n)`: a character of the code point `n`. A value that is not a
+ * character code — negative, past the last code point, a surrogate, or not a
+ * number — fails with the message the evaluator gives, which a guard catches.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitIntegerToChar(func, args) {
+  if (args.length !== 1) throw new LispError('compile: integer->char: expected one argument');
+  emitExpr(func, at(args, 0));
+  const value = func.temp();
+  func.set(value);
+  // NaN, below zero, past the last code point, or a surrogate
+  func.get(value);
+  func.get(value);
+  func.op(OP.f64_ne);
+  func.get(value);
+  func.number(0);
+  func.op(OP.f64_lt);
+  func.op(OP.i32_or);
+  func.get(value);
+  func.number(0x10ffff);
+  func.op(OP.f64_gt);
+  func.op(OP.i32_or);
+  func.get(value);
+  func.number(0xd800);
+  func.op(OP.f64_ge);
+  func.get(value);
+  func.number(0xdfff);
+  func.op(OP.f64_le);
+  func.op(OP.i32_and);
+  func.op(OP.i32_or);
+  func.op(OP.if);
+  func.code.push(EMPTY_BLOCK);
+  func.openLabel();
+  emitFail(func, 'integer->char: not a character code');
+  emitFailureCheck(func);
+  func.closeLabel();
+  func.op(OP.end);
+  func.get(value);
+  func.op(OP.i32_trunc_f64_s);
+  func.op(OP.i64_extend_i32_u);
+  func.code.push(OP.i64_const, ...sleb(CHAR_TAG));
+  func.op(OP.i64_or);
+  func.op(OP.f64_reinterpret_i64);
+}
+
+/**
+ * `(string-ref s n)`: the character at position `n`. A position that is not in
+ * the string fails with a message a guard catches.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitStringRef(func, args) {
+  if (args.length !== 2) throw new LispError('compile: string-ref: expected two arguments');
+  emitExpr(func, at(args, 0));
+  const text = func.temp();
+  func.set(text);
+  emitExpr(func, at(args, 1));
+  const index = func.temp();
+  func.set(index);
+  func.get(index);
+  func.op(OP.i32_trunc_f64_s);
+  const position = func.temp(I32);
+  func.set(position);
+  func.get(position);
+  func.get(text);
+  untagPointer(func);
+  func.call(helperIndex('stringLength'));
+  func.op(OP.i32_ge_u);
+  func.op(OP.if);
+  func.code.push(EMPTY_BLOCK);
+  func.openLabel();
+  emitFail(func, 'string-ref: index out of range');
+  emitFailureCheck(func);
+  func.closeLabel();
+  func.op(OP.end);
+  func.get(text);
+  untagPointer(func);
+  func.get(position);
+  func.get(position);
+  func.i32(1);
+  func.op(OP.i32_add);
+  func.call(helperIndex('stringSub'));
+  func.call(helperIndex('utf8First'));
+  func.op(OP.i64_extend_i32_u);
+  func.code.push(OP.i64_const, ...sleb(CHAR_TAG));
+  func.op(OP.i64_or);
+  func.op(OP.f64_reinterpret_i64);
+}
+
+/**
+ * `(string c ...)`: a string of the characters, encoded as UTF-8. Each one is
+ * written to the scratch area and copied into a block, and the blocks are
+ * joined, so no temporary of an unknown size is needed.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitString(func, args) {
+  if (args.length === 0) {
+    func.bits(STRING_TAG | BigInt(literalAddress('')));
+    return;
+  }
+  const out = func.temp(I32);
+  func.i32(literalAddress(''));
+  func.set(out);
+  for (const arg of args) {
+    func.i32(0);
+    emitExpr(func, arg);
+    func.op(OP.i64_reinterpret_f64);
+    func.code.push(OP.i64_const, ...sleb(ADDRESS_MASK));
+    func.op(OP.i64_and);
+    func.op(OP.i32_wrap_i64);
+    func.i32(0);
+    func.call(helperIndex('utf8Put'));
+    func.call(helperIndex('stringNew'));
+    const piece = func.temp(I32);
+    func.set(piece);
+    func.get(out);
+    func.get(piece);
+    func.call(helperIndex('stringConcat'));
+    func.set(out);
+  }
+  func.get(out);
+  tagPointer(func, STRING_TAG);
+}
+
+/**
  * `(eq? a b)`: whether the two values are the same — two strings by their
  * text, as the evaluator compares JavaScript strings, and everything else by
  * its bits. Two empty lists made apart are two values, and one held in two
@@ -3643,6 +4041,11 @@ PRIMITIVES.set('substring', emitSubstring);
 PRIMITIVES.set('string=?', emitStringEq);
 PRIMITIVES.set('string?', emitStringP);
 PRIMITIVES.set('char?', emitCharP);
+PRIMITIVES.set('char=?', emitCharEq);
+PRIMITIVES.set('char->integer', emitCharToInteger);
+PRIMITIVES.set('integer->char', emitIntegerToChar);
+PRIMITIVES.set('string-ref', emitStringRef);
+PRIMITIVES.set('string', emitString);
 PRIMITIVES.set('eq?', emitEq);
 PRIMITIVES.set('cons', emitCons);
 PRIMITIVES.set('car', emitCar);

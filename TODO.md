@@ -548,8 +548,10 @@ change.
       `char?` tests the tag, and the host prints a character as `display` and
       `write` do; `eq?` compares two strings by their text and every other value
       by its bits, and an empty list is a fresh value, so two are `eq?` only
-      when one is held in two names. The pace compares 345 programs with the
-      evaluator, output included, and checks 46 refusals.
+      when one is held in two names. `char=?`, `char->integer`,
+      `integer->char`, `string-ref` and `string` are compiled too, the last two
+      by code point. The pace compares 385 programs with the evaluator, output
+      included, and checks 55 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
       (`17`), which instantiates one against the same host, calls it and prints

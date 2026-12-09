@@ -601,9 +601,56 @@ for (const source of [
   '(eq? (map (lambda (x) x) (quote ())) (quote ()))',
   '(eq? (append) (append))',
   '(eq? (filter (lambda (x) #t) (quote ())) (filter (lambda (x) #t) (quote ())))',
+  '(char=? #\\a #\\a)',
+  '(char=? #\\a #\\b)',
+  '(char=? #\\space #\\space)',
+  '(char=? #\\A #\\a)',
+  '(define (same-char? a b) (char=? a b)) (same-char? #\\x #\\x)',
+  '(char->integer #\\a)',
+  '(char->integer #\\space)',
+  '(char->integer #\\newline)',
+  '(char->integer #\\A)',
+  '(char->integer (string-ref "abc" 1))',
+  '(integer->char 97)',
+  '(integer->char 10)',
+  '(integer->char 955)',
+  '(integer->char 0)',
+  '(char=? (integer->char 97) #\\a)',
+  '(char->integer (integer->char 955))',
+  '(string-ref "abc" 0)',
+  '(string-ref "abc" 2)',
+  '(char->integer (string-ref "caf\u00e9" 3))',
+  '(guard (e (#t "caught")) (string-ref "abc" 3))',
+  '(guard (e (#t "caught")) (string-ref "abc" -1))',
+  '(guard (e (#t "caught")) (string-ref "" 0))',
+  '(guard (e (#t "caught")) (integer->char -1))',
+  '(guard (e (#t "caught")) (integer->char 1114112))',
+  '(guard (e (#t "caught")) (integer->char 55296))',
+  '(string #\\a #\\b #\\c)',
+  '(string)',
+  '(string #\\a)',
+  '(string-length (string #\\a #\\b #\\c))',
+  '(string=? (string #\\a #\\b) "ab")',
+  '(char->integer (string-ref (string (integer->char 233)) 0))',
+  '(display (string #\\a #\\b))',
+  '(write (string #\\a #\\b))',
+  '(string-append (string #\\a) (string #\\b))',
+  '(string (string-ref "hi" 0) (string-ref "hi" 1))',
+  '(char=? (string-ref "x" 0) #\\x)',
+  '(map (lambda (i) (integer->char (+ 97 i))) (list 0 1 2))',
+  '(char->integer (string-ref (string (integer->char 128512)) 0))',
+  '(string-length (string (integer->char 128512)))',
+  '(display (string (integer->char 233)))',
 ]) {
   await agree(source);
 }
+
+await check('a compiled string-ref out of range carries its message', () => {
+  assert.equal(
+    runCompiled('(guard (e (#t (error-object-message e))) (string-ref "abc" 3))').value,
+    'string-ref: index out of range',
+  );
+});
 
 await check('a compiled list-ref out of range carries its message', () => {
   assert.equal(
@@ -667,6 +714,15 @@ const REFUSALS = [
   { source: '(eq? #\\a #\\a #\\a)', expected: 'eq?: expected two arguments' },
   { source: '(char?)', expected: 'char?: expected one argument' },
   { source: '(char? #\\a #\\b)', expected: 'char?: expected one argument' },
+  { source: '(char=?)', expected: 'char=?: expected two arguments' },
+  { source: '(char=? #\\a)', expected: 'char=?: expected two arguments' },
+  { source: '(char=? #\\a #\\a #\\a)', expected: 'char=?: expected two arguments' },
+  { source: '(char->integer)', expected: 'char->integer: expected one argument' },
+  { source: '(char->integer #\\a #\\b)', expected: 'char->integer: expected one argument' },
+  { source: '(integer->char)', expected: 'integer->char: expected one argument' },
+  { source: '(integer->char 1 2)', expected: 'integer->char: expected one argument' },
+  { source: '(string-ref "a")', expected: 'string-ref: expected two arguments' },
+  { source: '(string-ref "a" 0 1)', expected: 'string-ref: expected two arguments' },
 ];
 
 for (const { source, expected } of REFUSALS) {
