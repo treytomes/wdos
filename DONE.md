@@ -685,8 +685,17 @@ refused by name.
 
 `tools/paces-lisp-compile.mjs` holds it: the module's import and export surface,
 the arithmetic and every special form against the evaluator, two recursions, a
-syscall's round trip, forty-seven programs compared value for value, and sixteen
+syscall's round trip, sixty-four programs compared value for value, and sixteen
 refusals checked by their words.
+
+Loops and mutation came next. `set!` of a local, a named `let` and `do` compile
+to a `block`/`loop` pair: a call to the loop's name moves its arguments into the
+loop's locals and branches back to the top, so an iteration costs no stack. The
+compiler tracks the labels it opens, so a branch finds its loop through the `if`s
+and `let`s between them, and it emits `unreachable` after a loop's end because
+the validator still counts that fallthrough. The pace caught an older bug on the
+way: `let` assigned its bindings in reverse, which a sum of two values could not
+show, and `(let ((a 1) (b 2)) (- a b))` now answers -1 on both sides.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

@@ -12,6 +12,8 @@
  *
  * - Integers and reals, `#t` and `#f`, and the empty list.
  * - `if`, `begin`, `let`, `let*`, `cond`, `and`, `or`, `when`, `unless`.
+ * - `set!` of a local, a named `let` and `do`: a loop branches back to its own
+ *   top, so an iteration costs no stack.
  * - Top-level `define` of a value or of a procedure, and calls to it, so
  *   recursion works (`fact`, `fib`).
  * - The numeric primitives the evaluator binds: arithmetic, comparison,
@@ -22,7 +24,7 @@
  *
  * What it refuses, with the form's name in the error: strings, characters,
  * lists, `quote` of anything but a literal, closures (a `lambda` that is not a
- * top-level definition), `define` inside a body, `set!`, named `let`, `do`,
+ * top-level definition), `define` inside a body, `set!` of a top-level name,
  * `guard`, `expt` and every output primitive. A refusal is a refusal, not a
  * wrong answer: the compiler says which form it cannot take yet.
  *
@@ -43,6 +45,9 @@ import { LSymbol, LispError, repr } from './values.js';
 const I32 = 0x7f;
 const I64 = 0x7e;
 const F64 = 0x7c;
+
+/** The block type of a block, loop or `if` that leaves nothing on the stack. */
+const EMPTY_BLOCK = 0x40;
 
 /** How `#f`, `#t` and the empty list are held: NaN payloads no fold produces. */
 const FALSE_BITS = 0x7ff9_0000_0000_0000n;
@@ -190,6 +195,15 @@ function vector(items) {
 /* --------------------------------------------------------- the function */
 
 /**
+ * A named `let` a body may branch back to.
+ *
+ * @typedef {object} Loop
+ * @property {number[]} params the locals the loop's names live in
+ * @property {number} arity how many names it takes
+ * @property {number} label the loop's index in the label stack
+ */
+
+/**
  * One function being built: its parameters, the locals the codegen adds, the
  * scopes its names resolve in, and the instruction bytes.
  */
@@ -202,6 +216,12 @@ class Func {
 
   /** The scopes, innermost last. @type {Map<string, number>[]} */
   scopes = [new Map()];
+
+  /** The named lets in scope, innermost last. @type {Map<string, Loop>[]} */
+  loops = [new Map()];
+
+  /** The blocks, loops and `if`s open in this body, innermost last. @type {number[]} */
+  labels = [];
 
   /**
    * @param {number} params how many parameters the signature has
@@ -297,11 +317,52 @@ class Func {
   /** @returns {void} open a scope, which a `let` body and its bindings share */
   open() {
     this.scopes.push(new Map());
+    this.loops.push(new Map());
   }
 
   /** @returns {void} close the innermost scope */
   close() {
     this.scopes.pop();
+    this.loops.pop();
+  }
+
+  /**
+   * The named let a name is bound to, innermost scope first.
+   *
+   * @param {string} symbol the name
+   * @returns {Loop | undefined} its loop, or nothing when the name is not one
+   */
+  loop(symbol) {
+    for (let index = this.loops.length - 1; index >= 0; index -= 1) {
+      const found = this.loops[index]?.get(symbol);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+
+  /**
+   * Open a label: a block, a loop or an `if`, whose `end` closes it.
+   *
+   * @returns {number} the label's index in the stack
+   */
+  openLabel() {
+    this.labels.push(0);
+    return this.labels.length - 1;
+  }
+
+  /** @returns {void} close the innermost label */
+  closeLabel() {
+    this.labels.pop();
+  }
+
+  /**
+   * Branch to a label, by the index `openLabel` gave it.
+   *
+   * @param {number} index the label's index
+   * @returns {void}
+   */
+  branch(index) {
+    this.code.push(OP.br, ...uleb(this.labels.length - 1 - index));
   }
 
   /**
@@ -475,6 +536,11 @@ function emitExpr(func, value) {
     primitive(func, args);
     return;
   }
+  const loop = func.loop(head);
+  if (loop) {
+    emitLoopJump(func, head, loop, args);
+    return;
+  }
   if (definitions.has(head)) {
     emitCall(func, head, args);
     return;
@@ -492,6 +558,7 @@ function emitExpr(func, value) {
  * @throws {LispError} when nothing binds the name
  */
 function emitName(func, symbol) {
+  if (func.loop(symbol)) refuse(`the loop ${symbol} used as a value`);
   const local = func.local(symbol);
   if (local !== undefined) {
     func.get(local);
@@ -503,6 +570,40 @@ function emitName(func, symbol) {
     throw new LispError(`compile: ${symbol} takes ${definition.arity} arguments and is used as a value`);
   }
   func.call(definition.index);
+}
+
+/**
+ * A call to a named `let`: the arguments move into the loop's locals and the
+ * code branches back to its top.
+ *
+ * @param {Func} func the body being built
+ * @param {string} name the loop's name, for the error
+ * @param {Loop} loop the loop
+ * @param {LispValue[]} args the arguments as written
+ * @returns {void}
+ * @throws {LispError} when the arity is wrong
+ */
+function emitLoopJump(func, name, loop, args) {
+  if (loop.arity !== args.length) {
+    throw new LispError(
+      `compile: ${name} takes ${loop.arity} argument${loop.arity === 1 ? '' : 's'}, and this call has ${args.length}`,
+    );
+  }
+  /** @type {number[]} */
+  const temps = [];
+  for (const arg of args) {
+    emitExpr(func, arg);
+    const temp = func.temp();
+    func.set(temp);
+    temps.push(temp);
+  }
+  temps.forEach((temp, index) => {
+    const param = loop.params[index];
+    if (param === undefined) return;
+    func.get(temp);
+    func.set(param);
+  });
+  func.branch(loop.label);
 }
 
 /**
@@ -543,6 +644,7 @@ function emitIf(func, args) {
   emitTruth(func);
   func.op(OP.if);
   func.code.push(F64);
+  func.openLabel();
   emitExpr(func, at(args, 1));
   func.op(OP.else);
   if (args.length > 2) {
@@ -550,6 +652,7 @@ function emitIf(func, args) {
   } else {
     func.bits(EMPTY_BITS);
   }
+  func.closeLabel();
   func.op(OP.end);
 }
 
@@ -587,7 +690,10 @@ function bindingsOf(form, who) {
  */
 function emitLet(func, args) {
   const target = at(args, 0);
-  if (target instanceof LSymbol) refuse('a named let');
+  if (target instanceof LSymbol) {
+    emitNamedLet(func, target.name, at(args, 1), args.slice(2));
+    return;
+  }
   const pairs = bindingsOf(target, 'let');
   /** @type {{ symbol: string, local: number }[]} */
   const fresh = [];
@@ -595,7 +701,11 @@ function emitLet(func, args) {
     emitExpr(func, pair.init);
     fresh.push({ symbol: pair.name, local: func.temp() });
   }
-  for (const binding of fresh) func.set(binding.local);
+  // The values sit on the stack in binding order, so they come off in reverse.
+  for (let index = fresh.length - 1; index >= 0; index -= 1) {
+    const binding = fresh[index];
+    if (binding) func.set(binding.local);
+  }
   func.open();
   for (const binding of fresh) func.scopes[func.scopes.length - 1]?.set(binding.symbol, binding.local);
   emitBody(func, args.slice(1));
@@ -620,6 +730,155 @@ function emitLetStar(func, args) {
     func.scopes[func.scopes.length - 1]?.set(pair.name, local);
   }
   emitBody(func, args.slice(1));
+  func.close();
+}
+
+/**
+ * `(let name ((var init)...) body...)`: a loop whose body may call `name` again.
+ *
+ * The initial values are evaluated outside the loop's scope, as the evaluator
+ * does. A call to `name` moves its arguments into the loop's locals and branches
+ * back to the top, so an iteration costs no stack.
+ *
+ * @param {Func} func the body being built
+ * @param {string} name the loop's name
+ * @param {LispValue} bindings the binding list as written
+ * @param {LispValue[]} body the body
+ * @returns {void}
+ */
+function emitNamedLet(func, name, bindings, body) {
+  const pairs = bindingsOf(bindings, 'let');
+  /** @type {{ name: string, local: number }[]} */
+  const params = [];
+  for (const pair of pairs) {
+    emitExpr(func, pair.init);
+    params.push({ name: pair.name, local: func.temp() });
+  }
+  // The values sit on the stack in binding order, so they come off in reverse.
+  for (let index = params.length - 1; index >= 0; index -= 1) {
+    const param = params[index];
+    if (param) func.set(param.local);
+  }
+
+  func.open();
+  const scope = func.scopes[func.scopes.length - 1];
+  for (const param of params) scope?.set(param.name, param.local);
+
+  const exit = func.openLabel();
+  func.op(OP.block);
+  func.code.push(F64);
+  const again = func.openLabel();
+  func.op(OP.loop);
+  func.code.push(EMPTY_BLOCK);
+  func.loops[func.loops.length - 1]?.set(name, {
+    params: params.map((param) => param.local),
+    arity: params.length,
+    label: again,
+  });
+  emitBody(func, body);
+  func.branch(exit);
+  func.closeLabel();
+  func.op(OP.end);
+  // The loop's end is a fallthrough the validator still counts, so the block's
+  // end is reached by the branch alone.
+  func.op(OP.unreachable);
+  func.closeLabel();
+  func.op(OP.end);
+  func.close();
+}
+
+/**
+ * `(do ((var init step)...) (test result...) body...)`: the test at the top, then
+ * the body, then the steps, as the evaluator runs it.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitDo(func, args) {
+  if (args.length < 2) {
+    throw new LispError('compile: do: expected (do (bindings...) (test result...) body...)');
+  }
+  const specs = at(args, 0);
+  const test = at(args, 1);
+  if (!Array.isArray(specs)) throw new LispError('compile: do: expected a binding list');
+  if (!Array.isArray(test) || test.length === 0) throw new LispError('compile: do: expected a test');
+
+  /** @type {{ name: string, init: LispValue, step: LispValue | undefined }[]} */
+  const pairs = specs.map((spec) => {
+    if (!Array.isArray(spec) || spec.length < 2) {
+      throw new LispError(`compile: do: bad binding: ${repr(spec)}`);
+    }
+    const key = at(spec, 0);
+    if (!(key instanceof LSymbol)) throw new LispError(`compile: do: bad binding: ${repr(spec)}`);
+    return { name: key.name, init: at(spec, 1), step: spec.length > 2 ? spec[2] : undefined };
+  });
+
+  /** @type {{ name: string, local: number }[]} */
+  const params = [];
+  for (const pair of pairs) {
+    emitExpr(func, pair.init);
+    params.push({ name: pair.name, local: func.temp() });
+  }
+  // The values sit on the stack in binding order, so they come off in reverse.
+  for (let index = params.length - 1; index >= 0; index -= 1) {
+    const param = params[index];
+    if (param) func.set(param.local);
+  }
+
+  func.open();
+  const scope = func.scopes[func.scopes.length - 1];
+  for (const param of params) scope?.set(param.name, param.local);
+
+  const exit = func.openLabel();
+  func.op(OP.block);
+  func.code.push(F64);
+  const again = func.openLabel();
+  func.op(OP.loop);
+  func.code.push(EMPTY_BLOCK);
+
+  emitExpr(func, at(test, 0));
+  emitTruth(func);
+  func.op(OP.if);
+  func.code.push(EMPTY_BLOCK);
+  func.openLabel();
+  if (test.length > 1) {
+    emitBody(func, test.slice(1));
+  } else {
+    func.bits(EMPTY_BITS);
+  }
+  func.branch(exit);
+  func.op(OP.else);
+  emitBody(func, args.slice(2));
+  func.op(OP.drop);
+
+  // Every step is evaluated before any name changes, as the evaluator does.
+  /** @type {(number | undefined)[]} */
+  const next = [];
+  for (const pair of pairs) {
+    if (pair.step === undefined) {
+      next.push(undefined);
+      continue;
+    }
+    emitExpr(func, pair.step);
+    const temp = func.temp();
+    func.set(temp);
+    next.push(temp);
+  }
+  next.forEach((temp, index) => {
+    const param = params[index];
+    if (temp === undefined || param === undefined) return;
+    func.get(temp);
+    func.set(param.local);
+  });
+  func.branch(again);
+  func.closeLabel();
+  func.op(OP.end);
+  func.closeLabel();
+  func.op(OP.end);
+  func.op(OP.unreachable);
+  func.closeLabel();
+  func.op(OP.end);
   func.close();
 }
 
@@ -649,6 +908,7 @@ function emitCond(func, clauses) {
   emitTruth(func);
   func.op(OP.if);
   func.code.push(F64);
+  func.openLabel();
   if (clause.length === 1) {
     func.get(test);
   } else {
@@ -656,6 +916,7 @@ function emitCond(func, clauses) {
   }
   func.op(OP.else);
   emitCond(func, clauses.slice(1));
+  func.closeLabel();
   func.op(OP.end);
 }
 
@@ -677,6 +938,7 @@ function emitAnd(func, args) {
   emitTruth(func);
   func.op(OP.if);
   func.code.push(F64);
+  func.openLabel();
   if (args.length === 1) {
     func.get(first);
   } else {
@@ -684,6 +946,7 @@ function emitAnd(func, args) {
   }
   func.op(OP.else);
   func.bits(FALSE_BITS);
+  func.closeLabel();
   func.op(OP.end);
 }
 
@@ -705,9 +968,11 @@ function emitOr(func, args) {
   emitTruth(func);
   func.op(OP.if);
   func.code.push(F64);
+  func.openLabel();
   func.get(first);
   func.op(OP.else);
   emitOr(func, args.slice(1));
+  func.closeLabel();
   func.op(OP.end);
 }
 
@@ -728,9 +993,11 @@ function guardEmitter(when) {
     }
     func.op(OP.if);
     func.code.push(F64);
+    func.openLabel();
     emitBody(func, args.slice(1));
     func.op(OP.else);
     func.bits(EMPTY_BITS);
+    func.closeLabel();
     func.op(OP.end);
   };
 }
@@ -752,6 +1019,29 @@ function emitQuote(func, args) {
   emitExpr(func, value);
 }
 
+/**
+ * `(set! name value)`: a local takes the value, and the form answers the empty
+ * list, as the evaluator's does. A top-level name is a function here, so it has
+ * nowhere to keep a new value yet.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitSet(func, args) {
+  if (args.length !== 2) throw new LispError('compile: set!: expected (set! name value)');
+  const target = at(args, 0);
+  if (!(target instanceof LSymbol)) throw new LispError(`compile: set!: bad name: ${repr(target)}`);
+  const local = func.local(target.name);
+  if (local === undefined) {
+    if (definitions.has(target.name)) refuse(`set! of the top-level name ${target.name}`);
+    throw new LispError(`compile: unbound variable: ${target.name}`);
+  }
+  emitExpr(func, at(args, 1));
+  func.set(local);
+  func.bits(EMPTY_BITS);
+}
+
 /** What each special form compiles to. */
 const SPECIALS = new Map([
   ['if', emitIf],
@@ -769,8 +1059,8 @@ const SPECIALS = new Map([
     (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) => refuse('a lambda that is not a top-level definition'),
   ],
   ['define', (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) => refuse('a define inside a body')],
-  ['set!', (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) => refuse('set!')],
-  ['do', (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) => refuse('do')],
+  ['set!', emitSet],
+  ['do', emitDo],
   ['guard', (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) => refuse('guard')],
   ['quasiquote', (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) => refuse('quasiquote')],
 ]);
