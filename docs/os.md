@@ -613,12 +613,12 @@ KiB; a chunk per tick is what makes an image of any size a file the prompt can
 restore from `/home`.
 
 A form the compiler cannot take is refused with its own name rather than
-miscompiled: characters, `quote` of a symbol, closures that are not a top-level
-definition, `define` inside a body, `set!` of a top-level procedure and a symbol
-in a template. Compiled code has no types either: a program that adds a boolean
-gets a NaN where the evaluator raises `+: not a number`, which no well-typed
-program sees. Both refusals and silences are in [TODO.md](TODO.md), which keeps
-what is left of the port.
+miscompiled: `quote` of a symbol, closures that are not a top-level definition,
+`define` inside a body, `set!` of a top-level procedure and a symbol in a
+template. Compiled code has no types either: a program that adds a boolean gets
+a NaN where the evaluator raises `+: not a number`, which no well-typed program
+sees. Both refusals and silences are in [TODO.md](TODO.md), which keeps what is
+left of the port.
 
 `guard` catches a failure without an exception table. `car` and `cdr` check the
 pair tag, `list-ref` checks that the list still has a cell at the index, and
@@ -644,6 +644,13 @@ splices the list `x` answers. A symbol in the template is a value the compiler
 has no form for, and a nested `quasiquote` would need one too, so both are
 refused by name. A splice that is not a list fails with
 `unquote-splicing: not a list`, where the evaluator adds the value.
+
+A character is its code point in a NaN payload of its own, so `#\a` is a value
+like any other: `char?` tests the tag, `eq?` compares two values by their bits,
+and the host prints a character as `display` and `write` do — the character
+itself, or `#\a`. `eq?` compares a string by its address, where the evaluator
+compares its text, and the empty list is one bit pattern, so two `(quote ())`
+forms are `eq?` here where the evaluator's are two arrays.
 
 ## Verification
 

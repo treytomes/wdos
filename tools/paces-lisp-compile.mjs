@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { compileProgram, valueOfBits } from '../src/lisp/compile.js';
 import { createBaseEnv, createCtx, evaluate } from '../src/lisp/evaluator.js';
 import { read } from '../src/lisp/reader.js';
-import { LispError, displayText, equal, repr } from '../src/lisp/values.js';
+import { LChar, LispError, displayText, equal, repr } from '../src/lisp/values.js';
 import { ABI_VERSION, SYSCALL } from '../src/os/abi.js';
 import { check, group, report } from './paces-fixtures.mjs';
 
@@ -28,6 +28,7 @@ const EMPTY_BITS = 0x7ff9_0000_0000_0002n;
 /** The two tags a pointer travels under. */
 const STRING_TAG = 0x7ffa_0000_0000_0000n;
 const CONS_TAG = 0x7ffb_0000_0000_0000n;
+const CHAR_TAG = 0x7ffc_0000_0000_0000n;
 const TAG_MASK = 0xffff_0000_0000_0000n;
 const ADDRESS_MASK = 0xffff_ffffn;
 
@@ -46,6 +47,7 @@ function decode(bits, memory) {
   if (bits === TRUE_BITS) return true;
   if (bits === EMPTY_BITS) return [];
   const tag = bits & TAG_MASK;
+  if (tag === CHAR_TAG) return new LChar(String.fromCodePoint(Number(bits & ADDRESS_MASK)));
   const view = new DataView(memory.buffer);
   if (tag === STRING_TAG) {
     const address = Number(bits & ADDRESS_MASK);
@@ -543,6 +545,39 @@ for (const source of [
   '`(1 ,@(filter (lambda (x) (> x 1)) (list 1 2 3)))',
   '`(1 ,@(quote (2 3)))',
   '`(1 ,@(cons 2 (list 3)))',
+  '#\\a',
+  '#\\space',
+  '#\\newline',
+  '(char? #\\a)',
+  '(char? 1)',
+  '(char? "a")',
+  '(char? (quote ()))',
+  '(eq? #\\a #\\a)',
+  '(eq? #\\a #\\b)',
+  '(eq? #\\a #\\A)',
+  '(eq? #\\space #\\space)',
+  '(eq? #\\newline #\\newline)',
+  '(eq? 1 1)',
+  '(eq? 1 2)',
+  '(eq? 0 -0)',
+  '(eq? #t #t)',
+  '(eq? #f #f)',
+  '(eq? #t #f)',
+  '(eq? "a" "a")',
+  '(eq? "a" "b")',
+  '(eq? (list 1) (list 1))',
+  '(define x (list 1)) (eq? x x)',
+  '(display #\\a)',
+  '(write #\\a)',
+  '(write #\\space)',
+  '(write #\\newline)',
+  '(display (list #\\a #\\b))',
+  '(write (list #\\a #\\b))',
+  '(define (same? a b) (eq? a b)) (same? #\\a #\\a)',
+  '(define (same? a b) (eq? a b)) (same? #\\a #\\b)',
+  '(if (eq? #\\a #\\a) "yes" "no")',
+  '(let ((c #\\a)) (eq? c #\\a))',
+  '(eq? #\\a (quote ()))',
 ]) {
   await agree(source);
 }
@@ -564,7 +599,6 @@ group('lisp compile / refusals');
 /** A program the compiler must refuse, and the words it must refuse it with. */
 const REFUSALS = [
   { source: '(quote (a b))', expected: 'quote of the symbol' },
-  { source: '#\\a', expected: 'the value' },
   { source: '(string->number "1")', expected: 'unbound variable: string->number' },
   { source: '(lambda (x) x)', expected: 'a lambda that is not a top-level definition' },
   { source: '(define (f) (lambda (x) x)) (f)', expected: 'a lambda that is not a top-level definition' },
@@ -606,6 +640,10 @@ const REFUSALS = [
   { source: '`(1 `(2 ,(+ 1 2)))', expected: 'a nested quasiquote' },
   { source: '`(1 ,(quote a))', expected: 'quote of the symbol a' },
   { source: '`(1 ,@(quote a))', expected: 'quote of the symbol a' },
+  { source: '(eq? #\\a)', expected: 'eq?: expected two arguments' },
+  { source: '(eq? #\\a #\\a #\\a)', expected: 'eq?: expected two arguments' },
+  { source: '(char?)', expected: 'char?: expected one argument' },
+  { source: '(char? #\\a #\\b)', expected: 'char?: expected one argument' },
 ];
 
 for (const { source, expected } of REFUSALS) {

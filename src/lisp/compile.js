@@ -45,12 +45,15 @@
  * - `quasiquote`: a template of literals and lists, with `(unquote x)` filled
  *   in and `(unquote-splicing x)` spliced at the first level. A symbol in the
  *   template, or a nested `quasiquote`, is refused by name.
+ * - Characters: `#\a` is its code point in a NaN payload of its own, `char?`
+ *   tests the tag, `eq?` compares two values by their bits, and the host prints
+ *   a character as `display` and `write` do.
  *
- * What it refuses, with the form's name in the error: characters, `quote` of a
- * symbol, closures (a `lambda` that is not a top-level definition), `define`
- * inside a body, `set!` of a top-level procedure and a symbol in a template. A
- * refusal is a refusal, not a wrong answer: the compiler says which form it
- * cannot take yet.
+ * What it refuses, with the form's name in the error: `quote` of a symbol,
+ * closures (a `lambda` that is not a top-level definition), `define` inside a
+ * body, `set!` of a top-level procedure and a symbol in a template. A refusal
+ * is a refusal, not a wrong answer: the compiler says which form it cannot take
+ * yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
  * NaN payloads that arithmetic never makes, so `#f` is not `0` and `(if 0 1 2)`
@@ -68,7 +71,7 @@
 
 import { ABI_VERSION, SYSCALL } from '../os/abi.js';
 import { read } from './reader.js';
-import { LSymbol, LispError, repr } from './values.js';
+import { LChar, LSymbol, LispError, repr } from './values.js';
 
 /** @typedef {import('./values.js').LispValue} LispValue */
 
@@ -92,6 +95,7 @@ const EMPTY_BITS = 0x7ff9_0000_0000_0002n;
  */
 const STRING_TAG = 0x7ffa_0000_0000_0000n;
 const CONS_TAG = 0x7ffb_0000_0000_0000n;
+const CHAR_TAG = 0x7ffc_0000_0000_0000n;
 const TAG_MASK = 0xffff_0000_0000_0000n;
 const ADDRESS_MASK = 0xffff_ffffn;
 
@@ -183,6 +187,7 @@ export function valueOfBits(bits, memory) {
   if (bits === TRUE_BITS) return true;
   if (bits === EMPTY_BITS) return [];
   const tag = bits & TAG_MASK;
+  if (tag === CHAR_TAG) return new LChar(String.fromCodePoint(Number(bits & ADDRESS_MASK)));
   if (tag === STRING_TAG || tag === CONS_TAG) {
     if (!memory) throw new Error('compile: a string or a list needs the module memory');
     return readValue(bits, memory, 0);
@@ -208,6 +213,7 @@ function readValue(bits, memory, depth) {
   if (bits === EMPTY_BITS) return [];
   const tag = bits & TAG_MASK;
   const address = Number(bits & ADDRESS_MASK);
+  if (tag === CHAR_TAG) return new LChar(String.fromCodePoint(address));
   const view = new DataView(memory.buffer);
   if (tag === STRING_TAG) {
     const length = view.getUint32(address, true);
@@ -1706,6 +1712,11 @@ function emitExpr(func, value) {
     func.bits(STRING_TAG | BigInt(literalAddress(value)));
     return;
   }
+  if (value instanceof LChar) {
+    // A character is its code point in a NaN payload of its own.
+    func.bits(CHAR_TAG | BigInt(value.value.codePointAt(0) ?? 0));
+    return;
+  }
   if (value instanceof LSymbol) {
     emitName(func, value.name);
     return;
@@ -2922,6 +2933,39 @@ function emitStringP(func, args) {
 }
 
 /**
+ * `(char? x)`: whether the value carries the character tag.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitCharP(func, args) {
+  if (args.length !== 1) throw new LispError('compile: char?: expected one argument');
+  emitExpr(func, at(args, 0));
+  emitTagged(func, CHAR_TAG);
+  emitBoolean(func);
+}
+
+/**
+ * `(eq? a b)`: whether the two values have the same bits. A character is its
+ * code point, so two of them compare by value; a string compares by its
+ * address, where the evaluator compares its text.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitEq(func, args) {
+  if (args.length !== 2) throw new LispError('compile: eq?: expected two arguments');
+  emitExpr(func, at(args, 0));
+  func.op(OP.i64_reinterpret_f64);
+  emitExpr(func, at(args, 1));
+  func.op(OP.i64_reinterpret_f64);
+  func.op(OP.i64_eq);
+  emitBoolean(func);
+}
+
+/**
  * `(cons a b)`: a new cell.
  *
  * @param {Func} func the body being built
@@ -3526,6 +3570,8 @@ PRIMITIVES.set('string-append', emitStringAppend);
 PRIMITIVES.set('substring', emitSubstring);
 PRIMITIVES.set('string=?', emitStringEq);
 PRIMITIVES.set('string?', emitStringP);
+PRIMITIVES.set('char?', emitCharP);
+PRIMITIVES.set('eq?', emitEq);
 PRIMITIVES.set('cons', emitCons);
 PRIMITIVES.set('car', emitCar);
 PRIMITIVES.set('cdr', emitCdr);

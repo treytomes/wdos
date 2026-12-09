@@ -745,8 +745,10 @@ catches it, so the program stops and answers the empty list. `quasiquote` fills
 in a template: a literal is its own value, a list is built cell by cell,
 `(unquote x)` is `x` at the first level, and `(unquote-splicing x)` splices the
 list `x` answers; a symbol in the template, or a nested `quasiquote`, is refused
-by name. The pace compares 290 programs with the evaluator, output included, and
-checks 43 refusals.
+by name. A character is its code point in a NaN payload of its own, so `#\a` is
+a value, `char?` tests the tag, `eq?` compares two values by their bits, and the
+host prints a character as `display` and `write` do. The pace compares 323
+programs with the evaluator, output included, and checks 46 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:
