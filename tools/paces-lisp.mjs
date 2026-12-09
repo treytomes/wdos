@@ -2457,6 +2457,12 @@ await check('the prompt compiles a script and runs the module it wrote', async (
   await typeLine(repl, 'compile /tmp/f /tmp/f.wasm');
   await typeLine(repl, 'run /tmp/f.wasm');
   assert.ok(rowWith(repl.text, '(3)') >= 0, 'a compiled program filters a list');
+
+  // A top-level value lives in the module's memory, so `set!` can change it.
+  await typeLine(repl, '(write (open "/tmp/s" 14) "(define s \\"a\\")(set! s \\"b\\")(write s)")');
+  await typeLine(repl, 'compile /tmp/s /tmp/s.wasm');
+  await typeLine(repl, 'run /tmp/s.wasm');
+  assert.ok(rowWith(repl.text, '"b"') >= 0, 'a compiled program keeps state with set!');
 });
 
 await check('compile and run say what stopped them', async () => {

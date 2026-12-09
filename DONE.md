@@ -731,8 +731,10 @@ line. The kernel was rebuilt for the new version. `for-each` walks a list and
 calls a procedure once for each item, so a program can print what it built: a
 top-level procedure, a lambda whose body is emitted in the loop, or a
 one-argument primitive like `display`. `map` and `filter` build a new list the
-same way, from the front and reversed once at the end. The pace compares 219
-programs with the evaluator, output included, and checks 29 refusals.
+same way, from the front and reversed once at the end. A top-level value lives
+in eight bytes of the data segment and is stored where its `define` is, so
+`set!` of it keeps state between forms. The pace compares 231 programs with the
+evaluator, output included, and checks 32 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

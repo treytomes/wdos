@@ -12,10 +12,12 @@
  *
  * - Integers and reals, `#t` and `#f`, and the empty list.
  * - `if`, `begin`, `let`, `let*`, `cond`, `and`, `or`, `when`, `unless`.
- * - `set!` of a local, a named `let` and `do`: a loop branches back to its own
- *   top, so an iteration costs no stack.
+ * - `set!` of a local or of a top-level value, a named `let` and `do`: a loop
+ *   branches back to its own top, so an iteration costs no stack.
  * - Top-level `define` of a value or of a procedure, and calls to it, so
- *   recursion works (`fact`, `fib`).
+ *   recursion works (`fact`, `fib`). A value lives in eight bytes of the data
+ *   segment and is stored where the `define` is, in order with the other forms,
+ *   so `set!` can change it and the next form sees the change.
  * - The numeric primitives the evaluator binds: arithmetic, comparison,
  *   `quotient`, `remainder`, `modulo`, `abs`, `min`, `max`, `sqrt`, `floor`,
  *   `ceiling`, `round`, `zero?`, `even?`, `odd?` and `not`.
@@ -37,7 +39,7 @@
  *
  * What it refuses, with the form's name in the error: characters, `quote` of a
  * symbol, closures (a `lambda` that is not a top-level definition), `define`
- * inside a body, `set!` of a top-level name, `guard` and `expt`. A refusal is a
+ * inside a body, `set!` of a top-level procedure, `guard` and `expt`. A refusal is a
  * refusal, not a wrong answer: the compiler says which form it cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
@@ -1629,6 +1631,12 @@ function emitName(func, symbol) {
   }
   const definition = definitions.get(symbol);
   if (!definition) throw new LispError(`compile: unbound variable: ${symbol}`);
+  if (definition.slot !== undefined) {
+    func.i32(definition.slot);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    return;
+  }
   if (definition.arity !== 0) {
     throw new LispError(`compile: ${symbol} takes ${definition.arity} arguments and is used as a value`);
   }
@@ -1682,6 +1690,9 @@ function emitLoopJump(func, name, loop, args) {
 function emitCall(func, symbol, args) {
   const definition = definitions.get(symbol);
   if (!definition) throw new LispError(`compile: unbound variable: ${symbol}`);
+  if (definition.slot !== undefined) {
+    throw new LispError(`compile: ${symbol} is a value, and only a procedure is called`);
+  }
   if (definition.arity !== args.length) {
     throw new LispError(
       `compile: ${symbol} takes ${definition.arity} argument${definition.arity === 1 ? '' : 's'}, and this call has ${args.length}`,
@@ -2108,12 +2119,22 @@ function emitSet(func, args) {
   const target = at(args, 0);
   if (!(target instanceof LSymbol)) throw new LispError(`compile: set!: bad name: ${repr(target)}`);
   const local = func.local(target.name);
-  if (local === undefined) {
-    if (definitions.has(target.name)) refuse(`set! of the top-level name ${target.name}`);
-    throw new LispError(`compile: unbound variable: ${target.name}`);
+  if (local !== undefined) {
+    emitExpr(func, at(args, 1));
+    func.set(local);
+    func.bits(EMPTY_BITS);
+    return;
   }
+  const definition = definitions.get(target.name);
+  if (!definition) throw new LispError(`compile: unbound variable: ${target.name}`);
+  if (definition.slot === undefined) refuse(`set! of the procedure ${target.name}`);
+  const value = func.temp();
   emitExpr(func, at(args, 1));
-  func.set(local);
+  func.set(value);
+  func.i32(definition.slot);
+  func.get(value);
+  func.op(OP.f64_store);
+  func.code.push(0, 0);
   func.bits(EMPTY_BITS);
 }
 
@@ -2849,6 +2870,9 @@ function procedureFor(func, callee, item, who) {
     if (SPECIALS.has(name)) refuse(`${who} of the form ${name}`);
     const definition = definitions.get(name);
     if (definition) {
+      if (definition.slot !== undefined) {
+        throw new LispError(`compile: ${name} is a value, and only a procedure is called`);
+      }
       if (definition.arity !== 1) {
         throw new LispError(`compile: ${name} takes ${definition.arity} arguments and is used as a procedure`);
       }
@@ -3093,12 +3117,13 @@ const SYSCALL_INDEX = 0;
 /* ------------------------------------------------------------ the program */
 
 /**
- * A top-level definition: a function of its parameters, and the index in the
- * module that calls it.
+ * A top-level definition. A procedure is a function of its parameters, and the
+ * index in the module that calls it; a value is eight bytes of the data segment.
  *
  * @typedef {object} Definition
- * @property {number} index the function's index in the module
- * @property {number} arity how many parameters it takes
+ * @property {number} index the function's index in the module, for a procedure
+ * @property {number} arity how many parameters it takes, zero for a value
+ * @property {number} [slot] where a value sits in memory
  */
 
 /**
@@ -3127,10 +3152,10 @@ function paramsOf(form, who) {
 }
 
 /**
- * Read a top-level `define` as a procedure, or as a value held in one.
+ * Read a top-level `define` as a procedure, or as a value.
  *
  * @param {LispValue[]} form the definition
- * @returns {{ name: string, params: string[], body: LispValue[] }} what it defines
+ * @returns {{ name: string, params: string[], body: LispValue[], procedure: boolean }} what it defines
  * @throws {LispError} when the form is not a definition the compiler can take
  */
 function readDefinition(form) {
@@ -3139,16 +3164,16 @@ function readDefinition(form) {
     // (define (name p...) body...)
     const head = at(target, 0);
     if (!(head instanceof LSymbol)) throw new LispError(`compile: define: bad name: ${repr(head)}`);
-    return { name: head.name, params: paramsOf(target.slice(1), 'define'), body: form.slice(2) };
+    return { name: head.name, params: paramsOf(target.slice(1), 'define'), body: form.slice(2), procedure: true };
   }
   if (target instanceof LSymbol) {
     const value = at(form, 2);
     if (Array.isArray(value) && headName(value) === 'lambda') {
       // (define name (lambda (p...) body...))
-      return { name: target.name, params: paramsOf(at(value, 1), 'define'), body: value.slice(2) };
+      return { name: target.name, params: paramsOf(at(value, 1), 'define'), body: value.slice(2), procedure: true };
     }
-    // (define name value): a function of no parameters, so every reference calls it.
-    return { name: target.name, params: [], body: [value] };
+    // (define name value): a value in memory, which `set!` can change.
+    return { name: target.name, params: [], body: [value], procedure: false };
   }
   throw new LispError(`compile: define: bad name: ${repr(target)}`);
 }
@@ -3174,6 +3199,10 @@ export function compileProgram(source) {
 
   /** @type {{ name: string, params: string[], body: LispValue[] }[]} */
   const declared = [];
+  /** The names of the top-level values, in the order their slots sit. @type {string[]} */
+  const values = [];
+  /** Every name a `define` has taken, so a second one is refused. @type {Set<string>} */
+  const seen = new Set();
   /** @type {LispValue[]} */
   const statements = [];
 
@@ -3181,8 +3210,16 @@ export function compileProgram(source) {
     if (Array.isArray(form) && headName(form) === 'define') {
       if (form.length < 3) throw new LispError('compile: define: expected (define name value)');
       const declaration = readDefinition(form);
-      if (definitions.has(declaration.name)) {
+      if (seen.has(declaration.name)) {
         throw new LispError(`compile: ${declaration.name} is defined twice`);
+      }
+      seen.add(declaration.name);
+      if (!declaration.procedure) {
+        values.push(declaration.name);
+        // The value is stored where the define is, in order with the other forms,
+        // so a form before it never sees it and `set!` can change it after.
+        statements.push([new LSymbol('set!'), new LSymbol(declaration.name), at(declaration.body, 0)]);
+        continue;
       }
       declared.push(declaration);
       // The import is function 0, so the first definition is 1.
@@ -3191,6 +3228,13 @@ export function compileProgram(source) {
     }
     statements.push(form);
   }
+
+  // A value's slot is eight bytes at the front of the data segment, and the
+  // literals follow it, so a slot's address does not depend on the strings a
+  // program mentions.
+  poolBytes.push(new Uint8Array(8 * values.length));
+  poolSize = 8 * values.length;
+  values.forEach((name, index) => definitions.set(name, { index: 0, arity: 0, slot: index * 8 }));
 
   // The helpers come after the program's functions, `run`, `run_bits` and
   // `abi_version`, so a definition's index does not depend on them.
