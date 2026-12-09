@@ -168,7 +168,10 @@ window of another size is legal, and the machine that loads it keeps its own
 banner and scrollback. **A handle does not** either: an image carries what the
 session knew, so a file a program had open is not open in the machine that loads
 it, and the restored session's `/dev/console` descriptor is the one its own boot
-opened.
+opened. A handle the machine still has open on a file the section carries is
+closed before the bytes go back, because a store locks a file for writing: a
+program that wrote a file and left its handle open would otherwise stop the image
+from putting that file back (`-8`, busy).
 
 An image is loaded into a freshly booted prompt, never into a session that has
 been used: the boot's own allocations — the typed line's buffer, the reader's

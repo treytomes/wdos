@@ -12,7 +12,7 @@ import { OPEN, STATUS } from '../fs/status.js';
 import { compileProgram, valueOfBits } from '../lisp/compile.js';
 import { LispError, displayText } from '../lisp/values.js';
 import { READ_LINE, SYSCALL } from './abi.js';
-import { FILE_KIND, applyFiles, collectFiles } from './image-files.js';
+import { FILE_KIND, applyFiles, collectFiles, decodeFiles } from './image-files.js';
 
 /**
  * The most bytes `open` will read out of memory looking for a path's NUL. A
@@ -110,7 +110,7 @@ export class Host {
      * enforces; it is kept here so a handle's mode is answerable without the
      * filesystem.
      *
-     * @type {Map<number, { handle: number, flags: number }>}
+     * @type {Map<number, { handle: number, flags: number, path: string }>}
      */
     this._fds = new Map();
     this._nextFd = 1;
@@ -437,7 +437,7 @@ export class Host {
    */
   _takeHandle(path, flags) {
     const handle = this._requireVfs('open').open(path, flags);
-    if (typeof handle === 'number') return handle >= 0 ? this._addFd(handle, flags) : handle;
+    if (typeof handle === 'number') return handle >= 0 ? this._addFd(handle, flags, path) : handle;
 
     return handle.then((settled) => {
       if (settled < 0) return settled;
@@ -446,19 +446,20 @@ export class Host {
         this._vfs?.close(settled);
         return STATUS.badHandle;
       }
-      return this._addFd(settled, flags);
+      return this._addFd(settled, flags, path);
     });
   }
 
   /**
    * @param {number} handle the filesystem handle an open produced
    * @param {number} flags the flags it was opened with
+   * @param {string} path the path it was opened at, so a restore can find it
    * @returns {number} this machine's fd for it
    */
-  _addFd(handle, flags) {
+  _addFd(handle, flags, path) {
     const fd = this._nextFd;
     this._nextFd += 1;
-    this._fds.set(fd, { handle, flags });
+    this._fds.set(fd, { handle, flags, path });
     return fd;
   }
 
@@ -610,11 +611,23 @@ export class Host {
   /**
    * Put a section of written files back into the tree, as a restore does.
    *
+   * A handle this machine still has open on one of those files is closed first:
+   * the store locks a file for writing, so a program that wrote a file and left
+   * its handle open would otherwise stop the image putting its own file back
+   * (`-8`). The session is about to start over, so the handle is dead anyway.
+   *
    * @param {Uint8Array} bytes the section an image carries
    * @returns {Promise<number>} {@link STATUS.ok}, or a status that stopped it
    */
-  imageApply(bytes) {
-    return applyFiles(this._requireVfs('image_apply'), bytes);
+  async imageApply(bytes) {
+    const vfs = this._requireVfs('image_apply');
+    const paths = new Set(decodeFiles(bytes).map((entry) => entry.path));
+    for (const [fd, open] of this._fds) {
+      if (!paths.has(open.path)) continue;
+      this._fds.delete(fd);
+      await vfs.close(open.handle);
+    }
+    return applyFiles(vfs, bytes);
   }
 
   /**
