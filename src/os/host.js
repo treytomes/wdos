@@ -793,7 +793,10 @@ export class Host {
       return STATUS.invalid;
     }
 
-    this._terminal.print(`${displayText(valueOfBits(bits))}\n`);
+    // A string or a list is a pointer into the module's memory, so the host
+    // reads the value with the memory the module exported.
+    const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
+    this._terminal.print(`${displayText(valueOfBits(bits, memory))}\n`);
     return STATUS.ok;
   }
 

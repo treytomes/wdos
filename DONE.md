@@ -685,7 +685,7 @@ refused by name.
 
 `tools/paces-lisp-compile.mjs` holds it: the module's import and export surface,
 the arithmetic and every special form against the evaluator, two recursions, a
-syscall's round trip, sixty-four programs compared value for value, and sixteen
+syscall's round trip, 121 programs compared value for value, and sixteen
 refusals checked by their words.
 
 Loops and mutation came next. `set!` of a local, a named `let` and `do` compile
@@ -696,6 +696,19 @@ and `let`s between them, and it emits `unreachable` after a loop's end because
 the validator still counts that fallthrough. The pace caught an older bug on the
 way: `let` assigned its bindings in reverse, which a sum of two values could not
 show, and `(let ((a 1) (b 2)) (- a b))` now answers -1 on both sides.
+
+Strings and lists came next, so a compiled program can do real work. A string is
+a block of `[u32 length][UTF-8 bytes]` and a pair is two `f64`s, each carried in
+a NaN payload of its own whose low 32 bits are the address: a value is still one
+`f64`, and the module still needs no table. A literal sits in the data segment,
+so it costs no allocation and two mentions of the same text are the same block;
+everything else comes from a bump heap that grows the memory when it passes the
+end. The compiler takes `string-length`, `string-append`, `substring`,
+`string=?`, `string?`, `cons`, `car`, `cdr`, `list`, `null?`, `pair?`, `list?`,
+`length`, `append`, `reverse`, `list-ref` and `quote` of a list of literals.
+`string-length` and `substring` count code points, as the evaluator does, so a
+non-ASCII character is one and not its bytes. The pace compares 121 programs with
+the evaluator and checks 16 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

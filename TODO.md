@@ -498,11 +498,10 @@ change.
       primitives; `(time-ms)` reaches the host through syscall 2. `run_bits`
       answers the value as 64 bits, so a NaN payload is compared without a
       JavaScript number that could canonicalise it. A form it cannot take —
-      strings, lists, closures, `set!` of a top-level name, `guard`, `expt`,
-      output — is refused by name, not miscompiled.
-      `tools/paces-lisp-compile.mjs` holds the module's surface, sixty-four
-      programs compared with the evaluator value for value, and sixteen
-      refusals.
+      closures, `set!` of a top-level name, `guard`, `expt`, output — is
+      refused by name, not miscompiled.
+      `tools/paces-lisp-compile.mjs` holds the module's surface, the programs
+      compared with the evaluator value for value, and sixteen refusals.
 - [x] Loops and mutation. `set!` of a local, a named `let` and `do` compile to a
       WASM `block`/`loop` pair: a call to the loop's name moves its arguments
       into the loop's locals and branches back to the top, so an iteration costs
@@ -514,6 +513,17 @@ change.
       fallthrough. The pace adds fourteen loop programs and a `let` whose
       bindings differ in order: the old code assigned them in reverse, which a
       sum could not show.
+- [x] Strings and lists. A string is a block of `[u32 length][UTF-8 bytes]` and
+      a pair is two `f64`s, each carried in a NaN payload of its own whose low
+      32 bits are the address, so a value is still one `f64` and the module
+      still needs no table. A literal sits in the data segment, so it costs no
+      allocation; everything else comes from a bump heap that grows the memory
+      when it passes the end. It compiles `string-length`, `string-append`,
+      `substring`, `string=?`, `string?`, `cons`, `car`, `cdr`, `list`, `null?`,
+      `pair?`, `list?`, `length`, `append`, `reverse`, `list-ref` and `quote` of
+      a list of literals. `string-length` and `substring` count code points, as
+      the evaluator does, so `(string-length "café")` is 4 and not 5. The pace
+      compares 121 programs with the evaluator and checks 16 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
       (`17`), which instantiates one against the same host, calls it and prints

@@ -13,7 +13,7 @@
 
 import assert from 'node:assert/strict';
 
-import { compileProgram } from '../src/lisp/compile.js';
+import { compileProgram, valueOfBits } from '../src/lisp/compile.js';
 import { createBaseEnv, createCtx, evaluate } from '../src/lisp/evaluator.js';
 import { read } from '../src/lisp/reader.js';
 import { LispError, equal } from '../src/lisp/values.js';
@@ -25,18 +25,45 @@ const FALSE_BITS = 0x7ff9_0000_0000_0000n;
 const TRUE_BITS = 0x7ff9_0000_0000_0001n;
 const EMPTY_BITS = 0x7ff9_0000_0000_0002n;
 
+/** The two tags a pointer travels under. */
+const STRING_TAG = 0x7ffa_0000_0000_0000n;
+const CONS_TAG = 0x7ffb_0000_0000_0000n;
+const TAG_MASK = 0xffff_0000_0000_0000n;
+const ADDRESS_MASK = 0xffff_ffffn;
+
 const VIEW = new DataView(new ArrayBuffer(8));
 
 /**
- * The value a program answered, read from the bits it left.
+ * The value a program answered, read from the bits it left. A string or a list
+ * is a pointer into the module's memory, so the memory is read too.
  *
  * @param {bigint} bits the 64 bits `run_bits` answered
+ * @param {WebAssembly.Memory} memory the module's memory
  * @returns {import('../src/lisp/values.js').LispValue} the value
  */
-function decode(bits) {
+function decode(bits, memory) {
   if (bits === FALSE_BITS) return false;
   if (bits === TRUE_BITS) return true;
   if (bits === EMPTY_BITS) return [];
+  const tag = bits & TAG_MASK;
+  const view = new DataView(memory.buffer);
+  if (tag === STRING_TAG) {
+    const address = Number(bits & ADDRESS_MASK);
+    const length = view.getUint32(address, true);
+    return new TextDecoder().decode(new Uint8Array(memory.buffer, address + 4, length));
+  }
+  if (tag === CONS_TAG) {
+    /** @type {import('../src/lisp/values.js').LispValue[]} */
+    const out = [];
+    let cell = bits;
+    while ((cell & TAG_MASK) === CONS_TAG) {
+      const address = Number(cell & ADDRESS_MASK);
+      out.push(decode(view.getBigUint64(address, true), memory));
+      cell = view.getBigUint64(address + 8, true);
+    }
+    if (cell !== EMPTY_BITS) out.push(decode(cell, memory));
+    return out;
+  }
   VIEW.setBigUint64(0, bits);
   return VIEW.getFloat64(0);
 }
@@ -70,7 +97,8 @@ function runCompiled(source) {
   const run = /** @type {(source: string) => bigint} */ (
     /** @type {unknown} */ (instance.exports.run_bits)
   );
-  return { value: decode(run(source)), calls, instance };
+  const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
+  return { value: decode(run(source), memory), calls, instance };
 }
 
 /**
@@ -175,6 +203,15 @@ await check('a syscall reaches the host, and answers its number', () => {
   assert.equal(value, 42);
 });
 
+await check('the host reads a string and a list out of the module memory', () => {
+  const { instance } = runCompiled('(list "ab" (list 1 2))');
+  const run = /** @type {() => bigint} */ (instance.exports.run_bits);
+  const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
+  assert.deepEqual(valueOfBits(run(), memory), ['ab', [1, 2]]);
+  // A number still reads without the memory, as it always did.
+  assert.equal(valueOfBits(0x4008_0000_0000_0000n), 3);
+});
+
 group('lisp compile / agreement');
 
 for (const source of [
@@ -242,6 +279,63 @@ for (const source of [
   '(do ((i 0 (+ i 1))) ((= i 3) i) (+ i 100))',
   '(let ((n 3)) (do ((i 0 (+ i 1)) (acc 1 (* acc 2))) ((= i n) acc)))',
   '(do ((i 0 (+ i 1))) ((= i 3) i) (set! i (+ i 0)))',
+  '"hello"',
+  '""',
+  '(string-length "hello")',
+  '(string-length "")',
+  '(string-length "caf\u00e9")',
+  '(string-append "a" "b" "c")',
+  '(string-append)',
+  '(string-append "one")',
+  '(string-append "a" "")',
+  '(substring "hello" 1 3)',
+  '(substring "hello" 2)',
+  '(substring "hello" 0 0)',
+  '(substring "hello" 0 5)',
+  '(substring "caf\u00e9" 3 4)',
+  '(string=? "abc" "abc")',
+  '(string=? "abc" "abd")',
+  '(string=? "ab" "abc")',
+  '(string? "abc")',
+  '(string? 3)',
+  '(string? (quote ()))',
+  '(cons 1 (quote ()))',
+  '(cons 1 (list 2))',
+  '(car (cons 1 (list 2)))',
+  '(cdr (cons 1 (list 2)))',
+  '(list 1 2 3)',
+  '(list)',
+  '(car (list 4 5))',
+  '(cdr (list 4 5))',
+  '(null? (quote ()))',
+  '(null? (list 1))',
+  '(pair? (list 1))',
+  '(pair? (quote ()))',
+  '(list? (list 1 2))',
+  '(list? (quote ()))',
+  '(list? 3)',
+  '(length (list 1 2 3))',
+  '(length (quote ()))',
+  '(append (list 1 2) (list 3))',
+  '(append (quote ()) (list 1))',
+  '(append (list 1) (quote ()))',
+  '(append (list 1) (list 2) (list 3 4))',
+  '(reverse (list 1 2 3))',
+  '(reverse (quote ()))',
+  '(list-ref (list 10 20 30) 1)',
+  '(list-ref (list 10 20 30) 0)',
+  '(quote (1 2 3))',
+  '(quote ())',
+  '(quote (1 (2 3) 4))',
+  '(quote ("a" "b"))',
+  '(car (quote (1 2)))',
+  '(length (quote (1 2 3)))',
+  '(define (count l) (if (null? l) 0 (+ 1 (count (cdr l))))) (count (list 1 2 3 4))',
+  '(define (sum l) (if (null? l) 0 (+ (car l) (sum (cdr l))))) (sum (list 1 2 3 4))',
+  '(define (repeat s n) (if (= n 0) "" (string-append s (repeat s (- n 1))))) (repeat "ab" 3)',
+  '(let loop ((i 0) (acc (quote ()))) (if (= i 3) acc (loop (+ i 1) (cons i acc))))',
+  '(let loop ((i 0) (acc "")) (if (= i 3) acc (loop (+ i 1) (string-append acc "x"))))',
+  '(define (build n) (if (= n 0) (quote ()) (cons n (build (- n 1))))) (reverse (build 4))',
 ]) {
   await agree(source);
 }
@@ -251,7 +345,9 @@ group('lisp compile / refusals');
 /** A program the compiler must refuse, and the words it must refuse it with. */
 const REFUSALS = [
   { source: '(display 1)', expected: 'display' },
-  { source: '(car (quote (1 2)))', expected: 'car' },
+  { source: '(quote (a b))', expected: 'quote of the symbol' },
+  { source: '#\\a', expected: 'the value' },
+  { source: '(string->number "1")', expected: 'unbound variable: string->number' },
   { source: '(lambda (x) x)', expected: 'a lambda that is not a top-level definition' },
   { source: '(define (f) (lambda (x) x)) (f)', expected: 'a lambda that is not a top-level definition' },
   { source: '(define (f) (define x 1)) (f)', expected: 'a define inside a body' },
@@ -260,8 +356,6 @@ const REFUSALS = [
   { source: '(let loop ((i 0)) (loop 1 2))', expected: 'loop takes 1 argument' },
   { source: '(guard (e (else 1)) 2)', expected: 'guard' },
   { source: '(expt 2 3)', expected: 'expt' },
-  { source: '(quote (1 2))', expected: 'quote of' },
-  { source: '"text"', expected: 'the value "text"' },
   { source: '(missing 1)', expected: 'unbound variable: missing' },
   { source: '(define (f x) x) (f 1 2)', expected: 'f takes 1 argument' },
   { source: '(define x 1) (define x 2)', expected: 'defined twice' },

@@ -21,17 +21,28 @@
  *   `ceiling`, `round`, `zero?`, `even?`, `odd?` and `not`.
  * - `(time-ms)`, which asks the host through syscall 2, so the module's whole
  *   ABI boundary is proved by running one form.
+ * - Strings: a literal, `string-length`, `string-append`, `substring`,
+ *   `string=?` and `string?`, with the code-point counting the evaluator does.
+ * - Lists: `cons`, `car`, `cdr`, `list`, `null?`, `pair?`, `list?`, `length`,
+ *   `append`, `reverse`, `list-ref`, and `quote` of a list of literals.
  *
- * What it refuses, with the form's name in the error: strings, characters,
- * lists, `quote` of anything but a literal, closures (a `lambda` that is not a
- * top-level definition), `define` inside a body, `set!` of a top-level name,
- * `guard`, `expt` and every output primitive. A refusal is a refusal, not a
- * wrong answer: the compiler says which form it cannot take yet.
+ * What it refuses, with the form's name in the error: characters, `quote` of a
+ * symbol, closures (a `lambda` that is not a top-level definition), `define`
+ * inside a body, `set!` of a top-level name, `guard`, `expt` and every output
+ * primitive. A refusal is a refusal, not a wrong answer: the compiler says
+ * which form it cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
  * NaN payloads that arithmetic never makes, so `#f` is not `0` and `(if 0 1 2)`
- * is `1` on both sides. Compiled code has no types: a program that adds a
- * boolean gets a NaN where the evaluator raises `+: not a number`, which is the
+ * is `1` on both sides. A string and a pair are a pointer into the module's
+ * memory, carried in a NaN payload of their own: a string is a block of
+ * `[u32 length][UTF-8 bytes]`, a pair is two `f64`s, and a literal sits in the
+ * data segment so it costs no allocation. Everything else is allocated from a
+ * heap that grows the memory when it needs to.
+ *
+ * Compiled code has no types: a program that adds a boolean gets a NaN where
+ * the evaluator raises `+: not a number`, and `car` of something that is not a
+ * pair reads whatever the address holds where the evaluator raises. That is the
  * one difference a well-typed program never sees.
  */
 
@@ -53,6 +64,16 @@ const EMPTY_BLOCK = 0x40;
 const FALSE_BITS = 0x7ff9_0000_0000_0000n;
 const TRUE_BITS = 0x7ff9_0000_0000_0001n;
 const EMPTY_BITS = 0x7ff9_0000_0000_0002n;
+
+/**
+ * A string and a pair are a pointer into the module's memory, carried in a NaN
+ * payload of their own: the top 16 bits say which, and the low 32 are the
+ * address. A number is never a NaN, so the four tags cannot be mistaken for one.
+ */
+const STRING_TAG = 0x7ffa_0000_0000_0000n;
+const CONS_TAG = 0x7ffb_0000_0000_0000n;
+const TAG_MASK = 0xffff_0000_0000_0000n;
+const ADDRESS_MASK = 0xffff_ffffn;
 
 /** Opcodes, by the name WASM gives them. */
 const OP = Object.freeze({
@@ -76,8 +97,30 @@ const OP = Object.freeze({
   f64_const: 0x44,
   i32_eqz: 0x45,
   i32_eq: 0x46,
+  i32_ne: 0x47,
+  i32_gt_u: 0x4b,
+  i32_ge_u: 0x4f,
   i32_and: 0x71,
+  i32_add: 0x6a,
+  i32_sub: 0x6b,
+  i32_shl: 0x74,
+  i32_shr_u: 0x76,
+  i32_load: 0x28,
+  i32_load8_u: 0x2d,
+  i32_store: 0x36,
+  i32_store8: 0x3a,
+  f64_load: 0x2b,
+  f64_store: 0x39,
+  memory_size: 0x3f,
+  memory_grow: 0x40,
+  global_get: 0x23,
+  global_set: 0x24,
   i64_eq: 0x51,
+  i64_and: 0x83,
+  i64_or: 0x84,
+  i64_extend_i32_u: 0xad,
+  i32_wrap_i64: 0xa7,
+  f64_reinterpret_i64: 0xbf,
   f64_eq: 0x61,
   f64_ne: 0x62,
   f64_lt: 0x63,
@@ -98,6 +141,7 @@ const OP = Object.freeze({
   f64_min: 0xa4,
   f64_max: 0xa5,
   f64_convert_i32_s: 0xb7,
+  i32_trunc_f64_s: 0xaa,
   i64_reinterpret_f64: 0xbd,
 });
 
@@ -105,13 +149,64 @@ const OP = Object.freeze({
  * The value a program's 64 bits mean, so a host reads an answer without a
  * JavaScript number that could canonicalise a NaN payload.
  *
+ * A string or a pair is a pointer into the module's memory, so the memory is
+ * needed to read one: the host passes the module's own `memory` export.
+ *
  * @param {bigint} bits the bits `run_bits` answered
+ * @param {WebAssembly.Memory} [memory] the module's memory, for a string or a list
  * @returns {LispValue} the value
+ * @throws {Error} when the bits name a string or a list and there is no memory
  */
-export function valueOfBits(bits) {
+export function valueOfBits(bits, memory) {
   if (bits === FALSE_BITS) return false;
   if (bits === TRUE_BITS) return true;
   if (bits === EMPTY_BITS) return [];
+  const tag = bits & TAG_MASK;
+  if (tag === STRING_TAG || tag === CONS_TAG) {
+    if (!memory) throw new Error('compile: a string or a list needs the module memory');
+    return readValue(bits, memory, 0);
+  }
+  BITS.setBigUint64(0, bits, true);
+  return BITS.getFloat64(0, true);
+}
+
+/**
+ * Read one value out of the module's memory, following a pair's `cdr` to the
+ * end of the list.
+ *
+ * @param {bigint} bits the value's bits
+ * @param {WebAssembly.Memory} memory the module's memory
+ * @param {number} depth how many lists deep the read already is
+ * @returns {LispValue} the value
+ * @throws {Error} when a list nests deeper than a reader should follow
+ */
+function readValue(bits, memory, depth) {
+  if (depth > 1000) throw new Error('compile: a value nests too deep to read');
+  if (bits === FALSE_BITS) return false;
+  if (bits === TRUE_BITS) return true;
+  if (bits === EMPTY_BITS) return [];
+  const tag = bits & TAG_MASK;
+  const address = Number(bits & ADDRESS_MASK);
+  const view = new DataView(memory.buffer);
+  if (tag === STRING_TAG) {
+    const length = view.getUint32(address, true);
+    const bytes = new Uint8Array(memory.buffer, address + 4, length);
+    return new TextDecoder().decode(bytes);
+  }
+  if (tag === CONS_TAG) {
+    /** @type {LispValue[]} */
+    const out = [];
+    let cell = bits;
+    while ((cell & TAG_MASK) === CONS_TAG) {
+      const at = Number(cell & ADDRESS_MASK);
+      out.push(readValue(view.getBigUint64(at, true), memory, depth + 1));
+      cell = view.getBigUint64(at + 8, true);
+    }
+    // A list that does not end in the empty list keeps its tail, as the
+    // evaluator's `cons` does when its second argument is not a list.
+    if (cell !== EMPTY_BITS) out.push(readValue(cell, memory, depth + 1));
+    return out;
+  }
   BITS.setBigUint64(0, bits, true);
   return BITS.getFloat64(0, true);
 }
@@ -145,7 +240,9 @@ function uleb(value) {
  * @returns {number[]} its bytes
  */
 function sleb(value) {
-  let rest = value;
+  // A tag such as `TAG_MASK` is written as an unsigned pattern, and a 64-bit
+  // constant is signed: the same bits, read as a negative number.
+  let rest = BigInt.asIntN(64, value);
   /** @type {number[]} */
   const bytes = [];
   for (;;) {
@@ -211,8 +308,8 @@ class Func {
   /** The bytes of the body, before the final `end`. @type {number[]} */
   code = [];
 
-  /** How many extra locals this body declared. @type {number} */
-  locals = 0;
+  /** The types of the extra locals this body declared, in order. @type {number[]} */
+  localTypes = [];
 
   /** The scopes, innermost last. @type {Map<string, number>[]} */
   scopes = [new Map()];
@@ -281,9 +378,9 @@ class Func {
    *
    * @returns {number} the local's index
    */
-  temp() {
-    const index = this.params + this.locals;
-    this.locals += 1;
+  temp(type = F64) {
+    const index = this.params + this.localTypes.length;
+    this.localTypes.push(type);
     return index;
   }
 
@@ -406,6 +503,943 @@ class Func {
   }
 }
 
+/* -------------------------------------------------------------- the heap */
+
+/**
+ * The strings a program mentions, and where each one sits in the module's
+ * memory. A literal is a block of `[u32 length][bytes]` that the data segment
+ * writes at instantiation, so a literal costs no allocation and two mentions of
+ * the same text are the same block.
+ *
+ * @type {Map<string, number>}
+ */
+let pool = new Map();
+
+/** The data segment's blocks, in the order the pool grew. @type {Uint8Array[]} */
+let poolBytes = [];
+
+/** How many bytes the pool holds. @type {number} */
+let poolSize = 0;
+
+/**
+ * The address of a string literal, adding it to the pool the first time.
+ *
+ * @param {string} text the literal
+ * @returns {number} its address in the module's memory
+ */
+function literalAddress(text) {
+  const found = pool.get(text);
+  if (found !== undefined) return found;
+  const bytes = new TextEncoder().encode(text);
+  const block = new Uint8Array(4 + bytes.length);
+  new DataView(block.buffer).setUint32(0, bytes.length, true);
+  block.set(bytes, 4);
+  const address = poolSize;
+  pool.set(text, address);
+  poolBytes.push(block);
+  poolSize += block.length;
+  const pad = (8 - (poolSize % 8)) % 8;
+  if (pad > 0) {
+    poolBytes.push(new Uint8Array(pad));
+    poolSize += pad;
+  }
+  return address;
+}
+
+/**
+ * Turn a string or a pair value on the stack into its address.
+ *
+ * @param {Func} func the body being built
+ * @returns {void}
+ */
+function untagPointer(func) {
+  func.op(OP.i64_reinterpret_f64);
+  func.code.push(OP.i64_const, ...sleb(ADDRESS_MASK));
+  func.op(OP.i64_and);
+  func.op(OP.i32_wrap_i64);
+}
+
+/**
+ * Turn the address on the stack into a value under one of the two tags.
+ *
+ * @param {Func} func the body being built
+ * @param {bigint} tag {@link STRING_TAG} or {@link CONS_TAG}
+ * @returns {void}
+ */
+function tagPointer(func, tag) {
+  func.op(OP.i64_extend_i32_u);
+  func.code.push(OP.i64_const, ...sleb(tag));
+  func.op(OP.i64_or);
+  func.op(OP.f64_reinterpret_i64);
+}
+
+/**
+ * Leave a flag on the stack: one when the value carries `tag`.
+ *
+ * @param {Func} func the body being built
+ * @param {bigint} tag {@link STRING_TAG} or {@link CONS_TAG}
+ * @returns {void}
+ */
+function emitTagged(func, tag) {
+  func.op(OP.i64_reinterpret_f64);
+  func.code.push(OP.i64_const, ...sleb(TAG_MASK));
+  func.op(OP.i64_and);
+  func.code.push(OP.i64_const, ...sleb(tag));
+  func.op(OP.i64_eq);
+}
+
+/* ----------------------------------------------------------- the helpers */
+
+/**
+ * The helpers every module carries, in the order they are appended. Their
+ * indices come after the program's own functions, so adding one does not move a
+ * definition's index.
+ */
+const HELPER = Object.freeze({
+  alloc: 0,
+  stringNew: 1,
+  consNew: 2,
+  stringLength: 3,
+  stringEq: 4,
+  stringSub: 5,
+  stringConcat: 6,
+  listLength: 7,
+  listAppend: 8,
+  listReverse: 9,
+  listRef: 10,
+  listIs: 11,
+});
+
+/** The index of the first helper, set by `compileProgram`. @type {number} */
+let helperBase = 0;
+
+/**
+ * The function index of a helper.
+ *
+ * @param {keyof typeof HELPER} name the helper
+ * @returns {number} its index in the module
+ */
+function helperIndex(name) {
+  return helperBase + HELPER[name];
+}
+
+/**
+ * Build the functions every program carries: the allocator, the two
+ * constructors, and the loops a string or list primitive needs.
+ *
+ * @returns {{ func: Func, params: number[], result: number }[]} the helpers, in {@link HELPER}'s order
+ */
+function buildHelpers() {
+  /** @type {{ func: Func, params: number[], result: number }[]} */
+  const helpers = [];
+
+  /**
+   * @param {number[]} params the parameter types
+   * @param {number} result the result type
+   * @param {number[]} locals the types of the locals the body uses
+   * @param {(func: Func) => void} build the body
+   * @returns {void}
+   */
+  const add = (params, result, locals, build) => {
+    const func = new Func(params.length);
+    for (const type of locals) func.temp(type);
+    build(func);
+    helpers.push({ func, params, result });
+  };
+
+  // alloc(n): the next `n` bytes, rounded up to eight, growing the memory when
+  // the heap has passed its end.
+  add([I32], I32, [I32], (func) => {
+    // p = heap
+    func.op(OP.global_get);
+    func.code.push(0);
+    func.op(OP.local_set);
+    func.code.push(1);
+    // heap = (heap + n + 7) & ~7
+    func.op(OP.global_get);
+    func.code.push(0);
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.i32_add);
+    func.i32(7);
+    func.op(OP.i32_add);
+    func.i32(-8);
+    func.op(OP.i32_and);
+    func.op(OP.global_set);
+    func.code.push(0);
+    // if heap > memory bytes: grow by the pages the heap needs
+    func.op(OP.global_get);
+    func.code.push(0);
+    func.op(OP.memory_size);
+    func.code.push(0);
+    func.i32(16);
+    func.op(OP.i32_shl);
+    func.op(OP.i32_gt_u);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.global_get);
+    func.code.push(0);
+    func.op(OP.memory_size);
+    func.code.push(0);
+    func.i32(16);
+    func.op(OP.i32_shl);
+    func.op(OP.i32_sub);
+    func.i32(65535);
+    func.op(OP.i32_add);
+    func.i32(16);
+    func.op(OP.i32_shr_u);
+    func.op(OP.memory_grow);
+    func.code.push(0);
+    func.op(OP.drop);
+    func.op(OP.end);
+    func.op(OP.local_get);
+    func.code.push(1);
+  });
+
+  // string_new(src, len): a block holding `len` bytes copied from `src`.
+  add([I32, I32], I32, [I32, I32], (func) => {
+    // ptr = alloc(len + 4)
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.i32(4);
+    func.op(OP.i32_add);
+    func.call(helperIndex('alloc'));
+    func.op(OP.local_set);
+    func.code.push(2);
+    // store the length
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.i32_store);
+    func.code.push(0, 0);
+    // copy the bytes
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.i32_ge_u);
+    func.op(OP.br_if);
+    func.code.push(1);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.i32(4);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.op(OP.i32_add);
+    func.op(OP.i32_load8_u);
+    func.code.push(0, 0);
+    func.op(OP.i32_store8);
+    func.code.push(0, 0);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.op(OP.local_set);
+    func.code.push(3);
+    func.op(OP.br);
+    func.code.push(0);
+    func.op(OP.end);
+    func.op(OP.end);
+    func.op(OP.local_get);
+    func.code.push(2);
+  });
+
+  // cons_new(car, cdr): a cell of two values.
+  add([F64, F64], I32, [I32], (func) => {
+    func.i32(16);
+    func.call(helperIndex('alloc'));
+    func.op(OP.local_set);
+    func.code.push(2);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.f64_store);
+    func.code.push(0, 0);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.f64_store);
+    func.code.push(0, 8);
+    func.op(OP.local_get);
+    func.code.push(2);
+  });
+
+  // string_length(ptr): the code points, so a non-ASCII character is one.
+  add([I32], I32, [I32, I32, I32], (func) => {
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.i32_load);
+    func.code.push(0, 0);
+    func.op(OP.local_set);
+    func.code.push(1);
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.i32_ge_u);
+    func.op(OP.br_if);
+    func.code.push(1);
+    // a byte that is not a continuation byte starts a character
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.i32(4);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.i32_add);
+    func.op(OP.i32_load8_u);
+    func.code.push(0, 0);
+    func.i32(0xc0);
+    func.op(OP.i32_and);
+    func.i32(0x80);
+    func.op(OP.i32_ne);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.op(OP.local_set);
+    func.code.push(3);
+    func.op(OP.end);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.op(OP.local_set);
+    func.code.push(2);
+    func.op(OP.br);
+    func.code.push(0);
+    func.op(OP.end);
+    func.op(OP.end);
+    func.op(OP.local_get);
+    func.code.push(3);
+  });
+
+  // string_eq(a, b): one when the bytes are the same.
+  add([I32, I32], I32, [I32, I32], (func) => {
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.i32_load);
+    func.code.push(0, 0);
+    func.op(OP.local_set);
+    func.code.push(2);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.i32_load);
+    func.code.push(0, 0);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.i32_ne);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.i32(0);
+    func.op(OP.return);
+    func.op(OP.end);
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.i32_ge_u);
+    func.op(OP.br_if);
+    func.code.push(1);
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.i32(4);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.op(OP.i32_add);
+    func.op(OP.i32_load8_u);
+    func.code.push(0, 0);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.i32(4);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.op(OP.i32_add);
+    func.op(OP.i32_load8_u);
+    func.code.push(0, 0);
+    func.op(OP.i32_ne);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.i32(0);
+    func.op(OP.return);
+    func.op(OP.end);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.op(OP.local_set);
+    func.code.push(3);
+    func.op(OP.br);
+    func.code.push(0);
+    func.op(OP.end);
+    func.op(OP.end);
+    func.i32(1);
+  });
+
+  // string_sub(ptr, start, end): the characters from `start` up to `end`.
+  add([I32, I32, I32], I32, [I32, I32, I32, I32, I32], (func) => {
+    // len = load(ptr)
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.i32_load);
+    func.code.push(0, 0);
+    func.op(OP.local_set);
+    func.code.push(3);
+    // walk the characters, recording where the range starts and ends
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(4);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.op(OP.i32_ge_u);
+    func.op(OP.br_if);
+    func.code.push(1);
+    // if count == start: startByte = i
+    func.op(OP.local_get);
+    func.code.push(5);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.i32_eq);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(4);
+    func.op(OP.local_set);
+    func.code.push(6);
+    func.op(OP.end);
+    // if count == end: endByte = i
+    func.op(OP.local_get);
+    func.code.push(5);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.i32_eq);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(4);
+    func.op(OP.local_set);
+    func.code.push(7);
+    func.op(OP.end);
+    // i += 1, then skip the continuation bytes
+    func.op(OP.local_get);
+    func.code.push(4);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.op(OP.local_set);
+    func.code.push(4);
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(4);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.op(OP.i32_ge_u);
+    func.op(OP.br_if);
+    func.code.push(1);
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.i32(4);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(4);
+    func.op(OP.i32_add);
+    func.op(OP.i32_load8_u);
+    func.code.push(0, 0);
+    func.i32(0xc0);
+    func.op(OP.i32_and);
+    func.i32(0x80);
+    func.op(OP.i32_ne);
+    func.op(OP.br_if);
+    func.code.push(1);
+    func.op(OP.local_get);
+    func.code.push(4);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.op(OP.local_set);
+    func.code.push(4);
+    func.op(OP.br);
+    func.code.push(0);
+    func.op(OP.end);
+    func.op(OP.end);
+    // count += 1
+    func.op(OP.local_get);
+    func.code.push(5);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.op(OP.local_set);
+    func.code.push(5);
+    func.op(OP.br);
+    func.code.push(0);
+    func.op(OP.end);
+    func.op(OP.end);
+    // an end at the string's end is its length
+    func.op(OP.local_get);
+    func.code.push(5);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.i32_eq);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.op(OP.local_set);
+    func.code.push(7);
+    func.op(OP.end);
+    // string_new(ptr + 4 + startByte, endByte - startByte)
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.i32(4);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(6);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(7);
+    func.op(OP.local_get);
+    func.code.push(6);
+    func.op(OP.i32_sub);
+    func.call(helperIndex('stringNew'));
+  });
+
+  // string_concat(a, b): a new block holding both.
+  add([I32, I32], I32, [I32, I32, I32, I32], (func) => {
+    // la = load(a), lb = load(b)
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.i32_load);
+    func.code.push(0, 0);
+    func.op(OP.local_set);
+    func.code.push(2);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.i32_load);
+    func.code.push(0, 0);
+    func.op(OP.local_set);
+    func.code.push(3);
+    // ptr = alloc(la + lb + 4)
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.op(OP.i32_add);
+    func.i32(4);
+    func.op(OP.i32_add);
+    func.call(helperIndex('alloc'));
+    func.op(OP.local_set);
+    func.code.push(4);
+    // store la + lb
+    func.op(OP.local_get);
+    func.code.push(4);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.op(OP.i32_add);
+    func.op(OP.i32_store);
+    func.code.push(0, 0);
+    // copy a
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(5);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.i32_ge_u);
+    func.op(OP.br_if);
+    func.code.push(1);
+    func.op(OP.local_get);
+    func.code.push(4);
+    func.i32(4);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(5);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.i32(4);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(5);
+    func.op(OP.i32_add);
+    func.op(OP.i32_load8_u);
+    func.code.push(0, 0);
+    func.op(OP.i32_store8);
+    func.code.push(0, 0);
+    func.op(OP.local_get);
+    func.code.push(5);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.op(OP.local_set);
+    func.code.push(5);
+    func.op(OP.br);
+    func.code.push(0);
+    func.op(OP.end);
+    func.op(OP.end);
+    // copy b, after a
+    func.i32(0);
+    func.op(OP.local_set);
+    func.code.push(5);
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(5);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.op(OP.i32_ge_u);
+    func.op(OP.br_if);
+    func.code.push(1);
+    func.op(OP.local_get);
+    func.code.push(4);
+    func.i32(4);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(5);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.i32(4);
+    func.op(OP.i32_add);
+    func.op(OP.local_get);
+    func.code.push(5);
+    func.op(OP.i32_add);
+    func.op(OP.i32_load8_u);
+    func.code.push(0, 0);
+    func.op(OP.i32_store8);
+    func.code.push(0, 0);
+    func.op(OP.local_get);
+    func.code.push(5);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.op(OP.local_set);
+    func.code.push(5);
+    func.op(OP.br);
+    func.code.push(0);
+    func.op(OP.end);
+    func.op(OP.end);
+    func.op(OP.local_get);
+    func.code.push(4);
+  });
+
+  // list_length(value): how many cells the list has.
+  add([F64], I32, [I32, F64], (func) => {
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.local_set);
+    func.code.push(2);
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.i64_reinterpret_f64);
+    func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
+    func.op(OP.i64_eq);
+    func.op(OP.br_if);
+    func.code.push(1);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.op(OP.local_set);
+    func.code.push(1);
+    func.op(OP.local_get);
+    func.code.push(2);
+    untagPointer(func);
+    func.i32(8);
+    func.op(OP.i32_add);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.op(OP.local_set);
+    func.code.push(2);
+    func.op(OP.br);
+    func.code.push(0);
+    func.op(OP.end);
+    func.op(OP.end);
+    func.op(OP.local_get);
+    func.code.push(1);
+  });
+
+  // list_append(a, b): a copy of `a` whose last cell points at `b`.
+  add([F64, F64], F64, [F64, F64, F64, F64], (func) => {
+    // an empty first list is the second one
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.i64_reinterpret_f64);
+    func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
+    func.op(OP.i64_eq);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.return);
+    func.op(OP.end);
+    // head = cons(car(a), empty); tail = head
+    func.op(OP.local_get);
+    func.code.push(0);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.bits(EMPTY_BITS);
+    func.call(helperIndex('consNew'));
+    tagPointer(func, CONS_TAG);
+    func.op(OP.local_tee);
+    func.code.push(2);
+    func.op(OP.local_set);
+    func.code.push(3);
+    // cell = cdr(a)
+    func.op(OP.local_get);
+    func.code.push(0);
+    untagPointer(func);
+    func.i32(8);
+    func.op(OP.i32_add);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.op(OP.local_set);
+    func.code.push(4);
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(4);
+    func.op(OP.i64_reinterpret_f64);
+    func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
+    func.op(OP.i64_eq);
+    func.op(OP.br_if);
+    func.code.push(1);
+    // next = cons(car(cell), empty)
+    func.op(OP.local_get);
+    func.code.push(4);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.bits(EMPTY_BITS);
+    func.call(helperIndex('consNew'));
+    tagPointer(func, CONS_TAG);
+    func.op(OP.local_set);
+    func.code.push(5);
+    // tail.cdr = next
+    func.op(OP.local_get);
+    func.code.push(3);
+    untagPointer(func);
+    func.op(OP.local_get);
+    func.code.push(5);
+    func.op(OP.f64_store);
+    func.code.push(0, 8);
+    // tail = next
+    func.op(OP.local_get);
+    func.code.push(5);
+    func.op(OP.local_set);
+    func.code.push(3);
+    // cell = cdr(cell)
+    func.op(OP.local_get);
+    func.code.push(4);
+    untagPointer(func);
+    func.i32(8);
+    func.op(OP.i32_add);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.op(OP.local_set);
+    func.code.push(4);
+    func.op(OP.br);
+    func.code.push(0);
+    func.op(OP.end);
+    func.op(OP.end);
+    // tail.cdr = b
+    func.op(OP.local_get);
+    func.code.push(3);
+    untagPointer(func);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.f64_store);
+    func.code.push(0, 8);
+    func.op(OP.local_get);
+    func.code.push(2);
+  });
+
+  // list_reverse(value): the same cells in the other order.
+  add([F64], F64, [F64, F64], (func) => {
+    func.bits(EMPTY_BITS);
+    func.op(OP.local_set);
+    func.code.push(1);
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.local_set);
+    func.code.push(2);
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(2);
+    func.op(OP.i64_reinterpret_f64);
+    func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
+    func.op(OP.i64_eq);
+    func.op(OP.br_if);
+    func.code.push(1);
+    // out = cons(car(cell), out)
+    func.op(OP.local_get);
+    func.code.push(2);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.call(helperIndex('consNew'));
+    tagPointer(func, CONS_TAG);
+    func.op(OP.local_set);
+    func.code.push(1);
+    // cell = cdr(cell)
+    func.op(OP.local_get);
+    func.code.push(2);
+    untagPointer(func);
+    func.i32(8);
+    func.op(OP.i32_add);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.op(OP.local_set);
+    func.code.push(2);
+    func.op(OP.br);
+    func.code.push(0);
+    func.op(OP.end);
+    func.op(OP.end);
+    func.op(OP.local_get);
+    func.code.push(1);
+  });
+
+  // list_ref(value, n): the nth value.
+  add([F64, I32], F64, [F64, I32], (func) => {
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.local_set);
+    func.code.push(2);
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.i32_ge_u);
+    func.op(OP.br_if);
+    func.code.push(1);
+    func.op(OP.local_get);
+    func.code.push(2);
+    untagPointer(func);
+    func.i32(8);
+    func.op(OP.i32_add);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.op(OP.local_set);
+    func.code.push(2);
+    func.op(OP.local_get);
+    func.code.push(3);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.op(OP.local_set);
+    func.code.push(3);
+    func.op(OP.br);
+    func.code.push(0);
+    func.op(OP.end);
+    func.op(OP.end);
+    func.op(OP.local_get);
+    func.code.push(2);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+  });
+
+  // list_is(value): one for a proper list, zero for anything else.
+  add([F64], I32, [F64], (func) => {
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.local_set);
+    func.code.push(1);
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.i64_reinterpret_f64);
+    func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
+    func.op(OP.i64_eq);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.i32(1);
+    func.op(OP.return);
+    func.op(OP.end);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.i64_reinterpret_f64);
+    func.code.push(OP.i64_const, ...sleb(TAG_MASK));
+    func.op(OP.i64_and);
+    func.code.push(OP.i64_const, ...sleb(CONS_TAG));
+    func.op(OP.i64_eq);
+    func.op(OP.i32_eqz);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.i32(0);
+    func.op(OP.return);
+    func.op(OP.end);
+    func.op(OP.local_get);
+    func.code.push(1);
+    untagPointer(func);
+    func.i32(8);
+    func.op(OP.i32_add);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.op(OP.local_set);
+    func.code.push(1);
+    func.op(OP.br);
+    func.code.push(0);
+    func.op(OP.end);
+    func.op(OP.end);
+    func.i32(0);
+  });
+
+  return helpers;
+}
+
 /* ------------------------------------------------------------- the forms */
 
 /**
@@ -465,8 +1499,13 @@ function emitTruth(func) {
  * @returns {void}
  */
 function emitBoolean(func) {
+  // The flag is on the stack, and `select` wants it last: keep it in a local
+  // while the two values go on.
+  const flag = func.temp(I32);
+  func.set(flag);
   func.bits(TRUE_BITS);
   func.bits(FALSE_BITS);
+  func.get(flag);
   func.op(OP.select);
 }
 
@@ -512,6 +1551,11 @@ function emitExpr(func, value) {
   }
   if (value === false) {
     func.bits(FALSE_BITS);
+    return;
+  }
+  if (typeof value === 'string') {
+    // A literal is a block in the data segment, so it costs no allocation.
+    func.bits(STRING_TAG | BigInt(literalAddress(value)));
     return;
   }
   if (value instanceof LSymbol) {
@@ -1010,12 +2054,24 @@ function guardEmitter(when) {
  * @returns {void}
  */
 function emitQuote(func, args) {
-  const value = at(args, 0);
-  if (Array.isArray(value) && value.length === 0) {
-    func.bits(EMPTY_BITS);
+  emitQuoted(func, at(args, 0));
+}
+
+/**
+ * A quoted value: a list is built cell by cell, and a literal is its own value.
+ * A symbol has no value here, so it is refused by name.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue} value the quoted form
+ * @returns {void}
+ * @throws {LispError} when the form holds a symbol or a character
+ */
+function emitQuoted(func, value) {
+  if (Array.isArray(value)) {
+    emitConsChain(func, value, emitQuoted);
     return;
   }
-  if (typeof value !== 'number' && typeof value !== 'boolean') refuse(`quote of ${repr(value)}`);
+  if (value instanceof LSymbol) refuse(`quote of the symbol ${value.name}`);
   emitExpr(func, value);
 }
 
@@ -1353,6 +2409,320 @@ PRIMITIVES.set('>', comparison(OP.f64_gt));
 PRIMITIVES.set('<=', comparison(OP.f64_le));
 PRIMITIVES.set('>=', comparison(OP.f64_ge));
 
+/* ------------------------------------------------------ strings and lists */
+
+/**
+ * `(string-length s)`: the code points, as the evaluator counts them, so a
+ * non-ASCII character is one and not its bytes.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitStringLength(func, args) {
+  if (args.length !== 1) throw new LispError('compile: string-length: expected one argument');
+  emitExpr(func, at(args, 0));
+  untagPointer(func);
+  func.call(helperIndex('stringLength'));
+  func.op(OP.f64_convert_i32_s);
+}
+
+/**
+ * `(string-append a b ...)`: a new string holding each argument's bytes.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitStringAppend(func, args) {
+  if (args.length === 0) {
+    func.bits(STRING_TAG | BigInt(literalAddress('')));
+    return;
+  }
+  /** @type {number[]} */
+  const temps = [];
+  for (const arg of args) {
+    emitExpr(func, arg);
+    const temp = func.temp();
+    func.set(temp);
+    temps.push(temp);
+  }
+  const first = temps[0];
+  if (first === undefined) throw new LispError('compile: string-append: expected an argument');
+  func.get(first);
+  untagPointer(func);
+  for (const temp of temps.slice(1)) {
+    func.get(temp);
+    untagPointer(func);
+    func.call(helperIndex('stringConcat'));
+  }
+  tagPointer(func, STRING_TAG);
+}
+
+/**
+ * `(substring s start end?)`: the characters from `start` up to `end`.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitSubstring(func, args) {
+  if (args.length < 2 || args.length > 3) {
+    throw new LispError('compile: substring: expected two or three arguments');
+  }
+  emitExpr(func, at(args, 0));
+  const text = func.temp();
+  func.set(text);
+  func.get(text);
+  untagPointer(func);
+  emitExpr(func, at(args, 1));
+  func.op(OP.i32_trunc_f64_s);
+  if (args.length === 3) {
+    emitExpr(func, at(args, 2));
+    func.op(OP.i32_trunc_f64_s);
+  } else {
+    func.get(text);
+    untagPointer(func);
+    func.call(helperIndex('stringLength'));
+  }
+  func.call(helperIndex('stringSub'));
+  tagPointer(func, STRING_TAG);
+}
+
+/**
+ * `(string=? a b)`: one when the two strings hold the same bytes.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitStringEq(func, args) {
+  if (args.length !== 2) throw new LispError('compile: string=?: expected two arguments');
+  emitExpr(func, at(args, 0));
+  untagPointer(func);
+  emitExpr(func, at(args, 1));
+  untagPointer(func);
+  func.call(helperIndex('stringEq'));
+  emitBoolean(func);
+}
+
+/**
+ * `(string? x)`: whether the value carries the string tag.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitStringP(func, args) {
+  if (args.length !== 1) throw new LispError('compile: string?: expected one argument');
+  emitExpr(func, at(args, 0));
+  emitTagged(func, STRING_TAG);
+  emitBoolean(func);
+}
+
+/**
+ * `(cons a b)`: a new cell.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitCons(func, args) {
+  if (args.length !== 2) throw new LispError('compile: cons: expected two arguments');
+  emitExpr(func, at(args, 0));
+  emitExpr(func, at(args, 1));
+  func.call(helperIndex('consNew'));
+  tagPointer(func, CONS_TAG);
+}
+
+/**
+ * `(car p)`: the first value of a pair.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitCar(func, args) {
+  if (args.length !== 1) throw new LispError('compile: car: expected one argument');
+  emitExpr(func, at(args, 0));
+  untagPointer(func);
+  func.op(OP.f64_load);
+  func.code.push(0, 0);
+}
+
+/**
+ * `(cdr p)`: the rest of a pair.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitCdr(func, args) {
+  if (args.length !== 1) throw new LispError('compile: cdr: expected one argument');
+  emitExpr(func, at(args, 0));
+  untagPointer(func);
+  func.op(OP.f64_load);
+  func.code.push(0, 8);
+}
+
+/**
+ * `(list a b ...)`: a list of the arguments, built from the last one back.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitList(func, args) {
+  emitConsChain(func, args, emitExpr);
+}
+
+/**
+ * Build a list from its items, last first, with `emitItem` leaving each one on
+ * the stack.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} items the items, in list order
+ * @param {(func: Func, item: LispValue) => void} emitItem how to leave one item
+ * @returns {void}
+ */
+function emitConsChain(func, items, emitItem) {
+  const acc = func.temp();
+  func.bits(EMPTY_BITS);
+  func.set(acc);
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (item === undefined) continue;
+    emitItem(func, item);
+    func.get(acc);
+    func.call(helperIndex('consNew'));
+    tagPointer(func, CONS_TAG);
+    func.set(acc);
+  }
+  func.get(acc);
+}
+
+/**
+ * `(null? x)`: whether the value is the empty list.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitNullP(func, args) {
+  if (args.length !== 1) throw new LispError('compile: null?: expected one argument');
+  emitExpr(func, at(args, 0));
+  func.op(OP.i64_reinterpret_f64);
+  func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
+  func.op(OP.i64_eq);
+  emitBoolean(func);
+}
+
+/**
+ * `(pair? x)`: whether the value carries the pair tag.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitPairP(func, args) {
+  if (args.length !== 1) throw new LispError('compile: pair?: expected one argument');
+  emitExpr(func, at(args, 0));
+  emitTagged(func, CONS_TAG);
+  emitBoolean(func);
+}
+
+/**
+ * `(list? x)`: whether the value is a proper list.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitListP(func, args) {
+  if (args.length !== 1) throw new LispError('compile: list?: expected one argument');
+  emitExpr(func, at(args, 0));
+  func.call(helperIndex('listIs'));
+  emitBoolean(func);
+}
+
+/**
+ * `(length l)`: how many cells the list has.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitLength(func, args) {
+  if (args.length !== 1) throw new LispError('compile: length: expected one argument');
+  emitExpr(func, at(args, 0));
+  func.call(helperIndex('listLength'));
+  func.op(OP.f64_convert_i32_s);
+}
+
+/**
+ * `(append a b ...)`: the lists joined, copying all but the last.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitAppend(func, args) {
+  if (args.length === 0) {
+    func.bits(EMPTY_BITS);
+    return;
+  }
+  emitExpr(func, at(args, 0));
+  for (const arg of args.slice(1)) {
+    emitExpr(func, arg);
+    func.call(helperIndex('listAppend'));
+  }
+}
+
+/**
+ * `(reverse l)`: the same values in the other order.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitReverse(func, args) {
+  if (args.length !== 1) throw new LispError('compile: reverse: expected one argument');
+  emitExpr(func, at(args, 0));
+  func.call(helperIndex('listReverse'));
+}
+
+/**
+ * `(list-ref l n)`: the nth value of a list.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitListRef(func, args) {
+  if (args.length !== 2) throw new LispError('compile: list-ref: expected two arguments');
+  emitExpr(func, at(args, 0));
+  emitExpr(func, at(args, 1));
+  func.op(OP.i32_trunc_f64_s);
+  func.call(helperIndex('listRef'));
+}
+
+PRIMITIVES.set('string-length', emitStringLength);
+PRIMITIVES.set('string-append', emitStringAppend);
+PRIMITIVES.set('substring', emitSubstring);
+PRIMITIVES.set('string=?', emitStringEq);
+PRIMITIVES.set('string?', emitStringP);
+PRIMITIVES.set('cons', emitCons);
+PRIMITIVES.set('car', emitCar);
+PRIMITIVES.set('cdr', emitCdr);
+PRIMITIVES.set('list', emitList);
+PRIMITIVES.set('null?', emitNullP);
+PRIMITIVES.set('pair?', emitPairP);
+PRIMITIVES.set('list?', emitListP);
+PRIMITIVES.set('length', emitLength);
+PRIMITIVES.set('append', emitAppend);
+PRIMITIVES.set('reverse', emitReverse);
+PRIMITIVES.set('list-ref', emitListRef);
+
 /** The name the module imports `syscall` under; it is the first function. */
 const SYSCALL_INDEX = 0;
 
@@ -1434,6 +2804,9 @@ function readDefinition(form) {
 export function compileProgram(source) {
   const forms = read(source);
   definitions = new Map();
+  pool = new Map();
+  poolBytes = [];
+  poolSize = 0;
 
   /** @type {{ name: string, params: string[], body: LispValue[] }[]} */
   const declared = [];
@@ -1454,6 +2827,11 @@ export function compileProgram(source) {
     }
     statements.push(form);
   }
+
+  // The helpers come after the program's functions, `run`, `run_bits` and
+  // `abi_version`, so a definition's index does not depend on them.
+  helperBase = declared.length + 4;
+  const helpers = buildHelpers();
 
   /** @type {Func[]} */
   const functions = [];
@@ -1506,6 +2884,9 @@ export function compileProgram(source) {
     const params = declaration.params.map(() => F64);
     return signature(params, [F64]);
   });
+  // The helpers' signatures join the type section, so they are registered
+  // before it is encoded.
+  const helperTypes = helpers.map((helper) => signature(helper.params, [helper.result]));
 
   const runIndex = functions.length;
   // `run_bits` answers the same value as its 64 bits, so a host reads a NaN
@@ -1529,7 +2910,7 @@ export function compileProgram(source) {
 
   const importSection = vector([[...name('env'), ...name('syscall'), 0x00, ...uleb(syscallType)]]);
 
-  const declaredTypes = [...functionTypes, runType, i64Type, abiType];
+  const declaredTypes = [...functionTypes, runType, i64Type, abiType, ...helperTypes];
   const funcs = vector(
     declaredTypes.map((index) => {
       if (index === undefined) throw new LispError('compile: a signature went missing');
@@ -1537,7 +2918,22 @@ export function compileProgram(source) {
     }),
   );
 
-  const memorySection = vector([[0x00, ...uleb(1)]]);
+  // The data segment holds the string literals, so the memory must be big
+  // enough for them before the heap starts after them.
+  const pages = Math.max(1, Math.ceil(poolSize / 65536));
+  const memorySection = vector([[0x00, ...uleb(pages)]]);
+
+  const globalSection = vector([[I32, 0x01, OP.i32_const, ...sleb(BigInt(poolSize)), OP.end]]);
+
+  const data = new Uint8Array(poolSize);
+  let written = 0;
+  for (const block of poolBytes) {
+    data.set(block, written);
+    written += block.length;
+  }
+  const dataSection = vector([
+    [0x00, OP.i32_const, ...sleb(0n), OP.end, ...uleb(data.length), ...data],
+  ]);
   const exportSection = vector([
     [...name('memory'), 0x02, ...uleb(0)],
     [...name('run'), 0x00, ...uleb(runIndex)],
@@ -1549,12 +2945,20 @@ export function compileProgram(source) {
    * One function's code entry: its body's length, its locals, its instructions.
    *
    * @param {number[]} code the instructions
-   * @param {number} locals how many `f64` locals it declares
+   * @param {number[]} localTypes the types of the locals it declares
    * @returns {number[]} the entry
    */
-  const entry = (code, locals) => {
+  const entry = (code, localTypes) => {
+    /** @type {{ type: number, count: number }[]} */
+    const groups = [];
+    for (const type of localTypes) {
+      const last = groups[groups.length - 1];
+      if (last && last.type === type) last.count += 1;
+      else groups.push({ type, count: 1 });
+    }
     const body = [
-      ...(locals === 0 ? uleb(0) : [1, ...uleb(locals), F64]),
+      ...uleb(groups.length),
+      ...groups.flatMap((group) => [...uleb(group.count), group.type]),
       ...code,
       OP.end,
     ];
@@ -1562,8 +2966,9 @@ export function compileProgram(source) {
   };
 
   const codeEntries = [
-    ...functions.map((func) => entry(func.code, func.locals)),
-    entry([OP.i32_const, ...sleb(BigInt(ABI_VERSION))], 0),
+    ...functions.map((func) => entry(func.code, func.localTypes)),
+    entry([OP.i32_const, ...sleb(BigInt(ABI_VERSION))], []),
+    ...helpers.map((helper) => entry(helper.func.code, helper.func.localTypes)),
   ];
 
   const bytes = new Uint8Array([
@@ -1573,8 +2978,10 @@ export function compileProgram(source) {
     ...section(2, importSection),
     ...section(3, funcs),
     ...section(5, memorySection),
+    ...section(6, globalSection),
     ...section(7, exportSection),
     ...section(10, vector(codeEntries)),
+    ...section(11, dataSection),
   ]);
 
   return { bytes, functions: declared.map((declaration) => declaration.name), abi: ABI_VERSION };

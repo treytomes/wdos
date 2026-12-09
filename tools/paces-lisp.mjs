@@ -2402,6 +2402,16 @@ await check('the prompt compiles a script and runs the module it wrote', async (
   await typeLine(repl, 'compile /home/clock.lisp /home/clock.wasm');
   await typeLine(repl, 'run /home/clock.wasm');
   assert.match(String(lastRow()), /^\d+$/u, 'a compiled program asks the host through syscall 2');
+
+  // A string and a list are pointers into the module's memory, so the host
+  // reads them with the memory the module exported.
+  await typeLine(
+    repl,
+    '(write (open "/home/list.lisp" 14) "(list 1 2 (string-append \\"a\\" \\"b\\"))")',
+  );
+  await typeLine(repl, 'compile /home/list.lisp /home/list.wasm');
+  await typeLine(repl, 'run /home/list.wasm');
+  assert.equal(lastRow(), '(1 2 "ab")', 'the host reads the list and the string out of the module memory');
 });
 
 await check('compile and run say what stopped them', async () => {

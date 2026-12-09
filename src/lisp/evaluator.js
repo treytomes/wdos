@@ -852,6 +852,7 @@ export function createBaseEnv() {
 
   // Strings and characters
   def('string-append', 0, Infinity, (args) => args.map((arg) => textOf(arg, 'string-append')).join(''));
+  def('string=?', 2, 2, (args) => textOf(args[0], 'string=?') === textOf(args[1], 'string=?'));
   def('string-length', 1, 1, (args) => [...textOf(args[0], 'string-length')].length);
   def('substring', 2, 3, (args) => {
     const chars = [...textOf(args[0], 'substring')];
