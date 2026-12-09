@@ -209,7 +209,7 @@ that runs anywhere: `rustc --test kernel/src/memory.rs` runs its unit tests. No 
 job does, because the build image has no Rust toolchain, which is also why the
 compiled module is committed.
 
-## The syscall ABI, version 7
+## The syscall ABI, version 8
 
 `host.syscall(number, first, second, third, fourth)` — integers in, integers out.
 A compiled kernel imports this one function, with its fourth argument the
@@ -233,6 +233,8 @@ capacity `scan` needs and 0 everywhere else.
 | 13 | `scan` | `handle`, `index`, `buffer`, `capacity` | name bytes, `0` at the end, or a negative status |
 | 14 | `unlink` | `path` | `0`, or a negative status |
 | 15 | `mkdir` | `path` | `0`, or a negative status |
+| 16 | `compile` | `source`, `length`, `buffer`, `capacity` | the module's byte count, or a negative status |
+| 17 | `run_module` | `buffer`, `length` | `0` once the answer is printed, or a negative status |
 
 - `write` reads `length` UTF-8 bytes from `address` and appends them to the
   console. The text layer folds anything outside its CP437 code page to `?` on its
@@ -280,6 +282,18 @@ capacity `scan` needs and 0 everywhere else.
   (missing NUL, empty path, a component over 255 bytes, bad flags), `-8` busy.
   `STATUS`, `OPEN` and `SEEK` live in `src/fs/status.js`. The one exception is a
   machine wired without a filesystem, which is a wiring bug and says so.
+- `compile` is where a program leaves the interpreter: the host reads the Lisp
+  text at `source`, compiles it with `src/lisp/compile.js`, and writes the
+  `wasm32` module at `buffer`. A program the compiler refuses is `-7` and a
+  module that does not fit `capacity` is `-5`, so the kernel learns why rather
+  than holding half a module. There is no toolchain behind the call.
+- `run_module` instantiates the module at `buffer` against the same host and
+  calls its `run_bits`; what it answers is printed at the console as `display`
+  would print it, and the call answers `0`. Bytes that are not a module, a module
+  without `run_bits`, and a module that traps are all `-7`: a syscall has one
+  integer to give, so a value never comes back through it. The compiled program's
+  own `syscall` import is this host's function, so a program it runs reaches the
+  console and the files by the same numbers the kernel does.
 - `-1` is pending, and the same call with the same arguments joins the request
   already in flight: the retry takes the answer when it arrives, so an `open`
   that had to wait hands its fd back on a later tick instead of opening the file
@@ -512,6 +526,26 @@ The value a program answers is also readable as its 64 bits, through `run_bits`.
 A host that decoded a NaN payload through a JavaScript number could see it
 canonicalised, so the checks read the bits and compare them with the value the
 evaluator answered for the same source.
+
+The prompt reaches it without a toolchain and without leaving the machine.
+`compile <script> <module>` reads the script into the staging area above the
+heap, asks the host to compile it, and writes the module to the second path,
+saying `compiled /home/twice.wasm: 137 bytes`; a script that is not there is
+`error: cannot compile /home/twice.lisp: -2` and a program the compiler refuses
+is `-7`. `run <module>` hands a module back to the host, which instantiates it,
+calls it, and prints the value at the caret — the answer is a number or a
+boolean, so it is `display`'s text and not the prompt's line. A file that is not
+a module answers `error: cannot run /home/twice.lisp: -7`, and the session
+carries on either way. Both words answer before the evaluator sees the line, as
+`save` and `restore` do, and neither takes a script over 8 KiB or a module over
+64 KiB: the staging area is above the heap's 16 MiB limit, so a compiled program
+can never land on the session it was compiled from. A path on a mount that
+answers later than one tick — `/home` on OPFS, in the page — answers `-1`, and
+the word adds `the mount has not answered at once; a prompt word cannot wait`.
+A prompt word has no replay to spend on a wait, exactly as `save` and `restore`
+at the prompt do; `/tmp` and `/` answer at once, so a script there compiles and
+runs in the page as it does in a pace. [TODO.md](TODO.md) carries the wait as
+the next piece.
 
 A form the compiler cannot take is refused with its own name rather than
 miscompiled: strings, characters, lists, `quote` of anything but a literal,

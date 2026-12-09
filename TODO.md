@@ -503,6 +503,25 @@ change.
       `tools/paces-lisp-compile.mjs` holds the module's surface, forty-seven
       programs compared with the evaluator value for value, and sixteen
       refusals.
+- [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
+      Lisp text in memory into a `wasm32` module in memory, and `run_module`
+      (`17`), which instantiates one against the same host, calls it and prints
+      what it answers. The prompt's two words are `compile <script> <module>`,
+      which says `compiled /home/twice.wasm: 137 bytes`, and `run <module>`,
+      which prints the value at the caret. Both answer before the evaluator sees
+      the line, as `save` and `restore` do. The script is read into the staging
+      area above the heap's limit, so a program over 8 KiB and a module over
+      64 KiB are refused (`-5`) rather than cut, and a script the compiler will
+      not take is `-7`. `tools/paces-lisp.mjs` types the two words       into the compiled prompt and reads the module's answer, the host call a compiled
+      program makes, and every refusal. A path on a mount that answers later than
+      a tick — `/home` on OPFS in the page — answers `-1`, and the word adds a
+      line that says a prompt word cannot wait, so a script in `/home` is not
+      compiled from the prompt yet; `/tmp` and `/` answer at once and work today.
+- [ ] Make a prompt word wait. `compile` and `run` read their file with the raw
+      syscalls, so a mount that answers later gives them `-1`; `save` and
+      `restore` have the same limit. The line replay the evaluator uses is the
+      shape to copy: keep the handle it reached, re-ask only the call that is
+      out, and say one line when the mount still has not answered.
 - [ ] Image persistence: snapshot and restore linear memory plus VFS state so the
       live Lisp environment travels as a portable image.
 - [x] The memory half of an image. The kernel writes the session's heap, and the

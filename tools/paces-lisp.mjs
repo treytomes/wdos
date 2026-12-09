@@ -2238,4 +2238,92 @@ await check('a session that grows its heap keeps the host views straight', async
   assert.ok(rowWith(repl.text, 'growth ok') >= 0, 'the bytes written after the growth came back');
 });
 
+/* ------------------------------------------------------ a compiled program */
+
+group('lisp compile / prompt');
+
+await check('the prompt compiles a script and runs the module it wrote', async () => {
+  const repl = makeRepl();
+  const lastRow = () =>
+    readRows(repl.text)
+      .filter((row) => row !== '' && row !== PROMPT)
+      .at(-1);
+
+  await typeLine(
+    repl,
+    '(write (open "/home/twice.lisp" 14) "(define (twice n) (* n 2)) (twice 21)")',
+  );
+  assert.ok(readRows(repl.text).some((row) => /^\d+$/u.test(row)), 'the script is written');
+
+  await typeLine(repl, 'compile /home/twice.lisp /home/twice.wasm');
+  const compiled = rowsWith(repl.text, 'compiled /home/twice.wasm: ').at(-1) ?? -1;
+  assert.ok(compiled >= 0, 'the prompt says the module was written');
+  assert.match(
+    readRow(repl.text, compiled),
+    /^compiled \/home\/twice\.wasm: \d+ bytes$/u,
+    'and how many bytes it is',
+  );
+
+  await typeLine(repl, 'run /home/twice.wasm');
+  assert.equal(lastRow(), '42', 'the module answers what the interpreter answers');
+
+  await typeLine(repl, '(load "/home/twice.lisp")');
+  await typeLine(repl, '(twice 21)');
+  assert.equal(lastRow(), '42', 'and the interpreter answers the same from the same script');
+
+  // The compiled program's own syscall reaches the host that is running it, so
+  // the two boundaries are the same boundary.
+  await typeLine(repl, '(write (open "/home/clock.lisp" 14) "(+ 1 (time-ms))")');
+  await typeLine(repl, 'compile /home/clock.lisp /home/clock.wasm');
+  await typeLine(repl, 'run /home/clock.wasm');
+  assert.match(String(lastRow()), /^\d+$/u, 'a compiled program asks the host through syscall 2');
+});
+
+await check('compile and run say what stopped them', async () => {
+  const repl = makeRepl();
+  const lastRow = () =>
+    readRows(repl.text)
+      .filter((row) => row !== '' && row !== PROMPT)
+      .at(-1);
+
+  await typeLine(repl, 'compile /home/missing.lisp /home/x.wasm');
+  assert.equal(lastRow(), 'error: cannot compile /home/missing.lisp: -2', 'a missing script is a status');
+
+  await typeLine(repl, '(write (open "/home/bad.lisp" 14) "(display 1)")');
+  await typeLine(repl, 'compile /home/bad.lisp /home/x.wasm');
+  assert.equal(
+    lastRow(),
+    'error: cannot compile /home/bad.lisp: -7',
+    'a form the compiler refuses is one line, not a module',
+  );
+
+  await typeLine(repl, 'run /home/bad.lisp');
+  assert.equal(lastRow(), 'error: cannot run /home/bad.lisp: -7', 'a file that is not a module is refused');
+
+  await typeLine(repl, 'compile /home/bad.lisp');
+  assert.equal(lastRow(), 'error: compile needs a script and a module path', 'one path is not enough');
+
+  await typeLine(repl, '(+ 1 2)');
+  assert.equal(lastRow(), '3', 'and the session carries on');
+});
+
+await check('a script on a mount that answers late says so, not a bare -1', async () => {
+  const root = store();
+  addFile(root, 's.lisp').data = new TextEncoder().encode('(+ 20 22)');
+  const repl = makeRepl(createRoot({ seed: false, home: new OpfsProvider({ root }), sink: () => 0 }));
+
+  await typeLine(repl, 'compile /home/s.lisp /home/s.wasm');
+  const line = rowsWith(repl.text, 'error:').at(-1) ?? -1;
+  assert.ok(line >= 0, 'the word says what stopped it');
+  assert.equal(readRow(repl.text, line), 'error: cannot compile /home/s.lisp: -1', 'with the status the mount answered');
+  assert.equal(
+    readRow(repl.text, line + 1),
+    'the mount has not answered at once; a prompt word cannot wait',
+    'and a line that says why, because a prompt word has no tick to wait on',
+  );
+
+  await typeLine(repl, '(+ 1 2)');
+  assert.equal(readRows(repl.text).filter((row) => row === '3').length, 1, 'and the session carries on');
+});
+
 report();

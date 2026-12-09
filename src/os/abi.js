@@ -9,7 +9,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 7;
+export const ABI_VERSION = 8;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -52,6 +52,17 @@ export const INITIAL_PAGES = 16;
  *   the scripts it carries back where they came from, and a tree that never had
  *   `/etc` needs it made before `/etc/init.lisp` can be written.
  *
+ * Version 8 added the two calls a compiled program needs:
+ *
+ * - `compile(source, length, buffer, capacity)` compile the Lisp text at
+ *   `source` into a `wasm32` module, written at `buffer`; the module's byte
+ *   count, `STATUS.noSpace` when it will not fit, or `STATUS.invalid` when the
+ *   compiler refuses the program.
+ * - `run_module(buffer, length)` the module there is instantiated against this
+ *   same host and its `run` is called; what it answers is printed at the console
+ *   and the call answers `STATUS.ok`, or `STATUS.invalid` for bytes that are not
+ *   a module this host can run.
+ *
  * `write` is 1 for the console and 11 for a handle, so the constant here is
  * `write_file`: the two calls mean different things and a kernel that mixed them
  * up would print a file's bytes at the prompt. The file calls answer the status
@@ -75,6 +86,8 @@ export const SYSCALL = Object.freeze({
   scan: 13,
   unlink: 14,
   mkdir: 15,
+  compile: 16,
+  run_module: 17,
 });
 
 /**

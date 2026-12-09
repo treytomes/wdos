@@ -683,6 +683,26 @@ the arithmetic and every special form against the evaluator, two recursions, a
 syscall's round trip, forty-seven programs compared value for value, and sixteen
 refusals checked by their words.
 
+A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
+`run_module` (`17`), and the prompt adds the two words that use them:
+`compile <script> <module>` reads the script into the staging area above the
+heap, has the host compile it, and writes the module to the second path, saying
+`compiled /home/twice.wasm: 137 bytes`. `run <module>` hands the module back to
+the host, which instantiates it against the same machine, calls it, and prints
+the answer at the caret — `42`, or `#t`, as `display` prints it. A missing script
+is `error: cannot compile /home/twice.lisp: -2`, a program the compiler refuses
+is `-7`, a file that is not a module is `error: cannot run …: -7`, and the
+session carries on either way. A script over 8 KiB or a module over 64 KiB is
+`-5`, never a cut one.
+
+`tools/paces-lisp.mjs` types both words into the compiled prompt and reads the
+rows: the module's answer matching the interpreter's, a compiled program's own
+`(time-ms)` reaching the host, and every refusal line. It also mounts the page's
+OPFS store at `/home` and reads the one line a prompt word gives a mount that
+answers later than a tick: `error: cannot compile /home/s.lisp: -1`, then `the
+mount has not answered at once; a prompt word cannot wait`. A path in `/tmp` or
+`/` answers at once, so that is where a prompt compiles and runs today.
+
 ## The site and the installed app
 
 The console is published: `.github/workflows/ci.yml` verifies the atlas against

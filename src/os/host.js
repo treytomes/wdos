@@ -9,6 +9,8 @@
  */
 
 import { OPEN, STATUS } from '../fs/status.js';
+import { compileProgram, valueOfBits } from '../lisp/compile.js';
+import { LispError, displayText } from '../lisp/values.js';
 import { READ_LINE, SYSCALL } from './abi.js';
 
 /**
@@ -217,6 +219,10 @@ export class Host {
         return this._unlink(first);
       case SYSCALL.mkdir:
         return this._mkdir(first);
+      case SYSCALL.compile:
+        return this._compile(first, second, third, fourth);
+      case SYSCALL.run_module:
+        return this._runModule(first, second);
       default:
         throw new RangeError(`unknown syscall ${number}`);
     }
@@ -551,6 +557,103 @@ export class Host {
     return this._join(`${String(SYSCALL.mkdir)}:${found.path}`, () =>
       this._requireVfs('mkdir').mkdir(found.path),
     );
+  }
+
+  /**
+   * `compile`: turn Lisp text in the kernel's memory into a `wasm32` module, in
+   * the kernel's memory.
+   *
+   * The compiler is this project's own (`src/lisp/compile.js`), so a machine
+   * compiles a script without a toolchain and without leaving the ABI: the text
+   * arrives at an address and the module leaves at one.
+   *
+   * @param {number} source byte offset of the Lisp text, UTF-8
+   * @param {number} length how many bytes of it
+   * @param {number} buffer byte offset to write the module at
+   * @param {number} capacity how many bytes fit there
+   * @returns {number} the module's byte count, {@link STATUS.noSpace} when it does
+   *   not fit, or {@link STATUS.invalid} when the compiler refuses the program
+   */
+  _compile(source, length, buffer, capacity) {
+    const size = Math.trunc(length);
+    const room = Math.trunc(capacity);
+    if (!Number.isFinite(size) || size < 0 || !Number.isFinite(room) || room < 0) {
+      return STATUS.invalid;
+    }
+
+    /** @type {Uint8Array<ArrayBuffer>} */
+    let module;
+    try {
+      module = compileProgram(this._memory.readString(source, size)).bytes;
+    } catch (error) {
+      // A form the compiler cannot take is a program that will not compile, not a
+      // host failure: the machine learns the status and the session carries on.
+      if (error instanceof LispError) return STATUS.invalid;
+      throw error;
+    }
+
+    if (module.length > room) return STATUS.noSpace;
+    this._memory.writeBytes(buffer, module);
+    return module.length;
+  }
+
+  /**
+   * `run_module`: instantiate a module from the kernel's memory against this
+   * host, run it, and print what it answers.
+   *
+   * The module imports `env.syscall`, and the function it gets is this host's
+   * own, so a compiled program reaches the console and the filesystem by the same
+   * numbers the kernel does. Its answer is printed at the caret as `display`
+   * would print it, and the call answers a status rather than a value: a syscall
+   * has one integer to give.
+   *
+   * @param {number} pointer byte offset of the module
+   * @param {number} length how many bytes it is
+   * @returns {number} {@link STATUS.ok} once the answer is printed, or
+   *   {@link STATUS.invalid} for bytes this host cannot run
+   */
+  _runModule(pointer, length) {
+    const size = Math.trunc(length);
+    if (!Number.isFinite(size) || size < 0) return STATUS.invalid;
+
+    /** @type {WebAssembly.Instance} */
+    let instance;
+    try {
+      const module = new WebAssembly.Module(new Uint8Array(this._memory.readBytes(pointer, size)));
+      instance = new WebAssembly.Instance(module, {
+        env: {
+          /**
+           * The kernel's boundary again, one level down: a compiled program's
+           * calls land on the host that is running it.
+           *
+           * @param {number} number the syscall number
+           * @param {number} first the first argument
+           * @param {number} second the second
+           * @param {number} third the third
+           * @param {number} fourth the fourth
+           * @returns {number} the call's result
+           */
+          syscall: (number, first, second, third, fourth) =>
+            this.syscall(number, first, second, third, fourth),
+        },
+      });
+    } catch {
+      return STATUS.invalid;
+    }
+
+    const run = /** @type {(() => bigint) | undefined} */ (instance.exports.run_bits);
+    if (typeof run !== 'function') return STATUS.invalid;
+
+    let bits;
+    try {
+      bits = run();
+    } catch {
+      // A module that traps is a program that failed, not a host that broke.
+      return STATUS.invalid;
+    }
+
+    this._terminal.print(`${displayText(valueOfBits(bits))}\n`);
+    return STATUS.ok;
   }
 
   /**

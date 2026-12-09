@@ -41,9 +41,11 @@ use memory::{Heap, ATTRS, CHARS, HEAP_BASE, HEAP_LIMIT, MAP_BASE, PAGE, PLANE_CE
 /// Version 5 added the filesystem calls, version 6 the one that removes a
 /// directory entry, and version 7 the one that makes one — which a restore needs,
 /// because a tree that never had `/etc` must have it made before a script can go
-/// back there. This kernel imports `syscall` with four arguments so it can make
-/// every one of them.
-const ABI_VERSION: i32 = 7;
+/// back there. Version 8 added the two calls a compiled program needs: `compile`
+/// turns Lisp text into a `wasm32` module, and `run_module` runs one through the
+/// host. This kernel imports `syscall` with four arguments so it can make every
+/// one of them.
+const ABI_VERSION: i32 = 8;
 
 /// Syscall numbers, mirrored from `src/os/abi.js`.
 const SYSCALL_TIME_MS: i32 = 2;
@@ -57,6 +59,8 @@ const SYSCALL_READ: i32 = 10;
 const SYSCALL_CLOSE: i32 = 9;
 const SYSCALL_SCAN: i32 = 13;
 const SYSCALL_MKDIR: i32 = 15;
+const SYSCALL_COMPILE: i32 = 16;
+const SYSCALL_RUN_MODULE: i32 = 17;
 
 /// `open`'s read flag, from `src/fs/status.js`.
 const OPEN_READ: i32 = 1;
@@ -1683,12 +1687,15 @@ fn append_line(length: u32) -> Option<u32> {
 /// Answer the source the prompt has in hand: the words `exit` and `reset` first,
 /// then the evaluator, which reads the source out of the input buffer.
 ///
-/// Four words answer before the session sees the line, and none is one the
+/// Six words answer before the session sees the line, and none is one the
 /// prototype's machine knows: `exit` hands the console back to the shell,
 /// `reset` starts the session over, which is the only way back from a session
-/// whose tables are full short of reloading the page, and `save <path>` and
-/// `restore <path>` carry the session out to a file and back. A Lisp program
-/// never reads any of them as symbols, because the prompt answers first.
+/// whose tables are full short of reloading the page, `save <path>` and
+/// `restore <path>` carry the session out to a file and back, and
+/// `compile <script> <module>` and `run <module>` take a program out of the
+/// interpreter: the first writes a `wasm32` module of a script, the second runs
+/// one. A Lisp program never reads any of them as symbols, because the prompt
+/// answers first.
 ///
 /// @param length how many bytes of the source the prompt has read
 /// @param retry whether this is the same source asked again after a wait
@@ -1740,6 +1747,17 @@ fn eval_source(length: u32, retry: bool) -> Option<i32> {
     }
     if let Some((at, path_len)) = after_word(line, end, b"restore ") {
         restore_image(at, path_len);
+        return None;
+    }
+
+    // A program can leave the interpreter: `compile` writes a module of a script,
+    // `run` runs one through the host.
+    if let Some((at, path_len)) = after_word(line, end, b"compile ") {
+        compile_script(at, path_len);
+        return None;
+    }
+    if let Some((at, path_len)) = after_word(line, end, b"run ") {
+        run_module_line(at, path_len);
         return None;
     }
 
@@ -2602,6 +2620,204 @@ fn stage_prompt_path(at: u32, length: u32, path: &mut [u8]) -> Option<u32> {
     }
     path[index] = 0;
     Some(length)
+}
+
+/// Where a script and the module compiled from it are staged: above the heap's
+/// limit, beside an image's staging area, so the heap can never reach them.
+const MODULE_STAGE: u32 = IMAGE_STAGE;
+const MODULE_LIMIT: u32 = 64 * 1024;
+const SCRIPT_STAGE: u32 = MODULE_STAGE + MODULE_LIMIT;
+const SCRIPT_LIMIT: u32 = 8 * 1024;
+
+/// Where two paths on a prompt line are, separated by spaces.
+///
+/// @param at where the line's arguments start
+/// @param length how long they are
+/// @returns the first path and the second, or `None` when there are not two
+fn split_paths(at: u32, length: u32) -> Option<(u32, u32, u32, u32)> {
+    let end = at + length;
+    let mut first = at;
+    while first < end && read_byte(first) == b' ' {
+        first += 1;
+    }
+    let mut gap = first;
+    while gap < end && read_byte(gap) != b' ' {
+        gap += 1;
+    }
+    if gap == first || gap == end {
+        return None;
+    }
+    let mut second = gap;
+    while second < end && read_byte(second) == b' ' {
+        second += 1;
+    }
+    let mut last = end;
+    while last > second && read_byte(last - 1) == b' ' {
+        last -= 1;
+    }
+    if second == last {
+        return None;
+    }
+    Some((first, gap - first, second, last - second))
+}
+
+/// Read a whole file into the staging area above the heap.
+///
+/// @param path the file, NUL-terminated
+/// @param at where its bytes go
+/// @param capacity the most it may be
+/// @returns how many bytes it was, or the status that stopped it
+fn read_staged(path: &[u8], at: u32, capacity: u32) -> Result<u32, i32> {
+    let fd = ask(SYSCALL_OPEN, path.as_ptr() as i32, OPEN_READ, 0);
+    if fd < 0 {
+        return Err(fd);
+    }
+    if !grow_to(at + capacity) {
+        ask(SYSCALL_CLOSE, fd, 0, 0);
+        return Err(-5);
+    }
+
+    let mut total = 0u32;
+    while total < capacity {
+        let room = core::cmp::min(4096, capacity - total);
+        let count = ask4(SYSCALL_READ, fd, (at + total) as i32, room as i32, 0);
+        if count < 0 {
+            ask(SYSCALL_CLOSE, fd, 0, 0);
+            return Err(count);
+        }
+        if count == 0 {
+            break;
+        }
+        total += count as u32;
+    }
+
+    // One more byte tells a file that exactly filled the room from one that did
+    // not fit, so a script is never compiled from a cut.
+    if total >= capacity {
+        let extra = ask4(SYSCALL_READ, fd, at as i32, 1, 0);
+        ask(SYSCALL_CLOSE, fd, 0, 0);
+        if extra > 0 {
+            return Err(-5);
+        }
+        return Ok(total);
+    }
+
+    ask(SYSCALL_CLOSE, fd, 0, 0);
+    Ok(total)
+}
+
+/// Say a word could not reach its file, and add one line when the reason is a
+/// mount that has not answered: a prompt word runs one tick and cannot wait, so a
+/// store like `/home` is a path these words cannot use yet.
+///
+/// @param verb what it leads with
+/// @param path the file it was about
+/// @param status what stopped it
+fn say_cannot(verb: &[u8], path: &[u8], status: i32) {
+    say_image(verb, path, status);
+    if status == -1 {
+        write_cells(b"the mount has not answered at once; a prompt word cannot wait\n");
+    }
+}
+
+/// `compile <script> <module>`: compile a script to a `wasm32` module, and write
+/// the module to a file.
+///
+/// The compiler is the host's own, reached by number: the kernel stages the
+/// script's text and the host writes the module back into the same staging area,
+/// so a machine compiles a program without a toolchain.
+///
+/// @param at where the two paths start in the input buffer
+/// @param length how long they are
+fn compile_script(at: u32, length: u32) {
+    let Some((from, from_len, to, to_len)) = split_paths(at, length) else {
+        write_cells(b"error: compile needs a script and a module path\n");
+        return;
+    };
+    let mut source = [0u8; PATH_CAPACITY as usize];
+    let Some(source_len) = stage_prompt_path(from, from_len, &mut source) else {
+        write_cells(b"error: path too long\n");
+        return;
+    };
+    let mut module = [0u8; PATH_CAPACITY as usize];
+    let Some(module_len) = stage_prompt_path(to, to_len, &mut module) else {
+        write_cells(b"error: path too long\n");
+        return;
+    };
+    let shown = &source[..source_len as usize];
+    let named = &module[..module_len as usize];
+
+    let text = match read_staged(shown, SCRIPT_STAGE, SCRIPT_LIMIT) {
+        Ok(text) => text,
+        Err(status) => {
+            say_cannot(b"error: cannot compile", shown, status);
+            return;
+        }
+    };
+
+    let written = ask4(
+        SYSCALL_COMPILE,
+        SCRIPT_STAGE as i32,
+        text as i32,
+        MODULE_STAGE as i32,
+        MODULE_LIMIT as i32,
+    );
+    if written < 0 {
+        say_cannot(b"error: cannot compile", shown, written);
+        return;
+    }
+
+    let fd = ask(
+        SYSCALL_OPEN,
+        module.as_ptr() as i32,
+        OPEN_WRITE | OPEN_CREATE | OPEN_TRUNCATE,
+        0,
+    );
+    if fd < 0 {
+        say_cannot(b"error: cannot compile", shown, fd);
+        return;
+    }
+    let wrote = ask4(SYSCALL_WRITE_FILE, fd, MODULE_STAGE as i32, written, 0);
+    ask(SYSCALL_CLOSE, fd, 0, 0);
+    if wrote < 0 {
+        say_cannot(b"error: cannot compile", shown, wrote);
+        return;
+    }
+    say_image(b"compiled", named, written);
+}
+
+/// `run <module>`: hand a compiled module to the host, which instantiates it
+/// against this same machine and prints what it answers.
+///
+/// Nothing is printed here when it works: the value is the host's, printed as
+/// `display` would print it, and the prompt follows it.
+///
+/// @param at where the path starts in the input buffer
+/// @param length how long it is
+fn run_module_line(at: u32, length: u32) {
+    let mut path = [0u8; PATH_CAPACITY as usize];
+    let Some(path_len) = stage_prompt_path(at, length, &mut path) else {
+        write_cells(b"error: path too long\n");
+        return;
+    };
+    let shown = &path[..path_len as usize];
+
+    let size = match read_staged(shown, MODULE_STAGE, MODULE_LIMIT) {
+        Ok(size) => size,
+        Err(status) => {
+            say_cannot(b"error: cannot run", shown, status);
+            return;
+        }
+    };
+    if size == 0 {
+        say_image(b"error: cannot run", shown, -7);
+        return;
+    }
+
+    let status = ask4(SYSCALL_RUN_MODULE, MODULE_STAGE as i32, size as i32, 0, 0);
+    if status < 0 {
+        say_cannot(b"error: cannot run", shown, status);
+    }
 }
 
 /// `save <path>`: write the session's image to a file, and say what happened.

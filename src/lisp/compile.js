@@ -96,6 +96,21 @@ const OP = Object.freeze({
   i64_reinterpret_f64: 0xbd,
 });
 
+/**
+ * The value a program's 64 bits mean, so a host reads an answer without a
+ * JavaScript number that could canonicalise a NaN payload.
+ *
+ * @param {bigint} bits the bits `run_bits` answered
+ * @returns {LispValue} the value
+ */
+export function valueOfBits(bits) {
+  if (bits === FALSE_BITS) return false;
+  if (bits === TRUE_BITS) return true;
+  if (bits === EMPTY_BITS) return [];
+  BITS.setBigUint64(0, bits, true);
+  return BITS.getFloat64(0, true);
+}
+
 /* ------------------------------------------------------------- encoding */
 
 const BITS = new DataView(new ArrayBuffer(8));
