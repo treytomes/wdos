@@ -482,10 +482,51 @@ and `exit` leaves it — so one module covers both screens. `createConsole` puts
 `TextScreen` behind the machine, so a kernel that presents a plane paints the
 console and one that only prints writes at its caret.
 
+## A Lisp program, compiled
+
+A program can also leave the interpreter. `src/lisp/compile.js` reads a source
+string with the reader the prompt uses and writes a whole `wasm32` module for it:
+the module imports `syscall` from `env` — the same five-argument numeric call
+every kernel is built against — and exports `memory`, `run`, `run_bits` and
+`abi_version`, so a host loads a compiled program the way it loads the kernel.
+No toolchain is involved and none is needed: the encoder for types, imports,
+functions, memory, exports and code is this project's own, and the only
+dependency is the reader.
+
+Values are `f64`. A number is its own value, and the three non-numbers — `#t`,
+`#f` and the empty list — are NaN payloads that no fold produces, so `(if 0 1 2)`
+is `1` on both sides and `(and 1 #f 3)` is `#f`. Truth is "not the `#f` bit
+pattern", which is one `i64.reinterpret_f64`, one `i64.eq` and one `i32.eqz`;
+the empty list stays true, as the dialect says it is.
+
+What one program compiles: integer and real literals, `#t` and `#f`, `if`,
+`begin`, `let`, `let*`, `cond`, `and`, `or`, `when`, `unless`, top-level `define`
+of a value or of a procedure, calls to those definitions as direct WASM calls, so
+`fact` and `fib` recurse without a heap, and the numeric primitives the evaluator
+binds — arithmetic, the five comparisons, `quotient`, `remainder`, `modulo`,
+`abs`, `min`, `max`, `sqrt`, `floor`, `ceiling`, `round`, `zero?`, `even?`,
+`odd?` and `not`. `(time-ms)` asks the host through syscall 2, which is the ABI
+boundary proved by running a form rather than by reading the module.
+
+The value a program answers is also readable as its 64 bits, through `run_bits`.
+A host that decoded a NaN payload through a JavaScript number could see it
+canonicalised, so the checks read the bits and compare them with the value the
+evaluator answered for the same source.
+
+A form the compiler cannot take is refused with its own name rather than
+miscompiled: strings, characters, lists, `quote` of anything but a literal,
+closures that are not a top-level definition, `define` inside a body, `set!`, a
+named `let`, `do`, `guard`, `expt` and every output primitive. Compiled code has
+no types either: a program that adds a boolean gets a NaN where the evaluator
+raises `+: not a number`, which no well-typed program sees. Both refusals and
+silences are in [TODO.md](TODO.md), which keeps what is left of the port.
+
 ## Verification
 
-`npm run paces` runs `tools/paces-os.mjs` last. It covers the ABI, the planes,
-the clock, the file table, and both kernels:
+`npm run paces` runs `tools/paces-os.mjs` last, after
+`tools/paces-lisp-compile.mjs` compiles a program and compares its answer with the
+evaluator's bit for bit. `tools/paces-os.mjs` covers the ABI, the planes, the
+clock, the file table, and both kernels:
 
 - byte and 32-bit word accessors with the little-endian layout, byte runs, and
   that `readBytes` copies rather than exposing the image;

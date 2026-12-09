@@ -1,0 +1,270 @@
+/**
+ * Lisp compiler paces: a program compiled to WASM, against the evaluator.
+ *
+ * `src/lisp/compile.js` reads a program and writes a `wasm32` module. These
+ * checks compile a program, instantiate the module against a recording
+ * `env.syscall`, and compare the value `run_bits` answers with the value the
+ * JavaScript evaluator answers for the same source — so the compiler's claim is
+ * measured against the interpreter, form for form, not against a hand-written
+ * expectation.
+ *
+ * Run by `npm run paces`, after the Lisp checks.
+ */
+
+import assert from 'node:assert/strict';
+
+import { compileProgram } from '../src/lisp/compile.js';
+import { createBaseEnv, createCtx, evaluate } from '../src/lisp/evaluator.js';
+import { read } from '../src/lisp/reader.js';
+import { LispError, equal } from '../src/lisp/values.js';
+import { ABI_VERSION } from '../src/os/abi.js';
+import { check, group, report } from './paces-fixtures.mjs';
+
+/** The three non-numbers, as the compiler holds them. */
+const FALSE_BITS = 0x7ff9_0000_0000_0000n;
+const TRUE_BITS = 0x7ff9_0000_0000_0001n;
+const EMPTY_BITS = 0x7ff9_0000_0000_0002n;
+
+const VIEW = new DataView(new ArrayBuffer(8));
+
+/**
+ * The value a program answered, read from the bits it left.
+ *
+ * @param {bigint} bits the 64 bits `run_bits` answered
+ * @returns {import('../src/lisp/values.js').LispValue} the value
+ */
+function decode(bits) {
+  if (bits === FALSE_BITS) return false;
+  if (bits === TRUE_BITS) return true;
+  if (bits === EMPTY_BITS) return [];
+  VIEW.setBigUint64(0, bits);
+  return VIEW.getFloat64(0);
+}
+
+/**
+ * Compile a program and run it, recording every syscall it makes.
+ *
+ * @param {string} source the program
+ * @returns {{ value: import('../src/lisp/values.js').LispValue, calls: number[], instance: WebAssembly.Instance }} what it answered and what it asked
+ */
+function runCompiled(source) {
+  const { bytes } = compileProgram(source);
+  /** @type {number[]} */
+  const calls = [];
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+    env: {
+      /**
+       * @param {number} number - the syscall number
+       * @param {number} first - the first argument
+       * @param {number} second - the second
+       * @param {number} third - the third
+       * @param {number} fourth - the fourth
+       * @returns {number} the answer the fake host gives
+       */
+      syscall(number, first, second, third, fourth) {
+        calls.push(number);
+        return 42;
+      },
+    },
+  });
+  const run = /** @type {(source: string) => bigint} */ (
+    /** @type {unknown} */ (instance.exports.run_bits)
+  );
+  return { value: decode(run(source)), calls, instance };
+}
+
+/**
+ * The value the evaluator answers for the same source.
+ *
+ * @param {string} source the program
+ * @returns {import('../src/lisp/values.js').LispValue} the last form's value
+ */
+function runInterpreted(source) {
+  const env = createBaseEnv();
+  const ctx = createCtx();
+  /** @type {import('../src/lisp/values.js').LispValue} */
+  let value = [];
+  for (const form of read(source)) value = evaluate(form, env, ctx);
+  return value;
+}
+
+/**
+ * A program both sides must agree on.
+ *
+ * @param {string} source the program
+ * @returns {Promise<void>} resolves when the check is recorded
+ */
+function agree(source) {
+  return check(source, () => {
+    const compiled = runCompiled(source).value;
+    const interpreted = runInterpreted(source);
+    assert.ok(
+      equal(compiled, interpreted),
+      `compiled ${String(compiled)} and interpreted ${String(interpreted)} for ${source}`,
+    );
+  });
+}
+
+group('lisp compile');
+
+await check('a compiled module imports one syscall and exports its memory', () => {
+  const { bytes, functions, abi } = compileProgram('(define (double n) (* n 2)) (double 4)');
+  const module = new WebAssembly.Module(bytes);
+  assert.deepEqual(WebAssembly.Module.imports(module), [{ module: 'env', name: 'syscall', kind: 'function' }]);
+  assert.deepEqual(
+    WebAssembly.Module.exports(module).map((entry) => entry.name).sort(),
+    ['abi_version', 'memory', 'run', 'run_bits'],
+  );
+  assert.deepEqual(functions, ['double']);
+  assert.equal(abi, ABI_VERSION);
+  const instance = new WebAssembly.Instance(module, { env: { syscall: () => 0 } });
+  assert.ok(instance.exports.memory instanceof WebAssembly.Memory);
+  assert.equal(Number(/** @type {() => number} */ (instance.exports.abi_version)()), ABI_VERSION);
+});
+
+await check('the compiled value is the evaluator value', () => {
+  assert.equal(runCompiled('(+ 1 2)').value, 3);
+  assert.equal(runCompiled('(* 2 3 4)').value, 24);
+  assert.equal(runCompiled('(- 10 3 2)').value, 5);
+  assert.equal(runCompiled('(- 4)').value, -4);
+  assert.equal(runCompiled('(/ 7 2)').value, 3.5);
+  assert.equal(runCompiled('(/ 8 2)').value, 4);
+  assert.equal(runCompiled('(quotient 7 2)').value, 3);
+  assert.equal(runCompiled('(remainder 7 2)').value, 1);
+  assert.equal(runCompiled('(modulo -7 2)').value, 1);
+  assert.equal(runCompiled('(abs -3)').value, 3);
+  assert.equal(runCompiled('(min 3 1 2)').value, 1);
+  assert.equal(runCompiled('(max 3 1 2)').value, 3);
+  assert.equal(runCompiled('(sqrt 16)').value, 4);
+  assert.equal(runCompiled('(floor 2.7)').value, 2);
+  assert.equal(runCompiled('(ceiling 2.1)').value, 3);
+  assert.equal(runCompiled('(round 2.5)').value, 3);
+  assert.equal(runCompiled('(begin 1 2 3)').value, 3);
+});
+
+await check('a false test is false and zero is not false', () => {
+  assert.equal(runCompiled('(if 0 1 2)').value, 1);
+  assert.equal(runCompiled('(if #f 1 2)').value, 2);
+  assert.equal(runCompiled('(if #t 1 2)').value, 1);
+  assert.equal(runCompiled('(if (quote ()) 1 2)').value, 1);
+  assert.deepEqual(runCompiled('(if 1 1)').value, 1);
+  assert.deepEqual(runCompiled('(if #f 1)').value, []);
+  assert.equal(runCompiled('(and 1 #f 3)').value, false);
+  assert.equal(runCompiled('(or #f 2)').value, 2);
+  assert.equal(runCompiled('(or #f #f)').value, false);
+  assert.deepEqual(runCompiled('(when #f 1)').value, []);
+  assert.equal(runCompiled('(unless #f 7)').value, 7);
+});
+
+await check('a recursion terminates and computes', () => {
+  assert.equal(runCompiled('(define (fact n) (if (= n 0) 1 (* n (fact (- n 1))))) (fact 10)').value, 3628800);
+  assert.equal(
+    runCompiled('(define (fib n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2))))) (fib 15)').value,
+    610,
+  );
+});
+
+await check('a top-level value is visible to a procedure', () => {
+  assert.equal(runCompiled('(define x 5) (define (add-x y) (+ x y)) (add-x 3)').value, 8);
+  assert.equal(runCompiled('(define two (* 1 2)) two').value, 2);
+});
+
+await check('a syscall reaches the host, and answers its number', () => {
+  const { value, calls } = runCompiled('(time-ms)');
+  assert.deepEqual(calls, [2]);
+  assert.equal(value, 42);
+});
+
+group('lisp compile / agreement');
+
+for (const source of [
+  '(+ 1 2 3 4 5)',
+  '(+ )',
+  '(* )',
+  '(/ 5)',
+  '(/ 1 4)',
+  '(remainder -7 2)',
+  '(modulo 7 -2)',
+  '(quotient -7 2)',
+  '(even? 4)',
+  '(even? 5)',
+  '(odd? 5)',
+  '(odd? 4)',
+  '(zero? 0)',
+  '(zero? 3)',
+  '(not 0)',
+  '(not #f)',
+  '(= 2 2 2)',
+  '(= 2 3)',
+  '(< 1 2 3)',
+  '(> 3 2 1)',
+  '(<= 1 1 2)',
+  '(>= 3 3)',
+  '(< 1 2 1)',
+  '(< 1)',
+  '(let ((a 2) (b 3)) (+ a b))',
+  '(let ((a 2)) (let ((a 3) (b a)) (+ a b)))',
+  '(let* ((a 2) (b (* a 3))) b)',
+  '(let ((a 1)) (begin (+ a 1) (* a 10)))',
+  '(cond (#f 1) (else 2))',
+  '(cond (#f 1))',
+  '(cond ((+ 1 2)))',
+  '(cond ((= 1 2) 3) ((= 2 2) 4) (else 5))',
+  '(and)',
+  '(or)',
+  '(and 1 2 3)',
+  '(and (+ 1 1) (* 2 3))',
+  '(or #f #f 5)',
+  '(when #t (+ 1 2))',
+  '(when (> 3 2) (* 2 5))',
+  '(unless (< 3 2) 9)',
+  '(if (< 1 2) (if (> 3 2) 10 20) 30)',
+  '(define (square n) (* n n)) (square 12)',
+  '(define (sum-to n) (if (= n 0) 0 (+ n (sum-to (- n 1))))) (sum-to 100)',
+  '(define (count-down n) (when (> n 0) (count-down 0))) (count-down 5)',
+  '(define (choose n) (cond ((< n 0) 0) ((= n 0) 1) (else n))) (choose -3)',
+  '(define (clamp n) (min 10 (max 0 n))) (clamp 42)',
+  '(define (halve n) (/ n 2)) (halve 9)',
+]) {
+  await agree(source);
+}
+
+group('lisp compile / refusals');
+
+/** A program the compiler must refuse, and the words it must refuse it with. */
+const REFUSALS = [
+  { source: '(display 1)', expected: 'display' },
+  { source: '(car (quote (1 2)))', expected: 'car' },
+  { source: '(lambda (x) x)', expected: 'a lambda that is not a top-level definition' },
+  { source: '(define (f) (lambda (x) x)) (f)', expected: 'a lambda that is not a top-level definition' },
+  { source: '(define (f) (define x 1)) (f)', expected: 'a define inside a body' },
+  { source: '(define (f x) (set! x 1)) (f 2)', expected: 'set!' },
+  { source: '(let loop ((i 0)) i)', expected: 'a named let' },
+  { source: '(do ((i 0 (+ i 1))) ((= i 2) i))', expected: 'do' },
+  { source: '(guard (e (else 1)) 2)', expected: 'guard' },
+  { source: '(expt 2 3)', expected: 'expt' },
+  { source: '(quote (1 2))', expected: 'quote of' },
+  { source: '"text"', expected: 'the value "text"' },
+  { source: '(missing 1)', expected: 'unbound variable: missing' },
+  { source: '(define (f x) x) (f 1 2)', expected: 'f takes 1 argument' },
+  { source: '(define x 1) (define x 2)', expected: 'defined twice' },
+  { source: '(let ((x 4)) (define (f y) (+ x y)))', expected: 'a define inside a body' },
+];
+
+for (const { source, expected } of REFUSALS) {
+  await check(`refuses ${source}`, () => {
+    assert.throws(
+      () => compileProgram(source),
+      (error) => {
+        assert.ok(error instanceof LispError, `a LispError, not ${String(error)}`);
+        assert.ok(
+          error.message.includes(expected),
+          `"${error.message}" names ${expected}`,
+        );
+        return true;
+      },
+    );
+  });
+}
+
+report();

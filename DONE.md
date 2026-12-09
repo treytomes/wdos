@@ -660,6 +660,29 @@ forgotten on every heap reset — so what sits under the map is the stack and th
 data segment alone, and the stack is back at its 64 KiB: the map pace checks the
 sum, and nothing was given up to make it fit.
 
+## Lisp, compiled to WASM
+
+A program can be compiled instead of walked. `src/lisp/compile.js` reads a source
+string with the prompt's reader and writes a `wasm32` module of the program: one
+`env.syscall` import, and `memory`, `run`, `run_bits` and `abi_version` exported,
+so a host loads it the way the machine loads the kernel. There is no toolchain in
+the loop — the section encoder is this project's own — and the compiled module
+answers the same value the evaluator answers for the same source.
+
+Values are `f64`, with `#t`, `#f` and the empty list carried as NaN payloads no
+fold produces, so `#f` is not `0` and the empty list is still true. It compiles
+literals, `if`, `begin`, `let`, `let*`, `cond`, `and`, `or`, `when`, `unless`,
+top-level definitions with direct WASM calls (so `fact` and `fib` recurse), and
+the numeric primitives; `(time-ms)` reaches the host through syscall 2, which is
+the ABI boundary proved by running one form. A form it cannot take — strings,
+lists, closures, `set!`, a named `let`, `do`, `guard`, `expt`, output — is
+refused by name.
+
+`tools/paces-lisp-compile.mjs` holds it: the module's import and export surface,
+the arithmetic and every special form against the evaluator, two recursions, a
+syscall's round trip, forty-seven programs compared value for value, and sixteen
+refusals checked by their words.
+
 ## The site and the installed app
 
 The console is published: `.github/workflows/ci.yml` verifies the atlas against

@@ -33,6 +33,7 @@ const MODULES = [
   'paces-picked.mjs',
   'paces-opfs.mjs',
   'paces-lisp.mjs',
+  'paces-lisp-compile.mjs',
   'paces-tauri-env.mjs',
 ];
 

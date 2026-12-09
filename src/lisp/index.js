@@ -15,6 +15,7 @@
  */
 
 export { LispSession } from './session.js';
+export { compileProgram } from './compile.js';
 export { LispError, repr } from './values.js';
 export { FileBridge, errnoValue, ARENA_BASE, ARENA_SIZE } from './fs.js';
 export {

@@ -487,6 +487,22 @@ change.
 
 - [ ] Compile Lisp down to `wasm32` against the numeric `env.syscall` ABI (and JS
       at the host edge), replacing the last of the Rust kernel.
+- [x] A compiler for the numeric core. `src/lisp/compile.js` reads a program and
+      writes a whole `wasm32` module of it — one `env.syscall` import, and
+      `memory`, `run`, `run_bits` and `abi_version` exported — with its own
+      section encoder, so no toolchain is in the loop. Values are `f64`, and
+      `#t`, `#f` and the empty list are NaN payloads no fold produces, so `#f` is
+      not `0`. It compiles `if`, `begin`, `let`, `let*`, `cond`, `and`, `or`,
+      `when`, `unless`, top-level `define` of a value or a procedure with direct
+      WASM calls (so `fact` and `fib` recurse without a heap), and the numeric
+      primitives; `(time-ms)` reaches the host through syscall 2. `run_bits`
+      answers the value as 64 bits, so a NaN payload is compared without a
+      JavaScript number that could canonicalise it. A form it cannot take —
+      strings, lists, closures, `set!`, a named `let`, `do`, `guard`, `expt`,
+      output — is refused by name, not miscompiled.
+      `tools/paces-lisp-compile.mjs` holds the module's surface, forty-seven
+      programs compared with the evaluator value for value, and sixteen
+      refusals.
 - [ ] Image persistence: snapshot and restore linear memory plus VFS state so the
       live Lisp environment travels as a portable image.
 - [x] The memory half of an image. The kernel writes the session's heap, and the
