@@ -145,7 +145,8 @@ left out, so an image never carries the image before it.
 The section has a room of 1 MiB (`IMAGE_FILES_ROOM`), and a session that wrote
 more than that does not lose its image: the files that fit travel, in the order
 the session wrote them, and the section counts the rest. The save line says so,
-`saved /home/big.img: 1048655 bytes (1 file not carried)`, and a restore says
+and its number is the whole image, the section included:
+`saved /home/big.img: 972953 bytes (1 file not carried)`. A restore says
 `image was saved without 1 file`, the same way the script record answers a
 session that loaded more scripts than it holds. A file too large for the room on
 its own is left out and counted like any other, so a save never fails for being

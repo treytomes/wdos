@@ -753,8 +753,8 @@ back through `cat`.
 A session that wrote more than an image's section can hold used to lose the whole
 save to a plain `-5`. It does not now: the section has a room of 1 MiB
 (`IMAGE_FILES_ROOM`), the host carries the files that fit in the order the session
-wrote them, and the section's first word counts the rest. The save line says
-`saved /home/big.img: 1048655 bytes (1 file not carried)`, and a restore says
+wrote them, and the section's first word counts the rest. The save line gives the
+whole image's size and `(1 file not carried)`, and a restore says
 `image was saved without 1 file`, which is the answer the script record already
 gave a session that loaded more scripts than it holds. `check_image` walks the new
 first word and the entries after it, so a cut or padded image is still refused

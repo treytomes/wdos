@@ -3072,14 +3072,15 @@ fn save_image(at: u32, length: u32) -> i32 {
         say_image(b"error: cannot save", shown, wrote);
         return 0;
     }
-    say_saved(shown, written, state().dropped, left_out);
+    say_saved(shown, total, state().dropped, left_out);
     0
 }
 
 /// Say an image was written, and how many scripts and files it could not carry.
 ///
 /// @param path where the image went
-/// @param written how many bytes it was
+/// @param written how many bytes the whole image is, the file section included,
+///   so the line gives the same number a restore of it prints
 /// @param dropped how many scripts the record refused
 /// @param left_out how many files the section had no room for
 fn say_saved(path: &[u8], written: i32, dropped: u32, left_out: u32) {

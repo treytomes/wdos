@@ -929,11 +929,10 @@ await check('an image carries the files that fit and says how many it left out',
 
   await typeLine(repl, 'save /home/many.img');
   const saved = rowWith(repl.text, 'saved /home/many.img');
-  assert.match(
-    readRows(repl.text)[saved] ?? '',
-    /\(1 file not carried\)$/u,
-    'the save line says what the image left out',
-  );
+  const savedLine = readRows(repl.text)[saved] ?? '';
+  assert.match(savedLine, /\(1 file not carried\)$/u, 'the save line says what the image left out');
+  const savedBytes = Number(/saved \/home\/many\.img: (\d+) bytes/u.exec(savedLine)?.[1]);
+  assert.ok(savedBytes > 0, 'the save line says how many bytes it wrote');
 
   // The image the save wrote, carried into a tree that never had the files.
   const image = await saveImage(repl.machine, '/home/many.img');
@@ -950,6 +949,14 @@ await check('an image carries the files that fit and says how many it left out',
     readRows(second.text)[restored + 1],
     'image was saved without 1 file',
     'the restore says what the image was saved without',
+  );
+  const restoredBytes = Number(
+    /restored \/many\.img: (\d+) bytes/u.exec(readRows(second.text)[restored] ?? '')?.[1],
+  );
+  assert.equal(
+    restoredBytes,
+    savedBytes,
+    'the save line gives the whole image, the same number the restore prints',
   );
 
   // The files that fit came back, and the one the image left out did not.
