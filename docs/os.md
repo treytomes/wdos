@@ -539,13 +539,19 @@ a module answers `error: cannot run /home/twice.lisp: -7`, and the session
 carries on either way. Both words answer before the evaluator sees the line, as
 `save` and `restore` do, and neither takes a script over 8 KiB or a module over
 64 KiB: the staging area is above the heap's 16 MiB limit, so a compiled program
-can never land on the session it was compiled from. A path on a mount that
-answers later than one tick — `/home` on OPFS, in the page — answers `-1`, and
-the word adds `the mount has not answered at once; a prompt word cannot wait`.
-A prompt word has no replay to spend on a wait, exactly as `save` and `restore`
-at the prompt do; `/tmp` and `/` answer at once, so a script there compiles and
-runs in the page as it does in a pace. [TODO.md](TODO.md) carries the wait as
-the next piece.
+can never land on the session it was compiled from. Both words wait for a mount that answers late. Their file calls go through
+`file()`, the same logged call a line of Lisp uses: a call that answers `-1`
+stops the word with `ERR_WAIT`, the prompt keeps the line and paints nothing, and
+the next tick runs the line again from its start while the log answers every call
+already made — the `open` with the handle it returned, a `read` with the bytes it
+gave — and asks again only the call that is out, which joins the request the host
+already has in flight. So `/home` on OPFS, the store a page mounts, compiles and
+runs a script exactly as `/tmp` does; the word is finished once, so nothing is
+printed twice and no file is opened twice. The two limits are the log's: a script
+of 8 KiB and a module of 16 KiB are the most one line can keep while it waits,
+and a larger file is `-5` rather than a wait that cannot be replayed. `save` and
+`restore` still read and write with the raw calls, so a mount that answers late
+gives them `-1`; [TODO.md](TODO.md) carries that as the piece left.
 
 A form the compiler cannot take is refused with its own name rather than
 miscompiled: strings, characters, lists, `quote` of anything but a literal,

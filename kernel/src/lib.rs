@@ -1697,9 +1697,16 @@ fn append_line(length: u32) -> Option<u32> {
 /// one. A Lisp program never reads any of them as symbols, because the prompt
 /// answers first.
 ///
+/// `compile` and `run` read a file, so a mount that answers late stops them the
+/// way it stops a line of Lisp: the word answers `ERR_WAIT`, the prompt keeps the
+/// line, and the next tick runs it again from its start while the log answers the
+/// calls it already made. That is what makes `/home` — the store a page mounts —
+/// a path these words can use.
+///
 /// @param length how many bytes of the source the prompt has read
 /// @param retry whether this is the same source asked again after a wait
-/// @returns what evaluation answered, or `None` for `exit` and `reset`
+/// @returns what evaluation answered, or `None` for `exit`, `reset` and the words
+///   that only print a line of their own
 fn eval_source(length: u32, retry: bool) -> Option<i32> {
     let start = state().source;
     let capacity = crate::reader::INPUT_CAPACITY as u32;
@@ -1709,14 +1716,6 @@ fn eval_source(length: u32, retry: bool) -> Option<i32> {
         size += 1;
     }
 
-    if retry {
-        return Some(crate::eval::wdos_retry(size));
-    }
-
-    // The prompt is answering this source now: whatever happens next starts a
-    // new one.
-    state().source_len = 0;
-
     let mut first = 0u32;
     while first < size && read_byte(crate::wdos_in() + first) == b' ' {
         first += 1;
@@ -1725,6 +1724,28 @@ fn eval_source(length: u32, retry: bool) -> Option<i32> {
     while last > first && read_byte(crate::wdos_in() + last - 1) == b' ' {
         last -= 1;
     }
+    let line = crate::wdos_in() + first;
+    let end = crate::wdos_in() + last;
+
+    if retry {
+        // The line runs again whole. A word re-enters its own code and the log
+        // answers the calls already made; a line of Lisp re-enters the evaluator,
+        // which reads the same log.
+        if let Some((at, path_len)) = after_word(line, end, b"compile ") {
+            crate::line_rewind();
+            return Some(compile_script(at, path_len));
+        }
+        if let Some((at, path_len)) = after_word(line, end, b"run ") {
+            crate::line_rewind();
+            return Some(run_module_line(at, path_len));
+        }
+        return Some(crate::eval::wdos_retry(size));
+    }
+
+    // The prompt is answering this source now: whatever happens next starts a
+    // new one.
+    state().source_len = 0;
+
     if last - first == 4 && words_at(crate::wdos_in() + first, b"exit") {
         shell();
         let current = state();
@@ -1739,8 +1760,6 @@ fn eval_source(length: u32, retry: bool) -> Option<i32> {
 
     // An image can only be reached from the prompt: `save <path>` writes the
     // session, `restore <path>` reads it back.
-    let line = crate::wdos_in() + first;
-    let end = crate::wdos_in() + last;
     if let Some((at, path_len)) = after_word(line, end, b"save ") {
         save_image(at, path_len);
         return None;
@@ -1751,14 +1770,15 @@ fn eval_source(length: u32, retry: bool) -> Option<i32> {
     }
 
     // A program can leave the interpreter: `compile` writes a module of a script,
-    // `run` runs one through the host.
+    // `run` runs one through the host. Both read a file, so the log starts before
+    // they do and their answer can be a wait.
     if let Some((at, path_len)) = after_word(line, end, b"compile ") {
-        compile_script(at, path_len);
-        return None;
+        crate::line_begin();
+        return Some(compile_script(at, path_len));
     }
     if let Some((at, path_len)) = after_word(line, end, b"run ") {
-        run_module_line(at, path_len);
-        return None;
+        crate::line_begin();
+        return Some(run_module_line(at, path_len));
     }
 
     Some(crate::eval::wdos_repl(size))
@@ -2624,8 +2644,12 @@ fn stage_prompt_path(at: u32, length: u32, path: &mut [u8]) -> Option<u32> {
 
 /// Where a script and the module compiled from it are staged: above the heap's
 /// limit, beside an image's staging area, so the heap can never reach them.
+///
+/// A module is 16 KiB at the most, and the script 8 KiB: a file a word reads is
+/// kept in the line log while it waits, and the log holds 32 KiB of bytes, so the
+/// two together still fit with room for a line's other calls.
 const MODULE_STAGE: u32 = IMAGE_STAGE;
-const MODULE_LIMIT: u32 = 64 * 1024;
+const MODULE_LIMIT: u32 = 16 * 1024;
 const SCRIPT_STAGE: u32 = MODULE_STAGE + MODULE_LIMIT;
 const SCRIPT_LIMIT: u32 = 8 * 1024;
 
@@ -2663,26 +2687,38 @@ fn split_paths(at: u32, length: u32) -> Option<(u32, u32, u32, u32)> {
 
 /// Read a whole file into the staging area above the heap.
 ///
+/// Every call goes through `file`, so a mount that has not answered yet leaves the
+/// word a line the prompt runs again: the log restores the calls it already made,
+/// with the bytes they produced at the addresses they produced them at, and asks
+/// again only the call that is out.
+///
 /// @param path the file, NUL-terminated
 /// @param at where its bytes go
 /// @param capacity the most it may be
-/// @returns how many bytes it was, or the status that stopped it
+/// @returns how many bytes it was, `PENDING` for a mount that has not answered,
+///   or the status that stopped it
 fn read_staged(path: &[u8], at: u32, capacity: u32) -> Result<u32, i32> {
-    let fd = ask(SYSCALL_OPEN, path.as_ptr() as i32, OPEN_READ, 0);
+    let fd = file(SYSCALL_OPEN, path.as_ptr() as i32, OPEN_READ, 0, 0);
+    if fd == PENDING {
+        return Err(PENDING);
+    }
     if fd < 0 {
         return Err(fd);
     }
     if !grow_to(at + capacity) {
-        ask(SYSCALL_CLOSE, fd, 0, 0);
+        file(SYSCALL_CLOSE, fd, 0, 0, 0);
         return Err(-5);
     }
 
     let mut total = 0u32;
     while total < capacity {
         let room = core::cmp::min(4096, capacity - total);
-        let count = ask4(SYSCALL_READ, fd, (at + total) as i32, room as i32, 0);
+        let count = file(SYSCALL_READ, fd, (at + total) as i32, room as i32, 0);
+        if count == PENDING {
+            return Err(PENDING);
+        }
         if count < 0 {
-            ask(SYSCALL_CLOSE, fd, 0, 0);
+            file(SYSCALL_CLOSE, fd, 0, 0, 0);
             return Err(count);
         }
         if count == 0 {
@@ -2694,30 +2730,19 @@ fn read_staged(path: &[u8], at: u32, capacity: u32) -> Result<u32, i32> {
     // One more byte tells a file that exactly filled the room from one that did
     // not fit, so a script is never compiled from a cut.
     if total >= capacity {
-        let extra = ask4(SYSCALL_READ, fd, at as i32, 1, 0);
-        ask(SYSCALL_CLOSE, fd, 0, 0);
+        let extra = file(SYSCALL_READ, fd, at as i32, 1, 0);
+        if extra == PENDING {
+            return Err(PENDING);
+        }
+        file(SYSCALL_CLOSE, fd, 0, 0, 0);
         if extra > 0 {
             return Err(-5);
         }
         return Ok(total);
     }
 
-    ask(SYSCALL_CLOSE, fd, 0, 0);
+    file(SYSCALL_CLOSE, fd, 0, 0, 0);
     Ok(total)
-}
-
-/// Say a word could not reach its file, and add one line when the reason is a
-/// mount that has not answered: a prompt word runs one tick and cannot wait, so a
-/// store like `/home` is a path these words cannot use yet.
-///
-/// @param verb what it leads with
-/// @param path the file it was about
-/// @param status what stopped it
-fn say_cannot(verb: &[u8], path: &[u8], status: i32) {
-    say_image(verb, path, status);
-    if status == -1 {
-        write_cells(b"the mount has not answered at once; a prompt word cannot wait\n");
-    }
 }
 
 /// `compile <script> <module>`: compile a script to a `wasm32` module, and write
@@ -2729,29 +2754,32 @@ fn say_cannot(verb: &[u8], path: &[u8], status: i32) {
 ///
 /// @param at where the two paths start in the input buffer
 /// @param length how long they are
-fn compile_script(at: u32, length: u32) {
+/// @returns zero once it has said what happened, or `ERR_WAIT` when a call to a
+///   mount that answers late has not settled: the prompt runs the line again
+fn compile_script(at: u32, length: u32) -> i32 {
     let Some((from, from_len, to, to_len)) = split_paths(at, length) else {
         write_cells(b"error: compile needs a script and a module path\n");
-        return;
+        return 0;
     };
     let mut source = [0u8; PATH_CAPACITY as usize];
     let Some(source_len) = stage_prompt_path(from, from_len, &mut source) else {
         write_cells(b"error: path too long\n");
-        return;
+        return 0;
     };
     let mut module = [0u8; PATH_CAPACITY as usize];
     let Some(module_len) = stage_prompt_path(to, to_len, &mut module) else {
         write_cells(b"error: path too long\n");
-        return;
+        return 0;
     };
     let shown = &source[..source_len as usize];
     let named = &module[..module_len as usize];
 
     let text = match read_staged(shown, SCRIPT_STAGE, SCRIPT_LIMIT) {
         Ok(text) => text,
+        Err(PENDING) => return crate::eval::ERR_WAIT,
         Err(status) => {
-            say_cannot(b"error: cannot compile", shown, status);
-            return;
+            say_image(b"error: cannot compile", shown, status);
+            return 0;
         }
     };
 
@@ -2763,27 +2791,35 @@ fn compile_script(at: u32, length: u32) {
         MODULE_LIMIT as i32,
     );
     if written < 0 {
-        say_cannot(b"error: cannot compile", shown, written);
-        return;
+        say_image(b"error: cannot compile", shown, written);
+        return 0;
     }
 
-    let fd = ask(
+    let fd = file(
         SYSCALL_OPEN,
         module.as_ptr() as i32,
         OPEN_WRITE | OPEN_CREATE | OPEN_TRUNCATE,
         0,
+        0,
     );
-    if fd < 0 {
-        say_cannot(b"error: cannot compile", shown, fd);
-        return;
+    if fd == PENDING {
+        return crate::eval::ERR_WAIT;
     }
-    let wrote = ask4(SYSCALL_WRITE_FILE, fd, MODULE_STAGE as i32, written, 0);
-    ask(SYSCALL_CLOSE, fd, 0, 0);
+    if fd < 0 {
+        say_image(b"error: cannot compile", shown, fd);
+        return 0;
+    }
+    let wrote = file(SYSCALL_WRITE_FILE, fd, MODULE_STAGE as i32, written, 0);
+    if wrote == PENDING {
+        return crate::eval::ERR_WAIT;
+    }
+    file(SYSCALL_CLOSE, fd, 0, 0, 0);
     if wrote < 0 {
-        say_cannot(b"error: cannot compile", shown, wrote);
-        return;
+        say_image(b"error: cannot compile", shown, wrote);
+        return 0;
     }
     say_image(b"compiled", named, written);
+    0
 }
 
 /// `run <module>`: hand a compiled module to the host, which instantiates it
@@ -2794,30 +2830,34 @@ fn compile_script(at: u32, length: u32) {
 ///
 /// @param at where the path starts in the input buffer
 /// @param length how long it is
-fn run_module_line(at: u32, length: u32) {
+/// @returns zero once it has said what happened, or `ERR_WAIT` when the module's
+///   mount has not answered: the prompt runs the line again
+fn run_module_line(at: u32, length: u32) -> i32 {
     let mut path = [0u8; PATH_CAPACITY as usize];
     let Some(path_len) = stage_prompt_path(at, length, &mut path) else {
         write_cells(b"error: path too long\n");
-        return;
+        return 0;
     };
     let shown = &path[..path_len as usize];
 
     let size = match read_staged(shown, MODULE_STAGE, MODULE_LIMIT) {
         Ok(size) => size,
+        Err(PENDING) => return crate::eval::ERR_WAIT,
         Err(status) => {
-            say_cannot(b"error: cannot run", shown, status);
-            return;
+            say_image(b"error: cannot run", shown, status);
+            return 0;
         }
     };
     if size == 0 {
         say_image(b"error: cannot run", shown, -7);
-        return;
+        return 0;
     }
 
     let status = ask4(SYSCALL_RUN_MODULE, MODULE_STAGE as i32, size as i32, 0, 0);
     if status < 0 {
-        say_cannot(b"error: cannot run", shown, status);
+        say_image(b"error: cannot run", shown, status);
     }
+    0
 }
 
 /// `save <path>`: write the session's image to a file, and say what happened.

@@ -2307,23 +2307,42 @@ await check('compile and run say what stopped them', async () => {
   assert.equal(lastRow(), '3', 'and the session carries on');
 });
 
-await check('a script on a mount that answers late says so, not a bare -1', async () => {
+await check('a script on a mount that answers late compiles and runs', async () => {
   const root = store();
-  addFile(root, 's.lisp').data = new TextEncoder().encode('(+ 20 22)');
+  addFile(root, 's.lisp').data = new TextEncoder().encode('(define (twice n) (* n 2)) (twice 21)');
   const repl = makeRepl(createRoot({ seed: false, home: new OpfsProvider({ root }), sink: () => 0 }));
 
-  await typeLine(repl, 'compile /home/s.lisp /home/s.wasm');
-  const line = rowsWith(repl.text, 'error:').at(-1) ?? -1;
-  assert.ok(line >= 0, 'the word says what stopped it');
-  assert.equal(readRow(repl.text, line), 'error: cannot compile /home/s.lisp: -1', 'with the status the mount answered');
+  /**
+   * Type a line, then tick until the word has finished: a mount that answers late
+   * costs one tick per call that is not settled yet, and the store answers
+   * between two ticks.
+   *
+   * @param {string} text the line to type
+   * @returns {Promise<void>} resolves once the prompt has answered it
+   */
+  const settle = async (text) => {
+    for (const key of text) repl.keyboard.key(key);
+    repl.keyboard.key('Enter');
+    await Promise.resolve();
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      repl.machine.tick();
+      await quiet();
+    }
+  };
+
+  await settle('compile /home/s.lisp /home/s.wasm');
   assert.equal(
-    readRow(repl.text, line + 1),
-    'the mount has not answered at once; a prompt word cannot wait',
-    'and a line that says why, because a prompt word has no tick to wait on',
+    rowsWith(repl.text, 'compiled /home/s.wasm: ').length,
+    1,
+    'the module was written to the store, and said so once',
   );
+  assert.equal(rowsWith(repl.text, 'error: cannot').length, 0, 'and the wait was not a failure line');
+
+  await settle('run /home/s.wasm');
+  assert.equal(readRows(repl.text).filter((row) => row === '42').length, 1, 'and the module ran from the store');
 
   await typeLine(repl, '(+ 1 2)');
-  assert.equal(readRows(repl.text).filter((row) => row === '3').length, 1, 'and the session carries on');
+  assert.equal(readRows(repl.text).filter((row) => row === '3').length, 1, 'the session carries on');
 });
 
 report();

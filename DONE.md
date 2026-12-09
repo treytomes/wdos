@@ -697,11 +697,20 @@ session carries on either way. A script over 8 KiB or a module over 64 KiB is
 
 `tools/paces-lisp.mjs` types both words into the compiled prompt and reads the
 rows: the module's answer matching the interpreter's, a compiled program's own
-`(time-ms)` reaching the host, and every refusal line. It also mounts the page's
-OPFS store at `/home` and reads the one line a prompt word gives a mount that
-answers later than a tick: `error: cannot compile /home/s.lisp: -1`, then `the
-mount has not answered at once; a prompt word cannot wait`. A path in `/tmp` or
-`/` answers at once, so that is where a prompt compiles and runs today.
+`(time-ms)` reaching the host, and every refusal line.
+
+The words wait. Their file calls are the line's logged calls, so a mount that
+answers later than one tick stops the word with `ERR_WAIT`, the prompt keeps the
+line, and the next tick runs it again from its start while the log answers the
+calls already made — the same `open`, with the handle it returned, and the same
+`read`, with the bytes it gave — and asks again only the call that is out. So
+`/home`, the page's own store, compiles and runs a script the way `/tmp` does, and
+the line is finished once: one `compiled /home/s.wasm: …`, one value. The pace
+mounts the fake store at `/home`, types both words, and ticks until the prompt
+answers: one compiled line, no failure line, and `42` from the module. A script
+of 8 KiB and a module of 16 KiB are the most a waiting line can keep, and a
+larger file is `-5`. `save` and `restore` still read with the raw calls, so a late
+mount gives them `-1`; that is the item [TODO.md](TODO.md) has left.
 
 ## The site and the installed app
 

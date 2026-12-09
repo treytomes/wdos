@@ -513,15 +513,30 @@ change.
       area above the heap's limit, so a program over 8 KiB and a module over
       64 KiB are refused (`-5`) rather than cut, and a script the compiler will
       not take is `-7`. `tools/paces-lisp.mjs` types the two words       into the compiled prompt and reads the module's answer, the host call a compiled
-      program makes, and every refusal. A path on a mount that answers later than
-      a tick — `/home` on OPFS in the page — answers `-1`, and the word adds a
-      line that says a prompt word cannot wait, so a script in `/home` is not
-      compiled from the prompt yet; `/tmp` and `/` answer at once and work today.
-- [ ] Make a prompt word wait. `compile` and `run` read their file with the raw
-      syscalls, so a mount that answers later gives them `-1`; `save` and
-      `restore` have the same limit. The line replay the evaluator uses is the
-      shape to copy: keep the handle it reached, re-ask only the call that is
-      out, and say one line when the mount still has not answered.
+      program makes, and every refusal.
+- [x] A prompt word that waits. `compile` and `run` read and write through
+      `file()`, the line's logged call, so a mount that answers later stops them
+      with `ERR_WAIT` exactly as it stops a line of Lisp: the prompt keeps the
+      line, and the next tick runs it again from its start while the log answers
+      the calls already made and asks again only the one that is out. The word
+      finishes once, so nothing is printed twice and no file is opened twice.
+      `/home` on OPFS compiles and runs a script from the page as `/tmp` does.
+      The log's byte arena is the limit: a script of 8 KiB and a module of 16 KiB
+      are the most one line can keep while it waits, and a bigger file is `-5`.
+      `tools/paces-lisp.mjs` mounts the fake store at `/home`, types `compile` and
+      `run`, and ticks until the prompt answers: one `compiled /home/s.wasm: …`
+      line, no failure line, and `42` from the module.
+- [ ] The image words still do not wait. `save` and `restore` read and write with
+      the raw syscalls, so a mount that answers late gives them `-1`. They are the
+      same shape as the compiled words now: `file()` for their calls, a code for
+      their finish, and the prompt's retry for a line that stopped.
+- [ ] A Lisp `write` to a file under `/home` writes nothing in the page.
+      `(write (open "/home/t.lisp" 14) "…")` answers and leaves a 0-byte file,
+      and `(cat "/home/t.lisp")` then prints nothing; the open creates the name
+      and truncates it, so the bytes are what goes missing. The same file written
+      by a prompt word (`compile <script> <module>`, whose module lands in
+      `/home`) is complete, so the fault is in the JS primitives' write over a
+      mount that answers late, not in the mount. Not chased yet.
 - [ ] Image persistence: snapshot and restore linear memory plus VFS state so the
       live Lisp environment travels as a portable image.
 - [x] The memory half of an image. The kernel writes the session's heap, and the
