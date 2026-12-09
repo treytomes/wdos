@@ -29,6 +29,7 @@ const EMPTY_BITS = 0x7ff9_0000_0000_0002n;
 const STRING_TAG = 0x7ffa_0000_0000_0000n;
 const CONS_TAG = 0x7ffb_0000_0000_0000n;
 const CHAR_TAG = 0x7ffc_0000_0000_0000n;
+const EMPTY_TAG = 0x7ffd_0000_0000_0000n;
 const TAG_MASK = 0xffff_0000_0000_0000n;
 const ADDRESS_MASK = 0xffff_ffffn;
 
@@ -45,7 +46,7 @@ const VIEW = new DataView(new ArrayBuffer(8));
 function decode(bits, memory) {
   if (bits === FALSE_BITS) return false;
   if (bits === TRUE_BITS) return true;
-  if (bits === EMPTY_BITS) return [];
+  if (bits === EMPTY_BITS || (bits & TAG_MASK) === EMPTY_TAG) return [];
   const tag = bits & TAG_MASK;
   if (tag === CHAR_TAG) return new LChar(String.fromCodePoint(Number(bits & ADDRESS_MASK)));
   const view = new DataView(memory.buffer);
@@ -63,7 +64,7 @@ function decode(bits, memory) {
       out.push(decode(view.getBigUint64(address, true), memory));
       cell = view.getBigUint64(address + 8, true);
     }
-    if (cell !== EMPTY_BITS) out.push(decode(cell, memory));
+    if (cell !== EMPTY_BITS && (cell & TAG_MASK) !== EMPTY_TAG) out.push(decode(cell, memory));
     return out;
   }
   VIEW.setBigUint64(0, bits);
@@ -578,6 +579,28 @@ for (const source of [
   '(if (eq? #\\a #\\a) "yes" "no")',
   '(let ((c #\\a)) (eq? c #\\a))',
   '(eq? #\\a (quote ()))',
+  '(eq? "a" (string-append "a" ""))',
+  '(eq? (substring "abc" 0 2) "ab")',
+  '(eq? (string-append "a" "b") (string-append "a" "b"))',
+  '(eq? "abc" "ab")',
+  '(eq? "" "")',
+  '(eq? "a" 1)',
+  '(eq? (list "a") "a")',
+  '(define s "abc") (eq? s s)',
+  '(eq? "caf\u00e9" (substring "caf\u00e9" 0 4))',
+  '(eq? (quote ()) (quote ()))',
+  '(eq? (list) (list))',
+  '(eq? (quote ()) (list))',
+  '(define x (quote ())) (eq? x x)',
+  '(let ((x (quote ()))) (let ((y x)) (eq? x y)))',
+  '(eq? (cdr (list 1)) (quote ()))',
+  '(define x (list 1)) (eq? (cdr x) (cdr x))',
+  '(eq? (if #f 1) (if #f 2))',
+  '(define x (quote ())) (eq? (quote ()) x)',
+  '(eq? (reverse (quote ())) (reverse (quote ())))',
+  '(eq? (map (lambda (x) x) (quote ())) (quote ()))',
+  '(eq? (append) (append))',
+  '(eq? (filter (lambda (x) #t) (quote ())) (filter (lambda (x) #t) (quote ())))',
 ]) {
   await agree(source);
 }

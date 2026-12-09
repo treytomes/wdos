@@ -545,9 +545,11 @@ change.
       level, and `(unquote-splicing x)` splices the list `x` answers; a symbol
       in the template, or a nested `quasiquote`, is refused by name. A character
       is its code point in a NaN payload of its own, so `#\a` is a value,
-      `char?` tests the tag, `eq?` compares two values by their bits, and the
-      host prints a character as `display` and `write` do. The pace compares 323
-      programs with the evaluator, output included, and checks 46 refusals.
+      `char?` tests the tag, and the host prints a character as `display` and
+      `write` do; `eq?` compares two strings by their text and every other value
+      by its bits, and an empty list is a fresh value, so two are `eq?` only
+      when one is held in two names. The pace compares 345 programs with the
+      evaluator, output included, and checks 46 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
       (`17`), which instantiates one against the same host, calls it and prints

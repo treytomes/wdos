@@ -46,8 +46,11 @@
  *   in and `(unquote-splicing x)` spliced at the first level. A symbol in the
  *   template, or a nested `quasiquote`, is refused by name.
  * - Characters: `#\a` is its code point in a NaN payload of its own, `char?`
- *   tests the tag, `eq?` compares two values by their bits, and the host prints
- *   a character as `display` and `write` do.
+ *   tests the tag, and the host prints a character as `display` and `write` do.
+ * - `eq?`: two strings compare by their text, as the evaluator compares
+ *   JavaScript strings, and everything else compares by its bits. An empty list
+ *   is a fresh value each time, as the evaluator's arrays are, so two are `eq?`
+ *   only when one value is held in two names.
  *
  * What it refuses, with the form's name in the error: `quote` of a symbol,
  * closures (a `lambda` that is not a top-level definition), `define` inside a
@@ -91,11 +94,14 @@ const EMPTY_BITS = 0x7ff9_0000_0000_0002n;
 /**
  * A string and a pair are a pointer into the module's memory, carried in a NaN
  * payload of their own: the top 16 bits say which, and the low 32 are the
- * address. A number is never a NaN, so the four tags cannot be mistaken for one.
+ * address. A character is its code point in the same place, and an empty list
+ * is a counter, so each one has an identity of its own. A number is never a
+ * NaN, so the five tags cannot be mistaken for one.
  */
 const STRING_TAG = 0x7ffa_0000_0000_0000n;
 const CONS_TAG = 0x7ffb_0000_0000_0000n;
 const CHAR_TAG = 0x7ffc_0000_0000_0000n;
+const EMPTY_TAG = 0x7ffd_0000_0000_0000n;
 const TAG_MASK = 0xffff_0000_0000_0000n;
 const ADDRESS_MASK = 0xffff_ffffn;
 
@@ -125,6 +131,7 @@ const OP = Object.freeze({
   i32_gt_u: 0x4b,
   i32_ge_u: 0x4f,
   i32_and: 0x71,
+  i32_or: 0x72,
   i32_add: 0x6a,
   i32_sub: 0x6b,
   i32_shl: 0x74,
@@ -185,7 +192,7 @@ const OP = Object.freeze({
 export function valueOfBits(bits, memory) {
   if (bits === FALSE_BITS) return false;
   if (bits === TRUE_BITS) return true;
-  if (bits === EMPTY_BITS) return [];
+  if (bits === EMPTY_BITS || (bits & TAG_MASK) === EMPTY_TAG) return [];
   const tag = bits & TAG_MASK;
   if (tag === CHAR_TAG) return new LChar(String.fromCodePoint(Number(bits & ADDRESS_MASK)));
   if (tag === STRING_TAG || tag === CONS_TAG) {
@@ -210,7 +217,7 @@ function readValue(bits, memory, depth) {
   if (depth > 1000) throw new Error('compile: a value nests too deep to read');
   if (bits === FALSE_BITS) return false;
   if (bits === TRUE_BITS) return true;
-  if (bits === EMPTY_BITS) return [];
+  if (bits === EMPTY_BITS || (bits & TAG_MASK) === EMPTY_TAG) return [];
   const tag = bits & TAG_MASK;
   const address = Number(bits & ADDRESS_MASK);
   if (tag === CHAR_TAG) return new LChar(String.fromCodePoint(address));
@@ -231,7 +238,7 @@ function readValue(bits, memory, depth) {
     }
     // A list that does not end in the empty list keeps its tail, as the
     // evaluator's `cons` does when its second argument is not a list.
-    if (cell !== EMPTY_BITS) out.push(readValue(cell, memory, depth + 1));
+    if (cell !== EMPTY_BITS && (cell & TAG_MASK) !== EMPTY_TAG) out.push(readValue(cell, memory, depth + 1));
     return out;
   }
   BITS.setBigUint64(0, bits, true);
@@ -577,6 +584,9 @@ const FAILURE_GLOBAL = 1;
 /** The global holding the message of the last failure, as a string value. */
 const FAILURE_VALUE_GLOBAL = 2;
 
+/** The global holding how many empty lists a program has made. */
+const EMPTY_COUNTER_GLOBAL = 3;
+
 /**
  * The address of a string literal, adding it to the pool the first time.
  *
@@ -642,6 +652,52 @@ function emitTagged(func, tag) {
   func.op(OP.i64_and);
   func.code.push(OP.i64_const, ...sleb(tag));
   func.op(OP.i64_eq);
+}
+
+/**
+ * Leave a fresh empty list on the stack. The evaluator makes a new array for
+ * every empty list it answers, so two are `eq?` only when they are the same
+ * value; a counter gives each one an identity of its own.
+ *
+ * @param {Func} func the body being built
+ * @returns {void}
+ */
+function emitNewEmpty(func) {
+  const serial = func.temp(I32);
+  func.op(OP.global_get);
+  func.code.push(EMPTY_COUNTER_GLOBAL);
+  func.i32(1);
+  func.op(OP.i32_add);
+  func.tee(serial);
+  func.op(OP.global_set);
+  func.code.push(EMPTY_COUNTER_GLOBAL);
+  func.get(serial);
+  func.op(OP.i64_extend_i32_u);
+  func.code.push(OP.i64_const, ...sleb(EMPTY_TAG));
+  func.op(OP.i64_or);
+  func.op(OP.f64_reinterpret_i64);
+}
+
+/**
+ * Leave a flag on the stack: one when the `f64` on top is an empty list, which
+ * is the literal empty or one a fresh counter made.
+ *
+ * @param {Func} func the body being built
+ * @returns {void}
+ */
+function emitIsEmpty(func) {
+  const bits = func.temp(I64);
+  func.op(OP.i64_reinterpret_f64);
+  func.set(bits);
+  func.get(bits);
+  func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
+  func.op(OP.i64_eq);
+  func.get(bits);
+  func.code.push(OP.i64_const, ...sleb(TAG_MASK));
+  func.op(OP.i64_and);
+  func.code.push(OP.i64_const, ...sleb(EMPTY_TAG));
+  func.op(OP.i64_eq);
+  func.op(OP.i32_or);
 }
 
 /* ----------------------------------------------------------- the helpers */
@@ -1225,9 +1281,7 @@ function buildHelpers() {
     func.code.push(EMPTY_BLOCK);
     func.op(OP.local_get);
     func.code.push(2);
-    func.op(OP.i64_reinterpret_f64);
-    func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
-    func.op(OP.i64_eq);
+    emitIsEmpty(func);
     func.op(OP.br_if);
     func.code.push(1);
     func.op(OP.local_get);
@@ -1258,9 +1312,7 @@ function buildHelpers() {
     // an empty first list is the second one
     func.op(OP.local_get);
     func.code.push(0);
-    func.op(OP.i64_reinterpret_f64);
-    func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
-    func.op(OP.i64_eq);
+    emitIsEmpty(func);
     func.op(OP.if);
     func.code.push(EMPTY_BLOCK);
     func.op(OP.local_get);
@@ -1296,9 +1348,7 @@ function buildHelpers() {
     func.code.push(EMPTY_BLOCK);
     func.op(OP.local_get);
     func.code.push(4);
-    func.op(OP.i64_reinterpret_f64);
-    func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
-    func.op(OP.i64_eq);
+    emitIsEmpty(func);
     func.op(OP.br_if);
     func.code.push(1);
     // next = cons(car(cell), empty)
@@ -1353,7 +1403,7 @@ function buildHelpers() {
 
   // list_reverse(value): the same cells in the other order.
   add([F64], F64, [F64, F64], (func) => {
-    func.bits(EMPTY_BITS);
+    emitNewEmpty(func);
     func.op(OP.local_set);
     func.code.push(1);
     func.op(OP.local_get);
@@ -1366,9 +1416,7 @@ function buildHelpers() {
     func.code.push(EMPTY_BLOCK);
     func.op(OP.local_get);
     func.code.push(2);
-    func.op(OP.i64_reinterpret_f64);
-    func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
-    func.op(OP.i64_eq);
+    emitIsEmpty(func);
     func.op(OP.br_if);
     func.code.push(1);
     // out = cons(car(cell), out)
@@ -1458,9 +1506,7 @@ function buildHelpers() {
     func.code.push(EMPTY_BLOCK);
     func.op(OP.local_get);
     func.code.push(1);
-    func.op(OP.i64_reinterpret_f64);
-    func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
-    func.op(OP.i64_eq);
+    emitIsEmpty(func);
     func.op(OP.if);
     func.code.push(EMPTY_BLOCK);
     func.i32(1);
@@ -1649,9 +1695,7 @@ function emitPairCheck(func, value, who) {
   func.code.push(EMPTY_BLOCK);
   func.openLabel();
   func.get(value);
-  func.op(OP.i64_reinterpret_f64);
-  func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
-  func.op(OP.i64_eq);
+  emitIsEmpty(func);
   func.op(OP.if);
   func.code.push(EMPTY_BLOCK);
   emitFail(func, `${who}: empty list`);
@@ -1672,7 +1716,7 @@ function emitPairCheck(func, value, who) {
  */
 function emitBody(func, forms) {
   if (forms.length === 0) {
-    func.bits(EMPTY_BITS);
+    emitNewEmpty(func);
     return;
   }
   for (const form of forms.slice(0, -1)) {
@@ -1723,7 +1767,7 @@ function emitExpr(func, value) {
   }
   if (!Array.isArray(value)) refuse(`the value ${repr(value)}`);
   if (value.length === 0) {
-    func.bits(EMPTY_BITS);
+    emitNewEmpty(func);
     return;
   }
   const head = headName(value);
@@ -1864,7 +1908,7 @@ function emitIf(func, args) {
   if (args.length > 2) {
     emitExpr(func, at(args, 2));
   } else {
-    func.bits(EMPTY_BITS);
+    emitNewEmpty(func);
   }
   func.closeLabel();
   func.op(OP.end);
@@ -2059,7 +2103,7 @@ function emitDo(func, args) {
   if (test.length > 1) {
     emitBody(func, test.slice(1));
   } else {
-    func.bits(EMPTY_BITS);
+    emitNewEmpty(func);
   }
   func.branch(exit);
   func.op(OP.else);
@@ -2105,7 +2149,7 @@ function emitDo(func, args) {
  */
 function emitCond(func, clauses) {
   if (clauses.length === 0) {
-    func.bits(EMPTY_BITS);
+    emitNewEmpty(func);
     return;
   }
   const clause = at(clauses, 0);
@@ -2210,7 +2254,7 @@ function guardEmitter(when) {
     func.openLabel();
     emitBody(func, args.slice(1));
     func.op(OP.else);
-    func.bits(EMPTY_BITS);
+    emitNewEmpty(func);
     func.closeLabel();
     func.op(OP.end);
   };
@@ -2262,7 +2306,7 @@ function emitSet(func, args) {
   if (local !== undefined) {
     emitExpr(func, at(args, 1));
     func.set(local);
-    func.bits(EMPTY_BITS);
+    emitNewEmpty(func);
     return;
   }
   const definition = definitions.get(target.name);
@@ -2275,7 +2319,7 @@ function emitSet(func, args) {
   func.get(value);
   func.op(OP.f64_store);
   func.code.push(0, 0);
-  func.bits(EMPTY_BITS);
+  emitNewEmpty(func);
 }
 
 /**
@@ -2433,7 +2477,7 @@ function emitQuasi(func, form, depth) {
     return;
   }
   if (form.length === 0) {
-    func.bits(EMPTY_BITS);
+    emitNewEmpty(func);
     return;
   }
   const head = headName(form);
@@ -2447,7 +2491,7 @@ function emitQuasi(func, form, depth) {
   if (form.length === 2 && head === 'quasiquote') refuse('a nested quasiquote');
 
   const out = func.temp();
-  func.bits(EMPTY_BITS);
+  emitNewEmpty(func);
   func.set(out);
   for (const item of form) {
     if (depth === 1 && Array.isArray(item) && item.length === 2 && headName(item) === 'unquote-splicing') {
@@ -2947,9 +2991,10 @@ function emitCharP(func, args) {
 }
 
 /**
- * `(eq? a b)`: whether the two values have the same bits. A character is its
- * code point, so two of them compare by value; a string compares by its
- * address, where the evaluator compares its text.
+ * `(eq? a b)`: whether the two values are the same — two strings by their
+ * text, as the evaluator compares JavaScript strings, and everything else by
+ * its bits. Two empty lists made apart are two values, and one held in two
+ * names is one value, which its counter bit pattern says.
  *
  * @param {Func} func the body being built
  * @param {LispValue[]} args the operands
@@ -2958,10 +3003,30 @@ function emitCharP(func, args) {
 function emitEq(func, args) {
   if (args.length !== 2) throw new LispError('compile: eq?: expected two arguments');
   emitExpr(func, at(args, 0));
-  func.op(OP.i64_reinterpret_f64);
+  const left = func.temp();
+  func.set(left);
   emitExpr(func, at(args, 1));
+  const right = func.temp();
+  func.set(right);
+  func.get(left);
+  emitTagged(func, STRING_TAG);
+  func.get(right);
+  emitTagged(func, STRING_TAG);
+  func.op(OP.i32_and);
+  func.op(OP.if);
+  func.code.push(I32);
+  func.get(left);
+  untagPointer(func);
+  func.get(right);
+  untagPointer(func);
+  func.call(helperIndex('stringEq'));
+  func.op(OP.else);
+  func.get(left);
+  func.op(OP.i64_reinterpret_f64);
+  func.get(right);
   func.op(OP.i64_reinterpret_f64);
   func.op(OP.i64_eq);
+  func.op(OP.end);
   emitBoolean(func);
 }
 
@@ -3016,6 +3081,17 @@ function emitCdr(func, args) {
   untagPointer(func);
   func.op(OP.f64_load);
   func.code.push(0, 8);
+  // The evaluator's `cdr` copies the array, so the empty rest is a new list.
+  const rest = func.temp();
+  func.set(rest);
+  func.get(rest);
+  emitIsEmpty(func);
+  func.op(OP.if);
+  func.code.push(F64);
+  emitNewEmpty(func);
+  func.op(OP.else);
+  func.get(rest);
+  func.op(OP.end);
 }
 
 /**
@@ -3040,7 +3116,7 @@ function emitList(func, args) {
  */
 function emitConsChain(func, items, emitItem) {
   const acc = func.temp();
-  func.bits(EMPTY_BITS);
+  emitNewEmpty(func);
   func.set(acc);
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
@@ -3064,9 +3140,7 @@ function emitConsChain(func, items, emitItem) {
 function emitNullP(func, args) {
   if (args.length !== 1) throw new LispError('compile: null?: expected one argument');
   emitExpr(func, at(args, 0));
-  func.op(OP.i64_reinterpret_f64);
-  func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
-  func.op(OP.i64_eq);
+  emitIsEmpty(func);
   emitBoolean(func);
 }
 
@@ -3121,7 +3195,7 @@ function emitLength(func, args) {
  */
 function emitAppend(func, args) {
   if (args.length === 0) {
-    func.bits(EMPTY_BITS);
+    emitNewEmpty(func);
     return;
   }
   emitExpr(func, at(args, 0));
@@ -3172,7 +3246,7 @@ function emitDisplay(func, args) {
   if (args.length !== 1) throw new LispError('compile: display: expected one argument');
   emitExpr(func, at(args, 0));
   emitPrint(func, 0);
-  func.bits(EMPTY_BITS);
+  emitNewEmpty(func);
 }
 
 /**
@@ -3206,7 +3280,7 @@ function emitWrite(func, args) {
   if (args.length !== 1) throw new LispError('compile: write: expected one argument');
   emitExpr(func, at(args, 0));
   emitPrint(func, 1);
-  func.bits(EMPTY_BITS);
+  emitNewEmpty(func);
 }
 
 /**
@@ -3220,7 +3294,7 @@ function emitWrite(func, args) {
 function emitNewline(func, args) {
   if (args.length !== 0) throw new LispError('compile: newline: expected no arguments');
   writeText(func, '\n');
-  func.bits(EMPTY_BITS);
+  emitNewEmpty(func);
 }
 
 /**
@@ -3389,9 +3463,7 @@ function emitListWalkLocal(func, list, item, step) {
 
   const stop = () => func.code.push(OP.br_if, ...uleb(func.labels.length - 1 - exit));
   func.get(cell);
-  func.op(OP.i64_reinterpret_f64);
-  func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
-  func.op(OP.i64_eq);
+  emitIsEmpty(func);
   stop();
   func.get(cell);
   emitTagged(func, CONS_TAG);
@@ -3435,7 +3507,7 @@ function emitForEach(func, args) {
     call(func);
     func.op(OP.drop);
   });
-  func.bits(EMPTY_BITS);
+  emitNewEmpty(func);
 }
 
 /**
@@ -3807,11 +3879,13 @@ export function compileProgram(source) {
   const memorySection = vector([[0x00, ...uleb(pages)]]);
 
   // Global 0 is the heap base, 1 the failure flag and 2 the message of the
-  // last failure, so a guard can carry a failure out of any depth.
+  // last failure, so a guard can carry a failure out of any depth; 3 counts the
+  // empty lists made, so each one has an identity of its own.
   const globalSection = vector([
     [I32, 0x01, OP.i32_const, ...sleb(BigInt(poolSize)), OP.end],
     [I32, 0x01, OP.i32_const, ...sleb(0n), OP.end],
     [F64, 0x01, OP.f64_const, 0, 0, 0, 0, 0, 0, 0, 0, OP.end],
+    [I32, 0x01, OP.i32_const, ...sleb(0n), OP.end],
   ]);
 
   const data = new Uint8Array(poolSize);

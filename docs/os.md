@@ -646,11 +646,12 @@ refused by name. A splice that is not a list fails with
 `unquote-splicing: not a list`, where the evaluator adds the value.
 
 A character is its code point in a NaN payload of its own, so `#\a` is a value
-like any other: `char?` tests the tag, `eq?` compares two values by their bits,
-and the host prints a character as `display` and `write` do — the character
-itself, or `#\a`. `eq?` compares a string by its address, where the evaluator
-compares its text, and the empty list is one bit pattern, so two `(quote ())`
-forms are `eq?` here where the evaluator's are two arrays.
+like any other: `char?` tests the tag, and the host prints a character as
+`display` and `write` do — the character itself, or `#\a`. `eq?` compares two
+strings by their text, as the evaluator compares JavaScript strings, and every
+other value by its bits. An empty list is a fresh value each time one is made,
+as the evaluator's arrays are, so two empty lists are `eq?` only when one value
+is held in two names.
 
 ## Verification
 
