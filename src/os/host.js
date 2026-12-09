@@ -243,6 +243,9 @@ export class Host {
         // A compiled program's call: the value is in the module's memory, which
         // only `run_module` holds.
         throw new RangeError('write_value reads a compiled program\'s memory');
+      case SYSCALL.pow:
+        // A compiled program's call too: its two values are in its scratch area.
+        throw new RangeError('pow reads a compiled program\'s memory');
       default:
         throw new RangeError(`unknown syscall ${number}`);
     }
@@ -800,6 +803,17 @@ export class Host {
               const text = third === 1 ? repr(value) : displayText(value);
               if (text.length > 0) this._terminal.print(text);
               return text.length;
+            }
+            // The module puts two values in its scratch area, and the host has
+            // the power the evaluator uses, so the answer is the evaluator's.
+            if (number === SYSCALL.pow) {
+              const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
+              if (first + 24 > memory.buffer.byteLength) return STATUS.invalid;
+              const view = new DataView(memory.buffer);
+              const base = view.getFloat64(first, true);
+              const exponent = view.getFloat64(first + 8, true);
+              view.setFloat64(first + 16, base ** exponent, true);
+              return STATUS.ok;
             }
             return this.syscall(number, first, second, third, fourth);
           },

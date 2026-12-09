@@ -102,6 +102,15 @@ function runCompiled(source) {
           const length = Math.max(0, second);
           written.push(new TextDecoder().decode(new Uint8Array(memory.buffer, first, length)));
         }
+        // Syscall 21 is `pow(at)`: the module puts the base at `at` and the
+        // exponent at `at + 8`, and the host stops the answer at `at + 16`.
+        if (number === SYSCALL.pow && instance) {
+          const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
+          const view = new DataView(memory.buffer);
+          const base = view.getFloat64(first, true);
+          const exponent = view.getFloat64(first + 8, true);
+          view.setFloat64(first + 16, base ** exponent, true);
+        }
         // Syscall 20 is `write_value(low, high, mode)`: the host reads the value
         // out of the module's memory and prints it the way the evaluator does,
         // the display form for mode 0 and the written form for mode 1.
@@ -463,6 +472,20 @@ for (const source of [
   '(define n 0) (define (bump x) (set! n (+ n x))) (for-each bump (list 1 2 3)) n',
   '(define total 0) (for-each (lambda (x) (set! total (+ total x))) (list 1 2 3)) total',
   '(define x 1) (display x) (set! x 2) (display x)',
+  '(expt 2 10)',
+  '(expt 2 0)',
+  '(expt 0 0)',
+  '(expt 2 -2)',
+  '(expt -2 3)',
+  '(expt 2.0 3)',
+  '(expt 1.1 100)',
+  '(expt 4 0.5)',
+  '(expt 2 63)',
+  '(expt 10 -1)',
+  '(expt (expt 2 3) 2)',
+  '(display (expt 2 10))',
+  '(define (square x) (expt x 2)) (square 7)',
+  '(map (lambda (x) (expt 2 x)) (list 1 2 3))',
   '(define (build n) (if (= n 0) (quote ()) (cons n (build (- n 1))))) (display (build 3))',
   '(let loop ((i 0) (acc (quote ()))) (if (= i 3) (display acc) (loop (+ i 1) (cons i acc))))',
   '(echo 42)',
@@ -496,7 +519,8 @@ const REFUSALS = [
   { source: '(let loop ((i 0)) loop)', expected: 'the loop loop used as a value' },
   { source: '(let loop ((i 0)) (loop 1 2))', expected: 'loop takes 1 argument' },
   { source: '(guard (e (else 1)) 2)', expected: 'guard' },
-  { source: '(expt 2 3)', expected: 'expt' },
+  { source: '(expt 2)', expected: 'expected two arguments' },
+  { source: '(expt 1 2 3)', expected: 'expected two arguments' },
   { source: '(missing 1)', expected: 'unbound variable: missing' },
   { source: '(define (f x) x) (f 1 2)', expected: 'f takes 1 argument' },
   { source: '(define x 1) (define x 2)', expected: 'defined twice' },

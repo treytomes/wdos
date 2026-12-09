@@ -530,8 +530,10 @@ change.
       `newline` prints an empty line. `for-each`, `map` and `filter` walk a list
       and call a top-level procedure, a lambda or a one-argument primitive once
       for each item. A top-level value lives in the data segment, so `set!` of it
-      keeps state between forms. The pace compares 231 programs with the
-      evaluator, output included, and checks 32 refusals.
+      keeps state between forms. `expt` asks the host through syscall 21, because
+      WASM has no power instruction and a routine in the module would round
+      differently from the `**` the evaluator uses. The pace compares 245
+      programs with the evaluator, output included, and checks 33 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
       (`17`), which instantiates one against the same host, calls it and prints

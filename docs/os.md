@@ -240,7 +240,7 @@ that runs anywhere: `rustc --test kernel/src/memory.rs` runs its unit tests. No 
 job does, because the build image has no Rust toolchain, which is also why the
 compiled module is committed.
 
-## The syscall ABI, version 13
+## The syscall ABI, version 14
 
 `host.syscall(number, first, second, third, fourth)` — integers in, integers out.
 A compiled kernel imports this one function, with its fourth argument the
@@ -269,6 +269,7 @@ capacity `scan` needs and 0 everywhere else.
 | 18 | `image_files` | `stage`, `capacity`, `path` | the section's byte count, or a negative status |
 | 19 | `image_apply` | `stage`, `length` | `0`, or a negative status |
 | 20 | `write_value` | `low`, `high`, `mode` | the number of bytes printed |
+| 21 | `pow` | `at` | `0` |
 
 - `write` reads `length` UTF-8 bytes from `address` and appends them to the
   console. The text layer folds anything outside its CP437 code page to `?` on its
@@ -278,6 +279,10 @@ capacity `scan` needs and 0 everywhere else.
   `(1 2 "three")`. Mode 0 prints the display form and mode 1 the written form,
   which quotes a string. The host reads the value out of the module's memory, so
   only a compiled program can make this call.
+- `pow` raises the `f64` at `at` to the `f64` at `at + 8` and stops the answer
+  at `at + 16`, all in the module's memory. WASM has no power instruction and a
+  routine in the module would round differently from the `**` the evaluator
+  uses, so a compiled program's `expt` asks the host.
 - `timeMs` comes from an injected clock, so the pacing checks drive time instead
   of waiting for it.
 - `consoleSize` and `present` are the core's first pair: the kernel asks how many

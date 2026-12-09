@@ -9,7 +9,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 13;
+export const ABI_VERSION = 14;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -73,6 +73,13 @@ export const INITIAL_PAGES = 16;
  *   make this call. A number reads exactly as the evaluator prints it, and a
  *   list as `(1 2 "three")`.
  *
+ * Version 14 added one call:
+ *
+ * - `pow(at)` raise the value at `at` to the value at `at + 8`, both `f64`s in
+ *   the module's memory, and stop the answer at `at + 16`; `0`. WASM has no
+ *   power instruction, and the host has the `**` the evaluator uses, so
+ *   `(expt 1.1 100)` reads the same on both sides.
+ *
  * `write` is 1 for the console and 11 for a handle, so the constant here is
  * `write_file`: the two calls mean different things and a kernel that mixed them
  * up would print a file's bytes at the prompt. The file calls answer the status
@@ -101,6 +108,7 @@ export const SYSCALL = Object.freeze({
   image_files: 18,
   image_apply: 19,
   write_value: 20,
+  pow: 21,
 });
 
 /**

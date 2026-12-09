@@ -19,8 +19,8 @@
  *   segment and is stored where the `define` is, in order with the other forms,
  *   so `set!` can change it and the next form sees the change.
  * - The numeric primitives the evaluator binds: arithmetic, comparison,
- *   `quotient`, `remainder`, `modulo`, `abs`, `min`, `max`, `sqrt`, `floor`,
- *   `ceiling`, `round`, `zero?`, `even?`, `odd?` and `not`.
+ *   `quotient`, `remainder`, `modulo`, `abs`, `min`, `max`, `sqrt`, `expt`,
+ *   `floor`, `ceiling`, `round`, `zero?`, `even?`, `odd?` and `not`.
  * - `(time-ms)`, which asks the host through syscall 2, so the module's whole
  *   ABI boundary is proved by running one form.
  * - Strings: a literal, `string-length`, `string-append`, `substring`,
@@ -39,7 +39,7 @@
  *
  * What it refuses, with the form's name in the error: characters, `quote` of a
  * symbol, closures (a `lambda` that is not a top-level definition), `define`
- * inside a body, `set!` of a top-level procedure, `guard` and `expt`. A refusal is a
+ * inside a body, `set!` of a top-level procedure and `guard`. A refusal is a
  * refusal, not a wrong answer: the compiler says which form it cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
@@ -541,6 +541,16 @@ let poolBytes = [];
 
 /** How many bytes the pool holds. @type {number} */
 let poolSize = 0;
+
+/**
+ * The scratch area a host call needs, at the front of the data segment: `expt`
+ * writes its base and exponent here and reads the answer back, so no allocation
+ * and no fifth syscall argument is needed. The values and the literals follow it.
+ */
+const SCRATCH_BYTES = 24;
+
+/** Where `expt` puts the base, the exponent and the answer. */
+const EXPT_SCRATCH = 0;
 
 /**
  * The address of a string literal, adding it to the pool the first time.
@@ -2329,6 +2339,32 @@ const PRIMITIVES = new Map([
     },
   ],
   [
+    'expt',
+    // WASM has no power instruction, and a routine in the module would round
+    // differently from the `**` the evaluator uses, so the host computes it from
+    // the two values in the scratch area and stops the answer beside them.
+    pair((func, a, b) => {
+      func.i32(EXPT_SCRATCH);
+      func.get(a);
+      func.op(OP.f64_store);
+      func.code.push(0, 0);
+      func.i32(EXPT_SCRATCH + 8);
+      func.get(b);
+      func.op(OP.f64_store);
+      func.code.push(0, 0);
+      func.i32(SYSCALL.pow);
+      func.i32(EXPT_SCRATCH);
+      func.i32(0);
+      func.i32(0);
+      func.i32(0);
+      func.call(SYSCALL_INDEX);
+      func.op(OP.drop);
+      func.i32(EXPT_SCRATCH + 16);
+      func.op(OP.f64_load);
+      func.code.push(0, 0);
+    }),
+  ],
+  [
     'floor',
     (/** @type {Func} */ func, /** @type {LispValue[]} */ args) => {
       emitExpr(func, at(args, 0));
@@ -3229,12 +3265,14 @@ export function compileProgram(source) {
     statements.push(form);
   }
 
-  // A value's slot is eight bytes at the front of the data segment, and the
-  // literals follow it, so a slot's address does not depend on the strings a
-  // program mentions.
-  poolBytes.push(new Uint8Array(8 * values.length));
-  poolSize = 8 * values.length;
-  values.forEach((name, index) => definitions.set(name, { index: 0, arity: 0, slot: index * 8 }));
+  // The scratch area is the first twenty-four bytes, then a value's eight-byte
+  // slot each, then the literals, so no address depends on the strings a program
+  // mentions.
+  poolBytes.push(new Uint8Array(SCRATCH_BYTES + 8 * values.length));
+  poolSize = SCRATCH_BYTES + 8 * values.length;
+  values.forEach((name, index) =>
+    definitions.set(name, { index: 0, arity: 0, slot: SCRATCH_BYTES + index * 8 }),
+  );
 
   // The helpers come after the program's functions, `run`, `run_bits` and
   // `abi_version`, so a definition's index does not depend on them.

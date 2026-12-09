@@ -2463,6 +2463,12 @@ await check('the prompt compiles a script and runs the module it wrote', async (
   await typeLine(repl, 'compile /tmp/s /tmp/s.wasm');
   await typeLine(repl, 'run /tmp/s.wasm');
   assert.ok(rowWith(repl.text, '"b"') >= 0, 'a compiled program keeps state with set!');
+
+  // WASM has no power instruction, so `expt` asks the host through syscall 21.
+  await typeLine(repl, '(write (open "/tmp/e" 14) "(display (expt 2 20))")');
+  await typeLine(repl, 'compile /tmp/e /tmp/e.wasm');
+  await typeLine(repl, 'run /tmp/e.wasm');
+  assert.ok(rowWith(repl.text, '1048576') >= 0, 'a compiled program raises a number to a power');
 });
 
 await check('compile and run say what stopped them', async () => {
