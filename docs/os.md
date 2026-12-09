@@ -126,20 +126,30 @@ under a directory it cannot make.
 
 The files a session wrote travel with it as well, as a section after the session
 part. The header cannot say where the tree lives, so the section describes
-itself: a little-endian count, then for each entry its kind — a file, a directory
-the session made, or a name it removed — its path and, for a file, its bytes. The
-host builds it, because the host is the one that sees every write: an `open` that
-asks for writing, a `mkdir` and an `unlink` each record what happened to the
-path, and `/dev` is skipped so a device never becomes a file. ABI 9 adds the two
-calls that carry it: `image_files` (`18`) stages the section after the session
-part, and `image_apply` (`19`) writes it back into the tree before the session
-starts over. Both go through the host's join for a call that is still out, so a
+itself: how many files it had no room for, a little-endian count, then for each
+entry its kind — a file, a directory the session made, or a name it removed — its
+path and, for a file, its bytes. The host builds it, because the host is the one
+that sees every write: an `open` that asks for writing, a `mkdir` and an `unlink`
+each record what happened to the path, and `/dev` is skipped so a device never
+becomes a file. ABI 9 added the two calls that carry it: `image_files` (`18`)
+stages the section after the session part, and `image_apply` (`19`) writes it back
+into the tree before the session starts over. ABI 10 gives the section its first
+word, the count of files it could not hold. Both go through the host's join for a call that is still out, so a
 retry joins the request already in flight rather than writing the tree twice. `check_image`
 walks the section before anything uses it — a count too large for the bytes, a
 kind above 2, an empty or over-long path, a run that does not end exactly at the
 image's last byte — so a cut or padded image is refused with `-7` like any other
 bad one. A save that wrote nothing appends nothing, and the image's own file is
 left out, so an image never carries the image before it.
+
+The section has a room of 1 MiB (`IMAGE_FILES_ROOM`), and a session that wrote
+more than that does not lose its image: the files that fit travel, in the order
+the session wrote them, and the section counts the rest. The save line says so,
+`saved /home/big.img: 1048655 bytes (1 file not carried)`, and a restore says
+`image was saved without 1 file`, the same way the script record answers a
+session that loaded more scripts than it holds. A file too large for the room on
+its own is left out and counted like any other, so a save never fails for being
+too big.
 
 The count of scripts the record refused is in the image too, so a person who
 restores it learns what it was saved without: after `restored /home/short.img:

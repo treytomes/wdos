@@ -47,7 +47,7 @@ use memory::{Heap, ATTRS, CHARS, HEAP_BASE, HEAP_LIMIT, MAP_BASE, PAGE, PLANE_CE
 /// asks the host for the section of written files an image carries, and
 /// `image_apply` puts that section back into the tree. This kernel imports
 /// `syscall` with four arguments so it can make every one of them.
-const ABI_VERSION: i32 = 9;
+const ABI_VERSION: i32 = 10;
 
 /// Syscall numbers, mirrored from `src/os/abi.js`.
 const SYSCALL_TIME_MS: i32 = 2;
@@ -1891,9 +1891,12 @@ const IMAGE_MAGIC: [u8; 4] = *b"WDI1";
 const IMAGE_HEADER: u32 = 56;
 
 /// The most room an image's file section gets, right after the session part it
-/// follows. A session that wrote more than this is saved without its files and
-/// says `-5`, rather than an image that cannot hold what it promised.
+/// follows. A session that wrote more than this is saved with the files that fit,
+/// and the section says how many it left out, as the script record does.
 const IMAGE_FILES_ROOM: u32 = 1024 * 1024;
+
+/// The section's own words: how many files it had no room for, and its count.
+const FILE_SECTION_HEAD: u32 = 8;
 
 /// How many scripts one session can remember for an image to put back.
 const SCRIPT_CAPACITY: u32 = 12;
@@ -2240,6 +2243,9 @@ struct ImageHeader {
     /// How many scripts the record refused when this image was taken: an image
     /// says so rather than passing for a whole session.
     dropped: u32,
+    /// How many files the section had no room for: the image carries the ones that
+    /// fit and says how many it left, so a save never fails for being too big.
+    dropped_files: u32,
     session: [u32; 6],
 }
 
@@ -2281,18 +2287,23 @@ fn check_image(length: u32) -> Result<ImageHeader, i32> {
         return Err(-7);
     }
 
-    // What follows the session part is the files the session wrote: a count, then
-    // for each of them its kind, its path and, for a file, its bytes. It is
-    // checked here so an image that is cut short or padded is refused before any
-    // of it is used.
+    // What follows the session part is the files the session wrote: how many it
+    // had no room for, a count, then for each of them its kind, its path and, for
+    // a file, its bytes. It is checked here so an image that is cut short or
+    // padded is refused before any of it is used.
     let files = length - session;
+    let mut dropped_files = 0u32;
     if files > 0 {
-        let base = IMAGE_STAGE + session;
-        let count = read_word(base);
-        if count > files / 12 {
+        if files < FILE_SECTION_HEAD {
             return Err(-7);
         }
-        let mut at = 4u32;
+        let base = IMAGE_STAGE + session;
+        dropped_files = read_word(base);
+        let count = read_word(base + 4);
+        if count > (files - FILE_SECTION_HEAD) / 12 {
+            return Err(-7);
+        }
+        let mut at = FILE_SECTION_HEAD;
         let mut index = 0u32;
         while index < count {
             if at.saturating_add(8) > files {
@@ -2369,6 +2380,7 @@ fn check_image(length: u32) -> Result<ImageHeader, i32> {
         scripts,
         files,
         dropped: word(12),
+        dropped_files,
         session: [word(2), word(3), word(4), word(5), word(6), word(7)],
     })
 }
@@ -2651,6 +2663,33 @@ fn say_missing(header: &ImageHeader) {
         }
         write_cells(&line[..at]);
     }
+}
+
+/// Say how many of the session's files an image was saved without: the section
+/// carries the count, so the person who restores it learns what is missing.
+///
+/// @param header what `check_image` read
+fn say_missing_files(header: &ImageHeader) {
+    if header.dropped_files == 0 {
+        return;
+    }
+
+    let mut message = [0u8; 64];
+    let mut at = 0usize;
+    for byte in *b"image was saved without " {
+        push(&mut message, &mut at, byte);
+    }
+    at = decimal_at(at, header.dropped_files, &mut message);
+    if header.dropped_files == 1 {
+        for byte in *b" file\n" {
+            push(&mut message, &mut at, byte);
+        }
+    } else {
+        for byte in *b" files\n" {
+            push(&mut message, &mut at, byte);
+        }
+    }
+    write_cells(&message[..at]);
 }
 
 /// Say how many of an image's scripts the tree would not take.
@@ -3006,6 +3045,9 @@ fn save_image(at: u32, length: u32) -> i32 {
         return 0;
     }
     let total = written + files;
+    // The section's first word says how many of the session's files it had no room
+    // for, so the line that says the image was written can say so as well.
+    let left_out = if files > 0 { read_word(stage) } else { 0 };
 
     let fd = file(
         SYSCALL_OPEN,
@@ -3030,16 +3072,17 @@ fn save_image(at: u32, length: u32) -> i32 {
         say_image(b"error: cannot save", shown, wrote);
         return 0;
     }
-    say_saved(shown, written, state().dropped);
+    say_saved(shown, written, state().dropped, left_out);
     0
 }
 
-/// Say an image was written, and how many scripts it could not carry.
+/// Say an image was written, and how many scripts and files it could not carry.
 ///
 /// @param path where the image went
 /// @param written how many bytes it was
 /// @param dropped how many scripts the record refused
-fn say_saved(path: &[u8], written: i32, dropped: u32) {
+/// @param left_out how many files the section had no room for
+fn say_saved(path: &[u8], written: i32, dropped: u32, left_out: u32) {
     let mut message = [0u8; 192];
     let mut at = 0usize;
     for byte in *b"saved " {
@@ -3065,6 +3108,22 @@ fn say_saved(path: &[u8], written: i32, dropped: u32) {
             }
         } else {
             for byte in *b" scripts not carried" {
+                push(&mut message, &mut at, byte);
+            }
+        }
+        push(&mut message, &mut at, b')');
+    }
+    if left_out > 0 {
+        for byte in *b" (" {
+            push(&mut message, &mut at, byte);
+        }
+        at = decimal_at(at, left_out, &mut message);
+        if left_out == 1 {
+            for byte in *b" file not carried" {
+                push(&mut message, &mut at, byte);
+            }
+        } else {
+            for byte in *b" files not carried" {
                 push(&mut message, &mut at, byte);
             }
         }
@@ -3257,8 +3316,10 @@ fn land_image(total: u32, name: &[u8]) -> i32 {
     say_image(b"restored", name, total as i32);
     // An image that gave up a script at save time carries the count and the names,
     // so the person who restores it learns what is missing instead of finding out
-    // later.
+    // later. The files it had no room for are counted in the section, and said the
+    // same way.
     say_missing(&header);
+    say_missing_files(&header);
     0
 }
 

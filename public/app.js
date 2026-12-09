@@ -262,8 +262,10 @@ async function main() {
   saveButton?.addEventListener('click', async () => {
     try {
       // The image's own file is left out of its file section: an image that
-      // carried the last image would grow with every save.
-      const bytes = await saveImage(wdos.machine, '/home/session.img');
+      // carried the last image would grow with every save. A session that wrote
+      // more than the section holds still saves, and the line says what it left.
+      const report = { dropped: 0 };
+      const bytes = await saveImage(wdos.machine, '/home/session.img', report);
 
       // The download is the copy a person carries away; `/home/session.img` is the
       // copy the machine keeps, in the store the browser gives back next time.
@@ -283,8 +285,10 @@ async function main() {
       }
 
       const stored = kept === bytes.length;
+      const left = report.dropped;
+      const missing = left === 0 ? '' : ` (${String(left)} ${left === 1 ? 'file' : 'files'} not carried)`;
       await say(
-        `saved session.img: ${String(bytes.length)} bytes${stored ? ' and /home/session.img' : ''}`,
+        `saved session.img: ${String(bytes.length)} bytes${stored ? ' and /home/session.img' : ''}${missing}`,
       );
       if (!stored) await say(`error: cannot write /home/session.img`);
       await listImages();

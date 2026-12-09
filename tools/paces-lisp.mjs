@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { TextDisplay } from '../src/display/index.js';
 import { loadWasmKernel } from '../src/os/wasm.js';
 import { loadImage, restoreImage, saveImage } from '../src/os/image.js';
+import { FILE_KIND, IMAGE_FILES_ROOM } from '../src/os/image-files.js';
 import { TextScreen } from '../src/core/screen.js';
 import { createRoot } from '../src/fs/root.js';
 import { seedRoot } from '../src/fs/seed.js';
@@ -906,6 +907,61 @@ await check('an image carries the files the session wrote into the tree', async 
 
   await typeWaiting(repl, '(cat "/home/data.txt")');
   assert.equal(printed.text, 'kept by the image', 'the file the session wrote came back with the image');
+});
+
+await check('an image carries the files that fit and says how many it left out', async () => {
+  const tree = createRoot();
+  const repl = makeRepl(tree);
+
+  // Three files of two fifths of the section's room each: two fit and the third
+  // does not, so the image is smaller than the session and has to say so.
+  const paths = ['/home/a.bin', '/home/b.bin', '/home/c.bin'];
+  const each = Math.floor(IMAGE_FILES_ROOM * 0.4);
+  for (const path of paths) {
+    const fd = handleOf(tree.open(path, OPEN.write | OPEN.create | OPEN.truncate));
+    assert.ok(fd >= 0, `${path} is written`);
+    tree.write(fd, new Uint8Array(each).fill(0x61));
+    tree.close(fd);
+    // The machine carries what it saw written, and this check wrote the file from
+    // outside it.
+    repl.machine.host._noteWrite(path, FILE_KIND.file);
+  }
+
+  await typeLine(repl, 'save /home/many.img');
+  const saved = rowWith(repl.text, 'saved /home/many.img');
+  assert.match(
+    readRows(repl.text)[saved] ?? '',
+    /\(1 file not carried\)$/u,
+    'the save line says what the image left out',
+  );
+
+  // The image the save wrote, carried into a tree that never had the files.
+  const image = await saveImage(repl.machine, '/home/many.img');
+  const bare = createRoot();
+  const handle = handleOf(bare.open('/many.img', OPEN.write | OPEN.create | OPEN.truncate));
+  assert.ok(handle >= 0, 'the tree takes the image');
+  bare.write(handle, image);
+  bare.close(handle);
+
+  const second = makeRepl(bare);
+  await typeWaiting(second, 'restore /many.img');
+  const restored = rowWith(second.text, 'restored /many.img');
+  assert.equal(
+    readRows(second.text)[restored + 1],
+    'image was saved without 1 file',
+    'the restore says what the image was saved without',
+  );
+
+  // The files that fit came back, and the one the image left out did not.
+  const kept = handleOf(bare.open('/home/a.bin', OPEN.read));
+  assert.ok(kept >= 0, 'a file the image carried is back');
+  assert.equal(bare.read(kept, new Uint8Array(each + 1)), each, 'with the bytes it had');
+  bare.close(kept);
+  assert.equal(
+    handleOf(bare.open('/home/c.bin', OPEN.read)),
+    STATUS.notFound,
+    'the file the image left out is not back',
+  );
 });
 
 await check('a script the record is full refuses is named, and the image says so', async () => {

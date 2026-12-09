@@ -12,7 +12,7 @@ import { OPEN, STATUS } from '../fs/status.js';
 import { compileProgram, valueOfBits } from '../lisp/compile.js';
 import { LispError, displayText } from '../lisp/values.js';
 import { READ_LINE, SYSCALL } from './abi.js';
-import { FILE_KIND, applyFiles, collectFiles, decodeFiles } from './image-files.js';
+import { FILE_KIND, IMAGE_FILES_ROOM, applyFiles, collectFiles, decodeFiles } from './image-files.js';
 
 /**
  * The most bytes `open` will read out of memory looking for a path's NUL. A
@@ -601,11 +601,13 @@ export class Host {
    *
    * @param {string | null} [except] a path to leave out, such as the image's own
    *   file: an image that carried the last image would grow with every save
+   * @param {number} [room=IMAGE_FILES_ROOM] how many bytes the section may take: a
+   *   file that would not fit is left out and counted
    * @returns {Uint8Array | Promise<Uint8Array>} the section, to follow an image's
    *   session part, or the promise of one for a tree that answers later
    */
-  imageFiles(except = null) {
-    return collectFiles(this._requireVfs('image_files'), this._written, except);
+  imageFiles(except = null, room = IMAGE_FILES_ROOM) {
+    return collectFiles(this._requireVfs('image_files'), this._written, except, room);
   }
 
   /**
@@ -635,7 +637,9 @@ export class Host {
    *
    * The host reads them, so the answer can be `-1` and the kernel waits for it the
    * way it waits for a read. The path in the third argument is the image's own
-   * file, which the section leaves out.
+   * file, which the section leaves out. The capacity is the room the section has:
+   * a file that would not fit is left out and counted, not a reason to fail the
+   * whole save.
    *
    * @param {number} stage byte offset to write the section at
    * @param {number} capacity how many bytes fit there
@@ -654,7 +658,7 @@ export class Host {
     return this._join(key, (entry) => {
       // A tree in memory answers the whole section at once, so a save on one is
       // done in the line that asked for it.
-      const section = this.imageFiles(except);
+      const section = this.imageFiles(except, size);
       if (!(section instanceof Promise)) {
         if (section.length > size) return STATUS.noSpace;
         this._memory.writeBytes(stage, section);

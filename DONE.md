@@ -750,6 +750,19 @@ are async over it. `tools/paces-lisp.mjs` writes a file at the prompt on `/home`
 saves, deletes the file behind the machine's back, restores, and reads the bytes
 back through `cat`.
 
+A session that wrote more than an image's section can hold used to lose the whole
+save to a plain `-5`. It does not now: the section has a room of 1 MiB
+(`IMAGE_FILES_ROOM`), the host carries the files that fit in the order the session
+wrote them, and the section's first word counts the rest. The save line says
+`saved /home/big.img: 1048655 bytes (1 file not carried)`, and a restore says
+`image was saved without 1 file`, which is the answer the script record already
+gave a session that loaded more scripts than it holds. `check_image` walks the new
+first word and the entries after it, so a cut or padded image is still refused
+with `-7`; the header did not change, but the section did, so the image's ABI is
+10 and an image of the older shape is refused rather than misread. The pace writes
+three files of two fifths of the room each, saves, restores into a tree that never
+had them, and finds the two that fit back with their bytes and the third absent.
+
 Nothing of the prompt's file work reads a raw call now.
 
 ## The site and the installed app

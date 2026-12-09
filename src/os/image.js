@@ -20,6 +20,8 @@
  * exactly as the prompt's `restore <path>` does.
  */
 
+import { IMAGE_FILES_ROOM, leftOutFiles } from './image-files.js';
+
 /** Where the kernel stages an image: `IMAGE_STAGE` in `kernel/src/lib.rs`. */
 export const IMAGE_STAGE = 0x01000000;
 
@@ -28,14 +30,18 @@ export const IMAGE_STAGE = 0x01000000;
  *
  * The session part comes from the kernel and the files from the host, which is
  * where the machine's writes are recorded: a file that cannot be read when the
- * image is taken is left out rather than carried empty.
+ * image is taken is left out rather than carried empty, and a file the section's
+ * room cannot hold is left out and counted, so a session that wrote more than an
+ * image carries still gets an image.
  *
  * @param {import('./index.js').Machine} machine the machine to image
  * @param {string | null} [except] a path to leave out, such as the image's own file
+ * @param {{ dropped: number } | null} [report] filled with how many files the
+ *   section had no room for, for a caller that says so
  * @returns {Promise<Uint8Array>} the image, a plain byte string a file or a store can hold
  * @throws {Error} when the session cannot be imaged, saying why
  */
-export async function saveImage(machine, except = null) {
+export async function saveImage(machine, except = null, report = null) {
   const image = machine.kernel.image ?? null;
   if (image === null) throw new Error('this kernel cannot carry an image');
 
@@ -48,7 +54,8 @@ export async function saveImage(machine, except = null) {
   }
 
   const session = machine.memory.readBytes(IMAGE_STAGE, written);
-  const files = await machine.host.imageFiles(except);
+  const files = await machine.host.imageFiles(except, IMAGE_FILES_ROOM);
+  if (report !== null) report.dropped = leftOutFiles(files);
   if (files.length === 0) return session;
 
   const bytes = new Uint8Array(written + files.length);
