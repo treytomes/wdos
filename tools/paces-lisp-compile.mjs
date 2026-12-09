@@ -102,13 +102,12 @@ function runCompiled(source) {
           const length = Math.max(0, second);
           written.push(new TextDecoder().decode(new Uint8Array(memory.buffer, first, length)));
         }
-        // Syscall 20 is `write_number(low, high)`: the host formats the number
-        // the way the evaluator does.
-        if (number === SYSCALL.write_number) {
+        // Syscall 20 is `write_value(low, high)`: the host reads the value out
+        // of the module's memory and prints it the way the evaluator does.
+        if (number === SYSCALL.write_value && instance) {
           const bits = (BigInt(second >>> 0) << 32n) | BigInt(first >>> 0);
-          const view = new DataView(new ArrayBuffer(8));
-          view.setBigUint64(0, bits, true);
-          written.push(displayText(view.getFloat64(0, true)));
+          const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
+          written.push(displayText(decode(bits, memory)));
         }
         return 42;
       },
@@ -383,6 +382,21 @@ for (const source of [
   '(display #t)',
   '(display #f)',
   '(display (quote ()))',
+  '(display (list 1 2 3))',
+  '(display (quote (1 2 3)))',
+  '(display (list "a" "b"))',
+  '(display (list 1 (list 2 3)))',
+  '(display (list (list)))',
+  '(display (list #t #f (quote ())))',
+  '(display (list 1.5 "x"))',
+  '(display (cons 1 (list 2)))',
+  '(display (append (list 1) (list 2)))',
+  '(display (reverse (list 1 2 3)))',
+  '(display (list (string-append "a" "b")))',
+  '(display (list (substring "hello" 1 3) 7))',
+  '(echo (list 1 2))',
+  '(define (build n) (if (= n 0) (quote ()) (cons n (build (- n 1))))) (display (build 3))',
+  '(let loop ((i 0) (acc (quote ()))) (if (= i 3) (display acc) (loop (+ i 1) (cons i acc))))',
   '(echo 42)',
   '(echo (/ 7 2))',
   '(define (fact n) (if (= n 0) 1 (* n (fact (- n 1))))) (display (fact 10))',
@@ -401,8 +415,6 @@ group('lisp compile / refusals');
 
 /** A program the compiler must refuse, and the words it must refuse it with. */
 const REFUSALS = [
-  { source: '(display (quote (1 2)))', expected: 'display of' },
-  { source: '(echo (quote (1 2)))', expected: 'echo of' },
   { source: '(quote (a b))', expected: 'quote of the symbol' },
   { source: '#\\a', expected: 'the value' },
   { source: '(string->number "1")', expected: 'unbound variable: string->number' },

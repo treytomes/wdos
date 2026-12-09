@@ -21,9 +21,6 @@ import { FILE_KIND, IMAGE_FILES_ROOM, applyFiles, collectFiles, decodeFiles } fr
  */
 const PATH_LIMIT = 4096;
 
-/** The eight bytes a number's bits are read through. */
-const BITS = new DataView(new ArrayBuffer(8));
-
 /**
  * The most calls one machine may have in flight at once. An entry is a request
  * the machine has not picked up yet, so a kernel that opened and never asked
@@ -242,8 +239,10 @@ export class Host {
         return this._imageFiles(first, second, third);
       case SYSCALL.image_apply:
         return this._imageApply(first, second);
-      case SYSCALL.write_number:
-        return this._writeNumber(first, second);
+      case SYSCALL.write_value:
+        // A compiled program's call: the value is in the module's memory, which
+        // only `run_module` holds.
+        throw new RangeError('write_value reads a compiled program\'s memory');
       default:
         throw new RangeError(`unknown syscall ${number}`);
     }
@@ -397,23 +396,6 @@ export class Host {
     const text = this._memory.readString(address, length);
     if (text.length > 0) this._terminal.print(text);
     return length;
-  }
-
-  /**
-   * `write_number`: print a number's text, its 64 bits split into two integers.
-   *
-   * The host has the formatter the evaluator uses, so a compiled program's
-   * number reads exactly as the same number does at the prompt.
-   *
-   * @param {number} low the low 32 bits of the value
-   * @param {number} high the high 32 bits
-   * @returns {number} the number of bytes printed
-   */
-  _writeNumber(low, high) {
-    BITS.setBigUint64(0, (BigInt(high >>> 0) << 32n) | BigInt(low >>> 0), true);
-    const text = displayText(BITS.getFloat64(0, true));
-    if (text.length > 0) this._terminal.print(text);
-    return text.length;
   }
 
   /**
@@ -807,6 +789,15 @@ export class Host {
               const text = new TextDecoder().decode(new Uint8Array(memory.buffer, start, length));
               if (text.length > 0) this._terminal.print(text);
               return length;
+            }
+            // A value is a pointer into the module's memory too, so the host
+            // reads it there and prints the form the evaluator prints.
+            if (number === SYSCALL.write_value) {
+              const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
+              const bits = (BigInt(second >>> 0) << 32n) | BigInt(first >>> 0);
+              const text = displayText(valueOfBits(bits, memory));
+              if (text.length > 0) this._terminal.print(text);
+              return text.length;
             }
             return this.syscall(number, first, second, third, fourth);
           },

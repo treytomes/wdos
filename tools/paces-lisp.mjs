@@ -2428,6 +2428,12 @@ await check('the prompt compiles a script and runs the module it wrote', async (
   await typeLine(repl, 'compile /home/count.lisp /home/count.wasm');
   await typeLine(repl, 'run /home/count.wasm');
   assert.ok(rowWith(repl.text, '1234') >= 0, 'a compiled program prints what it computed');
+
+  // A list is a chain of cells in the module's memory, and the host prints it.
+  await typeLine(repl, '(write (open "/home/items.lisp" 14) "(display (list 1 2 \\"ab\\"))")');
+  await typeLine(repl, 'compile /home/items.lisp /home/items.wasm');
+  await typeLine(repl, 'run /home/items.wasm');
+  assert.ok(rowWith(repl.text, '(1 2 "ab")') >= 0, 'a compiled program prints the list it built');
 });
 
 await check('compile and run say what stopped them', async () => {

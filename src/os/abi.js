@@ -9,7 +9,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 11;
+export const ABI_VERSION = 12;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -63,12 +63,14 @@ export const INITIAL_PAGES = 16;
  *   and the call answers `STATUS.ok`, or `STATUS.invalid` for bytes that are not
  *   a module this host can run.
  *
- * Version 11 added one call:
+ * Version 11 added one call, and version 12 widened it from a number to any
+ * value:
  *
- * - `write_number(low, high)` print a number's text at the console, its 64 bits
- *   split into two integers, low half first; the byte count. A compiled program
- *   has no formatter of its own, and the host's is the one the evaluator uses,
- *   so a number reads the same on both sides.
+ * - `write_value(low, high)` print a value's display form at the console, its 64
+ *   bits split into two integers, low half first; the byte count. The host reads
+ *   the value out of the module's memory, so only a compiled program can make
+ *   this call. A number reads exactly as the evaluator prints it, and a list as
+ *   `(1 2 "three")`.
  *
  * `write` is 1 for the console and 11 for a handle, so the constant here is
  * `write_file`: the two calls mean different things and a kernel that mixed them
@@ -97,7 +99,7 @@ export const SYSCALL = Object.freeze({
   run_module: 17,
   image_files: 18,
   image_apply: 19,
-  write_number: 20,
+  write_value: 20,
 });
 
 /**

@@ -719,15 +719,15 @@ still replaces it where `/bin` is loaded, so a redirect keeps working. A compile
 program's memory is its own, so the host reads the bytes a write names from the
 module's memory and not from the kernel's.
 
-A number's text is not something the module can write: JavaScript's shortest
+A value's text is not something the module can write: JavaScript's shortest
 round-trip form is what the evaluator prints, and no small WASM routine matches
-it. So ABI 11 adds `write_number` (`20`), which prints a number's text from its
-64 bits split into two integers, and the host formats it with the same function
-the evaluator uses. A string writes its bytes through `write`, `#t`, `#f` and
-`()` write fixed text, and a pair writes nothing, because a list's display form
-needs a walk the compiler has no code for. The kernel was rebuilt for the new
-version. The pace compares 150 programs with the evaluator, output included, and
-checks 17 refusals.
+it. So ABI 11 adds `write_value` (`20`), which prints a value's display form from
+its 64 bits split into two integers, and the host reads the value out of the
+module's memory and prints it with the same printer the evaluator uses. A string
+reads as its text, a number as the evaluator writes it, and a list as
+`(1 2 "three")`, quotes and all. The kernel was rebuilt for the new version. The
+pace compares 165 programs with the evaluator, output included, and checks 15
+refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:
