@@ -528,8 +528,9 @@ change.
       string, a number and a list read exactly as the evaluator prints them.
       `write` asks for the written form instead, which quotes a string, and
       `newline` prints an empty line. `for-each` walks a list and calls a
-      top-level procedure once for each item. The pace compares 191 programs with
-      the evaluator, output included, and checks 23 refusals.
+      top-level procedure, a lambda or a one-argument primitive once for each
+      item. The pace compares 201 programs with the evaluator, output included,
+      and checks 25 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
       (`17`), which instantiates one against the same host, calls it and prints

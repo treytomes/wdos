@@ -728,9 +728,10 @@ reads as its text, a number as the evaluator writes it, and a list as
 `(1 2 "three")`, quotes and all. Version 13 gives the call a mode, so `write`
 asks for the written form, which quotes a string, and `newline` prints an empty
 line. The kernel was rebuilt for the new version. `for-each` walks a list and
-calls a top-level procedure once for each item, so a program can print what it
-built. The pace compares 191 programs with the evaluator, output included, and
-checks 23 refusals.
+calls a procedure once for each item, so a program can print what it built: a
+top-level procedure, a lambda whose body is emitted in the loop, or a
+one-argument primitive like `display`. The pace compares 201 programs with the
+evaluator, output included, and checks 25 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

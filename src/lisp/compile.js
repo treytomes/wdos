@@ -30,8 +30,9 @@
  *   written form instead, which quotes a string, and `newline` prints an empty
  *   line. The host prints a value through syscall 20, which has the printer the
  *   evaluator uses.
- * - `for-each` over a list, with a top-level procedure the compiler calls once
- *   for each item, so a program can walk what it built and print it.
+ * - `for-each` over a list, with a top-level procedure, a `lambda` or a
+ *   one-argument primitive the compiler calls once for each item, so a program
+ *   can walk what it built and print it.
  *
  * What it refuses, with the form's name in the error: characters, `quote` of a
  * symbol, closures (a `lambda` that is not a top-level definition), `define`
@@ -2787,12 +2788,21 @@ function emitNewline(func, args) {
 }
 
 /**
+ * The name a `for-each` item is bound to while the procedure reads it. The
+ * reader cannot produce it, and it lives in a scope of its own, so no program
+ * name shadows it or is shadowed by it.
+ */
+const FOR_EACH_ITEM = 'for-each item';
+
+/**
  * `(for-each f l)`: `f` on each item of the list, in order, and the empty list as
  * the answer.
  *
- * The compiler has no procedure value, so `f` must be a top-level procedure of
- * one argument: its body is a function in the module, and the loop calls it
- * directly, so an iteration costs no stack.
+ * The compiler has no procedure value, so `f` is one of the three things it can
+ * call for one value: a top-level procedure of one argument, whose body is a
+ * function in the module; a `lambda` of one parameter, whose body is emitted in
+ * the loop; or a one-argument primitive, whose emitter is handed the item. No
+ * iteration calls a procedure the compiler does not know, and none costs stack.
  *
  * @param {Func} func the body being built
  * @param {LispValue[]} args the operands
@@ -2802,14 +2812,58 @@ function emitNewline(func, args) {
 function emitForEach(func, args) {
   if (args.length !== 2) throw new LispError('compile: for-each: expected a procedure and a list');
   const callee = at(args, 0);
-  if (!(callee instanceof LSymbol)) refuse(`for-each of ${repr(callee)}, which is not a top-level procedure`);
-  const name = callee.name;
-  if (func.local(name) !== undefined || func.loop(name)) refuse(`for-each of the local ${name}`);
-  if (PRIMITIVES.has(name) || SPECIALS.has(name)) refuse(`for-each of the primitive ${name}`);
-  const definition = definitions.get(name);
-  if (!definition) throw new LispError(`compile: unbound variable: ${name}`);
-  if (definition.arity !== 1) {
-    throw new LispError(`compile: ${name} takes ${definition.arity} arguments and is used as a procedure`);
+  const item = func.temp();
+  /** @type {(inner: Func) => void} */
+  let call;
+
+  if (Array.isArray(callee) && headName(callee) === 'lambda') {
+    const params = paramsOf(at(callee, 1), 'for-each');
+    if (params.length !== 1) {
+      throw new LispError(
+        `compile: for-each: the procedure takes ${params.length} arguments, and it must take 1`,
+      );
+    }
+    const parameter = params[0] ?? 'x';
+    const body = callee.slice(2);
+    call = (inner) => {
+      inner.set(item);
+      inner.open();
+      inner.scopes[inner.scopes.length - 1]?.set(parameter, item);
+      emitBody(inner, body);
+      inner.close();
+      inner.op(OP.drop);
+    };
+  } else if (callee instanceof LSymbol) {
+    const name = callee.name;
+    if (func.local(name) !== undefined || func.loop(name)) refuse(`for-each of the local ${name}`);
+    if (SPECIALS.has(name)) refuse(`for-each of the form ${name}`);
+    const definition = definitions.get(name);
+    if (definition) {
+      if (definition.arity !== 1) {
+        throw new LispError(`compile: ${name} takes ${definition.arity} arguments and is used as a procedure`);
+      }
+      // The item is already on the stack, which is where a call wants its one
+      // argument.
+      call = (inner) => {
+        inner.call(definition.index);
+        inner.op(OP.drop);
+      };
+    } else {
+      const primitive = PRIMITIVES.get(name);
+      if (!primitive) throw new LispError(`compile: unbound variable: ${name}`);
+      // The item lands in a local, so the emitter that compiles `(display x)`
+      // compiles one item, with the same detail the evaluator's call has.
+      call = (inner) => {
+        inner.set(item);
+        inner.open();
+        inner.scopes[inner.scopes.length - 1]?.set(FOR_EACH_ITEM, item);
+        primitive(inner, [new LSymbol(FOR_EACH_ITEM)]);
+        inner.close();
+        inner.op(OP.drop);
+      };
+    }
+  } else {
+    refuse(`for-each of ${repr(callee)}`);
   }
 
   emitExpr(func, at(args, 1));
@@ -2841,8 +2895,7 @@ function emitForEach(func, args) {
   untagPointer(func);
   func.op(OP.f64_load);
   func.code.push(0, 0);
-  func.call(definition.index);
-  func.op(OP.drop);
+  call(func);
 
   // cell = (cdr cell)
   func.get(cell);

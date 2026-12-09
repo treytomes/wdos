@@ -2442,10 +2442,10 @@ await check('the prompt compiles a script and runs the module it wrote', async (
   assert.ok(rowWith(repl.text, '"zz"') >= 0, 'a compiled program prints the written form');
 
   // `for-each` walks the list in the module's memory and calls the procedure.
-  await typeLine(repl, '(write (open "/tmp/q" 14) "(define (s x)(write x))(for-each s (list \\"q\\"))")');
+  await typeLine(repl, '(write (open "/tmp/q" 14) "(for-each write (list \\"q\\"))")');
   await typeLine(repl, 'compile /tmp/q /tmp/q.wasm');
   await typeLine(repl, 'run /tmp/q.wasm');
-  assert.ok(rowWith(repl.text, '"q"') >= 0, 'a compiled program walks a list and prints each item');
+  assert.ok(rowWith(repl.text, '"q"') >= 0, 'a compiled program walks a list with a primitive');
 });
 
 await check('compile and run say what stopped them', async () => {
