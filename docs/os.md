@@ -614,8 +614,8 @@ restore from `/home`.
 
 A form the compiler cannot take is refused with its own name rather than
 miscompiled: characters, `quote` of a symbol, closures that are not a top-level
-definition, `define` inside a body, `set!` of a top-level procedure and
-`quasiquote`. Compiled code has no types either: a program that adds a boolean
+definition, `define` inside a body, `set!` of a top-level procedure and a symbol
+in a template. Compiled code has no types either: a program that adds a boolean
 gets a NaN where the evaluator raises `+: not a number`, which no well-typed
 program sees. Both refusals and silences are in [TODO.md](TODO.md), which keeps
 what is left of the port.
@@ -637,6 +637,13 @@ A failure with no guard returns the empty list from the function that saw it,
 and from `run` when no caller catches it, so the program stops there and answers
 the empty list. The message is lost: the host prints the empty list, not the
 text a guard would have read.
+
+`quasiquote` fills in a template: a literal is its own value, a list is built
+cell by cell, `(unquote x)` is `x` at the first level, and `(unquote-splicing x)`
+splices the list `x` answers. A symbol in the template is a value the compiler
+has no form for, and a nested `quasiquote` would need one too, so both are
+refused by name. A splice that is not a list fails with
+`unquote-splicing: not a list`, where the evaluator adds the value.
 
 ## Verification
 

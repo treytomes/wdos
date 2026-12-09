@@ -523,6 +523,26 @@ for (const source of [
   '(guard (e (#t "caught")) (list-ref (list 1) 1))',
   '(guard (e (#t "caught")) (list-ref (list 1 2) 1))',
   '(define (safe3 x) (guard (e (#t "bad")) (list-ref x 3))) (safe3 (list 1 2))',
+  '`(1 2 3)',
+  '`(1 ,(+ 1 1) 3)',
+  '`(1 ,@(list 2 3) 4)',
+  '`(,@(list 1 2))',
+  '`(1 ,@(quote ()) 2)',
+  '`(1 (2 ,(+ 1 2)))',
+  '`(1 ,(list 2 3))',
+  '`(,@(list 1 2) ,@(list 3 4))',
+  '`(1 ,@(list 2) (3 ,(+ 1 3)))',
+  '`(1 ,(string-append "a" "b"))',
+  '`(1 ,@(map (lambda (x) (* x 2)) (list 1 2)))',
+  '(guard (e (#t "caught")) `(1 ,@5))',
+  '(define (fill x) `(1 ,x)) (fill 5)',
+  '(define (fill x) `(1 ,@x)) (fill (list 2 3))',
+  '(let ((x 2)) `(1 ,x ,(* x 2)))',
+  '`(1 ,@(reverse (list 2 3)))',
+  '`(1 ,@(append (list 2) (list 3)))',
+  '`(1 ,@(filter (lambda (x) (> x 1)) (list 1 2 3)))',
+  '`(1 ,@(quote (2 3)))',
+  '`(1 ,@(cons 2 (list 3)))',
 ]) {
   await agree(source);
 }
@@ -581,6 +601,11 @@ const REFUSALS = [
   { source: '(map display)', expected: 'map: expected a procedure and a list' },
   { source: '(filter nosuch (list 1))', expected: 'unbound variable: nosuch' },
   { source: '(filter (lambda (x y) x) (list 1))', expected: 'filter: the procedure takes 2 arguments' },
+  { source: '`a', expected: 'quasiquote of the symbol a' },
+  { source: '`(a b)', expected: 'quasiquote of the symbol a' },
+  { source: '`(1 `(2 ,(+ 1 2)))', expected: 'a nested quasiquote' },
+  { source: '`(1 ,(quote a))', expected: 'quote of the symbol a' },
+  { source: '`(1 ,@(quote a))', expected: 'quote of the symbol a' },
 ];
 
 for (const { source, expected } of REFUSALS) {

@@ -540,8 +540,12 @@ change.
       inside a called procedure returns from it and is caught on the way out. A
       failure with no guard returns the empty list from the function that saw
       it, and from `run` when no caller catches it, so the program stops and
-      answers the empty list. The pace compares 270 programs with the evaluator,
-      output included, and checks 38 refusals.
+      answers the empty list. `quasiquote` fills in a template: a literal is its
+      own value, a list is built cell by cell, `(unquote x)` is `x` at the first
+      level, and `(unquote-splicing x)` splices the list `x` answers; a symbol
+      in the template, or a nested `quasiquote`, is refused by name. The pace
+      compares 290 programs with the evaluator, output included, and checks 43
+      refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
       (`17`), which instantiates one against the same host, calls it and prints

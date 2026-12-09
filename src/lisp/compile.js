@@ -42,11 +42,15 @@
  *   calls returns from that procedure and is caught by the nearest guard on the
  *   way out. The variable is the message string and `error-object-message` is
  *   the identity, so a clause reads the text the evaluator's object carries.
+ * - `quasiquote`: a template of literals and lists, with `(unquote x)` filled
+ *   in and `(unquote-splicing x)` spliced at the first level. A symbol in the
+ *   template, or a nested `quasiquote`, is refused by name.
  *
  * What it refuses, with the form's name in the error: characters, `quote` of a
  * symbol, closures (a `lambda` that is not a top-level definition), `define`
- * inside a body and `set!` of a top-level procedure. A refusal is a refusal,
- * not a wrong answer: the compiler says which form it cannot take yet.
+ * inside a body, `set!` of a top-level procedure and a symbol in a template. A
+ * refusal is a refusal, not a wrong answer: the compiler says which form it
+ * cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
  * NaN payloads that arithmetic never makes, so `#f` is not `0` and `(if 0 1 2)`
@@ -2383,6 +2387,92 @@ function emitClauses(func, clauses, done, message) {
   func.op(OP.end);
 }
 
+/**
+ * `(quasiquote template)`: fill in a template, evaluating the unquoted parts and
+ * splicing the unquote-splicing ones.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitQuasiquote(func, args) {
+  if (args.length !== 1) throw new LispError('compile: quasiquote: expected one argument');
+  emitQuasi(func, at(args, 0), 1);
+}
+
+/**
+ * One part of a template: a literal is its own value, a list is built cell by
+ * cell, `(unquote x)` is `x` at the first level, and `(unquote-splicing x)`
+ * splices the list `x` answers.
+ *
+ * A symbol in the template is a value the compiler has no form for, and a
+ * nested `quasiquote` or `unquote` would need one too, so both are refused by
+ * name rather than miscompiled.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue} form the part
+ * @param {number} depth how many quasiquotes deep the part is
+ * @returns {void}
+ * @throws {LispError} when the part is not one the compiler can take
+ */
+function emitQuasi(func, form, depth) {
+  if (!Array.isArray(form)) {
+    if (form instanceof LSymbol) refuse(`quasiquote of the symbol ${form.name}`);
+    emitExpr(func, form);
+    return;
+  }
+  if (form.length === 0) {
+    func.bits(EMPTY_BITS);
+    return;
+  }
+  const head = headName(form);
+  if (form.length === 2 && head === 'unquote') {
+    if (depth === 1) {
+      emitExpr(func, at(form, 1));
+      return;
+    }
+    refuse('a nested unquote');
+  }
+  if (form.length === 2 && head === 'quasiquote') refuse('a nested quasiquote');
+
+  const out = func.temp();
+  func.bits(EMPTY_BITS);
+  func.set(out);
+  for (const item of form) {
+    if (depth === 1 && Array.isArray(item) && item.length === 2 && headName(item) === 'unquote-splicing') {
+      emitExpr(func, at(item, 1));
+      const list = func.temp();
+      func.set(list);
+      func.get(list);
+      func.call(helperIndex('listIs'));
+      func.op(OP.i32_eqz);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      emitFail(func, 'unquote-splicing: not a list');
+      emitFailureCheck(func);
+      func.closeLabel();
+      func.op(OP.end);
+      const element = func.temp();
+      emitListWalkLocal(func, list, element, () => {
+        func.get(element);
+        func.get(out);
+        func.call(helperIndex('consNew'));
+        tagPointer(func, CONS_TAG);
+        func.set(out);
+      });
+      continue;
+    }
+    emitQuasi(func, item, depth);
+    func.get(out);
+    func.call(helperIndex('consNew'));
+    tagPointer(func, CONS_TAG);
+    func.set(out);
+  }
+  func.get(out);
+  func.call(helperIndex('listReverse'));
+}
+
 /** What each special form compiles to. */
 const SPECIALS = new Map([
   ['if', emitIf],
@@ -2403,7 +2493,7 @@ const SPECIALS = new Map([
   ['set!', emitSet],
   ['do', emitDo],
   ['guard', emitGuard],
-  ['quasiquote', (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) => refuse('quasiquote')],
+  ['quasiquote', emitQuasiquote],
 ]);
 
 /* ------------------------------------------------------------ primitives */
@@ -3225,7 +3315,25 @@ function procedureFor(func, callee, item, who) {
  */
 function emitListWalk(func, listForm, item, step) {
   emitExpr(func, listForm);
+  const list = func.temp();
+  func.set(list);
+  emitListWalkLocal(func, list, item, step);
+}
+
+/**
+ * Walk a proper list already in a local, leaving each item in `item` and running
+ * `step` once for it. A splice has its list in a local, not in a form, so it
+ * walks the value the same way.
+ *
+ * @param {Func} func the body being built
+ * @param {number} list the local holding the list
+ * @param {number} item the local each item goes into
+ * @param {() => void} step the code one item runs
+ * @returns {void}
+ */
+function emitListWalkLocal(func, list, item, step) {
   const cell = func.temp();
+  func.get(list);
   func.set(cell);
 
   const exit = func.openLabel();
