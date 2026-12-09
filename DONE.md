@@ -725,9 +725,10 @@ it. So ABI 11 adds `write_value` (`20`), which prints a value's display form fro
 its 64 bits split into two integers, and the host reads the value out of the
 module's memory and prints it with the same printer the evaluator uses. A string
 reads as its text, a number as the evaluator writes it, and a list as
-`(1 2 "three")`, quotes and all. The kernel was rebuilt for the new version. The
-pace compares 165 programs with the evaluator, output included, and checks 15
-refusals.
+`(1 2 "three")`, quotes and all. Version 13 gives the call a mode, so `write`
+asks for the written form, which quotes a string, and `newline` prints an empty
+line. The kernel was rebuilt for the new version. The pace compares 182 programs
+with the evaluator, output included, and checks 18 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

@@ -9,7 +9,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 12;
+export const ABI_VERSION = 13;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -63,14 +63,15 @@ export const INITIAL_PAGES = 16;
  *   and the call answers `STATUS.ok`, or `STATUS.invalid` for bytes that are not
  *   a module this host can run.
  *
- * Version 11 added one call, and version 12 widened it from a number to any
- * value:
+ * Version 11 added one call, version 12 widened it from a number to any value,
+ * and version 13 gave it a mode:
  *
- * - `write_value(low, high)` print a value's display form at the console, its 64
- *   bits split into two integers, low half first; the byte count. The host reads
- *   the value out of the module's memory, so only a compiled program can make
- *   this call. A number reads exactly as the evaluator prints it, and a list as
- *   `(1 2 "three")`.
+ * - `write_value(low, high, mode)` print a value at the console, its 64 bits
+ *   split into two integers, low half first; the byte count. Mode 0 prints the
+ *   display form and mode 1 the written form, which quotes a string. The host
+ *   reads the value out of the module's memory, so only a compiled program can
+ *   make this call. A number reads exactly as the evaluator prints it, and a
+ *   list as `(1 2 "three")`.
  *
  * `write` is 1 for the console and 11 for a handle, so the constant here is
  * `write_file`: the two calls mean different things and a kernel that mixed them

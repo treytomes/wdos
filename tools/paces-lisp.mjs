@@ -2434,6 +2434,12 @@ await check('the prompt compiles a script and runs the module it wrote', async (
   await typeLine(repl, 'compile /home/items.lisp /home/items.wasm');
   await typeLine(repl, 'run /home/items.wasm');
   assert.ok(rowWith(repl.text, '(1 2 "ab")') >= 0, 'a compiled program prints the list it built');
+
+  // `write` prints the written form, so a string keeps its quotes.
+  await typeLine(repl, '(write (open "/home/wrote.lisp" 14) "(write \\"zz\\")")');
+  await typeLine(repl, 'compile /home/wrote.lisp /home/wrote.wasm');
+  await typeLine(repl, 'run /home/wrote.wasm');
+  assert.ok(rowWith(repl.text, '"zz"') >= 0, 'a compiled program prints the written form');
 });
 
 await check('compile and run say what stopped them', async () => {

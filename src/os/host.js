@@ -10,7 +10,7 @@
 
 import { OPEN, STATUS } from '../fs/status.js';
 import { compileProgram, valueOfBits } from '../lisp/compile.js';
-import { LispError, displayText } from '../lisp/values.js';
+import { LispError, displayText, repr } from '../lisp/values.js';
 import { READ_LINE, SYSCALL } from './abi.js';
 import { FILE_KIND, IMAGE_FILES_ROOM, applyFiles, collectFiles, decodeFiles } from './image-files.js';
 
@@ -791,11 +791,13 @@ export class Host {
               return length;
             }
             // A value is a pointer into the module's memory too, so the host
-            // reads it there and prints the form the evaluator prints.
+            // reads it there and prints the form the evaluator prints: mode 0
+            // the display form, mode 1 the written one.
             if (number === SYSCALL.write_value) {
               const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
               const bits = (BigInt(second >>> 0) << 32n) | BigInt(first >>> 0);
-              const text = displayText(valueOfBits(bits, memory));
+              const value = valueOfBits(bits, memory);
+              const text = third === 1 ? repr(value) : displayText(value);
               if (text.length > 0) this._terminal.print(text);
               return text.length;
             }

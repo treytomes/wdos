@@ -525,9 +525,10 @@ change.
       the evaluator does, so `(string-length "café")` is 4 and not 5. `display`
       and `echo` write any value and a newline: the host prints its display form
       through syscall 20, reading the value out of the module's own memory, so a
-      string, a number and a list read exactly as the evaluator prints them. The
-      pace compares 165 programs with the evaluator, output included, and checks
-      15 refusals.
+      string, a number and a list read exactly as the evaluator prints them.
+      `write` asks for the written form instead, which quotes a string, and
+      `newline` prints an empty line. The pace compares 182 programs with the
+      evaluator, output included, and checks 18 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
       (`17`), which instantiates one against the same host, calls it and prints

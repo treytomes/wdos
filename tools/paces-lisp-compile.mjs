@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { compileProgram, valueOfBits } from '../src/lisp/compile.js';
 import { createBaseEnv, createCtx, evaluate } from '../src/lisp/evaluator.js';
 import { read } from '../src/lisp/reader.js';
-import { LispError, displayText, equal } from '../src/lisp/values.js';
+import { LispError, displayText, equal, repr } from '../src/lisp/values.js';
 import { ABI_VERSION, SYSCALL } from '../src/os/abi.js';
 import { check, group, report } from './paces-fixtures.mjs';
 
@@ -102,12 +102,14 @@ function runCompiled(source) {
           const length = Math.max(0, second);
           written.push(new TextDecoder().decode(new Uint8Array(memory.buffer, first, length)));
         }
-        // Syscall 20 is `write_value(low, high)`: the host reads the value out
-        // of the module's memory and prints it the way the evaluator does.
+        // Syscall 20 is `write_value(low, high, mode)`: the host reads the value
+        // out of the module's memory and prints it the way the evaluator does,
+        // the display form for mode 0 and the written form for mode 1.
         if (number === SYSCALL.write_value && instance) {
           const bits = (BigInt(second >>> 0) << 32n) | BigInt(first >>> 0);
           const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
-          written.push(displayText(decode(bits, memory)));
+          const value = decode(bits, memory);
+          written.push(third === 1 ? repr(value) : displayText(value));
         }
         return 42;
       },
@@ -395,6 +397,23 @@ for (const source of [
   '(display (list (string-append "a" "b")))',
   '(display (list (substring "hello" 1 3) 7))',
   '(echo (list 1 2))',
+  '(write "a")',
+  '(write 1)',
+  '(write 1.5)',
+  '(write #t)',
+  '(write (quote ()))',
+  '(write (list 1 "x"))',
+  '(write (list 1 (list 2 3)))',
+  '(write "a\\"b")',
+  '(write "a\\\\b")',
+  '(write "a\\nb")',
+  '(newline)',
+  '(begin (display "a") (newline) (display "b"))',
+  '(begin (write "a") (write "b"))',
+  '(begin (newline) (newline))',
+  '(begin (write (list 1 2)) (newline) (display "done"))',
+  '(define (show x) (write x) (newline)) (show 5)',
+  '(let loop ((i 0)) (if (< i 3) (begin (write i) (loop (+ i 1))) (quote ())))',
   '(define (build n) (if (= n 0) (quote ()) (cons n (build (- n 1))))) (display (build 3))',
   '(let loop ((i 0) (acc (quote ()))) (if (= i 3) (display acc) (loop (+ i 1) (cons i acc))))',
   '(echo 42)',
@@ -430,6 +449,9 @@ const REFUSALS = [
   { source: '(define (f x) x) (f 1 2)', expected: 'f takes 1 argument' },
   { source: '(define x 1) (define x 2)', expected: 'defined twice' },
   { source: '(let ((x 4)) (define (f y) (+ x y)))', expected: 'a define inside a body' },
+  { source: '(write)', expected: 'write: expected one argument' },
+  { source: '(write 1 2)', expected: 'write: expected one argument' },
+  { source: '(newline 1)', expected: 'newline: expected no arguments' },
 ];
 
 for (const { source, expected } of REFUSALS) {

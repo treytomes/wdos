@@ -26,8 +26,10 @@
  * - Lists: `cons`, `car`, `cdr`, `list`, `null?`, `pair?`, `list?`, `length`,
  *   `append`, `reverse`, `list-ref`, and `quote` of a list of literals.
  * - `display` and `echo` of any value: its display form and a newline, so a
- *   program can print what it builds and what it computes. The host prints it
- *   through syscall 20, which has the printer the evaluator uses.
+ *   program can print what it builds and what it computes. `write` prints the
+ *   written form instead, which quotes a string, and `newline` prints an empty
+ *   line. The host prints a value through syscall 20, which has the printer the
+ *   evaluator uses.
  *
  * What it refuses, with the form's name in the error: characters, `quote` of a
  * symbol, closures (a `lambda` that is not a top-level definition), `define`
@@ -2730,7 +2732,7 @@ function emitListRef(func, args) {
 function emitDisplay(func, args) {
   if (args.length !== 1) throw new LispError('compile: display: expected one argument');
   emitExpr(func, at(args, 0));
-  emitPrint(func);
+  emitPrint(func, 0);
   func.bits(EMPTY_BITS);
 }
 
@@ -2745,8 +2747,41 @@ function emitDisplay(func, args) {
 function emitEcho(func, args) {
   if (args.length !== 1) throw new LispError('compile: echo: expected one argument');
   emitExpr(func, at(args, 0));
-  emitPrint(func);
+  emitPrint(func, 0);
   func.bits(TRUE_BITS);
+}
+
+/**
+ * `(write x)`: the value's written form at the console and a newline, as the
+ * evaluator's `write` prints it — a string keeps its quotes — and the empty list
+ * as the answer.
+ *
+ * The shell binds `write` to the file call, so a compiled program's `write` is
+ * the base environment's printer, not the prompt's two-argument file write.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitWrite(func, args) {
+  if (args.length !== 1) throw new LispError('compile: write: expected one argument');
+  emitExpr(func, at(args, 0));
+  emitPrint(func, 1);
+  func.bits(EMPTY_BITS);
+}
+
+/**
+ * `(newline)`: an empty line, as the evaluator's `newline` prints, and the empty
+ * list as the answer.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitNewline(func, args) {
+  if (args.length !== 0) throw new LispError('compile: newline: expected no arguments');
+  writeText(func, '\n');
+  func.bits(EMPTY_BITS);
 }
 
 /**
@@ -2754,12 +2789,14 @@ function emitEcho(func, args) {
  *
  * The host prints it: a string's text, a number as the evaluator writes it, a
  * list as `(1 2 "three")`. The value is a pointer into the module's memory, so
- * the host reads it there.
+ * the host reads it there. Mode 0 asks for the display form and mode 1 for the
+ * written form, which quotes a string.
  *
  * @param {Func} func the body being built
+ * @param {number} mode 0 for the display form, 1 for the written form
  * @returns {void}
  */
-function emitPrint(func) {
+function emitPrint(func, mode) {
   const value = func.temp();
   func.set(value);
   func.i32(SYSCALL.write_value);
@@ -2774,7 +2811,7 @@ function emitPrint(func) {
   func.i64(32);
   func.op(OP.i64_shr_u);
   func.op(OP.i32_wrap_i64);
-  func.i32(0);
+  func.i32(mode);
   func.i32(0);
   func.call(SYSCALL_INDEX);
   func.op(OP.drop);
@@ -2802,6 +2839,8 @@ function writeText(func, text) {
 
 PRIMITIVES.set('display', emitDisplay);
 PRIMITIVES.set('echo', emitEcho);
+PRIMITIVES.set('write', emitWrite);
+PRIMITIVES.set('newline', emitNewline);
 PRIMITIVES.set('string-length', emitStringLength);
 PRIMITIVES.set('string-append', emitStringAppend);
 PRIMITIVES.set('substring', emitSubstring);
