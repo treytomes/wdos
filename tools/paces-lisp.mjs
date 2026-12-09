@@ -2446,6 +2446,17 @@ await check('the prompt compiles a script and runs the module it wrote', async (
   await typeLine(repl, 'compile /tmp/q /tmp/q.wasm');
   await typeLine(repl, 'run /tmp/q.wasm');
   assert.ok(rowWith(repl.text, '"q"') >= 0, 'a compiled program walks a list with a primitive');
+
+  // `map` and `filter` build a new list in the module's memory.
+  await typeLine(repl, '(write (open "/tmp/m" 14) "(display (map car (list (list 1 2))))")');
+  await typeLine(repl, 'compile /tmp/m /tmp/m.wasm');
+  await typeLine(repl, 'run /tmp/m.wasm');
+  assert.ok(rowWith(repl.text, '(1)') >= 0, 'a compiled program maps a list');
+
+  await typeLine(repl, '(write (open "/tmp/f" 14) "(display (filter (lambda (x) #t) (list 3)))")');
+  await typeLine(repl, 'compile /tmp/f /tmp/f.wasm');
+  await typeLine(repl, 'run /tmp/f.wasm');
+  assert.ok(rowWith(repl.text, '(3)') >= 0, 'a compiled program filters a list');
 });
 
 await check('compile and run say what stopped them', async () => {

@@ -527,10 +527,10 @@ change.
       through syscall 20, reading the value out of the module's own memory, so a
       string, a number and a list read exactly as the evaluator prints them.
       `write` asks for the written form instead, which quotes a string, and
-      `newline` prints an empty line. `for-each` walks a list and calls a
-      top-level procedure, a lambda or a one-argument primitive once for each
-      item. The pace compares 201 programs with the evaluator, output included,
-      and checks 25 refusals.
+      `newline` prints an empty line. `for-each`, `map` and `filter` walk a list
+      and call a top-level procedure, a lambda or a one-argument primitive once
+      for each item. The pace compares 219 programs with the evaluator, output
+      included, and checks 29 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
       (`17`), which instantiates one against the same host, calls it and prints

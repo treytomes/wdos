@@ -30,9 +30,10 @@
  *   written form instead, which quotes a string, and `newline` prints an empty
  *   line. The host prints a value through syscall 20, which has the printer the
  *   evaluator uses.
- * - `for-each` over a list, with a top-level procedure, a `lambda` or a
- *   one-argument primitive the compiler calls once for each item, so a program
- *   can walk what it built and print it.
+ * - `for-each`, `map` and `filter` over a list, with a top-level procedure, a
+ *   `lambda` or a one-argument primitive the compiler calls once for each item,
+ *   so a program can walk what it built and print it, or build a new list from
+ *   it.
  *
  * What it refuses, with the form's name in the error: characters, `quote` of a
  * symbol, closures (a `lambda` that is not a top-level definition), `define`
@@ -2795,78 +2796,94 @@ function emitNewline(func, args) {
 const FOR_EACH_ITEM = 'for-each item';
 
 /**
- * `(for-each f l)`: `f` on each item of the list, in order, and the empty list as
- * the answer.
+ * The procedure operand of `for-each`, `map` and `filter`, which all take a
+ * procedure and one list.
  *
- * The compiler has no procedure value, so `f` is one of the three things it can
- * call for one value: a top-level procedure of one argument, whose body is a
- * function in the module; a `lambda` of one parameter, whose body is emitted in
- * the loop; or a one-argument primitive, whose emitter is handed the item. No
- * iteration calls a procedure the compiler does not know, and none costs stack.
+ * @param {LispValue[]} args the operands
+ * @param {string} who the form's name, for the error
+ * @returns {LispValue} the procedure as written
+ * @throws {LispError} when there are not two operands
+ */
+function procedureOperand(args, who) {
+  if (args.length !== 2) throw new LispError(`compile: ${who}: expected a procedure and a list`);
+  return at(args, 0);
+}
+
+/**
+ * The procedure `for-each`, `map` or `filter` calls for one item, as the code
+ * that calls it, with the item in `item` and the answer on the stack.
+ *
+ * The compiler has no procedure value, so the form is one of the three things it
+ * can call for one value: a top-level procedure of one argument, whose body is a
+ * function in the module; a `lambda` of one parameter, whose body is emitted
+ * here; or a one-argument primitive, whose emitter is handed the item. No
+ * iteration calls a procedure the compiler does not know.
  *
  * @param {Func} func the body being built
- * @param {LispValue[]} args the operands
- * @returns {void}
+ * @param {LispValue} callee the procedure as written
+ * @param {number} item the local the item is in
+ * @param {string} who the form's name, for the errors
+ * @returns {(inner: Func) => void} the code one item runs, with the item on the
+ *   stack and its answer left there
  * @throws {LispError} when the procedure is not one the compiler can call
  */
-function emitForEach(func, args) {
-  if (args.length !== 2) throw new LispError('compile: for-each: expected a procedure and a list');
-  const callee = at(args, 0);
-  const item = func.temp();
-  /** @type {(inner: Func) => void} */
-  let call;
-
+function procedureFor(func, callee, item, who) {
   if (Array.isArray(callee) && headName(callee) === 'lambda') {
-    const params = paramsOf(at(callee, 1), 'for-each');
+    const params = paramsOf(at(callee, 1), who);
     if (params.length !== 1) {
-      throw new LispError(
-        `compile: for-each: the procedure takes ${params.length} arguments, and it must take 1`,
-      );
+      throw new LispError(`compile: ${who}: the procedure takes ${params.length} arguments, and it must take 1`);
     }
     const parameter = params[0] ?? 'x';
     const body = callee.slice(2);
-    call = (inner) => {
+    return (inner) => {
       inner.set(item);
       inner.open();
       inner.scopes[inner.scopes.length - 1]?.set(parameter, item);
       emitBody(inner, body);
       inner.close();
-      inner.op(OP.drop);
     };
-  } else if (callee instanceof LSymbol) {
+  }
+  if (callee instanceof LSymbol) {
     const name = callee.name;
-    if (func.local(name) !== undefined || func.loop(name)) refuse(`for-each of the local ${name}`);
-    if (SPECIALS.has(name)) refuse(`for-each of the form ${name}`);
+    if (func.local(name) !== undefined || func.loop(name)) refuse(`${who} of the local ${name}`);
+    if (SPECIALS.has(name)) refuse(`${who} of the form ${name}`);
     const definition = definitions.get(name);
     if (definition) {
       if (definition.arity !== 1) {
         throw new LispError(`compile: ${name} takes ${definition.arity} arguments and is used as a procedure`);
       }
-      // The item is already on the stack, which is where a call wants its one
-      // argument.
-      call = (inner) => {
-        inner.call(definition.index);
-        inner.op(OP.drop);
-      };
-    } else {
-      const primitive = PRIMITIVES.get(name);
-      if (!primitive) throw new LispError(`compile: unbound variable: ${name}`);
-      // The item lands in a local, so the emitter that compiles `(display x)`
-      // compiles one item, with the same detail the evaluator's call has.
-      call = (inner) => {
-        inner.set(item);
-        inner.open();
-        inner.scopes[inner.scopes.length - 1]?.set(FOR_EACH_ITEM, item);
-        primitive(inner, [new LSymbol(FOR_EACH_ITEM)]);
-        inner.close();
-        inner.op(OP.drop);
-      };
+      return (inner) => inner.call(definition.index);
     }
-  } else {
-    refuse(`for-each of ${repr(callee)}`);
+    const primitive = PRIMITIVES.get(name);
+    if (!primitive) throw new LispError(`compile: unbound variable: ${name}`);
+    // The item is in a local, so the emitter that compiles `(display x)`
+    // compiles one item, with the same detail the evaluator's call has.
+    return (inner) => {
+      inner.set(item);
+      inner.open();
+      inner.scopes[inner.scopes.length - 1]?.set(FOR_EACH_ITEM, item);
+      primitive(inner, [new LSymbol(FOR_EACH_ITEM)]);
+      inner.close();
+    };
   }
+  return refuse(`${who} of ${repr(callee)}`);
+}
 
-  emitExpr(func, at(args, 1));
+/**
+ * Walk a proper list, leaving each item in `item` and running `step` once for it.
+ *
+ * The walk follows the cons cells in the module's memory, so one item costs no
+ * stack. A tail that is not a pair ends the walk: the evaluator raises there, and
+ * a compiled program has no types.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue} listForm the list as written
+ * @param {number} item the local each item goes into
+ * @param {() => void} step the code one item runs
+ * @returns {void}
+ */
+function emitListWalk(func, listForm, item, step) {
+  emitExpr(func, listForm);
   const cell = func.temp();
   func.set(cell);
 
@@ -2877,8 +2894,6 @@ function emitForEach(func, args) {
   func.op(OP.loop);
   func.code.push(EMPTY_BLOCK);
 
-  // A proper list ends at the empty one, and a tail that is not a pair ends the
-  // walk too: the evaluator raises there, and a compiled program has no types.
   const stop = () => func.code.push(OP.br_if, ...uleb(func.labels.length - 1 - exit));
   func.get(cell);
   func.op(OP.i64_reinterpret_f64);
@@ -2890,14 +2905,13 @@ function emitForEach(func, args) {
   func.op(OP.i32_eqz);
   stop();
 
-  // (f (car cell))
   func.get(cell);
   untagPointer(func);
   func.op(OP.f64_load);
   func.code.push(0, 0);
-  call(func);
+  func.set(item);
+  step();
 
-  // cell = (cdr cell)
   func.get(cell);
   untagPointer(func);
   func.op(OP.f64_load);
@@ -2909,7 +2923,91 @@ function emitForEach(func, args) {
   func.op(OP.end);
   func.closeLabel();
   func.op(OP.end);
+}
+
+/**
+ * `(for-each f l)`: `f` on each item of the list, in order, and the empty list as
+ * the answer.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitForEach(func, args) {
+  const callee = procedureOperand(args, 'for-each');
+  const item = func.temp();
+  const call = procedureFor(func, callee, item, 'for-each');
+  emitListWalk(func, at(args, 1), item, () => {
+    func.get(item);
+    call(func);
+    func.op(OP.drop);
+  });
   func.bits(EMPTY_BITS);
+}
+
+/**
+ * `(map f l)`: the answers of `f` for each item of the list, in order.
+ *
+ * The cells are built from the front, so the list is reversed once at the end,
+ * which is what `reverse` already does.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitMap(func, args) {
+  const callee = procedureOperand(args, 'map');
+  const item = func.temp();
+  const call = procedureFor(func, callee, item, 'map');
+  const out = func.temp();
+  func.bits(EMPTY_BITS);
+  func.set(out);
+  emitListWalk(func, at(args, 1), item, () => {
+    func.get(item);
+    call(func);
+    func.get(out);
+    func.call(helperIndex('consNew'));
+    tagPointer(func, CONS_TAG);
+    func.set(out);
+  });
+  func.get(out);
+  func.call(helperIndex('listReverse'));
+}
+
+/**
+ * `(filter f l)`: the items `f` answers `#t` for, in order.
+ *
+ * The test is the evaluator's: every value but `#f` passes. As with `map`, the
+ * cells are built from the front and reversed once at the end.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitFilter(func, args) {
+  const callee = procedureOperand(args, 'filter');
+  const item = func.temp();
+  const call = procedureFor(func, callee, item, 'filter');
+  const out = func.temp();
+  func.bits(EMPTY_BITS);
+  func.set(out);
+  emitListWalk(func, at(args, 1), item, () => {
+    func.get(item);
+    call(func);
+    emitTruth(func);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.openLabel();
+    func.get(item);
+    func.get(out);
+    func.call(helperIndex('consNew'));
+    tagPointer(func, CONS_TAG);
+    func.set(out);
+    func.closeLabel();
+    func.op(OP.end);
+  });
+  func.get(out);
+  func.call(helperIndex('listReverse'));
 }
 
 /**
@@ -2970,6 +3068,8 @@ PRIMITIVES.set('echo', emitEcho);
 PRIMITIVES.set('write', emitWrite);
 PRIMITIVES.set('newline', emitNewline);
 PRIMITIVES.set('for-each', emitForEach);
+PRIMITIVES.set('map', emitMap);
+PRIMITIVES.set('filter', emitFilter);
 PRIMITIVES.set('string-length', emitStringLength);
 PRIMITIVES.set('string-append', emitStringAppend);
 PRIMITIVES.set('substring', emitSubstring);
