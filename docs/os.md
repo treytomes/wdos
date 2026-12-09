@@ -240,7 +240,7 @@ that runs anywhere: `rustc --test kernel/src/memory.rs` runs its unit tests. No 
 job does, because the build image has no Rust toolchain, which is also why the
 compiled module is committed.
 
-## The syscall ABI, version 8
+## The syscall ABI, version 11
 
 `host.syscall(number, first, second, third, fourth)` — integers in, integers out.
 A compiled kernel imports this one function, with its fourth argument the
@@ -266,10 +266,16 @@ capacity `scan` needs and 0 everywhere else.
 | 15 | `mkdir` | `path` | `0`, or a negative status |
 | 16 | `compile` | `source`, `length`, `buffer`, `capacity` | the module's byte count, or a negative status |
 | 17 | `run_module` | `buffer`, `length` | `0` once the answer is printed, or a negative status |
+| 18 | `image_files` | `stage`, `capacity`, `path` | the section's byte count, or a negative status |
+| 19 | `image_apply` | `stage`, `length` | `0`, or a negative status |
+| 20 | `write_number` | `low`, `high` | the number of bytes printed |
 
 - `write` reads `length` UTF-8 bytes from `address` and appends them to the
   console. The text layer folds anything outside its CP437 code page to `?` on its
   own, so the ABI does not care what the console can draw.
+- `write_number` prints a number's text, its 64 bits split into two integers,
+  low half first. The host has the formatter the evaluator uses, so a compiled
+  program's number reads exactly as the same number does at the prompt.
 - `timeMs` comes from an injected clock, so the pacing checks drive time instead
   of waiting for it.
 - `consoleSize` and `present` are the core's first pair: the kernel asks how many

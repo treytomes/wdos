@@ -523,10 +523,12 @@ change.
       `pair?`, `list?`, `length`, `append`, `reverse`, `list-ref` and `quote` of
       a list of literals. `string-length` and `substring` count code points, as
       the evaluator does, so `(string-length "café")` is 4 and not 5. `display`
-      and `echo` write a string and a newline through syscall 1, so a program can
-      print what it builds; the host reads those bytes from the module's own
-      memory, not the kernel's. The pace compares 132 programs with the
-      evaluator, output included, and checks 18 refusals.
+      and `echo` write a value and a newline: a string's bytes through syscall 1,
+      a number's text through syscall 20, and `#t`, `#f` and `()` as fixed text.
+      The host reads a write's bytes from the module's own memory, not the
+      kernel's, and formats a number with the evaluator's formatter, so both
+      sides print the same text. The pace compares 150 programs with the
+      evaluator, output included, and checks 17 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
       (`17`), which instantiates one against the same host, calls it and prints

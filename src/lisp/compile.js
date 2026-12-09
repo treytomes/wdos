@@ -25,8 +25,10 @@
  *   `string=?` and `string?`, with the code-point counting the evaluator does.
  * - Lists: `cons`, `car`, `cdr`, `list`, `null?`, `pair?`, `list?`, `length`,
  *   `append`, `reverse`, `list-ref`, and `quote` of a list of literals.
- * - `display` and `echo` of a string: the bytes and a newline through syscall
- *   1, so a program can print what it builds.
+ * - `display` and `echo` of a string, a number, `#t`, `#f` or `()`: the text and
+ *   a newline, so a program can print what it builds and what it computes. A
+ *   number's text comes from the host through syscall 20, which has the
+ *   formatter the evaluator uses.
  *
  * What it refuses, with the form's name in the error: characters, `quote` of a
  * symbol, closures (a `lambda` that is not a top-level definition), `define`
@@ -44,8 +46,8 @@
  * Compiled code has no types: a program that adds a boolean gets a NaN where
  * the evaluator raises `+: not a number`, and `car` of something that is not a
  * pair reads whatever the address holds where the evaluator raises. `display`
- * and `echo` print a string and nothing else: a computed value that is not one
- * prints nothing, where the evaluator prints its display form. That is the one
+ * and `echo` print a pair as nothing, where the evaluator prints its display
+ * form: a list needs a walk the compiler has no code for. That is the one
  * difference a well-typed program never sees.
  */
 
@@ -120,6 +122,7 @@ const OP = Object.freeze({
   global_set: 0x24,
   i64_eq: 0x51,
   i64_and: 0x83,
+  i64_shr_u: 0x88,
   i64_or: 0x84,
   i64_extend_i32_u: 0xad,
   i32_wrap_i64: 0xa7,
@@ -373,6 +376,16 @@ class Func {
    */
   i32(value) {
     this.code.push(OP.i32_const, ...sleb(BigInt(value)));
+  }
+
+  /**
+   * Push an `i64` constant.
+   *
+   * @param {number} value the integer
+   * @returns {void}
+   */
+  i64(value) {
+    this.code.push(OP.i64_const, ...sleb(BigInt(value)));
   }
 
   /**
@@ -2720,7 +2733,7 @@ function emitListRef(func, args) {
 function emitDisplay(func, args) {
   if (args.length !== 1) throw new LispError('compile: display: expected one argument');
   const value = at(args, 0);
-  if (isNotString(value)) refuse(`display of ${repr(value)}`);
+  if (isListLiteral(value)) refuse(`display of ${repr(value)}`);
   emitExpr(func, value);
   emitPrint(func);
   func.bits(EMPTY_BITS);
@@ -2737,28 +2750,32 @@ function emitDisplay(func, args) {
 function emitEcho(func, args) {
   if (args.length !== 1) throw new LispError('compile: echo: expected one argument');
   const value = at(args, 0);
-  if (isNotString(value)) refuse(`echo of ${repr(value)}`);
+  if (isListLiteral(value)) refuse(`echo of ${repr(value)}`);
   emitExpr(func, value);
   emitPrint(func);
   func.bits(TRUE_BITS);
 }
 
 /**
- * Whether a form is a literal the compiler can see is not a string: a number, a
- * boolean, or a quoted list.
+ * Whether a form is a quoted list, whose display form the compiler cannot
+ * write: it needs a walk over the cells and a number for each one.
  *
  * @param {LispValue} value the form
- * @returns {boolean} whether it is one of those
+ * @returns {boolean} whether it is one
  */
-function isNotString(value) {
-  if (typeof value === 'number' || typeof value === 'boolean') return true;
-  return Array.isArray(value) && headName(value) === 'quote';
+function isListLiteral(value) {
+  if (!Array.isArray(value) || headName(value) !== 'quote') return false;
+  const quoted = value[1];
+  return Array.isArray(quoted) && quoted.length > 0;
 }
 
 /**
- * Write the string on the stack at the console, then a newline. A value that is
- * not a string writes nothing: the evaluator prints its display form, which
- * would need number and list formatting the compiler does not have.
+ * Write the value on the stack at the console, then a newline.
+ *
+ * A string writes its bytes, `#t`, `#f` and `()` write their fixed text, and a
+ * number goes to the host through `write_number`, which has the formatter the
+ * evaluator uses. A pair writes nothing: a list's display form needs a walk the
+ * compiler has no code for.
  *
  * @param {Func} func the body being built
  * @returns {void}
@@ -2771,7 +2788,43 @@ function emitPrint(func) {
   func.op(OP.if);
   func.code.push(EMPTY_BLOCK);
   func.openLabel();
-  // write(ptr + 4, length)
+  writeString(func, value);
+  func.op(OP.else);
+  emitFixedChain(func, value, [
+    [TRUE_BITS, '#t'],
+    [FALSE_BITS, '#f'],
+    [EMPTY_BITS, '()'],
+  ]);
+  func.closeLabel();
+  func.op(OP.end);
+  writeText(func, '\n');
+}
+
+/**
+ * Write a fixed text at the console.
+ *
+ * @param {Func} func the body being built
+ * @param {string} text the text
+ * @returns {void}
+ */
+function writeText(func, text) {
+  func.i32(SYSCALL.write);
+  func.i32(literalAddress(text) + 4);
+  func.i32(new TextEncoder().encode(text).length);
+  func.i32(0);
+  func.i32(0);
+  func.call(SYSCALL_INDEX);
+  func.op(OP.drop);
+}
+
+/**
+ * Write the string in a local at the console.
+ *
+ * @param {Func} func the body being built
+ * @param {number} value the local holding the string
+ * @returns {void}
+ */
+function writeString(func, value) {
   func.i32(SYSCALL.write);
   func.get(value);
   untagPointer(func);
@@ -2785,14 +2838,68 @@ function emitPrint(func) {
   func.i32(0);
   func.call(SYSCALL_INDEX);
   func.op(OP.drop);
-  // write("\n", 1)
-  func.i32(SYSCALL.write);
-  func.i32(literalAddress('\n') + 4);
-  func.i32(1);
+}
+
+/**
+ * Write the number in a local at the console, through the host's formatter.
+ *
+ * @param {Func} func the body being built
+ * @param {number} value the local holding the number
+ * @returns {void}
+ */
+function writeNumber(func, value) {
+  func.i32(SYSCALL.write_number);
+  // The low 32 bits, then the high 32.
+  func.get(value);
+  func.op(OP.i64_reinterpret_f64);
+  func.code.push(OP.i64_const, ...sleb(ADDRESS_MASK));
+  func.op(OP.i64_and);
+  func.op(OP.i32_wrap_i64);
+  func.get(value);
+  func.op(OP.i64_reinterpret_f64);
+  func.i64(32);
+  func.op(OP.i64_shr_u);
+  func.op(OP.i32_wrap_i64);
   func.i32(0);
   func.i32(0);
   func.call(SYSCALL_INDEX);
   func.op(OP.drop);
+}
+
+/**
+ * Write the fixed text of the first case the value matches, and a number when
+ * it matches none of them.
+ *
+ * @param {Func} func the body being built
+ * @param {number} value the local holding the value
+ * @param {[bigint, string][]} cases the bits and the text they print
+ * @returns {void}
+ */
+function emitFixedChain(func, value, cases) {
+  const first = cases[0];
+  if (!first) {
+    // Nothing left to match: a number, unless it is a pair.
+    func.get(value);
+    emitTagged(func, CONS_TAG);
+    func.op(OP.i32_eqz);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.openLabel();
+    writeNumber(func, value);
+    func.closeLabel();
+    func.op(OP.end);
+    return;
+  }
+  func.get(value);
+  func.op(OP.i64_reinterpret_f64);
+  func.code.push(OP.i64_const, ...sleb(first[0]));
+  func.op(OP.i64_eq);
+  func.op(OP.if);
+  func.code.push(EMPTY_BLOCK);
+  func.openLabel();
+  writeText(func, first[1]);
+  func.op(OP.else);
+  emitFixedChain(func, value, cases.slice(1));
   func.closeLabel();
   func.op(OP.end);
 }

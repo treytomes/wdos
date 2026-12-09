@@ -16,8 +16,8 @@ import assert from 'node:assert/strict';
 import { compileProgram, valueOfBits } from '../src/lisp/compile.js';
 import { createBaseEnv, createCtx, evaluate } from '../src/lisp/evaluator.js';
 import { read } from '../src/lisp/reader.js';
-import { LispError, equal } from '../src/lisp/values.js';
-import { ABI_VERSION } from '../src/os/abi.js';
+import { LispError, displayText, equal } from '../src/lisp/values.js';
+import { ABI_VERSION, SYSCALL } from '../src/os/abi.js';
 import { check, group, report } from './paces-fixtures.mjs';
 
 /** The three non-numbers, as the compiler holds them. */
@@ -97,10 +97,18 @@ function runCompiled(source) {
         calls.push(number);
         // Syscall 1 is `write(ptr, len)`: keep the bytes, so a program's output
         // is compared with the evaluator's.
-        if (number === 1 && instance) {
+        if (number === SYSCALL.write && instance) {
           const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
           const length = Math.max(0, second);
           written.push(new TextDecoder().decode(new Uint8Array(memory.buffer, first, length)));
+        }
+        // Syscall 20 is `write_number(low, high)`: the host formats the number
+        // the way the evaluator does.
+        if (number === SYSCALL.write_number) {
+          const bits = (BigInt(second >>> 0) << 32n) | BigInt(first >>> 0);
+          const view = new DataView(new ArrayBuffer(8));
+          view.setBigUint64(0, bits, true);
+          written.push(displayText(view.getFloat64(0, true)));
         }
         return 42;
       },
@@ -361,6 +369,24 @@ for (const source of [
   '(display (string-append "a" "b"))',
   '(display (substring "hello" 1 3))',
   '(display "a\nb")',
+  '(display 1)',
+  '(display -3)',
+  '(display 3.5)',
+  '(display 0.1)',
+  '(display 1e21)',
+  '(display 1e-7)',
+  '(display (/ 1 3))',
+  '(display (/ 7 2))',
+  '(display (+ 1 2))',
+  '(display (* 1.5 2))',
+  '(display (- 0 0.5))',
+  '(display #t)',
+  '(display #f)',
+  '(display (quote ()))',
+  '(echo 42)',
+  '(echo (/ 7 2))',
+  '(define (fact n) (if (= n 0) 1 (* n (fact (- n 1))))) (display (fact 10))',
+  '(let loop ((i 0)) (when (< i 3) (display i) (loop (+ i 1))))',
   '(echo "hello")',
   '(echo (string-append "a" "b"))',
   '(begin (display "a") (display "b"))',
@@ -375,9 +401,8 @@ group('lisp compile / refusals');
 
 /** A program the compiler must refuse, and the words it must refuse it with. */
 const REFUSALS = [
-  { source: '(display 1)', expected: 'display of 1' },
-  { source: '(echo 1)', expected: 'echo of 1' },
   { source: '(display (quote (1 2)))', expected: 'display of' },
+  { source: '(echo (quote (1 2)))', expected: 'echo of' },
   { source: '(quote (a b))', expected: 'quote of the symbol' },
   { source: '#\\a', expected: 'the value' },
   { source: '(string->number "1")', expected: 'unbound variable: string->number' },

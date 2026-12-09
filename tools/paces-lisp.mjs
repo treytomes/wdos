@@ -2422,6 +2422,12 @@ await check('the prompt compiles a script and runs the module it wrote', async (
   await typeLine(repl, 'compile /home/print.lisp /home/print.wasm');
   await typeLine(repl, 'run /home/print.wasm');
   assert.ok(rowWith(repl.text, 'hi!') >= 0, 'a compiled program prints what it built');
+
+  // A number's text comes from the host, which has the evaluator's formatter.
+  await typeLine(repl, '(write (open "/home/count.lisp" 14) "(display (+ 1000 234))")');
+  await typeLine(repl, 'compile /home/count.lisp /home/count.wasm');
+  await typeLine(repl, 'run /home/count.wasm');
+  assert.ok(rowWith(repl.text, '1234') >= 0, 'a compiled program prints what it computed');
 });
 
 await check('compile and run say what stopped them', async () => {
@@ -2434,7 +2440,7 @@ await check('compile and run say what stopped them', async () => {
   await typeLine(repl, 'compile /home/missing.lisp /home/x.wasm');
   assert.equal(lastRow(), 'error: cannot compile /home/missing.lisp: -2', 'a missing script is a status');
 
-  await typeLine(repl, '(write (open "/home/bad.lisp" 14) "(display 1)")');
+  await typeLine(repl, '(write (open "/home/bad.lisp" 14) "(quote (a b))")');
   await typeLine(repl, 'compile /home/bad.lisp /home/x.wasm');
   assert.equal(
     lastRow(),

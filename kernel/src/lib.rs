@@ -45,9 +45,11 @@ use memory::{Heap, ATTRS, CHARS, HEAP_BASE, HEAP_LIMIT, MAP_BASE, PAGE, PLANE_CE
 /// turns Lisp text into a `wasm32` module, and `run_module` runs one through the
 /// host. Version 9 adds the two calls an image with files needs: `image_files`
 /// asks the host for the section of written files an image carries, and
-/// `image_apply` puts that section back into the tree. This kernel imports
-/// `syscall` with four arguments so it can make every one of them.
-const ABI_VERSION: i32 = 10;
+/// `image_apply` puts that section back into the tree. Version 11 adds
+/// `write_number`, which a compiled program uses to print a number: the host has
+/// the formatter, so the text is the evaluator's. This kernel imports `syscall`
+/// with four arguments so it can make every one of them.
+const ABI_VERSION: i32 = 11;
 
 /// Syscall numbers, mirrored from `src/os/abi.js`.
 const SYSCALL_TIME_MS: i32 = 2;

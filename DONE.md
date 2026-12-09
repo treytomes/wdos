@@ -710,15 +710,24 @@ end. The compiler takes `string-length`, `string-append`, `substring`,
 non-ASCII character is one and not its bytes. The pace compares 121 programs with
 the evaluator and checks 16 refusals.
 
-Printing came with them. `display` and `echo` write a string's bytes and a
-newline through syscall 1, so a compiled program can print what it builds;
-`display` answers the empty list and `echo` answers `#t`, as the library's `echo`
-does. The evaluator had no `echo` of its own — `/bin/echo.lisp` is a program that
-writes through the current output — so the base environment gains one, and the
-library still replaces it where `/bin` is loaded, so a redirect keeps working.
-A compiled program's memory is its own, so the host reads the bytes a write names
-from the module's memory and not from the kernel's. The pace compares 132
-programs with the evaluator, output included, and checks 18 refusals.
+Printing came with them. `display` and `echo` write a value and a newline, so a
+compiled program can print what it builds and what it computes; `display` answers
+the empty list and `echo` answers `#t`, as the library's `echo` does. The
+evaluator had no `echo` of its own — `/bin/echo.lisp` is a program that writes
+through the current output — so the base environment gains one, and the library
+still replaces it where `/bin` is loaded, so a redirect keeps working. A compiled
+program's memory is its own, so the host reads the bytes a write names from the
+module's memory and not from the kernel's.
+
+A number's text is not something the module can write: JavaScript's shortest
+round-trip form is what the evaluator prints, and no small WASM routine matches
+it. So ABI 11 adds `write_number` (`20`), which prints a number's text from its
+64 bits split into two integers, and the host formats it with the same function
+the evaluator uses. A string writes its bytes through `write`, `#t`, `#f` and
+`()` write fixed text, and a pair writes nothing, because a list's display form
+needs a walk the compiler has no code for. The kernel was rebuilt for the new
+version. The pace compares 150 programs with the evaluator, output included, and
+checks 17 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:
