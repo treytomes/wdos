@@ -36,11 +36,17 @@
  *   `lambda` or a one-argument primitive the compiler calls once for each item,
  *   so a program can walk what it built and print it, or build a new list from
  *   it.
+ * - `guard`: the body runs, and a failure in it — `car` or `cdr` of something
+ *   that is not a pair, or `(error text)` — branches to the guard's clauses with
+ *   the message bound to its variable. A failure inside a procedure the body
+ *   calls returns from that procedure and is caught by the nearest guard on the
+ *   way out. The variable is the message string and `error-object-message` is
+ *   the identity, so a clause reads the text the evaluator's object carries.
  *
  * What it refuses, with the form's name in the error: characters, `quote` of a
  * symbol, closures (a `lambda` that is not a top-level definition), `define`
- * inside a body, `set!` of a top-level procedure and `guard`. A refusal is a
- * refusal, not a wrong answer: the compiler says which form it cannot take yet.
+ * inside a body and `set!` of a top-level procedure. A refusal is a refusal,
+ * not a wrong answer: the compiler says which form it cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
  * NaN payloads that arithmetic never makes, so `#f` is not `0` and `(if 0 1 2)`
@@ -331,6 +337,9 @@ class Func {
   /** The blocks, loops and `if`s open in this body, innermost last. @type {number[]} */
   labels = [];
 
+  /** The `guard` handlers open in this body, innermost last. @type {number[]} */
+  guards = [];
+
   /**
    * @param {number} params how many parameters the signature has
    */
@@ -551,6 +560,12 @@ const SCRATCH_BYTES = 24;
 
 /** Where `expt` puts the base, the exponent and the answer. */
 const EXPT_SCRATCH = 0;
+
+/** The global holding the failure flag: zero for none, one for a failure. */
+const FAILURE_GLOBAL = 1;
+
+/** The global holding the message of the last failure, as a string value. */
+const FAILURE_VALUE_GLOBAL = 2;
 
 /**
  * The address of a string literal, adding it to the pool the first time.
@@ -1541,6 +1556,79 @@ function emitBoolean(func) {
 }
 
 /**
+ * Record a failure: the message in the value global and the flag set, so the
+ * nearest guard catches it.
+ *
+ * @param {Func} func the body being built
+ * @param {string} message the text the guard's variable takes
+ * @returns {void}
+ */
+function emitFail(func, message) {
+  func.bits(STRING_TAG | BigInt(literalAddress(message)));
+  func.op(OP.global_set);
+  func.code.push(FAILURE_VALUE_GLOBAL);
+  func.i32(1);
+  func.op(OP.global_set);
+  func.code.push(FAILURE_GLOBAL);
+}
+
+/**
+ * Leave the code that carries a failure to the nearest guard, or out of the
+ * function when there is none: a caller checks after every call, so a failure
+ * deep in a recursion still reaches the guard that asked for it.
+ *
+ * @param {Func} func the body being built
+ * @returns {void}
+ */
+function emitFailureCheck(func) {
+  func.op(OP.global_get);
+  func.code.push(FAILURE_GLOBAL);
+  func.op(OP.if);
+  func.code.push(EMPTY_BLOCK);
+  func.openLabel();
+  const handler = func.guards[func.guards.length - 1];
+  if (handler !== undefined) {
+    func.branch(handler);
+  } else {
+    func.bits(EMPTY_BITS);
+    func.op(OP.return);
+  }
+  func.closeLabel();
+  func.op(OP.end);
+}
+
+/**
+ * Fail unless the value in `value` is a pair, with the message the evaluator
+ * gives for the empty list and a shorter one for anything else.
+ *
+ * @param {Func} func the body being built
+ * @param {number} value the local holding the value
+ * @param {string} who the primitive's name, for the message
+ * @returns {void}
+ */
+function emitPairCheck(func, value, who) {
+  func.get(value);
+  emitTagged(func, CONS_TAG);
+  func.op(OP.i32_eqz);
+  func.op(OP.if);
+  func.code.push(EMPTY_BLOCK);
+  func.openLabel();
+  func.get(value);
+  func.op(OP.i64_reinterpret_f64);
+  func.code.push(OP.i64_const, ...sleb(EMPTY_BITS));
+  func.op(OP.i64_eq);
+  func.op(OP.if);
+  func.code.push(EMPTY_BLOCK);
+  emitFail(func, `${who}: empty list`);
+  func.op(OP.else);
+  emitFail(func, `${who}: not a list`);
+  func.op(OP.end);
+  emitFailureCheck(func);
+  func.closeLabel();
+  func.op(OP.end);
+}
+
+/**
  * Emit a value, and then drop it: every form but a body's last.
  *
  * @param {Func} func the body being built
@@ -1651,6 +1739,7 @@ function emitName(func, symbol) {
     throw new LispError(`compile: ${symbol} takes ${definition.arity} arguments and is used as a value`);
   }
   func.call(definition.index);
+  emitFailureCheck(func);
 }
 
 /**
@@ -1710,6 +1799,7 @@ function emitCall(func, symbol, args) {
   }
   for (const arg of args) emitExpr(func, arg);
   func.call(definition.index);
+  emitFailureCheck(func);
 }
 
 /* --------------------------------------------------------- special forms */
@@ -2148,6 +2238,126 @@ function emitSet(func, args) {
   func.bits(EMPTY_BITS);
 }
 
+/**
+ * `(guard (var clauses...) body...)`: run the body, and when it fails, bind the
+ * message to `var` and try the clauses in order. A clause that matches answers
+ * its body's value, or `#t` when it has none; a clause that matches nothing
+ * raises the original failure again.
+ *
+ * The body sits inside a block whose end is the handler, so a failure anywhere
+ * in it — however many `if`s, loops or calls deep — branches there with the
+ * stack unwound. The clauses run outside that block, so a failure in a clause
+ * goes to the next guard out, as the evaluator's does.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ * @throws {LispError} when the form is not a guard the compiler can take
+ */
+function emitGuard(func, args) {
+  const spec = at(args, 0);
+  if (!Array.isArray(spec) || spec.length === 0) {
+    throw new LispError('compile: guard: expected (guard (var clauses...) body...)');
+  }
+  const variable = at(spec, 0);
+  if (!(variable instanceof LSymbol)) {
+    throw new LispError('compile: guard: expected a variable');
+  }
+  const body = args.slice(1);
+  if (body.length === 0) throw new LispError('compile: guard: expected a body');
+
+  const done = func.openLabel();
+  func.op(OP.block);
+  func.code.push(F64);
+
+  const failed = func.openLabel();
+  func.op(OP.block);
+  func.code.push(EMPTY_BLOCK);
+
+  func.guards.push(failed);
+  emitBody(func, body);
+  func.guards.pop();
+  func.branch(done);
+
+  func.closeLabel();
+  func.op(OP.end);
+
+  // The failure path: the flag is set and the message is in the global.
+  func.i32(0);
+  func.op(OP.global_set);
+  func.code.push(FAILURE_GLOBAL);
+
+  const message = func.temp();
+  func.op(OP.global_get);
+  func.code.push(FAILURE_VALUE_GLOBAL);
+  func.set(message);
+
+  func.open();
+  const local = func.bind(variable.name);
+  func.get(message);
+  func.set(local);
+
+  emitClauses(func, spec.slice(1), done, message);
+  func.close();
+
+  func.closeLabel();
+  func.op(OP.end);
+}
+
+/**
+ * A guard's clauses, in order: the first test that is true answers its body's
+ * value, `else` answers its own, and no match raises the failure again.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} clauses the clauses after the variable
+ * @param {number} done the guard's block, which a matching clause branches to
+ * @param {number} message the local holding the original message
+ * @returns {void}
+ * @throws {LispError} when a clause is malformed
+ */
+function emitClauses(func, clauses, done, message) {
+  if (clauses.length === 0) {
+    func.get(message);
+    func.op(OP.global_set);
+    func.code.push(FAILURE_VALUE_GLOBAL);
+    func.i32(1);
+    func.op(OP.global_set);
+    func.code.push(FAILURE_GLOBAL);
+    const outer = func.guards[func.guards.length - 1];
+    if (outer !== undefined) {
+      func.branch(outer);
+    } else {
+      func.bits(EMPTY_BITS);
+      func.op(OP.return);
+    }
+    return;
+  }
+  const clause = clauses[0];
+  if (!Array.isArray(clause) || clause.length === 0) {
+    throw new LispError(`compile: guard: bad clause: ${repr(clause ?? [])}`);
+  }
+  const test = at(clause, 0);
+  if (test instanceof LSymbol && test.name === 'else') {
+    emitBody(func, clause.slice(1));
+    func.branch(done);
+    return;
+  }
+  emitExpr(func, test);
+  emitTruth(func);
+  func.op(OP.if);
+  func.code.push(F64);
+  func.openLabel();
+  if (clause.length === 1) {
+    func.bits(TRUE_BITS);
+  } else {
+    emitBody(func, clause.slice(1));
+  }
+  func.op(OP.else);
+  emitClauses(func, clauses.slice(1), done, message);
+  func.closeLabel();
+  func.op(OP.end);
+}
+
 /** What each special form compiles to. */
 const SPECIALS = new Map([
   ['if', emitIf],
@@ -2167,7 +2377,7 @@ const SPECIALS = new Map([
   ['define', (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) => refuse('a define inside a body')],
   ['set!', emitSet],
   ['do', emitDo],
-  ['guard', (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) => refuse('guard')],
+  ['guard', emitGuard],
   ['quasiquote', (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) => refuse('quasiquote')],
 ]);
 
@@ -2621,6 +2831,10 @@ function emitCons(func, args) {
 function emitCar(func, args) {
   if (args.length !== 1) throw new LispError('compile: car: expected one argument');
   emitExpr(func, at(args, 0));
+  const value = func.temp();
+  func.set(value);
+  emitPairCheck(func, value, 'car');
+  func.get(value);
   untagPointer(func);
   func.op(OP.f64_load);
   func.code.push(0, 0);
@@ -2636,6 +2850,10 @@ function emitCar(func, args) {
 function emitCdr(func, args) {
   if (args.length !== 1) throw new LispError('compile: cdr: expected one argument');
   emitExpr(func, at(args, 0));
+  const value = func.temp();
+  func.set(value);
+  emitPairCheck(func, value, 'cdr');
+  func.get(value);
   untagPointer(func);
   func.op(OP.f64_load);
   func.code.push(0, 8);
@@ -2846,6 +3064,40 @@ function emitNewline(func, args) {
 }
 
 /**
+ * `(error text)`: a failure whose message is the argument, which the nearest
+ * guard catches. The evaluator joins any number of arguments with spaces; the
+ * compiler takes one, so the message is a value the module already has.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitError(func, args) {
+  if (args.length !== 1) throw new LispError('compile: error: expected one argument');
+  emitExpr(func, at(args, 0));
+  func.op(OP.global_set);
+  func.code.push(FAILURE_VALUE_GLOBAL);
+  func.i32(1);
+  func.op(OP.global_set);
+  func.code.push(FAILURE_GLOBAL);
+  emitFailureCheck(func);
+  func.bits(EMPTY_BITS);
+}
+
+/**
+ * `(error-object-message e)`: the message a guard bound. The compiler's guard
+ * binds the message itself, so this is the identity.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitErrorMessage(func, args) {
+  if (args.length !== 1) throw new LispError('compile: error-object-message: expected one argument');
+  emitExpr(func, at(args, 0));
+}
+
+/**
  * The name a `for-each` item is bound to while the procedure reads it. The
  * reader cannot produce it, and it lives in a scope of its own, so no program
  * name shadows it or is shadowed by it.
@@ -2912,7 +3164,10 @@ function procedureFor(func, callee, item, who) {
       if (definition.arity !== 1) {
         throw new LispError(`compile: ${name} takes ${definition.arity} arguments and is used as a procedure`);
       }
-      return (inner) => inner.call(definition.index);
+      return (inner) => {
+        inner.call(definition.index);
+        emitFailureCheck(inner);
+      };
     }
     const primitive = PRIMITIVES.get(name);
     if (!primitive) throw new LispError(`compile: unbound variable: ${name}`);
@@ -3127,6 +3382,8 @@ PRIMITIVES.set('display', emitDisplay);
 PRIMITIVES.set('echo', emitEcho);
 PRIMITIVES.set('write', emitWrite);
 PRIMITIVES.set('newline', emitNewline);
+PRIMITIVES.set('error', emitError);
+PRIMITIVES.set('error-object-message', emitErrorMessage);
 PRIMITIVES.set('for-each', emitForEach);
 PRIMITIVES.set('map', emitMap);
 PRIMITIVES.set('filter', emitFilter);
@@ -3369,7 +3626,13 @@ export function compileProgram(source) {
   const pages = Math.max(1, Math.ceil(poolSize / 65536));
   const memorySection = vector([[0x00, ...uleb(pages)]]);
 
-  const globalSection = vector([[I32, 0x01, OP.i32_const, ...sleb(BigInt(poolSize)), OP.end]]);
+  // Global 0 is the heap base, 1 the failure flag and 2 the message of the
+  // last failure, so a guard can carry a failure out of any depth.
+  const globalSection = vector([
+    [I32, 0x01, OP.i32_const, ...sleb(BigInt(poolSize)), OP.end],
+    [I32, 0x01, OP.i32_const, ...sleb(0n), OP.end],
+    [F64, 0x01, OP.f64_const, 0, 0, 0, 0, 0, 0, 0, 0, OP.end],
+  ]);
 
   const data = new Uint8Array(poolSize);
   let written = 0;

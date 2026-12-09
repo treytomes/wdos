@@ -498,8 +498,9 @@ change.
       primitives; `(time-ms)` reaches the host through syscall 2. `run_bits`
       answers the value as 64 bits, so a NaN payload is compared without a
       JavaScript number that could canonicalise it. A form it cannot take —
-      closures, `set!` of a top-level procedure, `guard`, `expt`, output — is
-      refused by name, not miscompiled.
+      characters, `quote` of a symbol, closures, `define` inside a body, `set!`
+      of a top-level procedure and `quasiquote` — is refused by name, not
+      miscompiled.
       `tools/paces-lisp-compile.mjs` holds the module's surface, the programs
       compared with the evaluator value for value, and sixteen refusals.
 - [x] Loops and mutation. `set!` of a local, a named `let` and `do` compile to a
@@ -532,8 +533,12 @@ change.
       for each item. A top-level value lives in the data segment, so `set!` of it
       keeps state between forms. `expt` asks the host through syscall 21, because
       WASM has no power instruction and a routine in the module would round
-      differently from the `**` the evaluator uses. The pace compares 245
-      programs with the evaluator, output included, and checks 33 refusals.
+      differently from the `**` the evaluator uses. `guard` catches a failure
+      without an exception table: `car` and `cdr` check the pair tag and
+      `(error text)` sets a failure flag, so the body branches to the clauses
+      with the message bound, and a failure inside a called procedure returns
+      from it and is caught on the way out. The pace compares 265 programs with
+      the evaluator, output included, and checks 38 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
       (`17`), which instantiates one against the same host, calls it and prints

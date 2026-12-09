@@ -563,7 +563,9 @@ of a value or of a procedure, calls to those definitions as direct WASM calls, s
 `fact` and `fib` recurse without a heap, and the numeric primitives the evaluator
 binds — arithmetic, the five comparisons, `quotient`, `remainder`, `modulo`,
 `abs`, `min`, `max`, `sqrt`, `floor`, `ceiling`, `round`, `zero?`, `even?`,
-`odd?` and `not`. `(time-ms)` asks the host through syscall 2, which is the ABI
+`odd?` and `not`. `guard` catches a failure in its body — `car` or `cdr` of
+something that is not a pair, or `(error text)` — and runs its clauses with the
+message bound. `(time-ms)` asks the host through syscall 2, which is the ABI
 boundary proved by running a form rather than by reading the module.
 
 The value a program answers is also readable as its 64 bits, through `run_bits`.
@@ -611,12 +613,23 @@ KiB; a chunk per tick is what makes an image of any size a file the prompt can
 restore from `/home`.
 
 A form the compiler cannot take is refused with its own name rather than
-miscompiled: strings, characters, lists, `quote` of anything but a literal,
-closures that are not a top-level definition, `define` inside a body, `set!`, a
-named `let`, `do`, `guard`, `expt` and every output primitive. Compiled code has
-no types either: a program that adds a boolean gets a NaN where the evaluator
-raises `+: not a number`, which no well-typed program sees. Both refusals and
-silences are in [TODO.md](TODO.md), which keeps what is left of the port.
+miscompiled: characters, `quote` of a symbol, closures that are not a top-level
+definition, `define` inside a body, `set!` of a top-level procedure and
+`quasiquote`. Compiled code has no types either: a program that adds a boolean
+gets a NaN where the evaluator raises `+: not a number`, which no well-typed
+program sees. Both refusals and silences are in [TODO.md](TODO.md), which keeps
+what is left of the port.
+
+`guard` catches a failure without an exception table. `car` and `cdr` check the
+pair tag, and `(error text)` sets a failure flag and the message, so the guard's
+body branches to its clauses with the message bound to the variable. A failure
+inside a procedure the body calls returns from that procedure with the flag set,
+and the caller's check after the call catches it, so a guard catches a failure
+however deep it happened. The variable is the message string, not an error
+object, and `error-object-message` is the identity, so a clause reads the text
+the evaluator's object carries. `(error text)` takes one argument, where the
+evaluator joins any number with spaces, and a `car` of something that is not a
+list says `car: not a list` where the evaluator adds the value.
 
 ## Verification
 

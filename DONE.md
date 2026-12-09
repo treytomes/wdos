@@ -679,9 +679,9 @@ fold produces, so `#f` is not `0` and the empty list is still true. It compiles
 literals, `if`, `begin`, `let`, `let*`, `cond`, `and`, `or`, `when`, `unless`,
 top-level definitions with direct WASM calls (so `fact` and `fib` recurse), and
 the numeric primitives; `(time-ms)` reaches the host through syscall 2, which is
-the ABI boundary proved by running one form. A form it cannot take — strings,
-lists, closures, `set!`, a named `let`, `do`, `guard`, `expt`, output — is
-refused by name.
+the ABI boundary proved by running one form. A form it cannot take — characters,
+`quote` of a symbol, closures, `define` inside a body, `set!` of a top-level
+procedure and `quasiquote` — is refused by name.
 
 `tools/paces-lisp-compile.mjs` holds it: the module's import and export surface,
 the arithmetic and every special form against the evaluator, two recursions, a
@@ -735,8 +735,12 @@ same way, from the front and reversed once at the end. A top-level value lives
 in eight bytes of the data segment and is stored where its `define` is, so
 `set!` of it keeps state between forms. `expt` asks the host through syscall 21,
 because WASM has no power instruction and a routine in the module would round
-differently from the `**` the evaluator uses. The pace compares 245 programs with
-the evaluator, output included, and checks 33 refusals.
+differently from the `**` the evaluator uses. `guard` catches a failure without
+an exception table: `car` and `cdr` check the pair tag and `(error text)` sets a
+failure flag, so the body branches to the clauses with the message bound, and a
+failure inside a called procedure returns from it and is caught on the way out.
+The pace compares 265 programs with the evaluator, output included, and checks
+38 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:
