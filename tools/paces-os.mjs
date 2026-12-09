@@ -1242,8 +1242,9 @@ await check('the loader accepts an older ABI and refuses a newer one', () => {
   assert.equal(supportsAbi(5), true, 'and a module with the file calls does');
   assert.equal(supportsAbi(6), true, 'and a module that removes an entry does');
   assert.equal(supportsAbi(7), true, 'and a module with the directory call does');
-  assert.equal(supportsAbi(8), true, 'and a module built for the current ABI does');
-  assert.equal(supportsAbi(9), false, 'a newer module is refused before it boots');
+  assert.equal(supportsAbi(8), true, 'and a module with the compiled-program calls does');
+  assert.equal(supportsAbi(9), true, 'and a module built for the current ABI does');
+  assert.equal(supportsAbi(10), false, 'a newer module is refused before it boots');
 });
 
 await check('the loader refuses a module without the ABI exports', () => {

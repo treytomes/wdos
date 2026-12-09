@@ -729,6 +729,27 @@ has answered. The chunks are what make an image work at all — a booted session
 writes about 94 KiB, and the log's arena is 32 KiB. The pace saves a session to
 the fake store at `/home`, restores it, and reads the definition back as `42`.
 
+An image carries the files a session wrote, not only its heap and its scripts, so
+a restored session finds its data again. The host is the one that sees every
+write — an `open` that asks for writing, a `mkdir` and an `unlink` each record
+their path, and `/dev` is skipped so a device never becomes a file — and it
+builds the section that follows the session part: a little-endian count, then for
+each entry its kind (a file, a directory, a name removed), its path and, for a
+file, its bytes. ABI 9 adds the two syscalls: `image_files` (`18`) stages the
+section, and `image_apply` (`19`) writes it back before the session starts over.
+Both go through the join, so a retry joins the request that is already out, and
+`check_image` walks the section — count, kind, path length, bounds, and a run
+that ends exactly at the image's last byte — so a cut or padded image is refused
+with `-7` like any other bad one. A session that wrote nothing appends nothing,
+so an image without files is byte for byte the image it was, and the image's own
+file is left out, so an image never carries the image before it. On the host side
+`src/os/image-files.js` collects, encodes and applies the section, with a
+synchronous path for a tree in memory so a save on one still finishes in a line;
+`saveImage` and `restoreImage` in `src/os/image.js` and the page's two controls
+are async over it. `tools/paces-lisp.mjs` writes a file at the prompt on `/home`,
+saves, deletes the file behind the machine's back, restores, and reads the bytes
+back through `cat`.
+
 Nothing of the prompt's file work reads a raw call now.
 
 ## The site and the installed app

@@ -12,6 +12,7 @@ import { OPEN, STATUS } from '../fs/status.js';
 import { compileProgram, valueOfBits } from '../lisp/compile.js';
 import { LispError, displayText } from '../lisp/values.js';
 import { READ_LINE, SYSCALL } from './abi.js';
+import { FILE_KIND, applyFiles, collectFiles } from './image-files.js';
 
 /**
  * The most bytes `open` will read out of memory looking for a path's NUL. A
@@ -137,6 +138,17 @@ export class Host {
      * @type {{ buffer: number, capacity: number, line: string | null | undefined } | null}
      */
     this._read = null;
+    /**
+     * What this machine has written into the tree since it booted: the path of
+     * every open that asked for writing, every `mkdir` and every `unlink`.
+     *
+     * An image carries these files, so a restored session finds its data again; a
+     * path under `/dev` is left out, because a device belongs to the machine and
+     * not to the session.
+     *
+     * @type {Map<string, number>}
+     */
+    this._written = new Map();
   }
 
   /** @returns {import('./memory.js').Memory} the machine's linear memory */
@@ -223,6 +235,10 @@ export class Host {
         return this._compile(first, second, third, fourth);
       case SYSCALL.run_module:
         return this._runModule(first, second);
+      case SYSCALL.image_files:
+        return this._imageFiles(first, second, third);
+      case SYSCALL.image_apply:
+        return this._imageApply(first, second);
       default:
         throw new RangeError(`unknown syscall ${number}`);
     }
@@ -399,6 +415,11 @@ export class Host {
     const known = OPEN.read | OPEN.write | OPEN.create | OPEN.truncate;
     if (requested < 0 || (requested & known) !== requested) return STATUS.invalid;
 
+    // An open that may write is a file the session owns now, so an image carries it.
+    if ((requested & (OPEN.write | OPEN.create | OPEN.truncate)) !== 0) {
+      this._noteWrite(found.path, FILE_KIND.file);
+    }
+
     // The path and the flags are the identity of the open, not the address they
     // were staged at: a kernel that restages a path asks for the same open.
     const key = `${String(SYSCALL.open)}:${found.path}:${String(requested)}`;
@@ -536,6 +557,8 @@ export class Host {
   _unlink(address) {
     const found = this._pathAt(address);
     if ('status' in found) return found.status;
+    // A name the session removed is one a restored session must not still have.
+    this._noteWrite(found.path, FILE_KIND.gone);
     return this._join(`${String(SYSCALL.unlink)}:${found.path}`, () =>
       this._requireVfs('unlink').remove(found.path),
     );
@@ -554,9 +577,110 @@ export class Host {
   _mkdir(address) {
     const found = this._pathAt(address);
     if ('status' in found) return found.status;
+    this._noteWrite(found.path, FILE_KIND.dir);
     return this._join(`${String(SYSCALL.mkdir)}:${found.path}`, () =>
       this._requireVfs('mkdir').mkdir(found.path),
     );
+  }
+
+  /**
+   * Remember a path the machine changed, unless it is a device's.
+   *
+   * @param {string} path the path the call named
+   * @param {number} kind a {@link FILE_KIND}
+   * @returns {void}
+   */
+  _noteWrite(path, kind) {
+    if (path === '/dev' || path.startsWith('/dev/')) return;
+    this._written.set(path, kind);
+  }
+
+  /**
+   * The section of written files an image carries.
+   *
+   * @param {string | null} [except] a path to leave out, such as the image's own
+   *   file: an image that carried the last image would grow with every save
+   * @returns {Uint8Array | Promise<Uint8Array>} the section, to follow an image's
+   *   session part, or the promise of one for a tree that answers later
+   */
+  imageFiles(except = null) {
+    return collectFiles(this._requireVfs('image_files'), this._written, except);
+  }
+
+  /**
+   * Put a section of written files back into the tree, as a restore does.
+   *
+   * @param {Uint8Array} bytes the section an image carries
+   * @returns {Promise<number>} {@link STATUS.ok}, or a status that stopped it
+   */
+  imageApply(bytes) {
+    return applyFiles(this._requireVfs('image_apply'), bytes);
+  }
+
+  /**
+   * `image_files`: stage the files this session wrote, for an image to carry.
+   *
+   * The host reads them, so the answer can be `-1` and the kernel waits for it the
+   * way it waits for a read. The path in the third argument is the image's own
+   * file, which the section leaves out.
+   *
+   * @param {number} stage byte offset to write the section at
+   * @param {number} capacity how many bytes fit there
+   * @param {number} [pathAddress=0] the image's own path, NUL-terminated, or 0
+   * @returns {number} the section's byte count, or a negative {@link STATUS}
+   * @throws {Error} when the machine has no filesystem
+   */
+  _imageFiles(stage, capacity, pathAddress = 0) {
+    const size = Math.trunc(capacity);
+    if (!Number.isFinite(size) || size < 0) return STATUS.invalid;
+    if (!this._hasRoom(stage, size)) return STATUS.invalid;
+
+    const found = pathAddress === 0 ? { path: null } : this._pathAt(pathAddress);
+    const except = 'path' in found ? found.path : null;
+    const key = `${String(SYSCALL.image_files)}:${String(stage)}:${String(size)}:${String(pathAddress)}`;
+    return this._join(key, (entry) => {
+      // A tree in memory answers the whole section at once, so a save on one is
+      // done in the line that asked for it.
+      const section = this.imageFiles(except);
+      if (!(section instanceof Promise)) {
+        if (section.length > size) return STATUS.noSpace;
+        this._memory.writeBytes(stage, section);
+        return section.length;
+      }
+
+      /** @type {Uint8Array | null} */
+      let staged = null;
+      // The attempt that takes the answer is the one that writes it.
+      entry.deliver = (settled) => {
+        if (staged !== null && settled > 0) {
+          this._memory.writeBytes(stage, staged.subarray(0, settled));
+        }
+      };
+      return section.then((bytes) => {
+        if (bytes.length > size) return STATUS.noSpace;
+        staged = bytes;
+        this._memory.writeBytes(stage, bytes);
+        return bytes.length;
+      });
+    });
+  }
+
+  /**
+   * `image_apply`: put a staged section of files back into the tree.
+   *
+   * @param {number} stage byte offset of the section
+   * @param {number} length how many bytes it is
+   * @returns {number} {@link STATUS.ok}, or a status that stopped it
+   * @throws {Error} when the machine has no filesystem
+   */
+  _imageApply(stage, length) {
+    const size = Math.trunc(length);
+    if (!Number.isFinite(size) || size < 0) return STATUS.invalid;
+    if (size === 0) return STATUS.ok;
+    if (!this._hasRoom(stage, size)) return STATUS.invalid;
+
+    const key = `${String(SYSCALL.image_apply)}:${String(stage)}:${String(size)}`;
+    return this._join(key, () => this.imageApply(this._memory.readBytes(stage, size)));
   }
 
   /**

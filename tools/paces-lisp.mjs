@@ -696,7 +696,7 @@ await check('an image carries the definitions and the directory into a fresh pro
   await typeLine(saved, '(display "saved")');
   await typeLine(saved, '(cd "/dev")');
 
-  const image = saveImage(saved.machine);
+  const image = await saveImage(saved.machine);
   assert.ok(image.length > 0, 'the image is bytes a file could hold');
 
   const restored = makeRepl();
@@ -721,7 +721,7 @@ await check('a form that was being typed travels with the image', async () => {
   await typeLine(saved, '(define (twice n)');
   rowWith(saved.text, '..');
 
-  const image = saveImage(saved.machine);
+  const image = await saveImage(saved.machine);
   const restored = makeRepl();
   loadImage(restored.machine, image);
 
@@ -735,7 +735,7 @@ await check('a form that was being typed travels with the image', async () => {
 await check('an image this kernel cannot use is refused, not loaded', async () => {
   const saved = makeRepl();
   await typeLine(saved, '(define kept 7)');
-  const image = saveImage(saved.machine);
+  const image = await saveImage(saved.machine);
 
   const renamed = Uint8Array.from(image);
   const first = renamed[0];
@@ -749,7 +749,9 @@ await check('an image this kernel cannot use is refused, not loaded', async () =
     'an image that lost its last byte',
   );
 
-  const grown = new Uint8Array(image.length + 4);
+  // What follows the session part is the files the session wrote: bytes that are
+  // not a section are refused like any other damaged image.
+  const grown = new Uint8Array(image.length + 4).fill(0xff);
   grown.set(image);
   assert.throws(() => loadImage(makeRepl().machine, grown), /refused/u, 'an image with bytes after it');
 
@@ -829,7 +831,7 @@ await check('restore starts a fresh session for the image', async () => {
 await check('a restore puts the scripts back into a tree that had none', async () => {
   const first = makeRepl();
   await typeLine(first, '(define (twice n) (* n 2))');
-  const image = saveImage(first.machine);
+  const image = await saveImage(first.machine);
   assert.ok(image.length > 0, 'the session images');
 
   // A tree with nothing seeded in it: no `/etc` and no `/bin`, so the machine that
@@ -865,6 +867,45 @@ await check('a restore puts the scripts back into a tree that had none', async (
   await typeLine(second, '(+ 1 2)');
   const sum = rowWith(second.text, `${LINE}(+ 1 2)`);
   assert.equal(readRows(second.text)[sum + 1], '3');
+});
+
+await check('an image carries the files the session wrote into the tree', async () => {
+  const root = store();
+  // A program's output goes to the tree's console, not to the prompt's rows, so a
+  // collector is what shows the bytes a restored session reads.
+  const printed = { text: '' };
+  const repl = makeRepl(
+    createRoot({
+      home: new OpfsProvider({ root }),
+      sink: (bytes) => {
+        printed.text += new TextDecoder().decode(bytes);
+        return bytes.length;
+      },
+    }),
+  );
+
+  await typeLine(repl, '(define kept 7)');
+  await typeWaiting(repl, '(write (open "/home/data.txt" 14) "kept by the image")');
+
+  await typeWaiting(repl, 'save /tmp/data.img');
+  assert.equal(rowsWith(repl.text, 'saved /tmp/data.img: ').length, 1, 'the image went to memory, and said so once');
+
+  // The file goes away behind the machine's back, so only the image can bring it
+  // back: what the console reads after the restore is what the section carried.
+  root.entries.delete('data.txt');
+  await typeWaiting(repl, '(cat "/home/data.txt")');
+  assert.equal(
+    readRows(repl.text).filter((row) => row === '(errno not-found)').length,
+    1,
+    'the store no longer has the file',
+  );
+  assert.equal(printed.text, '', 'nothing was read out of a file that is gone');
+
+  await typeWaiting(repl, 'restore /tmp/data.img');
+  assert.equal(rowsWith(repl.text, 'restored /tmp/data.img: ').length, 1, 'the image was put back once');
+
+  await typeWaiting(repl, '(cat "/home/data.txt")');
+  assert.equal(printed.text, 'kept by the image', 'the file the session wrote came back with the image');
 });
 
 await check('a script the record is full refuses is named, and the image says so', async () => {
@@ -926,7 +967,7 @@ await check('an image that lost a script says so when it is restored', async () 
 
   // The count is in the image, so the machine that restores it learns what the
   // session gave up without having been there.
-  const image = saveImage(first.machine);
+  const image = await saveImage(first.machine);
   const bare = createRoot({ seed: false });
   const handle = handleOf(bare.open('/short.img', OPEN.write | OPEN.create | OPEN.truncate));
   assert.ok(handle >= 0, 'the bare tree takes the image');
@@ -934,7 +975,7 @@ await check('an image that lost a script says so when it is restored', async () 
   bare.close(handle);
 
   const second = makeRepl(bare);
-  await typeLine(second, 'restore /short.img');
+  await typeWaiting(second, 'restore /short.img');
   const restored = rowWith(second.text, 'restored /short.img');
   assert.equal(
     readRows(second.text)[restored + 1],
@@ -946,14 +987,14 @@ await check('an image that lost a script says so when it is restored', async () 
 await check('a caller can restore an image into a used session, as the page control does', async () => {
   const first = makeRepl();
   await typeLine(first, '(define (twice n) (* n 2))');
-  const image = saveImage(first.machine);
+  const image = await saveImage(first.machine);
 
   // The session a control restores into has been typed at, so its buffers are not
   // where a boot left them: `restoreImage` starts it over first, as the word does.
   const second = makeRepl();
   await typeLine(second, '(define (other n) (+ n 1))');
   await typeLine(second, '(other 41)');
-  restoreImage(second.machine, image);
+  await restoreImage(second.machine, image);
 
   rowWith(second.text, 'session started over');
   rowWith(second.text, `restored image: ${String(image.length)} bytes`);
@@ -990,7 +1031,7 @@ await check('a restore names the scripts the image was saved without', async () 
 
   // The names are in the image, so the machine that restores it can say which
   // scripts to load again, not only how many are missing.
-  const image = saveImage(first.machine);
+  const image = await saveImage(first.machine);
   const bare = createRoot({ seed: false });
   const handle = handleOf(bare.open('/names.img', OPEN.write | OPEN.create | OPEN.truncate));
   assert.ok(handle >= 0, 'the bare tree takes the image');
@@ -998,7 +1039,7 @@ await check('a restore names the scripts the image was saved without', async () 
   bare.close(handle);
 
   const second = makeRepl(bare);
-  await typeLine(second, 'restore /names.img');
+  await typeWaiting(second, 'restore /names.img');
   const restored = rowWith(second.text, 'restored /names.img');
   const rows = readRows(second.text);
   assert.equal(

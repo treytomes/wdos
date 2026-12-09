@@ -124,6 +124,23 @@ the tree will not take costs one line, `could not write scripts: 1`, and the
 restore goes on. That is why the ABI has `mkdir`: a restore cannot put a script
 under a directory it cannot make.
 
+The files a session wrote travel with it as well, as a section after the session
+part. The header cannot say where the tree lives, so the section describes
+itself: a little-endian count, then for each entry its kind — a file, a directory
+the session made, or a name it removed — its path and, for a file, its bytes. The
+host builds it, because the host is the one that sees every write: an `open` that
+asks for writing, a `mkdir` and an `unlink` each record what happened to the
+path, and `/dev` is skipped so a device never becomes a file. ABI 9 adds the two
+calls that carry it: `image_files` (`18`) stages the section after the session
+part, and `image_apply` (`19`) writes it back into the tree before the session
+starts over. Both go through the host's join for a call that is still out, so a
+retry joins the request already in flight rather than writing the tree twice. `check_image`
+walks the section before anything uses it — a count too large for the bytes, a
+kind above 2, an empty or over-long path, a run that does not end exactly at the
+image's last byte — so a cut or padded image is refused with `-7` like any other
+bad one. A save that wrote nothing appends nothing, and the image's own file is
+left out, so an image never carries the image before it.
+
 The count of scripts the record refused is in the image too, so a person who
 restores it learns what it was saved without: after `restored /home/short.img:
 2031 bytes` comes `image was saved without 2 scripts`. An image that gave up

@@ -73,6 +73,7 @@ export function loadWasmKernel(bytes, options = {}) {
     wdos_image: imageSave,
     wdos_image_load: imageLoad,
     wdos_image_resume: imageResume,
+    wdos_image_session: imageSession,
   } = instance.exports;
   if (
     typeof abiVersion !== 'function' ||
@@ -99,6 +100,7 @@ export function loadWasmKernel(bytes, options = {}) {
     typeof imageSave === 'function' &&
     typeof imageLoad === 'function';
   const hasResume = hasImage && typeof imageResume === 'function';
+  const hasSession = hasImage && typeof imageSession === 'function';
 
   return {
     kernel: {
@@ -120,6 +122,12 @@ export function loadWasmKernel(bytes, options = {}) {
               ? {
                   resume: (length) =>
                     Number(/** @type {(length: number) => number} */ (imageResume)(length)),
+                }
+              : {}),
+            ...(hasSession
+              ? {
+                  session: (length) =>
+                    Number(/** @type {(length: number) => number} */ (imageSession)(length)),
                 }
               : {}),
           }

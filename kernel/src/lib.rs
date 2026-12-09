@@ -43,9 +43,11 @@ use memory::{Heap, ATTRS, CHARS, HEAP_BASE, HEAP_LIMIT, MAP_BASE, PAGE, PLANE_CE
 /// because a tree that never had `/etc` must have it made before a script can go
 /// back there. Version 8 added the two calls a compiled program needs: `compile`
 /// turns Lisp text into a `wasm32` module, and `run_module` runs one through the
-/// host. This kernel imports `syscall` with four arguments so it can make every
-/// one of them.
-const ABI_VERSION: i32 = 8;
+/// host. Version 9 adds the two calls an image with files needs: `image_files`
+/// asks the host for the section of written files an image carries, and
+/// `image_apply` puts that section back into the tree. This kernel imports
+/// `syscall` with four arguments so it can make every one of them.
+const ABI_VERSION: i32 = 9;
 
 /// Syscall numbers, mirrored from `src/os/abi.js`.
 const SYSCALL_TIME_MS: i32 = 2;
@@ -61,6 +63,8 @@ const SYSCALL_SCAN: i32 = 13;
 const SYSCALL_MKDIR: i32 = 15;
 const SYSCALL_COMPILE: i32 = 16;
 const SYSCALL_RUN_MODULE: i32 = 17;
+const SYSCALL_IMAGE_FILES: i32 = 18;
+const SYSCALL_IMAGE_APPLY: i32 = 19;
 
 /// `open`'s read flag, from `src/fs/status.js`.
 const OPEN_READ: i32 = 1;
@@ -363,9 +367,11 @@ pub(crate) fn ask(number: i32, first: i32, second: i32, third: i32) -> i32 {
 /// `src/fs/status.js`.
 const PENDING: i32 = -1;
 
-/// The file calls, `open` through `unlink`, mirrored from `src/os/abi.js`.
+/// The calls a line's log answers for, mirrored from `src/os/abi.js`: the file
+/// calls `open` through `mkdir`, and the image's two, which a `save` or a
+/// `restore` makes after the ones that brought the bytes.
 const FILE_FIRST: i32 = 8;
-const FILE_LAST: i32 = 14;
+const FILE_LAST: i32 = 19;
 
 /// Where a `read`'s buffer and a `scan`'s buffer sit in a call's arguments.
 const READ_BUFFER: usize = 1;
@@ -1884,6 +1890,11 @@ const IMAGE_MAGIC: [u8; 4] = *b"WDI1";
 /// An image's header: its magic, then thirteen words.
 const IMAGE_HEADER: u32 = 56;
 
+/// The most room an image's file section gets, right after the session part it
+/// follows. A session that wrote more than this is saved without its files and
+/// says `-5`, rather than an image that cannot hold what it promised.
+const IMAGE_FILES_ROOM: u32 = 1024 * 1024;
+
 /// How many scripts one session can remember for an image to put back.
 const SCRIPT_CAPACITY: u32 = 12;
 
@@ -2223,6 +2234,9 @@ struct ImageHeader {
     source: u32,
     source_len: u32,
     scripts: u32,
+    /// How many bytes of the image are the section of files the session wrote.
+    /// They follow the session part, and an image without any has none.
+    files: u32,
     /// How many scripts the record refused when this image was taken: an image
     /// says so rather than passing for a whole session.
     dropped: u32,
@@ -2262,8 +2276,48 @@ fn check_image(length: u32) -> Result<ImageHeader, i32> {
         return Err(-7);
     }
     let used = mark - crate::memory::HEAP_BASE;
-    if length != IMAGE_HEADER + dir_len + used {
+    let session = IMAGE_HEADER + dir_len + used;
+    if length < session {
         return Err(-7);
+    }
+
+    // What follows the session part is the files the session wrote: a count, then
+    // for each of them its kind, its path and, for a file, its bytes. It is
+    // checked here so an image that is cut short or padded is refused before any
+    // of it is used.
+    let files = length - session;
+    if files > 0 {
+        let base = IMAGE_STAGE + session;
+        let count = read_word(base);
+        if count > files / 12 {
+            return Err(-7);
+        }
+        let mut at = 4u32;
+        let mut index = 0u32;
+        while index < count {
+            if at.saturating_add(8) > files {
+                return Err(-7);
+            }
+            let kind = read_word(base + at);
+            let path_len = read_word(base + at + 4);
+            at += 8;
+            if kind > 2 || path_len == 0 || path_len + 1 > PATH_CAPACITY {
+                return Err(-7);
+            }
+            at = at.saturating_add(path_len);
+            if at.saturating_add(4) > files {
+                return Err(-7);
+            }
+            let data_len = read_word(base + at);
+            at = at.saturating_add(4).saturating_add(data_len);
+            if at > files {
+                return Err(-7);
+            }
+            index += 1;
+        }
+        if at != files {
+            return Err(-7);
+        }
     }
     // A form being typed is part of the image only if its buffer is: an address
     // outside the heap is an image this kernel cannot trust.
@@ -2313,6 +2367,7 @@ fn check_image(length: u32) -> Result<ImageHeader, i32> {
         source,
         source_len,
         scripts,
+        files,
         dropped: word(12),
         session: [word(2), word(3), word(4), word(5), word(6), word(7)],
     })
@@ -2440,6 +2495,24 @@ fn write_scripts(header: &ImageHeader) -> u32 {
         }
     }
     stuck
+}
+
+/// How many bytes of a staged image are its session part, which is what a loader
+/// that has already put the image's files back needs to hand the kernel.
+///
+/// @param length how many bytes the host staged
+/// @returns the session part's length, or the status that refuses the image
+#[no_mangle]
+pub extern "C" fn wdos_image_session(length: i32) -> i32 {
+    if length < 0 {
+        return -7;
+    }
+    match check_image(length as u32) {
+        Ok(header) => {
+            (IMAGE_HEADER + header.dir_len + (header.mark - crate::memory::HEAP_BASE)) as i32
+        }
+        Err(status) => status,
+    }
 }
 
 /// Load the image a host staged at `IMAGE_STAGE`: check it, copy its heap back
@@ -2910,6 +2983,30 @@ fn save_image(at: u32, length: u32) -> i32 {
         return 0;
     }
 
+    // The files this session wrote go into the image after its heap, so a restored
+    // session finds its data again. The host reads them, which is why this call can
+    // answer `-1` and the word can wait.
+    let stage = IMAGE_STAGE + written as u32;
+    if !grow_to(stage + IMAGE_FILES_ROOM) {
+        say_image(b"error: cannot save", shown, -5);
+        return 0;
+    }
+    let files = file(
+        SYSCALL_IMAGE_FILES,
+        stage as i32,
+        IMAGE_FILES_ROOM as i32,
+        path.as_ptr() as i32,
+        0,
+    );
+    if files == PENDING {
+        return crate::eval::ERR_WAIT;
+    }
+    if files < 0 {
+        say_image(b"error: cannot save", shown, files);
+        return 0;
+    }
+    let total = written + files;
+
     let fd = file(
         SYSCALL_OPEN,
         path.as_ptr() as i32,
@@ -2924,7 +3021,7 @@ fn save_image(at: u32, length: u32) -> i32 {
         say_image(b"error: cannot save", shown, fd);
         return 0;
     }
-    let wrote = file(SYSCALL_WRITE_FILE, fd, IMAGE_STAGE as i32, written, 0);
+    let wrote = file(SYSCALL_WRITE_FILE, fd, IMAGE_STAGE as i32, total, 0);
     if wrote == PENDING {
         return crate::eval::ERR_WAIT;
     }
@@ -3077,9 +3174,15 @@ fn copy_image(shown: &[u8]) -> i32 {
     if waiting() {
         return crate::eval::ERR_WAIT;
     }
-    clear_resume();
 
+    // The image is landed once everything it carries is in the tree: a landing that
+    // has to wait for the host comes back here with the handle still known, so the
+    // attempt that finishes writes the files once and starts the session over once.
     let status = land_image(state().resume_at, shown);
+    if status == crate::eval::ERR_WAIT {
+        return status;
+    }
+    clear_resume();
     if status != 0 {
         say_image(b"error: cannot restore", shown, status);
     }
@@ -3118,6 +3221,23 @@ fn land_image(total: u32, name: &[u8]) -> i32 {
     // starting over runs finds them: a machine whose tree had none boots the
     // image's own scripts, and one that still has them gets the same bytes.
     let stuck = write_scripts(&header);
+
+    // The files the session wrote go back the same way, and for the same reason:
+    // what a restored session finds on disk is what the saved one left there. The
+    // host writes them, so this can wait, and the word runs again if it does.
+    if header.files > 0 {
+        let at = IMAGE_STAGE
+            + IMAGE_HEADER
+            + header.dir_len
+            + (header.mark - crate::memory::HEAP_BASE);
+        let applied = file(SYSCALL_IMAGE_APPLY, at as i32, header.files as i32, 0, 0);
+        if applied == PENDING {
+            return crate::eval::ERR_WAIT;
+        }
+        if applied < 0 {
+            return applied;
+        }
+    }
 
     // An image expects the heap a boot leaves, so the session starts over for it:
     // whatever this prompt had made since is gone, which is the price of the

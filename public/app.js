@@ -261,7 +261,9 @@ async function main() {
 
   saveButton?.addEventListener('click', async () => {
     try {
-      const bytes = saveImage(wdos.machine);
+      // The image's own file is left out of its file section: an image that
+      // carried the last image would grow with every save.
+      const bytes = await saveImage(wdos.machine, '/home/session.img');
 
       // The download is the copy a person carries away; `/home/session.img` is the
       // copy the machine keeps, in the store the browser gives back next time.
@@ -296,7 +298,7 @@ async function main() {
     if (path === '') return;
     imageList.value = '';
     try {
-      restoreImage(wdos.machine, await readTreeFile(path));
+      await restoreImage(wdos.machine, await readTreeFile(path));
     } catch (error) {
       await sayFailure('restore', error);
     }
@@ -317,7 +319,7 @@ async function main() {
     restoreFile.value = '';
     if (file === undefined) return;
     try {
-      restoreImage(wdos.machine, new Uint8Array(await file.arrayBuffer()));
+      await restoreImage(wdos.machine, new Uint8Array(await file.arrayBuffer()));
     } catch (error) {
       await sayFailure('restore', error);
     }

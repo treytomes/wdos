@@ -548,8 +548,20 @@ change.
       answers. `tools/paces-lisp.mjs` writes a script at the prompt on `/home`,
       compiles it and runs it: `37`, one `compiled /home/w.wasm: …` line, and `42`.
       The page does the same against the real store.
-- [ ] Image persistence: snapshot and restore linear memory plus VFS state so the
-      live Lisp environment travels as a portable image.
+- [x] Image persistence: snapshot and restore linear memory plus VFS state so the
+      live Lisp environment travels as a portable image. The heap and the words
+      that index it, the directory and the scripts travel in the session part;
+      the files a session wrote follow it as a section of their own. The host
+      records every path an open asks to write, every `mkdir` and every `unlink`
+      (`/dev` excepted), and ABI 9 adds `image_files` (`18`), which stages those
+      paths and their bytes after the session part, and `image_apply` (`19`),
+      which puts them back before the session starts over. Both go through the
+      join, so a retry joins the request that is already out, and `check_image`
+      walks the section so a cut or padded image is still refused. A session that
+      wrote nothing appends nothing, and the image's own file is left out, so an
+      image never carries the image before it. `tools/paces-lisp.mjs` writes a
+      file at the prompt on `/home`, saves, removes the file behind the machine's
+      back, restores, and reads the bytes back through `cat`.
 - [x] The memory half of an image. The kernel writes the session's heap, and the
       words that index it — the counters, the root frame, the directory its file
       calls resolve against, and a half-typed form — into the staging area above
