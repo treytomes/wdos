@@ -11,8 +11,12 @@
  * gives read, write, truncate, getSize, flush and close at explicit offsets — the
  * POSIX-shaped calls the ABI wants — and this provider uses them whenever the
  * caller hands it a `sync` accessor. On the main thread there is only the async
- * API: `getFile()` for a snapshot and `createWritable()`, which stages writes and
- * commits them on `close()`. Which backend is in use never reaches the ABI.
+ * API: `getFile()` for a snapshot and `createWritable()`, which stages into a
+ * copy the store shows to nobody until it is closed. A write there commits at
+ * once: it stages one copy, writes its bytes and closes it, because a program
+ * that writes a file and then opens the name again — the prompt compiling a
+ * script it just wrote — never closes the handle first. Which backend is in use
+ * never reaches the ABI.
  *
  * The browser surface is injected rather than imported: `root` is a directory
  * handle, `locks` is `navigator.locks` when a write should hold one, and `sync` is
@@ -96,7 +100,6 @@ import { OPEN, SEEK, STATUS } from '../status.js';
  * @property {string[] | null} names a directory's entries, once `scan` has listed them
  * @property {SyncFile | null} sync the worker's access handle, when there is one
  * @property {Snapshot | null} snapshot the bytes a main-thread read handle reads
- * @property {Writable | null} writable the staging a main-thread write handle writes into
  * @property {(() => void) | null} release the Web Lock it holds, if any
  */
 
@@ -278,7 +281,6 @@ export class OpfsProvider {
       names: null,
       sync: null,
       snapshot: null,
-      writable: null,
       release,
     };
 
@@ -291,8 +293,9 @@ export class OpfsProvider {
       }
 
       if (writing) {
-        open.writable = await node.createWritable({ keepExistingData: !truncate });
-        if (truncate) await open.writable.write({ type: 'truncate', size: 0 });
+        // `truncate` is a change like a write, so it commits the same way: one
+        // empty staging, closed, at the open.
+        if (truncate) await this.#empty(node);
         open.size = truncate ? 0 : (await node.getFile()).size;
         return this.#adopt(open);
       }
@@ -304,6 +307,17 @@ export class OpfsProvider {
       if (release) release();
       return statusOf(error);
     }
+  }
+
+  /**
+   * Empty a file in one committed staging.
+   *
+   * @param {FileHandle} node the file to empty
+   * @returns {Promise<void>} resolves once the store holds the empty file
+   */
+  async #empty(node) {
+    const writable = await node.createWritable({ keepExistingData: false });
+    await writable.close();
   }
 
   /**
@@ -355,7 +369,6 @@ export class OpfsProvider {
       names: null,
       sync: null,
       snapshot: null,
-      writable: null,
       release: null,
       ...open,
     };
@@ -404,7 +417,8 @@ export class OpfsProvider {
 
   /**
    * Write bytes at a handle's offset, extending the file with zeros when the
-   * write passes the end. A main-thread write is staged until `close` commits it.
+   * write passes the end. A main-thread write commits at once, in one staging of
+   * its own, so the name holds the bytes as soon as the call answers.
    *
    * @param {number} handle the open handle
    * @param {Uint8Array} bytes the bytes to write
@@ -427,12 +441,16 @@ export class OpfsProvider {
       }
     }
 
-    const writable = open.writable;
-    if (!writable) return STATUS.invalid;
-
+    // Each write stages its own copy of the file, writes at the offset and
+    // commits it. `keepExistingData` keeps what is past the write, which is what a
+    // write at an offset means; a handle that is written to and never closed still
+    // leaves its bytes in the store.
     const at = open.offset;
-    return Promise.resolve(writable.write({ type: 'write', position: at, data: bytes }))
-      .then(() => {
+    const node = /** @type {FileHandle} */ (open.node);
+    return Promise.resolve(node.createWritable({ keepExistingData: true }))
+      .then(async (writable) => {
+        await writable.write({ type: 'write', position: at, data: bytes });
+        await writable.close();
         open.offset = at + bytes.length;
         open.size = Math.max(open.size, open.offset);
         return bytes.length;
@@ -594,8 +612,8 @@ export class OpfsProvider {
   }
 
   /**
-   * Close a handle: flush and close a worker's access handle, commit a staged
-   * write, then release the lock the file was opened under.
+   * Close a handle: flush and close a worker's access handle, then release the
+   * lock the file was opened under. A main-thread write has already committed.
    *
    * @param {number} handle the handle to release
    * @returns {number | Promise<number>} {@link STATUS.ok}, or a negative {@link STATUS}
@@ -611,19 +629,6 @@ export class OpfsProvider {
     const unlock = () => {
       if (release) release();
     };
-
-    if (open.writable) {
-      return Promise.resolve(open.writable.close()).then(
-        () => {
-          unlock();
-          return STATUS.ok;
-        },
-        (error) => {
-          unlock();
-          return statusOf(error);
-        },
-      );
-    }
 
     if (open.sync) {
       try {

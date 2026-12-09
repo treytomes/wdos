@@ -173,11 +173,18 @@ browser that matters with no `createWritable` is the trigger to revisit; the
 provider already takes the bridge.
 
 Two consequences of the async tree are worth knowing. A read handle reads the
-snapshot it was opened on and a write handle stages until `close` commits, so a
-program that writes a file and reads it back uses two handles; the memory
-provider is the one that can do both on one. And the listing `scan` walks is read
-once per handle, because OPFS lists by async iteration and a kernel scanning a
-directory would otherwise re-list it for every entry.
+snapshot it was opened on, so a program that writes a file and reads it back uses
+two handles; the memory provider is the one that can do both on one. And a
+main-thread write commits at once, not at `close`: `createWritable()` stages into
+a copy the store shows to nobody until it is closed, and a program that writes a
+file and then opens the name again — the prompt compiling a script it just wrote
+— never closes the first handle. So each `write` opens one staging of the file,
+writes its bytes at the handle's offset and closes it, and a `truncate` does the
+same at the open, which is why a name opened with `truncate` is empty whether or
+not anything is written to it. The price is one staging copy per write, and the
+listing `scan` walks is still read once per handle, because OPFS lists by async
+iteration and a kernel scanning a directory would otherwise re-list it for every
+entry.
 
 ### What a browser failure becomes
 
@@ -205,7 +212,7 @@ ends; `close` releases it. Reading takes no lock, so two programs may read one
 file.
 
 A write the origin cannot afford throws `QuotaExceededError`, which is `-5`
-from the staged stream and from a worker's access handle alike.
+from a main-thread write and from a worker's access handle alike.
 
 What is left is said out loud, by a page that asked. `src/os/home.js` calls
 `navigator.storage.estimate()` and one `persist()` before the machine boots, and
@@ -258,9 +265,9 @@ walk to the mount: a listing walks directories, and a mount is not a name in one
 The bridge is whole-file — a path's bytes in, a path's bytes out, with no handle
 and no offset on the other side — so a handle keeps the file in memory and
 commits it on `close`, and `create` puts nothing on the disk until a write is
-closed. That is the shape `createWritable()` gives the OPFS mount, for the same
-reason: a program that writes a file and reads it back uses two handles. Only
-`open`, `scan`, `close`, `mkdir` and `remove` cross the bridge; reads and writes
+closed. So a program that writes a file and reads it back uses two handles on
+this mount; the OPFS mount commits each write at once, so one handle does both
+there. Only `open`, `scan`, `close`, `mkdir` and `remove` cross the bridge; reads and writes
 are answered from the handle, so a listing asks once per handle rather than once
 per name. The whole file is in memory while a handle is open, which is what a
 copy through this mount costs.
@@ -618,7 +625,8 @@ lets the same code run in Node for the paces and in the page for the shell.
 - **Kernel parity** — the same script through the JS kernel and the compiled
   kernel, comparing screens as the existing `os` paces do.
 - **OPFS paces** — the provider over a fake store, headless: a file written and
-  read back through the staged tree and through a worker's access handle, a
+  read back through the async tree — its bytes in the store before any close — and
+  through a worker's access handle, a
   directory listed once, `mkdir` and `remove` answering what memory answers, a
   held lock answering `-8` to a second opener and freeing on close, a quota
   refusal answering `-5` from both backends, and a machine whose `/home` is the

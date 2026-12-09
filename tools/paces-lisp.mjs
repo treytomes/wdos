@@ -263,6 +263,25 @@ async function typeLine(repl, line) {
   repl.machine.tick();
 }
 
+/**
+ * Type a line, then tick until it has answered: a mount that answers late costs
+ * one tick per call that is not settled yet, and the store answers between two
+ * ticks.
+ *
+ * @param {{ keyboard: { key: (key: string) => void }, machine: Machine }} repl the REPL at its prompt
+ * @param {string} line what to type
+ * @returns {Promise<void>} resolves once the prompt has answered it
+ */
+async function typeWaiting(repl, line) {
+  for (const key of line) repl.keyboard.key(key);
+  repl.keyboard.key('Enter');
+  await Promise.resolve();
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    repl.machine.tick();
+    await quiet();
+  }
+}
+
 /* ------------------------------------------------------------------ reader */
 
 group('lisp reader');
@@ -2312,25 +2331,7 @@ await check('a script on a mount that answers late compiles and runs', async () 
   addFile(root, 's.lisp').data = new TextEncoder().encode('(define (twice n) (* n 2)) (twice 21)');
   const repl = makeRepl(createRoot({ seed: false, home: new OpfsProvider({ root }), sink: () => 0 }));
 
-  /**
-   * Type a line, then tick until the word has finished: a mount that answers late
-   * costs one tick per call that is not settled yet, and the store answers
-   * between two ticks.
-   *
-   * @param {string} text the line to type
-   * @returns {Promise<void>} resolves once the prompt has answered it
-   */
-  const settle = async (text) => {
-    for (const key of text) repl.keyboard.key(key);
-    repl.keyboard.key('Enter');
-    await Promise.resolve();
-    for (let attempt = 0; attempt < 16; attempt += 1) {
-      repl.machine.tick();
-      await quiet();
-    }
-  };
-
-  await settle('compile /home/s.lisp /home/s.wasm');
+  await typeWaiting(repl, 'compile /home/s.lisp /home/s.wasm');
   assert.equal(
     rowsWith(repl.text, 'compiled /home/s.wasm: ').length,
     1,
@@ -2338,11 +2339,28 @@ await check('a script on a mount that answers late compiles and runs', async () 
   );
   assert.equal(rowsWith(repl.text, 'error: cannot').length, 0, 'and the wait was not a failure line');
 
-  await settle('run /home/s.wasm');
+  await typeWaiting(repl, 'run /home/s.wasm');
   assert.equal(readRows(repl.text).filter((row) => row === '42').length, 1, 'and the module ran from the store');
 
   await typeLine(repl, '(+ 1 2)');
   assert.equal(readRows(repl.text).filter((row) => row === '3').length, 1, 'the session carries on');
+});
+
+await check('a script written at the prompt on /home compiles and runs', async () => {
+  const root = store();
+  const repl = makeRepl(createRoot({ seed: false, home: new OpfsProvider({ root }), sink: () => 0 }));
+
+  // The prompt writes the script itself: nobody closes the fd, because nobody
+  // holds it, so the bytes have to be in the store when the write answers.
+  await typeWaiting(repl, '(write (open "/home/w.lisp" 14) "(define (twice n) (* n 2)) (twice 21)")');
+  assert.equal(rowsWith(repl.text, '37').length, 1, 'the write answered the bytes it staged');
+
+  await typeWaiting(repl, 'compile /home/w.lisp /home/w.wasm');
+  assert.equal(rowsWith(repl.text, 'compiled /home/w.wasm: ').length, 1, 'and the script it wrote is what compiled');
+  assert.equal(rowsWith(repl.text, 'error: cannot').length, 0, 'with no failure line');
+
+  await typeWaiting(repl, 'run /home/w.wasm');
+  assert.equal(readRows(repl.text).filter((row) => row === '42').length, 1, 'and the module it made runs');
 });
 
 report();

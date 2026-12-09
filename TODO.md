@@ -530,13 +530,16 @@ change.
       the raw syscalls, so a mount that answers late gives them `-1`. They are the
       same shape as the compiled words now: `file()` for their calls, a code for
       their finish, and the prompt's retry for a line that stopped.
-- [ ] A Lisp `write` to a file under `/home` writes nothing in the page.
-      `(write (open "/home/t.lisp" 14) "…")` answers and leaves a 0-byte file,
-      and `(cat "/home/t.lisp")` then prints nothing; the open creates the name
-      and truncates it, so the bytes are what goes missing. The same file written
-      by a prompt word (`compile <script> <module>`, whose module lands in
-      `/home`) is complete, so the fault is in the JS primitives' write over a
-      mount that answers late, not in the mount. Not chased yet.
+- [x] A Lisp `write` to a file under `/home` keeps its bytes.
+      `(write (open "/home/t.lisp" 14) "…")` used to answer and leave a 0-byte
+      file: on the main thread `createWritable()` stages into a copy the store
+      shows to nobody until it is closed, and a line that writes a file and walks
+      away never closes it. Each `write` now stages one copy of the file, writes
+      its bytes at the handle's offset and closes it, and a `truncate` commits the
+      same way at the open, so the name holds what was written as soon as the call
+      answers. `tools/paces-lisp.mjs` writes a script at the prompt on `/home`,
+      compiles it and runs it: `37`, one `compiled /home/w.wasm: …` line, and `42`.
+      The page does the same against the real store.
 - [ ] Image persistence: snapshot and restore linear memory plus VFS state so the
       live Lisp environment travels as a portable image.
 - [x] The memory half of an image. The kernel writes the session's heap, and the

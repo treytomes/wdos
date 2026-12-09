@@ -334,9 +334,14 @@ so a second tab is told busy instead of hanging.
 Two backends sit behind that one interface. With a worker's sync access handle
 every call answers at once; without one the provider reads a `getFile()` snapshot
 and writes through `createWritable()`, so every call answers a promise and the
-kernel sees `-1` until the host hands it the answer. A staged write is committed
-by `close`, so a program that writes a file and reads it back uses two handles,
-and `mkdir` asks before it creates, because OPFS would call an existing directory
+kernel sees `-1` until the host hands it the answer. A write commits in one
+staging of its own, because `createWritable()` shows its bytes to nobody until it
+is closed and a program that writes a file and walks away never closes it: the
+name holds what was written as soon as the call answers, so a script written at
+the prompt (`(write (open "/home/s.lisp" 14) "…")`) is one the next `compile`
+reads. A read handle still reads the snapshot it was opened on, so a program that
+writes a file and reads it back uses two handles, and `mkdir` asks before it
+creates, because OPFS would call an existing directory
 a success where the memory provider answers `-7`. The page asks
 `navigator.storage.getDirectory()` for the origin's tree, hands it and
 `navigator.locks` to the provider, and passes the result to `createRoot` as
@@ -707,7 +712,9 @@ calls already made — the same `open`, with the handle it returned, and the sam
 `/home`, the page's own store, compiles and runs a script the way `/tmp` does, and
 the line is finished once: one `compiled /home/s.wasm: …`, one value. The pace
 mounts the fake store at `/home`, types both words, and ticks until the prompt
-answers: one compiled line, no failure line, and `42` from the module. A script
+answers: one compiled line, no failure line, and `42` from the module. A second
+pace writes the script itself at the prompt on the same store — `(write (open
+"/home/w.lisp" 14) …)` — and compiles and runs what it wrote. A script
 of 8 KiB and a module of 16 KiB are the most a waiting line can keep, and a
 larger file is `-5`. `save` and `restore` still read with the raw calls, so a late
 mount gives them `-1`; that is the item [TODO.md](TODO.md) has left.

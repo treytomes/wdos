@@ -68,7 +68,15 @@ await check('a file is created, written and read back through the async tree', a
   const out = await fs.open('/notes.txt', OPEN.write | OPEN.create | OPEN.truncate);
   assert.ok(out >= 0, `open answered ${String(out)}`);
   assert.equal(await fs.write(out, bytes('hello')), 5);
-  assert.equal(await fs.close(out), STATUS.ok, 'closing commits the staged write');
+
+  // The bytes are in the store before any close: a handle another program opens
+  // now sees them, which is what a program that writes and reads back needs.
+  const early = await fs.open('/notes.txt', OPEN.read);
+  const seen = new Uint8Array(32);
+  assert.equal(await fs.read(early, seen), 5, 'a write commits at once, not on close');
+  assert.equal(text(seen.subarray(0, 5)), 'hello');
+  assert.equal(await fs.close(early), STATUS.ok);
+  assert.equal(await fs.close(out), STATUS.ok);
 
   const input = await fs.open('/notes.txt', OPEN.read);
   const buffer = new Uint8Array(32);
@@ -259,9 +267,8 @@ await check('a retried open, write, read and close all join across an OPFS mount
   await quiet();
   assert.equal(host.syscall(SYSCALL.write_file, fd, 0x200, 2), 2, 'the retry reports the bytes written');
 
-  assert.equal(host.syscall(SYSCALL.close, fd), STATUS.pending, 'committing the write waits too');
-  await quiet();
-  assert.equal(host.syscall(SYSCALL.close, fd), STATUS.ok, 'and the retry takes the answer');
+  // The write committed in its own staging, so closing has nothing to wait for.
+  assert.equal(host.syscall(SYSCALL.close, fd), STATUS.ok, 'the bytes are in the store, so close answers at once');
   assert.equal(provider.openHandles, 0);
 
   assert.equal(host.syscall(SYSCALL.open, path, OPEN.read), STATUS.pending);
