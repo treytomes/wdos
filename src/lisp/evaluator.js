@@ -912,6 +912,13 @@ export function createBaseEnv() {
     ctx.out.push(displayText(args[0] ?? []));
     return [];
   });
+  // `/bin/echo.lisp` writes through the current output, so a redirect keeps
+  // working; this is the same line for a machine with no `/bin`, and the answer
+  // a write that worked gives.
+  def('echo', 1, 1, (args, ctx) => {
+    ctx.out.push(displayText(args[0] ?? []));
+    return true;
+  });
   def('write', 1, 1, (args, ctx) => {
     ctx.out.push(repr(args[0] ?? []));
     return [];

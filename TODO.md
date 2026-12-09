@@ -522,8 +522,11 @@ change.
       `substring`, `string=?`, `string?`, `cons`, `car`, `cdr`, `list`, `null?`,
       `pair?`, `list?`, `length`, `append`, `reverse`, `list-ref` and `quote` of
       a list of literals. `string-length` and `substring` count code points, as
-      the evaluator does, so `(string-length "café")` is 4 and not 5. The pace
-      compares 121 programs with the evaluator and checks 16 refusals.
+      the evaluator does, so `(string-length "café")` is 4 and not 5. `display`
+      and `echo` write a string and a newline through syscall 1, so a program can
+      print what it builds; the host reads those bytes from the module's own
+      memory, not the kernel's. The pace compares 132 programs with the
+      evaluator, output included, and checks 18 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
       (`17`), which instantiates one against the same host, calls it and prints

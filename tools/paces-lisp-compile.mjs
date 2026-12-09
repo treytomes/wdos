@@ -69,16 +69,21 @@ function decode(bits, memory) {
 }
 
 /**
- * Compile a program and run it, recording every syscall it makes.
+ * Compile a program and run it, recording every syscall it makes and the bytes
+ * it writes.
  *
  * @param {string} source the program
- * @returns {{ value: import('../src/lisp/values.js').LispValue, calls: number[], instance: WebAssembly.Instance }} what it answered and what it asked
+ * @returns {{ value: import('../src/lisp/values.js').LispValue, calls: number[], out: string, instance: WebAssembly.Instance }} what it answered, what it asked, and what it printed
  */
 function runCompiled(source) {
   const { bytes } = compileProgram(source);
   /** @type {number[]} */
   const calls = [];
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+  /** @type {string[]} */
+  const written = [];
+  /** @type {WebAssembly.Instance | undefined} */
+  let instance;
+  instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
     env: {
       /**
        * @param {number} number - the syscall number
@@ -90,6 +95,13 @@ function runCompiled(source) {
        */
       syscall(number, first, second, third, fourth) {
         calls.push(number);
+        // Syscall 1 is `write(ptr, len)`: keep the bytes, so a program's output
+        // is compared with the evaluator's.
+        if (number === 1 && instance) {
+          const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
+          const length = Math.max(0, second);
+          written.push(new TextDecoder().decode(new Uint8Array(memory.buffer, first, length)));
+        }
         return 42;
       },
     },
@@ -98,14 +110,14 @@ function runCompiled(source) {
     /** @type {unknown} */ (instance.exports.run_bits)
   );
   const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
-  return { value: decode(run(source), memory), calls, instance };
+  return { value: decode(run(source), memory), calls, out: written.join(''), instance };
 }
 
 /**
- * The value the evaluator answers for the same source.
+ * The value and the output the evaluator gives for the same source.
  *
  * @param {string} source the program
- * @returns {import('../src/lisp/values.js').LispValue} the last form's value
+ * @returns {{ value: import('../src/lisp/values.js').LispValue, out: string[] }} the last form's value and the lines it printed
  */
 function runInterpreted(source) {
   const env = createBaseEnv();
@@ -113,7 +125,7 @@ function runInterpreted(source) {
   /** @type {import('../src/lisp/values.js').LispValue} */
   let value = [];
   for (const form of read(source)) value = evaluate(form, env, ctx);
-  return value;
+  return { value, out: ctx.out };
 }
 
 /**
@@ -124,11 +136,19 @@ function runInterpreted(source) {
  */
 function agree(source) {
   return check(source, () => {
-    const compiled = runCompiled(source).value;
+    const compiled = runCompiled(source);
     const interpreted = runInterpreted(source);
     assert.ok(
-      equal(compiled, interpreted),
-      `compiled ${String(compiled)} and interpreted ${String(interpreted)} for ${source}`,
+      equal(compiled.value, interpreted.value),
+      `compiled ${String(compiled.value)} and interpreted ${String(interpreted.value)} for ${source}`,
+    );
+    // The evaluator's output is a list of lines, and the console prints each
+    // with a newline; a compiled program writes the bytes itself.
+    const text = interpreted.out.map((line) => `${line}\n`).join('');
+    assert.equal(
+      compiled.out,
+      text,
+      `compiled printed ${JSON.stringify(compiled.out)} and interpreted ${JSON.stringify(text)} for ${source}`,
     );
   });
 }
@@ -336,6 +356,17 @@ for (const source of [
   '(let loop ((i 0) (acc (quote ()))) (if (= i 3) acc (loop (+ i 1) (cons i acc))))',
   '(let loop ((i 0) (acc "")) (if (= i 3) acc (loop (+ i 1) (string-append acc "x"))))',
   '(define (build n) (if (= n 0) (quote ()) (cons n (build (- n 1))))) (reverse (build 4))',
+  '(display "hello")',
+  '(display "")',
+  '(display (string-append "a" "b"))',
+  '(display (substring "hello" 1 3))',
+  '(display "a\nb")',
+  '(echo "hello")',
+  '(echo (string-append "a" "b"))',
+  '(begin (display "a") (display "b"))',
+  '(do ((i 0 (+ i 1))) ((= i 3)) (display "x"))',
+  '(define (say s) (display s)) (say "hi")',
+  '(let ((s (string-append "x" "y"))) (echo s) s)',
 ]) {
   await agree(source);
 }
@@ -344,7 +375,9 @@ group('lisp compile / refusals');
 
 /** A program the compiler must refuse, and the words it must refuse it with. */
 const REFUSALS = [
-  { source: '(display 1)', expected: 'display' },
+  { source: '(display 1)', expected: 'display of 1' },
+  { source: '(echo 1)', expected: 'echo of 1' },
+  { source: '(display (quote (1 2)))', expected: 'display of' },
   { source: '(quote (a b))', expected: 'quote of the symbol' },
   { source: '#\\a', expected: 'the value' },
   { source: '(string->number "1")', expected: 'unbound variable: string->number' },

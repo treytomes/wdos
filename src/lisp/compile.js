@@ -25,12 +25,13 @@
  *   `string=?` and `string?`, with the code-point counting the evaluator does.
  * - Lists: `cons`, `car`, `cdr`, `list`, `null?`, `pair?`, `list?`, `length`,
  *   `append`, `reverse`, `list-ref`, and `quote` of a list of literals.
+ * - `display` and `echo` of a string: the bytes and a newline through syscall
+ *   1, so a program can print what it builds.
  *
  * What it refuses, with the form's name in the error: characters, `quote` of a
  * symbol, closures (a `lambda` that is not a top-level definition), `define`
- * inside a body, `set!` of a top-level name, `guard`, `expt` and every output
- * primitive. A refusal is a refusal, not a wrong answer: the compiler says
- * which form it cannot take yet.
+ * inside a body, `set!` of a top-level name, `guard` and `expt`. A refusal is a
+ * refusal, not a wrong answer: the compiler says which form it cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
  * NaN payloads that arithmetic never makes, so `#f` is not `0` and `(if 0 1 2)`
@@ -42,8 +43,10 @@
  *
  * Compiled code has no types: a program that adds a boolean gets a NaN where
  * the evaluator raises `+: not a number`, and `car` of something that is not a
- * pair reads whatever the address holds where the evaluator raises. That is the
- * one difference a well-typed program never sees.
+ * pair reads whatever the address holds where the evaluator raises. `display`
+ * and `echo` print a string and nothing else: a computed value that is not one
+ * prints nothing, where the evaluator prints its display form. That is the one
+ * difference a well-typed program never sees.
  */
 
 import { ABI_VERSION, SYSCALL } from '../os/abi.js';
@@ -2706,6 +2709,96 @@ function emitListRef(func, args) {
   func.call(helperIndex('listRef'));
 }
 
+/**
+ * `(display x)`: a string's bytes at the console and a newline, as the
+ * evaluator's output does, and the empty list as the answer.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitDisplay(func, args) {
+  if (args.length !== 1) throw new LispError('compile: display: expected one argument');
+  const value = at(args, 0);
+  if (isNotString(value)) refuse(`display of ${repr(value)}`);
+  emitExpr(func, value);
+  emitPrint(func);
+  func.bits(EMPTY_BITS);
+}
+
+/**
+ * `(echo x)`: the same line, and `#t` as the answer, as the library's `echo`
+ * answers a write that worked.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitEcho(func, args) {
+  if (args.length !== 1) throw new LispError('compile: echo: expected one argument');
+  const value = at(args, 0);
+  if (isNotString(value)) refuse(`echo of ${repr(value)}`);
+  emitExpr(func, value);
+  emitPrint(func);
+  func.bits(TRUE_BITS);
+}
+
+/**
+ * Whether a form is a literal the compiler can see is not a string: a number, a
+ * boolean, or a quoted list.
+ *
+ * @param {LispValue} value the form
+ * @returns {boolean} whether it is one of those
+ */
+function isNotString(value) {
+  if (typeof value === 'number' || typeof value === 'boolean') return true;
+  return Array.isArray(value) && headName(value) === 'quote';
+}
+
+/**
+ * Write the string on the stack at the console, then a newline. A value that is
+ * not a string writes nothing: the evaluator prints its display form, which
+ * would need number and list formatting the compiler does not have.
+ *
+ * @param {Func} func the body being built
+ * @returns {void}
+ */
+function emitPrint(func) {
+  const value = func.temp();
+  func.set(value);
+  func.get(value);
+  emitTagged(func, STRING_TAG);
+  func.op(OP.if);
+  func.code.push(EMPTY_BLOCK);
+  func.openLabel();
+  // write(ptr + 4, length)
+  func.i32(SYSCALL.write);
+  func.get(value);
+  untagPointer(func);
+  func.i32(4);
+  func.op(OP.i32_add);
+  func.get(value);
+  untagPointer(func);
+  func.op(OP.i32_load);
+  func.code.push(0, 0);
+  func.i32(0);
+  func.i32(0);
+  func.call(SYSCALL_INDEX);
+  func.op(OP.drop);
+  // write("\n", 1)
+  func.i32(SYSCALL.write);
+  func.i32(literalAddress('\n') + 4);
+  func.i32(1);
+  func.i32(0);
+  func.i32(0);
+  func.call(SYSCALL_INDEX);
+  func.op(OP.drop);
+  func.closeLabel();
+  func.op(OP.end);
+}
+
+PRIMITIVES.set('display', emitDisplay);
+PRIMITIVES.set('echo', emitEcho);
 PRIMITIVES.set('string-length', emitStringLength);
 PRIMITIVES.set('string-append', emitStringAppend);
 PRIMITIVES.set('substring', emitSubstring);

@@ -2412,6 +2412,16 @@ await check('the prompt compiles a script and runs the module it wrote', async (
   await typeLine(repl, 'compile /home/list.lisp /home/list.wasm');
   await typeLine(repl, 'run /home/list.wasm');
   assert.equal(lastRow(), '(1 2 "ab")', 'the host reads the list and the string out of the module memory');
+
+  // A compiled program prints through syscall 1, so what it built reaches the
+  // console the same way the evaluator's output does.
+  await typeLine(
+    repl,
+    '(write (open "/home/print.lisp" 14) "(display (string-append \\"hi\\" \\"!\\"))")',
+  );
+  await typeLine(repl, 'compile /home/print.lisp /home/print.wasm');
+  await typeLine(repl, 'run /home/print.wasm');
+  assert.ok(rowWith(repl.text, 'hi!') >= 0, 'a compiled program prints what it built');
 });
 
 await check('compile and run say what stopped them', async () => {

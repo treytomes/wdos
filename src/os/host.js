@@ -774,8 +774,20 @@ export class Host {
            * @param {number} fourth the fourth
            * @returns {number} the call's result
            */
-          syscall: (number, first, second, third, fourth) =>
-            this.syscall(number, first, second, third, fourth),
+          syscall: (number, first, second, third, fourth) => {
+            // A compiled program's memory is its own, so a write reads the
+            // bytes there and not in the kernel's memory.
+            if (number === SYSCALL.write) {
+              const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
+              const start = Math.max(0, Math.trunc(first));
+              const length = Math.max(0, Math.trunc(second));
+              if (start + length > memory.buffer.byteLength) return STATUS.invalid;
+              const text = new TextDecoder().decode(new Uint8Array(memory.buffer, start, length));
+              if (text.length > 0) this._terminal.print(text);
+              return length;
+            }
+            return this.syscall(number, first, second, third, fourth);
+          },
         },
       });
     } catch {
