@@ -20,3 +20,12 @@ shows exactly these.
 
 The `%` names are the reference evaluator's (`src/cog/`): the hooks a cog-lisp
 program reaches through Smalltalk, given to these files directly instead.
+
+## wdos's own
+
+Written for wdos, in the Lisp that cog-lisp and the reference evaluator share,
+so either can run them. They use no Smalltalk and no `%` hook.
+
+| File | What it is |
+| --- | --- |
+| `compiler/wasm.lisp` | the WebAssembly binary writer, the compiler's back end (TODO.md, E5): LEB128, IEEE floats from exact arithmetic, UTF-8 names, GC types and recursive groups, every instruction the runtime uses, and the module's sections in order. Its suite is `tests/compiler/wasm-encoder.lisp` |

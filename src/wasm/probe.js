@@ -474,3 +474,19 @@ export function stackDepth(ceiling = 1 << 24) {
   }
   return low;
 }
+
+/**
+ * The probes' modules, by name, for the paces that check the Lisp encoder
+ * (`lib/compiler/wasm.lisp`) writes the same bytes.
+ */
+export const MODULES = {
+  gc: GC_MODULE,
+  i31: I31_MODULE,
+  tail: TAIL_MODULE,
+  exn: EXN_MODULE,
+  pairRuntime: PAIR_RUNTIME,
+  pairLine: pairLine(PAIR_TYPES),
+  tableRuntime: TABLE_RUNTIME,
+  tableLine: TABLE_LINE,
+  depth: DEPTH_MODULE,
+};

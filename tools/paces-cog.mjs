@@ -53,7 +53,7 @@ for (const [shape, source] of Object.entries(TAIL_CALLS)) {
   console.log(`  ${ok ? 'ok  ' : 'FAIL'} cog / tail calls / ${shape}${ok ? '' : `: ${outcome.error ?? displayString(outcome.value)}`}`);
 }
 
-const results = await Promise.all(suites().map(runSuiteInWorker));
+const results = await Promise.all(suites().map((suite) => runSuiteInWorker(suite)));
 
 let passed = 0;
 let total = 0;

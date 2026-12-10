@@ -271,8 +271,9 @@ function spanOf(who, length, start, end) {
  * @returns {boolean} whether `eqv?` holds
  */
 export function eqv(a, b) {
-  if (a === b) return true;
+  // Floats first: 0.0 and -0.0 are === but not eqv?, as in cog-lisp.
   if (typeof a === 'number' && typeof b === 'number') return Object.is(a, b);
+  if (a === b) return true;
   if (a instanceof Ratio && b instanceof Ratio) return a.num === b.num && a.den === b.den;
   return false;
 }

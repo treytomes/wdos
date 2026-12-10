@@ -1006,10 +1006,19 @@ itself, and the prompt's evaluator from E3 until E7.
 `lib/compiler/`, written in the language E2 and cog-lisp share, so either can run
 it.
 
-- [ ] **The encoder.** A WASM binary writer in Lisp: sections, LEB128, recursive
+- [x] **The encoder.** A WASM binary writer in Lisp: sections, LEB128, recursive
       type groups, structs, arrays, and the GC, tail-call and exception
       instructions. Bytes collect in a vector of integers and leave in one host
-      call, because cog-lisp has no bytevectors.
+      call, because cog-lisp has no bytevectors. `lib/compiler/wasm.lisp`
+      builds bytes as a tree of integers and flattens it once. It uses no
+      bitwise operations (neither dialect has them): LEB128 is
+      `floor-quotient` and `modulo`, and a float's bits come from its exact
+      value. `tests/compiler/wasm-encoder.lisp` passes 66 of 66 checks in
+      cog-lisp and in the reference evaluator. `tools/paces-wasm.mjs` runs the
+      suite and checks that the encoder writes every probe module in
+      `src/wasm/probe.js` byte for byte. The suite found that the reference
+      evaluator's `eqv?` called `0.0` and `-0.0` the same, which cog-lisp
+      does not; that is fixed.
 - [ ] **The front end.** The reader, from cog-lisp's `reader.lisp` without its
       Smalltalk; the expander, sharing `syntax-rules.lisp` with E2, plus
       `define-macro` and the derived forms; the analysis: free variables, boxes

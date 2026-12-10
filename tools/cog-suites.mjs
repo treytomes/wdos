@@ -54,11 +54,13 @@ function writtenChecks(text) {
  * Run one suite.
  *
  * @param {string} suite its name, without `.lisp`
+ * @param {string} [dir] the directory it is in: cog-lisp's vendored suites, or
+ *   wdos's own, such as `tests/compiler`
  * @returns {SuiteResult} what happened
  */
-export function runSuite(suite) {
+export function runSuite(suite, dir = 'tests/cog') {
   const chunks = /** @type {string[]} */ ([]);
-  const path = `tests/cog/${suite}.lisp`;
+  const path = `${dir}/${suite}.lisp`;
   // The suite reads the repository's files; what it writes stays in memory,
   // over them, so a run leaves the working tree as it found it.
   /** @type {Map<string, string | null>} a written file's text, or null once deleted */
@@ -97,9 +99,12 @@ export function runSuite(suite) {
   };
 }
 
-/** @returns {string[]} every vendored suite's name */
-export function suites() {
-  return readdirSync(join(ROOT, 'tests/cog'))
+/**
+ * @param {string} [dir] the directory to list
+ * @returns {string[]} every suite's name there
+ */
+export function suites(dir = 'tests/cog') {
+  return readdirSync(join(ROOT, dir))
     .filter((f) => f.endsWith('.lisp'))
     .map((f) => f.slice(0, -'.lisp'.length))
     .sort();
@@ -109,12 +114,13 @@ export function suites() {
  * Run one suite in a worker with a deep stack.
  *
  * @param {string} suite its name
+ * @param {string} [dir] the directory it is in
  * @returns {Promise<SuiteResult>} what happened
  */
-export function runSuiteInWorker(suite) {
+export function runSuiteInWorker(suite, dir = 'tests/cog') {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), {
-      workerData: { suite },
+      workerData: { suite, dir },
       resourceLimits: { stackSizeMb: STACK_MB },
     });
     worker.once('message', resolve);
@@ -123,12 +129,13 @@ export function runSuiteInWorker(suite) {
 }
 
 if (!isMainThread && workerData !== null && typeof workerData === 'object' && 'suite' in workerData) {
-  parentPort?.postMessage(runSuite(/** @type {{suite: string}} */ (workerData).suite));
+  const { suite, dir } = /** @type {{suite: string, dir: string}} */ (workerData);
+  parentPort?.postMessage(runSuite(suite, dir));
 } else if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]) {
   const args = process.argv.slice(2);
   const json = args.includes('--json');
   const named = args.filter((a) => !a.startsWith('--'));
-  const results = await Promise.all((named.length > 0 ? named : suites()).map(runSuiteInWorker));
+  const results = await Promise.all((named.length > 0 ? named : suites()).map((s) => runSuiteInWorker(s)));
   if (json) {
     console.log(JSON.stringify(Object.fromEntries(results.map((r) => [r.suite, { passed: r.passed, total: r.total }])), null, 2));
   } else if (named.length > 0) {

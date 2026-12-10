@@ -9,9 +9,16 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import { FEATURES, missingLine, probe, stackDepth } from '../src/wasm/probe.js';
+import { createCog, evaluate } from '../src/cog/index.js';
+import { FEATURES, MODULES, missingLine, probe, stackDepth } from '../src/wasm/probe.js';
+import { runSuiteInWorker, suites } from './cog-suites.mjs';
 import { check, group, report } from './paces-fixtures.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 group('wasm features');
 
@@ -72,6 +79,100 @@ await check('the tail-call probe cannot pass by luck: plain recursion stops far 
   console.log(`       non-tail Wasm recursion here: ${depth} calls deep`);
   assert.ok(depth > 1000, `recursion stopped at ${depth}`);
   assert.ok(depth < 1_000_000, `recursion reached ${depth}, so a million tail calls prove nothing`);
+});
+
+group('wasm encoder');
+
+// lib/compiler/wasm.lisp is the compiler's back end. Its own suites run here
+// through the reference evaluator, and in cog-lisp by hand; every check must
+// pass, because this is wdos's code, not a port with known gaps.
+for (const suite of suites('tests/compiler')) {
+  await check(`tests/compiler/${suite}.lisp passes every check`, async () => {
+    const result = await runSuiteInWorker(suite, 'tests/compiler');
+    assert.equal(result.stopped, null, `stopped: ${result.stopped}`);
+    const failed = result.output.split('\n').filter((line) => line.includes('FAIL'));
+    assert.deepEqual(failed, []);
+    assert.equal(result.passed, result.total);
+  });
+}
+
+/** The probes' modules, written in the encoder's terms. */
+const LISP_MODULES = {
+  gc: `((type (struct (mut i32)) (func (params) (results i32)))
+        (func 1) (export ("run" func 0))
+        (code (() ((i32.const 41) (struct.new 0) (struct.get 0 0) (i32.const 1) (i32.add)))))`,
+  i31: `((type (func (params i32) (results i32))) (func 0) (export ("run" func 0))
+         (code (() ((local.get 0) (ref.i31) (i31.get_s)))))`,
+  tail: `((type (func (params i32) (results i32))) (func 0) (export ("run" func 0))
+          (code (() ((local.get 0) (i32.eqz) (if i32) (i32.const 42)
+                     (else) (local.get 0) (i32.const 1) (i32.sub) (ref.func 0) (return_call_ref 0)
+                     (end)))))`,
+  exn: `((type (func (params i32) (results)) (func (params) (results i32)))
+         (func 1) (tag 0) (export ("run" func 0))
+         (code (() ((block i32) (try_table () (catch 0 0))
+                    (block exnref) (try_table () (catch_all_ref 0)) (i32.const 7) (throw 0)
+                    (end) (unreachable) (end) (throw_ref) (end) (unreachable) (end)))))`,
+  pairRuntime: `((type (struct (mut eqref) (mut eqref)) (func (params eqref eqref) (results (ref 0))))
+                 (func 1) (export ("cons" func 0))
+                 (code (() ((local.get 0) (local.get 1) (struct.new 0)))))`,
+  pairLine: `((type (struct (mut eqref) (mut eqref)) (func (params eqref eqref) (results (ref 0)))
+                    (func (params) (results i32)))
+              (import ("runtime" "cons" (func 1))) (func 2) (export ("run" func 1))
+              (code (() ((i32.const 1) (ref.i31) (i32.const 2) (ref.i31) (call 0)
+                         (struct.get 0 0) (ref.cast i31) (i31.get_s)))))`,
+  tableRuntime: `((table (eqref 1)) (export ("globals" table 0)))`,
+  tableLine: `((type (func (params) (results i32)))
+               (import ("runtime" "globals" (table eqref 1))) (func 0) (export ("run" func 0))
+               (code (() ((i32.const 0) (i32.const 5) (ref.i31) (table.set 0)
+                          (ref.null eq) (i32.const 4) (table.grow 0) (drop)
+                          (i32.const 0) (table.get 0) (ref.cast i31) (i31.get_s)
+                          (table.size 0) (i32.add)))))`,
+  depth: `((type (func (params i32) (results i32))) (func 0) (export ("run" func 0))
+           (code (() ((local.get 0) (i32.eqz) (if i32) (i32.const 0)
+                      (else) (local.get 0) (i32.const 1) (i32.sub) (call 0) (i32.const 1) (i32.add)
+                      (end)))))`,
+};
+
+/**
+ * An interpreter with the encoder loaded.
+ *
+ * @returns {import('../src/cog/interpreter.js').Interpreter} it
+ */
+function encoder() {
+  const interp = createCog({ readFile: (path) => readFileSync(join(ROOT, path), 'utf8'), libRoot: 'lib' });
+  const loaded = evaluate(interp, '(load "lib/compiler/wasm.lisp")');
+  assert.equal(loaded.error, null);
+  return interp;
+}
+
+/**
+ * The module the encoder writes for a section list.
+ *
+ * @param {import('../src/cog/interpreter.js').Interpreter} interp an interpreter with the encoder
+ * @param {string} sections the section list's text
+ * @returns {Uint8Array<ArrayBuffer>} the module's bytes
+ */
+function encode(interp, sections) {
+  const outcome = evaluate(interp, `(wasm-module-bytes '${sections})`);
+  assert.equal(outcome.error, null);
+  assert.ok(Array.isArray(outcome.value), 'a vector comes back');
+  return Uint8Array.from(/** @type {unknown[]} */ (outcome.value), (byte) => Number(byte));
+}
+
+await check('the encoder writes each probe module byte for byte as the hand-built one', () => {
+  const interp = encoder();
+  for (const [name, sections] of Object.entries(LISP_MODULES)) {
+    const wanted = MODULES[/** @type {keyof typeof MODULES} */ (name)];
+    assert.deepEqual([...encode(interp, sections)], [...wanted], `${name} differs`);
+  }
+});
+
+await check('a module the encoder wrote runs: a million tail calls, then a rethrown exception', () => {
+  const interp = encoder();
+  const tail = new WebAssembly.Instance(new WebAssembly.Module(encode(interp, LISP_MODULES.tail)));
+  assert.equal(/** @type {Function} */ (tail.exports.run)(1_000_000), 42);
+  const exn = new WebAssembly.Instance(new WebAssembly.Module(encode(interp, LISP_MODULES.exn)));
+  assert.equal(/** @type {Function} */ (exn.exports.run)(), 7);
 });
 
 report();
