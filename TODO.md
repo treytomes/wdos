@@ -6,6 +6,13 @@ filesystem — path parsing, the mount table and the memory provider. This file 
 what is still open, and the decisions that constrain how it gets built. (Desktop
 shell tasks live in [TODO-TAURI.md](TODO-TAURI.md).)
 
+**The direction changed on 2026-12-10.** The prompt's language becomes
+[cog-lisp](https://github.com/treytomes/cog-lisp)'s — its types, its error system,
+its macros — and the compiler that runs it is written in that Lisp, compiled to
+WebAssembly with the GC, tail-call and exception-handling features, and compiled
+by itself. [Track E](#track-e--cog-lisps-language-compiled-by-itself) is that
+plan; the open items of D2 it replaces are marked there.
+
 ## Goals and constraints
 
 - **A CP437 console in the browser (and Tauri)** where the canvas *is* the page:
@@ -20,6 +27,10 @@ shell tasks live in [TODO-TAURI.md](TODO-TAURI.md).)
 - **A Unix-style, Lisp-driven virtual OS**: a `wasm32` kernel behind a numeric
   syscall ABI, a Unix-style VFS rooted at `/`, a Lisp REPL as the terminal
   language, and Lisp compiling down to WebAssembly (and JS at the host edge).
+- **The Lisp is cog-lisp's.** A program that runs in `~/projects/cog-lisp` and
+  does not reach into Smalltalk runs the same at the wdos prompt: the same
+  values, the same printed forms, the same error messages, conditions and
+  restarts, hygienic macros and proper tail calls.
 - **Unix spelling**: commands are lowercase (`cd`, `dir`, `ls`, `cat`), paths are
   separated by `/`, and there are no drive letters anywhere.
 
@@ -74,7 +85,34 @@ These hold for the work that remains; the reasoning is in
   reference the parity pace compares against until `cd` and `dir` land on ABI v5.
   After that it is frozen as an ABI-conformance fixture and the Rust kernel is the
   program. The Lisp evaluator is prototyped in JS — the pattern the sanity kernel
-  already proved — and ported to `no_std` Rust exactly once.
+  already proved — and ported to `no_std` Rust exactly once. *(Done in C3. Track
+  E supersedes the rest: nothing more is ported to Rust, and the Rust evaluator
+  is retired once the compiled runtime runs the prompt.)*
+
+Settled on 2026-12-10, for Track E:
+
+- **cog-lisp is the reference.** Where wdos's Lisp and cog-lisp disagree — a
+  name, a printed form, an error's words — cog-lisp is right, unless the
+  difference comes from Smalltalk, which wdos does not have. Its `[obj
+  selector: arg]` sends and `(smalltalk Name)` are left out; the host is reached
+  through the syscall ABI instead.
+- **Values are WasmGC references, not NaN-boxed floats.** A fixnum is an
+  `i31ref`; a pair, a string, a symbol, a bignum, a ratio, a flonum, a vector, a
+  procedure and a condition are structs and arrays the engine collects. The
+  numeric tower is cog-lisp's: exact integers of any size, exact ratios, and
+  floats that print as cog-lisp prints them.
+- **Every call in tail position is `return_call`/`return_call_ref`.** A loop
+  written as recursion runs in constant stack, whatever shape it has.
+- **Conditions are cog-lisp's.** Handlers run before anything unwinds, so
+  restarts work; `guard`, `restart-case` and `dynamic-wind` unwind through Wasm
+  exceptions (`try_table`, `throw`, `throw_ref`).
+- **The compiler is written in Lisp and compiles itself.** A JavaScript
+  evaluator with cog-lisp's semantics runs it the first time; after that the
+  compiled compiler rebuilds itself from a committed seed, and a pace holds the
+  fixpoint. No Pharo is needed to build or test wdos.
+- **The syscall ABI stays.** A compiled module still has a linear memory, used
+  only to stage the bytes a syscall reads or writes; one ABI still serves the
+  browser and Tauri.
 
 ## What the order actually is
 
@@ -111,10 +149,20 @@ prepared for an image, and persistence waits.
 | 7 | Seed `/etc`, `/home`, `/bin` and `/etc/init.lisp` | A3 | Turns a REPL into a system |
 | 8 | Port the evaluator to `no_std` Rust | C3 | The JS-then-Rust pattern, applied once more |
 | 9 | OPFS behind `/home`, and the pending convention | D1 | Only once something has to persist |
-| 10 | Lisp to WASM, images, host mounts | D2 | Unchanged, still last |
+| 10 | Lisp to WASM, images, host mounts | D2 | Host mounts and images done; the compiler's open items move to E |
+| 11 | Vendor cog-lisp's portable libraries and suites, and count | E1 | The gap, measured before anything is built |
+| 12 | A reference evaluator with cog-lisp's semantics | E2 | The oracle every later step is compared with, and the compiler's first host |
+| 13 | The prompt speaks cog-lisp | E3 | The goal a person sees, reached before the compiler is |
+| 14 | The runtime's types, calling convention and condition protocol | E4 | Written down and probed before code depends on it |
+| 15 | The compiler, written in Lisp | E5 | Run by the reference evaluator, compared suite by suite |
+| 16 | The compiler compiles itself | E6 | A committed seed and a fixpoint pace |
+| 17 | The compiled runtime runs the prompt | E7 | Replaces `eval.rs` and the line-replay prompt |
+| 18 | Images of a collected heap | E8 | `save` and `restore` survive the move off linear memory |
+| 19 | Retire what E replaced | E9 | One Lisp, one compiler |
 
 A1 and B1 start in parallel: neither touches the other's files, and A1 is the part
-with the most product risk.
+with the most product risk. E3 and E4 can run side by side once E2 runs the
+suites.
 
 ---
 
@@ -485,76 +533,31 @@ change.
 
 ### D2. Lisp to WASM, images, host mounts
 
-- [ ] Compile Lisp down to `wasm32` against the numeric `env.syscall` ABI (and JS
-      at the host edge), replacing the last of the Rust kernel.
+- [x] ~~Compile Lisp down to `wasm32` against the numeric `env.syscall` ABI (and
+      JS at the host edge), replacing the last of the Rust kernel.~~ Superseded
+      on 2026-12-10 by [Track E](#track-e--cog-lisps-language-compiled-by-itself):
+      the goal stands, but the compiler that reaches it is written in Lisp and
+      targets WasmGC, so `src/lisp/compile.js` is frozen where it is — its 1819
+      checks still pass and still run — and takes no new features.
 
-What is left of it, in the order worth doing. Each sub-task is one pass of work
-and ends with a pace that compares the compiled program with the evaluator.
+The open items this list held, and where each one lands now:
 
-- [ ] **A failure with no guard keeps its message.** `(+ 1 #t)` with no guard
-      answers `()` and the host prints nothing, where the evaluator throws
-      `+: not a number: #t`. Steps: export what `run` failed with, or a status
-      word beside it, from `FAILURE_VALUE_GLOBAL`; have the prompt print the
-      message where it prints an answer today; pace a program whose failure
-      escapes, with the evaluator's own text as the expected line.
-- [ ] **A guard binds an error object, not a string.** The guard binds the
-      message text today, so `(display e)` in a clause prints `a 1` where the
-      evaluator prints `#<error a 1>`, and `(error e "next")` differs the same
-      way. Steps: a block holding the message under a tag of its own; the guard
-      binds it; `error-object-message` reads its field and fails a value that is
-      not one (`error-object-message: not an error: 1`); the host prints it as
-      `#<error …>`. Then `error-object-message` joins the value table (81 to 82
-      names), so `(procedure? error-object-message)` is `#t`. Pace the program
-      this leaves out today: `(guard (e (#t (error-object-message e)))
-      (guard (f (#t (error f "again"))) (error "deep" 1)))`, which reports
-      `deep 1 again` where the evaluator reports `#<error deep 1> again`, and a
-      program that prints the bound value itself.
-- [ ] **A self-call in tail position becomes a loop.** A named `let` compiles
-      to a branch back to its top, but a call to the enclosing procedure does
-      not, so `(define (loop n) (if (= n 0) "done" (loop (- n 1)))) (loop
-      100000)` overflows the module's stack, and so does the same shape at
-      12000. Steps: a call to the enclosing procedure in tail position writes
-      its operands into the parameters and branches to the top, as a loop's
-      call does. Pace a million steps and a program that still recurses out of
-      tail position, so the change cannot swallow a needed call.
-- [ ] **A slot a `define` never wrote reads as unbound.**
-      `(if #f (define x 1) 2) x` answers `()` where the evaluator says
-      `unbound variable: x`, because a slot starts as the empty list. Steps: a
-      written flag beside each slot, or a start value no program can make, and
-      a read of it fails with `unbound variable: x` as the evaluator words it.
-      Pace.
-- [ ] **The heap has no collector.** The bump heap grows the memory and never
-      gives any back, so a program that conses in a loop stops when the memory
-      runs out; the evaluator collects. Steps: measure where the module stops
-      today, then either a mark-and-sweep over the blocks the allocator hands
-      out or a stated bound in `docs/os.md`. Pace a loop that conses past the
-      heap's start size, and say the limit where a reader finds it.
-- [ ] **One wording for a refusal.** A refusal is a compile-time `LispError`
-      that names the form, and the evaluator's runtime message has another
-      shape: `(set! 1 2)` refuses `set!: bad name: 1` and `(write 1 2)` refuses
-      `write: expected one argument`, where a call through a value says
-      `write: expected 1 arguments, got 2`. Steps: either make a refusal read
-      the evaluator's words where the program's meaning is clear, or state in
-      `docs/os.md` that a refusal says what the compiler cannot take and not
-      what the evaluator would have said. The `REFUSALS` list quotes the words
-      it settles on.
-- [ ] **The compiler's arithmetic claim in its header is stale.** The header
-      says compiled arithmetic has no type checks, but `(+ 1 #t)` fails with
-      `+: not a number: #t` and the pace holds it. Steps: say what the code
-      does, and keep the counts of programs, refusals and names beside it.
-- [ ] **A compiled module reaches files and devices.** `env.syscall` answers
-      printing, `format_value`, `pow` and `time-ms`, so a compiled program
-      cannot open, read or write a file and the library in `/etc/init.lisp`
-      cannot run compiled. Steps: the file primitives over the same syscalls the
-      kernel has (`open`, `read`, `write`, `close`, `stat`), then `/dev/console`
-      and the devices the library uses. Pace the compile-and-run of a script
-      that reads a file and writes one, on the fake store and on `/home`.
-- [ ] **The kernel's evaluator is still Rust.** `kernel/src/eval.rs` and
-      `kernel/src/library.rs` run a line today. Steps: compile `/etc/init.lisp`
-      and the boot programs at boot; run a session's line through the compiled
-      module where `eval.rs` runs it now; compare the kernel's failure messages
-      and library primitives with the compiled module, one pace at a time;
-      delete `eval.rs` when the two agree, and keep the module the kernel boots.
+| Was open here | Where it goes |
+| --- | --- |
+| A failure with no guard keeps its message | E3/E7: an unhandled condition prints `condition-report` and opens the break loop |
+| A guard binds an error object, not a string | E2/E5: conditions are cog-lisp's objects, `error-object-message` and all |
+| A self-call in tail position becomes a loop | E5: every tail call is `return_call`, not just a self-call |
+| A slot a `define` never wrote reads as unbound | E5: `unbound variable: x`, offering `use-value` and `store-value` |
+| The heap has no collector | E4/E5: WasmGC; the engine collects |
+| One wording for a refusal | E2: cog-lisp's words are the reference |
+| The compiler's arithmetic claim in its header is stale | E9: corrected when `compile.js` is frozen as a fixture |
+| A compiled module reaches files and devices | E7: the file primitives in the runtime, over the same syscalls |
+| The kernel's evaluator is still Rust | E7/E9: the compiled runtime runs the prompt, then `eval.rs` goes |
+
+What was finished under D2 stays below as the record of how the current prompt
+works; E keeps its ABI words (`compile`, `run`, `save`, `restore`) and its
+mounts.
+
 - [x] A compiler for the numeric core. `src/lisp/compile.js` reads a program and
       writes a whole `wasm32` module of it — one `env.syscall` import, and
       `memory`, `run`, `run_bits` and `abi_version` exported — with its own
@@ -820,6 +823,226 @@ and ends with a pace that compares the compiled program with the evaluator.
 
 ---
 
+## Track E — cog-lisp's language, compiled by itself
+
+The prompt's Lisp becomes cog-lisp's, and the compiler that runs it is written in
+that Lisp. cog-lisp itself runs on Pharo, so none of its runtime comes across;
+what does is its definition (types, printed forms, error words), its portable
+Lisp sources (`syntax-rules`, `test`, `format`, `pretty`, `json`, `cl`, most of
+its reader), its suites, and its route to a compiler that compiles itself.
+
+What the plan rests on, checked on 2026-12-10:
+
+- **The engine features exist.** Node 24.15 (V8 13.6) instantiates modules that
+  use WasmGC structs and `i31ref`, `return_call`, and both exception encodings
+  (legacy `try`/`catch` and `try_table` with `exnref`); it has no JSPI. In
+  browsers, WasmGC and tail calls are in Chrome 119/112, Firefox 120/121 and
+  Safari 18.2, and `exnref` in Chrome 137, Firefox 131 and Safari 18.4.
+- **Tauri is not settled.** WebView2 on Windows is Chromium, so it has all of
+  them; macOS uses the system WebKit; which WebKitGTK release on Linux has
+  WasmGC and tail calls is not yet known (E4).
+- **cog-lisp ports in parts.** By the count of Smalltalk sends in each file:
+  `syntax-rules.lisp` (194 lines, 3), `format.lisp` (499, 1), `pretty.lisp`
+  (61, 0), `format-source.lisp` (350, 0), `test.lisp` (173, 2), `cl.lisp`
+  (423, 2), `json.lisp` (116, 6) and the reader (639, 20) port; the compiler
+  core (`compiler.lisp`, `codegen.lisp`, `opal.lisp`) is built around Pharo's
+  scopes and `CompiledMethod` and is a guide, not a source. About twenty of its
+  suites in `tests/lisp/`, some 800 checks, make no Smalltalk call at all.
+- **cog-lisp's surface is smaller than R7RS.** No `call/cc`, no bytevectors, no
+  records, no promises; mutable strings (`string-set!`, `string-fill!`), hash
+  tables, multiple values, parameters, `gensym`, `define-macro` beside
+  `syntax-rules`, and SRFI 17 setters (`(set! (car x) v)`).
+
+### E1. Vendor cog-lisp's portable sources and suites, and count
+
+- [ ] Copy cog-lisp's `syntax-rules.lisp` and `test.lisp` into `lib/cog/`, and
+      `core.lisp`, `format.lisp`, `pretty.lisp`, `json.lisp` and `cl.lisp` as E2
+      reaches them. Copy the suites with no Smalltalk call into `tests/cog/`.
+      Each file's header names the cog-lisp commit it came from and lists what
+      changed, and [LICENSES/README.md](LICENSES/README.md) records them
+      (cog-lisp is MIT, by the same owner).
+- [ ] `tools/cog-suites.mjs` runs each vendored suite through the reference
+      evaluator and prints `suite: passed/total`, or `0/total` and the reason
+      when the suite does not load.
+- [ ] `tools/paces-cog.mjs` holds a floor for each suite, so a count can rise and
+      never fall; `npm run paces` runs it from the first suite that loads.
+- [ ] Record the first counts here, so the gap is a number.
+
+### E2. A reference evaluator with cog-lisp's semantics
+
+`src/cog/`: a JavaScript evaluator with no DOM, which paces drive directly, as
+`src/lisp/` is driven. It has three uses: it is the oracle compiled code is
+compared with, the host that runs the compiler before the compiler can run
+itself, and the prompt's evaluator from E3 until E7.
+
+- [ ] **Values.** Mutable pairs and the empty list, interned symbols and
+      `gensym`, mutable strings, characters, exact integers as `bigint`, floats
+      as `number`, exact ratios, vectors, hash tables (`eq?`, `eqv?`, `equal?`,
+      `string=?`), procedures, multiple values, parameters, the eof object and
+      the unspecified value. The printer prints them as cog-lisp's `display` and
+      `write` do: `1/3`, `+inf.0`, `#\a`, `#(1 2)`, `#<procedure f>`.
+- [ ] **The reader.** cog-lisp's syntax without `[...]` sends: `#t`/`#true`,
+      `#\space`, `#x`/`#e`, `|odd symbol|`, `#| |#` and `#;` comments, vectors,
+      dotted pairs, and string escapes.
+- [ ] **Evaluation.** cog-lisp's special forms (`begin`, `define`,
+      `define-macro`, `define-syntax`, `if`, `lambda`, `let`, `let-syntax`,
+      `letrec-syntax`, `quasiquote`, `quote`, `set!` with setters,
+      `syntax-error`), documentation strings, internal definitions, and proper
+      tail calls by a trampoline; the derived forms as `lib/core.lisp` defines
+      them where the port allows.
+- [ ] **Hygienic macros.** `lib/cog/syntax-rules.lisp` runs on the evaluator.
+      Its two Smalltalk constructions, `LispSyntax` and `LispAlias`, become the
+      evaluator's macro and alias values, and the `lc-*` calls it makes are the
+      evaluator's own scope operations.
+- [ ] **Conditions and restarts**, as cog-lisp's
+      `specs/10-phase-7.7-conditions-restarts.md` defines them: `error`,
+      `raise`, `raise-continuable` and `with-exception-handler`, with handlers
+      run before anything unwinds; `guard` tries its clause tests where the
+      condition was raised and unwinds only to run the one that matched, so an
+      unmatched condition carries on outward from where it started;
+      `restart-case`, `invoke-restart`, `find-restart`, `compute-restarts`,
+      `use-value`, `store-value` and `abort`; an unbound variable offering
+      `use-value` and `store-value`; `dynamic-wind`; the error-object
+      accessors and `condition-report`, with cog-lisp's words
+      (`car: not a pair: 5`).
+- [ ] **The rest the suites lean on.** `library` and `require`, `eval`, `load`,
+      string ports and `with-output-to-string`, then `format`.
+- [ ] Paces in `tools/paces-cog.mjs`: reader round trips, every printed form, a
+      tail call a million deep in each shape (self, mutual, through `apply`),
+      each example of cog-lisp's conditions spec, and the suite floors.
+
+### E3. The prompt speaks cog-lisp
+
+- [ ] A kernel image over `read_line` and `write_cells` that runs `src/cog/`,
+      built as `src/lisp/session.js` was before C3, behind a boot choice so the
+      Rust prompt stays reachable until E7.
+- [ ] `/bin` and `/etc/init.lisp` rewritten in cog-lisp: `ls`, `cat`, `cp`, `rm`,
+      `echo`, `cd` and `pwd` over the file primitives `src/lisp/fs.js` binds
+      today, with a failed call raised as a condition `file-error?` answers.
+- [ ] An unhandled error prints `error: …` and the restarts on offer, as
+      cog-lisp's REPL does. The break loop waits for the open question below.
+- [ ] A pace types a session into the prompt and compares each row with
+      cog-lisp's own transcript of the same text, captured once and committed.
+
+### E4. The runtime's shape, written down and probed
+
+- [ ] `docs/runtime.md`: the type table below, the calling convention, the global
+      table, how a line's module links to the runtime, the condition protocol,
+      the staging of syscall bytes, and what an image holds.
+- [ ] `tools/paces-wasm.mjs` probes WasmGC, `i31ref`, `return_call_ref` and
+      `exnref` in Node. The page probes the same before it boots the compiled
+      runtime, and names the missing feature instead of failing to instantiate.
+- [ ] Run the probe in Tauri on Linux (WebKitGTK) and macOS, and record the
+      minimum versions in [TODO-TAURI.md](TODO-TAURI.md).
+
+The proposed representation:
+
+| Value | Representation |
+| --- | --- |
+| Fixnum | `i31ref` |
+| Bignum | struct: sign, limbs `(array (mut i32))` |
+| Ratio | struct: numerator and denominator, exact, lowest terms |
+| Float | struct: `f64` |
+| `#t`, `#f`, `()`, eof, unspecified | one struct each in an immutable global, so `eq?` is `ref.eq` |
+| Character | struct: code point; interned, so `eq?` holds as it does for cog-lisp's immediate characters |
+| Pair | struct: mutable `car` and `cdr` |
+| Symbol | struct: name; interned, except what `gensym` makes |
+| String | struct: a mutable field holding an `i8` array until a wide character arrives, then an `i32` array, as Pharo widens a `ByteString` |
+| Vector | `(array (mut eqref))` |
+| Hash table | struct over vectors, written in Lisp |
+| Procedure | struct: typed function reference, arity, name, documentation; a closure is a subtype carrying what it captured |
+| Captured, assigned variable | struct: one mutable field |
+| Multiple values | struct holding an array, when the count is not one |
+| Condition, restart, parameter, port, library | structs of their own |
+
+`eq?` on two exact integers compares their values, so the 31-bit fixnum boundary
+never shows where cog-lisp's 61-bit one would not. A call passes the procedure,
+the argument count, the first four arguments as parameters and the rest in a
+vector, and answers one value; a call to a known top-level procedure of fixed
+arity is direct.
+
+### E5. The compiler, written in Lisp
+
+`lib/compiler/`, written in the language E2 and cog-lisp share, so either can run
+it.
+
+- [ ] **The encoder.** A WASM binary writer in Lisp: sections, LEB128, recursive
+      type groups, structs, arrays, and the GC, tail-call and exception
+      instructions. Bytes collect in a vector of integers and leave in one host
+      call, because cog-lisp has no bytevectors.
+- [ ] **The front end.** The reader, from cog-lisp's `reader.lisp` without its
+      Smalltalk; the expander, sharing `syntax-rules.lisp` with E2, plus
+      `define-macro` and the derived forms; the analysis: free variables, boxes
+      for variables captured and assigned, tail positions, and known calls.
+- [ ] **Code and runtime.** Code in E4's representation. The runtime (bignum
+      arithmetic, string widening, hash tables, the printer, `read`) is Lisp
+      compiled with everything else, and the compiler inlines a small set of
+      fast paths: fixnum arithmetic, `car` and `cdr` with their type checks.
+- [ ] **Conditions.** A handler stack in a global; `raise` calls the handlers
+      where it stands; `guard` and `restart-case` are `try_table` blocks on a
+      tag carrying the target and its payload; `dynamic-wind` catches
+      everything with `catch_all_ref`, runs its after thunk and `throw_ref`s.
+- [ ] **Stack depth.** The Wasm stack is the engine's. Measure how deep non-tail
+      recursion goes, and have the host report a stack overflow trap as
+      `error: stack overflow` and keep the session. Document the depth in
+      `docs/runtime.md`.
+- [ ] Paces: each vendored suite compiled and run, its output compared with the
+      reference evaluator's, suite by suite as the compiler reaches it (the
+      pattern of `tools/paces-lisp-compile.mjs`); a million-step loop in each
+      tail shape (self, mutual, through `apply`, through a closure); and a
+      loop that conses far past what the bump heap held, now collected.
+
+### E6. The compiler compiles itself
+
+- [ ] Stage 1: the reference evaluator runs `lib/compiler/` on its own source and
+      writes a module. Stage 2: stage 1 compiles the same source. Stage 3: stage
+      2 does. Stages 2 and 3 must be identical, byte for byte.
+- [ ] Commit the seed at `assets/wasm/wdos-compiler.wasm`, as the kernel is
+      committed. `npm run compiler` rebuilds it from the committed seed, and
+      starts from the reference evaluator only with `--from-scratch`.
+- [ ] A pace rebuilds the compiler from the seed and compares the result with the
+      seed, so the fixpoint holds in CI.
+- [ ] Optional cross-check, outside CI: cog-lisp runs the same compiler source
+      and writes the same bytes.
+
+### E7. The compiled runtime runs the prompt
+
+- [ ] The REPL is Lisp, compiled. A line is read, compiled into a module that
+      imports the runtime's types, functions and global table, instantiated and
+      run; definitions live in the global table, so the next line sees them.
+- [ ] `/etc/init.lisp` and `/bin` are compiled at boot.
+- [ ] The file primitives and devices go over the same syscalls, through the
+      linear-memory staging area.
+- [ ] The break loop, as the open question below settles it.
+- [ ] `compile` writes a module the runtime links, and `run` links and runs it.
+- [ ] The E3 transcripts produce the same rows. Then the Rust prompt is retired.
+
+### E8. Images of a collected heap
+
+- [ ] The heap is no longer in linear memory, so an image becomes a
+      serialization: every value reachable from the global table, written as a
+      graph that keeps shared structure and cycles, plus the bytes of every
+      module a procedure lives in, in load order. A procedure is its module, its
+      function index and what it captured.
+- [ ] `save`, `restore` and the page's buttons keep their words, and the image
+      checks keep refusing a cut, padded or foreign file. Scripts and written
+      files travel as they do now (ABI 9's `image_files`).
+- [ ] A pace saves a session holding procedures, closures and a hash table,
+      restores it into a fresh machine, and calls them.
+
+### E9. Retire what E replaced
+
+- [ ] `kernel/src/eval.rs`, `reader.rs` and `library.rs`, and the parity paces
+      that drive them. The Rust shell's other words move to the Lisp REPL or
+      go.
+- [ ] `src/lisp/` and `src/lisp/compile.js` become frozen fixtures, with the
+      compiler's stale arithmetic note corrected, and leave with their paces
+      once nothing compares against them.
+- [ ] [README.md](README.md), [AGENTS.md](AGENTS.md), [docs/os.md](docs/os.md)
+      and [docs/core.md](docs/core.md) describe one Lisp.
+
+---
+
 ## Open questions
 
 - **How much of `cd`/`dir` survives Lisp?** `dir` becomes `ls`. `cd` becomes a
@@ -828,6 +1051,29 @@ and ends with a pace that compares the compiled program with the evaluator.
 - **What does a halted REPL mean?** `(exit)` halts the machine and the console
   goes quiet until reload. That is correct for a program and wrong for a shell;
   decide whether `exit` from the REPL halts or drops to the kernel prompt.
+- **How does the break loop wait for a line?** cog-lisp's break loop opens a
+  prompt inside the computation that failed, so it has to read a line without
+  returning. There are three ways to do that:
+  1. The machine runs in a worker and blocks on `Atomics.wait` until the
+     console hands over a line. It works in every browser, but it needs
+     cross-origin isolation (COOP and COEP headers: GitHub Pages cannot send
+     them, `public/sw.js` can add them, and Tauri can set them) and it reverses
+     D1's "no worker". In return, OPFS's synchronous handles become usable and
+     the line replay could go.
+  2. JSPI suspends the compiled runtime's Wasm stack while a promise settles. It
+     is in Chrome and Edge from 137, planned for Firefox 153 and in beta for
+     Safari, but not in Node 24, and it suspends only Wasm frames, so E3's
+     JavaScript evaluator cannot use it.
+  3. Replay the line, as a pending file call does today. That is unsound once
+     the line has changed the heap before it failed.
+
+  The lean is the first; a spike decides it before E7. Until then E3's prompt
+  prints the restarts and returns to `>`.
+- **Does the prompt keep a step budget?** `src/lisp/` abandons a form after two
+  million steps or 1.5 s, so a runaway loop cannot freeze the page; cog-lisp has
+  no such limit and a person interrupts instead. A worker (above) makes an
+  interrupt possible; on the main thread the budget stays, and it should be
+  stated as a wdos difference.
 
 ## Out of scope for now
 
