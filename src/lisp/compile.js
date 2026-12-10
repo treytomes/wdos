@@ -24,6 +24,10 @@
  * - The type tests `number?`, `integer?` and `boolean?`: a value that carries a
  *   tag is not a number, so a NaN that arithmetic makes is one, as the evaluator
  *   counts it, and `integer?` is false for an infinity.
+ * - The text primitives `string-upcase`, `string-downcase`, `string-split`,
+ *   `string-join`, `number->string` and `string->number`. Case is mapped for
+ *   ASCII only, a number is printed by the host's own printer, and one is read
+ *   from a sign, digits with an optional point and an optional exponent.
  * - `(time-ms)`, which asks the host through syscall 2, so the module's whole
  *   ABI boundary is proved by running one form.
  * - Strings: a literal, `string-length`, `string-append`, `substring`,
@@ -110,6 +114,11 @@ const CHAR_TAG = 0x7ffc_0000_0000_0000n;
 const EMPTY_TAG = 0x7ffd_0000_0000_0000n;
 const TAG_MASK = 0xffff_0000_0000_0000n;
 const FALSE_TAG_WORD = 0x7ff9n;
+
+/** The positive and negative infinities, and a NaN, as bit patterns. */
+const POSITIVE_INFINITY_BITS = 0x7ff0_0000_0000_0000n;
+const NEGATIVE_INFINITY_BITS = 0xfff0_0000_0000_0000n;
+const NAN_BITS = 0x7ff8_0000_0000_0000n;
 const ADDRESS_MASK = 0xffff_ffffn;
 
 /** Opcodes, by the name WASM gives them. */
@@ -142,6 +151,7 @@ const OP = Object.freeze({
   i32_or: 0x72,
   i32_add: 0x6a,
   i32_sub: 0x6b,
+  i32_mul: 0x6c,
   i32_shl: 0x74,
   i32_shr_u: 0x76,
   i32_load: 0x28,
@@ -740,6 +750,10 @@ const HELPER = Object.freeze({
   utf8Put: 12,
   utf8First: 13,
   equalIs: 14,
+  stringMapCase: 15,
+  stringJoin: 16,
+  stringSplit: 17,
+  numberParse: 18,
 });
 
 /** The index of the first helper, set by `compileProgram`. @type {number} */
@@ -753,6 +767,66 @@ let helperBase = 0;
  */
 function helperIndex(name) {
   return helperBase + HELPER[name];
+}
+
+/**
+ * Push the unsigned byte at `index` of the string block at `base`, both of them
+ * locals: a string's bytes start four past its address.
+ *
+ * @param {Func} func the body being built
+ * @param {number} base the local holding the block's address, an `i32`
+ * @param {number} index the local holding the byte's index, an `i32`
+ * @returns {void}
+ */
+function pushByteAt(func, base, index) {
+  func.get(base);
+  func.i32(4);
+  func.op(OP.i32_add);
+  func.get(index);
+  func.op(OP.i32_add);
+  func.op(OP.i32_load8_u);
+  func.code.push(0, 0);
+}
+
+/**
+ * Push a flag: one when the byte in `byte` is whitespace, as `\s` takes it.
+ *
+ * @param {Func} func the body being built
+ * @param {number} byte the local holding the byte, an `i32`
+ * @returns {void}
+ */
+function pushSpaceFlag(func, byte) {
+  [32, 9, 10, 13, 11, 12].forEach((code, index) => {
+    func.get(byte);
+    func.i32(code);
+    func.op(OP.i32_eq);
+    if (index > 0) func.op(OP.i32_or);
+  });
+}
+
+/**
+ * A `block`/`loop` pair whose body runs until it branches out. `stop` reads a
+ * flag from the stack and leaves the loop when it is set, and it must come
+ * before any label the body opens; `next` goes back to the top.
+ *
+ * @param {Func} func the body being built
+ * @param {(labels: { stop: () => void, next: () => void }) => void} body the code of one pass
+ * @returns {void}
+ */
+function emitLoop(func, body) {
+  const exit = func.openLabel();
+  func.op(OP.block);
+  func.code.push(EMPTY_BLOCK);
+  const again = func.openLabel();
+  func.op(OP.loop);
+  func.code.push(EMPTY_BLOCK);
+  const stop = () => func.code.push(OP.br_if, ...uleb(func.labels.length - 1 - exit));
+  const next = () => func.branch(again);
+  body({ stop, next });
+  func.closeLabel();
+  func.op(OP.end);
+  func.closeLabel();
+  func.op(OP.end);
 }
 
 /**
@@ -1912,6 +1986,684 @@ function buildHelpers() {
     emitIsEmpty(func);
     func.op(OP.i32_and);
   });
+
+  // string_map_case(ptr, upper): a new block of the same bytes, with the ASCII
+  // letters swapped to the other case when `upper` is one.
+  add([I32, I32], I32, [I32, I32, I32, I32], (func) => {
+    // 2 len, 3 block, 4 index, 5 byte
+    func.get(0);
+    func.op(OP.i32_load);
+    func.code.push(0, 0);
+    func.set(2);
+    func.get(0);
+    func.i32(4);
+    func.op(OP.i32_add);
+    func.get(2);
+    func.call(helperIndex('stringNew'));
+    func.set(3);
+    func.i32(0);
+    func.set(4);
+    emitLoop(func, ({ stop, next }) => {
+      func.get(4);
+      func.get(2);
+      func.op(OP.i32_ge_u);
+      stop();
+      pushByteAt(func, 3, 4);
+      func.set(5);
+      // The byte plus -32, +32 or 0, chosen by the two ranges.
+      func.get(5);
+      func.i32(-32);
+      func.i32(32);
+      func.i32(0);
+      func.get(1);
+      func.op(OP.i32_eqz);
+      func.get(5);
+      func.i32(65);
+      func.op(OP.i32_ge_u);
+      func.op(OP.i32_and);
+      func.get(5);
+      func.i32(91);
+      func.op(OP.i32_lt_u);
+      func.op(OP.i32_and);
+      func.op(OP.select);
+      func.get(1);
+      func.get(5);
+      func.i32(97);
+      func.op(OP.i32_ge_u);
+      func.op(OP.i32_and);
+      func.get(5);
+      func.i32(123);
+      func.op(OP.i32_lt_u);
+      func.op(OP.i32_and);
+      func.op(OP.select);
+      func.op(OP.i32_add);
+      func.set(5);
+      func.get(3);
+      func.i32(4);
+      func.op(OP.i32_add);
+      func.get(4);
+      func.op(OP.i32_add);
+      func.get(5);
+      func.op(OP.i32_store8);
+      func.code.push(0, 0);
+      func.get(4);
+      func.i32(1);
+      func.op(OP.i32_add);
+      func.set(4);
+      next();
+    });
+    func.get(3);
+  });
+
+  // string_join(list, sep): a new block holding the list's strings, in order,
+  // between the separator. Every item is a string, the caller having checked it.
+  add([F64, I32], I32, [F64, I32, I32, I32, I32, I32], (func) => {
+    // 2 cell, 3 out, 4 first, 5 ptr, 6 len, 7 wasFirst
+    func.get(0);
+    func.set(2);
+    func.i32(0);
+    func.set(3);
+    func.i32(1);
+    func.set(4);
+    emitLoop(func, ({ stop, next }) => {
+      func.get(2);
+      emitIsEmpty(func);
+      stop();
+      func.get(2);
+      emitTagged(func, CONS_TAG);
+      func.op(OP.i32_eqz);
+      stop();
+      func.get(2);
+      untagPointer(func);
+      func.op(OP.f64_load);
+      func.code.push(0, 0);
+      untagPointer(func);
+      func.set(5);
+      func.get(5);
+      func.op(OP.i32_load);
+      func.code.push(0, 0);
+      func.set(6);
+      func.get(4);
+      func.set(7);
+      // The first item is copied, so a later append does not write over it.
+      func.get(7);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      func.get(5);
+      func.i32(4);
+      func.op(OP.i32_add);
+      func.get(6);
+      func.call(helperIndex('stringNew'));
+      func.set(3);
+      func.i32(0);
+      func.set(4);
+      func.closeLabel();
+      func.op(OP.end);
+      // Every other one follows the separator.
+      func.get(7);
+      func.op(OP.i32_eqz);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      func.get(3);
+      func.get(1);
+      func.call(helperIndex('stringConcat'));
+      func.set(3);
+      func.get(3);
+      func.get(5);
+      func.call(helperIndex('stringConcat'));
+      func.set(3);
+      func.closeLabel();
+      func.op(OP.end);
+      func.get(2);
+      untagPointer(func);
+      func.op(OP.f64_load);
+      func.code.push(0, 8);
+      func.set(2);
+      next();
+    });
+    // A list with no item is the empty string.
+    func.get(3);
+    func.op(OP.i32_eqz);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.openLabel();
+    func.i32(literalAddress(''));
+    func.i32(0);
+    func.call(helperIndex('stringNew'));
+    func.set(3);
+    func.closeLabel();
+    func.op(OP.end);
+    func.get(3);
+  });
+
+  // string_split(text, sep, mode): the pieces as a list. Mode 1 cuts on runs of
+  // whitespace and keeps no empty piece, mode 2 cuts between characters, and
+  // mode 0 cuts on the separator wherever it is.
+  add(
+    [I32, I32, I32],
+    F64,
+    [I32, I32, I32, F64, I32, I32, I32, I32, I32, I32, I32, I32, I32],
+    (func) => {
+      // 3 len, 4 index, 5 start, 6 out, 7 sepLen, 8 match, 9 j, 10 byte,
+      // 11 other, 12 count, 13 k, 14 at, 15 limit
+      /** @type {(from: number, to: number) => void} */
+      const slice = (from, to) => {
+        func.get(0);
+        func.i32(4);
+        func.op(OP.i32_add);
+        func.get(from);
+        func.op(OP.i32_add);
+        func.get(to);
+        func.get(from);
+        func.op(OP.i32_sub);
+        func.call(helperIndex('stringNew'));
+        tagPointer(func, STRING_TAG);
+        func.get(6);
+        func.call(helperIndex('consNew'));
+        tagPointer(func, CONS_TAG);
+        func.set(6);
+      };
+      func.bits(EMPTY_BITS);
+      func.set(6);
+      func.get(0);
+      func.op(OP.i32_load);
+      func.code.push(0, 0);
+      func.set(3);
+
+      // One piece per character.
+      func.get(2);
+      func.i32(2);
+      func.op(OP.i32_eq);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      func.get(0);
+      func.call(helperIndex('stringLength'));
+      func.set(12);
+      func.i32(0);
+      func.set(13);
+      emitLoop(func, ({ stop, next }) => {
+        func.get(13);
+        func.get(12);
+        func.op(OP.i32_ge_u);
+        stop();
+        func.get(0);
+        func.get(13);
+        func.get(13);
+        func.i32(1);
+        func.op(OP.i32_add);
+        func.call(helperIndex('stringSub'));
+        tagPointer(func, STRING_TAG);
+        func.get(6);
+        func.call(helperIndex('consNew'));
+        tagPointer(func, CONS_TAG);
+        func.set(6);
+        func.get(13);
+        func.i32(1);
+        func.op(OP.i32_add);
+        func.set(13);
+        next();
+      });
+      func.closeLabel();
+      func.op(OP.end);
+
+      // Runs of whitespace, and no empty piece.
+      func.get(2);
+      func.i32(1);
+      func.op(OP.i32_eq);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      func.i32(0);
+      func.set(4);
+      func.i32(0);
+      func.set(5);
+      emitLoop(func, ({ stop, next }) => {
+        func.get(4);
+        func.get(3);
+        func.op(OP.i32_ge_u);
+        stop();
+        pushByteAt(func, 0, 4);
+        func.set(10);
+        pushSpaceFlag(func, 10);
+        func.op(OP.if);
+        func.code.push(EMPTY_BLOCK);
+        func.openLabel();
+        func.get(4);
+        func.get(5);
+        func.op(OP.i32_gt_u);
+        func.op(OP.if);
+        func.code.push(EMPTY_BLOCK);
+        func.openLabel();
+        slice(5, 4);
+        func.closeLabel();
+        func.op(OP.end);
+        func.get(4);
+        func.i32(1);
+        func.op(OP.i32_add);
+        func.set(5);
+        func.closeLabel();
+        func.op(OP.end);
+        func.get(4);
+        func.i32(1);
+        func.op(OP.i32_add);
+        func.set(4);
+        next();
+      });
+      func.get(3);
+      func.get(5);
+      func.op(OP.i32_gt_u);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      slice(5, 3);
+      func.closeLabel();
+      func.op(OP.end);
+      func.closeLabel();
+      func.op(OP.end);
+
+      // The separator, wherever it is.
+      func.get(2);
+      func.op(OP.i32_eqz);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      func.get(1);
+      func.op(OP.i32_load);
+      func.code.push(0, 0);
+      func.set(7);
+      func.get(3);
+      func.get(7);
+      func.op(OP.i32_sub);
+      func.set(15);
+      func.i32(0);
+      func.set(4);
+      func.i32(0);
+      func.set(5);
+      emitLoop(func, ({ stop, next }) => {
+        func.get(7);
+        func.get(3);
+        func.op(OP.i32_gt_u);
+        stop();
+        func.get(4);
+        func.get(15);
+        func.op(OP.i32_gt_u);
+        stop();
+        func.i32(1);
+        func.set(8);
+        func.i32(0);
+        func.set(9);
+        emitLoop(func, ({ stop: stopPair, next: nextPair }) => {
+          func.get(9);
+          func.get(7);
+          func.op(OP.i32_ge_u);
+          stopPair();
+          func.get(8);
+          func.op(OP.i32_eqz);
+          stopPair();
+          func.get(4);
+          func.get(9);
+          func.op(OP.i32_add);
+          func.set(14);
+          pushByteAt(func, 0, 14);
+          func.set(10);
+          pushByteAt(func, 1, 9);
+          func.set(11);
+          func.get(10);
+          func.get(11);
+          func.op(OP.i32_ne);
+          func.op(OP.if);
+          func.code.push(EMPTY_BLOCK);
+          func.openLabel();
+          func.i32(0);
+          func.set(8);
+          func.closeLabel();
+          func.op(OP.end);
+          func.get(9);
+          func.i32(1);
+          func.op(OP.i32_add);
+          func.set(9);
+          nextPair();
+        });
+        func.get(8);
+        func.op(OP.if);
+        func.code.push(EMPTY_BLOCK);
+        func.openLabel();
+        slice(5, 4);
+        func.get(4);
+        func.get(7);
+        func.op(OP.i32_add);
+        func.set(4);
+        func.get(4);
+        func.set(5);
+        func.closeLabel();
+        func.op(OP.end);
+        func.get(8);
+        func.op(OP.i32_eqz);
+        func.op(OP.if);
+        func.code.push(EMPTY_BLOCK);
+        func.openLabel();
+        func.get(4);
+        func.i32(1);
+        func.op(OP.i32_add);
+        func.set(4);
+        func.closeLabel();
+        func.op(OP.end);
+        next();
+      });
+      slice(5, 3);
+      func.closeLabel();
+      func.op(OP.end);
+
+      func.get(6);
+      func.call(helperIndex('listReverse'));
+    },
+  );
+
+  // number_parse(ptr): the number the text names, or a NaN when it names none,
+  // as `Number` of the trimmed text answers for the forms this reads: a sign,
+  // digits with an optional point, and an optional exponent.
+  add(
+    [I32],
+    F64,
+    [I32, I32, I32, F64, I32, I32, I32, I32, I32, I32, I32, I32, I32, F64],
+    (func) => {
+      // 1 len, 2 index, 3 sign, 4 value, 5 digits, 6 dot, 7 exp, 8 negExp,
+      // 9 expDigits, 10 byte, 11 bad, 12 sawExp, 13 frac, 14 power
+      const peek = () => {
+        pushByteAt(func, 0, 2);
+        func.i32(256);
+        func.get(2);
+        func.get(1);
+        func.op(OP.i32_lt_u);
+        func.op(OP.select);
+        func.set(10);
+      };
+      const isDigit = () => {
+        func.get(10);
+        func.i32(48);
+        func.op(OP.i32_ge_u);
+        func.get(10);
+        func.i32(58);
+        func.op(OP.i32_lt_u);
+        func.op(OP.i32_and);
+      };
+      const markBad = () => {
+        func.op(OP.if);
+        func.code.push(EMPTY_BLOCK);
+        func.openLabel();
+        func.i32(1);
+        func.set(11);
+        func.closeLabel();
+        func.op(OP.end);
+      };
+      const step = () => {
+        func.get(2);
+        func.i32(1);
+        func.op(OP.i32_add);
+        func.set(2);
+      };
+      const skipSpaces = () => {
+        emitLoop(func, ({ stop, next }) => {
+          func.get(2);
+          func.get(1);
+          func.op(OP.i32_ge_u);
+          stop();
+          peek();
+          pushSpaceFlag(func, 10);
+          func.op(OP.i32_eqz);
+          stop();
+          step();
+          next();
+        });
+      };
+      func.get(0);
+      func.op(OP.i32_load);
+      func.code.push(0, 0);
+      func.set(1);
+      func.i32(0);
+      func.set(2);
+      func.i32(1);
+      func.set(3);
+      func.number(0);
+      func.set(4);
+      [5, 6, 7, 8, 9, 11, 12, 13].forEach((local) => {
+        func.i32(0);
+        func.set(local);
+      });
+      skipSpaces();
+      // A sign, then the digits.
+      peek();
+      func.get(10);
+      func.i32(43);
+      func.op(OP.i32_eq);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      step();
+      func.closeLabel();
+      func.op(OP.end);
+      peek();
+      func.get(10);
+      func.i32(45);
+      func.op(OP.i32_eq);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      func.i32(-1);
+      func.set(3);
+      step();
+      func.closeLabel();
+      func.op(OP.end);
+      emitLoop(func, ({ stop, next }) => {
+        peek();
+        isDigit();
+        func.op(OP.if);
+        func.code.push(EMPTY_BLOCK);
+        func.openLabel();
+        func.get(4);
+        func.number(10);
+        func.op(OP.f64_mul);
+        func.get(10);
+        func.i32(48);
+        func.op(OP.i32_sub);
+        func.op(OP.f64_convert_i32_s);
+        func.op(OP.f64_add);
+        func.set(4);
+        func.get(5);
+        func.i32(1);
+        func.op(OP.i32_add);
+        func.set(5);
+        // A digit after the point counts towards the divisor.
+        func.get(6);
+        func.op(OP.if);
+        func.code.push(EMPTY_BLOCK);
+        func.openLabel();
+        func.get(13);
+        func.i32(1);
+        func.op(OP.i32_add);
+        func.set(13);
+        func.closeLabel();
+        func.op(OP.end);
+        step();
+        next();
+        func.closeLabel();
+        func.op(OP.end);
+        // One point, and no other character.
+        func.get(10);
+        func.i32(46);
+        func.op(OP.i32_eq);
+        func.get(6);
+        func.op(OP.i32_eqz);
+        func.op(OP.i32_and);
+        func.op(OP.if);
+        func.code.push(EMPTY_BLOCK);
+        func.openLabel();
+        func.i32(1);
+        func.set(6);
+        step();
+        next();
+        func.closeLabel();
+        func.op(OP.end);
+        func.i32(1);
+        stop();
+      });
+      // An exponent, if the letter is there.
+      peek();
+      func.get(10);
+      func.i32(101);
+      func.op(OP.i32_eq);
+      func.get(10);
+      func.i32(69);
+      func.op(OP.i32_eq);
+      func.op(OP.i32_or);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      func.i32(1);
+      func.set(12);
+      step();
+      peek();
+      func.get(10);
+      func.i32(43);
+      func.op(OP.i32_eq);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      step();
+      func.closeLabel();
+      func.op(OP.end);
+      peek();
+      func.get(10);
+      func.i32(45);
+      func.op(OP.i32_eq);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      func.i32(1);
+      func.set(8);
+      step();
+      func.closeLabel();
+      func.op(OP.end);
+      emitLoop(func, ({ stop, next }) => {
+        peek();
+        isDigit();
+        func.op(OP.i32_eqz);
+        stop();
+        // A count past 400 says no more than 400, so the scaling ends.
+        func.get(7);
+        func.i32(10);
+        func.op(OP.i32_mul);
+        func.get(10);
+        func.i32(48);
+        func.op(OP.i32_sub);
+        func.op(OP.i32_add);
+        func.set(7);
+        func.get(7);
+        func.i32(400);
+        func.op(OP.i32_gt_u);
+        func.op(OP.if);
+        func.code.push(EMPTY_BLOCK);
+        func.openLabel();
+        func.i32(400);
+        func.set(7);
+        func.closeLabel();
+        func.op(OP.end);
+        func.get(9);
+        func.i32(1);
+        func.op(OP.i32_add);
+        func.set(9);
+        step();
+        next();
+      });
+      func.closeLabel();
+      func.op(OP.end);
+      skipSpaces();
+      // A number is digits, and nothing after them.
+      func.get(2);
+      func.get(1);
+      func.op(OP.i32_ne);
+      markBad();
+      func.get(5);
+      func.op(OP.i32_eqz);
+      markBad();
+      func.get(12);
+      func.get(9);
+      func.op(OP.i32_eqz);
+      func.op(OP.i32_and);
+      markBad();
+      // The point's digits go back where they belong.
+      func.get(13);
+      func.i32(400);
+      func.op(OP.i32_gt_u);
+      markBad();
+      func.number(1);
+      func.set(14);
+      emitLoop(func, ({ stop, next }) => {
+        func.get(13);
+        func.op(OP.i32_eqz);
+        stop();
+        func.get(14);
+        func.number(10);
+        func.op(OP.f64_mul);
+        func.set(14);
+        func.get(13);
+        func.i32(1);
+        func.op(OP.i32_sub);
+        func.set(13);
+        next();
+      });
+      func.get(4);
+      func.get(14);
+      func.op(OP.f64_div);
+      func.set(4);
+      // The exponent's tens, up or down.
+      emitLoop(func, ({ stop, next }) => {
+        func.get(7);
+        func.op(OP.i32_eqz);
+        stop();
+        func.get(4);
+        func.number(10);
+        func.op(OP.f64_div);
+        func.get(4);
+        func.number(10);
+        func.op(OP.f64_mul);
+        func.get(8);
+        func.op(OP.select);
+        func.set(4);
+        func.get(7);
+        func.i32(1);
+        func.op(OP.i32_sub);
+        func.set(7);
+        next();
+      });
+      func.get(3);
+      func.i32(-1);
+      func.op(OP.i32_eq);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      func.get(4);
+      func.op(OP.f64_neg);
+      func.set(4);
+      func.closeLabel();
+      func.op(OP.end);
+      // An infinity is not a number this answers.
+      func.get(4);
+      func.get(4);
+      func.op(OP.f64_sub);
+      func.number(0);
+      func.op(OP.f64_eq);
+      func.op(OP.i32_eqz);
+      markBad();
+      func.bits(NAN_BITS);
+      func.get(4);
+      func.get(11);
+      func.op(OP.select);
+    },
+  );
 
   return helpers;
 }
@@ -4033,6 +4785,224 @@ function emitString(func, args) {
 }
 
 /**
+ * `(string-upcase s)` and `(string-downcase s)`: the same text with its ASCII
+ * letters in the other case. A letter outside ASCII is left as it is, because
+ * the module has no table of case pairs.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @param {string} who the primitive's name, for the message
+ * @param {boolean} upper true for uppercase, false for lowercase
+ * @returns {void}
+ */
+function emitCaseMap(func, args, who, upper) {
+  if (args.length !== 1) throw new LispError(`compile: ${who}: expected one argument`);
+  emitExpr(func, at(args, 0));
+  const text = func.temp();
+  func.set(text);
+  emitStringCheck(func, text, who);
+  func.get(text);
+  untagPointer(func);
+  func.i32(upper ? 1 : 0);
+  func.call(helperIndex('stringMapCase'));
+  tagPointer(func, STRING_TAG);
+}
+
+/**
+ * `(string-join list separator?)`: the list's strings, in order, between the
+ * separator, which is the empty string when it is not given.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitStringJoin(func, args) {
+  if (args.length < 1 || args.length > 2) {
+    throw new LispError('compile: string-join: expected one or two arguments');
+  }
+  emitExpr(func, at(args, 0));
+  const parts = func.temp();
+  func.set(parts);
+  emitListCheck(func, parts, 'string-join');
+  const separator = func.temp(I32);
+  if (args.length === 2) {
+    emitExpr(func, at(args, 1));
+    const value = func.temp();
+    func.set(value);
+    emitStringCheck(func, value, 'string-join');
+    func.get(value);
+    untagPointer(func);
+    func.set(separator);
+  } else {
+    func.i32(literalAddress(''));
+    func.set(separator);
+  }
+  // Every item in turn, as the evaluator checks them before it joins.
+  const item = func.temp();
+  emitListWalkLocal(func, parts, item, () => emitStringCheck(func, item, 'string-join'));
+  func.get(parts);
+  func.get(separator);
+  func.call(helperIndex('stringJoin'));
+  tagPointer(func, STRING_TAG);
+}
+
+/**
+ * `(string-split text separator?)`: the pieces as a list. With no separator the
+ * text is cut on runs of whitespace and no empty piece is kept; a separator that
+ * is a character is the text of that character; an empty separator cuts between
+ * characters, as the evaluator's `split` does.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitStringSplit(func, args) {
+  if (args.length < 1 || args.length > 2) {
+    throw new LispError('compile: string-split: expected one or two arguments');
+  }
+  emitExpr(func, at(args, 0));
+  const text = func.temp();
+  func.set(text);
+  emitStringCheck(func, text, 'string-split');
+  const separator = func.temp(I32);
+  /** @type {number} */
+  let mode = -1;
+  if (args.length === 1) {
+    func.i32(literalAddress(''));
+    func.set(separator);
+    mode = 1;
+  } else {
+    emitExpr(func, at(args, 1));
+    const value = func.temp();
+    func.set(value);
+    // A character is the text of one code point.
+    func.get(value);
+    emitTagged(func, CHAR_TAG);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.openLabel();
+    func.i32(0);
+    func.get(value);
+    func.op(OP.i64_reinterpret_f64);
+    func.code.push(OP.i64_const, ...sleb(ADDRESS_MASK));
+    func.op(OP.i64_and);
+    func.op(OP.i32_wrap_i64);
+    func.i32(0);
+    func.call(helperIndex('utf8Put'));
+    func.call(helperIndex('stringNew'));
+    tagPointer(func, STRING_TAG);
+    func.set(value);
+    func.closeLabel();
+    func.op(OP.end);
+    func.get(value);
+    emitTagged(func, CHAR_TAG);
+    func.op(OP.i32_eqz);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.openLabel();
+    emitStringCheck(func, value, 'string-split');
+    func.closeLabel();
+    func.op(OP.end);
+    func.get(value);
+    untagPointer(func);
+    func.set(separator);
+  }
+  func.get(text);
+  untagPointer(func);
+  func.get(separator);
+  if (mode === -1) {
+    // An empty separator cuts between characters, as `split` does.
+    func.i32(2);
+    func.i32(0);
+    func.get(separator);
+    func.op(OP.i32_load);
+    func.code.push(0, 0);
+    func.op(OP.i32_eqz);
+    func.op(OP.select);
+  } else {
+    func.i32(mode);
+  }
+  func.call(helperIndex('stringSplit'));
+}
+
+/**
+ * `(number->string n)`: the number as the text `String` gives it. The host's
+ * printer writes it into the scratch area, and the two infinities, which the
+ * printer writes `+inf.0` and `-inf.0`, are spelled out by their own names.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitNumberToString(func, args) {
+  if (args.length !== 1) throw new LispError('compile: number->string: expected one argument');
+  emitExpr(func, at(args, 0));
+  const value = func.temp();
+  func.set(value);
+  emitNumberCheck(func, value, 'number->string');
+  func.bits(STRING_TAG | BigInt(literalAddress('Infinity')));
+  func.bits(STRING_TAG | BigInt(literalAddress('-Infinity')));
+  // The printed text, which `select` drops when the number is an infinity.
+  func.i32(FORMAT_SCRATCH);
+  func.i32(SYSCALL.format_value);
+  func.get(value);
+  func.op(OP.i64_reinterpret_f64);
+  func.code.push(OP.i64_const, ...sleb(ADDRESS_MASK));
+  func.op(OP.i64_and);
+  func.op(OP.i32_wrap_i64);
+  func.get(value);
+  func.op(OP.i64_reinterpret_f64);
+  func.i64(32);
+  func.op(OP.i64_shr_u);
+  func.op(OP.i32_wrap_i64);
+  func.i32(0);
+  func.i32(FORMAT_SCRATCH);
+  func.call(SYSCALL_INDEX);
+  func.call(helperIndex('stringNew'));
+  tagPointer(func, STRING_TAG);
+  func.get(value);
+  func.bits(NEGATIVE_INFINITY_BITS);
+  func.op(OP.f64_eq);
+  func.op(OP.select);
+  func.get(value);
+  func.bits(POSITIVE_INFINITY_BITS);
+  func.op(OP.f64_eq);
+  func.op(OP.select);
+}
+
+/**
+ * `(string->number s)`: the number the text names, or `#f` when it names none.
+ * The text is trimmed, and an empty one, an infinity and anything the parser
+ * cannot read are `#f`. A text the evaluator reads as a hex or an octal number
+ * is `#f` here: the parser reads digits only.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitStringToNumber(func, args) {
+  if (args.length !== 1) throw new LispError('compile: string->number: expected one argument');
+  emitExpr(func, at(args, 0));
+  const text = func.temp();
+  func.set(text);
+  emitStringCheck(func, text, 'string->number');
+  func.get(text);
+  untagPointer(func);
+  func.call(helperIndex('numberParse'));
+  const value = func.temp();
+  func.set(value);
+  // A NaN, or an infinity, is not a number this answers.
+  func.get(value);
+  func.bits(FALSE_BITS);
+  func.get(value);
+  func.get(value);
+  func.op(OP.f64_sub);
+  func.number(0);
+  func.op(OP.f64_eq);
+  func.op(OP.select);
+}
+
+/**
  * `(eq? a b)`: whether the two values are the same — two strings by their
  * text, as the evaluator compares JavaScript strings, and everything else by
  * its bits. Two empty lists made apart are two values, and one held in two
@@ -5355,6 +6325,16 @@ PRIMITIVES.set('string-length', emitStringLength);
 PRIMITIVES.set('string-append', emitStringAppend);
 PRIMITIVES.set('substring', emitSubstring);
 PRIMITIVES.set('string=?', emitStringEq);
+PRIMITIVES.set('string-upcase', (/** @type {Func} */ func, /** @type {LispValue[]} */ args) =>
+  emitCaseMap(func, args, 'string-upcase', true),
+);
+PRIMITIVES.set('string-downcase', (/** @type {Func} */ func, /** @type {LispValue[]} */ args) =>
+  emitCaseMap(func, args, 'string-downcase', false),
+);
+PRIMITIVES.set('string-split', emitStringSplit);
+PRIMITIVES.set('string-join', emitStringJoin);
+PRIMITIVES.set('number->string', emitNumberToString);
+PRIMITIVES.set('string->number', emitStringToNumber);
 PRIMITIVES.set('number?', emitNumberP);
 PRIMITIVES.set('integer?', emitIntegerP);
 PRIMITIVES.set('boolean?', emitBooleanP);

@@ -783,8 +783,13 @@ carries an answer through a list from its initial value, `delete` keeps the
 items that are not `equal?` to its first argument, and `remove` keeps the items
 its procedure refuses. `number?` reads a value's tag, so a NaN that arithmetic
 makes is a number and `integer?` is false for an infinity; `boolean?` is true for
-`#t` and `#f` only. The pace compares 633 programs with the evaluator, output
-included, and checks 58 refusals.
+`#t` and `#f` only. `string-upcase` and `string-downcase` change ASCII letters
+and leave the rest, `string-split` cuts a text on a separator, on runs of
+whitespace or between characters and `string-join` puts the pieces back,
+`number->string` prints a number with its two infinities by name, and
+`string->number` reads a sign, digits, a point and an exponent, answering `#f`
+for anything else. The pace compares 680 programs with the evaluator, output
+included, and checks 64 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

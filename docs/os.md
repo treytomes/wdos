@@ -585,7 +585,14 @@ are not `equal?` to its first argument, and `remove` keeps the items its
 procedure refuses. `number?` is true for a value that carries no tag, so a NaN
 that arithmetic makes is a number, as the evaluator counts it; `integer?` is true
 for a whole number and no infinity; and `boolean?` is true for `#t` and `#f`
-only. `guard` catches a failure in its body — `car` or `cdr` of
+only. `string-upcase` and `string-downcase` change ASCII letters and leave a
+letter outside ASCII as it is, because the module has no table of case pairs;
+`string-split` cuts on a separator, on runs of whitespace when it has none, and
+between characters for an empty one; `string-join` puts a list of strings back
+together; `number->string` prints a number as `String` does, with the two
+infinities by name; and `string->number` reads a sign, digits with an optional
+point and an optional exponent, and answers `#f` for anything else, a text the
+evaluator reads as a hex or an octal number among them. `guard` catches a failure in its body — `car` or `cdr` of
 something that is not a pair, or `(error text)` — and runs its clauses with the
 message bound. `(time-ms)` asks the host through syscall 2, which is the ABI
 boundary proved by running a form rather than by reading the module.
