@@ -628,8 +628,9 @@ evaluator does, and name the value they cannot use: `(+ 1 #t)` reads
 well: `(/ 1 0)` reads `division by zero` and `(quotient 1 0)` reads
 `quotient: division by zero`, checked after its type and before the dividend's,
 as the evaluator orders them. A range and a whole number fail as the evaluator
-fails them too: `(sqrt -1)` reads `sqrt: negative number: -1` and `(even? 1.5)`
-reads `even?: not an integer: 1.5`. Both refusals and silences are in
+fails them too: `(sqrt -1)` reads `sqrt: negative number: -1`, and `even?` and
+`odd?` fail a fraction, so `(even? 1.5)` reads `even?: not an integer: 1.5` and
+`(odd? 1.5)` reads `odd?: not an integer: 1.5`. Both refusals and silences are in
 [TODO.md](TODO.md), which keeps what is left of the port.
 
 `guard` catches a failure without an exception table. `car` and `cdr` check the

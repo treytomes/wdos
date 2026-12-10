@@ -3346,7 +3346,7 @@ const PRIMITIVES = new Map([
     func.op(OP.f64_abs);
     func.number(1);
     func.op(OP.f64_eq);
-  }, 'odd?')],
+  }, 'odd?', true)],
   ['not', test((func, arg) => {
     func.get(arg);
     emitTruth(func);
