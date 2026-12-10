@@ -56,7 +56,8 @@
          (func (params eqref) (results eqref))                        ; 25 unbound variable
          (func (params eqref i32) (results))                          ; 26 arity error
          (sub final (0) (array (mut eqref)))                          ; 27 literal vector
-         (sub final (9) (struct (mut arrayref))))))                   ; 28 literal string
+         (sub final (9) (struct (mut arrayref)))                      ; 28 literal string
+         (struct eqref eqref))))                                      ; 29 hash table: equality data
 
 ;; The fixed globals, in index order.
 (define %g-false 0)
@@ -1224,6 +1225,8 @@
 
 (%intrinsic '%make-vector 2
   (lambda (a fn tail?) (list (cadr a) (%fx (car a)) '(array.new 0))))
+(%intrinsic '%make-literal-vector 2
+  (lambda (a fn tail?) (list (cadr a) (%fx (car a)) '(array.new 27))))
 (%intrinsic '%vector-length 1
   (lambda (a fn tail?) (list (car a) '(ref.cast 0) '(array.len) '(ref.i31))))
 (%intrinsic '%vector-ref 2
@@ -1304,6 +1307,7 @@
 (%intrinsic '%procedure-arity 1
   (lambda (a fn tail?) (list (car a) '(ref.cast 2) '(struct.get 2 1) '(ref.i31))))
 (%intrinsic '%null 0 (lambda (a fn tail?) '((ref.null none))))
+(%intrinsic '%eof 0 (lambda (a fn tail?) (list (list 'global.get %g-eof))))
 ;; Every symbol the module names, for string->symbol to intern into.
 (%intrinsic '%symbol-table 0 (lambda (a fn tail?) (list (list 'global.get %g-symbols))))
 (%intrinsic '%null? 1 (lambda (a fn tail?) (%bool (list (car a) '(ref.is_null)))))
@@ -1333,6 +1337,11 @@
 (%intrinsic '%port-kind 1
   (lambda (a fn tail?) (list (car a) '(ref.cast 23) '(struct.get 23 0) '(ref.i31))))
 (%struct-intrinsics 23 '((%port-data 1)))
+
+(%type-test '%table? 29)
+(%intrinsic '%make-table 2
+  (lambda (a fn tail?) (list (car a) (cadr a) '(struct.new 29))))
+(%struct-intrinsics 29 '((%table-equality 0) (%table-data 1)))
 
 (%type-test '%restart? 24)
 (%intrinsic '%make-restart 3

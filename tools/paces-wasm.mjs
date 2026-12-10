@@ -232,15 +232,15 @@ const SUITE_FLOORS = /** @type {Record<string, number>} */ ({
   'lists-srfi1-more': 30,
   parameterize: 17,
   'phase-4-runtime': 35,
-  'phase-7.7-conditions': 24,
-  'phase-7.8-native-data': 25,
+  'phase-7.7-conditions': 25,
+  'phase-7.8-native-data': 36,
   'phase-9.2-numbers': 0,
   'phase-9.2-procedures': 0,
   'phase-9.3-derived-forms': 24,
-  'phase-9.4-generalized-set': 51,
+  'phase-9.4-generalized-set': 65,
   'strings-prefix': 11,
-  'test-data': 11,
-  'test-groundwork': 8,
+  'test-data': 23,
+  'test-groundwork': 10,
 });
 
 let suitePassed = 0;

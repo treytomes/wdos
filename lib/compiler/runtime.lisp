@@ -7,9 +7,10 @@
 ;;; error otherwise, in cog-lisp's words. The reference for every behavior is
 ;;; the reference evaluator, src/cog/.
 ;;;
-;;; So far it has fixnums, pairs, byte strings, characters, symbols, vectors
-;;; and procedures; cog-lisp's conditions, handlers and restarts; and output
-;;; to the console or a string port.
+;;; So far it has fixnums, pairs, strings, characters, symbols, vectors, hash
+;;; tables and procedures, with the reference evaluator's procedures on them;
+;;; cog-lisp's conditions, handlers and restarts; output to the console or a
+;;; string port; and input from a string port, with read.
 
 ;;; ------------------------------------------------------------- conditions
 ;;;
@@ -244,15 +245,20 @@
           ((%eq? procedure cdr) set-cdr!)
           ((%eq? procedure vector-ref) vector-set!)
           ((%eq? procedure string-ref) string-set!)
+          ((%eq? procedure hash-table-ref) hash-table-set!)
+          ((%eq? procedure hash-table-ref/default) %set-defaulted)
           ((%eq? procedure setter) %set-setter!)
           (else (%fail (string-append "setter: no setter for " (%show p)))))))
 
 (define (%set-setter! p s)
   (let ((procedure (%procedure "setter" p)))
-    (if (if (%eq? procedure car) #t (if (%eq? procedure cdr) #t (if (%eq? procedure vector-ref) #t (%eq? procedure string-ref))))
+    (if (memq procedure (list car cdr vector-ref string-ref hash-table-ref hash-table-ref/default))
         (%fail (string-append "setter: the setter of " (%symbol->string (%procedure-name procedure)) " is built in")))
     (set! %setters (%cons (%cons procedure (%procedure "setter" s)) %setters))
     (if #f #f)))
+
+;; (set! (hash-table-ref/default h k d) v) has the default among its arguments.
+(define %set-defaulted (%named-lambda hash-table-set! (h k d v) (hash-table-set! h k v)))
 
 (define (getter-with-setter get set)
   ;; A new procedure that calls get, with set as its setter.
@@ -1195,10 +1201,11 @@
     (%protect thunk (lambda () (set! %output saved)))))
 
 (define (%output-port who p)
-  (if (%port? p) p (%type-error who "not an output port" p)))
+  (if (if (%port? p) (not (%eq? (%port-kind p) 2)) #f) p (%type-error who "not an output port" p)))
 
 (define (%with-port who port thunk)
   ;; Output to the optional port argument, or to the current output.
+  (%optional who port (if (%string-same? who "newline") 0 1) (if (%string-same? who "newline") 1 2))
   (if (%pair? port) (%to-port (%output-port who (%car port)) thunk) (thunk)))
 
 (define (newline . port) (%with-port "newline" port (lambda () (%put-code 10))))
@@ -1369,7 +1376,10 @@
          (%put-string "#<condition ") (%put-string (%condition-message x)) (%put-code 62))
         ((%restart? x)
          (%put-string "#<restart ") (%put-string (%symbol->string (%restart-name x))) (%put-code 62))
-        ((%port? x) (%put-string "#<output-port>"))
+        ((%port? x) (%put-string (if (%eq? (%port-kind x) 2) "#<input-port>" "#<output-port>")))
+        ((%eq? x (%eof)) (%put-string "#<eof>"))
+        ((%table? x)
+         (%put-string "#<hash-table ") (%put-string (number->string (%vector-ref (%table-data x) 0))) (%put-code 62))
         ((%values? x)
          ;; Multiple values print as each, apart.
          (let loop ((items (vector->list (%values-items x))) (first? #t))
@@ -1390,3 +1400,642 @@
                 ((%eq? rest '()) #t)
                 (else (%put-string " . ") (%print rest written?))))))
   (%put-code 41))
+
+;;; ------------------------------------------------------------------ input
+;;;
+;;; An input port is kind 2, and its data is (text . position). The current
+;;; input is an empty one: a compiled program has no console input yet.
+
+(define (%input-port text) (%make-port 2 (%cons text 0)))
+(define %stdin (%input-port ""))
+
+(define (%input-port? p) (if (%port? p) (%eq? (%port-kind p) 2) #f))
+
+(define (%in-port who rest)
+  ;; The optional port argument, or the current input.
+  (cond ((not (%pair? rest)) %stdin)
+        ((%input-port? (%car rest)) (%car rest))
+        (else (%type-error who "not an input port" (%car rest)))))
+
+(define (%peek port)
+  ;; The code of the next character, or #f at the end.
+  (let ((d (%port-data port)))
+    (if (%fx< (%cdr d) (%string-length (%car d))) (%char->integer (%string-ref (%car d) (%cdr d))) #f)))
+
+(define (%peek-at port k)
+  (let* ((d (%port-data port)) (i (%fx+ (%cdr d) k)))
+    (if (%fx< i (%string-length (%car d))) (%char->integer (%string-ref (%car d) i)) #f)))
+
+(define (%next port)
+  (let ((c (%peek port)))
+    (if c (let ((d (%port-data port))) (%set-cdr! d (%fx+ (%cdr d) 1))))
+    c))
+
+(define (%back port)
+  (let ((d (%port-data port))) (%set-cdr! d (%fx- (%cdr d) 1))))
+
+(define (current-input-port) %stdin)
+(define (open-input-string s)
+  (let ((s (%string "open-input-string" s))) (%input-port (%substring s 0 (%string-length s)))))
+(define (eof-object) (%eof))
+(define (eof-object? x) (%eq? x (%eof)))
+(define (char-ready? . p) (%optional "char-ready?" p 0 1) #t)
+(define (close-port p) (if #f #f))
+(define (close-input-port p) (if #f #f))
+(define (close-output-port p) (if #f #f))
+
+(define (read-char . p)
+  (%optional "read-char" p 0 1)
+  (let ((c (%next (%in-port "read-char" p)))) (if c (%integer->char c) (%eof))))
+
+(define (peek-char . p)
+  (%optional "peek-char" p 0 1)
+  (let ((c (%peek (%in-port "peek-char" p)))) (if c (%integer->char c) (%eof))))
+
+(define (%take-text port end)
+  ;; The text from the port's position to end, which becomes its position.
+  (let* ((d (%port-data port)) (text (%substring (%car d) (%cdr d) end)))
+    (%set-cdr! d end)
+    text))
+
+(define (read-line . p)
+  (%optional "read-line" p 0 1)
+  (let* ((port (%in-port "read-line" p)) (d (%port-data port)) (n (%string-length (%car d))))
+    (if (%fx< (%cdr d) n)
+        (let loop ((i (%cdr d)))
+          (cond ((%eq? i n) (%take-text port n))
+                ((%eq? (%char->integer (%string-ref (%car d) i)) 10)
+                 (let ((line (%take-text port i))) (%next port) line))
+                (else (loop (%fx+ i 1)))))
+        (%eof))))
+
+(define (read-string k . p)
+  (%optional "read-string" p 1 2)
+  (let* ((port (%in-port "read-string" p)) (d (%port-data port)) (n (%string-length (%car d))))
+    (if (%fx< (%cdr d) n)
+        (let ((k (%index-arg "read-string" k)))
+          (%take-text port (if (%fx< (%fx- n (%cdr d)) k) n (%fx+ (%cdr d) k))))
+        (%eof))))
+
+;;; The reader: src/cog/reader.js, as Lisp. It reads what the reference
+;;; evaluator reads, with its words for what it cannot; a number the runtime
+;;; cannot hold yet (a bignum, a ratio, a float) is an error that says so.
+
+(define %read-close (%cons 'close '()))   ; a ) for the list reading it
+(define %read-dot (%cons 'dot '()))       ; a lone . inside a list
+
+(define (%read-error message) (%raise-error 'LispReadError message '()))
+
+(define (read . p)
+  (%optional "read" p 0 1)
+  (let* ((port (%in-port "read" p)) (datum (%read-item port (%cons '() '()))))
+    (cond ((%eq? datum %read-close) (%read-error "unexpected )"))
+          ((%eq? datum %read-dot) (%read-error "unexpected ."))
+          (else datum))))
+
+(define (%delimiter? c)
+  (if (memv c '(32 9 10 13 12 40 41 34 59 91 93)) #t #f))
+
+(define (%skip-atmosphere port labels)
+  ;; Past whitespace and comments.
+  (let ((c (%peek port)))
+    (cond ((not c) #f)
+          ((memv c '(32 9 10 13 12)) (%next port) (%skip-atmosphere port labels))
+          ((%eq? c 59)
+           (let loop () (let ((d (%peek port))) (if (if d (not (%eq? d 10)) #f) (begin (%next port) (loop)))))
+           (%skip-atmosphere port labels))
+          ((if (%eq? c 35) (%eq? (%peek-at port 1) 124) #f)
+           (%next port) (%next port)
+           (%skip-block-comment port 1)
+           (%skip-atmosphere port labels))
+          ((if (%eq? c 35) (%eq? (%peek-at port 1) 59) #f)
+           (%next port) (%next port)
+           (if (%eq? (%read-item port labels) (%eof)) (%read-error "unexpected end of input after #;"))
+           (%skip-atmosphere port labels))
+          (else #f))))
+
+(define (%skip-block-comment port depth)
+  (if (%fx< 0 depth)
+      (let ((d (%next port)))
+        (cond ((not d) (%read-error "unterminated #| comment"))
+              ((if (%eq? d 124) (%eq? (%peek port) 35) #f) (%next port) (%skip-block-comment port (%fx- depth 1)))
+              ((if (%eq? d 35) (%eq? (%peek port) 124) #f) (%next port) (%skip-block-comment port (%fx+ depth 1)))
+              (else (%skip-block-comment port depth))))))
+
+(define (%read-item port labels)
+  ;; A datum, or %read-close or %read-dot for the list reading it.
+  (%skip-atmosphere port labels)
+  (let ((c (%next port)))
+    (cond ((not c) (%eof))
+          ((%eq? c 40) (%read-list port labels))
+          ((%eq? c 41) %read-close)
+          ((%eq? c 91) (%read-error "[...] is a Smalltalk send, which wdos does not have"))
+          ((%eq? c 93) (%read-error "unexpected ]"))
+          ((%eq? c 39) (%read-quoted port labels 'quote))
+          ((%eq? c 96) (%read-quoted port labels 'quasiquote))
+          ((%eq? c 44)
+           (if (%eq? (%peek port) 64)
+               (begin (%next port) (%read-quoted port labels 'unquote-splicing))
+               (%read-quoted port labels 'unquote)))
+          ((%eq? c 34) (%make-literal-string (%read-string-literal port)))
+          ((%eq? c 124) (string->symbol (%read-bar-symbol port)))
+          ((%eq? c 35) (%read-hash port labels))
+          (else
+           (%back port)
+           (let ((token (%read-token port)))
+             (if (%string-same? token ".") %read-dot (%atom token)))))))
+
+(define (%read-quoted port labels name)
+  (let ((datum (%read-item port labels)))
+    (cond ((%eq? datum (%eof))
+           (%read-error (string-append "unexpected end of input after " (%symbol->string name))))
+          ((if (%eq? datum %read-close) #t (%eq? datum %read-dot))
+           (%read-error (string-append "bad syntax after " (%symbol->string name))))
+          (else (%cons name (%cons datum '()))))))
+
+(define (%read-list port labels)
+  (let loop ((items '()))
+    (let ((item (%read-item port labels)))
+      (cond ((%eq? item (%eof)) (%read-error "unexpected end of input: a list is missing its )"))
+            ((%eq? item %read-close) (%reverse! items))
+            ((%eq? item %read-dot)
+             (if (%eq? items '()) (%read-error "bad dotted list: nothing before the dot"))
+             (let ((tail (%read-item port labels)))
+               (if (if (%eq? tail (%eof)) #t (if (%eq? tail %read-close) #t (%eq? tail %read-dot)))
+                   (%read-error "bad dotted list"))
+               (if (not (%eq? (%read-item port labels) %read-close))
+                   (%read-error "bad dotted list: more than one datum after the dot"))
+               (let* ((last items) (head (%reverse! items)))
+                 (%set-cdr! last tail)
+                 head)))
+            (else (loop (%cons item items)))))))
+
+(define (%codes->string codes)
+  ;; A reversed list of codes as a string.
+  (list->string (map (lambda (c) (%integer->char c)) (%reverse! codes))))
+
+(define (%read-string-literal port)
+  (let loop ((acc '()))
+    (let ((c (%next port)))
+      (cond ((not c) (%read-error "unterminated string"))
+            ((%eq? c 34) (%codes->string acc))
+            ((not (%eq? c 92)) (loop (%cons c acc)))
+            (else
+             (let ((e (%next port)))
+               (cond ((not e) (%read-error "unterminated string"))
+                     ((%eq? e 110) (loop (%cons 10 acc)))
+                     ((%eq? e 116) (loop (%cons 9 acc)))
+                     ((%eq? e 114) (loop (%cons 13 acc)))
+                     ((%eq? e 97) (loop (%cons 7 acc)))
+                     ((%eq? e 98) (loop (%cons 8 acc)))
+                     ((%eq? e 48) (loop (%cons 0 acc)))
+                     ((memv e '(92 34 124)) (loop (%cons e acc)))
+                     ((memv e '(120 88)) (loop (%cons (%read-hex-escape port "bad \\x escape in a string") acc)))
+                     ((memv e '(10 32 9 13))
+                      ;; A line continuation: to the end of the line, then past its indent.
+                      (%back port)
+                      (%skip-blanks port)
+                      (if (%eq? (%peek port) 13) (%next port))
+                      (if (%eq? (%peek port) 10) (%next port))
+                      (%skip-blanks port)
+                      (loop acc))
+                     (else (%read-error (string-append "unknown escape in a string: \\"
+                                                       (string (%integer->char e))))))))))))
+
+(define (%skip-blanks port)
+  (if (memv (%peek port) '(32 9)) (begin (%next port) (%skip-blanks port))))
+
+(define (%read-hex-escape port message)
+  ;; The code of \x...; once the x is taken.
+  (let loop ((acc '()))
+    (let ((c (%peek port)))
+      (if (if c (not (%eq? c 59)) #f)
+          (begin (%next port) (loop (%cons c acc)))
+          (let* ((semi (%next port)) (value (%digits-magnitude (%reverse! acc) 16)))
+            (if (if (%eq? semi 59) (if value (%fx<= value 1114111) #f) #f) value (%read-error message)))))))
+
+(define (%digit-of c radix)
+  ;; The value of a digit's code in a radix, or #f.
+  (let ((d (cond ((%code-in? c 48 57) (%fx- c 48))
+                 ((%code-in? c 97 102) (%fx- c 87))
+                 ((%code-in? c 65 70) (%fx- c 55))
+                 (else #f))))
+    (if (if d (%fx< d radix) #f) d #f)))
+
+(define (%digits-value codes radix)
+  ;; The value of a list of digit codes, negated, so that the smallest fixnum
+  ;; has one; #f when the list is empty or one is no digit; overflow when the
+  ;; value is past a fixnum's.
+  (if (%pair? codes)
+      (let loop ((codes codes) (n 0))
+        (if (%pair? codes)
+            (let ((d (%digit-of (%car codes) radix)))
+              (cond ((not d) #f)
+                    ((%fx< n (%fx-quotient (%fx+ -1073741824 d) radix)) 'overflow)
+                    (else (loop (%cdr codes) (%fx- (%fx* n radix) d)))))
+            n))
+      #f))
+
+(define (%digits-magnitude codes radix)
+  ;; The value of digit codes as a non-negative fixnum, or #f.
+  (let ((v (%digits-value codes radix)))
+    (if (if (%fixnum? v) (not (%eq? v -1073741824)) #f) (%fx- 0 v) #f)))
+
+(define (%read-bar-symbol port)
+  (let loop ((acc '()))
+    (let ((c (%next port)))
+      (cond ((not c) (%read-error "unterminated |symbol|"))
+            ((%eq? c 124) (%codes->string acc))
+            ((%eq? c 92)
+             (let ((e (%next port)))
+               (cond ((%eq? e 120) (loop (%cons (%read-hex-escape port "bad \\x escape in a |symbol|") acc)))
+                     (e (loop (%cons e acc)))
+                     (else (loop acc)))))
+            (else (loop (%cons c acc)))))))
+
+(define (%read-token port)
+  (let loop ((acc '()))
+    (let ((c (%peek port)))
+      (if (if c (not (%delimiter? c)) #f)
+          (begin (%next port) (loop (%cons c acc)))
+          (%codes->string acc)))))
+
+(define (%atom token)
+  ;; A token as a number, or else a symbol.
+  (let ((parsed (%parse-number token 10)))
+    (cond ((not parsed) (string->symbol token))
+          ((%string? parsed) (%read-error parsed))
+          ((%pair? parsed) (%unheld-number token))
+          (else parsed))))
+
+(define (%unheld-number text)
+  (%fail (string-append "numbers past fixnums are not compiled yet: " text)))
+
+(define %char-codes
+  '(("alarm" . 7) ("backspace" . 8) ("delete" . 127) ("escape" . 27) ("newline" . 10)
+    ("null" . 0) ("nul" . 0) ("return" . 13) ("space" . 32) ("tab" . 9) ("linefeed" . 10)))
+
+(define (%read-hash port labels)
+  (let ((c (%peek port)))
+    (cond ((%eq? c 40)
+           (%next port)
+           (let loop ((items '()))
+             (let ((item (%read-item port labels)))
+               (cond ((%eq? item (%eof)) (%read-error "unexpected end of input: a vector is missing its )"))
+                     ((%eq? item %read-close)
+                      (let* ((n (%list-length items)) (v (%make-literal-vector n 0)))
+                        (let fill ((items items) (i (%fx- n 1)))
+                          (if (%pair? items) (begin (%vector-set! v i (%car items)) (fill (%cdr items) (%fx- i 1))) v))))
+                     ((%eq? item %read-dot) (%read-error "unexpected . in a vector"))
+                     (else (loop (%cons item items)))))))
+          ((%eq? c 92)
+           (%next port)
+           (let ((first (%next port)))
+             (if (not first) (%read-error "unexpected end of input after #\\"))
+             (let loop ((rest '()))
+               (let ((d (%peek port)))
+                 (if (if d (not (%delimiter? d)) #f)
+                     (begin (%next port) (loop (%cons d rest)))
+                     (if (%eq? rest '())
+                         (%integer->char first)
+                         (let* ((ordered (reverse rest))
+                                (name (list->string (map (lambda (c) (%integer->char c)) (%cons first ordered))))
+                                (named (assoc (string-downcase name) %char-codes))
+                                (code (if (memv first '(120 88)) (%digits-magnitude ordered 16) #f)))
+                           (cond (named (%integer->char (%cdr named)))
+                                 ((if code (%fx<= code 1114111) #f) (%integer->char code))
+                                 (else (%read-error (string-append "unknown character name: #\\" name)))))))))))
+          ((if c (%code-in? c 48 57) #f)
+           (let loop ((n 0))
+             (let ((d (%next port)))
+               (cond ((if d (%code-in? d 48 57) #f) (loop (%fx+ (%fx* n 10) (%fx- d 48))))
+                     ((%eq? d 35)
+                      (let ((label (assv n (%car labels))))
+                        (if label
+                            (%car (%cdr label))
+                            (%read-error (string-append "unknown datum label: #" (number->string n) "#")))))
+                     ((%eq? d 61) (%read-labelled port labels n))
+                     (else (%read-error "unknown # syntax"))))))
+          (else
+           (let* ((token (string-append "#" (%read-token port))) (lower (string-downcase token)))
+             (cond ((if (%string-same? lower "#t") #t (%string-same? lower "#true")) #t)
+                   ((if (%string-same? lower "#f") #t (%string-same? lower "#false")) #f)
+                   (else
+                    (let ((parsed (%parse-number token 10)))
+                      (cond ((not parsed) (%read-error "unknown # syntax"))
+                            ((%string? parsed) (%read-error parsed))
+                            ((%pair? parsed) (%unheld-number token))
+                            (else parsed))))))))))
+
+(define (%read-labelled port labels n)
+  ;; #n=datum: the datum, with every #n# inside it pointing back at it.
+  (let* ((placeholder (%cons 'placeholder '())) (entry (%cons placeholder '())))
+    (%set-car! labels (%cons (%cons n entry) (%car labels)))
+    (let ((datum (%read-item port labels)))
+      (if (if (%eq? datum (%eof)) #t (if (%eq? datum %read-close) #t (%eq? datum %read-dot)))
+          (%read-error (string-append "nothing after #" (number->string n) "=")))
+      (%set-car! entry datum)
+      (%patch datum placeholder datum (%cons '() '()))
+      datum)))
+
+(define (%patch where placeholder value seen)
+  ;; The placeholder replaced by value everywhere inside where; seen holds,
+  ;; in its car, what has been walked, so a cycle ends.
+  (let loop ((where where))
+    (cond ((memq where (%car seen)) #f)
+          ((%pair? where)
+           (%set-car! seen (%cons where (%car seen)))
+           (if (%eq? (%car where) placeholder) (%set-car! where value) (%patch (%car where) placeholder value seen))
+           (if (%eq? (%cdr where) placeholder) (%set-cdr! where value) (loop (%cdr where))))
+          ((%vector? where)
+           (%set-car! seen (%cons where (%car seen)))
+           (let walk ((i 0))
+             (if (%fx< i (%vector-length where))
+                 (begin
+                   (if (%eq? (%vector-ref where i) placeholder)
+                       (%vector-set! where i value)
+                       (%patch (%vector-ref where i) placeholder value seen))
+                   (walk (%fx+ i 1))))))
+          (else #f))))
+
+;;; Numbers from text, as src/cog/numbers.js's parseNumber reads them. The
+;;; answer is a fixnum; #f for text that is no number; a string, the error,
+;;; for a malformed one; or (unheld) for a number the runtime cannot hold yet.
+
+(define (%parse-number text radix)
+  (let ((n (%string-length text)))
+    (let prefix ((i 0) (r #f) (exactness #f))
+      (if (if (%fx< i n) (%eq? (%char->integer (%string-ref text i)) 35) #f)
+          (let ((p (if (%fx< (%fx+ i 1) n) (%code-downcase (%char->integer (%string-ref text (%fx+ i 1)))) #f)))
+            (cond ((memv p '(120 98 111 100))
+                   (if r "unknown # syntax"
+                       (prefix (%fx+ i 2) (cdr (assv p '((120 . 16) (98 . 2) (111 . 8) (100 . 10)))) exactness)))
+                  ((memv p '(101 105))
+                   (if exactness "unknown # syntax" (prefix (%fx+ i 2) r p)))
+                  (else (if (%eq? i 0) #f "unknown # syntax"))))
+          (let ((parsed (%parse-unprefixed text i (if r r radix))))
+            (cond ((not parsed) (if (%fx< 0 i) "unknown # syntax" #f))
+                  ((%string? parsed) parsed)
+                  ((%eq? exactness 105) '(unheld))
+                  (else parsed)))))))
+
+(define (%parse-unprefixed text start radix)
+  (let* ((n (%string-length text))
+         (codes (let loop ((i (%fx- n 1)) (out '()))
+                  (if (%fx< i start) out (loop (%fx- i 1) (%cons (%code-downcase (%char->integer (%string-ref text i))) out)))))
+         (sign (if (%pair? codes) (memv (%car codes) '(43 45)) #f))
+         (digits (if sign (%cdr codes) codes))
+         (negative? (if sign (%eq? (%car codes) 45) #f)))
+    (cond ((if sign (member digits '((105 110 102 46 48) (110 97 110 46 48))) #f) '(unheld))
+          ((%all-digits? digits radix) (%signed (%digits-value digits radix) negative?))
+          ((%ratio-parts digits radix)
+           => (lambda (parts)
+                (let ((num (%signed (%digits-value (%car parts) radix) negative?))
+                      (den (%signed (%digits-value (%cdr parts) radix) #f)))
+                  (cond ((%eq? den 0) (string-append "division by zero: " (%substring text start n)))
+                        ((if (%fixnum? num) (%fixnum? den) #f)
+                         (if (%eq? (%fx-remainder num den) 0) (%fx-quotient num den) '(unheld)))
+                        (else '(unheld))))))
+          ((not (%eq? radix 10)) #f)
+          ((%decimal? digits) '(unheld))
+          (else #f))))
+
+(define (%signed v negative?)
+  ;; A value %digits-value gave, negated, with its sign.
+  (cond ((not (%fixnum? v)) '(unheld))
+        (negative? v)
+        ((%eq? v -1073741824) '(unheld))
+        (else (%fx- 0 v))))
+
+(define (%all-digits? codes radix)
+  (if (%pair? codes)
+      (let loop ((codes codes))
+        (cond ((not (%pair? codes)) #t)
+              ((%digit-of (%car codes) radix) (loop (%cdr codes)))
+              (else #f)))
+      #f))
+
+(define (%ratio-parts codes radix)
+  ;; (numerator . denominator) digit codes for digits/digits; else #f.
+  (let loop ((codes codes) (before '()))
+    (cond ((not (%pair? codes)) #f)
+          ((%eq? (%car codes) 47)
+           (let ((num (reverse before)) (den (%cdr codes)))
+             (if (if (%all-digits? num radix) (%all-digits? den radix) #f) (%cons num den) #f)))
+          (else (loop (%cdr codes) (%cons (%car codes) before))))))
+
+(define (%decimal? codes)
+  ;; Whether digits[.digits][e[+-]digits], with a digit somewhere before the
+  ;; exponent, and a point or an exponent.
+  (let* ((whole (%count-digits codes))
+         (after-whole (list-tail codes whole))
+         (point? (if (%pair? after-whole) (%eq? (%car after-whole) 46) #f))
+         (after-point (if point? (%cdr after-whole) after-whole))
+         (fraction (%count-digits after-point))
+         (rest (list-tail after-point fraction)))
+    (cond ((%eq? (%fx+ whole fraction) 0) #f)
+          ((%eq? rest '()) point?)
+          ((%eq? (%car rest) 101)
+           (let* ((e (%cdr rest)) (e (if (if (%pair? e) (memv (%car e) '(43 45)) #f) (%cdr e) e)))
+             (if (%pair? e) (%eq? (%count-digits e) (%list-length e)) #f)))
+          (else #f))))
+
+(define (%count-digits codes)
+  (let loop ((codes codes) (k 0))
+    (if (if (%pair? codes) (%code-in? (%car codes) 48 57) #f) (loop (%cdr codes) (%fx+ k 1)) k)))
+
+(define (string->number s . radix)
+  (%optional "string->number" radix 1 2)
+  (let ((r (if (%pair? radix) (%car radix) 10)))
+    (if (not (memv r '(2 8 10 16))) (%fail "string->number: the radix must be 2, 8, 10 or 16"))
+    (let* ((s (%string "string->number" s)) (parsed (%parse-number s r)))
+      (cond ((if (not parsed) #t (%string? parsed)) #f)
+            ((%pair? parsed) (%unheld-number s))
+            (else parsed)))))
+
+;;; ------------------------------------------------------------- hash tables
+;;;
+;;; As the reference evaluator's (installTables), whose tables keep their keys
+;;; in the order they were first put. A table's data is a vector:
+;;;   0 the count of keys
+;;;   1 the buckets: a vector of lists of entries
+;;;   2 the entries, in order: a vector of #(key value index), #f once deleted
+;;;   3 how much of the entries vector is used
+;;; The runtime has no identity hash, so keys hash by what they hold: a
+;;; number, a character, a symbol's name, and in an equal? table a string's
+;;; characters and the first items of a pair or vector. A key of any other
+;;; kind shares a bucket with its kind, which is slower but still right.
+
+(define (%table who t) (if (%table? t) t (%type-error who "not a hash table" t)))
+
+(define (%new-table equality)
+  (%make-table equality (vector 0 (%make-vector 8 '()) (%make-vector 8 #f) 0)))
+
+(define (make-hash-table . opt)
+  (%optional "make-hash-table" opt 0 2)
+  (%new-table (%table-equality-of (%opt opt 0 #f))))
+
+(define (%table-equality-of p)
+  (cond ((not p) 'equal)
+        ((%eq? p eq?) 'eq)
+        ((%eq? p eqv?) 'eqv)
+        ((%eq? p equal?) 'equal)
+        (else (%fail (string-append "make-hash-table: the equality must be eq?, eqv? or equal?: " (%show p))))))
+
+(define (%string-hash s)
+  (let ((n (%string-length s)))
+    (let loop ((i 0) (h 7))
+      (if (%fx< i n)
+          (loop (%fx+ i 1) (%fx-remainder (%fx+ (%fx* h 31) (%char->integer (%string-ref s i))) 16777213))
+          h))))
+
+(define (%hash x equal? depth)
+  ;; A non-negative fixnum, the same for keys the table's equality holds for.
+  (cond ((%fixnum? x) (if (%fx< x 0) (%fx- 0 (%fx+ x 1)) x))
+        ((%char? x) (%fx+ (%char->integer x) 7))
+        ((%symbol? x) (%string-hash (%symbol->string x)))
+        ((not equal?) 3)
+        ((%string? x) (%string-hash x))
+        ((%fx< 3 depth) 4)
+        ((%pair? x)
+         (%fx-remainder (%fx+ (%fx* (%hash (%car x) #t (%fx+ depth 1)) 17) (%hash (%cdr x) #t (%fx+ depth 1)))
+                        16777213))
+        ((%vector? x)
+         (let ((n (%vector-length x)))
+           (if (%eq? n 0) 5 (%fx-remainder (%fx+ (%fx* n 31) (%hash (%vector-ref x 0) #t (%fx+ depth 1))) 16777213))))
+        (else 6)))
+
+(define (%same-key? equality a b)
+  (cond ((%eq? equality 'eq) (eq? a b))
+        ((%eq? equality 'eqv) (eqv? a b))
+        (else (equal? a b))))
+
+(define (%bucket-of t k)
+  ;; The index of the bucket k belongs in.
+  (let ((buckets (%vector-ref (%table-data t) 1)))
+    (%fx-remainder (%hash k (%eq? (%table-equality t) 'equal) 0) (%vector-length buckets))))
+
+(define (%table-entry t k)
+  ;; k's entry, or #f.
+  (let ((equality (%table-equality t)))
+    (let loop ((l (%vector-ref (%vector-ref (%table-data t) 1) (%bucket-of t k))))
+      (cond ((not (%pair? l)) #f)
+            ((%same-key? equality (%vector-ref (%car l) 0) k) (%car l))
+            (else (loop (%cdr l)))))))
+
+(define (%table-put! t k v)
+  (let ((entry (%table-entry t k)))
+    (if entry
+        (%vector-set! entry 1 v)
+        (let* ((data (%table-data t)) (entries (%vector-ref data 2)) (used (%vector-ref data 3)))
+          (if (%eq? used (%vector-length entries))
+              (let ((bigger (%make-vector (%fx* used 2) #f)))
+                (let copy ((i 0)) (if (%fx< i used) (begin (%vector-set! bigger i (%vector-ref entries i)) (copy (%fx+ i 1)))))
+                (%vector-set! data 2 bigger)
+                (set! entries bigger)))
+          (let ((entry (vector k v used)) (b (%bucket-of t k)) (buckets (%vector-ref data 1)))
+            (%vector-set! entries used entry)
+            (%vector-set! data 3 (%fx+ used 1))
+            (%vector-set! buckets b (%cons entry (%vector-ref buckets b)))
+            (%vector-set! data 0 (%fx+ (%vector-ref data 0) 1))
+            (if (%fx< (%fx* 2 (%vector-length buckets)) (%vector-ref data 0)) (%table-rehash! t)))))))
+
+(define (%table-rehash! t)
+  ;; Twice the buckets, the entries compacted into their order.
+  (let* ((data (%table-data t))
+         (live (%table-entries t))
+         (n (%vector-ref data 0))
+         (buckets (%make-vector (%fx* 2 (%vector-length (%vector-ref data 1))) '()))
+         (entries (%make-vector (if (%fx< n 4) 8 (%fx* n 2)) #f)))
+    (%vector-set! data 1 buckets)
+    (%vector-set! data 2 entries)
+    (%vector-set! data 3 n)
+    (let loop ((l live) (i 0))
+      (if (%pair? l)
+          (let* ((entry (%car l)) (b (%bucket-of t (%vector-ref entry 0))))
+            (%vector-set! entry 2 i)
+            (%vector-set! entries i entry)
+            (%vector-set! buckets b (%cons entry (%vector-ref buckets b)))
+            (loop (%cdr l) (%fx+ i 1)))))))
+
+(define (%table-delete! t k)
+  (let ((entry (%table-entry t k)))
+    (if entry
+        (let* ((data (%table-data t)) (b (%bucket-of t k)) (buckets (%vector-ref data 1)))
+          (%vector-set! buckets b (%keep "hash-table-delete!" (lambda (e) (not (%eq? e entry))) (%vector-ref buckets b)))
+          (%vector-set! (%vector-ref data 2) (%vector-ref entry 2) #f)
+          (%vector-set! data 0 (%fx- (%vector-ref data 0) 1))
+          (if (%fx< (%fx+ 8 (%fx* 2 (%vector-ref data 0))) (%vector-ref data 3)) (%table-rehash! t))))))
+
+(define (%table-entries t)
+  ;; The live entries, in their order.
+  (let* ((data (%table-data t)) (entries (%vector-ref data 2)))
+    (let loop ((i (%fx- (%vector-ref data 3) 1)) (out '()))
+      (if (%fx< i 0)
+          out
+          (loop (%fx- i 1) (let ((e (%vector-ref entries i))) (if e (%cons e out) out)))))))
+
+(define (hash-table? x) (%table? x))
+
+(define (hash-table-set! t k v) (%table-put! (%table "hash-table-set!" t) k v) (if #f #f))
+
+(define (hash-table-ref t k . opt)
+  (%optional "hash-table-ref" opt 2 4)
+  (let ((entry (%table-entry (%table "hash-table-ref" t) k)))
+    (cond (entry (if (%pair? (%cdr-or-nil opt)) ((%car (%cdr opt)) (%vector-ref entry 1)) (%vector-ref entry 1)))
+          ((%pair? opt) ((%car opt)))
+          (else (%fail (string-append "hash-table-ref: no key: " (%show k)))))))
+
+(define (%cdr-or-nil l) (if (%pair? l) (%cdr l) '()))
+
+(define (hash-table-ref/default t k d)
+  (let ((entry (%table-entry (%table "hash-table-ref/default" t) k))) (if entry (%vector-ref entry 1) d)))
+
+(define (hash-table-delete! t k) (%table-delete! (%table "hash-table-delete!" t) k) (if #f #f))
+(define (hash-table-contains? t k) (if (%table-entry (%table "hash-table-contains?" t) k) #t #f))
+(define (hash-table-exists? t k) (if (%table-entry (%table "hash-table-exists?" t) k) #t #f))
+(define (hash-table-count t) (%vector-ref (%table-data (%table "hash-table-count" t)) 0))
+(define (hash-table-size t) (%vector-ref (%table-data (%table "hash-table-size" t)) 0))
+(define (hash-table-keys t) (map (lambda (e) (%vector-ref e 0)) (%table-entries (%table "hash-table-keys" t))))
+(define (hash-table-values t) (map (lambda (e) (%vector-ref e 1)) (%table-entries (%table "hash-table-values" t))))
+(define (hash-table->alist t)
+  (map (lambda (e) (%cons (%vector-ref e 0) (%vector-ref e 1))) (%table-entries (%table "hash-table->alist" t))))
+
+(define (alist->hash-table l . opt)
+  (%optional "alist->hash-table" opt 1 2)
+  (let ((t (%new-table (%table-equality-of (%opt opt 0 #f)))))
+    (for-each (lambda (entry)
+                (let ((e (%pair "alist->hash-table" entry)))
+                  (if (not (%table-entry t (%car e))) (%table-put! t (%car e) (%cdr e)))))
+              (%items "alist->hash-table" l))
+    t))
+
+(define (hash-table-walk t f)
+  (for-each (lambda (e) (f (%vector-ref e 0) (%vector-ref e 1))) (%table-entries (%table "hash-table-walk" t))))
+
+(define (hash-table-update! t k f . failure)
+  (%optional "hash-table-update!" failure 3 4)
+  (let* ((t (%table "hash-table-update!" t)) (entry (%table-entry t k)))
+    (%table-put! t k (f (cond (entry (%vector-ref entry 1))
+                              ((%pair? failure) ((%car failure)))
+                              (else (%fail (string-append "hash-table-update!: no key: " (%show k)))))))
+    (if #f #f)))
+
+(define (hash-table-update!/default t k f d)
+  (let* ((t (%table "hash-table-update!/default" t)) (entry (%table-entry t k)))
+    (%table-put! t k (f (if entry (%vector-ref entry 1) d)))
+    (if #f #f)))
+
+(define (hash-table-copy t . mutable)
+  (%optional "hash-table-copy" mutable 1 2)
+  (let* ((t (%table "hash-table-copy" t)) (copy (%new-table (%table-equality t))))
+    (for-each (lambda (e) (%table-put! copy (%vector-ref e 0) (%vector-ref e 1))) (%table-entries t))
+    copy))
+
+(define (hash-table-clear! t)
+  (let ((data (%table-data (%table "hash-table-clear!" t))))
+    (%vector-set! data 0 0)
+    (%vector-set! data 1 (%make-vector 8 '()))
+    (%vector-set! data 2 (%make-vector 8 #f))
+    (%vector-set! data 3 0)
+    (if #f #f)))

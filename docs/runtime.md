@@ -65,7 +65,7 @@ below.
 | Symbol | struct: name (a string), and the global cell it names, filled in when one exists. Interned in the runtime's symbol table, except what `gensym` makes |
 | String | struct: one mutable field holding an `(array (mut i8))` until a character above 255 is stored, then an `(array (mut i32))`, as Pharo widens a `ByteString` |
 | Vector | `(array (mut eqref))` |
-| Hash table | struct over two vectors and a count, with the algorithm written in Lisp |
+| Hash table | struct: its equality, and a vector of the count, the buckets, and the entries in the order their keys were first put. The algorithm is Lisp. Keys hash by what they hold, as there is no identity hash: see "What the first slice compiles" |
 | Procedure | struct: code (a typed function reference), arity, name, documentation |
 | Closure | a subtype of procedure, adding its environment: `(array (mut eqref))` |
 | Box | struct: one mutable `eqref`, for a variable that is both captured and assigned |
@@ -385,6 +385,16 @@ As built so far:
 - `string->symbol` interns. The module's symbols are in a vector made when
   the program starts, and a symbol made at run time is kept after it, so
   `(eq? (string->symbol "a") 'a)` holds.
+- Input string ports, `read` and `string->number`. The reader is
+  `src/cog/reader.js` as Lisp: what the reference evaluator reads, and its
+  read errors in its words. A number the runtime cannot hold yet (a bignum,
+  a ratio, a float) is an error that says so. A program's current input is
+  an empty port.
+- Hash tables keep their keys in the order first put, as the reference
+  evaluator's do. The runtime has no identity hash, so a key hashes by what
+  it holds: a number, a character, a symbol's name, and in an `equal?` table
+  a string's characters and the first items of a pair or vector. Any other
+  key shares a bucket with its kind, which is slower but still right.
 - Case and character classes cover ASCII, Latin-1, Greek and Cyrillic, and
   `ß` uppercases to `SS`. The reference evaluator uses all of Unicode's
   tables, so a character outside those scripts can classify differently.
@@ -409,8 +419,7 @@ Not yet compiled:
 - ratios and floats in arithmetic;
 - `eval` of anything but a constant, which needs the compiler in the
   runtime (E7);
-- input ports and `read`;
-- hash tables;
+- files;
 - libraries' private names;
 - symbol interning across modules: each module has its own symbol table
   until E7 moves it into the shared runtime.

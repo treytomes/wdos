@@ -1091,14 +1091,17 @@ it.
         handles a top-level `load` and a constant `eval` at compile time.
       - Each suite has a floor of passing checks, which a change may raise but
         not lower.
-      - So far 11 of the 13 suites run, passing 282 of the 345 checks they
+      - So far 11 of the 13 suites run, passing 322 of the 367 checks they
         run.
       - The other 2 are refused for ratio constants.
       - Lists, characters, strings and vectors now match the reference
         evaluator, checks and words, and literals are immutable
         (`tests/compiler/programs/library.lisp`).
-      - What fails most now: input string ports and `read` (32 checks),
-        hash tables (9), then floats and the documentation procedures.
+      - Input string ports, `read`, `string->number` and hash tables match
+        too (`tests/compiler/programs/reading.lisp`).
+      - What fails most now: `eval` of what is not a constant (28 checks),
+        which needs the compiler in the runtime (E7); then floats and
+        ratios, and the documentation procedures.
       Original plan, for the rest:
       reference evaluator's (the million-step loops in every tail shape are in
       `tests/compiler/programs/core.lisp` already), suite by suite as the compiler reaches it (the
