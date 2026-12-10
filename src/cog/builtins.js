@@ -723,11 +723,11 @@ function installLists(def, call) {
     if (!(v instanceof Pair)) throw new CogError(`list-ref: index out of range: ${show(k)}`);
     return v.car;
   });
-  def('list-copy', 1, 1, ([l]) => (l instanceof Pair ? list(items('list-copy', l)) : l));
 
   /** @param {string} name @param {(a: Value, b: Value) => boolean} same */
   const member = (name, same) =>
-    def(name, 2, 3, ([x, l, eq]) => {
+    // cog-lisp's member and assoc take no equality procedure: two arguments.
+    def(name, 2, 2, ([x, l, eq]) => {
       let v = l;
       while (v instanceof Pair) {
         if (eq === undefined ? same(x, v.car) : call(eq, [x, v.car]) !== false) return v;
@@ -741,7 +741,7 @@ function installLists(def, call) {
 
   /** @param {string} name @param {(a: Value, b: Value) => boolean} same */
   const assoc = (name, same) =>
-    def(name, 2, 3, ([x, l, eq]) => {
+    def(name, 2, 2, ([x, l, eq]) => {
       for (const entry of items(name, l)) {
         const p = pair(name, entry);
         if (eq === undefined ? same(x, p.car) : call(eq, [x, p.car]) !== false) return p;
@@ -758,16 +758,17 @@ function installLists(def, call) {
     const n = Math.min(...columns.map((c) => c.length));
     return Array.from({ length: n }, (_, i) => columns.map((c) => c[i]));
   };
-  def('map', 2, Infinity, ([f, ...lists]) => list(rows('map', lists).map((row) => call(f, row))));
-  def('for-each', 2, Infinity, ([f, ...lists]) => {
+  // cog-lisp maps over one list: (map f l1 l2) is an arity error there.
+  def('map', 2, 2, ([f, ...lists]) => list(rows('map', lists).map((row) => call(f, row))));
+  def('for-each', 2, 2, ([f, ...lists]) => {
     for (const row of rows('for-each', lists)) call(f, row);
     return UNSPECIFIED;
   });
-  def('append-map', 2, Infinity, ([f, ...lists]) => {
+  def('append-map', 2, 2, ([f, ...lists]) => {
     const parts = rows('append-map', lists).map((row) => items('append-map', call(f, row)));
     return list(parts.flat());
   });
-  def('filter-map', 2, Infinity, ([f, ...lists]) =>
+  def('filter-map', 2, 2, ([f, ...lists]) =>
     list(rows('filter-map', lists).map((row) => call(f, row)).filter((v) => v !== false)),
   );
   def('filter', 2, 2, ([f, l]) => list(items('filter', l).filter((x) => call(f, [x]) !== false)));
@@ -1064,12 +1065,12 @@ function installVectors(def, call) {
     xs.fill(x, s, t);
     return UNSPECIFIED;
   });
-  def('vector-map', 2, Infinity, ([f, ...vs]) => {
+  def('vector-map', 2, 2, ([f, ...vs]) => {
     const columns = vs.map((v) => vec('vector-map', v));
     const n = Math.min(...columns.map((c) => c.length));
     return Array.from({ length: n }, (_, i) => call(f, columns.map((c) => c[i])));
   });
-  def('vector-for-each', 2, Infinity, ([f, ...vs]) => {
+  def('vector-for-each', 2, 2, ([f, ...vs]) => {
     const columns = vs.map((v) => vec('vector-for-each', v));
     const n = Math.min(...columns.map((c) => c.length));
     for (let i = 0; i < n; i += 1) call(f, columns.map((c) => c[i]));

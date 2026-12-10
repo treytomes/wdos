@@ -202,7 +202,7 @@ function atomText(value, written) {
   if (value instanceof InputPort) return '#<input-port>';
   if (value instanceof OutputPort) return '#<output-port>';
   if (value === EOF) return '#<eof>';
-  if (value === UNSPECIFIED) return '';
+  if (value === UNSPECIFIED) return '#<unspecified>';
   if (value === undefined) return '#<undefined>';
   return `#<${typeof value}>`;
 }

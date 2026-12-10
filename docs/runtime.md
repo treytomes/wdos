@@ -298,9 +298,57 @@ Scripts and the files a session wrote travel as they do now (ABI 9's
 
 ## Where the runtime's code comes from
 
-The runtime is Lisp: bignum arithmetic, string widening, hash tables, the
-printer, `read`, the condition protocol and the REPL are compiled with
-everything else. What Lisp cannot say is reached through intrinsics, such as
-`%struct-ref`, `%i31?` and `%array-length`. The compiler expands each one to
-its instruction, and only the runtime's own sources may use them. So the
-hand-written WebAssembly is the compiler's encoder and nothing else.
+The runtime is Lisp: `lib/compiler/runtime.lisp`, compiled into every module
+ahead of the program. Bignum arithmetic, string widening, hash tables, the
+printer, `read`, the condition protocol and the REPL are to be written there
+too.
+
+What Lisp cannot express is reached through intrinsics, such as `%car`,
+`%fx+`, `%string-ref` and `%raise`:
+- The compiler expands each one inline to a few instructions.
+- An intrinsic assumes its arguments' types, so the runtime checks them first
+  and raises cog-lisp's error in cog-lisp's words.
+- Only the runtime's own source uses intrinsics.
+
+Besides the encoder, the only WebAssembly the compiler writes directly is a
+handful of support functions, the same in every module:
+- building a rest list;
+- `apply`'s spreading of a list into the four parameters and the vector;
+- the not-applicable and unbound-variable errors;
+- the fixnum-overflow error;
+- staging bytes for `write` and flushing them.
+
+## What the first slice compiles
+
+`compile-program` turns a list of top-level forms into one module that runs
+them in order. Its three passes are written in `lib/compiler/compile.lisp`:
+- **expand:** the derived forms become a few core forms.
+- **resolve:** variables become records, and each lambda learns what it
+  captures.
+- **generate:** the tree becomes WebAssembly instructions.
+
+As built so far:
+
+- Constants (quoted data, strings, symbols, characters) and procedures that
+  capture nothing are module globals, made once by constant expressions.
+- A global variable's cell is a module global as well. E7 changes where cells
+  come from, to the shared table, and nothing else.
+- `((lambda (x ...) body) arg ...)`, and so `let`, binds locals without
+  making a closure.
+- A variable that is both captured and assigned is boxed.
+- Output is staged in the first 4,096 bytes of linear memory and leaves
+  through syscall 1, `write`.
+
+Not yet compiled:
+- bignums (an overflow says so);
+- ratios and floats in arithmetic;
+- wide strings;
+- macros;
+- the condition protocol beyond `error`;
+- string interning across modules.
+
+`tests/compiler/programs/` lists what does work. Each program there is
+compiled, run, and compared with the reference evaluator.
+
+cog-lisp runs the same compiler and writes the same bytes: a program compiled
+by both is byte for byte the same module.

@@ -19,22 +19,28 @@
 
 ;;; ------------------------------------------------------------- byte trees
 
+;; A tree may also hold a vector of bytes already flattened: a sized block
+;; (a function body, a section) is flattened once, when its size is needed,
+;; and its parent then counts it with vector-length instead of walking it
+;; again. That keeps the whole module to about one walk.
+
 (define (wasm-size tree)
   (cond ((null? tree) 0)
         ((pair? tree) (+ (wasm-size (car tree)) (wasm-size (cdr tree))))
+        ((vector? tree) (vector-length tree))
         (else 1)))
+
+(define (%wasm-collect tree acc)
+  ;; The tree's bytes, last first, onto acc.
+  (cond ((null? tree) acc)
+        ((pair? tree) (%wasm-collect (cdr tree) (%wasm-collect (car tree) acc)))
+        ((vector? tree) (append (reverse (vector->list tree)) acc))
+        ((and (exact-integer? tree) (<= 0 tree 255)) (cons tree acc))
+        (else (error "wasm-bytes: not a byte:" tree))))
 
 (define (wasm-bytes tree)
   ;; The tree's leaves, in order, as a vector of integers 0..255.
-  (let ((out (make-vector (wasm-size tree) 0)))
-    (let fill ((tree tree) (at 0))
-      (cond ((null? tree) at)
-            ((pair? tree) (fill (cdr tree) (fill (car tree) at)))
-            (else
-             (if (and (exact-integer? tree) (<= 0 tree 255))
-                 (begin (vector-set! out at tree) (+ at 1))
-                 (error "wasm-bytes: not a byte:" tree)))))
-    out))
+  (list->vector (reverse (%wasm-collect tree '()))))
 
 ;;; ---------------------------------------------------------------- numbers
 
@@ -136,8 +142,10 @@
   (list (wasm-uleb (length items)) items))
 
 (define (%wasm-sized tree)
-  ;; A tree preceded by its size, as sections and function bodies are.
-  (list (wasm-uleb (wasm-size tree)) tree))
+  ;; A tree preceded by its size, as sections and function bodies are. The
+  ;; tree is flattened here, once.
+  (let ((bytes (wasm-bytes tree)))
+    (list (wasm-uleb (vector-length bytes)) bytes)))
 
 ;;; ------------------------------------------------------------------ types
 
@@ -383,10 +391,18 @@
              ((labels) (cons (wasm-vec (map wasm-uleb arg)) rest))
              (else (error "wasm: unknown immediate kind:" (car kinds))))))))
 
+;; A module repeats the same few hundred instructions thousands of times, so
+;; each one's bytes are kept, by its contents (hash tables compare keys with
+;; equal? in both dialects).
+(define %wasm-encoded (make-hash-table))
+
 (define (wasm-instr instr)
-  (let ((entry (hash-table-ref/default %wasm-opcodes (car instr) #f)))
-    (if (not entry) (error "wasm: unknown instruction:" (car instr)))
-    (list (car entry) (%wasm-immediates (cdr entry) (cdr instr) instr))))
+  (or (hash-table-ref/default %wasm-encoded instr #f)
+      (let ((entry (hash-table-ref/default %wasm-opcodes (car instr) #f)))
+        (if (not entry) (error "wasm: unknown instruction:" (car instr)))
+        (let ((bytes (wasm-bytes (list (car entry) (%wasm-immediates (cdr entry) (cdr instr) instr)))))
+          (hash-table-set! %wasm-encoded instr bytes)
+          bytes))))
 
 (define (wasm-code instrs) (map wasm-instr instrs))
 

@@ -9,14 +9,15 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createCog, evaluate } from '../src/cog/index.js';
 import { FEATURES, MODULES, missingLine, probe, stackDepth } from '../src/wasm/probe.js';
 import { runSuiteInWorker, suites } from './cog-suites.mjs';
-import { check, group, report } from './paces-fixtures.mjs';
+import { compile, compiler, reference, runCompiled } from './cog-compile.mjs';
+import { check, group, report, skip } from './paces-fixtures.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -174,5 +175,48 @@ await check('a module the encoder wrote runs: a million tail calls, then a rethr
   const exn = new WebAssembly.Instance(new WebAssembly.Module(encode(interp, LISP_MODULES.exn)));
   assert.equal(/** @type {Function} */ (exn.exports.run)(), 7);
 });
+
+group('compiler');
+
+/**
+ * The programs in tests/compiler/programs/*.lisp: in each file, after the
+ * header paragraph, a program starts at a `;;; name` line.
+ *
+ * @returns {{ name: string, gap: string | null, source: string }[]} them, file by file
+ */
+function programs() {
+  const dir = join(ROOT, 'tests/compiler/programs');
+  /** @type {{ name: string, gap: string | null, source: string }[]} */
+  const found = [];
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.lisp')).sort()) {
+    const text = readFileSync(join(dir, file), 'utf8');
+    const body = text.slice(text.indexOf('\n\n') + 2);
+    const prefix = file.slice(0, -'.lisp'.length);
+    /** @type {{ name: string, gap: string | null, source: string } | null} */
+    let current = null;
+    for (const line of body.split('\n')) {
+      const head = /^;;; (.*?)(?: \[gap: (.*)\])?$/u.exec(line);
+      if (head !== null) {
+        current = { name: `${prefix}: ${head[1] ?? ''}`, gap: head[2] ?? null, source: '' };
+        found.push(current);
+      } else if (current !== null) {
+        current.source += `${line}\n`;
+      }
+    }
+  }
+  return found;
+}
+
+const lisp = compiler();
+for (const program of programs()) {
+  if (program.gap !== null) {
+    skip(program.name, program.gap);
+    continue;
+  }
+  await check(program.name, () => {
+    const compiled = runCompiled(compile(lisp, program.source));
+    assert.equal(compiled.output, reference(program.source));
+  });
+}
 
 report();

@@ -29,3 +29,5 @@ so either can run them. They use no Smalltalk and no `%` hook.
 | File | What it is |
 | --- | --- |
 | `compiler/wasm.lisp` | the WebAssembly binary writer, the compiler's back end (TODO.md, E5): LEB128, IEEE floats from exact arithmetic, UTF-8 names, GC types and recursive groups, every instruction the runtime uses, and the module's sections in order. Its suite is `tests/compiler/wasm-encoder.lisp` |
+| `compiler/compile.lisp` | the compiler: expansion, resolution and code generation in docs/runtime.md's representation. `compile-program` takes top-level forms and answers a module's bytes |
+| `compiler/runtime.lisp` | the procedures a compiled program starts with, compiled into every module; the only source that uses the compiler's `%` intrinsics |

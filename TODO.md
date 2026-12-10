@@ -1023,10 +1023,35 @@ it.
       Smalltalk; the expander, sharing `syntax-rules.lisp` with E2, plus
       `define-macro` and the derived forms; the analysis: free variables, boxes
       for variables captured and assigned, tail positions, and known calls.
+      **In part:** `lib/compiler/compile.lisp` expands `quote`,
+      `quasiquote`, `define`, `lambda`, `if`, `begin`, `set!` (with
+      setters for `car`, `cdr`, `vector-ref` and `string-ref`), `let` (named
+      too), `let*`, `letrec`, `letrec*`, `and`, `or`, `when`, `unless`,
+      `cond` (with `=>`), `case` and `do`, and turns internal definitions into
+      `letrec*`. The analysis finds free variables, boxes, and tail positions.
+      The reader, macros and known calls are still to do; the reference
+      evaluator's reader reads for now.
 - [ ] **Code and runtime.** Code in E4's representation. The runtime (bignum
       arithmetic, string widening, hash tables, the printer, `read`) is Lisp
       compiled with everything else, and the compiler inlines a small set of
       fast paths: fixnum arithmetic, `car` and `cdr` with their type checks.
+      **In part:** every value is in docs/runtime.md's representation, and
+      every call uses its calling convention: arity checked by the callee,
+      `return_call_ref` in tail position, closures over an environment
+      array.
+      - `lib/compiler/runtime.lisp` gives pairs, lists, fixnum arithmetic,
+        byte strings, characters, symbols, vectors, `apply`, `error`,
+        `display`, `write` and `newline`, in cog-lisp's words.
+      - `tools/cog-compile.mjs` compiles and runs a program.
+      - `tools/paces-wasm.mjs` compares each program in
+        `tests/compiler/programs/` with the reference evaluator: 51 match,
+        and 2 are skipped as known gaps (bignums).
+      - Each program takes about 0.15 s to compile, in the reference
+        evaluator.
+      - cog-lisp runs the same compiler and writes the same bytes.
+
+      Still to do: bignums, ratios and floats, wide strings, string
+      interning, hash tables, `read`, and the inlined fast paths.
 - [ ] **Conditions.** A handler stack in a global; `raise` calls the handlers
       where it stands; `guard` and `restart-case` are `try_table` blocks on a
       tag carrying the target and its payload; `dynamic-wind` catches
@@ -1036,7 +1061,8 @@ it.
       `error: stack overflow` and keep the session. Document the depth in
       `docs/runtime.md`.
 - [ ] Paces: each vendored suite compiled and run, its output compared with the
-      reference evaluator's, suite by suite as the compiler reaches it (the
+      reference evaluator's (the million-step loops in every tail shape are in
+      `tests/compiler/programs/core.lisp` already), suite by suite as the compiler reaches it (the
       pattern of `tools/paces-lisp-compile.mjs`); a million-step loop in each
       tail shape (self, mutual, through `apply`, through a closure); and a
       loop that conses far past what the bump heap held, now collected.
