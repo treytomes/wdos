@@ -69,9 +69,11 @@
  * - Procedure values: a `lambda` anywhere is a block naming its function, its
  *   arity and its name, with the values it copies from the body around it. The
  *   module's dispatch reads that block, counts the arguments and calls the
- *   function, so a value can be held in a name, returned and passed on. A copied
- *   value is a copy, so a `set!` of it on either side is refused rather than
- *   miscompiled. `apply` and `procedure?` work on a value, and `map`, `filter`,
+ *   function, so a value can be held in a name, returned and passed on. A local a
+ *   lambda body mentions lives in a cell, so the closure gets the cell's address
+ *   and both sides read one value: a `set!` inside the closure and one outside it
+ *   is one change, as the evaluator's shared binding is. `apply` and `procedure?`
+ *   work on a value, and `map`, `filter`,
  *   `for-each`, `remove`, `find`, `any`, `every`, `sort` and `fold` take one
  *   where they took a name, a `lambda` or a primitive. A primitive is a value
  *   too: it names a wrapper the dispatch calls with the count it was given, so
@@ -87,9 +89,9 @@
  *   refused as one.
  *
  * What it refuses, with the form's name in the error: `define` inside a body,
- * `set!` of a top-level procedure, `set!` of a local a closure copied, a primitive
- * outside the table used as a value and a nested `quasiquote`. A refusal is a
- * refusal, not a wrong answer: the compiler says which form it cannot take yet.
+ * `set!` of a top-level procedure, a primitive outside the table used as a value
+ * and a nested `quasiquote`. A refusal is a refusal, not a wrong answer: the
+ * compiler says which form it cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
  * NaN payloads that arithmetic never makes, so `#f` is not `0` and `(if 0 1 2)`
@@ -429,11 +431,11 @@ class Func {
   guards = [];
 
   /**
-   * The names a closure made here has copied, so no `set!` can change one after
-   * a closure holds the value it had.
-   * @type {Set<string>}
+   * The locals that live in a cell: the address of the value, which a closure may
+   * hold as well, so a `set!` on either side changes the one binding.
+   * @type {Set<number>}
    */
-  frozen = new Set();
+  cells = new Set();
 
   /**
    * @param {number} params how many parameters the signature has
@@ -825,8 +827,8 @@ let extrasBase = 0;
 
 /**
  * The functions a value names that the program did not define, in the order the
- * module holds them. A closure's parameters are the values it copied, and a
- * primitive's wrapper takes the count the dispatch was given.
+ * module holds them. A closure's parameters are the values it copies and the
+ * cells it shares, and a primitive's wrapper takes the count the dispatch gave.
  * @type {{ func: Func, params: number[] }[]}
  */
 let extras = [];
@@ -3538,6 +3540,73 @@ function emitExpr(func, value) {
 }
 
 /**
+ * Whether a binding of this name lives in a cell: a lambda body mentions the name,
+ * so the value may be shared with a closure, and a `set!` on either side must be
+ * one change.
+ *
+ * @param {string} name the name
+ * @returns {boolean} true when the binding is a cell
+ */
+function isCellName(name) {
+  return cellNames.has(name);
+}
+
+/**
+ * Make a cell holding the value in `value` and answer the local that holds its
+ * address.
+ *
+ * @param {Func} func the body being built
+ * @param {number} value the local the value is in
+ * @returns {number} the local that holds the cell's address
+ */
+function emitCell(func, value) {
+  const cell = func.temp(I32);
+  func.i32(8);
+  func.call(helperIndex('alloc'));
+  func.set(cell);
+  func.get(cell);
+  func.get(value);
+  func.op(OP.f64_store);
+  func.code.push(0, 0);
+  func.cells.add(cell);
+  return cell;
+}
+
+/**
+ * Push a local's value, through its cell when it lives in one.
+ *
+ * @param {Func} func the body being built
+ * @param {number} local the local
+ * @returns {void}
+ */
+function emitReadLocal(func, local) {
+  func.get(local);
+  if (!func.cells.has(local)) return;
+  func.op(OP.f64_load);
+  func.code.push(0, 0);
+}
+
+/**
+ * Put the value in `value` into `local`, through its cell when it lives in one.
+ *
+ * @param {Func} func the body being built
+ * @param {number} local the local
+ * @param {number} value the local the value is in
+ * @returns {void}
+ */
+function emitStoreLocal(func, local, value) {
+  if (func.cells.has(local)) {
+    func.get(local);
+    func.get(value);
+    func.op(OP.f64_store);
+    func.code.push(0, 0);
+    return;
+  }
+  func.get(value);
+  func.set(local);
+}
+
+/**
  * A name used as a value: a local, a parameter, or a top-level definition, which
  * every reference calls.
  *
@@ -3550,7 +3619,7 @@ function emitName(func, symbol) {
   if (func.loop(symbol)) refuse(`the loop ${symbol} used as a value`);
   const local = func.local(symbol);
   if (local !== undefined) {
-    func.get(local);
+    emitReadLocal(func, local);
     return;
   }
   const definition = definitions.get(symbol);
@@ -3593,7 +3662,8 @@ function emitName(func, symbol) {
  * @param {number} min the fewest arguments it takes
  * @param {number} max the most it takes, or `Infinity` for any
  * @param {string} name the name a failure reports
- * @param {number[]} captured the locals to copy, in order
+ * @param {{ local: number, cell: boolean }[]} captured the locals to copy, in
+ *   order, and whether each is a cell to share rather than a value to copy
  * @returns {void}
  */
 function emitProcedureValue(func, kind, code, min, max, name, captured) {
@@ -3617,10 +3687,15 @@ function emitProcedureValue(func, kind, code, min, max, name, captured) {
   func.i32(kind);
   func.op(OP.i32_store);
   func.code.push(0, 12);
-  captured.forEach((local, index) => {
+  captured.forEach(({ local, cell }, index) => {
     func.get(block);
     func.get(local);
-    func.op(OP.f64_store);
+    if (cell) {
+      // A cell is shared, so the closure gets its address, not a copy.
+      func.op(OP.i32_store);
+    } else {
+      func.op(OP.f64_store);
+    }
     func.code.push(0, 24 + 8 * index);
   });
   func.get(block);
@@ -3651,8 +3726,9 @@ function emitProcedureCheck(func, local) {
 /**
  * `(lambda (p...) body...)` where the evaluator makes a closure: the body is a
  * function of its own, its parameters first and the values it copies from the
- * enclosing body behind them. A copied name is refused a `set!` on either side,
- * because the evaluator shares one binding and a copy cannot.
+ * enclosing body behind them. A name a lambda body mentions lives in a cell in
+ * the body that binds it, and the closure copies the cell's address, so a `set!`
+ * on either side changes the one value the evaluator shares.
  *
  * @param {Func} func the body being built
  * @param {LispValue[]} args the form after `lambda`
@@ -3669,33 +3745,38 @@ function emitLambdaValue(func, args) {
   const captured = [...found]
     .filter((name) => !params.includes(name) && func.local(name) !== undefined)
     .sort();
-  for (const name of captured) {
-    if (setsTheName(body, name)) refuse(`set! of the local ${name}, which a lambda copies`);
-    func.frozen.add(name);
-  }
   const inner = new Func(1 + params.length);
   const scope = inner.scopes[0];
-  params.forEach((param, index) => scope?.set(param, index + 1));
+  params.forEach((param, index) => {
+    scope?.set(param, index + 1);
+    // A parameter a deeper lambda mentions lives in a cell of its own, made fresh
+    // for each call, so the closure and this body share it.
+    if (!isCellName(param)) return;
+    const cell = emitCell(inner, index + 1);
+    scope?.set(param, cell);
+  });
+  /** @type {{ local: number, cell: boolean }[]} */
+  const copied = [];
   captured.forEach((name, index) => {
-    const local = inner.temp();
+    const outer = func.local(name);
+    if (outer === undefined) throw new LispError(`compile: the local ${name} went missing`);
+    const cell = func.cells.has(outer);
+    const local = inner.temp(cell ? I32 : F64);
     inner.get(0);
     inner.i32(24 + 8 * index);
     inner.op(OP.i32_add);
-    inner.op(OP.f64_load);
+    inner.op(cell ? OP.i32_load : OP.f64_load);
     inner.code.push(0, 0);
     inner.set(local);
+    if (cell) inner.cells.add(local);
     scope?.set(name, local);
+    copied.push({ local: outer, cell });
   });
   extras.push({ func: inner, params: [I32, ...params.map(() => F64)] });
   const index = extrasBase + extras.length - 1;
   procedures.push({ index, min: params.length, max: params.length, kind: PROCEDURE_PLAIN });
   emitBody(inner, body);
-  const locals = captured.map((name) => {
-    const local = func.local(name);
-    if (local === undefined) throw new LispError(`compile: the local ${name} went missing`);
-    return local;
-  });
-  emitProcedureValue(func, PROCEDURE_PLAIN, index, params.length, params.length, 'lambda', locals);
+  emitProcedureValue(func, PROCEDURE_PLAIN, index, params.length, params.length, 'lambda', copied);
 }
 
 /**
@@ -3965,14 +4046,24 @@ function collectNames(form, out) {
  * @param {string} name the name
  * @returns {boolean} true when one of them sets it
  */
-function setsTheName(forms, name) {
-  for (const form of forms) {
-    if (!Array.isArray(form)) continue;
-    if (headName(form) === 'set!' && form[1] instanceof LSymbol && form[1].name === name) return true;
-    if (headName(form) === 'quote') continue;
-    if (setsTheName(form.slice(1), name) || setsTheName(form.slice(0, 1), name)) return true;
+/**
+ * Add every name a lambda body mentions, at any depth, to `out`.
+ *
+ * A binding of one of these names may be shared with a closure, so it lives in a
+ * cell. The set is generous on purpose: a binding boxed where nothing shares it
+ * costs one allocation and reads the same value, so the compiler never has to
+ * prove a name reaches a closure.
+ *
+ * @param {LispValue} form the form to walk
+ * @param {Set<string>} out the names
+ * @returns {void}
+ */
+function collectLambdaNames(form, out) {
+  if (!Array.isArray(form)) return;
+  if (headName(form) === 'lambda') {
+    for (const statement of form.slice(2)) collectNames(statement, out);
   }
-  return false;
+  for (const item of form) collectLambdaNames(item, out);
 }
 
 /**
@@ -4155,8 +4246,7 @@ function emitLoopJump(func, name, loop, args) {
   temps.forEach((temp, index) => {
     const param = loop.params[index];
     if (param === undefined) return;
-    func.get(temp);
-    func.set(param);
+    emitStoreLocal(func, param, temp);
   });
   func.branch(loop.label);
 }
@@ -4256,16 +4346,26 @@ function emitLet(func, args) {
     return;
   }
   const pairs = bindingsOf(target, 'let');
-  /** @type {{ symbol: string, local: number }[]} */
+  /** @type {{ symbol: string, local: number, value: number }[]} */
   const fresh = [];
   for (const pair of pairs) {
     emitExpr(func, pair.init);
-    fresh.push({ symbol: pair.name, local: func.temp() });
+    const value = func.temp();
+    fresh.push({ symbol: pair.name, local: func.temp(), value });
   }
   // The values sit on the stack in binding order, so they come off in reverse.
   for (let index = fresh.length - 1; index >= 0; index -= 1) {
     const binding = fresh[index];
-    if (binding) func.set(binding.local);
+    if (binding) func.set(binding.value);
+  }
+  for (const binding of fresh) {
+    if (isCellName(binding.symbol)) {
+      // A lambda body may mention this name, so it lives in a cell both sides read.
+      binding.local = emitCell(func, binding.value);
+    } else {
+      func.get(binding.value);
+      func.set(binding.local);
+    }
   }
   func.open();
   for (const binding of fresh) func.scopes[func.scopes.length - 1]?.set(binding.symbol, binding.local);
@@ -4286,8 +4386,13 @@ function emitLetStar(func, args) {
   func.open();
   for (const pair of pairs) {
     emitExpr(func, pair.init);
-    const local = func.temp();
-    func.set(local);
+    const value = func.temp();
+    func.set(value);
+    const local = isCellName(pair.name) ? emitCell(func, value) : func.temp();
+    if (!func.cells.has(local)) {
+      func.get(value);
+      func.set(local);
+    }
     func.scopes[func.scopes.length - 1]?.set(pair.name, local);
   }
   emitBody(func, args.slice(1));
@@ -4309,16 +4414,24 @@ function emitLetStar(func, args) {
  */
 function emitNamedLet(func, name, bindings, body) {
   const pairs = bindingsOf(bindings, 'let');
-  /** @type {{ name: string, local: number }[]} */
+  /** @type {{ name: string, local: number, value: number }[]} */
   const params = [];
   for (const pair of pairs) {
     emitExpr(func, pair.init);
-    params.push({ name: pair.name, local: func.temp() });
+    params.push({ name: pair.name, local: func.temp(), value: func.temp() });
   }
   // The values sit on the stack in binding order, so they come off in reverse.
   for (let index = params.length - 1; index >= 0; index -= 1) {
     const param = params[index];
-    if (param) func.set(param.local);
+    if (param) func.set(param.value);
+  }
+  for (const param of params) {
+    if (isCellName(param.name)) {
+      param.local = emitCell(func, param.value);
+    } else {
+      func.get(param.value);
+      func.set(param.local);
+    }
   }
 
   func.open();
@@ -4375,16 +4488,24 @@ function emitDo(func, args) {
     return { name: key.name, init: at(spec, 1), step: spec.length > 2 ? spec[2] : undefined };
   });
 
-  /** @type {{ name: string, local: number }[]} */
+  /** @type {{ name: string, local: number, value: number }[]} */
   const params = [];
   for (const pair of pairs) {
     emitExpr(func, pair.init);
-    params.push({ name: pair.name, local: func.temp() });
+    params.push({ name: pair.name, local: func.temp(), value: func.temp() });
   }
   // The values sit on the stack in binding order, so they come off in reverse.
   for (let index = params.length - 1; index >= 0; index -= 1) {
     const param = params[index];
-    if (param) func.set(param.local);
+    if (param) func.set(param.value);
+  }
+  for (const param of params) {
+    if (isCellName(param.name)) {
+      param.local = emitCell(func, param.value);
+    } else {
+      func.get(param.value);
+      func.set(param.local);
+    }
   }
 
   func.open();
@@ -4429,8 +4550,7 @@ function emitDo(func, args) {
   next.forEach((temp, index) => {
     const param = params[index];
     if (temp === undefined || param === undefined) return;
-    func.get(temp);
-    func.set(param.local);
+    emitStoreLocal(func, param.local, temp);
   });
   func.branch(again);
   func.closeLabel();
@@ -4622,9 +4742,10 @@ function emitSet(func, args) {
   if (!(target instanceof LSymbol)) throw new LispError(`compile: set!: bad name: ${repr(target)}`);
   const local = func.local(target.name);
   if (local !== undefined) {
-    if (func.frozen.has(target.name)) refuse(`set! of the local ${target.name}, which a lambda copied`);
     emitExpr(func, at(args, 1));
-    func.set(local);
+    const value = func.temp();
+    func.set(value);
+    emitStoreLocal(func, local, value);
     emitNewEmpty(func);
     return;
   }
@@ -7476,6 +7597,14 @@ const SYSCALL_INDEX = 0;
 let definitions = new Map();
 
 /**
+ * The names a lambda body mentions anywhere in the program: a binding of one may
+ * be shared with a closure, so it lives in a cell and both sides read one value.
+ *
+ * @type {Set<string>}
+ */
+let cellNames = new Set();
+
+/**
  * The parameter names of a `lambda` or a procedure definition.
  *
  * @param {LispValue} form the parameter list as written
@@ -7533,6 +7662,11 @@ function readDefinition(form) {
 export function compileProgram(source) {
   const forms = read(source);
   definitions = new Map();
+  // The names a lambda body mentions, worked out before a form is compiled: a
+  // binding of one lives in a cell, so a closure and the code that made it share
+  // the value a `set!` changes.
+  cellNames = new Set();
+  for (const form of forms) collectLambdaNames(form, cellNames);
   pool = new Map();
   poolBytes = [];
   poolSize = 0;
@@ -7595,7 +7729,12 @@ export function compileProgram(source) {
   for (const declaration of declared) {
     const func = new Func(declaration.params.length);
     const scope = func.scopes[0];
-    declaration.params.forEach((param, index) => scope?.set(param, index));
+    declaration.params.forEach((param, index) => {
+      scope?.set(param, index);
+      // A parameter a lambda mentions in its body lives in a cell of its own.
+      if (!isCellName(param)) return;
+      scope?.set(param, emitCell(func, index));
+    });
     procedures.push({
       index: declared.length,
       min: declaration.params.length,

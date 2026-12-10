@@ -1122,6 +1122,35 @@ for (const source of [
   await agree(source);
 }
 
+group('lisp compile / shared locals');
+
+// A name a lambda body mentions lives in a cell, so a `set!` inside the closure and
+// one outside it change the one value the evaluator shares.
+for (const source of [
+  '(let ((n 1)) (let ((f (lambda () n))) (set! n 2) (f)))',
+  '(let ((n 1)) (let ((f (lambda () (set! n 2)))) (f) n))',
+  '(let ((n 1)) (let ((f (lambda () (set! n (+ n 1))))) (f) (f) n))',
+  '(let ((n 1)) (let ((f (lambda () n))) (set! n (+ n 1)) (set! n (+ n 1)) (f)))',
+  '(let ((n 1)) (let ((f (lambda () n)) (g (lambda () (set! n 5)))) (g) (f)))',
+  '(let ((n 1)) (let ((f (lambda () n))) (let ((g (lambda () (set! n 3)))) (g)) (f)))',
+  '(let ((n 5)) (let ((f (lambda () (set! n 7)))) (f) (f) n))',
+  '(let ((a 1) (b 2)) (let ((f (lambda () (set! a (+ a b)) a))) (f) (f)))',
+  '(let ((n 1)) (let ((f (lambda () (let ((m 10)) (set! n (+ n m)) n)))) (f)))',
+  '(let* ((n 1) (f (lambda () n))) (set! n 2) (f))',
+  '(let ((n 1)) (let loop ((i 0)) (if (< i 3) (begin (set! n (+ n 1)) (loop (+ i 1))) n)))',
+  '(let ((n 1)) (do ((i 0 (+ i 1))) ((= i 3) n) (set! n (+ n 1))))',
+  '(map (let ((k 0)) (lambda (x) (set! k (+ k 1)) (+ x k))) (list 10 20 30))',
+  '(let ((seen (list))) (let ((f (lambda (x) (set! seen (cons x seen)) seen))) (f 1) (f 2)))',
+  '(define (counter) (let ((n 0)) (lambda () (set! n (+ n 1)) n))) (define a (counter)) (a) (a) (a)',
+  '(define (make n) (lambda (d) (set! n (+ n d)) n)) (define bump (make 10)) (bump 5) (bump 5)',
+  '(define (make n) (lambda (d) (set! n (+ n d)) n)) (define bump (make 10)) (let ((a (bump 5)) (b (bump 5))) (list a b))',
+  '(let ((n 1)) (let ((f (lambda (d) (set! n (+ n d)) n))) (let ((a (f 1)) (b (f 2))) (list a b))))',
+  '(let ((n 1)) (let ((f (lambda () (set! n (+ n 1)) n))) (f) (f) (f)))',
+  '(guard (e (#t (error-object-message e))) (let ((n 1)) (let ((f (lambda () (+ n "a")))) (set! n 2) (f))))',
+]) {
+  await agree(source);
+}
+
 group('lisp compile / long argument lists');
 
 // A call through a value carries any count, so a long list goes through `apply`
@@ -1259,11 +1288,6 @@ const REFUSALS = [
   { source: '(string-join)', expected: 'string-join: expected one or two arguments' },
   { source: '(number->string)', expected: 'number->string: expected one argument' },
   { source: '(string->number)', expected: 'string->number: expected one argument' },
-  { source: '(let ((n 1)) (let ((f (lambda () n))) (set! n 2) (f)))', expected: 'set! of the local n, which a lambda copied' },
-  {
-    source: '(let ((n 1)) (let ((f (lambda () (set! n 2)))) (f)))',
-    expected: 'set! of the local n, which a lambda copies',
-  },
   { source: '(procedure? echo)', expected: 'the primitive echo used as a value' },
   { source: '(apply echo (list 1))', expected: 'the primitive echo used as a value' },
 ];

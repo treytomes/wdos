@@ -808,8 +808,11 @@ arguments, the dispatch hands it to the function, and a primitive that takes any
 count folds it one item at a time, so `(lambda (a b c d e) …)` is a value,
 `(apply + (list 1 2 3 4 5))` is 15 and a list of fifty items goes through `apply`
 as easily as a list of two — the pace sends fifty to `+`, `*`, `list` and
-`string-append` and a lambda of nine parameters through the same path. It
-compares 1427 programs with the evaluator, output included, and checks 60
+`string-append` and a lambda of nine parameters through the same path. A local a
+lambda body mentions lives in a cell, so the closure copies the cell's address
+and a `set!` on either side changes one value: `(let ((n 1)) (let ((f (lambda ()
+n))) (set! n 2) (f)))` is 2, and a closure can keep a count between calls. It
+compares 1447 programs with the evaluator, output included, and checks 58
 refusals. A printed procedure reads as the evaluator prints it, `#<procedure
 sq>` or `#<primitive car>`, because the host reads the block its value names.
 

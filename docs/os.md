@@ -648,12 +648,16 @@ dispatch reads that block, checks the count the call gave — `lambda: expected 
 arguments, got 2` — and calls the function, so a procedure can be held in a
 name, returned, passed to another procedure and called: `(let ((f (lambda (x) (*
 x 2)))) (f 21))` is 42 and `((lambda (x) x) 5)` is 5. `procedure?` tests one, and
-`apply` calls one with the items of a list. A copied value cannot be shared the
-way the evaluator shares a binding, so `set!` of a name a closure copied is
-refused rather than miscompiled. A primitive is a value as well: it names a
+`apply` calls one with the items of a list. A local a lambda body mentions lives
+in a cell — a small block that holds the value — so the closure copies the cell's
+address, not the value, and a `set!` on either side changes the one value the
+evaluator shares: `(let ((n 1)) (let ((f (lambda () n))) (set! n 2) (f)))` is 2
+and so is `(let ((n 1)) (let ((f (lambda () (set! n 2)))) (f) n))`. A closure can
+keep a count between calls: `(define (counter) (let ((n 0)) (lambda () (set! n (+ n
+1)) n)))` answers 1, 2 and 3 for three calls. A primitive is a value as well: it names a
 wrapper the dispatch calls with the count it was given, so `(apply + (list 1
 2))` is 3 and `(map car (list (list 1)))` is `(1)`. The table of primitives a value may name
-holds 73 of them, each with the smallest and the largest count it takes: the
+holds 76 of them, each with the smallest and the largest count it takes: the
 numbers and comparisons, the list primitives including `member`, `map`,
 `for-each`, `filter`, `remove`, `delete`, `fold`, `sort`, `find`, `any` and
 `every`, the strings including `string-ref`, `string-upcase`, `string-downcase`,
@@ -680,9 +684,8 @@ sq>` and `#<primitive car>` — because the host reads the block a procedure val
 names, not a number it cannot see.
 
 A form the compiler cannot take is refused with its own name rather than
-miscompiled: `define` inside a body, `set!` of a top-level procedure, `set!` of a
-local a closure copied, a primitive outside the table used as a value and a
-nested `quasiquote`. The list,
+miscompiled: `define` inside a body, `set!` of a top-level procedure, a primitive
+outside the table used as a value and a nested `quasiquote`. The list,
 string and numeric primitives check what they
 take, as the
 evaluator does, and name the value they cannot use: `(+ 1 #t)` reads
