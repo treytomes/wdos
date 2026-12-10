@@ -1037,8 +1037,9 @@ it.
       - A form that does not compile raises `LispCompileError` when it runs.
       - The analysis finds free variables, boxes, and tail positions.
       - `tests/compiler/programs/macros.lisp` has 19 programs.
-      - The reader and known calls are still to do. The reference evaluator's
-        reader reads for now.
+      - Known calls are still to do. The compiler's own reading is its host's
+        `read`; the runtime has its own `read` (below) for the compiled
+        compiler of E6 to use.
 - [ ] **Code and runtime.** Code in E4's representation. The runtime (bignum
       arithmetic, string widening, hash tables, the printer, `read`) is Lisp
       compiled with everything else, and the compiler inlines a small set of
@@ -1047,20 +1048,22 @@ it.
       every call uses its calling convention: arity checked by the callee,
       `return_call_ref` in tail position, closures over an environment
       array.
-      - `lib/compiler/runtime.lisp` gives pairs, lists, fixnum arithmetic,
-        byte strings, characters, symbols, vectors, `apply`, the condition
-        protocol (below), and output to the console or a string port, in
-        cog-lisp's words.
+      - `lib/compiler/runtime.lisp` gives the reference evaluator's
+        procedures on pairs and lists, fixnums, strings (widened past
+        byte characters, literals immutable), characters, symbols (interned),
+        vectors and hash tables; `apply`; the condition protocol (below);
+        output to the console or a string port; input from a string port,
+        with `read` and `string->number`; and the printer, cycles included.
+        All in cog-lisp's words.
       - `tools/cog-compile.mjs` compiles and runs a program.
       - `tools/paces-wasm.mjs` compares each program in
-        `tests/compiler/programs/` with the reference evaluator: 77 match,
+        `tests/compiler/programs/` with the reference evaluator: 110 match,
         and 2 are skipped as known gaps (bignums).
-      - Each program takes about 0.15 s to compile, in the reference
-        evaluator.
       - cog-lisp runs the same compiler and writes the same bytes.
 
-      Still to do: bignums, ratios and floats, wide strings, string
-      interning, hash tables, `read`, and the inlined fast paths.
+      Still to do: bignums, ratios and floats; files; the documentation
+      procedures; character classes past Latin-1, Greek and Cyrillic; and
+      the inlined fast paths.
 - [x] **Conditions.** A handler stack in a global; `raise` calls the handlers
       where it stands; `guard` and `restart-case` are `try_table` blocks on a
       tag carrying the target and its payload; `dynamic-wind` catches
@@ -1078,7 +1081,7 @@ it.
         60-character cut in messages need them.
       - `tests/compiler/programs/conditions.lisp` has 26 programs, all
         matching the reference evaluator.
-      - `handler-case`, `handler-bind` and `ignore-errors` wait for macros.
+      - `handler-case`, `handler-bind` and `ignore-errors` are still to do.
 - [ ] **Stack depth.** The Wasm stack is the engine's. Measure how deep non-tail
       recursion goes, and have the host report a stack overflow trap as
       `error: stack overflow` and keep the session. Document the depth in
@@ -1124,9 +1127,33 @@ it.
 
 ### E7. The compiled runtime runs the prompt
 
-- [ ] The REPL is Lisp, compiled. A line is read, compiled into a module that
-      imports the runtime's types, functions and global table, instantiated and
-      run; definitions live in the global table, so the next line sees them.
+Two things come first, because every line needs them: the runtime as a module
+of its own that line modules link against, and a compiler in the page. The
+first waits on nothing, and E6's compiled compiler links the same way, so it
+is built first, with the reference evaluator running `lib/compiler/` in its
+place until E6 gives the seed.
+
+- [ ] **Separate compilation.** The runtime compiles to a module of its own
+      that exports the shared `globals` table of cells, the fixed constants
+      (`#f`, `#t`, `()`, unspecified, unbound, eof), its memory and output
+      position, the exception tags, and an `intern` procedure. A line compiles
+      to a module that imports them: its cells come from the table by index,
+      and its symbols are interned at its start, so they are `eq?` to the
+      runtime's. The compiler keeps what a session has defined, macros
+      included, from one line to the next. A pace runs a session of lines in
+      which definitions, macros, conditions, restarts and output cross from
+      line to line, and compares it with the reference evaluator.
+- [ ] **The REPL is Lisp, compiled.** A line is read, compiled into a module,
+      linked through `link_module` and run inside the `abort` restart; its
+      value is printed in the reference evaluator's form, and an error prints
+      `error: …` and the restarts, as E3's prompt does. Until E6, the host
+      runs the compiler for the runtime's `link_module`.
+- [ ] **The compiler in the page.** E6's seed, linked against the runtime, so
+      the runtime compiles its own lines. `eval` of any datum then compiles
+      and links it (28 suite checks wait on this).
+- [ ] **Interrupts and traps,** as docs/runtime.md's Conditions says: a step
+      budget that throws `$interrupt`, and a trap that resets the runtime and
+      keeps the session.
 - [ ] `/etc/init.lisp` and `/bin` are compiled at boot.
 - [ ] The file primitives and devices go over the same syscalls, through the
       linear-memory staging area.
