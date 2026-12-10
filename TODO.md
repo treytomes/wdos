@@ -1133,7 +1133,7 @@ first waits on nothing, and E6's compiled compiler links the same way, so it
 is built first, with the reference evaluator running `lib/compiler/` in its
 place until E6 gives the seed.
 
-- [ ] **Separate compilation.** The runtime compiles to a module of its own
+- [x] **Separate compilation.** The runtime compiles to a module of its own
       that exports the shared `globals` table of cells, the fixed constants
       (`#f`, `#t`, `()`, unspecified, unbound, eof), its memory and output
       position, the exception tags, and an `intern` procedure. A line compiles
@@ -1143,6 +1143,10 @@ place until E6 gives the seed.
       included, from one line to the next. A pace runs a session of lines in
       which definitions, macros, conditions, restarts and output cross from
       line to line, and compares it with the reference evaluator.
+      **Done:** `compile-runtime` and `compile-line`, linked by
+      `startSession` in `tools/cog-compile.mjs` (docs/runtime.md, "As built
+      so far"). `tests/compiler/sessions/basics.lisp` has 10 sessions, all
+      matching the reference evaluator, and cog-lisp writes the same bytes.
 - [ ] **The REPL is Lisp, compiled.** A line is read, compiled into a module,
       linked through `link_module` and run inside the `abort` restart; its
       value is printed in the reference evaluator's form, and an error prints

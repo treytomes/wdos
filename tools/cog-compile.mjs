@@ -81,6 +81,88 @@ export function runCompiled(bytes) {
 }
 
 /**
+ * Compile the runtime alone, starting a session in the compiler: the lines
+ * {@link compileLine} compiles after it link against this module.
+ *
+ * @param {Interpreter} interp an interpreter from {@link compiler}
+ * @returns {Uint8Array<ArrayBuffer>} the runtime's module
+ */
+export function compileRuntime(interp) {
+  const outcome = evaluate(interp, '(compile-runtime "lib/compiler/runtime.lisp")');
+  if (outcome.error !== null) throw new Error(outcome.error);
+  return Uint8Array.from(/** @type {unknown[]} */ (outcome.value), (byte) => Number(byte));
+}
+
+/**
+ * Compile one line of the session {@link compileRuntime} started.
+ *
+ * @param {Interpreter} interp the same interpreter
+ * @param {string} source the line
+ * @returns {Uint8Array<ArrayBuffer>} the line's module
+ */
+export function compileLine(interp, source) {
+  interp.defineGlobal(sym('%source'), new MString(source));
+  const outcome = evaluate(interp, '(compile-line %source)');
+  if (outcome.error !== null) throw new Error(outcome.error);
+  return Uint8Array.from(/** @type {unknown[]} */ (outcome.value), (byte) => Number(byte));
+}
+
+/**
+ * Instantiate a runtime module and run its start, for lines to link against.
+ *
+ * @param {Uint8Array<ArrayBuffer>} bytes the runtime's module
+ * @returns {{ link: (line: Uint8Array<ArrayBuffer>) => number, output: () => string }}
+ *   link instantiates a line's module and runs it, answering what its `run`
+ *   answered; output is everything printed so far
+ */
+export function startSession(bytes) {
+  let output = '';
+  /** @type {WebAssembly.Memory | null} */
+  let memory = null;
+  const decoder = new TextDecoder();
+  const syscall = (/** @type {number} */ number, /** @type {number} */ address, /** @type {number} */ length) => {
+    if (number !== 1) throw new RangeError(`syscall ${number} is not offered to compiled programs here`);
+    output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length));
+    return length;
+  };
+  const runtime = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { syscall } });
+  memory = /** @type {WebAssembly.Memory} */ (runtime.exports.memory);
+  const status = /** @type {() => number} */ (runtime.exports.run)();
+  if (status !== 0) throw new Error(`the runtime's start answered ${status}: ${output}`);
+  const rt = runtime.exports;
+  return {
+    link(line) {
+      const instance = new WebAssembly.Instance(new WebAssembly.Module(line), { env: { syscall }, rt });
+      return /** @type {() => number} */ (instance.exports.run)();
+    },
+    output: () => output,
+  };
+}
+
+/**
+ * What the reference evaluator prints for a session of lines, each evaluated
+ * as the prompt evaluates it: its output, then `error: …` when it fails, after
+ * which the next line goes on.
+ *
+ * @param {string[]} lines the lines
+ * @returns {string} the output
+ */
+export function referenceSession(lines) {
+  const chunks = /** @type {string[]} */ ([]);
+  const interp = createCog({
+    write: (text) => chunks.push(text),
+    readFile: (path) => readFileSync(join(ROOT, path), 'utf8'),
+    fileExists: () => true,
+    libRoot: 'lib',
+  });
+  for (const line of lines) {
+    const outcome = evaluate(interp, line);
+    if (outcome.error !== null) chunks.push(`error: ${outcome.error}\n`);
+  }
+  return chunks.join('');
+}
+
+/**
  * What the reference evaluator prints for the same program, run as a file is:
  * its output, then `error: …` when a form fails, which ends the run.
  *

@@ -100,7 +100,30 @@
 (define %cell-globals '())   ; symbol -> global index of its cell
 (define %declared '())       ; function indices ref.func names
 
+;; What kind of module is being written (docs/runtime.md, "A line's module"):
+;;   whole    the runtime and a program together, as one module
+;;   runtime  the runtime alone, which puts its cells in a table it exports
+;;   line     one line of a session, linked against the runtime's module
+;; A line's globals are mutable and filled in by its prologue: its cells
+;; from the runtime's table, its symbols interned by the runtime, so that
+;; they are the runtime's own objects.
+(define %mode 'whole)
+(define %prologue '())       ; line mode: code that fills the globals, newest first
+(define %new-cells 0)        ; line mode: the cells this line adds to the table
+
+;; What a session keeps from one line to the next.
+(define %session-cells '())  ; symbol -> index of its cell in the table
+(define %session-size 0)     ; the table's length
+
 (define (%reset!)
+  (set! %prologue '())
+  (set! %new-cells 0)
+  (if (not (eq? %mode 'line))
+      (begin (set! %session-cells '())
+             (set! %session-size 0)
+             (set! %macros '())
+             (set! %libraries '())
+             (set! %runtime-defined '())))
   (set! %functions '())
   (set! %next-function %first-lambda-function)
   (set! %globals '())
@@ -109,15 +132,15 @@
   (set! %cell-globals '())
   (set! %declared '())
   (set! %env '())
-  (set! %macros '())
   (set! %in-eval #f)
   (set! %in-program #f)
-  (set! %libraries '())
-  (set! %runtime-defined '())
   (set! %program-globals '())
-  (for-each (lambda (k) (%add-global 'eqref #f (list (list 'i32.const k) '(struct.new 13))))
-            '(0 1 2 3 4 5))
-  (%add-global 'i32 #t '((i32.const 0)))
+  (if (eq? %mode 'line)
+      (set! %next-global 7)          ; the fixed globals are the runtime's, imported
+      (begin
+        (for-each (lambda (k) (%add-global 'eqref #f (list (list 'i32.const k) '(struct.new 13))))
+                  '(0 1 2 3 4 5))
+        (%add-global 'i32 #t '((i32.const 0)))))
   (%add-global 'eqref #t (list (list 'global.get %g-nil))))
 
 (define (%flatten tree)
@@ -132,7 +155,12 @@
 
 (define (%add-global type mutable? init)
   (let ((index %next-global))
-    (set! %globals (cons (list type mutable? (%flatten init)) %globals))
+    (if (eq? %mode 'line)
+        (let ((type (if (and (pair? type) (eq? (car type) 'ref)) (list 'ref 'null (cadr type)) type)))
+          (set! %globals (cons (list type #t (list (if (pair? type) (list 'ref.null (caddr type)) '(ref.null eq))))
+                               %globals))
+          (set! %prologue (cons (list init (list 'global.set index)) %prologue)))
+        (set! %globals (cons (list type mutable? (%flatten init)) %globals)))
     (set! %next-global (+ index 1))
     index))
 
@@ -168,18 +196,45 @@
 
 (define (%symbol-global s)
   (or (%lookup-global s %symbol-globals)
-      (let ((g (%add-global 'eqref #f (list (%string-expr (symbol->string s) #t) '(struct.new 10)))))
+      (let ((g (%add-global 'eqref #f
+                            (if (eq? %mode 'line)
+                                ;; The runtime's symbol of that name.
+                                (%call-runtime 'string->symbol (list (%string-expr (symbol->string s) #t)))
+                                (list (%string-expr (symbol->string s) #t) '(struct.new 10))))))
         (set! %symbol-globals (cons (cons s g) %symbol-globals))
         g)))
 
 (define (%cell-global s)
-  (or (%lookup-global s %cell-globals)
-      (let* ((name (%symbol-global s))
-             (g (%add-global '(ref 6) #f
-                             (list (list 'global.get %g-unbound) (list 'global.get name)
-                                   '(struct.new 6)))))
-        (set! %cell-globals (cons (cons s g) %cell-globals))
-        g)))
+  (cond ((%lookup-global s %cell-globals))
+        ((eq? %mode 'line)
+         (let ((g (%line-cell s)))
+           (set! %cell-globals (cons (cons s g) %cell-globals))
+           g))
+        (else (%module-cell s))))
+
+(define (%line-cell s)
+  ;; A line's global for s's cell: the session's, from the table, or a new
+  ;; one, put in the table at the end.
+  (let ((index (%lookup-global s %session-cells)))
+    (if index
+        (%add-global '(ref 6) #f (list (list 'i32.const index) '(table.get 0) '(ref.cast 6)))
+        (let ((name (%symbol-global s)) (index %session-size))
+          (set! %session-size (+ index 1))
+          (set! %session-cells (cons (cons s index) %session-cells))
+          (set! %new-cells (+ %new-cells 1))
+          (%add-global '(ref 6) #f
+                       (list (list 'i32.const index)
+                             (list 'global.get %g-unbound) (list 'global.get name) '(struct.new 6)
+                             '(table.set 0)
+                             (list 'i32.const index) '(table.get 0) '(ref.cast 6)))))))
+
+(define (%module-cell s)
+  (let* ((name (%symbol-global s))
+         (g (%add-global '(ref 6) #f
+                         (list (list 'global.get %g-unbound) (list 'global.get name)
+                               '(struct.new 6)))))
+    (set! %cell-globals (cons (cons s g) %cell-globals))
+    g))
 
 (define (%const-expr d)
   ;; Instructions, valid in a constant expression, that make the datum.
@@ -517,7 +572,8 @@
   ;; runtime's own.
   (let ((copies (let loop ((names %program-globals) (out '()))
                   (cond ((null? names) out)
-                        ((memq (car names) %runtime-defined)
+                        ;; In a session, only where no line has made the cell yet.
+                        ((and (memq (car names) %runtime-defined) (not (assq (car names) %session-cells)))
                          (loop (cdr names)
                                (cons (list '%define (car names) (list '%ref (%private-name (car names)))) out)))
                         (else (loop (cdr names) out))))))
@@ -1508,15 +1564,39 @@
     (for-each (lambda (f) (vector-set! table (car f) f)) %functions)
     (let ((functions (cdr (vector->list table))))   ; function 0 is the import
       (for-each (lambda (f) (if (not f) (error "compile: a function was never written"))) functions)
-      (list (cons 'type %runtime-types)
-            (list 'import (list "env" "syscall" (list 'func 17)))
-            (cons 'func (map cadr functions))
-            (list 'memory '(1))
-            (list 'tag 16 16 16)
-            (cons 'global (reverse %globals))
-            (list 'export (list "run" 'func run-index) (list "memory" 'memory 0))
-            (list 'elem (cons 'declare (reverse %declared)))
-            (cons 'code (map (lambda (f) (list (caddr f) (cadddr f))) functions))))))
+      (if (eq? %mode 'line)
+          ;; A line takes the runtime's table, memory, fixed globals and tags.
+          (list (cons 'type %runtime-types)
+                (cons 'import (append (list (list "env" "syscall" (list 'func 17))
+                                            (list "rt" "globals" '(table eqref 0))
+                                            (list "rt" "memory" '(memory 1)))
+                                      (map (lambda (k) (list "rt" (%shared-name "g" k) '(global eqref)))
+                                           '(0 1 2 3 4 5))
+                                      (list (list "rt" "g6" '(global i32 #t)))
+                                      (map (lambda (k) (list "rt" (%shared-name "tag" k) '(tag 16))) '(0 1 2))))
+                (cons 'func (map cadr functions))
+                (cons 'global (reverse %globals))
+                (list 'export (list "run" 'func run-index))
+                (list 'elem (cons 'declare (reverse %declared)))
+                (cons 'code (map (lambda (f) (list (caddr f) (cadddr f))) functions)))
+          (list (cons 'type %runtime-types)
+                (list 'import (list "env" "syscall" (list 'func 17)))
+                (cons 'func (map cadr functions))
+                (if (eq? %mode 'runtime) (list 'table '(eqref 0)) (list 'table))
+                (list 'memory '(1))
+                (list 'tag 16 16 16)
+                (cons 'global (reverse %globals))
+                (cons 'export
+                      (append (list (list "run" 'func run-index) (list "memory" 'memory 0))
+                              (if (eq? %mode 'runtime)
+                                  (append (list (list "globals" 'table 0))
+                                          (map (lambda (k) (list (%shared-name "g" k) 'global k)) '(0 1 2 3 4 5 6))
+                                          (map (lambda (k) (list (%shared-name "tag" k) 'tag k)) '(0 1 2)))
+                                  '())))
+                (list 'elem (cons 'declare (reverse %declared)))
+                (cons 'code (map (lambda (f) (list (caddr f) (cadddr f))) functions)))))))
+
+(define (%shared-name prefix k) (string-append prefix (number->string k)))
 
 (define (compile-program forms)
   ;; A module, as a vector of byte values, that runs the forms in order.
@@ -1548,17 +1628,54 @@
                      (list 'local.get payload) '(ref.cast i31) '(i31.get_s)))
          (run (%alloc-function)))
     (%emit-support!)
-    ;; The symbol table last, when every symbol has its global.
     (%add-function run 18 (reverse (vector-ref fn 2))
-                   (list (map (lambda (entry) (list 'global.get (cdr entry))) (reverse %symbol-globals))
-                         (list 'array.new_fixed 0 (length %symbol-globals))
-                         (list 'global.set %g-symbols)
-                         code))
+                   (if (eq? %mode 'line)
+                       ;; The table grows by the line's new cells, then the
+                       ;; prologue fills the globals in the order they were made.
+                       (list (if (> %new-cells 0)
+                                 (list '(ref.null eq) (list 'i32.const %new-cells) '(table.grow 0) '(drop))
+                                 '())
+                             (reverse %prologue)
+                             code)
+                       ;; The symbol table last, when every symbol has its global.
+                       (list (map (lambda (entry) (list 'global.get (cdr entry))) (reverse %symbol-globals))
+                             (list 'array.new_fixed 0 (length %symbol-globals))
+                             (list 'global.set %g-symbols)
+                             (if (eq? %mode 'runtime) (%place-cells) '())
+                             code)))
     (wasm-module-bytes (%module-sections run))))
+
+(define (%place-cells)
+  ;; The runtime's start: every cell into the table, in the order they were
+  ;; made, which the session remembers for its lines.
+  (let ((cells (reverse %cell-globals)))
+    (set! %session-cells '())
+    (set! %session-size 0)
+    (list '(ref.null eq) (list 'i32.const (length cells)) '(table.grow 0) '(drop)
+          (map (lambda (entry)
+                 (let ((index %session-size))
+                   (set! %session-cells (cons (cons (car entry) index) %session-cells))
+                   (set! %session-size (+ index 1))
+                   (list (list 'i32.const index) (list 'global.get (cdr entry)) '(table.set 0))))
+               cells))))
+
+(define (compile-runtime runtime-path)
+  ;; The runtime alone, as the module a session's lines link against. It
+  ;; starts a session: the lines compiled after it are its.
+  (set! %mode 'runtime)
+  (compile-program (call-with-input-file runtime-path %read-all)))
+
+(define (compile-line source . dir)
+  ;; One line of the session compile-runtime started, as a module that links
+  ;; against the runtime's and against the lines before it.
+  (set! %mode 'line)
+  (set! %source-dir (if (pair? dir) (car dir) ""))
+  (compile-program (cons '(%program) (%read-all (open-input-string source)))))
 
 (define (compile-files runtime-path source . dir)
   ;; The runtime's forms, then the source text's, as one module. dir is the
   ;; folder the source is in, ending in /, for its loads.
+  (set! %mode 'whole)
   (set! %source-dir (if (pair? dir) (car dir) ""))
   (compile-program
    (append (call-with-input-file runtime-path %read-all)

@@ -198,6 +198,46 @@ compiles them asynchronously at boot.
 `compile` and `run` at the prompt use the same path, only with the bytes
 written to a file instead of linked.
 
+### As built so far
+
+Separate compilation works, with the reference evaluator running the compiler
+in the host until E6 gives the page a compiled one (`compile-runtime` and
+`compile-line` in `lib/compiler/compile.lisp`; `startSession` in
+`tools/cog-compile.mjs`).
+
+- **The runtime's module** is the runtime alone. Its start puts every cell it
+  made into the `globals` table, in the order the compiler made them, and the
+  compiler's session remembers each cell's index. It exports the table, its
+  memory, the fixed globals 0 to 6 (`g0` … `g6`: the constants and the output
+  position) and the three exception tags (`tag0` … `tag2`).
+- **A line's module** imports all of those as `rt.*`, so its index spaces
+  start where a whole program's do and the same code serves both. Its own
+  globals are mutable and start null. A prologue at the top of its `run`
+  fills them in the order the compiler made them:
+  - a cell the session has is read from the table by its index;
+  - a new cell is made, and stored at the next index, after the table has
+    grown by the line's count of new cells;
+  - a symbol is the runtime's: `string->symbol` interns its name, so a
+    quoted symbol on one line is `eq?` to the same symbol read or made on
+    another;
+  - a constant is built after the symbols it holds.
+- A line carries its own copies of the support functions, so a line module is
+  about 1.2 to 2 KB, and compiles in about 4 ms in the reference evaluator.
+  The runtime's module is about 230 KB and compiles in about half a second.
+- **What a session keeps** between lines, in the compiler: the cells' indexes,
+  the global macros, the libraries and the names the runtime defines. A line
+  that refers to one of the runtime's names before any line has made that
+  cell copies the runtime's value into a new public cell, as a whole
+  program's start does.
+- Each line's `run` catches what its forms leave uncaught, prints
+  `error: …`, and answers 1, and the next line goes on. The value is not
+  printed yet: that is the REPL's job, and `adopt` comes with it.
+
+`tests/compiler/sessions/` holds sessions, one prompt line per source line,
+each run linked line by line and compared with the reference evaluator
+evaluating the same lines. cog-lisp writes the same runtime and line modules,
+byte for byte.
+
 ## Conditions
 
 The protocol is cog-lisp's, and the reference evaluator implements it in

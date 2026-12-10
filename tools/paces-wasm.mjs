@@ -16,7 +16,9 @@ import { fileURLToPath } from 'node:url';
 import { createCog, evaluate } from '../src/cog/index.js';
 import { FEATURES, MODULES, missingLine, probe, stackDepth } from '../src/wasm/probe.js';
 import { runSuiteInWorker, suites } from './cog-suites.mjs';
-import { compile, compiler, reference, runCompiled } from './cog-compile.mjs';
+import {
+  compile, compileLine, compileRuntime, compiler, reference, referenceSession, runCompiled, startSession,
+} from './cog-compile.mjs';
 import { check, group, report, skip } from './paces-fixtures.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -184,8 +186,8 @@ group('compiler');
  *
  * @returns {{ name: string, gap: string | null, source: string }[]} them, file by file
  */
-function programs() {
-  const dir = join(ROOT, 'tests/compiler/programs');
+function programs(folder = 'tests/compiler/programs') {
+  const dir = join(ROOT, folder);
   /** @type {{ name: string, gap: string | null, source: string }[]} */
   const found = [];
   for (const file of readdirSync(dir).filter((f) => f.endsWith('.lisp')).sort()) {
@@ -216,6 +218,19 @@ for (const program of programs()) {
   await check(program.name, () => {
     const compiled = runCompiled(compile(lisp, program.source));
     assert.equal(compiled.output, reference(program.source));
+  });
+}
+
+group('compiler / sessions');
+
+// Each session links its lines against a runtime module of its own, and the
+// reference evaluator evaluates the same lines one by one.
+for (const session of programs('tests/compiler/sessions')) {
+  await check(session.name, () => {
+    const lines = session.source.split('\n').filter((line) => line.trim() !== '' && !line.startsWith(';'));
+    const linked = startSession(compileRuntime(lisp));
+    for (const line of lines) linked.link(compileLine(lisp, line));
+    assert.equal(linked.output(), referenceSession(lines));
   });
 }
 
