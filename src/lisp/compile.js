@@ -94,18 +94,24 @@
  *   `(define (f) 1) (set! f (lambda () 2)) (f)` is 2. A primitive is a value
  *   too: it names a wrapper the dispatch calls with the count it was given, so
  *   `(apply + (list 1 2))` is 3 and `(map car (list (list 1)))` is `(1)`. The
- *   table below names 76 primitives, each with the smallest and the largest count
+ *   table below names 81 primitives, each with the smallest and the largest count
  *   it takes — the numbers, the comparisons, the list, string and character
- *   primitives, the ones that take a procedure, `procedure?` and `apply` — and the
- *   pace holds every name and count in it to the evaluator's own declaration. A
- *   call through a value carries any number of arguments: they travel in a vector
- *   the call fills, a function reads the ones it takes, and a primitive that takes
+ *   primitives, the ones that take a procedure, `procedure?`, `apply`, the four
+ *   output primitives and `error` — and the pace holds every name and count in it
+ *   to the evaluator's own declaration. `display`, `echo`, `write` and `newline`
+ *   are values the same way, so `(map echo (list 1 2))` prints both and answers
+ *   `(#t #t)`, and an `error` value joins its arguments' display text with a
+ *   space, as the evaluator's join does, so `(apply error (list "a" 2))` reports
+ *   `a 2`. A call through a value carries any number of arguments: they travel in
+ *   a vector the call fills, a function reads the ones it takes, and a primitive that takes
  *   any count folds them one at a time, so `(lambda (a b c d e) …)` is a value and
  *   `(apply + (list 1 2 3 4 5))` is 15. A primitive the table does not name is
- *   refused as one.
+ *   refused as one. `error-object-message` is the one name left out: the
+ *   compiler's guard binds the message text itself and has no error object, so a
+ *   value form could not tell one from any other string.
  *
- * What it refuses, with the form's name in the error: a primitive outside the
- * table used as a value, and a badly aimed form like `(set! 1 2)`. A refusal is a
+ * What it refuses, with the form's name in the error: `error-object-message` used
+ * as a value, and a badly aimed form like `(set! 1 2)`. A refusal is a
  * refusal, not a wrong answer: the
  * compiler says which form it cannot take yet.
  *
@@ -947,6 +953,11 @@ export const PRIMITIVE_VALUES = new Map([
   ['substring', { min: 2, max: 3 }],
   ['string-split', { min: 1, max: 2 }],
   ['string-join', { min: 1, max: 2 }],
+  ['display', { min: 1, max: 1 }],
+  ['echo', { min: 1, max: 1 }],
+  ['write', { min: 1, max: 1 }],
+  ['newline', { min: 0, max: 0 }],
+  ['error', { min: 1, max: Infinity }],
 ]);
 
 /** The index of the function that calls a procedure value. @type {number} */
@@ -4103,8 +4114,14 @@ function emitPrimitiveValue(func, name) {
       return list;
     };
     if (known.max === Infinity) {
-      // A primitive that takes any count folds its arguments, so it has no bound.
-      emitVariadicWrapper(wrapper, name, known.min);
+      if (name === 'error') {
+        // An error's message is its arguments' display text, joined with spaces,
+        // so the wrapper builds that text and fails with it.
+        emitErrorValue(wrapper);
+      } else {
+        // A primitive that takes any count folds its arguments, so it has no bound.
+        emitVariadicWrapper(wrapper, name, known.min);
+      }
     } else {
       // One arm for each count it takes, from the smallest to the largest.
       const arms = Array.from(
@@ -4142,6 +4159,70 @@ function emitPrimitiveValue(func, name) {
     primitiveValues.set(name, entry);
   }
   emitProcedureValue(func, entry.kind, entry.index, entry.min, entry.max, name, []);
+}
+
+/**
+ * The body of a wrapper for `error` used as a value: the message is the display
+ * text of each argument with a space between two, as the evaluator joins them,
+ * so `(apply error (list "a" 2))` reports `a 2`. The wrapper records the
+ * failure and answers the empty list, and a caller's check carries it to the
+ * nearest guard.
+ *
+ * @param {Func} wrapper the wrapper being built
+ * @returns {void}
+ */
+function emitErrorValue(wrapper) {
+  const index = wrapper.temp(I32);
+  const text = wrapper.temp(I32);
+  const item = wrapper.temp();
+  // The message so far, untagged while the pieces join.
+  wrapper.i32(literalAddress(''));
+  wrapper.set(text);
+  wrapper.i32(0);
+  wrapper.set(index);
+  emitLoop(wrapper, ({ stop, next: again }) => {
+    wrapper.get(index);
+    wrapper.get(0);
+    wrapper.op(OP.i32_ge_u);
+    stop();
+    wrapper.get(1);
+    wrapper.get(index);
+    wrapper.i32(3);
+    wrapper.op(OP.i32_shl);
+    wrapper.op(OP.i32_add);
+    wrapper.op(OP.f64_load);
+    wrapper.code.push(0, 0);
+    wrapper.set(item);
+    wrapper.get(index);
+    wrapper.op(OP.i32_eqz);
+    wrapper.op(OP.if);
+    wrapper.code.push(EMPTY_BLOCK);
+    // The first argument's text is the whole message so far.
+    emitValueText(wrapper, item, 0);
+    wrapper.set(text);
+    wrapper.op(OP.else);
+    // A space and the next text, as a join puts them.
+    wrapper.get(text);
+    wrapper.i32(literalAddress(' '));
+    wrapper.call(helperIndex('stringConcat'));
+    emitValueText(wrapper, item, 0);
+    wrapper.call(helperIndex('stringConcat'));
+    wrapper.set(text);
+    wrapper.op(OP.end);
+    wrapper.get(index);
+    wrapper.i32(1);
+    wrapper.op(OP.i32_add);
+    wrapper.set(index);
+    again();
+  });
+  wrapper.get(text);
+  tagPointer(wrapper, STRING_TAG);
+  wrapper.op(OP.global_set);
+  wrapper.code.push(FAILURE_VALUE_GLOBAL);
+  wrapper.i32(1);
+  wrapper.op(OP.global_set);
+  wrapper.code.push(FAILURE_GLOBAL);
+  wrapper.bits(EMPTY_BITS);
 }
 
 /**

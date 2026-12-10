@@ -1417,6 +1417,46 @@ await check('a failure with no guard answers the empty list', () => {
   assert.deepEqual(runCompiled('(substring "hello" 0 6)').value, []);
 });
 
+group('lisp compile / output primitives as values');
+
+// The output primitives are values too, so a program holds one, passes it on
+// and calls it through the dispatch, and `error` joins its arguments' text the
+// way the evaluator joins them.
+for (const source of [
+  '(procedure? display)',
+  '(procedure? echo)',
+  '(procedure? write)',
+  '(procedure? newline)',
+  '(procedure? error)',
+  '(apply display (list 1))',
+  '(apply echo (list 2))',
+  '(apply write (list "a"))',
+  '(apply newline (list))',
+  '(let ((f display)) (f 3) 4)',
+  '(let ((f echo)) (f "x"))',
+  '(let ((f write)) (f (list 1 "a")))',
+  '(let ((f newline)) (f) 5)',
+  '(map echo (list 1 2))',
+  '(map display (list 1 2))',
+  '(define (shout x) (echo x)) (let ((f shout)) (f 7))',
+  '(define (loud x) (echo x)) (map loud (list 1 2))',
+  '(let ((f display)) (define g f) (g "z") 1)',
+  '(guard (e (#t (error-object-message e))) (apply error (list "a" "b")))',
+  '(guard (e (#t (error-object-message e))) (apply error (list 1 2)))',
+  '(guard (e (#t (error-object-message e))) (apply error (list (list 1 2) (quote sym))))',
+  '(guard (e (#t (error-object-message e))) (apply error (list "x" #\\a #t)))',
+  '(guard (e (#t (error-object-message e))) (apply error (list 1.5 -2)))',
+  '(guard (e (#t (error-object-message e))) (let ((f error)) (f "x")))',
+  '(guard (e (#t (error-object-message e))) (apply error (list)))',
+  '(guard (e (#t (error-object-message e))) (let ((f error)) (f 1 2 3 4)))',
+  '(guard (e (#t (error-object-message e))) (let ((f display)) (f)))',
+  '(guard (e (#t (error-object-message e))) (let ((f newline)) (f 1)))',
+  '(guard (e (#t (error-object-message e))) (let ((f write)) (f)))',
+  '(guard (e (#t (error-object-message e))) (map display (list 1)))',
+]) {
+  await agree(source);
+}
+
 group('lisp compile / refusals');
 
 /** A program the compiler must refuse, and the words it must refuse it with. */
@@ -1473,8 +1513,10 @@ const REFUSALS = [
   { source: '(string-join)', expected: 'string-join: expected one or two arguments' },
   { source: '(number->string)', expected: 'number->string: expected one argument' },
   { source: '(string->number)', expected: 'string->number: expected one argument' },
-  { source: '(procedure? echo)', expected: 'the primitive echo used as a value' },
-  { source: '(apply echo (list 1))', expected: 'the primitive echo used as a value' },
+  {
+    source: '(procedure? error-object-message)',
+    expected: 'the primitive error-object-message used as a value',
+  },
 ];
 
 for (const { source, expected } of REFUSALS) {

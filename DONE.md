@@ -795,9 +795,10 @@ body around it, so `((lambda (x) x) 5)`, a name holding one, `apply` and
 miscompiled, as is a definition of five or more arguments used as a value. A
 primitive is a value as well, through a wrapper the dispatch calls with the
 count it was given, so `(apply + (list 1 2))` and `(map car (list (list 1)))`
-work; a primitive the table does not name is refused as one. The table names 76
-of them, the numbers, lists, strings, characters and the ones that take a
-procedure included, each with the smallest and the largest count it takes, so
+work; a primitive the table does not name is refused as one. The table names 81
+of them, the numbers, lists, strings, characters, the output primitives and the
+ones that take a procedure included, each with the smallest and the largest
+count it takes, so
 `iota`, `substring`, `string-split` and `string-join` are values too. The pace
 holds each name and count in it against the evaluator's own declaration. A symbol
 is a value as well: `'a` and a symbol in a template are the block of the name
@@ -822,8 +823,12 @@ a body, and a procedure among those names is a procedure value in a slot. A
 top-level
 procedure a `set!` reaches lives in a slot that holds a procedure value, so the
 `set!` changes the procedure every call reaches, and a procedure value of an
-earlier definition names its own function. It
-compares 1582 programs with the evaluator, output included, and checks 54
+earlier definition names its own function. A primitive is a
+value too: `display`, `echo`, `write`, `newline` and `error` are as holdable as
+`car`, so `(map echo (list 1 2))` prints both and `(apply error (list "a" 2))`
+reports `a 2`, the display text of each argument joined by a space as the
+evaluator joins it. It
+compares 1647 programs with the evaluator, output included, and checks 53
 refusals. A printed procedure reads as the evaluator prints it, `#<procedure
 sq>` or `#<primitive car>`, because the host reads the block its value names.
 

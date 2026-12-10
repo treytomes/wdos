@@ -657,15 +657,22 @@ keep a count between calls: `(define (counter) (let ((n 0)) (lambda () (set! n (
 1)) n)))` answers 1, 2 and 3 for three calls. A primitive is a value as well: it names a
 wrapper the dispatch calls with the count it was given, so `(apply + (list 1
 2))` is 3 and `(map car (list (list 1)))` is `(1)`. The table of primitives a value may name
-holds 76 of them, each with the smallest and the largest count it takes: the
+holds 81 of them, each with the smallest and the largest count it takes: the
 numbers and comparisons, the list primitives including `member`, `map`,
 `for-each`, `filter`, `remove`, `delete`, `fold`, `sort`, `find`, `any` and
 `every`, the strings including `string-ref`, `string-upcase`, `string-downcase`,
 `string->number`, `string`, `iota`, `substring`, `string-split` and
-`string-join`, the characters, `procedure?` and `apply`. A count outside a
+`string-join`, the characters, `procedure?`, `apply`, the output primitives
+`display`, `echo`, `write` and `newline`, and `error`. A count outside a
 primitive's two fails as the evaluator fails it — `substring: expected 2..3
-arguments, got 1` — and any primitive the table does not name is refused as a
-value. The pace holds each name and count in that table against the arity the
+arguments, got 1` — and a primitive the table does not name is refused as a
+value. The output primitives print through a value the way they print where they
+stand, so `(map echo (list 1 2))` writes both lines and answers `(#t #t)`, and an
+`error` value joins the display text of its arguments with a space, as the
+evaluator joins them, so `(apply error (list "a" 2))` reports `a 2`. The one
+name left outside the table is `error-object-message`: a guard binds the message
+text itself and the module has no error object, so a value form could not tell
+one from any other string. The pace holds each name and count in that table against the arity the
 evaluator declares, so the two cannot drift apart. A count that does not fit fails as the
 evaluator fails it: `car: expected 1 arguments, got 0` and `=: expected 1..n
 arguments, got 0`. `apply`, `map`, `for-each`, `filter` and `remove` read
