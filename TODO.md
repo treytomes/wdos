@@ -1091,8 +1091,11 @@ it.
         handles a top-level `load` and a constant `eval` at compile time.
       - Each suite has a floor of passing checks, which a change may raise but
         not lower.
-      - So far 9 of the 13 suites run, passing 163 checks.
-      - The other 4 are refused for ratio constants and wide strings.
+      - So far 11 of the 13 suites run, passing 173 checks.
+      - The other 2 are refused for ratio constants.
+      - What fails most is missing runtime procedures: input ports and
+        `read`, `string-search`, hash tables, then string, character and
+        list procedures and optional arguments.
       Original plan, for the rest:
       reference evaluator's (the million-step loops in every tail shape are in
       `tests/compiler/programs/core.lisp` already), suite by suite as the compiler reaches it (the

@@ -356,6 +356,25 @@ As built so far:
   values in a message are cut at 60 characters as the reference evaluator
   cuts them.
 - Macros, hygienic as the reference evaluator's are. See "Macros" below.
+- Strings hold bytes until a character past 255 is stored, then wide
+  characters: the string's array is replaced by a wide copy. The console gets
+  UTF-8.
+- Cycles print with labels, `#0=(1 2 . #0#)`, as the reference evaluator
+  prints them, and `equal?` ends on them. The runtime has no identity hash
+  yet, so it finds cycles without sets, in two steps:
+  - one walk proves most values acyclic, with Brent's algorithm along each
+    `cdr` chain, so printing an acyclic value costs nothing more;
+  - only a value that walk cannot clear is walked again, tracking the path.
+  - `equal?` compares without remembering anything until it has visited a
+    million nodes, then starts again, assuming pairs equal as it compares
+    them, as the reference evaluator does.
+- The runtime's names are its own. Every global the runtime defines has a
+  private cell, which the runtime's code uses. A program that refers to one
+  of those names gets a cell of its own, set from the runtime's when the
+  program starts. So a program that redefines `car`, `display` or
+  `%equal?` changes its own, and the runtime's printer and error reports go
+  on as before, as the reference evaluator's built-ins do. The program
+  reaches the intrinsics only through the derived forms' own identifiers.
 - A form that does not compile is an error when it runs, a
   `LispCompileError`, as in the reference evaluator, where each form is
   compiled just before it runs. What came before it still runs.
@@ -368,7 +387,6 @@ As built so far:
 Not yet compiled:
 - bignums (an overflow says so);
 - ratios and floats in arithmetic;
-- wide strings;
 - `eval` of anything but a constant, which needs the compiler in the
   runtime (E7);
 - input ports and `read`;

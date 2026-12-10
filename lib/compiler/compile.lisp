@@ -109,6 +109,8 @@
   (set! %in-eval #f)
   (set! %in-program #f)
   (set! %libraries '())
+  (set! %runtime-defined '())
+  (set! %program-globals '())
   (for-each (lambda (k) (%add-global 'eqref #f (list (list 'i32.const k) '(struct.new 13))))
             '(0 1 2 3 4 5))
   (%add-global 'i32 #t '((i32.const 0))))
@@ -149,17 +151,13 @@
 (define (%fixnum? n)
   (and (exact-integer? n) (<= -1073741824 n 1073741823)))
 
-(define (%string-bytes s)
-  (map (lambda (c)
-         (let ((code (char->integer c)))
-           (if (> code 255) (error "compile: wide strings are not compiled yet:" s))
-           code))
-       (string->list s)))
-
 (define (%string-expr s)
-  (let ((bytes (%string-bytes s)))
-    (list (map (lambda (b) (list 'i32.const b)) bytes)
-          (list 'array.new_fixed 7 (length bytes))
+  ;; A string's characters are bytes (type 7) when every code fits in one,
+  ;; and wide (type 8) otherwise.
+  (let* ((codes (map char->integer (string->list s)))
+         (wide? (let loop ((cs codes)) (and (pair? cs) (or (> (car cs) 255) (loop (cdr cs)))))))
+    (list (map (lambda (c) (list 'i32.const c)) codes)
+          (list 'array.new_fixed (if wide? 8 7) (length codes))
           '(struct.new 9))))
 
 (define (%symbol-global s)
@@ -358,13 +356,15 @@
                  ((%special-of m)
                   (%compile-error (string-append (symbol->string (%id-symbol x))
                                                  ": a special form, used as a variable")))
-                 (else (list '%ref m)))))
+                 (else (list '%ref (%global-name m))))))
         ((pair? x)
          (let* ((head (car x))
                 (m (if (%identifier? head) (%meaning head %env) #f)))
            (cond ((%special-of m) => (lambda (entry) ((cdr entry) x)))
                  ((%macro-of m) => (lambda (macro) (%expand (%expand-macro macro x))))
-                 ((and (symbol? m) (assq m %intrinsics))
+                 ;; The program reaches intrinsics only through the derived
+                 ;; forms' identifiers, aliases: its own %car is its own.
+                 ((and (symbol? m) (or (not %in-program) (%alias? head)) (assq m %intrinsics))
                   => (lambda (entry)
                        (if (not (= (length (cdr x)) (cadr entry)))
                            (error "compile: wrong number of arguments to an intrinsic:" (%strip x)))
@@ -474,12 +474,48 @@
   (lambda (x)
     (let* ((d (%definition x)) (source (%named (car d) (cdr d))))
       (if (and %in-program (null? %env)) (%define-for-macros (%id-symbol (car d)) source))
-      (let ((form (list '%define (%id-symbol (car d)) (%expand source))))
+      (if (not %in-program) (set! %runtime-defined (cons (%id-symbol (car d)) %runtime-defined)))
+      (let ((form (list '%define (%global-name (%id-symbol (car d))) (%expand source))))
         (if %in-eval (append form '(global)) form)))))
 
 ;; Whether the forms being expanded are the program's, not the runtime's.
 (define %in-program #f)
-(%special '%program (lambda (x) (set! %in-program #t) '(%unspecified)))
+(%special '%program (lambda (x) (set! %in-program #t) '(%program-start)))
+
+;;; The runtime's names and the program's
+
+;; Every global the runtime defines is private to it: its code refers to its
+;; own cell, under the name %private-name gives. A program that refers to one
+;; of the runtime's names gets a cell of its own, set from the runtime's when
+;; the program starts. So a program that redefines car or display changes its
+;; own, and the runtime's error reports and printer go on using theirs, as
+;; the reference evaluator's built-ins do.
+(define %runtime-defined '())   ; the names the runtime defines
+(define %program-globals '())   ; the global names the program refers to
+
+(define (%private-name s)
+  (string->symbol (string-append "%runtime." (symbol->string s))))
+
+(define (%private? s) (%string-prefix? "%runtime." (symbol->string s)))
+
+(define (%global-name s)
+  ;; The cell a global name means where it is being expanded.
+  (cond ((%private? s) s)
+        (%in-program
+         (if (not (memq s %program-globals)) (set! %program-globals (cons s %program-globals)))
+         s)
+        (else (%private-name s))))
+
+(define (%program-start-forms)
+  ;; At the program's start: each runtime name it refers to, set from the
+  ;; runtime's own.
+  (let ((copies (let loop ((names %program-globals) (out '()))
+                  (cond ((null? names) out)
+                        ((memq (car names) %runtime-defined)
+                         (loop (cdr names)
+                               (cons (list '%define (car names) (list '%ref (%private-name (car names)))) out)))
+                        (else (loop (cdr names) out))))))
+    (if (null? copies) '(%unspecified) (cons '%begin copies))))
 
 ;; The names %define-for-macros has defined in the Lisp running the compiler.
 (define %host-defined '())
@@ -510,25 +546,18 @@
 
 (%special 'begin (lambda (x) (%expand-sequence (cdr x))))
 
-(define %place-setters
-  '((car . set-car!) (cdr . set-cdr!) (vector-ref . vector-set!) (string-ref . string-set!)))
-
 (%special 'set!
   (lambda (x)
     (let ((target (cadr x)))
       (cond ((%identifier? target)
              (let ((m (%meaning target %env)))
                (cond ((%var-meaning? m) (list '%set! (%var-meaning-symbol m) (%expand (caddr x))))
-                     ((symbol? m) (list '%set! m (%expand (caddr x))))
+                     ((symbol? m) (list '%set! (%global-name m) (%expand (caddr x))))
                      (else (error "compile: set!: cannot set a macro:" (%id-symbol target))))))
-            ((and (pair? target) (%identifier? (car target))
-                  (assq (%meaning (car target) %env) %place-setters))
-             ;; SRFI 17's generalized set!, through the global setter.
-             => (lambda (s)
-                  (cons '%call (cons (list '%ref (cdr s))
-                                     (map %expand (append (cdr target) (list (caddr x))))))))
             ((pair? target)
-             ;; Any other place is SRFI 17's: ((setter proc) arg ... value).
+             ;; A place is SRFI 17's: ((setter proc) arg ... value), with
+             ;; proc's value where the set! runs, so a redefined car's setter
+             ;; is the one used, as in the reference evaluator.
              (%expand (append (list (list (%k 'setter) (car target))) (cdr target) (list (caddr x)))))
             (else (%compile-error (string-append "set!: bad name: " (%clc-show target))))))))
 
@@ -649,7 +678,7 @@
         ((%keyword? (car x) 'quasiquote)
          (list (%k '%cons) (list (%k 'quote) 'quasiquote) (%quasi (cdr x) (+ depth 1))))
         ((and (pair? (car x)) (%keyword? (caar x) 'unquote-splicing) (= depth 0))
-         (list (%k '%append) (cadar x) (%quasi (cdr x) depth)))
+         (list (%k (%private-name '%append)) (cadar x) (%quasi (cdr x) depth)))
         (else (list (%k '%cons) (%quasi (car x) depth) (%quasi (cdr x) depth)))))
 
 (%special 'quasiquote (lambda (x) (%expand (%quasi (cadr x) 0))))
@@ -664,7 +693,7 @@
 
 (define (%runtime-call x)
   ;; x as a call of the global its head names.
-  (cons '%call (cons (list '%ref (%id-symbol (car x))) (map %expand (cdr x)))))
+  (cons '%call (cons (list '%ref (%global-name (%id-symbol (car x)))) (map %expand (cdr x)))))
 
 (define (%path-dir path)
   (let loop ((i (- (string-length path) 1)))
@@ -769,7 +798,7 @@
 
 (%special 'parameterize
   (lambda (x)
-    (%expand (list (%k '%parameterize)
+    (%expand (list (%k (%private-name '%parameterize))
                    (cons (%k 'list) (map car (cadr x)))
                    (cons (%k 'list) (map cadr (cadr x)))
                    (cons (%k 'lambda) (cons '() (cddr x)))))))
@@ -816,7 +845,7 @@
     (expand form)))
 
 (define (%failed-form message)
-  (list '%call (list '%ref '%compile-failed) (list '%const message)))
+  (list '%call (list '%ref (%private-name '%compile-failed)) (list '%const message)))
 
 (define (%guard-chooser clauses)
   ;; A guard's clauses as source, run where the condition was raised, that
@@ -840,13 +869,13 @@
 (%special 'guard
   ;; (guard (var clause ...) body ...)
   (lambda (x)
-    (%expand (list (%k '%guard) (cons (%k 'lambda) (cons '() (cddr x)))
+    (%expand (list (%k (%private-name '%guard)) (cons (%k 'lambda) (cons '() (cddr x)))
                    (list (%k 'lambda) (list (caadr x)) (%guard-chooser (cdadr x)))))))
 
 (%special 'restart-case
   ;; (restart-case form (name (param ...) body ...) ...)
   (lambda (x)
-    (%expand (list (%k '%restart-case) (list (%k 'lambda) '() (cadr x))
+    (%expand (list (%k (%private-name '%restart-case)) (list (%k 'lambda) '() (cadr x))
                    (cons (%k 'list)
                          (map (lambda (c)
                                 (list (%k '%cons) (list (%k 'quote) (%id-symbol (car c)))
@@ -1190,20 +1219,68 @@
   (lambda (a fn tail?)
     (list (car a) '(ref.cast 0) (%fx (cadr a)) (caddr a) '(array.set 0) %unspecified-code)))
 
-(define (%string-array code) (list code '(ref.cast 9) '(struct.get 9 0) '(ref.cast 7)))
+;; A string's characters are an array of bytes (type 7) or, once it holds a
+;; code past 255, of wide characters (type 8). The intrinsics work on either;
+;; the runtime widens a string before it stores a wide character in it.
+(define (%string-chars code) (list code '(ref.cast 9) '(struct.get 9 0)))
 (define (%char-code code) (list code '(ref.cast 11) '(struct.get 11 0)))
 
 (%intrinsic '%make-string 2
-  (lambda (a fn tail?) (list (%char-code (cadr a)) (%fx (car a)) '(array.new 7) '(struct.new 9))))
+  ;; Bytes, or wide characters when the fill needs them.
+  (lambda (a fn tail?)
+    (let ((c (%new-local fn 'i32)) (n (%new-local fn 'i32)))
+      (list (%char-code (cadr a)) (list 'local.set c) (%fx (car a)) (list 'local.set n)
+            (list 'local.get c) '(i32.const 255) '(i32.gt_u)
+            '(if arrayref)
+            (list 'local.get c) (list 'local.get n) '(array.new 8)
+            '(else)
+            (list 'local.get c) (list 'local.get n) '(array.new 7)
+            '(end)
+            '(struct.new 9)))))
 (%intrinsic '%string-length 1
-  (lambda (a fn tail?) (list (%string-array (car a)) '(array.len) '(ref.i31))))
+  (lambda (a fn tail?) (list (%string-chars (car a)) '(array.len) '(ref.i31))))
+(%intrinsic '%string-wide? 1
+  (lambda (a fn tail?) (%bool (list (%string-chars (car a)) '(ref.test 8)))))
 (%intrinsic '%string-ref 2
   (lambda (a fn tail?)
-    (list (%string-array (car a)) (%fx (cadr a)) '(array.get_u 7) '(struct.new 11))))
+    (let ((chars (%new-local fn 'arrayref)) (i (%new-local fn 'i32)))
+      (list (%string-chars (car a)) (list 'local.set chars) (%fx (cadr a)) (list 'local.set i)
+            (list 'local.get chars) '(ref.test 7)
+            '(if i32)
+            (list 'local.get chars) '(ref.cast 7) (list 'local.get i) '(array.get_u 7)
+            '(else)
+            (list 'local.get chars) '(ref.cast 8) (list 'local.get i) '(array.get 8)
+            '(end)
+            '(struct.new 11)))))
 (%intrinsic '%string-set! 3
+  ;; Into bytes, a code past 255 loses its high bits: the runtime widens first.
   (lambda (a fn tail?)
-    (list (%string-array (car a)) (%fx (cadr a)) (%char-code (caddr a)) '(array.set 7)
-          %unspecified-code)))
+    (let ((chars (%new-local fn 'arrayref)) (i (%new-local fn 'i32)) (c (%new-local fn 'i32)))
+      (list (%string-chars (car a)) (list 'local.set chars) (%fx (cadr a)) (list 'local.set i)
+            (%char-code (caddr a)) (list 'local.set c)
+            (list 'local.get chars) '(ref.test 7)
+            '(if)
+            (list 'local.get chars) '(ref.cast 7) (list 'local.get i) (list 'local.get c) '(array.set 7)
+            '(else)
+            (list 'local.get chars) '(ref.cast 8) (list 'local.get i) (list 'local.get c) '(array.set 8)
+            '(end)
+            %unspecified-code))))
+(%intrinsic '%string-widen! 1
+  ;; The string's bytes, copied into wide characters it then holds.
+  (lambda (a fn tail?)
+    (let ((s (%new-local fn 'eqref)) (bytes (%new-local fn '(ref null 7)))
+          (wide (%new-local fn '(ref null 8))) (i (%new-local fn 'i32)))
+      (list (car a) (list 'local.tee s) '(ref.cast 9) '(struct.get 9 0) '(ref.cast 7) (list 'local.tee bytes)
+            '(array.len) '(array.new_default 8) (list 'local.set wide)
+            '(block) '(loop)
+            (list 'local.get i) (list 'local.get bytes) '(array.len) '(i32.ge_u) '(br_if 1)
+            (list 'local.get wide) (list 'local.get i)
+            (list 'local.get bytes) (list 'local.get i) '(array.get_u 7) '(array.set 8)
+            (list 'local.get i) '(i32.const 1) '(i32.add) (list 'local.set i)
+            '(br 0)
+            '(end) '(end)
+            (list 'local.get s) '(ref.cast 9) (list 'local.get wide) '(struct.set 9 0)
+            %unspecified-code))))
 (%intrinsic '%char->integer 1 (lambda (a fn tail?) (list (%char-code (car a)) '(ref.i31))))
 (%intrinsic '%integer->char 1 (lambda (a fn tail?) (list (%fx (car a)) '(struct.new 11))))
 (%intrinsic '%symbol->string 1
@@ -1309,7 +1386,7 @@
   ;; A support function's call to a runtime procedure, through its cell, with
   ;; up to four arguments' code. There is no bound check: the runtime defines
   ;; every name the support functions call.
-  (let ((cell (%cell-global name)) (n (length args)))
+  (let ((cell (%cell-global (%private-name name))) (n (length args)))
     (list (list 'global.get cell) '(struct.get 6 0) '(ref.cast 2)
           (list 'i32.const n)
           args
@@ -1422,14 +1499,18 @@
   (%reset!)
   (let* ((top (%make-lambda 'top #f))
          (fn (vector 'run 0 '() #f top))
-         (resolved (map (lambda (form)
-                          ;; A resolved tree, or the core form of a failure.
-                          (let ((r (%expand-guarded form (lambda (form) (%resolve (%expand form) '() top)))))
-                            (if (eq? (car r) '%call) (%resolve r '() top) r)))
-                        (%splice-begins forms)))
+         ;; Every form is expanded before any is resolved, so the program's
+         ;; start knows which runtime names the program refers to.
+         (cores (map (lambda (form) (%expand-guarded form %expand)) (%splice-begins forms)))
+         (resolved (map (lambda (core)
+                          (let ((core (if (equal? core '(%program-start)) (%program-start-forms) core)))
+                            ;; A resolved tree, or the core form of a failure.
+                            (let ((r (%expand-guarded core (lambda (c) (%resolve c '() top)))))
+                              (if (eq? (car r) '%call) (%resolve r '() top) r))))
+                        cores))
          (body (map (lambda (r) (list (%gen r fn #f) '(drop))) resolved))
          (payload (%new-local fn 'eqref))
-         (report (%gen-global-call '%report-error (list (list (list 'local.get payload))) fn))
+         (report (%gen-global-call (%private-name '%report-error) (list (list (list 'local.get payload))) fn))
          ;; 0 when the forms finish; 1 after reporting a raise no handler
          ;; took; exit's status.
          (code (list '(block eqref) '(block eqref)

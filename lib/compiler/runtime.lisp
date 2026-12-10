@@ -325,19 +325,53 @@
         ((%char? a) (if (%char? b) (%eq? (%char->integer a) (%char->integer b)) #f))
         (else #f)))
 
+;; equal? is the reference evaluator's: it assumes two pairs or vectors equal
+;; while it compares them, so it ends on cycles. The fast walk below assumes
+;; nothing, and counts; past a million nodes, which only a cycle or a vast
+;; value reaches, the comparison starts again remembering what it assumed.
+(define %equal-budget 0)
+(define %equal-assumed #f)    ; #f in the fast walk; else ((a . b) ...)
+(define %equal-restart (%cons 'equal '()))
+
 (define (equal? a b)
+  (set! %equal-budget 1000000)
+  (set! %equal-assumed #f)
+  (%catch-unwind %equal-restart
+                 (lambda () (%equal? a b))
+                 (lambda (ignored)
+                   (set! %equal-assumed '())
+                   (%equal? a b))))
+
+(define (%equal-assume? a b)
+  ;; Whether to answer #t at once: in the slow walk, when a and b are already
+  ;; assumed equal (and if not, they are from now on).
+  (if %equal-assumed
+      (let loop ((l %equal-assumed))
+        (cond ((%eq? l '()) (set! %equal-assumed (%cons (%cons a b) %equal-assumed)) #f)
+              ((if (%eq? (%car (%car l)) a) (%eq? (%cdr (%car l)) b) #f) #t)
+              (else (loop (%cdr l)))))
+      (begin
+        (set! %equal-budget (%fx- %equal-budget 1))
+        (if (%fx< %equal-budget 0) (%throw-unwind %equal-restart #f))
+        #f)))
+
+(define (%equal? a b)
   (cond ((eqv? a b) #t)
-        ((%pair? a) (if (%pair? b) (if (equal? (%car a) (%car b)) (equal? (%cdr a) (%cdr b)) #f) #f))
+        ((%pair? a)
+         (if (%pair? b)
+             (if (%equal-assume? a b) #t (if (%equal? (%car a) (%car b)) (%equal? (%cdr a) (%cdr b)) #f))
+             #f))
         ((%string? a) (if (%string? b) (string=? a b) #f))
         ((%vector? a)
          (if (%vector? b)
              (let ((n (%vector-length a)))
-               (if (%eq? n (%vector-length b))
-                   (let loop ((i 0))
-                     (cond ((%eq? i n) #t)
-                           ((equal? (%vector-ref a i) (%vector-ref b i)) (loop (%fx+ i 1)))
-                           (else #f)))
-                   #f))
+               (cond ((not (%eq? n (%vector-length b))) #f)
+                     ((%equal-assume? a b) #t)
+                     (else
+                      (let loop ((i 0))
+                        (cond ((%eq? i n) #t)
+                              ((%equal? (%vector-ref a i) (%vector-ref b i)) (loop (%fx+ i 1)))
+                              (else #f))))))
              #f))
         (else #f)))
 
@@ -502,7 +536,7 @@
   (let ((s (%make-string (length chars) #\space)))
     (let loop ((chars chars) (i 0))
       (if (%pair? chars)
-          (begin (%string-set! s i (%car chars)) (loop (%cdr chars) (%fx+ i 1)))
+          (begin (%string-put! s i (%car chars)) (loop (%cdr chars) (%fx+ i 1)))
           s))))
 
 (define (string->list s)
@@ -521,19 +555,25 @@
           (let ((s (%car ss)) (n (%string-length (%car ss))))
             (let copy ((i 0))
               (if (%fx< i n)
-                  (begin (%string-set! out (%fx+ at i) (%string-ref s i)) (copy (%fx+ i 1)))))
+                  (begin (%string-put! out (%fx+ at i) (%string-ref s i)) (copy (%fx+ i 1)))))
             (loop (%cdr ss) (%fx+ at n)))
           out))))
+
+(define (%string-put! s i c)
+  ;; A character into a string, which is widened first when the character's
+  ;; code does not fit in a byte and the string's do.
+  (if (if (%fx< 255 (%char->integer c)) (not (%string-wide? s)) #f) (%string-widen! s))
+  (%string-set! s i c))
 
 (define (%string-copy! to from n)
   ;; The first n characters of from into to.
   (let loop ((i 0))
-    (if (%fx< i n) (begin (%string-set! to i (%string-ref from i)) (loop (%fx+ i 1))))))
+    (if (%fx< i n) (begin (%string-put! to i (%string-ref from i)) (loop (%fx+ i 1))))))
 
 (define (%substring s start end)
   (let* ((n (%fx- end start)) (out (%make-string n #\space)))
     (let loop ((i 0))
-      (if (%fx< i n) (begin (%string-set! out i (%string-ref s (%fx+ start i))) (loop (%fx+ i 1))) out))))
+      (if (%fx< i n) (begin (%string-put! out i (%string-ref s (%fx+ start i))) (loop (%fx+ i 1))) out))))
 
 (define (string=? a b)
   (let ((n (string-length a)))
@@ -591,22 +631,35 @@
     (%substring (%car data) 0 (%cdr data))))
 
 (define (%put-code code)
-  ;; A character to the current output: as UTF-8 to the console. Strings
-  ;; here hold codes up to 255.
+  ;; A character to the current output: as UTF-8 to the console.
   (let ((port %output))
     (if (%eq? (%port-kind port) 0)
-        (if (%fx< code 128)
-            (%write-byte code)
-            (begin (%write-byte (%fx+ 192 (%fx-quotient code 64)))
-                   (%write-byte (%fx+ 128 (%fx-remainder code 64)))))
+        (cond ((%fx< code 128) (%write-byte code))
+              ((%fx< code 2048)
+               (%write-byte (%fx+ 192 (%fx-quotient code 64)))
+               (%utf8-tail code 1))
+              ((%fx< code 65536)
+               (%write-byte (%fx+ 224 (%fx-quotient code 4096)))
+               (%utf8-tail code 2))
+              (else
+               (%write-byte (%fx+ 240 (%fx-quotient code 262144)))
+               (%utf8-tail code 3)))
         (let* ((data (%port-data port)) (buffer (%car data)) (n (%cdr data)))
           (if (%eq? n (%string-length buffer))
               (let ((bigger (%make-string (%fx* n 2) #\space)))
                 (%string-copy! bigger buffer n)
                 (%set-car! data bigger)
                 (set! buffer bigger)))
-          (%string-set! buffer n (%integer->char code))
+          (%string-put! buffer n (%integer->char code))
           (%set-cdr! data (%fx+ n 1))))))
+
+(define (%utf8-tail code k)
+  ;; The last k continuation bytes of a code's UTF-8: six bits each.
+  (if (%fx< 0 k)
+      (begin (%write-byte (%fx+ 128 (%fx-remainder (%fx-quotient code (%expt64 (%fx- k 1))) 64)))
+             (%utf8-tail code (%fx- k 1)))))
+
+(define (%expt64 k) (if (%eq? k 0) 1 (%fx* 64 (%expt64 (%fx- k 1)))))
 
 (define (%to-port port thunk)
   (let ((saved %output))
@@ -621,8 +674,8 @@
   (if (%pair? port) (%to-port (%output-port who (%car port)) thunk) (thunk)))
 
 (define (newline . port) (%with-port "newline" port (lambda () (%put-code 10))))
-(define (display x . port) (%with-port "display" port (lambda () (%print x #f))))
-(define (write x . port) (%with-port "write" port (lambda () (%print x #t))))
+(define (display x . port) (%with-port "display" port (lambda () (%print-top x #f))))
+(define (write x . port) (%with-port "write" port (lambda () (%print-top x #t))))
 (define (write-char c . port)
   (if (not (%char? c)) (%type-error "write-char" "not a character" c))
   (%with-port "write-char" port (lambda () (%put-code (%char->integer c)))))
@@ -643,11 +696,11 @@
     (%to-port port thunk)
     (%port-string port)))
 
-(define (%display-string x) (with-output-to-string (lambda () (%print x #f))))
+(define (%display-string x) (with-output-to-string (lambda () (%print-top x #f))))
 
 (define (%show x)
   ;; x written, cut at 60 characters, as the reference evaluator's messages show it.
-  (let ((text (with-output-to-string (lambda () (%print x #t)))))
+  (let ((text (with-output-to-string (lambda () (%print-top x #t)))))
     (if (%fx< 60 (%string-length text)) (string-append (%substring text 0 60) "...") text)))
 
 (define (%put-string s)
@@ -690,8 +743,78 @@
           ((%fx< code 32) (begin (%put-code 120) (%put-hex code)))
           (else (%put-code code)))))
 
+;;; Cycles. As the reference evaluator's printer does, a pair or vector
+;;; reached again from inside itself is labeled: #0=(1 2 . #0#). Finding them
+;;; takes two steps, so that printing what has no cycle costs nothing more:
+;;; %acyclic? proves most values free of cycles in one walk, with Brent's
+;;; algorithm along each cdr chain; only a value it cannot clear is walked
+;;; again, tracking the path, for the nodes to label.
+
+(define %print-labels '())     ; the nodes to label
+(define %print-assigned '())   ; (node . number) for the labels printed so far
+
+(define (%print-top x written?)
+  (let ((saved-labels %print-labels) (saved-assigned %print-assigned))
+    (set! %print-labels (if (%acyclic? x 0) '() (%cycle-labels x)))
+    (set! %print-assigned '())
+    (%print x written?)
+    (set! %print-labels saved-labels)
+    (set! %print-assigned saved-assigned)))
+
+(define (%acyclic? x depth)
+  ;; #t when x surely has no cycle; #f when it may, or nests too deep to tell.
+  (cond ((%fx< 400 depth) #f)
+        ((%pair? x)
+         (let loop ((hare x) (tortoise #f) (power 1) (steps 0))
+           (cond ((not (%pair? hare)) (%acyclic? hare (%fx+ depth 1)))
+                 ((not (%acyclic? (%car hare) (%fx+ depth 1))) #f)
+                 (else
+                  (let* ((reset? (%eq? steps power))
+                         (tortoise (if reset? hare tortoise))
+                         (next (%cdr hare)))
+                    (if (%eq? next tortoise)
+                        #f
+                        (loop next tortoise (if reset? (%fx* power 2) power) (if reset? 1 (%fx+ steps 1)))))))))
+        ((%vector? x)
+         (let ((n (%vector-length x)))
+           (let loop ((i 0))
+             (cond ((%eq? i n) #t)
+                   ((%acyclic? (%vector-ref x i) (%fx+ depth 1)) (loop (%fx+ i 1)))
+                   (else #f)))))
+        (else #t)))
+
+(define (%cycle-labels root)
+  (let ((labels '()))
+    (let walk ((x root) (path '()))
+      (if (if (%pair? x) #t (%vector? x))
+          (if (memq x path)
+              (if (not (memq x labels)) (set! labels (%cons x labels)))
+              (let ((path (%cons x path)))
+                (if (%pair? x)
+                    (begin (walk (%car x) path) (walk (%cdr x) path))
+                    (let ((n (%vector-length x)))
+                      (let loop ((i 0))
+                        (if (%fx< i n) (begin (walk (%vector-ref x i) path) (loop (%fx+ i 1)))))))))))
+    labels))
+
+(define (%print-label x)
+  ;; #t when x was printed as a reference to its label, #n#; it prints #n=
+  ;; first, and answers #f, when this is its first appearance.
+  (if (if (%eq? %print-labels '()) #f (memq x %print-labels))
+      (let ((seen (assq x %print-assigned)))
+        (if seen
+            (begin (%put-code 35) (%put-string (number->string (%cdr seen))) (%put-code 35) #t)
+            (let ((n (length %print-assigned)))
+              (set! %print-assigned (%cons (%cons x n) %print-assigned))
+              (%put-code 35) (%put-string (number->string n)) (%put-code 61)
+              #f)))
+      #f))
+
+(define (%labeled? x) (if (%eq? %print-labels '()) #f (memq x %print-labels)))
+
 (define (%print x written?)
   (cond ((%fixnum? x) (%put-string (number->string x)))
+        ((if (if (%pair? x) #t (%vector? x)) (%print-label x) #f) #t)
         ((%eq? x #t) (%put-string "#t"))
         ((%eq? x #f) (%put-string "#f"))
         ((%eq? x '()) (%put-string "()"))
@@ -699,7 +822,15 @@
         ((%symbol? x) (%put-string (%symbol->string x)))
         ((%string? x) (if written? (%write-string x) (%put-string x)))
         ((%char? x) (if written? (%write-char (%char->integer x)) (%put-code (%char->integer x))))
-        ((%vector? x) (%put-code 35) (%print-list (vector->list x) written?))
+        ((%vector? x)
+         (%put-code 35) (%put-code 40)
+         (let ((n (%vector-length x)))
+           (let loop ((i 0))
+             (if (%fx< i n)
+                 (begin (if (%fx< 0 i) (%put-code 32))
+                        (%print (%vector-ref x i) written?)
+                        (loop (%fx+ i 1))))))
+         (%put-code 41))
         ((%procedure? x)
          (let ((name (%procedure-name x)))
            (if (%null? name)
@@ -726,7 +857,7 @@
       (begin
         (%print (%car x) written?)
         (let loop ((rest (%cdr x)))
-          (cond ((%pair? rest)
+          (cond ((if (%pair? rest) (not (%labeled? rest)) #f)
                  (%put-code 32) (%print (%car rest) written?) (loop (%cdr rest)))
                 ((%eq? rest '()) #t)
                 (else (%put-string " . ") (%print rest written?))))))

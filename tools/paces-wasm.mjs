@@ -237,10 +237,10 @@ const SUITE_FLOORS = /** @type {Record<string, number>} */ ({
   'phase-9.2-numbers': 0,
   'phase-9.2-procedures': 0,
   'phase-9.3-derived-forms': 23,
-  'phase-9.4-generalized-set': 38,
+  'phase-9.4-generalized-set': 40,
   'strings-prefix': 0,
   'test-data': 2,
-  'test-groundwork': 0,
+  'test-groundwork': 8,
 });
 
 let suitePassed = 0;
