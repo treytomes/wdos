@@ -767,8 +767,9 @@ list: 5` and `(+ 1 #t)` reads `+: not a number: #t`, as the evaluator words them
 numeric primitive, the five comparisons and `zero?`, `even?` and `odd?` number
 their arguments. A divisor of zero fails as the evaluator fails it: `(/ 1 0)`
 reads `division by zero` and `(quotient 1 0)` reads `quotient: division by
-zero`. The pace compares 518 programs with the evaluator, output included, and
-checks 55 refusals.
+zero`, while `(sqrt -1)` reads `sqrt: negative number: -1` and `(even? 1.5)`
+reads `even?: not an integer: 1.5`. The pace compares 525 programs with the
+evaluator, output included, and checks 55 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

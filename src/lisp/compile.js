@@ -2081,6 +2081,42 @@ function emitZeroCheck(func, local, message) {
 }
 
 /**
+ * Fail when the value in `local` is below zero, as the evaluator's `sqrt` fails
+ * a negative number.
+ *
+ * @param {Func} func the body being built
+ * @param {number} local the local holding the value, an `f64`
+ * @param {string} who the primitive's name, for the message
+ * @returns {void}
+ */
+function emitNegativeCheck(func, local, who) {
+  func.get(local);
+  func.number(0);
+  func.op(OP.f64_lt);
+  emitFailWhen(func, [`${who}: negative number: `, { value: local }]);
+}
+
+/**
+ * Fail when the value in `local` is not a whole number, as the evaluator's
+ * `even?` fails a fraction. An infinity is not whole either, and `x - trunc(x)`
+ * is a NaN there, which is not zero.
+ *
+ * @param {Func} func the body being built
+ * @param {number} local the local holding the value, an `f64`
+ * @param {string} who the primitive's name, for the message
+ * @returns {void}
+ */
+function emitWholeCheck(func, local, who) {
+  func.get(local);
+  func.op(OP.f64_trunc);
+  func.get(local);
+  func.op(OP.f64_sub);
+  func.number(0);
+  func.op(OP.f64_ne);
+  emitFailWhen(func, [`${who}: not an integer: `, { value: local }]);
+}
+
+/**
  * Fail when the value in `local` does not carry the string tag, as the
  * evaluator's string check words it.
  *
@@ -3235,6 +3271,7 @@ const PRIMITIVES = new Map([
   ['min', fold(OP.f64_min, Number.POSITIVE_INFINITY, 'min')],
   ['max', fold(OP.f64_max, Number.NEGATIVE_INFINITY, 'max')],
   ['sqrt', unary((func, arg) => {
+    emitNegativeCheck(func, arg, 'sqrt');
     func.get(arg);
     func.op(OP.f64_sqrt);
   }, 'sqrt')],
@@ -3296,7 +3333,7 @@ const PRIMITIVES = new Map([
     func.op(OP.f64_sub);
     func.number(0);
     func.op(OP.f64_eq);
-  }, 'even?')],
+  }, 'even?', true)],
   ['odd?', test((func, arg) => {
     func.get(arg);
     func.number(2);
@@ -3333,13 +3370,15 @@ const PRIMITIVES = new Map([
  *
  * @param {(func: Func, arg: number) => void} body the code that leaves a flag
  * @param {string} [who] the primitive's name, for the message
+ * @param {boolean} [whole] true when the argument is a whole number too, as `even?` takes it
  * @returns {Emitter} the emitter
  */
-function test(body, who) {
+function test(body, who, whole) {
   return (func, args) => {
     if (args.length !== 1) throw new LispError('compile: expected one argument');
     const [arg = 0] = emitArgTemps(func, args);
     if (who !== undefined) emitNumberCheck(func, arg, who);
+    if (whole === true && who !== undefined) emitWholeCheck(func, arg, who);
     func.bits(TRUE_BITS);
     func.bits(FALSE_BITS);
     body(func, arg);
