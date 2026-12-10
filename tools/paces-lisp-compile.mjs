@@ -649,6 +649,14 @@ for (const source of [
   '(guard (e (#t "caught")) (substring "hello" 2 2))',
   '(display (guard (e (#t "bad")) (substring "hello" 4 2)))',
   '(define (mid s a b) (guard (e (#t "bad")) (substring s a b))) (mid "hello" 4 2)',
+  '(guard (e (#t "caught")) (substring "hello" 0 6))',
+  '(guard (e (#t "caught")) (substring "hello" 3 6))',
+  '(guard (e (#t "caught")) (substring "hello" 5 6))',
+  '(guard (e (#t "caught")) (substring "hello" 2 5000))',
+  '(guard (e (#t "caught")) (substring "h\u00e9llo" 0 6))',
+  '(guard (e (#t "caught")) (substring "" 0 1))',
+  '(display (guard (e (#t "bad")) (substring "hello" 1 9)))',
+  '(define (tail s b) (guard (e (#t "bad")) (substring s 0 b))) (tail "hello" 7)',
   '(guard (e (#t "caught")) (integer->char -1))',
   '(guard (e (#t "caught")) (integer->char 1114112))',
   '(guard (e (#t "caught")) (integer->char 55296))',
@@ -727,6 +735,13 @@ await check('a compiled substring with a start past the end carries its message'
   );
 });
 
+await check('a compiled substring with an end past the string carries its message', () => {
+  assert.equal(
+    runCompiled('(guard (e (#t (error-object-message e))) (substring "hello" 0 6))').value,
+    'substring: bad range',
+  );
+});
+
 await check('a failure with no guard answers the empty list', () => {
   assert.deepEqual(runCompiled('(car (quote ()))').value, []);
   assert.deepEqual(runCompiled('(list-ref (list 1) 5)').value, []);
@@ -737,6 +752,7 @@ await check('a failure with no guard answers the empty list', () => {
   assert.deepEqual(runCompiled('(substring "hello" 0 2.5)').value, []);
   assert.deepEqual(runCompiled('(substring "hello" 4 2)').value, []);
   assert.deepEqual(runCompiled('(substring "hello" 6)').value, []);
+  assert.deepEqual(runCompiled('(substring "hello" 0 6)').value, []);
 });
 
 group('lisp compile / refusals');

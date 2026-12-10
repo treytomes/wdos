@@ -753,9 +753,9 @@ held in two names. `char=?`, `char->integer`, `integer->char`, `string-ref` and
 `string` are compiled too, the last two by code point. A `string-ref`,
 `list-ref` or `substring` index that is not a whole number from zero fails to
 the nearest `guard` instead of trapping the module, a `substring` start past the
-end is a bad range, and `integer->char` rejects a fraction as the evaluator
-does. The pace compares 411 programs with the evaluator, output included, and
-checks 55 refusals.
+end or an end past the string is a bad range, and `integer->char` rejects a
+fraction as the evaluator does. The pace compares 419 programs with the
+evaluator, output included, and checks 55 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

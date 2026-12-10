@@ -654,8 +654,9 @@ prints a character as `display` and `write` do — the character itself, or
 character is one of each. `string-ref`, `list-ref` and `substring` check the
 index before they use it: a fraction, a negative number or a number past the
 range fails with the message a guard catches, where the evaluator names the
-index. A `substring` start past the end is a bad range too, so the nearest
-`guard` reads `substring: bad range` where the evaluator adds the two counts. `eq?` compares two
+index. A `substring` start past the end, or an end past the string, is a bad
+range too, so the nearest `guard` reads `substring: bad range` where the
+evaluator adds the two counts. `eq?` compares two
 strings by their text, as the evaluator compares JavaScript strings, and every
 other value by its bits. An empty list is a fresh value each time one is made,
 as the evaluator's arrays are, so two empty lists are `eq?` only when one value

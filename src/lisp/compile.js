@@ -3185,8 +3185,9 @@ function emitStringAppend(func, args) {
 
 /**
  * `(substring s start end?)`: the characters from `start` up to `end`. A start
- * or an end that is not a whole number from zero, and a start past the end, fail
- * with a message a guard catches, as the evaluator's range error does.
+ * or an end that is not a whole number from zero, a start past the end, and an
+ * end past the string all fail with a message a guard catches, as the
+ * evaluator's range error does.
  *
  * @param {Func} func the body being built
  * @param {LispValue[]} args the operands
@@ -3216,20 +3217,27 @@ function emitSubstring(func, args) {
   func.get(start);
   func.op(OP.i32_trunc_f64_s);
   func.set(from);
+  const length = func.temp(I32);
+  func.get(text);
+  untagPointer(func);
+  func.call(helperIndex('stringLength'));
+  func.set(length);
   const to = func.temp(I32);
   if (args.length === 3) {
     func.get(end);
     func.op(OP.i32_trunc_f64_s);
   } else {
-    func.get(text);
-    untagPointer(func);
-    func.call(helperIndex('stringLength'));
+    func.get(length);
   }
   func.set(to);
-  // A start past the end is a bad range, as the evaluator says.
+  // A start past the end, or an end past the string, is a bad range.
   func.get(from);
   func.get(to);
   func.op(OP.i32_gt_u);
+  func.get(to);
+  func.get(length);
+  func.op(OP.i32_gt_u);
+  func.op(OP.i32_or);
   func.op(OP.if);
   func.code.push(EMPTY_BLOCK);
   func.openLabel();
