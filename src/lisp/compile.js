@@ -3502,6 +3502,10 @@ function emitCharEq(func, args) {
 function emitCharToInteger(func, args) {
   if (args.length !== 1) throw new LispError('compile: char->integer: expected one argument');
   emitExpr(func, at(args, 0));
+  const character = func.temp();
+  func.set(character);
+  emitCharCheck(func, character, 'char->integer');
+  func.get(character);
   func.op(OP.i64_reinterpret_f64);
   func.code.push(OP.i64_const, ...sleb(ADDRESS_MASK));
   func.op(OP.i64_and);

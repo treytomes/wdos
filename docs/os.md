@@ -669,8 +669,8 @@ range too, so the nearest `guard` reads the same `substring: bad range 4..2`
 the evaluator words. A value of the wrong type is named first, as the evaluator
 names it: `string-ref: not a string: 5`, `list-ref: not a number: "a"`,
 `string-length: not a string: 5`, `string-append: not a string: 5`,
-`string=?: not a string: 5` and `string: not a character: 5`. `eq?` compares
-two
+`string=?: not a string: 5`, `string: not a character: 5` and
+`char->integer: not a character: 5`. `eq?` compares two
 strings by their text, as the evaluator compares JavaScript strings, and every
 other value by its bits. An empty list is a fresh value each time one is made,
 as the evaluator's arrays are, so two empty lists are `eq?` only when one value
