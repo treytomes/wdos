@@ -815,8 +815,11 @@ n))) (set! n 2) (f)))` is 2, and a closure can keep a count between calls. The
 operands of a call are read left to right, as the evaluator reads them, so
 `(let ((k 0)) (list (begin (set! k 1) k) k))` is `(1 1)`. A `define` among a
 body's own forms makes a local of the name, and one definition can call another
-written above it or below it, so a helper lives where it is used. It
-compares 1500 programs with the evaluator, output included, and checks 56
+written above it or below it, so a helper lives where it is used. A top-level
+procedure a `set!` reaches lives in a slot that holds a procedure value, so the
+`set!` changes the procedure every call reaches, and a procedure value of an
+earlier definition names its own function. It
+compares 1522 programs with the evaluator, output included, and checks 55
 refusals. A printed procedure reads as the evaluator prints it, `#<procedure
 sq>` or `#<primitive car>`, because the host reads the block its value names.
 

@@ -83,7 +83,10 @@
  *   is one change, as the evaluator's shared binding is. `apply` and `procedure?`
  *   work on a value, and `map`, `filter`,
  *   `for-each`, `remove`, `find`, `any`, `every`, `sort` and `fold` take one
- *   where they took a name, a `lambda` or a primitive. A primitive is a value
+ *   where they took a name, a `lambda` or a primitive. A top-level procedure a
+ *   `set!` reaches lives in a slot that holds a procedure value, so the `set!`
+ *   changes the procedure every call reaches, as the evaluator's binding does:
+ *   `(define (f) 1) (set! f (lambda () 2)) (f)` is 2. A primitive is a value
  *   too: it names a wrapper the dispatch calls with the count it was given, so
  *   `(apply + (list 1 2))` is 3 and `(map car (list (list 1)))` is `(1)`. The
  *   table below names 76 primitives, each with the smallest and the largest count
@@ -97,8 +100,8 @@
  *   refused as one.
  *
  * What it refuses, with the form's name in the error: a `define` that is not one
- * of a body's own forms, `set!` of a top-level procedure, a primitive outside the
- * table used as a value and a nested `quasiquote`. A refusal is a refusal, not a wrong answer: the
+ * of a body's own forms, a primitive outside the table used as a value and a
+ * nested `quasiquote`. A refusal is a refusal, not a wrong answer: the
  * compiler says which form it cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
@@ -4110,6 +4113,27 @@ function collectNames(form, out) {
  * @returns {boolean} true when one of them sets it
  */
 /**
+ * Add every name a `set!` in the forms changes, at any depth, to `out`.
+ *
+ * A top-level procedure one of these names reaches lives in a slot, so a `set!`
+ * can change it and every call reads what the slot holds.
+ *
+ * @param {LispValue} form the form to walk
+ * @param {Set<string>} out the names
+ * @returns {void}
+ */
+function collectSetNames(form, out) {
+  if (!Array.isArray(form)) return;
+  const head = headName(form);
+  if (head === 'quote') return;
+  if (head === 'set!') {
+    const target = form[1];
+    if (target instanceof LSymbol) out.add(target.name);
+  }
+  for (const item of form) collectSetNames(item, out);
+}
+
+/**
  * Add every name a lambda body mentions, at any depth, to `out`.
  *
  * A binding of one of these names may be shared with a closure, so it lives in a
@@ -4122,6 +4146,7 @@ function collectNames(form, out) {
  * @returns {void}
  */
 function collectLambdaNames(form, out) {
+
   if (!Array.isArray(form)) return;
   if (headName(form) === 'lambda') {
     for (const statement of form.slice(2)) collectNames(statement, out);
@@ -6792,7 +6817,12 @@ function procedureFor(func, callee, item, who) {
   const isLambda = Array.isArray(callee) && headName(callee) === 'lambda';
   // A procedure value: a local, or a form that answers one, called through the
   // dispatch for each item.
-  if (!isLambda && (!(callee instanceof LSymbol) || func.local(callee.name) !== undefined)) {
+  if (
+    !isLambda &&
+    (!(callee instanceof LSymbol) ||
+      func.local(callee.name) !== undefined ||
+      isProcedureValue(callee.name))
+  ) {
     emitExpr(func, callee);
     const procedure = func.temp();
     func.set(procedure);
@@ -6878,7 +6908,12 @@ function procedureFor(func, callee, item, who) {
 function binaryProcedureFor(func, callee, a, b, who) {
   const isLambda = Array.isArray(callee) && headName(callee) === 'lambda';
   // A procedure value: a local, or a form that answers one.
-  if (!isLambda && (!(callee instanceof LSymbol) || func.local(callee.name) !== undefined)) {
+  if (
+    !isLambda &&
+    (!(callee instanceof LSymbol) ||
+      func.local(callee.name) !== undefined ||
+      isProcedureValue(callee.name))
+  ) {
     emitExpr(func, callee);
     const procedure = func.temp();
     func.set(procedure);
@@ -7663,7 +7698,21 @@ const SYSCALL_INDEX = 0;
  * @property {number} index the function's index in the module, for a procedure
  * @property {number} arity how many parameters it takes, zero for a value
  * @property {number} [slot] where a value sits in memory
+ * @property {boolean} [procedure] true for a procedure, so a slot holds a
+ *   procedure value a `set!` may change
  */
+
+/**
+ * Whether a name is a procedure a `set!` may change: it lives in a slot, and a
+ * call reads what the slot holds.
+ *
+ * @param {string} name the name
+ * @returns {boolean} true when it is one
+ */
+function isProcedureValue(name) {
+  const definition = definitions.get(name);
+  return definition?.procedure === true && definition.slot !== undefined;
+}
 
 /**
  * The definitions of the program being compiled. Compiling is synchronous, so
@@ -7755,8 +7804,15 @@ export function compileProgram(source) {
   const values = [];
   /** Every name a `define` has taken, so a second one is refused. @type {Set<string>} */
   const seen = new Set();
-  /** @type {LispValue[]} */
-  const statements = [];
+  /** The names a `set!` changes, so a procedure among them lives in a slot. @type {Set<string>} */
+  const setters = new Set();
+  for (const form of forms) collectSetNames(form, setters);
+  /**
+   * The program's steps, in order: a form, or a procedure whose slot is filled
+   * where its `define` stands.
+   * @type {({ form: LispValue } | { declaration: { name: string, params: string[], body: LispValue[] } })[]}
+   */
+  const steps = [];
 
   for (const form of forms) {
     if (Array.isArray(form) && headName(form) === 'define') {
@@ -7770,15 +7826,25 @@ export function compileProgram(source) {
         values.push(declaration.name);
         // The value is stored where the define is, in order with the other forms,
         // so a form before it never sees it and `set!` can change it after.
-        statements.push([new LSymbol('set!'), new LSymbol(declaration.name), at(declaration.body, 0)]);
+        steps.push({ form: [new LSymbol('set!'), new LSymbol(declaration.name), at(declaration.body, 0)] });
         continue;
       }
       declared.push(declaration);
       // The import is function 0, so the first definition is 1.
-      definitions.set(declaration.name, { index: declared.length, arity: declaration.params.length });
+      definitions.set(declaration.name, {
+        index: declared.length,
+        arity: declaration.params.length,
+        procedure: true,
+      });
+      if (setters.has(declaration.name)) {
+        // A `set!` may change it, so the name lives in a slot that holds a
+        // procedure value, and every call reads what the slot holds.
+        values.push(declaration.name);
+        steps.push({ declaration });
+      }
       continue;
     }
-    statements.push(form);
+    steps.push({ form });
   }
 
   // The scratch area is the first bytes, then where a failure message's value is
@@ -7786,9 +7852,16 @@ export function compileProgram(source) {
   // address depends on the strings a program mentions.
   poolBytes.push(new Uint8Array(SLOT_BASE + 8 * values.length));
   poolSize = SLOT_BASE + 8 * values.length;
-  values.forEach((name, index) =>
-    definitions.set(name, { index: 0, arity: 0, slot: SLOT_BASE + index * 8 }),
-  );
+  values.forEach((name, index) => {
+    // A procedure a `set!` may change keeps the function and arity it had.
+    const known = definitions.get(name);
+    definitions.set(name, {
+      index: known?.index ?? 0,
+      arity: known?.arity ?? 0,
+      slot: SLOT_BASE + index * 8,
+      procedure: known?.procedure === true,
+    });
+  });
 
   extras = [];
   procedures = [];
@@ -7804,7 +7877,7 @@ export function compileProgram(source) {
 
   /** @type {Func[]} */
   const functions = [];
-  for (const declaration of declared) {
+  declared.forEach((declaration, offset) => {
     const func = new Func(declaration.params.length);
     const scope = func.scopes[0];
     declaration.params.forEach((param, index) => {
@@ -7814,28 +7887,64 @@ export function compileProgram(source) {
       scope?.set(param, emitCell(func, index));
     });
     procedures.push({
-      index: declared.length,
+      index: offset + 1,
       min: declaration.params.length,
       max: declaration.params.length,
       kind: PROCEDURE_PLAIN,
     });
     emitBody(func, declaration.body);
     functions.push(func);
-  }
+  });
+  /**
+   * Emit one step of the program: a form, or a procedure whose slot is filled
+   * where its `define` stands.
+   *
+   * @param {Func} func the body being built
+   * @param {{ form: LispValue } | { declaration: { name: string, params: string[], body: LispValue[] } }} step the step
+   * @returns {void}
+   */
+  const emitStep = (func, step) => {
+    if ('form' in step) {
+      emitExpr(func, step.form);
+      return;
+    }
+    const definition = definitions.get(step.declaration.name);
+    if (definition === undefined || definition.slot === undefined) {
+      throw new LispError(`compile: the procedure ${step.declaration.name} went missing`);
+    }
+    emitProcedureValue(
+      func,
+      PROCEDURE_PLAIN,
+      definition.index,
+      definition.arity,
+      definition.arity,
+      step.declaration.name,
+      [],
+    );
+    const value = func.temp();
+    func.set(value);
+    func.i32(definition.slot);
+    func.get(value);
+    func.op(OP.f64_store);
+    func.code.push(0, 0);
+    // A definition answers the empty list, as the evaluator's does.
+    emitNewEmpty(func);
+  };
+
   const dispatch = new Func(3);
   functions.push(dispatch);
 
   const run = new Func(0);
-  if (statements.length === 0) {
+  if (steps.length === 0) {
     run.bits(EMPTY_BITS);
   } else {
-    for (const statement of statements.slice(0, -1)) {
-      emitExpr(run, statement);
+    for (const step of steps.slice(0, -1)) {
+      emitStep(run, step);
       run.op(OP.drop);
     }
-    const last = statements[statements.length - 1];
+    const last = steps[steps.length - 1];
     if (last === undefined) throw new LispError('compile: a program is missing its last form');
-    emitExpr(run, last);
+    emitStep(run, last);
   }
   functions.push(run);
 

@@ -590,12 +590,14 @@ change.
       inside the closure and one outside it change the one value the evaluator
       shares, and a closure can keep a count between calls. A `define` among a
       body's own forms makes a local of the name, and one definition can call
-      another written above it or below it. The operands of a call
+      another written above it or below it. A top-level procedure a `set!`
+      reaches lives in a slot, so the `set!` changes the procedure every call
+      reaches. The operands of a call
       are read left to right, as the evaluator reads them. A failure message
       carries the value the evaluator names, through ABI 15's `format_value`
       (`22`), which writes a value's text into the module's memory, so the pace
-      compares the message text itself. It compares 1500 programs with the
-      evaluator, output included, checks 56 refusals and holds each of the 76
+      compares the message text itself. It compares 1522 programs with the
+      evaluator, output included, checks 55 refusals and holds each of the 76
       primitives a value may name, at every count from none to six, against the
       smallest and largest count the evaluator declares.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns

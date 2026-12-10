@@ -695,10 +695,18 @@ where it is used: `(let () (define (double n) (* n 2)) (double 4))` is 8. A
 `define` answers the empty list, and a name read before its own `define` has run
 answers the empty list too, where the evaluator says the name is unbound.
 
+A top-level procedure a `set!` reaches lives in a slot that holds a procedure
+value, so the `set!` changes the procedure every call reaches, as the evaluator's
+binding changes: `(define (f) 1) (set! f (lambda () 2)) (f)` is 2, a later `set!`
+changes it again, and a procedure that calls `f` calls what the slot holds when it
+runs. A `set!` of anything that is not a procedure answers the new value, so
+`(define (f) 1) (set! f 5) f` is 5 and `(f)` fails with `not a procedure: 5`, as
+the evaluator fails it. A program that never sets a procedure keeps the direct
+call, so a definition still reaches its own body without reading the slot.
+
 A form the compiler cannot take is refused with its own name rather than
-miscompiled: a `define` that is not one of a body's own forms, `set!` of a
-top-level procedure, a primitive outside the table used as a value and a nested
-`quasiquote`. The list,
+miscompiled: a `define` that is not one of a body's own forms, a primitive outside
+the table used as a value and a nested `quasiquote`. The list,
 string and numeric primitives check what they
 take, as the
 evaluator does, and name the value they cannot use: `(+ 1 #t)` reads

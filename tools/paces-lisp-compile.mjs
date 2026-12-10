@@ -1154,6 +1154,39 @@ for (const source of [
   await agree(source);
 }
 
+group('lisp compile / a procedure a set! changes');
+
+// A top-level procedure a `set!` reaches lives in a slot that holds a procedure
+// value, so a `set!` changes it as the evaluator's binding changes and every call
+// reads what the slot holds.
+for (const source of [
+  '(define (f) 1) (set! f 5) f',
+  '(define (f) 1) (set! f 5) (guard (e (#t (error-object-message e))) (f))',
+  '(define (f) 1) (set! f (lambda () 2)) (f)',
+  '(define (f) 1) (set! f (lambda (x) x)) (guard (e (#t (error-object-message e))) (f))',
+  '(define (f x) x) (set! f (lambda (x) (+ x 1))) (f 1)',
+  '(define (f x) (* x 2)) (define (g y) (f y)) (set! f (lambda (x) (+ x 1))) (g 5)',
+  '(define (f) 1) (define (call) (f)) (set! f (lambda () 7)) (call)',
+  '(define (f) 1) (define (g) 2) (set! f (lambda () 9)) (apply f (list))',
+  '(define (f x) (+ x 1)) (set! f (lambda (x y) (+ x y))) (guard (e (#t (error-object-message e))) (f 1))',
+  '(define (f) 1) (set! f (lambda () 2)) (set! f (lambda () 3)) (f)',
+  '(define (f) 1) (set! f f) (f)',
+  '(define (fact n) (if (= n 0) 1 (* n (fact (- n 1))))) (set! fact (lambda (n) 9)) (fact 3)',
+  '(define (h n) (define (go i) (if (= i 0) n (go (- i 1)))) (go 3)) (set! h (lambda (n) 0)) (h 5)',
+  '(define (f x) x) (set! f (lambda (x) x)) (let ((g f)) (g 4))',
+  '(define (f) 1) (set! f (lambda () 2)) (procedure? f)',
+  '(define (f x) x) (set! f (lambda (x) (* x 3))) (map f (list 1 2))',
+  '(define (f x) x) (set! f 5) (guard (e (#t (error-object-message e))) (map f (list 1)))',
+  '(define (f x) x) (set! f (lambda (x y) (+ x y))) (guard (e (#t (error-object-message e))) (map f (list 1)))',
+  // A procedure value of an earlier definition names its own function.
+  '(define (f) 1) (define (g) 2) (apply f (list))',
+  '(define (f x) x) (define (g y) (+ y 1)) (apply f (list 5))',
+  '(define (f x) (+ x 1)) (define (g x) (+ x 10)) (map f (list 1))',
+  '(define (f x) x) (define (g y) (+ y 1)) (procedure? f)',
+]) {
+  await agree(source);
+}
+
 group('lisp compile / local definitions');
 
 // A `define` among a body's forms makes a local of the name, as the evaluator
@@ -1304,7 +1337,6 @@ group('lisp compile / refusals');
 
 /** A program the compiler must refuse, and the words it must refuse it with. */
 const REFUSALS = [
-  { source: '(define (f x) x) (set! f 5)', expected: 'set! of the procedure f' },
   { source: '(define x 5) (map x (list 1))', expected: 'x is a value, and only a procedure is called' },
   { source: '(define x 5) (set! y 1)', expected: 'unbound variable: y' },
   { source: '(let loop ((i 0)) loop)', expected: 'the loop loop used as a value' },
