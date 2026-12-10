@@ -26,7 +26,7 @@
 ;; The one recursive type group every module carries (docs/runtime.md). Its
 ;; indices are part of the ABI between modules; append, never reorder.
 (define %runtime-types
-  '((rec (array (mut eqref))                                          ; 0 vector
+  '((rec (sub () (array (mut eqref)))                                 ; 0 vector
          (func (params (ref 2) i32 eqref eqref eqref eqref (ref null 0))
                (results eqref))                                       ; 1 code
          (sub () (struct (ref 1) i32 eqref))                          ; 2 procedure: code arity name
@@ -36,7 +36,7 @@
          (struct (mut eqref) eqref)                                   ; 6 global cell: value symbol
          (array (mut i8))                                             ; 7 bytes
          (array (mut i32))                                            ; 8 wide characters
-         (struct (mut arrayref))                                      ; 9 string
+         (sub () (struct (mut arrayref)))                             ; 9 string
          (struct (ref 9))                                             ; 10 symbol
          (struct i32)                                                 ; 11 character
          (struct f64)                                                 ; 12 float
@@ -54,7 +54,9 @@
          (struct i32 (mut eqref))                                     ; 23 port: kind data
          (struct eqref eqref eqref (mut i32))                         ; 24 restart: name target procedure active
          (func (params eqref) (results eqref))                        ; 25 unbound variable
-         (func (params eqref i32) (results)))))                       ; 26 arity error
+         (func (params eqref i32) (results))                          ; 26 arity error
+         (sub final (0) (array (mut eqref)))                          ; 27 literal vector
+         (sub final (9) (struct (mut arrayref))))))                   ; 28 literal string
 
 ;; The fixed globals, in index order.
 (define %g-false 0)
@@ -64,6 +66,7 @@
 (define %g-unbound 4)
 (define %g-eof 5)
 (define %g-out 6)
+(define %g-symbols 7)     ; a vector of the module's symbols, set at the start
 
 ;; The support functions the compiler writes into every module. Function 0
 ;; is the imported syscall.
@@ -113,7 +116,8 @@
   (set! %program-globals '())
   (for-each (lambda (k) (%add-global 'eqref #f (list (list 'i32.const k) '(struct.new 13))))
             '(0 1 2 3 4 5))
-  (%add-global 'i32 #t '((i32.const 0))))
+  (%add-global 'i32 #t '((i32.const 0)))
+  (%add-global 'eqref #t (list (list 'global.get %g-nil))))
 
 (define (%flatten tree)
   ;; A code tree to a flat instruction list. An instruction is a list whose
@@ -151,18 +155,19 @@
 (define (%fixnum? n)
   (and (exact-integer? n) (<= -1073741824 n 1073741823)))
 
-(define (%string-expr s)
+(define (%string-expr s . literal)
   ;; A string's characters are bytes (type 7) when every code fits in one,
-  ;; and wide (type 8) otherwise.
+  ;; and wide (type 8) otherwise. A literal is type 28, which the runtime
+  ;; will not change, as the reference evaluator will not.
   (let* ((codes (map char->integer (string->list s)))
          (wide? (let loop ((cs codes)) (and (pair? cs) (or (> (car cs) 255) (loop (cdr cs)))))))
     (list (map (lambda (c) (list 'i32.const c)) codes)
           (list 'array.new_fixed (if wide? 8 7) (length codes))
-          '(struct.new 9))))
+          (if (pair? literal) '(struct.new 28) '(struct.new 9)))))
 
 (define (%symbol-global s)
   (or (%lookup-global s %symbol-globals)
-      (let ((g (%add-global 'eqref #f (list (%string-expr (symbol->string s)) '(struct.new 10)))))
+      (let ((g (%add-global 'eqref #f (list (%string-expr (symbol->string s) #t) '(struct.new 10)))))
         (set! %symbol-globals (cons (cons s g) %symbol-globals))
         g)))
 
@@ -183,12 +188,12 @@
         ((eq? d #t) (list (list 'global.get %g-true)))
         ((null? d) (list (list 'global.get %g-nil)))
         ((symbol? d) (list (list 'global.get (%symbol-global d))))
-        ((string? d) (%string-expr d))
+        ((string? d) (%string-expr d #t))
         ((char? d) (list (list 'i32.const (char->integer d)) '(struct.new 11)))
         ((and (number? d) (inexact? d) (real? d)) (list (list 'f64.const d) '(struct.new 12)))
         ((pair? d) (list (%const-expr (car d)) (%const-expr (cdr d)) '(struct.new 4)))
         ((vector? d)
-         (list (map %const-expr (vector->list d)) (list 'array.new_fixed 0 (vector-length d))))
+         (list (map %const-expr (vector->list d)) (list 'array.new_fixed 27 (vector-length d))))
         (else (error "compile: cannot compile the constant:" d))))
 
 (define (%gen-const d)
@@ -548,12 +553,15 @@
 
 (%special 'set!
   (lambda (x)
+    (if (not (and (list? x) (= (length x) 3)))
+        (%compile-error (string-append "set!: bad syntax: " (%clc-show x))))
     (let ((target (cadr x)))
       (cond ((%identifier? target)
              (let ((m (%meaning target %env)))
                (cond ((%var-meaning? m) (list '%set! (%var-meaning-symbol m) (%expand (caddr x))))
                      ((symbol? m) (list '%set! (%global-name m) (%expand (caddr x))))
-                     (else (error "compile: set!: cannot set a macro:" (%id-symbol target))))))
+                     (else (%compile-error (string-append "set!: " (symbol->string (%id-symbol target))
+                                                          " is a macro"))))))
             ((pair? target)
              ;; A place is SRFI 17's: ((setter proc) arg ... value), with
              ;; proc's value where the set! runs, so a redefined car's setter
@@ -1169,6 +1177,11 @@
 (%type-test '%float? 12)
 (%type-test '%procedure? 2)
 (%type-test '%vector? 0)
+(%type-test '%literal-vector? 27)
+(%type-test '%literal-string? 28)
+;; A string of the same characters that the runtime will not change.
+(%intrinsic '%make-literal-string 1
+  (lambda (a fn tail?) (list (car a) '(ref.cast 9) '(struct.get 9 0) '(struct.new 28))))
 
 (%intrinsic '%eq? 2 (lambda (a fn tail?) (%bool (list (car a) (cadr a) '(ref.eq)))))
 (%intrinsic '%car 1 (lambda (a fn tail?) (list (car a) '(ref.cast 4) '(struct.get 4 0))))
@@ -1291,6 +1304,8 @@
 (%intrinsic '%procedure-arity 1
   (lambda (a fn tail?) (list (car a) '(ref.cast 2) '(struct.get 2 1) '(ref.i31))))
 (%intrinsic '%null 0 (lambda (a fn tail?) '((ref.null none))))
+;; Every symbol the module names, for string->symbol to intern into.
+(%intrinsic '%symbol-table 0 (lambda (a fn tail?) (list (list 'global.get %g-symbols))))
 (%intrinsic '%null? 1 (lambda (a fn tail?) (%bool (list (car a) '(ref.is_null)))))
 (%intrinsic '%write-byte 1
   (lambda (a fn tail?) (list (%fx (car a)) (list 'call %f-put-byte) %unspecified-code)))
@@ -1523,8 +1538,13 @@
                      (list 'local.set payload) (list 'call %f-flush)
                      (list 'local.get payload) '(ref.cast i31) '(i31.get_s)))
          (run (%alloc-function)))
-    (%add-function run 18 (reverse (vector-ref fn 2)) code)
     (%emit-support!)
+    ;; The symbol table last, when every symbol has its global.
+    (%add-function run 18 (reverse (vector-ref fn 2))
+                   (list (map (lambda (entry) (list 'global.get (cdr entry))) (reverse %symbol-globals))
+                         (list 'array.new_fixed 0 (length %symbol-globals))
+                         (list 'global.set %g-symbols)
+                         code))
     (wasm-module-bytes (%module-sections run))))
 
 (define (compile-files runtime-path source . dir)

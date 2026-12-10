@@ -368,6 +368,26 @@ As built so far:
   - `equal?` compares without remembering anything until it has visited a
     million nodes, then starts again, assuming pairs equal as it compares
     them, as the reference evaluator does.
+- Lists, characters, strings and vectors have the reference evaluator's
+  procedures (`src/cog/builtins.js`), with its checks and its words:
+  - a list argument is checked whole first (`map: not a list: (1 . 2)`);
+  - an index is checked as an index, and a range is checked as a range
+    (`substring: bad range 2 to 9 for length 5`);
+  - an optional argument past the last is an arity error, in the reference
+    evaluator's words (`delete: expected 2 to 3 arguments, got 4`);
+  - the c[ad]r names carry their own names into their errors.
+- Literal strings and vectors are immutable, as in the reference evaluator:
+  `vector-set!: vector is immutable (a literal); copy it first`. A literal is
+  a final subtype of the string or vector type (types 27 and 28), so every
+  other procedure takes it as it is, and a change is refused with one
+  `ref.test`. A symbol's name is a literal, so `symbol->string` answers it
+  without copying.
+- `string->symbol` interns. The module's symbols are in a vector made when
+  the program starts, and a symbol made at run time is kept after it, so
+  `(eq? (string->symbol "a") 'a)` holds.
+- Case and character classes cover ASCII, Latin-1, Greek and Cyrillic, and
+  `ß` uppercases to `SS`. The reference evaluator uses all of Unicode's
+  tables, so a character outside those scripts can classify differently.
 - The runtime's names are its own. Every global the runtime defines has a
   private cell, which the runtime's code uses. A program that refers to one
   of those names gets a cell of its own, set from the runtime's when the
@@ -390,9 +410,10 @@ Not yet compiled:
 - `eval` of anything but a constant, which needs the compiler in the
   runtime (E7);
 - input ports and `read`;
+- hash tables;
 - libraries' private names;
-- symbol interning across modules: a symbol made at run time is not `eq?` to
-  a quoted symbol of the same name.
+- symbol interning across modules: each module has its own symbol table
+  until E7 moves it into the shared runtime.
 
 `tests/compiler/programs/` lists what does work. Each program there is
 compiled, run, and compared with the reference evaluator.

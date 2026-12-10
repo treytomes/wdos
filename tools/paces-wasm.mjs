@@ -228,18 +228,18 @@ group('compiler / vendored suites');
  * listed as skipped, with why. Raise a floor when the compiler reaches more.
  */
 const SUITE_FLOORS = /** @type {Record<string, number>} */ ({
-  'lists-r7rs-srfi1': 13,
-  'lists-srfi1-more': 0,
-  parameterize: 16,
+  'lists-r7rs-srfi1': 46,
+  'lists-srfi1-more': 30,
+  parameterize: 17,
   'phase-4-runtime': 35,
   'phase-7.7-conditions': 24,
-  'phase-7.8-native-data': 12,
+  'phase-7.8-native-data': 25,
   'phase-9.2-numbers': 0,
   'phase-9.2-procedures': 0,
-  'phase-9.3-derived-forms': 23,
-  'phase-9.4-generalized-set': 40,
-  'strings-prefix': 0,
-  'test-data': 2,
+  'phase-9.3-derived-forms': 24,
+  'phase-9.4-generalized-set': 51,
+  'strings-prefix': 11,
+  'test-data': 11,
   'test-groundwork': 8,
 });
 

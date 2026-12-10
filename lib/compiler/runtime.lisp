@@ -376,64 +376,273 @@
         (else #f)))
 
 ;;; ------------------------------------------------------------------ pairs
+;;;
+;;; As the reference evaluator's (src/cog/builtins.js, installLists), with its
+;;; checks and its words: a list argument is checked whole before it is used
+;;; ("map: not a list: (1 . 2)"), and an optional argument past the last is
+;;; an arity error ("delete: expected 2 to 3 arguments, got 4").
+
+(define (%optional who rest required most)
+  ;; rest, the optional arguments, when with the required ones before them
+  ;; they number no more than most.
+  (let ((n (%fx+ required (%list-length rest))))
+    (if (%fx< most n)
+        (%raise-error 'LispArityError
+                      (string-append who ": expected " (number->string required) " to "
+                                     (number->string most) " arguments, got " (number->string n))
+                      '())
+        rest)))
+
+(define (%opt rest k default)
+  ;; The kth optional argument, or default when it was not given.
+  (cond ((not (%pair? rest)) default)
+        ((%eq? k 0) (%car rest))
+        (else (%opt (%cdr rest) (%fx- k 1) default))))
+
+(define (%list-length l)
+  ;; The length of a proper list; #f for an improper or circular one.
+  (let loop ((slow l) (fast l) (n 0))
+    (cond ((%eq? fast '()) n)
+          ((not (%pair? fast)) #f)
+          ((%eq? (%cdr fast) '()) (%fx+ n 1))
+          ((not (%pair? (%cdr fast))) #f)
+          (else (let ((fast (%cdr (%cdr fast))) (slow (%cdr slow)))
+                  (if (%eq? fast slow) #f (loop slow fast (%fx+ n 2))))))))
+
+(define (%items who l) (if (%list-length l) l (%type-error who "not a list" l)))
+(define (%pair who p) (if (%pair? p) p (%type-error who "not a pair" p)))
+(define (%a who p) (%car (%pair who p)))
+(define (%d who p) (%cdr (%pair who p)))
+
+(define (%index-arg who k)
+  ;; An index or a count: a non-negative fixnum.
+  (if (if (%fixnum? k) (%fx<= 0 k) #f) k (%type-error who "not an index" k)))
+
+(define (%reverse! l)
+  (let loop ((l l) (out '()))
+    (if (%pair? l) (let ((next (%cdr l))) (%set-cdr! l out) (loop next l)) out)))
 
 (define (cons a b) (%cons a b))
-(define (car p) (if (%pair? p) (%car p) (%type-error "car" "not a pair" p)))
-(define (cdr p) (if (%pair? p) (%cdr p) (%type-error "cdr" "not a pair" p)))
-(define (set-car! p v) (if (%pair? p) (%set-car! p v) (%type-error "set-car!" "not a pair" p)))
-(define (set-cdr! p v) (if (%pair? p) (%set-cdr! p v) (%type-error "set-cdr!" "not a pair" p)))
-(define (caar x) (car (car x)))
-(define (cadr x) (car (cdr x)))
-(define (cdar x) (cdr (car x)))
-(define (cddr x) (cdr (cdr x)))
-(define (caddr x) (car (cddr x)))
-(define (cdddr x) (cdr (cddr x)))
-(define (cadddr x) (car (cdddr x)))
-
+(define (car p) (%a "car" p))
+(define (cdr p) (%d "cdr" p))
+(define (set-car! p v) (%set-car! (%pair "set-car!" p) v))
+(define (set-cdr! p v) (%set-cdr! (%pair "set-cdr!" p) v))
+(define (caar x) (%a "caar" (%a "caar" x)))
+(define (cadr x) (%a "cadr" (%d "cadr" x)))
+(define (cdar x) (%d "cdar" (%a "cdar" x)))
+(define (cddr x) (%d "cddr" (%d "cddr" x)))
+(define (caaar x) (%a "caaar" (%a "caaar" (%a "caaar" x))))
+(define (caadr x) (%a "caadr" (%a "caadr" (%d "caadr" x))))
+(define (cadar x) (%a "cadar" (%d "cadar" (%a "cadar" x))))
+(define (caddr x) (%a "caddr" (%d "caddr" (%d "caddr" x))))
+(define (cdaar x) (%d "cdaar" (%a "cdaar" (%a "cdaar" x))))
+(define (cdadr x) (%d "cdadr" (%a "cdadr" (%d "cdadr" x))))
+(define (cddar x) (%d "cddar" (%d "cddar" (%a "cddar" x))))
+(define (cdddr x) (%d "cdddr" (%d "cdddr" (%d "cdddr" x))))
+(define (caaaar x) (%a "caaaar" (%a "caaaar" (%a "caaaar" (%a "caaaar" x)))))
+(define (caaadr x) (%a "caaadr" (%a "caaadr" (%a "caaadr" (%d "caaadr" x)))))
+(define (caadar x) (%a "caadar" (%a "caadar" (%d "caadar" (%a "caadar" x)))))
+(define (caaddr x) (%a "caaddr" (%a "caaddr" (%d "caaddr" (%d "caaddr" x)))))
+(define (cadaar x) (%a "cadaar" (%d "cadaar" (%a "cadaar" (%a "cadaar" x)))))
+(define (cadadr x) (%a "cadadr" (%d "cadadr" (%a "cadadr" (%d "cadadr" x)))))
+(define (caddar x) (%a "caddar" (%d "caddar" (%d "caddar" (%a "caddar" x)))))
+(define (cadddr x) (%a "cadddr" (%d "cadddr" (%d "cadddr" (%d "cadddr" x)))))
+(define (cdaaar x) (%d "cdaaar" (%a "cdaaar" (%a "cdaaar" (%a "cdaaar" x)))))
+(define (cdaadr x) (%d "cdaadr" (%a "cdaadr" (%a "cdaadr" (%d "cdaadr" x)))))
+(define (cdadar x) (%d "cdadar" (%a "cdadar" (%d "cdadar" (%a "cdadar" x)))))
+(define (cdaddr x) (%d "cdaddr" (%a "cdaddr" (%d "cdaddr" (%d "cdaddr" x)))))
+(define (cddaar x) (%d "cddaar" (%d "cddaar" (%a "cddaar" (%a "cddaar" x)))))
+(define (cddadr x) (%d "cddadr" (%d "cddadr" (%a "cddadr" (%d "cddadr" x)))))
+(define (cdddar x) (%d "cdddar" (%d "cdddar" (%d "cdddar" (%a "cdddar" x)))))
+(define (cddddr x) (%d "cddddr" (%d "cddddr" (%d "cddddr" (%d "cddddr" x)))))
 (define (list . xs) xs)
-
-(define (list? x)
-  (let loop ((x x))
-    (cond ((%eq? x '()) #t)
-          ((%pair? x) (loop (%cdr x)))
-          (else #f))))
+(define (list? x) (if (%list-length x) #t #f))
 
 (define (length l)
-  (let loop ((x l) (n 0))
-    (cond ((%eq? x '()) n)
-          ((%pair? x) (loop (%cdr x) (%fx+ n 1)))
-          (else (%type-error "length" "not a list" l)))))
+  (let ((n (%list-length l))) (if n n (%type-error "length" "not a list" l))))
 
 (define (%append a b)
-  (if (%pair? a) (%cons (%car a) (%append (%cdr a) b)) b))
+  ;; a's items before b; a is a list.
+  (let loop ((r (reverse a)) (out b))
+    (if (%pair? r) (loop (%cdr r) (%cons (%car r) out)) out)))
 
 (define (append . ls)
+  ;; The last argument is not copied, and need not be a list.
   (cond ((%eq? ls '()) '())
         ((%eq? (%cdr ls) '()) (%car ls))
-        (else (%append (%car ls) (apply append (%cdr ls))))))
+        (else (let ((tail (apply append (%cdr ls))))
+                (%append (%items "append" (%car ls)) tail)))))
 
 (define (reverse l)
+  (%items "reverse" l)
   (let loop ((l l) (out '()))
     (if (%pair? l) (loop (%cdr l) (%cons (%car l) out)) out)))
 
-(define (list-tail l k) (if (%eq? k 0) l (list-tail (cdr l) (%fx- k 1))))
-(define (list-ref l k) (car (list-tail l k)))
+(define (list-tail l k)
+  (let loop ((v l) (i (%index-arg "list-tail" k)))
+    (cond ((%eq? i 0) v)
+          ((%pair? v) (loop (%cdr v) (%fx- i 1)))
+          (else (%fail (string-append "list-tail: index out of range: " (%show k)))))))
 
+(define (list-ref l k)
+  (let loop ((v l) (i (%index-arg "list-ref" k)))
+    (cond ((not (%pair? v)) (%fail (string-append "list-ref: index out of range: " (%show k))))
+          ((%eq? i 0) (%car v))
+          (else (loop (%cdr v) (%fx- i 1))))))
+
+;; cog-lisp's member and assoc take no equality procedure.
 (define (memq x l) (cond ((%pair? l) (if (%eq? x (%car l)) l (memq x (%cdr l)))) (else #f)))
 (define (memv x l) (cond ((%pair? l) (if (eqv? x (%car l)) l (memv x (%cdr l)))) (else #f)))
 (define (member x l) (cond ((%pair? l) (if (equal? x (%car l)) l (member x (%cdr l)))) (else #f)))
-(define (assq x l) (cond ((%pair? l) (if (%eq? x (car (%car l))) (%car l) (assq x (%cdr l)))) (else #f)))
-(define (assv x l) (cond ((%pair? l) (if (eqv? x (car (%car l))) (%car l) (assv x (%cdr l)))) (else #f)))
-(define (assoc x l) (cond ((%pair? l) (if (equal? x (car (%car l))) (%car l) (assoc x (%cdr l)))) (else #f)))
 
-;; cog-lisp's map and for-each take one list: (map f l1 l2) is an arity error.
-(define (map f l)
+(define (%assoc who same? x l)
+  (%items who l)
   (let loop ((l l))
-    (if (%pair? l) (let ((head (f (%car l)))) (%cons head (loop (%cdr l)))) '())))
+    (cond ((%pair? l) (if (same? x (%car (%pair who (%car l)))) (%car l) (loop (%cdr l))))
+          (else #f))))
+
+(define (assq x l) (%assoc "assq" (lambda (a b) (%eq? a b)) x l))
+(define (assv x l) (%assoc "assv" eqv? x l))
+(define (assoc x l) (%assoc "assoc" equal? x l))
+
+(define (%rows who l ls)
+  ;; The lists of a walk over several, checked; their items are taken a row
+  ;; at a time until the shortest ends.
+  (%items who l)
+  (for-each (lambda (x) (%items who x)) ls)
+  (%cons l ls))
+
+(define (%row-ready? lists)
+  (cond ((%eq? lists '()) #t)
+        ((%pair? (%car lists)) (%row-ready? (%cdr lists)))
+        (else #f)))
+
+(define (%row-cars lists) (if (%pair? lists) (%cons (%car (%car lists)) (%row-cars (%cdr lists))) '()))
+(define (%row-cdrs lists) (if (%pair? lists) (%cons (%cdr (%car lists)) (%row-cdrs (%cdr lists))) '()))
+
+;; cog-lisp maps over one list: (map f l1 l2) is an arity error there.
+(define (map f l)
+  (%items "map" l)
+  (let loop ((l l) (out '()))
+    (if (%pair? l) (loop (%cdr l) (%cons (f (%car l)) out)) (%reverse! out))))
 
 (define (for-each f l)
+  (%items "for-each" l)
   (let loop ((l l))
     (if (%pair? l) (begin (f (%car l)) (loop (%cdr l))) (if #f #f))))
+
+(define (append-map f l)
+  (%items "append-map" l)
+  (let loop ((l l) (parts '()))
+    (if (%pair? l)
+        (loop (%cdr l) (%cons (%items "append-map" (f (%car l))) parts))
+        (let join ((parts parts) (out '()))
+          (if (%pair? parts) (join (%cdr parts) (%append (%car parts) out)) out)))))
+
+(define (filter-map f l)
+  (%items "filter-map" l)
+  (let loop ((l l) (out '()))
+    (if (%pair? l)
+        (let ((v (f (%car l)))) (loop (%cdr l) (if v (%cons v out) out)))
+        (%reverse! out))))
+
+(define (%keep who keep? l)
+  (%items who l)
+  (let loop ((l l) (out '()))
+    (if (%pair? l)
+        (loop (%cdr l) (if (keep? (%car l)) (%cons (%car l) out) out))
+        (%reverse! out))))
+
+(define (filter f l) (%keep "filter" (lambda (x) (f x)) l))
+(define (remove f l) (%keep "remove" (lambda (x) (not (f x))) l))
+
+(define (delete x l . eq)
+  (%optional "delete" eq 2 3)
+  (let ((same? (if (%pair? eq) (%car eq) equal?)))
+    (%keep "delete" (lambda (y) (not (same? x y))) l)))
+
+(define (delete-duplicates l . eq)
+  (%optional "delete-duplicates" eq 1 2)
+  (%items "delete-duplicates" l)
+  (let ((same? (if (%pair? eq) (%car eq) equal?)))
+    (let loop ((l l) (kept '()))
+      (if (%pair? l)
+          (loop (%cdr l)
+                (if (let seen ((k (reverse kept)))
+                      (cond ((not (%pair? k)) #f) ((same? (%car k) (%car l)) #t) (else (seen (%cdr k)))))
+                    kept
+                    (%cons (%car l) kept)))
+          (%reverse! kept)))))
+
+(define (alist-delete key l . eq)
+  (%optional "alist-delete" eq 2 3)
+  (let ((same? (if (%pair? eq) (%car eq) equal?)))
+    (%keep "alist-delete" (lambda (entry) (not (same? key (%car (%pair "alist-delete" entry))))) l)))
+
+(define (fold f init l . ls)
+  (if (%eq? ls '())
+      (let loop ((l (%items "fold" l)) (acc init))
+        (if (%pair? l) (loop (%cdr l) (f (%car l) acc)) acc))
+      (let loop ((lists (%rows "fold" l ls)) (acc init))
+        (if (%row-ready? lists)
+            (loop (%row-cdrs lists) (apply f (%append (%row-cars lists) (%cons acc '()))))
+            acc))))
+
+(define (reduce f ridentity l)
+  (%items "reduce" l)
+  (if (%pair? l)
+      (let loop ((l (%cdr l)) (acc (%car l)))
+        (if (%pair? l) (loop (%cdr l) (f (%car l) acc)) acc))
+      ridentity))
+
+(define (find f l)
+  (%items "find" l)
+  (let loop ((l l))
+    (cond ((not (%pair? l)) #f)
+          ((f (%car l)) (%car l))
+          (else (loop (%cdr l))))))
+
+(define (any f l . ls)
+  (let loop ((lists (%rows "any" l ls)))
+    (if (%row-ready? lists)
+        (let ((v (apply f (%row-cars lists)))) (if v v (loop (%row-cdrs lists))))
+        #f)))
+
+(define (every f l . ls)
+  (let loop ((lists (%rows "every" l ls)) (last #t))
+    (if (%row-ready? lists)
+        (let ((v (apply f (%row-cars lists)))) (if v (loop (%row-cdrs lists) v) #f))
+        last)))
+
+(define (iota count . opt)
+  (%optional "iota" opt 1 3)
+  (let ((n (%index-arg "iota" count))
+        (start (%number "iota" (%opt opt 0 0)))
+        (step (%number "iota" (%opt opt 1 1))))
+    (let loop ((i (%fx- n 1)) (out '()))
+      (if (%fx< i 0) out (loop (%fx- i 1) (%cons (+ start (* i step)) out))))))
+
+(define (%merge a b less?)
+  ;; Two sorted lists as one; of equal items, a's come first.
+  (let loop ((a a) (b b) (out '()))
+    (cond ((not (%pair? a)) (%append (%reverse! out) b))
+          ((not (%pair? b)) (%append (%reverse! out) a))
+          ((less? (%car b) (%car a)) (loop a (%cdr b) (%cons (%car b) out)))
+          (else (loop (%cdr a) b (%cons (%car a) out))))))
+
+(define (%merge-sort l n less?)
+  ;; The first n items of l, sorted, stably.
+  (if (%fx< n 2)
+      (if (%eq? n 1) (%cons (%car l) '()) '())
+      (let ((half (%fx-quotient n 2)))
+        (%merge (%merge-sort l half less?)
+                (%merge-sort (list-tail l half) (%fx- n half) less?)
+                less?))))
+
+(define (sort seq less?)
+  (if (%vector? seq)
+      (list->vector (%merge-sort (vector->list seq) (%vector-length seq) less?))
+      (%merge-sort seq (length (%items "sort" seq)) less?)))
 
 (define (apply f l)
   (cond ((not (%procedure? f)) (%not-applicable f))
@@ -499,65 +708,154 @@
 (define (even? n) (%eq? (remainder n 2) 0))
 (define (odd? n) (not (even? n)))
 
-(define (number->string n)
-  ;; Decimal digits. Negative numbers are worked in the negative, so the
+(define (number->string n . radix)
+  ;; Digits in the radix. Negative numbers are worked in the negative, so the
   ;; smallest fixnum, whose negation is not a fixnum, prints too.
-  (let ((n (%number "number->string" n)))
-    (if (%eq? n 0)
-        "0"
-        (let loop ((m (if (%fx< n 0) n (%fx- 0 n))) (digits '()))
-          (if (%eq? m 0)
-              (list->string (if (%fx< n 0) (%cons #\- digits) digits))
-              (loop (%fx-quotient m 10)
-                    (%cons (%integer->char (%fx- 48 (%fx-remainder m 10))) digits)))))))
+  (%optional "number->string" radix 1 2)
+  (let ((r (if (%pair? radix) (%car radix) 10)))
+    (if (not (memv r '(2 8 10 16))) (%fail "number->string: the radix must be 2, 8, 10 or 16"))
+    (let ((n (%number "number->string" n)))
+      (if (%eq? n 0)
+          "0"
+          (let loop ((m (if (%fx< n 0) n (%fx- 0 n))) (digits '()))
+            (if (%eq? m 0)
+                (list->string (if (%fx< n 0) (%cons #\- digits) digits))
+                (let ((d (%fx- 0 (%fx-remainder m r))))
+                  (loop (%fx-quotient m r)
+                        (%cons (%integer->char (if (%fx< d 10) (%fx+ 48 d) (%fx+ 87 d))) digits)))))))))
 
-;;; ----------------------------------------------------- characters, strings
+;;; ----------------------------------------------------------- characters
+;;;
+;;; The reference evaluator classifies and maps case by Unicode's tables. These
+;;; carry ASCII, Latin-1, Greek and Cyrillic, which is most text a page sees;
+;;; the rest of Unicode is left as it is (docs/runtime.md).
 
-(define (char->integer c) (if (%char? c) (%char->integer c) (%type-error "char->integer" "not a character" c)))
-(define (integer->char n) (%integer->char (%number "integer->char" n)))
+(define (%char who c) (if (%char? c) c (%type-error who "not a character" c)))
+
+(define (%code-in? c lo hi) (if (%fx<= lo c) (%fx<= c hi) #f))
+
+(define (%code-upcase c)
+  (cond ((%code-in? c 97 122) (%fx- c 32))
+        ((%fx< c 181) c)
+        ((%eq? c 181) 924)
+        ((%eq? c 255) 376)
+        ((%code-in? c 224 254) (if (%eq? c 247) c (%fx- c 32)))
+        ((%eq? c 962) 931)
+        ((%code-in? c 945 969) (%fx- c 32))
+        ((%code-in? c 1072 1103) (%fx- c 32))
+        ((%code-in? c 1104 1119) (%fx- c 80))
+        (else c)))
+
+(define (%code-downcase c)
+  (cond ((%code-in? c 65 90) (%fx+ c 32))
+        ((%fx< c 192) c)
+        ((%code-in? c 192 222) (if (%eq? c 215) c (%fx+ c 32)))
+        ((%eq? c 376) 255)
+        ((%code-in? c 913 937) (if (%eq? c 930) c (%fx+ c 32)))
+        ((%code-in? c 1040 1071) (%fx+ c 32))
+        ((%code-in? c 1024 1039) (%fx+ c 80))
+        (else c)))
+
+(define (%code-alphabetic? c)
+  (cond ((%fx< c 128) (if (%code-in? c 65 90) #t (%code-in? c 97 122)))
+        ((%fx< c 192) (if (%eq? c 170) #t (if (%eq? c 181) #t (%eq? c 186))))
+        ((%code-in? c 192 591) (not (if (%eq? c 215) #t (%eq? c 247))))
+        ((%code-in? c 902 1023) (not (if (%eq? c 903) #t (%eq? c 1014))))
+        ((%code-in? c 1024 1327) (not (%code-in? c 1154 1161)))
+        ((%code-in? c 12353 12543) (not (%code-in? c 12441 12444)))
+        ((%code-in? c 19968 40959) #t)
+        (else #f)))
+
+(define (%code-whitespace? c)
+  (cond ((%code-in? c 9 13) #t)
+        ((%eq? c 32) #t)
+        ((%fx< c 160) #f)
+        (else (if (memv c '(160 5760 8232 8233 8239 8287 12288 65279)) #t (%code-in? c 8192 8202)))))
+
+(define (%code-digit c)
+  ;; The value of a decimal digit, in any of the scripts here; #f otherwise.
+  (cond ((%code-in? c 48 57) (%fx- c 48))
+        ((%code-in? c 1632 1641) (%fx- c 1632))
+        ((%code-in? c 1776 1785) (%fx- c 1776))
+        ((%code-in? c 2406 2415) (%fx- c 2406))
+        ((%code-in? c 65296 65305) (%fx- c 65296))
+        (else #f)))
+
+(define (%char-chain who holds? key cs)
+  ;; Whether each character stands in the relation to the next; every
+  ;; argument is checked first.
+  (for-each (lambda (c) (%char who c)) cs)
+  (let loop ((cs cs))
+    (cond ((not (%pair? (%cdr cs))) #t)
+          ((holds? (key (%car cs)) (key (%car (%cdr cs)))) (loop (%cdr cs)))
+          (else #f))))
+
+(define (%char-code c) (%char->integer c))
+(define (%char-fold c) (%code-downcase (%char->integer c)))
+
+(define (char=? c . cs) (%char-chain "char=?" (lambda (a b) (%eq? a b)) %char-code (%cons c cs)))
+(define (char<? c . cs) (%char-chain "char<?" (lambda (a b) (%fx< a b)) %char-code (%cons c cs)))
+(define (char>? c . cs) (%char-chain "char>?" (lambda (a b) (%fx< b a)) %char-code (%cons c cs)))
+(define (char<=? c . cs) (%char-chain "char<=?" (lambda (a b) (%fx<= a b)) %char-code (%cons c cs)))
+(define (char>=? c . cs) (%char-chain "char>=?" (lambda (a b) (%fx<= b a)) %char-code (%cons c cs)))
+(define (char-ci=? c . cs) (%char-chain "char-ci=?" (lambda (a b) (%eq? a b)) %char-fold (%cons c cs)))
+
+(define (char->integer c) (%char->integer (%char "char->integer" c)))
+(define (integer->char n)
+  (let ((code (%index-arg "integer->char" n)))
+    (if (%fx< 1114111 code)
+        (%fail (string-append "integer->char: not a character code: " (%show n)))
+        (%integer->char code))))
+
+(define (char-upcase c) (%integer->char (%code-upcase (%char->integer (%char "char-upcase" c)))))
+(define (char-downcase c) (%integer->char (%code-downcase (%char->integer (%char "char-downcase" c)))))
+(define (char-alphabetic? c) (%code-alphabetic? (%char->integer (%char "char-alphabetic?" c))))
+(define (char-numeric? c) (if (%code-digit (%char->integer (%char "char-numeric?" c))) #t #f))
+(define (char-whitespace? c) (%code-whitespace? (%char->integer (%char "char-whitespace?" c))))
+(define (char-upper-case? c)
+  (let ((code (%char->integer (%char "char-upper-case?" c))))
+    (not (%eq? (%code-downcase code) code))))
+(define (char-lower-case? c)
+  (let ((code (%char->integer (%char "char-lower-case?" c))))
+    (if (%eq? code 223) #t (not (%eq? (%code-upcase code) code)))))
+(define (digit-value c)
+  (let ((code (%char->integer (%char "digit-value" c))))
+    (if (%code-in? code 48 57) (%fx- code 48) #f)))
+
+;;; -------------------------------------------------------------- strings
 
 (define (%string who s) (if (%string? s) s (%type-error who "not a string" s)))
 
+(define (%bounded who k n what inclusive?)
+  ;; An index into a string or vector of length n; with inclusive?, n itself
+  ;; is allowed, as an end.
+  (if (if (%fixnum? k) (if (%fx<= 0 k) (if inclusive? (%fx<= k n) (%fx< k n)) #f) #f)
+      k
+      (%fail (string-append who ": index " (%show k) " out of range for a " what
+                            " of length " (number->string n)))))
+
+(define (%span who n opt)
+  ;; The optional start and end into something of length n, as (start . end).
+  (let ((b (%opt opt 0 0)) (e (%opt opt 1 n)))
+    (if (if (%fixnum? b) (if (%fixnum? e) (if (%fx<= 0 b) (if (%fx<= b e) (%fx<= e n) #f) #f) #f) #f)
+        (%cons b e)
+        (%fail (string-append who ": bad range " (%show b) " to " (%show e)
+                              " for length " (number->string n))))))
+
+(define (%mutable-string who s)
+  ;; s, unless it is a literal, which the reference evaluator will not change.
+  (if (%literal-string? s) (%fail (string-append who ": string is immutable (a literal); copy it first")) s))
+
 (define (string-length s) (%string-length (%string "string-length" s)))
 
-(define (%index who k n)
-  (if (if (%fixnum? k) (if (%fx< k 0) #f (%fx< k n)) #f)
-      k
-      (%fail (string-append who ": index " (number->string k)
-                            " out of range for a string of length " (number->string n)))))
-
 (define (string-ref s k)
-  (%string-ref s (%index "string-ref" k (string-length s))))
+  (let ((s (%string "string-ref" s)))
+    (%string-ref s (%bounded "string-ref" k (%string-length s) "string" #f))))
 
-(define (make-string n . fill)
-  (%make-string (%number "make-string" n) (if (%pair? fill) (%car fill) #\space)))
-
-(define (list->string chars)
-  (let ((s (%make-string (length chars) #\space)))
-    (let loop ((chars chars) (i 0))
-      (if (%pair? chars)
-          (begin (%string-put! s i (%car chars)) (loop (%cdr chars) (%fx+ i 1)))
-          s))))
-
-(define (string->list s)
-  (let ((n (string-length s)))
-    (let loop ((i (%fx- n 1)) (out '()))
-      (if (%fx< i 0) out (loop (%fx- i 1) (%cons (%string-ref s i) out))))))
-
-(define (string . chars) (list->string chars))
-
-(define (string-append . ss)
-  (let* ((total (let loop ((ss ss) (n 0))
-                  (if (%pair? ss) (loop (%cdr ss) (%fx+ n (string-length (%car ss)))) n)))
-         (out (%make-string total #\space)))
-    (let loop ((ss ss) (at 0))
-      (if (%pair? ss)
-          (let ((s (%car ss)) (n (%string-length (%car ss))))
-            (let copy ((i 0))
-              (if (%fx< i n)
-                  (begin (%string-put! out (%fx+ at i) (%string-ref s i)) (copy (%fx+ i 1)))))
-            (loop (%cdr ss) (%fx+ at n)))
-          out))))
+(define (string-set! s k c)
+  (let* ((s (%mutable-string "string-set!" (%string "string-set!" s)))
+         (i (%bounded "string-set!" k (%string-length s) "string" #f)))
+    (%string-put! s i (%char "string-set!" c))))
 
 (define (%string-put! s i c)
   ;; A character into a string, which is widened first when the character's
@@ -575,47 +873,277 @@
     (let loop ((i 0))
       (if (%fx< i n) (begin (%string-put! out i (%string-ref s (%fx+ start i))) (loop (%fx+ i 1))) out))))
 
-(define (string=? a b)
-  (let ((n (string-length a)))
-    (if (%eq? n (string-length b))
-        (let loop ((i 0))
-          (cond ((%eq? i n) #t)
-                ((%eq? (%char->integer (%string-ref a i)) (%char->integer (%string-ref b i)))
-                 (loop (%fx+ i 1)))
-                (else #f)))
-        #f)))
+(define (%string-range who s opt)
+  ;; The characters of s between the optional start and end, as a new string.
+  (let* ((s (%string who s)) (r (%span who (%string-length s) opt)))
+    (%substring s (%car r) (%cdr r))))
 
-(define (symbol->string s)
-  (if (%symbol? s) (%symbol->string s) (%type-error "symbol->string" "not a symbol" s)))
+(define (substring s b . e)
+  (%optional "substring" e 2 3)
+  (%string-range "substring" s (%cons b e)))
+
+(define (string-copy s . opt)
+  (%optional "string-copy" opt 1 3)
+  (%string-range "string-copy" s opt))
+
+(define (string-copy! to at from . opt)
+  (%optional "string-copy!" opt 3 5)
+  (let* ((target (%mutable-string "string-copy!" (%string "string-copy!" to)))
+         (source (%string-range "string-copy!" from opt))
+         (i (%bounded "string-copy!" at (%string-length target) "string" #t))
+         (n (%string-length source)))
+    (if (%fx< (%string-length target) (%fx+ i n))
+        (%fail "string-copy!: the copy does not fit")
+        (let loop ((j 0))
+          (if (%fx< j n) (begin (%string-put! target (%fx+ i j) (%string-ref source j)) (loop (%fx+ j 1))))))))
+
+(define (string-fill! s c . opt)
+  (%optional "string-fill!" opt 2 4)
+  (let* ((s (%mutable-string "string-fill!" (%string "string-fill!" s))) (r (%span "string-fill!" (%string-length s) opt)))
+    (let loop ((i (%car r)))
+      (if (%fx< i (%cdr r)) (begin (%string-put! s i (%char "string-fill!" c)) (loop (%fx+ i 1)))))))
+
+(define (string-append . ss)
+  (let* ((total (let loop ((ss ss) (n 0))
+                  (if (%pair? ss)
+                      (loop (%cdr ss) (%fx+ n (%string-length (%string "string-append" (%car ss)))))
+                      n)))
+         (out (%make-string total #\space)))
+    (let loop ((ss ss) (at 0))
+      (if (%pair? ss)
+          (let ((s (%car ss)) (n (%string-length (%car ss))))
+            (let copy ((i 0))
+              (if (%fx< i n)
+                  (begin (%string-put! out (%fx+ at i) (%string-ref s i)) (copy (%fx+ i 1)))))
+            (loop (%cdr ss) (%fx+ at n)))
+          out))))
+
+(define (make-string k . fill)
+  (%optional "make-string" fill 1 2)
+  (let ((c (if (%pair? fill) (%char "make-string" (%car fill)) #\space)))
+    (let* ((n (%index-arg "make-string" k)) (s (%make-string n #\space)))
+      (if (%fx< 255 (%char->integer c)) (%string-widen! s))
+      (let loop ((i 0)) (if (%fx< i n) (begin (%string-set! s i c) (loop (%fx+ i 1))) s)))))
+
+(define (%chars->string who chars)
+  (let ((s (%make-string (length chars) #\space)))
+    (let loop ((chars chars) (i 0))
+      (if (%pair? chars)
+          (begin (%string-put! s i (%char who (%car chars))) (loop (%cdr chars) (%fx+ i 1)))
+          s))))
+
+(define (string . chars) (%chars->string "string" chars))
+(define (list->string chars) (%chars->string "list->string" (%items "list->string" chars)))
+
+(define (string->list s . opt)
+  (%optional "string->list" opt 1 3)
+  (let* ((s (%string "string->list" s)) (r (%span "string->list" (%string-length s) opt)))
+    (let loop ((i (%fx- (%cdr r) 1)) (out '()))
+      (if (%fx< i (%car r)) out (loop (%fx- i 1) (%cons (%string-ref s i) out))))))
+
+(define (symbol->string s) (%symbol->string (%symbol "symbol->string" s)))
+
+;; Symbols are interned: the module's own, in the table the compiler makes
+;; (%symbol-table), and then those made since, here.
+(define %made-symbols '())
+
+(define (string->symbol s)
+  (let* ((s (%string "string->symbol" s)) (table (%symbol-table)) (n (%vector-length table)))
+    (let loop ((i 0))
+      (cond ((%fx< i n)
+             (if (%string-same? s (%symbol->string (%vector-ref table i))) (%vector-ref table i) (loop (%fx+ i 1))))
+            (else
+             (let made ((l %made-symbols))
+               (cond ((%pair? l) (if (%string-same? s (%symbol->string (%car l))) (%car l) (made (%cdr l))))
+                     (else (let ((sym (%make-symbol (%make-literal-string (%substring s 0 (%string-length s))))))
+                             (set! %made-symbols (%cons sym %made-symbols))
+                             sym)))))))))
+
+(define (%string-map who f s)
+  (let* ((s (%string who s)) (n (%string-length s)) (out (%make-string n #\space)))
+    (let loop ((i 0))
+      (if (%fx< i n)
+          (begin (%string-put! out i (%integer->char (f (%char->integer (%string-ref s i))))) (loop (%fx+ i 1)))
+          out))))
+
+(define (string-upcase s)
+  ;; ß is the one character here whose capital is two: SS.
+  (let ((up (%string-map "string-upcase" %code-upcase s)))
+    (if (string-index up #\ß)
+        (list->string (fold (lambda (c acc) (if (%eq? (%char->integer c) 223) (%cons #\S (%cons #\S acc)) (%cons c acc)))
+                            '() (reverse (string->list up))))
+        up)))
+(define (string-downcase s) (%string-map "string-downcase" %code-downcase s))
+
+(define (%string-compare a b key)
+  ;; Negative, zero or positive, as a sorts before, with or after b.
+  (let ((m (%string-length a)) (n (%string-length b)))
+    (let loop ((i 0))
+      (cond ((%eq? i m) (if (%eq? i n) 0 -1))
+            ((%eq? i n) 1)
+            (else (let ((x (key (%char->integer (%string-ref a i))))
+                        (y (key (%char->integer (%string-ref b i)))))
+                    (cond ((%fx< x y) -1) ((%fx< y x) 1) (else (loop (%fx+ i 1))))))))))
+
+(define (%string-same? a b)
+  (if (%eq? (%string-length a) (%string-length b)) (%eq? (%string-compare a b (lambda (c) c)) 0) #f))
+
+(define (%string-chain who holds? key ss)
+  (for-each (lambda (s) (%string who s)) ss)
+  (let loop ((ss ss))
+    (cond ((not (%pair? (%cdr ss))) #t)
+          ((holds? (%string-compare (%car ss) (%car (%cdr ss)) key)) (loop (%cdr ss)))
+          (else #f))))
+
+(define (%code c) c)
+(define (string=? s . ss) (%string-chain "string=?" (lambda (r) (%eq? r 0)) %code (%cons s ss)))
+(define (string<? s . ss) (%string-chain "string<?" (lambda (r) (%fx< r 0)) %code (%cons s ss)))
+(define (string>? s . ss) (%string-chain "string>?" (lambda (r) (%fx< 0 r)) %code (%cons s ss)))
+(define (string<=? s . ss) (%string-chain "string<=?" (lambda (r) (%fx<= r 0)) %code (%cons s ss)))
+(define (string>=? s . ss) (%string-chain "string>=?" (lambda (r) (%fx<= 0 r)) %code (%cons s ss)))
+(define (string-ci=? s . ss) (%string-chain "string-ci=?" (lambda (r) (%eq? r 0)) %code-downcase (%cons s ss)))
+
+(define (string-index s p)
+  (let* ((s (%string "string-index" s)) (n (%string-length s)))
+    (let loop ((i 0))
+      (cond ((%eq? i n) #f)
+            ((if (%char? p)
+                 (%eq? (%char->integer p) (%char->integer (%string-ref s i)))
+                 (p (%string-ref s i)))
+             i)
+            (else (loop (%fx+ i 1)))))))
+
+(define (%string-at? hay i needle)
+  ;; Whether needle's characters stand in hay from index i.
+  (let ((n (%string-length needle)))
+    (let loop ((j 0))
+      (cond ((%eq? j n) #t)
+            ((%eq? (%char->integer (%string-ref hay (%fx+ i j))) (%char->integer (%string-ref needle j)))
+             (loop (%fx+ j 1)))
+            (else #f)))))
+
+(define (string-search s pattern . start)
+  (%optional "string-search" start 2 3)
+  (let* ((hay (%string "string-search" s))
+         (needle (%string "string-search" pattern))
+         (last (%fx- (%string-length hay) (%string-length needle))))
+    (let loop ((i (if (%pair? start) (%index-arg "string-search" (%car start)) 0)))
+      (cond ((%fx< last i) #f)
+            ((%string-at? hay i needle) i)
+            (else (loop (%fx+ i 1)))))))
+
+(define (string-prefix? p s)
+  (let* ((s (%string "string-prefix?" s)) (p (%string "string-prefix?" p)))
+    (if (%fx<= (%string-length p) (%string-length s)) (%string-at? s 0 p) #f)))
+
+(define (string-suffix? p s)
+  (let* ((s (%string "string-suffix?" s)) (p (%string "string-suffix?" p))
+         (at (%fx- (%string-length s) (%string-length p))))
+    (if (%fx<= 0 at) (%string-at? s at p) #f)))
+
+(define (%space-at? s i) (%code-whitespace? (%char->integer (%string-ref s i))))
+
+(define (string-trim s)
+  (let* ((s (%string "string-trim" s))
+         (n (%string-length s))
+         (b (let loop ((i 0)) (if (if (%fx< i n) (%space-at? s i) #f) (loop (%fx+ i 1)) i)))
+         (e (let loop ((i n)) (if (if (%fx< b i) (%space-at? s (%fx- i 1)) #f) (loop (%fx- i 1)) i))))
+    (%substring s b e)))
+
+(define (string-join l . d)
+  (%optional "string-join" d 1 2)
+  (%items "string-join" l)
+  (for-each (lambda (s) (%string "string-join" s)) l)
+  (let ((sep (if (%pair? d) (%string "string-join" (%car d)) " ")))
+    (if (%pair? l)
+        (apply string-append
+               (%cons (%car l) (fold (lambda (s acc) (%cons sep (%cons s acc))) '() (reverse (%cdr l)))))
+        "")))
+
+(define (string-split s . d)
+  (%optional "string-split" d 1 2)
+  (let* ((s (%string "string-split" s)) (n (%string-length s)))
+    (if (%pair? d)
+        (let* ((sep (if (%char? (%car d)) (string (%car d)) (%string "string-split" (%car d))))
+               (k (%string-length sep)))
+          (if (%eq? k 0)
+              (let loop ((i (%fx- n 1)) (out '()))
+                (if (%fx< i 0) out (loop (%fx- i 1) (%cons (%substring s i (%fx+ i 1)) out))))
+              (let loop ((i 0) (from 0) (out '()))
+                (cond ((%fx< (%fx- n k) i) (%reverse! (%cons (%substring s from n) out)))
+                      ((%string-at? s i sep) (loop (%fx+ i k) (%fx+ i k) (%cons (%substring s from i) out)))
+                      (else (loop (%fx+ i 1) from out))))))
+        (let loop ((i 0) (from #f) (out '()))
+          (cond ((%eq? i n) (%reverse! (if from (%cons (%substring s from n) out) out)))
+                ((%space-at? s i) (loop (%fx+ i 1) #f (if from (%cons (%substring s from i) out) out)))
+                (else (loop (%fx+ i 1) (if from from i) out)))))))
 
 ;;; ---------------------------------------------------------------- vectors
 
+(define (%vector who v) (if (%vector? v) v (%type-error who "not a vector" v)))
+
+(define (%mutable-vector who v)
+  (if (%literal-vector? v) (%fail (string-append who ": vector is immutable (a literal); copy it first")) v))
+
 (define (vector . xs) (list->vector xs))
 
-(define (make-vector n . fill)
-  (%make-vector (%number "make-vector" n) (if (%pair? fill) (%car fill) 0)))
+(define (make-vector k . fill)
+  (%optional "make-vector" fill 1 2)
+  (%make-vector (%index-arg "make-vector" k) (if (%pair? fill) (%car fill) #f)))
 
-(define (list->vector l)
+(define (%list->vector l)
   (let ((v (%make-vector (length l) 0)))
     (let loop ((l l) (i 0))
       (if (%pair? l) (begin (%vector-set! v i (%car l)) (loop (%cdr l) (%fx+ i 1))) v))))
 
-(define (vector->list v)
-  (let loop ((i (%fx- (vector-length v) 1)) (out '()))
-    (if (%fx< i 0) out (loop (%fx- i 1) (%cons (%vector-ref v i) out)))))
+(define (list->vector l) (%list->vector (%items "list->vector" l)))
+(define (list->array l) (%list->vector (%items "list->array" l)))
 
-(define (vector-length v)
-  (if (%vector? v) (%vector-length v) (%type-error "vector-length" "not a vector" v)))
+(define (vector-length v) (%vector-length (%vector "vector-length" v)))
 
-(define (%vector-index who v k)
-  (let ((n (vector-length v)))
-    (if (if (%fixnum? k) (if (%fx< k 0) #f (%fx< k n)) #f)
-        k
-        (%fail (string-append who ": index " (number->string k)
-                              " out of range for a vector of length " (number->string n))))))
+(define (vector-ref v k)
+  (let ((v (%vector "vector-ref" v)))
+    (%vector-ref v (%bounded "vector-ref" k (%vector-length v) "vector" #f))))
 
-(define (vector-ref v k) (%vector-ref v (%vector-index "vector-ref" v k)))
-(define (vector-set! v k x) (%vector-set! v (%vector-index "vector-set!" v k) x))
+(define (vector-set! v k x)
+  (let ((v (%mutable-vector "vector-set!" (%vector "vector-set!" v))))
+    (%vector-set! v (%bounded "vector-set!" k (%vector-length v) "vector" #f) x)))
+
+(define (%vector-range who v opt)
+  ;; The items of v between the optional start and end, as a list.
+  (let* ((v (%vector who v)) (r (%span who (%vector-length v) opt)))
+    (let loop ((i (%fx- (%cdr r) 1)) (out '()))
+      (if (%fx< i (%car r)) out (loop (%fx- i 1) (%cons (%vector-ref v i) out))))))
+
+(define (vector->list v . opt)
+  (%optional "vector->list" opt 1 3)
+  (%vector-range "vector->list" v opt))
+
+(define (vector-copy v . opt)
+  (%optional "vector-copy" opt 1 3)
+  (%list->vector (%vector-range "vector-copy" v opt)))
+
+(define (subvector v b e) (%list->vector (%vector-range "subvector" v (list b e))))
+
+(define (vector-append . vs)
+  (for-each (lambda (v) (%vector "vector-append" v)) vs)
+  (%list->vector (apply append (map (lambda (v) (%vector-range "vector-append" v '())) vs))))
+
+(define (vector-fill! v x . opt)
+  (%optional "vector-fill!" opt 2 4)
+  (let* ((v (%mutable-vector "vector-fill!" (%vector "vector-fill!" v))) (r (%span "vector-fill!" (%vector-length v) opt)))
+    (let loop ((i (%car r)))
+      (if (%fx< i (%cdr r)) (begin (%vector-set! v i x) (loop (%fx+ i 1)))))))
+
+(define (vector-map f v)
+  (let* ((v (%vector "vector-map" v)) (n (%vector-length v)) (out (%make-vector n 0)))
+    (let loop ((i 0))
+      (if (%fx< i n) (begin (%vector-set! out i (f (%vector-ref v i))) (loop (%fx+ i 1))) out))))
+
+(define (vector-for-each f v)
+  (let* ((v (%vector "vector-for-each" v)) (n (%vector-length v)))
+    (let loop ((i 0))
+      (if (%fx< i n) (begin (f (%vector-ref v i)) (loop (%fx+ i 1)))))))
 
 ;;; ----------------------------------------------------------------- output
 
