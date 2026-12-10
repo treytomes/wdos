@@ -21,6 +21,9 @@
  * - The numeric primitives the evaluator binds: arithmetic, comparison,
  *   `quotient`, `remainder`, `modulo`, `abs`, `min`, `max`, `sqrt`, `expt`,
  *   `floor`, `ceiling`, `round`, `zero?`, `even?`, `odd?` and `not`.
+ * - The type tests `number?`, `integer?` and `boolean?`: a value that carries a
+ *   tag is not a number, so a NaN that arithmetic makes is one, as the evaluator
+ *   counts it, and `integer?` is false for an infinity.
  * - `(time-ms)`, which asks the host through syscall 2, so the module's whole
  *   ABI boundary is proved by running one form.
  * - Strings: a literal, `string-length`, `string-append`, `substring`,
@@ -106,6 +109,7 @@ const CONS_TAG = 0x7ffb_0000_0000_0000n;
 const CHAR_TAG = 0x7ffc_0000_0000_0000n;
 const EMPTY_TAG = 0x7ffd_0000_0000_0000n;
 const TAG_MASK = 0xffff_0000_0000_0000n;
+const FALSE_TAG_WORD = 0x7ff9n;
 const ADDRESS_MASK = 0xffff_ffffn;
 
 /** Opcodes, by the name WASM gives them. */
@@ -151,6 +155,8 @@ const OP = Object.freeze({
   global_get: 0x23,
   global_set: 0x24,
   i64_eq: 0x51,
+  i64_lt_u: 0x54,
+  i64_sub: 0x7d,
   i64_and: 0x83,
   i64_shr_u: 0x88,
   i64_or: 0x84,
@@ -3768,6 +3774,78 @@ function emitCharP(func, args) {
 }
 
 /**
+ * `(number? x)`: whether the value is a number and not one of the five tagged
+ * payloads. The tags are the five most significant 16-bit words from `#f` up, so
+ * a tagged value's word minus `#f`'s is 0 to 4 and a number's wraps high — a
+ * NaN a fold makes carries `0x7ff8` and is a number, as the evaluator counts it.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitNumberP(func, args) {
+  if (args.length !== 1) throw new LispError('compile: number?: expected one argument');
+  emitExpr(func, at(args, 0));
+  func.op(OP.i64_reinterpret_f64);
+  func.code.push(OP.i64_const, ...sleb(TAG_MASK));
+  func.op(OP.i64_and);
+  func.code.push(OP.i64_const, ...sleb(48n));
+  func.op(OP.i64_shr_u);
+  func.code.push(OP.i64_const, ...sleb(FALSE_TAG_WORD));
+  func.op(OP.i64_sub);
+  func.code.push(OP.i64_const, ...sleb(5n));
+  func.op(OP.i64_lt_u);
+  func.op(OP.i32_eqz);
+  emitBoolean(func);
+}
+
+/**
+ * `(integer? x)`: whether the value is a number with nothing after its point.
+ * A value minus its own truncation is zero only for a whole, finite number: an
+ * infinity and a NaN both answer a NaN, which is not zero.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitIntegerP(func, args) {
+  if (args.length !== 1) throw new LispError('compile: integer?: expected one argument');
+  emitExpr(func, at(args, 0));
+  const value = func.temp();
+  func.set(value);
+  func.get(value);
+  func.get(value);
+  func.op(OP.f64_trunc);
+  func.op(OP.f64_sub);
+  func.number(0);
+  func.op(OP.f64_eq);
+  emitBoolean(func);
+}
+
+/**
+ * `(boolean? x)`: whether the value is `#t` or `#f`, by its bits.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitBooleanP(func, args) {
+  if (args.length !== 1) throw new LispError('compile: boolean?: expected one argument');
+  emitExpr(func, at(args, 0));
+  func.op(OP.i64_reinterpret_f64);
+  const bits = func.temp(I64);
+  func.set(bits);
+  func.get(bits);
+  func.code.push(OP.i64_const, ...sleb(TRUE_BITS));
+  func.op(OP.i64_eq);
+  func.get(bits);
+  func.code.push(OP.i64_const, ...sleb(FALSE_BITS));
+  func.op(OP.i64_eq);
+  func.op(OP.i32_or);
+  emitBoolean(func);
+}
+
+/**
  * `(char=? a b)`: whether two characters are the same code point. The evaluator
  * compares their values; a character is its code point, so the bits say it.
  *
@@ -5277,6 +5355,9 @@ PRIMITIVES.set('string-length', emitStringLength);
 PRIMITIVES.set('string-append', emitStringAppend);
 PRIMITIVES.set('substring', emitSubstring);
 PRIMITIVES.set('string=?', emitStringEq);
+PRIMITIVES.set('number?', emitNumberP);
+PRIMITIVES.set('integer?', emitIntegerP);
+PRIMITIVES.set('boolean?', emitBooleanP);
 PRIMITIVES.set('string?', emitStringP);
 PRIMITIVES.set('char?', emitCharP);
 PRIMITIVES.set('char=?', emitCharEq);

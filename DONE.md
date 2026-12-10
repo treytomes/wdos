@@ -781,8 +781,10 @@ an end either way, failing a zero step with `iota: step cannot be zero`, and
 `find`, `any` and `every` stop at the first item that decides the answer, `fold`
 carries an answer through a list from its initial value, `delete` keeps the
 items that are not `equal?` to its first argument, and `remove` keeps the items
-its procedure refuses. The pace compares 609 programs with the evaluator,
-output included, and checks 55 refusals.
+its procedure refuses. `number?` reads a value's tag, so a NaN that arithmetic
+makes is a number and `integer?` is false for an infinity; `boolean?` is true for
+`#t` and `#f` only. The pace compares 633 programs with the evaluator, output
+included, and checks 58 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

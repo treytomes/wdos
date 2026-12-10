@@ -582,7 +582,10 @@ definition of two arguments, a `lambda` of two or a two-argument primitive.
 that decides the answer and give that item, `#t` or `#f`; `fold` carries an
 answer through the list from its initial value, `delete` keeps the items that
 are not `equal?` to its first argument, and `remove` keeps the items its
-procedure refuses. `guard` catches a failure in its body — `car` or `cdr` of
+procedure refuses. `number?` is true for a value that carries no tag, so a NaN
+that arithmetic makes is a number, as the evaluator counts it; `integer?` is true
+for a whole number and no infinity; and `boolean?` is true for `#t` and `#f`
+only. `guard` catches a failure in its body — `car` or `cdr` of
 something that is not a pair, or `(error text)` — and runs its clauses with the
 message bound. `(time-ms)` asks the host through syscall 2, which is the ABI
 boundary proved by running a form rather than by reading the module.
