@@ -3728,7 +3728,15 @@ function emitEq(func, args) {
 function emitCons(func, args) {
   if (args.length !== 2) throw new LispError('compile: cons: expected two arguments');
   emitExpr(func, at(args, 0));
+  const first = func.temp();
+  func.set(first);
   emitExpr(func, at(args, 1));
+  const rest = func.temp();
+  func.set(rest);
+  // The rest of a cell is a list, as the evaluator's `cons` takes it.
+  emitListCheck(func, rest, 'cons');
+  func.get(first);
+  func.get(rest);
   func.call(helperIndex('consNew'));
   tagPointer(func, CONS_TAG);
 }

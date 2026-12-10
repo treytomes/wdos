@@ -670,8 +670,9 @@ the evaluator words. A value of the wrong type is named first, as the evaluator
 names it: `string-ref: not a string: 5`, `list-ref: not a number: "a"`,
 `string-length: not a string: 5`, `string-append: not a string: 5`,
 `string=?: not a string: 5`, `string: not a character: 5`,
-`char->integer: not a character: 5` and `length: not a list: 5`, as `append`,
-`reverse`, `map`, `filter` and `for-each` word their own. `eq?` compares two
+`char->integer: not a character: 5`, `length: not a list: 5` and
+`cons: not a list: 5`, as `append`, `reverse`, `map`, `filter` and `for-each`
+word their own. `eq?` compares two
 strings by their text, as the evaluator compares JavaScript strings, and every
 other value by its bits. An empty list is a fresh value each time one is made,
 as the evaluator's arrays are, so two empty lists are `eq?` only when one value

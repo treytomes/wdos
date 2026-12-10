@@ -761,10 +761,10 @@ evaluator names: ABI 15 adds `format_value` (`22`), which writes a value's text
 into the module's memory, so `(car 5)` reads `car: not a list: 5` and a
 `list-ref` out of range names its index, `(string 5)` reads `string: not a
 character: 5`, `(char->integer 5)` reads `char->integer: not a character: 5`
-and `(length 5)` reads `length: not a list: 5`, as the evaluator words them —
-`append`, `reverse`, `map`, `filter` and `for-each` name their own. The pace
-compares 480 programs with the evaluator, output included, and checks 55
-refusals.
+`(length 5)` reads `length: not a list: 5` and `(cons 1 5)` reads `cons: not a
+list: 5`, as the evaluator words them — `append`, `reverse`, `map`, `filter` and
+`for-each` name their own. The pace compares 486 programs with the evaluator,
+output included, and checks 55 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:
