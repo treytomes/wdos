@@ -561,11 +561,13 @@ change.
       `+: not a number: #t`, `(/ 1 0)` is `division by zero` and `(sqrt -1)` is
       `sqrt: negative number: -1`, as the evaluator words them. `even?` and
       `odd?` fail a fraction too: `(odd? 1.5)` is `odd?: not an integer: 1.5`, and
-      a power that is not real is `expt: result is not a real number`. A failure
-      message
+      a power that is not real is `expt: result is not a real number`. `equal?`
+      walks two lists as the evaluator does, so `(equal? (list 1 2) (list 1 2))`
+      is `#t` where `eq?` is `#f`, and `cadr` fails a list of one cell with
+      `cadr: list too short`. A failure message
       carries the value the evaluator names, through ABI 15's `format_value`
       (`22`), which writes a value's text into the module's memory, so the pace
-      compares the message text itself. It compares 534 programs with the
+      compares the message text itself. It compares 550 programs with the
       evaluator, output included, and checks 55 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`

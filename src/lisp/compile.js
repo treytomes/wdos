@@ -733,6 +733,7 @@ const HELPER = Object.freeze({
   listIs: 11,
   utf8Put: 12,
   utf8First: 13,
+  equalIs: 14,
 });
 
 /** The index of the first helper, set by `compileProgram`. @type {number} */
@@ -1776,6 +1777,134 @@ function buildHelpers() {
     func.op(OP.end);
     func.op(OP.end);
     func.op(OP.end);
+  });
+
+  // equal_is(a, b): whether two values are the same, walking two lists cell by
+  // cell, as the evaluator's `equal` walks them.
+  add([F64, F64], I32, [F64, F64, I32], (func) => {
+    // 2 and 3 are the cells left to compare, 4 says the heads matched.
+    // A number is equal to itself and a zero to its sign's zero, and the same
+    // bits are equal too: a NaN to itself, a character to itself, a cell to the
+    // same cell.
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.f64_eq);
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.i64_reinterpret_f64);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.i64_reinterpret_f64);
+    func.op(OP.i64_eq);
+    func.op(OP.i32_or);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.i32(1);
+    func.op(OP.return);
+    func.op(OP.end);
+
+    // Two strings are equal when their bytes are.
+    func.op(OP.local_get);
+    func.code.push(0);
+    emitTagged(func, STRING_TAG);
+    func.op(OP.local_get);
+    func.code.push(1);
+    emitTagged(func, STRING_TAG);
+    func.op(OP.i32_and);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(0);
+    untagPointer(func);
+    func.op(OP.local_get);
+    func.code.push(1);
+    untagPointer(func);
+    func.call(helperIndex('stringEq'));
+    func.op(OP.return);
+    func.op(OP.end);
+
+    func.op(OP.local_get);
+    func.code.push(0);
+    func.op(OP.local_set);
+    func.code.push(2);
+    func.op(OP.local_get);
+    func.code.push(1);
+    func.op(OP.local_set);
+    func.code.push(3);
+    func.i32(1);
+    func.op(OP.local_set);
+    func.code.push(4);
+
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    // Stop when either side is no longer a cell.
+    func.op(OP.local_get);
+    func.code.push(2);
+    emitTagged(func, CONS_TAG);
+    func.op(OP.i32_eqz);
+    func.op(OP.br_if);
+    func.code.push(1);
+    func.op(OP.local_get);
+    func.code.push(3);
+    emitTagged(func, CONS_TAG);
+    func.op(OP.i32_eqz);
+    func.op(OP.br_if);
+    func.code.push(1);
+    // Compare the two heads, and stop when they differ.
+    func.op(OP.local_get);
+    func.code.push(2);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.op(OP.local_get);
+    func.code.push(3);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.call(helperIndex('equalIs'));
+    func.op(OP.i32_eqz);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.i32(0);
+    func.op(OP.local_set);
+    func.code.push(4);
+    func.op(OP.br);
+    func.code.push(2);
+    func.op(OP.end);
+    // Step to the two rests.
+    func.op(OP.local_get);
+    func.code.push(2);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 8);
+    func.op(OP.local_set);
+    func.code.push(2);
+    func.op(OP.local_get);
+    func.code.push(3);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 8);
+    func.op(OP.local_set);
+    func.code.push(3);
+    func.op(OP.br);
+    func.code.push(0);
+    func.op(OP.end);
+    func.op(OP.end);
+    // Equal when the heads matched and both are empty lists.
+    func.op(OP.local_get);
+    func.code.push(4);
+    func.op(OP.local_get);
+    func.code.push(2);
+    emitIsEmpty(func);
+    func.op(OP.i32_and);
+    func.op(OP.local_get);
+    func.code.push(3);
+    emitIsEmpty(func);
+    func.op(OP.i32_and);
   });
 
   return helpers;
@@ -3428,6 +3557,8 @@ PRIMITIVES.set('<', comparison(OP.f64_lt, '<'));
 PRIMITIVES.set('>', comparison(OP.f64_gt, '>'));
 PRIMITIVES.set('<=', comparison(OP.f64_le, '<='));
 PRIMITIVES.set('>=', comparison(OP.f64_ge, '>='));
+PRIMITIVES.set('equal?', emitEqual);
+PRIMITIVES.set('cadr', emitCadr);
 
 /* ------------------------------------------------------ strings and lists */
 
@@ -3928,6 +4059,55 @@ function emitCdr(func, args) {
  */
 function emitList(func, args) {
   emitConsChain(func, args, emitExpr);
+}
+
+/**
+ * `(equal? a b)`: whether two values are the same, down to the elements of a
+ * list, as the evaluator compares them.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitEqual(func, args) {
+  if (args.length !== 2) throw new LispError('compile: equal?: expected two arguments');
+  const [a = 0, b = 0] = emitArgTemps(func, args);
+  func.get(a);
+  func.get(b);
+  func.call(helperIndex('equalIs'));
+  emitBoolean(func);
+}
+
+/**
+ * `(cadr p)`: the second item of a list, as the evaluator takes it.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitCadr(func, args) {
+  if (args.length !== 1) throw new LispError('compile: cadr: expected one argument');
+  emitExpr(func, at(args, 0));
+  const list = func.temp();
+  func.set(list);
+  emitListCheck(func, list, 'cadr');
+  // The first cell is the head that `cdr` drops, and the rest must have one.
+  func.get(list);
+  emitIsEmpty(func);
+  emitFailWhen(func, ['cadr: list too short']);
+  const rest = func.temp();
+  func.get(list);
+  untagPointer(func);
+  func.op(OP.f64_load);
+  func.code.push(0, 8);
+  func.set(rest);
+  func.get(rest);
+  emitIsEmpty(func);
+  emitFailWhen(func, ['cadr: list too short']);
+  func.get(rest);
+  untagPointer(func);
+  func.op(OP.f64_load);
+  func.code.push(0, 0);
 }
 
 /**
