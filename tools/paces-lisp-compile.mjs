@@ -959,6 +959,36 @@ for (const source of [
   '(apply procedure? (list 5))',
   '(apply apply (list + (list 1 2)))',
   '(apply cons (list 1 (list 2)))',
+  // A call through a value carries any count: the arguments travel in a vector,
+  // the function reads them one by one and a primitive of any count folds them.
+  '(apply + (list 1 2 3 4 5))',
+  '(apply + (list 1 2 3 4 5 6 7 8 9 10))',
+  '(apply * (list 2 3 4 5))',
+  '(apply - (list 10 1 2 3))',
+  '(apply / (list 100 5 2))',
+  '(apply - (list 5))',
+  '(apply / (list 4))',
+  '(apply min (list 9 3 5 7))',
+  '(apply max (list 9 3 5 7))',
+  '(apply = (list 1 1 1 1))',
+  '(apply < (list 1 2 3 4))',
+  '(apply < (list 1 3 2))',
+  '(apply <= (list 1 1 2))',
+  '(apply list (list 1 2 3 4 5))',
+  '(apply append (list (list 1) (list 2) (list 3)))',
+  '(apply string-append (list "a" "b" "c" "d"))',
+  '(apply string (list #\\a #\\b #\\c))',
+  '(apply apply (list + (list 1 2 3 4 5)))',
+  '((lambda (a b c d e) (+ a b c d e)) 1 2 3 4 5)',
+  '((lambda (a b c d e f) (* a b c d e f)) 1 2 3 4 5 6)',
+  '(define (call5 f) (f 1 2 3 4 5)) (call5 +)',
+  '(define (six a b c d e f) (+ a b c d e f)) (apply six (list 1 2 3 4 5 6))',
+  '(define (five a b c d e) (+ a b c d e)) (let ((f five)) (f 1 2 3 4 5))',
+  '(define (five a b c d e) (+ a b c d e)) (procedure? five)',
+  '(define (six a b c d e f) 1) (guard (e (#t (error-object-message e))) (apply six (list 1 2 3 4 5)))',
+  '(guard (e (#t (error-object-message e))) (apply + (list 1 "a")))',
+  '(guard (e (#t (error-object-message e))) ((lambda (a b c d e) a) 1 2 3 4))',
+  '(guard (e (#t (error-object-message e))) (apply string-join (list (list "a" "b"))))',
   '(apply list (list 1 2 3))',
   '(apply append (list (list 1) (list 2)))',
   '(let ((f +)) (f 1 2 3))',
@@ -1096,7 +1126,7 @@ group('lisp compile / primitive values');
 
 // The table of primitives a value may name repeats the counts the evaluator
 // declares, so each name is held against the evaluator's own: the smallest and
-// the largest count, and every call from none to four, which the dispatch
+// the largest count, and every call from none to six, which the dispatch
 // refuses or passes on in the evaluator's words.
 const BASE_ENV = createBaseEnv();
 for (const [name, known] of PRIMITIVE_VALUES) {
@@ -1110,11 +1140,11 @@ for (const [name, known] of PRIMITIVE_VALUES) {
     assert.ok(known.min <= 4, `${name} needs no more than four arguments`);
     assert.ok(
       known.max === Infinity || known.max <= 4,
-      `${name} takes no more than four arguments`,
+      `${name} takes no more than four arguments, so its wrapper has an arm for each`,
     );
     assert.ok(known.max >= known.min, `${name} takes ${known.min} to ${known.max}`);
   });
-  for (let count = 0; count <= 4; count += 1) {
+  for (let count = 0; count <= 6; count += 1) {
     const args = Array.from({ length: count }, () => '1').join(' ');
     await agree(`(guard (e (#t (error-object-message e))) (let ((f ${name})) (f ${args})))`);
   }
@@ -1193,19 +1223,10 @@ const REFUSALS = [
   { source: '(string-join)', expected: 'string-join: expected one or two arguments' },
   { source: '(number->string)', expected: 'number->string: expected one argument' },
   { source: '(string->number)', expected: 'string->number: expected one argument' },
-  { source: '(lambda (a b c d e) 1)', expected: 'a lambda of 5 arguments' },
   { source: '(let ((n 1)) (let ((f (lambda () n))) (set! n 2) (f)))', expected: 'set! of the local n, which a lambda copied' },
   {
     source: '(let ((n 1)) (let ((f (lambda () (set! n 2)))) (f)))',
     expected: 'set! of the local n, which a lambda copies',
-  },
-  {
-    source: '(define (five a b c d e) (+ a b c d e)) (procedure? five)',
-    expected: 'five with 5 arguments used as a value',
-  },
-  {
-    source: '(define (five a b c d e) (+ a b c d e)) (let ((f five)) (f 1 2 3 4 5))',
-    expected: 'five with 5 arguments used as a value',
   },
   { source: '(procedure? echo)', expected: 'the primitive echo used as a value' },
   { source: '(apply echo (list 1))', expected: 'the primitive echo used as a value' },

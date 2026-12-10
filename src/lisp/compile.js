@@ -76,19 +76,20 @@
  *   where they took a name, a `lambda` or a primitive. A primitive is a value
  *   too: it names a wrapper the dispatch calls with the count it was given, so
  *   `(apply + (list 1 2))` is 3 and `(map car (list (list 1)))` is `(1)`. The
- *   table below names 73 primitives, each with the smallest and the largest count
+ *   table below names 76 primitives, each with the smallest and the largest count
  *   it takes — the numbers, the comparisons, the list, string and character
  *   primitives, the ones that take a procedure, `procedure?` and `apply` — and the
- *   pace holds every name and count in it to the evaluator's own declaration. A call carries at most four arguments, so a
- *   top-level procedure of more arguments is refused as a value, and a primitive
- *   the table does not name is refused as one.
+ *   pace holds every name and count in it to the evaluator's own declaration. A
+ *   call through a value carries any number of arguments: they travel in a vector
+ *   the call fills, a function reads the ones it takes, and a primitive that takes
+ *   any count folds them one at a time, so `(lambda (a b c d e) …)` is a value and
+ *   `(apply + (list 1 2 3 4 5))` is 15. A primitive the table does not name is
+ *   refused as one.
  *
  * What it refuses, with the form's name in the error: `define` inside a body,
- * `set!` of a top-level procedure, `set!` of a local a closure copied, a `lambda`
- * of more than four arguments, a definition of more than four arguments used as a
- * value, a primitive outside the table used as a value and a nested
- * `quasiquote`. A refusal is a refusal, not a wrong answer: the compiler says
- * which form it cannot take yet.
+ * `set!` of a top-level procedure, `set!` of a local a closure copied, a primitive
+ * outside the table used as a value and a nested `quasiquote`. A refusal is a
+ * refusal, not a wrong answer: the compiler says which form it cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
  * NaN payloads that arithmetic never makes, so `#f` is not `0` and `(if 0 1 2)`
@@ -133,7 +134,7 @@ const EMPTY_BITS = 0x7ff9_0000_0000_0002n;
  */
 /** How the dispatch calls a procedure value: a definition or a closure takes the
  * values it copied and its own arguments, and a primitive takes the count the
- * call gave and four slots. */
+ * call gave and the address of the vector the arguments are in. */
 const PROCEDURE_PLAIN = 0;
 const PROCEDURE_PRIMITIVE = 1;
 
@@ -844,9 +845,9 @@ let primitiveValues = new Map();
 /**
  * The primitives a program may hold as a value, with the smallest and the largest
  * count of arguments each takes: `Infinity` is a primitive that takes any count.
- * A wrapper handles up to four, which is all a call through a value carries, so a
- * primitive that takes more is given its arms to four and no arm past them. The
- * pace holds every name and count here against the evaluator's own declaration,
+ * A wrapper for a primitive of a few counts has one arm for each, and a wrapper
+ * for one that takes any count folds the arguments, so neither carries a bound.
+ * The pace holds every name and count here against the evaluator's own declaration,
  * so the two cannot drift.
  *
  * @type {Map<string, { min: number, max: number }>}
@@ -3596,9 +3597,6 @@ function emitName(func, symbol) {
  * @returns {void}
  */
 function emitProcedureValue(func, kind, code, min, max, name, captured) {
-  // The dispatch passes at most four arguments, so a procedure that needs more
-  // is refused rather than left to report a count it never checked.
-  if (min > 4) refuse(`${name} with ${min} arguments used as a value`);
   const block = func.temp(I32);
   func.i32(24 + 8 * captured.length);
   func.call(helperIndex('alloc'));
@@ -3665,7 +3663,6 @@ function emitLambdaValue(func, args) {
   const params = paramsOf(paramsForm, 'lambda');
   const body = args.slice(1);
   if (body.length === 0) throw new LispError('compile: lambda: expected a body');
-  if (params.length > 4) refuse(`a lambda of ${params.length} arguments`);
   /** @type {Set<string>} */
   const found = new Set();
   for (const form of body) collectNames(form, found);
@@ -3702,10 +3699,166 @@ function emitLambdaValue(func, args) {
 }
 
 /**
+ * The body of a wrapper for a primitive that takes any count: it reads the
+ * arguments from the vector one at a time and folds them left to right, so the
+ * count has no bound. Each family of primitive folds the way the evaluator's own
+ * loop does: the numbers add, the comparisons test each pair and the lists and
+ * strings build up.
+ *
+ * @param {Func} wrapper the wrapper being built
+ * @param {string} name the primitive's name
+ * @param {number} min the smallest count it takes
+ * @returns {void}
+ */
+function emitVariadicWrapper(wrapper, name, min) {
+  const scope = wrapper.scopes[0];
+  const index = wrapper.temp(I32);
+  const total = wrapper.temp();
+  const previous = wrapper.temp();
+  const next = wrapper.temp();
+  const verdict = wrapper.temp();
+  const totalSym = new LSymbol('total');
+  const previousSym = new LSymbol('previous');
+  const nextSym = new LSymbol('next');
+  const verdictSym = new LSymbol('verdict');
+  scope?.set('i', index);
+  scope?.set('total', total);
+  scope?.set('previous', previous);
+  scope?.set('next', next);
+  scope?.set('verdict', verdict);
+  /**
+   * Read one argument of the vector into `next`.
+   *
+   * @param {number|string} slot a fixed slot, or `'i'` for the one the loop is at
+   * @returns {void}
+   */
+  const load = (slot) => {
+    wrapper.get(1);
+    if (typeof slot === 'number') {
+      wrapper.op(OP.f64_load);
+      wrapper.code.push(0, 8 * slot);
+    } else {
+      wrapper.get(index);
+      wrapper.i32(3);
+      wrapper.op(OP.i32_shl);
+      wrapper.op(OP.i32_add);
+      wrapper.op(OP.f64_load);
+      wrapper.code.push(0, 0);
+    }
+    wrapper.set(next);
+  };
+  // These four read their one argument on its own: the negation, the reciprocal
+  // and the one-item minimum and maximum.
+  if (min === 1 && (name === '-' || name === '/' || name === 'min' || name === 'max')) {
+    wrapper.get(0);
+    wrapper.i32(1);
+    wrapper.op(OP.i32_eq);
+    wrapper.op(OP.if);
+    wrapper.code.push(EMPTY_BLOCK);
+    wrapper.openLabel();
+    load(0);
+    /** @type {LispValue[]} */
+    const alone = [new LSymbol('next')];
+    emitPrimitiveCall(wrapper, name, alone);
+    wrapper.op(OP.return);
+    wrapper.closeLabel();
+    wrapper.op(OP.end);
+  }
+  const call = new LSymbol(name);
+  const compares = name === '=' || name === '<' || name === '>' || name === '<=' || name === '>=';
+  let start = 0;
+  if (compares) {
+    wrapper.bits(TRUE_BITS);
+    wrapper.set(total);
+    load(0);
+    wrapper.get(next);
+    wrapper.set(previous);
+    start = 1;
+  } else if (min === 1) {
+    // A fold that starts at its first argument: the difference, the quotient,
+    // the smallest and the largest.
+    load(0);
+    wrapper.get(next);
+    wrapper.set(total);
+    start = 1;
+  } else if (name === '+' || name === '*') {
+    wrapper.number(name === '+' ? 0 : 1);
+    wrapper.set(total);
+  } else if (name === 'list' || name === 'append') {
+    wrapper.bits(EMPTY_BITS);
+    wrapper.set(total);
+  } else if (name === 'string' || name === 'string-append') {
+    wrapper.bits(STRING_TAG | BigInt(literalAddress('')));
+    wrapper.set(total);
+  } else {
+    throw new LispError(`compile: no way to fold the primitive ${name}`);
+  }
+  wrapper.i32(start);
+  wrapper.set(index);
+  emitLoop(wrapper, ({ stop, next: again }) => {
+    wrapper.get(index);
+    wrapper.get(0);
+    wrapper.op(OP.i32_ge_u);
+    stop();
+    load('i');
+    if (compares) {
+      // Each pair is compared whatever the ones before it answered, so a value
+      // that is not a number fails as the evaluator fails on it.
+      /** @type {LispValue[]} */
+      const pair = [call, previousSym, nextSym];
+      emitExpr(wrapper, pair);
+      wrapper.set(verdict);
+      /** @type {LispValue[]} */
+      const both = [new LSymbol('and'), totalSym, verdictSym];
+      emitExpr(wrapper, both);
+      wrapper.set(total);
+      wrapper.get(next);
+      wrapper.set(previous);
+    } else if (name === 'list') {
+      /** @type {LispValue[]} */
+      const step = [new LSymbol('append'), totalSym, [new LSymbol('list'), nextSym]];
+      emitExpr(wrapper, step);
+      wrapper.set(total);
+    } else if (name === 'string') {
+      /** @type {LispValue[]} */
+      const step = [new LSymbol('string-append'), totalSym, [new LSymbol('string'), nextSym]];
+      emitExpr(wrapper, step);
+      wrapper.set(total);
+    } else {
+      /** @type {LispValue[]} */
+      const step = [call, totalSym, nextSym];
+      emitExpr(wrapper, step);
+      wrapper.set(total);
+    }
+    wrapper.get(index);
+    wrapper.i32(1);
+    wrapper.op(OP.i32_add);
+    wrapper.set(index);
+    again();
+  });
+  wrapper.get(total);
+}
+
+/**
+ * A compiled call to one primitive, with the operands as forms.
+ *
+ * @param {Func} func the body being built
+ * @param {string} name the primitive's name
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitPrimitiveCall(func, name, args) {
+  const primitive = PRIMITIVES.get(name);
+  if (!primitive) throw new LispError(`compile: unbound variable: ${name}`);
+  primitive(func, args);
+}
+
+/**
  * A procedure value for a primitive. A primitive is compiled where it stands and
  * has no function of its own, so the value names a wrapper the dispatch calls
- * with the count it was given: one arm for a primitive of a fixed count, and one
- * arm per count from its smallest to four for a primitive that takes any.
+ * with the count and the vector of arguments: a primitive of a fixed count reads
+ * its arguments and compiles one call, and a primitive that takes any folds them
+ * one at a time, so the count has no bound.
  *
  * @param {Func} func the body being built
  * @param {string} name the primitive's name
@@ -3718,41 +3871,62 @@ function emitPrimitiveValue(func, name) {
   if (!primitive) throw new LispError(`compile: unbound variable: ${name}`);
   let entry = primitiveValues.get(name);
   if (!entry) {
-    const wrapper = new Func(6);
+    const wrapper = new Func(2);
     const scope = wrapper.scopes[0];
-    // The dispatch calls a wrapper with the address, the count and four slots.
-    const params = ['env', 'called', 'a', 'b', 'c', 'd'];
-    params.forEach((param, index) => scope?.set(param, index));
-    /** @param {number} count how many arguments the arm passes @returns {LispValue[]} the operands */
-    const operands = (count) =>
-      params
-        .slice(2, 2 + count)
-        .map((param) => new LSymbol(param));
-    // A call through a value carries at most four arguments, so a primitive that
-    // takes more is given its arms up to four.
-    const largest = known.max === Infinity ? 4 : Math.min(known.max, 4);
-    const arms = Array.from({ length: largest - known.min + 1 }, (_, offset) => known.min + offset);
-    const chooses = arms.length > 1;
-    for (const count of arms) {
-      if (chooses) {
+    // The dispatch calls a wrapper with the count and the address of the vector.
+    scope?.set('called', 0);
+    scope?.set('args', 1);
+    /**
+     * Read `count` arguments out of the vector, each into a local of its own.
+     *
+     * @param {number} count how many
+     * @returns {LispValue[]} the operands, as names
+     */
+    const operands = (count) => {
+      /** @type {LispValue[]} */
+      const list = [];
+      for (let index = 0; index < count; index += 1) {
+        const local = wrapper.temp();
         wrapper.get(1);
-        wrapper.i32(count);
-        wrapper.op(OP.i32_eq);
-        wrapper.op(OP.if);
-        wrapper.code.push(EMPTY_BLOCK);
-        wrapper.openLabel();
+        wrapper.op(OP.f64_load);
+        wrapper.code.push(0, 8 * index);
+        wrapper.set(local);
+        const param = `a${index}`;
+        scope?.set(param, local);
+        list.push(new LSymbol(param));
       }
-      primitive(wrapper, operands(count));
-      if (chooses) {
-        wrapper.op(OP.return);
-        wrapper.closeLabel();
-        wrapper.op(OP.end);
+      return list;
+    };
+    if (known.max === Infinity) {
+      // A primitive that takes any count folds its arguments, so it has no bound.
+      emitVariadicWrapper(wrapper, name, known.min);
+    } else {
+      // One arm for each count it takes, from the smallest to the largest.
+      const arms = Array.from(
+        { length: known.max - known.min + 1 },
+        (_, offset) => known.min + offset,
+      );
+      const chooses = arms.length > 1;
+      for (const count of arms) {
+        if (chooses) {
+          wrapper.get(0);
+          wrapper.i32(count);
+          wrapper.op(OP.i32_eq);
+          wrapper.op(OP.if);
+          wrapper.code.push(EMPTY_BLOCK);
+          wrapper.openLabel();
+        }
+        primitive(wrapper, operands(count));
+        if (chooses) {
+          wrapper.op(OP.return);
+          wrapper.closeLabel();
+          wrapper.op(OP.end);
+        }
       }
+      // The dispatch refuses a count outside the two the block names.
+      if (chooses) wrapper.op(OP.unreachable);
     }
-    // The dispatch refuses a count outside the two the block names, so the end is
-    // a count the arms above covered.
-    if (chooses) wrapper.op(OP.unreachable);
-    extras.push({ func: wrapper, params: [I32, I32, F64, F64, F64, F64] });
+    extras.push({ func: wrapper, params: [I32, I32] });
     entry = {
       index: extrasBase + extras.length - 1,
       min: known.min,
@@ -3811,7 +3985,6 @@ function setsTheName(forms, name) {
  * @returns {void}
  */
 function emitDynamicCall(func, callee, args) {
-  if (args.length > 4) refuse(`a call to a procedure value of ${args.length} arguments`);
   emitExpr(func, callee);
   const procedure = func.temp();
   func.set(procedure);
@@ -3824,14 +3997,21 @@ function emitDynamicCall(func, callee, args) {
     func.set(temp);
     temps.push(temp);
   }
+  // The arguments go into a vector of their own, so any count fits.
+  const vector = func.temp(I32);
+  func.i32(8 * (args.length + 1));
+  func.call(helperIndex('alloc'));
+  func.set(vector);
+  temps.forEach((temp, index) => {
+    func.get(vector);
+    func.get(temp);
+    func.op(OP.f64_store);
+    func.code.push(0, 8 * index);
+  });
   func.get(procedure);
   untagPointer(func);
   func.i32(args.length);
-  for (let index = 0; index < 4; index += 1) {
-    const temp = temps[index];
-    if (temp === undefined) func.number(0);
-    else func.get(temp);
-  }
+  func.get(vector);
   func.call(dispatchIndex);
   emitFailureCheck(func);
 }
@@ -3856,19 +4036,13 @@ function emitApply(func, args) {
   // whose two operands are both wrong names the list first.
   emitListCheck(func, list, 'apply');
   emitProcedureCheck(func, procedure);
-  // The items go into four slots of a vector, and a fifth one is refused.
+  // The items are counted, then copied into a vector the dispatch reads.
   const vector = func.temp(I32);
   const count = func.temp(I32);
-  const over = func.temp(I32);
   const cell = func.temp();
-  const item = func.temp();
-  func.i32(32);
-  func.call(helperIndex('alloc'));
-  func.set(vector);
+  // The list is walked once to count its items, and the vector holds that many.
   func.i32(0);
   func.set(count);
-  func.i32(0);
-  func.set(over);
   func.get(list);
   func.set(cell);
   emitLoop(func, ({ stop, next }) => {
@@ -3879,30 +4053,6 @@ function emitApply(func, args) {
     emitTagged(func, CONS_TAG);
     func.op(OP.i32_eqz);
     stop();
-    func.get(cell);
-    untagPointer(func);
-    func.op(OP.f64_load);
-    func.code.push(0, 0);
-    func.set(item);
-    func.get(count);
-    func.i32(4);
-    func.op(OP.i32_lt_u);
-    func.op(OP.if);
-    func.code.push(EMPTY_BLOCK);
-    func.openLabel();
-    func.get(vector);
-    func.get(count);
-    func.i32(3);
-    func.op(OP.i32_shl);
-    func.op(OP.i32_add);
-    func.get(item);
-    func.op(OP.f64_store);
-    func.code.push(0, 0);
-    func.op(OP.else);
-    func.i32(1);
-    func.set(over);
-    func.closeLabel();
-    func.op(OP.end);
     func.get(count);
     func.i32(1);
     func.op(OP.i32_add);
@@ -3914,22 +4064,51 @@ function emitApply(func, args) {
     func.set(cell);
     next();
   });
-  func.get(over);
-  func.op(OP.if);
-  func.code.push(EMPTY_BLOCK);
-  func.openLabel();
-  emitFailParts(func, ['apply: more than four arguments']);
-  emitFailureCheck(func);
-  func.closeLabel();
-  func.op(OP.end);
+  func.get(count);
+  func.i32(8);
+  func.op(OP.i32_mul);
+  func.i32(8);
+  func.op(OP.i32_add);
+  func.call(helperIndex('alloc'));
+  func.set(vector);
+  func.i32(0);
+  func.set(count);
+  func.get(list);
+  func.set(cell);
+  emitLoop(func, ({ stop, next }) => {
+    func.get(cell);
+    emitIsEmpty(func);
+    stop();
+    func.get(cell);
+    emitTagged(func, CONS_TAG);
+    func.op(OP.i32_eqz);
+    stop();
+    func.get(vector);
+    func.get(count);
+    func.i32(3);
+    func.op(OP.i32_shl);
+    func.op(OP.i32_add);
+    func.get(cell);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.op(OP.f64_store);
+    func.code.push(0, 0);
+    func.get(count);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.set(count);
+    func.get(cell);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 8);
+    func.set(cell);
+    next();
+  });
   func.get(procedure);
   untagPointer(func);
   func.get(count);
-  for (let index = 0; index < 4; index += 1) {
-    func.get(vector);
-    func.op(OP.f64_load);
-    func.code.push(0, 8 * index);
-  }
+  func.get(vector);
   func.call(dispatchIndex);
   emitFailureCheck(func);
 }
@@ -6419,14 +6598,19 @@ function procedureFor(func, callee, item, who) {
     const procedure = func.temp();
     func.set(procedure);
     emitProcedureCheck(func, procedure);
+    const vector = func.temp(I32);
     return (inner) => {
+      inner.i32(16);
+      inner.call(helperIndex('alloc'));
+      inner.set(vector);
+      inner.get(vector);
+      inner.get(item);
+      inner.op(OP.f64_store);
+      inner.code.push(0, 0);
       inner.get(procedure);
       untagPointer(inner);
       inner.i32(1);
-      inner.get(item);
-      inner.number(0);
-      inner.number(0);
-      inner.number(0);
+      inner.get(vector);
       inner.call(dispatchIndex);
       emitFailureCheck(inner);
     };
@@ -6500,16 +6684,25 @@ function binaryProcedureFor(func, callee, a, b, who) {
     const procedure = func.temp();
     func.set(procedure);
     emitProcedureCheck(func, procedure);
+    const vector = func.temp(I32);
     return (inner) => {
       inner.set(b);
       inner.set(a);
+      inner.i32(24);
+      inner.call(helperIndex('alloc'));
+      inner.set(vector);
+      inner.get(vector);
+      inner.get(a);
+      inner.op(OP.f64_store);
+      inner.code.push(0, 0);
+      inner.get(vector);
+      inner.get(b);
+      inner.op(OP.f64_store);
+      inner.code.push(0, 8);
       inner.get(procedure);
       untagPointer(inner);
       inner.i32(2);
-      inner.get(a);
-      inner.get(b);
-      inner.number(0);
-      inner.number(0);
+      inner.get(vector);
       inner.call(dispatchIndex);
       emitFailureCheck(inner);
     };
@@ -7412,7 +7605,7 @@ export function compileProgram(source) {
     emitBody(func, declaration.body);
     functions.push(func);
   }
-  const dispatch = new Func(6);
+  const dispatch = new Func(3);
   functions.push(dispatch);
 
   const run = new Func(0);
@@ -7469,7 +7662,6 @@ export function compileProgram(source) {
     dispatch.op(OP.return);
   };
   for (const procedure of procedures) {
-    if (procedure.min > 4) continue;
     const want =
       procedure.min === procedure.max
         ? String(procedure.min)
@@ -7502,22 +7694,23 @@ export function compileProgram(source) {
     if (procedure.min === procedure.max) {
       refuseCount(OP.f64_ne, procedure.min);
     } else {
-      // A primitive of any count stops at four, which is all a call through a
-      // value carries, so only its smallest count is checked.
       refuseCount(OP.f64_lt, procedure.min);
       if (procedure.max !== Infinity) refuseCount(OP.f64_gt, procedure.max);
     }
     if (procedure.kind === PROCEDURE_PLAIN) {
+      // The function takes its arguments one by one, so the dispatch reads them
+      // out of the vector the call gave.
       dispatch.get(0);
-      for (let index = 0; index < procedure.min; index += 1) dispatch.get(2 + index);
+      for (let index = 0; index < procedure.min; index += 1) {
+        dispatch.get(2);
+        dispatch.op(OP.f64_load);
+        dispatch.code.push(0, 8 * index);
+      }
       dispatch.call(procedure.index);
     } else {
-      dispatch.get(0);
+      // A wrapper reads the vector itself, so it takes the count and the address.
       dispatch.get(1);
       dispatch.get(2);
-      dispatch.get(3);
-      dispatch.get(4);
-      dispatch.get(5);
       dispatch.call(procedure.index);
     }
     dispatch.op(OP.return);
@@ -7549,7 +7742,7 @@ export function compileProgram(source) {
   const runType = signature([], [F64]);
   const i64Type = signature([], [I64]);
   const abiType = signature([], [I32]);
-  const dispatchType = signature([I32, I32, F64, F64, F64, F64], [F64]);
+  const dispatchType = signature([I32, I32, I32], [F64]);
   const extrasTypes = extras.map(({ params }) => signature(params, [F64]));
   const functionTypes = declared.map((declaration) => {
     const params = declaration.params.map(() => F64);

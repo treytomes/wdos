@@ -802,8 +802,12 @@ procedure included, each with the smallest and the largest count it takes, so
 holds each name and count in it against the evaluator's own declaration. A symbol
 is a value as well: `'a` and a symbol in a template are the block of the name
 under a tag of their own, `symbol?`, `symbol->string` and `string->symbol` work on
-them, two symbols of one name are `eq?`, and the host prints one as its name. It
-compares 1222 programs with the evaluator, output included, and checks 63
+them, two symbols of one name are `eq?`, and the host prints one as its name. A
+call through a value carries any count: the call fills a vector with the
+arguments, the dispatch hands it to the function, and a primitive that takes any
+count folds it one item at a time, so `(lambda (a b c d e) …)` is a value and
+`(apply + (list 1 2 3 4 5))` is 15. It
+compares 1402 programs with the evaluator, output included, and checks 60
 refusals. A printed procedure reads as the evaluator prints it, `#<procedure
 sq>` or `#<primitive car>`, because the host reads the block its value names.
 

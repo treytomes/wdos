@@ -668,16 +668,21 @@ arguments, got 0`. `apply`, `map`, `for-each`, `filter` and `remove` read
 their list before they look at their procedure, as the evaluator does, so
 `(apply 1 1)` reads `apply: not a list: 1`, and `char=?` checks that both of its
 operands are characters, as the evaluator does. A call through a value carries
-at most four arguments, so a top-level procedure of five or more arguments can
-still be called by name but is refused as a value. A program that prints a
+any number of arguments: the call fills a vector with them, the dispatch hands
+the vector to the function, and the function reads the ones it takes, so a
+lambda of five parameters is a value and `(apply + (list 1 2 3 4 5))` is 15. A
+primitive that takes any count folds the vector one item at a time — the numbers
+add, the comparisons test each pair in turn, and the lists and strings build up —
+so `(apply string-append (list "a" "b" "c" "d"))` is `"abcd"` at any length. A
+program that prints a
 procedure prints it as the evaluator does — `#<procedure lambda>`, `#<procedure
 sq>` and `#<primitive car>` — because the host reads the block a procedure value
 names, not a number it cannot see.
 
 A form the compiler cannot take is refused with its own name rather than
 miscompiled: `define` inside a body, `set!` of a top-level procedure, `set!` of a
-local a closure copied, a definition of more than four arguments used as a value,
-a primitive outside the table used as a value and a nested `quasiquote`. The list,
+local a closure copied, a primitive outside the table used as a value and a
+nested `quasiquote`. The list,
 string and numeric primitives check what they
 take, as the
 evaluator does, and name the value they cannot use: `(+ 1 #t)` reads

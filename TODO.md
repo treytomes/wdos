@@ -581,12 +581,15 @@ change.
       decimal, hex, octal or binary, and a symbol is a value too: `'a` and a
       symbol in a template are the block of the name under a tag of their own,
       `symbol?`, `symbol->string` and `string->symbol` work on them, and two
-      symbols of one name are `eq?`. A failure message
+      symbols of one name are `eq?`. A call through a value carries any number of
+      arguments: they travel in a vector, so `(lambda (a b c d e) …)` is a value
+      and `(apply + (list 1 2 3 4 5))` is 15, and a primitive that takes any count
+      folds the vector one item at a time with no bound. A failure message
       carries the value the evaluator names, through ABI 15's `format_value`
       (`22`), which writes a value's text into the module's memory, so the pace
-      compares the message text itself. It compares 1222 programs with the
-      evaluator, output included, checks 63 refusals and holds each of the 76
-      primitives a value may name, at every count from none to four, against the
+      compares the message text itself. It compares 1402 programs with the
+      evaluator, output included, checks 60 refusals and holds each of the 76
+      primitives a value may name, at every count from none to six, against the
       smallest and largest count the evaluator declares.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
