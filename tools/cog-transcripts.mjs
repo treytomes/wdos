@@ -1,0 +1,171 @@
+/**
+ * Transcripts: the same typed session through cog-lisp's own REPL and through
+ * the wdos prompt, compared as the text each prints (TODO.md, Track E3).
+ *
+ * A session is `tests/cog/transcripts/<name>.lisp`, the lines a person types.
+ * Its transcript, `<name>.out`, is what cog-lisp's REPL printed for them with
+ * the lines piped in, captured once and committed, so CI never needs cog-lisp:
+ *
+ *   node tools/cog-transcripts.mjs --capture        run cog-lisp, write every .out
+ *   node tools/cog-transcripts.mjs [name ...]       compare, and show a difference
+ *
+ * cog-lisp is found at `COGLISP_HOME`, or beside this repository at
+ * `../cog-lisp`.
+ *
+ * Piped input is not echoed, so the comparison is of what each REPL itself
+ * printed: the wdos prompt runs against a terminal that records its prints and
+ * hands it the session's lines, never drawing them. Three things are set aside
+ * as known differences: the wdos banner, the `restarts:` line wdos prints as
+ * cog-lisp does only at a console, and the newline cog-lisp ends its output
+ * with at the end of its input.
+ */
+
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { createCogKernel } from '../src/cog/kernel.js';
+import { createRoot } from '../src/fs/root.js';
+import { Machine } from '../src/os/index.js';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const DIR = join(ROOT, 'tests', 'cog', 'transcripts');
+
+/** @returns {string[]} the sessions' names, without `.lisp` */
+export function sessions() {
+  return readdirSync(DIR)
+    .filter((file) => file.endsWith('.lisp'))
+    .map((file) => file.slice(0, -'.lisp'.length))
+    .sort();
+}
+
+/**
+ * The lines a session types.
+ *
+ * @param {string} name the session
+ * @returns {string[]} its lines
+ */
+function lines(name) {
+  const text = readFileSync(join(DIR, `${name}.lisp`), 'utf8');
+  return text.replace(/\n$/u, '').split('\n');
+}
+
+/**
+ * What cog-lisp printed for a session, as committed, without the newline it
+ * ends its output with when its input ends.
+ *
+ * @param {string} name the session
+ * @returns {string} the text
+ */
+export function cogTranscript(name) {
+  return readFileSync(join(DIR, `${name}.out`), 'utf8').replace(/\n$/u, '');
+}
+
+/**
+ * What the wdos prompt prints for a session's lines.
+ *
+ * @param {string} name the session
+ * @returns {Promise<string>} the text, without the banner and the `restarts:` lines
+ */
+export async function wdosTranscript(name) {
+  const queue = lines(name);
+  let printed = '';
+  /** a terminal that records what it is given and reads the session's lines */
+  const terminal = {
+    canInput: true,
+    column: 0,
+    row: 0,
+    /** @param {string} text what the kernel printed */
+    print(text) {
+      printed += text;
+    },
+    clear() {},
+    /** @returns {Promise<string | null>} the next line, or one that never comes */
+    input() {
+      const line = queue.shift();
+      return line === undefined ? new Promise(() => {}) : Promise.resolve(line);
+    },
+  };
+  /** @type {Machine | null} */
+  let held = null;
+  const vfs = createRoot({ sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes) });
+  const kernel = createCogKernel({ init: null, readLib: (path) => readFileSync(join(ROOT, path), 'utf8') });
+  const machine = new Machine({ terminal, kernel, vfs });
+  held = machine;
+  machine.boot();
+  // A line is handed over a tick after it is asked for; run until every line
+  // has been read and answered, and the prompt is asking again.
+  for (let round = 0; round < queue.length * 4 + 64 && machine.status === 'running'; round += 1) {
+    machine.tick();
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+  return printed.replace(/^cog-lisp \S+\n/u, '').replace(/^restarts:.*\n/gmu, '');
+}
+
+/**
+ * Where cog-lisp is, or null.
+ *
+ * @returns {string | null} its folder
+ */
+function cogHome() {
+  const home = process.env.COGLISP_HOME ?? join(ROOT, '..', 'cog-lisp');
+  return existsSync(join(home, 'cog-lisp.bat')) || existsSync(join(home, 'cog-lisp.sh')) ? home : null;
+}
+
+/**
+ * Run cog-lisp's REPL on a session and commit what it printed.
+ *
+ * @param {string} home cog-lisp's folder
+ * @param {string} name the session
+ * @returns {void}
+ */
+function capture(home, name) {
+  const input = readFileSync(join(DIR, `${name}.lisp`));
+  const windows = process.platform === 'win32';
+  // The REPL writes errors to stderr and flushes each write, so the two streams
+  // keep their order only if they share one pipe: a shell merges them.
+  const merged = windows
+    ? spawnSync('cmd.exe', ['/c', `"${join(home, 'cog-lisp.bat')}" 2>&1`], { input, cwd: DIR, encoding: 'utf8', windowsVerbatimArguments: true })
+    : spawnSync('sh', ['-c', `sh "${join(home, 'cog-lisp.sh')}" 2>&1`], { input, cwd: DIR, encoding: 'utf8' });
+  if (merged.error) throw merged.error;
+  writeFileSync(join(DIR, `${name}.out`), merged.stdout.replace(/\r\n/gu, '\n'));
+}
+
+if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const args = process.argv.slice(2);
+  const named = args.filter((a) => !a.startsWith('--'));
+  const chosen = named.length > 0 ? named : sessions();
+  if (args.includes('--capture')) {
+    const home = cogHome();
+    if (home === null) {
+      console.error('cog-lisp was not found: set COGLISP_HOME to its folder');
+      process.exit(1);
+    }
+    for (const name of chosen) {
+      capture(home, name);
+      console.log(`captured ${name}.out`);
+    }
+  } else {
+    let failed = 0;
+    for (const name of chosen) {
+      const want = cogTranscript(name).split('\n');
+      const got = (await wdosTranscript(name)).split('\n');
+      const at = want.findIndex((line, i) => line !== got[i]);
+      const same = at === -1 && want.length === got.length;
+      if (same) {
+        console.log(`same  ${name} (${want.length} lines)`);
+        continue;
+      }
+      failed += 1;
+      const first = at === -1 ? Math.min(want.length, got.length) : at;
+      console.log(`DIFF  ${name}, from line ${first + 1}:`);
+      for (let i = first; i < Math.min(first + 4, Math.max(want.length, got.length)); i += 1) {
+        console.log(`  cog : ${JSON.stringify(want[i] ?? null)}`);
+        console.log(`  wdos: ${JSON.stringify(got[i] ?? null)}`);
+      }
+    }
+    if (failed > 0) process.exitCode = 1;
+  }
+}

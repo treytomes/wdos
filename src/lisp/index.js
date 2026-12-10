@@ -25,4 +25,5 @@ export {
   PROGRAM_FILES,
   INIT_PATH,
   INIT_SOURCE,
+  LEGACY_SEED,
 } from './library.js';

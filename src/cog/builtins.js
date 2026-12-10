@@ -244,6 +244,25 @@ function bounded(who, x, length, what, inclusive = false) {
   return i;
 }
 
+/**
+ * Check a start and an end into something of a length, in cog-lisp's words:
+ * `bad range 2 to 10 for length 5`.
+ *
+ * @param {string} who the procedure
+ * @param {number} length the length
+ * @param {Value} start the first index, or undefined for 0
+ * @param {Value} end the end, or undefined for the length
+ * @returns {[number, number]} the range
+ */
+function spanOf(who, length, start, end) {
+  const b = start === undefined ? 0n : start;
+  const e = end === undefined ? BigInt(length) : end;
+  if (typeof b !== 'bigint' || typeof e !== 'bigint' || b < 0n || b > e || e > BigInt(length)) {
+    throw new CogError(`${who}: bad range ${show(b)} to ${show(e)} for length ${length}`);
+  }
+  return [Number(b), Number(e)];
+}
+
 /* ---------------------------------------------------------- equality */
 
 /**
@@ -551,7 +570,7 @@ function installNumbers(def) {
 
   def('sqrt', 1, 1, ([x]) => {
     const n = num('sqrt', x);
-    if (sign(n) < 0) throw new CogError(`sqrt: no real square root of ${show(n)}`);
+    if (sign(n) < 0) throw new CogError(`sqrt: no real square root of ${show(n)} (complex numbers are not built in)`);
     if (typeof n === 'bigint') {
       const s = isqrt(n);
       return s * s === n ? s : Math.sqrt(Number(n));
@@ -909,9 +928,7 @@ function installText(def, call) {
    */
   const range = (who, s, start, end) => {
     const cs = chars(s);
-    const e = end === undefined ? cs.length : bounded(who, end, cs.length, 'string', true);
-    const b = start === undefined ? 0 : bounded(who, start, e, 'string', true);
-    return cs.slice(b, e);
+    return cs.slice(...spanOf(who, cs.length, start, end));
   };
   def('substring', 2, 3, ([s, b, e]) => new MString(range('substring', str('substring', s), b, e).join('')));
   def('string-copy', 1, 3, ([s, b, e]) => new MString(range('string-copy', str('string-copy', s), b, e).join('')));
@@ -930,8 +947,7 @@ function installText(def, call) {
     const string = str('string-fill!', s);
     mutable('string-fill!', string);
     const cs = chars(string);
-    const end = e === undefined ? cs.length : bounded('string-fill!', e, cs.length, 'string', true);
-    const start = b === undefined ? 0 : bounded('string-fill!', b, end, 'string', true);
+    const [start, end] = spanOf('string-fill!', cs.length, b, e);
     for (let i = start; i < end; i += 1) cs[i] = text(chr('string-fill!', c));
     string.text = cs.join('');
     return UNSPECIFIED;
@@ -1008,11 +1024,7 @@ function installVectors(def, call) {
    * @param {Value} end end or undefined
    * @returns {[number, number]} the range
    */
-  const span = (who, v, start, end) => {
-    const e = end === undefined ? v.length : bounded(who, end, v.length, 'vector', true);
-    const b = start === undefined ? 0 : bounded(who, start, e, 'vector', true);
-    return [b, e];
-  };
+  const span = (who, v, start, end) => spanOf(who, v.length, start, end);
   def('vector', 0, Infinity, (args) => [...args]);
   def('make-vector', 1, 2, ([k, fill]) => new Array(index('make-vector', k)).fill(fill === undefined ? false : fill));
   def('vector-length', 1, 1, ([v]) => BigInt(vec('vector-length', v).length));
@@ -1166,10 +1178,8 @@ function installTables(def, call) {
  * @param {Call} call
  */
 function installControl(interp, def, call) {
-  interp.applyPrimitive = def('apply', 2, Infinity, (args) => {
-    const spread = items('apply', args[args.length - 1]);
-    return call(args[0], [...args.slice(1, -1), ...spread]);
-  });
+  // cog-lisp's apply takes the list alone: (apply f a b lst) is an arity error.
+  interp.applyPrimitive = def('apply', 2, 2, ([fn, args]) => call(fn, items('apply', args)));
   def('values', 0, Infinity, (args) => (args.length === 1 ? args[0] : new Values(args)));
   def('call-with-values', 2, 2, ([producer, consumer]) => {
     const v = call(producer, []);
@@ -1434,6 +1444,17 @@ function installPorts(interp, def, call) {
      writes the file when it is closed. */
   /** @type {WeakMap<OutputPort, string>} */
   const filePorts = new WeakMap();
+  /**
+   * The words a host's failure gives, when it gives any (`reason`), else ours.
+   *
+   * @param {unknown} error what the host's hook threw
+   * @param {string} fallback the words to use when it says nothing
+   * @returns {string} the words
+   */
+  const reasonOf = (error, fallback) => {
+    const reason = /** @type {{reason?: unknown}} */ (error)?.reason;
+    return typeof reason === 'string' ? reason : fallback;
+  };
   /** @param {string} who @param {Value} path @returns {string} the file's text */
   const readText = (who, path) => {
     const name = str(who, path).text;
@@ -1441,7 +1462,7 @@ function installPorts(interp, def, call) {
       return interp.readFile(interp.resolvePath(name));
     } catch (error) {
       if (error instanceof Transfer) throw error;
-      throw new CogError(`${who}: file not found: ${name}`, 'LispFileError');
+      throw new CogError(`${who}: ${reasonOf(error, 'file not found')}: ${name}`, 'LispFileError');
     }
   };
   /** @param {string} who @param {Value} path @returns {OutputPort} a port that writes the file when closed */
@@ -1460,7 +1481,7 @@ function installPorts(interp, def, call) {
       interp.writeFile(path, p.chunks.join(''));
     } catch (error) {
       if (error instanceof Transfer) throw error;
-      throw new CogError(`cannot write file: ${path}`, 'LispFileError');
+      throw new CogError(`close-port: ${reasonOf(error, 'cannot write file')}: ${path}`, 'LispFileError');
     }
     return UNSPECIFIED;
   };
@@ -1505,7 +1526,7 @@ function installPorts(interp, def, call) {
       interp.deleteFile(interp.resolvePath(name));
     } catch (error) {
       if (error instanceof Transfer) throw error;
-      throw new CogError(`delete-file: cannot delete file: ${name}`, 'LispFileError');
+      throw new CogError(`delete-file: ${reasonOf(error, 'cannot delete file')}: ${name}`, 'LispFileError');
     }
     return UNSPECIFIED;
   });

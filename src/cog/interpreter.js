@@ -756,7 +756,7 @@ export class Interpreter {
         case 'defg': {
           const v = this.run(node.value, frame);
           this.defineGlobal(node.name, v);
-          return node.name;
+          return UNSPECIFIED;
         }
         case 'if':
           node = this.run(node.test, frame) !== false ? node.then : node.else;
@@ -790,7 +790,7 @@ export class Interpreter {
               node = fn.lambda.body;
               break;
             }
-            if (fn === this.applyPrimitive && args.length >= 2) {
+            if (fn === this.applyPrimitive && args.length === 2) {
               const spread = listItems(args[args.length - 1]);
               if (spread === null) return this.raiseError(new CogError(`apply: not a list: ${show(args[args.length - 1])}`));
               fn = args[0];
@@ -886,7 +886,7 @@ export class Interpreter {
    */
   apply(fn, args) {
     if (fn instanceof Closure) return this.run(fn.lambda.body, this.bind(fn, args));
-    if (fn === this.applyPrimitive && args.length >= 2) {
+    if (fn === this.applyPrimitive && args.length === 2) {
       const spread = listItems(args[args.length - 1]);
       if (spread === null) return this.raiseError(new CogError(`apply: not a list: ${show(args[args.length - 1])}`));
       return this.apply(args[0], [...args.slice(1, -1), ...spread]);
@@ -932,7 +932,10 @@ export class Interpreter {
     } finally {
       this.handlers = saved;
     }
-    throw new Uncaught(payload);
+    // The restarts are named here, while they are still active: by the time the
+    // top level sees this, unwinding has taken them down.
+    const restarts = this.restarts.filter((r) => r.active).map((r) => r.name.name).reverse();
+    throw new Uncaught(payload, restarts);
   }
 
   /**
@@ -1199,7 +1202,7 @@ export class Interpreter {
       text = this.readFile(full);
     } catch (error) {
       if (error instanceof CogError || error instanceof Transfer) throw error;
-      throw new CogError(`load: cannot open file: ${path}`, 'LispFileError');
+      throw new CogError(`file not found: ${path}`, 'LispFileError');
     }
     const dir = full.includes('/') ? full.slice(0, full.lastIndexOf('/')) : '.';
     this.loadDirs.push(dir);
@@ -1366,7 +1369,7 @@ function installSpecials(interp) {
     cell.macro = macro;
     cell.bound = false;
     interp.qualify(base, cell);
-    return { k: 'const', v: base };
+    return { k: 'const', v: UNSPECIFIED };
   });
 
   S.set('define-macro', (form, scope) => {
@@ -1377,7 +1380,7 @@ function installSpecials(interp) {
     cell.macro = macro;
     cell.bound = false;
     interp.qualify(base, cell);
-    return { k: 'const', v: base };
+    return { k: 'const', v: UNSPECIFIED };
   });
 
   S.set('syntax-rules', (form) => {

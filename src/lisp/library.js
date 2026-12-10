@@ -141,3 +141,16 @@ ${PROGRAM_FILES.map((file) => `(load "/bin/${file}")`).join('\n')}
 
 /** The whole library as one string, for a machine that has no `/bin`. */
 export const STANDARD_LIBRARY = PROGRAM_FILES.map((file) => PROGRAMS[file] ?? '').join('\n');
+
+/**
+ * What a first boot wrote while this dialect was the machine's: the boot script,
+ * then the programs. The seed is cog-lisp's now (`src/cog/programs.js`); the
+ * paces of this dialect and the compiled prompt seed a tree with this list
+ * until Track E9 retires them.
+ *
+ * @type {ReadonlyArray<readonly [string, string]>}
+ */
+export const LEGACY_SEED = Object.freeze([
+  [INIT_PATH, INIT_SOURCE],
+  ...PROGRAM_FILES.map((file) => /** @type {const} */ ([`/bin/${file}`, PROGRAMS[file] ?? ''])),
+]);

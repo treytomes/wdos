@@ -67,10 +67,15 @@ export class RestartUnwind extends Transfer {
 
 /** A condition no handler took. The top level reports it. */
 export class Uncaught extends Transfer {
-  /** @param {Value} payload what was raised */
-  constructor(payload) {
+  /**
+   * @param {Value} payload what was raised
+   * @param {string[]} [restarts] the names of the restarts active where it was raised,
+   *   innermost first, which a REPL reports beside the error
+   */
+  constructor(payload, restarts = []) {
     super();
     this.payload = payload;
+    this.restarts = restarts;
   }
 }
 

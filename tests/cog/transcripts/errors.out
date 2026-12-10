@@ -1,0 +1,29 @@
+> error: unbound variable: undefined-thing
+> error: uncaught raise: 5
+> error: uncaught raise: sym
+> error: bad: 1 "two" three
+> error: vector-ref: index 5 out of range for a vector of length 1
+> error: sqrt: no real square root of -4 (complex numbers are not built in)
+> error: file not found: nope.lisp
+> error: call-with-input-file: file not found: nope
+> > error: car: not a pair: 1
+> "car: not a pair: 1"
+> (caught boom)
+> 11
+> error: handler returned from a non-continuable raise
+> error: x
+> error: foo "msg" 1
+> error: no colon 1 2
+> error: apply: expected 2 arguments, got 4
+> error: car: expected 1 argument, got 2
+> error: car: expected 1 argument, got 0
+> error: car: expected 1 argument, got 2
+> error: procedure: expected 1 argument, got 0
+> error: object is not applicable: 1
+> error: string-append: not a string: 5
+> error: vector-ref: index 1.0 out of range for a vector of length 2
+> error: substring: bad range 2 to 10 for length 5
+> error: exact: no exact value for +inf.0
+> error: symbol->string: not a symbol: 5
+> error: hash-table-ref: no key: k
+> 

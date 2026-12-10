@@ -18,13 +18,14 @@ import { loadWasmKernel } from '../src/os/wasm.js';
 import { loadImage, restoreImage, saveImage } from '../src/os/image.js';
 import { FILE_KIND, IMAGE_FILES_ROOM } from '../src/os/image-files.js';
 import { TextScreen } from '../src/core/screen.js';
-import { createRoot } from '../src/fs/root.js';
+import { createRoot as createSeededRoot } from '../src/fs/root.js';
 import { seedRoot } from '../src/fs/seed.js';
 import { OPEN, STATUS } from '../src/fs/status.js';
 import { Vfs } from '../src/fs/vfs.js';
 import {
   FileBridge,
   INIT_PATH,
+  LEGACY_SEED,
   LispError,
   LispSession,
   PROGRAM_FILES,
@@ -32,6 +33,16 @@ import {
   repr,
 } from '../src/lisp/index.js';
 import { createBaseEnv, createCtx, evaluate } from '../src/lisp/evaluator.js';
+
+/**
+ * A root tree seeded as it was while this dialect was the machine's: the paces
+ * here drive the old Lisp and the compiled prompt, which read that `/etc` and
+ * `/bin`. A caller's own `seed` (false, say) still wins. Track E9 retires both.
+ *
+ * @param {Parameters<typeof createSeededRoot>[0]} [options] as `createRoot` takes them
+ * @returns {ReturnType<typeof createSeededRoot>} the tree
+ */
+const createRoot = (options = {}) => createSeededRoot({ seed: LEGACY_SEED, ...options });
 import { read } from '../src/lisp/reader.js';
 import { CARET_ORIGIN, Machine, SYSCALL } from '../src/os/index.js';
 import { OpfsProvider } from '../src/fs/providers/opfs.js';
@@ -668,12 +679,17 @@ await check('a resize keeps the session and its scrollback', async () => {
 await check('read_line at the caret opens the editor where the console left it', async () => {
   const { text } = makeConsole();
   const loaded = compiledKernel();
+  /** @type {Machine | null} */
+  let held = null;
   const machine = new Machine({
     terminal: text,
     screen: new TextScreen({ text }),
     memory: loaded.memory,
     kernel: loaded.kernel,
+    // The compiled prompt boots the old dialect's /etc, not the default seed.
+    vfs: createRoot({ sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes) }),
   });
+  held = machine;
   machine.boot();
   text.print('line one\nline two\n');
 
@@ -1441,7 +1457,7 @@ group('lisp boot');
 
 await check('a fresh root is a system: /etc, /bin and the files they hold', () => {
   const vfs = createRoot({ seed: false });
-  const report = seedRoot(vfs);
+  const report = seedRoot(vfs, LEGACY_SEED);
 
   assert.equal(report.failed, 0, 'nothing failed');
   assert.deepEqual(report.created.slice(0, 2), ['/etc', '/bin'], 'the directories come first');
@@ -1464,13 +1480,13 @@ await check('a fresh root is a system: /etc, /bin and the files they hold', () =
 
 await check('seeding again changes nothing and never overwrites an edit', () => {
   const vfs = createRoot({ seed: false });
-  seedRoot(vfs);
+  seedRoot(vfs, LEGACY_SEED);
 
   const edited = ';; mine\n(define (ls directory) "mine")\n';
   writeFile(vfs, '/bin/ls.lisp', edited);
   writeFile(vfs, INIT_PATH, ';; my boot\n');
 
-  const again = seedRoot(vfs);
+  const again = seedRoot(vfs, LEGACY_SEED);
   assert.deepEqual(again.created, [], 'a second boot creates nothing');
   assert.equal(again.failed, 0, 'and fails at nothing');
   assert.equal(readFile(vfs, '/bin/ls.lisp'), edited, 'the edit survives');

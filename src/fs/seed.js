@@ -12,7 +12,7 @@
  * on from, not a reason to stop the machine.
  */
 
-import { INIT_PATH, INIT_SOURCE, PROGRAMS, PROGRAM_FILES } from '../lisp/library.js';
+import { SEED_FILES } from '../cog/programs.js';
 import { OPEN } from './status.js';
 
 /** The directories a seeded system has. `/home` and `/tmp` are mounts, not entries. */
@@ -50,9 +50,11 @@ function atOnce(answer) {
  * a second call reports everything as kept and changes nothing.
  *
  * @param {import('./vfs.js').Vfs} vfs the filesystem to seed
+ * @param {ReadonlyArray<readonly [string, string]>} [files] the files to write, each a path
+ *   and its text: cog-lisp's `/etc/init.lisp` and `/bin` unless a caller names others
  * @returns {SeedReport} what it created, what it kept, and how much failed
  */
-export function seedRoot(vfs) {
+export function seedRoot(vfs, files = SEED_FILES) {
   /** @type {string[]} */
   const created = [];
   /** @type {string[]} */
@@ -72,10 +74,6 @@ export function seedRoot(vfs) {
     }
     failed += 1;
   }
-
-  /** @type {[string, string][]} */
-  const files = [[INIT_PATH, INIT_SOURCE]];
-  for (const file of PROGRAM_FILES) files.push([`/bin/${file}`, PROGRAMS[file] ?? '']);
 
   for (const [path, source] of files) {
     const existing = atOnce(vfs.open(path, OPEN.read));

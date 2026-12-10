@@ -306,8 +306,10 @@ export function numberToString(x, radix = 10) {
   if (x === Infinity) return '+inf.0';
   if (x === -Infinity) return '-inf.0';
   if (Object.is(x, -0)) return '-0.0';
-  const big = Math.abs(x) >= 1e16;
-  const text = big ? x.toExponential() : String(x);
+  // Pharo writes plain digits from 1.0e-4 up to below 1.0e6, and an exponent
+  // outside that: 123456.5 but 1.2345675e6, 0.0001 but 1.0e-5.
+  const abs = Math.abs(x);
+  const text = abs !== 0 && (abs >= 1e6 || abs < 1e-4) ? x.toExponential() : String(x);
   if (!text.includes('e')) return text.includes('.') ? text : `${text}.0`;
   // JavaScript writes 1e+100 and 1.5e-7; Pharo writes 1.0e100 and 1.5e-7.
   const [mantissa = '', exponent = ''] = text.split('e');

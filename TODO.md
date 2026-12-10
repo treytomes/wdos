@@ -931,7 +931,7 @@ itself, and the prompt's evaluator from E3 until E7.
 
 - [x] A kernel image over `read_line` and `write_cells` that runs `src/cog/`,
       behind a boot choice so the Rust prompt stays reachable until E7.
-      `src/cog/kernel.js` is the prompt, and the page boots it at `?kernel=cog`.
+      `src/cog/kernel.js` is the prompt, and the page boots it by default (it was `?kernel=cog` at first).
       It behaves as cog-lisp's REPL does: `> ` only when no datum is open, each
       datum run as soon as it is complete and inside an `abort` restart, values
       echoed in `write`'s form, failures as `error: …`. Files go through the
@@ -941,13 +941,34 @@ itself, and the prompt's evaluator from E3 until E7.
       hang the tab. `tools/paces-cog-kernel.mjs` types sessions into it,
       including a load from a store that answers late. The image controls are
       the compiled prompt's, so the page leaves them out for this one.
-- [ ] `/bin` and `/etc/init.lisp` rewritten in cog-lisp: `ls`, `cat`, `cp`, `rm`,
-      `echo`, `cd` and `pwd` over the file primitives `src/lisp/fs.js` binds
-      today, with a failed call raised as a condition `file-error?` answers.
-- [ ] An unhandled error prints `error: …` and the restarts on offer, as
-      cog-lisp's REPL does. The break loop waits for the open question below.
-- [ ] A pace types a session into the prompt and compares each row with
+      **The page now boots this prompt by default** (on a tree seeded with the
+      cog-lisp `/bin`), and `?kernel=rust` boots the compiled one on an
+      unseeded tree. `save`, `restore`, `compile` and `run` are reachable only
+      there until E7 and E8 bring them to cog-lisp.
+- [x] `/bin` and `/etc/init.lisp` rewritten in cog-lisp: `ls`, `cat`, `cp`, `rm`,
+      `mkdir`, `echo`, `cd` and `pwd` (`src/cog/programs.js`), each a documented
+      procedure over the file builtins and `current-directory`,
+      `change-directory`, `directory-list`, `directory?` and `make-directory`
+      (`src/cog/system.js`). A failed call is a `file-error?` condition whose
+      message names the call, the reason and the path. The old dialect's
+      programs stay as `LEGACY_SEED`, for its paces only, until E9.
+- [x] An unhandled error prints `error: …` and then `restarts:` with the
+      restarts that were active where it was raised, innermost first, as
+      cog-lisp's REPL does at a console. The break loop waits for the open
+      question below.
+- [x] A pace types a session into the prompt and compares each row with
       cog-lisp's own transcript of the same text, captured once and committed.
+      The sessions live in `tests/cog/transcripts/`, and `tools/cog-transcripts.mjs`
+      compares them (`--capture` takes cog-lisp's output again). Matching them
+      changed the evaluator: `define` and `define-syntax` print nothing, output
+      that a program leaves unfinished runs straight into the value or the
+      prompt, a float is written plain only from 1.0e-4 to below 1.0e6,
+      symbols are written without bars, `apply` takes exactly two arguments, a
+      parameter prints as `#<procedure>`, ports print as
+      `#<input-port>`/`#<output-port>`, and range errors read
+      `bad range 2 to 10 for length 5`. Two differences are on purpose and are
+      left out of the sessions: recursion a million deep, which overflows
+      JavaScript's stack here, and `(exit)`, which halts the machine.
 
 ### E4. The runtime's shape, written down and probed
 
@@ -1070,9 +1091,14 @@ it.
 
 ## Open questions
 
-- **How much of `cd`/`dir` survives Lisp?** `dir` becomes `ls`. `cd` becomes a
-  binding, with the kernel's own command kept only as a fallback when
-  `/etc/init.lisp` cannot load — or dropped entirely.
+- **How much of `cd`/`dir` survives Lisp?** Settled by E3: none in the cog-lisp
+  prompt. `ls` replaces `dir`, and `cd` is a procedure in `/bin/cd.lisp`. When
+  `/etc/init.lisp` cannot load, the prompt still has `change-directory` and
+  `directory-list`, so no kernel command is kept as a fallback. The Rust
+  prompt's `cd` and `dir` go with it in E9.
+- **One dialect.** When E is done, cog-lisp's is the only Lisp: `src/lisp/` and the
+  Rust evaluator are kept working only until E9 retires them, and nothing new
+  is built on them.
 - **What does a halted REPL mean?** `(exit)` halts the machine and the console
   goes quiet until reload. That is correct for a program and wrong for a shell;
   decide whether `exit` from the REPL halts or drops to the kernel prompt.

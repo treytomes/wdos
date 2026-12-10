@@ -33,7 +33,8 @@ import { Vfs } from './vfs.js';
  * @param {object} [options] what the tree is made of
  * @param {((bytes: Uint8Array) => number) | null} [options.sink] where the console's bytes go
  * @param {() => number} [options.now] timestamp source for the memory trees
- * @param {boolean} [options.seed=true] whether to put `/etc` and `/bin` on it
+ * @param {boolean | ReadonlyArray<readonly [string, string]>} [options.seed=true] whether to put `/etc` and `/bin` on it: `true` for cog-lisp's,
+ *   or the files to write instead (each a path and its text)
  * @param {import('./vfs.js').Provider | null} [options.home=null] what answers under `/home`; a memory tree when nobody says
  * @param {import('./providers/host.js').HostBridge | null} [options.host=null] the desktop host's calls, when the machine runs in the desktop shell
  * @param {import('./providers/net.js').Request | null} [options.net=null] the desktop host's `http_request`, when the machine may read a URL
@@ -60,7 +61,8 @@ export function createRoot({
     .mount('/tmp', new MemoryProvider({ now }))
     .mount('/dev', new ConsoleProvider({ sink, names: devices }));
 
-  if (seed) seedRoot(vfs);
+  if (seed === true) seedRoot(vfs);
+  else if (seed !== false) seedRoot(vfs, seed);
 
   // The desktop shell's own disk, where the table keeps room for it. The root
   // tree gets `/mnt` and an empty `/mnt/host` for one reason: a `dir` walks the

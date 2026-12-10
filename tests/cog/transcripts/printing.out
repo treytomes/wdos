@@ -1,0 +1,18 @@
+> (1.5 -0.0 1.0e21 1.0e-7 1.23456789123e8 1/3 0.3333333333333333 1180591620717411303424 -1/2 4 1.4142135623730951)
+> (+inf.0 -inf.0 +nan.0)
+> (a "b" #\c 1.0 () #t #f #() #(x "y"))
+> (1 . 2)
+> (quote x)
+> (quote x)
+> (quasiquote (a (unquote b) (unquote-splicing c)))
+> "a\""
+> Hi There
+> #\a
+> (#\space #\newline "a\nb")
+> #<procedure car>
+> #<procedure>
+> #<procedure>
+> #<hash-table 0>
+> #<output-port>
+> 3/2
+> 

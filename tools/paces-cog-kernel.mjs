@@ -15,6 +15,7 @@ import { TextDisplay } from '../src/display/text.js';
 import { OpfsProvider } from '../src/fs/providers/opfs.js';
 import { createRoot } from '../src/fs/root.js';
 import { Machine } from '../src/os/index.js';
+import { cogTranscript, sessions, wdosTranscript } from './cog-transcripts.mjs';
 import { addFile, quiet, store } from './opfs-fake.mjs';
 import { ATLAS, check, group, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
 
@@ -26,10 +27,10 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
  * @param {object} [options] how to build it
  * @param {import('../src/fs/vfs.js').Provider | null} [options.home] what answers under `/home`
  * @param {number} [options.timeBudgetMs] how long one datum may run
- * @param {string | null} [options.init] a file to load at boot
+ * @param {string | null} [options.init] a file to load at boot; `/etc/init.lisp` when not said
  * @returns {{ machine: Machine, text: TextDisplay, type: (line: string) => Promise<void>, rows: () => string[] }} the prompt
  */
-function prompt({ home = null, timeBudgetMs, init = null } = {}) {
+function prompt({ home = null, timeBudgetMs, init } = {}) {
   const keyboard = makeKeyboard();
   const text = new TextDisplay({ atlas: ATLAS, window: keyboard.window });
   text.layout(pageOf(640, 240));
@@ -87,13 +88,14 @@ await check('a session reads, evaluates and prints as cog-lisp\'s REPL does', as
   assert.deepEqual(p.rows(), [
     'cog-lisp 0.1.0',
     '> (define (sq x) (* x x))',
-    'sq',
     '> (sq 12)',
     '144',
+    // As cog-lisp's REPL does, nothing starts a row after what a program left
+    // unfinished: the error runs on from it.
     '> (display "hi")',
-    'hi',
-    '> (car 5)',
+    'hi> (car 5)',
     'error: car: not a pair: 5',
+    'restarts: abort',
     '> (list 1/2 "s" #\\a (vector 1 2))',
     '(1/2 "s" #\\a #(1 2))',
     '> (if #f #f)',
@@ -101,6 +103,23 @@ await check('a session reads, evaluates and prints as cog-lisp\'s REPL does', as
   ]);
 });
 
+await check('an unhandled error names the restarts that were on offer where it was raised', async () => {
+  const p = prompt();
+  await p.type('undefined-thing');
+  await p.type('(raise 5)');
+  await p.type('(+ 1 1)');
+  assert.deepEqual(p.rows().slice(1), [
+    '> undefined-thing',
+    'error: unbound variable: undefined-thing',
+    'restarts: use-value store-value abort',
+    '> (raise 5)',
+    'error: uncaught raise: 5',
+    'restarts: abort',
+    '> (+ 1 1)',
+    '2',
+    '>',
+  ]);
+});
 await check('a datum left open is read on to the next line, with no prompt between', async () => {
   const p = prompt();
   await p.type('(+ 1');
@@ -129,17 +148,13 @@ await check('syntax-rules, conditions and restarts work at the prompt', async ()
   assert.deepEqual(p.rows().slice(1), [
     '> (define-syntax swap!',
     '  (syntax-rules () ((_ a b) (let ((t a)) (set! a b) (set! b t)))))',
-    'swap!',
     '> (define x 1) (define y 2) (swap! x y) (list x y)',
-    'x',
-    'y',
     '(2 1)',
     '> (define (use v) (invoke-restart (quote use-value) v))',
-    'use',
     '> (define (try) (restart-case (error "no") (use-value (v) v)))',
-    'try',
     '> (try)',
     'error: no',
+    'restarts: use-value abort',
     '> (with-exception-handler (lambda (c) (use 9)) try)',
     '9',
     '> (begin (abort) 1)',
@@ -180,8 +195,7 @@ await check('a file call that answers late stops the datum, which finishes once 
   assert.deepEqual(p.rows(), [
     'cog-lisp 0.1.0',
     '> (display "first ") (load "/home/note.lisp") (+ noted 1)',
-    'first loaded',
-    '"/home/note.lisp"',
+    'first loaded "/home/note.lisp"',
     '42',
     '>',
   ]);
@@ -218,11 +232,132 @@ await check('boot loads its init file when the tree has one', async () => {
   assert.deepEqual(p.rows(), ['cog-lisp 0.1.0', '> greeting', '"hello"', '>']);
 });
 
+group('cog kernel / bin');
+
+await check('a seeded machine boots its /etc/init.lisp, which loads /bin', async () => {
+  const p = prompt();
+  await p.type('(cat "/etc/init.lisp")');
+  const rows = p.rows();
+  assert.ok(rows.includes('(load "/bin/ls.lisp")'), 'the boot script loads the programs');
+  await p.type('(procedure-documentation ls)');
+  assert.match(p.rows().at(-3) ?? '', /^"\(ls \[directory\]\)/u, 'and they are documented');
+});
+
+await check('echo, pwd, cd and ls walk the tree', async () => {
+  const p = prompt();
+  await p.type('(echo "a" 1 (list 2))');
+  await p.type('(pwd)');
+  await p.type('(mkdir "/tmp/d" "/tmp/d/e")');
+  await p.type('(cd "/tmp/d")');
+  await p.type('(call-with-output-file "f.txt" (lambda (o) (display "x" o)))');
+  await p.type('(ls)');
+  await p.type('(cd) (pwd)');
+  assert.deepEqual(p.rows().slice(1), [
+    '> (echo "a" 1 (list 2))',
+    'a 1 (2)',
+    '> (pwd)',
+    '/',
+    '> (mkdir "/tmp/d" "/tmp/d/e")',
+    '> (cd "/tmp/d")',
+    '"/tmp/d"',
+    '> (call-with-output-file "f.txt" (lambda (o) (display "x" o)))',
+    '> (ls)',
+    'e/',
+    'f.txt',
+    '> (cd) (pwd)',
+    '"/"',
+    '/',
+    '>',
+  ]);
+});
+
+await check('cat, cp and rm work on files, and a missing source leaves the target alone', async () => {
+  const p = prompt();
+  await p.type('(with-output-to-file "/tmp/a" (lambda () (display "one") (newline)))');
+  await p.type('(cp "/tmp/a" "/tmp/b") (cat "/tmp/b" "/tmp/a")');
+  await p.type('(cp "/tmp/nope" "/tmp/b")');
+  await p.type('(cat "/tmp/b") (rm "/tmp/a" "/tmp/b") (ls "/tmp")');
+  assert.deepEqual(p.rows().slice(1), [
+    '> (with-output-to-file "/tmp/a" (lambda () (display "one") (newline)))',
+    '> (cp "/tmp/a" "/tmp/b") (cat "/tmp/b" "/tmp/a")',
+    'one',
+    'one',
+    '> (cp "/tmp/nope" "/tmp/b")',
+    'error: call-with-input-file: file not found: /tmp/nope',
+    'restarts: abort',
+    '> (cat "/tmp/b") (rm "/tmp/a" "/tmp/b") (ls "/tmp")',
+    'one',
+    '>',
+  ]);
+});
+
+await check('a failed call is a file error with its words, which a program can guard', async () => {
+  const p = prompt();
+  await p.type('(ls "/etc/init.lisp")');
+  await p.type('(cd "/nope")');
+  await p.type('(mkdir "/tmp")');
+  await p.type('(guard (e ((file-error? e) (quote handled))) (rm "/nope"))');
+  assert.deepEqual(p.rows().slice(1), [
+    '> (ls "/etc/init.lisp")',
+    'error: directory-list: not a directory: /etc/init.lisp',
+    'restarts: abort',
+    '> (cd "/nope")',
+    'error: change-directory: file not found: /nope',
+    'restarts: abort',
+    '> (mkdir "/tmp")',
+    'error: make-directory: invalid path or name: /tmp',
+    'restarts: abort',
+    '> (guard (e ((file-error? e) (quote handled))) (rm "/nope"))',
+    'handled',
+    '>',
+  ]);
+});
+
+await check('the boot script prints the store line the page leaves in /etc/store.txt', () => {
+  const keyboard = makeKeyboard();
+  const text = new TextDisplay({ atlas: ATLAS, window: keyboard.window });
+  text.layout(pageOf(640, 240));
+  /** @type {Machine | null} */
+  let held = null;
+  const vfs = createRoot({ sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes) });
+  const fd = /** @type {number} */ (vfs.open('/etc/store.txt', 2 | 4 | 8));
+  vfs.write(fd, new TextEncoder().encode('home: test, 1 MB free'));
+  vfs.close(fd);
+  const machine = new Machine({ terminal: text, kernel: createCogKernel({ readLib: (path) => readFileSync(join(ROOT, path), 'utf8') }), vfs });
+  held = machine;
+  machine.boot();
+  machine.tick();
+  let rows = '';
+  for (let column = 0; column < text.cols; column += 1) rows += text.cell(column, 1);
+  assert.equal(rows.trimEnd(), 'home: test, 1 MB free');
+  assert.equal(text.cell(0, 2), '>', 'and the prompt starts the next row');
+});
+
+await check('a program edited on the machine is what loads', async () => {
+  const p = prompt();
+  await p.type('(with-output-to-file "/bin/echo.lisp" (lambda () (write (quote (define (echo . x) (quote mine))))))');
+  await p.type('(load "/bin/echo.lisp") (echo)');
+  assert.equal(p.rows().at(-2), 'mine');
+});
+
 await check('(exit) halts the machine with its status', async () => {
   const p = prompt();
   await p.type('(exit 3)');
   assert.equal(p.machine.status, 'halted');
   assert.equal(p.machine.exitCode, 3);
 });
+
+group('cog kernel / transcripts');
+
+// Each session in tests/cog/transcripts/ was typed into cog-lisp itself, and
+// what it printed is committed beside it (`node tools/cog-transcripts.mjs
+// --capture` takes it again). The wdos prompt is to print the same, but for the
+// restarts line it adds after an error, which cog-lisp's break loop prints in
+// its own words at a console and not at all when piped.
+for (const name of sessions()) {
+  await check(`${name}: the prompt prints what cog-lisp printed`, async () => {
+    assert.equal(await wdosTranscript(name), cogTranscript(name));
+  });
+}
 
 report();

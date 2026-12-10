@@ -548,9 +548,12 @@ console and one that only prints writes at its caret.
 
 ### The cog-lisp prompt
 
-`?kernel=cog` boots a second prompt in place of the compiled one:
-`src/cog/kernel.js`, which runs the cog-lisp evaluator in `src/cog/` (TODO.md,
-Track E3). It is a kernel image like any other. It prints with `write_cells`,
+The page boots this prompt by default: `src/cog/kernel.js`, which runs the
+cog-lisp evaluator in `src/cog/` (TODO.md, Track E3). `?kernel=rust` boots the
+compiled prompt instead, on an unseeded tree. That is where `save`, `restore`,
+`compile` and `run` still live until Track E brings them to cog-lisp. When E is
+done, cog-lisp's is the only Lisp. The cog-lisp prompt is a kernel image like
+any other. It prints with `write_cells`,
 reads with `read_line` at the console's caret, and reaches the files through the
 numbered file calls, so the same console, filesystem and frame loop carry it.
 Before it boots, the page fetches the language's own files from `lib/` (the
@@ -560,9 +563,24 @@ them synchronously.
 The prompt behaves as cog-lisp's REPL does. `> ` is printed only when no datum
 is open, and a line that leaves one open is read on to the next. Each datum runs
 as soon as it is complete, inside an `abort` restart back to the prompt. A value
-is echoed in `write`'s form unless it is unspecified, so `(define x 1)` echoes
-`x`. A failure prints `error: <words>`, and a read error drops the rest of the
-line.
+is echoed in `write`'s form, followed by a newline, unless it is unspecified, so
+`(define x 1)` echoes nothing. Nothing is printed to start a row: output that a
+program leaves unfinished runs straight into the value or the next `> `. A
+failure prints `error: <words>`, then `restarts:` with the restarts that were
+active where it was raised, innermost first. A read error drops the rest of the
+line. `tools/cog-transcripts.mjs` checks all of this against cog-lisp itself. It
+types each session in `tests/cog/transcripts/` into this prompt and compares
+the output with what cog-lisp printed for the same text, which is committed
+beside the session.
+
+At boot the prompt loads `/etc/init.lisp`, when the tree has it. The seeded tree's
+copy loads each program in `/bin` (`echo`, `ls`, `cat`, `cp`, `rm`, `mkdir`, `cd`
+and `pwd`, from `src/cog/programs.js`) and prints the store line the page leaves
+in `/etc/store.txt`. The programs are ordinary documented procedures. Edit one
+on the machine and the edit is what loads next boot. They are built on the file
+builtins and on `current-directory`, `change-directory`, `directory-list`,
+`directory?` and `make-directory`. A failed call raises a `file-error?`
+condition whose message is `<call>: <reason>: <path>`.
 
 A late file call is handled as it is for the other prompts. A `-1` from the host
 stops the datum (`Pending`, which no Lisp handler sees), and the next tick runs

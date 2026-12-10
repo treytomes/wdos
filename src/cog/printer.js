@@ -8,7 +8,7 @@
  * cog-lisp's `writeString:limitedTo:` cuts it.
  */
 
-import { isNumber, numberToString, parseNumber } from './numbers.js';
+import { isNumber, numberToString } from './numbers.js';
 import {
   Alias,
   Char,
@@ -192,14 +192,15 @@ function atomText(value, written) {
   if (value instanceof Sym) return written ? writeSymbol(value) : value.name;
   if (value instanceof Char) return written ? writeChar(value.code) : String.fromCodePoint(value.code);
   if (value instanceof Alias) return written ? writeSymbol(value.base) : value.base.name;
-  if (value instanceof Parameter) return '#<parameter>';
+  if (value instanceof Parameter) return '#<procedure>';
   if (value instanceof Procedure) return value.name === null ? '#<procedure>' : `#<procedure ${value.name}>`;
   if (value instanceof HashTable) return `#<hash-table ${value.map.size}>`;
   if (value instanceof Condition) return `#<condition ${value.message}>`;
   if (value instanceof Restart) return `#<restart ${value.name.name}>`;
   if (value instanceof Macro) return `#<macro ${value.name}>`;
   if (value instanceof Values) return value.items.map((v) => print(v, written)).join(' ');
-  if (value instanceof InputPort || value instanceof OutputPort) return '#<port>';
+  if (value instanceof InputPort) return '#<input-port>';
+  if (value instanceof OutputPort) return '#<output-port>';
   if (value === EOF) return '#<eof>';
   if (value === UNSPECIFIED) return '';
   if (value === undefined) return '#<undefined>';
@@ -238,10 +239,9 @@ function writeChar(code) {
 
 /**
  * @param {Sym} s a symbol
- * @returns {string} the symbol as `write` prints it: barred when it would not read back
+ * @returns {string} the symbol as `write` prints it: its name as it is, as
+ *   cog-lisp prints it, even when the name would not read back
  */
 function writeSymbol(s) {
-  const { name } = s;
-  const plain = name !== '' && !/[\s()";'`,|[\]]/u.test(name) && name !== '.' && parseNumber(name) === null && !name.startsWith('#');
-  return plain ? name : `|${name.replace(/[|\\]/gu, (c) => `\\${c}`)}|`;
+  return s.name;
 }

@@ -20,7 +20,8 @@
 import { normalize } from '../fs/path.js';
 import { ERRNO, OPEN, STATUS } from '../fs/status.js';
 import { SYSCALL } from '../os/abi.js';
-import { Pending } from './errors.js';
+import { CogError, Pending, Transfer } from './errors.js';
+import { MString, UNSPECIFIED, list } from './values.js';
 
 /** Where paths and byte runs are staged in the machine's memory. */
 export const ARENA_BASE = 0x2000;
@@ -47,6 +48,23 @@ const PATH_ROOM = 256;
  * @property {Uint8Array | null} bytes what a `read` or `scan` delivered
  */
 
+/**
+ * The words for a failed file call, as a program reads them in a condition:
+ * `open-input-file: file not found: /tmp/x`, the way cog-lisp words its own.
+ *
+ * @type {Readonly<Record<number, string>>}
+ */
+export const REASONS = Object.freeze({
+  [STATUS.pending]: 'no answer yet',
+  [STATUS.notFound]: 'file not found',
+  [STATUS.notDirectory]: 'not a directory',
+  [STATUS.isDirectory]: 'is a directory',
+  [STATUS.noSpace]: 'no space left',
+  [STATUS.badHandle]: 'bad handle',
+  [STATUS.invalid]: 'invalid path or name',
+  [STATUS.busy]: 'busy',
+});
+
 /** A file call that failed: the path, and the status the host answered. */
 export class FileFailure extends Error {
   /**
@@ -54,9 +72,12 @@ export class FileFailure extends Error {
    * @param {number} status the negative status
    */
   constructor(path, status) {
-    super(`${path}: ${ERRNO[status] ?? `status ${String(status)}`}`);
+    const reason = REASONS[status] ?? ERRNO[status] ?? `status ${String(status)}`;
+    super(`${reason}: ${path}`);
     this.path = path;
     this.status = status;
+    /** the words, without the path: what a primitive puts between its name and the path */
+    this.reason = reason;
   }
 }
 
@@ -411,4 +432,63 @@ export class HostFiles {
     this.#cwd = full;
     return full;
   }
+}
+
+/**
+ * Bind the procedures a program reaches the machine's directories with. cog-lisp
+ * has files but no directories, so these are wdos's own; they fail as cog-lisp's
+ * file procedures fail, with a condition `file-error?` answers and words such as
+ * `directory-list: not a directory: /etc/init.lisp`.
+ *
+ * - `(current-directory)`: the directory a relative path starts from.
+ * - `(change-directory path)`: make it another, and answer it, absolute.
+ * - `(directory-list path)`: the names in a directory, without `.` and `..`.
+ * - `(directory? path)`: whether a directory is there.
+ * - `(make-directory path)`: make one below a directory that is there.
+ *
+ * @param {import('./interpreter.js').Interpreter} interp the session
+ * @param {HostFiles} files the machine's files
+ * @returns {void}
+ */
+export function installSystem(interp, files) {
+  /**
+   * @param {string} who the procedure
+   * @param {import('./values.js').Value} value its argument
+   * @returns {string} the path
+   */
+  const path = (who, value) => {
+    if (!(value instanceof MString)) throw new CogError(`${who}: not a string: ${String(value)}`);
+    return value.text;
+  };
+  /**
+   * A call that turns a failed file call into cog-lisp's file error.
+   *
+   * @template T
+   * @param {string} who the procedure
+   * @param {() => T} body the call
+   * @returns {T} what it answered
+   */
+  const guarded = (who, body) => {
+    try {
+      return body();
+    } catch (error) {
+      if (error instanceof FileFailure) throw new CogError(`${who}: ${error.reason}: ${error.path}`, 'LispFileError');
+      if (error instanceof Transfer) throw error;
+      throw error;
+    }
+  };
+  interp.primitive('current-directory', 0, 0, () => new MString(files.cwd));
+  interp.primitive('change-directory', 1, 1, ([p]) =>
+    guarded('change-directory', () => new MString(files.changeDirectory(path('change-directory', p)))),
+  );
+  interp.primitive('directory-list', 1, 1, ([p]) =>
+    guarded('directory-list', () => list(files.list(path('directory-list', p)).map((name) => new MString(name)))),
+  );
+  interp.primitive('directory?', 1, 1, ([p]) => files.isDirectory(path('directory?', p)));
+  interp.primitive('make-directory', 1, 1, ([p]) =>
+    guarded('make-directory', () => {
+      files.makeDirectory(path('make-directory', p));
+      return UNSPECIFIED;
+    }),
+  );
 }

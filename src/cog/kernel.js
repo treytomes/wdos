@@ -30,7 +30,8 @@ import { createCog, describe } from './index.js';
 import { CogError, Exit, Interrupt, Pending, Uncaught } from './errors.js';
 import { writeString } from './printer.js';
 import { read } from './reader.js';
-import { FileFailure, HostFiles } from './system.js';
+import { INIT_PATH } from './programs.js';
+import { FileFailure, HostFiles, installSystem } from './system.js';
 import { EOF, InputPort, UNSPECIFIED } from './values.js';
 
 /** What the kernel reports about itself. */
@@ -62,7 +63,8 @@ const TIME_BUDGET_MS = 5000;
  * Options for the kernel.
  *
  * @typedef {object} CogKernelOptions
- * @property {string | null} [init] a file to load at boot, when it is there
+ * @property {string | null} [init] a file to load at boot, when it is there:
+ *   `/etc/init.lisp` unless a caller says otherwise; null loads nothing
  * @property {number} [timeBudgetMs] how long one datum may run
  * @property {string} [libRoot] where `lib/` is, for `require` and the macro expander
  * @property {(path: string) => string} [readLib] reads a file under `libRoot`, which
@@ -80,7 +82,6 @@ const TIME_BUDGET_MS = 5000;
  * @property {boolean} waiting whether the first datum in `buffer` stopped on a
  *   file call and is to be run again
  * @property {string[]} printed what the running datum has printed so far
- * @property {boolean} atLineStart whether the console's caret is at a row's start
  * @property {boolean} headless whether the console has no line editor
  * @property {boolean} prompted whether the prompt for the next line is printed
  */
@@ -117,28 +118,27 @@ export function createCogKernel(options = {}) {
   let state = null;
 
   /**
-   * Print, and remember whether the caret is left at a row's start.
+   * Print. As cog-lisp's REPL does, nothing is added to start a row: output a
+   * program leaves unfinished runs straight into the value or the prompt.
    *
    * @param {import('../os/host.js').Host} host the syscall surface
-   * @param {PromptState} s the prompt
+   * @param {PromptState} _s the prompt
    * @param {string} text what to print
    * @returns {void}
    */
-  const say = (host, s, text) => {
+  const say = (host, _s, text) => {
     if (text.length === 0) return;
     print(host, text);
-    s.atLineStart = text.endsWith('\n');
   };
 
   /**
-   * Print the prompt, on a row of its own.
+   * Print the prompt, when no datum is left open.
    *
    * @param {import('../os/host.js').Host} host the syscall surface
    * @param {PromptState} s the prompt
    * @returns {void}
    */
   const prompt = (host, s) => {
-    if (!s.atLineStart) say(host, s, '\n');
     if (s.buffer.trim() === '') say(host, s, '> ');
     s.prompted = true;
   };
@@ -179,10 +179,7 @@ export function createCogKernel(options = {}) {
         const { value } = s.interp.withAbort(() => s.interp.evalTop(datum));
         s.waiting = false;
         say(host, s, s.printed.join(''));
-        if (value !== UNSPECIFIED) {
-          if (!s.atLineStart) say(host, s, '\n');
-          say(host, s, `${writeString(value)}\n`);
-        }
+        if (value !== UNSPECIFIED) say(host, s, `${writeString(value)}\n`);
       } catch (thrown) {
         if (thrown instanceof Pending) {
           s.waiting = true;
@@ -194,8 +191,13 @@ export function createCogKernel(options = {}) {
           host.syscall(SYSCALL.exit, thrown.status);
           return;
         }
-        if (!s.atLineStart) say(host, s, '\n');
         say(host, s, `error: ${failure(thrown)}\n`);
+        // As cog-lisp's REPL does at a console, before its break loop opens: the
+        // restarts that were on offer where the error was raised. The break loop
+        // waits on how the prompt reads a line without returning (TODO.md).
+        if (thrown instanceof Uncaught && thrown.restarts.length > 0) {
+          say(host, s, `restarts: ${thrown.restarts.join(' ')}\n`);
+        }
       } finally {
         s.interp.deadline = null;
       }
@@ -214,7 +216,6 @@ export function createCogKernel(options = {}) {
         buffer: '',
         waiting: false,
         printed: [],
-        atLineStart: true,
         headless: false,
         prompted: false,
       };
@@ -230,11 +231,13 @@ export function createCogKernel(options = {}) {
         commandLine: [COG_KERNEL.name],
         libRoot,
       });
+      installSystem(s.interp, files);
       state = s;
       host.syscall(SYSCALL.clear);
       say(host, s, `${COG_KERNEL.name} ${COG_KERNEL.version}\n`);
-      if (options.init) {
-        s.buffer = `(if (file-exists? ${JSON.stringify(options.init)}) (begin (load ${JSON.stringify(options.init)}) (if #f #f)))`;
+      const init = options.init === undefined ? INIT_PATH : options.init;
+      if (init) {
+        s.buffer = `(if (file-exists? ${JSON.stringify(init)}) (begin (load ${JSON.stringify(init)}) (if #f #f)))`;
         process(host, s);
         if (s.waiting) return;
       }
@@ -260,8 +263,6 @@ export function createCogKernel(options = {}) {
           break;
         }
         lines += 1;
-        // The editor ends the typed row, so output starts on the next one.
-        s.atLineStart = true;
         s.prompted = false;
         if (count > 0) {
           let line = '';

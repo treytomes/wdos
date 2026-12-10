@@ -17,7 +17,7 @@ import { TextDisplay } from '../src/display/index.js';
 import { color } from '../src/display/color.js';
 import { SANITY, SANITY_KERNEL } from '../src/core/sanity.js';
 import { TextScreen } from '../src/core/screen.js';
-import { LispSession } from '../src/lisp/index.js';
+import { LEGACY_SEED, LispSession } from '../src/lisp/index.js';
 import {
   ABI_VERSION,
   Host,
@@ -33,10 +33,20 @@ import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
 import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { Vfs } from '../src/fs/vfs.js';
 import { createConsole } from '../src/os/console.js';
-import { createRoot } from '../src/fs/root.js';
+import { createRoot as createSeededRoot } from '../src/fs/root.js';
 import { OpfsProvider } from '../src/fs/providers/opfs.js';
 import { addFile, quiet as settle, store } from './opfs-fake.mjs';
 import { ATLAS, check, group, handleOf, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
+
+/**
+ * A root tree seeded as it was while this dialect was the machine's: the paces
+ * here drive the old Lisp and the compiled prompt, which read that `/etc` and
+ * `/bin`. A caller's own `seed` (false, say) still wins. Track E9 retires both.
+ *
+ * @param {Parameters<typeof createSeededRoot>[0]} [options] as `createRoot` takes them
+ * @returns {ReturnType<typeof createSeededRoot>} the tree
+ */
+const createRoot = (options = {}) => createSeededRoot({ seed: LEGACY_SEED, ...options });
 
 /** One WebAssembly page, in bytes: a module memory is counted in these. */
 const WASM_PAGE = 65536;

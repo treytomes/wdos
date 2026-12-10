@@ -1,18 +1,19 @@
 /**
  * The browser entry point: load the CP437 atlas, start the display system, boot
- * the compiled kernel straight into the Lisp prompt and tick it once a frame so
- * the prompt is always ready for the next line.
+ * the cog-lisp prompt and tick it once a frame so the prompt is always ready for
+ * the next line.
  *
- * The kernel is `assets/wasm/wdos-kernel.wasm`, built from `kernel/` and
- * committed: the page fetches the module and the atlas, both of which the offline
- * shell precaches, and reads nothing else. The prompt it boots runs the
- * machine's own `/etc/init.lisp` (or, with no `/bin`, the standard library), so
- * what a program defines comes from a file the page did not have to ship.
+ * The prompt is `src/cog/kernel.js` (TODO.md, Track E3). It runs the machine's
+ * own `/etc/init.lisp`, which loads the programs in `/bin`, so what a program
+ * defines comes from a file a person can change. The page fetches the
+ * language's own `lib/` files first, because the prompt reads them
+ * synchronously; the offline shell precaches them with the modules.
  *
- * `?kernel=cog` boots the cog-lisp prompt instead (`src/cog/kernel.js`, TODO.md
- * Track E3): the same console, files and frame loop, with the language the
- * prompt is moving to. The page fetches that language's own `lib/` files first,
- * because the prompt reads them synchronously.
+ * `?kernel=rust` boots the compiled prompt from before, `assets/wasm/wdos-kernel.wasm`,
+ * which speaks the older dialect and still has `save`, `restore`, `compile` and
+ * `run`, until Track E7 and E8 bring those to cog-lisp. Its tree is not seeded,
+ * because the seeded `/etc` and `/bin` are cog-lisp: it boots on the standard
+ * library it carries.
  */
 
 import { loadWasmKernel } from './src/os/wasm.js';
@@ -115,8 +116,10 @@ async function main() {
    * tree seeds itself. `/home` is the browser's own store when it has one, and a
    * memory tree when it does not.
    */
+  const rust = new URLSearchParams(window.location.search).get('kernel') === 'rust';
   const files = createRoot({
     sink: (bytes) => wdos.machine.host.printCells(bytes),
+    seed: !rust,
     home: home.provider,
     // The desktop shell can reach the computer's own disk through its Rust
     // commands, scoped to the root the app was given, and its network through
@@ -182,8 +185,7 @@ async function main() {
     true,
   );
 
-  const cog = new URLSearchParams(window.location.search).get('kernel') === 'cog';
-  const kernel = cog ? await loadCogKernel() : await loadKernel();
+  const kernel = rust ? await loadKernel() : await loadCogKernel();
   const wdos = createConsole({
     text,
     memory: kernel.memory,
