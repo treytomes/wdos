@@ -655,9 +655,12 @@ wrapper the dispatch calls with the count it was given, so `(apply + (list 1
 2))` is 3 and `(map car (list (list 1)))` is `(1)`. The table of primitives a
 value may name holds the numbers and comparisons, `min` and `max`, the list and
 string primitives of one or two arguments, `list`, `append`, `string-append`,
-`procedure?` and `apply`; any other primitive is refused as a value. A count
-that does not fit fails as the evaluator fails it: `car: expected 1 arguments,
-got 0` and `=: expected 1..n arguments, got 0`. A call through a value carries
+`procedure?` and `apply`; any other primitive is refused as a value, and the
+pace holds each name and count in that table against the arity the evaluator
+declares, so the two cannot drift apart. A count that does not fit fails as the
+evaluator fails it: `car: expected 1 arguments, got 0` and `=: expected 1..n
+arguments, got 0`. `apply` reads its list before it looks at its procedure, as
+the evaluator does, so `(apply 1 1)` reads `apply: not a list: 1`. A call through a value carries
 at most four arguments, so a top-level procedure of five or more arguments can
 still be called by name but is refused as a value. A program that prints a
 procedure prints `+nan.0` instead of `#<procedure …>`.

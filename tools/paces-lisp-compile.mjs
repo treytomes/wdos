@@ -13,7 +13,7 @@
 
 import assert from 'node:assert/strict';
 
-import { compileProgram, valueOfBits } from '../src/lisp/compile.js';
+import { PRIMITIVE_VALUES, compileProgram, valueOfBits } from '../src/lisp/compile.js';
 import { createBaseEnv, createCtx, evaluate } from '../src/lisp/evaluator.js';
 import { read } from '../src/lisp/reader.js';
 import { LChar, LispError, displayText, equal, repr } from '../src/lisp/values.js';
@@ -1036,6 +1036,33 @@ for (const source of [
   '(display (string (integer->char 233)))',
 ]) {
   await agree(source);
+}
+
+group('lisp compile / primitive values');
+
+// The table of primitives a value may name repeats the counts the evaluator
+// declares, so each name is held against the evaluator's own: the smallest
+// count, whether it takes more, and every call from none to four, which the
+// dispatch refuses or passes on in the evaluator's words.
+const BASE_ENV = createBaseEnv();
+for (const [name, known] of PRIMITIVE_VALUES) {
+  await check(`primitive value ${name}`, () => {
+    const primitive = /** @type {{ kind: string, min: number, max: number }} */ (
+      /** @type {unknown} */ (BASE_ENV.get(name))
+    );
+    assert.equal(primitive.kind, 'primitive', `${name} is a primitive in the evaluator`);
+    assert.equal(primitive.min, known.min, `${name} takes at least ${known.min} arguments`);
+    assert.equal(
+      primitive.max === Infinity,
+      known.variadic,
+      `${name} takes ${known.variadic ? 'any count' : `exactly ${known.min}`} arguments`,
+    );
+    assert.ok(known.min <= 4, `${name} takes no more than four arguments`);
+  });
+  for (let count = 0; count <= 4; count += 1) {
+    const args = Array.from({ length: count }, () => '1').join(' ');
+    await agree(`(guard (e (#t (error-object-message e))) (let ((f ${name})) (f ${args})))`);
+  }
 }
 
 await check('a failure with no guard answers the empty list', () => {

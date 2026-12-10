@@ -819,11 +819,12 @@ let primitiveValues = new Map();
 /**
  * The primitives a program may hold as a value, with the smallest count of
  * arguments each takes and whether it takes more. A wrapper handles up to four,
- * which is all a call through a value carries.
+ * which is all a call through a value carries. The pace holds every name and
+ * count here against the evaluator's own declaration, so the two cannot drift.
  *
  * @type {Map<string, { min: number, variadic: boolean }>}
  */
-const PRIMITIVE_VALUES = new Map([
+export const PRIMITIVE_VALUES = new Map([
   ['+', { min: 0, variadic: true }],
   ['-', { min: 1, variadic: true }],
   ['*', { min: 0, variadic: true }],
@@ -3747,11 +3748,13 @@ function emitApply(func, args) {
   emitExpr(func, at(args, 0));
   const procedure = func.temp();
   func.set(procedure);
-  emitProcedureCheck(func, procedure);
   emitExpr(func, at(args, 1));
   const list = func.temp();
   func.set(list);
+  // The evaluator reads the list before it looks at the procedure, so a call
+  // whose two operands are both wrong names the list first.
   emitListCheck(func, list, 'apply');
+  emitProcedureCheck(func, procedure);
   // The items go into four slots of a vector, and a fifth one is refused.
   const vector = func.temp(I32);
   const count = func.temp(I32);
