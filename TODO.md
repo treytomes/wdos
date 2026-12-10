@@ -487,6 +487,74 @@ change.
 
 - [ ] Compile Lisp down to `wasm32` against the numeric `env.syscall` ABI (and JS
       at the host edge), replacing the last of the Rust kernel.
+
+What is left of it, in the order worth doing. Each sub-task is one pass of work
+and ends with a pace that compares the compiled program with the evaluator.
+
+- [ ] **A failure with no guard keeps its message.** `(+ 1 #t)` with no guard
+      answers `()` and the host prints nothing, where the evaluator throws
+      `+: not a number: #t`. Steps: export what `run` failed with, or a status
+      word beside it, from `FAILURE_VALUE_GLOBAL`; have the prompt print the
+      message where it prints an answer today; pace a program whose failure
+      escapes, with the evaluator's own text as the expected line.
+- [ ] **A guard binds an error object, not a string.** The guard binds the
+      message text today, so `(display e)` in a clause prints `a 1` where the
+      evaluator prints `#<error a 1>`, and `(error e "next")` differs the same
+      way. Steps: a block holding the message under a tag of its own; the guard
+      binds it; `error-object-message` reads its field and fails a value that is
+      not one (`error-object-message: not an error: 1`); the host prints it as
+      `#<error …>`. Then `error-object-message` joins the value table (81 to 82
+      names), so `(procedure? error-object-message)` is `#t`. Pace the program
+      this leaves out today: `(guard (e (#t (error-object-message e)))
+      (guard (f (#t (error f "again"))) (error "deep" 1)))`, which reports
+      `deep 1 again` where the evaluator reports `#<error deep 1> again`, and a
+      program that prints the bound value itself.
+- [ ] **A self-call in tail position becomes a loop.** A named `let` compiles
+      to a branch back to its top, but a call to the enclosing procedure does
+      not, so `(define (loop n) (if (= n 0) "done" (loop (- n 1)))) (loop
+      100000)` overflows the module's stack, and so does the same shape at
+      12000. Steps: a call to the enclosing procedure in tail position writes
+      its operands into the parameters and branches to the top, as a loop's
+      call does. Pace a million steps and a program that still recurses out of
+      tail position, so the change cannot swallow a needed call.
+- [ ] **A slot a `define` never wrote reads as unbound.**
+      `(if #f (define x 1) 2) x` answers `()` where the evaluator says
+      `unbound variable: x`, because a slot starts as the empty list. Steps: a
+      written flag beside each slot, or a start value no program can make, and
+      a read of it fails with `unbound variable: x` as the evaluator words it.
+      Pace.
+- [ ] **The heap has no collector.** The bump heap grows the memory and never
+      gives any back, so a program that conses in a loop stops when the memory
+      runs out; the evaluator collects. Steps: measure where the module stops
+      today, then either a mark-and-sweep over the blocks the allocator hands
+      out or a stated bound in `docs/os.md`. Pace a loop that conses past the
+      heap's start size, and say the limit where a reader finds it.
+- [ ] **One wording for a refusal.** A refusal is a compile-time `LispError`
+      that names the form, and the evaluator's runtime message has another
+      shape: `(set! 1 2)` refuses `set!: bad name: 1` and `(write 1 2)` refuses
+      `write: expected one argument`, where a call through a value says
+      `write: expected 1 arguments, got 2`. Steps: either make a refusal read
+      the evaluator's words where the program's meaning is clear, or state in
+      `docs/os.md` that a refusal says what the compiler cannot take and not
+      what the evaluator would have said. The `REFUSALS` list quotes the words
+      it settles on.
+- [ ] **The compiler's arithmetic claim in its header is stale.** The header
+      says compiled arithmetic has no type checks, but `(+ 1 #t)` fails with
+      `+: not a number: #t` and the pace holds it. Steps: say what the code
+      does, and keep the counts of programs, refusals and names beside it.
+- [ ] **A compiled module reaches files and devices.** `env.syscall` answers
+      printing, `format_value`, `pow` and `time-ms`, so a compiled program
+      cannot open, read or write a file and the library in `/etc/init.lisp`
+      cannot run compiled. Steps: the file primitives over the same syscalls the
+      kernel has (`open`, `read`, `write`, `close`, `stat`), then `/dev/console`
+      and the devices the library uses. Pace the compile-and-run of a script
+      that reads a file and writes one, on the fake store and on `/home`.
+- [ ] **The kernel's evaluator is still Rust.** `kernel/src/eval.rs` and
+      `kernel/src/library.rs` run a line today. Steps: compile `/etc/init.lisp`
+      and the boot programs at boot; run a session's line through the compiled
+      module where `eval.rs` runs it now; compare the kernel's failure messages
+      and library primitives with the compiled module, one pace at a time;
+      delete `eval.rs` when the two agree, and keep the module the kernel boots.
 - [x] A compiler for the numeric core. `src/lisp/compile.js` reads a program and
       writes a whole `wasm32` module of it — one `env.syscall` import, and
       `memory`, `run`, `run_bits` and `abi_version` exported — with its own
