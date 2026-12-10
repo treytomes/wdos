@@ -800,8 +800,9 @@ of them, the numbers, lists, strings, characters and the ones that take a
 procedure included, each with the smallest and the largest count it takes, so
 `iota`, `substring`, `string-split` and `string-join` are values too. The pace
 holds each name and count in it against the evaluator's own declaration. It
-compares 1154 programs with the evaluator, output included, and checks 68
-refusals.
+compares 1164 programs with the evaluator, output included, and checks 68
+refusals. A printed procedure reads as the evaluator prints it, `#<procedure
+sq>` or `#<primitive car>`, because the host reads the block its value names.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

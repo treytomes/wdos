@@ -670,7 +670,9 @@ their list before they look at their procedure, as the evaluator does, so
 operands are characters, as the evaluator does. A call through a value carries
 at most four arguments, so a top-level procedure of five or more arguments can
 still be called by name but is refused as a value. A program that prints a
-procedure prints `+nan.0` instead of `#<procedure …>`.
+procedure prints it as the evaluator does — `#<procedure lambda>`, `#<procedure
+sq>` and `#<primitive car>` — because the host reads the block a procedure value
+names, not a number it cannot see.
 
 A form the compiler cannot take is refused with its own name rather than
 miscompiled: `quote` of a symbol, `define` inside a body, `set!` of a top-level

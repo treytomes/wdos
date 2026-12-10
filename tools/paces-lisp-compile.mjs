@@ -36,39 +36,16 @@ const ADDRESS_MASK = 0xffff_ffffn;
 const VIEW = new DataView(new ArrayBuffer(8));
 
 /**
- * The value a program answered, read from the bits it left. A string or a list
- * is a pointer into the module's memory, so the memory is read too.
+ * The value a program answered, read from the bits it left, through the reader
+ * the host uses: a string, a list or a procedure is a pointer into the module's
+ * memory, so the memory goes with it.
  *
  * @param {bigint} bits the 64 bits `run_bits` answered
  * @param {WebAssembly.Memory} memory the module's memory
  * @returns {import('../src/lisp/values.js').LispValue} the value
  */
 function decode(bits, memory) {
-  if (bits === FALSE_BITS) return false;
-  if (bits === TRUE_BITS) return true;
-  if (bits === EMPTY_BITS || (bits & TAG_MASK) === EMPTY_TAG) return [];
-  const tag = bits & TAG_MASK;
-  if (tag === CHAR_TAG) return new LChar(String.fromCodePoint(Number(bits & ADDRESS_MASK)));
-  const view = new DataView(memory.buffer);
-  if (tag === STRING_TAG) {
-    const address = Number(bits & ADDRESS_MASK);
-    const length = view.getUint32(address, true);
-    return new TextDecoder().decode(new Uint8Array(memory.buffer, address + 4, length));
-  }
-  if (tag === CONS_TAG) {
-    /** @type {import('../src/lisp/values.js').LispValue[]} */
-    const out = [];
-    let cell = bits;
-    while ((cell & TAG_MASK) === CONS_TAG) {
-      const address = Number(cell & ADDRESS_MASK);
-      out.push(decode(view.getBigUint64(address, true), memory));
-      cell = view.getBigUint64(address + 8, true);
-    }
-    if (cell !== EMPTY_BITS && (cell & TAG_MASK) !== EMPTY_TAG) out.push(decode(cell, memory));
-    return out;
-  }
-  VIEW.setBigUint64(0, bits);
-  return VIEW.getFloat64(0);
+  return valueOfBits(bits, memory);
 }
 
 /**
@@ -1024,6 +1001,16 @@ for (const source of [
   '(guard (e (#t (error-object-message e))) (let ((f substring)) (f "hello")))',
   '(guard (e (#t (error-object-message e))) (apply iota (list 1 2 3 4)))',
   '(guard (e (#t (error-object-message e))) (let ((f string-split)) (f)))',
+  '(display car)',
+  '(write car)',
+  '(display +)',
+  '(display (lambda (x) x))',
+  '(define (sq x) (* x x)) (display sq)',
+  '(display (let ((f car)) f))',
+  '(display (list car (lambda (x) x)))',
+  '(display (apply (lambda (x) x) (list car)))',
+  '(guard (e (#t (error-object-message e))) (car (lambda (x) x)))',
+  '(guard (e (#t (error-object-message e))) (length (lambda (x) x)))',
   '(guard (e (#t (error-object-message e))) (apply car (list)))',
   '(guard (e (#t (error-object-message e))) (apply car (list (list 1) (list 2))))',
   '(guard (e (#t (error-object-message e))) (let ((f car)) (f 1 2)))',

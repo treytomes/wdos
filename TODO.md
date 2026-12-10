@@ -581,7 +581,7 @@ change.
       decimal, hex, octal or binary. A failure message
       carries the value the evaluator names, through ABI 15's `format_value`
       (`22`), which writes a value's text into the module's memory, so the pace
-      compares the message text itself. It compares 1154 programs with the
+      compares the message text itself. It compares 1164 programs with the
       evaluator, output included, checks 68 refusals and holds each of the 73
       primitives a value may name, at every count from none to four, against the
       smallest and largest count the evaluator declares.

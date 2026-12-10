@@ -228,13 +228,13 @@ const OP = Object.freeze({
  * The value a program's 64 bits mean, so a host reads an answer without a
  * JavaScript number that could canonicalise a NaN payload.
  *
- * A string or a pair is a pointer into the module's memory, so the memory is
- * needed to read one: the host passes the module's own `memory` export.
+ * A string, a pair or a procedure is a pointer into the module's memory, so the
+ * memory is needed to read one: the host passes the module's own `memory` export.
  *
  * @param {bigint} bits the bits `run_bits` answered
- * @param {WebAssembly.Memory} [memory] the module's memory, for a string or a list
+ * @param {WebAssembly.Memory} [memory] the module's memory, for a string, a list or a procedure
  * @returns {LispValue} the value
- * @throws {Error} when the bits name a string or a list and there is no memory
+ * @throws {Error} when the bits name a string, a list or a procedure and there is no memory
  */
 export function valueOfBits(bits, memory) {
   if (bits === FALSE_BITS) return false;
@@ -242,8 +242,8 @@ export function valueOfBits(bits, memory) {
   if (bits === EMPTY_BITS || (bits & TAG_MASK) === EMPTY_TAG) return [];
   const tag = bits & TAG_MASK;
   if (tag === CHAR_TAG) return new LChar(String.fromCodePoint(Number(bits & ADDRESS_MASK)));
-  if (tag === STRING_TAG || tag === CONS_TAG) {
-    if (!memory) throw new Error('compile: a string or a list needs the module memory');
+  if (tag === STRING_TAG || tag === CONS_TAG || tag === PROCEDURE_TAG) {
+    if (!memory) throw new Error('compile: a string, a list or a procedure needs the module memory');
     return readValue(bits, memory, 0);
   }
   BITS.setBigUint64(0, bits, true);
@@ -269,6 +269,16 @@ function readValue(bits, memory, depth) {
   const address = Number(bits & ADDRESS_MASK);
   if (tag === CHAR_TAG) return new LChar(String.fromCodePoint(address));
   const view = new DataView(memory.buffer);
+  if (tag === PROCEDURE_TAG) {
+    // A procedure is a block naming its function, its counts, its name and how it
+    // is called, so a printer names it the way the evaluator does.
+    if (address + 16 > memory.buffer.byteLength) {
+      throw new Error('compile: a procedure names a block outside the module memory');
+    }
+    const name = readValue(STRING_TAG | BigInt(view.getUint32(address + 8, true)), memory, depth);
+    const kind = view.getUint32(address + 12, true) === PROCEDURE_PRIMITIVE ? 'primitive' : 'procedure';
+    return /** @type {LispValue} */ (/** @type {unknown} */ ({ kind, name }));
+  }
   if (tag === STRING_TAG) {
     const length = view.getUint32(address, true);
     const bytes = new Uint8Array(memory.buffer, address + 4, length);
