@@ -1909,6 +1909,44 @@ function emitListRefCheck(func, local) {
 }
 
 /**
+ * Fail when the value in `local` is not a whole number from zero up to the
+ * largest index, carrying `message`. The check runs before the truncation, so a
+ * NaN or a number past the `i32` range fails to the nearest guard instead of
+ * trapping the module.
+ *
+ * @param {Func} func the body being built
+ * @param {number} local the local holding the index, an `f64`
+ * @param {string} message the words the failure carries
+ * @returns {void}
+ */
+function emitIndexCheck(func, local, message) {
+  // NaN, a fraction, below zero, or past the largest index
+  func.get(local);
+  func.get(local);
+  func.op(OP.f64_ne);
+  func.get(local);
+  func.op(OP.f64_trunc);
+  func.get(local);
+  func.op(OP.f64_ne);
+  func.op(OP.i32_or);
+  func.get(local);
+  func.number(0);
+  func.op(OP.f64_lt);
+  func.op(OP.i32_or);
+  func.get(local);
+  func.number(0x80000000);
+  func.op(OP.f64_ge);
+  func.op(OP.i32_or);
+  func.op(OP.if);
+  func.code.push(EMPTY_BLOCK);
+  func.openLabel();
+  emitFail(func, message);
+  emitFailureCheck(func);
+  func.closeLabel();
+  func.op(OP.end);
+}
+
+/**
  * Fail unless the value in `value` is a pair, with the message the evaluator
  * gives for the empty list and a shorter one for anything else.
  *
@@ -3257,8 +3295,9 @@ function emitCharToInteger(func, args) {
 
 /**
  * `(integer->char n)`: a character of the code point `n`. A value that is not a
- * character code — negative, past the last code point, a surrogate, or not a
- * number — fails with the message the evaluator gives, which a guard catches.
+ * character code — a fraction, negative, past the last code point, a surrogate,
+ * or not a number — fails with the message the evaluator gives, which a guard
+ * catches.
  *
  * @param {Func} func the body being built
  * @param {LispValue[]} args the operands
@@ -3288,6 +3327,11 @@ function emitIntegerToChar(func, args) {
   func.number(0xdfff);
   func.op(OP.f64_le);
   func.op(OP.i32_and);
+  func.op(OP.i32_or);
+  func.get(value);
+  func.op(OP.f64_trunc);
+  func.get(value);
+  func.op(OP.f64_ne);
   func.op(OP.i32_or);
   func.op(OP.if);
   func.code.push(EMPTY_BLOCK);
@@ -3320,6 +3364,7 @@ function emitStringRef(func, args) {
   emitExpr(func, at(args, 1));
   const index = func.temp();
   func.set(index);
+  emitIndexCheck(func, index, 'string-ref: index out of range');
   func.get(index);
   func.op(OP.i32_trunc_f64_s);
   const position = func.temp(I32);
@@ -3627,6 +3672,10 @@ function emitListRef(func, args) {
   if (args.length !== 2) throw new LispError('compile: list-ref: expected two arguments');
   emitExpr(func, at(args, 0));
   emitExpr(func, at(args, 1));
+  const index = func.temp();
+  func.set(index);
+  emitIndexCheck(func, index, 'list-ref: index out of range');
+  func.get(index);
   func.op(OP.i32_trunc_f64_s);
   func.call(helperIndex('listRef'));
   emitFailureCheck(func);

@@ -623,6 +623,16 @@ for (const source of [
   '(guard (e (#t "caught")) (string-ref "abc" 3))',
   '(guard (e (#t "caught")) (string-ref "abc" -1))',
   '(guard (e (#t "caught")) (string-ref "" 0))',
+  '(guard (e (#t "caught")) (string-ref "abc" 1.5))',
+  '(guard (e (#t "caught")) (string-ref "abc" 4294967296))',
+  '(guard (e (#t "caught")) (string-ref "abc" -4294967296))',
+  '(guard (e (#t "caught")) (list-ref (list 1 2) 1.5))',
+  '(guard (e (#t "caught")) (list-ref (list 1 2) 4294967296))',
+  '(guard (e (#t "caught")) (list-ref (list 1 2) -1))',
+  '(guard (e (#t "caught")) (integer->char 1.5))',
+  '(guard (e (#t "caught")) (integer->char 1114111.5))',
+  '(define (nth l n) (guard (e (#t "bad")) (list-ref l n))) (nth (list 1 2) 1.5)',
+  '(display (guard (e (#t "bad")) (string-ref "abc" 2.5)))',
   '(guard (e (#t "caught")) (integer->char -1))',
   '(guard (e (#t "caught")) (integer->char 1114112))',
   '(guard (e (#t "caught")) (integer->char 55296))',
@@ -659,9 +669,33 @@ await check('a compiled list-ref out of range carries its message', () => {
   );
 });
 
+await check('a compiled list-ref with a fractional index carries its message', () => {
+  assert.equal(
+    runCompiled('(guard (e (#t (error-object-message e))) (list-ref (list 1 2) 1.5))').value,
+    'list-ref: index out of range',
+  );
+});
+
+await check('a compiled string-ref with a fractional index carries its message', () => {
+  assert.equal(
+    runCompiled('(guard (e (#t (error-object-message e))) (string-ref "abc" 1.5))').value,
+    'string-ref: index out of range',
+  );
+});
+
+await check('a compiled integer->char of a fraction carries its message', () => {
+  assert.equal(
+    runCompiled('(guard (e (#t (error-object-message e))) (integer->char 1.5))').value,
+    'integer->char: not a character code',
+  );
+});
+
 await check('a failure with no guard answers the empty list', () => {
   assert.deepEqual(runCompiled('(car (quote ()))').value, []);
   assert.deepEqual(runCompiled('(list-ref (list 1) 5)').value, []);
+  assert.deepEqual(runCompiled('(list-ref (list 1) 1.5)').value, []);
+  assert.deepEqual(runCompiled('(string-ref "abc" 1.5)').value, []);
+  assert.deepEqual(runCompiled('(integer->char 1.5)').value, []);
 });
 
 group('lisp compile / refusals');
