@@ -3185,8 +3185,8 @@ function emitStringAppend(func, args) {
 
 /**
  * `(substring s start end?)`: the characters from `start` up to `end`. A start
- * or an end that is not a whole number from zero fails with a message a guard
- * catches, as the evaluator's range error does.
+ * or an end that is not a whole number from zero, and a start past the end, fail
+ * with a message a guard catches, as the evaluator's range error does.
  *
  * @param {Func} func the body being built
  * @param {LispValue[]} args the operands
@@ -3203,15 +3203,21 @@ function emitSubstring(func, args) {
   const start = func.temp();
   func.set(start);
   emitIndexCheck(func, start, 'substring: bad range');
-  func.get(text);
-  untagPointer(func);
-  func.get(start);
-  func.op(OP.i32_trunc_f64_s);
+  /** @type {number} */
+  let end = -1;
   if (args.length === 3) {
     emitExpr(func, at(args, 2));
-    const end = func.temp();
+    end = func.temp();
     func.set(end);
     emitIndexCheck(func, end, 'substring: bad range');
+  }
+  // The range, as two counts of characters.
+  const from = func.temp(I32);
+  func.get(start);
+  func.op(OP.i32_trunc_f64_s);
+  func.set(from);
+  const to = func.temp(I32);
+  if (args.length === 3) {
     func.get(end);
     func.op(OP.i32_trunc_f64_s);
   } else {
@@ -3219,6 +3225,22 @@ function emitSubstring(func, args) {
     untagPointer(func);
     func.call(helperIndex('stringLength'));
   }
+  func.set(to);
+  // A start past the end is a bad range, as the evaluator says.
+  func.get(from);
+  func.get(to);
+  func.op(OP.i32_gt_u);
+  func.op(OP.if);
+  func.code.push(EMPTY_BLOCK);
+  func.openLabel();
+  emitFail(func, 'substring: bad range');
+  emitFailureCheck(func);
+  func.closeLabel();
+  func.op(OP.end);
+  func.get(text);
+  untagPointer(func);
+  func.get(from);
+  func.get(to);
   func.call(helperIndex('stringSub'));
   tagPointer(func, STRING_TAG);
 }

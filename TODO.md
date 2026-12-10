@@ -552,9 +552,9 @@ change.
       `integer->char`, `string-ref` and `string` are compiled too, the last two
       by code point. A `string-ref`, `list-ref` or `substring` index that is not
       a whole number from zero fails to the nearest guard instead of trapping
-      the module, and `integer->char` rejects a fraction as the evaluator does.
-      The pace compares 404 programs with the evaluator, output included, and
-      checks 55 refusals.
+      the module, a `substring` start past the end is a bad range, and
+      `integer->char` rejects a fraction as the evaluator does. The pace compares
+      411 programs with the evaluator, output included, and checks 55 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
       (`17`), which instantiates one against the same host, calls it and prints
