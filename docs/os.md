@@ -650,16 +650,24 @@ name, returned, passed to another procedure and called: `(let ((f (lambda (x) (*
 x 2)))) (f 21))` is 42 and `((lambda (x) x) 5)` is 5. `procedure?` tests one, and
 `apply` calls one with the items of a list. A copied value cannot be shared the
 way the evaluator shares a binding, so `set!` of a name a closure copied is
-refused rather than miscompiled. A call through a value carries at most four
-arguments, so a top-level procedure of five or more arguments can still be
-called by name but is refused as a value, and a primitive is not a value yet
-(`(apply + …)` is refused). A program that prints a procedure prints `+nan.0`
-instead of `#<procedure …>`.
+refused rather than miscompiled. A primitive is a value as well: it names a
+wrapper the dispatch calls with the count it was given, so `(apply + (list 1
+2))` is 3 and `(map car (list (list 1)))` is `(1)`. The table of primitives a
+value may name holds the numbers and comparisons, `min` and `max`, the list and
+string primitives of one or two arguments, `list`, `append`, `string-append`,
+`procedure?` and `apply`; any other primitive is refused as a value. A count
+that does not fit fails as the evaluator fails it: `car: expected 1 arguments,
+got 0` and `=: expected 1..n arguments, got 0`. A call through a value carries
+at most four arguments, so a top-level procedure of five or more arguments can
+still be called by name but is refused as a value. A program that prints a
+procedure prints `+nan.0` instead of `#<procedure …>`.
 
 A form the compiler cannot take is refused with its own name rather than
 miscompiled: `quote` of a symbol, `define` inside a body, `set!` of a top-level
 procedure, `set!` of a local a closure copied, a definition of more than four
-arguments used as a value and a symbol in a template. The list, string and numeric primitives check what they take, as the
+arguments used as a value, a primitive outside the table used as a value and a
+symbol in a template. The list, string and numeric primitives check what they
+take, as the
 evaluator does, and name the value they cannot use: `(+ 1 #t)` reads
 `+: not a number: #t`, as `abs`, `min`, `sqrt`, `expt`, `quotient`, `remainder`,
 `modulo` and the five comparisons word their own. A divisor of zero fails as

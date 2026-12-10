@@ -69,15 +69,19 @@
  *   value is a copy, so a `set!` of it on either side is refused rather than
  *   miscompiled. `apply` and `procedure?` work on a value, and `map`, `filter`,
  *   `for-each`, `remove`, `find`, `any`, `every`, `sort` and `fold` take one
- *   where they took a name, a `lambda` or a primitive. A call carries at most
- *   four arguments, so a top-level procedure of more arguments is refused as a
- *   value, and a primitive is not a value yet.
+ *   where they took a name, a `lambda` or a primitive. A primitive is a value
+ *   too: it names a wrapper the dispatch calls with the count it was given, so
+ *   `(apply + (list 1 2))` is 3 and `(map car (list (list 1)))` is `(1)`. A call
+ *   carries at most four arguments, so a top-level procedure of more arguments
+ *   is refused as a value, and a primitive the table below does not name is
+ *   refused as one.
  *
  * What it refuses, with the form's name in the error: `quote` of a symbol,
  * `define` inside a body, `set!` of a top-level procedure, `set!` of a local a
  * closure copied, a `lambda` of more than four arguments, a definition of more
- * than four arguments used as a value and a symbol in a template. A refusal is a refusal, not a wrong answer: the compiler says which
- * form it cannot take yet.
+ * than four arguments used as a value, a primitive outside the table used as a
+ * value and a symbol in a template. A refusal is a refusal, not a wrong answer:
+ * the compiler says which form it cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
  * NaN payloads that arithmetic never makes, so `#f` is not `0` and `(if 0 1 2)`
@@ -120,6 +124,12 @@ const EMPTY_BITS = 0x7ff9_0000_0000_0002n;
  * is a counter, so each one has an identity of its own. A number is never a
  * NaN, so the five tags cannot be mistaken for one.
  */
+/** How the dispatch calls a procedure value: with the values it copied, with a
+ * fixed count of arguments, or with any count up to four. */
+const PROCEDURE_PLAIN = 0;
+const PROCEDURE_FIXED = 1;
+const PROCEDURE_VARIADIC = 2;
+
 const STRING_TAG = 0x7ffa_0000_0000_0000n;
 const CONS_TAG = 0x7ffb_0000_0000_0000n;
 const CHAR_TAG = 0x7ffc_0000_0000_0000n;
@@ -779,17 +789,76 @@ const HELPER = Object.freeze({
 /** The index of the first helper, set by `compileProgram`. @type {number} */
 let helperBase = 0;
 
-/** The index of the first lambda's function, set by `compileProgram`. @type {number} */
-let lambdaBase = 0;
-
-/** The lambdas a program made, in the order the module holds them. @type {Func[]} */
-let lambdas = [];
+/**
+ * The index of the first function a value names that is not a definition, set by
+ * `compileProgram`: a closure or a primitive's wrapper.
+ * @type {number}
+ */
+let extrasBase = 0;
 
 /**
- * Every procedure a value can name, with the index of its function.
- * @type {{ index: number, arity: number, kind: 'top' | 'lambda' }[]}
+ * The functions a value names that the program did not define, in the order the
+ * module holds them. A closure's parameters are the values it copied, and a
+ * primitive's wrapper takes the count the dispatch was given.
+ * @type {{ func: Func, params: number[] }[]}
+ */
+let extras = [];
+
+/**
+ * Every procedure a value can name, with the index of its function and how the
+ * dispatch calls it: {@link PROCEDURE_PLAIN} for a definition or a closure,
+ * {@link PROCEDURE_FIXED} for a primitive of one count and
+ * {@link PROCEDURE_VARIADIC} for a primitive that takes any count up to four.
+ * @type {{ index: number, arity: number, kind: number }[]}
  */
 let procedures = [];
+
+/** The wrappers a program made, by the primitive's name. @type {Map<string, { index: number, arity: number, kind: number }>} */
+let primitiveValues = new Map();
+
+/**
+ * The primitives a program may hold as a value, with the smallest count of
+ * arguments each takes and whether it takes more. A wrapper handles up to four,
+ * which is all a call through a value carries.
+ *
+ * @type {Map<string, { min: number, variadic: boolean }>}
+ */
+const PRIMITIVE_VALUES = new Map([
+  ['+', { min: 0, variadic: true }],
+  ['-', { min: 1, variadic: true }],
+  ['*', { min: 0, variadic: true }],
+  ['/', { min: 1, variadic: true }],
+  ['=', { min: 1, variadic: true }],
+  ['<', { min: 1, variadic: true }],
+  ['>', { min: 1, variadic: true }],
+  ['<=', { min: 1, variadic: true }],
+  ['>=', { min: 1, variadic: true }],
+  ['min', { min: 1, variadic: true }],
+  ['max', { min: 1, variadic: true }],
+  ['list', { min: 0, variadic: true }],
+  ['append', { min: 0, variadic: true }],
+  ['string-append', { min: 0, variadic: true }],
+  ['abs', { min: 1, variadic: false }],
+  ['not', { min: 1, variadic: false }],
+  ['car', { min: 1, variadic: false }],
+  ['cdr', { min: 1, variadic: false }],
+  ['cadr', { min: 1, variadic: false }],
+  ['caddr', { min: 1, variadic: false }],
+  ['length', { min: 1, variadic: false }],
+  ['reverse', { min: 1, variadic: false }],
+  ['null?', { min: 1, variadic: false }],
+  ['pair?', { min: 1, variadic: false }],
+  ['number?', { min: 1, variadic: false }],
+  ['number->string', { min: 1, variadic: false }],
+  ['string-length', { min: 1, variadic: false }],
+  ['cons', { min: 2, variadic: false }],
+  ['equal?', { min: 2, variadic: false }],
+  ['eq?', { min: 2, variadic: false }],
+  ['list-ref', { min: 2, variadic: false }],
+  ['string=?', { min: 2, variadic: false }],
+  ['procedure?', { min: 1, variadic: false }],
+  ['apply', { min: 2, variadic: false }],
+]);
 
 /** The index of the function that calls a procedure value. @type {number} */
 let dispatchIndex = 0;
@@ -3394,7 +3463,14 @@ function emitName(func, symbol) {
     return;
   }
   const definition = definitions.get(symbol);
-  if (!definition) throw new LispError(`compile: unbound variable: ${symbol}`);
+  if (!definition) {
+    // A primitive is a value too, through a wrapper the dispatch can call.
+    if (PRIMITIVES.has(symbol)) {
+      emitPrimitiveValue(func, symbol);
+      return;
+    }
+    throw new LispError(`compile: unbound variable: ${symbol}`);
+  }
   if (definition.slot !== undefined) {
     func.i32(definition.slot);
     func.op(OP.f64_load);
@@ -3403,27 +3479,29 @@ function emitName(func, symbol) {
   }
   // A procedure is a value too: a block that names its function, its arity and
   // its name, with nothing copied.
-  emitProcedureValue(func, definition.index, definition.arity, symbol, []);
+  emitProcedureValue(func, PROCEDURE_PLAIN, definition.index, definition.arity, symbol, []);
 }
 
 /**
- * A procedure value: a block of `[u32 code][u32 arity][u32 name][f64 copied...]`
- * under {@link PROCEDURE_TAG}. The copied values are the locals the closure saw
- * when it was made.
+ * A procedure value: a block of `[u32 code][u32 arity][u32 name][u32 kind][f64
+ * copied...]` under {@link PROCEDURE_TAG}. The copied values are the locals the
+ * closure saw when it was made, and `kind` is how the dispatch calls what the
+ * block names.
  *
  * @param {Func} func the body being built
+ * @param {number} kind {@link PROCEDURE_PLAIN}, {@link PROCEDURE_FIXED} or {@link PROCEDURE_VARIADIC}
  * @param {number} code the function's index in the module
- * @param {number} arity how many arguments it takes
+ * @param {number} arity how many arguments it takes, or the fewest it takes
  * @param {string} name the name a failure reports
  * @param {number[]} captured the locals to copy, in order
  * @returns {void}
  */
-function emitProcedureValue(func, code, arity, name, captured) {
+function emitProcedureValue(func, kind, code, arity, name, captured) {
   // The dispatch passes at most four arguments, so a procedure of more is
   // refused rather than left to report a count it never checked.
   if (arity > 4) refuse(`${name} with ${arity} arguments used as a value`);
   const block = func.temp(I32);
-  func.i32(16 + 8 * captured.length);
+  func.i32(24 + 8 * captured.length);
   func.call(helperIndex('alloc'));
   func.set(block);
   func.get(block);
@@ -3438,11 +3516,15 @@ function emitProcedureValue(func, code, arity, name, captured) {
   func.i32(literalAddress(name));
   func.op(OP.i32_store);
   func.code.push(0, 8);
+  func.get(block);
+  func.i32(kind);
+  func.op(OP.i32_store);
+  func.code.push(0, 12);
   captured.forEach((local, index) => {
     func.get(block);
     func.get(local);
     func.op(OP.f64_store);
-    func.code.push(0, 16 + 8 * index);
+    func.code.push(0, 24 + 8 * index);
   });
   func.get(block);
   tagPointer(func, PROCEDURE_TAG);
@@ -3501,23 +3583,84 @@ function emitLambdaValue(func, args) {
   captured.forEach((name, index) => {
     const local = inner.temp();
     inner.get(0);
-    inner.i32(16 + 8 * index);
+    inner.i32(24 + 8 * index);
     inner.op(OP.i32_add);
     inner.op(OP.f64_load);
     inner.code.push(0, 0);
     inner.set(local);
     scope?.set(name, local);
   });
-  lambdas.push(inner);
-  const index = lambdaBase + lambdas.length - 1;
-  procedures.push({ index, arity: params.length, kind: 'lambda' });
+  extras.push({ func: inner, params: [I32, ...params.map(() => F64)] });
+  const index = extrasBase + extras.length - 1;
+  procedures.push({ index, arity: params.length, kind: PROCEDURE_PLAIN });
   emitBody(inner, body);
   const locals = captured.map((name) => {
     const local = func.local(name);
     if (local === undefined) throw new LispError(`compile: the local ${name} went missing`);
     return local;
   });
-  emitProcedureValue(func, index, params.length, 'lambda', locals);
+  emitProcedureValue(func, PROCEDURE_PLAIN, index, params.length, 'lambda', locals);
+}
+
+/**
+ * A procedure value for a primitive. A primitive is compiled where it stands and
+ * has no function of its own, so the value names a wrapper the dispatch calls
+ * with the count it was given: one arm for a primitive of a fixed count, and one
+ * arm per count from its smallest to four for a primitive that takes any.
+ *
+ * @param {Func} func the body being built
+ * @param {string} name the primitive's name
+ * @returns {void}
+ */
+function emitPrimitiveValue(func, name) {
+  const known = PRIMITIVE_VALUES.get(name);
+  if (!known) refuse(`the primitive ${name} used as a value`);
+  const primitive = PRIMITIVES.get(name);
+  if (!primitive) throw new LispError(`compile: unbound variable: ${name}`);
+  let entry = primitiveValues.get(name);
+  if (!entry) {
+    const wrapper = new Func(6);
+    const scope = wrapper.scopes[0];
+    // The dispatch calls a wrapper with the address, the count and four slots.
+    const params = ['env', 'called', 'a', 'b', 'c', 'd'];
+    params.forEach((param, index) => scope?.set(param, index));
+    /** @param {number} count how many arguments the arm passes @returns {LispValue[]} the operands */
+    const operands = (count) =>
+      params
+        .slice(2, 2 + count)
+        .map((param) => new LSymbol(param));
+    const arms = known.variadic
+      ? Array.from({ length: 5 - known.min }, (_, offset) => known.min + offset)
+      : [known.min];
+    for (const count of arms) {
+      if (known.variadic) {
+        wrapper.get(1);
+        wrapper.i32(count);
+        wrapper.op(OP.i32_eq);
+        wrapper.op(OP.if);
+        wrapper.code.push(EMPTY_BLOCK);
+        wrapper.openLabel();
+      }
+      primitive(wrapper, operands(count));
+      if (known.variadic) {
+        wrapper.op(OP.return);
+        wrapper.closeLabel();
+        wrapper.op(OP.end);
+      }
+    }
+    // The dispatch refuses a count below the smallest, so the end is a count the
+    // arms above covered.
+    if (known.variadic) wrapper.op(OP.unreachable);
+    extras.push({ func: wrapper, params: [I32, I32, F64, F64, F64, F64] });
+    entry = {
+      index: extrasBase + extras.length - 1,
+      arity: known.min,
+      kind: known.variadic ? PROCEDURE_VARIADIC : PROCEDURE_FIXED,
+    };
+    procedures.push(entry);
+    primitiveValues.set(name, entry);
+  }
+  emitProcedureValue(func, entry.kind, entry.index, entry.arity, name, []);
 }
 
 /**
@@ -7029,15 +7172,17 @@ export function compileProgram(source) {
     definitions.set(name, { index: 0, arity: 0, slot: SLOT_BASE + index * 8 }),
   );
 
-  lambdas = [];
+  extras = [];
   procedures = [];
+  primitiveValues = new Map();
   // The dispatch comes after the definitions, then `run`, `run_bits` and
-  // `abi_version`, then the helpers. A lambda's function goes after the helpers,
-  // so its index depends on nothing the program says.
+  // `abi_version`, then the helpers. A closure's function and a primitive's
+  // wrapper go after the helpers, so their indices depend on nothing the program
+  // says.
   dispatchIndex = declared.length + 1;
   helperBase = declared.length + 5;
   const helpers = buildHelpers();
-  lambdaBase = helperBase + Object.keys(HELPER).length;
+  extrasBase = helperBase + Object.keys(HELPER).length;
 
   /** @type {Func[]} */
   const functions = [];
@@ -7045,7 +7190,11 @@ export function compileProgram(source) {
     const func = new Func(declaration.params.length);
     const scope = func.scopes[0];
     declaration.params.forEach((param, index) => scope?.set(param, index));
-    procedures.push({ index: declared.length, arity: declaration.params.length, kind: 'top' });
+    procedures.push({
+      index: declared.length,
+      arity: declaration.params.length,
+      kind: PROCEDURE_PLAIN,
+    });
     emitBody(func, declaration.body);
     functions.push(func);
   }
@@ -7087,12 +7236,12 @@ export function compileProgram(source) {
    * Fail with the words the evaluator uses for an argument count that does not
    * fit, then leave the dispatch.
    *
-   * @param {number} arity how many arguments the procedure takes
+   * @param {string} want the count the procedure takes, as the evaluator words it
    * @returns {void}
    */
-  const dispatchFail = (arity) => {
+  const dispatchFail = (want) => {
     dispatch.get(dispatchName);
-    dispatch.i32(literalAddress(`: expected ${arity} arguments, got `));
+    dispatch.i32(literalAddress(`: expected ${want} arguments, got `));
     dispatch.call(helperIndex('stringConcat'));
     emitValueText(dispatch, dispatchCalled, 0);
     dispatch.call(helperIndex('stringConcat'));
@@ -7106,7 +7255,7 @@ export function compileProgram(source) {
     dispatch.op(OP.return);
   };
   for (const procedure of procedures) {
-    if (procedure.arity > 4) continue;
+    if (procedure.kind === PROCEDURE_PLAIN && procedure.arity > 4) continue;
     dispatch.get(dispatchCode);
     dispatch.i32(procedure.index);
     dispatch.op(OP.i32_eq);
@@ -7115,21 +7264,35 @@ export function compileProgram(source) {
     dispatch.openLabel();
     dispatch.get(dispatchCalled);
     dispatch.number(procedure.arity);
-    dispatch.op(OP.f64_ne);
+    // A procedure of any count is refused only a count below its smallest; the
+    // arms its wrapper has cover the rest up to four.
+    dispatch.op(procedure.kind === PROCEDURE_VARIADIC ? OP.f64_lt : OP.f64_ne);
     dispatch.op(OP.if);
     dispatch.code.push(EMPTY_BLOCK);
     dispatch.openLabel();
-    dispatchFail(procedure.arity);
+    dispatchFail(
+      procedure.kind === PROCEDURE_VARIADIC ? `${procedure.arity}..n` : String(procedure.arity),
+    );
     dispatch.closeLabel();
     dispatch.op(OP.end);
-    if (procedure.kind === 'lambda') dispatch.get(0);
-    for (let index = 0; index < procedure.arity; index += 1) dispatch.get(2 + index);
-    dispatch.call(procedure.index);
+    if (procedure.kind === PROCEDURE_PLAIN) {
+      dispatch.get(0);
+      for (let index = 0; index < procedure.arity; index += 1) dispatch.get(2 + index);
+      dispatch.call(procedure.index);
+    } else {
+      dispatch.get(0);
+      dispatch.get(1);
+      dispatch.get(2);
+      dispatch.get(3);
+      dispatch.get(4);
+      dispatch.get(5);
+      dispatch.call(procedure.index);
+    }
     dispatch.op(OP.return);
     dispatch.closeLabel();
     dispatch.op(OP.end);
   }
-  dispatchFail(0);
+  dispatchFail('0');
 
   /** @type {{ params: number[], results: number[] }[]} */
   const types = [];
@@ -7155,12 +7318,7 @@ export function compileProgram(source) {
   const i64Type = signature([], [I64]);
   const abiType = signature([], [I32]);
   const dispatchType = signature([I32, I32, F64, F64, F64, F64], [F64]);
-  const lambdaTypes = lambdas.map((func) =>
-    signature(
-      Array.from({ length: func.params }, (_, index) => (index === 0 ? I32 : F64)),
-      [F64],
-    ),
-  );
+  const extrasTypes = extras.map(({ params }) => signature(params, [F64]));
   const functionTypes = declared.map((declaration) => {
     const params = declaration.params.map(() => F64);
     return signature(params, [F64]);
@@ -7198,7 +7356,7 @@ export function compileProgram(source) {
     i64Type,
     abiType,
     ...helperTypes,
-    ...lambdaTypes,
+    ...extrasTypes,
   ];
   const funcs = vector(
     declaredTypes.map((index) => {
@@ -7266,7 +7424,7 @@ export function compileProgram(source) {
     ...functions.map((func) => entry(func.code, func.localTypes)),
     entry([OP.i32_const, ...sleb(BigInt(ABI_VERSION))], []),
     ...helpers.map((helper) => entry(helper.func.code, helper.func.localTypes)),
-    ...lambdas.map((func) => entry(func.code, func.localTypes)),
+    ...extras.map(({ func }) => entry(func.code, func.localTypes)),
   ];
 
   const bytes = new Uint8Array([

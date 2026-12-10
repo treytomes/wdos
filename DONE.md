@@ -792,9 +792,11 @@ binary digits after a `0x`, `0o` or `0b` prefix, answering `#f` for anything
 else. A `lambda` is a procedure value anywhere, with a copy of the locals of the
 body around it, so `((lambda (x) x) 5)`, a name holding one, `apply` and
 `procedure?` all work; the `set!` of a copied name is refused rather than
-miscompiled, as is a definition of five or more arguments used as a value. The
-pace compares 728 programs with the evaluator, output included, and checks 66
-refusals.
+miscompiled, as is a definition of five or more arguments used as a value. A
+primitive is a value as well, through a wrapper the dispatch calls with the
+count it was given, so `(apply + (list 1 2))` and `(map car (list (list 1)))`
+work; a primitive the table does not name is refused as one. The pace compares
+765 programs with the evaluator, output included, and checks 68 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:
