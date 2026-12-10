@@ -2065,6 +2065,22 @@ function emitNumberCheck(func, local, who) {
 }
 
 /**
+ * Fail when the value in `local` does not carry the string tag, as the
+ * evaluator's string check words it.
+ *
+ * @param {Func} func the body being built
+ * @param {number} local the local holding the value, an `f64`
+ * @param {string} who the primitive's name, for the message
+ * @returns {void}
+ */
+function emitStringCheck(func, local, who) {
+  func.get(local);
+  emitTagged(func, STRING_TAG);
+  func.op(OP.i32_eqz);
+  emitFailWhen(func, [`${who}: not a string: `, { value: local }]);
+}
+
+/**
  * Fail unless the value in `value` is a pair, with the message the evaluator
  * gives for the empty list and a shorter one for anything else.
  *
@@ -3264,6 +3280,10 @@ PRIMITIVES.set('>=', comparison(OP.f64_ge));
 function emitStringLength(func, args) {
   if (args.length !== 1) throw new LispError('compile: string-length: expected one argument');
   emitExpr(func, at(args, 0));
+  const text = func.temp();
+  func.set(text);
+  emitStringCheck(func, text, 'string-length');
+  func.get(text);
   untagPointer(func);
   func.call(helperIndex('stringLength'));
   func.op(OP.f64_convert_i32_s);
@@ -3291,6 +3311,8 @@ function emitStringAppend(func, args) {
   }
   const first = temps[0];
   if (first === undefined) throw new LispError('compile: string-append: expected an argument');
+  // Each argument in turn, as the evaluator maps over them.
+  for (const temp of temps) emitStringCheck(func, temp, 'string-append');
   func.get(first);
   untagPointer(func);
   for (const temp of temps.slice(1)) {
@@ -3329,10 +3351,7 @@ function emitSubstring(func, args) {
     func.set(end);
   }
   // The string, then the two counts, as the evaluator checks them.
-  func.get(text);
-  emitTagged(func, STRING_TAG);
-  func.op(OP.i32_eqz);
-  emitFailWhen(func, ['substring: not a string: ', { value: text }]);
+  emitStringCheck(func, text, 'substring');
   emitNumberCheck(func, start, 'substring');
   if (args.length === 3) emitNumberCheck(func, end, 'substring');
   // The end the evaluator uses: the one given, or the whole string.
@@ -3396,8 +3415,16 @@ function emitSubstring(func, args) {
 function emitStringEq(func, args) {
   if (args.length !== 2) throw new LispError('compile: string=?: expected two arguments');
   emitExpr(func, at(args, 0));
-  untagPointer(func);
+  const a = func.temp();
+  func.set(a);
   emitExpr(func, at(args, 1));
+  const b = func.temp();
+  func.set(b);
+  emitStringCheck(func, a, 'string=?');
+  emitStringCheck(func, b, 'string=?');
+  func.get(a);
+  untagPointer(func);
+  func.get(b);
   untagPointer(func);
   func.call(helperIndex('stringEq'));
   emitBoolean(func);
@@ -3538,10 +3565,7 @@ function emitStringRef(func, args) {
   const index = func.temp();
   func.set(index);
   // The string, then the number, then the place in it, as the evaluator does.
-  func.get(text);
-  emitTagged(func, STRING_TAG);
-  func.op(OP.i32_eqz);
-  emitFailWhen(func, ['string-ref: not a string: ', { value: text }]);
+  emitStringCheck(func, text, 'string-ref');
   emitNumberCheck(func, index, 'string-ref');
   emitIndexCheck(func, index, 'string-ref');
   func.get(index);
