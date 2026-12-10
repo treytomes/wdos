@@ -686,9 +686,19 @@ procedure prints it as the evaluator does — `#<procedure lambda>`, `#<procedur
 sq>` and `#<primitive car>` — because the host reads the block a procedure value
 names, not a number it cannot see.
 
+A `define` among a body's own forms makes a local, as the evaluator does: the
+name reaches the end of that body only, a `set!` changes it and a closure shares
+it. Every name a body defines is made before any of them runs, so one definition
+can call another written above it or below it — `(define (parity n) (define (e? k)
+… (o? (- k 1))) (define (o? k) … (e? (- k 1))) (e? n))` works — and a helper lives
+where it is used: `(let () (define (double n) (* n 2)) (double 4))` is 8. A
+`define` answers the empty list, and a name read before its own `define` has run
+answers the empty list too, where the evaluator says the name is unbound.
+
 A form the compiler cannot take is refused with its own name rather than
-miscompiled: `define` inside a body, `set!` of a top-level procedure, a primitive
-outside the table used as a value and a nested `quasiquote`. The list,
+miscompiled: a `define` that is not one of a body's own forms, `set!` of a
+top-level procedure, a primitive outside the table used as a value and a nested
+`quasiquote`. The list,
 string and numeric primitives check what they
 take, as the
 evaluator does, and name the value they cannot use: `(+ 1 #t)` reads

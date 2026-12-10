@@ -47,6 +47,11 @@
  *   `lambda` or a one-argument primitive the compiler calls once for each item,
  *   so a program can walk what it built and print it, or build a new list from
  *   it.
+ * - A `define` among a body's own forms makes a local of the name, as the
+ *   evaluator does: it reaches the end of that body only, a `set!` changes it and a
+ *   closure shares it, and one definition can call another written above it or
+ *   below it, so a helper lives where it is used: `(let () (define (double n) (* n
+ *   2)) (double 4))` is 8.
  * - `guard`: the body runs, and a failure in it — `car` or `cdr` of something
  *   that is not a pair, or `(error text)` — branches to the guard's clauses with
  *   the message bound to its variable. A failure inside a procedure the body
@@ -91,9 +96,9 @@
  *   `(apply + (list 1 2 3 4 5))` is 15. A primitive the table does not name is
  *   refused as one.
  *
- * What it refuses, with the form's name in the error: `define` inside a body,
- * `set!` of a top-level procedure, a primitive outside the table used as a value
- * and a nested `quasiquote`. A refusal is a refusal, not a wrong answer: the
+ * What it refuses, with the form's name in the error: a `define` that is not one
+ * of a body's own forms, `set!` of a top-level procedure, a primitive outside the
+ * table used as a value and a nested `quasiquote`. A refusal is a refusal, not a wrong answer: the
  * compiler says which form it cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
@@ -3448,6 +3453,13 @@ function emitPairCheck(func, value, who) {
 /**
  * Emit a value, and then drop it: every form but a body's last.
  *
+ * A `define` among the forms makes a local of the name, as the evaluator does. A
+ * cell is made for every name the body defines before any of them runs, so a
+ * definition can call one written above it or below it, and then each value is
+ * stored where its `define` stands. The name reaches the end of the body only. A
+ * name read before its own `define` has run answers the empty list, where the
+ * evaluator says the name is unbound.
+ *
  * @param {Func} func the body being built
  * @param {LispValue[]} forms the body
  * @returns {void}
@@ -3457,13 +3469,60 @@ function emitBody(func, forms) {
     emitNewEmpty(func);
     return;
   }
-  for (const form of forms.slice(0, -1)) {
-    emitExpr(func, form);
-    func.op(OP.drop);
+  const declared = /** @type {LispValue[][]} */ (
+    forms.filter((form) => Array.isArray(form) && headName(form) === 'define')
+  );
+  if (declared.length === 0) {
+    for (const form of forms.slice(0, -1)) {
+      emitExpr(func, form);
+      func.op(OP.drop);
+    }
+    const last = forms[forms.length - 1];
+    if (last === undefined) throw new LispError('compile: a body is missing its last form');
+    emitExpr(func, last);
+    return;
   }
-  const last = forms[forms.length - 1];
-  if (last === undefined) throw new LispError('compile: a body is missing its last form');
-  emitExpr(func, last);
+  func.open();
+  const scope = func.scopes[func.scopes.length - 1];
+  /** @type {Map<LispValue, number>} the cell each definition stores into */
+  const cells = new Map();
+  for (const form of declared) {
+    const declaration = readDefinition(form);
+    const cell = func.temp(I32);
+    func.i32(8);
+    func.call(helperIndex('alloc'));
+    func.set(cell);
+    func.get(cell);
+    func.bits(EMPTY_BITS);
+    func.op(OP.f64_store);
+    func.code.push(0, 0);
+    func.cells.add(cell);
+    scope?.set(declaration.name, cell);
+    cells.set(form, cell);
+  }
+  forms.forEach((form, index) => {
+    const last = index === forms.length - 1;
+    const cell = cells.get(form);
+    if (cell === undefined) {
+      emitExpr(func, form);
+      if (!last) func.op(OP.drop);
+      return;
+    }
+    const declaration = readDefinition(/** @type {LispValue[]} */ (form));
+    func.get(cell);
+    if (declaration.procedure) {
+      /** @type {LispValue[]} */
+      const args = [declaration.params.map((param) => new LSymbol(param)), ...declaration.body];
+      emitLambdaValue(func, args, declaration.name);
+    } else {
+      emitExpr(func, at(/** @type {LispValue[]} */ (form), 2));
+    }
+    func.op(OP.f64_store);
+    func.code.push(0, 0);
+    // A definition answers the empty list, as the evaluator's does.
+    if (last) emitNewEmpty(func);
+  });
+  func.close();
 }
 
 /** @typedef {(func: Func, args: LispValue[]) => void} Emitter */
@@ -3735,9 +3794,10 @@ function emitProcedureCheck(func, local) {
  *
  * @param {Func} func the body being built
  * @param {LispValue[]} args the form after `lambda`
+ * @param {string} [name] the name a failure reports, `lambda` unless a `define` gives one
  * @returns {void}
  */
-function emitLambdaValue(func, args) {
+function emitLambdaValue(func, args, name = 'lambda') {
   const paramsForm = at(args, 0);
   const params = paramsOf(paramsForm, 'lambda');
   const body = args.slice(1);
@@ -3779,7 +3839,7 @@ function emitLambdaValue(func, args) {
   const index = extrasBase + extras.length - 1;
   procedures.push({ index, min: params.length, max: params.length, kind: PROCEDURE_PLAIN });
   emitBody(inner, body);
-  emitProcedureValue(func, PROCEDURE_PLAIN, index, params.length, params.length, 'lambda', copied);
+  emitProcedureValue(func, PROCEDURE_PLAIN, index, params.length, params.length, name, copied);
 }
 
 /**
@@ -4987,7 +5047,8 @@ const SPECIALS = new Map([
   ['unless', guardEmitter(false)],
   ['quote', emitQuote],
   ['lambda', emitLambdaValue],
-  ['define', (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) => refuse('a define inside a body')],
+  ['define', (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) =>
+    refuse('a define that is not one of a body\'s own forms')],
   ['set!', emitSet],
   ['do', emitDo],
   ['guard', emitGuard],

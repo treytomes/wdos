@@ -1011,6 +1011,9 @@ for (const source of [
   '(apply fold (list + 0 (list 1 2 3)))',
   '(apply sort (list (list 3 1 2) <))',
   '(apply filter (list odd? (list 1 2 3)))',
+  '(expt 2 1000)',
+  '(expt 2 64)',
+  '(expt 2 -2)',
   '(let ((f expt)) (map (lambda (x) (f x 2)) (list 2 3)))',
   '(map string-upcase (list "ab" "cd"))',
   '(apply string (list #\\a #\\b))',
@@ -1151,6 +1154,38 @@ for (const source of [
   await agree(source);
 }
 
+group('lisp compile / local definitions');
+
+// A `define` among a body's forms makes a local of the name, as the evaluator
+// does: the name reaches the end of that body only, and a definition can call one
+// above it or below it.
+for (const source of [
+  '(let () (define (f) 1) (f))',
+  '(let () (define n 1) n)',
+  '(let ((x 1)) (define y 2) (+ x y))',
+  '(let () (define (f) 1) (display (f)) 2)',
+  '(let () (display 1) (define n 2) n)',
+  '(let () (define (f) 1))',
+  '(define (h) (define (double n) (* n 2)) (double 4)) (h)',
+  '(define (parity n) (define (e? k) (if (= k 0) #t (o? (- k 1)))) (define (o? k) (if (= k 0) #f (e? (- k 1)))) (e? n)) (parity 10)',
+  '(define (parity n) (define (e? k) (if (= k 0) #t (o? (- k 1)))) (define (o? k) (if (= k 0) #f (e? (- k 1)))) (e? n)) (parity 7)',
+  '(let () (define n 1) (set! n 2) n)',
+  '(let () (define n 1) (define (f) n) (set! n 2) (f))',
+  '(define (s n) (define n 5) n) (s 1)',
+  '(let ((x 4)) (define (f y) (+ x y)) (f 3))',
+  '(define (fact n) (define (go i acc) (if (= i 0) acc (go (- i 1) (* acc i)))) (go n 1)) (fact 5)',
+  '(let () (define (f) 1) (procedure? f))',
+  '(let () (define n 1) (define m (+ n 1)) m)',
+  '(let () (define (f) (g)) (define (g) 5) (f))',
+  '(let () (define a 1) (begin (define b 2) (+ a b)))',
+  '(let ((n 1)) (let ((f (lambda () n))) (define m 2) (+ (f) m)))',
+  '(map (let () (define (double x) (* x 2)) double) (list 1 2 3))',
+  '(let () (define (f a) (+ a 1)) (define (g b) (f b)) (g 1))',
+  '(guard (e (#t (error-object-message e))) (let () (define (f a) a) (f)))',
+]) {
+  await agree(source);
+}
+
 group('lisp compile / evaluation order');
 
 // The operands of a call are read left to right, as the evaluator reads them, so a
@@ -1269,7 +1304,6 @@ group('lisp compile / refusals');
 
 /** A program the compiler must refuse, and the words it must refuse it with. */
 const REFUSALS = [
-  { source: '(define (f) (define x 1)) (f)', expected: 'a define inside a body' },
   { source: '(define (f x) x) (set! f 5)', expected: 'set! of the procedure f' },
   { source: '(define x 5) (map x (list 1))', expected: 'x is a value, and only a procedure is called' },
   { source: '(define x 5) (set! y 1)', expected: 'unbound variable: y' },
@@ -1286,7 +1320,6 @@ const REFUSALS = [
   { source: '(missing 1)', expected: 'unbound variable: missing' },
   { source: '(define (f x) x) (f 1 2)', expected: 'f takes 1 argument' },
   { source: '(define x 1) (define x 2)', expected: 'defined twice' },
-  { source: '(let ((x 4)) (define (f y) (+ x y)))', expected: 'a define inside a body' },
   { source: '(write)', expected: 'write: expected one argument' },
   { source: '(write 1 2)', expected: 'write: expected one argument' },
   { source: '(newline 1)', expected: 'newline: expected no arguments' },
