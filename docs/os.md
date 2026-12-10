@@ -653,13 +653,16 @@ way the evaluator shares a binding, so `set!` of a name a closure copied is
 refused rather than miscompiled. A primitive is a value as well: it names a
 wrapper the dispatch calls with the count it was given, so `(apply + (list 1
 2))` is 3 and `(map car (list (list 1)))` is `(1)`. The table of primitives a value may name
-holds 67 of them: the numbers and comparisons, the list primitives including
-`member`, `map`, `for-each`, `filter`, `remove`, `delete`, `fold`, `sort`,
-`find`, `any` and `every`, the strings including `string-ref`, `string-upcase`,
-`string-downcase`, `string->number` and `string`, the characters, `procedure?`
-and `apply`. Any other primitive is refused as a value, and the pace holds each
-name and count in that table against the arity the evaluator declares, so the
-two cannot drift apart. A count that does not fit fails as the
+holds 73 of them, each with the smallest and the largest count it takes: the
+numbers and comparisons, the list primitives including `member`, `map`,
+`for-each`, `filter`, `remove`, `delete`, `fold`, `sort`, `find`, `any` and
+`every`, the strings including `string-ref`, `string-upcase`, `string-downcase`,
+`string->number`, `string`, `iota`, `substring`, `string-split` and
+`string-join`, the characters, `procedure?` and `apply`. A count outside a
+primitive's two fails as the evaluator fails it — `substring: expected 2..3
+arguments, got 1` — and any primitive the table does not name is refused as a
+value. The pace holds each name and count in that table against the arity the
+evaluator declares, so the two cannot drift apart. A count that does not fit fails as the
 evaluator fails it: `car: expected 1 arguments, got 0` and `=: expected 1..n
 arguments, got 0`. `apply`, `map`, `for-each`, `filter` and `remove` read
 their list before they look at their procedure, as the evaluator does, so

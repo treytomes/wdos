@@ -1012,6 +1012,18 @@ for (const source of [
   '(apply char->integer (list #\\a))',
   '(map (let ((f integer?)) f) (list 1 1.5))',
   '(guard (e (#t (error-object-message e))) (map (let ((f char=?)) f) (list 1)))',
+  '(apply iota (list 3))',
+  '(apply substring (list "hello" 1 3))',
+  '(apply string-split (list "a b"))',
+  '(apply string-join (list (list "a" "b")))',
+  '(let ((f iota)) (f 1 4))',
+  '(let ((f substring)) (f "hello" 1 2))',
+  '(let ((f string-join)) (f (list "a" "b") "-"))',
+  '(let ((f string-split)) (f "a,b" ","))',
+  '(map (let ((f iota)) f) (list 2 3))',
+  '(guard (e (#t (error-object-message e))) (let ((f substring)) (f "hello")))',
+  '(guard (e (#t (error-object-message e))) (apply iota (list 1 2 3 4)))',
+  '(guard (e (#t (error-object-message e))) (let ((f string-split)) (f)))',
   '(guard (e (#t (error-object-message e))) (apply car (list)))',
   '(guard (e (#t (error-object-message e))) (apply car (list (list 1) (list 2))))',
   '(guard (e (#t (error-object-message e))) (let ((f car)) (f 1 2)))',
@@ -1053,9 +1065,9 @@ for (const source of [
 group('lisp compile / primitive values');
 
 // The table of primitives a value may name repeats the counts the evaluator
-// declares, so each name is held against the evaluator's own: the smallest
-// count, whether it takes more, and every call from none to four, which the
-// dispatch refuses or passes on in the evaluator's words.
+// declares, so each name is held against the evaluator's own: the smallest and
+// the largest count, and every call from none to four, which the dispatch
+// refuses or passes on in the evaluator's words.
 const BASE_ENV = createBaseEnv();
 for (const [name, known] of PRIMITIVE_VALUES) {
   await check(`primitive value ${name}`, () => {
@@ -1064,12 +1076,13 @@ for (const [name, known] of PRIMITIVE_VALUES) {
     );
     assert.equal(primitive.kind, 'primitive', `${name} is a primitive in the evaluator`);
     assert.equal(primitive.min, known.min, `${name} takes at least ${known.min} arguments`);
-    assert.equal(
-      primitive.max === Infinity,
-      known.variadic,
-      `${name} takes ${known.variadic ? 'any count' : `exactly ${known.min}`} arguments`,
+    assert.equal(primitive.max, known.max, `${name} takes no more than ${known.max} arguments`);
+    assert.ok(known.min <= 4, `${name} needs no more than four arguments`);
+    assert.ok(
+      known.max === Infinity || known.max <= 4,
+      `${name} takes no more than four arguments`,
     );
-    assert.ok(known.min <= 4, `${name} takes no more than four arguments`);
+    assert.ok(known.max >= known.min, `${name} takes ${known.min} to ${known.max}`);
   });
   for (let count = 0; count <= 4; count += 1) {
     const args = Array.from({ length: count }, () => '1').join(' ');
@@ -1169,8 +1182,8 @@ const REFUSALS = [
     source: '(define (five a b c d e) (+ a b c d e)) (let ((f five)) (f 1 2 3 4 5))',
     expected: 'five with 5 arguments used as a value',
   },
-  { source: '(procedure? iota)', expected: 'the primitive iota used as a value' },
-  { source: '(apply iota (list 1))', expected: 'the primitive iota used as a value' },
+  { source: '(procedure? echo)', expected: 'the primitive echo used as a value' },
+  { source: '(apply echo (list 1))', expected: 'the primitive echo used as a value' },
 ];
 
 for (const { source, expected } of REFUSALS) {

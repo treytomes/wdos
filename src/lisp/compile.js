@@ -72,10 +72,10 @@
  *   where they took a name, a `lambda` or a primitive. A primitive is a value
  *   too: it names a wrapper the dispatch calls with the count it was given, so
  *   `(apply + (list 1 2))` is 3 and `(map car (list (list 1)))` is `(1)`. The
- *   table below names 67 primitives — the numbers, the comparisons, the list,
- *   string and character primitives, the ones that take a procedure, `procedure?`
- *   and `apply` — and the pace holds every name and count in it to the
- *   evaluator's own declaration. A call carries at most four arguments, so a
+ *   table below names 73 primitives, each with the smallest and the largest count
+ *   it takes — the numbers, the comparisons, the list, string and character
+ *   primitives, the ones that take a procedure, `procedure?` and `apply` — and the
+ *   pace holds every name and count in it to the evaluator's own declaration. A call carries at most four arguments, so a
  *   top-level procedure of more arguments is refused as a value, and a primitive
  *   the table does not name is refused as one.
  *
@@ -127,11 +127,11 @@ const EMPTY_BITS = 0x7ff9_0000_0000_0002n;
  * is a counter, so each one has an identity of its own. A number is never a
  * NaN, so the five tags cannot be mistaken for one.
  */
-/** How the dispatch calls a procedure value: with the values it copied, with a
- * fixed count of arguments, or with any count up to four. */
+/** How the dispatch calls a procedure value: a definition or a closure takes the
+ * values it copied and its own arguments, and a primitive takes the count the
+ * call gave and four slots. */
 const PROCEDURE_PLAIN = 0;
-const PROCEDURE_FIXED = 1;
-const PROCEDURE_VARIADIC = 2;
+const PROCEDURE_PRIMITIVE = 1;
 
 const STRING_TAG = 0x7ffa_0000_0000_0000n;
 const CONS_TAG = 0x7ffb_0000_0000_0000n;
@@ -808,95 +808,100 @@ let extrasBase = 0;
 let extras = [];
 
 /**
- * Every procedure a value can name, with the index of its function and how the
- * dispatch calls it: {@link PROCEDURE_PLAIN} for a definition or a closure,
- * {@link PROCEDURE_FIXED} for a primitive of one count and
- * {@link PROCEDURE_VARIADIC} for a primitive that takes any count up to four.
- * @type {{ index: number, arity: number, kind: number }[]}
+ * Every procedure a value can name, with the index of its function, the counts it
+ * takes and how the dispatch calls it: {@link PROCEDURE_PLAIN} for a definition or
+ * a closure and {@link PROCEDURE_PRIMITIVE} for a primitive.
+ * @type {{ index: number, min: number, max: number, kind: number }[]}
  */
 let procedures = [];
 
-/** The wrappers a program made, by the primitive's name. @type {Map<string, { index: number, arity: number, kind: number }>} */
+/** The wrappers a program made, by the primitive's name. @type {Map<string, { index: number, min: number, max: number, kind: number }>} */
 let primitiveValues = new Map();
 
 /**
- * The primitives a program may hold as a value, with the smallest count of
- * arguments each takes and whether it takes more. A wrapper handles up to four,
- * which is all a call through a value carries. The pace holds every name and
- * count here against the evaluator's own declaration, so the two cannot drift.
+ * The primitives a program may hold as a value, with the smallest and the largest
+ * count of arguments each takes: `Infinity` is a primitive that takes any count.
+ * A wrapper handles up to four, which is all a call through a value carries, so a
+ * primitive that takes more is given its arms to four and no arm past them. The
+ * pace holds every name and count here against the evaluator's own declaration,
+ * so the two cannot drift.
  *
- * @type {Map<string, { min: number, variadic: boolean }>}
+ * @type {Map<string, { min: number, max: number }>}
  */
 export const PRIMITIVE_VALUES = new Map([
-  ['+', { min: 0, variadic: true }],
-  ['-', { min: 1, variadic: true }],
-  ['*', { min: 0, variadic: true }],
-  ['/', { min: 1, variadic: true }],
-  ['=', { min: 1, variadic: true }],
-  ['<', { min: 1, variadic: true }],
-  ['>', { min: 1, variadic: true }],
-  ['<=', { min: 1, variadic: true }],
-  ['>=', { min: 1, variadic: true }],
-  ['min', { min: 1, variadic: true }],
-  ['max', { min: 1, variadic: true }],
-  ['list', { min: 0, variadic: true }],
-  ['append', { min: 0, variadic: true }],
-  ['string-append', { min: 0, variadic: true }],
-  ['abs', { min: 1, variadic: false }],
-  ['not', { min: 1, variadic: false }],
-  ['car', { min: 1, variadic: false }],
-  ['cdr', { min: 1, variadic: false }],
-  ['cadr', { min: 1, variadic: false }],
-  ['caddr', { min: 1, variadic: false }],
-  ['length', { min: 1, variadic: false }],
-  ['reverse', { min: 1, variadic: false }],
-  ['null?', { min: 1, variadic: false }],
-  ['pair?', { min: 1, variadic: false }],
-  ['number?', { min: 1, variadic: false }],
-  ['number->string', { min: 1, variadic: false }],
-  ['string-length', { min: 1, variadic: false }],
-  ['cons', { min: 2, variadic: false }],
-  ['equal?', { min: 2, variadic: false }],
-  ['eq?', { min: 2, variadic: false }],
-  ['list-ref', { min: 2, variadic: false }],
-  ['string=?', { min: 2, variadic: false }],
-  ['procedure?', { min: 1, variadic: false }],
-  ['apply', { min: 2, variadic: false }],
-  ['quotient', { min: 2, variadic: false }],
-  ['remainder', { min: 2, variadic: false }],
-  ['modulo', { min: 2, variadic: false }],
-  ['expt', { min: 2, variadic: false }],
-  ['sqrt', { min: 1, variadic: false }],
-  ['floor', { min: 1, variadic: false }],
-  ['ceiling', { min: 1, variadic: false }],
-  ['round', { min: 1, variadic: false }],
-  ['zero?', { min: 1, variadic: false }],
-  ['even?', { min: 1, variadic: false }],
-  ['odd?', { min: 1, variadic: false }],
-  ['integer?', { min: 1, variadic: false }],
-  ['string?', { min: 1, variadic: false }],
-  ['char?', { min: 1, variadic: false }],
-  ['list?', { min: 1, variadic: false }],
-  ['boolean?', { min: 1, variadic: false }],
-  ['char=?', { min: 2, variadic: false }],
-  ['char->integer', { min: 1, variadic: false }],
-  ['integer->char', { min: 1, variadic: false }],
-  ['member', { min: 2, variadic: false }],
-  ['map', { min: 2, variadic: false }],
-  ['for-each', { min: 2, variadic: false }],
-  ['filter', { min: 2, variadic: false }],
-  ['remove', { min: 2, variadic: false }],
-  ['delete', { min: 2, variadic: false }],
-  ['fold', { min: 3, variadic: false }],
-  ['sort', { min: 2, variadic: false }],
-  ['find', { min: 2, variadic: false }],
-  ['any', { min: 2, variadic: false }],
-  ['every', { min: 2, variadic: false }],
-  ['string-upcase', { min: 1, variadic: false }],
-  ['string-downcase', { min: 1, variadic: false }],
-  ['string->number', { min: 1, variadic: false }],
-  ['string-ref', { min: 2, variadic: false }],
-  ['string', { min: 0, variadic: true }],
+  ['+', { min: 0, max: Infinity }],
+  ['-', { min: 1, max: Infinity }],
+  ['*', { min: 0, max: Infinity }],
+  ['/', { min: 1, max: Infinity }],
+  ['=', { min: 1, max: Infinity }],
+  ['<', { min: 1, max: Infinity }],
+  ['>', { min: 1, max: Infinity }],
+  ['<=', { min: 1, max: Infinity }],
+  ['>=', { min: 1, max: Infinity }],
+  ['min', { min: 1, max: Infinity }],
+  ['max', { min: 1, max: Infinity }],
+  ['list', { min: 0, max: Infinity }],
+  ['append', { min: 0, max: Infinity }],
+  ['string-append', { min: 0, max: Infinity }],
+  ['abs', { min: 1, max: 1 }],
+  ['not', { min: 1, max: 1 }],
+  ['car', { min: 1, max: 1 }],
+  ['cdr', { min: 1, max: 1 }],
+  ['cadr', { min: 1, max: 1 }],
+  ['caddr', { min: 1, max: 1 }],
+  ['length', { min: 1, max: 1 }],
+  ['reverse', { min: 1, max: 1 }],
+  ['null?', { min: 1, max: 1 }],
+  ['pair?', { min: 1, max: 1 }],
+  ['number?', { min: 1, max: 1 }],
+  ['number->string', { min: 1, max: 1 }],
+  ['string-length', { min: 1, max: 1 }],
+  ['cons', { min: 2, max: 2 }],
+  ['equal?', { min: 2, max: 2 }],
+  ['eq?', { min: 2, max: 2 }],
+  ['list-ref', { min: 2, max: 2 }],
+  ['string=?', { min: 2, max: 2 }],
+  ['procedure?', { min: 1, max: 1 }],
+  ['apply', { min: 2, max: 2 }],
+  ['quotient', { min: 2, max: 2 }],
+  ['remainder', { min: 2, max: 2 }],
+  ['modulo', { min: 2, max: 2 }],
+  ['expt', { min: 2, max: 2 }],
+  ['sqrt', { min: 1, max: 1 }],
+  ['floor', { min: 1, max: 1 }],
+  ['ceiling', { min: 1, max: 1 }],
+  ['round', { min: 1, max: 1 }],
+  ['zero?', { min: 1, max: 1 }],
+  ['even?', { min: 1, max: 1 }],
+  ['odd?', { min: 1, max: 1 }],
+  ['integer?', { min: 1, max: 1 }],
+  ['string?', { min: 1, max: 1 }],
+  ['char?', { min: 1, max: 1 }],
+  ['list?', { min: 1, max: 1 }],
+  ['boolean?', { min: 1, max: 1 }],
+  ['char=?', { min: 2, max: 2 }],
+  ['char->integer', { min: 1, max: 1 }],
+  ['integer->char', { min: 1, max: 1 }],
+  ['member', { min: 2, max: 2 }],
+  ['map', { min: 2, max: 2 }],
+  ['for-each', { min: 2, max: 2 }],
+  ['filter', { min: 2, max: 2 }],
+  ['remove', { min: 2, max: 2 }],
+  ['delete', { min: 2, max: 2 }],
+  ['fold', { min: 3, max: 3 }],
+  ['sort', { min: 2, max: 2 }],
+  ['find', { min: 2, max: 2 }],
+  ['any', { min: 2, max: 2 }],
+  ['every', { min: 2, max: 2 }],
+  ['string-upcase', { min: 1, max: 1 }],
+  ['string-downcase', { min: 1, max: 1 }],
+  ['string->number', { min: 1, max: 1 }],
+  ['string-ref', { min: 2, max: 2 }],
+  ['string', { min: 0, max: Infinity }],
+  ['iota', { min: 1, max: 3 }],
+  ['substring', { min: 2, max: 3 }],
+  ['string-split', { min: 1, max: 2 }],
+  ['string-join', { min: 1, max: 2 }],
 ]);
 
 /** The index of the function that calls a procedure value. @type {number} */
@@ -3518,7 +3523,15 @@ function emitName(func, symbol) {
   }
   // A procedure is a value too: a block that names its function, its arity and
   // its name, with nothing copied.
-  emitProcedureValue(func, PROCEDURE_PLAIN, definition.index, definition.arity, symbol, []);
+  emitProcedureValue(
+    func,
+    PROCEDURE_PLAIN,
+    definition.index,
+    definition.arity,
+    definition.arity,
+    symbol,
+    [],
+  );
 }
 
 /**
@@ -3528,17 +3541,18 @@ function emitName(func, symbol) {
  * block names.
  *
  * @param {Func} func the body being built
- * @param {number} kind {@link PROCEDURE_PLAIN}, {@link PROCEDURE_FIXED} or {@link PROCEDURE_VARIADIC}
+ * @param {number} kind {@link PROCEDURE_PLAIN} or {@link PROCEDURE_PRIMITIVE}
  * @param {number} code the function's index in the module
- * @param {number} arity how many arguments it takes, or the fewest it takes
+ * @param {number} min the fewest arguments it takes
+ * @param {number} max the most it takes, or `Infinity` for any
  * @param {string} name the name a failure reports
  * @param {number[]} captured the locals to copy, in order
  * @returns {void}
  */
-function emitProcedureValue(func, kind, code, arity, name, captured) {
-  // The dispatch passes at most four arguments, so a procedure of more is
-  // refused rather than left to report a count it never checked.
-  if (arity > 4) refuse(`${name} with ${arity} arguments used as a value`);
+function emitProcedureValue(func, kind, code, min, max, name, captured) {
+  // The dispatch passes at most four arguments, so a procedure that needs more
+  // is refused rather than left to report a count it never checked.
+  if (min > 4) refuse(`${name} with ${min} arguments used as a value`);
   const block = func.temp(I32);
   func.i32(24 + 8 * captured.length);
   func.call(helperIndex('alloc'));
@@ -3548,7 +3562,7 @@ function emitProcedureValue(func, kind, code, arity, name, captured) {
   func.op(OP.i32_store);
   func.code.push(0, 0);
   func.get(block);
-  func.i32(arity);
+  func.i32(min);
   func.op(OP.i32_store);
   func.code.push(0, 4);
   func.get(block);
@@ -3631,14 +3645,14 @@ function emitLambdaValue(func, args) {
   });
   extras.push({ func: inner, params: [I32, ...params.map(() => F64)] });
   const index = extrasBase + extras.length - 1;
-  procedures.push({ index, arity: params.length, kind: PROCEDURE_PLAIN });
+  procedures.push({ index, min: params.length, max: params.length, kind: PROCEDURE_PLAIN });
   emitBody(inner, body);
   const locals = captured.map((name) => {
     const local = func.local(name);
     if (local === undefined) throw new LispError(`compile: the local ${name} went missing`);
     return local;
   });
-  emitProcedureValue(func, PROCEDURE_PLAIN, index, params.length, 'lambda', locals);
+  emitProcedureValue(func, PROCEDURE_PLAIN, index, params.length, params.length, 'lambda', locals);
 }
 
 /**
@@ -3668,11 +3682,13 @@ function emitPrimitiveValue(func, name) {
       params
         .slice(2, 2 + count)
         .map((param) => new LSymbol(param));
-    const arms = known.variadic
-      ? Array.from({ length: 5 - known.min }, (_, offset) => known.min + offset)
-      : [known.min];
+    // A call through a value carries at most four arguments, so a primitive that
+    // takes more is given its arms up to four.
+    const largest = known.max === Infinity ? 4 : Math.min(known.max, 4);
+    const arms = Array.from({ length: largest - known.min + 1 }, (_, offset) => known.min + offset);
+    const chooses = arms.length > 1;
     for (const count of arms) {
-      if (known.variadic) {
+      if (chooses) {
         wrapper.get(1);
         wrapper.i32(count);
         wrapper.op(OP.i32_eq);
@@ -3681,25 +3697,26 @@ function emitPrimitiveValue(func, name) {
         wrapper.openLabel();
       }
       primitive(wrapper, operands(count));
-      if (known.variadic) {
+      if (chooses) {
         wrapper.op(OP.return);
         wrapper.closeLabel();
         wrapper.op(OP.end);
       }
     }
-    // The dispatch refuses a count below the smallest, so the end is a count the
-    // arms above covered.
-    if (known.variadic) wrapper.op(OP.unreachable);
+    // The dispatch refuses a count outside the two the block names, so the end is
+    // a count the arms above covered.
+    if (chooses) wrapper.op(OP.unreachable);
     extras.push({ func: wrapper, params: [I32, I32, F64, F64, F64, F64] });
     entry = {
       index: extrasBase + extras.length - 1,
-      arity: known.min,
-      kind: known.variadic ? PROCEDURE_VARIADIC : PROCEDURE_FIXED,
+      min: known.min,
+      max: known.max,
+      kind: PROCEDURE_PRIMITIVE,
     };
     procedures.push(entry);
     primitiveValues.set(name, entry);
   }
-  emitProcedureValue(func, entry.kind, entry.index, entry.arity, name, []);
+  emitProcedureValue(func, entry.kind, entry.index, entry.min, entry.max, name, []);
 }
 
 /**
@@ -7259,7 +7276,8 @@ export function compileProgram(source) {
     declaration.params.forEach((param, index) => scope?.set(param, index));
     procedures.push({
       index: declared.length,
-      arity: declaration.params.length,
+      min: declaration.params.length,
+      max: declaration.params.length,
       kind: PROCEDURE_PLAIN,
     });
     emitBody(func, declaration.body);
@@ -7322,29 +7340,47 @@ export function compileProgram(source) {
     dispatch.op(OP.return);
   };
   for (const procedure of procedures) {
-    if (procedure.kind === PROCEDURE_PLAIN && procedure.arity > 4) continue;
+    if (procedure.min > 4) continue;
+    const want =
+      procedure.min === procedure.max
+        ? String(procedure.min)
+        : `${procedure.min}..${procedure.max === Infinity ? 'n' : procedure.max}`;
+    /**
+     * Refuse the count the dispatch was given when it compares true against
+     * `bound` under `op`.
+     *
+     * @param {number} op the comparison instruction
+     * @param {number} bound the count it compares against
+     * @returns {void}
+     */
+    const refuseCount = (op, bound) => {
+      dispatch.get(dispatchCalled);
+      dispatch.number(bound);
+      dispatch.op(op);
+      dispatch.op(OP.if);
+      dispatch.code.push(EMPTY_BLOCK);
+      dispatch.openLabel();
+      dispatchFail(want);
+      dispatch.closeLabel();
+      dispatch.op(OP.end);
+    };
     dispatch.get(dispatchCode);
     dispatch.i32(procedure.index);
     dispatch.op(OP.i32_eq);
     dispatch.op(OP.if);
     dispatch.code.push(EMPTY_BLOCK);
     dispatch.openLabel();
-    dispatch.get(dispatchCalled);
-    dispatch.number(procedure.arity);
-    // A procedure of any count is refused only a count below its smallest; the
-    // arms its wrapper has cover the rest up to four.
-    dispatch.op(procedure.kind === PROCEDURE_VARIADIC ? OP.f64_lt : OP.f64_ne);
-    dispatch.op(OP.if);
-    dispatch.code.push(EMPTY_BLOCK);
-    dispatch.openLabel();
-    dispatchFail(
-      procedure.kind === PROCEDURE_VARIADIC ? `${procedure.arity}..n` : String(procedure.arity),
-    );
-    dispatch.closeLabel();
-    dispatch.op(OP.end);
+    if (procedure.min === procedure.max) {
+      refuseCount(OP.f64_ne, procedure.min);
+    } else {
+      // A primitive of any count stops at four, which is all a call through a
+      // value carries, so only its smallest count is checked.
+      refuseCount(OP.f64_lt, procedure.min);
+      if (procedure.max !== Infinity) refuseCount(OP.f64_gt, procedure.max);
+    }
     if (procedure.kind === PROCEDURE_PLAIN) {
       dispatch.get(0);
-      for (let index = 0; index < procedure.arity; index += 1) dispatch.get(2 + index);
+      for (let index = 0; index < procedure.min; index += 1) dispatch.get(2 + index);
       dispatch.call(procedure.index);
     } else {
       dispatch.get(0);
