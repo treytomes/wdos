@@ -591,8 +591,8 @@ letter outside ASCII as it is, because the module has no table of case pairs;
 between characters for an empty one; `string-join` puts a list of strings back
 together; `number->string` prints a number as `String` does, with the two
 infinities by name; and `string->number` reads a sign, digits with an optional
-point and an optional exponent, and answers `#f` for anything else, a text the
-evaluator reads as a hex or an octal number among them. `guard` catches a failure in its body — `car` or `cdr` of
+point and an optional exponent, or hex, octal and binary after a `0x`, `0o` or
+`0b` prefix, and answers `#f` for anything else. `guard` catches a failure in its body — `car` or `cdr` of
 something that is not a pair, or `(error text)` — and runs its clauses with the
 message bound. `(time-ms)` asks the host through syscall 2, which is the ABI
 boundary proved by running a form rather than by reading the module.

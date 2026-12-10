@@ -27,7 +27,8 @@
  * - The text primitives `string-upcase`, `string-downcase`, `string-split`,
  *   `string-join`, `number->string` and `string->number`. Case is mapped for
  *   ASCII only, a number is printed by the host's own printer, and one is read
- *   from a sign, digits with an optional point and an optional exponent.
+ *   from a sign, digits with an optional point and an optional exponent, or in
+ *   hex, octal or binary after a `0x`, `0o` or `0b` prefix.
  * - `(time-ms)`, which asks the host through syscall 2, so the module's whole
  *   ABI boundary is proved by running one form.
  * - Strings: a literal, `string-length`, `string-append`, `substring`,
@@ -2368,10 +2369,11 @@ function buildHelpers() {
   add(
     [I32],
     F64,
-    [I32, I32, I32, F64, I32, I32, I32, I32, I32, I32, I32, I32, I32, F64],
+    [I32, I32, I32, F64, I32, I32, I32, I32, I32, I32, I32, I32, I32, F64, I32, I32],
     (func) => {
       // 1 len, 2 index, 3 sign, 4 value, 5 digits, 6 dot, 7 exp, 8 negExp,
-      // 9 expDigits, 10 byte, 11 bad, 12 sawExp, 13 frac, 14 power
+      // 9 expDigits, 10 byte, 11 bad, 12 sawExp, 13 frac, 14 power, 15 radix,
+      // 16 digit
       const peek = () => {
         pushByteAt(func, 0, 2);
         func.i32(256);
@@ -2429,11 +2431,172 @@ function buildHelpers() {
       func.set(3);
       func.number(0);
       func.set(4);
-      [5, 6, 7, 8, 9, 11, 12, 13].forEach((local) => {
+      [5, 6, 7, 8, 9, 11, 12, 13, 15, 16].forEach((local) => {
         func.i32(0);
         func.set(local);
       });
       skipSpaces();
+      // A radix prefix: `0x`, `0b` or `0o`, in either case, and its digits.
+      peek();
+      func.get(10);
+      func.i32(48);
+      func.op(OP.i32_eq);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      step();
+      peek();
+      // The letter after the zero says which radix, and 0 says none of them.
+      func.get(10);
+      func.i32(120);
+      func.op(OP.i32_eq);
+      func.get(10);
+      func.i32(88);
+      func.op(OP.i32_eq);
+      func.op(OP.i32_or);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      func.i32(16);
+      func.set(15);
+      func.closeLabel();
+      func.op(OP.end);
+      func.get(10);
+      func.i32(98);
+      func.op(OP.i32_eq);
+      func.get(10);
+      func.i32(66);
+      func.op(OP.i32_eq);
+      func.op(OP.i32_or);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      func.i32(2);
+      func.set(15);
+      func.closeLabel();
+      func.op(OP.end);
+      func.get(10);
+      func.i32(111);
+      func.op(OP.i32_eq);
+      func.get(10);
+      func.i32(79);
+      func.op(OP.i32_eq);
+      func.op(OP.i32_or);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      func.i32(8);
+      func.set(15);
+      func.closeLabel();
+      func.op(OP.end);
+      // A zero with no radix letter is a digit like any other.
+      func.get(15);
+      func.op(OP.i32_eqz);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      func.get(2);
+      func.i32(1);
+      func.op(OP.i32_sub);
+      func.set(2);
+      func.closeLabel();
+      func.op(OP.end);
+      // The letter itself, when there was one.
+      func.get(15);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      step();
+      func.closeLabel();
+      func.op(OP.end);
+      func.get(15);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
+      emitLoop(func, ({ stop, next }) => {
+        peek();
+        // The digit a character names, and 99 when it names none.
+        func.i32(99);
+        func.set(16);
+        func.get(10);
+        func.i32(48);
+        func.op(OP.i32_ge_u);
+        func.get(10);
+        func.i32(58);
+        func.op(OP.i32_lt_u);
+        func.op(OP.i32_and);
+        func.op(OP.if);
+        func.code.push(EMPTY_BLOCK);
+        func.openLabel();
+        func.get(10);
+        func.i32(48);
+        func.op(OP.i32_sub);
+        func.set(16);
+        func.closeLabel();
+        func.op(OP.end);
+        func.get(10);
+        func.i32(97);
+        func.op(OP.i32_ge_u);
+        func.get(10);
+        func.i32(103);
+        func.op(OP.i32_lt_u);
+        func.op(OP.i32_and);
+        func.op(OP.if);
+        func.code.push(EMPTY_BLOCK);
+        func.openLabel();
+        func.get(10);
+        func.i32(87);
+        func.op(OP.i32_sub);
+        func.set(16);
+        func.closeLabel();
+        func.op(OP.end);
+        func.get(10);
+        func.i32(65);
+        func.op(OP.i32_ge_u);
+        func.get(10);
+        func.i32(71);
+        func.op(OP.i32_lt_u);
+        func.op(OP.i32_and);
+        func.op(OP.if);
+        func.code.push(EMPTY_BLOCK);
+        func.openLabel();
+        func.get(10);
+        func.i32(55);
+        func.op(OP.i32_sub);
+        func.set(16);
+        func.closeLabel();
+        func.op(OP.end);
+        // A digit the radix does not have ends the number.
+        func.get(16);
+        func.get(15);
+        func.op(OP.i32_lt_u);
+        func.op(OP.i32_eqz);
+        stop();
+        func.get(4);
+        func.get(15);
+        func.op(OP.f64_convert_i32_s);
+        func.op(OP.f64_mul);
+        func.get(16);
+        func.op(OP.f64_convert_i32_s);
+        func.op(OP.f64_add);
+        func.set(4);
+        func.get(5);
+        func.i32(1);
+        func.op(OP.i32_add);
+        func.set(5);
+        step();
+        next();
+      });
+      func.closeLabel();
+      func.op(OP.end);
+      func.closeLabel();
+      func.op(OP.end);
+      // The decimal form, when there was no radix prefix.
+      func.get(15);
+      func.op(OP.i32_eqz);
+      func.op(OP.if);
+      func.code.push(EMPTY_BLOCK);
+      func.openLabel();
       // A sign, then the digits.
       peek();
       func.get(10);
@@ -2578,6 +2741,8 @@ function buildHelpers() {
         step();
         next();
       });
+      func.closeLabel();
+      func.op(OP.end);
       func.closeLabel();
       func.op(OP.end);
       skipSpaces();
@@ -4973,8 +5138,8 @@ function emitNumberToString(func, args) {
 /**
  * `(string->number s)`: the number the text names, or `#f` when it names none.
  * The text is trimmed, and an empty one, an infinity and anything the parser
- * cannot read are `#f`. A text the evaluator reads as a hex or an octal number
- * is `#f` here: the parser reads digits only.
+ * cannot read are `#f`. A `0x`, `0b` or `0o` prefix reads the digits in that
+ * radix, as `Number` reads them, and takes no sign.
  *
  * @param {Func} func the body being built
  * @param {LispValue[]} args the operands
