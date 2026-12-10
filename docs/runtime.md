@@ -274,23 +274,26 @@ The protocol is cog-lisp's, and the reference evaluator implements it in
   level. Tag 2 carries `exit`'s status, so after thunks run on the way out.
   The module's `run` catches both and answers 1 after printing `error: …`, or
   the status.
-- **The top level** of the REPL (E7) will print the error and the active
-  restarts, then throw to the `abort` restart's target.
+- **The top level** of the REPL (E7) enters the break loop, as Common Lisp's
+  debugger does: a REPL nested where the error was raised, which prints the
+  error and the active restarts and reads a line with the stack still live.
+  `abort` throws to the level above.
 
 Three kinds of failure are not Lisp conditions, and no Lisp handler sees them:
 
-- **Interrupt.** A browser cannot preempt a loop, so the compiled code checks a
-  budget: a global counter, decremented at every procedure entry and loop
-  back-edge. When it reaches zero, the code asks the host for the time. Past
-  the line's deadline, it throws `$interrupt`, a tag that only the REPL
-  catches. It prints `error: interrupted: the form ran past its time budget`,
-  as the reference evaluator's prompt does.
-- **Pending.** A file call that answers `-1` throws `$pending`, a tag only the
-  REPL catches. The REPL runs the line's procedure again on a later tick, and
+- **Interrupt.** As in Common Lisp, there is no step budget: a loop runs until
+  a person interrupts it. A browser cannot preempt a loop, so the machine runs
+  in a worker (TODO.md, E7), and Ctrl+C at the console sets a flag in shared
+  memory that the compiled code checks at every procedure entry and loop
+  back-edge. When it is set, the code enters the break loop where it stands,
+  with a `continue` restart that resumes it and `abort`, as SBCL's
+  interactive interrupt does. No Lisp handler sees it.
+- **Pending.** Until the machine runs in a worker, a file call that answers
+  `-1` throws `$pending`, a tag only the REPL catches. The REPL runs the line's procedure again on a later tick, and
   the file calls already made are answered from the line's log. This is E3's
   arrangement, and it inherits E3's caveat: a line that changed the heap
-  before the pending call changes it again. The open question about how the
-  break loop waits for a line (TODO.md) settles both.
+  before the pending call changes it again. In the worker a file call blocks
+  on `Atomics.wait` instead, and this goes.
 - **Traps.** WebAssembly cannot catch a trap, so a stack overflow, or a bug the
   compiler let through, ends the call into the runtime with a JavaScript
   error. The host catches it and prints `error: stack overflow` (or the trap's

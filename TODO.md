@@ -1155,13 +1155,21 @@ place until E6 gives the seed.
 - [ ] **The compiler in the page.** E6's seed, linked against the runtime, so
       the runtime compiles its own lines. `eval` of any datum then compiles
       and links it (28 suite checks wait on this).
-- [ ] **Interrupts and traps,** as docs/runtime.md's Conditions says: a step
-      budget that throws `$interrupt`, and a trap that resets the runtime and
-      keeps the session.
+- [ ] **The machine in a worker,** as the open question on the break loop
+      settles: cross-origin isolation from `public/sw.js` and Tauri, the
+      console handing lines over a `SharedArrayBuffer`, the syscalls blocking
+      on `Atomics.wait` instead of answering `-1`, so the line replay and the
+      pending convention can go.
+- [ ] **Interrupts and traps,** as docs/runtime.md's Conditions says: Ctrl+C
+      enters the break loop with `continue` and `abort`, as Common Lisp's
+      interactive interrupt does, and a trap resets the runtime and keeps the
+      session.
 - [ ] `/etc/init.lisp` and `/bin` are compiled at boot.
 - [ ] The file primitives and devices go over the same syscalls, through the
       linear-memory staging area.
-- [ ] The break loop, as the open question below settles it.
+- [ ] The break loop, as Common Lisp's debugger: a REPL nested in the failed
+      computation, at a level shown in its prompt, offering the restarts by
+      number and name; `abort` returns to the level above.
 - [ ] `compile` writes a module the runtime links, and `run` links and runs it.
 - [ ] The E3 transcripts produce the same rows. Then the Rust prompt is retired.
 
@@ -1193,6 +1201,10 @@ place until E6 gives the seed.
 
 ## Open questions
 
+When "what would Common Lisp do?" answers one, that is the answer: wdos, like
+cog-lisp before it, exists to run what *ANSI Common Lisp* teaches. The dialect
+stays cog-lisp's; Common Lisp settles how the environment behaves.
+
 - **How much of `cd`/`dir` survives Lisp?** Settled by E3: none in the cog-lisp
   prompt. `ls` replaces `dir`, and `cd` is a procedure in `/bin/cd.lisp`. When
   `/etc/init.lisp` cannot load, the prompt still has `change-directory` and
@@ -1201,9 +1213,10 @@ place until E6 gives the seed.
 - **One dialect.** When E is done, cog-lisp's is the only Lisp: `src/lisp/` and the
   Rust evaluator are kept working only until E9 retires them, and nothing new
   is built on them.
-- **What does a halted REPL mean?** `(exit)` halts the machine and the console
-  goes quiet until reload. That is correct for a program and wrong for a shell;
-  decide whether `exit` from the REPL halts or drops to the kernel prompt.
+- **What does a halted REPL mean?** Settled, as Common Lisp does: `exit` ends
+  the Lisp, and in wdos the Lisp is the machine, so `(exit)` at the REPL halts
+  it, as it does now, and the console goes quiet until reload. There is no
+  kernel prompt to drop to; the Rust prompt goes in E9.
 - **How does the break loop wait for a line?** cog-lisp's break loop opens a
   prompt inside the computation that failed, so it has to read a line without
   returning. There are three ways to do that:
@@ -1220,13 +1233,22 @@ place until E6 gives the seed.
   3. Replay the line, as a pending file call does today. That is unsound once
      the line has changed the heap before it failed.
 
-  The lean is the first; a spike decides it before E7. Until then E3's prompt
-  prints the restarts and returns to `>`.
-- **Does the prompt keep a step budget?** `src/lisp/` abandons a form after two
-  million steps or 1.5 s, so a runaway loop cannot freeze the page; cog-lisp has
-  no such limit and a person interrupts instead. A worker (above) makes an
-  interrupt possible; on the main thread the budget stays, and it should be
-  stated as a wdos difference.
+  Settled, as Common Lisp does: the debugger is a REPL nested inside the
+  computation that failed, reading with a blocking read, with the stack still
+  there for its restarts to unwind to. Replay is not that, and JSPI reaches
+  only some browsers and only Wasm frames, so it is the first: the machine
+  runs in a worker and blocks on `Atomics.wait`. That reverses D1's "no
+  worker". A spike proves cross-origin isolation through `public/sw.js` and
+  Tauri before E7 builds on it. Until then E3's prompt prints the restarts and
+  returns to `>`.
+- **Does the prompt keep a step budget?** Settled, as Common Lisp does: no. A
+  runaway loop runs until a person interrupts it. Ctrl+C at the console sets a
+  flag in shared memory, the compiled code checks it at procedure entry and
+  loop back-edges, and the interrupt enters the break loop with a `continue`
+  restart, which resumes the loop, and `abort`, as SBCL's interactive
+  interrupt does. That needs the worker (above), whose page stays responsive
+  while the machine runs. The budgets of `src/lisp/` and E3's prompt stay
+  until they are retired.
 
 ## Out of scope for now
 
