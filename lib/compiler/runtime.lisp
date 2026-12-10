@@ -7,21 +7,205 @@
 ;;; error otherwise, in cog-lisp's words. The reference for every behavior is
 ;;; the reference evaluator, src/cog/.
 ;;;
-;;; This first slice has fixnums, pairs, byte strings, characters, symbols,
-;;; vectors and procedures, `error' as the only condition, and output by
-;;; display, write and newline.
+;;; So far it has fixnums, pairs, byte strings, characters, symbols, vectors
+;;; and procedures; cog-lisp's conditions, handlers and restarts; and output
+;;; to the console or a string port.
 
-;;; ----------------------------------------------------------------- errors
+;;; ------------------------------------------------------------- conditions
+;;;
+;;; As in the reference evaluator (src/cog/interpreter.js, `signal'), a raise
+;;; calls the handlers where it happened, innermost first, each with itself
+;;; and those inside it removed; only a guard clause chosen or a restart
+;;; invoked unwinds, as tag 1 (`%throw-unwind'), and a raise no handler takes
+;;; goes to the top level as tag 0 (`%uncaught'). Every place that changes
+;;; the handlers or restarts puts them back however it is left (`%protect').
 
-(define (error message . irritants) (%raise (%cons message irritants)))
+;; Innermost first. A handler is a procedure, whose value a continuable
+;; raise answers; or (#f . procedure), a guard's or handler-bind's, which
+;; declines by returning.
+(define %handlers '())
+;; Innermost first; a restart-case's first case is the innermost of its own.
+(define %restarts '())
+
+(define (%signal payload continuable?)
+  (let ((saved %handlers))
+    (%protect
+     (lambda ()
+       (let loop ((hs saved))
+         (if (%pair? hs)
+             (let ((h (%car hs)))
+               (set! %handlers (%cdr hs))
+               (if (%pair? h)
+                   (begin ((%cdr h) payload) (loop (%cdr hs)))
+                   (let ((value (h payload)))
+                     (if continuable?
+                         value
+                         (%fail "handler returned from a non-continuable raise")))))
+             (%uncaught payload))))
+     (lambda () (set! %handlers saved)))))
+
+(define (raise x) (%signal x #f))
+(define (raise-continuable x) (%signal x #t))
+
+(define (%raise-error kind message irritants)
+  (%signal (%make-condition kind message irritants) #f))
+
+(define (%fail message) (%raise-error 'LispError message '()))
+
+(define (error message . irritants)
+  (%raise-error 'LispError (if (%string? message) message (%display-string message)) irritants))
+
+(define (with-exception-handler handler thunk)
+  (%procedure "with-exception-handler" handler)
+  (let ((saved %handlers))
+    (set! %handlers (%cons handler saved))
+    (%protect thunk (lambda () (set! %handlers saved)))))
+
+(define (%handler-bind handler thunk)
+  ;; Common Lisp's handler-bind: the handler is called where the condition
+  ;; was raised and, when it returns, declines.
+  (%procedure "%handler-bind" handler)
+  (let ((saved %handlers))
+    (set! %handlers (%cons (%cons #f handler) saved))
+    (%protect thunk (lambda () (set! %handlers saved)))))
+
+(define (%guard body choose)
+  ;; guard's body, with a handler that runs `choose' where the condition was
+  ;; raised; the thunk it answers for a matching clause runs here, unwound to.
+  (let* ((saved %handlers)
+         (target (%cons #f #f))
+         (entry (%cons #f (lambda (c)
+                            (let ((clause (choose c)))
+                              (if clause (%throw-unwind target clause) #f))))))
+    (%catch-unwind target
+                   (lambda ()
+                     (set! %handlers (%cons entry saved))
+                     (%protect body (lambda () (set! %handlers saved))))
+                   (lambda (clause) (clause)))))
+
+(define (dynamic-wind before thunk after)
+  (before)
+  (%protect thunk after))
+
+(define (condition? x) (%condition? x))
+(define (error-object? x) (%condition? x))
+
+(define (error-object-message c)
+  (if (%condition? c)
+      (%condition-message c)
+      (%fail (string-append "error-object-message: not an error object: " (%show c)))))
+
+(define (error-object-irritants c)
+  (if (%condition? c)
+      (%condition-irritants c)
+      (%fail (string-append "error-object-irritants: not an error object: " (%show c)))))
+
+(define (condition-report c)
+  (if (%condition? c)
+      (with-output-to-string
+       (lambda ()
+         (display (%condition-message c))
+         (for-each (lambda (x) (%put-code 32) (write x)) (%condition-irritants c))))
+      (string-append "uncaught raise: " (%show c))))
+
+(define (read-error? c) (if (%condition? c) (%eq? (%condition-kind c) 'LispReadError) #f))
+(define (file-error? c) (if (%condition? c) (%eq? (%condition-kind c) 'LispFileError) #f))
+
+(define (%condition-kind? c kind)
+  (if (%condition? c)
+      (let ((k (%symbol "%condition-kind?" kind)))
+        (if (%eq? k (%condition-kind c)) #t (if (%eq? k 'LispError) #t (%eq? k 'Error))))
+      #f))
 
 (define (%report-error payload)
-  ;; What the top level prints for an unhandled error: the message displayed,
-  ;; then each irritant written.
+  ;; What the top level prints for a raise no handler took.
   (display "error: ")
-  (display (%car payload))
-  (for-each (lambda (x) (%write-byte 32) (write x)) (%cdr payload))
+  (display (condition-report payload))
   (newline))
+
+;;; --------------------------------------------------------------- restarts
+
+(define (%restart-case thunk cases)
+  ;; restart-case's form, with a restart for each (name . procedure) case; one
+  ;; invoked unwinds here and its procedure is applied to its arguments.
+  (let* ((saved %restarts)
+         (target (%cons #f #f))
+         (restarts (map (lambda (c) (%make-restart (%car c) target (%cdr c))) cases)))
+    (%catch-unwind target
+                   (lambda ()
+                     (set! %restarts (%append restarts saved))
+                     (%protect thunk
+                               (lambda ()
+                                 (for-each (lambda (r) (%restart-deactivate! r)) restarts)
+                                 (set! %restarts saved))))
+                   (lambda (invoked) (apply (%restart-procedure (%car invoked)) (%cdr invoked))))))
+
+(define (%find-restart name)
+  (let loop ((rs %restarts))
+    (if (%pair? rs)
+        (let ((r (%car rs)))
+          (if (if (%restart-active? r) (%eq? (%restart-name r) name) #f) r (loop (%cdr rs))))
+        #f)))
+
+(define (find-restart name) (%find-restart (%symbol "find-restart" name)))
+
+(define (compute-restarts)
+  (let loop ((rs %restarts))
+    (cond ((%eq? rs '()) '())
+          ((%restart-active? (%car rs)) (%cons (%car rs) (loop (%cdr rs))))
+          (else (loop (%cdr rs))))))
+
+(define (restart-name r)
+  (if (%restart? r) (%restart-name r) (%fail (string-append "restart-name: not a restart: " (%show r)))))
+
+(define (invoke-restart which . args)
+  (let ((r (cond ((%restart? which)
+                  (if (%restart-active? which)
+                      which
+                      (%fail (string-append "invoke-restart: restart is not active: "
+                                            (%symbol->string (%restart-name which))))))
+                 ((%symbol? which)
+                  (let ((found (%find-restart which)))
+                    (if found
+                        found
+                        (%fail (string-append "invoke-restart: no active restart named "
+                                              (%symbol->string which))))))
+                 (else (%fail (string-append "invoke-restart: not a restart: " (%show which)))))))
+    (%throw-unwind (%restart-target r) (%cons r args))))
+
+(define (%standard-restart name v)
+  (let ((r (%find-restart name)))
+    (if r
+        (invoke-restart r v)
+        (let ((who (%symbol->string name)))
+          (%fail (string-append who ": no active restart named " who))))))
+
+(define (use-value v) (%standard-restart 'use-value v))
+(define (store-value v) (%standard-restart 'store-value v))
+
+(define (abort)
+  (let ((r (%find-restart 'abort))) (if r (invoke-restart r) (%exit 1))))
+
+(define (exit . code)
+  (%exit (cond ((%eq? code '()) 0)
+               ((%eq? (%car code) #t) 0)
+               ((%fixnum? (%car code)) (%car code))
+               (else 1))))
+
+;;; ---------------------------------------------- the errors the runtime raises
+
+(define (%unbound-variable cell)
+  ;; An unbound global, from the compiled code's bound check: the value a
+  ;; restart supplies.
+  (restart-case (%raise-error 'LispUnboundError
+                              (string-append "unbound variable: " (%symbol->string (%cell-name cell)))
+                              '())
+    (use-value (v) v)
+    (store-value (v) (%cell-set! cell v) v)))
+
+(define (%not-applicable x) (%fail (string-append "object is not applicable: " (%show x))))
+
+(define (%overflow) (%fail "integer overflow: bignums are not compiled yet"))
 
 (define (%arguments n)
   (if (%eq? n 1) "1 argument" (string-append (number->string n) " arguments")))
@@ -31,16 +215,20 @@
   (let* ((arity (%procedure-arity p))
          (required (%fx-quotient arity 2))
          (name (%procedure-name p)))
-    (%raise (%cons (string-append (if (%null? name) "procedure" (%symbol->string name))
-                                  ": expected "
-                                  (if (%eq? (%fx-remainder arity 2) 1) "at least " "")
-                                  (%arguments required)
-                                  ", got "
-                                  (number->string argc))
-                   '()))))
+    (%raise-error 'LispArityError
+                  (string-append (if (%null? name) "procedure" (%symbol->string name))
+                                 ": expected "
+                                 (if (%eq? (%fx-remainder arity 2) 1) "at least " "")
+                                 (%arguments required)
+                                 ", got "
+                                 (number->string argc))
+                  '())))
 
 (define (%type-error who what x)
-  (%raise (%cons (string-append who ": " what ":") (%cons x '()))))
+  (%fail (string-append who ": " what ": " (%show x))))
+
+(define (%procedure who x) (if (%procedure? x) x (%type-error who "not a procedure" x)))
+(define (%symbol who x) (if (%symbol? x) x (%type-error who "not a symbol" x)))
 
 ;;; ------------------------------------------------------------- predicates
 
@@ -141,7 +329,7 @@
     (if (%pair? l) (begin (f (%car l)) (loop (%cdr l))) (if #f #f))))
 
 (define (apply f l)
-  (cond ((not (%procedure? f)) (%raise (%cons "object is not applicable:" (%cons f '()))))
+  (cond ((not (%procedure? f)) (%not-applicable f))
         ((not (list? l)) (%type-error "apply" "not a list" l))
         (else (%apply f l))))
 
@@ -151,7 +339,7 @@
   ;; x, when it is a number; otherwise the error cog-lisp gives `who'.
   (cond ((%fixnum? x) x)
         ((if (%string? x) #t (%char? x))
-         (%raise (%cons (string-append who ": not a number: a string or a character") '())))
+         (%fail (string-append who ": not a number: a string or a character")))
         (else (%type-error who "not a number" x))))
 
 (define (+ . xs)
@@ -193,7 +381,7 @@
 
 (define (%divisor who d)
   (if (%eq? (%number who d) 0)
-      (%raise (%cons (string-append who ": division by zero") '()))
+      (%fail (string-append who ": division by zero"))
       d))
 
 (define (quotient a b) (%fx-quotient (%number "quotient" a) (%divisor "quotient" b)))
@@ -228,9 +416,8 @@
 (define (%index who k n)
   (if (if (%fixnum? k) (if (%fx< k 0) #f (%fx< k n)) #f)
       k
-      (%raise (%cons (string-append who ": index " (number->string k)
-                                    " out of range for a string of length " (number->string n))
-                     '()))))
+      (%fail (string-append who ": index " (number->string k)
+                            " out of range for a string of length " (number->string n)))))
 
 (define (string-ref s k)
   (%string-ref s (%index "string-ref" k (string-length s))))
@@ -264,6 +451,16 @@
                   (begin (%string-set! out (%fx+ at i) (%string-ref s i)) (copy (%fx+ i 1)))))
             (loop (%cdr ss) (%fx+ at n)))
           out))))
+
+(define (%string-copy! to from n)
+  ;; The first n characters of from into to.
+  (let loop ((i 0))
+    (if (%fx< i n) (begin (%string-set! to i (%string-ref from i)) (loop (%fx+ i 1))))))
+
+(define (%substring s start end)
+  (let* ((n (%fx- end start)) (out (%make-string n #\space)))
+    (let loop ((i 0))
+      (if (%fx< i n) (begin (%string-set! out i (%string-ref s (%fx+ start i))) (loop (%fx+ i 1))) out))))
 
 (define (string=? a b)
   (let ((n (string-length a)))
@@ -301,25 +498,84 @@
   (let ((n (vector-length v)))
     (if (if (%fixnum? k) (if (%fx< k 0) #f (%fx< k n)) #f)
         k
-        (%raise (%cons (string-append who ": index " (number->string k)
-                                      " out of range for a vector of length " (number->string n))
-                       '())))))
+        (%fail (string-append who ": index " (number->string k)
+                              " out of range for a vector of length " (number->string n))))))
 
 (define (vector-ref v k) (%vector-ref v (%vector-index "vector-ref" v k)))
 (define (vector-set! v k x) (%vector-set! v (%vector-index "vector-set!" v k) x))
 
 ;;; ----------------------------------------------------------------- output
 
-(define (newline) (%write-byte 10))
-(define (display x) (%print x #f))
-(define (write x) (%print x #t))
+;; A port is kind 0, the console, or kind 1, a string port, whose data is
+;; (buffer . length): a string that doubles when it fills.
+(define %console (%make-port 0 #f))
+(define %output %console)
+
+(define (%string-port) (%make-port 1 (%cons (%make-string 32 #\space) 0)))
+
+(define (%port-string port)
+  (let ((data (%port-data port)))
+    (%substring (%car data) 0 (%cdr data))))
 
 (define (%put-code code)
-  ;; A character, as UTF-8. Strings here hold codes up to 255.
-  (if (%fx< code 128)
-      (%write-byte code)
-      (begin (%write-byte (%fx+ 192 (%fx-quotient code 64)))
-             (%write-byte (%fx+ 128 (%fx-remainder code 64))))))
+  ;; A character to the current output: as UTF-8 to the console. Strings
+  ;; here hold codes up to 255.
+  (let ((port %output))
+    (if (%eq? (%port-kind port) 0)
+        (if (%fx< code 128)
+            (%write-byte code)
+            (begin (%write-byte (%fx+ 192 (%fx-quotient code 64)))
+                   (%write-byte (%fx+ 128 (%fx-remainder code 64)))))
+        (let* ((data (%port-data port)) (buffer (%car data)) (n (%cdr data)))
+          (if (%eq? n (%string-length buffer))
+              (let ((bigger (%make-string (%fx* n 2) #\space)))
+                (%string-copy! bigger buffer n)
+                (%set-car! data bigger)
+                (set! buffer bigger)))
+          (%string-set! buffer n (%integer->char code))
+          (%set-cdr! data (%fx+ n 1))))))
+
+(define (%to-port port thunk)
+  (let ((saved %output))
+    (set! %output port)
+    (%protect thunk (lambda () (set! %output saved)))))
+
+(define (%output-port who p)
+  (if (%port? p) p (%type-error who "not an output port" p)))
+
+(define (%with-port who port thunk)
+  ;; Output to the optional port argument, or to the current output.
+  (if (%pair? port) (%to-port (%output-port who (%car port)) thunk) (thunk)))
+
+(define (newline . port) (%with-port "newline" port (lambda () (%put-code 10))))
+(define (display x . port) (%with-port "display" port (lambda () (%print x #f))))
+(define (write x . port) (%with-port "write" port (lambda () (%print x #t))))
+(define (write-char c . port)
+  (if (not (%char? c)) (%type-error "write-char" "not a character" c))
+  (%with-port "write-char" port (lambda () (%put-code (%char->integer c)))))
+(define (write-string s . port)
+  (%string "write-string" s)
+  (%with-port "write-string" port (lambda () (%put-string s))))
+
+(define (current-output-port) %output)
+(define (current-error-port) %output)
+(define (open-output-string) (%string-port))
+
+(define (get-output-string p)
+  (let ((port (%output-port "get-output-string" p)))
+    (if (%eq? (%port-kind port) 1) (%port-string port) "")))
+
+(define (with-output-to-string thunk)
+  (let ((port (%string-port)))
+    (%to-port port thunk)
+    (%port-string port)))
+
+(define (%display-string x) (with-output-to-string (lambda () (%print x #f))))
+
+(define (%show x)
+  ;; x written, cut at 60 characters, as the reference evaluator's messages show it.
+  (let ((text (with-output-to-string (lambda () (%print x #t)))))
+    (if (%fx< 60 (%string-length text)) (string-append (%substring text 0 60) "...") text)))
 
 (define (%put-string s)
   (let ((n (%string-length s)))
@@ -334,7 +590,7 @@
       (begin (%put-hex (%fx-quotient n 16)) (%put-hex (%fx-remainder n 16)))))
 
 (define (%write-string s)
-  (%write-byte 34)
+  (%put-code 34)
   (let ((n (%string-length s)))
     (let loop ((i 0))
       (if (%fx< i n)
@@ -345,10 +601,10 @@
                   ((%eq? c 9) (%put-string "\\t"))
                   ((%eq? c 13) (%put-string "\\r"))
                   ((if (%fx< c 32) #t (%eq? c 127))
-                   (begin (%put-string "\\x") (%put-hex c) (%write-byte 59)))
+                   (begin (%put-string "\\x") (%put-hex c) (%put-code 59)))
                   (else (%put-code c)))
             (loop (%fx+ i 1))))))
-  (%write-byte 34))
+  (%put-code 34))
 
 (define %char-names
   '((0 . "null") (7 . "alarm") (8 . "backspace") (9 . "tab") (10 . "newline")
@@ -358,7 +614,7 @@
   (%put-string "#\\")
   (let ((name (assv code %char-names)))
     (cond (name (%put-string (%cdr name)))
-          ((%fx< code 32) (begin (%write-byte 120) (%put-hex code)))
+          ((%fx< code 32) (begin (%put-code 120) (%put-hex code)))
           (else (%put-code code)))))
 
 (define (%print x written?)
@@ -370,23 +626,28 @@
         ((%symbol? x) (%put-string (%symbol->string x)))
         ((%string? x) (if written? (%write-string x) (%put-string x)))
         ((%char? x) (if written? (%write-char (%char->integer x)) (%put-code (%char->integer x))))
-        ((%vector? x) (%write-byte 35) (%print-list (vector->list x) written?))
+        ((%vector? x) (%put-code 35) (%print-list (vector->list x) written?))
         ((%procedure? x)
          (let ((name (%procedure-name x)))
            (if (%null? name)
                (%put-string "#<procedure>")
-               (begin (%put-string "#<procedure ") (%put-string (%symbol->string name)) (%write-byte 62)))))
+               (begin (%put-string "#<procedure ") (%put-string (%symbol->string name)) (%put-code 62)))))
         ((%eq? x (if #f #f)) (%put-string "#<unspecified>"))
+        ((%condition? x)
+         (%put-string "#<condition ") (%put-string (%condition-message x)) (%put-code 62))
+        ((%restart? x)
+         (%put-string "#<restart ") (%put-string (%symbol->string (%restart-name x))) (%put-code 62))
+        ((%port? x) (%put-string "#<output-port>"))
         (else (%put-string "#<object>"))))
 
 (define (%print-list x written?)
-  (%write-byte 40)
+  (%put-code 40)
   (if (%pair? x)
       (begin
         (%print (%car x) written?)
         (let loop ((rest (%cdr x)))
           (cond ((%pair? rest)
-                 (%write-byte 32) (%print (%car rest) written?) (loop (%cdr rest)))
+                 (%put-code 32) (%print (%car rest) written?) (loop (%cdr rest)))
                 ((%eq? rest '()) #t)
                 (else (%put-string " . ") (%print rest written?))))))
-  (%write-byte 41))
+  (%put-code 41))

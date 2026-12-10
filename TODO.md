@@ -1040,11 +1040,12 @@ it.
       `return_call_ref` in tail position, closures over an environment
       array.
       - `lib/compiler/runtime.lisp` gives pairs, lists, fixnum arithmetic,
-        byte strings, characters, symbols, vectors, `apply`, `error`,
-        `display`, `write` and `newline`, in cog-lisp's words.
+        byte strings, characters, symbols, vectors, `apply`, the condition
+        protocol (below), and output to the console or a string port, in
+        cog-lisp's words.
       - `tools/cog-compile.mjs` compiles and runs a program.
       - `tools/paces-wasm.mjs` compares each program in
-        `tests/compiler/programs/` with the reference evaluator: 51 match,
+        `tests/compiler/programs/` with the reference evaluator: 77 match,
         and 2 are skipped as known gaps (bignums).
       - Each program takes about 0.15 s to compile, in the reference
         evaluator.
@@ -1052,10 +1053,24 @@ it.
 
       Still to do: bignums, ratios and floats, wide strings, string
       interning, hash tables, `read`, and the inlined fast paths.
-- [ ] **Conditions.** A handler stack in a global; `raise` calls the handlers
+- [x] **Conditions.** A handler stack in a global; `raise` calls the handlers
       where it stands; `guard` and `restart-case` are `try_table` blocks on a
       tag carrying the target and its payload; `dynamic-wind` catches
       everything with `catch_all_ref`, runs its after thunk and `throw_ref`s.
+      Built as written down in docs/runtime.md's Conditions:
+      - The protocol is Lisp in `runtime.lisp`, on four intrinsics:
+        `%catch-unwind`, `%throw-unwind`, `%protect` and `%uncaught`.
+      - It covers `raise`, `raise-continuable`, `with-exception-handler`,
+        `guard` and the error objects, plus `restart-case` with
+        `invoke-restart`, `find-restart`, `compute-restarts`, `use-value`,
+        `store-value` and `abort`. Also `dynamic-wind` and `exit`.
+      - Unbound variables offer `use-value` and `store-value`.
+      - Arity, unbound and other errors carry their cog-lisp kinds.
+      - String output ports came with it, as `condition-report` and the
+        60-character cut in messages need them.
+      - `tests/compiler/programs/conditions.lisp` has 26 programs, all
+        matching the reference evaluator.
+      - `handler-case`, `handler-bind` and `ignore-errors` wait for macros.
 - [ ] **Stack depth.** The Wasm stack is the engine's. Measure how deep non-tail
       recursion goes, and have the host report a stack overflow trap as
       `error: stack overflow` and keep the session. Document the depth in

@@ -208,25 +208,34 @@ The protocol is cog-lisp's, and the reference evaluator implements it in
   raised, with that handler removed from the stack while it runs, as R7RS
   says. A handler that returns from `raise` is an error. A handler that
   returns from `raise-continuable` gives `raise-continuable` its value.
-- **Unwinding is one exception tag**, `$unwind`, whose payload is a target and
-  a value.
-  - `guard` enters a `try_table` with `catch_ref` on `$unwind`. It makes a
-    fresh target, and installs a handler that throws to that target with the
-    condition.
-  - Code at the catch checks that the target is its own with `ref.eq`. If it
-    is, it runs the guard's clauses. If not, it passes the exception on with
-    `throw_ref`.
-  - `restart-case` is the same, with one target per restart, and
-    `invoke-restart` throws to the restart's target with its arguments.
-  - The restarts shown after an unhandled error are those still active, as
-    the reference evaluator lists them.
-- **`dynamic-wind`** runs its before thunk, then the body inside a `try_table`
-  with `catch_all_ref`. On a normal return it runs the after thunk and returns
-  the value. On any exception it runs the after thunk and rethrows with
-  `throw_ref`. The `exnref` probe runs this shape. `parameterize` is a
-  `dynamic-wind` over the parameter's value.
-- **The top level.** The REPL's outermost handler prints `error: …` and the
-  active restarts, then throws to the `abort` restart's target.
+- **Unwinding is one exception tag**, tag 1, whose payload is a pair: a target
+  and a value. The `%catch-unwind` intrinsic catches it, compares the target
+  with its own by `ref.eq`, and rethrows one that is not its own.
+  - `guard` expands to a call of the runtime's `%guard` with two procedures:
+    the body, and a chooser made from the clauses. Its handler runs the
+    chooser where the condition was raised. When no clause matches, the
+    chooser answers `#f`; the handler declines, and the search goes on
+    outward, as R7RS's re-raise would. When a clause matches, the chooser
+    answers a thunk for that clause, and the handler throws the thunk to the
+    guard, which calls it once unwound.
+  - `restart-case` makes one target for all its restarts. `invoke-restart`
+    throws the restart and its arguments to that target. The restart's
+    procedure is applied there.
+  - An unbound global's bound check calls the runtime's `%unbound-variable`,
+    which raises the error inside a `restart-case` of `use-value` and
+    `store-value`. The bound check takes the value a restart answers.
+- **`dynamic-wind`** runs its before thunk, then the body under `%protect`: a
+  `try_table` with `catch_all_ref`. On a normal return it runs the after thunk
+  and returns the value. On any exception it runs the after thunk and rethrows
+  with `throw_ref`. Every change to the handlers, the restarts or the current
+  output port is undone the same way. `parameterize` will be a `dynamic-wind`
+  over the parameter's value.
+- **Two more tags.** Tag 0 carries a raise that no handler took to the top
+  level. Tag 2 carries `exit`'s status, so after thunks run on the way out.
+  The module's `run` catches both and answers 1 after printing `error: …`, or
+  the status.
+- **The top level** of the REPL (E7) will print the error and the active
+  restarts, then throw to the `abort` restart's target.
 
 Three kinds of failure are not Lisp conditions, and no Lisp handler sees them:
 
@@ -304,7 +313,7 @@ printer, `read`, the condition protocol and the REPL are to be written there
 too.
 
 What Lisp cannot express is reached through intrinsics, such as `%car`,
-`%fx+`, `%string-ref` and `%raise`:
+`%fx+`, `%string-ref`, `%catch-unwind` and `%protect`:
 - The compiler expands each one inline to a few instructions.
 - An intrinsic assumes its arguments' types, so the runtime checks them first
   and raises cog-lisp's error in cog-lisp's words.
@@ -314,8 +323,8 @@ Besides the encoder, the only WebAssembly the compiler writes directly is a
 handful of support functions, the same in every module:
 - building a rest list;
 - `apply`'s spreading of a list into the four parameters and the vector;
-- the not-applicable and unbound-variable errors;
-- the fixnum-overflow error;
+- calls to the runtime's procedures that raise the not-applicable, arity,
+  unbound-variable and fixnum-overflow errors;
 - staging bytes for `write` and flushing them.
 
 ## What the first slice compiles
@@ -336,16 +345,25 @@ As built so far:
 - `((lambda (x ...) body) arg ...)`, and so `let`, binds locals without
   making a closure.
 - A variable that is both captured and assigned is boxed.
-- Output is staged in the first 4,096 bytes of linear memory and leaves
+- Output goes to the current port: the console, or a string port. Console
+  output is staged in the first 4,096 bytes of linear memory and leaves
   through syscall 1, `write`.
+- The condition protocol, as described under Conditions: `raise`,
+  `raise-continuable`, `with-exception-handler`, `guard`, `error` and the
+  error-object procedures, `restart-case` and the restart procedures,
+  `dynamic-wind`, `abort` and `exit`. Every error the runtime raises is a
+  condition of cog-lisp's kind, with its message in cog-lisp's words, and
+  values in a message are cut at 60 characters as the reference evaluator
+  cuts them.
 
 Not yet compiled:
 - bignums (an overflow says so);
 - ratios and floats in arithmetic;
 - wide strings;
-- macros;
-- the condition protocol beyond `error`;
-- string interning across modules.
+- macros, and with them `handler-case`, `handler-bind` and `ignore-errors`;
+- `parameterize`, input ports and `read`;
+- symbol interning across modules: a symbol made at run time is not `eq?` to
+  a quoted symbol of the same name.
 
 `tests/compiler/programs/` lists what does work. Each program there is
 compiled, run, and compared with the reference evaluator.

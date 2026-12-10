@@ -14,10 +14,10 @@
 ;;;   generate the tree -> WebAssembly instructions, in docs/runtime.md's value
 ;;;            representation and calling convention.
 ;;;
-;;; This is the first slice of E5: fixnums only (an overflow is an error that
-;;; says bignums are not compiled yet), byte strings only, and `error' as the
-;;; only condition. Macros, the condition protocol and the rest of the
-;;; numeric tower come next.
+;;; So far (E5): fixnums only (an overflow is an error that says bignums are
+;;; not compiled yet), byte strings only, and cog-lisp's condition protocol
+;;; with guard and restart-case. Macros and the rest of the numeric tower come
+;;; next.
 
 (load "wasm.lisp")
 
@@ -49,7 +49,12 @@
          (func (params i32 i32 eqref eqref eqref eqref (ref null 0))
                (results eqref))                                       ; 19 rest list
          (func (params eqref eqref) (results eqref))                  ; 20 apply
-         (func (params i32) (results)))))                             ; 21 put byte
+         (func (params i32) (results))                                ; 21 put byte
+         (struct eqref eqref eqref)                                   ; 22 condition: kind message irritants
+         (struct i32 (mut eqref))                                     ; 23 port: kind data
+         (struct eqref eqref eqref (mut i32))                         ; 24 restart: name target procedure active
+         (func (params eqref) (results eqref))                        ; 25 unbound variable
+         (func (params eqref i32) (results)))))                       ; 26 arity error
 
 ;; The fixed globals, in index order.
 (define %g-false 0)
@@ -70,7 +75,15 @@
 (define %f-put-byte 5)
 (define %f-flush 6)
 (define %f-overflow 7)
-(define %first-lambda-function 8)
+(define %f-arity 8)
+(define %first-lambda-function 9)
+
+;; The exception tags, each carrying one eqref: 0 a raise no handler took, on
+;; its way to the top level; 1 an unwinding to a guard or a restart-case, as
+;; (target . value); 2 `exit', with its status.
+(define %tag-uncaught 0)
+(define %tag-unwind 1)
+(define %tag-exit 2)
 
 ;;; ------------------------------------------------------------ the module
 
@@ -402,6 +415,40 @@
 
 (%special 'quasiquote (lambda (x) (%expand (%quasi (cadr x) 0))))
 
+(define (%guard-chooser clauses)
+  ;; A guard's clauses as source, run where the condition was raised, that
+  ;; answers #f when no clause matches, so the search goes on outward, or a
+  ;; thunk that runs the matching clause once the guard has been unwound to.
+  (if (null? clauses)
+      #f
+      (let ((clause (car clauses)) (t (gensym)))
+        (cond ((eq? (car clause) 'else) (cons 'lambda (cons '() (cdr clause))))
+              ((null? (cdr clause))
+               (list 'let (list (list t (car clause)))
+                     (list 'if t (list 'lambda '() t) (%guard-chooser (cdr clauses)))))
+              ((eq? (cadr clause) '=>)
+               (list 'let (list (list t (car clause)))
+                     (list 'if t (list 'lambda '() (list (caddr clause) t))
+                           (%guard-chooser (cdr clauses)))))
+              (else
+               (list 'if (car clause) (cons 'lambda (cons '() (cdr clause)))
+                     (%guard-chooser (cdr clauses))))))))
+
+(%special 'guard
+  ;; (guard (var clause ...) body ...)
+  (lambda (x)
+    (%expand (list '%guard (cons 'lambda (cons '() (cddr x)))
+                   (list 'lambda (list (caadr x)) (%guard-chooser (cdadr x)))))))
+
+(%special 'restart-case
+  ;; (restart-case form (name (param ...) body ...) ...)
+  (lambda (x)
+    (%expand (list '%restart-case (list 'lambda '() (cadr x))
+                   (cons 'list (map (lambda (c)
+                                      (list '%cons (list 'quote (car c))
+                                            (cons '%named-lambda (cons (car c) (cdr c)))))
+                                    (cddr x)))))))
+
 (%special 'define-syntax
   (lambda (x) (error "compile: define-syntax is not compiled yet:" (cadr x))))
 
@@ -520,12 +567,14 @@
       (list value (list 'local.set (%var-local v)) (list 'global.get %g-unspecified))))
 
 (define (%gen-bound-check s fn)
-  ;; The cell's value, or the unbound-variable error.
+  ;; The cell's value. An unbound one goes to the runtime, which raises the
+  ;; error with use-value and store-value on offer and answers what a restart
+  ;; supplies.
   (let ((cell (%cell-global s)) (t (%new-local fn 'eqref)))
     (list (list 'global.get cell) '(struct.get 6 0) (list 'local.tee t)
           (list 'global.get %g-unbound) '(ref.eq)
-          '(if) (list 'global.get cell) '(struct.get 6 1) (list 'call %f-unbound) '(end)
-          (list 'local.get t))))
+          '(if eqref) (list 'global.get cell) (list 'call %f-unbound)
+          '(else) (list 'local.get t) '(end))))
 
 (define (%gen-gset s value fn)
   (list (%gen-bound-check s fn) '(drop)
@@ -649,9 +698,7 @@
     (if (pair? (%lambda-frees L))
         (vector-set! fn 3 (%new-local fn '(ref null 0))))
     (let* ((check (list '(local.get 1) (list 'i32.const (length fixed)) (if rest '(i32.lt_s) '(i32.ne))
-                        '(if)
-                        (%gen-global-call '%arity-error (list '((local.get 0)) '((local.get 1) (ref.i31))) fn)
-                        '(drop) '(end)))
+                        '(if) '(local.get 0) '(local.get 1) (list 'call %f-arity) '(end)))
            (env (if (vector-ref fn 3)
                     (list '(local.get 0) '(ref.cast 3) '(struct.get 3 3) (list 'local.set (vector-ref fn 3)))
                     '()))
@@ -767,21 +814,101 @@
 (%intrinsic '%null? 1 (lambda (a fn tail?) (%bool (list (car a) '(ref.is_null)))))
 (%intrinsic '%write-byte 1
   (lambda (a fn tail?) (list (%fx (car a)) (list 'call %f-put-byte) %unspecified-code)))
-(%intrinsic '%raise 1 (lambda (a fn tail?) (list (car a) '(throw 0))))
 (%intrinsic '%apply 2
   (lambda (a fn tail?)
     (list (car a) (cadr a)
           (list (if (and tail? (eq? (vector-ref fn 0) 'code)) 'return_call 'call) %f-apply))))
 
+(define (%struct-intrinsics type fields)
+  ;; (name index): an accessor %name for each of a struct type's fields.
+  (for-each (lambda (f)
+              (let ((index (cadr f)))
+                (%intrinsic (car f) 1
+                  (lambda (a fn tail?) (list (car a) (list 'ref.cast type) (list 'struct.get type index))))))
+            fields))
+
+(%type-test '%condition? 22)
+(%intrinsic '%make-condition 3
+  (lambda (a fn tail?) (list (car a) (cadr a) (caddr a) '(struct.new 22))))
+(%struct-intrinsics 22 '((%condition-kind 0) (%condition-message 1) (%condition-irritants 2)))
+
+(%type-test '%port? 23)
+(%intrinsic '%make-port 2
+  (lambda (a fn tail?) (list (%fx (car a)) (cadr a) '(struct.new 23))))
+(%intrinsic '%port-kind 1
+  (lambda (a fn tail?) (list (car a) '(ref.cast 23) '(struct.get 23 0) '(ref.i31))))
+(%struct-intrinsics 23 '((%port-data 1)))
+
+(%type-test '%restart? 24)
+(%intrinsic '%make-restart 3
+  (lambda (a fn tail?) (list (car a) (cadr a) (caddr a) '(i32.const 1) '(struct.new 24))))
+(%struct-intrinsics 24 '((%restart-name 0) (%restart-target 1) (%restart-procedure 2)))
+(%intrinsic '%restart-active? 1
+  (lambda (a fn tail?) (%bool (list (car a) '(ref.cast 24) '(struct.get 24 3)))))
+(%intrinsic '%restart-deactivate! 1
+  (lambda (a fn tail?) (list (car a) '(ref.cast 24) '(i32.const 0) '(struct.set 24 3) %unspecified-code)))
+
+(%struct-intrinsics 6 '((%cell-name 1)))
+(%intrinsic '%cell-set! 2
+  (lambda (a fn tail?) (list (car a) '(ref.cast 6) (cadr a) '(struct.set 6 0) %unspecified-code)))
+
+(%intrinsic '%uncaught 1 (lambda (a fn tail?) (list (car a) (list 'throw %tag-uncaught))))
+(%intrinsic '%exit 1 (lambda (a fn tail?) (list (car a) (list 'throw %tag-exit))))
+(%intrinsic '%throw-unwind 2
+  (lambda (a fn tail?) (list (car a) (cadr a) '(struct.new 4) (list 'throw %tag-unwind))))
+
+(%intrinsic '%catch-unwind 3
+  ;; (%catch-unwind target thunk handler): the thunk's value; or, when an
+  ;; unwinding to this target arrives, the handler called with its value,
+  ;; outside the try. An unwinding to another target goes on outward.
+  (lambda (a fn tail?)
+    (let ((target (%new-local fn 'eqref)) (handler (%new-local fn 'eqref)) (p (%new-local fn 'eqref)))
+      (list (car a) (list 'local.set target) (caddr a) (list 'local.set handler)
+            '(block eqref) '(block eqref)
+            (list 'try_table 'eqref (list 'catch %tag-unwind 0))
+            (%gen-call (cadr a) '() fn #f)
+            '(end) '(br 1)
+            '(end)
+            (list 'local.tee p) '(ref.cast 4) '(struct.get 4 0) (list 'local.get target) '(ref.eq)
+            '(if eqref)
+            (%gen-call (list (list 'local.get handler))
+                       (list (list (list 'local.get p) '(ref.cast 4) '(struct.get 4 1))) fn #f)
+            '(else) (list 'local.get p) (list 'throw %tag-unwind)
+            '(end)
+            '(end)))))
+
+(%intrinsic '%protect 2
+  ;; (%protect thunk after): the thunk's value, with after called however the
+  ;; thunk is left: when it returns, and when an exception leaves it, which
+  ;; then goes on.
+  (lambda (a fn tail?)
+    (let ((after (%new-local fn 'eqref)) (v (%new-local fn 'eqref)) (x (%new-local fn 'exnref)))
+      (list (cadr a) (list 'local.set after)
+            '(block eqref) '(block exnref)
+            '(try_table eqref (catch_all_ref 0))
+            (%gen-call (car a) '() fn #f)
+            '(end)
+            (list 'local.set v) (%gen-call (list (list 'local.get after)) '() fn #f) '(drop)
+            (list 'local.get v) '(br 1)
+            '(end)
+            (list 'local.set x) (%gen-call (list (list 'local.get after)) '() fn #f) '(drop)
+            (list 'local.get x) '(throw_ref)
+            '(end)))))
+
 ;;; ------------------------------------------------------- support functions
 
-(define (%throw-message text irritant-code)
-  ;; Throw (text irritant) or, with no irritant code, (text).
-  (list (%gen-const text)
-        (if irritant-code
-            (list irritant-code (list 'global.get %g-nil) '(struct.new 4))
-            (list 'global.get %g-nil))
-        '(struct.new 4) '(throw 0)))
+(define (%call-runtime name args)
+  ;; A support function's call to a runtime procedure, through its cell, with
+  ;; up to four arguments' code. There is no bound check: the runtime defines
+  ;; every name the support functions call.
+  (let ((cell (%cell-global name)) (n (length args)))
+    (list (list 'global.get cell) '(struct.get 6 0) '(ref.cast 2)
+          (list 'i32.const n)
+          args
+          (let pad ((k n)) (if (< k 4) (cons '(ref.null eq) (pad (+ k 1))) '()))
+          '(ref.null 0)
+          (list 'global.get cell) '(struct.get 6 0) '(ref.cast 2) '(struct.get 2 0)
+          '(call_ref 1))))
 
 (define (%nth-argument k)
   ;; In the rest-list helper: argument k (local 8) of a0..a3 and the vector.
@@ -843,10 +970,14 @@
           '(local.get 0) '(ref.cast 2) '(local.get 2)
           '(local.get 4) '(local.get 5) '(local.get 6) '(local.get 7) '(local.get 8)
           '(local.get 0) '(ref.cast 2) '(struct.get 2 0) '(return_call_ref 1)))
+  ;; These four raise cog-lisp's errors, through the runtime's procedures. Only
+  ;; the unbound variable's returns: with what a restart supplied.
   (%add-function %f-not-applicable 16 '()
-    (%throw-message "object is not applicable:" '((local.get 0))))
-  (%add-function %f-unbound 16 '()
-    (%throw-message "unbound variable:" '((local.get 0))))
+    (list (%call-runtime '%not-applicable '(((local.get 0)))) '(drop)))
+  (%add-function %f-unbound 25 '()
+    (%call-runtime '%unbound-variable '(((local.get 0)))))
+  (%add-function %f-arity 26 '()
+    (list (%call-runtime '%arity-error '(((local.get 0)) ((local.get 1) (ref.i31)))) '(drop)))
   ;; One byte into the staging area, flushed to the console when it fills.
   (%add-function %f-put-byte 21 '()
     (list (list 'global.get %g-out) '(local.get 0) '(i32.store8 0 0)
@@ -859,7 +990,7 @@
           (list 'call %f-syscall) '(drop)
           '(i32.const 0) (list 'global.set %g-out)))
   (%add-function %f-overflow 15 '()
-    (%throw-message "integer overflow: bignums are not compiled yet" #f)))
+    (list (%call-runtime '%overflow '()) '(drop))))
 
 ;;; ----------------------------------------------------------------- program
 
@@ -872,7 +1003,7 @@
             (list 'import (list "env" "syscall" (list 'func 17)))
             (cons 'func (map cadr functions))
             (list 'memory '(1))
-            (list 'tag 16)
+            (list 'tag 16 16 16)
             (cons 'global (reverse %globals))
             (list 'export (list "run" 'func run-index) (list "memory" 'memory 0))
             (list 'elem (cons 'declare (reverse %declared)))
@@ -888,11 +1019,17 @@
          (body (map (lambda (r) (list (%gen r fn #f) '(drop))) resolved))
          (payload (%new-local fn 'eqref))
          (report (%gen-global-call '%report-error (list (list (list 'local.get payload))) fn))
-         (code (list '(block eqref) '(try_table () (catch 0 0))
+         ;; 0 when the forms finish; 1 after reporting a raise no handler
+         ;; took; exit's status.
+         (code (list '(block eqref) '(block eqref)
+                     (list 'try_table '() (list 'catch %tag-uncaught 0) (list 'catch %tag-exit 1))
                      body (list 'call %f-flush) '(i32.const 0) '(return)
                      '(end) '(unreachable) '(end)
                      (list 'local.set payload) report '(drop)
-                     (list 'call %f-flush) '(i32.const 1)))
+                     (list 'call %f-flush) '(i32.const 1) '(return)
+                     '(end)
+                     (list 'local.set payload) (list 'call %f-flush)
+                     (list 'local.get payload) '(ref.cast i31) '(i31.get_s)))
          (run (%alloc-function)))
     (%add-function run 18 (reverse (vector-ref fn 2)) code)
     (%emit-support!)
