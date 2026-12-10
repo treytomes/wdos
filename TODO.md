@@ -568,10 +568,12 @@ change.
       rest of a list from the first match or `#f`, `sort` is stable and takes a
       definition, a lambda or a primitive of two arguments, `iota` counts either
       way with `iota: step cannot be zero` for a zero step, and `find`, `any` and
-      `every` stop at the first item that decides the answer. A failure message
+      `every` stop at the first item that decides the answer, `fold` carries an
+      answer through a list, and `delete` and `remove` drop the items they are
+      given. A failure message
       carries the value the evaluator names, through ABI 15's `format_value`
       (`22`), which writes a value's text into the module's memory, so the pace
-      compares the message text itself. It compares 594 programs with the
+      compares the message text itself. It compares 609 programs with the
       evaluator, output included, and checks 55 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`

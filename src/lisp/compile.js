@@ -3572,6 +3572,9 @@ PRIMITIVES.set('any', (/** @type {Func} */ func, /** @type {LispValue[]} */ args
 PRIMITIVES.set('every', (/** @type {Func} */ func, /** @type {LispValue[]} */ args) =>
   emitSearch(func, args, 'every'),
 );
+PRIMITIVES.set('fold', emitFold);
+PRIMITIVES.set('delete', emitDelete);
+PRIMITIVES.set('remove', emitRemove);
 
 /* ------------------------------------------------------ strings and lists */
 
@@ -4572,8 +4575,8 @@ function procedureFor(func, callee, item, who) {
 }
 
 /**
- * The procedure `sort` compares two items with, as the code that calls it with
- * the two locals pushed. A definition of two arguments, a `lambda` of two, or a
+ * The two-argument procedure `sort` and `fold` call, as the code that takes the
+ * two locals pushed. A definition of two arguments, a `lambda` of two, or a
  * two-argument primitive are the three the compiler can call.
  *
  * @param {Func} func the body being built
@@ -4585,7 +4588,7 @@ function procedureFor(func, callee, item, who) {
  *   leaves the answer
  * @throws {LispError} when the procedure is not one the compiler can call
  */
-function comparatorFor(func, callee, a, b, who) {
+function binaryProcedureFor(func, callee, a, b, who) {
   if (Array.isArray(callee) && headName(callee) === 'lambda') {
     const params = paramsOf(at(callee, 1), who);
     if (params.length !== 2) {
@@ -4733,6 +4736,112 @@ function emitSearch(func, args, who) {
 }
 
 /**
+ * `(fold proc initial list)`: the procedure on each item and the answer so far,
+ * left to right from the initial value, as the evaluator folds it.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitFold(func, args) {
+  if (args.length !== 3) {
+    throw new LispError('compile: fold: expected a procedure, an initial value and a list');
+  }
+  const callee = at(args, 0);
+  emitExpr(func, at(args, 1));
+  const acc = func.temp();
+  func.set(acc);
+  emitExpr(func, at(args, 2));
+  const list = func.temp();
+  func.set(list);
+  emitListCheck(func, list, 'fold');
+  const item = func.temp();
+  const first = func.temp();
+  const second = func.temp();
+  const call = binaryProcedureFor(func, callee, first, second, 'fold');
+  emitListWalkLocal(func, list, item, () => {
+    func.get(item);
+    func.set(first);
+    func.get(acc);
+    func.set(second);
+    func.get(first);
+    func.get(second);
+    call(func);
+    func.set(acc);
+  });
+  func.get(acc);
+}
+
+/**
+ * `(delete item list)`: the items that are not `equal?` to the item, in order.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitDelete(func, args) {
+  if (args.length !== 2) throw new LispError('compile: delete: expected two arguments');
+  const [target = 0, list = 0] = emitArgTemps(func, args);
+  emitListCheck(func, list, 'delete');
+  const item = func.temp();
+  const out = func.temp();
+  func.bits(EMPTY_BITS);
+  func.set(out);
+  emitListWalkLocal(func, list, item, () => {
+    func.get(item);
+    func.get(target);
+    func.call(helperIndex('equalIs'));
+    func.op(OP.i32_eqz);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.openLabel();
+    func.get(item);
+    func.get(out);
+    func.call(helperIndex('consNew'));
+    tagPointer(func, CONS_TAG);
+    func.set(out);
+    func.closeLabel();
+    func.op(OP.end);
+  });
+  func.get(out);
+  func.call(helperIndex('listReverse'));
+}
+
+/**
+ * `(remove proc list)`: the items the procedure refuses, in order.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitRemove(func, args) {
+  const callee = procedureOperand(args, 'remove');
+  const item = func.temp();
+  const call = procedureFor(func, callee, item, 'remove');
+  const out = func.temp();
+  func.bits(EMPTY_BITS);
+  func.set(out);
+  emitListWalk(func, at(args, 1), item, () => {
+    func.get(item);
+    call(func);
+    emitTruth(func);
+    func.op(OP.i32_eqz);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.openLabel();
+    func.get(item);
+    func.get(out);
+    func.call(helperIndex('consNew'));
+    tagPointer(func, CONS_TAG);
+    func.set(out);
+    func.closeLabel();
+    func.op(OP.end);
+  }, 'remove');
+  func.get(out);
+  func.call(helperIndex('listReverse'));
+}
+
+/**
  * `(iota end)`, `(iota start end)` or `(iota start end step)`: the numbers from
  * `start` while they are below `end`, as the evaluator counts them.
  *
@@ -4855,7 +4964,7 @@ function emitSort(func, args) {
   const argB = func.temp();
   emitNewEmpty(func);
   func.set(out);
-  const compare = comparatorFor(func, callee, argA, argB, 'sort');
+  const compare = binaryProcedureFor(func, callee, argA, argB, 'sort');
   emitListWalkLocal(func, source, item, () => {
     // The cells of the sorted list that come before this item are copied onto
     // `prefix`, in reverse, so the new list can carry the item after them.

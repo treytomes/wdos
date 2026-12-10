@@ -778,9 +778,11 @@ second and third item, failing a shorter list with `cadr: list too short` or
 `equal?` matches or `#f`, `sort` places each item before the first item its
 procedure puts after it so ties keep their order, `iota` counts from a start to
 an end either way, failing a zero step with `iota: step cannot be zero`, and
-`find`, `any` and `every` stop at the first item that decides the answer. The
-pace compares 594 programs with the evaluator, output included, and checks 55
-refusals.
+`find`, `any` and `every` stop at the first item that decides the answer, `fold`
+carries an answer through a list from its initial value, `delete` keeps the
+items that are not `equal?` to its first argument, and `remove` keeps the items
+its procedure refuses. The pace compares 609 programs with the evaluator,
+output included, and checks 55 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

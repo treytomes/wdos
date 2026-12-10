@@ -579,7 +579,10 @@ that ties stays behind the ones before it, and its procedure is a top-level
 definition of two arguments, a `lambda` of two or a two-argument primitive.
 `iota` counts from a start to an end, up or down, failing a step of zero with
 `iota: step cannot be zero`. `find`, `any` and `every` stop at the first item
-that decides the answer and give that item, `#t` or `#f`. `guard` catches a failure in its body — `car` or `cdr` of
+that decides the answer and give that item, `#t` or `#f`; `fold` carries an
+answer through the list from its initial value, `delete` keeps the items that
+are not `equal?` to its first argument, and `remove` keeps the items its
+procedure refuses. `guard` catches a failure in its body — `car` or `cdr` of
 something that is not a pair, or `(error text)` — and runs its clauses with the
 message bound. `(time-ms)` asks the host through syscall 2, which is the ABI
 boundary proved by running a form rather than by reading the module.
