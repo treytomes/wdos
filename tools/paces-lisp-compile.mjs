@@ -17,7 +17,7 @@ import { compileProgram, valueOfBits } from '../src/lisp/compile.js';
 import { createBaseEnv, createCtx, evaluate } from '../src/lisp/evaluator.js';
 import { read } from '../src/lisp/reader.js';
 import { LChar, LispError, displayText, equal, repr } from '../src/lisp/values.js';
-import { ABI_VERSION, SYSCALL } from '../src/os/abi.js';
+import { ABI_VERSION, SYSCALL, VALUE_TEXT_LIMIT } from '../src/os/abi.js';
 import { check, group, report } from './paces-fixtures.mjs';
 
 /** The three non-numbers, as the compiler holds them. */
@@ -104,6 +104,19 @@ function runCompiled(source) {
           const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
           const length = Math.max(0, second);
           written.push(new TextDecoder().decode(new Uint8Array(memory.buffer, first, length)));
+        }
+        // Syscall 22 is `format_value(low, high, mode, at)`: the host writes a
+        // value's text into the module's memory, as the real host does, so a
+        // failure message reads as the evaluator's.
+        if (number === SYSCALL.format_value && instance) {
+          const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
+          const bits = (BigInt(second >>> 0) << 32n) | BigInt(first >>> 0);
+          const value = decode(bits, memory);
+          const text = third === 1 ? repr(value) : displayText(value);
+          const bytes = new TextEncoder().encode(text);
+          const size = Math.min(bytes.length, VALUE_TEXT_LIMIT);
+          new Uint8Array(memory.buffer, fourth, size).set(bytes.subarray(0, size));
+          return size;
         }
         // Syscall 21 is `pow(at)`: the module puts the base at `at` and the
         // exponent at `at + 8`, and the host stops the answer at `at + 16`.
@@ -657,6 +670,24 @@ for (const source of [
   '(guard (e (#t "caught")) (substring "" 0 1))',
   '(display (guard (e (#t "bad")) (substring "hello" 1 9)))',
   '(define (tail s b) (guard (e (#t "bad")) (substring s 0 b))) (tail "hello" 7)',
+  '(guard (e (#t (error-object-message e))) (car 5))',
+  '(guard (e (#t (error-object-message e))) (cdr "a"))',
+  '(guard (e (#t (error-object-message e))) (cdr #\\a))',
+  '(guard (e (#t (error-object-message e))) (list-ref (list 1) 5))',
+  '(guard (e (#t (error-object-message e))) (list-ref (list 1 2) 1.5))',
+  '(guard (e (#t (error-object-message e))) (list-ref (list 1 2) -1))',
+  '(guard (e (#t (error-object-message e))) (string-ref "abc" 3))',
+  '(guard (e (#t (error-object-message e))) (string-ref "abc" 1.5))',
+  '(guard (e (#t (error-object-message e))) (integer->char -1))',
+  '(guard (e (#t (error-object-message e))) (integer->char 1.5))',
+  '(guard (e (#t (error-object-message e))) (substring "hello" 1.5 3))',
+  '(guard (e (#t (error-object-message e))) (substring "hello" 0 2.5))',
+  '(guard (e (#t (error-object-message e))) (substring "hello" 4 2))',
+  '(guard (e (#t (error-object-message e))) (substring "hello" 0 6))',
+  '(guard (e (#t (error-object-message e))) (substring "hello" 6))',
+  '(display (guard (e (#t (error-object-message e))) (list-ref (list 1) 4)))',
+  '(guard (e (#t (error-object-message e))) `(1 ,@5))',
+  '(guard (e (#t (error-object-message e))) `(1 ,@"ab"))',
   '(guard (e (#t "caught")) (integer->char -1))',
   '(guard (e (#t "caught")) (integer->char 1114112))',
   '(guard (e (#t "caught")) (integer->char 55296))',
@@ -678,69 +709,6 @@ for (const source of [
 ]) {
   await agree(source);
 }
-
-await check('a compiled string-ref out of range carries its message', () => {
-  assert.equal(
-    runCompiled('(guard (e (#t (error-object-message e))) (string-ref "abc" 3))').value,
-    'string-ref: index out of range',
-  );
-});
-
-await check('a compiled list-ref out of range carries its message', () => {
-  assert.equal(
-    runCompiled('(guard (e (#t (error-object-message e))) (list-ref (list 1) 5))').value,
-    'list-ref: index out of range',
-  );
-});
-
-await check('a compiled list-ref with a fractional index carries its message', () => {
-  assert.equal(
-    runCompiled('(guard (e (#t (error-object-message e))) (list-ref (list 1 2) 1.5))').value,
-    'list-ref: index out of range',
-  );
-});
-
-await check('a compiled string-ref with a fractional index carries its message', () => {
-  assert.equal(
-    runCompiled('(guard (e (#t (error-object-message e))) (string-ref "abc" 1.5))').value,
-    'string-ref: index out of range',
-  );
-});
-
-await check('a compiled integer->char of a fraction carries its message', () => {
-  assert.equal(
-    runCompiled('(guard (e (#t (error-object-message e))) (integer->char 1.5))').value,
-    'integer->char: not a character code',
-  );
-});
-
-await check('a compiled substring with a fractional start carries its message', () => {
-  assert.equal(
-    runCompiled('(guard (e (#t (error-object-message e))) (substring "hello" 1.5))').value,
-    'substring: bad range',
-  );
-});
-
-await check('a compiled substring with a fractional end carries its message', () => {
-  assert.equal(
-    runCompiled('(guard (e (#t (error-object-message e))) (substring "hello" 0 2.5))').value,
-    'substring: bad range',
-  );
-});
-
-await check('a compiled substring with a start past the end carries its message', () => {
-  assert.equal(
-    runCompiled('(guard (e (#t (error-object-message e))) (substring "hello" 4 2))').value,
-    'substring: bad range',
-  );
-});
-
-await check('a compiled substring with an end past the string carries its message', () => {
-  assert.equal(
-    runCompiled('(guard (e (#t (error-object-message e))) (substring "hello" 0 6))').value,
-    'substring: bad range',
-  );
-});
 
 await check('a failure with no guard answers the empty list', () => {
   assert.deepEqual(runCompiled('(car (quote ()))').value, []);

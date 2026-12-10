@@ -9,7 +9,14 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 14;
+export const ABI_VERSION = 15;
+
+/**
+ * The most bytes a value's written form may take in a failure message. A
+ * compiled program holds that much room at its format scratch, and the host
+ * stops the text there rather than past the room it was given.
+ */
+export const VALUE_TEXT_LIMIT = 256;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -80,6 +87,14 @@ export const INITIAL_PAGES = 16;
  *   power instruction, and the host has the `**` the evaluator uses, so
  *   `(expt 1.1 100)` reads the same on both sides.
  *
+ * Version 15 added one call:
+ *
+ * - `format_value(low, high, mode, at)` write a value's text at `at` in the
+ *   module's memory, at most {@link VALUE_TEXT_LIMIT} bytes, low half of its
+ *   bits first, and answer the byte count. Mode 0 writes the display form and
+ *   mode 1 the written form, as `write_value` prints them. A failure message
+ *   built from it reads exactly as the evaluator's does, value and all.
+ *
  * `write` is 1 for the console and 11 for a handle, so the constant here is
  * `write_file`: the two calls mean different things and a kernel that mixed them
  * up would print a file's bytes at the prompt. The file calls answer the status
@@ -109,6 +124,7 @@ export const SYSCALL = Object.freeze({
   image_apply: 19,
   write_value: 20,
   pow: 21,
+  format_value: 22,
 });
 
 /**

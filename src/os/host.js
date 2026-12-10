@@ -11,7 +11,7 @@
 import { OPEN, STATUS } from '../fs/status.js';
 import { compileProgram, valueOfBits } from '../lisp/compile.js';
 import { LispError, displayText, repr } from '../lisp/values.js';
-import { READ_LINE, SYSCALL } from './abi.js';
+import { READ_LINE, SYSCALL, VALUE_TEXT_LIMIT } from './abi.js';
 import { FILE_KIND, IMAGE_FILES_ROOM, applyFiles, collectFiles, decodeFiles } from './image-files.js';
 
 /**
@@ -803,6 +803,25 @@ export class Host {
               const text = third === 1 ? repr(value) : displayText(value);
               if (text.length > 0) this._terminal.print(text);
               return text.length;
+            }
+            // A failure message reads as the evaluator's does, so the host
+            // writes a value's text into the module's room for it and answers
+            // the byte count. The text stops short of a character it cannot fit.
+            if (number === SYSCALL.format_value) {
+              const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
+              const bits = (BigInt(second >>> 0) << 32n) | BigInt(first >>> 0);
+              const value = valueOfBits(bits, memory);
+              const text = third === 1 ? repr(value) : displayText(value);
+              const at = Math.trunc(fourth);
+              const room = memory.buffer.byteLength - at;
+              if (!Number.isFinite(at) || at < 0 || room <= 0) return STATUS.invalid;
+              const bytes = new TextEncoder().encode(text);
+              let size = Math.min(bytes.length, VALUE_TEXT_LIMIT, room);
+              // A byte past the cut that continues a character moves the cut
+              // back to that character's start.
+              while (size > 0 && size < bytes.length && ((bytes[size] ?? 0) & 0xc0) === 0x80) size -= 1;
+              new Uint8Array(memory.buffer, at, size).set(bytes.subarray(0, size));
+              return size;
             }
             // The module puts two values in its scratch area, and the host has
             // the power the evaluator uses, so the answer is the evaluator's.

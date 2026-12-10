@@ -48,10 +48,12 @@ use memory::{Heap, ATTRS, CHARS, HEAP_BASE, HEAP_LIMIT, MAP_BASE, PAGE, PLANE_CE
 /// `image_apply` puts that section back into the tree. Version 11 adds
 /// `write_value`, which a compiled program uses to print a value: the host has
 /// the printer, so the text is the evaluator's, and version 13 gives it a mode
-/// so `write` can ask for the written form, and version 14 adds `pow` for a
-/// compiled program's `expt`. This kernel imports `syscall` with four arguments
-/// so it can make every one of them.
-const ABI_VERSION: i32 = 14;
+/// so `write` can ask for the written form, version 14 adds `pow` for a compiled
+/// program's `expt`, and version 15 adds `format_value`, which writes a value's
+/// text into a compiled program's memory so its failure message reads as the
+/// evaluator's does. This kernel imports `syscall` with four arguments so it can
+/// make every one of them.
+const ABI_VERSION: i32 = 15;
 
 /// Syscall numbers, mirrored from `src/os/abi.js`.
 const SYSCALL_TIME_MS: i32 = 2;

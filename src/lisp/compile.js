@@ -74,7 +74,7 @@
  * one difference a well-typed program never sees.
  */
 
-import { ABI_VERSION, SYSCALL } from '../os/abi.js';
+import { ABI_VERSION, SYSCALL, VALUE_TEXT_LIMIT } from '../os/abi.js';
 import { read } from './reader.js';
 import { LChar, LSymbol, LispError, repr } from './values.js';
 
@@ -581,6 +581,12 @@ const SCRATCH_BYTES = 24;
 
 /** Where `expt` puts the base, the exponent and the answer. */
 const EXPT_SCRATCH = 0;
+
+/** Where the host writes a value's text for a failure message. */
+const FORMAT_SCRATCH = SCRATCH_BYTES;
+
+/** The first byte after the scratch: the value slots sit here. */
+const SLOT_BASE = FORMAT_SCRATCH + VALUE_TEXT_LIMIT;
 
 /** The global holding the failure flag: zero for none, one for a failure. */
 const FAILURE_GLOBAL = 1;
@@ -1861,6 +1867,70 @@ function emitFail(func, message) {
 }
 
 /**
+ * Leave an untagged string block of a value's text, the way the evaluator
+ * writes it. The host has the printer the compiled module has not, so it writes
+ * the text at the format scratch and the block copies it from there.
+ *
+ * @param {Func} func the body being built
+ * @param {number} value the local holding the value, an `f64`
+ * @param {number} mode 0 for the display form, 1 for the written form
+ * @returns {void}
+ */
+function emitValueText(func, value, mode) {
+  // The first argument of the `stringNew` call below: where the text sits.
+  func.i32(FORMAT_SCRATCH);
+  func.i32(SYSCALL.format_value);
+  // The low 32 bits, the high 32, the mode, then the address to write at.
+  func.get(value);
+  func.op(OP.i64_reinterpret_f64);
+  func.code.push(OP.i64_const, ...sleb(ADDRESS_MASK));
+  func.op(OP.i64_and);
+  func.op(OP.i32_wrap_i64);
+  func.get(value);
+  func.op(OP.i64_reinterpret_f64);
+  func.i64(32);
+  func.op(OP.i64_shr_u);
+  func.op(OP.i32_wrap_i64);
+  func.i32(mode);
+  func.i32(FORMAT_SCRATCH);
+  func.call(SYSCALL_INDEX);
+  func.call(helperIndex('stringNew'));
+}
+
+/**
+ * A part of a failure message: fixed text, or the text of a value.
+ *
+ * @typedef {string | { value: number, mode?: number }} FailPart
+ */
+
+/**
+ * Record a failure whose message is fixed text and values, joined as the
+ * evaluator writes them — `list-ref: index 4 out of range`.
+ *
+ * @param {Func} func the body being built
+ * @param {FailPart[]} parts the pieces, left to right
+ * @returns {void}
+ */
+function emitFailParts(func, parts) {
+  let joined = false;
+  for (const part of parts) {
+    if (typeof part === 'string') {
+      func.i32(literalAddress(part));
+    } else {
+      emitValueText(func, part.value, part.mode ?? 1);
+    }
+    if (joined) func.call(helperIndex('stringConcat'));
+    joined = true;
+  }
+  tagPointer(func, STRING_TAG);
+  func.op(OP.global_set);
+  func.code.push(FAILURE_VALUE_GLOBAL);
+  func.i32(1);
+  func.op(OP.global_set);
+  func.code.push(FAILURE_GLOBAL);
+}
+
+/**
  * Leave the code that carries a failure to the nearest guard, or out of the
  * function when there is none: a caller checks after every call, so a failure
  * deep in a recursion still reaches the guard that asked for it.
@@ -1901,7 +1971,13 @@ function emitListRefCheck(func, local) {
   func.op(OP.if);
   func.code.push(EMPTY_BLOCK);
   func.openLabel();
-  emitFail(func, 'list-ref: index out of range');
+  // The helper's first argument is the list and its second the index, which is
+  // a count by now, so the message names it as the evaluator's does.
+  const index = func.temp();
+  func.get(1);
+  func.op(OP.f64_convert_i32_u);
+  func.set(index);
+  emitFailParts(func, ['list-ref: index ', { value: index }, ' out of range']);
   func.bits(EMPTY_BITS);
   func.op(OP.return);
   func.closeLabel();
@@ -1909,17 +1985,15 @@ function emitListRefCheck(func, local) {
 }
 
 /**
- * Fail when the value in `local` is not a whole number from zero up to the
- * largest index, carrying `message`. The check runs before the truncation, so a
- * NaN or a number past the `i32` range fails to the nearest guard instead of
- * trapping the module.
+ * Leave a flag: one when the value in `local` is not a whole number from zero
+ * up to the largest index. The check runs before a truncation, so a NaN or a
+ * number past the `i32` range never reaches it.
  *
  * @param {Func} func the body being built
- * @param {number} local the local holding the index, an `f64`
- * @param {string} message the words the failure carries
+ * @param {number} local the local holding the value, an `f64`
  * @returns {void}
  */
-function emitIndexCheck(func, local, message) {
+function emitIndexFlag(func, local) {
   // NaN, a fraction, below zero, or past the largest index
   func.get(local);
   func.get(local);
@@ -1937,10 +2011,25 @@ function emitIndexCheck(func, local, message) {
   func.number(0x80000000);
   func.op(OP.f64_ge);
   func.op(OP.i32_or);
+}
+
+/**
+ * Fail when the value in `local` is not a whole number from zero up to the
+ * largest index, naming it as the evaluator does: `string-ref: index 5 out of
+ * range`. The nearest guard catches it instead of the truncation trapping the
+ * module.
+ *
+ * @param {Func} func the body being built
+ * @param {number} local the local holding the index, an `f64`
+ * @param {string} who the primitive's name, for the message
+ * @returns {void}
+ */
+function emitIndexCheck(func, local, who) {
+  emitIndexFlag(func, local);
   func.op(OP.if);
   func.code.push(EMPTY_BLOCK);
   func.openLabel();
-  emitFail(func, message);
+  emitFailParts(func, [`${who}: index `, { value: local }, ' out of range']);
   emitFailureCheck(func);
   func.closeLabel();
   func.op(OP.end);
@@ -1968,7 +2057,7 @@ function emitPairCheck(func, value, who) {
   func.code.push(EMPTY_BLOCK);
   emitFail(func, `${who}: empty list`);
   func.op(OP.else);
-  emitFail(func, `${who}: not a list`);
+  emitFailParts(func, [`${who}: not a list: `, { value }]);
   func.op(OP.end);
   emitFailureCheck(func);
   func.closeLabel();
@@ -2772,7 +2861,7 @@ function emitQuasi(func, form, depth) {
       func.op(OP.if);
       func.code.push(EMPTY_BLOCK);
       func.openLabel();
-      emitFail(func, 'unquote-splicing: not a list');
+      emitFailParts(func, ['unquote-splicing: not a list: ', { value: list }]);
       emitFailureCheck(func);
       func.closeLabel();
       func.op(OP.end);
@@ -3203,48 +3292,56 @@ function emitSubstring(func, args) {
   emitExpr(func, at(args, 1));
   const start = func.temp();
   func.set(start);
-  emitIndexCheck(func, start, 'substring: bad range');
   /** @type {number} */
   let end = -1;
   if (args.length === 3) {
     emitExpr(func, at(args, 2));
     end = func.temp();
     func.set(end);
-    emitIndexCheck(func, end, 'substring: bad range');
   }
-  // The range, as two counts of characters.
-  const from = func.temp(I32);
+  // The end the evaluator uses: the one given, or the whole string.
+  const finish = func.temp();
+  if (args.length === 3) {
+    func.get(end);
+  } else {
+    func.get(text);
+    untagPointer(func);
+    func.call(helperIndex('stringLength'));
+    func.op(OP.f64_convert_i32_u);
+  }
+  func.set(finish);
+  // A count that is not a whole number from zero, a start past the end, or an
+  // end past the string, is a bad range.
+  emitIndexFlag(func, start);
+  emitIndexFlag(func, finish);
+  func.op(OP.i32_or);
   func.get(start);
-  func.op(OP.i32_trunc_f64_s);
-  func.set(from);
-  const length = func.temp(I32);
+  func.get(finish);
+  func.op(OP.f64_gt);
+  func.op(OP.i32_or);
+  func.get(finish);
   func.get(text);
   untagPointer(func);
   func.call(helperIndex('stringLength'));
-  func.set(length);
-  const to = func.temp(I32);
-  if (args.length === 3) {
-    func.get(end);
-    func.op(OP.i32_trunc_f64_s);
-  } else {
-    func.get(length);
-  }
-  func.set(to);
-  // A start past the end, or an end past the string, is a bad range.
-  func.get(from);
-  func.get(to);
-  func.op(OP.i32_gt_u);
-  func.get(to);
-  func.get(length);
-  func.op(OP.i32_gt_u);
+  func.op(OP.f64_convert_i32_u);
+  func.op(OP.f64_gt);
   func.op(OP.i32_or);
   func.op(OP.if);
   func.code.push(EMPTY_BLOCK);
   func.openLabel();
-  emitFail(func, 'substring: bad range');
+  emitFailParts(func, ['substring: bad range ', { value: start }, '..', { value: finish }]);
   emitFailureCheck(func);
   func.closeLabel();
   func.op(OP.end);
+  // The two counts, safe to truncate now that both are whole numbers.
+  const from = func.temp(I32);
+  func.get(start);
+  func.op(OP.i32_trunc_f64_s);
+  func.set(from);
+  const to = func.temp(I32);
+  func.get(finish);
+  func.op(OP.i32_trunc_f64_s);
+  func.set(to);
   func.get(text);
   untagPointer(func);
   func.get(from);
@@ -3376,7 +3473,7 @@ function emitIntegerToChar(func, args) {
   func.op(OP.if);
   func.code.push(EMPTY_BLOCK);
   func.openLabel();
-  emitFail(func, 'integer->char: not a character code');
+  emitFailParts(func, ['integer->char: not a character code: ', { value }]);
   emitFailureCheck(func);
   func.closeLabel();
   func.op(OP.end);
@@ -3404,7 +3501,7 @@ function emitStringRef(func, args) {
   emitExpr(func, at(args, 1));
   const index = func.temp();
   func.set(index);
-  emitIndexCheck(func, index, 'string-ref: index out of range');
+  emitIndexCheck(func, index, 'string-ref');
   func.get(index);
   func.op(OP.i32_trunc_f64_s);
   const position = func.temp(I32);
@@ -3417,7 +3514,7 @@ function emitStringRef(func, args) {
   func.op(OP.if);
   func.code.push(EMPTY_BLOCK);
   func.openLabel();
-  emitFail(func, 'string-ref: index out of range');
+  emitFailParts(func, ['string-ref: index ', { value: index }, ' out of range']);
   emitFailureCheck(func);
   func.closeLabel();
   func.op(OP.end);
@@ -3714,7 +3811,7 @@ function emitListRef(func, args) {
   emitExpr(func, at(args, 1));
   const index = func.temp();
   func.set(index);
-  emitIndexCheck(func, index, 'list-ref: index out of range');
+  emitIndexCheck(func, index, 'list-ref');
   func.get(index);
   func.op(OP.i32_trunc_f64_s);
   func.call(helperIndex('listRef'));
@@ -4266,13 +4363,13 @@ export function compileProgram(source) {
     statements.push(form);
   }
 
-  // The scratch area is the first twenty-four bytes, then a value's eight-byte
-  // slot each, then the literals, so no address depends on the strings a program
-  // mentions.
-  poolBytes.push(new Uint8Array(SCRATCH_BYTES + 8 * values.length));
-  poolSize = SCRATCH_BYTES + 8 * values.length;
+  // The scratch area is the first bytes, then where a failure message's value is
+  // formatted, then a value's eight-byte slot each, then the literals, so no
+  // address depends on the strings a program mentions.
+  poolBytes.push(new Uint8Array(SLOT_BASE + 8 * values.length));
+  poolSize = SLOT_BASE + 8 * values.length;
   values.forEach((name, index) =>
-    definitions.set(name, { index: 0, arity: 0, slot: SCRATCH_BYTES + index * 8 }),
+    definitions.set(name, { index: 0, arity: 0, slot: SLOT_BASE + index * 8 }),
   );
 
   // The helpers come after the program's functions, `run`, `run_bits` and

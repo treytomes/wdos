@@ -240,7 +240,7 @@ that runs anywhere: `rustc --test kernel/src/memory.rs` runs its unit tests. No 
 job does, because the build image has no Rust toolchain, which is also why the
 compiled module is committed.
 
-## The syscall ABI, version 14
+## The syscall ABI, version 15
 
 `host.syscall(number, first, second, third, fourth)` — integers in, integers out.
 A compiled kernel imports this one function, with its fourth argument the
@@ -270,6 +270,7 @@ capacity `scan` needs and 0 everywhere else.
 | 19 | `image_apply` | `stage`, `length` | `0`, or a negative status |
 | 20 | `write_value` | `low`, `high`, `mode` | the number of bytes printed |
 | 21 | `pow` | `at` | `0` |
+| 22 | `format_value` | `low`, `high`, `mode`, `at` | the number of bytes written |
 
 - `write` reads `length` UTF-8 bytes from `address` and appends them to the
   console. The text layer folds anything outside its CP437 code page to `?` on its
@@ -279,6 +280,11 @@ capacity `scan` needs and 0 everywhere else.
   `(1 2 "three")`. Mode 0 prints the display form and mode 1 the written form,
   which quotes a string. The host reads the value out of the module's memory, so
   only a compiled program can make this call.
+- `format_value` writes a value's text at `at` in the module's memory, at most
+  256 bytes, at a character's edge when the text is longer, and answers the byte
+  count. Mode 0 writes the display form and mode 1 the written form, as
+  `write_value` prints them, so a failure message built from it reads as the
+  evaluator's does.
 - `pow` raises the `f64` at `at` to the `f64` at `at + 8` and stops the answer
   at `at + 16`, all in the module's memory. WASM has no power instruction and a
   routine in the module would round differently from the `**` the evaluator
@@ -628,10 +634,12 @@ procedure the body calls returns from that procedure with the flag set, and the
 caller's check after the call catches it, so a guard catches a failure however
 deep it happened. The variable is the message string, not an error object, and
 `error-object-message` is the identity, so a clause reads the text the
-evaluator's object carries. `(error text)` takes one argument, where the
-evaluator joins any number with spaces; a `car` of something that is not a list
-says `car: not a list` where the evaluator adds the value; and a `list-ref` out
-of range says `list-ref: index out of range` where the evaluator adds the index.
+evaluator's object carries. The module has no printer, so it asks the host for a
+value's text (`format_value`) and joins that with the fixed words: a `car` of
+something that is not a list says `car: not a list: 5` and a `list-ref` out of
+range says `list-ref: index 4 out of range`, as the evaluator words them.
+`(error text)` takes one argument, where the evaluator joins any number with
+spaces.
 
 A failure with no guard returns the empty list from the function that saw it,
 and from `run` when no caller catches it, so the program stops there and answers
@@ -643,7 +651,7 @@ cell by cell, `(unquote x)` is `x` at the first level, and `(unquote-splicing x)
 splices the list `x` answers. A symbol in the template is a value the compiler
 has no form for, and a nested `quasiquote` would need one too, so both are
 refused by name. A splice that is not a list fails with
-`unquote-splicing: not a list`, where the evaluator adds the value.
+`unquote-splicing: not a list: 5`, as the evaluator words it.
 
 A character is its code point in a NaN payload of its own, so `#\a` is a value
 like any other: `char?` tests the tag, `char=?` compares two of them,
