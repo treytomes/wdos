@@ -102,7 +102,9 @@
  *   are values the same way, so `(map echo (list 1 2))` prints both and answers
  *   `(#t #t)`, and an `error` value joins its arguments' display text with a
  *   space, as the evaluator's join does, so `(apply error (list "a" 2))` reports
- *   `a 2`. A call through a value carries any number of arguments: they travel in
+ *   `a 2`, and a call to `error` joins its operands the same way, so `(error "x"
+ *   2)` reports `x 2`; a call with no operand is refused. A call through a value
+ *   carries any number of arguments: they travel in
  *   a vector the call fills, a function reads the ones it takes, and a primitive that takes
  *   any count folds them one at a time, so `(lambda (a b c d e) …)` is a value and
  *   `(apply + (list 1 2 3 4 5))` is 15. A primitive the table does not name is
@@ -6917,22 +6919,28 @@ function emitNewline(func, args) {
 }
 
 /**
- * `(error text)`: a failure whose message is the argument, which the nearest
- * guard catches. The evaluator joins any number of arguments with spaces; the
- * compiler takes one, so the message is a value the module already has.
+ * `(error a b ...)`: a failure whose message is the display text of each
+ * argument with a space between two, which the nearest guard catches, as the
+ * evaluator joins them, so `(error "x" 2)` reports `x 2`. The operands are
+ * read left to right first, then their text joins, so an operand that prints
+ * does so before the message is built.
  *
  * @param {Func} func the body being built
  * @param {LispValue[]} args the operands
  * @returns {void}
  */
 function emitError(func, args) {
-  if (args.length !== 1) throw new LispError('compile: error: expected one argument');
-  emitExpr(func, at(args, 0));
-  func.op(OP.global_set);
-  func.code.push(FAILURE_VALUE_GLOBAL);
-  func.i32(1);
-  func.op(OP.global_set);
-  func.code.push(FAILURE_GLOBAL);
+  if (args.length === 0) {
+    throw new LispError('compile: error: expected 1..n arguments, got 0');
+  }
+  const operands = emitArgTemps(func, args);
+  /** @type {FailPart[]} */
+  const parts = [];
+  for (const [index, operand] of operands.entries()) {
+    if (index > 0) parts.push(' ');
+    parts.push({ value: operand, mode: 0 });
+  }
+  emitFailParts(func, parts);
   emitFailureCheck(func);
   func.bits(EMPTY_BITS);
 }

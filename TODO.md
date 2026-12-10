@@ -599,12 +599,13 @@ change.
       are read left to right, as the evaluator reads them. A failure message
       carries the value the evaluator names, through ABI 15's `format_value`
       (`22`), which writes a value's text into the module's memory, so the pace
-      compares the message text itself. It compares 1647 programs with the
+      compares the message text itself. It compares 1677 programs with the
       evaluator, output included, checks 53 refusals and holds each of the 81
       primitives a value may name, at every count from none to six, against the
       smallest and largest count the evaluator declares. The output primitives
       are values too, and an `error` value joins its arguments' text with a
-      space, as the evaluator joins them.
+      space, as the evaluator joins them; a call to `error` joins its operands
+      the same way.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
       (`17`), which instantiates one against the same host, calls it and prints

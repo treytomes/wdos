@@ -1457,6 +1457,45 @@ for (const source of [
   await agree(source);
 }
 
+group('lisp compile / error joins its arguments');
+
+// A call to `error` builds one message from its operands: the display text of
+// each, with a space between two, as the evaluator joins them.
+for (const source of [
+  '(guard (e (#t (error-object-message e))) (error 1 2))',
+  '(guard (e (#t (error-object-message e))) (error "a" "b"))',
+  '(guard (e (#t (error-object-message e))) (error "x"))',
+  '(guard (e (#t (error-object-message e))) (error 1))',
+  '(guard (e (#t (error-object-message e))) (error 1 2 3 4 5))',
+  '(guard (e (#t (error-object-message e))) (error (list 1 2) "z"))',
+  '(guard (e (#t (error-object-message e))) (error #\\a #t))',
+  '(guard (e (#t (error-object-message e))) (error 1.5 -2))',
+  '(guard (e (#t (error-object-message e))) (error (quote sym)))',
+  '(guard (e (#t (error-object-message e))) (error "" "b"))',
+  '(guard (e (#t (error-object-message e))) (error (if #f 1) 2))',
+  '(define (boom a b) (error a b)) (guard (e (#t (error-object-message e))) (boom "n" 3))',
+  '(let loop ((i 0)) (if (< i 3) (loop (+ i 1)) (guard (e (#t (error-object-message e))) (error i "done"))))',
+  '(guard (e (#t (error-object-message e))) (error (string-append "a" "b") "c"))',
+  '(guard (e (#t (error-object-message e))) (begin (display 1) (error "boom" 2)))',
+  '(guard (e (#t (error-object-message e))) (for-each (lambda (x) (if (= x 2) (error "stop" x) (display x))) (list 1 2 3)))',
+  '(guard (e (#t (error-object-message e))) (error (number->string 42)))',
+  '(guard (e (#t (error-object-message e))) (error (quote (1 (2 3)))))',
+  '(guard (e (#t (error-object-message e))) (error #t #f))',
+  '(guard (e (#t (error-object-message e))) (error 0))',
+  '(guard (e (#t (error-object-message e))) (error (string-upcase "abc") 9))',
+  '(guard (e (#t (error-object-message e))) (guard (f (#t (error "again"))) (error "deep" 1)))',
+  '(guard (e (#t (error-object-message e))) (error (reverse (list 1 2))))',
+  '(define (f) (error "a" (g))) (define (g) 2) (guard (e (#t (error-object-message e))) (f))',
+  '(guard (e (#t (error-object-message e))) (error (car (list "x")) "y"))',
+  '(guard (e (#t (error-object-message e))) (error (char->integer #\\a)))',
+  '(guard (e (#t (error-object-message e))) (error (string-ref "hey" 1) "i"))',
+  '(guard (e (#t (error-object-message e))) (error (quote ())))',
+  '(guard (e (#t (error-object-message e))) (error (cdr (list 1 2)) 3))',
+  '(define (shout x) (error x "!")) (guard (e (#t (error-object-message e))) (map shout (list 1)))',
+]) {
+  await agree(source);
+}
+
 group('lisp compile / refusals');
 
 /** A program the compiler must refuse, and the words it must refuse it with. */
@@ -1469,7 +1508,7 @@ const REFUSALS = [
   { source: '(guard e 1)', expected: 'guard: expected (guard (var clauses...) body...)' },
   { source: '(guard (5 (#t 1)) 2)', expected: 'guard: expected a variable' },
   { source: '(guard (e ()) 2)', expected: 'guard: bad clause' },
-  { source: '(error 1 2)', expected: 'error: expected one argument' },
+  { source: '(error)', expected: 'error: expected 1..n arguments, got 0' },
   { source: '(error-object-message)', expected: 'error-object-message: expected one argument' },
   { source: '(expt 2)', expected: 'expected two arguments' },
   { source: '(expt 1 2 3)', expected: 'expected two arguments' },

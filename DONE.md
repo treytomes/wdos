@@ -827,8 +827,8 @@ earlier definition names its own function. A primitive is a
 value too: `display`, `echo`, `write`, `newline` and `error` are as holdable as
 `car`, so `(map echo (list 1 2))` prints both and `(apply error (list "a" 2))`
 reports `a 2`, the display text of each argument joined by a space as the
-evaluator joins it. It
-compares 1647 programs with the evaluator, output included, and checks 53
+evaluator joins it, and a call to `error` joins its operands the same way. It
+compares 1677 programs with the evaluator, output included, and checks 53
 refusals. A printed procedure reads as the evaluator prints it, `#<procedure
 sq>` or `#<primitive car>`, because the host reads the block its value names.
 

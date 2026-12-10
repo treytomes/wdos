@@ -750,8 +750,9 @@ value's text (`format_value`) and joins that with the fixed words: a `car` of
 something that is not a list says `car: not a list: 5`, a `list-ref` of one says
 `list-ref: not a list: 5`, an index that is not a number says `list-ref: not a
 number: "a"`, and one out of range says `list-ref: index 4 out of range`, as
-the evaluator words them. `(error text)` takes one argument, where the evaluator
-joins any number with spaces.
+the evaluator words them. A call to `error` reads its operands left to right,
+then joins their display text with a space between two, so `(error "x" 2)`
+reports `x 2` as the evaluator does; a call with no operand is refused.
 
 A failure with no guard returns the empty list from the function that saw it,
 and from `run` when no caller catches it, so the program stops there and answers
