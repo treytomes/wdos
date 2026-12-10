@@ -621,11 +621,11 @@ restore from `/home`.
 A form the compiler cannot take is refused with its own name rather than
 miscompiled: `quote` of a symbol, closures that are not a top-level definition,
 `define` inside a body, `set!` of a top-level procedure and a symbol in a
-template. Compiled arithmetic has no type checks either: a program that adds a
-boolean gets a NaN where the evaluator raises `+: not a number`, which no
-well-typed program sees. The list and string primitives that name a value in
-their failure do check what they take, as the evaluator does. Both refusals and
-silences are in [TODO.md](TODO.md), which keeps what is left of the port.
+template. The list, string and numeric primitives check what they take, as the
+evaluator does, and name the value they cannot use: `(+ 1 #t)` reads
+`+: not a number: #t`, as `abs`, `min`, `sqrt`, `expt`, `quotient`, `remainder`,
+`modulo` and the five comparisons word their own. Both refusals and silences are
+in [TODO.md](TODO.md), which keeps what is left of the port.
 
 `guard` catches a failure without an exception table. `car` and `cdr` check the
 pair tag, `list-ref` checks that the list still has a cell at the index, and

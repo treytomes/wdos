@@ -556,11 +556,13 @@ change.
       bad range, and `integer->char` rejects a fraction as the evaluator does. A
       value of the wrong type is named first, as the evaluator names it:
       `list-ref: not a list: 5`, `list-ref: not a number: "a"`,
-      `string-length: not a string: 5`. A failure message carries the value the
-      evaluator names, through ABI 15's `format_value` (`22`), which writes a
-      value's text into the module's memory, so the pace compares the message
-      text itself. It compares 486 programs with the evaluator, output included,
-      and checks 55 refusals.
+      `string-length: not a string: 5`, `(length 5)` is `length: not a list: 5`,
+      `(cons 1 5)` is `cons: not a list: 5` and `(+ 1 #t)` is
+      `+: not a number: #t`, as the evaluator words them. A failure message
+      carries the value the evaluator names, through ABI 15's `format_value`
+      (`22`), which writes a value's text into the module's memory, so the pace
+      compares the message text itself. It compares 511 programs with the
+      evaluator, output included, and checks 55 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`
       (`17`), which instantiates one against the same host, calls it and prints

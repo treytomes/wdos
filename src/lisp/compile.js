@@ -2989,22 +2989,41 @@ const SPECIALS = new Map([
 /* ------------------------------------------------------------ primitives */
 
 /**
+ * Evaluate each form into a local, in order.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {number[]} the locals, in argument order
+ */
+function emitArgTemps(func, args) {
+  /** @type {number[]} */
+  const temps = [];
+  for (const arg of args) {
+    emitExpr(func, arg);
+    const temp = func.temp();
+    func.set(temp);
+    temps.push(temp);
+  }
+  return temps;
+}
+
+/**
  * Emit a fold over the arguments with one binary operator, and the identity for
- * no argument. One argument is the argument itself.
+ * no argument. One argument is the argument itself. Every argument is a number,
+ * as the evaluator checks them.
  *
  * @param {number} opcode the `f64` operator
  * @param {number} identity the value no arguments produce
+ * @param {string} who the primitive's name, for the message
  * @returns {Emitter} the emitter
  */
-function fold(opcode, identity) {
+function fold(opcode, identity, who) {
   return (func, args) => {
-    if (args.length === 0) {
-      func.number(identity);
-      return;
-    }
+    const temps = emitArgTemps(func, args);
+    for (const temp of temps) emitNumberCheck(func, temp, who);
     func.number(identity);
-    for (const arg of args) {
-      emitExpr(func, arg);
+    for (const temp of temps) {
+      func.get(temp);
       func.op(opcode);
     }
   };
@@ -3019,13 +3038,17 @@ function fold(opcode, identity) {
  */
 function emitMinus(func, args) {
   if (args.length === 0) throw new LispError('compile: -: expected at least one argument');
-  emitExpr(func, at(args, 0));
-  if (args.length === 1) {
+  const temps = emitArgTemps(func, args);
+  for (const temp of temps) emitNumberCheck(func, temp, '-');
+  const first = temps[0];
+  if (first === undefined) throw new LispError('compile: -: expected at least one argument');
+  func.get(first);
+  if (temps.length === 1) {
     func.op(OP.f64_neg);
     return;
   }
-  for (const arg of args.slice(1)) {
-    emitExpr(func, arg);
+  for (const temp of temps.slice(1)) {
+    func.get(temp);
     func.op(OP.f64_sub);
   }
 }
@@ -3039,15 +3062,19 @@ function emitMinus(func, args) {
  */
 function emitSlash(func, args) {
   if (args.length === 0) throw new LispError('compile: /: expected at least one argument');
-  if (args.length === 1) {
+  const temps = emitArgTemps(func, args);
+  for (const temp of temps) emitNumberCheck(func, temp, '/');
+  const first = temps[0];
+  if (first === undefined) throw new LispError('compile: /: expected at least one argument');
+  if (temps.length === 1) {
     func.number(1);
-    emitExpr(func, at(args, 0));
+    func.get(first);
     func.op(OP.f64_div);
     return;
   }
-  emitExpr(func, at(args, 0));
-  for (const arg of args.slice(1)) {
-    emitExpr(func, arg);
+  func.get(first);
+  for (const temp of temps.slice(1)) {
+    func.get(temp);
     func.op(OP.f64_div);
   }
 }
@@ -3057,11 +3084,15 @@ function emitSlash(func, args) {
  *
  * @param {Func} func the body being built
  * @param {LispValue[]} args the operands
+ * @param {string} who the primitive's name, for the message
  * @returns {void}
  */
-function emitTruncatedQuotient(func, args) {
-  emitExpr(func, at(args, 0));
-  emitExpr(func, at(args, 1));
+function emitTruncatedQuotient(func, args, who) {
+  const temps = emitArgTemps(func, args);
+  // The divisor first, as the evaluator numbers them.
+  for (const temp of [...temps].reverse()) emitNumberCheck(func, temp, who);
+  func.get(temps[0] ?? 0);
+  func.get(temps[1] ?? 0);
   func.op(OP.f64_div);
   func.op(OP.f64_trunc);
 }
@@ -3070,32 +3101,49 @@ function emitTruncatedQuotient(func, args) {
  * A two-argument primitive with a fixed body, over `f64` locals.
  *
  * @param {(func: Func, a: number, b: number) => void} body the code, given the two locals
+ * @param {string} [who] the primitive's name, for the message
  * @returns {Emitter} the emitter
  */
-function pair(body) {
+function pair(body, who) {
   return (func, args) => {
     if (args.length !== 2) throw new LispError('compile: expected two arguments');
-    emitExpr(func, at(args, 0));
-    const a = func.temp();
-    func.set(a);
-    emitExpr(func, at(args, 1));
-    const b = func.temp();
-    func.set(b);
+    const [a = 0, b = 0] = emitArgTemps(func, args);
+    if (who !== undefined) {
+      emitNumberCheck(func, a, who);
+      emitNumberCheck(func, b, who);
+    }
     body(func, a, b);
+  };
+}
+
+/**
+ * A one-argument numeric primitive: the argument, checked as a number, then the
+ * body.
+ *
+ * @param {(func: Func, arg: number) => void} body the code, given the local
+ * @param {string} who the primitive's name, for the message
+ * @returns {Emitter} the emitter
+ */
+function unary(body, who) {
+  return (func, args) => {
+    if (args.length !== 1) throw new LispError('compile: expected one argument');
+    const [arg = 0] = emitArgTemps(func, args);
+    emitNumberCheck(func, arg, who);
+    body(func, arg);
   };
 }
 
 /** What each numeric primitive compiles to. */
 const PRIMITIVES = new Map([
-  ['+', fold(OP.f64_add, 0)],
-  ['*', fold(OP.f64_mul, 1)],
+  ['+', fold(OP.f64_add, 0, '+')],
+  ['*', fold(OP.f64_mul, 1, '*')],
   ['-', emitMinus],
   ['/', emitSlash],
   [
     'quotient',
     (/** @type {Func} */ func, /** @type {LispValue[]} */ args) => {
       if (args.length !== 2) throw new LispError('compile: quotient: expected two arguments');
-      emitTruncatedQuotient(func, args);
+      emitTruncatedQuotient(func, args, 'quotient');
     },
   ],
   [
@@ -3109,7 +3157,7 @@ const PRIMITIVES = new Map([
       func.op(OP.f64_trunc);
       func.op(OP.f64_mul);
       func.op(OP.f64_sub);
-    }),
+    }, 'remainder'),
   ],
   [
     'modulo',
@@ -3135,24 +3183,18 @@ const PRIMITIVES = new Map([
       func.op(OP.f64_trunc);
       func.op(OP.f64_mul);
       func.op(OP.f64_sub);
-    }),
+    }, 'modulo'),
   ],
-  [
-    'abs',
-    (/** @type {Func} */ func, /** @type {LispValue[]} */ args) => {
-      emitExpr(func, at(args, 0));
-      func.op(OP.f64_abs);
-    },
-  ],
-  ['min', fold(OP.f64_min, Number.POSITIVE_INFINITY)],
-  ['max', fold(OP.f64_max, Number.NEGATIVE_INFINITY)],
-  [
-    'sqrt',
-    (/** @type {Func} */ func, /** @type {LispValue[]} */ args) => {
-      emitExpr(func, at(args, 0));
-      func.op(OP.f64_sqrt);
-    },
-  ],
+  ['abs', unary((func, arg) => {
+    func.get(arg);
+    func.op(OP.f64_abs);
+  }, 'abs')],
+  ['min', fold(OP.f64_min, Number.POSITIVE_INFINITY, 'min')],
+  ['max', fold(OP.f64_max, Number.NEGATIVE_INFINITY, 'max')],
+  ['sqrt', unary((func, arg) => {
+    func.get(arg);
+    func.op(OP.f64_sqrt);
+  }, 'sqrt')],
   [
     'expt',
     // WASM has no power instruction, and a routine in the module would round
@@ -3177,37 +3219,28 @@ const PRIMITIVES = new Map([
       func.i32(EXPT_SCRATCH + 16);
       func.op(OP.f64_load);
       func.code.push(0, 0);
-    }),
+    }, 'expt'),
   ],
-  [
-    'floor',
-    (/** @type {Func} */ func, /** @type {LispValue[]} */ args) => {
-      emitExpr(func, at(args, 0));
-      func.op(OP.f64_floor);
-    },
-  ],
-  [
-    'ceiling',
-    (/** @type {Func} */ func, /** @type {LispValue[]} */ args) => {
-      emitExpr(func, at(args, 0));
-      func.op(OP.f64_ceil);
-    },
-  ],
-  [
-    'round',
-    (/** @type {Func} */ func, /** @type {LispValue[]} */ args) => {
-      // Math.round: half up, so floor(x + 0.5) rather than WASM's half-even.
-      emitExpr(func, at(args, 0));
-      func.number(0.5);
-      func.op(OP.f64_add);
-      func.op(OP.f64_floor);
-    },
-  ],
+  ['floor', unary((func, arg) => {
+    func.get(arg);
+    func.op(OP.f64_floor);
+  }, 'floor')],
+  ['ceiling', unary((func, arg) => {
+    func.get(arg);
+    func.op(OP.f64_ceil);
+  }, 'ceiling')],
+  ['round', unary((func, arg) => {
+    // Math.round: half up, so floor(x + 0.5) rather than WASM's half-even.
+    func.get(arg);
+    func.number(0.5);
+    func.op(OP.f64_add);
+    func.op(OP.f64_floor);
+  }, 'round')],
   ['zero?', test((func, arg) => {
     func.get(arg);
     func.number(0);
     func.op(OP.f64_eq);
-  })],
+  }, 'zero?')],
   ['even?', test((func, arg) => {
     // arg - 2 * trunc(arg / 2) is zero
     func.get(arg);
@@ -3220,7 +3253,7 @@ const PRIMITIVES = new Map([
     func.op(OP.f64_sub);
     func.number(0);
     func.op(OP.f64_eq);
-  })],
+  }, 'even?')],
   ['odd?', test((func, arg) => {
     func.get(arg);
     func.number(2);
@@ -3233,7 +3266,7 @@ const PRIMITIVES = new Map([
     func.op(OP.f64_abs);
     func.number(1);
     func.op(OP.f64_eq);
-  })],
+  }, 'odd?')],
   ['not', test((func, arg) => {
     func.get(arg);
     emitTruth(func);
@@ -3252,19 +3285,20 @@ const PRIMITIVES = new Map([
 ]);
 
 /**
- * A predicate: one argument, a flag, and a boolean as its value.
+ * A predicate: one argument, a flag, and a boolean as its value. When `who` is
+ * given, the argument is a number first, as the evaluator checks it.
  *
  * @param {(func: Func, arg: number) => void} body the code that leaves a flag
+ * @param {string} [who] the primitive's name, for the message
  * @returns {Emitter} the emitter
  */
-function test(body) {
+function test(body, who) {
   return (func, args) => {
     if (args.length !== 1) throw new LispError('compile: expected one argument');
+    const [arg = 0] = emitArgTemps(func, args);
+    if (who !== undefined) emitNumberCheck(func, arg, who);
     func.bits(TRUE_BITS);
     func.bits(FALSE_BITS);
-    emitExpr(func, at(args, 0));
-    const arg = func.temp();
-    func.set(arg);
     body(func, arg);
     func.op(OP.select);
   };
@@ -3272,21 +3306,25 @@ function test(body) {
 
 /**
  * A comparison over every neighbouring pair, true when there are no pairs.
+ * Every argument is a number, as the evaluator checks them.
  *
  * @param {number} opcode the `f64` comparison
+ * @param {string} who the primitive's name, for the message
  * @returns {Emitter} the emitter
  */
-function comparison(opcode) {
+function comparison(opcode, who) {
   return (func, args) => {
-    if (args.length < 2) {
+    const temps = emitArgTemps(func, args);
+    for (const temp of temps) emitNumberCheck(func, temp, who);
+    if (temps.length < 2) {
       func.bits(TRUE_BITS);
       return;
     }
     func.bits(TRUE_BITS);
     func.bits(FALSE_BITS);
-    for (let index = 1; index < args.length; index += 1) {
-      emitExpr(func, at(args, index - 1));
-      emitExpr(func, at(args, index));
+    for (let index = 1; index < temps.length; index += 1) {
+      func.get(temps[index - 1] ?? 0);
+      func.get(temps[index] ?? 0);
       func.op(opcode);
       if (index > 1) func.op(OP.i32_and);
     }
@@ -3294,11 +3332,11 @@ function comparison(opcode) {
   };
 }
 
-PRIMITIVES.set('=', comparison(OP.f64_eq));
-PRIMITIVES.set('<', comparison(OP.f64_lt));
-PRIMITIVES.set('>', comparison(OP.f64_gt));
-PRIMITIVES.set('<=', comparison(OP.f64_le));
-PRIMITIVES.set('>=', comparison(OP.f64_ge));
+PRIMITIVES.set('=', comparison(OP.f64_eq, '='));
+PRIMITIVES.set('<', comparison(OP.f64_lt, '<'));
+PRIMITIVES.set('>', comparison(OP.f64_gt, '>'));
+PRIMITIVES.set('<=', comparison(OP.f64_le, '<='));
+PRIMITIVES.set('>=', comparison(OP.f64_ge, '>='));
 
 /* ------------------------------------------------------ strings and lists */
 
