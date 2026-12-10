@@ -564,11 +564,13 @@ change.
       a power that is not real is `expt: result is not a real number`. `equal?`
       walks two lists as the evaluator does, so `(equal? (list 1 2) (list 1 2))`
       is `#t` where `eq?` is `#f`; `cadr` and `caddr` fail a shorter list with
-      `cadr: list too short` or `caddr: list too short`, and `member` answers the
-      rest of a list from the first match, or `#f`. A failure message
+      `cadr: list too short` or `caddr: list too short`, `member` answers the
+      rest of a list from the first match or `#f`, `sort` is stable and takes a
+      definition, a lambda or a primitive of two arguments, and `iota` counts
+      either way with `iota: step cannot be zero` for a zero step. A failure message
       carries the value the evaluator names, through ABI 15's `format_value`
       (`22`), which writes a value's text into the module's memory, so the pace
-      compares the message text itself. It compares 564 programs with the
+      compares the message text itself. It compares 580 programs with the
       evaluator, output included, and checks 55 refusals.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns
       Lisp text in memory into a `wasm32` module in memory, and `run_module`

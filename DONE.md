@@ -774,9 +774,12 @@ number reads `expt: result is not a real number`. `equal?` walks two lists cell
 by cell, as the evaluator's `equal` does, so `(equal? (list 1 2) (list 1 2))` is
 `#t` where `(eq? (list 1 2) (list 1 2))` is `#f`; `cadr` and `caddr` answer the
 second and third item, failing a shorter list with `cadr: list too short` or
-`caddr: list too short`, and `member` answers the rest of a list from the first
-item `equal?` matches, or `#f`. The pace compares 564 programs with the
-evaluator, output included, and checks 55 refusals.
+`caddr: list too short`, `member` answers the rest of a list from the first item
+`equal?` matches or `#f`, `sort` places each item before the first item its
+procedure puts after it so ties keep their order, and `iota` counts from a
+start to an end either way, failing a zero step with `iota: step cannot be
+zero`. The pace compares 580 programs with the evaluator, output included, and
+checks 55 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

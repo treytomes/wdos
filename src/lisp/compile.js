@@ -3561,6 +3561,8 @@ PRIMITIVES.set('equal?', emitEqual);
 PRIMITIVES.set('cadr', emitCadr);
 PRIMITIVES.set('caddr', emitCaddr);
 PRIMITIVES.set('member', emitMember);
+PRIMITIVES.set('sort', emitSort);
+PRIMITIVES.set('iota', emitIota);
 
 /* ------------------------------------------------------ strings and lists */
 
@@ -4477,6 +4479,9 @@ function emitErrorMessage(func, args) {
  */
 const FOR_EACH_ITEM = 'for-each item';
 
+/** The second value a two-argument primitive sees during a sort, unshadowable. */
+const SORT_ITEM = 'sort item';
+
 /**
  * The procedure operand of `for-each`, `map` and `filter`, which all take a
  * procedure and one list.
@@ -4555,6 +4560,288 @@ function procedureFor(func, callee, item, who) {
     };
   }
   return refuse(`${who} of ${repr(callee)}`);
+}
+
+/**
+ * The procedure `sort` compares two items with, as the code that calls it with
+ * the two locals pushed. A definition of two arguments, a `lambda` of two, or a
+ * two-argument primitive are the three the compiler can call.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue} callee the procedure as written
+ * @param {number} a the local of the first item
+ * @param {number} b the local of the second item
+ * @param {string} who the form's name, for the errors
+ * @returns {(inner: Func) => void} the code that takes the two pushed items and
+ *   leaves the answer
+ * @throws {LispError} when the procedure is not one the compiler can call
+ */
+function comparatorFor(func, callee, a, b, who) {
+  if (Array.isArray(callee) && headName(callee) === 'lambda') {
+    const params = paramsOf(at(callee, 1), who);
+    if (params.length !== 2) {
+      throw new LispError(`compile: ${who}: the procedure takes ${params.length} arguments, and it must take 2`);
+    }
+    const first = params[0] ?? 'a';
+    const second = params[1] ?? 'b';
+    const body = callee.slice(2);
+    return (inner) => {
+      inner.set(b);
+      inner.set(a);
+      inner.open();
+      const scope = inner.scopes[inner.scopes.length - 1];
+      scope?.set(first, a);
+      scope?.set(second, b);
+      emitBody(inner, body);
+      inner.close();
+    };
+  }
+  if (callee instanceof LSymbol) {
+    const name = callee.name;
+    if (func.local(name) !== undefined || func.loop(name)) refuse(`${who} of the local ${name}`);
+    if (SPECIALS.has(name)) refuse(`${who} of the form ${name}`);
+    const definition = definitions.get(name);
+    if (definition) {
+      if (definition.slot !== undefined) {
+        throw new LispError(`compile: ${name} is a value, and only a procedure is called`);
+      }
+      if (definition.arity !== 2) {
+        throw new LispError(`compile: ${name} takes ${definition.arity} arguments and is used as a procedure`);
+      }
+      return (inner) => {
+        inner.set(b);
+        inner.set(a);
+        inner.get(a);
+        inner.get(b);
+        inner.call(definition.index);
+        emitFailureCheck(inner);
+      };
+    }
+    const primitive = PRIMITIVES.get(name);
+    if (!primitive) throw new LispError(`compile: unbound variable: ${name}`);
+    return (inner) => {
+      inner.set(b);
+      inner.set(a);
+      inner.open();
+      const scope = inner.scopes[inner.scopes.length - 1];
+      scope?.set(FOR_EACH_ITEM, a);
+      scope?.set(SORT_ITEM, b);
+      primitive(inner, [new LSymbol(FOR_EACH_ITEM), new LSymbol(SORT_ITEM)]);
+      inner.close();
+    };
+  }
+  return refuse(`${who} of ${repr(callee)}`);
+}
+
+/**
+ * `(iota end)`, `(iota start end)` or `(iota start end step)`: the numbers from
+ * `start` while they are below `end`, as the evaluator counts them.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitIota(func, args) {
+  if (args.length < 1 || args.length > 3) throw new LispError('compile: iota: expected one to three arguments');
+  const temps = emitArgTemps(func, args);
+  for (const temp of temps) emitNumberCheck(func, temp, 'iota');
+  const start = func.temp();
+  const end = func.temp();
+  const step = func.temp();
+  const value = func.temp();
+  const out = func.temp();
+  const count = func.temp(I32);
+  if (temps.length === 1) {
+    func.number(0);
+    func.set(start);
+    func.get(temps[0] ?? 0);
+    func.set(end);
+  } else {
+    func.get(temps[0] ?? 0);
+    func.set(start);
+    func.get(temps[1] ?? 0);
+    func.set(end);
+  }
+  if (temps.length === 3) {
+    func.get(temps[2] ?? 0);
+    func.set(step);
+  } else {
+    func.number(1);
+    func.set(step);
+  }
+  func.get(step);
+  func.number(0);
+  func.op(OP.f64_eq);
+  emitFailWhen(func, ['iota: step cannot be zero']);
+
+  func.get(start);
+  func.set(value);
+  emitNewEmpty(func);
+  func.set(out);
+  func.i32(0);
+  func.set(count);
+
+  const exit = func.openLabel();
+  func.op(OP.block);
+  func.code.push(EMPTY_BLOCK);
+  const again = func.openLabel();
+  func.op(OP.loop);
+  func.code.push(EMPTY_BLOCK);
+  const stop = () => func.code.push(OP.br_if, ...uleb(func.labels.length - 1 - exit));
+  // A step above zero counts up and one below it counts down: the two tests,
+  // then the step, which `select` reads last.
+  func.get(value);
+  func.get(end);
+  func.op(OP.f64_lt);
+  func.get(value);
+  func.get(end);
+  func.op(OP.f64_gt);
+  func.get(step);
+  func.number(0);
+  func.op(OP.f64_gt);
+  func.op(OP.select);
+  func.op(OP.i32_eqz);
+  stop();
+  func.get(count);
+  func.i32(1_000_000);
+  func.op(OP.i32_ge_u);
+  emitFailWhen(func, ['iota: too many items']);
+  func.get(value);
+  func.get(out);
+  func.call(helperIndex('consNew'));
+  tagPointer(func, CONS_TAG);
+  func.set(out);
+  func.get(count);
+  func.i32(1);
+  func.op(OP.i32_add);
+  func.set(count);
+  func.get(value);
+  func.get(step);
+  func.op(OP.f64_add);
+  func.set(value);
+  func.branch(again);
+  func.closeLabel();
+  func.op(OP.end);
+  func.closeLabel();
+  func.op(OP.end);
+  // The cells were built last first, so one reverse puts them in order.
+  func.get(out);
+  func.call(helperIndex('listReverse'));
+}
+
+/**
+ * Walk a proper list, leaving each item in `item` and running `step` once for it.
+ *
+ * The walk follows the cons cells in the module's memory, so one item costs no
+ * stack. A caller that names `who` checks the list first, as the evaluator does;
+ * a walk of a splice has no name and keeps its own check.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitSort(func, args) {
+  if (args.length !== 2) throw new LispError('compile: sort: expected two arguments');
+  const callee = at(args, 1);
+  emitExpr(func, at(args, 0));
+  const source = func.temp();
+  func.set(source);
+  emitListCheck(func, source, 'sort');
+  const item = func.temp();
+  const cell = func.temp();
+  const prefix = func.temp();
+  const tail = func.temp();
+  const out = func.temp();
+  const argA = func.temp();
+  const argB = func.temp();
+  emitNewEmpty(func);
+  func.set(out);
+  const compare = comparatorFor(func, callee, argA, argB, 'sort');
+  emitListWalkLocal(func, source, item, () => {
+    // The cells of the sorted list that come before this item are copied onto
+    // `prefix`, in reverse, so the new list can carry the item after them.
+    func.get(out);
+    func.set(cell);
+    emitNewEmpty(func);
+    func.set(prefix);
+    const exit = func.openLabel();
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    const again = func.openLabel();
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    const stop = () => func.code.push(OP.br_if, ...uleb(func.labels.length - 1 - exit));
+    func.get(cell);
+    emitIsEmpty(func);
+    stop();
+    func.get(item);
+    func.set(argA);
+    func.get(cell);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.set(argB);
+    func.get(argA);
+    func.get(argB);
+    compare(func);
+    emitTruth(func);
+    stop();
+    func.get(cell);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.get(prefix);
+    func.call(helperIndex('consNew'));
+    tagPointer(func, CONS_TAG);
+    func.set(prefix);
+    func.get(cell);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 8);
+    func.set(cell);
+    func.branch(again);
+    func.closeLabel();
+    func.op(OP.end);
+    func.closeLabel();
+    func.op(OP.end);
+    // The item goes before the cells it stops at, and the prefix back in order.
+    func.get(item);
+    func.get(cell);
+    func.call(helperIndex('consNew'));
+    tagPointer(func, CONS_TAG);
+    func.set(tail);
+    const exitPrefix = func.openLabel();
+    func.op(OP.block);
+    func.code.push(EMPTY_BLOCK);
+    const againPrefix = func.openLabel();
+    func.op(OP.loop);
+    func.code.push(EMPTY_BLOCK);
+    const stopPrefix = () => func.code.push(OP.br_if, ...uleb(func.labels.length - 1 - exitPrefix));
+    func.get(prefix);
+    emitIsEmpty(func);
+    stopPrefix();
+    func.get(prefix);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.get(tail);
+    func.call(helperIndex('consNew'));
+    tagPointer(func, CONS_TAG);
+    func.set(tail);
+    func.get(prefix);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 8);
+    func.set(prefix);
+    func.branch(againPrefix);
+    func.closeLabel();
+    func.op(OP.end);
+    func.closeLabel();
+    func.op(OP.end);
+    func.get(tail);
+    func.set(out);
+  });
+  func.get(out);
 }
 
 /**
