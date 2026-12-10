@@ -624,8 +624,11 @@ miscompiled: `quote` of a symbol, closures that are not a top-level definition,
 template. The list, string and numeric primitives check what they take, as the
 evaluator does, and name the value they cannot use: `(+ 1 #t)` reads
 `+: not a number: #t`, as `abs`, `min`, `sqrt`, `expt`, `quotient`, `remainder`,
-`modulo` and the five comparisons word their own. Both refusals and silences are
-in [TODO.md](TODO.md), which keeps what is left of the port.
+`modulo` and the five comparisons word their own. A divisor of zero fails as
+well: `(/ 1 0)` reads `division by zero` and `(quotient 1 0)` reads
+`quotient: division by zero`, checked after its type and before the dividend's,
+as the evaluator orders them. Both refusals and silences are in [TODO.md](TODO.md),
+which keeps what is left of the port.
 
 `guard` catches a failure without an exception table. `car` and `cdr` check the
 pair tag, `list-ref` checks that the list still has a cell at the index, and

@@ -2065,6 +2065,22 @@ function emitNumberCheck(func, local, who) {
 }
 
 /**
+ * Fail when the value in `local` is zero, with the message the evaluator gives
+ * for a divisor of zero.
+ *
+ * @param {Func} func the body being built
+ * @param {number} local the local holding the divisor, an `f64`
+ * @param {string} message the whole message, as the evaluator words it
+ * @returns {void}
+ */
+function emitZeroCheck(func, local, message) {
+  func.get(local);
+  func.number(0);
+  func.op(OP.f64_eq);
+  emitFailWhen(func, [message]);
+}
+
+/**
  * Fail when the value in `local` does not carry the string tag, as the
  * evaluator's string check words it.
  *
@@ -3066,6 +3082,10 @@ function emitSlash(func, args) {
   for (const temp of temps) emitNumberCheck(func, temp, '/');
   const first = temps[0];
   if (first === undefined) throw new LispError('compile: /: expected at least one argument');
+  // The reciprocand of one argument is a divisor too, and its message has no
+  // name in front, as the evaluator words it.
+  const divisors = temps.length === 1 ? [first] : temps.slice(1);
+  for (const divisor of divisors) emitZeroCheck(func, divisor, 'division by zero');
   if (temps.length === 1) {
     func.number(1);
     func.get(first);
@@ -3088,13 +3108,36 @@ function emitSlash(func, args) {
  * @returns {void}
  */
 function emitTruncatedQuotient(func, args, who) {
-  const temps = emitArgTemps(func, args);
-  // The divisor first, as the evaluator numbers them.
-  for (const temp of [...temps].reverse()) emitNumberCheck(func, temp, who);
-  func.get(temps[0] ?? 0);
-  func.get(temps[1] ?? 0);
+  const [a = 0, b = 0] = emitArgTemps(func, args);
+  // The divisor first, as the evaluator checks it: its type, then its zero,
+  // before the dividend's type.
+  emitNumberCheck(func, b, who);
+  emitZeroCheck(func, b, `${who}: division by zero`);
+  emitNumberCheck(func, a, who);
+  func.get(a);
+  func.get(b);
   func.op(OP.f64_div);
   func.op(OP.f64_trunc);
+}
+
+/**
+ * A two-argument primitive over `f64` locals whose second argument is a
+ * divisor: checked as a number, then refused as zero, then the first argument
+ * is checked, as the evaluator numbers them.
+ *
+ * @param {(func: Func, a: number, b: number) => void} body the code, given the two locals
+ * @param {string} who the primitive's name, for the message
+ * @returns {Emitter} the emitter
+ */
+function divisorPair(body, who) {
+  return (func, args) => {
+    if (args.length !== 2) throw new LispError('compile: expected two arguments');
+    const [a = 0, b = 0] = emitArgTemps(func, args);
+    emitNumberCheck(func, b, who);
+    emitZeroCheck(func, b, `${who}: division by zero`);
+    emitNumberCheck(func, a, who);
+    body(func, a, b);
+  };
 }
 
 /**
@@ -3148,7 +3191,7 @@ const PRIMITIVES = new Map([
   ],
   [
     'remainder',
-    pair((func, a, b) => {
+    divisorPair((func, a, b) => {
       func.get(a);
       func.get(b);
       func.get(a);
@@ -3161,7 +3204,7 @@ const PRIMITIVES = new Map([
   ],
   [
     'modulo',
-    pair((func, a, b) => {
+    divisorPair((func, a, b) => {
       // ((a % b) + b) % b, where `%` is the remainder WASM has no opcode for.
       func.get(a);
       func.get(b);
