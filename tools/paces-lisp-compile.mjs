@@ -633,6 +633,15 @@ for (const source of [
   '(guard (e (#t "caught")) (integer->char 1114111.5))',
   '(define (nth l n) (guard (e (#t "bad")) (list-ref l n))) (nth (list 1 2) 1.5)',
   '(display (guard (e (#t "bad")) (string-ref "abc" 2.5)))',
+  '(guard (e (#t "caught")) (substring "hello" 1.5))',
+  '(guard (e (#t "caught")) (substring "hello" 1.5 3))',
+  '(guard (e (#t "caught")) (substring "hello" 0 2.5))',
+  '(guard (e (#t "caught")) (substring "hello" 4294967296))',
+  '(guard (e (#t "caught")) (substring "hello" 0 4294967296))',
+  '(guard (e (#t "caught")) (substring "hello" -1))',
+  '(guard (e (#t "caught")) (substring "hello" 1 -3))',
+  '(display (guard (e (#t "bad")) (substring "hello" 2.5 4)))',
+  '(define (head s n) (guard (e (#t "bad")) (substring s 0 n))) (head "hello" 2.5)',
   '(guard (e (#t "caught")) (integer->char -1))',
   '(guard (e (#t "caught")) (integer->char 1114112))',
   '(guard (e (#t "caught")) (integer->char 55296))',
@@ -690,12 +699,28 @@ await check('a compiled integer->char of a fraction carries its message', () => 
   );
 });
 
+await check('a compiled substring with a fractional start carries its message', () => {
+  assert.equal(
+    runCompiled('(guard (e (#t (error-object-message e))) (substring "hello" 1.5))').value,
+    'substring: bad range',
+  );
+});
+
+await check('a compiled substring with a fractional end carries its message', () => {
+  assert.equal(
+    runCompiled('(guard (e (#t (error-object-message e))) (substring "hello" 0 2.5))').value,
+    'substring: bad range',
+  );
+});
+
 await check('a failure with no guard answers the empty list', () => {
   assert.deepEqual(runCompiled('(car (quote ()))').value, []);
   assert.deepEqual(runCompiled('(list-ref (list 1) 5)').value, []);
   assert.deepEqual(runCompiled('(list-ref (list 1) 1.5)').value, []);
   assert.deepEqual(runCompiled('(string-ref "abc" 1.5)').value, []);
   assert.deepEqual(runCompiled('(integer->char 1.5)').value, []);
+  assert.deepEqual(runCompiled('(substring "hello" 1.5)').value, []);
+  assert.deepEqual(runCompiled('(substring "hello" 0 2.5)').value, []);
 });
 
 group('lisp compile / refusals');

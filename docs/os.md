@@ -651,9 +651,10 @@ like any other: `char?` tests the tag, `char=?` compares two of them,
 that is not a character code fails with a message a guard catches. The host
 prints a character as `display` and `write` do — the character itself, or
 `#\a`. `string-ref` and `string` count characters, not bytes, so a non-ASCII
-character is one of each. `string-ref` and `list-ref` check the index before
-they use it: a fraction, a negative number or a number past the range fails
-with the message a guard catches, where the evaluator names the index. `eq?` compares two
+character is one of each. `string-ref`, `list-ref` and `substring` check the
+index before they use it: a fraction, a negative number or a number past the
+range fails with the message a guard catches, where the evaluator names the
+index. `eq?` compares two
 strings by their text, as the evaluator compares JavaScript strings, and every
 other value by its bits. An empty list is a fresh value each time one is made,
 as the evaluator's arrays are, so two empty lists are `eq?` only when one value

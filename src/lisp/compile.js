@@ -3184,7 +3184,9 @@ function emitStringAppend(func, args) {
 }
 
 /**
- * `(substring s start end?)`: the characters from `start` up to `end`.
+ * `(substring s start end?)`: the characters from `start` up to `end`. A start
+ * or an end that is not a whole number from zero fails with a message a guard
+ * catches, as the evaluator's range error does.
  *
  * @param {Func} func the body being built
  * @param {LispValue[]} args the operands
@@ -3197,12 +3199,20 @@ function emitSubstring(func, args) {
   emitExpr(func, at(args, 0));
   const text = func.temp();
   func.set(text);
+  emitExpr(func, at(args, 1));
+  const start = func.temp();
+  func.set(start);
+  emitIndexCheck(func, start, 'substring: bad range');
   func.get(text);
   untagPointer(func);
-  emitExpr(func, at(args, 1));
+  func.get(start);
   func.op(OP.i32_trunc_f64_s);
   if (args.length === 3) {
     emitExpr(func, at(args, 2));
+    const end = func.temp();
+    func.set(end);
+    emitIndexCheck(func, end, 'substring: bad range');
+    func.get(end);
     func.op(OP.i32_trunc_f64_s);
   } else {
     func.get(text);
