@@ -1,0 +1,2 @@
+- [Lisp-driven shell goal](lisp-driven-shell-goal.md) — the wdos prompt should be all Lisp, modeled on cog-lisp
+- [cog-lisp reuse](cog-lisp-reuse.md) — which cog-lisp files port to wdos and which are Pharo-bound
