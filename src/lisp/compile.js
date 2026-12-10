@@ -3563,6 +3563,15 @@ PRIMITIVES.set('caddr', emitCaddr);
 PRIMITIVES.set('member', emitMember);
 PRIMITIVES.set('sort', emitSort);
 PRIMITIVES.set('iota', emitIota);
+PRIMITIVES.set('find', (/** @type {Func} */ func, /** @type {LispValue[]} */ args) =>
+  emitSearch(func, args, 'find'),
+);
+PRIMITIVES.set('any', (/** @type {Func} */ func, /** @type {LispValue[]} */ args) =>
+  emitSearch(func, args, 'any'),
+);
+PRIMITIVES.set('every', (/** @type {Func} */ func, /** @type {LispValue[]} */ args) =>
+  emitSearch(func, args, 'every'),
+);
 
 /* ------------------------------------------------------ strings and lists */
 
@@ -4631,6 +4640,96 @@ function comparatorFor(func, callee, a, b, who) {
     };
   }
   return refuse(`${who} of ${repr(callee)}`);
+}
+
+/**
+ * `(find proc list)`, `(any proc list)` and `(every proc list)`: the walk they
+ * share, which stops at the first item that decides the answer.
+ *
+ * `find` answers that item, `any` answers `#t` for it and `every` answers `#f`
+ * for the first item the procedure refuses, as the evaluator does.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @param {'find' | 'any' | 'every'} who which of the three this is
+ * @returns {void}
+ */
+function emitSearch(func, args, who) {
+  if (args.length !== 2) throw new LispError(`compile: ${who}: expected a procedure and a list`);
+  const callee = at(args, 0);
+  emitExpr(func, at(args, 1));
+  const source = func.temp();
+  func.set(source);
+  emitListCheck(func, source, who);
+  const cell = func.temp();
+  const item = func.temp();
+  const answer = func.temp();
+  const hit = func.temp(I32);
+  func.get(source);
+  func.set(cell);
+  func.bits(who === 'every' ? TRUE_BITS : FALSE_BITS);
+  func.set(answer);
+  const call = procedureFor(func, callee, item, who);
+
+  const exit = func.openLabel();
+  func.op(OP.block);
+  func.code.push(EMPTY_BLOCK);
+  const again = func.openLabel();
+  func.op(OP.loop);
+  func.code.push(EMPTY_BLOCK);
+  const stop = () => func.code.push(OP.br_if, ...uleb(func.labels.length - 1 - exit));
+  func.get(cell);
+  emitIsEmpty(func);
+  stop();
+  func.get(cell);
+  untagPointer(func);
+  func.op(OP.f64_load);
+  func.code.push(0, 0);
+  func.set(item);
+  func.get(item);
+  call(func);
+  emitTruth(func);
+  func.set(hit);
+  // The answer this item gives: the item itself, `#t`, or a refusal.
+  if (who === 'find') {
+    func.get(item);
+    func.get(answer);
+    func.get(hit);
+    func.op(OP.select);
+    func.set(answer);
+    func.get(hit);
+    stop();
+  } else if (who === 'any') {
+    func.bits(TRUE_BITS);
+    func.get(answer);
+    func.get(hit);
+    func.op(OP.select);
+    func.set(answer);
+    func.get(hit);
+    stop();
+  } else {
+    func.get(answer);
+    func.bits(FALSE_BITS);
+    func.get(hit);
+    func.op(OP.select);
+    func.set(answer);
+    func.get(hit);
+    func.op(OP.i32_eqz);
+    stop();
+  }
+
+  func.get(cell);
+  untagPointer(func);
+  func.op(OP.f64_load);
+  func.code.push(0, 8);
+  func.set(cell);
+  func.branch(again);
+
+  func.closeLabel();
+  func.op(OP.end);
+  func.closeLabel();
+  func.op(OP.end);
+  func.get(answer);
 }
 
 /**
