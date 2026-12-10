@@ -970,6 +970,8 @@ for (const source of [
   '(define (f) (let ((n 5)) (lambda () n))) ((f))',
   '(define (pick f) (lambda (x) (if (f x) x 0))) (map (pick (lambda (v) (> v 1))) (list 1 2))',
   '(length (map (let ((k 2)) (lambda (x) (* x k))) (list 1 2)))',
+  '(define (five a b c d e) (+ a b c d e)) (five 1 2 3 4 5)',
+  '(define (sum5 a b c d e) (if (= a 0) (+ b c d e) (sum5 (- a 1) b c d e))) (sum5 3 1 2 3 4)',
   '(guard (e (#t (error-object-message e))) ((lambda (x) x) 1 2))',
   '(guard (e (#t (error-object-message e))) (let ((f 5)) (f 1)))',
   '(guard (e (#t (error-object-message e))) (apply 5 (list 1)))',
@@ -1082,6 +1084,14 @@ const REFUSALS = [
   {
     source: '(let ((n 1)) (let ((f (lambda () (set! n 2)))) (f)))',
     expected: 'set! of the local n, which a lambda copies',
+  },
+  {
+    source: '(define (five a b c d e) (+ a b c d e)) (procedure? five)',
+    expected: 'five with 5 arguments used as a value',
+  },
+  {
+    source: '(define (five a b c d e) (+ a b c d e)) (let ((f five)) (f 1 2 3 4 5))',
+    expected: 'five with 5 arguments used as a value',
   },
 ];
 

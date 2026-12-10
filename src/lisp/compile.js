@@ -70,12 +70,13 @@
  *   miscompiled. `apply` and `procedure?` work on a value, and `map`, `filter`,
  *   `for-each`, `remove`, `find`, `any`, `every`, `sort` and `fold` take one
  *   where they took a name, a `lambda` or a primitive. A call carries at most
- *   four arguments, and a primitive is not a value yet.
+ *   four arguments, so a top-level procedure of more arguments is refused as a
+ *   value, and a primitive is not a value yet.
  *
  * What it refuses, with the form's name in the error: `quote` of a symbol,
  * `define` inside a body, `set!` of a top-level procedure, `set!` of a local a
- * closure copied, a `lambda` of more than four arguments and a symbol in a
- * template. A refusal is a refusal, not a wrong answer: the compiler says which
+ * closure copied, a `lambda` of more than four arguments, a definition of more
+ * than four arguments used as a value and a symbol in a template. A refusal is a refusal, not a wrong answer: the compiler says which
  * form it cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
@@ -3418,6 +3419,9 @@ function emitName(func, symbol) {
  * @returns {void}
  */
 function emitProcedureValue(func, code, arity, name, captured) {
+  // The dispatch passes at most four arguments, so a procedure of more is
+  // refused rather than left to report a count it never checked.
+  if (arity > 4) refuse(`${name} with ${arity} arguments used as a value`);
   const block = func.temp(I32);
   func.i32(16 + 8 * captured.length);
   func.call(helperIndex('alloc'));

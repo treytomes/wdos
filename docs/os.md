@@ -651,12 +651,15 @@ x 2)))) (f 21))` is 42 and `((lambda (x) x) 5)` is 5. `procedure?` tests one, an
 `apply` calls one with the items of a list. A copied value cannot be shared the
 way the evaluator shares a binding, so `set!` of a name a closure copied is
 refused rather than miscompiled. A call through a value carries at most four
-arguments, a primitive is not a value yet (`(apply + …)` is refused), and a
-program that prints a procedure prints `+nan.0` instead of `#<procedure …>`.
+arguments, so a top-level procedure of five or more arguments can still be
+called by name but is refused as a value, and a primitive is not a value yet
+(`(apply + …)` is refused). A program that prints a procedure prints `+nan.0`
+instead of `#<procedure …>`.
 
 A form the compiler cannot take is refused with its own name rather than
 miscompiled: `quote` of a symbol, `define` inside a body, `set!` of a top-level
-procedure, `set!` of a local a closure copied and a symbol in a template. The list, string and numeric primitives check what they take, as the
+procedure, `set!` of a local a closure copied, a definition of more than four
+arguments used as a value and a symbol in a template. The list, string and numeric primitives check what they take, as the
 evaluator does, and name the value they cannot use: `(+ 1 #t)` reads
 `+: not a number: #t`, as `abs`, `min`, `sqrt`, `expt`, `quotient`, `remainder`,
 `modulo` and the five comparisons word their own. A divisor of zero fails as
