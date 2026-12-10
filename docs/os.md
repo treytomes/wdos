@@ -621,10 +621,11 @@ restore from `/home`.
 A form the compiler cannot take is refused with its own name rather than
 miscompiled: `quote` of a symbol, closures that are not a top-level definition,
 `define` inside a body, `set!` of a top-level procedure and a symbol in a
-template. Compiled code has no types either: a program that adds a boolean gets
-a NaN where the evaluator raises `+: not a number`, which no well-typed program
-sees. Both refusals and silences are in [TODO.md](TODO.md), which keeps what is
-left of the port.
+template. Compiled arithmetic has no type checks either: a program that adds a
+boolean gets a NaN where the evaluator raises `+: not a number`, which no
+well-typed program sees. The list and string primitives that name a value in
+their failure do check what they take, as the evaluator does. Both refusals and
+silences are in [TODO.md](TODO.md), which keeps what is left of the port.
 
 `guard` catches a failure without an exception table. `car` and `cdr` check the
 pair tag, `list-ref` checks that the list still has a cell at the index, and
@@ -636,10 +637,11 @@ deep it happened. The variable is the message string, not an error object, and
 `error-object-message` is the identity, so a clause reads the text the
 evaluator's object carries. The module has no printer, so it asks the host for a
 value's text (`format_value`) and joins that with the fixed words: a `car` of
-something that is not a list says `car: not a list: 5` and a `list-ref` out of
-range says `list-ref: index 4 out of range`, as the evaluator words them.
-`(error text)` takes one argument, where the evaluator joins any number with
-spaces.
+something that is not a list says `car: not a list: 5`, a `list-ref` of one says
+`list-ref: not a list: 5`, an index that is not a number says `list-ref: not a
+number: "a"`, and one out of range says `list-ref: index 4 out of range`, as
+the evaluator words them. `(error text)` takes one argument, where the evaluator
+joins any number with spaces.
 
 A failure with no guard returns the empty list from the function that saw it,
 and from `run` when no caller catches it, so the program stops there and answers
@@ -663,8 +665,10 @@ character is one of each. `string-ref`, `list-ref` and `substring` check the
 index before they use it: a fraction, a negative number or a number past the
 range fails with the message a guard catches, where the evaluator names the
 index. A `substring` start past the end, or an end past the string, is a bad
-range too, so the nearest `guard` reads `substring: bad range` where the
-evaluator adds the two counts. `eq?` compares two
+range too, so the nearest `guard` reads the same `substring: bad range 4..2`
+the evaluator words. A value of the wrong type is named first, as the evaluator
+names it: `string-ref: not a string: 5`, `list-ref: not a number: "a"`.
+`eq?` compares two
 strings by their text, as the evaluator compares JavaScript strings, and every
 other value by its bits. An empty list is a fresh value each time one is made,
 as the evaluator's arrays are, so two empty lists are `eq?` only when one value

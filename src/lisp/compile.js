@@ -68,10 +68,11 @@
  * data segment so it costs no allocation. Everything else is allocated from a
  * heap that grows the memory when it needs to.
  *
- * Compiled code has no types: a program that adds a boolean gets a NaN where
- * the evaluator raises `+: not a number`, and `car` of something that is not a
- * pair reads whatever the address holds where the evaluator raises. That is the
- * one difference a well-typed program never sees.
+ * Compiled arithmetic has no type checks: a program that adds a boolean gets a
+ * NaN where the evaluator raises `+: not a number`. The list and string
+ * primitives that name a value in their failure do check what they take, as the
+ * evaluator does — `car`, `cdr`, `list-ref`, `string-ref` and `substring` — so a
+ * program of the right types never sees a difference.
  */
 
 import { ABI_VERSION, SYSCALL, VALUE_TEXT_LIMIT } from '../os/abi.js';
@@ -1931,6 +1932,24 @@ function emitFailParts(func, parts) {
 }
 
 /**
+ * Fail with `parts` when the flag on the stack is one: the shape every check
+ * has, so a message names the value the evaluator names.
+ *
+ * @param {Func} func the body being built
+ * @param {FailPart[]} parts the pieces of the message, left to right
+ * @returns {void}
+ */
+function emitFailWhen(func, parts) {
+  func.op(OP.if);
+  func.code.push(EMPTY_BLOCK);
+  func.openLabel();
+  emitFailParts(func, parts);
+  emitFailureCheck(func);
+  func.closeLabel();
+  func.op(OP.end);
+}
+
+/**
  * Leave the code that carries a failure to the nearest guard, or out of the
  * function when there is none: a caller checks after every call, so a failure
  * deep in a recursion still reaches the guard that asked for it.
@@ -2026,13 +2045,23 @@ function emitIndexFlag(func, local) {
  */
 function emitIndexCheck(func, local, who) {
   emitIndexFlag(func, local);
-  func.op(OP.if);
-  func.code.push(EMPTY_BLOCK);
-  func.openLabel();
-  emitFailParts(func, [`${who}: index `, { value: local }, ' out of range']);
-  emitFailureCheck(func);
-  func.closeLabel();
-  func.op(OP.end);
+  emitFailWhen(func, [`${who}: index `, { value: local }, ' out of range']);
+}
+
+/**
+ * Fail when the value in `local` is not a number, as the evaluator's number
+ * check words it: a NaN is not a number either.
+ *
+ * @param {Func} func the body being built
+ * @param {number} local the local holding the value, an `f64`
+ * @param {string} who the primitive's name, for the message
+ * @returns {void}
+ */
+function emitNumberCheck(func, local, who) {
+  func.get(local);
+  func.get(local);
+  func.op(OP.f64_ne);
+  emitFailWhen(func, [`${who}: not a number: `, { value: local }]);
 }
 
 /**
@@ -3299,6 +3328,13 @@ function emitSubstring(func, args) {
     end = func.temp();
     func.set(end);
   }
+  // The string, then the two counts, as the evaluator checks them.
+  func.get(text);
+  emitTagged(func, STRING_TAG);
+  func.op(OP.i32_eqz);
+  emitFailWhen(func, ['substring: not a string: ', { value: text }]);
+  emitNumberCheck(func, start, 'substring');
+  if (args.length === 3) emitNumberCheck(func, end, 'substring');
   // The end the evaluator uses: the one given, or the whole string.
   const finish = func.temp();
   if (args.length === 3) {
@@ -3501,6 +3537,12 @@ function emitStringRef(func, args) {
   emitExpr(func, at(args, 1));
   const index = func.temp();
   func.set(index);
+  // The string, then the number, then the place in it, as the evaluator does.
+  func.get(text);
+  emitTagged(func, STRING_TAG);
+  func.op(OP.i32_eqz);
+  emitFailWhen(func, ['string-ref: not a string: ', { value: text }]);
+  emitNumberCheck(func, index, 'string-ref');
   emitIndexCheck(func, index, 'string-ref');
   func.get(index);
   func.op(OP.i32_trunc_f64_s);
@@ -3808,10 +3850,20 @@ function emitReverse(func, args) {
 function emitListRef(func, args) {
   if (args.length !== 2) throw new LispError('compile: list-ref: expected two arguments');
   emitExpr(func, at(args, 0));
+  const list = func.temp();
+  func.set(list);
   emitExpr(func, at(args, 1));
   const index = func.temp();
   func.set(index);
+  // The list, then the number, then the place in the list: the evaluator checks
+  // them in that order and names the value that failed.
+  func.get(list);
+  func.call(helperIndex('listIs'));
+  func.op(OP.i32_eqz);
+  emitFailWhen(func, ['list-ref: not a list: ', { value: list }]);
+  emitNumberCheck(func, index, 'list-ref');
   emitIndexCheck(func, index, 'list-ref');
+  func.get(list);
   func.get(index);
   func.op(OP.i32_trunc_f64_s);
   func.call(helperIndex('listRef'));

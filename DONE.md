@@ -754,12 +754,13 @@ held in two names. `char=?`, `char->integer`, `integer->char`, `string-ref` and
 `list-ref` or `substring` index that is not a whole number from zero fails to
 the nearest `guard` instead of trapping the module, a `substring` start past the
 end or an end past the string is a bad range, and `integer->char` rejects a
-fraction as the evaluator does. A failure message carries the value the
-evaluator names: ABI 15 adds `format_value` (`22`), which writes a value's text
-into the module's memory, so `(car 5)` reads `car: not a list: 5` and a
-`list-ref` out of range names its index, as the evaluator words them. The pace
-compares 437 programs with the evaluator, output included, and checks 55
-refusals.
+fraction as the evaluator does. A value of the wrong type is named first, as
+the evaluator names it: `list-ref: not a list: 5`, `list-ref: not a number:
+"a"`. A failure message carries the value the evaluator names: ABI 15 adds
+`format_value` (`22`), which writes a value's text into the module's memory, so
+`(car 5)` reads `car: not a list: 5` and a `list-ref` out of range names its
+index, as the evaluator words them. The pace compares 449 programs with the
+evaluator, output included, and checks 55 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:
