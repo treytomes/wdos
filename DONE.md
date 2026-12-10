@@ -769,7 +769,8 @@ their arguments. A divisor of zero fails as the evaluator fails it: `(/ 1 0)`
 reads `division by zero` and `(quotient 1 0)` reads `quotient: division by
 zero`, while `(sqrt -1)` reads `sqrt: negative number: -1` and `even?` and
 `odd?` fail a fraction: `(even? 1.5)` reads `even?: not an integer: 1.5` and
-`(odd? 1.5)` reads `odd?: not an integer: 1.5`. The pace compares 529 programs
+`(odd? 1.5)` reads `odd?: not an integer: 1.5`, and a power that is not a real
+number reads `expt: result is not a real number`. The pace compares 534 programs
 with the evaluator, output included, and checks 55 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and

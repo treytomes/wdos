@@ -3299,6 +3299,15 @@ const PRIMITIVES = new Map([
       func.i32(EXPT_SCRATCH + 16);
       func.op(OP.f64_load);
       func.code.push(0, 0);
+      // A power of a negative number by a fraction is not a real number, as the
+      // evaluator refuses it: a NaN is the one value `**` answers there.
+      const result = func.temp();
+      func.set(result);
+      func.get(result);
+      func.get(result);
+      func.op(OP.f64_ne);
+      emitFailWhen(func, ['expt: result is not a real number']);
+      func.get(result);
     }, 'expt'),
   ],
   ['floor', unary((func, arg) => {
