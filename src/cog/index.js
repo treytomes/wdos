@@ -12,7 +12,7 @@
  */
 
 import { installBuiltins, report } from './builtins.js';
-import { CogError, Exit, Uncaught } from './errors.js';
+import { CogError, Exit, Interrupt, Uncaught } from './errors.js';
 import { Interpreter } from './interpreter.js';
 import { show } from './printer.js';
 import { Condition } from './values.js';
@@ -68,6 +68,7 @@ export function topLevel(body) {
     if (thrown instanceof Exit) return { value: undefined, error: null, exit: thrown.status };
     if (thrown instanceof Uncaught) return { value: undefined, error: describe(thrown.payload), exit: null };
     if (thrown instanceof CogError) return { value: undefined, error: thrown.message, exit: null };
+    if (thrown instanceof Interrupt) return { value: undefined, error: 'interrupted: the form ran past its time budget', exit: null };
     // JavaScript's stack, not Lisp's: a recursion deeper than the host allows.
     if (thrown instanceof RangeError) return { value: undefined, error: 'stack overflow', exit: null };
     throw thrown;

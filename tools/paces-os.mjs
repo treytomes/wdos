@@ -36,7 +36,7 @@ import { createConsole } from '../src/os/console.js';
 import { createRoot } from '../src/fs/root.js';
 import { OpfsProvider } from '../src/fs/providers/opfs.js';
 import { addFile, quiet as settle, store } from './opfs-fake.mjs';
-import { ATLAS, check, group, handleOf, pageOf, report } from './paces-fixtures.mjs';
+import { ATLAS, check, group, handleOf, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
 
 /** One WebAssembly page, in bytes: a module memory is counted in these. */
 const WASM_PAGE = 65536;
@@ -1843,51 +1843,6 @@ await check('the sanity kernel ends at a prompt and blinks its cursor', () => {
 
 group('os input');
 
-/**
- * A window stub with a keyboard, so the console's line editor can attach without
- * a browser.
- *
- * @returns {{ window: Window, key: (key: string) => void }} the stub and the keyboard on it
- */
-function makeKeyboard() {
-  /** @type {Set<(event: KeyboardEvent) => void>} */
-  const listeners = new Set();
-
-  const target = {
-    /**
-     * @param {string} type the event type
-     * @param {(event: KeyboardEvent) => void} listener the handler
-     * @returns {void}
-     */
-    addEventListener(type, listener) {
-      if (type === 'keydown') listeners.add(listener);
-    },
-    /**
-     * @param {string} type the event type
-     * @param {(event: KeyboardEvent) => void} listener the handler
-     * @returns {void}
-     */
-    removeEventListener(type, listener) {
-      if (type === 'keydown') listeners.delete(listener);
-    },
-  };
-
-  return {
-    window: /** @type {Window} */ (/** @type {unknown} */ (target)),
-    key(key) {
-      const event = /** @type {KeyboardEvent} */ (
-        /** @type {unknown} */ ({
-          key,
-          ctrlKey: false,
-          metaKey: false,
-          isComposing: false,
-          preventDefault() {},
-        })
-      );
-      for (const listener of [...listeners]) listener(event);
-    },
-  };
-}
 
 /**
  * A console that can read: the text layer with a keyboard behind it.

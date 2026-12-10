@@ -546,6 +546,33 @@ and `exit` leaves it — so one module covers both screens. `createConsole` puts
 `TextScreen` behind the machine, so a kernel that presents a plane paints the
 console and one that only prints writes at its caret.
 
+### The cog-lisp prompt
+
+`?kernel=cog` boots a second prompt in place of the compiled one:
+`src/cog/kernel.js`, which runs the cog-lisp evaluator in `src/cog/` (TODO.md,
+Track E3). It is a kernel image like any other. It prints with `write_cells`,
+reads with `read_line` at the console's caret, and reaches the files through the
+numbered file calls, so the same console, filesystem and frame loop carry it.
+Before it boots, the page fetches the language's own files from `lib/` (the
+macro expander and the `cl` and `test` libraries), because the evaluator reads
+them synchronously.
+
+The prompt behaves as cog-lisp's REPL does. `> ` is printed only when no datum
+is open, and a line that leaves one open is read on to the next. Each datum runs
+as soon as it is complete, inside an `abort` restart back to the prompt. A value
+is echoed in `write`'s form unless it is unspecified, so `(define x 1)` echoes
+`x`. A failure prints `error: <words>`, and a read error drops the rest of the
+line.
+
+A late file call is handled as it is for the other prompts. A `-1` from the host
+stops the datum (`Pending`, which no Lisp handler sees), and the next tick runs
+it again while `src/cog/system.js` answers the calls it already made from a log.
+Each datum has a log of its own, so the data before it on the line are not run
+again, and what it printed is held until the attempt that finishes. A datum may
+run for 5 seconds before it is interrupted (`Interrupt`, which no handler catches
+either), because a browser tab cannot preempt a loop. `(exit n)` halts the
+machine with status `n`.
+
 ## A Lisp program, compiled
 
 A program can also leave the interpreter. `src/lisp/compile.js` reads a source

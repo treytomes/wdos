@@ -8,9 +8,15 @@
  * shell precaches, and reads nothing else. The prompt it boots runs the
  * machine's own `/etc/init.lisp` (or, with no `/bin`, the standard library), so
  * what a program defines comes from a file the page did not have to ship.
+ *
+ * `?kernel=cog` boots the cog-lisp prompt instead (`src/cog/kernel.js`, TODO.md
+ * Track E3): the same console, files and frame loop, with the language the
+ * prompt is moving to. The page fetches that language's own `lib/` files first,
+ * because the prompt reads them synchronously.
  */
 
 import { loadWasmKernel } from './src/os/wasm.js';
+import { COG_LIBRARY, createCogKernel } from './src/cog/kernel.js';
 import { restoreImage, saveImage } from './src/os/image.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
@@ -59,6 +65,30 @@ async function loadKernel() {
     throw new Error(`the kernel did not load: ${response.status} ${response.statusText}`);
   }
   return loadWasmKernel(await response.arrayBuffer(), { entry: 'lisp' });
+}
+
+/**
+ * The cog-lisp prompt, with its `lib/` files fetched and kept for it to read.
+ *
+ * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }>} the kernel; it brings no memory of its own
+ * @throws {Error} when a `lib/` file cannot be fetched
+ */
+async function loadCogKernel() {
+  /** @type {Map<string, string>} */
+  const library = new Map();
+  await Promise.all(
+    COG_LIBRARY.map(async (path) => {
+      const response = await fetch(path);
+      if (!response.ok) throw new Error(` did not load: ${response.status} ${response.statusText}`);
+      library.set(path, await response.text());
+    }),
+  );
+  const readLib = (/** @type {string} */ path) => {
+    const text = library.get(path);
+    if (text === undefined) throw new Error(`not in lib/: ${path}`);
+    return text;
+  };
+  return { kernel: createCogKernel({ readLib }), memory: undefined };
 }
 
 /**
@@ -152,7 +182,8 @@ async function main() {
     true,
   );
 
-  const kernel = await loadKernel();
+  const cog = new URLSearchParams(window.location.search).get('kernel') === 'cog';
+  const kernel = cog ? await loadCogKernel() : await loadKernel();
   const wdos = createConsole({
     text,
     memory: kernel.memory,
@@ -175,6 +206,10 @@ async function main() {
   const imageList = /** @type {HTMLSelectElement | null} */ (
     document.getElementById('session-images')
   );
+  // Images are the compiled prompt's: a kernel without the calls has no controls.
+  if (!kernel.kernel.image) {
+    for (const control of [saveButton, restoreButton, imageList]) control?.remove();
+  }
 
   /**
    * Say what a control could not do, as one line at the console.

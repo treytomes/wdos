@@ -20,7 +20,7 @@
  * that made it.
  */
 
-import { CogError, GuardUnwind, RestartUnwind, Uncaught } from './errors.js';
+import { CogError, GuardUnwind, Interrupt, RestartUnwind, Transfer, Uncaught } from './errors.js';
 import { show } from './printer.js';
 import { read } from './reader.js';
 import {
@@ -60,6 +60,9 @@ const UNASSIGNED = Symbol('unassigned');
 
 /** What a `guard` handler answers when none of its clauses matches. */
 const DECLINE = Symbol('decline');
+
+/** How many closure calls run between two looks at the clock. */
+const BUDGET_CALLS = 1 << 16;
 
 /** A global variable: its value, and whether anything has defined it. */
 export class Cell {
@@ -243,6 +246,7 @@ function badSyntax(name, form) {
  * @property {string[]} [commandLine] what `command-line` answers: the program, then its arguments
  * @property {(text: string) => void} [write] where the console's output goes
  * @property {string} [libRoot] the folder holding `lib/`'s files, for `require` and the macro expander
+ * @property {() => number} [now] a clock in milliseconds, for a time budget (`Date.now` by default)
  */
 
 /** The reference evaluator: a global environment and the dynamic state of a run. */
@@ -267,6 +271,12 @@ export class Interpreter {
       });
     this.commandLine = options.commandLine ?? ['cog'];
     this.libRoot = options.libRoot ?? 'lib';
+    /** @type {() => number} the clock a time budget is measured by */
+    this.now = options.now ?? (() => Date.now());
+    /** @type {number | null} when the running form must stop, by {@link Interpreter#now}, or null for never */
+    this.deadline = null;
+    /** closure calls since the budget was last checked */
+    this.calls = 0;
     /** @type {Map<Sym, Cell>} */
     this.globals = new Map();
     this.top = new Scope(null, false);
@@ -774,6 +784,8 @@ export class Interpreter {
           for (let i = 0; i < argNodes.length; i += 1) args[i] = this.run(/** @type {Node} */ (argNodes[i]), frame);
           for (;;) {
             if (fn instanceof Closure) {
+              this.calls += 1;
+              if (this.calls >= BUDGET_CALLS) this.checkBudget();
               frame = this.bind(fn, args);
               node = fn.lambda.body;
               break;
@@ -1134,6 +1146,42 @@ export class Interpreter {
     }
   }
 
+  /**
+   * Run a top-level form with an `abort` restart on offer, back to the prompt,
+   * as cog-lisp's REPL runs each form.
+   *
+   * @param {() => Value} body the form's evaluation
+   * @returns {{value: Value, aborted: boolean}} its value, or that `abort` was invoked
+   */
+  withAbort(body) {
+    const token = {};
+    const restart = new Restart(sym('abort'), token);
+    const depth = this.restarts.length;
+    this.restarts.push(restart);
+    try {
+      return { value: body(), aborted: false };
+    } catch (transfer) {
+      if (!(transfer instanceof RestartUnwind) || transfer.token !== token) throw transfer;
+      return { value: UNSPECIFIED, aborted: true };
+    } finally {
+      restart.active = false;
+      this.restarts.length = depth;
+    }
+  }
+
+  /**
+   * Stop the running form when it has run past its deadline. Called every
+   * {@link BUDGET_CALLS} closure calls, so a loop that never ends is stopped in a
+   * host that cannot preempt it, a browser tab above all.
+   *
+   * @returns {void}
+   * @throws {Interrupt} when the deadline has passed
+   */
+  checkBudget() {
+    this.calls = 0;
+    if (this.deadline !== null && this.now() > this.deadline) throw new Interrupt();
+  }
+
   /* -------------------------------------------------------------- files */
 
   /**
@@ -1150,7 +1198,7 @@ export class Interpreter {
     try {
       text = this.readFile(full);
     } catch (error) {
-      if (error instanceof CogError) throw error;
+      if (error instanceof CogError || error instanceof Transfer) throw error;
       throw new CogError(`load: cannot open file: ${path}`, 'LispFileError');
     }
     const dir = full.includes('/') ? full.slice(0, full.lastIndexOf('/')) : '.';

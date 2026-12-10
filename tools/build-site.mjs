@@ -40,12 +40,14 @@ async function main() {
 
   await cp(join(root, 'public'), dist, { recursive: true });
   await cp(join(root, 'src'), join(dist, 'src'), { recursive: true });
+// The cog-lisp prompt's own Lisp files, which `?kernel=cog` fetches.
+await cp(join(root, 'lib'), join(dist, 'lib'), { recursive: true });
   await cp(atlasPng, join(dist, 'assets/fonts/cp437-8x12.atlas.png'));
   await cp(atlasJson, join(dist, 'assets/fonts/cp437-8x12.atlas.json'));
   await mkdir(join(dist, 'assets/wasm'), { recursive: true });
   await cp(kernelWasm, join(dist, 'assets/wasm/wdos-kernel.wasm'));
 
-  console.log('site assembled in dist/: index.html, app.js, src/, assets/fonts/, assets/wasm/');
+  console.log('site assembled in dist/: index.html, app.js, src/, lib/, assets/fonts/, assets/wasm/');
 }
 
 main().catch((error) => {

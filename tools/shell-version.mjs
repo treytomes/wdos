@@ -47,7 +47,7 @@ export function precacheEntries(script) {
  * Where a precache entry's bytes live in the repository.
  *
  * The display modules and the font atlas are served from the repository root
- * (`./src/...`, `./assets/...`), everything else ships from `public/`, and the
+ * (`./src/...`, `./assets/...`, `./lib/...`), everything else ships from `public/`, and the
  * start url `./` is the console page itself.
  *
  * @param {string} entry a `./`-relative precache entry
@@ -59,7 +59,7 @@ export function shellFile(entry) {
 
   const relative = entry.slice(2);
   if (relative === '' || relative === 'index.html') return 'public/index.html';
-  if (relative.startsWith('src/') || relative.startsWith('assets/')) return relative;
+  if (relative.startsWith('src/') || relative.startsWith('assets/') || relative.startsWith('lib/')) return relative;
   return `public/${relative}`;
 }
 

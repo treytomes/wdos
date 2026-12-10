@@ -11,7 +11,7 @@
  * upstream, given to them directly here (see `lib/README.md`).
  */
 
-import { CogError, Exit } from './errors.js';
+import { CogError, Exit, Transfer } from './errors.js';
 import { Closure, isIdentifier, strip } from './interpreter.js';
 import {
   add,
@@ -1288,12 +1288,19 @@ function installControl(interp, def, call) {
   });
 
   def('eval', 1, 2, ([form]) => interp.evalTop(form));
-  def('load', 1, 1, ([path]) => interp.loadFile(str('load', path).text));
+  // cog-lisp's load answers the path of the file it loaded.
+  def('load', 1, 1, ([path]) => {
+    const name = str('load', path).text;
+    const full = interp.resolvePath(name);
+    interp.loadFile(name);
+    return new MString(full);
+  });
   def('require', 1, Infinity, ([name]) => {
-    const n = name instanceof Sym ? name.name : str('require', name).text;
-    if (!interp.required.has(n)) {
-      interp.required.add(n);
-      interp.loadFile(`${interp.libRoot}/${n}.lisp`, false);
+    // A symbol names a library in lib/; a string names a file beside this one.
+    const path = name instanceof Sym ? `${interp.libRoot}/${name.name}.lisp` : interp.resolvePath(str('require', name).text);
+    if (!interp.required.has(path)) {
+      interp.required.add(path);
+      interp.loadFile(path, false);
     }
     return UNSPECIFIED;
   });
@@ -1432,7 +1439,8 @@ function installPorts(interp, def, call) {
     const name = str(who, path).text;
     try {
       return interp.readFile(interp.resolvePath(name));
-    } catch {
+    } catch (error) {
+      if (error instanceof Transfer) throw error;
       throw new CogError(`${who}: file not found: ${name}`, 'LispFileError');
     }
   };
@@ -1450,7 +1458,8 @@ function installPorts(interp, def, call) {
     filePorts.delete(p);
     try {
       interp.writeFile(path, p.chunks.join(''));
-    } catch {
+    } catch (error) {
+      if (error instanceof Transfer) throw error;
       throw new CogError(`cannot write file: ${path}`, 'LispFileError');
     }
     return UNSPECIFIED;
@@ -1494,7 +1503,8 @@ function installPorts(interp, def, call) {
     const name = str('delete-file', path).text;
     try {
       interp.deleteFile(interp.resolvePath(name));
-    } catch {
+    } catch (error) {
+      if (error instanceof Transfer) throw error;
       throw new CogError(`delete-file: cannot delete file: ${name}`, 'LispFileError');
     }
     return UNSPECIFIED;

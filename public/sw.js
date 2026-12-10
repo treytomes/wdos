@@ -18,7 +18,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '8bfea55e48a7';
+const VERSION = 'b988bbeb0774';
 const CACHE = `wdos-${VERSION}`;
 
 /** The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs. */
@@ -35,6 +35,19 @@ const PRECACHE = [
   './assets/fonts/cp437-8x12.atlas.png',
   './assets/fonts/cp437-8x12.atlas.json',
   './assets/wasm/wdos-kernel.wasm',
+  './lib/cl.lisp',
+  './lib/compiler/syntax-rules.lisp',
+  './lib/test.lisp',
+  './src/cog/builtins.js',
+  './src/cog/errors.js',
+  './src/cog/index.js',
+  './src/cog/interpreter.js',
+  './src/cog/kernel.js',
+  './src/cog/numbers.js',
+  './src/cog/printer.js',
+  './src/cog/reader.js',
+  './src/cog/system.js',
+  './src/cog/values.js',
   './src/core/screen.js',
   './src/display/color.js',
   './src/display/display.js',

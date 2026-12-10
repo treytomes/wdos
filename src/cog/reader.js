@@ -47,7 +47,11 @@ const DOT = Symbol('dot');
  * @returns {CogError} the failure
  */
 function readError(message) {
-  return new CogError(message, 'LispReadError');
+  const error = new CogError(message, 'LispReadError');
+  // Input that stopped inside a datum: a REPL reads another line onto it,
+  // as cog-lisp's `isIncomplete` says.
+  error.incomplete = /^(unexpected end of input|unterminated)/u.test(message);
+  return error;
 }
 
 /**

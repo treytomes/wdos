@@ -507,3 +507,49 @@ export function report() {
 
   if (failed.length > 0) process.exitCode = 1;
 }
+
+/**
+ * A window stub with a keyboard, so the console's line editor can attach without
+ * a browser.
+ *
+ * @returns {{ window: Window, key: (key: string) => void }} the stub and the keyboard on it
+ */
+export function makeKeyboard() {
+  /** @type {Set<(event: KeyboardEvent) => void>} */
+  const listeners = new Set();
+
+  const target = {
+    /**
+     * @param {string} type the event type
+     * @param {(event: KeyboardEvent) => void} listener the handler
+     * @returns {void}
+     */
+    addEventListener(type, listener) {
+      if (type === 'keydown') listeners.add(listener);
+    },
+    /**
+     * @param {string} type the event type
+     * @param {(event: KeyboardEvent) => void} listener the handler
+     * @returns {void}
+     */
+    removeEventListener(type, listener) {
+      if (type === 'keydown') listeners.delete(listener);
+    },
+  };
+
+  return {
+    window: /** @type {Window} */ (/** @type {unknown} */ (target)),
+    key(key) {
+      const event = /** @type {KeyboardEvent} */ (
+        /** @type {unknown} */ ({
+          key,
+          ctrlKey: false,
+          metaKey: false,
+          isComposing: false,
+          preventDefault() {},
+        })
+      );
+      for (const listener of [...listeners]) listener(event);
+    },
+  };
+}

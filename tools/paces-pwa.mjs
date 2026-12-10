@@ -97,6 +97,14 @@ await check('page / the console boots the compiled kernel', async () => {
   assert.match(script, /onResize\(title\)/, 'and the tab title follows the grid');
 });
 
+await check('page / ?kernel=cog boots the cog-lisp prompt instead, with its lib/ files', async () => {
+  const script = await read('public/app.js');
+  assert.match(script, /from '\.\/src\/cog\/kernel\.js'/, 'the page imports the cog kernel');
+  assert.match(script, /get\('kernel'\) === 'cog'/, 'the query chooses it');
+  assert.match(script, /COG_LIBRARY\.map/, 'and its lib/ files are fetched before it boots');
+  const site = await read('tools/build-site.mjs');
+  assert.match(site, /cp\(join\(root, 'lib'\)/, 'the site ships lib/');
+});
 await check('page / Ctrl+O opens the picker and says so through the console', async () => {
   const script = await read('public/app.js');
   assert.match(script, /isPickKey\(event\)/, 'the page asks the helper which key it is');

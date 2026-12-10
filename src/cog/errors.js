@@ -27,6 +27,8 @@ export class CogError extends Error {
     super(message);
     this.kind = kind;
     this.irritants = irritants;
+    /** for a read error: whether more input could finish the datum */
+    this.incomplete = false;
   }
 }
 
@@ -80,3 +82,18 @@ export class Exit extends Transfer {
     this.status = status;
   }
 }
+
+/**
+ * A file call the host has not answered yet. The host's evaluator cannot wait
+ * inside a form, so this stops the whole line; the kernel runs the line again
+ * once the call has answered, and the line's file calls replay from a log
+ * (`src/cog/system.js`). No Lisp handler sees it.
+ */
+export class Pending extends Transfer {}
+
+/**
+ * The running form went past the deadline its host gave it
+ * (`Interpreter#deadline`). Like `exit`, no Lisp handler can catch it, so a
+ * loop that guards every error still stops; `dynamic-wind`'s afters still run.
+ */
+export class Interrupt extends Transfer {}

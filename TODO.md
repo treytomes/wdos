@@ -929,9 +929,18 @@ itself, and the prompt's evaluator from E3 until E7.
 
 ### E3. The prompt speaks cog-lisp
 
-- [ ] A kernel image over `read_line` and `write_cells` that runs `src/cog/`,
-      built as `src/lisp/session.js` was before C3, behind a boot choice so the
-      Rust prompt stays reachable until E7.
+- [x] A kernel image over `read_line` and `write_cells` that runs `src/cog/`,
+      behind a boot choice so the Rust prompt stays reachable until E7.
+      `src/cog/kernel.js` is the prompt, and the page boots it at `?kernel=cog`.
+      It behaves as cog-lisp's REPL does: `> ` only when no datum is open, each
+      datum run as soon as it is complete and inside an `abort` restart, values
+      echoed in `write`'s form, failures as `error: …`. Files go through the
+      ABI's file calls (`src/cog/system.js`), and a call that answers late stops
+      the datum, which is run again on a later tick while its calls replay from
+      a log. A datum has 5 seconds before it is interrupted, so a loop cannot
+      hang the tab. `tools/paces-cog-kernel.mjs` types sessions into it,
+      including a load from a store that answers late. The image controls are
+      the compiled prompt's, so the page leaves them out for this one.
 - [ ] `/bin` and `/etc/init.lisp` rewritten in cog-lisp: `ls`, `cat`, `cp`, `rm`,
       `echo`, `cd` and `pwd` over the file primitives `src/lisp/fs.js` binds
       today, with a failed call raised as a condition `file-error?` answers.
