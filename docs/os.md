@@ -641,10 +641,22 @@ session that has booted writes an image of about 94 KiB and the log's arena is 3
 KiB; a chunk per tick is what makes an image of any size a file the prompt can
 restore from `/home`.
 
+A `lambda` is a value anywhere in a program, not only at the head of a
+definition: it becomes a block that names its function, its arity and its name,
+with a copy of every local of the body around it that it mentions. The module's
+dispatch reads that block, checks the count the call gave — `lambda: expected 1
+arguments, got 2` — and calls the function, so a procedure can be held in a
+name, returned, passed to another procedure and called: `(let ((f (lambda (x) (*
+x 2)))) (f 21))` is 42 and `((lambda (x) x) 5)` is 5. `procedure?` tests one, and
+`apply` calls one with the items of a list. A copied value cannot be shared the
+way the evaluator shares a binding, so `set!` of a name a closure copied is
+refused rather than miscompiled. A call through a value carries at most four
+arguments, a primitive is not a value yet (`(apply + …)` is refused), and a
+program that prints a procedure prints `+nan.0` instead of `#<procedure …>`.
+
 A form the compiler cannot take is refused with its own name rather than
-miscompiled: `quote` of a symbol, closures that are not a top-level definition,
-`define` inside a body, `set!` of a top-level procedure and a symbol in a
-template. The list, string and numeric primitives check what they take, as the
+miscompiled: `quote` of a symbol, `define` inside a body, `set!` of a top-level
+procedure, `set!` of a local a closure copied and a symbol in a template. The list, string and numeric primitives check what they take, as the
 evaluator does, and name the value they cannot use: `(+ 1 #t)` reads
 `+: not a number: #t`, as `abs`, `min`, `sqrt`, `expt`, `quotient`, `remainder`,
 `modulo` and the five comparisons word their own. A divisor of zero fails as

@@ -62,11 +62,21 @@
  *   is a fresh value each time, as the evaluator's arrays are, so two are `eq?`
  *   only when one value is held in two names.
  *
+ * - Procedure values: a `lambda` anywhere is a block naming its function, its
+ *   arity and its name, with the values it copies from the body around it. The
+ *   module's dispatch reads that block, counts the arguments and calls the
+ *   function, so a value can be held in a name, returned and passed on. A copied
+ *   value is a copy, so a `set!` of it on either side is refused rather than
+ *   miscompiled. `apply` and `procedure?` work on a value, and `map`, `filter`,
+ *   `for-each`, `remove`, `find`, `any`, `every`, `sort` and `fold` take one
+ *   where they took a name, a `lambda` or a primitive. A call carries at most
+ *   four arguments, and a primitive is not a value yet.
+ *
  * What it refuses, with the form's name in the error: `quote` of a symbol,
- * closures (a `lambda` that is not a top-level definition), `define` inside a
- * body, `set!` of a top-level procedure and a symbol in a template. A refusal
- * is a refusal, not a wrong answer: the compiler says which form it cannot take
- * yet.
+ * `define` inside a body, `set!` of a top-level procedure, `set!` of a local a
+ * closure copied, a `lambda` of more than four arguments and a symbol in a
+ * template. A refusal is a refusal, not a wrong answer: the compiler says which
+ * form it cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
  * NaN payloads that arithmetic never makes, so `#f` is not `0` and `(if 0 1 2)`
@@ -113,6 +123,7 @@ const STRING_TAG = 0x7ffa_0000_0000_0000n;
 const CONS_TAG = 0x7ffb_0000_0000_0000n;
 const CHAR_TAG = 0x7ffc_0000_0000_0000n;
 const EMPTY_TAG = 0x7ffd_0000_0000_0000n;
+const PROCEDURE_TAG = 0x7ffe_0000_0000_0000n;
 const TAG_MASK = 0xffff_0000_0000_0000n;
 const FALSE_TAG_WORD = 0x7ff9n;
 
@@ -378,6 +389,13 @@ class Func {
 
   /** The `guard` handlers open in this body, innermost last. @type {number[]} */
   guards = [];
+
+  /**
+   * The names a closure made here has copied, so no `set!` can change one after
+   * a closure holds the value it had.
+   * @type {Set<string>}
+   */
+  frozen = new Set();
 
   /**
    * @param {number} params how many parameters the signature has
@@ -759,6 +777,21 @@ const HELPER = Object.freeze({
 
 /** The index of the first helper, set by `compileProgram`. @type {number} */
 let helperBase = 0;
+
+/** The index of the first lambda's function, set by `compileProgram`. @type {number} */
+let lambdaBase = 0;
+
+/** The lambdas a program made, in the order the module holds them. @type {Func[]} */
+let lambdas = [];
+
+/**
+ * Every procedure a value can name, with the index of its function.
+ * @type {{ index: number, arity: number, kind: 'top' | 'lambda' }[]}
+ */
+let procedures = [];
+
+/** The index of the function that calls a procedure value. @type {number} */
+let dispatchIndex = 0;
 
 /**
  * The function index of a helper.
@@ -3310,8 +3343,12 @@ function emitExpr(func, value) {
     return;
   }
   const head = headName(value);
-  if (head === undefined) refuse('a call to a value that is not a name');
   const args = value.slice(1);
+  if (head === undefined) {
+    // `((lambda (x) x) 5)`: the procedure is an expression, so it is a value.
+    emitDynamicCall(func, at(value, 0), args);
+    return;
+  }
   const special = SPECIALS.get(head);
   if (special) {
     special(func, args);
@@ -3329,6 +3366,11 @@ function emitExpr(func, value) {
   }
   if (definitions.has(head)) {
     emitCall(func, head, args);
+    return;
+  }
+  if (func.local(head) !== undefined) {
+    // A local may hold a procedure value, so the call is the indirect one.
+    emitDynamicCall(func, new LSymbol(head), args);
     return;
   }
   throw new LispError(`compile: unbound variable: ${head}`);
@@ -3358,11 +3400,301 @@ function emitName(func, symbol) {
     func.code.push(0, 0);
     return;
   }
-  if (definition.arity !== 0) {
-    throw new LispError(`compile: ${symbol} takes ${definition.arity} arguments and is used as a value`);
-  }
-  func.call(definition.index);
+  // A procedure is a value too: a block that names its function, its arity and
+  // its name, with nothing copied.
+  emitProcedureValue(func, definition.index, definition.arity, symbol, []);
+}
+
+/**
+ * A procedure value: a block of `[u32 code][u32 arity][u32 name][f64 copied...]`
+ * under {@link PROCEDURE_TAG}. The copied values are the locals the closure saw
+ * when it was made.
+ *
+ * @param {Func} func the body being built
+ * @param {number} code the function's index in the module
+ * @param {number} arity how many arguments it takes
+ * @param {string} name the name a failure reports
+ * @param {number[]} captured the locals to copy, in order
+ * @returns {void}
+ */
+function emitProcedureValue(func, code, arity, name, captured) {
+  const block = func.temp(I32);
+  func.i32(16 + 8 * captured.length);
+  func.call(helperIndex('alloc'));
+  func.set(block);
+  func.get(block);
+  func.i32(code);
+  func.op(OP.i32_store);
+  func.code.push(0, 0);
+  func.get(block);
+  func.i32(arity);
+  func.op(OP.i32_store);
+  func.code.push(0, 4);
+  func.get(block);
+  func.i32(literalAddress(name));
+  func.op(OP.i32_store);
+  func.code.push(0, 8);
+  captured.forEach((local, index) => {
+    func.get(block);
+    func.get(local);
+    func.op(OP.f64_store);
+    func.code.push(0, 16 + 8 * index);
+  });
+  func.get(block);
+  tagPointer(func, PROCEDURE_TAG);
+}
+
+/**
+ * Fail when the value in `local` is not a procedure, naming it as the evaluator
+ * names a value it cannot call.
+ *
+ * @param {Func} func the body being built
+ * @param {number} local the local holding the value
+ * @returns {void}
+ */
+function emitProcedureCheck(func, local) {
+  func.get(local);
+  emitTagged(func, PROCEDURE_TAG);
+  func.op(OP.i32_eqz);
+  func.op(OP.if);
+  func.code.push(EMPTY_BLOCK);
+  func.openLabel();
+  emitFailParts(func, ['not a procedure: ', { value: local, mode: 1 }]);
   emitFailureCheck(func);
+  func.closeLabel();
+  func.op(OP.end);
+}
+
+/**
+ * `(lambda (p...) body...)` where the evaluator makes a closure: the body is a
+ * function of its own, its parameters first and the values it copies from the
+ * enclosing body behind them. A copied name is refused a `set!` on either side,
+ * because the evaluator shares one binding and a copy cannot.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the form after `lambda`
+ * @returns {void}
+ */
+function emitLambdaValue(func, args) {
+  const paramsForm = at(args, 0);
+  const params = paramsOf(paramsForm, 'lambda');
+  const body = args.slice(1);
+  if (body.length === 0) throw new LispError('compile: lambda: expected a body');
+  if (params.length > 4) refuse(`a lambda of ${params.length} arguments`);
+  /** @type {Set<string>} */
+  const found = new Set();
+  for (const form of body) collectNames(form, found);
+  const captured = [...found]
+    .filter((name) => !params.includes(name) && func.local(name) !== undefined)
+    .sort();
+  for (const name of captured) {
+    if (setsTheName(body, name)) refuse(`set! of the local ${name}, which a lambda copies`);
+    func.frozen.add(name);
+  }
+  const inner = new Func(1 + params.length);
+  const scope = inner.scopes[0];
+  params.forEach((param, index) => scope?.set(param, index + 1));
+  captured.forEach((name, index) => {
+    const local = inner.temp();
+    inner.get(0);
+    inner.i32(16 + 8 * index);
+    inner.op(OP.i32_add);
+    inner.op(OP.f64_load);
+    inner.code.push(0, 0);
+    inner.set(local);
+    scope?.set(name, local);
+  });
+  lambdas.push(inner);
+  const index = lambdaBase + lambdas.length - 1;
+  procedures.push({ index, arity: params.length, kind: 'lambda' });
+  emitBody(inner, body);
+  const locals = captured.map((name) => {
+    const local = func.local(name);
+    if (local === undefined) throw new LispError(`compile: the local ${name} went missing`);
+    return local;
+  });
+  emitProcedureValue(func, index, params.length, 'lambda', locals);
+}
+
+/**
+ * Collect every name a form mentions outside a `quote`, so a closure can copy
+ * the ones its enclosing body holds. A name copied that the form never uses
+ * costs one slot of the block and nothing else.
+ *
+ * @param {LispValue} form the form
+ * @param {Set<string>} out the names it mentions
+ * @returns {void}
+ */
+function collectNames(form, out) {
+  if (form instanceof LSymbol) {
+    out.add(form.name);
+    return;
+  }
+  if (!Array.isArray(form)) return;
+  if (headName(form) === 'quote') return;
+  for (const item of form) collectNames(item, out);
+}
+
+/**
+ * Whether the forms change `name` with `set!` anywhere.
+ *
+ * @param {LispValue[]} forms the body
+ * @param {string} name the name
+ * @returns {boolean} true when one of them sets it
+ */
+function setsTheName(forms, name) {
+  for (const form of forms) {
+    if (!Array.isArray(form)) continue;
+    if (headName(form) === 'set!' && form[1] instanceof LSymbol && form[1].name === name) return true;
+    if (headName(form) === 'quote') continue;
+    if (setsTheName(form.slice(1), name) || setsTheName(form.slice(0, 1), name)) return true;
+  }
+  return false;
+}
+
+/**
+ * A call to a value the compiler cannot name: the value goes through the
+ * module's dispatch, which checks the arity the procedure takes.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue} callee the procedure, as a form
+ * @param {LispValue[]} args the arguments as written
+ * @returns {void}
+ */
+function emitDynamicCall(func, callee, args) {
+  if (args.length > 4) refuse(`a call to a procedure value of ${args.length} arguments`);
+  emitExpr(func, callee);
+  const procedure = func.temp();
+  func.set(procedure);
+  emitProcedureCheck(func, procedure);
+  /** @type {number[]} */
+  const temps = [];
+  for (const arg of args) {
+    emitExpr(func, arg);
+    const temp = func.temp();
+    func.set(temp);
+    temps.push(temp);
+  }
+  func.get(procedure);
+  untagPointer(func);
+  func.i32(args.length);
+  for (let index = 0; index < 4; index += 1) {
+    const temp = temps[index];
+    if (temp === undefined) func.number(0);
+    else func.get(temp);
+  }
+  func.call(dispatchIndex);
+  emitFailureCheck(func);
+}
+
+/**
+ * `(apply proc list)`: the procedure called with the list's items, through the
+ * same dispatch a call to a value uses.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitApply(func, args) {
+  if (args.length !== 2) throw new LispError('compile: apply: expected a procedure and a list');
+  emitExpr(func, at(args, 0));
+  const procedure = func.temp();
+  func.set(procedure);
+  emitProcedureCheck(func, procedure);
+  emitExpr(func, at(args, 1));
+  const list = func.temp();
+  func.set(list);
+  emitListCheck(func, list, 'apply');
+  // The items go into four slots of a vector, and a fifth one is refused.
+  const vector = func.temp(I32);
+  const count = func.temp(I32);
+  const over = func.temp(I32);
+  const cell = func.temp();
+  const item = func.temp();
+  func.i32(32);
+  func.call(helperIndex('alloc'));
+  func.set(vector);
+  func.i32(0);
+  func.set(count);
+  func.i32(0);
+  func.set(over);
+  func.get(list);
+  func.set(cell);
+  emitLoop(func, ({ stop, next }) => {
+    func.get(cell);
+    emitIsEmpty(func);
+    stop();
+    func.get(cell);
+    emitTagged(func, CONS_TAG);
+    func.op(OP.i32_eqz);
+    stop();
+    func.get(cell);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 0);
+    func.set(item);
+    func.get(count);
+    func.i32(4);
+    func.op(OP.i32_lt_u);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.openLabel();
+    func.get(vector);
+    func.get(count);
+    func.i32(3);
+    func.op(OP.i32_shl);
+    func.op(OP.i32_add);
+    func.get(item);
+    func.op(OP.f64_store);
+    func.code.push(0, 0);
+    func.op(OP.else);
+    func.i32(1);
+    func.set(over);
+    func.closeLabel();
+    func.op(OP.end);
+    func.get(count);
+    func.i32(1);
+    func.op(OP.i32_add);
+    func.set(count);
+    func.get(cell);
+    untagPointer(func);
+    func.op(OP.f64_load);
+    func.code.push(0, 8);
+    func.set(cell);
+    next();
+  });
+  func.get(over);
+  func.op(OP.if);
+  func.code.push(EMPTY_BLOCK);
+  func.openLabel();
+  emitFailParts(func, ['apply: more than four arguments']);
+  emitFailureCheck(func);
+  func.closeLabel();
+  func.op(OP.end);
+  func.get(procedure);
+  untagPointer(func);
+  func.get(count);
+  for (let index = 0; index < 4; index += 1) {
+    func.get(vector);
+    func.op(OP.f64_load);
+    func.code.push(0, 8 * index);
+  }
+  func.call(dispatchIndex);
+  emitFailureCheck(func);
+}
+
+/**
+ * `(procedure? x)`: whether the value names a procedure.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitProcedureP(func, args) {
+  if (args.length !== 1) throw new LispError('compile: procedure?: expected one argument');
+  emitExpr(func, at(args, 0));
+  emitTagged(func, PROCEDURE_TAG);
+  emitBoolean(func);
 }
 
 /**
@@ -3413,7 +3745,9 @@ function emitCall(func, symbol, args) {
   const definition = definitions.get(symbol);
   if (!definition) throw new LispError(`compile: unbound variable: ${symbol}`);
   if (definition.slot !== undefined) {
-    throw new LispError(`compile: ${symbol} is a value, and only a procedure is called`);
+    // A value in a slot may hold a procedure, so the call is the indirect one.
+    emitDynamicCall(func, new LSymbol(symbol), args);
+    return;
   }
   if (definition.arity !== args.length) {
     throw new LispError(
@@ -3843,6 +4177,7 @@ function emitSet(func, args) {
   if (!(target instanceof LSymbol)) throw new LispError(`compile: set!: bad name: ${repr(target)}`);
   const local = func.local(target.name);
   if (local !== undefined) {
+    if (func.frozen.has(target.name)) refuse(`set! of the local ${target.name}, which a lambda copied`);
     emitExpr(func, at(args, 1));
     func.set(local);
     emitNewEmpty(func);
@@ -4079,10 +4414,7 @@ const SPECIALS = new Map([
   ['when', guardEmitter(true)],
   ['unless', guardEmitter(false)],
   ['quote', emitQuote],
-  [
-    'lambda',
-    (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) => refuse('a lambda that is not a top-level definition'),
-  ],
+  ['lambda', emitLambdaValue],
   ['define', (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) => refuse('a define inside a body')],
   ['set!', emitSet],
   ['do', emitDo],
@@ -4710,7 +5042,7 @@ function emitNumberP(func, args) {
   func.op(OP.i64_shr_u);
   func.code.push(OP.i64_const, ...sleb(FALSE_TAG_WORD));
   func.op(OP.i64_sub);
-  func.code.push(OP.i64_const, ...sleb(5n));
+  func.code.push(OP.i64_const, ...sleb(6n));
   func.op(OP.i64_lt_u);
   func.op(OP.i32_eqz);
   emitBoolean(func);
@@ -5740,7 +6072,27 @@ function procedureOperand(args, who) {
  * @throws {LispError} when the procedure is not one the compiler can call
  */
 function procedureFor(func, callee, item, who) {
-  if (Array.isArray(callee) && headName(callee) === 'lambda') {
+  const isLambda = Array.isArray(callee) && headName(callee) === 'lambda';
+  // A procedure value: a local, or a form that answers one, called through the
+  // dispatch for each item.
+  if (!isLambda && (!(callee instanceof LSymbol) || func.local(callee.name) !== undefined)) {
+    emitExpr(func, callee);
+    const procedure = func.temp();
+    func.set(procedure);
+    emitProcedureCheck(func, procedure);
+    return (inner) => {
+      inner.get(procedure);
+      untagPointer(inner);
+      inner.i32(1);
+      inner.get(item);
+      inner.number(0);
+      inner.number(0);
+      inner.number(0);
+      inner.call(dispatchIndex);
+      emitFailureCheck(inner);
+    };
+  }
+  if (isLambda) {
     const params = paramsOf(at(callee, 1), who);
     if (params.length !== 1) {
       throw new LispError(`compile: ${who}: the procedure takes ${params.length} arguments, and it must take 1`);
@@ -5802,7 +6154,28 @@ function procedureFor(func, callee, item, who) {
  * @throws {LispError} when the procedure is not one the compiler can call
  */
 function binaryProcedureFor(func, callee, a, b, who) {
-  if (Array.isArray(callee) && headName(callee) === 'lambda') {
+  const isLambda = Array.isArray(callee) && headName(callee) === 'lambda';
+  // A procedure value: a local, or a form that answers one.
+  if (!isLambda && (!(callee instanceof LSymbol) || func.local(callee.name) !== undefined)) {
+    emitExpr(func, callee);
+    const procedure = func.temp();
+    func.set(procedure);
+    emitProcedureCheck(func, procedure);
+    return (inner) => {
+      inner.set(b);
+      inner.set(a);
+      inner.get(procedure);
+      untagPointer(inner);
+      inner.i32(2);
+      inner.get(a);
+      inner.get(b);
+      inner.number(0);
+      inner.number(0);
+      inner.call(dispatchIndex);
+      emitFailureCheck(inner);
+    };
+  }
+  if (isLambda) {
     const params = paramsOf(at(callee, 1), who);
     if (params.length !== 2) {
       throw new LispError(`compile: ${who}: the procedure takes ${params.length} arguments, and it must take 2`);
@@ -6498,6 +6871,8 @@ PRIMITIVES.set('string-downcase', (/** @type {Func} */ func, /** @type {LispValu
 );
 PRIMITIVES.set('string-split', emitStringSplit);
 PRIMITIVES.set('string-join', emitStringJoin);
+PRIMITIVES.set('procedure?', emitProcedureP);
+PRIMITIVES.set('apply', emitApply);
 PRIMITIVES.set('number->string', emitNumberToString);
 PRIMITIVES.set('string->number', emitStringToNumber);
 PRIMITIVES.set('number?', emitNumberP);
@@ -6650,10 +7025,15 @@ export function compileProgram(source) {
     definitions.set(name, { index: 0, arity: 0, slot: SLOT_BASE + index * 8 }),
   );
 
-  // The helpers come after the program's functions, `run`, `run_bits` and
-  // `abi_version`, so a definition's index does not depend on them.
-  helperBase = declared.length + 4;
+  lambdas = [];
+  procedures = [];
+  // The dispatch comes after the definitions, then `run`, `run_bits` and
+  // `abi_version`, then the helpers. A lambda's function goes after the helpers,
+  // so its index depends on nothing the program says.
+  dispatchIndex = declared.length + 1;
+  helperBase = declared.length + 5;
   const helpers = buildHelpers();
+  lambdaBase = helperBase + Object.keys(HELPER).length;
 
   /** @type {Func[]} */
   const functions = [];
@@ -6661,9 +7041,12 @@ export function compileProgram(source) {
     const func = new Func(declaration.params.length);
     const scope = func.scopes[0];
     declaration.params.forEach((param, index) => scope?.set(param, index));
+    procedures.push({ index: declared.length, arity: declaration.params.length, kind: 'top' });
     emitBody(func, declaration.body);
     functions.push(func);
   }
+  const dispatch = new Func(6);
+  functions.push(dispatch);
 
   const run = new Func(0);
   if (statements.length === 0) {
@@ -6678,6 +7061,71 @@ export function compileProgram(source) {
     emitExpr(run, last);
   }
   functions.push(run);
+
+  // The dispatch a call to a procedure value goes through: it reads the arity
+  // and the name from the value's block, checks the count the call gave, and
+  // calls the function the block names.
+  const dispatchCode = dispatch.temp(I32);
+  const dispatchName = dispatch.temp(I32);
+  const dispatchCalled = dispatch.temp();
+  dispatch.get(0);
+  dispatch.op(OP.i32_load);
+  dispatch.code.push(0, 0);
+  dispatch.set(dispatchCode);
+  dispatch.get(0);
+  dispatch.op(OP.i32_load);
+  dispatch.code.push(0, 8);
+  dispatch.set(dispatchName);
+  dispatch.get(1);
+  dispatch.op(OP.f64_convert_i32_s);
+  dispatch.set(dispatchCalled);
+  /**
+   * Fail with the words the evaluator uses for an argument count that does not
+   * fit, then leave the dispatch.
+   *
+   * @param {number} arity how many arguments the procedure takes
+   * @returns {void}
+   */
+  const dispatchFail = (arity) => {
+    dispatch.get(dispatchName);
+    dispatch.i32(literalAddress(`: expected ${arity} arguments, got `));
+    dispatch.call(helperIndex('stringConcat'));
+    emitValueText(dispatch, dispatchCalled, 0);
+    dispatch.call(helperIndex('stringConcat'));
+    tagPointer(dispatch, STRING_TAG);
+    dispatch.op(OP.global_set);
+    dispatch.code.push(FAILURE_VALUE_GLOBAL);
+    dispatch.i32(1);
+    dispatch.op(OP.global_set);
+    dispatch.code.push(FAILURE_GLOBAL);
+    dispatch.bits(EMPTY_BITS);
+    dispatch.op(OP.return);
+  };
+  for (const procedure of procedures) {
+    if (procedure.arity > 4) continue;
+    dispatch.get(dispatchCode);
+    dispatch.i32(procedure.index);
+    dispatch.op(OP.i32_eq);
+    dispatch.op(OP.if);
+    dispatch.code.push(EMPTY_BLOCK);
+    dispatch.openLabel();
+    dispatch.get(dispatchCalled);
+    dispatch.number(procedure.arity);
+    dispatch.op(OP.f64_ne);
+    dispatch.op(OP.if);
+    dispatch.code.push(EMPTY_BLOCK);
+    dispatch.openLabel();
+    dispatchFail(procedure.arity);
+    dispatch.closeLabel();
+    dispatch.op(OP.end);
+    if (procedure.kind === 'lambda') dispatch.get(0);
+    for (let index = 0; index < procedure.arity; index += 1) dispatch.get(2 + index);
+    dispatch.call(procedure.index);
+    dispatch.op(OP.return);
+    dispatch.closeLabel();
+    dispatch.op(OP.end);
+  }
+  dispatchFail(0);
 
   /** @type {{ params: number[], results: number[] }[]} */
   const types = [];
@@ -6702,6 +7150,13 @@ export function compileProgram(source) {
   const runType = signature([], [F64]);
   const i64Type = signature([], [I64]);
   const abiType = signature([], [I32]);
+  const dispatchType = signature([I32, I32, F64, F64, F64, F64], [F64]);
+  const lambdaTypes = lambdas.map((func) =>
+    signature(
+      Array.from({ length: func.params }, (_, index) => (index === 0 ? I32 : F64)),
+      [F64],
+    ),
+  );
   const functionTypes = declared.map((declaration) => {
     const params = declaration.params.map(() => F64);
     return signature(params, [F64]);
@@ -6732,7 +7187,15 @@ export function compileProgram(source) {
 
   const importSection = vector([[...name('env'), ...name('syscall'), 0x00, ...uleb(syscallType)]]);
 
-  const declaredTypes = [...functionTypes, runType, i64Type, abiType, ...helperTypes];
+  const declaredTypes = [
+    ...functionTypes,
+    dispatchType,
+    runType,
+    i64Type,
+    abiType,
+    ...helperTypes,
+    ...lambdaTypes,
+  ];
   const funcs = vector(
     declaredTypes.map((index) => {
       if (index === undefined) throw new LispError('compile: a signature went missing');
@@ -6799,6 +7262,7 @@ export function compileProgram(source) {
     ...functions.map((func) => entry(func.code, func.localTypes)),
     entry([OP.i32_const, ...sleb(BigInt(ABI_VERSION))], []),
     ...helpers.map((helper) => entry(helper.func.code, helper.func.localTypes)),
+    ...lambdas.map((func) => entry(func.code, func.localTypes)),
   ];
 
   const bytes = new Uint8Array([

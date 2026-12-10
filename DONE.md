@@ -789,8 +789,11 @@ whitespace or between characters and `string-join` puts the pieces back,
 `number->string` prints a number with its two infinities by name, and
 `string->number` reads a sign, digits, a point and an exponent, or hex, octal and
 binary digits after a `0x`, `0o` or `0b` prefix, answering `#f` for anything
-else. The pace compares 694 programs with the evaluator, output included, and
-checks 64 refusals.
+else. A `lambda` is a procedure value anywhere, with a copy of the locals of the
+body around it, so `((lambda (x) x) 5)`, a name holding one, `apply` and
+`procedure?` all work; the `set!` of a copied name is refused rather than
+miscompiled. The pace compares 726 programs with the evaluator, output
+included, and checks 64 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:
