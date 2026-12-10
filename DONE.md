@@ -805,9 +805,11 @@ under a tag of their own, `symbol?`, `symbol->string` and `string->symbol` work 
 them, two symbols of one name are `eq?`, and the host prints one as its name. A
 call through a value carries any count: the call fills a vector with the
 arguments, the dispatch hands it to the function, and a primitive that takes any
-count folds it one item at a time, so `(lambda (a b c d e) …)` is a value and
-`(apply + (list 1 2 3 4 5))` is 15. It
-compares 1402 programs with the evaluator, output included, and checks 60
+count folds it one item at a time, so `(lambda (a b c d e) …)` is a value,
+`(apply + (list 1 2 3 4 5))` is 15 and a list of fifty items goes through `apply`
+as easily as a list of two — the pace sends fifty to `+`, `*`, `list` and
+`string-append` and a lambda of nine parameters through the same path. It
+compares 1427 programs with the evaluator, output included, and checks 60
 refusals. A printed procedure reads as the evaluator prints it, `#<procedure
 sq>` or `#<primitive car>`, because the host reads the block its value names.
 

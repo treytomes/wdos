@@ -1122,6 +1122,42 @@ for (const source of [
   await agree(source);
 }
 
+group('lisp compile / long argument lists');
+
+// A call through a value carries any count, so a long list goes through `apply`
+// as easily as a short one: fifty arguments travel in one vector, and a lambda
+// of nine parameters reads the nine it takes.
+const FIFTY = Array.from({ length: 50 }, (_, index) => String(index + 1));
+for (const source of [
+  `(apply + (list ${FIFTY.join(' ')}))`,
+  `(apply * (list ${FIFTY.join(' ')}))`,
+  `(apply - (list ${FIFTY.join(' ')}))`,
+  `(apply / (list ${FIFTY.join(' ')}))`,
+  `(apply min (list ${FIFTY.join(' ')}))`,
+  `(apply max (list ${FIFTY.join(' ')}))`,
+  `(apply < (list ${FIFTY.join(' ')}))`,
+  `(apply = (list ${FIFTY.join(' ')}))`,
+  `(apply list (list ${FIFTY.join(' ')}))`,
+  `(apply append (list ${FIFTY.map((item) => `(list ${item})`).join(' ')}))`,
+  `(apply string-append (list ${FIFTY.map((item) => `"s${item}"`).join(' ')}))`,
+  `(apply string (list ${FIFTY.map(() => '#\\a').join(' ')}))`,
+  `(length (apply list (list ${FIFTY.join(' ')})))`,
+  '(apply + (map (lambda (x) (* x 2)) (list 1 2 3 4 5)))',
+  '(apply list (map (lambda (x) (* x x)) (list 1 2 3)))',
+  '((lambda (a b c d e f g h i) (+ a b c d e f g h i)) 1 2 3 4 5 6 7 8 9)',
+  '((lambda (a b c d e f g h i) (list i h g f e d c b a)) 1 2 3 4 5 6 7 8 9)',
+  '(apply (lambda (a b c d e f g h i) (* a b c d e f g h i)) (list 1 2 3 4 5 6 7 8 9))',
+  '(define (nine a b c d e f g h i) (+ a b c d e f g h i)) (nine 1 2 3 4 5 6 7 8 9)',
+  '(define (nine a b c d e f g h i) (+ a b c d e f g h i)) (apply nine (list 1 2 3 4 5 6 7 8 9))',
+  '(define (nine a b c d e f g h i) (+ a b c d e f g h i)) (let ((f nine)) (f 1 2 3 4 5 6 7 8 9))',
+  '(define (ten a b c d e f g h i j) (+ a b c d e f g h i j)) (apply ten (list 1 2 3 4 5 6 7 8 9 10))',
+  '(define (call9 f) (f 1 2 3 4 5 6 7 8 9)) (call9 +)',
+  '(guard (e (#t (error-object-message e))) ((lambda (a b c d e f g h i) a) 1 2 3 4 5 6 7 8))',
+  '(guard (e (#t (error-object-message e))) (apply + (list 1 2 3 4 5 "x")))',
+]) {
+  await agree(source);
+}
+
 group('lisp compile / primitive values');
 
 // The table of primitives a value may name repeats the counts the evaluator

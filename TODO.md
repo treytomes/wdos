@@ -584,10 +584,11 @@ change.
       symbols of one name are `eq?`. A call through a value carries any number of
       arguments: they travel in a vector, so `(lambda (a b c d e) …)` is a value
       and `(apply + (list 1 2 3 4 5))` is 15, and a primitive that takes any count
-      folds the vector one item at a time with no bound. A failure message
+      folds the vector one item at a time with no bound, so a list of fifty items
+      goes through `apply` as easily as a list of two. A failure message
       carries the value the evaluator names, through ABI 15's `format_value`
       (`22`), which writes a value's text into the module's memory, so the pace
-      compares the message text itself. It compares 1402 programs with the
+      compares the message text itself. It compares 1427 programs with the
       evaluator, output included, checks 60 refusals and holds each of the 76
       primitives a value may name, at every count from none to six, against the
       smallest and largest count the evaluator declares.
