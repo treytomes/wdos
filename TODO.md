@@ -38,7 +38,8 @@ plan; the open items of D2 it replaces are marked there.
 
 These hold for the work that remains; the reasoning is in
 [docs/display.md](docs/display.md), [docs/core.md](docs/core.md),
-[docs/os.md](docs/os.md) and [docs/fs.md](docs/fs.md).
+[docs/os.md](docs/os.md), [docs/fs.md](docs/fs.md) and, for the compiled
+runtime Track E builds, [docs/runtime.md](docs/runtime.md).
 
 - **Coordinate origin: top-left.** `(0, 0)` is the page's top-left corner, `x`
   grows right and `y` grows down, matching the canvas and `ImageData`. Text row 0
@@ -840,7 +841,8 @@ What the plan rests on, checked on 2026-12-10:
   Safari 18.2, and `exnref` in Chrome 137, Firefox 131 and Safari 18.4.
 - **Tauri is not settled.** WebView2 on Windows is Chromium, so it has all of
   them; macOS uses the system WebKit; which WebKitGTK release on Linux has
-  WasmGC and tail calls is not yet known (E4).
+  WasmGC and tail calls is not yet known (E4). `public/probe.html` answers it
+  when opened in each.
 - **cog-lisp ports in parts.** By the count of Smalltalk sends in each file:
   `syntax-rules.lisp` (194 lines, 3), `format.lisp` (499, 1), `pretty.lisp`
   (61, 0), `format-source.lisp` (350, 0), `test.lisp` (173, 2), `cl.lisp`
@@ -972,40 +974,32 @@ itself, and the prompt's evaluator from E3 until E7.
 
 ### E4. The runtime's shape, written down and probed
 
-- [ ] `docs/runtime.md`: the type table below, the calling convention, the global
-      table, how a line's module links to the runtime, the condition protocol,
-      the staging of syscall bytes, and what an image holds.
-- [ ] `tools/paces-wasm.mjs` probes WasmGC, `i31ref`, `return_call_ref` and
-      `exnref` in Node. The page probes the same before it boots the compiled
-      runtime, and names the missing feature instead of failing to instantiate.
-- [ ] Run the probe in Tauri on Linux (WebKitGTK) and macOS, and record the
-      minimum versions in [TODO-TAURI.md](TODO-TAURI.md).
-
-The proposed representation:
-
-| Value | Representation |
-| --- | --- |
-| Fixnum | `i31ref` |
-| Bignum | struct: sign, limbs `(array (mut i32))` |
-| Ratio | struct: numerator and denominator, exact, lowest terms |
-| Float | struct: `f64` |
-| `#t`, `#f`, `()`, eof, unspecified | one struct each in an immutable global, so `eq?` is `ref.eq` |
-| Character | struct: code point; interned, so `eq?` holds as it does for cog-lisp's immediate characters |
-| Pair | struct: mutable `car` and `cdr` |
-| Symbol | struct: name; interned, except what `gensym` makes |
-| String | struct: a mutable field holding an `i8` array until a wide character arrives, then an `i32` array, as Pharo widens a `ByteString` |
-| Vector | `(array (mut eqref))` |
-| Hash table | struct over vectors, written in Lisp |
-| Procedure | struct: typed function reference, arity, name, documentation; a closure is a subtype carrying what it captured |
-| Captured, assigned variable | struct: one mutable field |
-| Multiple values | struct holding an array, when the count is not one |
-| Condition, restart, parameter, port, library | structs of their own |
-
-`eq?` on two exact integers compares their values, so the 31-bit fixnum boundary
-never shows where cog-lisp's 61-bit one would not. A call passes the procedure,
-the argument count, the first four arguments as parameters and the rest in a
-vector, and answers one value; a call to a known top-level procedure of fixed
-arity is direct.
+- [x] [docs/runtime.md](docs/runtime.md): the value representation, the one
+      recursive type group every module shares, the calling convention, the
+      global table, how a line's module links to the runtime, the condition
+      protocol, stack depth, the staging of syscall bytes, and what an image
+      holds. It replaces the table that was here. Two choices moved while it
+      was written:
+      - Calls to top-level procedures stay indirect, because a later line may
+        redefine the name. Only a small set of primitives is inlined, behind a
+        guard that checks the cell still holds the original.
+      - Characters are interned through a table, so `eq?` is `ref.eq` except
+        for two bignums.
+- [x] `tools/paces-wasm.mjs` probes WasmGC, `i31ref`, `return_call_ref` and
+      `exnref` in Node, along with the two things linking depends on: a GC type
+      that two modules each declare is the same type (and a differing one fails
+      to link), and a table of `eqref` that two modules share and grow. Each
+      probe runs its module and checks the answer (`src/wasm/probe.js`). JSPI
+      is recorded but not needed. Node 24.15 has every needed feature and no
+      JSPI. Headless Edge 158 (WebView2's engine) has all of them and JSPI.
+      Plain recursion stops at about 17,900 calls in both.
+- [ ] The page runs the same probe before it boots the compiled runtime, and
+      prints `missingLine`'s sentence instead of failing to instantiate. This
+      waits for E7, when there is a compiled runtime to boot. `public/probe.html`
+      runs the probe on its own today.
+- [ ] Run `probe.html` in Tauri on Linux (WebKitGTK) and macOS, and record the
+      minimum versions in [TODO-TAURI.md](TODO-TAURI.md). Neither can be run
+      from this Windows machine.
 
 ### E5. The compiler, written in Lisp
 

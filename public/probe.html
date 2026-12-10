@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>wdos WebAssembly probe</title>
+    <style>
+      body {
+        margin: 1.5rem;
+        background: #000;
+        color: #c8d6d8;
+        font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      h1 {
+        font-size: 1rem;
+        font-weight: normal;
+      }
+      table {
+        border-collapse: collapse;
+      }
+      td {
+        padding: 0.15rem 1rem 0.15rem 0;
+        vertical-align: top;
+      }
+      .yes {
+        color: #6fd38a;
+      }
+      .no {
+        color: #f08070;
+      }
+      .muted {
+        color: #7f9496;
+      }
+    </style>
+  </head>
+  <body>
+    <!--
+      What this engine can run of the compiled runtime's needs (TODO.md, Track
+      E4; docs/runtime.md). Open it in a browser or a Tauri webview: the line
+      under the table is the whole answer, and the JSON block is what to paste
+      into TODO-TAURI.md.
+    -->
+    <h1>wdos WebAssembly probe</h1>
+    <table id="findings"></table>
+    <p id="verdict"></p>
+    <pre id="record" class="muted"></pre>
+    <script type="module">
+      import { FEATURES, missingLine, probe, stackDepth } from './src/wasm/probe.js';
+
+      const findings = probe();
+      const table = document.getElementById('findings');
+      for (const finding of findings) {
+        const feature = FEATURES.find((f) => f.name === finding.name);
+        const row = table.insertRow();
+        row.insertCell().textContent = finding.name;
+        const answer = row.insertCell();
+        answer.textContent = finding.ok ? 'yes' : `no: ${finding.detail}`;
+        answer.className = finding.ok ? 'yes' : finding.needed ? 'no' : 'muted';
+        const why = row.insertCell();
+        why.textContent = `${feature?.what ?? ''}${finding.needed ? '' : ' (not needed)'}`;
+        why.className = 'muted';
+      }
+      const missing = missingLine(findings);
+      const verdict = document.getElementById('verdict');
+      verdict.textContent = missing ?? 'this engine can run the compiled runtime';
+      verdict.className = missing === null ? 'yes' : 'no';
+      const record = {
+        userAgent: navigator.userAgent,
+        stackDepth: stackDepth(),
+        features: Object.fromEntries(findings.map((f) => [f.name, f.ok || f.detail])),
+      };
+      document.getElementById('record').textContent = JSON.stringify(record, null, 2);
+      document.body.dataset.done = missing === null ? 'ok' : 'missing';
+    </script>
+  </body>
+</html>

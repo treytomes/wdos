@@ -1,0 +1,306 @@
+# The compiled runtime
+
+What cog-lisp's language becomes when the compiler in `lib/compiler/` turns it
+into WebAssembly (TODO.md, Track E). This is the design E5 builds and E7 boots.
+Where something is not built yet, this document says what it will be, and
+`tools/paces-wasm.mjs` checks that the engine can do it.
+
+The reference for every behavior is cog-lisp itself, through the reference
+evaluator in `src/cog/` and the transcripts in `tests/cog/transcripts/`. This
+document only says how the compiled form keeps that behavior.
+
+## The engine it needs
+
+The runtime uses six features newer than WebAssembly's first version. Each one
+has a probe in `src/wasm/probe.js`: a module of a few dozen bytes, built by hand,
+that is validated, instantiated and run. A feature counts as present only when
+its module gives the right answer, so an engine that parses an instruction but
+runs it wrongly is caught too.
+
+| Probe | What the runtime uses it for |
+| --- | --- |
+| `gc` | structs and arrays: every heap value |
+| `i31ref` | fixnums, with no allocation |
+| `tail-calls` | `return_call_ref`: a million calls deep, in a fixed stack |
+| `exnref` | `try_table`, `catch_all_ref`, `throw_ref`: `guard`, restarts, `dynamic-wind` |
+| `shared-types` | a line's module and the runtime agree on a GC type that each declares |
+| `shared-table` | one table of `eqref` that the runtime exports and every line grows and reads |
+| `jspi` | not needed; recorded because it is one way the break loop could wait for a line |
+
+Results so far (2026-12-10):
+
+| Engine | Needed features | `jspi` | Non-tail recursion depth |
+| --- | --- | --- | --- |
+| Node 24.15 (V8 13.6) | all | no | about 17,900 |
+| Edge 158, headless (WebView2's engine, so Tauri on Windows) | all | yes | about 17,700 |
+
+Browser versions that have shipped the features: WasmGC and tail calls in
+Chrome 119/112, Firefox 120/121 and Safari 18.2, and `exnref` in Chrome 137,
+Firefox 131 and Safari 18.4. Tauri on macOS (system WebKit) and on Linux
+(WebKitGTK) has not been probed yet. To probe one, open `probe.html` in it: the
+page is `public/probe.html`, served at the site root. It prints a verdict and a
+JSON record to copy into [TODO-TAURI.md](../TODO-TAURI.md).
+
+When the page boots the compiled runtime (E7), it runs `probe()` first. If the
+engine lacks a needed feature, it prints `missingLine`'s sentence, such as
+`this engine cannot run the compiled runtime: it lacks exnref (does not validate)`,
+and stays on the cog-lisp evaluator. A person never sees a bare instantiation
+error.
+
+## Values
+
+Every Lisp value is an `eqref`. That is either an `i31ref` or a reference to one
+of the runtime's structs or arrays. `eq?` is `ref.eq`, with one exception, given
+below.
+
+| Value | Representation |
+| --- | --- |
+| Fixnum | `i31ref`: -2^30 to 2^30 - 1 |
+| Bignum | struct: sign, limbs `(array (mut i32))`. Arithmetic folds a result that fits back into an `i31ref`, so one integer has one representation |
+| Ratio | struct: numerator and denominator, each a fixnum or a bignum, in lowest terms with a positive denominator |
+| Float | struct: `f64` |
+| `#t`, `#f`, `()`, eof, unspecified, unbound | one struct each, made once and held in an immutable global, so each is one reference |
+| Character | struct: code point. Interned: an array holds codes 0 to 255, made at boot, and a hash table holds the rest, so `eq?` on characters holds, as it does for cog-lisp's immediate characters |
+| Pair | struct: mutable `car` and `cdr`, both `eqref` |
+| Symbol | struct: name (a string), and the global cell it names, filled in when one exists. Interned in the runtime's symbol table, except what `gensym` makes |
+| String | struct: one mutable field holding an `(array (mut i8))` until a character above 255 is stored, then an `(array (mut i32))`, as Pharo widens a `ByteString` |
+| Vector | `(array (mut eqref))` |
+| Hash table | struct over two vectors and a count, with the algorithm written in Lisp |
+| Procedure | struct: code (a typed function reference), arity, name, documentation |
+| Closure | a subtype of procedure, adding its environment: `(array (mut eqref))` |
+| Box | struct: one mutable `eqref`, for a variable that is both captured and assigned |
+| Global cell | struct: value, symbol. The value is the unbound object until defined |
+| Multiple values | struct holding a vector, used only when the count is not one |
+| Condition, restart, parameter, port | a struct type each |
+
+`eq?` on two exact integers compares their values, so the 31-bit fixnum boundary
+is never visible where cog-lisp's 61-bit one would not be. `eq?` is therefore
+`ref.eq`, plus a slow path that runs only when both sides are bignums. `eqv?`
+also compares floats by their bits and ratios by their parts.
+
+### One recursive type group
+
+All the runtime's types are declared in one recursive type group, and that group
+is the first thing in every module the compiler writes: the runtime's and each
+line's alike. WebAssembly makes two identical groups in different modules the
+same types (`shared-types` proves it, and proves that a group differing by one
+field fails to link). So a line takes a pair from the runtime and reads its
+`car` with no type import, which WebAssembly does not have.
+
+That makes the group part of the ABI between the runtime and every module and
+image built against it. The compiler emits it from one definition, a module
+records a hash of it, and adding a type means recompiling everything that
+carries the old group. An image whose hash differs is refused (see "Images").
+
+## Procedures and calls
+
+All procedure code has one function type:
+
+```
+(func (param $self (ref $procedure))
+      (param $argc i32)
+      (param $a0 eqref) (param $a1 eqref) (param $a2 eqref) (param $a3 eqref)
+      (param $rest (ref null $vector))
+      (result eqref))
+```
+
+The caller passes the procedure, the argument count, the first four arguments
+in parameters, and the rest in a vector, which is null when there are four or
+fewer. Unused parameters are null. The callee checks the count against its own
+arity, because only the callee knows it. A mismatch raises cog-lisp's error,
+such as `car: expected 1 argument, got 2` or `procedure: expected 1 argument,
+got 0` for an unnamed one. A procedure with a rest parameter builds its list
+from the parameters and the vector.
+
+A call:
+
+1. evaluates the operator;
+2. tests that the result is a procedure with `br_on_cast`. If not, it raises
+   `object is not applicable: …`;
+3. reads the code with `struct.get`;
+4. calls it with `call_ref`. In tail position it uses `return_call_ref`
+   instead, which is what makes every tail call proper: self, mutual, through
+   `apply`, and through a closure alike.
+
+A closure's code casts `$self` to the closure type once, and reads what it
+captured out of the environment array by index.
+
+`apply` takes exactly two arguments, a procedure and a list, as cog-lisp's
+does. It spreads the list into the four parameters and the vector, and
+tail-calls.
+
+A procedure returns one `eqref`. `values` with one argument returns that
+argument. With any other count it returns a multiple-values struct, which
+`call-with-values`, `let-values` and the REPL unpack. That is cog-lisp's own
+arrangement.
+
+### Fast paths
+
+Everything is a full call to begin with. Then the compiler inlines a small set
+of primitives: fixnum `+`, `-`, `<` and `=`, `car`, `cdr`, `null?`, `pair?`,
+`eq?` and `not`. Each inline path is guarded:
+
+- by the operand types, falling back to the full primitive (a sum that leaves
+  the fixnum range goes to the bignum path);
+- by a `ref.eq` of the global cell's value against the original primitive.
+
+The second guard exists because a cog-lisp program may redefine `car`, and from
+then on the redefinition must be what runs. The guard keeps that true for the
+price of one load and one compare.
+
+A call to a procedure defined at top level is not made direct, because a later
+line may redefine the name. Direct calls can come later under the same kind of
+guard. Speed is not a goal of E5; matching cog-lisp is.
+
+## Globals
+
+A top-level variable is a global cell. The runtime keeps a symbol → cell map,
+and a WebAssembly table of `eqref` (exported as `globals`) holds every cell at a
+fixed index. When the compiler compiles a line, it asks the runtime for the
+index of each global the line names. A name with no cell yet gets a fresh cell
+holding the unbound object.
+
+The module records those indexes. At instantiation its start function reads
+each cell once (`table.get`, `ref.cast`) into a mutable module global. After
+that, reading a variable is a `global.get` and a `struct.get`, plus a check
+against the unbound object. That check raises `unbound variable: x` with the
+`use-value` and `store-value` restarts, as the reference evaluator's does.
+`define` stores into the cell, so every module holding the cell sees the new
+value. The table only grows (`shared-table` proves that a line can grow it and
+the runtime sees the growth).
+
+## A line's module
+
+At the prompt, each datum becomes one module, and the steps go like this:
+
+1. The compiler (itself a module, once E6 has it compile itself) reads the
+   datum, expands it, analyses it, and writes the module's bytes into a vector
+   of integers. cog-lisp has no bytevectors, so this is the only container
+   both dialects share.
+2. The runtime copies the bytes into its staging area in linear memory and
+   makes one host call, `link_module(buffer, length)`.
+3. The host compiles and instantiates the module synchronously, with the
+   runtime's exports and the `globals` table as its imports.
+4. The module's start function reads its cells, then hands its top-level
+   procedure to the runtime through the imported `adopt`.
+5. The host call returns `0`.
+6. The runtime calls the adopted procedure inside the REPL's `abort` restart
+   and prints the value in the reference evaluator's form.
+
+The syscall ABI stays integers in and integers out. The value comes back through
+the runtime's own call, never through the host. A refused or failing module is
+a negative status, as `run_module`'s is now.
+
+Line modules are small, well under the main-thread limit browsers put on
+synchronous compilation. The runtime and the compiler are large, so the page
+compiles them asynchronously at boot.
+
+`compile` and `run` at the prompt use the same path, only with the bytes
+written to a file instead of linked.
+
+## Conditions
+
+The protocol is cog-lisp's, and the reference evaluator implements it in
+`src/cog/interpreter.js`. The compiled form keeps its shape.
+
+- **Handlers do not unwind.** The handler stack is a Lisp list in a global.
+  `raise` and `raise-continuable` call the innermost handler in the frame that
+  raised, with that handler removed from the stack while it runs, as R7RS
+  says. A handler that returns from `raise` is an error. A handler that
+  returns from `raise-continuable` gives `raise-continuable` its value.
+- **Unwinding is one exception tag**, `$unwind`, whose payload is a target and
+  a value.
+  - `guard` enters a `try_table` with `catch_ref` on `$unwind`. It makes a
+    fresh target, and installs a handler that throws to that target with the
+    condition.
+  - Code at the catch checks that the target is its own with `ref.eq`. If it
+    is, it runs the guard's clauses. If not, it passes the exception on with
+    `throw_ref`.
+  - `restart-case` is the same, with one target per restart, and
+    `invoke-restart` throws to the restart's target with its arguments.
+  - The restarts shown after an unhandled error are those still active, as
+    the reference evaluator lists them.
+- **`dynamic-wind`** runs its before thunk, then the body inside a `try_table`
+  with `catch_all_ref`. On a normal return it runs the after thunk and returns
+  the value. On any exception it runs the after thunk and rethrows with
+  `throw_ref`. The `exnref` probe runs this shape. `parameterize` is a
+  `dynamic-wind` over the parameter's value.
+- **The top level.** The REPL's outermost handler prints `error: …` and the
+  active restarts, then throws to the `abort` restart's target.
+
+Three kinds of failure are not Lisp conditions, and no Lisp handler sees them:
+
+- **Interrupt.** A browser cannot preempt a loop, so the compiled code checks a
+  budget: a global counter, decremented at every procedure entry and loop
+  back-edge. When it reaches zero, the code asks the host for the time. Past
+  the line's deadline, it throws `$interrupt`, a tag that only the REPL
+  catches. It prints `error: interrupted: the form ran past its time budget`,
+  as the reference evaluator's prompt does.
+- **Pending.** A file call that answers `-1` throws `$pending`, a tag only the
+  REPL catches. The REPL runs the line's procedure again on a later tick, and
+  the file calls already made are answered from the line's log. This is E3's
+  arrangement, and it inherits E3's caveat: a line that changed the heap
+  before the pending call changes it again. The open question about how the
+  break loop waits for a line (TODO.md) settles both.
+- **Traps.** WebAssembly cannot catch a trap, so a stack overflow, or a bug the
+  compiler let through, ends the call into the runtime with a JavaScript
+  error. The host catches it and prints `error: stack overflow` (or the trap's
+  words). It then calls the runtime's `reset` export, which clears the handler
+  stack, the restarts and the parameter bindings, and the session goes on.
+  After thunks between the trap and the prompt do not run; that is the one
+  place the compiled runtime is weaker than the evaluator.
+
+## Stack depth
+
+Proper tail calls make loops free, but non-tail recursion uses the engine's
+stack, which a page cannot enlarge. A minimal function recurses about 17,900
+deep in Node 24 and Edge 158 (`stackDepth()` in the probe). A compiled procedure
+with real frames goes less deep. cog-lisp, whose contexts live on Pharo's heap,
+recurses a million deep. That is a known difference. A transcript session
+leaves it out, and a program that goes too deep gets `error: stack overflow`
+and keeps its session. E5 measures the depth of compiled procedures and records
+it here.
+
+## Staging bytes for the host
+
+The host's file and console calls take addresses in linear memory, as they do
+for the Rust kernel. The compiled runtime keeps its heap in GC objects, so it
+has a linear memory only for staging:
+
+- **Out:** a path is copied into it as NUL-terminated UTF-8, and text for
+  `write_cells` as cells. A character above 255 becomes `?`, as the console
+  folds it.
+- **In:** the bytes `read_line`, `read` and `scan` deliver are copied out into
+  new strings.
+
+WebAssembly has no bulk copy between a GC array and linear memory, so the copy
+is a loop of `array.get` and `i32.store8`. The memory starts at one page and
+grows only when one call needs more. Nothing in it outlives the call that
+staged it, so it is never part of an image.
+
+## Images
+
+The heap is no longer linear memory, so an image (E8) is a serialization, not a
+copy. It holds:
+
+- a header with the type group's hash and the ABI version;
+- every value reachable from the global table, written as a graph that keeps
+  shared structure and cycles;
+- the bytes of every module that a reachable procedure's code lives in, in the
+  order the modules were linked. A procedure is written as its module, its
+  function index and its environment.
+
+Restoring an image links the modules again in that order and rebuilds the
+graph. An image whose hash or ABI version differs is refused, as is one that
+is cut short, padded, or not an image at all, as images are refused now.
+Scripts and the files a session wrote travel as they do now (ABI 9's
+`image_files`).
+
+## Where the runtime's code comes from
+
+The runtime is Lisp: bignum arithmetic, string widening, hash tables, the
+printer, `read`, the condition protocol and the REPL are compiled with
+everything else. What Lisp cannot say is reached through intrinsics, such as
+`%struct-ref`, `%i31?` and `%array-length`. The compiler expands each one to
+its instruction, and only the runtime's own sources may use them. So the
+hand-written WebAssembly is the compiler's encoder and nothing else.

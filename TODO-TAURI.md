@@ -49,3 +49,17 @@ Package and run `wdos` as a native desktop application via Tauri v2 while keepin
 - [ ] Add database bridge commands (local SQLite file access or Postgres/DB client) exposed as VFS/device nodes.
 - [ ] Add optional, explicitly-permitted host process execution (`/dev/proc`) for running native CLI tools from the Lisp shell.
 - [ ] Test `tauri build` for native desktop bundles and (optionally) add a dedicated GitHub Actions workflow separate from the Pages deploy.
+
+## 5. WebAssembly features in each webview (TODO.md, Track E4)
+
+The compiled runtime ([docs/runtime.md](docs/runtime.md)) needs WasmGC, `i31ref`,
+tail calls through function references, `exnref`, GC types shared between
+modules, and a shared table of `eqref`. Open `probe.html` (from `public/`, at
+the site root) in the webview. It prints a verdict and a JSON record. Paste the
+record here, with the OS and webview version.
+
+- [x] Windows, WebView2: Edge 158 has every needed feature, and JSPI too
+      (probed headless on 2026-12-10). WebView2 is the same engine.
+- [ ] macOS, system WebKit: the first macOS release whose WebKit has all of them.
+- [ ] Linux, WebKitGTK: the first WebKitGTK release that has all of them, and
+      what the common distributions ship.
