@@ -795,10 +795,11 @@ body around it, so `((lambda (x) x) 5)`, a name holding one, `apply` and
 miscompiled, as is a definition of five or more arguments used as a value. A
 primitive is a value as well, through a wrapper the dispatch calls with the
 count it was given, so `(apply + (list 1 2))` and `(map car (list (list 1)))`
-work; a primitive the table does not name is refused as one, and the pace holds
-each name and count in that table against the evaluator's own declaration. The
-pace compares 925 programs with the evaluator, output included, and checks 68
-refusals.
+work; a primitive the table does not name is refused as one. The table names 67
+of them, the numbers, lists, strings, characters and the ones that take a
+procedure included, and the pace holds each name and count in it against the
+evaluator's own declaration. It compares 1112 programs with the evaluator, output
+included, and checks 68 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

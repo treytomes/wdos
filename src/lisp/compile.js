@@ -71,10 +71,13 @@
  *   `for-each`, `remove`, `find`, `any`, `every`, `sort` and `fold` take one
  *   where they took a name, a `lambda` or a primitive. A primitive is a value
  *   too: it names a wrapper the dispatch calls with the count it was given, so
- *   `(apply + (list 1 2))` is 3 and `(map car (list (list 1)))` is `(1)`. A call
- *   carries at most four arguments, so a top-level procedure of more arguments
- *   is refused as a value, and a primitive the table below does not name is
- *   refused as one.
+ *   `(apply + (list 1 2))` is 3 and `(map car (list (list 1)))` is `(1)`. The
+ *   table below names 67 primitives — the numbers, the comparisons, the list,
+ *   string and character primitives, the ones that take a procedure, `procedure?`
+ *   and `apply` — and the pace holds every name and count in it to the
+ *   evaluator's own declaration. A call carries at most four arguments, so a
+ *   top-level procedure of more arguments is refused as a value, and a primitive
+ *   the table does not name is refused as one.
  *
  * What it refuses, with the form's name in the error: `quote` of a symbol,
  * `define` inside a body, `set!` of a top-level procedure, `set!` of a local a
@@ -859,6 +862,41 @@ export const PRIMITIVE_VALUES = new Map([
   ['string=?', { min: 2, variadic: false }],
   ['procedure?', { min: 1, variadic: false }],
   ['apply', { min: 2, variadic: false }],
+  ['quotient', { min: 2, variadic: false }],
+  ['remainder', { min: 2, variadic: false }],
+  ['modulo', { min: 2, variadic: false }],
+  ['expt', { min: 2, variadic: false }],
+  ['sqrt', { min: 1, variadic: false }],
+  ['floor', { min: 1, variadic: false }],
+  ['ceiling', { min: 1, variadic: false }],
+  ['round', { min: 1, variadic: false }],
+  ['zero?', { min: 1, variadic: false }],
+  ['even?', { min: 1, variadic: false }],
+  ['odd?', { min: 1, variadic: false }],
+  ['integer?', { min: 1, variadic: false }],
+  ['string?', { min: 1, variadic: false }],
+  ['char?', { min: 1, variadic: false }],
+  ['list?', { min: 1, variadic: false }],
+  ['boolean?', { min: 1, variadic: false }],
+  ['char=?', { min: 2, variadic: false }],
+  ['char->integer', { min: 1, variadic: false }],
+  ['integer->char', { min: 1, variadic: false }],
+  ['member', { min: 2, variadic: false }],
+  ['map', { min: 2, variadic: false }],
+  ['for-each', { min: 2, variadic: false }],
+  ['filter', { min: 2, variadic: false }],
+  ['remove', { min: 2, variadic: false }],
+  ['delete', { min: 2, variadic: false }],
+  ['fold', { min: 3, variadic: false }],
+  ['sort', { min: 2, variadic: false }],
+  ['find', { min: 2, variadic: false }],
+  ['any', { min: 2, variadic: false }],
+  ['every', { min: 2, variadic: false }],
+  ['string-upcase', { min: 1, variadic: false }],
+  ['string-downcase', { min: 1, variadic: false }],
+  ['string->number', { min: 1, variadic: false }],
+  ['string-ref', { min: 2, variadic: false }],
+  ['string', { min: 0, variadic: true }],
 ]);
 
 /** The index of the function that calls a procedure value. @type {number} */
@@ -5255,8 +5293,16 @@ function emitBooleanP(func, args) {
 function emitCharEq(func, args) {
   if (args.length !== 2) throw new LispError('compile: char=?: expected two arguments');
   emitExpr(func, at(args, 0));
-  func.op(OP.i64_reinterpret_f64);
+  const first = func.temp();
+  func.set(first);
+  emitCharCheck(func, first, 'char=?');
   emitExpr(func, at(args, 1));
+  const second = func.temp();
+  func.set(second);
+  emitCharCheck(func, second, 'char=?');
+  func.get(first);
+  func.op(OP.i64_reinterpret_f64);
+  func.get(second);
   func.op(OP.i64_reinterpret_f64);
   func.op(OP.i64_eq);
   emitBoolean(func);
@@ -6552,12 +6598,16 @@ function emitDelete(func, args) {
  */
 function emitRemove(func, args) {
   const callee = procedureOperand(args, 'remove');
+  emitExpr(func, at(args, 1));
+  const list = func.temp();
+  func.set(list);
+  emitListCheck(func, list, 'remove');
   const item = func.temp();
   const call = procedureFor(func, callee, item, 'remove');
   const out = func.temp();
   func.bits(EMPTY_BITS);
   func.set(out);
-  emitListWalk(func, at(args, 1), item, () => {
+  emitListWalkLocal(func, list, item, () => {
     func.get(item);
     call(func);
     emitTruth(func);
@@ -6572,7 +6622,7 @@ function emitRemove(func, args) {
     func.set(out);
     func.closeLabel();
     func.op(OP.end);
-  }, 'remove');
+  });
   func.get(out);
   func.call(helperIndex('listReverse'));
 }
@@ -6872,13 +6922,17 @@ function emitListWalkLocal(func, list, item, step) {
  */
 function emitForEach(func, args) {
   const callee = procedureOperand(args, 'for-each');
+  emitExpr(func, at(args, 1));
+  const list = func.temp();
+  func.set(list);
+  emitListCheck(func, list, 'for-each');
   const item = func.temp();
   const call = procedureFor(func, callee, item, 'for-each');
-  emitListWalk(func, at(args, 1), item, () => {
+  emitListWalkLocal(func, list, item, () => {
     func.get(item);
     call(func);
     func.op(OP.drop);
-  }, 'for-each');
+  });
   emitNewEmpty(func);
 }
 
@@ -6894,19 +6948,25 @@ function emitForEach(func, args) {
  */
 function emitMap(func, args) {
   const callee = procedureOperand(args, 'map');
+  // The evaluator reads the list before it looks at the procedure, so a call
+  // whose two operands are both wrong names the list first.
+  emitExpr(func, at(args, 1));
+  const list = func.temp();
+  func.set(list);
+  emitListCheck(func, list, 'map');
   const item = func.temp();
   const call = procedureFor(func, callee, item, 'map');
   const out = func.temp();
   func.bits(EMPTY_BITS);
   func.set(out);
-  emitListWalk(func, at(args, 1), item, () => {
+  emitListWalkLocal(func, list, item, () => {
     func.get(item);
     call(func);
     func.get(out);
     func.call(helperIndex('consNew'));
     tagPointer(func, CONS_TAG);
     func.set(out);
-  }, 'map');
+  });
   func.get(out);
   func.call(helperIndex('listReverse'));
 }
@@ -6923,12 +6983,16 @@ function emitMap(func, args) {
  */
 function emitFilter(func, args) {
   const callee = procedureOperand(args, 'filter');
+  emitExpr(func, at(args, 1));
+  const list = func.temp();
+  func.set(list);
+  emitListCheck(func, list, 'filter');
   const item = func.temp();
   const call = procedureFor(func, callee, item, 'filter');
   const out = func.temp();
   func.bits(EMPTY_BITS);
   func.set(out);
-  emitListWalk(func, at(args, 1), item, () => {
+  emitListWalkLocal(func, list, item, () => {
     func.get(item);
     call(func);
     emitTruth(func);
@@ -6942,7 +7006,7 @@ function emitFilter(func, args) {
     func.set(out);
     func.closeLabel();
     func.op(OP.end);
-  }, 'filter');
+  });
   func.get(out);
   func.call(helperIndex('listReverse'));
 }

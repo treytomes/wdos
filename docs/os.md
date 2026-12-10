@@ -652,15 +652,19 @@ x 2)))) (f 21))` is 42 and `((lambda (x) x) 5)` is 5. `procedure?` tests one, an
 way the evaluator shares a binding, so `set!` of a name a closure copied is
 refused rather than miscompiled. A primitive is a value as well: it names a
 wrapper the dispatch calls with the count it was given, so `(apply + (list 1
-2))` is 3 and `(map car (list (list 1)))` is `(1)`. The table of primitives a
-value may name holds the numbers and comparisons, `min` and `max`, the list and
-string primitives of one or two arguments, `list`, `append`, `string-append`,
-`procedure?` and `apply`; any other primitive is refused as a value, and the
-pace holds each name and count in that table against the arity the evaluator
-declares, so the two cannot drift apart. A count that does not fit fails as the
+2))` is 3 and `(map car (list (list 1)))` is `(1)`. The table of primitives a value may name
+holds 67 of them: the numbers and comparisons, the list primitives including
+`member`, `map`, `for-each`, `filter`, `remove`, `delete`, `fold`, `sort`,
+`find`, `any` and `every`, the strings including `string-ref`, `string-upcase`,
+`string-downcase`, `string->number` and `string`, the characters, `procedure?`
+and `apply`. Any other primitive is refused as a value, and the pace holds each
+name and count in that table against the arity the evaluator declares, so the
+two cannot drift apart. A count that does not fit fails as the
 evaluator fails it: `car: expected 1 arguments, got 0` and `=: expected 1..n
-arguments, got 0`. `apply` reads its list before it looks at its procedure, as
-the evaluator does, so `(apply 1 1)` reads `apply: not a list: 1`. A call through a value carries
+arguments, got 0`. `apply`, `map`, `for-each`, `filter` and `remove` read
+their list before they look at their procedure, as the evaluator does, so
+`(apply 1 1)` reads `apply: not a list: 1`, and `char=?` checks that both of its
+operands are characters, as the evaluator does. A call through a value carries
 at most four arguments, so a top-level procedure of five or more arguments can
 still be called by name but is refused as a value. A program that prints a
 procedure prints `+nan.0` instead of `#<procedure …>`.
