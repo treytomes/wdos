@@ -2097,6 +2097,23 @@ function emitCharCheck(func, local, who) {
 }
 
 /**
+ * Fail when the value in `local` is not a proper list, as the evaluator's list
+ * check words it. The empty list is a list, so only a value that is neither
+ * passes.
+ *
+ * @param {Func} func the body being built
+ * @param {number} local the local holding the value, an `f64`
+ * @param {string} who the primitive's name, for the message
+ * @returns {void}
+ */
+function emitListCheck(func, local, who) {
+  func.get(local);
+  func.call(helperIndex('listIs'));
+  func.op(OP.i32_eqz);
+  emitFailWhen(func, [`${who}: not a list: `, { value: local }]);
+}
+
+/**
  * Fail unless the value in `value` is a pair, with the message the evaluator
  * gives for the empty list and a shorter one for anything else.
  *
@@ -3853,6 +3870,10 @@ function emitListP(func, args) {
 function emitLength(func, args) {
   if (args.length !== 1) throw new LispError('compile: length: expected one argument');
   emitExpr(func, at(args, 0));
+  const list = func.temp();
+  func.set(list);
+  emitListCheck(func, list, 'length');
+  func.get(list);
   func.call(helperIndex('listLength'));
   func.op(OP.f64_convert_i32_s);
 }
@@ -3870,10 +3891,21 @@ function emitAppend(func, args) {
     return;
   }
   emitExpr(func, at(args, 0));
+  const out = func.temp();
+  func.set(out);
+  // Each argument in turn, as the evaluator checks them.
+  emitListCheck(func, out, 'append');
   for (const arg of args.slice(1)) {
     emitExpr(func, arg);
+    const next = func.temp();
+    func.set(next);
+    emitListCheck(func, next, 'append');
+    func.get(out);
+    func.get(next);
     func.call(helperIndex('listAppend'));
+    func.set(out);
   }
+  func.get(out);
 }
 
 /**
@@ -3886,6 +3918,10 @@ function emitAppend(func, args) {
 function emitReverse(func, args) {
   if (args.length !== 1) throw new LispError('compile: reverse: expected one argument');
   emitExpr(func, at(args, 0));
+  const list = func.temp();
+  func.set(list);
+  emitListCheck(func, list, 'reverse');
+  func.get(list);
   func.call(helperIndex('listReverse'));
 }
 
@@ -3906,10 +3942,7 @@ function emitListRef(func, args) {
   func.set(index);
   // The list, then the number, then the place in the list: the evaluator checks
   // them in that order and names the value that failed.
-  func.get(list);
-  func.call(helperIndex('listIs'));
-  func.op(OP.i32_eqz);
-  emitFailWhen(func, ['list-ref: not a list: ', { value: list }]);
+  emitListCheck(func, list, 'list-ref');
   emitNumberCheck(func, index, 'list-ref');
   emitIndexCheck(func, index, 'list-ref');
   func.get(list);
@@ -4107,19 +4140,21 @@ function procedureFor(func, callee, item, who) {
  * Walk a proper list, leaving each item in `item` and running `step` once for it.
  *
  * The walk follows the cons cells in the module's memory, so one item costs no
- * stack. A tail that is not a pair ends the walk: the evaluator raises there, and
- * a compiled program has no types.
+ * stack. A caller that names `who` checks the list first, as the evaluator does;
+ * a walk of a splice has no name and keeps its own check.
  *
  * @param {Func} func the body being built
  * @param {LispValue} listForm the list as written
  * @param {number} item the local each item goes into
  * @param {() => void} step the code one item runs
+ * @param {string} [who] the primitive's name, to check the list first
  * @returns {void}
  */
-function emitListWalk(func, listForm, item, step) {
+function emitListWalk(func, listForm, item, step, who) {
   emitExpr(func, listForm);
   const list = func.temp();
   func.set(list);
+  if (who !== undefined) emitListCheck(func, list, who);
   emitListWalkLocal(func, list, item, step);
 }
 
@@ -4191,7 +4226,7 @@ function emitForEach(func, args) {
     func.get(item);
     call(func);
     func.op(OP.drop);
-  });
+  }, 'for-each');
   emitNewEmpty(func);
 }
 
@@ -4219,7 +4254,7 @@ function emitMap(func, args) {
     func.call(helperIndex('consNew'));
     tagPointer(func, CONS_TAG);
     func.set(out);
-  });
+  }, 'map');
   func.get(out);
   func.call(helperIndex('listReverse'));
 }
@@ -4255,7 +4290,7 @@ function emitFilter(func, args) {
     func.set(out);
     func.closeLabel();
     func.op(OP.end);
-  });
+  }, 'filter');
   func.get(out);
   func.call(helperIndex('listReverse'));
 }
