@@ -78,8 +78,8 @@ export const INITIAL_PAGES = 16;
  *   display form and mode 1 the written form, which quotes a string. The host
  *   reads the value out of the module's memory, so only a compiled program can
  *   make this call. A number reads exactly as the evaluator prints it, a list as
- *   `(1 2 "three")`, and a procedure as `#<procedure sq>`, or `#<primitive
- *   car>` for one the compiler wraps.
+ *   `(1 2 "three")`, a symbol as its name, and a procedure as `#<procedure
+ *   sq>`, or `#<primitive car>` for one the compiler wraps.
  *
  * Version 14 added one call:
  *

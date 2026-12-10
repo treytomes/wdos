@@ -2481,7 +2481,7 @@ await check('compile and run say what stopped them', async () => {
   await typeLine(repl, 'compile /home/missing.lisp /home/x.wasm');
   assert.equal(lastRow(), 'error: cannot compile /home/missing.lisp: -2', 'a missing script is a status');
 
-  await typeLine(repl, '(write (open "/home/bad.lisp" 14) "(quote (a b))")');
+  await typeLine(repl, '(write (open "/home/bad.lisp" 14) "(define (f) (define x 1))")');
   await typeLine(repl, 'compile /home/bad.lisp /home/x.wasm');
   assert.equal(
     lastRow(),

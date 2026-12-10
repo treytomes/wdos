@@ -675,10 +675,10 @@ sq>` and `#<primitive car>` — because the host reads the block a procedure val
 names, not a number it cannot see.
 
 A form the compiler cannot take is refused with its own name rather than
-miscompiled: `quote` of a symbol, `define` inside a body, `set!` of a top-level
-procedure, `set!` of a local a closure copied, a definition of more than four
-arguments used as a value, a primitive outside the table used as a value and a
-symbol in a template. The list, string and numeric primitives check what they
+miscompiled: `define` inside a body, `set!` of a top-level procedure, `set!` of a
+local a closure copied, a definition of more than four arguments used as a value,
+a primitive outside the table used as a value and a nested `quasiquote`. The list,
+string and numeric primitives check what they
 take, as the
 evaluator does, and name the value they cannot use: `(+ 1 #t)` reads
 `+: not a number: #t`, as `abs`, `min`, `sqrt`, `expt`, `quotient`, `remainder`,
@@ -715,10 +715,19 @@ text a guard would have read.
 
 `quasiquote` fills in a template: a literal is its own value, a list is built
 cell by cell, `(unquote x)` is `x` at the first level, and `(unquote-splicing x)`
-splices the list `x` answers. A symbol in the template is a value the compiler
-has no form for, and a nested `quasiquote` would need one too, so both are
-refused by name. A splice that is not a list fails with
-`unquote-splicing: not a list: 5`, as the evaluator words it.
+splices the list `x` answers. A symbol in the template is a symbol value, and a
+nested `quasiquote` would need a form the compiler has, so that one is refused by
+name. A splice that is not a list fails with `unquote-splicing: not a list: 5`, as
+the evaluator words it.
+
+A symbol is a value: `'a` and a symbol in a template are the block of the name
+under a tag of their own, so a program can hold `'a`, compare it and pass it
+around. `symbol?` tests the tag, `symbol->string` reads the name as a string, and
+`string->symbol` makes one from a string; two symbols of one name are `eq?` and
+`equal?` however each was made. The host prints a symbol as its name, so
+`(display 'a)` prints `a` and a failure names it that way: `car: not a list: a`.
+A value that is not a symbol fails the conversion as the evaluator does:
+`symbol->string: not a symbol: 5` and `string->symbol: not a string: 5`.
 
 A character is its code point in a NaN payload of its own, so `#\a` is a value
 like any other: `char?` tests the tag, `char=?` compares two of them,

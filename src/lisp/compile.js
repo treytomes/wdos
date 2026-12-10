@@ -50,9 +50,13 @@
  *   calls returns from that procedure and is caught by the nearest guard on the
  *   way out. The variable is the message string and `error-object-message` is
  *   the identity, so a clause reads the text the evaluator's object carries.
- * - `quasiquote`: a template of literals and lists, with `(unquote x)` filled
- *   in and `(unquote-splicing x)` spliced at the first level. A symbol in the
- *   template, or a nested `quasiquote`, is refused by name.
+ * - `quasiquote`: a template of literals, symbols and lists, with `(unquote x)`
+ *   filled in and `(unquote-splicing x)` spliced at the first level. A nested
+ *   `quasiquote` is refused by name.
+ * - Symbols: `'a` and a symbol in a template are values of their own, the block of
+ *   the name under a tag of its own, so `symbol?`, `symbol->string` and
+ *   `string->symbol` work on them and two symbols of one name are `eq?`. The host
+ *   prints a symbol as its name, and a failure names it that way too.
  * - Characters: `#\a` is its code point in a NaN payload of its own, `char?`
  *   tests the tag, `char=?` compares two, `char->integer` and `integer->char`
  *   convert, and the host prints a character as `display` and `write` do.
@@ -79,12 +83,12 @@
  *   top-level procedure of more arguments is refused as a value, and a primitive
  *   the table does not name is refused as one.
  *
- * What it refuses, with the form's name in the error: `quote` of a symbol,
- * `define` inside a body, `set!` of a top-level procedure, `set!` of a local a
- * closure copied, a `lambda` of more than four arguments, a definition of more
- * than four arguments used as a value, a primitive outside the table used as a
- * value and a symbol in a template. A refusal is a refusal, not a wrong answer:
- * the compiler says which form it cannot take yet.
+ * What it refuses, with the form's name in the error: `define` inside a body,
+ * `set!` of a top-level procedure, `set!` of a local a closure copied, a `lambda`
+ * of more than four arguments, a definition of more than four arguments used as a
+ * value, a primitive outside the table used as a value and a nested
+ * `quasiquote`. A refusal is a refusal, not a wrong answer: the compiler says
+ * which form it cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
  * NaN payloads that arithmetic never makes, so `#f` is not `0` and `(if 0 1 2)`
@@ -138,6 +142,8 @@ const CONS_TAG = 0x7ffb_0000_0000_0000n;
 const CHAR_TAG = 0x7ffc_0000_0000_0000n;
 const EMPTY_TAG = 0x7ffd_0000_0000_0000n;
 const PROCEDURE_TAG = 0x7ffe_0000_0000_0000n;
+/** A symbol's payload is the block of its name, tagged so `symbol?` can tell it. */
+const SYMBOL_TAG = 0x7fff_0000_0000_0000n;
 const TAG_MASK = 0xffff_0000_0000_0000n;
 const FALSE_TAG_WORD = 0x7ff9n;
 
@@ -232,9 +238,9 @@ const OP = Object.freeze({
  * memory is needed to read one: the host passes the module's own `memory` export.
  *
  * @param {bigint} bits the bits `run_bits` answered
- * @param {WebAssembly.Memory} [memory] the module's memory, for a string, a list or a procedure
+ * @param {WebAssembly.Memory} [memory] the module's memory, for a string, a list, a procedure or a symbol
  * @returns {LispValue} the value
- * @throws {Error} when the bits name a string, a list or a procedure and there is no memory
+ * @throws {Error} when the bits name a pointer value and there is no memory
  */
 export function valueOfBits(bits, memory) {
   if (bits === FALSE_BITS) return false;
@@ -242,8 +248,10 @@ export function valueOfBits(bits, memory) {
   if (bits === EMPTY_BITS || (bits & TAG_MASK) === EMPTY_TAG) return [];
   const tag = bits & TAG_MASK;
   if (tag === CHAR_TAG) return new LChar(String.fromCodePoint(Number(bits & ADDRESS_MASK)));
-  if (tag === STRING_TAG || tag === CONS_TAG || tag === PROCEDURE_TAG) {
-    if (!memory) throw new Error('compile: a string, a list or a procedure needs the module memory');
+  if (tag === STRING_TAG || tag === CONS_TAG || tag === PROCEDURE_TAG || tag === SYMBOL_TAG) {
+    if (!memory) {
+      throw new Error('compile: a string, a list, a procedure or a symbol needs the module memory');
+    }
     return readValue(bits, memory, 0);
   }
   BITS.setBigUint64(0, bits, true);
@@ -269,6 +277,11 @@ function readValue(bits, memory, depth) {
   const address = Number(bits & ADDRESS_MASK);
   if (tag === CHAR_TAG) return new LChar(String.fromCodePoint(address));
   const view = new DataView(memory.buffer);
+  if (tag === SYMBOL_TAG) {
+    const length = view.getUint32(address, true);
+    const bytes = new Uint8Array(memory.buffer, address + 4, length);
+    return new LSymbol(new TextDecoder().decode(bytes));
+  }
   if (tag === PROCEDURE_TAG) {
     // A procedure is a block naming its function, its counts, its name and how it
     // is called, so a printer names it the way the evaluator does.
@@ -908,6 +921,9 @@ export const PRIMITIVE_VALUES = new Map([
   ['string->number', { min: 1, max: 1 }],
   ['string-ref', { min: 2, max: 2 }],
   ['string', { min: 0, max: Infinity }],
+  ['symbol?', { min: 1, max: 1 }],
+  ['symbol->string', { min: 1, max: 1 }],
+  ['string->symbol', { min: 1, max: 1 }],
   ['iota', { min: 1, max: 3 }],
   ['substring', { min: 2, max: 3 }],
   ['string-split', { min: 1, max: 2 }],
@@ -2050,6 +2066,26 @@ function buildHelpers() {
     func.op(OP.local_get);
     func.code.push(1);
     emitTagged(func, STRING_TAG);
+    func.op(OP.i32_and);
+    func.op(OP.if);
+    func.code.push(EMPTY_BLOCK);
+    func.op(OP.local_get);
+    func.code.push(0);
+    untagPointer(func);
+    func.op(OP.local_get);
+    func.code.push(1);
+    untagPointer(func);
+    func.call(helperIndex('stringEq'));
+    func.op(OP.return);
+    func.op(OP.end);
+
+    // Two symbols are equal when their names are.
+    func.op(OP.local_get);
+    func.code.push(0);
+    emitTagged(func, SYMBOL_TAG);
+    func.op(OP.local_get);
+    func.code.push(1);
+    emitTagged(func, SYMBOL_TAG);
     func.op(OP.i32_and);
     func.op(OP.if);
     func.code.push(EMPTY_BLOCK);
@@ -4360,20 +4396,35 @@ function emitQuote(func, args) {
 }
 
 /**
- * A quoted value: a list is built cell by cell, and a literal is its own value.
- * A symbol has no value here, so it is refused by name.
+ * A symbol value: the block of its name under {@link SYMBOL_TAG}. The name is a
+ * literal, so a symbol costs no allocation, and two symbols of one name are equal
+ * by their text rather than by their address.
+ *
+ * @param {Func} func the body being built
+ * @param {string} name the symbol's name
+ * @returns {void}
+ */
+function emitSymbolValue(func, name) {
+  func.bits(SYMBOL_TAG | BigInt(literalAddress(name)));
+}
+
+/**
+ * A quoted value: a list is built cell by cell, a symbol is a symbol of its name,
+ * and any other literal is its own value.
  *
  * @param {Func} func the body being built
  * @param {LispValue} value the quoted form
  * @returns {void}
- * @throws {LispError} when the form holds a symbol or a character
  */
 function emitQuoted(func, value) {
   if (Array.isArray(value)) {
     emitConsChain(func, value, emitQuoted);
     return;
   }
-  if (value instanceof LSymbol) refuse(`quote of the symbol ${value.name}`);
+  if (value instanceof LSymbol) {
+    emitSymbolValue(func, value.name);
+    return;
+  }
   emitExpr(func, value);
 }
 
@@ -4549,9 +4600,9 @@ function emitQuasiquote(func, args) {
  * cell, `(unquote x)` is `x` at the first level, and `(unquote-splicing x)`
  * splices the list `x` answers.
  *
- * A symbol in the template is a value the compiler has no form for, and a
- * nested `quasiquote` or `unquote` would need one too, so both are refused by
- * name rather than miscompiled.
+ * A symbol in the template is a symbol of its name, as the evaluator makes one,
+ * and a nested `quasiquote` or `unquote` would need a form the compiler has, so
+ * that one is refused by name rather than miscompiled.
  *
  * @param {Func} func the body being built
  * @param {LispValue} form the part
@@ -4561,7 +4612,10 @@ function emitQuasiquote(func, args) {
  */
 function emitQuasi(func, form, depth) {
   if (!Array.isArray(form)) {
-    if (form instanceof LSymbol) refuse(`quasiquote of the symbol ${form.name}`);
+    if (form instanceof LSymbol) {
+      emitSymbolValue(func, form.name);
+      return;
+    }
     emitExpr(func, form);
     return;
   }
@@ -5224,6 +5278,60 @@ function emitStringP(func, args) {
 }
 
 /**
+ * `(symbol? x)`: whether the value carries the symbol tag.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitSymbolP(func, args) {
+  if (args.length !== 1) throw new LispError('compile: symbol?: expected one argument');
+  emitExpr(func, at(args, 0));
+  emitTagged(func, SYMBOL_TAG);
+  emitBoolean(func);
+}
+
+/**
+ * `(symbol->string s)`: the name a symbol holds, as a string. The name is already
+ * a block of text, so the value is the same address under the string's tag.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitSymbolToString(func, args) {
+  if (args.length !== 1) throw new LispError('compile: symbol->string: expected one argument');
+  emitExpr(func, at(args, 0));
+  const symbol = func.temp();
+  func.set(symbol);
+  func.get(symbol);
+  emitTagged(func, SYMBOL_TAG);
+  func.op(OP.i32_eqz);
+  emitFailWhen(func, ['symbol->string: not a symbol: ', { value: symbol }]);
+  func.get(symbol);
+  untagPointer(func);
+  tagPointer(func, STRING_TAG);
+}
+
+/**
+ * `(string->symbol s)`: a symbol of the text a string holds, sharing its block.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitStringToSymbol(func, args) {
+  if (args.length !== 1) throw new LispError('compile: string->symbol: expected one argument');
+  emitExpr(func, at(args, 0));
+  const text = func.temp();
+  func.set(text);
+  emitStringCheck(func, text, 'string->symbol');
+  func.get(text);
+  untagPointer(func);
+  tagPointer(func, SYMBOL_TAG);
+}
+
+/**
  * `(char? x)`: whether the value carries the character tag.
  *
  * @param {Func} func the body being built
@@ -5257,7 +5365,7 @@ function emitNumberP(func, args) {
   func.op(OP.i64_shr_u);
   func.code.push(OP.i64_const, ...sleb(FALSE_TAG_WORD));
   func.op(OP.i64_sub);
-  func.code.push(OP.i64_const, ...sleb(6n));
+  func.code.push(OP.i64_const, ...sleb(7n));
   func.op(OP.i64_lt_u);
   func.op(OP.i32_eqz);
   emitBoolean(func);
@@ -5740,11 +5848,19 @@ function emitEq(func, args) {
   emitExpr(func, at(args, 1));
   const right = func.temp();
   func.set(right);
+  // Two strings, or two symbols, compare by their text; anything else by its
+  // bits. A symbol's payload is its name's block, so the same helper reads both.
   func.get(left);
   emitTagged(func, STRING_TAG);
   func.get(right);
   emitTagged(func, STRING_TAG);
   func.op(OP.i32_and);
+  func.get(left);
+  emitTagged(func, SYMBOL_TAG);
+  func.get(right);
+  emitTagged(func, SYMBOL_TAG);
+  func.op(OP.i32_and);
+  func.op(OP.i32_or);
   func.op(OP.if);
   func.code.push(I32);
   func.get(left);
@@ -7126,6 +7242,9 @@ PRIMITIVES.set('char->integer', emitCharToInteger);
 PRIMITIVES.set('integer->char', emitIntegerToChar);
 PRIMITIVES.set('string-ref', emitStringRef);
 PRIMITIVES.set('string', emitString);
+PRIMITIVES.set('symbol?', emitSymbolP);
+PRIMITIVES.set('symbol->string', emitSymbolToString);
+PRIMITIVES.set('string->symbol', emitStringToSymbol);
 PRIMITIVES.set('eq?', emitEq);
 PRIMITIVES.set('cons', emitCons);
 PRIMITIVES.set('car', emitCar);
