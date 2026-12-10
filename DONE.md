@@ -772,9 +772,11 @@ zero`, while `(sqrt -1)` reads `sqrt: negative number: -1` and `even?` and
 `(odd? 1.5)` reads `odd?: not an integer: 1.5`, and a power that is not a real
 number reads `expt: result is not a real number`. `equal?` walks two lists cell
 by cell, as the evaluator's `equal` does, so `(equal? (list 1 2) (list 1 2))` is
-`#t` where `(eq? (list 1 2) (list 1 2))` is `#f`, and `cadr` answers the second
-item, failing a list of one cell with `cadr: list too short`. The pace compares
-550 programs with the evaluator, output included, and checks 55 refusals.
+`#t` where `(eq? (list 1 2) (list 1 2))` is `#f`; `cadr` and `caddr` answer the
+second and third item, failing a shorter list with `cadr: list too short` or
+`caddr: list too short`, and `member` answers the rest of a list from the first
+item `equal?` matches, or `#f`. The pace compares 564 programs with the
+evaluator, output included, and checks 55 refusals.
 
 A person reaches it without a pace. ABI 8 adds two syscalls, `compile` (`16`) and
 `run_module` (`17`), and the prompt adds the two words that use them:

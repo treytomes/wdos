@@ -571,8 +571,10 @@ binds — arithmetic, the five comparisons, `quotient`, `remainder`, `modulo`,
 `abs`, `min`, `max`, `sqrt`, `floor`, `ceiling`, `round`, `zero?`, `even?`,
 `odd?` and `not`. `equal?` walks two lists cell by cell, as the evaluator's
 `equal` does, so `(equal? (list 1 2) (list 1 2))` is `#t` where `eq?` of the two
-is `#f`, and `cadr` answers the second item, failing a list of one cell with
-`cadr: list too short`. `guard` catches a failure in its body — `car` or `cdr` of
+is `#f`; `cadr` and `caddr` answer the second and third item, failing a shorter
+list with `cadr: list too short` or `caddr: list too short`, and `member`
+answers the rest of a list from the first item `equal?` matches, or `#f`.
+`guard` catches a failure in its body — `car` or `cdr` of
 something that is not a pair, or `(error text)` — and runs its clauses with the
 message bound. `(time-ms)` asks the host through syscall 2, which is the ABI
 boundary proved by running a form rather than by reading the module.

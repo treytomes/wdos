@@ -3559,6 +3559,8 @@ PRIMITIVES.set('<=', comparison(OP.f64_le, '<='));
 PRIMITIVES.set('>=', comparison(OP.f64_ge, '>='));
 PRIMITIVES.set('equal?', emitEqual);
 PRIMITIVES.set('cadr', emitCadr);
+PRIMITIVES.set('caddr', emitCaddr);
+PRIMITIVES.set('member', emitMember);
 
 /* ------------------------------------------------------ strings and lists */
 
@@ -4108,6 +4110,108 @@ function emitCadr(func, args) {
   untagPointer(func);
   func.op(OP.f64_load);
   func.code.push(0, 0);
+}
+
+/**
+ * `(caddr p)`: the third item of a list, as the evaluator takes it.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitCaddr(func, args) {
+  if (args.length !== 1) throw new LispError('compile: caddr: expected one argument');
+  emitExpr(func, at(args, 0));
+  const list = func.temp();
+  func.set(list);
+  emitListCheck(func, list, 'caddr');
+  // Each rest must hold a cell, or the list is too short.
+  const second = func.temp();
+  func.get(list);
+  emitIsEmpty(func);
+  emitFailWhen(func, ['caddr: list too short']);
+  func.get(list);
+  untagPointer(func);
+  func.op(OP.f64_load);
+  func.code.push(0, 8);
+  func.set(second);
+  const third = func.temp();
+  func.get(second);
+  emitIsEmpty(func);
+  emitFailWhen(func, ['caddr: list too short']);
+  func.get(second);
+  untagPointer(func);
+  func.op(OP.f64_load);
+  func.code.push(0, 8);
+  func.set(third);
+  func.get(third);
+  emitIsEmpty(func);
+  emitFailWhen(func, ['caddr: list too short']);
+  func.get(third);
+  untagPointer(func);
+  func.op(OP.f64_load);
+  func.code.push(0, 0);
+}
+
+/**
+ * `(member item list)`: the list from its first item that `equal?` matches, or
+ * `#f`, as the evaluator answers it.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ */
+function emitMember(func, args) {
+  if (args.length !== 2) throw new LispError('compile: member: expected two arguments');
+  const [item = 0, list = 0] = emitArgTemps(func, args);
+  emitListCheck(func, list, 'member');
+  const cell = func.temp();
+  func.get(list);
+  func.set(cell);
+  const found = func.temp();
+  func.bits(FALSE_BITS);
+  func.set(found);
+  const hit = func.temp(I32);
+
+  const exit = func.openLabel();
+  func.op(OP.block);
+  func.code.push(EMPTY_BLOCK);
+  const again = func.openLabel();
+  func.op(OP.loop);
+  func.code.push(EMPTY_BLOCK);
+
+  const stop = () => func.code.push(OP.br_if, ...uleb(func.labels.length - 1 - exit));
+  func.get(cell);
+  emitIsEmpty(func);
+  stop();
+  // The head against the item: keep this cell when they match, and stop.
+  func.get(cell);
+  untagPointer(func);
+  func.op(OP.f64_load);
+  func.code.push(0, 0);
+  func.get(item);
+  func.call(helperIndex('equalIs'));
+  func.set(hit);
+  func.get(cell);
+  func.get(found);
+  func.get(hit);
+  func.op(OP.select);
+  func.set(found);
+  func.get(hit);
+  stop();
+
+  func.get(cell);
+  untagPointer(func);
+  func.op(OP.f64_load);
+  func.code.push(0, 8);
+  func.set(cell);
+  func.branch(again);
+
+  func.closeLabel();
+  func.op(OP.end);
+  func.closeLabel();
+  func.op(OP.end);
+  func.get(found);
 }
 
 /**
