@@ -2081,6 +2081,22 @@ function emitStringCheck(func, local, who) {
 }
 
 /**
+ * Fail when the value in `local` does not carry the character tag, as the
+ * evaluator's character check words it.
+ *
+ * @param {Func} func the body being built
+ * @param {number} local the local holding the value, an `f64`
+ * @param {string} who the primitive's name, for the message
+ * @returns {void}
+ */
+function emitCharCheck(func, local, who) {
+  func.get(local);
+  emitTagged(func, CHAR_TAG);
+  func.op(OP.i32_eqz);
+  emitFailWhen(func, [`${who}: not a character: `, { value: local }]);
+}
+
+/**
  * Fail unless the value in `value` is a pair, with the message the evaluator
  * gives for the empty list and a shorter one for anything else.
  *
@@ -3616,8 +3632,13 @@ function emitString(func, args) {
   func.i32(literalAddress(''));
   func.set(out);
   for (const arg of args) {
-    func.i32(0);
     emitExpr(func, arg);
+    const character = func.temp();
+    func.set(character);
+    // Each argument in turn, as the evaluator maps over them.
+    emitCharCheck(func, character, 'string');
+    func.i32(0);
+    func.get(character);
     func.op(OP.i64_reinterpret_f64);
     func.code.push(OP.i64_const, ...sleb(ADDRESS_MASK));
     func.op(OP.i64_and);
