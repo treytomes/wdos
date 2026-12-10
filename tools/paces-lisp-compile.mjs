@@ -1187,6 +1187,48 @@ for (const source of [
   await agree(source);
 }
 
+group('lisp compile / a define inside a form');
+
+// A `define` binds in the scope it runs in, so one inside an `if`, a `when`, a
+// `cond` clause, a `guard` body, a `begin` or a call's operand makes the name at
+// the top level or in the body around it, as the evaluator does.
+for (const source of [
+  '(if #t (define x 1) 2) x',
+  '(when #t (define x 1)) x',
+  '(unless #f (define x 1)) x',
+  '(cond (#t (define x 1))) x',
+  '(cond (#f 1) (else (define x 2))) x',
+  '(guard (e (#t 1)) (define g 2)) g',
+  '(begin (define q 1)) q',
+  '(begin (define q 1) q)',
+  '(and #t (begin (define a 3)) a)',
+  '(or #f (define o 4)) o',
+  '(list (define x 1) x)',
+  '(define x 1) (if #t (define x 2)) x',
+  // A procedure defined in a form holds a procedure value in its slot.
+  '(if #t (define (g) 5)) (g)',
+  '(if #t (define (fact n) (if (= n 0) 1 (* n (fact (- n 1)))))) (fact 5)',
+  '(if #t (define (g n) (* n 2))) (map g (list 1 2))',
+  '(if #t (define x 1)) (set! x 2) x',
+  '(when #t (define x 1)) (define x 2) x',
+  '(if #t (define (g) 5)) (define (g) 7) (g)',
+  // The same in a body: the name is a local of the body around it.
+  '(define (f) (if #t (define y 3) 0) y) (f)',
+  '(define (f) (if #t (define (g) 5) 0) (g)) (f)',
+  '(define (f) (when #t (define (h n) (* n 2))) (h 4)) (f)',
+  '(define (f) (if #t (if #t (define z 5) 0) 0) z) (f)',
+  '(define (f) (when #t (define (g n) (if (= n 0) 0 (g (- n 1))))) (g 3)) (f)',
+  '(define (f) (when #t (define (g) (h))) (define (h) 7) (g)) (f)',
+  '(define (f x) (if #t (define x 2) 0) x) (f 9)',
+  '(define (f) (list (define m 1) m)) (f)',
+  '(define (f) (when #t (define c 0)) (set! c (+ c 1)) c) (f)',
+  '(define (f) (begin (define x 1)) x) (f)',
+  '(define (f) (cond (#t (define (g n) (* n 3)) 0)) (g 4)) (f)',
+  '(let ((a 1)) (when #t (define b (+ a 1))) b)',
+]) {
+  await agree(source);
+}
+
 group('lisp compile / nested quasiquote');
 
 // A `quasiquote` inside a template is a form kept as it is, with what it holds

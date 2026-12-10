@@ -47,11 +47,15 @@
  *   `lambda` or a one-argument primitive the compiler calls once for each item,
  *   so a program can walk what it built and print it, or build a new list from
  *   it.
- * - A `define` among a body's own forms makes a local of the name, as the
- *   evaluator does: it reaches the end of that body only, a `set!` changes it and a
- *   closure shares it, and one definition can call another written above it or
- *   below it, so a helper lives where it is used: `(let () (define (double n) (* n
- *   2)) (double 4))` is 8.
+ * - A `define` in a body makes a local of the name, as the evaluator does: it
+ *   reaches the end of that body only, a `set!` changes it and a closure shares
+ *   it, and one definition can call another written above it or below it, so a
+ *   helper lives where it is used: `(let () (define (double n) (* n 2)) (double
+ *   4))` is 8. A define at any depth in the same scope binds there too: the run of
+ *   forms a `begin`, a `when`, a `cond` clause or a `guard` body holds is not a
+ *   scope of its own, so `(if #t (define x 1) 2) x` is 1, in a body and at the
+ *   top level alike. A procedure a form inside a form defines holds a procedure
+ *   value in a slot, so `(if #t (define (g) 5)) (g)` is 5 and `map` takes it.
  * - `guard`: the body runs, and a failure in it — `car` or `cdr` of something
  *   that is not a pair, or `(error text)` — branches to the guard's clauses with
  *   the message bound to its variable. A failure inside a procedure the body
@@ -100,9 +104,9 @@
  *   `(apply + (list 1 2 3 4 5))` is 15. A primitive the table does not name is
  *   refused as one.
  *
- * What it refuses, with the form's name in the error: a `define` that is not one
- * of a body's own forms, a primitive outside the table used as a value and a
- * nested `quasiquote`. A refusal is a refusal, not a wrong answer: the
+ * What it refuses, with the form's name in the error: a primitive outside the
+ * table used as a value, and a badly aimed form like `(set! 1 2)`. A refusal is a
+ * refusal, not a wrong answer: the
  * compiler says which form it cannot take yet.
  *
  * Values are `f64`. A number is its own value, and the three non-numbers are
@@ -3455,14 +3459,41 @@ function emitPairCheck(func, value, who) {
 }
 
 /**
+ * Emit a run of forms as one value, in the scope around it.
+ *
+ * Every form but the last is dropped. This is for a form whose run of forms is
+ * not a scope of its own — `begin`, `when` and a `cond` or `guard` clause run in
+ * the environment they stand in — so a `define` inside one binds in that scope,
+ * where the body around it made room for it, or in a top-level slot.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} forms the forms
+ * @returns {void}
+ */
+function emitForms(func, forms) {
+  if (forms.length === 0) {
+    emitNewEmpty(func);
+    return;
+  }
+  for (const form of forms.slice(0, -1)) {
+    emitExpr(func, form);
+    func.op(OP.drop);
+  }
+  const last = forms[forms.length - 1];
+  if (last === undefined) throw new LispError('compile: a form is missing its last form');
+  emitExpr(func, last);
+}
+
+/**
  * Emit a value, and then drop it: every form but a body's last.
  *
- * A `define` among the forms makes a local of the name, as the evaluator does. A
- * cell is made for every name the body defines before any of them runs, so a
- * definition can call one written above it or below it, and then each value is
- * stored where its `define` stands. The name reaches the end of the body only. A
- * name read before its own `define` has run answers the empty list, where the
- * evaluator says the name is unbound.
+ * A `define` in the body makes a local of the name, as the evaluator does, and a
+ * define at any depth in the same scope — inside an `if`, a `when`, a `cond`
+ * clause or a call's operand — binds the same way. A cell is made for every name
+ * the body defines before any of them runs, so a definition can call one written
+ * above it or below it, and then each value is stored where its `define` stands.
+ * The name reaches the end of the body only. A name read before its own `define`
+ * has run answers the empty list, where the evaluator says the name is unbound.
  *
  * @param {Func} func the body being built
  * @param {LispValue[]} forms the body
@@ -3473,9 +3504,9 @@ function emitBody(func, forms) {
     emitNewEmpty(func);
     return;
   }
-  const declared = /** @type {LispValue[][]} */ (
-    forms.filter((form) => Array.isArray(form) && headName(form) === 'define')
-  );
+  /** @type {LispValue[][]} */
+  const declared = [];
+  for (const form of forms) collectOwnDefines(form, declared);
   if (declared.length === 0) {
     for (const form of forms.slice(0, -1)) {
       emitExpr(func, form);
@@ -3488,10 +3519,11 @@ function emitBody(func, forms) {
   }
   func.open();
   const scope = func.scopes[func.scopes.length - 1];
-  /** @type {Map<LispValue, number>} the cell each definition stores into */
-  const cells = new Map();
   for (const form of declared) {
-    const declaration = readDefinition(form);
+    const name = readDefinition(form).name;
+    // A name the body already binds — a parameter or an outer local — is the one
+    // the define changes, so it needs no cell of its own.
+    if (func.local(name) !== undefined) continue;
     const cell = func.temp(I32);
     func.i32(8);
     func.call(helperIndex('alloc'));
@@ -3501,32 +3533,57 @@ function emitBody(func, forms) {
     func.op(OP.f64_store);
     func.code.push(0, 0);
     func.cells.add(cell);
-    scope?.set(declaration.name, cell);
-    cells.set(form, cell);
+    scope?.set(name, cell);
   }
   forms.forEach((form, index) => {
-    const last = index === forms.length - 1;
-    const cell = cells.get(form);
-    if (cell === undefined) {
-      emitExpr(func, form);
-      if (!last) func.op(OP.drop);
-      return;
-    }
-    const declaration = readDefinition(/** @type {LispValue[]} */ (form));
-    func.get(cell);
-    if (declaration.procedure) {
-      /** @type {LispValue[]} */
-      const args = [declaration.params.map((param) => new LSymbol(param)), ...declaration.body];
-      emitLambdaValue(func, args, declaration.name);
-    } else {
-      emitExpr(func, at(/** @type {LispValue[]} */ (form), 2));
-    }
-    func.op(OP.f64_store);
-    func.code.push(0, 0);
-    // A definition answers the empty list, as the evaluator's does.
-    if (last) emitNewEmpty(func);
+    emitExpr(func, form);
+    if (index !== forms.length - 1) func.op(OP.drop);
   });
   func.close();
+}
+
+/**
+ * `(define name value)` or `(define (name params...) body...)` in a form: store the
+ * value where the name lives, as the evaluator binds it, and answer the empty list.
+ *
+ * The name lives in the body's cell when the body made one for it — a body makes
+ * room for a define at any depth in its own scope — or in a top-level slot when
+ * the define is one form inside a program's form. A define that no scope made
+ * room for is refused by name rather than miscompiled.
+ *
+ * @param {Func} func the body being built
+ * @param {LispValue[]} args the operands
+ * @returns {void}
+ * @throws {LispError} when the form is malformed or its name has no place
+ */
+function emitDefine(func, args) {
+  if (args.length < 2) throw new LispError('compile: define: expected (define name value)');
+  const declaration = readDefinition([new LSymbol('define'), ...args]);
+  const local = func.local(declaration.name);
+  const slot = local === undefined ? definitions.get(declaration.name)?.slot : undefined;
+  if (local === undefined && slot === undefined) {
+    throw new LispError(`compile: define: the name ${declaration.name} has no place here`);
+  }
+  const value = func.temp();
+  if (declaration.procedure) {
+    /** @type {LispValue[]} */
+    const lambda = [declaration.params.map((param) => new LSymbol(param)), ...declaration.body];
+    // A definition with no body answers the empty list, as the evaluator's does.
+    if (declaration.body.length === 0) lambda.push([]);
+    emitLambdaValue(func, lambda, declaration.name);
+  } else {
+    emitExpr(func, at(args, 1));
+  }
+  func.set(value);
+  if (local !== undefined) {
+    emitStoreLocal(func, local, value);
+  } else {
+    func.i32(/** @type {number} */ (slot));
+    func.get(value);
+    func.op(OP.f64_store);
+    func.code.push(0, 0);
+  }
+  emitNewEmpty(func);
 }
 
 /** @typedef {(func: Func, args: LispValue[]) => void} Emitter */
@@ -4135,6 +4192,30 @@ function collectSetNames(form, out) {
 }
 
 /**
+ * Add every `define` that runs in one scope, at any depth, to `out`.
+ *
+ * A `lambda`, `let`, `let*`, `do` or `define` body is a scope of its own, so its
+ * defines bind there and that body makes room for them; a template is data.
+ * Everything else runs in the same scope, so a define inside an `if`, a `when`, a
+ * `cond` clause, a `guard` body or a call's operand binds in this one.
+ *
+ * @param {LispValue} form the form to walk
+ * @param {LispValue[][]} out the define forms, in the order they stand
+ * @returns {void}
+ */
+function collectOwnDefines(form, out) {
+  if (!Array.isArray(form) || form.length === 0) return;
+  const head = headName(form);
+  if (head === 'define') {
+    out.push(form);
+    return;
+  }
+  if (head === 'quote' || head === 'quasiquote') return;
+  if (head === 'lambda' || head === 'let' || head === 'let*' || head === 'do') return;
+  for (const item of form) collectOwnDefines(item, out);
+}
+
+/**
  * Add every name a lambda body mentions, at any depth, to `out`.
  *
  * A binding of one of these names may be shared with a closure, so it lives in a
@@ -4669,7 +4750,7 @@ function emitCond(func, clauses) {
     throw new LispError(`compile: cond: bad clause: ${repr(clause)}`);
   }
   if (clause[0] instanceof LSymbol && clause[0].name === 'else') {
-    emitBody(func, clause.slice(1));
+    emitForms(func, clause.slice(1));
     return;
   }
   const test = func.temp();
@@ -4682,7 +4763,7 @@ function emitCond(func, clauses) {
   if (clause.length === 1) {
     func.get(test);
   } else {
-    emitBody(func, clause.slice(1));
+    emitForms(func, clause.slice(1));
   }
   func.op(OP.else);
   emitCond(func, clauses.slice(1));
@@ -4764,7 +4845,7 @@ function guardEmitter(when) {
     func.op(OP.if);
     func.code.push(F64);
     func.openLabel();
-    emitBody(func, args.slice(1));
+    emitForms(func, args.slice(1));
     func.op(OP.else);
     emitNewEmpty(func);
     func.closeLabel();
@@ -4888,7 +4969,7 @@ function emitGuard(func, args) {
   func.code.push(EMPTY_BLOCK);
 
   func.guards.push(failed);
-  emitBody(func, body);
+  emitForms(func, body);
   func.guards.pop();
   func.branch(done);
 
@@ -4951,7 +5032,7 @@ function emitClauses(func, clauses, done, message) {
   }
   const test = at(clause, 0);
   if (test instanceof LSymbol && test.name === 'else') {
-    emitBody(func, clause.slice(1));
+    emitForms(func, clause.slice(1));
     func.branch(done);
     return;
   }
@@ -4963,7 +5044,7 @@ function emitClauses(func, clauses, done, message) {
   if (clause.length === 1) {
     func.bits(TRUE_BITS);
   } else {
-    emitBody(func, clause.slice(1));
+    emitForms(func, clause.slice(1));
   }
   func.op(OP.else);
   emitClauses(func, clauses.slice(1), done, message);
@@ -5080,7 +5161,7 @@ function emitQuasi(func, form, depth) {
 /** What each special form compiles to. */
 const SPECIALS = new Map([
   ['if', emitIf],
-  ['begin', (/** @type {Func} */ func, /** @type {LispValue[]} */ args) => emitBody(func, args)],
+  ['begin', emitForms],
   ['let', emitLet],
   ['let*', emitLetStar],
   ['cond', emitCond],
@@ -5090,8 +5171,7 @@ const SPECIALS = new Map([
   ['unless', guardEmitter(false)],
   ['quote', emitQuote],
   ['lambda', emitLambdaValue],
-  ['define', (/** @type {Func} */ _func, /** @type {LispValue[]} */ _args) =>
-    refuse('a define that is not one of a body\'s own forms')],
+  ['define', emitDefine],
   ['set!', emitSet],
   ['do', emitDo],
   ['guard', emitGuard],
@@ -7826,6 +7906,29 @@ export function compileProgram(source) {
   const setters = new Set();
   for (const form of forms) collectSetNames(form, setters);
   /**
+   * The names a `define` makes inside a top-level form rather than among the
+   * program's own forms: `(if #t (define x 1))` binds in the top-level environment
+   * as `(define x 1)` does, so each of those names lives in a slot too, and a
+   * procedure among them holds a procedure value there.
+   * @type {Set<string>}
+   */
+  const nested = new Set();
+  for (const form of forms) {
+    if (Array.isArray(form) && headName(form) === 'define') continue;
+    /** @type {LispValue[][]} */
+    const found = [];
+    collectOwnDefines(form, found);
+    for (const one of found) {
+      const declaration = readDefinition(one);
+      nested.add(declaration.name);
+      // A procedure a form inside a form defines still holds a procedure value, so
+      // a call through the name, `map` or `sort` takes it as one.
+      if (declaration.procedure && !definitions.has(declaration.name)) {
+        definitions.set(declaration.name, { index: 0, arity: 0, procedure: true });
+      }
+    }
+  }
+  /**
    * The program's steps, in order: a form, or a procedure whose slot is filled
    * where its `define` stands.
    * @type {({ form: LispValue } | { declaration: { name: string, params: string[], body: LispValue[] } })[]}
@@ -7854,9 +7957,10 @@ export function compileProgram(source) {
         arity: declaration.params.length,
         procedure: true,
       });
-      if (setters.has(declaration.name)) {
-        // A `set!` may change it, so the name lives in a slot that holds a
-        // procedure value, and every call reads what the slot holds.
+      if (setters.has(declaration.name) || nested.has(declaration.name)) {
+        // A `set!` may change it, or a form inside another form defines it, so the
+        // name lives in a slot that holds a procedure value, and every call reads
+        // what the slot holds.
         values.push(declaration.name);
         steps.push({ declaration });
       }
@@ -7864,11 +7968,25 @@ export function compileProgram(source) {
     }
     steps.push({ form });
   }
+  for (const name of nested) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    values.push(name);
+  }
 
   // The scratch area is the first bytes, then where a failure message's value is
   // formatted, then a value's eight-byte slot each, then the literals, so no
   // address depends on the strings a program mentions.
-  poolBytes.push(new Uint8Array(SLOT_BASE + 8 * values.length));
+  const scratch = new Uint8Array(SLOT_BASE + 8 * values.length);
+  for (let index = 0; index < values.length; index += 1) {
+    // A slot no form has written yet holds the empty list, so a name no define has
+    // reached answers the empty list rather than bytes no value has.
+    const address = SLOT_BASE + index * 8;
+    for (let byte = 0; byte < 8; byte += 1) {
+      scratch[address + byte] = Number((EMPTY_BITS >> BigInt(8 * byte)) & 0xffn);
+    }
+  }
+  poolBytes.push(scratch);
   poolSize = SLOT_BASE + 8 * values.length;
   values.forEach((name, index) => {
     // A procedure a `set!` may change keeps the function and arity it had.

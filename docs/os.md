@@ -686,14 +686,24 @@ procedure prints it as the evaluator does — `#<procedure lambda>`, `#<procedur
 sq>` and `#<primitive car>` — because the host reads the block a procedure value
 names, not a number it cannot see.
 
-A `define` among a body's own forms makes a local, as the evaluator does: the
-name reaches the end of that body only, a `set!` changes it and a closure shares
-it. Every name a body defines is made before any of them runs, so one definition
-can call another written above it or below it — `(define (parity n) (define (e? k)
-… (o? (- k 1))) (define (o? k) … (e? (- k 1))) (e? n))` works — and a helper lives
-where it is used: `(let () (define (double n) (* n 2)) (double 4))` is 8. A
-`define` answers the empty list, and a name read before its own `define` has run
-answers the empty list too, where the evaluator says the name is unbound.
+A `define` in a body makes a local, as the evaluator does: the name reaches the
+end of that body only, a `set!` changes it and a closure shares it. Every name a
+body defines is made before any of them runs, so one definition can call another
+written above it or below it — `(define (parity n) (define (e? k) … (o? (- k 1)))
+(define (o? k) … (e? (- k 1))) (e? n))` works — and a helper lives where it is
+used: `(let () (define (double n) (* n 2)) (double 4))` is 8. A `define` answers
+the empty list, and a name read before its own `define` has run answers the empty
+list too, where the evaluator says the name is unbound.
+
+A `define` at any depth in the same scope binds there as well. The run of forms a
+`begin`, a `when`, a `cond` clause or a `guard` body holds is not a scope of its
+own, so `(if #t (define x 1) 2) x` is 1, `(when #t (define x 1)) x` is 1, and
+`(define (f) (if #t (define y 3) 0) y)` is 3. A name a form inside a form defines
+at the top level lives in a slot, filled where its `define` stands, and a
+procedure among those names holds a procedure value there, so `(if #t (define (g)
+5)) (g)` is 5 and `(if #t (define (g n) (* n 2))) (map g (list 1 2))` is `(2 4)`.
+A name whose `define` never ran answers the empty list, where the evaluator says
+it is unbound.
 
 A top-level procedure a `set!` reaches lives in a slot that holds a procedure
 value, so the `set!` changes the procedure every call reaches, as the evaluator's
@@ -705,8 +715,7 @@ the evaluator fails it. A program that never sets a procedure keeps the direct
 call, so a definition still reaches its own body without reading the slot.
 
 A form the compiler cannot take is refused with its own name rather than
-miscompiled: a `define` that is not one of a body's own forms and a primitive
-outside the table used as a value. The list,
+miscompiled: a primitive outside the table used as a value. The list,
 string and numeric primitives check what they
 take, as the
 evaluator does, and name the value they cannot use: `(+ 1 #t)` reads

@@ -813,13 +813,17 @@ lambda body mentions lives in a cell, so the closure copies the cell's address
 and a `set!` on either side changes one value: `(let ((n 1)) (let ((f (lambda ()
 n))) (set! n 2) (f)))` is 2, and a closure can keep a count between calls. The
 operands of a call are read left to right, as the evaluator reads them, so
-`(let ((k 0)) (list (begin (set! k 1) k) k))` is `(1 1)`. A `define` among a
-body's own forms makes a local of the name, and one definition can call another
-written above it or below it, so a helper lives where it is used. A top-level
+`(let ((k 0)) (list (begin (set! k 1) k) k))` is `(1 1)`. A `define` in a body
+makes a local of the name, and one definition can call another written above it
+or below it, so a helper lives where it is used. A define at any depth in one
+scope binds there too — inside an `if`, a `when`, a `cond` clause, a `guard` body
+or a call's operand — so `(if #t (define x 1) 2) x` is 1 at the top level and in
+a body, and a procedure among those names is a procedure value in a slot. A
+top-level
 procedure a `set!` reaches lives in a slot that holds a procedure value, so the
 `set!` changes the procedure every call reaches, and a procedure value of an
 earlier definition names its own function. It
-compares 1552 programs with the evaluator, output included, and checks 54
+compares 1582 programs with the evaluator, output included, and checks 54
 refusals. A printed procedure reads as the evaluator prints it, `#<procedure
 sq>` or `#<primitive car>`, because the host reads the block its value names.
 

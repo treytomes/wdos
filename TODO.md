@@ -589,15 +589,17 @@ change.
       goes through `apply` as easily as a list of two. A local a `lambda` body
       mentions lives in a cell, so a closure copies the cell's address: a `set!`
       inside the closure and one outside it change the one value the evaluator
-      shares, and a closure can keep a count between calls. A `define` among a
-      body's own forms makes a local of the name, and one definition can call
-      another written above it or below it. A top-level procedure a `set!`
+      shares, and a closure can keep a count between calls. A `define` in a body
+      makes a local of the name, and one definition can call another written above
+      it or below it. A define at any depth in one scope — inside an `if`, a
+      `when`, a `cond` clause or a `guard` body — binds there too, so a program
+      that defines in a form reads the name after it. A top-level procedure a `set!`
       reaches lives in a slot, so the `set!` changes the procedure every call
       reaches. The operands of a call
       are read left to right, as the evaluator reads them. A failure message
       carries the value the evaluator names, through ABI 15's `format_value`
       (`22`), which writes a value's text into the module's memory, so the pace
-      compares the message text itself. It compares 1552 programs with the
+      compares the message text itself. It compares 1582 programs with the
       evaluator, output included, checks 54 refusals and holds each of the 76
       primitives a value may name, at every count from none to six, against the
       smallest and largest count the evaluator declares.
