@@ -819,7 +819,7 @@ written above it or below it, so a helper lives where it is used. A top-level
 procedure a `set!` reaches lives in a slot that holds a procedure value, so the
 `set!` changes the procedure every call reaches, and a procedure value of an
 earlier definition names its own function. It
-compares 1522 programs with the evaluator, output included, and checks 55
+compares 1552 programs with the evaluator, output included, and checks 54
 refusals. A printed procedure reads as the evaluator prints it, `#<procedure
 sq>` or `#<primitive car>`, because the host reads the block its value names.
 

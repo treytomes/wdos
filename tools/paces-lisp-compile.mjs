@@ -1187,6 +1187,48 @@ for (const source of [
   await agree(source);
 }
 
+group('lisp compile / nested quasiquote');
+
+// A `quasiquote` inside a template is a form kept as it is, with what it holds
+// filled in one level deeper, and an `unquote` deeper than the first level keeps
+// its form with its part filled one level shallower.
+for (const source of [
+  '`(1 `(2 ,(+ 1 2)))',
+  '(quasiquote (a (quasiquote (b))))',
+  '`(a `(b ,,(+ 1 2)))',
+  '`(a ,(quasiquote (b ,(+ 1 2))))',
+  '`(1 `(2 (unquote (+ 1 2))))',
+  '`(1 `(2 ,@(list 3)))',
+  '`(0 ,@(list 1) `(2 ,(+ 1 2)))',
+  '`(1 `2)',
+  '`(1 `(2 `(3 ,,(+ 1 2))))',
+  '`(`(1))',
+  '`(a `(b ,@(list 3)))',
+  '`(a (b (quasiquote (c (unquote (unquote 4))))))',
+  '`(1 #t "s" #\\a `(2))',
+  '`(quasiquote (unquote 3))',
+  '(quote (quasiquote (unquote 3)))',
+  // The head of a kept form is the symbol itself, so a program can find it.
+  '(eq? (car (car (cdr `(1 `(2))))) (quote quasiquote))',
+  '(symbol->string (car (car (cdr `(1 `(2))))))',
+  // An unquote deeper than the first level is a form, not a call.
+  '(define (f x) (display x) x) `(a `(b ,(f 2)))',
+  '(define (f x) (display x) x) `(a ,(f 2) `(b ,(f 3)))',
+  '(define (f x) (display x) x) `(a ,(quasiquote (b ,(f 3))))',
+  '(define x 5) `(a `(b ,x))',
+  '(define x 5) `(a `(b ,,x))',
+  '(list `(1 `(2 ,(+ 1 2))))',
+  '((lambda (x) `(1 `(,x ,(+ x 1)))) 4)',
+  '(let ((x 2)) `(a `(b ,,x)))',
+  '(define (g) `(2 ,(+ 1 1))) (g)',
+  '(write `(1 `(2 ,(+ 1 2))))',
+  '(write `(1 `(2 ,@(list 3))))',
+  '(display `(a `(b)))',
+  '(guard (e (#t (error-object-message e))) `(1 (unquote-splicing 5)))',
+]) {
+  await agree(source);
+}
+
 group('lisp compile / local definitions');
 
 // A `define` among a body's forms makes a local of the name, as the evaluator
@@ -1366,7 +1408,6 @@ const REFUSALS = [
   { source: '(map display)', expected: 'map: expected a procedure and a list' },
   { source: '(filter nosuch (list 1))', expected: 'unbound variable: nosuch' },
   { source: '(filter (lambda (x y) x) (list 1))', expected: 'filter: the procedure takes 2 arguments' },
-  { source: '`(1 `(2 ,(+ 1 2)))', expected: 'a nested quasiquote' },
   { source: '(eq? #\\a)', expected: 'eq?: expected two arguments' },
   { source: '(eq? #\\a #\\a #\\a)', expected: 'eq?: expected two arguments' },
   { source: '(char?)', expected: 'char?: expected one argument' },

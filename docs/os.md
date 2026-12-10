@@ -705,8 +705,8 @@ the evaluator fails it. A program that never sets a procedure keeps the direct
 call, so a definition still reaches its own body without reading the slot.
 
 A form the compiler cannot take is refused with its own name rather than
-miscompiled: a `define` that is not one of a body's own forms, a primitive outside
-the table used as a value and a nested `quasiquote`. The list,
+miscompiled: a `define` that is not one of a body's own forms and a primitive
+outside the table used as a value. The list,
 string and numeric primitives check what they
 take, as the
 evaluator does, and name the value they cannot use: `(+ 1 #t)` reads
@@ -744,10 +744,14 @@ text a guard would have read.
 
 `quasiquote` fills in a template: a literal is its own value, a list is built
 cell by cell, `(unquote x)` is `x` at the first level, and `(unquote-splicing x)`
-splices the list `x` answers. A symbol in the template is a symbol value, and a
-nested `quasiquote` would need a form the compiler has, so that one is refused by
-name. A splice that is not a list fails with `unquote-splicing: not a list: 5`, as
-the evaluator words it.
+splices the list `x` answers. A symbol in the template is a symbol value. A
+`quasiquote` inside a template keeps its form and fills what it holds one level
+deeper, and an `unquote` deeper than the first level keeps its form and fills its
+part one level shallower, so `` `(1 `(2 ,(+ 1 2))) `` is
+`(1 (quasiquote (2 (unquote (+ 1 2)))))` and `` `(a `(b ,,(+ 1 2))) `` is
+`(a (quasiquote (b (unquote 3))))`, as the evaluator builds them. A splice that
+is not a list fails with `unquote-splicing: not a list: 5`, as the evaluator
+words it.
 
 A symbol is a value: `'a` and a symbol in a template are the block of the name
 under a tag of their own, so a program can hold `'a`, compare it and pass it

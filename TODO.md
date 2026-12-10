@@ -542,8 +542,9 @@ change.
       it, and from `run` when no caller catches it, so the program stops and
       answers the empty list. `quasiquote` fills in a template: a literal is its
       own value, a list is built cell by cell, `(unquote x)` is `x` at the first
-      level, and `(unquote-splicing x)` splices the list `x` answers; a symbol
-      in the template, or a nested `quasiquote`, is refused by name. A character
+      level, and `(unquote-splicing x)` splices the list `x` answers. A symbol
+      in the template is a value, and a `quasiquote` or an `unquote` inside a
+      template keeps its form and fills its part one level away. A character
       is its code point in a NaN payload of its own, so `#\a` is a value,
       `char?` tests the tag, and the host prints a character as `display` and
       `write` do; `eq?` compares two strings by their text and every other value
@@ -596,8 +597,8 @@ change.
       are read left to right, as the evaluator reads them. A failure message
       carries the value the evaluator names, through ABI 15's `format_value`
       (`22`), which writes a value's text into the module's memory, so the pace
-      compares the message text itself. It compares 1522 programs with the
-      evaluator, output included, checks 55 refusals and holds each of the 76
+      compares the message text itself. It compares 1552 programs with the
+      evaluator, output included, checks 54 refusals and holds each of the 76
       primitives a value may name, at every count from none to six, against the
       smallest and largest count the evaluator declares.
 - [x] A compiled program at the prompt. ABI 8 adds `compile` (`16`), which turns

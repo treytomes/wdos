@@ -59,8 +59,9 @@
  *   way out. The variable is the message string and `error-object-message` is
  *   the identity, so a clause reads the text the evaluator's object carries.
  * - `quasiquote`: a template of literals, symbols and lists, with `(unquote x)`
- *   filled in and `(unquote-splicing x)` spliced at the first level. A nested
- *   `quasiquote` is refused by name.
+ *   filled in and `(unquote-splicing x)` spliced at the first level. A nesting
+ *   keeps its form and fills what is inside one level away, so a `quasiquote`
+ *   inside a template is a list `(quasiquote …)` with its own unquotes kept.
  * - Symbols: `'a` and a symbol in a template are values of their own, the block of
  *   the name under a tag of its own, so `symbol?`, `symbol->string` and
  *   `string->symbol` work on them and two symbols of one name are `eq?`. The host
@@ -4988,9 +4989,11 @@ function emitQuasiquote(func, args) {
  * cell, `(unquote x)` is `x` at the first level, and `(unquote-splicing x)`
  * splices the list `x` answers.
  *
- * A symbol in the template is a symbol of its name, as the evaluator makes one,
- * and a nested `quasiquote` or `unquote` would need a form the compiler has, so
- * that one is refused by name rather than miscompiled.
+ * A symbol in the template is a symbol of its name, as the evaluator makes one.
+ * A `quasiquote` keeps its form with the part inside filled one level deeper, and
+ * an `unquote` deeper than the first level keeps its form with the part inside
+ * filled one level shallower, so `` `(1 `(2 ,(+ 1 2))) `` is
+ * `(1 (quasiquote (2 (unquote (+ 1 2)))))`, as the evaluator builds it.
  *
  * @param {Func} func the body being built
  * @param {LispValue} form the part
@@ -5012,14 +5015,29 @@ function emitQuasi(func, form, depth) {
     return;
   }
   const head = headName(form);
-  if (form.length === 2 && head === 'unquote') {
-    if (depth === 1) {
+  if (form.length === 2 && (head === 'unquote' || head === 'quasiquote')) {
+    if (head === 'unquote' && depth === 1) {
       emitExpr(func, at(form, 1));
       return;
     }
-    refuse('a nested unquote');
+    // The form is kept, and its part is filled in one level away: a quasiquote
+    // deeper, an unquote shallower. The operand runs after the head is on the
+    // list, so a failure in it names the same form in both evaluators.
+    const out = func.temp();
+    emitNewEmpty(func);
+    func.set(out);
+    emitSymbolValue(func, head);
+    func.get(out);
+    func.call(helperIndex('consNew'));
+    tagPointer(func, CONS_TAG);
+    func.set(out);
+    emitQuasi(func, at(form, 1), head === 'quasiquote' ? depth + 1 : depth - 1);
+    func.get(out);
+    func.call(helperIndex('consNew'));
+    tagPointer(func, CONS_TAG);
+    func.call(helperIndex('listReverse'));
+    return;
   }
-  if (form.length === 2 && head === 'quasiquote') refuse('a nested quasiquote');
 
   const out = func.temp();
   emitNewEmpty(func);
