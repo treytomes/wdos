@@ -811,8 +811,10 @@ as easily as a list of two — the pace sends fifty to `+`, `*`, `list` and
 `string-append` and a lambda of nine parameters through the same path. A local a
 lambda body mentions lives in a cell, so the closure copies the cell's address
 and a `set!` on either side changes one value: `(let ((n 1)) (let ((f (lambda ()
-n))) (set! n 2) (f)))` is 2, and a closure can keep a count between calls. It
-compares 1447 programs with the evaluator, output included, and checks 58
+n))) (set! n 2) (f)))` is 2, and a closure can keep a count between calls. The
+operands of a call are read left to right, as the evaluator reads them, so
+`(let ((k 0)) (list (begin (set! k 1) k) k))` is `(1 1)`. It
+compares 1475 programs with the evaluator, output included, and checks 58
 refusals. A printed procedure reads as the evaluator prints it, `#<procedure
 sq>` or `#<primitive car>`, because the host reads the block its value names.
 

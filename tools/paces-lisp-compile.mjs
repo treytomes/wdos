@@ -1151,6 +1151,43 @@ for (const source of [
   await agree(source);
 }
 
+group('lisp compile / evaluation order');
+
+// The operands of a call are read left to right, as the evaluator reads them, so a
+// `set!` or a `display` in one happens before the next.
+for (const source of [
+  '(let ((k 0)) (list (begin (set! k 1) k) k))',
+  '(let ((k 0)) (list k (begin (set! k 1) k)))',
+  '(let ((k 0)) (list (begin (set! k 1) k) (begin (set! k 2) k) (begin (set! k 3) k)))',
+  '(let ((k 0)) (list (list (begin (set! k 1) k)) k))',
+  '(let ((k 0)) (cons (begin (set! k 1) k) (list k)))',
+  '(let ((k 0)) (cons k (list (begin (set! k 1) k))))',
+  '(let ((k 0)) (list (begin (display "a") 1) (begin (display "b") 2)))',
+  '(let ((k 0)) (list (begin (display "a") 1) (begin (display "b") 2) (begin (display "c") 3)))',
+  '(let ((k 0)) (list (begin (display "x") k) (begin (set! k 1) (display "y"))))',
+  '(let ((k 0)) (+ (begin (set! k 1) k) (begin (set! k (+ k 5)) k)))',
+  '(let ((k 0)) (- (begin (set! k 4) k) (begin (set! k 1) k)))',
+  '(let ((k 0)) (string-append (begin (set! k 1) "a") (number->string k)))',
+  '(let ((k 0)) (append (list (begin (set! k 1) k)) (list k)))',
+  '(let ((k 0)) (string (integer->char (+ 97 k)) (begin (set! k 1) (integer->char (+ 97 k)))))',
+  '(let ((k 0)) (equal? (begin (set! k 1) k) k))',
+  '(let ((k 0)) (string-ref (begin (set! k 1) "abc") (- k 1)))',
+  '(let ((k 0)) (substring (begin (set! k 1) "abcd") k (+ k 2)))',
+  '(let ((k 0)) (list-ref (begin (set! k 1) (list k k)) k))',
+  '(let ((k 0)) (apply + (list (begin (set! k 1) k) k)))',
+  '(let ((k 0)) (if (begin (set! k 1) #t) k 0))',
+  '(let ((k 0)) (and (begin (set! k 1) #t) k))',
+  '(let ((k 0)) `(,(begin (set! k 1) k) ,k))',
+  '(let ((k 0)) (let ((a (begin (set! k 1) k)) (b (begin (set! k 2) k))) (list a b)))',
+  '(let ((k 0)) (map (lambda (x) (set! k (+ k 1)) (+ x k)) (list 1 2 3)))',
+  '(let ((k 0)) (let ((f (lambda () (set! k (+ k 1)) k))) (list (f) (f) (f))))',
+  '(let ((k 0)) (let ((f (lambda (a b) (list a b)))) (f (begin (display "a") 1) (begin (display "b") 2))))',
+  '(let ((k 0)) (let ((f (lambda (a b) (list a b)))) (f (begin (set! k 1) k) (begin (set! k 2) k))))',
+  '(define (two a b) (list a b)) (let ((k 0)) (two (begin (set! k 1) k) (begin (set! k 2) k)))',
+]) {
+  await agree(source);
+}
+
 group('lisp compile / long argument lists');
 
 // A call through a value carries any count, so a long list goes through `apply`

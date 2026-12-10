@@ -34,7 +34,10 @@
  * - Strings: a literal, `string-length`, `string-append`, `substring`,
  *   `string=?` and `string?`, with the code-point counting the evaluator does.
  * - Lists: `cons`, `car`, `cdr`, `list`, `null?`, `pair?`, `list?`, `length`,
- *   `append`, `reverse`, `list-ref`, and `quote` of a list of literals.
+ *   `append`, `reverse`, `list-ref`, and `quote` of a list of literals. The
+ *   operands of a call are read left to right, as the evaluator reads them, so a
+ *   `set!` or a `display` in one happens before the next: `(let ((k 0)) (list
+ *   (begin (set! k 1) k) k))` is `(1 1)`.
  * - `display` and `echo` of any value: its display form and a newline, so a
  *   program can print what it builds and what it computes. `write` prints the
  *   written form instead, which quotes a string, and `newline` prints an empty
@@ -6422,13 +6425,27 @@ function emitMember(func, args) {
  * @returns {void}
  */
 function emitConsChain(func, items, emitItem) {
+  // Every item is read first, in the order it is written, as the evaluator reads
+  // them, so a `display` or a `set!` in one happens before the next.
+  /** @type {(number | undefined)[]} */
+  const values = [];
+  for (const item of items) {
+    if (item === undefined) {
+      values.push(undefined);
+      continue;
+    }
+    emitItem(func, item);
+    const value = func.temp();
+    func.set(value);
+    values.push(value);
+  }
   const acc = func.temp();
   emitNewEmpty(func);
   func.set(acc);
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index];
-    if (item === undefined) continue;
-    emitItem(func, item);
+  for (let index = values.length - 1; index >= 0; index -= 1) {
+    const value = values[index];
+    if (value === undefined) continue;
+    func.get(value);
     func.get(acc);
     func.call(helperIndex('consNew'));
     tagPointer(func, CONS_TAG);

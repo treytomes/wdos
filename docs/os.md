@@ -671,7 +671,10 @@ evaluator fails it: `car: expected 1 arguments, got 0` and `=: expected 1..n
 arguments, got 0`. `apply`, `map`, `for-each`, `filter` and `remove` read
 their list before they look at their procedure, as the evaluator does, so
 `(apply 1 1)` reads `apply: not a list: 1`, and `char=?` checks that both of its
-operands are characters, as the evaluator does. A call through a value carries
+operands are characters, as the evaluator does. The operands of a call are read
+left to right, as the evaluator reads them, so a `set!` or a `display` in one
+happens before the next: `(let ((k 0)) (list (begin (set! k 1) k) k))` is `(1 1)`
+and `(let ((k 0)) (list (display k) (display (+ k 1))))` prints `0` then `1`. A call through a value carries
 any number of arguments: the call fills a vector with them, the dispatch hands
 the vector to the function, and the function reads the ones it takes, so a
 lambda of five parameters is a value and `(apply + (list 1 2 3 4 5))` is 15. A
