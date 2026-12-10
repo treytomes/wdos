@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 
 import { access, readFile } from 'node:fs/promises';
-import { dirname, join, normalize } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { iconFiles } from './make-icons.mjs';
@@ -133,7 +133,9 @@ await check('page / every module the page imports is precached', async () => {
     for (const match of source.matchAll(/from\s+'(\.[^']+)'/gu)) {
       const specifier = match[1];
       if (specifier === undefined) continue;
-      const resolved = normalize(join(dirname(module), specifier)).replace(/^\.\//u, '');
+      // A specifier is a URL path, so it resolves with `/` on every platform;
+      // the native `join` would give `src\os\…` on Windows and match nothing.
+      const resolved = posix.normalize(posix.join(posix.dirname(module), specifier)).replace(/^\.\//u, '');
       if (resolved.endsWith('.js')) queue.push(`./${resolved}`);
     }
   }
