@@ -855,18 +855,30 @@ What the plan rests on, checked on 2026-12-10:
 
 ### E1. Vendor cog-lisp's portable sources and suites, and count
 
-- [ ] Copy cog-lisp's `syntax-rules.lisp` and `test.lisp` into `lib/cog/`, and
-      `core.lisp`, `format.lisp`, `pretty.lisp`, `json.lisp` and `cl.lisp` as E2
-      reaches them. Copy the suites with no Smalltalk call into `tests/cog/`.
-      Each file's header names the cog-lisp commit it came from and lists what
-      changed, and [LICENSES/README.md](LICENSES/README.md) records them
+- [x] Copy cog-lisp's `test.lisp`, `cl.lisp` and `compiler/syntax-rules.lisp`
+      into `lib/`, at the paths cog-lisp gives them, so a suite's
+      `(load "../../lib/test.lisp")` works unchanged. Copy the suites that make
+      no Smalltalk call, or only in a check or two, into `tests/cog/`. Every edit
+      carries a `; wdos:` comment; [lib/README.md](lib/README.md) and
+      [tests/cog/README.md](tests/cog/README.md) name the cog-lisp commit and
+      list the edits, and [LICENSES/README.md](LICENSES/README.md) records them
       (cog-lisp is MIT, by the same owner).
-- [ ] `tools/cog-suites.mjs` runs each vendored suite through the reference
-      evaluator and prints `suite: passed/total`, or `0/total` and the reason
-      when the suite does not load.
-- [ ] `tools/paces-cog.mjs` holds a floor for each suite, so a count can rise and
-      never fall; `npm run paces` runs it from the first suite that loads.
-- [ ] Record the first counts here, so the gap is a number.
+- [ ] Copy `core.lisp`, `format.lisp`, `pretty.lisp` and `json.lisp` as E2
+      reaches them, and the suites that need them.
+- [x] `tools/cog-suites.mjs` runs each vendored suite through the reference
+      evaluator, each in a worker with a 64 MB stack, and prints
+      `suite passed/total`, or the reason when the suite stops. A suite's
+      writes go to memory over the repository's files, so a run leaves the
+      working tree as it was.
+- [x] `tools/paces-cog.mjs` holds a floor for each suite, so a count can rise and
+      never fall; `npm run paces` runs it after the Lisp paces.
+- [x] Record the first counts here, so the gap is a number. On 2026-12-10,
+      13 suites and **531 of 535 checks** pass. The first run passed 407 of 531,
+      with two suites stopped before reporting. The four checks still failing
+      all ask for cog-lisp's reference documentation (`documentation`,
+      `documentation-category`), which the evaluator does not have yet.
+      `phase-9.2-new-number-type` was left out because it builds its number
+      type through interop.
 
 ### E2. A reference evaluator with cog-lisp's semantics
 
@@ -875,26 +887,27 @@ What the plan rests on, checked on 2026-12-10:
 compared with, the host that runs the compiler before the compiler can run
 itself, and the prompt's evaluator from E3 until E7.
 
-- [ ] **Values.** Mutable pairs and the empty list, interned symbols and
+- [x] **Values.** Mutable pairs and the empty list, interned symbols and
       `gensym`, mutable strings, characters, exact integers as `bigint`, floats
       as `number`, exact ratios, vectors, hash tables (`eq?`, `eqv?`, `equal?`,
       `string=?`), procedures, multiple values, parameters, the eof object and
       the unspecified value. The printer prints them as cog-lisp's `display` and
       `write` do: `1/3`, `+inf.0`, `#\a`, `#(1 2)`, `#<procedure f>`.
-- [ ] **The reader.** cog-lisp's syntax without `[...]` sends: `#t`/`#true`,
+- [x] **The reader.** cog-lisp's syntax without `[...]` sends: `#t`/`#true`,
       `#\space`, `#x`/`#e`, `|odd symbol|`, `#| |#` and `#;` comments, vectors,
       dotted pairs, and string escapes.
-- [ ] **Evaluation.** cog-lisp's special forms (`begin`, `define`,
+- [x] **Evaluation.** cog-lisp's special forms (`begin`, `define`,
       `define-macro`, `define-syntax`, `if`, `lambda`, `let`, `let-syntax`,
       `letrec-syntax`, `quasiquote`, `quote`, `set!` with setters,
       `syntax-error`), documentation strings, internal definitions, and proper
       tail calls by a trampoline; the derived forms as `lib/core.lisp` defines
-      them where the port allows.
-- [ ] **Hygienic macros.** `lib/cog/syntax-rules.lisp` runs on the evaluator.
+      them where the port allows. (For now the derived forms are written in
+      JavaScript, in `src/cog/interpreter.js`, until `core.lisp` is vendored.)
+- [x] **Hygienic macros.** `lib/compiler/syntax-rules.lisp` runs on the evaluator.
       Its two Smalltalk constructions, `LispSyntax` and `LispAlias`, become the
       evaluator's macro and alias values, and the `lc-*` calls it makes are the
       evaluator's own scope operations.
-- [ ] **Conditions and restarts**, as cog-lisp's
+- [x] **Conditions and restarts**, as cog-lisp's
       `specs/10-phase-7.7-conditions-restarts.md` defines them: `error`,
       `raise`, `raise-continuable` and `with-exception-handler`, with handlers
       run before anything unwinds; `guard` tries its clause tests where the
@@ -906,10 +919,13 @@ itself, and the prompt's evaluator from E3 until E7.
       accessors and `condition-report`, with cog-lisp's words
       (`car: not a pair: 5`).
 - [ ] **The rest the suites lean on.** `library` and `require`, `eval`, `load`,
-      string ports and `with-output-to-string`, then `format`.
+      string ports and `with-output-to-string`, and file ports through the
+      host's hooks are in place. Still to do: `format`, and the reference
+      documentation behind `documentation` and `documentation-category`.
 - [ ] Paces in `tools/paces-cog.mjs`: reader round trips, every printed form, a
       tail call a million deep in each shape (self, mutual, through `apply`),
-      each example of cog-lisp's conditions spec, and the suite floors.
+      each example of cog-lisp's conditions spec, and the suite floors. The
+      tail calls and the floors are in.
 
 ### E3. The prompt speaks cog-lisp
 

@@ -1,0 +1,97 @@
+/**
+ * The reference evaluator for cog-lisp's language: the entry point.
+ *
+ * TODO.md Track E, E2. `createCog()` answers an interpreter with every
+ * built-in bound; `evaluate()` runs source text the way cog-lisp's runner
+ * runs a file, reporting an unhandled condition as cog-lisp reports it
+ * (`error: car: not a pair: 5`, `error: uncaught raise: (1 2)`) instead of
+ * throwing.
+ *
+ * No DOM and no browser globals: a pace drives it directly, and a host hands
+ * it a way to read files and a place to write.
+ */
+
+import { installBuiltins, report } from './builtins.js';
+import { CogError, Exit, Uncaught } from './errors.js';
+import { Interpreter } from './interpreter.js';
+import { show } from './printer.js';
+import { Condition } from './values.js';
+
+export { Interpreter } from './interpreter.js';
+export { displayString, writeString } from './printer.js';
+export { readAll } from './reader.js';
+
+/** @typedef {import('./interpreter.js').InterpreterOptions} InterpreterOptions */
+/** @typedef {import('./values.js').Value} Value */
+
+/**
+ * A new interpreter with cog-lisp's built-ins.
+ *
+ * @param {InterpreterOptions} [options] the host's hooks
+ * @returns {Interpreter} the interpreter
+ */
+export function createCog(options = {}) {
+  const interp = new Interpreter(options);
+  installBuiltins(interp);
+  return interp;
+}
+
+/**
+ * What a run ended with.
+ *
+ * @typedef {object} Outcome
+ * @property {Value} value the last form's value, when it finished
+ * @property {string | null} error the report of an unhandled condition, or `null`
+ * @property {number | null} exit the status `(exit)` gave, or `null`
+ */
+
+/**
+ * The words cog-lisp's top level prints for what reached it unhandled.
+ *
+ * @param {Value} payload the condition or raised value
+ * @returns {string} the report, without its `error: `
+ */
+export function describe(payload) {
+  return payload instanceof Condition ? report(payload) : `uncaught raise: ${show(payload)}`;
+}
+
+/**
+ * Run something at top level and say how it ended.
+ *
+ * @param {() => Value} body what to run
+ * @returns {Outcome} how it ended
+ */
+export function topLevel(body) {
+  try {
+    return { value: body(), error: null, exit: null };
+  } catch (thrown) {
+    if (thrown instanceof Exit) return { value: undefined, error: null, exit: thrown.status };
+    if (thrown instanceof Uncaught) return { value: undefined, error: describe(thrown.payload), exit: null };
+    if (thrown instanceof CogError) return { value: undefined, error: thrown.message, exit: null };
+    // JavaScript's stack, not Lisp's: a recursion deeper than the host allows.
+    if (thrown instanceof RangeError) return { value: undefined, error: 'stack overflow', exit: null };
+    throw thrown;
+  }
+}
+
+/**
+ * Evaluate a source text at top level.
+ *
+ * @param {Interpreter} interp the interpreter
+ * @param {string} source the text
+ * @returns {Outcome} how it ended
+ */
+export function evaluate(interp, source) {
+  return topLevel(() => interp.evalString(source));
+}
+
+/**
+ * Load a file at top level, as `cog-lisp file.lisp` runs one.
+ *
+ * @param {Interpreter} interp the interpreter
+ * @param {string} path the file
+ * @returns {Outcome} how it ended
+ */
+export function runFile(interp, path) {
+  return topLevel(() => interp.loadFile(path));
+}

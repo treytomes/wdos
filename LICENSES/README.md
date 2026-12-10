@@ -29,6 +29,17 @@ of the RGBA pixel buffer) plus a PNG rebuilt on demand — so another owned or
 properly licensed sheet can be dropped in by replacing
 `assets/fonts/oem437_12.png` and running `npm run atlas`.
 
+## cog-lisp sources and suites
+
+`lib/test.lisp`, `lib/cl.lisp`, `lib/compiler/syntax-rules.lisp` and the suites in
+`tests/cog/` come from [cog-lisp](https://github.com/treytomes/cog-lisp), at commit
+`f919499a0e3db6bfc0d775f9174ee488ee60c197`.
+
+- **Licence:** MIT. cog-lisp has the same owner as wdos.
+- **Changes:** each file is upstream's with a few edits, each marked by a `; wdos:`
+  comment. [lib/README.md](../lib/README.md) and
+  [tests/cog/README.md](../tests/cog/README.md) list them.
+
 ## Generated font assets
 
 `assets/fonts/cp437-8x12.atlas.json` is committed and carries the metrics, the
