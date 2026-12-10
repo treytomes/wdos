@@ -1027,10 +1027,18 @@ it.
       `quasiquote`, `define`, `lambda`, `if`, `begin`, `set!` (with
       setters for `car`, `cdr`, `vector-ref` and `string-ref`), `let` (named
       too), `let*`, `letrec`, `letrec*`, `and`, `or`, `when`, `unless`,
-      `cond` (with `=>`), `case` and `do`, and turns internal definitions into
-      `letrec*`. The analysis finds free variables, boxes, and tail positions.
-      The reader, macros and known calls are still to do; the reference
-      evaluator's reader reads for now.
+      `cond` (with `=>`), `case`, `do`, `let-values`, `let*-values`,
+      `parameterize`, `guard` and `restart-case`.
+      - A body's definitions, anywhere in it, become its variables, as the
+        reference evaluator's frame slots do.
+      - Macros: `define-syntax`, `let-syntax` and `letrec-syntax` with
+        `syntax-rules`, through the shared `syntax-rules.lisp`, hygienic.
+        `define-macro` too (docs/runtime.md, "Macros").
+      - A form that does not compile raises `LispCompileError` when it runs.
+      - The analysis finds free variables, boxes, and tail positions.
+      - `tests/compiler/programs/macros.lisp` has 19 programs.
+      - The reader and known calls are still to do. The reference evaluator's
+        reader reads for now.
 - [ ] **Code and runtime.** Code in E4's representation. The runtime (bignum
       arithmetic, string widening, hash tables, the printer, `read`) is Lisp
       compiled with everything else, and the compiler inlines a small set of
@@ -1076,6 +1084,16 @@ it.
       `error: stack overflow` and keep the session. Document the depth in
       `docs/runtime.md`.
 - [ ] Paces: each vendored suite compiled and run, its output compared with the
+      reference evaluator's.
+      **In part:** `tools/paces-wasm.mjs` compiles each suite in `tests/cog/`
+      and runs it.
+      - A suite runs as it is, through `lib/test.lisp`, because the compiler
+        handles a top-level `load` and a constant `eval` at compile time.
+      - Each suite has a floor of passing checks, which a change may raise but
+        not lower.
+      - So far 9 of the 13 suites run, passing 163 checks.
+      - The other 4 are refused for ratio constants and wide strings.
+      Original plan, for the rest:
       reference evaluator's (the million-step loops in every tail shape are in
       `tests/compiler/programs/core.lisp` already), suite by suite as the compiler reaches it (the
       pattern of `tools/paces-lisp-compile.mjs`); a million-step loop in each

@@ -219,4 +219,52 @@ for (const program of programs()) {
   });
 }
 
+group('compiler / vendored suites');
+
+/**
+ * How many checks of each of cog-lisp's suites (tests/cog/) pass compiled, at
+ * least: the compiler's progress toward running them all, which a change may
+ * raise but must not lower. A suite the compiler still refuses as a whole is
+ * listed as skipped, with why. Raise a floor when the compiler reaches more.
+ */
+const SUITE_FLOORS = /** @type {Record<string, number>} */ ({
+  'lists-r7rs-srfi1': 13,
+  'lists-srfi1-more': 0,
+  parameterize: 16,
+  'phase-4-runtime': 35,
+  'phase-7.7-conditions': 24,
+  'phase-7.8-native-data': 12,
+  'phase-9.2-numbers': 0,
+  'phase-9.2-procedures': 0,
+  'phase-9.3-derived-forms': 23,
+  'phase-9.4-generalized-set': 38,
+  'strings-prefix': 0,
+  'test-data': 2,
+  'test-groundwork': 0,
+});
+
+let suitePassed = 0;
+let suiteTotal = 0;
+for (const suite of suites('tests/cog')) {
+  const source = readFileSync(join(ROOT, 'tests/cog', `${suite}.lisp`), 'utf8');
+  /** @type {Uint8Array<ArrayBuffer>} */
+  let bytes;
+  try {
+    bytes = compile(lisp, source, 'tests/cog/');
+  } catch (error) {
+    skip(`${suite}.lisp`, `the compiler refuses it: ${error instanceof Error ? error.message : String(error)}`);
+    continue;
+  }
+  await check(`${suite}.lisp passes at least ${SUITE_FLOORS[suite] ?? 0} checks compiled`, () => {
+    const { output } = runCompiled(bytes);
+    const result = /== RESULT: (\d+)\/(\d+) checks passed ==/u.exec(output);
+    assert.ok(result !== null, `it did not report: ${output.slice(-300)}`);
+    const passed = Number(result[1]);
+    suitePassed += passed;
+    suiteTotal += Number(result[2]);
+    assert.ok(passed >= (SUITE_FLOORS[suite] ?? 0), `${passed} passed, fewer than ${SUITE_FLOORS[suite]}`);
+  });
+}
+console.log(`  compiled, the suites pass ${suitePassed} of the ${suiteTotal} checks they ran`);
+
 report();

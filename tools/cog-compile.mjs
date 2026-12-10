@@ -46,12 +46,14 @@ export function compiler() {
  *
  * @param {Interpreter} interp an interpreter from {@link compiler}
  * @param {string} source the program
+ * @param {string} [dir] the folder it is in, ending in `/`, for its loads
  * @returns {Uint8Array<ArrayBuffer>} the module
  * @throws {Error} with the compiler's words when it refuses the program
  */
-export function compile(interp, source) {
+export function compile(interp, source, dir = '') {
   interp.defineGlobal(sym('%source'), new MString(source));
-  const outcome = evaluate(interp, '(compile-files "lib/compiler/runtime.lisp" %source)');
+  interp.defineGlobal(sym('%source-folder'), new MString(dir));
+  const outcome = evaluate(interp, '(compile-files "lib/compiler/runtime.lisp" %source %source-folder)');
   if (outcome.error !== null) throw new Error(outcome.error);
   return Uint8Array.from(/** @type {unknown[]} */ (outcome.value), (byte) => Number(byte));
 }
@@ -87,7 +89,13 @@ export function runCompiled(bytes) {
  */
 export function reference(source) {
   const chunks = /** @type {string[]} */ ([]);
-  const interp = createCog({ write: (text) => chunks.push(text) });
+  // It reads lib/ for the syntax-rules expander, as the shell's evaluator does.
+  const interp = createCog({
+    write: (text) => chunks.push(text),
+    readFile: (path) => readFileSync(join(ROOT, path), 'utf8'),
+    fileExists: () => true,
+    libRoot: 'lib',
+  });
   const outcome = evaluate(interp, source);
   if (outcome.error !== null) chunks.push(`error: ${outcome.error}\n`);
   return chunks.join('');

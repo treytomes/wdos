@@ -15,9 +15,9 @@
 ;;;            representation and calling convention.
 ;;;
 ;;; So far (E5): fixnums only (an overflow is an error that says bignums are
-;;; not compiled yet), byte strings only, and cog-lisp's condition protocol
-;;; with guard and restart-case. Macros and the rest of the numeric tower come
-;;; next.
+;;; not compiled yet), byte strings only, cog-lisp's condition protocol with
+;;; guard and restart-case, and hygienic macros. Wide strings and the rest of
+;;; the numeric tower come next.
 
 (load "wasm.lisp")
 
@@ -104,6 +104,11 @@
   (set! %symbol-globals '())
   (set! %cell-globals '())
   (set! %declared '())
+  (set! %env '())
+  (set! %macros '())
+  (set! %in-eval #f)
+  (set! %in-program #f)
+  (set! %libraries '())
   (for-each (lambda (k) (%add-global 'eqref #f (list (list 'i32.const k) '(struct.new 13))))
             '(0 1 2 3 4 5))
   (%add-global 'i32 #t '((i32.const 0))))
@@ -200,6 +205,143 @@
 ;;   (%const datum) (%unspecified) (%ref sym) (%set! sym e) (%define sym e)
 ;;   (%if e e e) (%begin e ...) (%call e e ...) (%intrinsic name e ...)
 ;;   (%let ((sym e) ...) e) (%lambda fixed-syms rest-sym-or-#f e name-or-#f)
+;; A %define may end in `global', for one an eval made: it may stand anywhere.
+;;
+;; Expansion is hygienic, as the reference evaluator's is: a syntax-rules
+;; template's identifiers become aliases that mean what they meant where the
+;; macro was defined. Every local variable is renamed to a fresh symbol here,
+;; so in the core forms a local never collides with another or with a global,
+;; and a global is its own symbol.
+
+;;; Identifiers and what they mean
+
+;; An alias: #(%alias serial identifier env base). It means what identifier
+;; means in env; base is the symbol under all the aliasing. The serial makes
+;; two aliases unequal at once, for the equal?-keyed tables of cog-lisp.
+(define %alias-serial 0)
+
+(define (%alias-make id env)
+  (set! %alias-serial (+ %alias-serial 1))
+  (vector '%alias %alias-serial id env (if (%alias? id) (%alias-base id) id)))
+
+(define (%alias? x) (and (vector? x) (= (vector-length x) 5) (eq? (vector-ref x 0) '%alias)))
+(define (%alias-id a) (vector-ref a 2))
+(define (%alias-env a) (vector-ref a 3))
+(define (%alias-base a) (vector-ref a 4))
+(define (%identifier? x) (or (symbol? x) (%alias? x)))
+(define (%id-symbol x) (if (%alias? x) (%alias-base x) x))
+
+;; A meaning: a local variable #(%var symbol), a macro #(%macro kind
+;; expander), or, for an identifier bound nowhere, its global symbol.
+(define (%var-meaning s) (vector '%var s))
+(define (%var-meaning? m) (and (vector? m) (= (vector-length m) 2) (eq? (vector-ref m 0) '%var)))
+(define (%var-meaning-symbol m) (vector-ref m 1))
+(define (%macro-make kind expander) (vector '%macro kind expander))
+(define (%macro? m) (and (vector? m) (= (vector-length m) 3) (eq? (vector-ref m 0) '%macro)))
+
+(define %env '())     ; identifier -> meaning, innermost first: where expansion is
+(define %macros '())  ; global symbol -> macro, from top-level definitions
+
+(define (%meaning id env)
+  (let ((entry (assq id env)))
+    (cond (entry (cdr entry))
+          ((%alias? id) (%meaning (%alias-id id) (%alias-env id)))
+          (else (%unqualify id)))))
+
+(define (%macro-of m)
+  ;; The macro a meaning names, if it names one.
+  (cond ((%macro? m) m)
+        ((symbol? m) (%lookup-global m %macros))
+        (else #f)))
+
+(define (%special-of m)
+  (and (symbol? m) (assq m %special-forms)))
+
+(define (%keyword? x name)
+  ;; Whether x is an identifier meaning the global name, as else and => must.
+  (and (%identifier? x) (eq? (%meaning x %env) name)))
+
+(define (%form-is? form name)
+  (and (pair? form) (%keyword? (car form) name)))
+
+(define %core-ids '())
+
+(define (%k name)
+  ;; An identifier that means the global name wherever it is used. The
+  ;; derived forms are written with these, so a local binding of if or let
+  ;; where they are used does not capture them.
+  (or (%lookup-global name %core-ids)
+      (let ((a (%alias-make name '())))
+        (set! %core-ids (cons (cons name a) %core-ids))
+        a)))
+
+(define (%strip x)
+  ;; A datum with its aliases turned back into symbols, as quote sees it.
+  (cond ((%alias? x) (%alias-base x))
+        ((pair? x) (cons (%strip (car x)) (%strip (cdr x))))
+        ((vector? x) (list->vector (map %strip (vector->list x))))
+        (else x)))
+
+(define (%with-env env thunk)
+  (let ((saved %env))
+    (set! %env env)
+    (let ((result (thunk)))
+      (set! %env saved)
+      result)))
+
+(define (%bind-vars ids)
+  ;; Each identifier bound to a fresh variable: (identifier . meaning) each.
+  (map (lambda (id) (cons id (%var-meaning (gensym)))) ids))
+
+(define (%var-symbols bindings)
+  (map (lambda (b) (%var-meaning-symbol (cdr b))) bindings))
+
+;;; Macros
+
+(define (%expand-macro macro form)
+  ;; One expansion of a use. A syntax-rules macro gets the form and where it
+  ;; is used; a define-macro gets the operands, aliases and all, as the
+  ;; reference evaluator gives them.
+  (let ((expander (vector-ref macro 2)))
+    (if (eq? (vector-ref macro 1) 'syntax-rules)
+        (expander form %env)
+        (apply expander (cdr form)))))
+
+(define (%head-expand form)
+  ;; The form, with a macro use at its head expanded until there is none.
+  (if (and (pair? form) (%identifier? (car form)))
+      (let* ((m (%meaning (car form) %env)) (macro (%macro-of m)))
+        (if (and macro (not (%special-of m)))
+            (%head-expand (%expand-macro macro form))
+            form))
+      form))
+
+(define (%macro-definition form)
+  ;; A define-syntax or define-macro, as (identifier . macro). A define-macro's
+  ;; expander is evaluated by the Lisp running the compiler, so it can use
+  ;; that Lisp's procedures but not the program's.
+  (if (%keyword? (car form) 'define-macro)
+      (let ((head (cadr form)))
+        (if (not (and (pair? head) (%identifier? (car head))))
+            (error "compile: define-macro: bad syntax:" (%strip form)))
+        (cons (car head)
+              (%macro-make 'define-macro
+                           (eval (%strip (cons 'lambda (cons (cdr head) (cddr form))))))))
+      (let ((name (cadr form)) (spec (list-ref form (- (length form) 1))))
+        (if (not (and (%identifier? name) (<= 3 (length form) 4)))
+            (error "compile: define-syntax: bad syntax:" (%strip form)))
+        (if (not (and (pair? spec) (%keyword? (car spec) 'syntax-rules)))
+            (error "compile: define-syntax: only syntax-rules transformers are compiled:"
+                   (%id-symbol name)))
+        (cons name (%csr-make spec %env (%id-symbol name))))))
+
+(define (%define-macro-form x)
+  ;; A top-level define-syntax or define-macro defines a global macro.
+  (let ((d (%macro-definition x)))
+    (set! %macros (cons (cons (%id-symbol (car d)) (cdr d)) %macros))
+    '(%unspecified)))
+
+;;; The expander
 
 (define %special-forms '())
 
@@ -207,23 +349,33 @@
   (set! %special-forms (cons (cons name expand) %special-forms)))
 
 (define (%expand x)
-  (cond ((symbol? x) (list '%ref x))
+  (cond ((%identifier? x)
+         (let ((m (%meaning x %env)))
+           (cond ((%var-meaning? m) (list '%ref (%var-meaning-symbol m)))
+                 ((%macro-of m)
+                  (%compile-error (string-append (symbol->string (%id-symbol x))
+                                                 ": a macro, used as a variable")))
+                 ((%special-of m)
+                  (%compile-error (string-append (symbol->string (%id-symbol x))
+                                                 ": a special form, used as a variable")))
+                 (else (list '%ref m)))))
         ((pair? x)
-         (let ((head (car x)))
-           (cond ((and (symbol? head) (assq head %special-forms))
-                  => (lambda (entry) ((cdr entry) x)))
-                 ((and (symbol? head) (assq head %intrinsics))
+         (let* ((head (car x))
+                (m (if (%identifier? head) (%meaning head %env) #f)))
+           (cond ((%special-of m) => (lambda (entry) ((cdr entry) x)))
+                 ((%macro-of m) => (lambda (macro) (%expand (%expand-macro macro x))))
+                 ((and (symbol? m) (assq m %intrinsics))
                   => (lambda (entry)
                        (if (not (= (length (cdr x)) (cadr entry)))
-                           (error "compile: wrong number of arguments to an intrinsic:" x))
-                       (cons '%intrinsic (cons head (map %expand (cdr x))))))
-                 ((and (pair? head) (eq? (car head) 'lambda) (pair? (cdr head))
+                           (error "compile: wrong number of arguments to an intrinsic:" (%strip x)))
+                       (cons '%intrinsic (cons m (map %expand (cdr x))))))
+                 ((and (pair? head) (%keyword? (car head) 'lambda) (pair? (cdr head))
                        (list? (cadr head)) (= (length (cadr head)) (length (cdr x))))
                   ;; ((lambda (a b) body) x y) is a let: no closure is made.
-                  (%expand (cons 'let (cons (%map2 list (cadr head) (cdr x)) (cddr head)))))
+                  (%expand (cons (%k 'let) (cons (%map2 list (cadr head) (cdr x)) (cddr head)))))
                  (else (cons '%call (map %expand x))))))
-        ((null? x) (error "compile: () is not an expression"))
-        (else (list '%const x))))
+        ((null? x) '(%const ()))   ; () evaluates to itself, as in cog-lisp
+        (else (list '%const (%strip x)))))
 
 (define (%expand-sequence forms)
   (cond ((null? forms) '(%unspecified))
@@ -236,43 +388,82 @@
          (append (%splice-begins (cdar forms)) (%splice-begins (cdr forms))))
         (else (cons (car forms) (%splice-begins (cdr forms))))))
 
+(define (%unspecified-source) (list (%k 'if) #f #f))
+
 (define (%definition x)
   ;; (define name value) or (define (name . params) body ...), as
-  ;; (name . value-source).
+  ;; (identifier . value-source).
   (if (pair? (cadr x))
-      (cons (caadr x) (cons '%named-lambda (cons (caadr x) (cons (cdadr x) (cddr x)))))
-      (cons (cadr x) (if (pair? (cddr x)) (caddr x) '(if #f #f)))))
+      (cons (caadr x)
+            (cons (%k '%named-lambda) (cons (%id-symbol (caadr x)) (cons (cdadr x) (cddr x)))))
+      (cons (cadr x) (if (pair? (cddr x)) (caddr x) (%unspecified-source)))))
 
 (define (%named name source)
   ;; A lambda bound to a name is named by it, so it prints as #<procedure name>.
-  (if (and (pair? source) (eq? (car source) 'lambda))
-      (cons '%named-lambda (cons name (cdr source)))
+  (if (and (pair? source) (%keyword? (car source) 'lambda))
+      (cons (%k '%named-lambda) (cons (%id-symbol name) (cdr source)))
       source))
 
+(define %def-tag (list 'definition))
+
 (define (%body forms)
-  ;; A body's leading definitions become letrec*, as in R7RS.
-  (let loop ((forms (%splice-begins forms)) (definitions '()))
-    (if (and (pair? forms) (pair? (car forms)) (eq? (caar forms) 'define))
-        (loop (cdr forms) (cons (%definition (car forms)) definitions))
-        (if (null? definitions)
-            (%expand-sequence forms)
-            (%expand (cons 'letrec*
-                           (cons (map (lambda (d) (list (car d) (cdr d))) (reverse definitions))
-                                 (if (null? forms) '((if #f #f)) forms))))))))
+  ;; A body's definitions, wherever they stand among its forms, are variables
+  ;; of the whole body, each assigned where its definition stands: the
+  ;; reference evaluator's frame slots. A define-syntax or define-macro there
+  ;; defines a macro for the rest of the body. `begin' splices.
+  (let scan ((pending forms) (steps '()) (env %env) (defined '()))
+    (if (pair? pending)
+        (let ((form (%with-env env (lambda () (%head-expand (car pending))))))
+          (%with-env env
+            (lambda ()
+              (cond ((%form-is? form 'begin)
+                     (scan (append (cdr form) (cdr pending)) steps env defined))
+                    ((%form-is? form 'define)
+                     (let* ((d (%definition form))
+                            (b (cons (car d) (%var-meaning (gensym)))))
+                       (scan (cdr pending) (cons (cons %def-tag (cons b (cdr d))) steps)
+                             (cons b env) (cons b defined))))
+                    ((or (%form-is? form 'define-syntax) (%form-is? form 'define-macro))
+                     (scan (cdr pending) steps (cons (%macro-definition form) env) defined))
+                    (else (scan (cdr pending) (cons form steps) env defined))))))
+        (%with-env env
+          (lambda ()
+            (let* ((steps (reverse steps))
+                   (code (map (lambda (s)
+                                (if (and (pair? s) (eq? (car s) %def-tag))
+                                    (let ((b (cadr s)))
+                                      (list '%set! (%var-meaning-symbol (cdr b))
+                                            (%expand (%named (car b) (cddr s)))))
+                                    (%expand s)))
+                              steps))
+                   (code (if (or (null? steps)
+                                 (let ((last (list-ref steps (- (length steps) 1))))
+                                   (and (pair? last) (eq? (car last) %def-tag))))
+                             (append code '((%unspecified)))
+                             code))
+                   (sequence (if (null? (cdr code)) (car code) (cons '%begin code))))
+              (if (null? defined)
+                  sequence
+                  (list '%let (map (lambda (s) (list s '(%unspecified))) (%var-symbols (reverse defined)))
+                        sequence))))))))
 
 (define (%params p)
   ;; A parameter list as (fixed . rest), rest #f when there is none.
   (cond ((null? p) (cons '() #f))
-        ((symbol? p) (cons '() p))
-        ((and (pair? p) (symbol? (car p)))
+        ((%identifier? p) (cons '() p))
+        ((and (pair? p) (%identifier? (car p)))
          (let ((r (%params (cdr p)))) (cons (cons (car p) (car r)) (cdr r))))
-        (else (error "compile: bad parameter list:" p))))
+        (else (error "compile: bad parameter list:" (%strip p)))))
 
 (define (%lambda-form params body name)
-  (let ((p (%params params)))
-    (list '%lambda (car p) (cdr p) (%body body) name)))
+  (let* ((p (%params params))
+         (fixed (%bind-vars (car p)))
+         (rest (if (cdr p) (%bind-vars (list (cdr p))) '())))
+    (list '%lambda (%var-symbols fixed) (if (cdr p) (car (%var-symbols rest)) #f)
+          (%with-env (append fixed (append rest %env)) (lambda () (%body body)))
+          (and name (%id-symbol name)))))
 
-(%special 'quote (lambda (x) (list '%const (cadr x))))
+(%special 'quote (lambda (x) (list '%const (%strip (cadr x)))))
 
 (%special 'if
   (lambda (x)
@@ -281,8 +472,37 @@
 
 (%special 'define
   (lambda (x)
-    (let ((d (%definition x)))
-      (list '%define (car d) (%expand (%named (car d) (cdr d)))))))
+    (let* ((d (%definition x)) (source (%named (car d) (cdr d))))
+      (if (and %in-program (null? %env)) (%define-for-macros (%id-symbol (car d)) source))
+      (let ((form (list '%define (%id-symbol (car d)) (%expand source))))
+        (if %in-eval (append form '(global)) form)))))
+
+;; Whether the forms being expanded are the program's, not the runtime's.
+(define %in-program #f)
+(%special '%program (lambda (x) (set! %in-program #t) '(%unspecified)))
+
+;; The names %define-for-macros has defined in the Lisp running the compiler.
+(define %host-defined '())
+
+(define (%host-bound? name)
+  (guard (e (#t #f)) (eval name) #t))
+
+(define (%define-for-macros name source)
+  ;; A define-macro's expander runs in the Lisp running the compiler, so a
+  ;; procedure the program defines at its top level is defined there too, for
+  ;; expanders to call: unless that Lisp has the name already, which the
+  ;; compiler then leaves alone. Only procedures: defining one runs nothing.
+  (if (and (%form-is? source '%named-lambda)
+           (or (memq name %host-defined) (not (%host-bound? name))))
+      (begin
+        (eval (%strip (list 'define name (cons 'lambda (cddr source)))))
+        (if (not (memq name %host-defined)) (set! %host-defined (cons name %host-defined))))))
+
+(%special 'define-syntax %define-macro-form)
+(%special 'define-macro %define-macro-form)
+
+(%special 'syntax-rules
+  (lambda (x) (error "compile: syntax-rules: only as a macro's transformer")))
 
 (%special 'lambda (lambda (x) (%lambda-form (cadr x) (cddr x) #f)))
 
@@ -290,45 +510,62 @@
 
 (%special 'begin (lambda (x) (%expand-sequence (cdr x))))
 
-(define %setters
+(define %place-setters
   '((car . set-car!) (cdr . set-cdr!) (vector-ref . vector-set!) (string-ref . string-set!)))
 
 (%special 'set!
   (lambda (x)
     (let ((target (cadr x)))
-      (cond ((symbol? target) (list '%set! target (%expand (caddr x))))
-            ((and (pair? target) (assq (car target) %setters))
-             => (lambda (s) (%expand (append (list (cdr s)) (cdr target) (list (caddr x))))))
-            (else (error "compile: set!: cannot set:" target))))))
+      (cond ((%identifier? target)
+             (let ((m (%meaning target %env)))
+               (cond ((%var-meaning? m) (list '%set! (%var-meaning-symbol m) (%expand (caddr x))))
+                     ((symbol? m) (list '%set! m (%expand (caddr x))))
+                     (else (error "compile: set!: cannot set a macro:" (%id-symbol target))))))
+            ((and (pair? target) (%identifier? (car target))
+                  (assq (%meaning (car target) %env) %place-setters))
+             ;; SRFI 17's generalized set!, through the global setter.
+             => (lambda (s)
+                  (cons '%call (cons (list '%ref (cdr s))
+                                     (map %expand (append (cdr target) (list (caddr x))))))))
+            ((pair? target)
+             ;; Any other place is SRFI 17's: ((setter proc) arg ... value).
+             (%expand (append (list (list (%k 'setter) (car target))) (cdr target) (list (caddr x)))))
+            (else (%compile-error (string-append "set!: bad name: " (%clc-show target))))))))
 
 (%special 'let
   (lambda (x)
-    (if (and (pair? (cdr x)) (symbol? (cadr x)))
+    (if (and (pair? (cdr x)) (%identifier? (cadr x)))
         ;; A named let is a loop: a procedure bound by letrec, called at once.
         (let ((name (cadr x)) (bindings (caddr x)) (body (cdddr x)))
           (%expand
-           (cons (list 'letrec (list (list name (cons 'lambda (cons (map car bindings) body)))) name)
+           (cons (list (%k 'letrec) (list (list name (cons (%k 'lambda) (cons (map car bindings) body))))
+                       name)
                  (map cadr bindings))))
-        (list '%let
-              (map (lambda (b)
-                     (list (car b) (%expand (%named (car b) (if (pair? (cdr b)) (cadr b) '(if #f #f))))))
-                   (cadr x))
-              (%body (cddr x))))))
+        (let* ((bindings (cadr x))
+               (inits (map (lambda (b)
+                             (%expand (%named (car b) (if (pair? (cdr b)) (cadr b) (%unspecified-source)))))
+                           bindings))
+               (vars (%bind-vars (map car bindings))))
+          (list '%let (%map2 list (%var-symbols vars) inits)
+                (%with-env (append vars %env) (lambda () (%body (cddr x)))))))))
 
 (%special 'let*
   (lambda (x)
     (if (or (null? (cadr x)) (null? (cdadr x)))
-        (%expand (cons 'let (cdr x)))
-        (%expand (list 'let (list (caadr x)) (cons 'let* (cons (cdadr x) (cddr x))))))))
+        (%expand (cons (%k 'let) (cdr x)))
+        (%expand (list (%k 'let) (list (caadr x)) (cons (%k 'let*) (cons (cdadr x) (cddr x))))))))
 
 (define (%letrec x)
-  (let ((bindings (cadr x)))
-    (list '%let
-          (map (lambda (b) (list (car b) '(%unspecified))) bindings)
-          (cons '%begin
-                (append (map (lambda (b) (list '%set! (car b) (%expand (%named (car b) (cadr b)))))
-                             bindings)
-                        (list (%body (cddr x))))))))
+  (let* ((bindings (cadr x))
+         (vars (%bind-vars (map car bindings))))
+    (%with-env (append vars %env)
+      (lambda ()
+        (list '%let
+              (map (lambda (s) (list s '(%unspecified))) (%var-symbols vars))
+              (cons '%begin
+                    (append (%map2 (lambda (s b) (list '%set! s (%expand (%named (car b) (cadr b)))))
+                                   (%var-symbols vars) bindings)
+                            (list (%body (cddr x))))))))))
 
 (%special 'letrec %letrec)
 (%special 'letrec* %letrec)
@@ -337,7 +574,7 @@
   (lambda (x)
     (cond ((null? (cdr x)) '(%const #t))
           ((null? (cddr x)) (%expand (cadr x)))
-          (else (%expand (list 'if (cadr x) (cons 'and (cddr x)) #f))))))
+          (else (%expand (list (%k 'if) (cadr x) (cons (%k 'and) (cddr x)) #f))))))
 
 (%special 'or
   (lambda (x)
@@ -345,14 +582,14 @@
           ((null? (cddr x)) (%expand (cadr x)))
           (else
            (let ((t (gensym)))
-             (%expand (list 'let (list (list t (cadr x)))
-                            (list 'if t t (cons 'or (cddr x))))))))))
+             (%expand (list (%k 'let) (list (list t (cadr x)))
+                            (list (%k 'if) t t (cons (%k 'or) (cddr x))))))))))
 
 (%special 'when
-  (lambda (x) (%expand (list 'if (cadr x) (cons 'begin (cddr x))))))
+  (lambda (x) (%expand (list (%k 'if) (cadr x) (cons (%k 'begin) (cddr x))))))
 
 (%special 'unless
-  (lambda (x) (%expand (list 'if (cadr x) '(if #f #f) (cons 'begin (cddr x))))))
+  (lambda (x) (%expand (list (%k 'if) (cadr x) (%unspecified-source) (cons (%k 'begin) (cddr x))))))
 
 (%special 'cond
   (lambda (x)
@@ -360,13 +597,14 @@
       (if (null? clauses)
           '(%unspecified)
           (let ((clause (car clauses)))
-            (cond ((eq? (car clause) 'else) (%expand-sequence (cdr clause)))
+            (cond ((%keyword? (car clause) 'else) (%expand-sequence (cdr clause)))
                   ((null? (cdr clause))
-                   (%expand (list 'or (car clause) (cons 'cond (cdr clauses)))))
-                  ((eq? (cadr clause) '=>)
+                   (%expand (list (%k 'or) (car clause) (cons (%k 'cond) (cdr clauses)))))
+                  ((%keyword? (cadr clause) '=>)
                    (let ((t (gensym)))
-                     (%expand (list 'let (list (list t (car clause)))
-                                    (list 'if t (list (caddr clause) t) (cons 'cond (cdr clauses)))))))
+                     (%expand (list (%k 'let) (list (list t (car clause)))
+                                    (list (%k 'if) t (list (caddr clause) t)
+                                          (cons (%k 'cond) (cdr clauses)))))))
                   (else
                    (list '%if (%expand (car clause)) (%expand-sequence (cdr clause))
                          (loop (cdr clauses))))))))))
@@ -375,13 +613,14 @@
   (lambda (x)
     (let ((key (gensym)))
       (%expand
-       (list 'let (list (list key (cadr x)))
-             (cons 'cond
+       (list (%k 'let) (list (list key (cadr x)))
+             (cons (%k 'cond)
                    (map (lambda (clause)
-                          (if (eq? (car clause) 'else)
+                          (if (%keyword? (car clause) 'else)
                               clause
-                              (cons (cons 'or (map (lambda (d) (list 'eqv? key (list 'quote d)))
-                                                   (car clause)))
+                              (cons (cons (%k 'or)
+                                          (map (lambda (d) (list (%k 'eqv?) key (list (%k 'quote) d)))
+                                               (car clause)))
                                     (cdr clause))))
                         (cddr x))))))))
 
@@ -389,10 +628,10 @@
   (lambda (x)
     (let ((loop (gensym)) (specs (cadr x)) (test (caddr x)) (body (cdddr x)))
       (%expand
-       (list 'let loop (map (lambda (s) (list (car s) (cadr s))) specs)
-             (list 'if (car test)
-                   (cons 'begin (if (null? (cdr test)) '((if #f #f)) (cdr test)))
-                   (cons 'begin
+       (list (%k 'let) loop (map (lambda (s) (list (car s) (cadr s))) specs)
+             (list (%k 'if) (car test)
+                   (cons (%k 'begin) (if (null? (cdr test)) (list (%unspecified-source)) (cdr test)))
+                   (cons (%k 'begin)
                          (append body
                                  (list (cons loop (map (lambda (s) (if (pair? (cddr s)) (caddr s) (car s)))
                                                        specs)))))))))))
@@ -401,19 +640,183 @@
   ;; Source that builds a quasiquoted template.
   (cond ((not (pair? x))
          (if (vector? x)
-             (list 'list->vector (%quasi (vector->list x) depth))
-             (list 'quote x)))
-        ((eq? (car x) 'unquote)
+             (list (%k 'list->vector) (%quasi (vector->list x) depth))
+             (list (%k 'quote) x)))
+        ((%keyword? (car x) 'unquote)
          (if (= depth 0)
              (cadr x)
-             (list '%cons ''unquote (%quasi (cdr x) (- depth 1)))))
-        ((eq? (car x) 'quasiquote)
-         (list '%cons ''quasiquote (%quasi (cdr x) (+ depth 1))))
-        ((and (pair? (car x)) (eq? (caar x) 'unquote-splicing) (= depth 0))
-         (list '%append (cadar x) (%quasi (cdr x) depth)))
-        (else (list '%cons (%quasi (car x) depth) (%quasi (cdr x) depth)))))
+             (list (%k '%cons) (list (%k 'quote) 'unquote) (%quasi (cdr x) (- depth 1)))))
+        ((%keyword? (car x) 'quasiquote)
+         (list (%k '%cons) (list (%k 'quote) 'quasiquote) (%quasi (cdr x) (+ depth 1))))
+        ((and (pair? (car x)) (%keyword? (caar x) 'unquote-splicing) (= depth 0))
+         (list (%k '%append) (cadar x) (%quasi (cdr x) depth)))
+        (else (list (%k '%cons) (%quasi (car x) depth) (%quasi (cdr x) depth)))))
 
 (%special 'quasiquote (lambda (x) (%expand (%quasi (cadr x) 0))))
+
+;;; A whole program at once
+
+;; The folder the file being expanded is in, for a load's relative path.
+(define %source-dir "")
+;; Whether the form being expanded came from a constant `eval', whose
+;; definitions are global wherever the eval stands.
+(define %in-eval #f)
+
+(define (%runtime-call x)
+  ;; x as a call of the global its head names.
+  (cons '%call (cons (list '%ref (%id-symbol (car x))) (map %expand (cdr x)))))
+
+(define (%path-dir path)
+  (let loop ((i (- (string-length path) 1)))
+    (cond ((< i 0) "")
+          ((char=? (string-ref path i) #\/) (substring path 0 (+ i 1)))
+          (else (loop (- i 1))))))
+
+(define (%path-join dir path)
+  ;; dir and a relative path as one path, its . and .. segments resolved,
+  ;; so both dialects that run the compiler answer the same text.
+  (let loop ((parts (%split-path (string-append dir path))) (out '()))
+    (cond ((null? parts)
+           (let join ((out (reverse out)) (text ""))
+             (cond ((null? out) text)
+                   ((string=? text "") (join (cdr out) (car out)))
+                   (else (join (cdr out) (string-append text "/" (car out)))))))
+          ((string=? (car parts) ".") (loop (cdr parts) out))
+          ((and (string=? (car parts) "..") (pair? out) (not (string=? (car out) "..")))
+           (loop (cdr parts) (cdr out)))
+          (else (loop (cdr parts) (cons (car parts) out))))))
+
+(define (%split-path s)
+  (let loop ((i 0) (start 0) (parts '()))
+    (cond ((= i (string-length s))
+           (reverse (if (< start i) (cons (substring s start i) parts) parts)))
+          ((char=? (string-ref s i) #\/)
+           (loop (+ i 1) (+ i 1) (if (< start i) (cons (substring s start i) parts) parts)))
+          (else (loop (+ i 1) start parts)))))
+
+(%special 'load
+  ;; A load of a literal path at the top level is the file's forms, in
+  ;; place: the program and what it loads are one module. It answers the
+  ;; path, as cog-lisp's load does. Any other load is a call.
+  (lambda (x)
+    (if (and (null? %env) (pair? (cdr x)) (string? (cadr x)) (null? (cddr x)))
+        (let* ((path (%path-join %source-dir (cadr x)))
+               (forms (call-with-input-file path %read-all))
+               (saved %source-dir))
+          (set! %source-dir (%path-dir path))
+          (let ((code (map (lambda (form) (%expand-guarded form %expand)) forms)))
+            (set! %source-dir saved)
+            (cons '%begin (append code (list (list '%const path))))))
+        (%runtime-call x))))
+
+;; A compiled program has one namespace, so a library declaration declares
+;; only its name: lib:name, for a library lib, is name.
+(define %libraries '())
+(%special 'library
+  (lambda (x)
+    (if (not (memq (cadr x) %libraries)) (set! %libraries (cons (cadr x) %libraries)))
+    '(%unspecified)))
+
+(define (%unqualify s)
+  (if (null? %libraries)
+      s
+      (let* ((text (symbol->string s)) (n (string-length text)))
+        (let loop ((i 1))
+          (cond ((>= i (- n 1)) s)
+                ((and (char=? (string-ref text i) #\:)
+                      (memq (string->symbol (substring text 0 i)) %libraries))
+                 (string->symbol (substring text (+ i 1) n)))
+                (else (loop (+ i 1))))))))
+
+(%special 'eval
+  ;; (eval 'datum) is the datum compiled where it stands, in the global
+  ;; environment, as eval would compile it. Any other eval is a call.
+  (lambda (x)
+    (if (and (pair? (cdr x)) (pair? (cadr x)) (%keyword? (car (cadr x)) 'quote)
+             (or (null? (cddr x)) (null? (cdddr x))))
+        (let ((saved %in-eval))
+          (set! %in-eval #t)
+          (let ((code (%with-env '() (lambda () (%expand-guarded (%strip (cadr (cadr x))) %expand)))))
+            (set! %in-eval saved)
+            code))
+        (%runtime-call x))))
+
+(%special 'let*-values
+  (lambda (x)
+    (let ((bindings (cadr x)))
+      (if (null? bindings)
+          (%expand (cons (%k 'let) (cons '() (cddr x))))
+          (%expand (list (%k 'call-with-values)
+                         (list (%k 'lambda) '() (cadr (car bindings)))
+                         (list (%k 'lambda) (car (car bindings))
+                               (cons (%k 'let*-values) (cons (cdr bindings) (cddr x))))))))))
+
+(%special 'let-values
+  ;; Every producer runs in the outer scope: each clause binds fresh names,
+  ;; and the real names are bound only around the body.
+  (lambda (x)
+    (let* ((renames '())
+           (fresh (lambda (f)
+                    (let walk ((f f))
+                      (cond ((pair? f) (cons (walk (car f)) (walk (cdr f))))
+                            ((null? f) '())
+                            (else (let ((temp (gensym)))
+                                    (set! renames (cons (list f temp) renames))
+                                    temp))))))
+           (clauses (map (lambda (b) (list (fresh (car b)) (cadr b))) (cadr x))))
+      (%expand (list (%k 'let*-values) clauses
+                     (cons (%k 'let) (cons (reverse renames) (cddr x))))))))
+
+(%special 'parameterize
+  (lambda (x)
+    (%expand (list (%k '%parameterize)
+                   (cons (%k 'list) (map car (cadr x)))
+                   (cons (%k 'list) (map cadr (cadr x)))
+                   (cons (%k 'lambda) (cons '() (cddr x)))))))
+
+(define (%let-syntax x recursive?)
+  ;; (let-syntax ((name transformer) ...) body ...): the body, with the macros.
+  ;; letrec-syntax's macros are defined where they see one another.
+  (let* ((macros (map (lambda (b) (cons (car b) (%macro-make 'syntax-rules #f))) (cadr x)))
+         (env (append macros %env)))
+    (%map2 (lambda (m b)
+             (let ((spec (cadr b)))
+               (if (not (and (pair? spec) (%keyword? (car spec) 'syntax-rules)))
+                   (error "compile: let-syntax: only syntax-rules transformers are compiled:"
+                          (%id-symbol (car b))))
+               (vector-set! (cdr m) 2
+                            (vector-ref (%csr-make spec (if recursive? env %env) (%id-symbol (car b))) 2))))
+           macros (cadr x))
+    (%with-env env (lambda () (%body (cddr x))))))
+
+(%special 'let-syntax (lambda (x) (%let-syntax x #f)))
+(%special 'letrec-syntax (lambda (x) (%let-syntax x #t)))
+
+(%special 'syntax-error
+  (lambda (x)
+    (%compile-error
+     (let loop ((parts (cddr x))
+                (text (if (string? (cadr x)) (cadr x) (%clc-show (cadr x)))))
+       (if (null? parts) text (loop (cdr parts) (string-append text " " (%clc-show (car parts)))))))))
+
+;;; Errors in the program, not the compiler
+
+;; A form that does not compile is an error when it runs, as in the reference
+;; evaluator, where a form is compiled just before it runs: what came before
+;; it still runs. %compile-error raises one; %expand-guarded catches it, and
+;; any other error expanding the form, and answers code that raises it.
+(define %compile-error-tag (list 'compile-error))
+
+(define (%compile-error message) (raise (cons %compile-error-tag message)))
+
+(define (%expand-guarded form expand)
+  (guard (e ((and (pair? e) (eq? (car e) %compile-error-tag))
+             (%failed-form (cdr e)))
+            ((condition? e) (%failed-form (condition-report e))))
+    (expand form)))
+
+(define (%failed-form message)
+  (list '%call (list '%ref '%compile-failed) (list '%const message)))
 
 (define (%guard-chooser clauses)
   ;; A guard's clauses as source, run where the condition was raised, that
@@ -422,35 +825,33 @@
   (if (null? clauses)
       #f
       (let ((clause (car clauses)) (t (gensym)))
-        (cond ((eq? (car clause) 'else) (cons 'lambda (cons '() (cdr clause))))
+        (cond ((%keyword? (car clause) 'else) (cons (%k 'lambda) (cons '() (cdr clause))))
               ((null? (cdr clause))
-               (list 'let (list (list t (car clause)))
-                     (list 'if t (list 'lambda '() t) (%guard-chooser (cdr clauses)))))
-              ((eq? (cadr clause) '=>)
-               (list 'let (list (list t (car clause)))
-                     (list 'if t (list 'lambda '() (list (caddr clause) t))
+               (list (%k 'let) (list (list t (car clause)))
+                     (list (%k 'if) t (list (%k 'lambda) '() t) (%guard-chooser (cdr clauses)))))
+              ((%keyword? (cadr clause) '=>)
+               (list (%k 'let) (list (list t (car clause)))
+                     (list (%k 'if) t (list (%k 'lambda) '() (list (caddr clause) t))
                            (%guard-chooser (cdr clauses)))))
               (else
-               (list 'if (car clause) (cons 'lambda (cons '() (cdr clause)))
+               (list (%k 'if) (car clause) (cons (%k 'lambda) (cons '() (cdr clause)))
                      (%guard-chooser (cdr clauses))))))))
 
 (%special 'guard
   ;; (guard (var clause ...) body ...)
   (lambda (x)
-    (%expand (list '%guard (cons 'lambda (cons '() (cddr x)))
-                   (list 'lambda (list (caadr x)) (%guard-chooser (cdadr x)))))))
+    (%expand (list (%k '%guard) (cons (%k 'lambda) (cons '() (cddr x)))
+                   (list (%k 'lambda) (list (caadr x)) (%guard-chooser (cdadr x)))))))
 
 (%special 'restart-case
   ;; (restart-case form (name (param ...) body ...) ...)
   (lambda (x)
-    (%expand (list '%restart-case (list 'lambda '() (cadr x))
-                   (cons 'list (map (lambda (c)
-                                      (list '%cons (list 'quote (car c))
-                                            (cons '%named-lambda (cons (car c) (cdr c)))))
-                                    (cddr x)))))))
-
-(%special 'define-syntax
-  (lambda (x) (error "compile: define-syntax is not compiled yet:" (cadr x))))
+    (%expand (list (%k '%restart-case) (list (%k 'lambda) '() (cadr x))
+                   (cons (%k 'list)
+                         (map (lambda (c)
+                                (list (%k '%cons) (list (%k 'quote) (%id-symbol (car c)))
+                                      (cons (%k '%named-lambda) (cons (%id-symbol (car c)) (cdr c)))))
+                              (cddr x)))))))
 
 ;;; -------------------------------------------------------------- resolution
 
@@ -503,8 +904,10 @@
              (begin (%note-use v L) (vector-set! v 3 #t) (list 'lset v e))
              (list 'gset (cadr x) e))))
       ((%define)
-       (if (not (eq? (%lambda-parent L) #f))
-           (error "compile: define: not at top level:" (cadr x)))
+       ;; One from a constant eval is global wherever the eval stands.
+       (if (and (not (eq? (%lambda-parent L) #f)) (null? (cdddr x)))
+           (%compile-error (string-append "define: not at the start of a body: "
+                                          (symbol->string (cadr x)))))
        (list 'gdef (cadr x) (r (caddr x))))
       ((%if) (list 'if (r (cadr x)) (r (caddr x)) (r (cadddr x))))
       ((%begin) (cons 'seq (map r (cdr x))))
@@ -848,6 +1251,11 @@
 (%intrinsic '%restart-deactivate! 1
   (lambda (a fn tail?) (list (car a) '(ref.cast 24) '(i32.const 0) '(struct.set 24 3) %unspecified-code)))
 
+(%type-test '%values? 14)
+(%intrinsic '%make-values 1
+  (lambda (a fn tail?) (list (car a) '(ref.cast 0) '(struct.new 14))))
+(%struct-intrinsics 14 '((%values-items 0)))
+
 (%struct-intrinsics 6 '((%cell-name 1)))
 (%intrinsic '%cell-set! 2
   (lambda (a fn tail?) (list (car a) '(ref.cast 6) (cadr a) '(struct.set 6 0) %unspecified-code)))
@@ -1014,7 +1422,10 @@
   (%reset!)
   (let* ((top (%make-lambda 'top #f))
          (fn (vector 'run 0 '() #f top))
-         (resolved (map (lambda (form) (%resolve (%expand form) '() top))
+         (resolved (map (lambda (form)
+                          ;; A resolved tree, or the core form of a failure.
+                          (let ((r (%expand-guarded form (lambda (form) (%resolve (%expand form) '() top)))))
+                            (if (eq? (car r) '%call) (%resolve r '() top) r)))
                         (%splice-begins forms)))
          (body (map (lambda (r) (list (%gen r fn #f) '(drop))) resolved))
          (payload (%new-local fn 'eqref))
@@ -1035,13 +1446,67 @@
     (%emit-support!)
     (wasm-module-bytes (%module-sections run))))
 
+(define (compile-files runtime-path source . dir)
+  ;; The runtime's forms, then the source text's, as one module. dir is the
+  ;; folder the source is in, ending in /, for its loads.
+  (set! %source-dir (if (pair? dir) (car dir) ""))
+  (compile-program
+   (append (call-with-input-file runtime-path %read-all)
+           (cons '(%program) (%read-all (open-input-string source))))))
+
+;;; ------------------------------------------------------------ syntax-rules
+
+;; syntax-rules is lib/compiler/syntax-rules.lisp, the expander the reference
+;; evaluator runs, shared rather than copied. It calls its host through lc-*
+;; procedures, %make-syntax, %make-alias and %global-bound?, which both
+;; dialects that run this compiler already define for their own macros. So
+;; the compiler reads the file and evaluates it renamed: sr-x becomes %csr-x,
+;; lc-x becomes %clc-x, and %make-syntax %make-alias %global-bound? become
+;; %cmake-syntax %cmake-alias %cglobal-bound?, defined here on the compiler's
+;; identifiers and environments.
+
+(define (%clc-identifier? x) (%identifier? x))
+(define (%clc-id-symbol x) (%id-symbol x))
+(define (%clc-id-is? x name) (eq? (%id-symbol x) name))
+(define (%clc-binding id env) (%meaning id env))
+(define (%clc-items x)
+  (if (list? x) x (error "compile: bad syntax: expected a list:" (%strip x))))
+(define (%clc-show x)
+  (let ((text (with-output-to-string (lambda () (write (%strip x))))))
+    (if (> (string-length text) 60) (string-append (substring text 0 60) "...") text)))
+(define (%clc-strip x) (%strip x))
+(define (%clc-error message) (error message))
+;; As the reference evaluator's, these take an improper list as empty.
+(define (%clc-map f l) (if (list? l) (map f l) '()))
+(define (%clc-map2 f a b) (if (and (list? a) (list? b)) (%map2 f a b) '()))
+(define (%cmake-syntax name expander) (%macro-make 'syntax-rules expander))
+(define (%cmake-alias id env) (%alias-make id env))
+;; A global the program binds and one it does not are told apart only in a
+;; library, which compiled programs do not have yet.
+(define (%cglobal-bound? s) #f)
+
+(define (%string-prefix? prefix s)
+  (and (>= (string-length s) (string-length prefix))
+       (string=? (substring s 0 (string-length prefix)) prefix)))
+
+(define (%sr-rename x)
+  (cond ((symbol? x)
+         (let ((s (symbol->string x)))
+           (cond ((%string-prefix? "sr-" s)
+                  (string->symbol (string-append "%csr-" (substring s 3 (string-length s)))))
+                 ((%string-prefix? "lc-" s)
+                  (string->symbol (string-append "%clc-" (substring s 3 (string-length s)))))
+                 ((memq x '(%make-syntax %make-alias %global-bound?))
+                  (string->symbol (string-append "%c" (substring s 1 (string-length s)))))
+                 (else x))))
+        ((pair? x) (cons (%sr-rename (car x)) (%sr-rename (cdr x))))
+        (else x)))
+
 (define (%read-all port)
   (let loop ((forms '()))
     (let ((form (read port)))
       (if (eof-object? form) (reverse forms) (loop (cons form forms))))))
 
-(define (compile-files runtime-path source)
-  ;; The runtime's forms, then the source text's, as one module.
-  (compile-program
-   (append (call-with-input-file runtime-path %read-all)
-           (%read-all (open-input-string source)))))
+;; Read while this file loads, so the name is found beside it.
+(for-each (lambda (form) (eval (%sr-rename form)))
+          (call-with-input-file "syntax-rules.lisp" %read-all))

@@ -228,8 +228,8 @@ The protocol is cog-lisp's, and the reference evaluator implements it in
   `try_table` with `catch_all_ref`. On a normal return it runs the after thunk
   and returns the value. On any exception it runs the after thunk and rethrows
   with `throw_ref`. Every change to the handlers, the restarts or the current
-  output port is undone the same way. `parameterize` will be a `dynamic-wind`
-  over the parameter's value.
+  output port is undone the same way, and so are `parameterize`'s
+  parameters.
 - **Two more tags.** Tag 0 carries a raise that no handler took to the top
   level. Tag 2 carries `exit`'s status, so after thunks run on the way out.
   The module's `run` catches both and answers 1 after printing `error: …`, or
@@ -355,13 +355,24 @@ As built so far:
   condition of cog-lisp's kind, with its message in cog-lisp's words, and
   values in a message are cut at 60 characters as the reference evaluator
   cuts them.
+- Macros, hygienic as the reference evaluator's are. See "Macros" below.
+- A form that does not compile is an error when it runs, a
+  `LispCompileError`, as in the reference evaluator, where each form is
+  compiled just before it runs. What came before it still runs.
+- A whole program is one module, so three things happen at compile time:
+  - a top-level `load` of a literal path puts the file's forms in place;
+  - `(eval 'datum)` of a constant compiles the datum where it stands, in
+    the global environment, which is what `eval` would do;
+  - `library` declares only its name, so `lib:name` is `name`.
 
 Not yet compiled:
 - bignums (an overflow says so);
 - ratios and floats in arithmetic;
 - wide strings;
-- macros, and with them `handler-case`, `handler-bind` and `ignore-errors`;
-- `parameterize`, input ports and `read`;
+- `eval` of anything but a constant, which needs the compiler in the
+  runtime (E7);
+- input ports and `read`;
+- libraries' private names;
 - symbol interning across modules: a symbol made at run time is not `eq?` to
   a quoted symbol of the same name.
 
@@ -370,3 +381,30 @@ compiled, run, and compared with the reference evaluator.
 
 cog-lisp runs the same compiler and writes the same bytes: a program compiled
 by both is byte for byte the same module.
+
+## Macros
+
+`syntax-rules` is `lib/compiler/syntax-rules.lisp`, the same file the
+reference evaluator runs, not a copy. It calls its host through `lc-*`
+procedures and three others. Both dialects that run the compiler already
+define those for their own macros, so the compiler reads the file and
+evaluates it under other names (`sr-x` becomes `%csr-x`, `lc-x` becomes
+`%clc-x`). It then defines those names on its own identifiers and
+environments.
+
+- **Aliases.** A template's identifiers become aliases. An alias means what
+  its identifier meant where the macro was defined.
+- **Locals are renamed.** Expansion renames every local variable to a fresh
+  symbol. So in the core forms a local never collides with another local or
+  with a global, and the passes after expansion need not know about
+  hygiene.
+- **Derived forms are hygienic too.** `cond`, `case`, `do`, `guard` and
+  the rest are written with identifiers that always mean the global form. A
+  local binding of `if` or `let` therefore does not capture them, as in the
+  reference evaluator.
+- **`define-macro`.** Its expander is a procedure that runs at compile time,
+  in the Lisp that runs the compiler. For it to call the program's own
+  helpers, a top-level procedure definition in the program is also defined
+  in that Lisp. The compiler skips a name that Lisp already binds.
+  Defining a procedure runs nothing, so only procedures are defined this
+  way.

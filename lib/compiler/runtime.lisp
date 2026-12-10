@@ -192,7 +192,80 @@
                ((%fixnum? (%car code)) (%car code))
                (else 1))))
 
+;;; ---------------------------------------------- values, parameters, setters
+
+(define (values . xs)
+  (if (if (%pair? xs) (%eq? (%cdr xs) '()) #f) (%car xs) (%make-values (list->vector xs))))
+
+(define (call-with-values producer consumer)
+  (let ((v (producer)))
+    (if (%values? v) (apply consumer (vector->list (%values-items v))) (consumer v))))
+
+;; A parameter is a procedure: called with nothing it answers its value, and
+;; %parameterize, which alone has the key, converts and sets it.
+(define %parameter-key (%cons 'parameter '()))
+(define %parameters '())
+
+(define (make-parameter value . converter)
+  (let* ((convert (if (%pair? converter) (%procedure "make-parameter" (%car converter)) #f))
+         (value (if convert (convert value) value))
+         (p (lambda args
+              (cond ((%eq? args '()) value)
+                    ((%eq? (%car args) %parameter-key)
+                     (let ((v (%car (%cdr (%cdr args)))))
+                       (if (%eq? (%car (%cdr args)) 'convert)
+                           (if convert (convert v) v)
+                           (set! value v))))
+                    (else (%raise-error 'LispArityError "a parameter takes no arguments" '()))))))
+    (set! %parameters (%cons p %parameters))
+    p))
+
+(define (%parameterize params values body)
+  (for-each (lambda (p)
+              (if (not (memq p %parameters))
+                  (%fail (string-append "parameterize: not a parameter: " (%show p)))))
+            params)
+  (let* ((new (%map2 (lambda (p v) (p %parameter-key 'convert v)) params values))
+         (old (map (lambda (p) (p)) params))
+         (set-all (lambda (vs) (%map2 (lambda (p v) (p %parameter-key 'set v)) params vs))))
+    (set-all new)
+    (%protect body (lambda () (set-all old)))))
+
+(define (%map2 f a b)
+  (if (%pair? a) (let ((x (f (%car a) (%car b)))) (%cons x (%map2 f (%cdr a) (%cdr b)))) '()))
+
+;; SRFI 17: (set! (proc arg ...) v) is ((setter proc) arg ... v).
+(define %setters '())
+
+(define (setter p)
+  (let ((procedure (%procedure "setter" p)))
+    (cond ((assq procedure %setters) => %cdr)
+          ((%eq? procedure car) set-car!)
+          ((%eq? procedure cdr) set-cdr!)
+          ((%eq? procedure vector-ref) vector-set!)
+          ((%eq? procedure string-ref) string-set!)
+          ((%eq? procedure setter) %set-setter!)
+          (else (%fail (string-append "setter: no setter for " (%show p)))))))
+
+(define (%set-setter! p s)
+  (let ((procedure (%procedure "setter" p)))
+    (if (if (%eq? procedure car) #t (if (%eq? procedure cdr) #t (if (%eq? procedure vector-ref) #t (%eq? procedure string-ref))))
+        (%fail (string-append "setter: the setter of " (%symbol->string (%procedure-name procedure)) " is built in")))
+    (set! %setters (%cons (%cons procedure (%procedure "setter" s)) %setters))
+    (if #f #f)))
+
+(define (getter-with-setter get set)
+  ;; A new procedure that calls get, with set as its setter.
+  (%procedure "getter-with-setter" get)
+  (let ((copy (lambda args (apply get args))))
+    (set! %setters (%cons (%cons copy (%procedure "getter-with-setter" set)) %setters))
+    copy))
+
 ;;; ---------------------------------------------- the errors the runtime raises
+
+(define (%compile-failed message)
+  ;; A form that did not compile, now that it runs.
+  (%raise-error 'LispCompileError message '()))
 
 (define (%unbound-variable cell)
   ;; An unbound global, from the compiled code's bound check: the value a
@@ -638,6 +711,13 @@
         ((%restart? x)
          (%put-string "#<restart ") (%put-string (%symbol->string (%restart-name x))) (%put-code 62))
         ((%port? x) (%put-string "#<output-port>"))
+        ((%values? x)
+         ;; Multiple values print as each, apart.
+         (let loop ((items (vector->list (%values-items x))) (first? #t))
+           (if (%pair? items)
+               (begin (if (not first?) (%put-code 32))
+                      (%print (%car items) written?)
+                      (loop (%cdr items) #f)))))
         (else (%put-string "#<object>"))))
 
 (define (%print-list x written?)
