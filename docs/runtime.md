@@ -668,7 +668,12 @@ does. In `tools/cog-compile.mjs` the repository is the machine's root.
 
 Not yet compiled:
 - in a whole program, `eval` of anything but a constant, as a whole program
-  has no compiler in it; so there a `load` that runs only reads its file;
+  has no compiler in it; so there a `load` that runs only reads its file.
+  This is deliberate. Common Lisp's answer is to load compiled code into an
+  image that has its compiler, so `eval` works there. A file compiled as a
+  line and linked into a session with lib/compiler/ in it is that image, as
+  the prompt is. cog-lisp's vendored suites run that way in
+  `tools/paces-wasm.mjs`.
 - libraries' private names;
 - symbol interning across modules: each module has its own symbol table
   until E7 moves it into the shared runtime.

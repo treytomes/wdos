@@ -1239,10 +1239,21 @@ place until E6 gives the seed.
       evaluator but two whose difference is the REPL's (its abort restart,
       and a value it prints). Along the way: `gensym`; UTF-8 when reading
       files; and hashing kept below 2^24, which a fixnum past 2^26 broke.
-- [ ] **A whole program's `eval`.** A program compiled whole has no compiler
+- [x] **A whole program's `eval`.** A program compiled whole has no compiler
       in it, so its `eval` of anything but a constant fails. The vendored
       suites are compiled whole, and 28 of their checks wait on this. Link
       the compiler in, as the page does, or run them as sessions.
+      **Done**, as Common Lisp does it: compiled code is loaded into an image
+      that has its compiler. Each suite is compiled as a file, a line of a
+      session, and linked into a session with the seed's compiler in it, as
+      the prompt's `compile` and `run` will link one. All 28 pass, so the
+      suites pass 504 of 517 compiled (`phase-4-runtime` and
+      `phase-7.8-native-data` every check). Typing `(load "…")` at that
+      session's REPL instead gives the same counts. A whole program still
+      has no compiler, and docs/runtime.md says so. The 13 left are the
+      documentation procedures, Common Lisp's `handler-case`,
+      `handler-bind` and `ignore-errors`, `%global-macro?`, `=>` as a
+      value, `current-load-path`, and a temporary file's path.
 - [x] **The machine in a worker,** as the open question on the break loop
       settles: cross-origin isolation from `public/sw.js` and Tauri, the
       console handing lines over a `SharedArrayBuffer`, the syscalls blocking
@@ -1263,8 +1274,9 @@ place until E6 gives the seed.
       answers. A late file call is retried on the page's side until it has
       an answer, so nothing is replayed. In headless Edge, the isolated
       page writes, reads, lists and deletes files in `/home`, the browser's
-      store; the first, unisolated load still says `no answer yet`. Paces
-      run the worker under Node on a store that answers every call late.
+      store. A first, unisolated visit reloads once to be isolated (below).
+      Paces run the worker under Node on a store that answers every call
+      late.
       E3's prompt and the Rust prompt keep the line replay until they are
       retired.
 - [ ] **Interrupts and traps,** as docs/runtime.md's Conditions says: Ctrl+C

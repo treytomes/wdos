@@ -343,14 +343,20 @@ group('compiler / vendored suites');
  * least: the compiler's progress toward running them all, which a change may
  * raise but must not lower. A suite the compiler still refuses as a whole is
  * listed as skipped, with why. Raise a floor when the compiler reaches more.
+ *
+ * A suite is compiled as a file and linked into a session that has the
+ * compiler in it, as Common Lisp loads a compiled file into an image that has
+ * its compiler, and as the prompt's `compile` and `run` will. So the suite's
+ * `eval` compiles at run time. A whole program has no compiler in it, and
+ * its `eval` of anything but a constant fails (docs/runtime.md).
  */
 const SUITE_FLOORS = /** @type {Record<string, number>} */ ({
   'lists-r7rs-srfi1': 47,
   'lists-srfi1-more': 30,
   parameterize: 17,
-  'phase-4-runtime': 35,
-  'phase-7.7-conditions': 26,
-  'phase-7.8-native-data': 38,
+  'phase-4-runtime': 43,
+  'phase-7.7-conditions': 39,
+  'phase-7.8-native-data': 45,
   'phase-9.2-numbers': 81,
   'phase-9.2-procedures': 69,
   'phase-9.3-derived-forms': 24,
@@ -362,18 +368,24 @@ const SUITE_FLOORS = /** @type {Record<string, number>} */ ({
 
 let suitePassed = 0;
 let suiteTotal = 0;
+const seeded = seed(false);
 for (const suite of suites('tests/cog')) {
   const source = readFileSync(join(ROOT, 'tests/cog', `${suite}.lisp`), 'utf8');
   /** @type {Uint8Array<ArrayBuffer>} */
   let bytes;
   try {
-    bytes = compile(lisp, source, 'tests/cog/');
+    // A session of its own in the compiler, so no suite's macros reach the next.
+    compileRuntime(lisp);
+    bytes = compileLine(lisp, source, 'tests/cog/');
   } catch (error) {
     skip(`${suite}.lisp`, `the compiler refuses it: ${error instanceof Error ? error.message : String(error)}`);
     continue;
   }
   await check(`${suite}.lisp passes at least ${SUITE_FLOORS[suite] ?? 0} checks compiled`, () => {
-    const { output } = runCompiled(bytes);
+    const session = startSession(seeded.runtime);
+    assert.equal(session.link(seeded.compiler), 0, `the compiler did not link: ${session.output()}`);
+    session.link(bytes);
+    const output = session.output();
     const result = /== RESULT: (\d+)\/(\d+) checks passed ==/u.exec(output);
     assert.ok(result !== null, `it did not report: ${output.slice(-300)}`);
     const passed = Number(result[1]);
