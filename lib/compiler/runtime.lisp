@@ -3388,6 +3388,23 @@
   (set! %syntax-query query)
   (if #f #f))
 
+;; And it expands a macro use once: (expansion), or #f when form is not one.
+;; Without a compiler in the session nothing is a macro use.
+(define %macroexpander #f)
+
+(define (%install-macroexpander! expand)
+  (set! %macroexpander expand)
+  (if #f #f))
+
+(define (macroexpand-1 form)
+  (let ((expanded (if %macroexpander (%macroexpander form) #f)))
+    (if expanded (%car expanded) form)))
+
+(define (macroexpand form)
+  (let loop ((form form))
+    (let ((expanded (if %macroexpander (%macroexpander form) #f)))
+      (if expanded (loop (%car expanded)) form))))
+
 ;;; Documentation (TODO.md, E10), as the reference evaluator gives it: a
 ;;; built-in's from /lib/documentation.lisp, which the machine is seeded with
 ;;; and which is read the first time it is wanted; another procedure's or

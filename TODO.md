@@ -1686,19 +1686,31 @@ Live testing of the display API (Track F) waits on this.
                   same for all 331 documented names in both. The names one evaluator
                   binds are recorded, with why, and the pace fails on any
                   other: compiled only `save`, `restore`, `compile-file` and
-                  `compile-file-pathname`; reference only `macroexpand` and
-                  `macroexpand-1` (below). Closing the rest on the way, the
+                  `compile-file-pathname`, as the reference evaluator has no
+                  images; `macroexpand` and `macroexpand-1` were reference
+                  only, until the item below. Closing the rest on the way, the
                   compiled runtime gained `boolean=?` and `write-shared`
                   (`write`, as the reference's is). Each check was seen to
                   fail with the `car` entry renamed.
-      - [ ] **`macroexpand` and `macroexpand-1` compiled.** The reference
+      - [x] **`macroexpand` and `macroexpand-1` compiled.** The reference
             evaluator binds them and the compiled runtime does not. A
             derived form there is the compiler's special form, not a macro,
             so `(macroexpand-1 '(when a b))` has no expansion to give as
             the reference's core.lisp macro does: settle what it answers
             (Common Lisp's `macroexpand-1` leaves a special form as it is)
             before binding them, then drop them from the pace's
-            `ONE_SIDED`.
+            `ONE_SIDED`. **Done:** they answer what the reference does.
+            The compiler installs `%install-macroexpander!`: a session's
+            macro expands with its own definition, and a derived form with
+            `lib/core.lisp`'s, which it reads from the machine's `/lib` the
+            first time one is wanted and expands through the same
+            syntax-rules expander, since the compiled `%global-macro?`
+            already calls those forms macros. A special form such as `if`,
+            a call and an atom are left as they are, as Common Lisp's
+            `macroexpand-1` leaves a special form. Without a compiler in the
+            session nothing expands, as nothing evals.
+            `tests/compiler/eval/macroexpand.lisp` holds both evaluators to
+            the same answers, and `ONE_SIDED` has only the image names.
       - [x] The pace compares each suite's compiled total with the
             reference's, not only its passes, so a hidden group fails the
             pace instead of lowering the count. Floors are at the reference's

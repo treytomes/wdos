@@ -490,10 +490,6 @@ group('compiler / documentation');
     'compile-file-pathname': 'compiled',
     save: 'compiled',
     restore: 'compiled',
-    // The compiled runtime's derived forms are the compiler's special forms,
-    // not macros, so these need a design of their own (TODO.md, E10).
-    macroexpand: 'reference',
-    'macroexpand-1': 'reference',
   });
 
   await check('every public name either evaluator binds has an entry in lib/documentation.lisp', () => {

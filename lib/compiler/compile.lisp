@@ -2170,6 +2170,42 @@
   ;; Whether name is a macro of the live session, or a derived form.
   (if (or (memq name %derived-forms) (%lookup-global name %live-macros)) #t #f))
 
+;; macroexpand-1, as the reference evaluator answers it. There the derived
+;; forms are lib/core.lisp's macros, and expand as they say; here they are
+;; this compiler's special forms, which expand to core forms no one should
+;; see. So a derived form expands with core.lisp's own definition, read from
+;; the machine's /lib the first time one is wanted, through the same
+;; syntax-rules expander; a macro of the live session with its own; and
+;; anything else, a special form such as if among them, not at all, as
+;; Common Lisp's macroexpand-1 leaves one.
+
+(define %core-macros #f)   ; name -> macro: lib/core.lisp's, once read
+
+(define (%core-macros!)
+  (if (not %core-macros)
+      (set! %core-macros
+            (if (file-exists? "/lib/core.lisp")
+                (let loop ((forms (call-with-input-file "/lib/core.lisp" %read-all)) (found '()))
+                  (cond ((null? forms) found)
+                        ((and (pair? (car forms)) (eq? (caar forms) 'define-syntax))
+                         (let ((d (%macro-definition (car forms))))
+                           (loop (cdr forms) (cons (cons (%id-symbol (car d)) (cdr d)) found))))
+                        (else (loop (cdr forms) found))))
+                '())))
+  %core-macros)
+
+(define (%session-macroexpand-1 form)
+  ;; (expansion) when form is a use of a macro, or #f.
+  (let ((saved %env))
+    (dynamic-wind
+     (lambda () (set! %env '()))
+     (lambda ()
+       (let ((macro (and (pair? form) (symbol? (car form))
+                         (or (%lookup-global (car form) %live-macros)
+                             (%lookup-global (car form) (%core-macros!))))))
+         (and macro (list (%strip (%expand-macro macro form))))))
+     (lambda () (set! %env saved)))))
+
 (define (%session-syntax name)
   ;; What name means to this compiler as a form's head, for documentation:
   ;; special for a special form or a derived form, as the expander tries those
@@ -2180,13 +2216,14 @@
         (else #f)))
 
 ;; In a compiled session the runtime offers %install-eval!,
-;; %install-compile-file!, %install-macro-query! and %install-syntax-query!;
-;; the reference evaluator
+;; %install-compile-file!, %install-macro-query!, %install-syntax-query! and
+;; %install-macroexpander!; the reference evaluator
 ;; and cog-lisp, which have their own eval, do not.
 (guard (e (#t #f)) (%install-eval! %eval-compiled))
 (guard (e (#t #f)) (%install-compile-file! %compile-file-compiled))
 (guard (e (#t #f)) (%install-macro-query! %session-macro?))
 (guard (e (#t #f)) (%install-syntax-query! %session-syntax))
+(guard (e (#t #f)) (%install-macroexpander! %session-macroexpand-1))
 
 ;;; ------------------------------------------------------------ syntax-rules
 
