@@ -4263,6 +4263,13 @@
                       (%cell-set! (%cdr entry) (if private (%cell-value private) (%unbound)))))))
             (hash-table->alist %cells)))
 
+;; cog-lisp's built-in libraries, which its image loads after its core: the
+;; compiler puts each in place here, so their names are the runtime's, as
+;; car's is, and a later (require 'format) does nothing. The reference
+;; evaluator loads the same files when it starts (src/cog/index.js).
+(require 'format)
+(require 'json)
+
 ;; The runtime is the session's first module. It says so last of all its
 ;; forms, when %module-linked is defined.
 (%module-linked (%own-codes) (%own-stamp))

@@ -27,12 +27,15 @@ program reaches through Smalltalk, given to these files directly instead.
 
 ### Loaded, and not yet
 
+`format.lisp` and `json.lisp` are built in, as cog-lisp's image has them:
+the reference evaluator loads them when `createCog` makes it (unless the host
+says `bare`), and the compiled runtime ends with `(require 'format)` and
+`(require 'json)`, which the compiler puts in place, so their names are the
+runtime's, as `car` is. A later `require` of either does nothing.
+
 `pretty.lisp` loads with `(require 'pretty)`, in either evaluator; a whole
 program the compiler builds has the library put in place, as a `load` of a
-literal path is. `format.lisp` and `json.lisp` are cog-lisp built-ins, loaded
-when its image is built, so their suites expect `format` and `json-read` bound
-without a `require`. wdos does not load them at boot yet (TODO.md, E2), so
-until it does, `(load "lib/format.lisp")` reaches them.
+literal path is.
 
 `core.lisp` is not loaded by either evaluator. The reference evaluator still
 writes the derived forms in JavaScript, and the compiler has its own. Loading
@@ -49,4 +52,4 @@ so either can run them. They use no Smalltalk and no `%` hook.
 | --- | --- |
 | `compiler/wasm.lisp` | the WebAssembly binary writer, the compiler's back end (TODO.md, E5): LEB128, IEEE floats from exact arithmetic, UTF-8 names, GC types and recursive groups, every instruction the runtime uses, and the module's sections in order. Its suite is `tests/compiler/wasm-encoder.lisp` |
 | `compiler/compile.lisp` | the compiler: expansion, resolution and code generation in docs/runtime.md's representation. `compile-program` takes top-level forms and answers a module's bytes |
-| `compiler/runtime.lisp` | the procedures a compiled program starts with, compiled into every module; the only source that uses the compiler's `%` intrinsics |
+| `compiler/runtime.lisp` | the procedures a compiled program starts with, compiled into every module; the only source that uses the compiler's `%` intrinsics. It ends by requiring `format` and `json`, which makes them built in |

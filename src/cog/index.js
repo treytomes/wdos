@@ -25,14 +25,35 @@ export { readAll } from './reader.js';
 /** @typedef {import('./values.js').Value} Value */
 
 /**
- * A new interpreter with cog-lisp's built-ins.
+ * The libraries cog-lisp builds into its image after its core, so a program
+ * has `format`, `json-read` and `json-write` without a `require`. Each is
+ * `lib/name.lisp`, loaded as `(require 'name)` would load it.
+ */
+export const BUILT_IN_LIBRARIES = Object.freeze(['format', 'json']);
+
+/**
+ * A new interpreter with cog-lisp's built-ins, and its built-in libraries
+ * loaded through `readFile` from `libRoot`.
  *
- * @param {InterpreterOptions} [options] the host's hooks
+ * @param {InterpreterOptions & { bare?: boolean }} [options] the host's hooks;
+ *   `bare` leaves the built-in libraries out, for a host with no `lib/`
  * @returns {Interpreter} the interpreter
+ * @throws {Error} when a built-in library does not load
  */
 export function createCog(options = {}) {
   const interp = new Interpreter(options);
   installBuiltins(interp);
+  if (!options.bare) {
+    for (const name of BUILT_IN_LIBRARIES) {
+      const path = `${interp.libRoot}/${name}.lisp`;
+      interp.required.add(path);
+      try {
+        interp.loadFile(path, false);
+      } catch (error) {
+        throw new Error(`${path} did not load: ${error instanceof CogError ? error.message : String(error)}`);
+      }
+    }
+  }
   return interp;
 }
 

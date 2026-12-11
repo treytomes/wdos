@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'c101c9dab792';
+const VERSION = '13fe8b1fa565';
 const CACHE = `wdos-${VERSION}`;
 
 /** The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs. */
@@ -44,6 +44,9 @@ const PRECACHE = [
   './assets/wasm/wdos-compiler.wasm',
   './lib/cl.lisp',
   './lib/compiler/syntax-rules.lisp',
+  './lib/format.lisp',
+  './lib/json.lisp',
+  './lib/pretty.lisp',
   './lib/test.lisp',
   './src/cog/builtins.js',
   './src/cog/errors.js',

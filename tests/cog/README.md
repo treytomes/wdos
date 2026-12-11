@@ -21,9 +21,9 @@ as cog-lisp has it.
 `format.lisp`, `format-lisp-expert.lisp`, `format-params-lisp-expert.lisp`,
 `format-parse-lisp-expert.lisp`, `json.lisp` and `pretty.lisp` test
 [lib/](../../lib/README.md)'s libraries of those names. cog-lisp builds
-`format` and `json` in, so their suites do not load them, and they pass only a
-check or two until wdos loads them at boot (TODO.md, E2). With the libraries
-loaded first, each passes every check but its `documentation` one.
+`format` and `json` in, so their suites do not load them; wdos loads them at
+boot too. Each passes every check but its `documentation` one, which waits on
+the reference documentation (TODO.md, E10).
 
 `phase-9.2-new-number-type.lisp` was left out: its number type is built through
 interop (`examples/dual.lisp`).

@@ -20,11 +20,11 @@ import { runSuiteInWorker, suites } from './cog-suites.mjs';
  * @type {Record<string, { floor: number, gap?: string }>}
  */
 const FLOORS = {
-  format: { floor: 1, gap: 'format and json are in lib/ but not yet loaded at boot (TODO.md, E2)' },
-  'format-lisp-expert': { floor: 0, gap: 'format and json are in lib/ but not yet loaded at boot (TODO.md, E2)' },
-  'format-params-lisp-expert': { floor: 0, gap: 'format and json are in lib/ but not yet loaded at boot (TODO.md, E2)' },
-  'format-parse-lisp-expert': { floor: 1, gap: 'format and json are in lib/ but not yet loaded at boot (TODO.md, E2)' },
-  json: { floor: 1, gap: 'format and json are in lib/ but not yet loaded at boot (TODO.md, E2)' },
+  format: { floor: 65, gap: 'documentation: no reference documentation yet' },
+  'format-lisp-expert': { floor: 35, gap: 'documentation: no reference documentation yet' },
+  'format-params-lisp-expert': { floor: 26 },
+  'format-parse-lisp-expert': { floor: 19 },
+  json: { floor: 31, gap: 'documentation: no reference documentation yet' },
   'lists-r7rs-srfi1': { floor: 47, gap: 'documentation-category: no reference documentation yet' },
   'lists-srfi1-more': { floor: 30, gap: 'documentation: no reference documentation yet' },
   parameterize: { floor: 17, gap: 'documentation: no reference documentation yet' },
@@ -35,7 +35,7 @@ const FLOORS = {
   'phase-9.2-procedures': { floor: 69 },
   'phase-9.3-derived-forms': { floor: 40 },
   'phase-9.4-generalized-set': { floor: 66 },
-  pretty: { floor: 16, gap: 'json-read: json is in lib/ but not yet loaded at boot (TODO.md, E2)' },
+  pretty: { floor: 17 },
   'strings-prefix': { floor: 11, gap: 'documentation: no reference documentation yet' },
   'test-data': { floor: 23 },
   'test-groundwork': { floor: 16 },
@@ -53,7 +53,7 @@ const TAIL_CALLS = {
 let failed = 0;
 console.log('\ncog paces');
 for (const [shape, source] of Object.entries(TAIL_CALLS)) {
-  const outcome = evaluate(createCog(), source);
+  const outcome = evaluate(createCog({ bare: true }), source);
   const ok = outcome.error === null && displayString(outcome.value) === 'done';
   if (!ok) failed += 1;
   console.log(`  ${ok ? 'ok  ' : 'FAIL'} cog / tail calls / ${shape}${ok ? '' : `: ${outcome.error ?? displayString(outcome.value)}`}`);

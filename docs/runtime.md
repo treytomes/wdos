@@ -805,7 +805,9 @@ evaluator's words. A relative path is relative to the folder of the file being
 loaded. A whole program starts in its own folder, and a `load` the compiler
 puts in place enters the file's folder while its forms run. `require` loads
 a file once: a symbol names `/lib/name.lisp` on the machine, a string a path as
-`load` takes it.
+`load` takes it. The runtime itself ends with `(require 'format)` and
+`(require 'json)`, so cog-lisp's built-in libraries are in every session, their
+names the runtime's own, and a program's `require` of either does nothing.
 
 Writing files, as the reference evaluator writes them: `open-output-file`,
 `call-with-output-file` and `with-output-to-file` give a string port that

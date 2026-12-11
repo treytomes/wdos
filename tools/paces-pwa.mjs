@@ -16,6 +16,7 @@ import { access, readFile } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { COG_LIBRARY } from '../src/cog/kernel.js';
 import { iconFiles } from './make-icons.mjs';
 import { committedVersion, precacheEntries, shellFile, shellVersion } from './shell-version.mjs';
 
@@ -239,6 +240,9 @@ await check('service worker / the shell precaches files that exist', async () =>
     entries.some((entry) => entry.endsWith('.wasm')),
     'the compiled REPL is precached, so the prompt starts offline',
   );
+  for (const path of COG_LIBRARY) {
+    assert.ok(entries.includes(`./${path}`), `${path} is precached, so ?kernel=cog boots offline`);
+  }
 
   for (const entry of entries) {
     const path = shellFile(entry);

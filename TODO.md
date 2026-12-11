@@ -876,12 +876,13 @@ What the plan rests on, checked on 2026-12-10:
       which parses in Lisp instead of STON. `require` came with them: both
       evaluators load `(require 'name)` from the library folder once, and the
       compiler puts a library a whole program requires in place, as it does a
-      literal `load`. pretty passes 16 of 17 in both evaluators; format and
-      json pass a check or two, as cog-lisp builds them in and wdos does not
-      load them yet. Loaded first, every one of the six passes all but its
-      `documentation` check. Left to E2: loading `format.lisp` and
-      `json.lisp` at boot, and `core.lisp` in place of the derived forms
-      written in JavaScript, which needs `%guard`, `%restart-case`,
+      literal `load`. `format.lisp` and `json.lisp` load at boot, as
+      cog-lisp's image has them: `createCog` loads them, and the compiled
+      runtime ends with `(require 'format)` and `(require 'json)`, which put
+      them in place so their names are the runtime's. The six suites pass
+      the same in both evaluators, every check but the three
+      `documentation` ones. Left to E2: `core.lisp` in place of the derived
+      forms written in JavaScript, which needs `%guard`, `%restart-case`,
       `%dynamic-ref`, `%dynamic-bind`, `%procedure-name` and
       `%set-procedure-documentation!`. At the compiled prompt, `(require
       'name)` reads the machine's `/lib`, which nothing seeds yet.
@@ -940,8 +941,9 @@ itself, and the prompt's evaluator from E3 until E7.
       (`car: not a pair: 5`).
 - [ ] **The rest the suites lean on.** `library` and `require`, `eval`, `load`,
       string ports and `with-output-to-string`, and file ports through the
-      host's hooks are in place. Still to do: `format`, and the reference
-      documentation behind `documentation` and `documentation-category`.
+      host's hooks are in place, and `format`, `json-read` and `json-write`
+      from `lib/`, loaded at boot. Still to do: the reference documentation
+      behind `documentation` and `documentation-category`.
 - [ ] Paces in `tools/paces-cog.mjs`: reader round trips, every printed form, a
       tail call a million deep in each shape (self, mutual, through `apply`),
       each example of cog-lisp's conditions spec, and the suite floors. The
@@ -1508,8 +1510,9 @@ refuses an engine it cannot run on in words, and the record says what is true.
 Live testing of the display API (Track F) waits on this.
 
 - [ ] **The compiled suites match the reference evaluator.** The reference
-      passes 531 of 535 checks; compiled, the suites pass 504 of the 517 they
-      run. The 18 fewer checks are hidden, not passed: a failure early in a
+      passes 724 of 731 checks; compiled, the suites pass 697 of the 713 they
+      run (531 of 535 and 504 of 517 before `format` and `json` joined, which
+      pass the same in both). The 18 fewer checks are hidden, not passed: a failure early in a
       group ends the group, so `phase-9.3-derived-forms` runs 26 checks
       compiled and 40 in the reference, and `test-groundwork` 12 and 16. The
       real gap is about 31 checks, from these causes:
@@ -1526,8 +1529,9 @@ Live testing of the display API (Track F) waits on this.
       - [ ] `procedure-documentation` is unbound compiled
             (`phase-9.4-generalized-set`, 1 check); the reference has it.
       - [ ] `documentation` and `documentation-category` are in neither
-            evaluator (4 checks in each: `lists-r7rs-srfi1`,
-            `lists-srfi1-more`, `parameterize`, `strings-prefix`). They need
+            evaluator (7 checks in each: `format`, `format-lisp-expert`,
+            `json`, `lists-r7rs-srfi1`, `lists-srfi1-more`, `parameterize`,
+            `strings-prefix`). They need
             cog-lisp's reference documentation as data (E2).
       - [ ] The pace compares each suite's compiled total with the reference's,
             not only its passes, so a hidden group fails the pace instead of
@@ -1567,11 +1571,10 @@ Live testing of the display API (Track F) waits on this.
 - **Not runnable here:** `public/probe.html` in Tauri on Linux (WebKitGTK) and
   macOS (E4) belongs in [TODO-TAURI.md](TODO-TAURI.md), with the minimum
   versions it finds.
-- **To decide:** whether loading `format` and the rest of cog-lisp's
-  portable library (`core.lisp`, `format.lisp`, `pretty.lisp` and `json.lisp`,
-  vendored in E1, and any portable suite not yet vendored) closes
-  E or opens the next phase (see "Open questions"). They are new surface rather than a gap in what E built;
-  `core.lisp` would also move the reference evaluator's derived forms out of
+- **To decide:** whether loading `core.lisp`, and vendoring any portable
+  suite not yet vendored, closes E or opens the next phase (see "Open
+  questions"). `format`, `json` and `pretty` are in, in both evaluators.
+  `core.lisp` would move the reference evaluator's derived forms out of
   JavaScript (E2).
 
 ---
@@ -1786,12 +1789,12 @@ stays cog-lisp's; Common Lisp settles how the environment behaves.
   unbound when evaluated. They are still symbols: there is no keyword
   package, so `(symbol? :a)` is true and `(eq? :a ':a)` too.
 
-- **Do `format` and cog-lisp's other portable libraries close Track E?**
-  Open (E10). `core.lisp`, `format.lisp`, `pretty.lisp` and `json.lisp` are
-  vendored (E1), with their six suites, but `format` and `json` are not
-  loaded at boot and `core.lisp` is not loaded at all. They are new surface, not a gap between the compiled runtime and the
-  reference, so they could open the next phase instead. The display API (Track
-  F) needs none of them.
+- **Does loading `core.lisp` close Track E?**
+  Open (E10). `format`, `json` and `pretty` are settled: vendored (E1), and
+  `format` and `json` loaded at boot in both evaluators, as cog-lisp's image
+  has them. `core.lisp` is vendored but loaded by neither. It is not a gap
+  between the compiled runtime and the reference, so it could open the next
+  phase instead. The display API (Track F) does not need it.
 
 ## Out of scope for now
 
