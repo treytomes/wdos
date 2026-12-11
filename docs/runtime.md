@@ -76,8 +76,11 @@ below.
 `eq?` on two exact integers compares their values, so the 31-bit fixnum boundary
 is never visible where cog-lisp's 61-bit one would not be. `eq?` is therefore
 `ref.eq`, plus a slow path that runs only when both sides are bignums; `memq`
-and `assq` follow it. `eqv?`
-also compares floats by their bits and ratios by their parts.
+and `assq` follow it. Floats are boxed, so `eq?` compares two by value, as the
+reference evaluator's `===` does: `0.0` is `eq?` to `-0.0`, and a NaN is not
+`eq?` to itself. `eqv?` compares floats as JavaScript's `Object.is` does,
+which tells the zeros apart and holds for a NaN. It compares ratios by their
+parts.
 
 ### One recursive type group
 
@@ -295,9 +298,11 @@ seed, and the seed writes itself. So a change to lib/compiler/ fails the
 paces until `npm run compiler` is run. cog-lisp, running the same source,
 writes the same bytes.
 
-The compiler reads its own source with the compiled reader, which has no
-floats yet. So `wasm.lisp` makes negative zero with `(- (inexact 0))`, not the
-literal `-0.0`.
+When E6 began, the compiled reader read no floats, so `wasm.lisp` makes
+negative zero with `(- (inexact 0))`, not the literal `-0.0`. It reads floats
+now, but a runtime that uses a float literal must be rebuilt with
+`npm run compiler -- --from-scratch`, because a seed older than floats cannot
+read it.
 
 ### The compiled REPL
 
@@ -335,8 +340,8 @@ memory: the kernel copies the path and the bytes through the arena E3's prompt
 reads files in, and makes the machine's own call. So `load` at the compiled
 prompt reads the machine's file and links each of its forms as a line. The E3
 transcripts in `tests/cog/transcripts/` are typed into it by a pace, with the
-committed seed as the page boots it, and print what cog-lisp printed but for 6
-of 71 rows, which wait on floats and ratios.
+committed seed as the page boots it, and print what cog-lisp printed, every
+row.
 
 The page boots it with `?kernel=compiled`. It fetches the runtime and the
 compiler, which the offline shell precaches, and boots in under a second.
@@ -347,8 +352,8 @@ would run, so what it prints and raises is reported the same way. The boot
 script loads `/bin`, and those programs then run compiled. A pace boots both
 prompts on a seeded machine and types a session that uses every one of them,
 and they print the same. The transcripts are typed on a bare session, with no
-boot file, as cog-lisp's REPL has none. E3's prompt stays the default until
-floats and ratios are in.
+boot file, as cog-lisp's REPL has none. E3's prompt stays the default until a
+read can wait for the browser's store (TODO.md, E7).
 
 ## Conditions
 
@@ -437,8 +442,9 @@ has a linear memory only for staging:
 - **In:** the bytes `read_line`, `read` and `scan` deliver are copied out into
   new strings.
 
-As built, in the first page: output is buffered at 0 to 4095, a typed line or
-a line's source is staged at 8192, a path at 12288, and `read` delivers up to
+As built, in the first page: output is buffered at 0 to 4095, the `math`
+call's two operands and answer are at 4096 to 4119, a typed line or a line's
+source is staged at 8192, a path at 12288, and `read` delivers up to
 16384 bytes at 16384. A file is read whole, its chunks one after another from
 16384, and then decoded as UTF-8, Common Lisp's usual external format. A byte
 that starts no well-formed character is a character of its own, so a Latin-1
@@ -551,14 +557,28 @@ As built so far:
   `(eq? (string->symbol "a") 'a)` holds.
 - Input string ports, `read` and `string->number`. The reader is
   `src/cog/reader.js` as Lisp: what the reference evaluator reads, and its
-  read errors in its words. A number the runtime cannot hold yet (a ratio,
-  a float) is an error that says so. A program's current input is an empty
-  port.
+  read errors in its words. A program's current input is an empty port.
 - Exact integers of any size. The arithmetic is Lisp on fixnum limbs:
   schoolbook multiplication, and Knuth's algorithm D for division. `expt`,
   `gcd`, `lcm`, the truncate and floor divisions, `exact-integer-sqrt` and
   `number->string` in every radix take bignums, and the compiler writes a
   bignum constant as the struct itself.
+- Ratios and floats, as `src/cog/numbers.js` has them.
+  - Representation: a ratio is a numerator and a denominator in lowest terms,
+    the denominator above 1. A float is an `f64` in a struct.
+  - Arithmetic stays exact until a float joins it. Exact division by zero is
+    an error, and float division by zero is IEEE's answer.
+  - The arithmetic, rounding and `sqrt` of floats are WebAssembly's
+    instructions. `exp`, `log`, the trigonometry and a float `expt` come from
+    the host, through the machine's `math` call (23, docs/os.md). It answers
+    with JavaScript's `Math`, as the reference evaluator does.
+  - An exact number becomes the nearest float, a tie going to the even one.
+    That holds for a ratio, a bignum and a decimal being read.
+  - A float prints in the shortest digits that read back as it, as JavaScript
+    chooses them. It is plain from 1.0e-4 to below 1.0e6, and has an exponent
+    outside that, as cog-lisp writes it.
+  - `exact` gives a float's exact value, so `(exact 0.1)` is a ratio with a
+    power of two below.
 - Hash tables keep their keys in the order first put, as the reference
   evaluator's do. The runtime has no identity hash, so a key hashes by what
   it holds: a number, a character, a symbol's name, and in an `equal?` table
@@ -605,7 +625,6 @@ directory and resolves against it, after the folder of the file being loaded.
 does. In `tools/cog-compile.mjs` the repository is the machine's root.
 
 Not yet compiled:
-- ratios and floats in arithmetic;
 - in a whole program, `eval` of anything but a constant, as a whole program
   has no compiler in it; so there a `load` that runs only reads its file;
 - libraries' private names;

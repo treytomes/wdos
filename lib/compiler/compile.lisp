@@ -58,7 +58,8 @@
          (sub final (9) (struct (mut arrayref)))                      ; 28 literal string
          (struct eqref eqref)                                         ; 29 hash table: equality data
          (func (params i32 i32) (results i32))                        ; 30 the runtime's repl entry
-         (struct i32 (ref 0)))))                                      ; 31 bignum: sign, 15-bit limbs
+         (struct i32 (ref 0))                                         ; 31 bignum: sign, 15-bit limbs
+         (struct eqref eqref))))                                      ; 32 ratio: numerator denominator
 
 ;; The fixed globals, in index order.
 (define %g-false 0)
@@ -237,6 +238,9 @@
   ;; Instructions, valid in a constant expression, that make the datum.
   (cond ((%fixnum? d) (list (list 'i32.const d) '(ref.i31)))
         ((exact-integer? d) (%bignum-expr d))
+        ;; A ratio, in lowest terms with a positive denominator, as the runtime keeps one.
+        ((and (number? d) (exact? d))
+         (list (%const-expr (numerator d)) (%const-expr (denominator d)) '(struct.new 32)))
         ((eq? d #f) (list (list 'global.get %g-false)))
         ((eq? d #t) (list (list 'global.get %g-true)))
         ((null? d) (list (list 'global.get %g-nil)))
@@ -1305,6 +1309,37 @@
             '(else) (list 'local.get r) '(i32.wrap_i64) '(ref.i31) '(end)))))
 
 (%type-test '%bignum? 31)
+(%type-test '%ratio? 32)
+(%intrinsic '%make-ratio 2 (lambda (a fn tail?) (list (car a) (cadr a) '(struct.new 32))))
+(%intrinsic '%ratio-num 1 (lambda (a fn tail?) (list (car a) '(ref.cast 32) '(struct.get 32 0))))
+(%intrinsic '%ratio-den 1 (lambda (a fn tail?) (list (car a) '(ref.cast 32) '(struct.get 32 1))))
+
+;; Floats: a float is type 12, its f64 boxed.
+(define (%f64 code) (list code '(ref.cast 12) '(struct.get 12 0)))
+(define (%fl-binary name op)
+  (%intrinsic name 2 (lambda (a fn tail?) (list (%f64 (car a)) (%f64 (cadr a)) (list op) '(struct.new 12)))))
+(define (%fl-unary name op)
+  (%intrinsic name 1 (lambda (a fn tail?) (list (%f64 (car a)) (list op) '(struct.new 12)))))
+(define (%fl-compare name op)
+  (%intrinsic name 2 (lambda (a fn tail?) (%bool (list (%f64 (car a)) (%f64 (cadr a)) (list op))))))
+(%fl-binary '%fl+ 'f64.add)
+(%fl-binary '%fl- 'f64.sub)
+(%fl-binary '%fl* 'f64.mul)
+(%fl-binary '%fl/ 'f64.div)
+(%fl-unary '%fl-abs 'f64.abs)
+(%fl-unary '%fl-neg 'f64.neg)
+(%fl-unary '%fl-floor 'f64.floor)
+(%fl-unary '%fl-ceiling 'f64.ceil)
+(%fl-unary '%fl-truncate 'f64.trunc)
+(%fl-unary '%fl-round 'f64.nearest)          ; ties to even, as R7RS round
+(%fl-unary '%fl-sqrt 'f64.sqrt)
+(%fl-compare '%fl< 'f64.lt)
+(%fl-compare '%fl= 'f64.eq)
+(%intrinsic '%fixnum->flonum 1
+  (lambda (a fn tail?) (list (%fx (car a)) '(f64.convert_i32_s) '(struct.new 12))))
+;; Only for a float the runtime knows is an integer in the fixnum range.
+(%intrinsic '%flonum->fixnum 1
+  (lambda (a fn tail?) (list (%f64 (car a)) '(i32.trunc_sat_f64_s) '(ref.i31))))
 (%intrinsic '%make-bignum 2
   (lambda (a fn tail?) (list (%fx (car a)) (cadr a) '(ref.cast 0) '(struct.new 31))))
 (%intrinsic '%bignum-sign 1
@@ -1423,6 +1458,9 @@
 (%intrinsic '%load-byte 1 (lambda (a fn tail?) (list (%fx (car a)) '(i32.load8_u 0 0) '(ref.i31))))
 (%intrinsic '%store-byte 2
   (lambda (a fn tail?) (list (%fx (car a)) (%fx (cadr a)) '(i32.store8 0 0) %unspecified-code)))
+(%intrinsic '%store-f64 2
+  (lambda (a fn tail?) (list (%fx (car a)) (%f64 (cadr a)) '(f64.store 3 0) %unspecified-code)))
+(%intrinsic '%load-f64 1 (lambda (a fn tail?) (list (%fx (car a)) '(f64.load 3 0) '(struct.new 12))))
 (%intrinsic '%memory-pages 0 (lambda (a fn tail?) '((memory.size) (ref.i31))))
 (%intrinsic '%memory-grow 1 (lambda (a fn tail?) (list (%fx (car a)) '(memory.grow) '(ref.i31))))
 (%intrinsic '%syscall 5

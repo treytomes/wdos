@@ -18,7 +18,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'ebec931ff2b6';
+const VERSION = '5f0238257ce1';
 const CACHE = `wdos-${VERSION}`;
 
 /** The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs. */
@@ -96,6 +96,7 @@ const PRECACHE = [
   './src/os/picker.js',
   './src/os/requests.js',
   './src/os/store.js',
+  './src/wasm/math.js',
   './src/wasm/repl-kernel.js',
 ];
 

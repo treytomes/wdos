@@ -24,6 +24,8 @@
  *   through the arena E3's prompt reads files in, and the call is the
  *   machine's own. A pending answer (-1) goes back to the runtime, which
  *   reports it, as nothing can wait for it on this thread.
+ * - 23, math(op, at): a float function, answered with JavaScript's `Math`
+ *   (`src/wasm/math.js`), as the reference evaluator answers it.
  * - 17, run_module(address, length): a line module the compiler in the
  *   session compiled, for the REPL or for eval, linked against the runtime's
  *   exports and run. What the line raises passes through here untouched, to
@@ -37,6 +39,7 @@
  */
 
 import { ARENA_BASE, ARENA_SIZE } from '../cog/system.js';
+import { mathCall } from './math.js';
 import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
 
 /** Where `read_line` writes a typed line, in the machine's memory. */
@@ -174,6 +177,7 @@ export function createReplKernel(options) {
         }
         if (number === SYSCALL.close) return host.syscall(SYSCALL.close, address);
         if (number === SYSCALL.run_module) return link(bytes(address, length).slice());
+        if (number === SYSCALL.math) return mathCall(/** @type {WebAssembly.Memory} */ (memory), address, length);
         if (number === 1) {
           // Streamed, as the runtime flushes its output buffer where it fills,
           // which can fall inside a character's UTF-8 bytes.

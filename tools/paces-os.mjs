@@ -1259,8 +1259,9 @@ await check('the loader accepts an older ABI and refuses a newer one', () => {
   assert.equal(supportsAbi(12), true, 'and a module with the value call does');
   assert.equal(supportsAbi(13), true, 'and a module with the value call does');
   assert.equal(supportsAbi(14), true, 'and a module with the power call does');
-  assert.equal(supportsAbi(15), true, 'and a module built for the current ABI does');
-  assert.equal(supportsAbi(16), false, 'a newer module is refused before it boots');
+  assert.equal(supportsAbi(15), true, 'and a module with the format call does');
+  assert.equal(supportsAbi(16), true, 'and a module built for the current ABI does');
+  assert.equal(supportsAbi(17), false, 'a newer module is refused before it boots');
 });
 
 await check('the loader refuses a module without the ABI exports', () => {

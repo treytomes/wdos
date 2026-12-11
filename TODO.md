@@ -1061,10 +1061,9 @@ it.
         and none are skipped.
       - cog-lisp runs the same compiler and writes the same bytes.
 
-      Still to do: ratios and floats (the numeric tower, below); files; the
-      documentation procedures; character classes past Latin-1, Greek and
+      Still to do: the documentation procedures; character classes past Latin-1, Greek and
       Cyrillic; and the inlined fast paths.
-- [ ] **The numeric tower,** cog-lisp's, as Common Lisp's: exact integers of
+- [x] **The numeric tower,** cog-lisp's, as Common Lisp's: exact integers of
       any size, exact ratios, and floats, each printed and read as the
       reference evaluator prints and reads them. In the order E6 and the
       transcripts need them:
@@ -1082,12 +1081,28 @@ it.
             has 8 programs, all matching, and the 2 skipped programs in
             `core.lisp` run. The compiler compiles its own source, and the
             module validates.
-      - [ ] **Ratios.** `/` of exact integers, in lowest terms, with `numerator`
+      - [x] **Ratios.** `/` of exact integers, in lowest terms, with `numerator`
             and `denominator`. Done when `phase-9.2-numbers.lisp` and
             `phase-9.2-procedures.lisp` run compiled.
-      - [ ] **Floats.** Arithmetic, `exact` and `inexact`, `sqrt` past exact
+            **Done:** a ratio is rec-group type 32, a numerator and a
+            denominator in lowest terms, the denominator above 1, so a whole
+            one is an integer. Both suites run compiled and pass every check,
+            81 and 69.
+      - [x] **Floats.** Arithmetic, `exact` and `inexact`, `sqrt` past exact
             roots, and the printer's form (plain from 1.0e-4 to below 1.0e6).
             Done when the 6 number rows of the compiled transcripts match.
+            **Done:** a float is type 12, its `f64` boxed. The arithmetic and
+            rounding are WebAssembly's own instructions. The rest of `Math`
+            (`exp`, `log`, the trigonometry and `expt`) is the host's, through
+            ABI 16's `math` call (23), as the reference evaluator's is
+            JavaScript's. Reading is correctly rounded, ties to even. The
+            printer finds the shortest digits that read back, as JavaScript
+            does, so they match the reference's. Every compiled transcript
+            row matches. `tests/compiler/programs/floats-ratios.lisp` has 13
+            programs, all matching, including 310 floats across the whole
+            range, subnormals among them. Along the way, the reference's
+            `ratioToFloat` became correctly rounded, as Pharo's is: dividing
+            the two parts as floats rounded twice and lost tiny values.
 - [x] **Conditions.** A handler stack in a global; `raise` calls the handlers
       where it stands; `guard` and `restart-case` are `try_table` blocks on a
       tag carrying the target and its payload; `dynamic-wind` catches
@@ -1118,17 +1133,15 @@ it.
         handles a top-level `load` and a constant `eval` at compile time.
       - Each suite has a floor of passing checks, which a change may raise but
         not lower.
-      - So far 11 of the 13 suites run, passing 322 of the 367 checks they
-        run.
-      - The other 2 are refused for ratio constants.
+      - All 13 suites run, passing 476 of their 517 checks. The two number
+        suites pass every check.
       - Lists, characters, strings and vectors now match the reference
         evaluator, checks and words, and literals are immutable
         (`tests/compiler/programs/library.lisp`).
       - Input string ports, `read`, `string->number` and hash tables match
         too (`tests/compiler/programs/reading.lisp`).
       - What fails most now: `eval` of what is not a constant (28 checks),
-        which needs the compiler in the runtime (E7); then floats and
-        ratios, and the documentation procedures.
+        a whole program's `eval` (E7); then the documentation procedures.
       Original plan, for the rest:
       reference evaluator's (the million-step loops in every tail shape are in
       `tests/compiler/programs/core.lisp` already), suite by suite as the compiler reaches it (the
@@ -1214,8 +1227,8 @@ place until E6 gives the seed.
       it starts. Syscall 2, the host compiling a line, is gone. The
       transcripts pace types into the seed, as the page boots it. The 28
       suite checks are a whole program's `eval`, the item below. E3's prompt
-      stays the default until `/etc/init.lisp` runs compiled (below) and
-      floats and ratios are in.
+      stays the default for now (see "The page boots the compiled REPL by
+      default", below).
       Before that, the compiler in the session. lib/compiler/ joins a
       session as a line of the runtime's own code (`compile-runtime-line`),
       and installs itself as the runtime's `eval`, which compiles a datum as
@@ -1249,10 +1262,10 @@ place until E6 gives the seed.
       and the new primitives, with their errors. Both print the same.
 - [ ] **The page boots the compiled REPL by default,** and E3's prompt goes
       behind a `?kernel=cog` query, as the Rust prompt went behind
-      `?kernel=rust`. It waits on floats and ratios, the 6 compiled transcript
-      rows they hold back, and on pending file calls (the worker, above): until
-      then, a read of `/home` from the browser's store is an error at the
-      compiled prompt where E3's prompt replays the line.
+      `?kernel=rust`. Floats and ratios are in, and every compiled transcript
+      row matches. What it still waits on is pending file calls (the worker,
+      above): until then, a read of `/home` from the browser's store is an
+      error at the compiled prompt, where E3's prompt replays the line.
 - [x] **Reading files,** which E6 needs. A file is opened and read whole
       through the linear-memory staging area into a string input port, so
       `read`, `read-char` and `read-line` work on it as on any port:

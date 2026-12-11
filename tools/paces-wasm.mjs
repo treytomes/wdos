@@ -320,6 +320,22 @@ group('compiler / the compiler compiles itself');
   });
 }
 
+// In a session the compiler links in as a line of the runtime's own code, and
+// a line's define sets the session's global of that name: a runtime procedure
+// the compiler also defines would be replaced as the compiler links, and the
+// session would break where whole programs still work.
+await check('the runtime defines no name lib/compiler/ defines for itself', () => {
+  const defined = (/** @type {string} */ file) =>
+    new Set(
+      [...readFileSync(join(ROOT, 'lib/compiler', file), 'utf8').matchAll(/^\(define \(?([^\s()]+)/gmu)].map((m) => m[1]),
+    );
+  const runtime = defined('runtime.lisp');
+  const shared = ['compile.lisp', 'wasm.lisp', 'syntax-rules.lisp'].flatMap((file) =>
+    [...defined(file)].filter((name) => runtime.has(name)),
+  );
+  assert.deepEqual(shared, []);
+});
+
 group('compiler / vendored suites');
 
 /**
@@ -329,14 +345,14 @@ group('compiler / vendored suites');
  * listed as skipped, with why. Raise a floor when the compiler reaches more.
  */
 const SUITE_FLOORS = /** @type {Record<string, number>} */ ({
-  'lists-r7rs-srfi1': 46,
+  'lists-r7rs-srfi1': 47,
   'lists-srfi1-more': 30,
   parameterize: 17,
   'phase-4-runtime': 35,
-  'phase-7.7-conditions': 25,
-  'phase-7.8-native-data': 36,
-  'phase-9.2-numbers': 0,
-  'phase-9.2-procedures': 0,
+  'phase-7.7-conditions': 26,
+  'phase-7.8-native-data': 38,
+  'phase-9.2-numbers': 81,
+  'phase-9.2-procedures': 69,
   'phase-9.3-derived-forms': 24,
   'phase-9.4-generalized-set': 65,
   'strings-prefix': 11,

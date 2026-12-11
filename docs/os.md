@@ -240,7 +240,7 @@ that runs anywhere: `rustc --test kernel/src/memory.rs` runs its unit tests. No 
 job does, because the build image has no Rust toolchain, which is also why the
 compiled module is committed.
 
-## The syscall ABI, version 15
+## The syscall ABI, version 16
 
 `host.syscall(number, first, second, third, fourth)` — integers in, integers out.
 A compiled kernel imports this one function, with its fourth argument the
@@ -271,6 +271,7 @@ capacity `scan` needs and 0 everywhere else.
 | 20 | `write_value` | `low`, `high`, `mode` | the number of bytes printed |
 | 21 | `pow` | `at` | `0` |
 | 22 | `format_value` | `low`, `high`, `mode`, `at` | the number of bytes written |
+| 23 | `math` | `op`, `at` | `0` |
 
 - `write` reads `length` UTF-8 bytes from `address` and appends them to the
   console. The text layer folds anything outside its CP437 code page to `?` on its
@@ -289,6 +290,12 @@ capacity `scan` needs and 0 everywhere else.
   at `at + 16`, all in the module's memory. WASM has no power instruction and a
   routine in the module would round differently from the `**` the evaluator
   uses, so a compiled program's `expt` asks the host.
+- `math` is the same idea for compiled cog-lisp (`lib/compiler/`). It applies
+  a float function to the `f64`s at `at` and `at + 8` and stores the answer at
+  `at + 16`. The functions are 0 `exp`, 1 `log`, 2 `sin`, 3 `cos`, 4 `tan`,
+  5 `asin`, 6 `acos`, 7 `atan`, 8 `atan2` and 9 `pow`, each JavaScript's
+  `Math`, as the reference evaluator computes them (`src/wasm/math.js`). The
+  runtime stages its operands at 4096.
 - `timeMs` comes from an injected clock, so the pacing checks drive time instead
   of waiting for it.
 - `consoleSize` and `present` are the core's first pair: the kernel asks how many

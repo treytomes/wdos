@@ -319,7 +319,10 @@
   ;; As the reference evaluator's, where every exact integer and every
   ;; character is one value: two bignums of the same value are eq?, and so
   ;; are two characters of the same code, which the runtime makes afresh.
-  (cond ((%eq? a b) #t)
+  ;; Floats are eq? as JavaScript's === has them: by value, 0.0 the same as
+  ;; -0.0, and a NaN not itself.
+  (cond ((%float? a) (if (%float? b) (%fl= a b) #f))
+        ((%eq? a b) #t)
         ((%bignum? a) (if (%bignum? b) (%eq? (%int-compare a b) 0) #f))
         ((%char? a) (if (%char? b) (%eq? (%char->integer a) (%char->integer b)) #f))
         (else #f)))
@@ -331,23 +334,31 @@
 (define (char? x) (%char? x))
 (define (procedure? x) (%procedure? x))
 (define (vector? x) (%vector? x))
-(define (number? x) (%integer? x))
-(define (integer? x) (%integer? x))
-(define (rational? x) (%integer? x))
-(define (real? x) (%integer? x))
-(define (complex? x) (%integer? x))
+(define (number? x) (%number? x))
+(define (integer? x) (if (%integer? x) #t (if (%float? x) (%fl-integer? x) #f)))
+(define (rational? x) (if (%float? x) (%fl-finite? x) (%number? x)))
+(define (real? x) (%number? x))
+(define (complex? x) (%number? x))
 (define (exact-integer? x) (%integer? x))
-(define (exact-rational? x) (%integer? x))
-(define (exact? x) (%number "exact?" x) #t)
-(define (inexact? x) (%number "inexact?" x) #f)
-(define (nan? x) (%number "nan?" x) #f)
-(define (infinite? x) (%number "infinite?" x) #f)
-(define (finite? x) (%number "finite?" x) #t)
+(define (exact-rational? x) (if (%integer? x) #t (%ratio? x)))
+(define (exact? x) (not (%float? (%number "exact?" x))))
+(define (inexact? x) (%float? (%number "inexact?" x)))
+(define (nan? x) (let ((n (%number "nan?" x))) (if (%float? n) (%fl-nan? n) #f)))
+(define (infinite? x)
+  (let ((n (%number "infinite?" x))) (if (%float? n) (if (%fl-nan? n) #f (not (%fl-finite? n))) #f)))
+(define (finite? x) (let ((n (%number "finite?" x))) (if (%float? n) (%fl-finite? n) #t)))
 
 (define (eqv? a b)
   (cond ((%eq? a b) #t)
         ((%char? a) (if (%char? b) (%eq? (%char->integer a) (%char->integer b)) #f))
         ((%bignum? a) (if (%bignum? b) (%eq? (%int-compare a b) 0) #f))
+        ((%float? a) (if (%float? b) (%fl-same? a b) #f))
+        ((%ratio? a)
+         (if (%ratio? b)
+             (if (%eq? (%int-compare (%ratio-num a) (%ratio-num b)) 0)
+                 (%eq? (%int-compare (%ratio-den a) (%ratio-den b)) 0)
+                 #f)
+             #f))
         (else #f)))
 
 ;; equal? is the reference evaluator's: it assumes two pairs or vectors equal
@@ -516,11 +527,12 @@
           (else (loop (%cdr v) (%fx- i 1))))))
 
 ;; cog-lisp's member and assoc take no equality procedure.
-;; memq and assq are eq?'s, so a bignum or a character is found by its value
-;; (see eq?).
+;; memq and assq are eq?'s, so a bignum, a character or a float is found by
+;; its value (see eq?).
+(define (%held-by-value? x) (if (%bignum? x) #t (if (%char? x) #t (%float? x))))
 (define (memq x l)
-  (if (if (%bignum? x) #t (%char? x))
-      (memv x l)
+  (if (%held-by-value? x)
+      (let loop ((l l)) (cond ((%pair? l) (if (eq? x (%car l)) l (loop (%cdr l)))) (else #f)))
       (cond ((%pair? l) (if (%eq? x (%car l)) l (memq x (%cdr l)))) (else #f))))
 (define (memv x l) (cond ((%pair? l) (if (eqv? x (%car l)) l (memv x (%cdr l)))) (else #f)))
 (define (member x l) (cond ((%pair? l) (if (equal? x (%car l)) l (member x (%cdr l)))) (else #f)))
@@ -532,8 +544,8 @@
           (else #f))))
 
 (define (assq x l)
-  (if (if (%bignum? x) #t (%char? x))
-      (%assoc "assq" eqv? x l)
+  (if (%held-by-value? x)
+      (%assoc "assq" eq? x l)
       (%assoc "assq" (lambda (a b) (%eq? a b)) x l)))
 (define (assv x l) (%assoc "assv" eqv? x l))
 (define (assoc x l) (%assoc "assoc" equal? x l))
@@ -692,16 +704,26 @@
 
 (define (%integer? x) (if (%fixnum? x) #t (%bignum? x)))
 
+(define (%number? x)
+  (cond ((%fixnum? x) #t) ((%bignum? x) #t) ((%float? x) #t) (else (%ratio? x))))
+
 (define (%number who x)
   ;; x, when it is a number; otherwise the error cog-lisp gives `who'.
-  (cond ((%fixnum? x) x)
-        ((%bignum? x) x)
+  (cond ((%number? x) x)
         ((if (%string? x) #t (%char? x))
          (%fail (string-append who ": not a number: a string or a character")))
         (else (%type-error who "not a number" x))))
 
+(define (%real who x) (if (%number? x) x (%type-error who "not a real number" x)))
+
+(define (%rational who x)
+  (if (if (%float? x) (%fl-finite? x) (%number? x)) x (%type-error who "not a rational number" x)))
+
 (define (%integer who x)
-  (if (%integer? x) x (if (%fixnum? (%number who x)) x (%type-error who "not an integer" x))))
+  ;; An integer, exact or not.
+  (cond ((%integer? x) x)
+        ((if (%float? x) (%fl-integer? x) #f) x)
+        (else (%type-error who "not an integer" x))))
 
 ;; Magnitudes.
 
@@ -943,59 +965,264 @@
 (define (%int-even? n)
   (%eq? (%fx-remainder (if (%bignum? n) (%vector-ref (%bignum-limbs n) 0) n) 2) 0))
 
+;; Ratios and floats, as src/cog/numbers.js has them. A ratio is type 32, a
+;; numerator and a denominator in lowest terms, the denominator above 1, so
+;; one exact number has one representation. A float is type 12, an f64.
+;; Arithmetic stays exact until a float joins it; exact division by zero is
+;; an error, and float division by zero IEEE's answer.
+
+(define (%int-abs x) (if (%eq? (%int-sign x) -1) (%int-negate x) x))
+
+(define (%int-expt b p)
+  ;; b to a non-negative integer power.
+  (let loop ((result 1) (b b) (p p))
+    (cond ((%eq? p 0) result)
+          ((%int-even? p) (loop result (%int-mul b b) (%car (%int-divide p 2))))
+          (else (loop (%int-mul result b) b (%int-sub p 1))))))
+
+(define (%make-rat n d)
+  ;; n/d in lowest terms, an integer when it is whole; d is not zero.
+  (let* ((negative? (%eq? (%int-sign d) -1))
+         (n (if negative? (%int-negate n) n))
+         (d (if negative? (%int-negate d) d))
+         (g (%gcd (%int-abs n) d))
+         (n (if (%eq? g 1) n (%car (%int-divide n g))))
+         (d (if (%eq? g 1) d (%car (%int-divide d g)))))
+    (if (%eq? d 1) n (%make-ratio n d))))
+
+(define (%rnum x) (if (%ratio? x) (%ratio-num x) x))
+(define (%rden x) (if (%ratio? x) (%ratio-den x) 1))
+
+(define (%exact-pow2 k) (if (%fx< k 0) (%make-ratio 1 (%int-expt 2 (%fx- 0 k))) (%int-expt 2 k)))
+(define (%exact-pow10 k) (if (%fx< k 0) (%make-ratio 1 (%int-expt 10 (%fx- 0 k))) (%int-expt 10 k)))
+
+;; Floats.
+
+(define (%fx-pow2 k) (let loop ((k k) (p 1)) (if (%eq? k 0) p (loop (%fx- k 1) (%fx* p 2)))))
+
+(define %fl-zero (%fixnum->flonum 0))
+(define %fl-one (%fixnum->flonum 1))
+(define %fl-two (%fixnum->flonum 2))
+(define %fl-2^15 (%fixnum->flonum 32768))
+(define %fl-2^26 (%fixnum->flonum 67108864))
+(define %fl-2^29 (%fixnum->flonum 536870912))
+(define %fl-inf (%fl/ %fl-one %fl-zero))
+(define %fl-nan (%fl/ %fl-zero %fl-zero))
+
+(define (%fl-nan? x) (not (%fl= x x)))
+(define (%fl-finite? x) (%fl< (%fl-abs x) %fl-inf))
+(define (%fl-integer? x) (if (%fl-finite? x) (%fl= (%fl-floor x) x) #f))
+(define (%fl-negative-zero? x) (if (%fl= x %fl-zero) (%fl< (%fl/ %fl-one x) %fl-zero) #f))
+
+(define (%fl-same? a b)
+  ;; As JavaScript's Object.is: a NaN is itself, and 0.0 is not -0.0.
+  (cond ((%fl-nan? a) (%fl-nan? b))
+        ((not (%fl= a b)) #f)
+        ((%fl= a %fl-zero) (%eq? (%fl-negative-zero? a) (%fl-negative-zero? b)))
+        (else #t)))
+
+(define (%fl-scale x k)
+  ;; x times 2^k: exact whenever the answer is a float, as each step's is.
+  (cond ((%fx< 29 k) (%fl-scale (%fl* x %fl-2^29) (%fx- k 29)))
+        ((%fx< k -29) (%fl-scale (%fl/ x %fl-2^29) (%fx+ k 29)))
+        ((%fx< k 0) (%fl/ x (%fixnum->flonum (%fx-pow2 (%fx- 0 k)))))
+        (else (%fl* x (%fixnum->flonum (%fx-pow2 k))))))
+
+(define %fl-2^23 (%fl-scale %fl-one 23))
+(define %fl-2^52 (%fl-scale %fl-one 52))
+(define %fl-2^53 (%fl-scale %fl-one 53))
+(define %fl-2^82 (%fl-scale %fl-one 82))
+(define %fl-1e6 (%fixnum->flonum 1000000))
+(define %fl-1e-4 (%fl/ %fl-one (%fixnum->flonum 10000)))
+;; As literals: a procedure is bound only once its define has run, and the
+;; bignum arithmetic calls some defined further down (%list->vector).
+(define %two-52 4503599627370496)
+(define %two-53 9007199254740992)
+
+(define (%small-int->fl q)
+  ;; An integer below 2^53 in magnitude, exactly.
+  (if (%fixnum? q)
+      (%fixnum->flonum q)
+      (let ((limbs (%bignum-limbs q)))
+        (let loop ((i (%fx- (%vector-length limbs) 1)) (acc %fl-zero))
+          (if (%fx< i 0)
+              (if (%fx< (%bignum-sign q) 0) (%fl-neg acc) acc)
+              (loop (%fx- i 1) (%fl+ (%fl* acc %fl-2^15) (%fixnum->flonum (%vector-ref limbs i)))))))))
+
+(define (%rat->fl n d)
+  ;; The float nearest n/d, for positive integers, a tie to the even one: as
+  ;; JavaScript reads a decimal and converts a bigint.
+  (let try ((e (%fx- (%fx- (%bit-length n) (%bit-length d)) 53)))
+    (if (%fx< 971 e)
+        %fl-inf
+        (let* ((e (if (%fx< e -1074) -1074 e))
+               (qr (if (%fx< e 0)
+                       (%int-divide (%int-mul n (%int-expt 2 (%fx- 0 e))) d)
+                       (%int-divide n (%int-mul d (%int-expt 2 e)))))
+               (den (if (%fx< e 0) d (%int-mul d (%int-expt 2 e))))
+               (q (%car qr)))
+          (if (%eq? (%int-compare q %two-53) -1)
+              (let* ((c (%int-compare (%int-mul (%cdr qr) 2) den))
+                     (q (if (if (%eq? c 1) #t (if (%eq? c 0) (not (%int-even? q)) #f)) (%int-add q 1) q))
+                     (carry? (%eq? (%int-compare q %two-53) 0))
+                     (e (if carry? (%fx+ e 1) e)))
+                (if (%fx< 971 e) %fl-inf (%fl-scale (%small-int->fl (if carry? %two-52 q)) e)))
+              (try (%fx+ e 1)))))))
+
+(define (%int->fl n)
+  (cond ((%fixnum? n) (%fixnum->flonum n))
+        ((%fx< (%bignum-sign n) 0) (%fl-neg (%rat->fl (%int-negate n) 1)))
+        (else (%rat->fl n 1))))
+
+(define (%ratio->fl r)
+  ;; The float nearest a ratio, as the reference evaluator's ratioToFloat.
+  (let ((n (%ratio-num r)))
+    (if (%eq? (%int-sign n) -1)
+        (%fl-neg (%rat->fl (%int-negate n) (%ratio-den r)))
+        (%rat->fl n (%ratio-den r)))))
+
+(define (%->fl x)
+  (cond ((%float? x) x) ((%ratio? x) (%ratio->fl x)) (else (%int->fl x))))
+
+(define (%fl->small-int m)
+  ;; A float that is an integer from 0 below 2^53, as an integer.
+  (let* ((hi (%fl-floor (%fl/ m %fl-2^26))) (lo (%fl- m (%fl* hi %fl-2^26))))
+    (%int-add (%int-mul (%flonum->fixnum hi) 67108864) (%flonum->fixnum lo))))
+
+(define (%fl-parts a)
+  ;; A positive finite float as (m . e), a = m * 2^e: m an integer below
+  ;; 2^53, and at least 2^52 unless e is the least, -1074.
+  (let loop ((m a) (e 0))
+    (cond ((not (%fl< m %fl-2^53))
+           (if (%fl< m %fl-2^82) (loop (%fl/ m %fl-two) (%fx+ e 1)) (loop (%fl/ m %fl-2^29) (%fx+ e 29))))
+          ((if (%fl< m %fl-2^52) (%fx< -1074 e) #f)
+           (if (if (%fl< m %fl-2^23) (%fx< -1046 e) #f)
+               (loop (%fl* m %fl-2^29) (%fx- e 29))
+               (loop (%fl* m %fl-two) (%fx- e 1))))
+          (else (%cons (%fl->small-int m) e)))))
+
+(define (%fl->exact x who)
+  ;; The exact number a float is; an infinity or a NaN has none.
+  (cond ((not (%fl-finite? x))
+         (%fail (string-append (if who (string-append who ": ") "") "no exact value for " (%fl->string x))))
+        ((%fl= x %fl-zero) 0)
+        (else
+         (let* ((parts (%fl-parts (%fl-abs x)))
+                (v (%mul (%car parts) (%exact-pow2 (%cdr parts)))))
+           (if (%fl< x %fl-zero) (%negate v) v)))))
+
+(define (%to-exact x) (if (%float? x) (%fl->exact x #f) x))
+
+;; The arithmetic, on any two numbers.
+
+(define (%negate x)
+  (cond ((%float? x) (%fl-neg x))
+        ((%ratio? x) (%make-ratio (%int-negate (%ratio-num x)) (%ratio-den x)))
+        (else (%int-negate x))))
+
+(define (%add a b)
+  (cond ((if (%integer? a) (%integer? b) #f) (%int-add a b))
+        ((if (%float? a) #t (%float? b)) (%fl+ (%->fl a) (%->fl b)))
+        (else (%make-rat (%int-add (%int-mul (%rnum a) (%rden b)) (%int-mul (%rnum b) (%rden a)))
+                         (%int-mul (%rden a) (%rden b))))))
+
+(define (%sub a b)
+  (if (if (%integer? a) (%integer? b) #f) (%int-sub a b) (%add a (%negate b))))
+
+(define (%mul a b)
+  (cond ((if (%integer? a) (%integer? b) #f) (%int-mul a b))
+        ((if (%float? a) #t (%float? b)) (%fl* (%->fl a) (%->fl b)))
+        (else (%make-rat (%int-mul (%rnum a) (%rnum b)) (%int-mul (%rden a) (%rden b))))))
+
+(define (%div a b)
+  (cond ((if (%float? a) #t (%float? b)) (%fl/ (%->fl a) (%->fl b)))
+        ((%eq? (%rnum b) 0) (%raise-error 'ZeroDivide "division by zero" '()))
+        (else (%make-rat (%int-mul (%rnum a) (%rden b)) (%int-mul (%rden a) (%rnum b))))))
+
+(define (%num-compare a b)
+  ;; -1, 0 or 1; #f when either is a NaN. (Not %compare: the compiler, which
+  ;; links into the same session, defines that name for itself.)
+  (cond ((if (%integer? a) (%integer? b) #f) (%int-compare a b))
+        ((if (%float? a) #t (%float? b))
+         (let ((x (%->fl a)) (y (%->fl b)))
+           (cond ((%fl< x y) -1) ((%fl< y x) 1) ((%fl= x y) 0) (else #f))))
+        (else (%int-compare (%int-mul (%rnum a) (%rden b)) (%int-mul (%rnum b) (%rden a))))))
+
+(define (%sign x)
+  ;; -1, 0 or 1; #f for a NaN.
+  (if (%float? x)
+      (cond ((%fl< x %fl-zero) -1) ((%fl< %fl-zero x) 1) ((%fl= x %fl-zero) 0) (else #f))
+      (%int-sign (%rnum x))))
+
 ;; The procedures.
 
 (define (+ . xs)
   (let loop ((xs xs) (sum 0))
-    (if (%pair? xs) (loop (%cdr xs) (%int-add sum (%number "+" (%car xs)))) sum)))
+    (if (%pair? xs) (loop (%cdr xs) (%add sum (%number "+" (%car xs)))) sum)))
 
 (define (* . xs)
   (let loop ((xs xs) (product 1))
-    (if (%pair? xs) (loop (%cdr xs) (%int-mul product (%number "*" (%car xs)))) product)))
+    (if (%pair? xs) (loop (%cdr xs) (%mul product (%number "*" (%car xs)))) product)))
 
 (define (- x . ys)
   (if (%eq? ys '())
-      (%int-negate (%number "-" x))
+      (%negate (%number "-" x))
       (let loop ((ys ys) (difference (%number "-" x)))
-        (if (%pair? ys) (loop (%cdr ys) (%int-sub difference (%number "-" (%car ys)))) difference))))
+        (if (%pair? ys) (loop (%cdr ys) (%sub difference (%number "-" (%car ys)))) difference))))
+
+(define (/ x . ys)
+  ;; cog-lisp's message for an exact division by zero names no procedure.
+  (if (%eq? ys '())
+      (%div 1 (%number "/" x))
+      (let loop ((ys ys) (quotient (%number "/" x)))
+        (if (%pair? ys) (loop (%cdr ys) (%div quotient (%number "/" (%car ys)))) quotient))))
 
 (define (%chain who holds? x ys)
-  ;; Whether each argument stands in the relation to the next.
+  ;; Whether each argument stands in the relation to the next; a NaN stands
+  ;; in none.
   (let loop ((x (%number who x)) (ys ys))
     (cond ((%eq? ys '()) #t)
           (else (let ((y (%number who (%car ys))))
-                  (if (holds? (%int-compare x y)) (loop y (%cdr ys)) (begin (%check-numbers who (%cdr ys)) #f)))))))
+                  (if (holds? (%num-compare x y)) (loop y (%cdr ys)) (begin (%check-numbers who (%cdr ys)) #f)))))))
 
 (define (%check-numbers who ys)
   (for-each (lambda (y) (%number who y)) ys))
 
 (define (< x . ys) (%chain "<" (lambda (c) (%eq? c -1)) x ys))
 (define (> x . ys) (%chain ">" (lambda (c) (%eq? c 1)) x ys))
-(define (<= x . ys) (%chain "<=" (lambda (c) (not (%eq? c 1))) x ys))
-(define (>= x . ys) (%chain ">=" (lambda (c) (not (%eq? c -1))) x ys))
+(define (<= x . ys) (%chain "<=" (lambda (c) (if c (not (%eq? c 1)) #f)) x ys))
+(define (>= x . ys) (%chain ">=" (lambda (c) (if c (not (%eq? c -1)) #f)) x ys))
 (define (= x . ys) (%chain "=" (lambda (c) (%eq? c 0)) x ys))
 
-(define (zero? x) (%eq? (%number "zero?" x) 0))
-(define (positive? x) (%eq? (%int-sign (%number "positive?" x)) 1))
-(define (negative? x) (%eq? (%int-sign (%number "negative?" x)) -1))
-(define (abs x) (if (%eq? (%int-sign (%number "abs" x)) -1) (%int-negate x) x))
-(define (magnitude x) (if (%eq? (%int-sign (%number "magnitude" x)) -1) (%int-negate x) x))
-(define (square x) (%int-mul (%number "square" x) x))
+(define (zero? x) (%eq? (%sign (%number "zero?" x)) 0))
+(define (positive? x) (%eq? (%sign (%real "positive?" x)) 1))
+(define (negative? x) (%eq? (%sign (%real "negative?" x)) -1))
+(define (abs x) (let ((n (%real "abs" x))) (if (%eq? (%sign n) -1) (%negate n) n)))
+(define (magnitude x) (let ((n (%number "magnitude" x))) (if (%eq? (%sign n) -1) (%negate n) n)))
+(define (square x) (%mul (%number "square" x) x))
 
 (define (%extreme who wanted x ys)
-  (let loop ((m (%number who x)) (ys ys))
+  ;; A NaN wins; a float among the arguments makes the answer one.
+  (let loop ((best (%real who x)) (inexact? (%float? x)) (ys ys))
     (if (%pair? ys)
-        (let ((y (%number who (%car ys))))
-          (loop (if (%eq? (%int-compare y m) wanted) y m) (%cdr ys)))
-        m)))
+        (let* ((n (%real who (%car ys))) (c (%num-compare n best)))
+          (loop (if (if c (%eq? c wanted) #t) n best) (if inexact? #t (%float? n)) (%cdr ys)))
+        (if inexact? (%->fl best) best))))
 
 (define (min x . ys) (%extreme "min" -1 x ys))
 (define (max x . ys) (%extreme "max" 1 x ys))
 
 (define (%divide who a b floor?)
+  ;; (quotient . remainder) of two integers, exact or not.
   (let ((a (%integer who a)) (b (%integer who b)))
-    (if (%eq? b 0) (%fail (string-append who ": division by zero")))
-    (if floor? (%int-floor-divide a b) (%int-divide a b))))
+    (if (if (%integer? a) (%integer? b) #f)
+        (begin
+          (if (%eq? b 0) (%raise-error 'ZeroDivide (string-append who ": division by zero") '()))
+          (if floor? (%int-floor-divide a b) (%int-divide a b)))
+        (let ((x (%->fl a)) (y (%->fl b)))
+          (if (%fl= y %fl-zero) (%raise-error 'ZeroDivide (string-append who ": division by zero") '()))
+          (let ((q (if floor? (%fl-floor (%fl/ x y)) (%fl-truncate (%fl/ x y)))))
+            (%cons q (%fl- x (%fl* q y))))))))
 
 (define (quotient a b) (%car (%divide "quotient" a b #f)))
 (define (remainder a b) (%cdr (%divide "remainder" a b #f)))
@@ -1007,44 +1234,109 @@
 (define (truncate/ a b) (let ((qr (%divide "truncate/" a b #f))) (values (%car qr) (%cdr qr))))
 (define (floor/ a b) (let ((qr (%divide "floor/" a b #t))) (values (%car qr) (%cdr qr))))
 
-(define (even? n) (%int-even? (%integer "even?" n)))
-(define (odd? n) (not (%int-even? (%integer "odd?" n))))
+(define (%fl-rem2 n)
+  ;; JavaScript's n % 2, for a float that is an integer.
+  (%fl- n (%fl* %fl-two (%fl-truncate (%fl/ n %fl-two)))))
+
+(define (even? n)
+  (let ((n (%integer "even?" n))) (if (%float? n) (%fl= (%fl-rem2 n) %fl-zero) (%int-even? n))))
+(define (odd? n)
+  (let ((n (%integer "odd?" n))) (if (%float? n) (%fl= (%fl-abs (%fl-rem2 n)) %fl-one) (not (%int-even? n)))))
 
 (define (%gcd a b)
   (if (%eq? b 0) a (%gcd b (%cdr (%int-divide a b)))))
 
-(define (gcd . ns)
-  (let loop ((ns ns) (acc 0))
-    (if (%pair? ns) (loop (%cdr ns) (%gcd acc (abs (%integer "gcd" (%car ns))))) acc)))
-
-(define (lcm . ns)
-  (let loop ((ns ns) (acc 1))
+(define (%gcd-of who ns lcm?)
+  ;; gcd or lcm, exactly; an inexact argument makes the answer inexact.
+  (let loop ((ns ns) (acc (if lcm? 1 0)) (inexact? #f))
     (if (%pair? ns)
-        (let ((n (abs (%integer "lcm" (%car ns)))))
+        (let* ((n (%integer who (%car ns))) (b (%int-abs (%to-exact n))))
           (loop (%cdr ns)
-                (if (if (%eq? n 0) #t (%eq? acc 0)) 0 (%int-mul (%car (%int-divide acc (%gcd acc n))) n))))
-        acc)))
+                (if lcm?
+                    (if (if (%eq? b 0) #t (%eq? acc 0)) 0 (%int-mul (%car (%int-divide acc (%gcd acc b))) b))
+                    (%gcd acc b))
+                (if inexact? #t (%float? n))))
+        (if inexact? (%int->fl acc) acc))))
 
-(define (floor x) (%number "floor" x))
-(define (ceiling x) (%number "ceiling" x))
-(define (truncate x) (%number "truncate" x))
-(define (round x) (%number "round" x))
-(define (numerator x) (%number "numerator" x))
-(define (denominator x) (%number "denominator" x) 1)
-(define (exact x) (%number "exact" x))
-(define (inexact->exact x) (%number "inexact->exact" x))
+(define (gcd . ns) (%gcd-of "gcd" ns #f))
+(define (lcm . ns) (%gcd-of "lcm" ns #t))
+
+(define (%round-ratio r mode)
+  ;; A ratio to an integer: floor, ceiling, truncate, or round (half to even).
+  (let* ((n (%ratio-num r)) (d (%ratio-den r)) (qr (%int-divide n d)) (q (%car qr))
+         (negative? (%eq? (%int-sign n) -1)))
+    (cond ((%eq? mode 'floor) (if negative? (%int-sub q 1) q))
+          ((%eq? mode 'ceiling) (if negative? q (%int-add q 1)))
+          ((%eq? mode 'round)
+           (let ((c (%int-compare (%int-abs (%int-mul 2 (%cdr qr))) d)))
+             (if (if (%eq? c 1) #t (if (%eq? c 0) (not (%int-even? q)) #f))
+                 (if negative? (%int-sub q 1) (%int-add q 1))
+                 q)))
+          (else q))))
+
+(define (%exact-floor x) (if (%ratio? x) (%round-ratio x 'floor) x))
+(define (%exact-ceiling x) (if (%ratio? x) (%round-ratio x 'ceiling) x))
+
+(define (floor x)
+  (let ((n (%real "floor" x))) (cond ((%float? n) (%fl-floor n)) ((%ratio? n) (%round-ratio n 'floor)) (else n))))
+(define (ceiling x)
+  (let ((n (%real "ceiling" x))) (cond ((%float? n) (%fl-ceiling n)) ((%ratio? n) (%round-ratio n 'ceiling)) (else n))))
+(define (truncate x)
+  (let ((n (%real "truncate" x))) (cond ((%float? n) (%fl-truncate n)) ((%ratio? n) (%round-ratio n 'truncate)) (else n))))
+(define (round x)
+  (let ((n (%real "round" x))) (cond ((%float? n) (%fl-round n)) ((%ratio? n) (%round-ratio n 'round)) (else n))))
+
+(define (numerator x)
+  (let ((n (%rational "numerator" x)))
+    (cond ((%ratio? n) (%ratio-num n)) ((%float? n) (%->fl (%rnum (%fl->exact n #f)))) (else n))))
+(define (denominator x)
+  (let ((n (%rational "denominator" x)))
+    (cond ((%ratio? n) (%ratio-den n)) ((%float? n) (%->fl (%rden (%fl->exact n #f)))) (else 1))))
+
+(define (exact x) (let ((n (%number "exact" x))) (if (%float? n) (%fl->exact n "exact") n)))
+(define (inexact->exact x) (%to-exact (%number "inexact->exact" x)))
+(define (inexact x) (%->fl (%number "inexact" x)))
+(define (exact->inexact x) (%->fl (%number "exact->inexact" x)))
+
+(define (%exact-root n q)
+  ;; The exact qth root of a non-negative integer, or #f when it has none.
+  (if (%eq? (%int-compare n 2) -1)
+      n
+      (let grow ((hi 1))
+        (if (%eq? (%int-compare (%int-expt hi q) n) 1)
+            (let search ((lo 0) (hi hi))
+              (if (%eq? (%int-compare lo (%int-sub hi 1)) -1)
+                  (let ((mid (%car (%int-divide (%int-add lo hi) 2))))
+                    (if (%eq? (%int-compare (%int-expt mid q) n) 1) (search lo mid) (search mid hi)))
+                  (if (%eq? (%int-compare (%int-expt lo q) n) 0) lo #f)))
+            (grow (%int-mul hi 2))))))
 
 (define (expt b e)
   (let ((base (%number "expt" b)) (power (%number "expt" e)))
-    (cond ((not (%eq? (%int-sign power) -1))
-           (let loop ((result 1) (base base) (power power))
-             (cond ((%eq? power 0) result)
-                   ((%int-even? power) (loop result (%int-mul base base) (%car (%int-divide power 2))))
-                   (else (loop (%int-mul result base) base (%int-sub power 1))))))
-          ((%eq? base 0) (%fail "expt: division by zero"))
-          ((%eq? base 1) 1)
-          ((%eq? base -1) (if (%int-even? power) 1 -1))
-          (else (%fail (string-append "expt: ratios are not compiled yet: " (%show base) " to the " (%show power)))))))
+    (cond ((if (%integer? power) (not (%float? base)) #f)
+           (cond ((not (%eq? (%int-sign power) -1))
+                  (if (%integer? base)
+                      (%int-expt base power)
+                      (%make-ratio (%int-expt (%ratio-num base) power) (%int-expt (%ratio-den base) power))))
+                 ((%eq? (%sign base) 0) (%raise-error 'ZeroDivide "expt: division by zero" '()))
+                 (else (let ((p (%int-negate power)))
+                         (%make-rat (%int-expt (%rden base) p) (%int-expt (%rnum base) p))))))
+          ;; An exact base to an exact fractional power stays exact when the root is.
+          ((if (%ratio? power)
+               (if (%float? base) #f (if (%eq? (%sign base) -1) #f (%eq? (%int-sign (%ratio-num power)) 1)))
+               #f)
+           (let ((a (%exact-root (%rnum base) (%ratio-den power)))
+                 (b (%exact-root (%rden base) (%ratio-den power))))
+             (if (if a b #f)
+                 (%make-rat (%int-expt a (%ratio-num power)) (%int-expt b (%ratio-num power)))
+                 (%float-expt base power))))
+          (else (%float-expt base power)))))
+
+(define (%float-expt base power)
+  (let* ((x (%->fl base)) (y (%->fl power)) (r (%fl-math 9 x y)))
+    (if (if (%fl-nan? r) (not (if (%fl-nan? x) #t (%fl-nan? y))) #f)
+        (%fail (string-append "expt: no real value for " (%show base) " to the " (%show power))))
+    r))
 
 (define (%bit-length n)
   ;; The bits of a positive integer's magnitude.
@@ -1057,44 +1349,171 @@
   ;; above the root.
   (if (%eq? (%int-compare n 2) -1)
       n
-      (let loop ((s (expt 2 (%fx-quotient (%fx+ (%bit-length n) 1) 2))))
+      (let loop ((s (%int-expt 2 (%fx-quotient (%fx+ (%bit-length n) 1) 2))))
         (let ((t (%car (%int-divide (%int-add s (%car (%int-divide n s))) 2))))
           (if (%eq? (%int-compare t s) -1) (loop t) s)))))
 
+(define (%exact-sqrt n)
+  ;; The exact square root of a non-negative integer, or #f.
+  (let ((s (%isqrt n))) (if (%eq? (%int-compare (%int-mul s s) n) 0) s #f)))
+
 (define (sqrt x)
-  ;; Exact square roots; the inexact ones wait for floats.
   (let ((n (%number "sqrt" x)))
-    (if (%eq? (%int-sign n) -1)
+    (if (%eq? (%sign n) -1)
         (%fail (string-append "sqrt: no real square root of " (%show n) " (complex numbers are not built in)")))
-    (let ((s (%isqrt n)))
-      (if (%eq? (%int-compare (%int-mul s s) n) 0)
-          s
-          (%fail (string-append "sqrt: inexact roots are not compiled yet: " (%show n)))))))
+    (cond ((%float? n) (%fl-sqrt n))
+          ((%integer? n) (let ((s (%exact-sqrt n))) (if s s (%fl-sqrt (%int->fl n)))))
+          (else (let ((a (%exact-sqrt (%ratio-num n))) (b (%exact-sqrt (%ratio-den n))))
+                  (if (if a b #f) (%make-rat a b) (%fl-sqrt (%ratio->fl n))))))))
 
 (define (exact-integer-sqrt x)
   (if (if (%integer? x) (not (%eq? (%int-sign x) -1)) #f)
       (let ((s (%isqrt x))) (values s (%int-sub x (%int-mul s s))))
       (%fail (string-append "exact-integer-sqrt: not an exact non-negative integer: " (%show x)))))
 
+;; The float functions WebAssembly has no instruction for: the host's, as
+;; the reference evaluator's are JavaScript's Math (math, syscall 23).
+
+(define %math-at 4096)
+
+(define (%fl-math op x y)
+  (%store-f64 %math-at x)
+  (%store-f64 (%fx+ %math-at 8) y)
+  (%syscall 23 op %math-at 0 0)
+  (%load-f64 (%fx+ %math-at 16)))
+
+(define (exp x) (%fl-math 0 (%->fl (%real "exp" x)) %fl-zero))
+(define (log x . base)
+  (%optional "log" base 1 2)
+  (let ((v (%fl-math 1 (%->fl (%real "log" x)) %fl-zero)))
+    (if (%pair? base) (%fl/ v (%fl-math 1 (%->fl (%real "log" (%car base))) %fl-zero)) v)))
+(define (sin x) (%fl-math 2 (%->fl (%real "sin" x)) %fl-zero))
+(define (cos x) (%fl-math 3 (%->fl (%real "cos" x)) %fl-zero))
+(define (tan x) (%fl-math 4 (%->fl (%real "tan" x)) %fl-zero))
+(define (asin x) (%fl-math 5 (%->fl (%real "asin" x)) %fl-zero))
+(define (acos x) (%fl-math 6 (%->fl (%real "acos" x)) %fl-zero))
+(define (atan y . x)
+  (%optional "atan" x 1 2)
+  (if (%pair? x)
+      (%fl-math 8 (%->fl (%real "atan" y)) (%->fl (%real "atan" (%car x))))
+      (%fl-math 7 (%->fl (%real "atan" y)) %fl-zero)))
+
+(define (rationalize x y)
+  ;; The simplest rational within y of x (Stern-Brocot).
+  (let* ((inexact? (if (%float? x) #t (%float? y)))
+         (lo (%to-exact (%sub (%number "rationalize" x) (%number "rationalize" y))))
+         (hi (%to-exact (%add x y)))
+         (r (if (%eq? (%num-compare lo hi) 1) (%simplest hi lo) (%simplest lo hi))))
+    (if inexact? (%->fl r) r)))
+
+(define (%simplest lo hi)
+  (cond ((%eq? (%sign lo) 1) (%simplest-positive lo hi))
+        ((%eq? (%sign hi) -1) (%negate (%simplest-positive (%negate hi) (%negate lo))))
+        (else 0)))
+
+(define (%simplest-positive lo hi)
+  (let ((fl (%exact-floor lo)))
+    (cond ((%eq? (%num-compare fl lo) 0) fl)
+          ((%eq? (%num-compare fl (%exact-floor hi)) -1) (%int-add fl 1))
+          (else (%add fl (%div 1 (%simplest-positive (%div 1 (%sub hi fl)) (%div 1 (%sub lo fl)))))))))
+
+;; Numbers as text.
+
+(define (%int->string n r)
+  ;; An integer's digits in radix r. A fixnum is worked in the negative, so
+  ;; the smallest fixnum, whose negation is not a fixnum, prints too.
+  (cond ((%eq? n 0) "0")
+        ((%bignum? n)
+         (let loop ((m (%bignum-limbs n)) (digits '()))
+           (if (%eq? (%vector-length m) 0)
+               (list->string (if (%fx< (%bignum-sign n) 0) (%cons #\- digits) digits))
+               (let ((qr (%mag-small-divide m r)))
+                 (loop (%car qr) (%cons (%digit-char (%cdr qr)) digits))))))
+        (else
+         (let loop ((m (if (%fx< n 0) n (%fx- 0 n))) (digits '()))
+           (if (%eq? m 0)
+               (list->string (if (%fx< n 0) (%cons #\- digits) digits))
+               (loop (%fx-quotient m r) (%cons (%digit-char (%fx- 0 (%fx-remainder m r))) digits)))))))
+
+(define (%shortest-digits a even-ties?)
+  ;; The fewest decimal digits that read back as the positive float a, and
+  ;; of those the nearest to it, as JavaScript chooses them: (digits . n),
+  ;; the value being 0.digits * 10^n. A tie goes to the even digits, as
+  ;; String(x) has it, or to the larger, as toExponential has it.
+  (let* ((parts (%fl-parts a)) (m (%car parts)) (e (%cdr parts))
+         (v (%mul m (%exact-pow2 e)))
+         (half (%exact-pow2 (%fx- e 1)))
+         ;; At a power of two, the float below is nearer.
+         (below (if (if (%eq? (%int-compare m %two-52) 0) (%fx< -1074 e) #f) (%exact-pow2 (%fx- e 2)) half))
+         (lo (%sub v below))
+         (hi (%add v half))
+         ;; A decimal halfway between two floats reads as the even one.
+         (inclusive? (%int-even? m))
+         (bits (%fx+ (%bit-length m) (%fx- e 1)))
+         (k10 (let fix ((k (%car (%int-floor-divide (%fx* bits 30103) 100000))))
+                (cond ((%eq? (%num-compare (%exact-pow10 k) v) 1) (fix (%fx- k 1)))
+                      ((not (%eq? (%num-compare (%exact-pow10 (%fx+ k 1)) v) 1)) (fix (%fx+ k 1)))
+                      (else k)))))
+    (let try ((k 1))
+      (let* ((scale (%exact-pow10 (%fx- (%fx+ k10 1) k)))
+             (l (%div lo scale)) (h (%div hi scale)) (t (%div v scale))
+             (s-lo (let ((c (%exact-ceiling l)))
+                     (if (if inclusive? #f (%eq? (%num-compare c l) 0)) (%int-add c 1) c)))
+             (s-hi (let ((f (%exact-floor h)))
+                     (if (if inclusive? #f (%eq? (%num-compare f h) 0)) (%int-sub f 1) f))))
+        (if (%eq? (%int-compare s-hi s-lo) -1)
+            (try (%fx+ k 1))
+            (let* ((s0 (if (%ratio? t)
+                           (let* ((f (%round-ratio t 'floor))
+                                  (c (%num-compare (%mul 2 (%sub t f)) 1)))
+                             (cond ((%eq? c 1) (%int-add f 1))
+                                   ((%eq? c -1) f)
+                                   ((if even-ties? (%int-even? f) #f) f)
+                                   (else (%int-add f 1))))
+                           t))
+                   (s (cond ((%eq? (%int-compare s0 s-lo) -1) s-lo)
+                            ((%eq? (%int-compare s0 s-hi) 1) s-hi)
+                            (else s0)))
+                   (text (%int->string s 10))
+                   (len (%string-length text))
+                   (kept (let strip ((j len))
+                           (if (if (%fx< 1 j) (%eq? (%code-at text (%fx- j 1)) 48) #f) (strip (%fx- j 1)) j))))
+              (%cons (%substring text 0 kept) (%fx- (%fx+ len (%fx+ k10 1)) k))))))))
+
+(define (%zeros n) (if (%fx< 0 n) (%make-string n #\0) ""))
+
+(define (%fl->string x)
+  ;; As cog-lisp (Pharo) prints a float: plain digits from 1.0e-4 up to
+  ;; below 1.0e6, an exponent outside that, and always a point.
+  (cond ((%fl-nan? x) "+nan.0")
+        ((%fl= x %fl-inf) "+inf.0")
+        ((%fl= x (%fl-neg %fl-inf)) "-inf.0")
+        ((%fl= x %fl-zero) (if (%fl-negative-zero? x) "-0.0" "0.0"))
+        (else
+         (let* ((a (%fl-abs x))
+                (plain? (if (%fl< a %fl-1e6) (not (%fl< a %fl-1e-4)) #f))
+                (sd (%shortest-digits a plain?))
+                (digits (%car sd)) (n (%cdr sd)) (k (%string-length digits))
+                (body (cond ((not plain?)
+                             (string-append (%substring digits 0 1) "."
+                                            (if (%fx< 1 k) (%substring digits 1 k) "0")
+                                            "e" (%int->string (%fx- n 1) 10)))
+                            ((%fx<= k n) (string-append digits (%zeros (%fx- n k)) ".0"))
+                            ((%fx< 0 n) (string-append (%substring digits 0 n) "." (%substring digits n k)))
+                            (else (string-append "0." (%zeros (%fx- 0 n)) digits)))))
+           (if (%fl< x %fl-zero) (string-append "-" body) body)))))
+
 (define (number->string n . radix)
-  ;; Digits in the radix. A fixnum is worked in the negative, so the smallest
-  ;; fixnum, whose negation is not a fixnum, prints too.
   (%optional "number->string" radix 1 2)
   (let ((r (if (%pair? radix) (%car radix) 10)))
     (if (not (memv r '(2 8 10 16))) (%fail "number->string: the radix must be 2, 8, 10 or 16"))
     (let ((n (%number "number->string" n)))
-      (cond ((%eq? n 0) "0")
-            ((%bignum? n)
-             (let loop ((m (%bignum-limbs n)) (digits '()))
-               (if (%eq? (%vector-length m) 0)
-                   (list->string (if (%fx< (%bignum-sign n) 0) (%cons #\- digits) digits))
-                   (let ((qr (%mag-small-divide m r)))
-                     (loop (%car qr) (%cons (%digit-char (%cdr qr)) digits))))))
-            (else
-             (let loop ((m (if (%fx< n 0) n (%fx- 0 n))) (digits '()))
-               (if (%eq? m 0)
-                   (list->string (if (%fx< n 0) (%cons #\- digits) digits))
-                   (loop (%fx-quotient m r) (%cons (%digit-char (%fx- 0 (%fx-remainder m r))) digits)))))))))
+      (cond ((%float? n)
+             (if (not (%eq? r 10))
+                 (%fail (string-append "number->string: radix " (%int->string r 10) " is for exact numbers")))
+             (%fl->string n))
+            ((%ratio? n) (string-append (%int->string (%ratio-num n) r) "/" (%int->string (%ratio-den n) r)))
+            (else (%int->string n r))))))
 
 (define (%digit-char d) (%integer->char (if (%fx< d 10) (%fx+ 48 d) (%fx+ 87 d))))
 
@@ -1731,6 +2150,8 @@
 (define (%print x written?)
   (cond ((%fixnum? x) (%put-string (number->string x)))
         ((%bignum? x) (%put-string (number->string x)))
+        ((%float? x) (%put-string (%fl->string x)))
+        ((%ratio? x) (%put-string (number->string x)))
         ((if (if (%pair? x) #t (%vector? x)) (%print-label x) #f) #t)
         ((%eq? x #t) (%put-string "#t"))
         ((%eq? x #f) (%put-string "#f"))
@@ -2042,11 +2463,7 @@
   (let ((parsed (%parse-number token 10)))
     (cond ((not parsed) (string->symbol token))
           ((%string? parsed) (%read-error parsed))
-          ((%pair? parsed) (%unheld-number token))
           (else parsed))))
-
-(define (%unheld-number text)
-  (%fail (string-append "numbers past fixnums are not compiled yet: " text)))
 
 (define %char-codes
   '(("alarm" . 7) ("backspace" . 8) ("delete" . 127) ("escape" . 27) ("newline" . 10)
@@ -2101,7 +2518,6 @@
                     (let ((parsed (%parse-number token 10)))
                       (cond ((not parsed) (%read-error "unknown # syntax"))
                             ((%string? parsed) (%read-error parsed))
-                            ((%pair? parsed) (%unheld-number token))
                             (else parsed))))))))))
 
 (define (%read-labelled port labels n)
@@ -2136,8 +2552,8 @@
           (else #f))))
 
 ;;; Numbers from text, as src/cog/numbers.js's parseNumber reads them. The
-;;; answer is a fixnum; #f for text that is no number; a string, the error,
-;;; for a malformed one; or (unheld) for a number the runtime cannot hold yet.
+;;; answer is a number; #f for text that is no number; or a string, the
+;;; error, for a malformed one.
 
 (define (%parse-number text radix)
   (let ((n (%string-length text)))
@@ -2150,20 +2566,23 @@
                   ((memv p '(101 105))
                    (if exactness "unknown # syntax" (prefix (%fx+ i 2) r p)))
                   (else (if (%eq? i 0) #f "unknown # syntax"))))
-          (let ((parsed (%parse-unprefixed text i (if r r radix))))
+          (let ((parsed (%parse-unprefixed text i (if r r radix) (%eq? exactness 101))))
             (cond ((not parsed) (if (%fx< 0 i) "unknown # syntax" #f))
                   ((%string? parsed) parsed)
-                  ((%eq? exactness 105) '(unheld))
+                  ((%eq? exactness 101)
+                   (if (if (%float? parsed) (not (%fl-finite? parsed)) #f) "unknown # syntax" (%to-exact parsed)))
+                  ((%eq? exactness 105) (%->fl parsed))
                   (else parsed)))))))
 
-(define (%parse-unprefixed text start radix)
+(define (%parse-unprefixed text start radix exact?)
   (let* ((n (%string-length text))
          (codes (let loop ((i (%fx- n 1)) (out '()))
                   (if (%fx< i start) out (loop (%fx- i 1) (%cons (%code-downcase (%char->integer (%string-ref text i))) out)))))
          (sign (if (%pair? codes) (memv (%car codes) '(43 45)) #f))
          (digits (if sign (%cdr codes) codes))
          (negative? (if sign (%eq? (%car codes) 45) #f)))
-    (cond ((if sign (member digits '((105 110 102 46 48) (110 97 110 46 48))) #f) '(unheld))
+    (cond ((if sign (equal? digits '(105 110 102 46 48)) #f) (if negative? (%fl-neg %fl-inf) %fl-inf))
+          ((if sign (equal? digits '(110 97 110 46 48)) #f) %fl-nan)
           ((%all-digits? digits radix) (%signed (%digits-value digits radix) negative?))
           ((%ratio-parts digits radix)
            => (lambda (parts)
@@ -2171,11 +2590,42 @@
                       (den (%signed (%digits-value (%cdr parts) radix) #f)))
                   (if (%eq? den 0)
                       (string-append "division by zero: " (%substring text start n))
-                      (let ((qr (%int-divide num den)))
-                        (if (%eq? (%cdr qr) 0) (%car qr) '(unheld)))))))
+                      (%make-rat num den)))))
           ((not (%eq? radix 10)) #f)
-          ((%decimal? digits) '(unheld))
+          ((%decimal? digits) (%decimal-value digits negative? exact?))
           (else #f))))
+
+(define (%decimal-value codes negative? exact?)
+  ;; digits[.digits][e[+-]digits], which %decimal? has checked: exactly as
+  ;; written for #e, else the float nearest to it, as JavaScript reads it.
+  (let loop ((codes codes) (digits '()) (fraction 0) (point? #f))
+    (if (if (%pair? codes) (not (%eq? (%car codes) 101)) #f)
+        (if (%eq? (%car codes) 46)
+            (loop (%cdr codes) digits fraction #t)
+            (loop (%cdr codes) (%cons (%car codes) digits) (if point? (%fx+ fraction 1) fraction) point?))
+        (let* ((e (if (%pair? codes) (%cdr codes) '()))
+               (e-negative? (if (%pair? e) (%eq? (%car e) 45) #f))
+               (e-digits (if (if (%pair? e) (memv (%car e) '(43 45)) #f) (%cdr e) e))
+               (exponent (if (%pair? e-digits) (%signed (%digits-value e-digits 10) e-negative?) 0))
+               (scale (%int-sub exponent fraction))
+               (digits (reverse digits))
+               (d (%digits-value digits 10)))
+          (if exact?
+              (let ((v (%mul d (%exact-pow10 scale)))) (if negative? (%negate v) v))
+              (let ((v (%decimal-float d (%significant-digits digits) scale)))
+                (if negative? (%fl-neg v) v)))))))
+
+(define (%significant-digits codes)
+  (let skip ((l codes)) (if (if (%pair? l) (%eq? (%car l) 48) #f) (skip (%cdr l)) (%list-length l))))
+
+(define (%decimal-float d nd scale)
+  ;; The float nearest d * 10^scale, d having nd digits: past 10^309 it is
+  ;; infinite, and below 10^-324 zero, whatever the exponent's size.
+  (cond ((%eq? d 0) %fl-zero)
+        ((%eq? (%num-compare (%int-add scale nd) 310) 1) %fl-inf)
+        ((%eq? (%num-compare (%int-add scale nd) -324) -1) %fl-zero)
+        ((%fx< scale 0) (%rat->fl d (%int-expt 10 (%fx- 0 scale))))
+        (else (%rat->fl (%int-mul d (%int-expt 10 scale)) 1))))
 
 (define (%signed v negative?)
   ;; A value %digits-value gave, with its sign.
@@ -2224,7 +2674,6 @@
     (if (not (memv r '(2 8 10 16))) (%fail "string->number: the radix must be 2, 8, 10 or 16"))
     (let* ((s (%string "string->number" s)) (parsed (%parse-number s r)))
       (cond ((if (not parsed) #t (%string? parsed)) #f)
-            ((%pair? parsed) (%unheld-number s))
             (else parsed)))))
 
 ;;; ------------------------------------------------------------- hash tables
@@ -2276,6 +2725,13 @@
                  h))))
         ((%char? x) (%fx+ (%char->integer x) 7))
         ((%symbol? x) (%string-hash (%symbol->string x)))
+        ((%float? x)
+         (cond ((not (%fl-finite? x)) 9)
+               ((%fl= x %fl-zero) 10)
+               (else (let ((parts (%fl-parts (%fl-abs x))))
+                       (%fx-remainder (%fx+ (%fx* (%hash (%car parts) #f 0) 3) (%fx+ (%cdr parts) 2000)) 16777213)))))
+        ((%ratio? x)
+         (%fx-remainder (%fx+ (%fx* (%hash (%ratio-num x) #f 0) 7) (%hash (%ratio-den x) #f 0)) 16777213))
         ((not equal?) 3)
         ((%string? x) (%string-hash x))
         ((%fx< 3 depth) 4)

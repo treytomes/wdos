@@ -53,7 +53,7 @@ use memory::{Heap, ATTRS, CHARS, HEAP_BASE, HEAP_LIMIT, MAP_BASE, PAGE, PLANE_CE
 /// text into a compiled program's memory so its failure message reads as the
 /// evaluator's does. This kernel imports `syscall` with four arguments so it can
 /// make every one of them.
-const ABI_VERSION: i32 = 15;
+const ABI_VERSION: i32 = 16;
 
 /// Syscall numbers, mirrored from `src/os/abi.js`.
 const SYSCALL_TIME_MS: i32 = 2;

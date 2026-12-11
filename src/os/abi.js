@@ -9,7 +9,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 15;
+export const ABI_VERSION = 16;
 
 /**
  * The most bytes a value's written form may take in a failure message. A
@@ -96,6 +96,14 @@ export const INITIAL_PAGES = 16;
  *   mode 1 the written form, as `write_value` prints them. A failure message
  *   built from it reads exactly as the evaluator's does, value and all.
  *
+ * Version 16 added one call, for compiled cog-lisp (`lib/compiler/`):
+ *
+ * - `math(op, at)` a float function WebAssembly has no instruction for, on the
+ *   `f64`s at `at` and `at + 8` in the module's memory, its answer at
+ *   `at + 16`: 0 exp, 1 log, 2 sin, 3 cos, 4 tan, 5 asin, 6 acos, 7 atan,
+ *   8 atan2, 9 pow. It answers 0. Its host answers with JavaScript's `Math`,
+ *   as the reference evaluator does (`src/wasm/math.js`).
+ *
  * `write` is 1 for the console and 11 for a handle, so the constant here is
  * `write_file`: the two calls mean different things and a kernel that mixed them
  * up would print a file's bytes at the prompt. The file calls answer the status
@@ -126,6 +134,7 @@ export const SYSCALL = Object.freeze({
   write_value: 20,
   pow: 21,
   format_value: 22,
+  math: 23,
 });
 
 /**

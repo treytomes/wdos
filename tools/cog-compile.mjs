@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createCog, evaluate } from '../src/cog/index.js';
 import { MString, sym } from '../src/cog/values.js';
+import { mathCall } from '../src/wasm/math.js';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -116,6 +117,8 @@ export function runCompiled(bytes) {
   const syscall = (/** @type {number} */ number, /** @type {number} */ address, /** @type {number} */ length, /** @type {number} */ c) => {
     const answer = files(number, address, length, c);
     if (answer !== null) return answer;
+    // math: a float function, as the reference evaluator computes it.
+    if (number === 23) return mathCall(/** @type {WebAssembly.Memory} */ (memory), address, length);
     if (number !== 1) throw new RangeError(`syscall ${number} is not offered to compiled programs here`);
     output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length), { stream: true });
     return length;
@@ -199,6 +202,8 @@ export function startSession(bytes) {
       const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { syscall }, rt: /** @type {WebAssembly.Exports} */ (rt) });
       return /** @type {() => number} */ (instance.exports.run)();
     }
+    // math: a float function, as the reference evaluator computes it.
+    if (number === 23) return mathCall(/** @type {WebAssembly.Memory} */ (memory), address, length);
     if (number !== 1) throw new RangeError(`syscall ${number} is not offered to compiled programs here`);
     output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length), { stream: true });
     return length;

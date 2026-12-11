@@ -93,18 +93,37 @@ export function toFloat(x) {
 }
 
 /**
- * A fraction as the nearest float, without overflowing on a big numerator.
+ * A fraction as the nearest float, a tie going to the even one, as Pharo's
+ * Fraction>>asFloat and Common Lisp's float have it. Dividing the two parts
+ * as floats would round twice, and lose a part past the float range.
  *
  * @param {Ratio} r the fraction
  * @returns {number} the float
  */
 function ratioToFloat(r) {
-  const n = Number(r.num);
-  const d = Number(r.den);
-  if (Number.isFinite(n) && Number.isFinite(d)) return n / d;
-  // Scale both down by the same power of two until they fit.
-  const shift = BigInt(Math.max(r.num.toString(2).length, r.den.toString(2).length) - 1000);
-  return Number(r.num >> shift) / Number(r.den >> shift);
+  const negative = r.num < 0n;
+  const n = negative ? -r.num : r.num;
+  const d = r.den;
+  const signed = (/** @type {number} */ v) => (negative ? -v : v);
+  // q = n / (d * 2^e), rounded, has 53 bits; at the bottom of the range e
+  // stops at -1074 and q has fewer, a subnormal.
+  let e = n.toString(2).length - d.toString(2).length - 53;
+  for (;;) {
+    if (e > 971) return signed(Infinity);
+    const at = Math.max(e, -1074);
+    const [num, den] = at < 0 ? [n << BigInt(-at), d] : [n, d << BigInt(at)];
+    let q = num / den;
+    if (q >= 2n ** 53n) {
+      e += 1;
+      continue;
+    }
+    const twice = (num % den) * 2n;
+    if (twice > den || (twice === den && (q & 1n) === 1n)) q += 1n;
+    // Rounding up to 2^53 is 2^52 at the next exponent.
+    const exponent = q === 2n ** 53n ? at + 1 : at;
+    if (exponent > 971) return signed(Infinity);
+    return signed(Number(q === 2n ** 53n ? 2n ** 52n : q) * 2 ** exponent);
+  }
 }
 
 /**
