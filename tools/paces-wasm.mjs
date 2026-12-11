@@ -285,6 +285,19 @@ group('compiler / the compiler in the session');
       assert.equal(typeAll(selfHosted(), lines), referenceSession(lines));
     });
   }
+  // The sections of the reference are the (categories ...) forms of
+  // lib/documentation.lisp, in order, and documentation-categories answers
+  // them in both evaluators (lib/core.lisp's, and the runtime's copy).
+  await check("documentation-categories answers lib/documentation.lisp's sections, in both evaluators", () => {
+    const data = readFileSync(join(ROOT, 'lib/documentation.lisp'), 'utf8');
+    const sections = [...data.matchAll(/^\(categories (.*)\)$/gmu)].flatMap((m) =>
+      [.../** @type {string} */ (m[1]).matchAll(/"([^"]*)"/gu)].map((s) => s[1]),
+    );
+    const lines = ['(write (documentation-categories))'];
+    const reference = referenceSession(lines);
+    assert.ok(reference.startsWith(`(${sections.map((s) => `"${s}"`).join(' ')})`), reference);
+    assert.equal(typeAll(selfHosted(), lines), reference);
+  });
   await check('the compiler in the session compiles the runtime to the bytes the reference evaluator does', () => {
     const linked = selfHosted();
     const printed = typeAll(linked, [

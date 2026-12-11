@@ -2989,6 +2989,14 @@
   ;; (src/cog/kernel.js), and is given none.
   (list "cog-lisp"))
 
+(define (documentation-categories)
+  ;; The sections of lib/documentation.lisp, in its order, as lib/core.lisp's
+  ;; answers them in the reference evaluator (TODO.md, E10).
+  (list "Special forms" "Derived forms" "Equality and types" "Numbers" "Lists"
+        "Characters" "Strings" "Vectors" "Hash tables" "Control"
+        "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files"
+        "The system" "Directories" "Compiled code" "Images"))
+
 (define (%path-folder path)
   (let loop ((i (%fx- (%string-length path) 1)))
     (cond ((%fx< i 0) ".")

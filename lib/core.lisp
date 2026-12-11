@@ -457,10 +457,18 @@ Evaluates the body with each param giving value (after its converter), and gives
 (define (documentation-categories)
   "(documentation-categories)
 The sections of the reference of the built-ins, in its order: the ones documentation-category answers."
+  ;; wdos: the sections of lib/documentation.lisp, in its order (TODO.md, E10):
+  ;; cog-lisp's without Network, Smalltalk interop and Language server, then
+  ;; wdos's own. "The compiler and reader" comes back, before Directories,
+  ;; when documentation is bound. cog-lisp's list:
+  ;; '("Special forms" "Derived forms" "Equality and types" "Numbers" "Lists"
+  ;;   "Characters" "Strings" "Vectors" "Hash tables" "Control"
+  ;;   "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files" "Network"
+  ;;   "The system" "Smalltalk interop" "Language server" "The compiler and reader")
   '("Special forms" "Derived forms" "Equality and types" "Numbers" "Lists"
     "Characters" "Strings" "Vectors" "Hash tables" "Control"
-    "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files" "Network"
-    "The system" "Smalltalk interop" "Language server" "The compiler and reader"))
+    "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files"
+    "The system" "Directories" "Compiled code" "Images"))
 ;; wdos: categories wait for documentation-category (TODO.md, E10): [documentation-categories category: "Evaluation and macros"]
 
 ;; wdos: categories wait for documentation-category (TODO.md, E10):

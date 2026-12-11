@@ -1594,14 +1594,19 @@ Live testing of the display API (Track F) waits on this.
                   pace: `boolean=?` is bound only in the reference evaluator,
                   and `save`, `restore`, `compile-file` and
                   `compile-file-pathname` only in the compiled one.
-            - [ ] **Categories:** cog-lisp's, in its order, without Smalltalk
+            - [x] **Categories:** cog-lisp's, in its order, without Smalltalk
                   interop, Language server and Network, plus sections of
                   wdos's own for its own surface (such as Directories and
                   Images). `documentation-categories` (`lib/core.lisp`)
-                  answers that list, as a marked edit. **In part:** the file
+                  answers that list, as a marked edit. **Done:** the file
                   holds them, in two `(categories ...)` forms: cog-lisp's 16
-                  kept, then Directories, Compiled code and Images. The
-                  `lib/core.lisp` edit is left.
+                  kept, then Directories, Compiled code and Images.
+                  `documentation-categories` answers those 19 in both
+                  evaluators: a marked edit in `lib/core.lisp`, and the same
+                  list in the compiled runtime, which does not load core.lisp.
+                  A pace holds both to the file. "The compiler and reader"
+                  joins the file and the list when `documentation` is bound
+                  and `tools/vendor-docs.mjs` runs again.
             - [ ] **The reference evaluator** reads the file at boot: a
                   JavaScript built-in, a special form and a macro get their
                   documentation from it, and a macro keeps its
