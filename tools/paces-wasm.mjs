@@ -14,6 +14,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createCog, evaluate } from '../src/cog/index.js';
+import { readAll } from '../src/cog/reader.js';
+import { installSystem } from '../src/cog/system.js';
+import { MString } from '../src/cog/values.js';
 import { FEATURES, MODULES, missingLine, probe, stackDepth } from '../src/wasm/probe.js';
 import { rebuild, seed } from './build-compiler.mjs';
 import { runSuiteInWorker, suites } from './cog-suites.mjs';
@@ -430,5 +433,133 @@ for (const suite of suites('tests/cog')) {
 console.log(
   `  compiled, the suites pass ${suitePassed} of their ${suiteTotal} checks; the reference evaluator passes ${referencePassed}`,
 );
+
+group('compiler / documentation');
+
+// lib/documentation.lisp documents every public built-in of either
+// evaluator, and nothing else, and both answer the same documentation for
+// it (TODO.md, E10, "Documentation"). Public is cog-lisp's sense: not a %
+// name, not the macro expander's or the compiler's own (sr-, lc-, wasm-, and
+// what lib/compiler/ defines, which a compiled session links), and not a
+// built-in library's helper: cog-lisp's reference has a section for each of
+// format's and json's public procedures, and the rest (format-parse,
+// directive-at? and so on) are the library's own.
+{
+  const source = (/** @type {string} */ path) => readFileSync(join(ROOT, path), 'utf8');
+  const defined = (/** @type {string} */ path) =>
+    [...source(path).matchAll(/^\(define \(?([^\s()]+)/gmu)].map((m) => /** @type {string} */ (m[1]));
+  const compilerOwn = new Set(['compile.lisp', 'wasm.lisp', 'syntax-rules.lisp'].flatMap((f) => defined(`lib/compiler/${f}`)));
+  const entries = readAll(source('lib/documentation.lisp'))
+    .map((form) => /** @type {any} */ (form).car.name)
+    .filter((name) => name !== 'categories');
+  const documented = new Set(entries);
+  /** The built-in libraries' definitions the reference has no section for: their helpers. */
+  const helpers = new Set([...defined('lib/format.lisp'), ...defined('lib/json.lisp')].filter((name) => !documented.has(name)));
+  const isPublic = (/** @type {string} */ name) =>
+    !name.startsWith('%') && !name.includes('.') && !/^(sr|lc|wasm)-/u.test(name) && !compilerOwn.has(name) && !helpers.has(name);
+
+  // With the machine's directory procedures, as the prompt adds them
+  // (src/cog/kernel.js); nothing here calls one, so no files are needed.
+  const interp = createCog({
+    readFile: (path) => source(path),
+    libRoot: 'lib',
+    extend: (cog) => installSystem(cog, /** @type {any} */ ({})),
+  });
+  /** @type {Set<string>} */
+  const referenceNames = new Set(interp.specials.keys());
+  for (const [symbol, cell] of interp.globals) if (cell.bound || cell.macro !== null) referenceNames.add(symbol.name);
+  /** @type {Set<string>} */
+  const compiledNames = new Set([
+    ...defined('lib/compiler/runtime.lisp'),
+    ...defined('lib/format.lisp'),
+    ...defined('lib/json.lisp'),
+    ...[...source('lib/compiler/compile.lisp').matchAll(/^\(%special '([^\s()]+)/gmu)].map((m) => /** @type {string} */ (m[1])),
+  ]);
+  const reference = new Set([...referenceNames].filter(isPublic));
+  const compiled = new Set([...compiledNames].filter(isPublic));
+
+  /**
+   * The public names one evaluator binds and the other does not, each with
+   * why. Each side's own evaluator documents them; the pace fails when the
+   * list is not exactly this, so a new gap is named here or closed.
+   */
+  const ONE_SIDED = /** @type {Record<string, string>} */ ({
+    // The compiled runtime's images and its compiler in the session: the
+    // reference evaluator has neither.
+    'compile-file': 'compiled',
+    'compile-file-pathname': 'compiled',
+    save: 'compiled',
+    restore: 'compiled',
+    // The compiled runtime's derived forms are the compiler's special forms,
+    // not macros, so these need a design of their own (TODO.md, E10).
+    macroexpand: 'reference',
+    'macroexpand-1': 'reference',
+  });
+
+  await check('every public name either evaluator binds has an entry in lib/documentation.lisp', () => {
+    const missing = [...new Set([...reference, ...compiled])].filter((name) => !documented.has(name)).sort();
+    assert.deepEqual(missing, []);
+  });
+  await check('every entry in lib/documentation.lisp names something an evaluator binds', () => {
+    const stale = entries.filter((name) => !referenceNames.has(name) && !compiledNames.has(name));
+    assert.deepEqual(stale, []);
+  });
+  await check('the names only one evaluator binds are the ones recorded, and why', () => {
+    /** @type {Record<string, string>} */
+    const found = {};
+    for (const name of reference) if (!compiled.has(name)) found[name] = 'reference';
+    for (const name of compiled) if (!reference.has(name)) found[name] = 'compiled';
+    assert.deepEqual(found, ONE_SIDED);
+  });
+  await check('documentation and documentation-category answer the same in both evaluators, for every entry', () => {
+    const names = [...documented];
+    const quoted = names.map((name) => `|${name.replaceAll('|', '\\|')}|`).join(' ');
+    // The reference evaluator's answers, as the compiled REPL writes them.
+    /** @type {Map<string, [string | false, string | false]>} */
+    const answers = new Map();
+    for (const name of names) {
+      const doc = evaluate(interp, `(list (documentation '|${name}|) (documentation-category '|${name}|))`);
+      assert.equal(doc.error, null, `${name}: ${doc.error}`);
+      const [text, category] = /** @type {any[]} */ (listItemsOf(doc.value));
+      answers.set(name, [text instanceof MString ? text.text : false, category instanceof MString ? category.text : false]);
+    }
+    const session = startSession(seeded.runtime);
+    assert.equal(session.link(seeded.compiler), 0, `the compiler did not link: ${session.output()}`);
+    const before = session.output().length;
+    session.type(
+      `(for-each (lambda (n) (write (list (documentation n) (documentation-category n))) (newline)) '(${quoted}))`,
+    );
+    const written = readAll(session.output().slice(before).replace(/> $/u, ''));
+    assert.equal(written.length, names.length, 'one answer for each entry');
+    names.forEach((name, i) => {
+      const [text, category] = /** @type {any[]} */ (listItemsOf(written[i]));
+      const mine = [text instanceof MString ? text.text : false, category instanceof MString ? category.text : false];
+      const side = ONE_SIDED[name];
+      const theirs = /** @type {[string | false, string | false]} */ (answers.get(name));
+      if (side === 'compiled') {
+        assert.notEqual(mine[0], false, `${name}: compiled, it is documented`);
+        assert.deepEqual(theirs, [false, false], `${name}: the reference does not bind it`);
+      } else if (side === 'reference') {
+        assert.notEqual(theirs[0], false, `${name}: the reference documents it`);
+        assert.deepEqual(mine, [false, false], `${name}: compiled, it is not bound`);
+      } else {
+        assert.notEqual(theirs[0], false, `${name}: documented`);
+        assert.deepEqual(mine, theirs, `${name}: the same in both`);
+      }
+    });
+  });
+}
+
+/**
+ * A list's items.
+ *
+ * @param {unknown} list a proper list
+ * @returns {unknown[]} its items
+ */
+function listItemsOf(list) {
+  const out = [];
+  for (let p = /** @type {any} */ (list); p !== null && typeof p === 'object' && 'car' in p; p = p.cdr) out.push(p.car);
+  return out;
+}
 
 report();

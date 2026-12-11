@@ -1521,12 +1521,11 @@ suite check the reference evaluator passes, its limits are measured, the page
 refuses an engine it cannot run on in words, and the record says what is true.
 Live testing of the display API (Track F) waits on this.
 
-- [ ] **The compiled suites match the reference evaluator.** Both pass
+- [x] **The compiled suites match the reference evaluator.** Both pass
       751 of 751 checks, every check run in each (697 of 713 compiled when E10
       began, 18 hidden), and every compiled floor is the reference's total.
       `HIDDEN`, in tools/paces-wasm.mjs, which named each suite's checks a
-      known gap hid, is empty. What is left is the documentation's own paces,
-      below.
+      known gap hid, is empty.
       - [x] `handler-case`, `handler-bind` and `ignore-errors` were unbound
             in a compiled test's body (4 checks in `phase-7.7-conditions`).
             `define-test` wraps a body in `(eval '(let () body ...))`, so it
@@ -1553,7 +1552,7 @@ Live testing of the display API (Track F) waits on this.
             needed a host that writes: `tools/cog-compile.mjs`'s session keeps
             what a module writes in memory, over the repository's files, as
             `tools/cog-suites.mjs` does for the reference.
-      - [ ] **Documentation,** as cog-lisp's
+      - [x] **Documentation,** as cog-lisp's
             `specs/16-phase-10-documentation-and-editor.md` (10.1) has it:
             `(documentation 'name)`, `(procedure-documentation f)` and
             `(documentation-category 'name)`, and every public built-in
@@ -1592,9 +1591,10 @@ Live testing of the display API (Track F) waits on this.
                   answers nothing) and `load` (it also runs compiled modules).
                   `current-load-path` and `command-line` keep cog-lisp's text,
                   which is true here. Found on the way, for the completeness
-                  pace: `boolean=?` is bound only in the reference evaluator,
-                  and `save`, `restore`, `compile-file` and
-                  `compile-file-pathname` only in the compiled one.
+                  pace: `boolean=?` was bound only in the reference evaluator
+                  (the compiled runtime has it now), and `save`, `restore`,
+                  `compile-file` and `compile-file-pathname` only in the
+                  compiled one.
             - [x] **Categories:** cog-lisp's, in its order, without Smalltalk
                   interop, Language server and Network, plus sections of
                   wdos's own for its own surface (such as Directories and
@@ -1671,11 +1671,34 @@ Live testing of the display API (Track F) waits on this.
                   the root is a memory tree, so each boot writes the page's
                   `lib/` again and an update reaches it. Both evaluators pass
                   751 of 751.
-            - [ ] **Paces:** every public name in either evaluator has an
+            - [x] **Paces:** every public name in either evaluator has an
                   entry, and every entry names something bound, so the table
                   cannot drift; `documentation` answers the same text in
                   both evaluators; the suites pass 751 of 751 in both, and
-                  `HIDDEN` in tools/paces-wasm.mjs is empty.
+                  `HIDDEN` in tools/paces-wasm.mjs is empty. **Done:**
+                  tools/paces-wasm.mjs, "compiler / documentation", four
+                  checks. Public is cog-lisp's sense: not a `%` name, not
+                  the expander's or compiler's own (`sr-`, `lc-`, `wasm-`,
+                  and lib/compiler/'s definitions, which a compiled session
+                  links), and not a built-in library's helper (a `format` or
+                  `json` definition cog-lisp's reference has no section for).
+                  `documentation` and `documentation-category` answer the
+                  same for all 331 documented names in both. The names one evaluator
+                  binds are recorded, with why, and the pace fails on any
+                  other: compiled only `save`, `restore`, `compile-file` and
+                  `compile-file-pathname`; reference only `macroexpand` and
+                  `macroexpand-1` (below). Closing the rest on the way, the
+                  compiled runtime gained `boolean=?` and `write-shared`
+                  (`write`, as the reference's is). Each check was seen to
+                  fail with the `car` entry renamed.
+      - [ ] **`macroexpand` and `macroexpand-1` compiled.** The reference
+            evaluator binds them and the compiled runtime does not. A
+            derived form there is the compiler's special form, not a macro,
+            so `(macroexpand-1 '(when a b))` has no expansion to give as
+            the reference's core.lisp macro does: settle what it answers
+            (Common Lisp's `macroexpand-1` leaves a special form as it is)
+            before binding them, then drop them from the pace's
+            `ONE_SIDED`.
       - [x] The pace compares each suite's compiled total with the
             reference's, not only its passes, so a hidden group fails the
             pace instead of lowering the count. Floors are at the reference's

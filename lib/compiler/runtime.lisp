@@ -361,6 +361,13 @@
 (define (null? x) (%eq? x '()))
 (define (pair? x) (%pair? x))
 (define (boolean? x) (if (%eq? x #t) #t (%eq? x #f)))
+(define (boolean=? a b . more)
+  ;; R7RS's: whether the booleans are all the same, as the reference
+  ;; evaluator answers it.
+  (let loop ((xs (%cons b more)))
+    (cond ((%eq? xs '()) #t)
+          ((%eq? (%car xs) a) (loop (%cdr xs)))
+          (else #f))))
 (define (symbol? x) (%symbol? x))
 (define (string? x) (%string? x))
 (define (char? x) (%char? x))
@@ -2049,6 +2056,9 @@
 (define (newline . port) (%with-port "newline" port (lambda () (%put-code 10))))
 (define (display x . port) (%with-port "display" port (lambda () (%print-top x #f))))
 (define (write x . port) (%with-port "write" port (lambda () (%print-top x #t))))
+;; As write: the printer labels what a value reaches again from inside
+;; itself, as the reference evaluator's write-shared does.
+(define (write-shared x . port) (%with-port "write-shared" port (lambda () (%print-top x #t))))
 (define (write-char c . port)
   (if (not (%char? c)) (%type-error "write-char" "not a character" c))
   (%with-port "write-char" port (lambda () (%put-code (%char->integer c)))))
