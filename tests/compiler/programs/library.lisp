@@ -55,3 +55,11 @@
 (write (list (vector->list #(1 2 3 4) 1 3) (subvector #(1 2 3) 1 2) (vector-append #(1) #(2 3))
              (vector-map (lambda (x) (* x x)) #(1 2 3)) (list->array '(1 2))))
 (guard (e (#t (display (condition-report e)))) (vector-ref #(1 2) 2))
+
+;;; characters of one code are eq?, wherever each was made
+(define h (make-hash-table eq?))
+(hash-table-set! h (string-ref "a/" 1) 'slash)
+(write (list (eq? (string-ref "a/" 1) #\/) (eq? #\a (integer->char 97))
+             (eq? (string-ref "x" 0) (string-ref "x" 0)) (eq? #\a #\b)
+             (memq #\b (string->list "abc")) (assq #\c '((#\a . 1) (#\c . 3)))
+             (hash-table-ref/default h #\/ 'missing)))

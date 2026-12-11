@@ -316,9 +316,13 @@
 
 (define (not x) (%eq? x #f))
 (define (eq? a b)
-  ;; As the reference evaluator's, where every exact integer is one value: two
-  ;; bignums of the same value are eq?.
-  (if (%eq? a b) #t (if (%bignum? a) (if (%bignum? b) (%eq? (%int-compare a b) 0) #f) #f)))
+  ;; As the reference evaluator's, where every exact integer and every
+  ;; character is one value: two bignums of the same value are eq?, and so
+  ;; are two characters of the same code, which the runtime makes afresh.
+  (cond ((%eq? a b) #t)
+        ((%bignum? a) (if (%bignum? b) (%eq? (%int-compare a b) 0) #f))
+        ((%char? a) (if (%char? b) (%eq? (%char->integer a) (%char->integer b)) #f))
+        (else #f)))
 (define (null? x) (%eq? x '()))
 (define (pair? x) (%pair? x))
 (define (boolean? x) (if (%eq? x #t) #t (%eq? x #f)))
@@ -512,9 +516,12 @@
           (else (loop (%cdr v) (%fx- i 1))))))
 
 ;; cog-lisp's member and assoc take no equality procedure.
-;; memq and assq are eq?'s, so a bignum is found by its value (see eq?).
+;; memq and assq are eq?'s, so a bignum or a character is found by its value
+;; (see eq?).
 (define (memq x l)
-  (if (%bignum? x) (memv x l) (cond ((%pair? l) (if (%eq? x (%car l)) l (memq x (%cdr l)))) (else #f))))
+  (if (if (%bignum? x) #t (%char? x))
+      (memv x l)
+      (cond ((%pair? l) (if (%eq? x (%car l)) l (memq x (%cdr l)))) (else #f))))
 (define (memv x l) (cond ((%pair? l) (if (eqv? x (%car l)) l (memv x (%cdr l)))) (else #f)))
 (define (member x l) (cond ((%pair? l) (if (equal? x (%car l)) l (member x (%cdr l)))) (else #f)))
 
@@ -524,7 +531,10 @@
     (cond ((%pair? l) (if (same? x (%car (%pair who (%car l)))) (%car l) (loop (%cdr l))))
           (else #f))))
 
-(define (assq x l) (if (%bignum? x) (%assoc "assq" eqv? x l) (%assoc "assq" (lambda (a b) (%eq? a b)) x l)))
+(define (assq x l)
+  (if (if (%bignum? x) #t (%char? x))
+      (%assoc "assq" eqv? x l)
+      (%assoc "assq" (lambda (a b) (%eq? a b)) x l)))
 (define (assv x l) (%assoc "assv" eqv? x l))
 (define (assoc x l) (%assoc "assoc" equal? x l))
 

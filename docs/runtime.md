@@ -60,7 +60,7 @@ below.
 | Ratio | struct: numerator and denominator, each a fixnum or a bignum, in lowest terms with a positive denominator |
 | Float | struct: `f64` |
 | `#t`, `#f`, `()`, eof, unspecified, unbound | one struct each, made once and held in an immutable global, so each is one reference |
-| Character | struct: code point. Interned: an array holds codes 0 to 255, made at boot, and a hash table holds the rest, so `eq?` on characters holds, as it does for cog-lisp's immediate characters |
+| Character | struct: code point, made afresh where one is needed. `eq?`, `memq` and `assq` compare two characters by their codes, as they do bignums, so `eq?` on characters holds, as it does for cog-lisp's immediate characters. (The design interned them in a table made at boot; comparing codes needs no table, and the runtime's own code compares codes) |
 | Pair | struct: mutable `car` and `cdr`, both `eqref` |
 | Symbol | struct: name (a string), and the global cell it names, filled in when one exists. Interned in the runtime's symbol table, except what `gensym` makes |
 | String | struct: one mutable field holding an `(array (mut i8))` until a character above 255 is stored, then an `(array (mut i32))`, as Pharo widens a `ByteString` |
