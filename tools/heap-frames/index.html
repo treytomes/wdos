@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>wdos: heap frames</title>
+  </head>
+  <body>
+    <pre id="out">measuring…</pre>
+    <script type="module">
+      // The heap-frames prototype in the page's own module worker, where wdos
+      // runs its REPL: tools/heap-frames.mjs --browser serves the modules it
+      // wrote at heap-frames-<method>.wasm, opens this page, and reads the
+      // result.
+      const out = document.getElementById('out');
+      const inWorker = (bytes) =>
+        new Promise((resolve) => {
+          const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+          worker.onmessage = (event) => {
+            resolve(event.data);
+            worker.terminate();
+          };
+          worker.postMessage(bytes);
+        });
+      try {
+        const result = {};
+        for (const method of ['exception', 'flag']) {
+          const response = await fetch(`../../heap-frames-${method}.wasm`);
+          result[method] = await inWorker(new Uint8Array(await response.arrayBuffer()));
+          if (result[method].error) throw new Error(result[method].error);
+        }
+        globalThis.heapFramesResult = result;
+        out.textContent = JSON.stringify(result, null, 2);
+      } catch (error) {
+        globalThis.heapFramesResult = { error: String(error && error.stack ? error.stack : error) };
+        out.textContent = globalThis.heapFramesResult.error;
+      }
+    </script>
+  </body>
+</html>

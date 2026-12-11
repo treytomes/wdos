@@ -559,8 +559,76 @@ about four fifths of these figures, so compiled frames cannot grow unnoticed.
 Making frames smaller is the compiler's speed work (known calls, inlined
 fixnum arithmetic), deferred from Track E. Lifting the limit is E11's work,
 settled on 2026-12-11: past a depth mark the frames spill to the heap and the
-computation resumes from them on an empty stack, as Pharo's contexts do. This
-section will hold its protocol.
+computation resumes from them on an empty stack, as Pharo's contexts do (the
+next section).
+
+## Frames on the heap
+
+TODO.md's E11, being built. Calls run on the Wasm stack as they do now; past
+a depth mark the stack unwinds into frames on the heap, and the computation
+resumes from those frames on an empty stack. This is the protocol, as
+`tools/heap-frames/prototype.lisp` writes it by hand; the compiler will emit
+the same shape.
+
+- **A procedure's modes.** The calling convention's argument count doubles
+  as a mode. A count of 0 or more is a call. -1 resumes a frame with the
+  value its call site answers, -2 with an exception thrown at that site, and
+  -3 makes the site's call again. A resume passes the frame where the first
+  argument goes and the value or the boxed `exnref` in the second.
+- **The depth.** A global counts the calls since the nearest trampoline. A
+  non-tail call site adds to it before calling and takes off after; at the
+  mark it unwinds instead of calling. A procedure remembers the depth it
+  began at and a catch puts it back, since an exception skips the sites that
+  would have taken theirs off. A resumed procedure began at 0.
+- **Unwinding.** The site at the mark sets the global `unwinding` flag, saves
+  its frame and returns. Every non-tail call site tests the flag when its
+  call returns, and saves its frame and returns too. A frame is the
+  procedure, the site's number, the function's locals and its caller's
+  frame, which is filled as the next frame out is saved. Nothing is thrown,
+  so a `try_table` the stack returns through, an `unwind-protect`'s
+  included, sees nothing.
+- **Nothing only on the operand stack.** A value computed before a call
+  site and used after it is in a local, which the frame saves. A constant or
+  a local's own value is pushed again by the rewind, and needs none.
+- **Rewinding.** A resumed procedure restores its locals and sets the site
+  it is going back to. Until it gets there, each test is skipped and the
+  branch holding the site is taken, and each computation whose value the
+  frame holds is skipped. At the site the resume's value stands in for the
+  call, or the exception is thrown there, inside the same `try_table`s as
+  when it was saved, or the call is made again, and rewinding ends.
+- **The trampoline.** Whatever calls Lisp from outside it tests the flag when
+  the call returns. When it is set, it takes the chain and runs it: the
+  innermost frame makes its call again, each value goes to the next frame
+  out, and an exception out of a frame goes to the next frame as its
+  exception, so handlers and `unwind-protect` among the saved frames see it
+  as they would have on the stack. A frame that unwinds again puts its new
+  chain in front of the rest. The last frame's value is the call's.
+
+Measured on 2026-12-11 with `node tools/heap-frames.mjs --browser`, which
+writes the prototype through `wasm.lisp` and runs it in a Node worker and in
+the page's module worker in Edge. The prototype's recursion is
+`(if (= n limit) 0 (- n (down (+ n 1))))`, beside the same procedure as the
+compiler emits it today. A handler and an `unwind-protect` around it give
+the same answers with the mark at 1, 2, 7, 100, 1,000 and never: 210 checks
+for each method in each worker.
+
+| | Edge 158, the page's worker | Node 24, a worker |
+| --- | --- | --- |
+| today's code, deepest | 4,872 | 38,911 |
+| resumable, the mark at 1,000 | 10,000,000 (the most tried) | 10,000,000 |
+| ns a call, 1,000 deep, today's code | 4.1–4.6 | 3.9–4.5 |
+| ns a call, 1,000 deep, resumable, never spilling | 4.6–5.2 | 4.4–6.6 |
+| ns a frame, spilling, by the flag | 70–81 | 76–80 |
+| ns a frame, spilling, by exception | 663–803 | 1,177–1,195 |
+
+So a call that never spills costs 10 to 35 percent more, in a procedure that
+does almost nothing else; a compiled procedure does more (the fuel poll,
+type checks), and pays a smaller share. A spilled frame costs about 75 ns,
+whatever the mark, so a recursion a million deep spends a twentieth of a
+second spilling. Unwinding by exception, each frame catching and rethrowing,
+was the other way measured: ten times slower to spill, and an
+`unwind-protect`'s `catch_all_ref` would take a spill unless a catch before
+it passed the spill on. The flag needs neither.
 
 ## Staging bytes for the host
 

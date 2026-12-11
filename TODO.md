@@ -1791,43 +1791,57 @@ heap and go a million deep. wdos takes Pharo's model, **spill when deep**:
 calls run on the Wasm stack as they do now, and past a depth mark the stack is
 unwound into frames on the heap and the computation resumes from them on an
 empty stack. Every non-tail call site is resumable, the runtime's included, and
-the normal path pays as little as the engine allows. The method is Asyncify's
-(rewinding by guards) and that of "Continuations from Generalized Stack
-Inspection" (Pettyjohn et al., ICFP 2005: each frame saves itself as an
-exception passes), done in `%gen` instead of on finished bytes.
+the normal path pays as little as the engine allows. The method is Asyncify's,
+done in `%gen` instead of on finished bytes: a flag the stack unwinds by, and
+guards that rewind it. The prototype also measured unwinding by exception, as
+in "Continuations from Generalized Stack Inspection" (Pettyjohn et al., ICFP
+2005), where each frame catches and rethrows: it spilled ten times slower.
 
 Not chosen: Wasm stack switching and JSPI, which would give real stacks but
 are not in every engine wdos runs on; converting every procedure to
 continuation-passing style, which costs every call; and one resume function per
 call site, which grows code with the square of a procedure's size.
 
-- [ ] **Written down and probed first.** docs/runtime.md's "Stack depth" gets
+- [x] **Written down and probed first.** docs/runtime.md's "Stack depth" gets
       the protocol below, and a hand-written Wasm prototype (beside
       `src/wasm/probe.js`) spills and resumes a `down` recursion in Node and in
       Edge's worker. It measures what a `try_table` around each call costs on
       the normal path, and what one spill and resume cost per frame, before the
-      compiler depends on either.
+      compiler depends on either. **Done:** `node tools/heap-frames.mjs
+      --browser` writes the prototype (`tools/heap-frames/prototype.lisp`)
+      through `wasm.lisp`, both ways of unwinding, and runs it in a Node worker
+      and in Edge's. A recursion, a handler and an `unwind-protect` around it
+      give the same answers at marks from 1 to never (210 checks each), and
+      the recursion goes 10,000,000 deep in Edge's worker, where today's code
+      stops at 4,872. A call that never spills costs 10 to 35 percent more
+      than today's (4.6 ns against 4.1, a procedure with almost nothing in
+      it); a frame that spills costs about 75 ns by the flag and 660 to 1,200
+      by exception. docs/runtime.md, "Frames on the heap", has the protocol
+      and the figures. The flag is the method below.
 - [ ] **A depth mark.** A global `%g-depth` (an `i32`, appended after the
       current globals) counts the stack's weight since the nearest trampoline.
       A non-tail call site adds its function's weight (its locals' count and a
       constant) before calling and takes it off after, so a procedure with
       many locals counts for more. At the mark the site spills instead of
-      calling. The mark comes from Edge's worker figures with a wide margin; a
-      hook lets a pace set it low.
+      calling. A procedure keeps the depth it began at, and a catch puts it
+      back; a resumed procedure began at 0. The mark comes from Edge's worker
+      figures with a wide margin; a hook lets a pace set it low.
 - [ ] **No value is only on the operand stack across a call.** Where a node's
       later operand holds a call site, its earlier operands go into locals
       first: a call's arguments, an intrinsic's, `gset`'s cell, and the rest
-      `%gen` builds. In `(cons n (down (+ n 1)))`, `n` is in a local when
-      `down` is called. The suites pass unchanged.
-- [ ] **The spill.** A new tag, `%tag-spill` (3), and frame types appended to
-      `%runtime-types`. The site that reaches the mark throws it with the call
-      it was about to make, its callee and arguments, as the innermost frame.
-      Every non-tail call site sits in a `try_table` that catches `%tag-spill`,
-      adds its function's frame to the payload's chain and throws it on: the
-      procedure, the site's number, and the function's locals in an array,
-      with `i32` and `exnref` locals boxed. `%protect` and `%catch-unwind` are
-      call sites like any other: a spill passes them without running an
-      `after` thunk or a handler.
+      `%gen` builds. A constant or a local's value needs no temporary, as the
+      rewind pushes it again: in `(cons n (down (+ n 1)))`, `(+ n 1)` goes in
+      a local and `n` does not. The suites pass unchanged.
+- [ ] **The spill.** A global flag, `%g-unwinding`, and frame types
+      appended to `%runtime-types`. The site that reaches the mark sets the
+      flag, saves its frame and returns; every non-tail call site tests the
+      flag when its call returns, and saves its frame and returns too. A frame
+      is the procedure, the site's number, and the function's locals in an
+      array, with `i32` and `exnref` locals boxed; the frames are chained
+      innermost first, and the innermost makes its call again when it
+      resumes. Nothing is thrown, so `%protect` and `%catch-unwind` need no
+      change: their thunk's call is a site like any other, which returns
+      before an `after` thunk or a handler could run.
 - [ ] **The resume.** A procedure called with an argument count of -1 takes a
       heap frame and either a value or an exception. The test sits inside the
       arity check's failing branch, so a normal call pays nothing more. It
@@ -1839,9 +1853,9 @@ call site, which grows code with the square of a procedure's size.
       rewinding ends.
 - [ ] **Trampolines.** The top level (a program's `run`, the runtime's `repl`
       and `reset`) and each hand-written function that calls Lisp
-      (`%call-runtime`) catch `%tag-spill` and run the chain on the emptied
-      stack: the pending call first, then each value handed to the next frame
-      outward. An exception out of a resumed frame goes to the next frame as
+      (`%call-runtime`) test the flag when the call returns, and run the chain
+      on the emptied stack: the innermost frame's call first, then each value
+      handed to the next frame outward. An exception out of a resumed frame goes to the next frame as
       its exception, so `%protect`, `%catch-unwind`, `handler-case`,
       `dynamic-wind` and `parameterize` see it as they would have on the
       stack. A trampoline keeps the chain in its own locals and zeroes
