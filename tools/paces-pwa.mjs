@@ -256,6 +256,22 @@ await check('service worker / install, activate and fetch are wired', async () =
   assert.match(script, /url\.origin !== self\.location\.origin/, 'cross-origin requests are left alone');
 });
 
+// The machine runs in a worker that blocks on its calls (TODO.md, E7), which
+// needs SharedArrayBuffer and so cross-origin isolation. GitHub Pages cannot
+// send the headers, so the service worker adds them to what it serves; the
+// desktop app sends them itself.
+await check('service worker / what it serves is cross-origin isolated, and so is the desktop app', async () => {
+  const script = await read('public/sw.js');
+  assert.match(script, /\.then\(isolated\)/, 'every response passes through isolated()');
+  assert.match(script, /headers\.set\('Cross-Origin-Opener-Policy', 'same-origin'\)/, 'COOP');
+  assert.match(script, /headers\.set\('Cross-Origin-Embedder-Policy', 'require-corp'\)/, 'COEP');
+  const tauri = JSON.parse(await read('src-tauri/tauri.conf.json'));
+  assert.deepEqual(tauri.app.security.headers, {
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Embedder-Policy': 'require-corp',
+  });
+});
+
 await check('service worker / the cache version matches the precached files', async () => {
   const committed = committedVersion(await read('public/sw.js'));
   const derived = await shellVersion(ROOT);

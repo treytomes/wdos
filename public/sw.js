@@ -11,6 +11,12 @@
  * cache-first, because the modules and the atlas are content that only changes
  * with a deployment.
  *
+ * Every response it serves carries the cross-origin isolation headers (COOP
+ * and COEP), which GitHub Pages cannot send. A page this worker serves is then
+ * cross-origin isolated, so it has `SharedArrayBuffer` and `Atomics.wait`, and
+ * the machine can run in a worker that blocks on its calls (TODO.md, E7). The
+ * page loads nothing from another origin, so `require-corp` costs nothing.
+ *
  * The cache name carries a version derived from the precached files themselves:
  * `npm run shell` hashes them into VERSION, and the installed-app paces fail if
  * a precached file changes without it moving. The activate step drops every
@@ -127,8 +133,24 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  event.respondWith(request.mode === 'navigate' ? networkFirst(request) : cacheFirst(request));
+  event.respondWith((request.mode === 'navigate' ? networkFirst(request) : cacheFirst(request)).then(isolated));
 });
+
+/**
+ * The response with the cross-origin isolation headers added. A network error
+ * has none to add to.
+ *
+ * @param {Response} response what the cache or the network answered
+ * @returns {Response} it, isolated
+ */
+function isolated(response) {
+  if (response.type === 'error' || response.status === 0) return response;
+  const headers = new Headers(response.headers);
+  headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+  headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
+  headers.set('Cross-Origin-Resource-Policy', 'same-origin');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
 
 /** A fresh page when the network answers, the cached shell when it does not. */
 async function networkFirst(request) {

@@ -1248,6 +1248,14 @@ place until E6 gives the seed.
       console handing lines over a `SharedArrayBuffer`, the syscalls blocking
       on `Atomics.wait` instead of answering `-1`, so the line replay and the
       pending convention can go.
+      **In part:** the spike is done. `public/sw.js` adds COOP and COEP to
+      everything it serves. A page it controls is cross-origin isolated
+      from its second load, the first being served before the worker takes
+      over. In headless Edge, a worker blocked in `Atomics.wait` until the
+      page woke it. The desktop app sends the headers itself
+      (`app.security.headers`) and is isolated from its first load, checked
+      in the debug build over WebView2's remote debugging.
+      `tools/paces-pwa.mjs` holds both configurations.
 - [ ] **Interrupts and traps,** as docs/runtime.md's Conditions says: Ctrl+C
       enters the break loop with `continue` and `abort`, as Common Lisp's
       interactive interrupt does, and a trap resets the runtime and keeps the
@@ -1367,9 +1375,9 @@ stays cog-lisp's; Common Lisp settles how the environment behaves.
   there for its restarts to unwind to. Replay is not that, and JSPI reaches
   only some browsers and only Wasm frames, so it is the first: the machine
   runs in a worker and blocks on `Atomics.wait`. That reverses D1's "no
-  worker". A spike proves cross-origin isolation through `public/sw.js` and
-  Tauri before E7 builds on it. Until then E3's prompt prints the restarts and
-  returns to `>`.
+  worker". A spike has proved cross-origin isolation through `public/sw.js`
+  and Tauri (E7, "The machine in a worker"). Until the machine moves there,
+  E3's prompt prints the restarts and returns to `>`.
 - **Does the prompt keep a step budget?** Settled, as Common Lisp does: no. A
   runaway loop runs until a person interrupts it. Ctrl+C at the console sets a
   flag in shared memory, the compiled code checks it at procedure entry and
