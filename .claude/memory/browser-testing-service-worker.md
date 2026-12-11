@@ -24,4 +24,11 @@ scratchpad):
   `text.cols`.
 - Edge is `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`.
 
+Cross-origin isolation (2026-12-10): `sw.js` adds COOP/COEP, so a page is
+`crossOriginIsolated` only once the worker controls it, from the *second* load on.
+The compiled kernel runs in a worker only when isolated. A fresh profile's first
+load therefore tests the page-thread kernel, where `/home` reads fail with "no
+answer yet". To test the worker path, reload after the first boot (`Page.reload`)
+and check `self.crossOriginIsolated` first.
+
 Related: [[committed-artifacts-regenerate]].
