@@ -1008,4 +1008,60 @@
 
 ;;; ------------------------------------------------------- wdos's own entries
 ;;;
-;;; Written for wdos, by hand: its own names, and sections of its own.
+;;; Written for wdos, by hand: its own names, and sections of its own. An entry
+;;; here for a name above replaces cog-lisp's, where wdos's does otherwise.
+
+(categories "Directories" "Compiled code" "Images")
+
+;; Equality and types
+(boolean=? "Equality and types" procedure
+  "(boolean=? boolean1 boolean2 boolean3 ...)"
+  "True if the booleans are all #t or all #f.")
+
+;; Vectors
+(list->array "Vectors" procedure
+  "(list->array list)"
+  "A new vector of the elements of list, as list->vector answers. cog-lisp's answers a Smalltalk Array; wdos has none.")
+
+;; Files
+(require "Files" procedure
+  "(require 'name), (require \"file.lisp\")"
+  "Loads a library once: 'name loads name.lisp from /lib, and a string names a file, relative to the file being loaded. A second require of the same file does nothing. The library's names are global, as load makes them: wdos has no exports, prefixes or namespaces. Answers nothing.")
+
+;; The system
+(load "The system" procedure
+  "(load path)"
+  "Loads the file at path, relative to the file being loaded, and answers its full path. Source is read and evaluated a form at a time, at the top level; a WebAssembly module from compile-file is linked into the session and run, which needs no compiler. Its own relative paths stay relative to its folder while it runs.")
+
+;; Directories
+(current-directory "Directories" procedure
+  "(current-directory)"
+  "The full path of the current directory, which a relative path starts from.")
+(change-directory "Directories" procedure
+  "(change-directory path)"
+  "Makes the directory at path the current one, and answers its full path. Signals a file error, naming the path, if it is not a directory.")
+(directory? "Directories" procedure
+  "(directory? path)"
+  "True if there is a directory at path.")
+(directory-list "Directories" procedure
+  "(directory-list path)"
+  "A list of the names in the directory at path, as strings; the . and .. entries are not among them. Signals a file error, naming the path, if it is not a directory.")
+(make-directory "Directories" procedure
+  "(make-directory path)"
+  "Makes a directory at path. Signals a file error, naming the path, if it cannot.")
+
+;; Compiled code
+(compile-file "Compiled code" procedure
+  "(compile-file path [:output-file output])"
+  "Compiles the source file at path to a WebAssembly module, written to output or to path with its type made wasm, and answers that file's full path. load runs the module. Needs the compiler in the session.")
+(compile-file-pathname "Compiled code" procedure
+  "(compile-file-pathname path [:output-file output])"
+  "The path compile-file would write for path, without compiling it.")
+
+;; Images
+(save "Images" procedure
+  "(save path)"
+  "Writes the session to an image at path: its compiled code, every value its variables hold, its macros and libraries, the current directory and the machine's files. Says how many bytes it wrote.")
+(restore "Images" procedure
+  "(restore path)"
+  "Puts back the session saved in the image at path, in place of this one: every variable this session defined is unbound first, then the image's code, values and files return. Says how many bytes it read.")

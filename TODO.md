@@ -1575,18 +1575,33 @@ Live testing of the display API (Track F) waits on this.
                   are left out until they are bound; a re-run then takes them.
                   A run rewrites only the part above wdos's own entries.
                   Every form reads in the reference evaluator.
-            - [ ] **wdos's own entries,** in a marked section of the same
+            - [x] **wdos's own entries,** in a marked section of the same
                   file: the directory procedures, `compile-file`, `save`,
                   `restore`, `require`, `current-load-path`, `boolean=?`,
                   `list->array` and
                   the rest of wdos's public names. Library internals
                   (`format-*`, `sr-*`, `lc-*`) stay undocumented and private,
-                  as in cog-lisp.
+                  as in cog-lisp. **Done:** 13 entries, under three sections
+                  of wdos's own (Directories, Compiled code, Images) and four
+                  of cog-lisp's. Ten are names cog-lisp lacks: the five
+                  directory procedures, `compile-file`,
+                  `compile-file-pathname`, `save`, `restore` and `boolean=?`.
+                  Three replace cog-lisp's where wdos's differ: `list->array`
+                  (a vector), `require` (no options, prefixes or namespaces;
+                  answers nothing) and `load` (it also runs compiled modules).
+                  `current-load-path` and `command-line` keep cog-lisp's text,
+                  which is true here. Found on the way, for the completeness
+                  pace: `boolean=?` is bound only in the reference evaluator,
+                  and `save`, `restore`, `compile-file` and
+                  `compile-file-pathname` only in the compiled one.
             - [ ] **Categories:** cog-lisp's, in its order, without Smalltalk
                   interop, Language server and Network, plus sections of
                   wdos's own for its own surface (such as Directories and
                   Images). `documentation-categories` (`lib/core.lisp`)
-                  answers that list, as a marked edit.
+                  answers that list, as a marked edit. **In part:** the file
+                  holds them, in two `(categories ...)` forms: cog-lisp's 16
+                  kept, then Directories, Compiled code and Images. The
+                  `lib/core.lisp` edit is left.
             - [ ] **The reference evaluator** reads the file at boot: a
                   JavaScript built-in, a special form and a macro get their
                   documentation from it, and a macro keeps its
