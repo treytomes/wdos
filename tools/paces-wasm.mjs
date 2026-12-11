@@ -382,7 +382,7 @@ const SUITE_FLOORS = /** @type {Record<string, number>} */ ({
   'phase-9.2-numbers': 81,
   'phase-9.2-procedures': 69,
   'phase-9.3-derived-forms': 40,
-  'phase-9.4-generalized-set': 65,
+  'phase-9.4-generalized-set': 66,
   pretty: 17,
   'strings-prefix': 11,
   'test-data': 23,

@@ -118,6 +118,8 @@
 (define %lambdas '())        ; the procedures' function indices, newest first: the codes, reversed
 (define %lambda-count 0)     ; how many; a procedure's index in the codes is its place among them
 (define %lambda-hash 0)      ; the stamp: a hash of each procedure's arity and name, in order
+(define %lambda-docs '())    ; (place . documentation) for each documented procedure, newest first
+(define %docs-global #f)     ; a module that is not a line: its global of the docs, once one is asked for
 
 ;; What kind of module is being written (docs/runtime.md, "A line's module"):
 ;;   whole    the runtime and a program together, as one module
@@ -154,6 +156,8 @@
   (set! %lambdas '())
   (set! %lambda-count 0)
   (set! %lambda-hash 7)
+  (set! %lambda-docs '())
+  (set! %docs-global #f)
   (set! %env '())
   (set! %in-eval #f)
   (set! %in-program #f)
@@ -188,9 +192,27 @@
   (set! %globals
         (map (lambda (g)
                (cond ((equal? (caddr g) '((%codes))) (list (car g) (cadr g) (%codes-code)))
+                     ((equal? (caddr g) '((%docs))) (list (car g) (cadr g) (%flatten (%const-expr (%docs)))))
                      ((equal? (caddr g) '((%stamp))) (list (car g) (cadr g) (list (list 'i32.const %lambda-hash))))
                      (else g)))
              %globals)))
+
+(define (%docs)
+  ;; The module's documented procedures, as the runtime keeps them beside its
+  ;; codes: (place . documentation), in the order they were made.
+  (reverse %lambda-docs))
+
+(define (%own-docs-code)
+  ;; Code for the module's docs. A line knows them all once its forms are
+  ;; compiled, where its run begins; another module fills a global in last,
+  ;; as it does its codes (%fill-codes-and-stamp!).
+  (if (eq? %mode 'line)
+      (%gen-const (%docs))
+      (begin
+        (if (not %docs-global)
+            (begin (set! %docs-global %next-global)
+                   (%add-raw-global! '(eqref #f ((%docs))))))
+        (list (list 'global.get %docs-global)))))
 
 (define (%hash-step h x)
   ;; One step of the stamp's hash, kept within a fixnum.
@@ -201,6 +223,7 @@
   (let ((ordinal %lambda-count) (name (%lambda-name L)))
     (set! %lambdas (cons index %lambdas))
     (set! %lambda-count (+ ordinal 1))
+    (if (%lambda-doc L) (set! %lambda-docs (cons (cons ordinal (%lambda-doc L)) %lambda-docs)))
     (set! %lambda-hash (%hash-step %lambda-hash (%arity-code L)))
     (if (symbol? name)
         (for-each (lambda (c) (set! %lambda-hash (%hash-step %lambda-hash (char->integer c))))
@@ -339,7 +362,7 @@
 ;; Core forms:
 ;;   (%const datum) (%unspecified) (%ref sym) (%set! sym e) (%define sym e)
 ;;   (%if e e e) (%begin e ...) (%call e e ...) (%intrinsic name e ...)
-;;   (%let ((sym e) ...) e) (%lambda fixed-syms rest-sym-or-#f e name-or-#f)
+;;   (%let ((sym e) ...) e) (%lambda fixed-syms rest-sym-or-#f e name-or-#f doc-or-#f)
 ;; A %define may end in `global', for one an eval made: it may stand anywhere.
 ;;
 ;; Expansion is hygienic, as the reference evaluator's is: a syntax-rules
@@ -608,12 +631,15 @@
         (else (error "compile: bad parameter list:" (%strip p)))))
 
 (define (%lambda-form params body name)
+  ;; A string before at least one more form is the procedure's documentation,
+  ;; as the reference evaluator's and Common Lisp's is; it stays in the body.
   (let* ((p (%params params))
          (fixed (%bind-vars (car p)))
          (rest (if (cdr p) (%bind-vars (list (cdr p))) '())))
     (list '%lambda (%var-symbols fixed) (if (cdr p) (car (%var-symbols rest)) #f)
           (%with-env (append fixed (append rest %env)) (lambda () (%body body)))
-          (and name (%id-symbol name)))))
+          (and name (%id-symbol name))
+          (and (pair? body) (string? (car body)) (pair? (cdr body)) (car body)))))
 
 (%special 'quote (lambda (x) (list '%const (%strip (cadr x)))))
 
@@ -1107,13 +1133,14 @@
 (define (%var-local! v l) (vector-set! v 5 l))
 
 ;; A lambda: #(lambda fixed rest body name frees parent)
-(define (%make-lambda name parent) (vector 'lambda '() #f #f name '() parent))
+(define (%make-lambda name parent) (vector 'lambda '() #f #f name '() parent #f))
 (define (%lambda-fixed L) (vector-ref L 1))
 (define (%lambda-rest L) (vector-ref L 2))
 (define (%lambda-body L) (vector-ref L 3))
 (define (%lambda-name L) (vector-ref L 4))
 (define (%lambda-frees L) (vector-ref L 5))
 (define (%lambda-parent L) (vector-ref L 6))
+(define (%lambda-doc L) (vector-ref L 7))
 
 (define (%lookup sym scope)
   (let ((entry (assq sym scope))) (and entry (cdr entry))))
@@ -1164,7 +1191,9 @@
       ((%lambda)
        (let* ((fixed (cadr x))
               (rest (caddr x))
-              (M (%make-lambda (list-ref x 4) L))
+              (M (let ((M (%make-lambda (list-ref x 4) L)))
+                   (if (pair? (list-tail x 5)) (vector-set! M 7 (list-ref x 5)))
+                   M))
               (fixed-vars (map (lambda (s) (%make-var s M)) fixed))
               (rest-var (and rest (%make-var rest M)))
               (inner (append (%map-two cons fixed fixed-vars)
@@ -1394,6 +1423,7 @@
 ;; what an image writes for one, and reads back.
 (%intrinsic '%own-codes 0 (lambda (a fn tail?) (list (list 'global.get %g-codes))))
 (%intrinsic '%own-stamp 0 (lambda (a fn tail?) (list (list 'global.get %g-stamp) '(ref.i31))))
+(%intrinsic '%own-docs 0 (lambda (a fn tail?) (%own-docs-code)))
 (%intrinsic '%procedure-codes 1
   (lambda (a fn tail?) (list (car a) '(ref.cast 2) '(struct.get 2 3))))
 (%intrinsic '%procedure-index 1
@@ -1944,7 +1974,8 @@
                        ;; a restore links a module again without running it.
                        (let ((linked (%call-runtime '%module-linked
                                                     (list (list (list 'global.get %g-codes))
-                                                          (list (list 'i32.const %lambda-hash) '(ref.i31))))))
+                                                          (list (list 'i32.const %lambda-hash) '(ref.i31))
+                                                          (%own-docs-code)))))
                          (list (%codes-code) (list 'global.set %g-codes)
                                (list 'i32.const %lambda-hash) (list 'global.set %g-stamp)
                                (reverse %prologue)

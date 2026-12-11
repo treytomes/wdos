@@ -600,6 +600,17 @@ the host links at boot, is second. Neither has bytes kept: every session has
 both, and an image names them as modules 0 and 1, by their stamps. A
 procedure of a module whose bytes were not kept cannot be saved.
 
+A module hands over its docs with its codes and stamp: its documented
+procedures, each as its index in the codes and the string that came before
+the rest of its lambda's body. `procedure-documentation` finds a procedure's
+module by its codes, and its documentation there by its index, so a procedure
+holds no documentation of its own and an image writes none: a restore links
+the modules again, and they hand their docs over again. A line makes its docs
+in its run, where it knows them all; the runtime and a whole program keep
+theirs in a global filled in last, as their codes are. `getter-with-setter`'s
+copy, a procedure made after its module, is given its getter's documentation
+in a list the runtime keeps beside them.
+
 ### The graph
 
 Values are written as a graph, so shared structure and cycles come back as

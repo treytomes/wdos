@@ -1523,11 +1523,10 @@ Live testing of the display API (Track F) waits on this.
 
 - [ ] **The compiled suites match the reference evaluator.** The reference
       passes 751 of 751 checks, since it has documentation; compiled, the
-      suites pass 723 of 731, with 20 checks hidden behind a check of
+      suites pass 724 of 731, with 20 checks hidden behind a check of
       `documentation` that stops its group (697 of 713 when E10 began, 18
-      hidden). What is left is documentation: the compiled side's 1 check of
-      `procedure-documentation`, its 7 of `documentation` and
-      `documentation-category`, and the 20 behind them. `HIDDEN`, in
+      hidden). What is left is documentation: the compiled side's 7 checks of
+      `documentation` and `documentation-category`, and the 20 behind them. `HIDDEN`, in
       tools/paces-wasm.mjs, names each suite's hidden count exactly.
       - [x] `handler-case`, `handler-bind` and `ignore-errors` were unbound
             in a compiled test's body (4 checks in `phase-7.7-conditions`).
@@ -1633,12 +1632,24 @@ Live testing of the display API (Track F) waits on this.
                   reference passes 751 of 751, its floors raised to match;
                   `lib/documentation.lisp` is in `COG_LIBRARY` and the
                   service worker's precache.
-            - [ ] **Compiled procedures:** the compiler keeps each
+            - [x] **Compiled procedures:** the compiler keeps each
                   `lambda`'s documentation string in a table of its module,
                   beside the module's codes; a procedure already holds its
                   module's codes and its index there. No change to the
                   procedure struct or the image format: a restore relinks
-                  the modules, and their tables with them.
+                  the modules, and their tables with them. **Done:** a
+                  string before at least one more form of a `lambda`'s body
+                  is its documentation, carried in the `%lambda` core form.
+                  A module hands `%module-linked` its docs, (index .
+                  string), beside its codes and stamp: a line makes them in
+                  its run, and the runtime and a whole program in a global
+                  filled in last, as their codes are. `procedure-documentation`
+                  is bound compiled, and `getter-with-setter`'s copy takes
+                  its getter's (a list the runtime keeps), which passes
+                  `phase-9.4-generalized-set`'s last check: 724 of 731.
+                  docs/runtime.md, "A procedure", says so. A built-in the
+                  runtime defines without a string, such as `car`, answers
+                  `#f` until the next box.
             - [ ] **Compiled built-ins and macros:** `documentation` asks the
                   session's compiler about a macro, as `%global-macro?` does,
                   and reads a built-in's from `/lib/documentation.lisp` on

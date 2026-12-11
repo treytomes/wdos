@@ -268,11 +268,34 @@
 (define %set-defaulted (%named-lambda hash-table-set! (h k d v) (hash-table-set! h k v)))
 
 (define (getter-with-setter get set)
-  ;; A new procedure that calls get, with set as its setter.
+  ;; A new procedure that calls get, with set as its setter and get's
+  ;; documentation.
   (%procedure "getter-with-setter" get)
-  (let ((copy (lambda args (apply get args))))
+  (let ((copy (lambda args (apply get args))) (doc (procedure-documentation get)))
     (set! %setters (%cons (%cons copy (%procedure "getter-with-setter" set)) %setters))
+    (if doc (set! %procedure-docs (%cons (%cons copy doc) %procedure-docs)))
     copy))
+
+;;; A procedure's documentation: the string before the rest of its lambda's
+;;; body, which the compiler keeps beside its module's codes (%module-linked),
+;;; as (place . documentation). A procedure holds its codes and its place in
+;;; them, so it needs no field of its own, and an image none either: a
+;;; restore links the modules again, and they hand their docs over again.
+
+(define %procedure-docs '())   ; (procedure . documentation) given one after it was made
+
+(define (procedure-documentation proc)
+  (let* ((p (%procedure "procedure-documentation" proc))
+         (given (assq p %procedure-docs)))
+    (if given
+        (%cdr given)
+        (let ((codes (%procedure-codes p)) (index (%procedure-index p)))
+          (let loop ((ms %modules))
+            (cond ((%eq? ms '()) #f)
+                  ((%eq? (%vector-ref (%car ms) 0) codes)
+                   (let ((entry (assv index (%vector-ref (%car ms) 3))))
+                     (if entry (%cdr entry) #f)))
+                  (else (loop (%cdr ms)))))))))
 
 ;;; ---------------------------------------------- the errors the runtime raises
 
@@ -3377,13 +3400,15 @@
 ;;; codes and its stamp. The runtime's and the compiler's carry no bytes: every
 ;;; session has them, and an image names them by their stamps.
 
-(define %modules '())        ; newest first: #(codes stamp bytes), bytes a byte string or #f
+(define %modules '())        ; newest first: #(codes stamp bytes docs), bytes a byte string or #f
 (define %linking-bytes #f)   ; the bytes of the module being linked, as a byte string
 (define %relinking? #f)      ; whether a restore is linking modules again, to link and not run
 
-(define (%module-linked codes stamp)
+(define (%module-linked codes stamp docs)
   ;; From the top of a module's run: it is linked. Answers whether to run it.
-  (set! %modules (%cons (vector codes stamp %linking-bytes) %modules))
+  ;; docs are its documented procedures, (place . documentation), a place
+  ;; being a procedure's index in codes.
+  (set! %modules (%cons (vector codes stamp %linking-bytes docs) %modules))
   (set! %linking-bytes #f)
   (not %relinking?))
 
@@ -4311,4 +4336,4 @@
 
 ;; The runtime is the session's first module. It says so last of all its
 ;; forms, when %module-linked is defined.
-(%module-linked (%own-codes) (%own-stamp))
+(%module-linked (%own-codes) (%own-stamp) (%own-docs))
