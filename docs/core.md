@@ -2,7 +2,7 @@
 
 `docs/os.md` settles the stage-1 machine: a kernel owns linear memory, talks to
 the world through numbered syscalls, and does not know whether it is a plain ES
-module or a `wasm32-unknown-unknown` one. This note covers what comes next — the
+module or compiled WebAssembly. This note covers what comes next — the
 emulator core the kernel drives — and how it attaches without moving that
 boundary.
 
@@ -58,14 +58,15 @@ plane the kernel already owns, so a cell can change color for free, and a whole
 screen of color costs one `present`.
 
 `write` (syscall 1) stays the streaming path for text: a kernel that only prints
-does not need a plane at all, and an adopted memory grows in module pages, so a
-plane larger than the boot image is one `memory.grow` away.
+does not need a plane at all.
 
 ## The timer signal
 
 This is the part the next stage depends on, and it is a design decision rather
-than a gap. A compiled kernel is a function call, not a thread: it cannot sleep,
-and a blocking wait inside `boot()` or `tick()` would freeze the page. So there
+than a gap. A kernel on the page's thread is a function call, not a thread: it
+cannot sleep, and a blocking wait inside `boot()` or `tick()` would freeze the
+page. (The compiled REPL's machine runs in a worker, where it may wait; the
+page's side of it is still a kernel that ticks.) So there
 is **no sleep syscall**. The signal is the clock the kernel can already read:
 
 - `timeMs()` (syscall 2) is milliseconds since boot, from the injected clock.
@@ -110,7 +111,7 @@ echoes from, and the kernel paints nothing while it waits so the plane does not
 erase what is being typed.
 
 It is served by the existing line editor (`TextDisplay.input`, covered by
-`tools/paces-input.mjs`) rather than by a second editor written in Rust; a raw
+`tools/paces-input.mjs`) rather than by a second editor in the kernel; a raw
 `read_key` can come when the kernel owns editing. A console without a window — a
 headless terminal in a pace, or a recorder — answers `-1`, and the kernel keeps
 blinking its prompt instead of reading.
@@ -121,10 +122,6 @@ decoded, so a program prints a cell byte for byte, and the console owns the
 caret, the wrap and the scroll. That is what lets a command's output land where
 the prompt is and push the screen up like a DOS console, without the kernel
 painting a plane of its own while a human is typing.
-
-Version 2 also relaxes the loader: it accepts a kernel built against an ABI **no
-newer** than the host's, so an older module keeps booting, and still refuses one
-built against a newer ABI than the host speaks.
 
 ## The first program: a sanity kernel
 
@@ -164,88 +161,45 @@ parts.
 
 ## The second program: Lisp at the prompt
 
-The Lisp prompt is the second program: it prints a prompt, polls a line,
-evaluates it, prints what the program displayed and the value it produced, and
-asks again. It began as a JavaScript kernel and is compiled now — `kernel/` does
-the same thing in Rust, behind the same syscalls — so the page has no page-side
-Lisp runtime at all, and the paces compare the compiled prompt with the
-JavaScript session they kept for that purpose. There is no
-step table and no plane. Every line goes through `write_cells` at the console's
-caret, which is the shell's output path already — so the console keeps the
-scrollback, the wrapping and the decision about when to scroll, and the kernel
-holds only three buffers in linear memory: the typed line, the form being read
-and one line of output.
-
-The interpreter is `src/lisp/`: a reader, an evaluator with lexical scope and
-proper closures, the classic special forms, and the primitives a shell will
-need (`cons`, `car`, string and list procedures, `display`, `newline`). It is a
-port of the Lisp environment in `~/projects/lexicon`, with its turtle graphics
-left behind and its clock injected so a pace can drive time; nothing in it knows
-what a console is, which is why `tools/paces-lisp.mjs` can check the language
-without booting a machine.
+The Lisp prompt is the second program, and the one the page boots: it prints a
+prompt, reads a line, evaluates each datum on it, prints the value, and asks
+again. It is cog-lisp, compiled to WebAssembly by its own compiler
+(`lib/compiler/`), its machine in a worker ([runtime.md](runtime.md), "The
+compiled REPL"). `?kernel=cog` boots the reference evaluator in `src/cog/` in
+its place, the one the compiled prompt is checked against ([os.md](os.md),
+"The cog-lisp prompt"). There is no step table and no plane. Every line goes
+through `write_cells` at the console's caret, which is the shell's output path
+already, so the console keeps the scrollback, the wrapping and the decision
+about when to scroll.
 
 The REPL never asks for the grid. It passes `CARET_ORIGIN` to `read_line`, so the
 editor opens wherever the console's caret is, which makes a resize free: the
-console clamps its caret, and the next prompt is printed there. The console does
-end an editor it was holding when the grid changes, and the read then completes
-with no line; the REPL answers that by rewriting its prompt from column 0 instead
-of appending a second one, so a resize mid-line costs the typed line and never a
-second `> `.
+console clamps its caret, and the next prompt is printed there.
 
-A form may be typed over several lines. The prompt keeps the source it has in a
-1 KiB buffer and asks the reader whether that source stops in the middle of a
-form: while it does, the prompt prints `.. ` and reads another line, and the
-whole source is evaluated once, when the last line closes it. The reader answers
-`-4` for a source that stops in the middle (`missing ) at end of input`,
-`unterminated string`, `unexpected end of input after #`), which is a different
-code from `-1` for text that is not a form at all, and the prompt's words for it
-are the JavaScript reader's words, so a line a person types reads the same way in
-both. An empty line at `.. ` gives the form up and reports what is missing, so a
-mislaid parenthesis costs one line, not the session. A source over 1 KiB is
-refused with `error: form too long` rather than cut. A resize in the middle of a
-form keeps both the source and the `.. ` prompt: the grid ends the console's
-editor and the read answers with no line, which is not a person giving the form
-up, so the prompt writes the continuation prompt again and reads on.
+A datum may be typed over several lines: a line that leaves one open is read on
+to the next, with no prompt between, and the datum runs once it closes. A read
+error drops the rest of the line, and the prompt carries on.
 
 ### The filesystem, and the library that is files
 
-The REPL holds three buffers in linear memory: the typed line at `0x1000`, one
-line of output after it, and a 4 KiB arena at `0x2000` that the file primitives
-stage paths and byte runs in. `src/lisp/fs.js` binds the six v5 calls — `open`,
-`close`, `read`, `write`, `seek`, `scan` — plus `cd`, `cwd`, `pwd`,
-`current-output` and `set-output!`, and every one of them answers a value: a
-negative status becomes `(errno not-found)`, never an exception, so a program
-guards a call once and carries on. `(write fd text)` is `write_file` (`11`):
-text is bytes to a descriptor, and the console is simply the one the bridge opens
-when it is made.
+Before its first prompt the REPL loads `/etc/init.lisp`. That file is seeded on
+first boot and loads each program in `/bin` (`echo`, `ls`, `cat`, `cp`, `rm`,
+`mkdir`, `cd` and `pwd`, from `src/cog/programs.js`), so they are Lisp a person
+can open, edit and stop loading, not kernel code. They are built on the file
+builtins and on `current-directory`, `change-directory`, `directory-list`,
+`directory?` and `make-directory`, and a failed call raises a `file-error?`
+condition a program can guard. A machine that was never seeded boots without
+them.
 
-Before its first prompt the REPL runs `/etc/init.lisp`. That file is seeded on
-first boot and names what loads — `(load "/bin/echo.lisp")` and six more — so
-`echo`, `ls`, `cat`, `cp`, `rm` and `with-output` are Lisp a person can open,
-edit and stop loading, not kernel code. `load` is `read` plus `eval` over a file,
-so the same call runs a script in `/home`, and the kernel holds only the reader,
-the evaluator and the three ways to find a library: the boot script, then a
-`/bin` scan for a machine whose script is missing, then `STANDARD_LIBRARY` for one
-with no tree at all. A machine that was never seeded says
-`error: /etc/init.lisp: not-found` once and boots anyway, and a program that will
-not load prints its error and leaves the REPL running.
+Failures are conditions. One nobody handles prints `error: <words>` and the
+restarts that were on offer, and the prompt returns at a break level where the
+session can be looked at and resumed or left ([runtime.md](runtime.md),
+"Conditions"). In the compiled REPL Ctrl+C breaks into a form that runs away;
+the reference prompt interrupts one after 5 seconds. Nothing halts the
+machine but `(exit)`, so a typo costs a line and not the session.
 
-Failures are lines. A form that does not read, names something unbound, divides
-by zero or recurses too deep prints `error: …` and the prompt returns; a form
-that runs away is stopped by a step limit and, past that, a wall-clock budget
-(the console paints at 60 fps, so a form gets a quarter second). Nothing halts
-the machine, so a typo costs a line and not the session.
-
-The page boots this: `public/app.js` builds a root filesystem, fetches
-`assets/wasm/wdos-kernel.wasm`, calls
-`createConsole({ text, memory, kernel, vfs: files })` and ticks it once a frame,
-so the console's first line is `wdos lisp 0.1.0` and a prompt. The kernel boot
-reads the machine's own `/etc/init.lisp`, falls back to the programs in `/bin`,
-and falls back again to the standard library it carries — the same three steps
-the JavaScript prompt took, which is why the seed writes files rather than a
-kernel constant. `src/core/sanity.js` stays as the paces' fixture and as the shell's
-`sanity` command; the five-step run is something the paces assert, not something
-a visitor watches.
+`src/core/sanity.js` stays as the paces' fixture: the five-step run is
+something the paces assert, not something a visitor watches.
 
 ## Checks for this stage
 
@@ -256,38 +210,25 @@ a visitor watches.
   with no screen refusing both calls are covered in the same group.
 - The input path is driven through a fake keyboard: `read_line` arming the
   editor at the caret the kernel asked for, waiting through a line in progress,
-  returning the typed bytes, answering `-2` for Escape and for an empty Enter,
-  and both kernels running the same commands onto the same screen.
+  returning the typed bytes, and answering `-2` for Escape and for an empty
+  Enter.
 - The shell behind the prompt is the kernel's own command table (`cd`, `dir`), and
   its output goes through `write_cells` at the console's caret — the encoding
   `read_line` returns. The checks therefore read the rows the commands left
   behind, scrolled into place, instead of a frame the kernel repaints.
-- `tools/paces-lisp.mjs` holds the language and the REPL: reader round-trips, a
-  failed read flagged incomplete, every special form, closures capturing their
-  environment, `define` visible to the next line, an error leaving the REPL
-  alive, a step and a time limit, a 195-byte definition arriving whole, a form
-  typed over two lines with `.. ` between them, an empty line giving that form
-  up, the same
-  program painting the same screen on two machines, and a resize that keeps the
-  session, the scrollback and a single prompt. The same module drives the file
-  primitives over a real tree: every call's value and every errno, bytes written
-  and read back, `cat`, `ls`, `cp`, `rm`, `echo`, a redirect through
-  `set-output!`, `cd` refusing a file, and a REPL that loaded its programs from
-  `/etc/init.lisp` reading a file they wrote. A boot group covers the seed (a
-  fresh root, a second seed that changes nothing, an edit that survives), a boot
-  script that omits a program, `(load …)` from `/home`, and a root that was never
-  seeded booting into a working prompt.
-- No new `any`, no suppression; `npm run typecheck` covers `src/core/`, `src/lisp/`
-  and the paces like everything else.
-- The compiled boot is paced at a console: the prompt on a seeded root runs
-  `echo` and `cat` from `/etc/init.lisp`'s programs, an unseeded root runs them
-  from the standard library instead, and a session that fills its tables answers
-  `error: out of space: this session has no room left` rather than a bare
-  `error:`.
+- `tools/paces-cog.mjs` holds the language, on the reference evaluator, and
+  `tools/paces-wasm.mjs` the compiler and the programs it compiles.
+  `tools/paces-cog-kernel.mjs` boots both prompts at a console: a session read,
+  run and printed, conditions and restarts, the files through the syscalls,
+  `/etc/init.lisp` and `/bin`, the worker waiting on a late file, Ctrl+C, and
+  images saved and restored. `tools/cog-transcripts.mjs` compares both prompts
+  with what cog-lisp itself printed for the same sessions.
+- No new `any`, no suppression; `npm run typecheck` covers `src/core/`,
+  `src/cog/`, `src/wasm/` and the paces like everything else.
 - The deployed page is watched once in a browser, because page-level wiring is
-  what a headless check cannot see: `public/app.js` fetches the kernel module,
-  boots it into the console, and a typed `(+ 1 2)` prints `3` before the prompt
-  returns.
+  what a headless check cannot see: `public/app.js` fetches the runtime and the
+  compiler, boots them in a worker behind the console, and a typed `(+ 1 2)`
+  prints `3` before the prompt returns.
 
 ## Not in this stage
 

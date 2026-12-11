@@ -551,9 +551,9 @@ The open items this list held, and where each one lands now:
 | A slot a `define` never wrote reads as unbound | E5: `unbound variable: x`, offering `use-value` and `store-value` |
 | The heap has no collector | E4/E5: WasmGC; the engine collects |
 | One wording for a refusal | E2: cog-lisp's words are the reference |
-| The compiler's arithmetic claim in its header is stale | E9: corrected when `compile.js` is frozen as a fixture |
+| The compiler's arithmetic claim in its header is stale | E9: done; it left with `compile.js` |
 | A compiled module reaches files and devices | E7: the file primitives in the runtime, over the same syscalls |
-| The kernel's evaluator is still Rust | E7/E9: the compiled runtime runs the prompt, then `eval.rs` goes |
+| The kernel's evaluator is still Rust | E7/E9: done; the compiled runtime runs the prompt, and the Rust kernel is gone |
 
 What was finished under D2 stays below as the record of how the current prompt
 works; E keeps its ABI words (`compile`, `run`, `save`, `restore`) and its
@@ -1475,8 +1475,12 @@ place until E6 gives the seed.
       (21) and `format_value` (22), whose numbers stay unused, and the host's
       own `run_module`; compiled cog-lisp's worker answers `run_module` and
       `math` itself. The note went with the file it was in.
-- [ ] [README.md](README.md), [AGENTS.md](AGENTS.md), [docs/os.md](docs/os.md)
-      and [docs/core.md](docs/core.md) describe one Lisp.
+- [x] [README.md](README.md), [AGENTS.md](AGENTS.md), [docs/os.md](docs/os.md)
+      and [docs/core.md](docs/core.md) describe one Lisp. So do
+      [docs/fs.md](docs/fs.md), whose "Who polls" is now the worker's wait and
+      the reference prompt's replay, and [docs/runtime.md](docs/runtime.md).
+      The seed's own pace, which lived in `paces-lisp.mjs`, moved to
+      `paces-cog-kernel.mjs`.
 
 ---
 
@@ -1490,14 +1494,13 @@ stays cog-lisp's; Common Lisp settles how the environment behaves.
   prompt. `ls` replaces `dir`, and `cd` is a procedure in `/bin/cd.lisp`. When
   `/etc/init.lisp` cannot load, the prompt still has `change-directory` and
   `directory-list`, so no kernel command is kept as a fallback. The Rust
-  prompt's `cd` and `dir` go with it in E9.
-- **One dialect.** When E is done, cog-lisp's is the only Lisp: `src/lisp/` and the
-  Rust evaluator are kept working only until E9 retires them, and nothing new
-  is built on them.
+  prompt's `cd` and `dir` went with it in E9.
+- **One dialect.** Settled by E9: cog-lisp's is the only Lisp. `src/lisp/` and
+  the Rust evaluator are gone.
 - **What does a halted REPL mean?** Settled, as Common Lisp does: `exit` ends
   the Lisp, and in wdos the Lisp is the machine, so `(exit)` at the REPL halts
   it, as it does now, and the console goes quiet until reload. There is no
-  kernel prompt to drop to; the Rust prompt goes in E9.
+  kernel prompt to drop to; the Rust prompt went in E9.
 - **How does the break loop wait for a line?** cog-lisp's break loop opens a
   prompt inside the computation that failed, so it has to read a line without
   returning. There are three ways to do that:

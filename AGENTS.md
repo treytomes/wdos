@@ -84,14 +84,14 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 - **Atlas is generated, not committed.** The atlas PNG and JSON are derived from `assets/fonts/oem437_12.png`. `npm run atlas -- --check` will fail if they drift. Run `npm run atlas` to regenerate.
 - **The compiled REPL is committed.** `assets/wasm/wdos-runtime.wasm` and `wdos-compiler.wasm` are checked in, and rebuild themselves from that seed: run `npm run compiler` after changing `lib/compiler/`.
 - **Frame budget is 16 ms.** The display loop warns once per second when a paint exceeds it (configurable via `frameBudget` option in `createDisplaySystem()`).
-- **`npm run paces` exits non-zero on any failure.** The 13 pacing modules run sequentially and stop at the first failure.
+- **`npm run paces` exits non-zero on any failure.** The 20 pacing modules run sequentially and stop at the first failure.
 - **A silent push trigger is a repo-side outage, not a YAML bug.** See "When CI stops running on push" above before editing `.github/workflows/`.
 - **`npm run site` depends on atlas + paces passing.** The CI workflow runs them in order and will fail if earlier steps fail.
 - **No `npm test` alias.** Pacing checks are invoked via `npm run paces`. There is no other test runner.
 - **`tsc --noEmit` checks all of `src/` and `tools/`** (`include` is `src/**/*.js`, `tools/**/*.mjs`, `tools/**/*.js`, with `checkJs`, `strict` and `noUncheckedIndexedAccess`).
 - **The atlas PNG is generated without a canvas/no image library** — it uses Node's `zlib` deflate. The JSON descriptor includes a SHA-256 hash of the pixel buffer.
 - **Icons are 2-bit indexed PNGs, hand-encoded** with a 4-color palette. `npm run icons -- --check` compares committed PNGs against the art grid.
-- **Commands are lowercase (`cd`, `dir`) and paths are case-sensitive.** The command table matches a name regardless of case, but nothing may fold a path; the uppercase habit in both kernels is a bug `TODO.md` removes.
+- **Commands are lowercase (`cd`, `dir`) and paths are case-sensitive.** The command table matches a name regardless of case, but nothing may fold a path; the uppercase habit in the sanity kernel's table is a bug `TODO.md` removes.
 
 ## Environment
 

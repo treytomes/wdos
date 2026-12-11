@@ -478,99 +478,46 @@ is counted only for an open that succeeded.
   polls by number, and a syscall has no second return value to spare: the one
   integer is the answer, so the retry is the poll.
 
-### Who polls: the line, replayed
+### Who polls
 
-A kernel polls by calling again, and both evaluators run a form to completion —
-neither can suspend in the middle of one. So the retry is the *line*: the
-filesystem primitives keep a log of the file calls the line has made, and a line
-that stops on `-1` is evaluated again from the top. A replayed call answers from
-the log instead of asking the provider, which is what makes a write, an `unlink`
-or a console write happen exactly once however many attempts the line takes.
+A kernel polls by calling again. The two Lisp prompts do it in two ways.
 
-- An entry is the call's number, its four arguments, its answer, and — for
-  `read` and `scan` — the bytes it delivered. Those two move an offset and an
-  index, so asking again would answer the *next* bytes; the replay puts the
-  logged ones back into the kernel's memory instead.
-- The call the line stopped on is logged as `pending` and asked again live on
-  the next attempt, where the host joins it to the request already in flight.
-- A call whose number or arguments differ from the entry is a line that is not
-  making the same calls twice: the log is dropped and the line continues from
-  there, live. Nothing after such a point can be replayed, and nothing before it
-  is replayed again either.
-- A fresh line clears the log, and a retry rewinds to its first entry. The log
-  belongs to the line, not the session, so a line that fails or finishes leaves
-  nothing behind.
-- Limits keep the log bounded: 64 calls and 32 KiB of `read` and `scan` bytes.
-  A line that outgrows either stops replaying, and from then on a `-1` is
-  answered to the program as `(errno pending)` rather than stopping the line. A
-  line too big to run again must not be. The shell's own `dir` and `cat` are not
-  lines: they carry on from where they stopped, so the bounds are a program's,
-  not a command's.
-- Measured in Chromium against the OPFS mount at `/home`, a line stops well
-  inside the log's bounds, and at two different limits. A file meets the session's
-  room: `(cat "/home/f")` prints 1,536 bytes — three 512-byte chunks — and answers
-  `#t`, a 2,048-byte file prints all of its bytes and then the prompt answers
-  `error: out of space: this session has no room left; type reset to start over`,
-  and a 40 KB file stops at those same two kilobytes. A listing meets the
-  evaluator's depth: `(ls "/home/d")` lists 20 names and answers `#t`, and 24
-  names print their first 23 and then `error: too deep: this form nests more calls
-  than the evaluator allows`, as eighty do. That cap is `MAX_DEPTH` in
-  `kernel/src/eval.rs`, 24 nested calls, and the library's `ls` is a loop of them,
-  one per name, so the 24th name is one too deep. The same module run in node over
-  a directory of its own puts the edge there exactly — 22 names answer `#t`, and
-  23 print all 23 and then fail — and a countdown defined at the prompt shows it
-  with no file at all: `(down 23)` answers `0` and `(down 24)` answers the same
-  error. The JavaScript port has no depth bound, and lists all eighty.
-  `(errno pending)` was never the answer: it needs 31 chunks — 15,872 bytes — for
-  `cat` and about thirty names for `ls`, past both limits, and the arena a line
-  uses is never given back — a retry keeps the strings it built — so even three
-  512-byte `cat`s in a row leave no room for a fourth. Neither error ends the
-  session: after either `(+ 1 2)` answers `3` and a 512-byte `cat` prints again.
-  Which is why a big file belongs in the shell's `cat`, which reads it a chunk at a
-  time, or in a program that reads the handle itself.
-- The wait is not a Lisp condition. It unwinds as `PendingCall`, a plain `Error`
-  in the JS port and `ERR_WAIT` in the kernel, so `guard` — which catches
-  `LispError` alone — cannot swallow it.
-- An operation that makes more than one call has to stop at the wait itself, not
-  only at the end of the line. `cd` opens a directory, lists it and closes it, and
-  a `scan` that has not answered means the `close` must not run: the retry asks
-  for that listing again, and a handle closed under it answers `bad-handle`. The
-  JS bridge gets this for free because every call goes through the log; the
-  kernel's `load` and `cd` call `file_now`, which returns `ERR_WAIT` the moment a
-  call is still out, and its failure paths leave the handle to the replay.
-  The kernel's *shell* screen meets the same waits and answers them two ways,
-  because it can. `cd` is three calls — open, list, close — so it replays from the
-  log like a prompt line: `read_command` keeps the typed line and runs it again.
-  `dir` and `cat` are loops with no fixed size, and a loop is what the log's bounds
-  forbid, so they carry on instead of replaying: the kernel keeps the command it
-  was in the middle of, the handle it opened and the name it is waiting for in its
-  own state, and the attempt that asks again resumes there. `dir` scans the name
-  that has not arrived and `cat` reads the bytes that come next — the handle's
-  offset has already moved past the chunks it printed — so a hundred names or a
-  megabyte of bytes is one call at a time and never touches the log. Their console
-  writes are direct rather than logged for the same reason: nothing in a `dir` or
-  a `cat` prints between two calls of a line that runs again, so nothing needs
-  answering from the log.
-- The bytes belong to the attempt that takes the answer, not the one that started
-  the work. A kernel rebuilds its buffer when it runs a line again, so the host
-  puts a `read` or a `scan` answer's bytes back into the call that picks the
-  answer up, not into the attempt that was still out when they arrived. Without
-  that, `dir` over OPFS printed eight NULs: `note.txt` is eight bytes, they had
-  been delivered before the retry rebuilt the buffer, and only the length was
-  left.
+**The compiled REPL waits.** Its machine runs in a worker, which can sleep: the
+worker posts the call and waits in `Atomics.wait`, and the page makes the call
+again each tick, joining the request in flight, until the answer comes and it
+wakes the worker with it. A line never runs twice, so what it printed before the
+call is printed once, and nothing bounds how many calls a line makes or how many
+bytes they deliver ([runtime.md](runtime.md), "The machine in a worker"). The
+price is the one this design once set aside: the page must be cross-origin
+isolated for the shared memory, which `public/sw.js` arranges.
 
-The cost is explicit: file effects are exactly once, Lisp-level effects before a
-wait can run again (there is no per-form memoisation), and a program at the prompt
-that spends more than 64 calls on a slow mount gets an errno instead of a wait.
-This is why the prompt's unit of work is a line and not a file: the prompt is what
-retries.
+**The reference prompt replays.** `?kernel=cog` runs the reference evaluator on
+the page's thread, which cannot suspend a form half-way. So the retry is the
+datum: `src/cog/system.js` keeps a log of the file calls a datum has made, and a
+datum that stops on `-1` (`Pending`, which no Lisp handler sees) is evaluated
+again from the top on a later tick. A replayed call answers from the log instead
+of asking the provider, which is what makes a write or an `unlink` happen
+exactly once however many attempts the datum takes.
 
-Polling is the whole trade. The alternative — moving the machine into a worker
-and giving the kernel real blocking `read` on a sync access handle — is faster
-and more faithful, and it costs the console and the render loop their place on
-the main thread. The polled calls keep one machine implementation, work on every
-browser that has OPFS at all, and need no `SharedArrayBuffer`, no COOP/COEP
-headers and no changes to the page.
+- An entry is the call's number, its arguments, its answer, and — for `read`
+  and `scan` — the bytes it delivered. Those two move an offset and an index, so
+  asking again would answer the *next* bytes; the replay puts the logged ones
+  back into the machine's memory instead.
+- A call whose number or arguments differ from the entry is a datum that is not
+  making the same calls twice: the log from there on is dropped and the datum
+  continues live.
+- Each datum has a log of its own, so the data before it on the line are not run
+  again, and what it printed is held until the attempt that finishes.
+- Limits keep the log bounded: 256 calls and 1 MiB of `read` and `scan` bytes. A
+  datum that outgrows either stops replaying, and from then on a `-1` is
+  answered to the program as a file error rather than stopping the datum.
+
+Either way, the bytes belong to the attempt that takes the answer, not the one
+that started the work. A kernel rebuilds its buffer when it asks again, so the
+host puts a `read` or a `scan` answer's bytes into the call that picks the answer
+up, not into the attempt that was still out when they arrived. Without that,
+`dir` over OPFS printed eight NULs: `note.txt` is eight bytes, they had been
+delivered before the retry rebuilt the buffer, and only the length was left.
 
 ## What runs where
 
@@ -581,17 +528,17 @@ headers and no changes to the page.
 - `src/fs/providers/` — `memory` (a Map of names to bytes, used by every pace),
   `console` (the device table above), `opfs` (the browser store, with the worker
   bridge and the lock manager handed in).
-- `src/lisp/fs.js` — the file calls, `cd`, `pwd`, `current-output`,
-  `set-output!` and `load` as Lisp primitives over one machine's syscall surface,
-  with an arena in that machine's memory for paths and byte runs. `load` is
-  `read` plus `eval`: a script anywhere the machine can read is a command list.
-- `src/lisp/library.js` — the programs `/bin` holds (`echo`, `ls`, `cat`, `cp`,
-  `rm`, `with-output` and the flag names) as Lisp source, and the writer that
-  seeds them.
+- `lib/compiler/runtime.lisp` — the compiled REPL's file builtins, `load` and
+  `compile-file`, over the numbered calls; `src/wasm/` carries them to the page.
+- `src/cog/system.js` — the same builtins for the reference evaluator, with an
+  arena in the machine's memory for paths and byte runs, and the replay log.
+- `src/cog/programs.js` — the programs `/bin` holds (`echo`, `ls`, `cat`, `cp`,
+  `rm`, `mkdir`, `cd` and `pwd`) as cog-lisp source, and `/etc/init.lisp`,
+  which loads them.
 - `src/os/host.js` — the seven calls as syscalls, plus the handle table and the
   in-flight table a retried call joins.
-- `src/core/sanity.js` and `kernel/src/lib.rs` — `cd`, `dir` and the file
-  commands on top of the same six calls, so the two kernels stay comparable.
+- `src/core/sanity.js` — `cd` and `dir` on top of the same calls, the shell the
+  OS paces drive.
 
 Nothing in `src/fs/` may import from `src/display/`, and nothing there may
 import a browser global it does not get as an injected provider. That is what
@@ -612,18 +559,14 @@ lets the same code run in Node for the paces and in the page for the shell.
   request; the settled retry takes an fd; 32 unclaimed calls fill the table and
   the next is `-8`; and both halt orders — answer still out, answer waiting for
   a retry — leave no handle open.
-- **Lisp file paces** — every call's value and every errno, a file written and
-  read back through the calls, `cat` reaching the console in chunks, `ls`
-  skipping `.` and `..` and printing nothing for an empty directory, `cp`, `rm`,
-  a redirect through `set-output!`, `cd` refusing a file, and the REPL loading
-  its programs from `/etc/init.lisp` before its first prompt.
-- **Boot paces** — a fresh root comes up with `/etc`, `/bin` and their files, a
-  second seed creates nothing and keeps an edited program, a boot script that
-  leaves a program out leaves it unbound, `(load "/home/x.lisp")` defines what
-  the file defines, and a machine whose root was never seeded prints one line
-  and stays usable.
-- **Kernel parity** — the same script through the JS kernel and the compiled
-  kernel, comparing screens as the existing `os` paces do.
+- **Lisp file paces** (`tools/paces-cog-kernel.mjs`) — on both prompts: a
+  program writing and reading the tree through the calls, a call that answers
+  late, `echo`, `pwd`, `cd` and `ls` walking the tree, `cat`, `cp` and `rm`, a
+  missing source leaving the target alone, a failed call as a file error a
+  program can guard, `/etc/init.lisp` loading `/bin`, and a program edited on the
+  machine being what loads.
+- **Seed paces** (the same module) — a fresh root comes up with `/etc`, `/bin` and their files,
+  and a second seed creates nothing and keeps an edited program.
 - **OPFS paces** — the provider over a fake store, headless: a file written and
   read back through the async tree — its bytes in the store before any close — and
   through a worker's access handle, a
@@ -653,6 +596,8 @@ The full sequence, its reasoning, and what each step is checked by live in
    `TYPE`/`DEL`/`COPY`. **Done**, and the file primitives with them: the
    programs are files in `/bin`, not kernel code.
 6. The allocator and memory map the evaluator needs, then the port to `no_std`.
+   **Done**, and retired with the Rust kernel in Track E9: the Lisp is cog-lisp
+   now, compiled to WebAssembly by its own compiler.
 7. OPFS behind `/home`, the pending convention, and the first program that edits
    and runs scripts. **Done**, but for the quota readout and the browser pace
    (D1): `/home` is its own mount, `createRoot({ home })` takes the OPFS

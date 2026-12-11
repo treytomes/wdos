@@ -14,6 +14,8 @@ import { createCogKernel } from '../src/cog/kernel.js';
 import { TextDisplay } from '../src/display/text.js';
 import { OpfsProvider } from '../src/fs/providers/opfs.js';
 import { createRoot } from '../src/fs/root.js';
+import { seedRoot } from '../src/fs/seed.js';
+import { OPEN } from '../src/fs/status.js';
 import { Machine } from '../src/os/index.js';
 import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
 import { cogTranscript, sessions, typeLines, wdosTranscript } from './cog-transcripts.mjs';
@@ -333,6 +335,30 @@ await check('the boot script prints the store line the page leaves in /etc/store
   for (let column = 0; column < text.cols; column += 1) rows += text.cell(column, 1);
   assert.equal(rows.trimEnd(), 'home: test, 1 MB free');
   assert.equal(text.cell(0, 2), '>', 'and the prompt starts the next row');
+});
+
+await check('a fresh root is seeded with /etc and /bin, and a second seed keeps what is there', async () => {
+  const vfs = createRoot({ seed: false });
+  const first = seedRoot(vfs);
+  assert.equal(first.failed, 0, 'nothing failed');
+  for (const path of ['/etc', '/bin', '/etc/init.lisp', '/bin/ls.lisp']) {
+    assert.ok(first.created.includes(path), `the first seed made ${path}`);
+  }
+
+  const edited = new TextEncoder().encode('(define (ls . x) (quote mine))\n');
+  const fd = /** @type {number} */ (vfs.open('/bin/ls.lisp', OPEN.write | OPEN.truncate));
+  vfs.write(fd, edited);
+  vfs.close(fd);
+
+  const second = seedRoot(vfs);
+  assert.deepEqual(second.created, [], 'a second seed makes nothing');
+  assert.equal(second.failed, 0);
+  assert.ok(second.kept.includes('/bin/ls.lisp'), 'and keeps the program');
+  const back = /** @type {number} */ (vfs.open('/bin/ls.lisp', OPEN.read));
+  const bytes = new Uint8Array(64);
+  const count = /** @type {number} */ (vfs.read(back, bytes));
+  vfs.close(back);
+  assert.equal(new TextDecoder().decode(bytes.subarray(0, count)), '(define (ls . x) (quote mine))\n', 'as it was edited');
 });
 
 await check('a program edited on the machine is what loads', async () => {

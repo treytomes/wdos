@@ -538,8 +538,8 @@ it here.
 ## Staging bytes for the host
 
 The host's file and console calls take addresses in linear memory, as they do
-for the Rust kernel. The compiled runtime keeps its heap in GC objects, so it
-has a linear memory only for staging:
+for every kernel. The compiled runtime keeps its heap in GC objects, so it has
+a linear memory only for staging:
 
 - **Out:** a path is copied into it as NUL-terminated UTF-8, a file's text
   for `write_file` as UTF-8, and text for `write_cells` as cells. A character
@@ -574,8 +574,8 @@ prompt's is. An image is, in order:
 
 - `WDL1`, then a version, the type group's hash and the stamps of the
   runtime and the compiler it was saved with. An image whose hash or stamps
-  differ is refused, so is one of another layout, such as the Rust prompt's
-  `WDI1`;
+  differ is refused, so is one of another layout, such as the retired Rust
+  prompt's `WDI1`;
 - the bytes of every module `eval` and `load` linked into the session, in the
   order they were linked;
 - every public cell that holds a value, by name, and its value;
@@ -643,8 +643,8 @@ refused with the session as it was.
 
 ### The files a session wrote
 
-The files travel as the Rust prompt's did, in the section docs/os.md
-describes ("Images"), after the session part. `save` asks the host for it
+The files travel in the section docs/os.md describes ("Images"), after the
+session part. `save` asks the host for it
 (`image_files`, 18) with the image's own file left out, and a session that
 wrote nothing adds nothing. The host fits what it can in 1 MiB and counts the
 rest, and `save` says so: `saved /home/big.img: 972953 bytes (1 file not
