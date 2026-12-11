@@ -237,7 +237,7 @@ await check('service worker / the shell precaches files that exist', async () =>
   );
   assert.ok(
     entries.some((entry) => entry.endsWith('.wasm')),
-    'the compiled kernel is precached, so the prompt starts offline',
+    'the compiled REPL is precached, so the prompt starts offline',
   );
 
   for (const entry of entries) {

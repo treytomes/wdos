@@ -52,9 +52,9 @@ export const FILE_KIND = Object.freeze({
  */
 
 /**
- * The most room an image's file section gets: `IMAGE_FILES_ROOM` in
- * `kernel/src/lib.rs`. A session that wrote more than this does not lose its
- * image: the files that fit travel and the count of the rest is in the section.
+ * The most room an image's file section gets. A session that wrote more than
+ * this does not lose its image: the files that fit travel and the count of the
+ * rest is in the section.
  */
 export const IMAGE_FILES_ROOM = 1024 * 1024;
 

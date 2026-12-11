@@ -9,12 +9,11 @@ This file captures the essential, verified information future OpenCode sessions 
 | `npm start` | Prints the project banner (`wdos 0.1.0 — WASM-based DOS`) |
 | `npm run atlas` | Regenerates the CP437 glyph atlas PNG + JSON from the glyph sheet `assets/fonts/oem437_12.png`. The image is **generated, not committed**; CI re-generates it each run. |
 | `npm run atlas -- --check` | Fails if the committed atlas descriptor drifts from the glyph sheet. Run before committing. |
-| `npm run wasm` | Builds the Rust kernel to `assets/wasm/wdos-kernel.wasm`. Needs `cargo` + `rustup target add wasm32-unknown-unknown`. The committed WASM is checked in so CI needs no Rust. |
 | `npm run compiler` | Rebuilds the compiled Lisp compiler from its committed seed, `assets/wasm/wdos-runtime.wasm` and `wdos-compiler.wasm`, and writes them back once they compile themselves unchanged. Run it after changing `lib/compiler/`, or the paces fail. `--from-scratch` starts from the reference evaluator; `--check` only verifies. |
 | `npm run typecheck` | Runs `tsc --noEmit` — catches JSDoc/TypeScript errors in `src/` and `tools/`. |
 | `npm run paces` | Headless pacing checks, run in order by `tools/paces-run.mjs`. Includes display, OS, path, VFS and Tauri-launcher checks. Exits non-zero on first failure. |
 | `npm run paces -- --browser` | Runs the same checks in a visible browser page; `Ctrl+C` stops it. |
-| `npm run site` | Assembles `dist/`: index.html, app.js, `src/`, the atlas, and the compiled kernel `assets/wasm/wdos-kernel.wasm` that the page fetches and boots. The kernel module is committed, so the site ships it as it stands and only a kernel change needs `npm run wasm` first. **Must run after `atlas`**; CI order is atlas → paces → typecheck → site. |
+| `npm run site` | Assembles `dist/`: index.html, app.js, `src/`, `lib/`, the atlas, and the compiled runtime and compiler in `assets/wasm/` that the page fetches and boots. They are committed, so the site ships them as they stand and only a change to `lib/compiler/` needs `npm run compiler` first. **Must run after `atlas`**; CI order is atlas → paces → typecheck → site. |
 | `npm run icons` | Regenerates the installed-app icons (192px, 512px, maskable-512px) from the art grid. |
 | `npm run icons -- --check` | Fails if any committed icon PNG drifts from the art grid. |
 | `npm run tauri:dev` / `npm run tauri:build` | Launch desktop Tauri through `tools/tauri.mjs`, which strips Snap linker/module paths (`LD_*`, `GTK_PATH`, `GIO_MODULE_DIR`, `XDG_*`) that otherwise break the app and WebKit with `__libc_pthread_init` symbol errors. |
@@ -26,10 +25,12 @@ This file captures the essential, verified information future OpenCode sessions 
 |---|---|
 | `src/display/` | Page canvas, display manager, colour and all layer types (text, pixel, sprite, tile). Entry point for the display system. |
 | `src/fs/` | Path normalizer, mount table (VFS) and storage providers. No DOM, no `src/display/`, no browser globals: the paces import it directly. |
-| `src/os/` | Linear memory, the syscall host, the machine lifecycle and the WASM kernel loader. |
+| `src/os/` | Linear memory, the syscall host, the machine lifecycle and the console. |
 | `src/core/` | The sanity kernel (`sanity.js`) and the text-plane adapter (`screen.js`). |
 | `src/` | Small shim (`src/index.js` prints the banner). |
-| `kernel/` | Rust `no_std` kernel compiled to WASM (`wasm32-unknown-unknown`). The committed `.wasm` file is checked in; rebuild only when changing the kernel. |
+| `src/cog/` | cog-lisp's reference evaluator in JavaScript, and the `?kernel=cog` prompt that runs it. |
+| `src/wasm/` | The compiled REPL's host: the worker its machine runs in, and the page's side of it. |
+| `lib/` | cog-lisp's own library and its compiler to WebAssembly (`lib/compiler/`). |
 | `assets/fonts/` | The project's own CP437 8×12 glyph sheet (`oem437_12.png`) + generated atlas PNG + JSON descriptor. The atlas PNG is **generated, not committed** — run `npm run atlas` to regenerate. |
 | `public/` | Page, demos, entry points, manifest, icons, and the offline shell cache. Icons are generated from the art grid by `tools/make-icons.mjs`. |
 | `tools/` | Build scripts: font atlas, icons, shell version, site assembly, pacing checks. |
@@ -81,7 +82,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 ## Quirks & Gotchas
 
 - **Atlas is generated, not committed.** The atlas PNG and JSON are derived from `assets/fonts/oem437_12.png`. `npm run atlas -- --check` will fail if they drift. Run `npm run atlas` to regenerate.
-- **WASM kernel is committed.** The `assets/wasm/wdos-kernel.wasm` file is checked in. Rebuilding requires `cargo` and the wasm target — run `npm run wasm` only when the kernel source changes.
+- **The compiled REPL is committed.** `assets/wasm/wdos-runtime.wasm` and `wdos-compiler.wasm` are checked in, and rebuild themselves from that seed: run `npm run compiler` after changing `lib/compiler/`.
 - **Frame budget is 16 ms.** The display loop warns once per second when a paint exceeds it (configurable via `frameBudget` option in `createDisplaySystem()`).
 - **`npm run paces` exits non-zero on any failure.** The 13 pacing modules run sequentially and stop at the first failure.
 - **A silent push trigger is a repo-side outage, not a YAML bug.** See "When CI stops running on push" above before editing `.github/workflows/`.
@@ -104,7 +105,6 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 | Touch | How |
 |---|---|
 | Changing the font/atlas | Edit `assets/fonts/oem437_12.png` (a 16×16 grid of 8×12 cells), then run `npm run atlas` (or `npm run atlas -- --check` to verify). |
-| Changing the kernel | Modify `kernel/src/` then run `npm run wasm`. The `.wasm` file in `assets/wasm/` is the committed artifact. |
 | Changing the Lisp compiler | Modify `lib/compiler/` then run `npm run compiler`, which rebuilds the committed seed in `assets/wasm/`. |
 | Adding/fixing icons | Edit the 16×16 art grid in `tools/make-icons.mjs` (`SCREEN` / `MASKABLE` arrays), then run `npm run icons`. |
 | Adding a new pacing check | Add it to the `MODULES` array in `tools/paces-run.mjs` in the correct order. |

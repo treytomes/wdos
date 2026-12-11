@@ -4,7 +4,7 @@
  * It runs on the ABI as every kernel does. It prints through `write_cells`,
  * reads through `read_line` at the console's caret, and reaches the files
  * through the numbered file calls (`src/cog/system.js`), so a machine boots it
- * as it boots the compiled Rust prompt, and the page chooses between the two.
+ * as it boots the compiled REPL, and the page chooses between the two.
  *
  * The prompt behaves as cog-lisp's own REPL does (`LispRepl` in cog-lisp's
  * `src/coglisp-shell.st`):

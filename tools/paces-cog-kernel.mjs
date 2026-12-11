@@ -617,8 +617,8 @@ await check('in a worker, compile-file writes a module that load links and runs,
 // and the state it keeps, a hash table, shared structure, a parameter and a
 // macro all come back working, and what the runtime made stays the runtime's
 // own: a saved eq? is still eq? to the session's. The files the session wrote
-// travel with the image, as they did with the Rust prompt's: the new session's
-// store has only the image, and the file is back after the restore.
+// travel with the image: the new session's store has only the image, and the
+// file is back after the restore.
 await check('in a worker, save writes the session and restore puts it back in a new one', async () => {
   const root = store();
   const p = workerPrompt({ home: new OpfsProvider({ root }) });

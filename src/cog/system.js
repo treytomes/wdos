@@ -8,9 +8,8 @@
  * kernel runs the line again on a later tick, and this log answers every call
  * the line already made with what it answered then, so an `open` is not made
  * twice and a `read` hands back the same bytes. Only the call that was out is
- * asked again, and the host joins it to the request already in flight. This is
- * the scheme `src/lisp/fs.js` uses for the older Lisp and `kernel/src/lib.rs`
- * for the compiled prompt ([docs/os.md](../../docs/os.md)).
+ * asked again, and the host joins it to the request already in flight
+ * ([docs/os.md](../../docs/os.md)).
  *
  * A file's bytes are cells, one character per byte, as the console reads and
  * writes them, so what a program writes to a file reads back the same and

@@ -6,11 +6,9 @@
  *   machine.boot();          // prints the kernel banner into the text layer
  *   machine.tick();          // one unit of machine time
  *
- * Stage 1 runs a JS kernel and a compiled one through the same numeric syscalls.
  * Nothing here knows what a kernel is written in; `Machine` only needs
- * `boot(host)` and `tick(host)`, and a caller that has a `.wasm` module loads it
- * with `loadWasmKernel` from `./wasm.js` — kept out of this file so a page that
- * boots a JS kernel never pulls the loader.
+ * `boot(host)` and `tick(host)`. The compiled REPL is one such kernel
+ * (`src/wasm/repl-worker-kernel.js`), its machine in a worker.
  */
 
 import { createRoot } from '../fs/root.js';

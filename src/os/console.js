@@ -2,7 +2,7 @@
  * The console the machine boots into on the page: a text layer, the kernel's
  * screen device, and the tick that drives it.
  *
- * `public/app.js` loads the compiled kernel and hands it here. The console boots
+ * `public/app.js` loads the compiled REPL and hands it here. The console boots
  * it once and exposes one tick the page's frame loop calls; the kernel paints its
  * characters and attributes planes and presents them when its own deadline has
  * passed, so the pace comes from `timeMs` and not from a wait. A check drives the

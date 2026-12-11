@@ -1456,9 +1456,16 @@ place until E6 gives the seed.
       of `src/lisp/` only the Rust prompt reached. `src/os/host.js` still
       reaches `src/lisp/compile.js` for its `_compile` call, until the third
       item.
-- [ ] `kernel/src/eval.rs`, `reader.rs` and `library.rs`, and the parity paces
+- [x] `kernel/src/eval.rs`, `reader.rs` and `library.rs`, and the parity paces
       that drive them. The Rust shell's other words move to the Lisp REPL or
-      go.
+      go. They had moved already: `cd`, `ls` and `cat` are in `/bin`, and
+      `sanity` is the JavaScript sanity kernel's. With its Lisp gone, nothing
+      boots the Rust kernel, so all of `kernel/` went, with
+      `assets/wasm/wdos-kernel.wasm`, `npm run wasm`, the loader
+      `src/os/wasm.js`, its images `src/os/image.js`, `Memory.adopt`,
+      `tools/paces-lisp.mjs` and the `os wasm` paces. The store line's check
+      stays, as `os home`; the ones about the Rust prompt's line log have
+      nothing left to check.
 - [ ] `src/lisp/` and `src/lisp/compile.js` become frozen fixtures, with the
       compiler's stale arithmetic note corrected, and leave with their paces
       once nothing compares against them.

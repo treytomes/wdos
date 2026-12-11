@@ -4109,7 +4109,7 @@
                (display " not carried)")))
     (newline)))
 
-(define %image-files-room 1048576)   ; the most the files section takes, as the Rust prompt's
+(define %image-files-room 1048576)   ; the most the files section takes: IMAGE_FILES_ROOM
 
 (define (%image-files full)
   ;; The files the session wrote, as the host gathers them (image_files, 18),
@@ -4215,8 +4215,8 @@
                      (dropped (%image-check-files %image-pos %image-limit)))
                 (vector cells macros libraries cwd gensyms dropped %image-pos)))
             (lambda () (set! %image-objects #f) (set! %image-codes #f)))))
-      ;; The files the session wrote go back into the tree first, as the Rust
-      ;; prompt's restore put them back (image_apply, 19).
+      ;; The files the session wrote go back into the tree first (image_apply,
+      ;; 19).
       (let ((files-at (%vector-ref read 6)))
         (if (%fx< files-at %image-limit)
             (let ((status (%syscall 19 files-at (%fx- %image-limit files-at) 0 0)))

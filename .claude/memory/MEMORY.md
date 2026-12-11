@@ -5,4 +5,4 @@
 - [Browser testing and the service worker](browser-testing-service-worker.md) — local tests get stale cached files; fresh profile per run; how to drive the page
 - [Editing Lisp sources safely](editing-lisp-sources-safely.md) — Python edit scripts with unique-match asserts, not heredocs/sed/node -e
 - [Runtime and compiler share names](runtime-and-compiler-share-names.md) — a runtime name the compiler also defines is overwritten in a session; start-time values call only what's above
-- [Rust kernel builds natively](rust-kernel-builds-natively.md) — npm run wasm works on Windows with ~/.cargo/bin on PATH; ABI bumps need a kernel rebuild
+- [Rust kernel builds natively](rust-kernel-builds-natively.md) — the Rust kernel was retired in E9; Rust (with ~/.cargo/bin on PATH) now serves only src-tauri

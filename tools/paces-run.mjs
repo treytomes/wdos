@@ -32,7 +32,6 @@ const MODULES = [
   'paces-db.mjs',
   'paces-picked.mjs',
   'paces-opfs.mjs',
-  'paces-lisp.mjs',
   'paces-lisp-compile.mjs',
   'paces-cog.mjs',
   'paces-cog-kernel.mjs',

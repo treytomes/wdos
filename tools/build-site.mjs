@@ -3,10 +3,9 @@
  * import, and the generated font atlas.
  *
  * The layout mirrors the repository, so `import './src/display/index.js'` works
- * both from dist/ and when serving the repository root. The compiled kernel is
- * shipped beside the page, because the page boots it: the module is fetched once
- * and precached with the rest of the shell. The page's kernel is that module
- * alone: the Lisp prompt is compiled, so there is no page-side Lisp runtime.
+ * both from dist/ and when serving the repository root. The compiled runtime
+ * and compiler are shipped beside the page, because the page boots them: they
+ * are fetched once and precached with the rest of the shell.
  */
 
 import { cp, mkdir, rm, stat } from 'node:fs/promises';
@@ -17,8 +16,8 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const dist = join(root, 'dist');
 const atlasPng = join(root, 'assets/fonts/cp437-8x12.atlas.png');
 const atlasJson = join(root, 'assets/fonts/cp437-8x12.atlas.json');
-// The committed modules: the Rust kernel, and the compiled cog-lisp runtime
-// and compiler that `?kernel=compiled` boots.
+// The committed modules: the compiled cog-lisp runtime and compiler the page
+// boots.
 const wasm = join(root, 'assets/wasm');
 
 /**

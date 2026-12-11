@@ -50,7 +50,6 @@ is still to come.
 ```bash
 npm start        # prints the project banner
 npm run atlas    # regenerates the CP437 glyph atlas from the vendored font
-npm run wasm     # builds the Rust kernel to assets/wasm/ (needs cargo)
 npm run compiler # rebuilds the Lisp compiler in assets/wasm/ from its seed
 npm run site     # assembles dist/: index.html, app.js, src/ and the atlas
 npm run icons    # regenerates the installed-app icons from their art grid
@@ -66,8 +65,9 @@ and tile layers through their checks without a browser, then runs
 DPR cap and the frame budget, `tools/paces-reactivity.mjs` for resize, zoom,
 zero-size and orientation/keyboard behavior, `tools/paces-input.mjs` for the
 text line editor, `tools/paces-glyphs.mjs` for the 256-glyph sheet,
-`tools/paces-tiles.mjs` for overlapping tiles, `tools/paces-lisp.mjs` for the
-reader, the evaluator and the REPL at the prompt, and `tools/paces-pwa.mjs` for
+`tools/paces-tiles.mjs` for overlapping tiles, `tools/paces-cog.mjs` and
+`tools/paces-cog-kernel.mjs` for cog-lisp and its REPL at the prompt, and
+`tools/paces-pwa.mjs` for
 the installable app — manifest, icons, precache list and cache version; the Pages
 workflow runs it before every deploy. `npm run paces -- --browser` instead serves
 `tools/paces-browser/` and opens it in the default browser: real raster output, a
@@ -121,10 +121,11 @@ Without an atlas the system starts with only the background layer lit.
 | ---------------- | ---------------------------------------------------------- |
 | `src/display/`   | Page canvas, display manager, color and layer types       |
 | `src/fs/`        | Path, mount table, VFS and storage providers              |
-| `src/os/`        | Linear memory, syscall host, machine and WASM loader      |
+| `src/os/`        | Linear memory, syscall host, machine and console          |
 | `src/core/`      | The sanity kernel and the text-plane adapter              |
 | `assets/fonts/`  | The CP437 8×12 glyph sheet and the generated atlas        |
-| `kernel/`        | Rust `no_std` kernel for `wasm32-unknown-unknown`          |
+| `lib/`           | cog-lisp's own library, and its compiler to WebAssembly   |
+| `assets/wasm/`   | The compiled runtime and compiler the page boots           |
 | `docs/`          | Display architecture and design notes                      |
 | `LICENSES/`      | Third-party notices and licence status                     |
 | `public/`        | Page, demos, entry points, manifest, icons and the offline shell |

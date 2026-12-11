@@ -1,26 +1,24 @@
 ---
 name: rust-kernel-builds-natively
-description: The Rust toolchain and wasm32 target are installed on Windows (2026-12-10); npm run wasm rebuilds the kernel natively, with ~/.cargo/bin on PATH
+description: Rust is installed on Windows (2026-12-10) with ~/.cargo/bin needed on PATH; the Rust wasm kernel it once built was retired in E9 (2026-12-11), so Rust now serves only src-tauri
 metadata:
   type: project
 ---
 
-The owner installed Rust on Windows on 2026-12-10. The `wasm32-unknown-unknown`
-target was added the same day, and `npm run wasm` (`tools/build-kernel.mjs`)
-rebuilds `assets/wasm/wdos-kernel.wasm` natively.
+The owner installed Rust on Windows on 2026-12-10, with the
+`wasm32-unknown-unknown` target. It built the old Rust kernel (`kernel/`,
+`npm run wasm`), which Track E9 removed on 2026-12-11 along with
+`assets/wasm/wdos-kernel.wasm`, `src/os/wasm.js` and `src/os/image.js`.
 
-- A session started before the install has no `~/.cargo/bin` on its PATH. Run
-  `PATH="$HOME/.cargo/bin:$PATH" npm run wasm`.
-- An ABI bump (`src/os/abi.js`) needs the kernel's `ABI_VERSION` in
-  `kernel/src/lib.rs` raised and the kernel rebuilt. Otherwise the `os wasm` paces
-  fail. The loader pace in `tools/paces-os.mjs` also lists each supported
-  version.
-- The native build and a `rust:1-slim` Docker build (rustc 1.100.1) write the same
-  bytes. Docker stays a fallback.
+- A session started before the install has no `~/.cargo/bin` on its PATH: prefix
+  `PATH="$HOME/.cargo/bin:$PATH"` for `cargo` (now only the desktop app,
+  `src-tauri/`).
+- An ABI bump (`src/os/abi.js`) no longer needs any rebuild outside JS: the
+  compiled REPL is rebuilt with `npm run compiler`.
 
-**Why:** ABI 16 (math, for floats) needed a kernel rebuild before Rust was here. It
-was done in Docker. The build script also had a Windows-only bug, `import()` of a
-drive-letter path, which is now fixed.
+**Why:** the earlier note said ABI bumps needed a kernel rebuild; that is no
+longer true, and following it would send a session looking for a crate that is
+gone.
 
-**How to apply:** for kernel changes, run the native build and then `npm run shell`
-(see [[committed-artifacts-regenerate]]).
+**How to apply:** if something still mentions `npm run wasm` or `kernel/`, it is
+stale; see [[committed-artifacts-regenerate]].

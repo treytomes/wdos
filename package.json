@@ -10,7 +10,6 @@
     "icons": "node tools/make-icons.mjs",
     "shell": "node tools/shell-version.mjs",
     "site": "node tools/build-site.mjs",
-    "wasm": "node tools/build-kernel.mjs",
     "compiler": "node tools/build-compiler.mjs",
     "paces": "node tools/paces-run.mjs",
     "typecheck": "tsc --noEmit",

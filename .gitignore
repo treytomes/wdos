@@ -8,10 +8,9 @@ out/
 *.wasm
 *.wasm.map
 
-# The kernel module is built by `npm run wasm` and committed, so the site builds
-# without a Rust toolchain
+# The compiled runtime and compiler are built by `npm run compiler` and
+# committed, so the site builds without building them
 !assets/wasm/*.wasm
-kernel/target/
 src-tauri/target/
 src-tauri/gen/
 
