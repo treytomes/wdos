@@ -69,7 +69,13 @@
 (define %g-unbound 4)
 (define %g-eof 5)
 (define %g-out 6)
-(define %g-symbols 7)     ; a vector of the module's symbols, set at the start
+(define %g-fuel 7)        ; procedure entries left before the next interrupt poll
+(define %g-symbols 8)     ; a vector of the module's symbols, set at the start
+
+;; How many procedure entries run between two polls for an interrupt: each
+;; poll is a call to the host, so it is rare, and still often enough that
+;; Ctrl+C is answered at once.
+(define %fuel 100000)
 
 ;; The support functions the compiler writes into every module. Function 0
 ;; is the imported syscall.
@@ -82,7 +88,8 @@
 (define %f-flush 6)
 (define %f-overflow 7)
 (define %f-arity 8)
-(define %first-lambda-function 9)
+(define %f-poll 9)
+(define %first-lambda-function 10)
 
 ;; The exception tags, each carrying one eqref: 0 a raise no handler took, on
 ;; its way to the top level; 1 an unwinding to a guard or a restart-case, as
@@ -138,11 +145,12 @@
   (set! %in-program #f)
   (set! %program-globals '())
   (if (eq? %mode 'line)
-      (set! %next-global 7)          ; the fixed globals are the runtime's, imported
+      (set! %next-global 8)          ; the fixed globals are the runtime's, imported
       (begin
         (for-each (lambda (k) (%add-global 'eqref #f (list (list 'i32.const k) '(struct.new 13))))
                   '(0 1 2 3 4 5))
-        (%add-global 'i32 #t '((i32.const 0)))))
+        (%add-global 'i32 #t '((i32.const 0)))
+        (%add-global 'i32 #t (list (list 'i32.const %fuel)))))
   (%add-global 'eqref #t (list (list 'global.get %g-nil))))
 
 (define (%flatten tree)
@@ -1223,14 +1231,16 @@
          (rest (%lambda-rest L)))
     (if (pair? (%lambda-frees L))
         (vector-set! fn 3 (%new-local fn '(ref null 0))))
-    (let* ((check (list '(local.get 1) (list 'i32.const (length fixed)) (if rest '(i32.lt_s) '(i32.ne))
+    (let* ((poll (list (list 'global.get %g-fuel) '(i32.const 1) '(i32.sub) (list 'global.set %g-fuel)
+                       (list 'global.get %g-fuel) '(i32.eqz) '(if) (list 'call %f-poll) '(end)))
+           (check (list '(local.get 1) (list 'i32.const (length fixed)) (if rest '(i32.lt_s) '(i32.ne))
                         '(if) '(local.get 0) '(local.get 1) (list 'call %f-arity) '(end)))
            (env (if (vector-ref fn 3)
                     (list '(local.get 0) '(ref.cast 3) '(struct.get 3 3) (list 'local.set (vector-ref fn 3)))
                     '()))
            (params (%gen-params fixed rest fn))
            (body (%gen (%lambda-body L) fn #t)))
-      (%add-function index 1 (reverse (vector-ref fn 2)) (list check env params body))
+      (%add-function index 1 (reverse (vector-ref fn 2)) (list poll check env params body))
       (set! %declared (cons index %declared))
       index)))
 
@@ -1660,7 +1670,15 @@
           (list 'call %f-syscall) '(drop)
           '(i32.const 0) (list 'global.set %g-out)))
   (%add-function %f-overflow 15 '()
-    (list (%call-runtime '%overflow '()) '(drop))))
+    (list (%call-runtime '%overflow '()) '(drop)))
+  ;; A procedure's entry found its fuel spent: fill it again, and ask the host
+  ;; whether the machine was interrupted (24, interrupted). When it was, the
+  ;; runtime's %interrupt runs here, where the computation stands.
+  (%add-function %f-poll 15 '()
+    (list (list 'i32.const %fuel) (list 'global.set %g-fuel)
+          '(i32.const 24) '(i32.const 0) '(i32.const 0) '(i32.const 0) '(i32.const 0)
+          (list 'call %f-syscall)
+          '(if) (%call-runtime '%interrupt '()) '(drop) '(end))))
 
 ;;; ----------------------------------------------------------------- program
 
@@ -1677,7 +1695,7 @@
                                             (list "rt" "memory" '(memory 1)))
                                       (map (lambda (k) (list "rt" (%shared-name "g" k) '(global eqref)))
                                            '(0 1 2 3 4 5))
-                                      (list (list "rt" "g6" '(global i32 #t)))
+                                      (list (list "rt" "g6" '(global i32 #t)) (list "rt" "g7" '(global i32 #t)))
                                       (map (lambda (k) (list "rt" (%shared-name "tag" k) '(tag 16))) '(0 1 2))))
                 (cons 'func (map cadr functions))
                 (cons 'global (reverse %globals))
@@ -1694,8 +1712,9 @@
                 (cons 'export
                       (append (list (list "run" 'func run-index) (list "memory" 'memory 0))
                               (if (eq? %mode 'runtime)
-                                  (append (list (list "globals" 'table 0) (list "repl" 'func %repl-function))
-                                          (map (lambda (k) (list (%shared-name "g" k) 'global k)) '(0 1 2 3 4 5 6))
+                                  (append (list (list "globals" 'table 0) (list "repl" 'func %repl-function)
+                                                (list "reset" 'func (+ %repl-function 1)))
+                                          (map (lambda (k) (list (%shared-name "g" k) 'global k)) '(0 1 2 3 4 5 6 7))
                                           (map (lambda (k) (list (%shared-name "tag" k) 'tag k)) '(0 1 2)))
                                   '())))
                 (list 'elem (cons 'declare (reverse %declared)))
@@ -1743,9 +1762,11 @@
                      (list 'local.set payload) (list 'call %f-flush)
                      (list 'local.get payload) '(ref.cast i31) '(i31.get_s)))
          (run (%alloc-function))
-         (repl (and (eq? %mode 'runtime) (%alloc-function))))
+         (repl (and (eq? %mode 'runtime) (%alloc-function)))
+         (reset (and repl (%alloc-function))))
     (%emit-support!)
-    (if repl (%add-function repl 30 '((1 eqref)) (%repl-entry-code)))
+    (if repl (%add-function repl 30 '((1 eqref)) (%repl-entry-code '%repl-line)))
+    (if reset (%add-function reset 30 '((1 eqref)) (%repl-entry-code '%repl-reset)))
     (%add-function run 18 (reverse (vector-ref fn 2))
                    (if (eq? %mode 'line)
                        ;; The prologue fills the globals in the order they
@@ -1763,13 +1784,13 @@
 
 (define %repl-function #f)
 
-(define (%repl-entry-code)
-  ;; The runtime's export repl(address, length): the runtime's %repl-line on a
-  ;; typed line staged at address, answering what it answers, or 256 plus the
-  ;; status when the line exits.
+(define (%repl-entry-code name)
+  ;; The runtime's exports repl(address, length) and reset(address, length),
+  ;; which follows it: the runtime's procedure name on the bytes staged at
+  ;; address, answering what it answers, or 256 plus the status when it exits.
   (list '(block eqref)
         (list 'try_table '() (list 'catch %tag-exit 0))
-        (%call-runtime '%repl-line '(((local.get 0) (ref.i31)) ((local.get 1) (ref.i31))))
+        (%call-runtime name '(((local.get 0) (ref.i31)) ((local.get 1) (ref.i31))))
         '(ref.cast i31) '(i31.get_s)
         (list 'call %f-flush) '(return)
         '(end) '(unreachable) '(end)

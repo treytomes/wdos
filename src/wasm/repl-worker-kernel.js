@@ -13,6 +13,10 @@
  *
  * It needs `SharedArrayBuffer`, so cross-origin isolation (`public/sw.js`, and
  * the desktop app's own headers). `canRunInWorker` says whether the page has it.
+ *
+ * `interrupt` is Ctrl+C: while a line runs, it sets a flag the worker's
+ * compiled code polls (`interrupted`, 24), and the line enters the top level
+ * where it stands.
  */
 
 import { ARENA_BASE, ARENA_SIZE } from '../cog/system.js';
@@ -113,7 +117,8 @@ function print(host, text) {
  * @returns {import('../os/index.js').KernelImage} the kernel
  */
 export function createReplWorkerKernel(options) {
-  const control = new Int32Array(new SharedArrayBuffer(8));
+  // 0: an answer is ready; 1: the answer; 2: Ctrl+C was pressed.
+  const control = new Int32Array(new SharedArrayBuffer(12));
   const data = new Uint8Array(new SharedArrayBuffer(Math.max(LINE_CAPACITY, DATA_ROOM)));
   const output = new TextDecoder();
   /** @type {WorkerPort | null} */
@@ -254,6 +259,12 @@ export function createReplWorkerKernel(options) {
         return 0;
       }
       return settle(host) ? 1 : 0;
+    },
+    interrupt(host) {
+      // At the prompt there is nothing running to interrupt.
+      if (worker === null || host.halted || waiting?.number === SYSCALL.read_line) return false;
+      Atomics.store(control, 2, 1);
+      return true;
     },
   };
 }

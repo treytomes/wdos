@@ -39,7 +39,7 @@ import { openHome, writeNote } from './src/os/home.js';
 import { isPickKey, mountPicked, pickedLine } from './src/os/picker.js';
 import { pageStore } from './src/os/store.js';
 import { OPEN, SEEK } from './src/fs/status.js';
-import { createConsole } from './src/os/console.js';
+import { createConsole, isInterruptKey } from './src/os/console.js';
 import * as native from './src/os/native.js';
 import { RequestQueue } from './src/os/requests.js';
 
@@ -469,6 +469,20 @@ async function main() {
   };
   screen.page.onResize(title);
   title();
+
+  // Ctrl+C interrupts the line that is running, as at a terminal, and enters
+  // the top level where it stands. At the prompt, or with text selected to
+  // copy, it is left to the browser.
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (!isInterruptKey(event) || (globalThis.getSelection?.()?.toString() ?? '') !== '') return;
+      if (!wdos.machine.interrupt()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation?.();
+    },
+    true,
+  );
 
   // One unit of machine time per frame. A tick that paints marks the text layer
   // dirty, and the display system's own loop renders it.

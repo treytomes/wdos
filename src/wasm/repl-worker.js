@@ -26,6 +26,13 @@
  *
  * `math` (23) and `run_module` (17) never leave the worker: the first is
  * JavaScript's `Math`, and the second links a line against the runtime here.
+ *
+ * Nor does `interrupted` (24): the page sets `control[2]` when Ctrl+C is
+ * pressed while a line runs, and the worker reads it and clears it, without
+ * waiting. A trap (a stack overflow, or a bug the compiler let through) ends
+ * the call into the runtime with a JavaScript error. The worker stages its
+ * words and calls the runtime's `reset`, which reports it and puts the top
+ * level back, and the session goes on.
  */
 
 import { mathCall } from './math.js';
@@ -48,7 +55,8 @@ const INVALID = -7;
  * @property {Uint8Array<ArrayBuffer>} runtime the runtime's module
  * @property {Uint8Array<ArrayBuffer>} compiler lib/compiler/, as a line of the runtime's own code
  * @property {string | null} init the file to load at boot, or null
- * @property {Int32Array<SharedArrayBuffer>} control 0: set when an answer is ready; 1: the answer
+ * @property {Int32Array<SharedArrayBuffer>} control 0: set when an answer is ready; 1: the answer;
+ *   2: set by the page when Ctrl+C is pressed
  * @property {Uint8Array<SharedArrayBuffer>} data bytes the page delivers with an answer
  * @property {number} room the most file bytes one call carries either way
  */
@@ -63,6 +71,9 @@ const INVALID = -7;
 function run(start) {
   const { control, data } = start;
   const { room } = start;
+  // Whether the compiler has joined the session, so an interrupt has a top
+  // level to enter.
+  let booted = false;
   /** @type {WebAssembly.Memory | null} */
   let memory = null;
   /** @type {WebAssembly.Exports | null} */
@@ -146,6 +157,8 @@ function run(start) {
         return link(bytes(a, b).slice());
       case SYSCALL.math:
         return mathCall(/** @type {WebAssembly.Memory} */ (memory), a, b);
+      case SYSCALL.interrupted:
+        return booted && Atomics.exchange(control, 2, 0) !== 0 ? 1 : 0;
       default:
         return -1;
     }
@@ -167,16 +180,25 @@ function run(start) {
 
   /**
    * Run the REPL on what is staged at RUNTIME_LINE_AT, and say whether the
-   * session goes on.
+   * session goes on. A trap is reported through the runtime's `reset`, and
+   * the session goes on.
    *
    * @param {number} length the line's length; to start, -1, or -1 minus the
    *   boot file's path length
    * @returns {boolean} false once the line called `exit`
    */
   const repl = (length) => {
-    const answer = /** @type {(a: number, n: number) => number} */ (
-      /** @type {WebAssembly.Exports} */ (exports).repl
-    )(RUNTIME_LINE_AT, length);
+    const entries = /** @type {{ repl: (a: number, n: number) => number, reset: (a: number, n: number) => number }} */ (
+      /** @type {unknown} */ (exports)
+    );
+    let answer;
+    try {
+      answer = entries.repl(RUNTIME_LINE_AT, length);
+    } catch (error) {
+      const words = new TextEncoder().encode(trapWords(error));
+      bytes(RUNTIME_LINE_AT, words.length).set(words);
+      answer = entries.reset(RUNTIME_LINE_AT, words.length);
+    }
     if (answer < 256) return true;
     globalThis.postMessage({ type: 'exit', status: answer - 256 });
     return false;
@@ -191,6 +213,7 @@ function run(start) {
     globalThis.postMessage({ type: 'exit', status });
     return;
   }
+  booted = true;
   let going;
   if (start.init) {
     const staged = new TextEncoder().encode(start.init);
@@ -202,11 +225,27 @@ function run(start) {
   while (going) {
     const count = call(SYSCALL.read_line, []);
     if (count === READ_LINE.unavailable) return;
+    // A Ctrl+C the last line finished before seeing is not this line's.
+    Atomics.store(control, 2, 0);
     // An emptied line (Escape) runs as an empty one.
     const length = Math.max(count, 0);
     bytes(RUNTIME_LINE_AT, length).set(data.subarray(0, length));
     going = repl(length);
   }
+}
+
+/**
+ * The words a trap is reported in: `stack overflow` for the engine's own, and
+ * otherwise the engine's message, which for a WebAssembly trap names it
+ * (`unreachable`, `illegal cast`, …).
+ *
+ * @param {unknown} error what the call into the runtime threw
+ * @returns {string} the words
+ */
+function trapWords(error) {
+  if (error instanceof RangeError && /call stack/iu.test(error.message)) return 'stack overflow';
+  if (error instanceof Error && error.message !== '') return error.message;
+  return String(error);
 }
 
 globalThis.onmessage = (/** @type {MessageEvent<StartMessage>} */ event) => {

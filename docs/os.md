@@ -240,7 +240,7 @@ that runs anywhere: `rustc --test kernel/src/memory.rs` runs its unit tests. No 
 job does, because the build image has no Rust toolchain, which is also why the
 compiled module is committed.
 
-## The syscall ABI, version 16
+## The syscall ABI, version 17
 
 `host.syscall(number, first, second, third, fourth)` — integers in, integers out.
 A compiled kernel imports this one function, with its fourth argument the
@@ -272,6 +272,7 @@ capacity `scan` needs and 0 everywhere else.
 | 21 | `pow` | `at` | `0` |
 | 22 | `format_value` | `low`, `high`, `mode`, `at` | the number of bytes written |
 | 23 | `math` | `op`, `at` | `0` |
+| 24 | `interrupted` | — | `1` once after Ctrl+C, else `0` |
 
 - `write` reads `length` UTF-8 bytes from `address` and appends them to the
   console. The text layer folds anything outside its CP437 code page to `?` on its
@@ -296,6 +297,10 @@ capacity `scan` needs and 0 everywhere else.
   5 `asin`, 6 `acos`, 7 `atan`, 8 `atan2` and 9 `pow`, each JavaScript's
   `Math`, as the reference evaluator computes them (`src/wasm/math.js`). The
   runtime stages its operands at 4096.
+- `interrupted` answers whether Ctrl+C was pressed since it was last asked:
+  `1` once, then `0`. Compiled cog-lisp asks every 100,000 procedure entries,
+  and on `1` enters the top level where it stands (docs/runtime.md,
+  "Conditions"). A host with no console to interrupt answers `0`.
 - `timeMs` comes from an injected clock, so the pacing checks drive time instead
   of waiting for it.
 - `consoleSize` and `present` are the core's first pair: the kernel asks how many

@@ -442,24 +442,37 @@ Three kinds of failure are not Lisp conditions, and no Lisp handler sees them:
 
 - **Interrupt.** As in Common Lisp, there is no step budget: a loop runs until
   a person interrupts it. A browser cannot preempt a loop, so the machine runs
-  in a worker (TODO.md, E7), and Ctrl+C at the console sets a flag in shared
-  memory that the compiled code checks at every procedure entry and loop
-  back-edge. When it is set, the code enters the break loop where it stands,
-  with a `continue` restart that resumes it and `abort`, as SBCL's
-  interactive interrupt does. No Lisp handler sees it.
-- **Pending.** Until the machine runs in a worker, a file call that answers
-  `-1` throws `$pending`, a tag only the REPL catches. The REPL runs the line's procedure again on a later tick, and
-  the file calls already made are answered from the line's log. This is E3's
-  arrangement, and it inherits E3's caveat: a line that changed the heap
-  before the pending call changes it again. In the worker a file call blocks
-  on `Atomics.wait` instead, and this goes.
+  in a worker ("The machine in a worker", above).
+  - Every procedure's entry counts down a fuel global, `g7`, which the
+    runtime exports and every line imports. A Lisp loop is a tail call, so
+    this covers every loop; the compiler's own Wasm loops are all bounded.
+  - When the fuel is spent, every 100,000 entries, the support function
+    `%f-poll` fills it again and asks the host, in syscall 24 (`interrupted`,
+    ABI 17), whether Ctrl+C was pressed. A host with no console answers 0.
+  - Ctrl+C on the page calls the machine's `interrupt`. While a line runs,
+    the worker kernel sets a flag in shared memory (`control[2]`), which the
+    worker reads and clears when asked. At the prompt Ctrl+C does nothing.
+  - When it was pressed, the runtime's `%interrupt` runs where the
+    computation stands. It enters the top level with a `continue` restart,
+    which returns there so the computation goes on, as SBCL's interactive
+    interrupt does. The report reads as cog-lisp's: `error: interrupted`.
+  - No handler sees it: `guard` and `with-exception-handler` do not. The
+    restarts unwind as for any `abort`, so after thunks run and parameters
+    are put back.
+  - Until the break loop, the top level reports and returns to the prompt,
+    so `continue` is listed but not yet chosen.
 - **Traps.** WebAssembly cannot catch a trap, so a stack overflow, or a bug the
   compiler let through, ends the call into the runtime with a JavaScript
-  error. The host catches it and prints `error: stack overflow` (or the trap's
-  words). It then calls the runtime's `reset` export, which clears the handler
-  stack, the restarts and the parameter bindings, and the session goes on.
-  After thunks between the trap and the prompt do not run; that is the one
-  place the compiled runtime is weaker than the evaluator.
+  error. The worker catches it and stages its words: `stack overflow` for the
+  engine's own, else the engine's message (`unreachable`, `illegal cast`, …).
+  It then calls the runtime's `reset` export, `%repl-reset`, beside `repl`.
+  - It prints `error: ` and the words after what the line printed before the
+    trap, then the prompt.
+  - It clears the handlers, the restarts and the datum left open, puts back
+    each parameter a `parameterize` in force had changed, and sends output
+    to the console again. The session's definitions stay.
+  - After thunks between the trap and the prompt do not run. That is the one
+    place the compiled runtime is weaker than the evaluator.
 
 ## Stack depth
 

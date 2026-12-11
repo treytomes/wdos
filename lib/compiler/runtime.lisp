@@ -206,6 +206,9 @@
 ;; %parameterize, which alone has the key, converts and sets it.
 (define %parameter-key (%cons 'parameter '()))
 (define %parameters '())
+;; (parameters . their values before) for each parameterize in force,
+;; innermost first, for %repl-reset to put back after a trap.
+(define %parameterized '())
 
 (define (make-parameter value . converter)
   (let* ((convert (if (%pair? converter) (%procedure "make-parameter" (%car converter)) #f))
@@ -233,7 +236,8 @@
          (old (map (lambda (p) (p)) params))
          (set-all (lambda (vs) (%map2 (lambda (p v) (p %parameter-key 'set v)) params vs))))
     (set-all new)
-    (%protect body (lambda () (set-all old)))))
+    (set! %parameterized (%cons (%cons params old) %parameterized))
+    (%protect body (lambda () (set! %parameterized (%cdr %parameterized)) (set-all old)))))
 
 (define (%map2 f a b)
   (if (%pair? a) (let ((x (f (%car a) (%car b)))) (%cons x (%map2 f (%cdr a) (%cdr b)))) '()))
@@ -3326,12 +3330,67 @@
   ;; The REPL's handler, the outermost: the error and the restarts on offer
   ;; where it was raised, then back to the prompt.
   (%report-error c)
+  (%show-restarts)
+  (invoke-restart %repl-abort))
+
+(define (%show-restarts)
+  ;; The restarts on offer, innermost first, on a line of their own.
   (let ((names (map restart-name (compute-restarts))))
     (if (%pair? names)
         (begin (display "restarts:")
                (for-each (lambda (n) (display " ") (display n)) names)
-               (newline))))
-  (invoke-restart %repl-abort))
+               (newline)))))
+
+;;; ------------------------------------------------- interrupts and traps
+;;;
+;;; Neither is a condition, so no handler sees either (docs/runtime.md,
+;;; "Conditions"). Every procedure's entry counts down a fuel global, and
+;;; when it is spent asks the host whether Ctrl+C was pressed (syscall 24,
+;;; interrupted). When it was, %interrupt runs where the computation stands.
+;;; A trap ends the call into the runtime with no Lisp code run; the host
+;;; reports it through the reset export, %repl-reset.
+
+(define (%interrupt)
+  ;; The top level, entered where the computation stands, with a continue
+  ;; restart that returns here so the computation goes on, as SBCL's
+  ;; interactive interrupt offers. With no abort to return to there is no
+  ;; top level to enter, and the computation goes on.
+  (let ((abort (%find-restart 'abort)))
+    (if abort
+        (restart-case (%break "interrupted" abort)
+          (continue () (if #f #f))))))
+
+(define (%break message abort)
+  ;; Until the break loop, the top level reports as for an error no handler
+  ;; took, at the console, and returns to the prompt.
+  (set! %output %console)
+  (display "error: ") (display message) (newline)
+  (%show-restarts)
+  (invoke-restart abort))
+
+(define (%repl-reset address length)
+  ;; The reset export: a trap ended the last call into the runtime, and the
+  ;; host staged its words at address. What the trap skipped is put back as
+  ;; the top level has it: no handlers, restarts or open datum, parameters as
+  ;; they were, output to the console. After thunks between the trap and the
+  ;; prompt do not run. The session's definitions stay. Answers 0 after
+  ;; printing the report and the prompt.
+  (for-each (lambda (frame) (%map2 (lambda (p v) (p %parameter-key 'set v)) (%car frame) (%cdr frame)))
+            %parameterized)
+  (set! %parameterized '())
+  (set! %handlers '())
+  (set! %restarts '())
+  (set! %output %console)
+  (set! %load-dirs '())
+  (set! %equal-assumed #f)
+  (set! %print-labels '())
+  (set! %print-assigned '())
+  (set! %repl-buffer "")
+  (set! %repl-abort #f)
+  (set! %line-value (if #f #f))
+  (display "error: ") (display (%memory-utf8 address length)) (newline)
+  (display "> ")
+  0)
 
 (define (%link-line text)
   ;; The datum is eval's: the compiler in the session compiles it as a line,

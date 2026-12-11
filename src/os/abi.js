@@ -9,7 +9,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 16;
+export const ABI_VERSION = 17;
 
 /**
  * The most bytes a value's written form may take in a failure message. A
@@ -104,6 +104,13 @@ export const INITIAL_PAGES = 16;
  *   8 atan2, 9 pow. It answers 0. Its host answers with JavaScript's `Math`,
  *   as the reference evaluator does (`src/wasm/math.js`).
  *
+ * Version 17 added one call, for compiled cog-lisp:
+ *
+ * - `interrupted()` whether Ctrl+C was pressed since the last time it was
+ *   asked: 1 once, then 0. Compiled code asks every so many procedure entries
+ *   and, on 1, enters the top level where it stands (docs/runtime.md,
+ *   "Conditions"). A host with no console to interrupt answers 0.
+ *
  * `write` is 1 for the console and 11 for a handle, so the constant here is
  * `write_file`: the two calls mean different things and a kernel that mixed them
  * up would print a file's bytes at the prompt. The file calls answer the status
@@ -135,6 +142,7 @@ export const SYSCALL = Object.freeze({
   pow: 21,
   format_value: 22,
   math: 23,
+  interrupted: 24,
 });
 
 /**

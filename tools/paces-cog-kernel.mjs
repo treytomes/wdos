@@ -591,4 +591,63 @@ await check('in a worker, a loop that never ends leaves the page\'s thread free,
   }
 });
 
+// Ctrl+C (docs/runtime.md, "Conditions"): the running line enters the top
+// level where it stands, which reports it with the restarts on offer, continue
+// among them, and returns to the prompt. No handler sees it, after thunks run
+// on the way out, and the session goes on. At the prompt there is nothing to
+// interrupt.
+await check('in a worker, Ctrl+C interrupts a running loop where it stands, and the session goes on', async () => {
+  const p = workerPrompt();
+  try {
+    await p.settle();
+    await p.type('(define p (make-parameter 1))');
+    await p.type('(guard (e (#t (display "caught"))) (parameterize ((p 2)) (dynamic-wind (lambda () #f) (lambda () (let loop () (loop))) (lambda () (display "after ")))))', false);
+    // The line is handed over a tick after it is asked for.
+    for (let i = 0; i < 5; i += 1) {
+      p.machine.tick();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(p.machine.interrupt(), true, 'a running line can be interrupted');
+    await p.settle();
+    await p.type('(p)');
+    assert.equal(p.machine.interrupt(), false, 'at the prompt there is nothing to interrupt');
+    assert.deepEqual(p.rows().slice(-6), [
+      ' () #f) (lambda () (let loop () (loop))) (lambda () (display "after ")))))',
+      'error: interrupted',
+      'restarts: continue abort',
+      'after > (p)',
+      '1',
+      '>',
+    ]);
+  } finally {
+    p.close();
+  }
+});
+
+// A trap ends the call into the runtime with no Lisp code run: the worker
+// reports it through the runtime's reset, which puts the top level back. What
+// the line printed before it stays, the session's definitions stay, and
+// parameters and the output port are as they were.
+await check('in a worker, a stack overflow is reported and the session goes on as it was', async () => {
+  const p = workerPrompt();
+  try {
+    await p.settle();
+    await p.type('(define (deep n) (+ 1 (deep n))) (define q (make-parameter 1))');
+    await p.type('(parameterize ((q 2)) (display "before ") (with-output-to-string (lambda () (deep 0))))');
+    await p.type('(list (q) (deep? 1))');
+    await p.type('(define (deep? n) (> n 0)) (list (q) (deep? 1))');
+    assert.deepEqual(p.rows().slice(-7), [
+      'before error: stack overflow',
+      '> (list (q) (deep? 1))',
+      'error: unbound variable: deep?',
+      'restarts: use-value store-value abort',
+      '> (define (deep? n) (> n 0)) (list (q) (deep? 1))',
+      '(1 #t)',
+      '>',
+    ]);
+  } finally {
+    p.close();
+  }
+});
+
 report();

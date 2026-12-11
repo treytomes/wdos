@@ -31,6 +31,8 @@ export { Memory } from './memory.js';
  * @property {string} [name] the kernel's name, for a banner or a log line
  * @property {(host: Host) => void} boot bring the machine up
  * @property {(host: Host) => number} tick advance one unit of machine time
+ * @property {(host: Host) => boolean} [interrupt] Ctrl+C: stop what is running
+ *   where it stands; whether anything was running to stop
  * @property {{ need: () => number, save: () => number, load: (length: number) => number, resume?: (length: number) => number, session?: (length: number) => number } | null} [image] the calls that
  *   carry its session as an image, when the kernel has them. `resume` is the one
  *   that puts an image back on the kernel's own terms — the session starts over,
@@ -137,6 +139,17 @@ export class Machine {
     this._kernel.tick(this._host);
     if (this._host.halted) this._status = 'halted';
     return this;
+  }
+
+  /**
+   * Interrupt what the kernel is running, as Ctrl+C at a console does, when the
+   * kernel can be interrupted.
+   *
+   * @returns {boolean} whether something was running to interrupt
+   */
+  interrupt() {
+    if (this._status !== 'running') return false;
+    return this._kernel.interrupt?.(this._host) ?? false;
   }
 }
 

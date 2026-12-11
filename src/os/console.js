@@ -45,3 +45,15 @@ export function createConsole({ text, memory, kernel, now, vfs }) {
     },
   };
 }
+
+/**
+ * Whether a keydown is the console's interrupt, Ctrl+C, and nothing else.
+ * The console leaves every ctrl chord alone, so the page decides what this
+ * one does.
+ *
+ * @param {{ ctrlKey?: boolean, metaKey?: boolean, altKey?: boolean, shiftKey?: boolean, key?: string }} event a keydown
+ * @returns {boolean} whether it is Ctrl+C
+ */
+export function isInterruptKey(event) {
+  return event.ctrlKey === true && !event.metaKey && !event.altKey && !event.shiftKey && event.key?.toLowerCase() === 'c';
+}

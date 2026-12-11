@@ -1279,10 +1279,29 @@ place until E6 gives the seed.
       late.
       E3's prompt and the Rust prompt keep the line replay until they are
       retired.
-- [ ] **Interrupts and traps,** as docs/runtime.md's Conditions says: Ctrl+C
+- [x] **Interrupts and traps,** as docs/runtime.md's Conditions says: Ctrl+C
       enters the break loop with `continue` and `abort`, as Common Lisp's
       interactive interrupt does, and a trap resets the runtime and keeps the
       session.
+      **Done**, but for the break loop itself (below):
+      - **Polling.** Every procedure entry counts down a fuel global, and
+        every 100,000 entries asks the host, in ABI 17's `interrupted`
+        (24), whether Ctrl+C was pressed. The Rust kernel is rebuilt for
+        ABI 17.
+      - **Ctrl+C.** On the page, Ctrl+C sets a flag the worker reads.
+        `%interrupt` enters the top level where the computation stands,
+        with a `continue` restart, and reports `error: interrupted`, as
+        cog-lisp does. No handler sees it, and after thunks run. Until the
+        break loop, the top level returns to the prompt, so `continue` is
+        offered but not yet chosen.
+      - **Traps.** The worker reports a trap through the runtime's new
+        `reset` export: `error: stack overflow`, or the engine's words.
+        Parameters, handlers, restarts and the output port are put back,
+        and the session goes on.
+      Paces in `tools/paces-cog-kernel.mjs` interrupt a loop inside a
+      `guard`, `parameterize` and `dynamic-wind`, and overflow the stack
+      inside a `parameterize` and `with-output-to-string`. Both also ran in
+      headless Edge.
 - [x] `/etc/init.lisp` and `/bin` are compiled at boot.
       **Done:** the compiled REPL loads `/etc/init.lisp` before its first
       prompt, as E3's prompt does: the kernel hands the runtime the path in
@@ -1341,7 +1360,10 @@ place until E6 gives the seed.
       `/dev/console` is writing a file.
 - [ ] The break loop, as Common Lisp's debugger: a REPL nested in the failed
       computation, at a level shown in its prompt, offering the restarts by
-      number and name; `abort` returns to the level above.
+      number and name; `abort` returns to the level above. It takes over
+      `%repl-failed` in `lib/compiler/runtime.lisp`, where an unhandled
+      error arrives, and `%break`, where Ctrl+C does, so an interrupt's
+      `continue` resumes the loop.
 - [ ] `compile` writes a module the runtime links, and `run` links and runs it.
 - [ ] The E3 transcripts produce the same rows. Then the Rust prompt is retired.
 
