@@ -82,13 +82,11 @@ await check('page / the console declares the manifest and a theme color', async 
   assert.match(html, /<meta name="apple-mobile-web-app-capable" content="yes" \/>/, 'iOS opens it standalone');
 });
 
-await check('page / the console boots the compiled kernel', async () => {
+await check('page / the console boots the compiled REPL', async () => {
   const script = await read('public/app.js');
   assert.match(script, /from '\.\/src\/os\/console\.js'/, 'the page imports the console');
   assert.doesNotMatch(script, /core\/repl\.js/, 'and not the JavaScript reference');
-  assert.match(script, /from '\.\/src\/os\/wasm\.js'/, 'it loads a compiled module');
-  assert.match(script, /fetch\('assets\/wasm\/wdos-kernel\.wasm'\)/, 'the kernel the build committed');
-  assert.match(script, /entry: 'lisp'/, 'and boots straight into the prompt');
+  assert.doesNotMatch(script, /wdos-kernel\.wasm|src\/os\/wasm\.js|src\/os\/image\.js|'rust'/, 'and not the Rust prompt E9 retired');
   assert.match(script, /createConsole\(\{/, 'into the console');
   assert.match(script, /createRoot\(/, 'the page builds its own root filesystem');
   assert.doesNotMatch(script, /installPrograms/, 'and lets the root seed itself');
@@ -97,18 +95,18 @@ await check('page / the console boots the compiled kernel', async () => {
   assert.match(script, /onResize\(title\)/, 'and the tab title follows the grid');
 });
 
-await check("page / the console boots the compiled REPL, isolated; ?kernel=cog E3's prompt with its lib/ files, ?kernel=rust the old prompt", async () => {
+await check("page / the console boots the compiled REPL, isolated; ?kernel=cog E3's prompt with its lib/ files", async () => {
   const script = await read('public/app.js');
   assert.match(script, /from '\.\/src\/cog\/kernel\.js'/, 'the page imports the cog kernel');
-  assert.match(script, /const rust = choice === 'rust'/, 'the query chooses the old compiled prompt');
-  assert.match(script, /choice === 'cog'\s*\? await loadCogKernel\(\)\s*: await loadCompiledKernel\(\)/, "or E3's prompt, and the compiled REPL is the default");
-  assert.match(script, /if \(asked !== 'cog' && asked !== 'rust'\) \{\s*await isolate\(\)/, 'which waits for isolation before it boots');
+  assert.match(script, /const compiled = choice !== 'cog'/, "the query chooses E3's prompt");
+  assert.match(script, /compiled \? await loadCompiledKernel\(\) : await loadCogKernel\(\)/, 'and the compiled REPL is the default');
+  assert.match(script, /if \(compiled\) \{\s*await isolate\(\)/, 'which waits for isolation before it boots');
   assert.match(script, /sessionStorage\.setItem\(RELOADED_FOR_ISOLATION/, 'reloading once per tab at most');
   assert.match(script, /if \(!canRunInWorker\(\)\) \{\s*throw new StartupError/, 'and says so where it cannot be isolated');
   assert.match(script, /kernel: createReplWorkerKernel\(/, 'and runs the machine in a worker, the one way it runs');
   assert.doesNotMatch(script, /createReplKernel/, 'with no page-thread machine beside it');
   assert.match(script, /'assets\/wasm\/wdos-runtime\.wasm', 'assets\/wasm\/wdos-compiler\.wasm'/, 'which boots the committed runtime and compiler');
-  assert.match(script, /seed: !rust/, 'whose tree is not seeded with the cog-lisp /etc and /bin');
+  assert.doesNotMatch(script, /seed:/, 'on a tree seeded with the cog-lisp /etc and /bin');
   assert.match(script, /COG_LIBRARY\.map/, 'and its lib/ files are fetched before it boots');
   const site = await read('tools/build-site.mjs');
   assert.match(site, /cp\(join\(root, 'lib'\)/, 'the site ships lib/');

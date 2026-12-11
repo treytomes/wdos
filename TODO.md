@@ -1449,8 +1449,13 @@ place until E6 gives the seed.
 
 ### E9. Retire what E replaced
 
-- [ ] `?kernel=rust` leaves the page, once E8's images are in the compiled
-      REPL, and with it the page's code that loads the Rust prompt.
+- [x] `?kernel=rust` leaves the page, once E8's images are in the compiled
+      REPL, and with it the page's code that loads the Rust prompt. The
+      buttons only type Lisp now, and the shell no longer precaches
+      `wdos-kernel.wasm`, `src/os/wasm.js`, `src/os/image.js` or the parts
+      of `src/lisp/` only the Rust prompt reached. `src/os/host.js` still
+      reaches `src/lisp/compile.js` for its `_compile` call, until the third
+      item.
 - [ ] `kernel/src/eval.rs`, `reader.rs` and `library.rs`, and the parity paces
       that drive them. The Rust shell's other words move to the Lisp REPL or
       go.

@@ -566,12 +566,11 @@ compiled REPL"), its machine in a worker; a page that cannot be
 cross-origin isolated, as the worker needs, says so instead. `?kernel=cog`
 boots this prompt instead: `src/cog/kernel.js`, which runs the cog-lisp
 evaluator in `src/cog/`
-(TODO.md, Track E3), the reference the compiled one is checked against.
-`?kernel=rust` boots the older compiled prompt, on an unseeded tree. That is where `save` and
-`restore` still live until Track E8 brings images to cog-lisp; it leaves in E9.
-cog-lisp's `compile-file` and `load` take the place of its `compile` and `run`. When E is
-done, cog-lisp's is the only Lisp. The cog-lisp prompt is a kernel image like
-any other. It prints with `write_cells`,
+(TODO.md, Track E3), the reference the compiled one is checked against. It has
+no images, so the page drops the save and restore controls for it. The older
+Rust prompt, which `?kernel=rust` booted, left the page in E9: images, and
+`compile-file` and `load`, are the compiled REPL's now. The cog-lisp prompt is
+a kernel image like any other. It prints with `write_cells`,
 reads with `read_line` at the console's caret, and reaches the files through the
 numbered file calls, so the same console, filesystem and frame loop carry it.
 Before it boots, the page fetches the language's own files from `lib/` (the

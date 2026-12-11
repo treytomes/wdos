@@ -20,20 +20,12 @@
  * `?kernel=cog` boots E3's prompt instead, `src/cog/kernel.js`: the reference
  * evaluator in JavaScript. The page fetches the language's own `lib/` files
  * first, because that prompt reads them synchronously; the offline shell
- * precaches them with the modules.
- *
- * `?kernel=rust` boots the compiled prompt from before, `assets/wasm/wdos-kernel.wasm`,
- * which speaks the older dialect and still has `save` and `restore`, until Track
- * E8 brings images to cog-lisp; it leaves in E9. Its `compile` and `run` are
- * cog-lisp's `compile-file` and `load`. Its tree is not seeded,
- * because the seeded `/etc` and `/bin` are cog-lisp: it boots on the standard
- * library it carries.
+ * precaches them with the modules. It has no images, so the page drops the
+ * controls that save and restore them.
  */
 
-import { loadWasmKernel } from './src/os/wasm.js';
 import { COG_LIBRARY, createCogKernel } from './src/cog/kernel.js';
 import { canRunInWorker, createReplWorkerKernel } from './src/wasm/repl-worker-kernel.js';
-import { restoreImage, saveImage } from './src/os/image.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
 import { openHome, writeNote } from './src/os/home.js';
@@ -115,20 +107,6 @@ async function isolate() {
 }
 
 /**
- * Fetch the committed kernel module and hand it back with its memory.
- *
- * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: import('./src/os/memory.js').Memory }>} the kernel and its memory
- * @throws {Error} when the module cannot be fetched
- */
-async function loadKernel() {
-  const response = await fetch('assets/wasm/wdos-kernel.wasm');
-  if (!response.ok) {
-    throw new Error(`the kernel did not load: ${response.status} ${response.statusText}`);
-  }
-  return loadWasmKernel(await response.arrayBuffer(), { entry: 'lisp' });
-}
-
-/**
  * The compiled cog-lisp REPL: the committed runtime, and the compiler that
  * joins its session to compile each line. Its machine runs in a worker, which
  * needs the page cross-origin isolated (`isolate`), so a file the browser's
@@ -182,8 +160,9 @@ async function loadCogKernel() {
 async function main() {
   registerOfflineShell();
   // The compiled REPL, the default, wants its machine in a worker.
-  const asked = new URLSearchParams(window.location.search).get('kernel');
-  if (asked !== 'cog' && asked !== 'rust') {
+  const choice = new URLSearchParams(window.location.search).get('kernel');
+  const compiled = choice !== 'cog';
+  if (compiled) {
     await isolate();
     if (!canRunInWorker()) {
       throw new StartupError(
@@ -209,11 +188,8 @@ async function main() {
    * tree seeds itself. `/home` is the browser's own store when it has one, and a
    * memory tree when it does not.
    */
-  const choice = new URLSearchParams(window.location.search).get('kernel');
-  const rust = choice === 'rust';
   const files = createRoot({
     sink: (bytes) => wdos.machine.host.printCells(bytes),
-    seed: !rust,
     home: home.provider,
     // The desktop shell can reach the computer's own disk through its Rust
     // commands, scoped to the root the app was given, and its network through
@@ -279,11 +255,7 @@ async function main() {
     true,
   );
 
-  const kernel = rust
-    ? await loadKernel()
-    : choice === 'cog'
-      ? await loadCogKernel()
-      : await loadCompiledKernel();
+  const kernel = compiled ? await loadCompiledKernel() : await loadCogKernel();
   const wdos = createConsole({
     text,
     memory: kernel.memory,
@@ -294,13 +266,10 @@ async function main() {
   // The control beside the console: one button writes the session to a file the
   // person keeps and to `/home/session.img`, where the browser's store keeps it; a
   // list offers the images `/home` already holds; and the last button takes a file
-  // from the disk. None of them takes a path to type. With the compiled REPL they
-  // type for the person, at an empty prompt, what the person would type:
-  // `(save "/home/session.img")` or `(restore "…")`, so the console shows the Lisp
-  // that ran and says what happened in the REPL's own words. With the Rust prompt
-  // a restore goes through the kernel, which starts the session over and puts the
-  // image's scripts back the same way `restore <path>` does.
-  const compiled = !rust && choice !== 'cog';
+  // from the disk. None of them takes a path to type. They type for the person,
+  // at an empty prompt, what the person would type: `(save "/home/session.img")`
+  // or `(restore "…")`, so the console shows the Lisp that ran and says what
+  // happened in the REPL's own words.
   const saveButton = document.getElementById('session-save');
   const restoreButton = document.getElementById('session-restore');
   const restoreFile = /** @type {HTMLInputElement | null} */ (
@@ -309,9 +278,9 @@ async function main() {
   const imageList = /** @type {HTMLSelectElement | null} */ (
     document.getElementById('session-images')
   );
-  // A kernel with no images, E3's prompt, has no controls.
-  if (!kernel.kernel.image && !compiled) {
-    for (const control of [saveButton, restoreButton, imageList]) control?.remove();
+  // E3's prompt has no images, so it has no controls.
+  if (!compiled) {
+    for (const control of [saveButton, restoreButton, imageList, restoreFile]) control?.remove();
   }
 
   /**
@@ -446,44 +415,13 @@ async function main() {
   };
 
   saveButton?.addEventListener('click', async () => {
-    if (compiled) {
-      try {
-        // The REPL writes /home/session.img and says so; the download is read
-        // back from there, once the save has ended at the top level.
-        if (!(await typeLine('(save "/home/session.img")'))) return;
-        download(await readTreeFile('/home/session.img'));
-        await listImages();
-      } catch (error) {
-        await sayFailure('save', error);
-      }
-      return;
-    }
     try {
-      // The image's own file is left out of its file section: an image that
-      // carried the last image would grow with every save. A session that wrote
-      // more than the section holds still saves, and the line says what it left.
-      const report = { dropped: 0 };
-      const bytes = await saveImage(wdos.machine, '/home/session.img', report);
-
-      // The download is the copy a person carries away; `/home/session.img` is the
-      // copy the machine keeps, in the store the browser gives back next time.
-      download(bytes);
-
-      const fd = await files.open('/home/session.img', OPEN.write | OPEN.create | OPEN.truncate);
-      let kept = 0;
-      if (typeof fd === 'number' && fd >= 0) {
-        kept = await files.write(fd, bytes);
-        await files.close(fd);
-        if (typeof kept !== 'number') kept = 0;
-      }
-
-      const stored = kept === bytes.length;
-      const left = report.dropped;
-      const missing = left === 0 ? '' : ` (${String(left)} ${left === 1 ? 'file' : 'files'} not carried)`;
-      await say(
-        `saved session.img: ${String(bytes.length)} bytes${stored ? ' and /home/session.img' : ''}${missing}`,
-      );
-      if (!stored) await say(`error: cannot write /home/session.img`);
+      // The REPL writes /home/session.img and says so: that is the copy the
+      // browser's store gives back next time. The download, the copy a person
+      // carries away, is read back from there once the save has ended at the
+      // top level.
+      if (!(await typeLine('(save "/home/session.img")'))) return;
+      download(await readTreeFile('/home/session.img'));
       await listImages();
     } catch (error) {
       await sayFailure('save', error);
@@ -495,11 +433,7 @@ async function main() {
     if (path === '') return;
     imageList.value = '';
     try {
-      if (compiled) {
-        await typeLine(`(restore ${lispString(path)})`);
-        return;
-      }
-      await restoreImage(wdos.machine, await readTreeFile(path));
+      await typeLine(`(restore ${lispString(path)})`);
     } catch (error) {
       await sayFailure('restore', error);
     }
@@ -521,17 +455,13 @@ async function main() {
     if (file === undefined) return;
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      if (compiled) {
-        // The REPL restores from the tree, so the file goes there first.
-        const fd = await files.open('/tmp/restore.img', OPEN.write | OPEN.create | OPEN.truncate);
-        if (typeof fd !== 'number' || fd < 0) throw new Error(`/tmp/restore.img: ${String(fd)}`);
-        const wrote = await files.write(fd, bytes);
-        await files.close(fd);
-        if (wrote !== bytes.length) throw new Error(`/tmp/restore.img: ${String(wrote)}`);
-        await typeLine('(restore "/tmp/restore.img")');
-        return;
-      }
-      await restoreImage(wdos.machine, bytes);
+      // The REPL restores from the tree, so the file goes there first.
+      const fd = await files.open('/tmp/restore.img', OPEN.write | OPEN.create | OPEN.truncate);
+      if (typeof fd !== 'number' || fd < 0) throw new Error(`/tmp/restore.img: ${String(fd)}`);
+      const wrote = await files.write(fd, bytes);
+      await files.close(fd);
+      if (wrote !== bytes.length) throw new Error(`/tmp/restore.img: ${String(wrote)}`);
+      await typeLine('(restore "/tmp/restore.img")');
     } catch (error) {
       await sayFailure('restore', error);
     }

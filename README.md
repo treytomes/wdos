@@ -88,8 +88,7 @@ and asks for the next line. `(+ 1 2)` → `3`; `(define (square n) (* n n))` the
 The REPL is cog-lisp compiled to WebAssembly, its machine in a worker, so a
 line can wait on a `/home` file; a first visit reloads once to become
 cross-origin isolated, which the worker needs. `?kernel=cog` boots the
-JavaScript evaluator it is checked against, and `?kernel=rust` the older Rust
-kernel, which still builds and is what the parity paces drive.
+JavaScript evaluator it is checked against.
 <https://treytomes.github.io/wdos/demo.html> shows each display type on its own,
 and all of them together, with a toolbar (or keys 1-6), and links back to the
 console.
