@@ -66,3 +66,10 @@
 (hash-table-clear! t)
 (write (list (hash-table-count t) (hash-table-count c)))
 (hash-table-walk c (lambda (k v) (write (list k v))))
+
+;;; keys holding numbers past 2^26 hash, in pairs and vectors too
+(define h (make-hash-table))
+(hash-table-set! h (list 67108864 (vector 1073741823 -1073741824)) 'big)
+(hash-table-set! h 1073741823 'top)
+(write (list (hash-table-ref/default h (list 67108864 (vector 1073741823 -1073741824)) #f)
+             (hash-table-ref/default h 1073741823 #f)))

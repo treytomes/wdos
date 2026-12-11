@@ -1317,6 +1317,19 @@
 
 (define (symbol->string s) (%symbol->string (%symbol "symbol->string" s)))
 
+(define %gensym-count 0)
+
+(define (gensym . prefix)
+  ;; A symbol no other is eq? to, as the reference evaluator's: the prefix,
+  ;; g unless given, then a count.
+  (%optional "gensym" prefix 0 1)
+  (set! %gensym-count (%fx+ %gensym-count 1))
+  (%make-symbol
+   (string-append (cond ((not (%pair? prefix)) "g")
+                        ((%string? (%car prefix)) (%car prefix))
+                        (else (%display-string (%car prefix))))
+                  (number->string %gensym-count))))
+
 ;; Symbols are interned: the module's own, in the table the compiler makes
 ;; (%symbol-table), and then those made since, here.
 (define %made-symbols '())
@@ -2254,7 +2267,9 @@
 
 (define (%hash x equal? depth)
   ;; A non-negative fixnum, the same for keys the table's equality holds for.
-  (cond ((%fixnum? x) (if (%fx< x 0) (%fx- 0 (%fx+ x 1)) x))
+  ;; Every hash is below 16777213, so a pair's or a vector's sum of them,
+  ;; scaled, stays a fixnum.
+  (cond ((%fixnum? x) (%fx-remainder (if (%fx< x 0) (%fx- 0 (%fx+ x 1)) x) 16777213))
         ((%bignum? x)
          (let ((limbs (%bignum-limbs x)))
            (let loop ((i 0) (h (%fx+ 8 (%bignum-sign x))))
@@ -2497,15 +2512,43 @@
   ;; whose message names none.
   (let* ((path (%resolve-path name)) (fd (%open-file path)))
     (if (%fx< fd 0) (%file-failed who (if who fd -2) name))
-    (let loop ((chunks '()))
-      (let ((count (%syscall 10 fd %read-at %read-room 0)))
-        (cond ((%fx< count 0)
-               (%syscall 9 fd 0 0 0)
-               (%file-failed who (if who count -2) name))
-              ((%eq? count 0)
-               (%syscall 9 fd 0 0 0)
-               (apply string-append (%reverse! chunks)))
-              (else (loop (%cons (%memory-string %read-at count) chunks))))))))
+    ;; The bytes go one after another from %read-at, the memory grown for
+    ;; them, and are decoded once they are all there, so no character is cut
+    ;; between two reads.
+    (let loop ((total 0))
+      (let ((at (%fx+ %read-at total)))
+        (%memory-room (%fx+ at %read-room))
+        (let ((count (%syscall 10 fd at %read-room 0)))
+          (cond ((%fx< count 0)
+                 (%syscall 9 fd 0 0 0)
+                 (%file-failed who (if who count -2) name))
+                ((%eq? count 0)
+                 (%syscall 9 fd 0 0 0)
+                 (%memory-utf8 %read-at total))
+                (else (loop (%fx+ total count)))))))))
+
+(define (%memory-room end)
+  ;; Grow the memory to hold at least end bytes.
+  (let ((have (%fx* (%memory-pages) 65536)))
+    (if (%fx< have end) (%memory-grow (%fx+ 1 (%fx-quotient (%fx- end have) 65536))))))
+
+(define (%memory-utf8 address length)
+  ;; The bytes at address as UTF-8 text, as files are, Common Lisp's usual
+  ;; external format. A byte that starts no well-formed character is a
+  ;; character of its own, so a Latin-1 file the machine wrote reads back.
+  (let ((end (%fx+ address length)))
+    (let loop ((at address) (codes '()))
+      (if (%fx< at end)
+          (let* ((b (%load-byte at))
+                 (n (cond ((%fx< b 128) 0) ((%fx< b 192) -1) ((%fx< b 224) 1) ((%fx< b 240) 2) ((%fx< b 248) 3) (else -1))))
+            (if (if (%fx< 0 n) (%fx< (%fx+ at n) end) #f)
+                (let tail ((i 1) (code (%fx- b (cond ((%eq? n 1) 192) ((%eq? n 2) 224) (else 240)))))
+                  (cond ((%fx< n i) (loop (%fx+ at (%fx+ n 1)) (%cons code codes)))
+                        ((let ((c (%load-byte (%fx+ at i)))) (if (%fx<= 128 c) (%fx< c 192) #f))
+                         (tail (%fx+ i 1) (%fx+ (%fx* code 64) (%fx- (%load-byte (%fx+ at i)) 128))))
+                        (else (loop (%fx+ at 1) (%cons b codes)))))
+                (loop (%fx+ at 1) (%cons b codes))))
+          (%codes->string codes)))))
 
 (define (file-exists? path)
   (let ((fd (%open-file (%resolve-path (%string "file-exists?" path)))))
@@ -2543,11 +2586,81 @@
     full))
 
 (define (%eval-top form)
-  (if %repl-active?
-      (%link-line (with-output-to-string (lambda () (write form))))
-      (%raise-error 'LispCompileError
-                    (string-append "load: evaluating " (%show form) " needs the compiler in the runtime")
-                    '())))
+  (cond (%eval-compiler (eval form))
+        (%repl-active? (%link-line (with-output-to-string (lambda () (write form)))))
+        (else (%no-compiler "load"))))
+
+;;; ------------------------------------------------------------------- eval
+;;;
+;;; eval compiles the datum as a line of the session and links it, as a line
+;;; the REPL reads is. The compiler is lib/compiler/ itself, compiled and
+;;; linked into the session, which hands the runtime its procedure through
+;;; %install-eval!. The line's module goes to the host in syscall 17, the
+;;; machine's run_module, which instantiates it against the runtime's exports
+;;; and runs it; its value comes back through %line-value.
+
+(define %eval-compiler #f)
+(define %module-at 65536)     ; where a module's bytes are staged
+
+(define (%install-eval! compile)
+  (set! %eval-compiler compile)
+  (if #f #f))
+
+(define (%no-compiler who)
+  (%raise-error 'LispCompileError (string-append who ": the compiler is not in the runtime") '()))
+
+(define (eval form . environment)
+  (%optional "eval" environment 1 2)
+  (if (not %eval-compiler) (%no-compiler "eval"))
+  (let ((saved %line-value))
+    (set! %line-value (if #f #f))
+    (%link-module (%eval-compiler form))
+    (let ((value %line-value))
+      (set! %line-value saved)
+      value)))
+
+(define (%link-module bytes)
+  (let* ((bytes (if (%vector? bytes) bytes (list->vector bytes)))
+         (n (%vector-length bytes))
+         (end (%fx+ %module-at n))
+         (have (%fx* (%memory-pages) 65536)))
+    (if (%fx< have end) (%memory-grow (%fx+ 1 (%fx-quotient (%fx- end have) 65536))))
+    (let loop ((i 0))
+      (if (%fx< i n)
+          (begin (%store-byte (%fx+ %module-at i) (%vector-ref bytes i)) (loop (%fx+ i 1)))))
+    (let ((status (%syscall 17 %module-at n 0 0)))
+      (if (not (%eq? status 0))
+          (%fail (string-append "the host could not link the module: status " (number->string status)))))))
+
+;;; -------------------------------------------------------- a session's cells
+;;;
+;;; A line links to the session's cells by name: its prologue asks
+;;; %session-cell for each, with the name as a string. The runtime's own cells
+;;; are in the table its start filled, %session-cell's first; the cells lines
+;;; make are kept here beside them. A public name the runtime defines is a new
+;;; cell set from the runtime's own value the first time a line names it, so
+;;; a line that redefines car changes its own, as a whole program's does.
+
+(define %cells #f)   ; name -> cell, every cell of the session, once a line links
+
+(define (%session-cell name)
+  (if (not %cells) (%index-cells!))
+  (let ((cell (hash-table-ref/default %cells name #f)))
+    (if cell
+        cell
+        (let* ((private (hash-table-ref/default %cells (string-append "%runtime." name) #f))
+               (cell (%make-cell (if private (%cell-value private) (%unbound)) (string->symbol name))))
+          (hash-table-set! %cells name cell)
+          cell))))
+
+(define (%index-cells!)
+  (set! %cells (make-hash-table equal?))
+  (let ((n (%table-size)))
+    (let loop ((i 0))
+      (if (%fx< i n)
+          (let ((cell (%table-cell i)))
+            (hash-table-set! %cells (%symbol->string (%cell-name cell)) cell)
+            (loop (%fx+ i 1)))))))
 
 ;;; ---------------------------------------------------------------- the REPL
 ;;;
@@ -2640,9 +2753,14 @@
   (invoke-restart %repl-abort))
 
 (define (%link-line text)
-  ;; Syscall 2, link: the host compiles the staged text as a line module,
-  ;; links it and runs it. It answers 0, or a negative status when it could
-  ;; not.
+  ;; With the compiler in the session, the datum is eval's. Without, syscall
+  ;; 2, link: the host compiles the staged text as a line module, links it
+  ;; and runs it. It answers 0, or a negative status when it could not.
+  (if %eval-compiler
+      (set! %line-value (eval (read (open-input-string text))))
+      (%link-by-host text)))
+
+(define (%link-by-host text)
   (let ((status (%syscall 2 %line-at (%stage-utf8 text %line-at) 0 0)))
     (if (not (%eq? status 0))
         (%fail (string-append "the host could not link the line: status " (number->string status))))))

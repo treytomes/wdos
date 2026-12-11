@@ -174,8 +174,8 @@
   (set! %functions (cons (list index type locals (%flatten code)) %functions)))
 
 ;; cog-lisp's map takes one list, so two lists are walked here.
-(define (%map2 f a b)
-  (if (pair? a) (cons (f (car a) (car b)) (%map2 f (cdr a) (cdr b))) '()))
+(define (%map-two f a b)
+  (if (pair? a) (cons (f (car a) (car b)) (%map-two f (cdr a) (cdr b))) '()))
 
 (define (%lookup-global key alist)
   (let ((entry (assq key alist))) (and entry (cdr entry))))
@@ -214,20 +214,16 @@
         (else (%module-cell s))))
 
 (define (%line-cell s)
-  ;; A line's global for s's cell: the session's, from the table, or a new
-  ;; one, put in the table at the end.
-  (let ((index (%lookup-global s %session-cells)))
-    (if index
-        (%add-global '(ref 6) #f (list (list 'i32.const index) '(table.get 0) '(ref.cast 6)))
-        (let ((name (%symbol-global s)) (index %session-size))
-          (set! %session-size (+ index 1))
-          (set! %session-cells (cons (cons s index) %session-cells))
-          (set! %new-cells (+ %new-cells 1))
-          (%add-global '(ref 6) #f
-                       (list (list 'i32.const index)
-                             (list 'global.get %g-unbound) (list 'global.get name) '(struct.new 6)
-                             '(table.set 0)
-                             (list 'i32.const index) '(table.get 0) '(ref.cast 6)))))))
+  ;; A line's global for s's cell, which the runtime's %session-cell finds
+  ;; by name when the line links: the session's cell of that name, or a new
+  ;; one. So a line's bytes depend on its text alone, and any compiler, the
+  ;; host's or one running in the session, can link lines into it. The cell
+  ;; of %session-cell itself is the table's first.
+  (if (eq? s (%private-name '%session-cell))
+      (%add-global '(ref 6) #f (list '(i32.const 0) '(table.get 0) '(ref.cast 6)))
+      (%add-global '(ref 6) #f
+                   (list (%call-runtime '%session-cell (list (%string-expr (symbol->string s) #t)))
+                         '(ref.cast 6)))))
 
 (define (%module-cell s)
   (let* ((name (%symbol-global s))
@@ -447,7 +443,7 @@
                  ((and (pair? head) (%keyword? (car head) 'lambda) (pair? (cdr head))
                        (list? (cadr head)) (= (length (cadr head)) (length (cdr x))))
                   ;; ((lambda (a b) body) x y) is a let: no closure is made.
-                  (%expand (cons (%k 'let) (cons (%map2 list (cadr head) (cdr x)) (cddr head)))))
+                  (%expand (cons (%k 'let) (cons (%map-two list (cadr head) (cdr x)) (cddr head)))))
                  (else (cons '%call (map %expand x))))))
         ((null? x) '(%const ()))   ; () evaluates to itself, as in cog-lisp
         (else (list '%const (%strip x)))))
@@ -586,8 +582,9 @@
   ;; runtime's own.
   (let ((copies (let loop ((names %program-globals) (out '()))
                   (cond ((null? names) out)
-                        ;; In a session, only where no line has made the cell yet.
-                        ((and (memq (car names) %runtime-defined) (not (assq (car names) %session-cells)))
+                        ;; In a session, %session-cell copies it, when the
+                        ;; line first names it.
+                        ((and (memq (car names) %runtime-defined) (not (eq? %mode 'line)))
                          (loop (cdr names)
                                (cons (list '%define (car names) (list '%ref (%private-name (car names)))) out)))
                         (else (loop (cdr names) out))))))
@@ -604,7 +601,9 @@
   ;; procedure the program defines at its top level is defined there too, for
   ;; expanders to call: unless that Lisp has the name already, which the
   ;; compiler then leaves alone. Only procedures: defining one runs nothing.
-  (if (and (%form-is? source '%named-lambda)
+  ;; Not when this compiler runs in the session it compiles for: linking the
+  ;; line defines the procedure there.
+  (if (and (not %live?) (%form-is? source '%named-lambda)
            (or (memq name %host-defined) (not (%host-bound? name))))
       (begin
         (eval (%strip (list 'define name (cons 'lambda (cddr source)))))
@@ -654,7 +653,7 @@
                              (%expand (%named (car b) (if (pair? (cdr b)) (cadr b) (%unspecified-source)))))
                            bindings))
                (vars (%bind-vars (map car bindings))))
-          (list '%let (%map2 list (%var-symbols vars) inits)
+          (list '%let (%map-two list (%var-symbols vars) inits)
                 (%with-env (append vars %env) (lambda () (%body (cddr x)))))))))
 
 (%special 'let*
@@ -671,7 +670,7 @@
         (list '%let
               (map (lambda (s) (list s '(%unspecified))) (%var-symbols vars))
               (cons '%begin
-                    (append (%map2 (lambda (s b) (list '%set! s (%expand (%named (car b) (cadr b)))))
+                    (append (%map-two (lambda (s b) (list '%set! s (%expand (%named (car b) (cadr b)))))
                                    (%var-symbols vars) bindings)
                             (list (%body (cddr x))))))))))
 
@@ -810,7 +809,7 @@
   ;; a file that is not there, which fails then in the reference evaluator's
   ;; words, and every load at the prompt, which reads the machine's files.
   (lambda (x)
-    (if (and (eq? %mode 'whole) (null? %env) (pair? (cdr x)) (string? (cadr x)) (null? (cddr x))
+    (if (and (not %repl-line?) (null? %env) (pair? (cdr x)) (string? (cadr x)) (null? (cddr x))
              (file-exists? (%path-join %source-dir (cadr x))))
         (let* ((path (%path-join %source-dir (cadr x)))
                (forms (call-with-input-file path %read-all))
@@ -899,7 +898,7 @@
   ;; letrec-syntax's macros are defined where they see one another.
   (let* ((macros (map (lambda (b) (cons (car b) (%macro-make 'syntax-rules #f))) (cadr x)))
          (env (append macros %env)))
-    (%map2 (lambda (m b)
+    (%map-two (lambda (m b)
              (let ((spec (cadr b)))
                (if (not (and (pair? spec) (%keyword? (car spec) 'syntax-rules)))
                    (error "compile: let-syntax: only syntax-rules transformers are compiled:"
@@ -1037,7 +1036,7 @@
        (let* ((bindings (cadr x))
               (inits (map (lambda (b) (r (cadr b))) bindings))
               (vars (map (lambda (b) (%make-var (car b) L)) bindings))
-              (inner (append (%map2 cons (map car bindings) vars) scope)))
+              (inner (append (%map-two cons (map car bindings) vars) scope)))
          (list 'let vars inits (%resolve (caddr x) inner L))))
       ((%lambda)
        (let* ((fixed (cadr x))
@@ -1045,7 +1044,7 @@
               (M (%make-lambda (list-ref x 4) L))
               (fixed-vars (map (lambda (s) (%make-var s M)) fixed))
               (rest-var (and rest (%make-var rest M)))
-              (inner (append (%map2 cons fixed fixed-vars)
+              (inner (append (%map-two cons fixed fixed-vars)
                              (if rest (list (cons rest rest-var)) '())
                              scope)))
          (vector-set! M 1 fixed-vars)
@@ -1159,7 +1158,7 @@
      (let ((entry (assq (cadr x) %intrinsics)))
        ((caddr entry) (map (lambda (a) (%gen a fn #f)) (cddr x)) fn tail?)))
     ((let)
-     (list (%map2 (lambda (v init)
+     (list (%map-two (lambda (v init)
                   (let ((l (%new-local fn 'eqref)) (code (%gen init fn #f)))
                     (%var-local! v l)
                     (list code (if (%var-boxed? v) '(struct.new 5) '()) (list 'local.set l))))
@@ -1350,13 +1349,13 @@
 ;; code past 255, of wide characters (type 8). The intrinsics work on either;
 ;; the runtime widens a string before it stores a wide character in it.
 (define (%string-chars code) (list code '(ref.cast 9) '(struct.get 9 0)))
-(define (%char-code code) (list code '(ref.cast 11) '(struct.get 11 0)))
+(define (%gen-char-code code) (list code '(ref.cast 11) '(struct.get 11 0)))
 
 (%intrinsic '%make-string 2
   ;; Bytes, or wide characters when the fill needs them.
   (lambda (a fn tail?)
     (let ((c (%new-local fn 'i32)) (n (%new-local fn 'i32)))
-      (list (%char-code (cadr a)) (list 'local.set c) (%fx (car a)) (list 'local.set n)
+      (list (%gen-char-code (cadr a)) (list 'local.set c) (%fx (car a)) (list 'local.set n)
             (list 'local.get c) '(i32.const 255) '(i32.gt_u)
             '(if arrayref)
             (list 'local.get c) (list 'local.get n) '(array.new 8)
@@ -1384,7 +1383,7 @@
   (lambda (a fn tail?)
     (let ((chars (%new-local fn 'arrayref)) (i (%new-local fn 'i32)) (c (%new-local fn 'i32)))
       (list (%string-chars (car a)) (list 'local.set chars) (%fx (cadr a)) (list 'local.set i)
-            (%char-code (caddr a)) (list 'local.set c)
+            (%gen-char-code (caddr a)) (list 'local.set c)
             (list 'local.get chars) '(ref.test 7)
             '(if)
             (list 'local.get chars) '(ref.cast 7) (list 'local.get i) (list 'local.get c) '(array.set 7)
@@ -1408,7 +1407,7 @@
             '(end) '(end)
             (list 'local.get s) '(ref.cast 9) (list 'local.get wide) '(struct.set 9 0)
             %unspecified-code))))
-(%intrinsic '%char->integer 1 (lambda (a fn tail?) (list (%char-code (car a)) '(ref.i31))))
+(%intrinsic '%char->integer 1 (lambda (a fn tail?) (list (%gen-char-code (car a)) '(ref.i31))))
 (%intrinsic '%integer->char 1 (lambda (a fn tail?) (list (%fx (car a)) '(struct.new 11))))
 (%intrinsic '%symbol->string 1
   (lambda (a fn tail?) (list (car a) '(ref.cast 10) '(struct.get 10 0))))
@@ -1419,6 +1418,7 @@
   (lambda (a fn tail?) (list (car a) '(ref.cast 2) '(struct.get 2 1) '(ref.i31))))
 (%intrinsic '%null 0 (lambda (a fn tail?) '((ref.null none))))
 (%intrinsic '%eof 0 (lambda (a fn tail?) (list (list 'global.get %g-eof))))
+(%intrinsic '%unbound 0 (lambda (a fn tail?) (list (list 'global.get %g-unbound))))
 ;; Linear memory, which holds only what is staged for the host, and the host.
 (%intrinsic '%load-byte 1 (lambda (a fn tail?) (list (%fx (car a)) '(i32.load8_u 0 0) '(ref.i31))))
 (%intrinsic '%store-byte 2
@@ -1476,7 +1476,11 @@
   (lambda (a fn tail?) (list (car a) '(ref.cast 0) '(struct.new 14))))
 (%struct-intrinsics 14 '((%values-items 0)))
 
-(%struct-intrinsics 6 '((%cell-name 1)))
+(%struct-intrinsics 6 '((%cell-name 1) (%cell-value 0)))
+(%intrinsic '%make-cell 2 (lambda (a fn tail?) (list (car a) (cadr a) '(struct.new 6))))
+(%intrinsic '%table-size 0 (lambda (a fn tail?) (list '(table.size 0) '(ref.i31))))
+(%intrinsic '%table-cell 1
+  (lambda (a fn tail?) (list (%fx (car a)) '(table.get 0) '(ref.cast 6))))
 (%intrinsic '%cell-set! 2
   (lambda (a fn tail?) (list (car a) '(ref.cast 6) (cadr a) '(struct.set 6 0) %unspecified-code)))
 
@@ -1645,7 +1649,7 @@
           (list (cons 'type %runtime-types)
                 (list 'import (list "env" "syscall" (list 'func 17)))
                 (cons 'func (map cadr functions))
-                (if (eq? %mode 'runtime) (list 'table '(eqref 0)) (list 'table))
+                (list 'table '(eqref 0))
                 (list 'memory '(1))
                 (list 'tag 16 16 16)
                 (cons 'global (reverse %globals))
@@ -1706,12 +1710,9 @@
     (if repl (%add-function repl 30 '((1 eqref)) (%repl-entry-code)))
     (%add-function run 18 (reverse (vector-ref fn 2))
                    (if (eq? %mode 'line)
-                       ;; The table grows by the line's new cells, then the
-                       ;; prologue fills the globals in the order they were made.
-                       (list (if (> %new-cells 0)
-                                 (list '(ref.null eq) (list 'i32.const %new-cells) '(table.grow 0) '(drop))
-                                 '())
-                             (reverse %prologue)
+                       ;; The prologue fills the globals in the order they
+                       ;; were made.
+                       (list (reverse %prologue)
                              (if %repl-line? (list body '(i32.const 0)) code))
                        ;; The symbol table last, when every symbol has its global.
                        (list (map (lambda (entry) (list 'global.get (cdr entry))) (reverse %symbol-globals))
@@ -1740,7 +1741,9 @@
 (define (%place-cells)
   ;; The runtime's start: every cell into the table, in the order they were
   ;; made, which the session remembers for its lines.
-  (let ((cells (reverse %cell-globals)))
+  (let* ((all (reverse %cell-globals))
+         (first (assq (%private-name '%session-cell) all))
+         (cells (if first (cons first (%remove-entry first all)) all)))
     (set! %session-cells '())
     (set! %session-size 0)
     (list '(ref.null eq) (list 'i32.const (length cells)) '(table.grow 0) '(drop)
@@ -1750,6 +1753,9 @@
                    (set! %session-size (+ index 1))
                    (list (list 'i32.const index) (list 'global.get (cdr entry)) '(table.set 0))))
                cells))))
+
+(define (%remove-entry entry l)
+  (cond ((null? l) '()) ((eq? (car l) entry) (cdr l)) (else (cons (car l) (%remove-entry entry (cdr l))))))
 
 (define (compile-runtime runtime-path)
   ;; The runtime alone, as the module a session's lines link against. It
@@ -1771,9 +1777,27 @@
 (define (compile-line source . dir)
   ;; One line of the session compile-runtime started, as a module that links
   ;; against the runtime's and against the lines before it.
+  (%compile-line-forms '((%program)) source dir))
+
+(define (compile-runtime-line source . dir)
+  ;; A line of the runtime's own code, linked into a session as compile-line's
+  ;; are: its names are the runtime's private ones, as runtime.lisp's are. So
+  ;; what it defines is the runtime's, which a line naming it gets a copy of,
+  ;; and what it uses is the runtime's, which no line can change. This is how
+  ;; lib/compiler/ itself joins a session, as Common Lisp keeps its compiler in
+  ;; a package of its own.
+  (%compile-line-forms '() source dir))
+
+(define (%compile-line-forms head source dir)
   (set! %mode 'line)
   (set! %source-dir (if (pair? dir) (car dir) ""))
-  (compile-program (cons '(%program) (%read-all (open-input-string source)))))
+  (let ((forms (%read-all (open-input-string source))))
+    (compile-program
+     (append head
+             (if (string=? %source-dir "")
+                 forms
+                 ;; Its relative paths are relative to its folder while it runs.
+                 (cons (list '%enter-load %source-dir) (append forms (list '(%leave-load)))))))))
 
 (define (compile-files runtime-path source . dir)
   ;; The runtime's forms, then the source text's, as one module. dir is the
@@ -1788,6 +1812,76 @@
                  (if (string=? %source-dir "")
                      (%read-all (open-input-string source))
                      (cons (list '%enter-load %source-dir) (%read-all (open-input-string source))))))))
+
+;;; ------------------------------------------------- eval in a compiled session
+;;;
+;;; When this compiler is itself compiled and linked into a session, the
+;;; runtime's eval compiles a datum with it, as a line of that session, and
+;;; links it. The compiler may be in the middle of compiling something else
+;;; then, for compile-files or for an outer eval, as when a define-macro's
+;;; expander is evaluated. So eval keeps the compiler's state aside and puts it
+;;; back after, as Common Lisp's compile-file binds its special variables, and
+;;; compiles with the live session's macros and libraries.
+
+(define %live? #f)             ; whether compiling for the session this compiler runs in
+(define %live-macros '())      ; that session's macros
+(define %live-libraries '())   ; and its libraries
+
+(define (%compiler-state)
+  (vector %functions %next-function %globals %next-global %symbol-globals %cell-globals
+          %declared %env %in-eval %in-program %program-globals %prologue %new-cells
+          %mode %source-dir %repl-line? %repl-function %session-cells %session-size
+          %macros %libraries %runtime-defined %live?))
+
+(define (%set-compiler-state! v)
+  (set! %functions (vector-ref v 0)) (set! %next-function (vector-ref v 1))
+  (set! %globals (vector-ref v 2)) (set! %next-global (vector-ref v 3))
+  (set! %symbol-globals (vector-ref v 4)) (set! %cell-globals (vector-ref v 5))
+  (set! %declared (vector-ref v 6)) (set! %env (vector-ref v 7))
+  (set! %in-eval (vector-ref v 8)) (set! %in-program (vector-ref v 9))
+  (set! %program-globals (vector-ref v 10)) (set! %prologue (vector-ref v 11))
+  (set! %new-cells (vector-ref v 12)) (set! %mode (vector-ref v 13))
+  (set! %source-dir (vector-ref v 14)) (set! %repl-line? (vector-ref v 15))
+  (set! %repl-function (vector-ref v 16)) (set! %session-cells (vector-ref v 17))
+  (set! %session-size (vector-ref v 18)) (set! %macros (vector-ref v 19))
+  (set! %libraries (vector-ref v 20)) (set! %runtime-defined (vector-ref v 21))
+  (set! %live? (vector-ref v 22)))
+
+(define (%added now before current)
+  ;; The entries now has ahead of before, which it extends, ahead of current.
+  (if (or (eq? now before) (null? now)) current (cons (car now) (%added (cdr now) before current))))
+
+(define (%eval-compiled form . own)
+  ;; The runtime's eval: form as a line of the live session, as module bytes
+  ;; whose run leaves its value in the runtime's %line-value. With own, the
+  ;; line is the runtime's own code, its names the runtime's private ones.
+  (let ((saved (%compiler-state)) (bytes #f))
+    (dynamic-wind
+     (lambda () #f)
+     (lambda ()
+       (let ((macros %live-macros) (libraries %live-libraries))
+         (set! %macros macros)
+         (set! %libraries libraries)
+         (set! %mode 'line)
+         (set! %repl-line? #t)
+         (set! %source-dir "")
+         (set! %live? #t)
+         (set! bytes (compile-program (if (pair? own) (list form) (list '(%program) form))))
+         ;; What this compile added, ahead of what a nested eval added meanwhile.
+         (set! %live-macros (%added %macros macros %live-macros))
+         (set! %live-libraries (%added %libraries libraries %live-libraries))))
+     (lambda () (%set-compiler-state! saved)))
+    bytes))
+
+;; In a compiled session the runtime offers %install-eval!; the reference
+;; evaluator and cog-lisp, which have their own eval, do not.
+(define %in-session? (guard (e (#t #f)) (%install-eval! %eval-compiled) #t))
+
+(define (%eval-own form)
+  ;; A definition of the compiler's own, evaluated where it runs: in a
+  ;; compiled session as the runtime's own code, beside the rest of the
+  ;; compiler's, and elsewhere by the Lisp running it.
+  (if %in-session? (%link-module (%eval-compiled form #t)) (eval form)))
 
 ;;; ------------------------------------------------------------ syntax-rules
 
@@ -1813,7 +1907,7 @@
 (define (%clc-error message) (error message))
 ;; As the reference evaluator's, these take an improper list as empty.
 (define (%clc-map f l) (if (list? l) (map f l) '()))
-(define (%clc-map2 f a b) (if (and (list? a) (list? b)) (%map2 f a b) '()))
+(define (%clc-map2 f a b) (if (and (list? a) (list? b)) (%map-two f a b) '()))
 (define (%cmake-syntax name expander) (%macro-make 'syntax-rules expander))
 (define (%cmake-alias id env) (%alias-make id env))
 ;; A global the program binds and one it does not are told apart only in a
@@ -1843,5 +1937,5 @@
       (if (eof-object? form) (reverse forms) (loop (cons form forms))))))
 
 ;; Read while this file loads, so the name is found beside it.
-(for-each (lambda (form) (eval (%sr-rename form)))
+(for-each (lambda (form) (%eval-own (%sr-rename form)))
           (call-with-input-file "syntax-rules.lisp" %read-all))

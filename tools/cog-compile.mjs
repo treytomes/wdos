@@ -142,11 +142,31 @@ export function compileRuntime(interp) {
  *
  * @param {Interpreter} interp the same interpreter
  * @param {string} source the line
+ * @param {string} [dir] the folder it is in, ending in `/`, for its loads and the paths it reads
  * @returns {Uint8Array<ArrayBuffer>} the line's module
  */
-export function compileLine(interp, source) {
+export function compileLine(interp, source, dir = '') {
   interp.defineGlobal(sym('%source'), new MString(source));
-  const outcome = evaluate(interp, '(compile-line %source)');
+  interp.defineGlobal(sym('%source-folder'), new MString(dir));
+  const outcome = evaluate(interp, '(compile-line %source %source-folder)');
+  if (outcome.error !== null) throw new Error(outcome.error);
+  return Uint8Array.from(/** @type {unknown[]} */ (outcome.value), (byte) => Number(byte));
+}
+
+/**
+ * Compile a line of the runtime's own code for the session {@link compileRuntime}
+ * started: its names are the runtime's private ones. lib/compiler/ joins a
+ * session this way, so eval and the REPL compile with it (TODO.md, E7).
+ *
+ * @param {Interpreter} interp the same interpreter
+ * @param {string} source the line
+ * @param {string} [dir] the folder it is in, ending in `/`
+ * @returns {Uint8Array<ArrayBuffer>} the line's module
+ */
+export function compileRuntimeLine(interp, source, dir = '') {
+  interp.defineGlobal(sym('%source'), new MString(source));
+  interp.defineGlobal(sym('%source-folder'), new MString(dir));
+  const outcome = evaluate(interp, '(compile-runtime-line %source %source-folder)');
   if (outcome.error !== null) throw new Error(outcome.error);
   return Uint8Array.from(/** @type {unknown[]} */ (outcome.value), (byte) => Number(byte));
 }
@@ -170,8 +190,9 @@ export function compileReplLine(interp, source) {
  * Instantiate a runtime module and run its start, for lines to link against.
  *
  * @param {Uint8Array<ArrayBuffer>} bytes the runtime's module
- * @returns {{ link: (line: Uint8Array<ArrayBuffer>) => number, output: () => string }}
+ * @returns {{ link: (line: Uint8Array<ArrayBuffer>) => number, type: (line: string) => number, output: () => string }}
  *   link instantiates a line's module and runs it, answering what its `run`
+ *   answered; type hands a line to the runtime's REPL, answering what `repl`
  *   answered; output is everything printed so far
  */
 export function startSession(bytes) {
@@ -180,9 +201,17 @@ export function startSession(bytes) {
   let memory = null;
   const decoder = new TextDecoder();
   const files = diskFiles(() => /** @type {WebAssembly.Memory} */ (memory));
+  /** @type {WebAssembly.Exports | null} */
+  let rt = null;
   const syscall = (/** @type {number} */ number, /** @type {number} */ address, /** @type {number} */ length, /** @type {number} */ c) => {
     const answer = files(number, address, length, c);
     if (answer !== null) return answer;
+    if (number === 17) {
+      // run_module: a line eval compiled in the session, linked and run.
+      const bytes = new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length).slice();
+      const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { syscall }, rt: /** @type {WebAssembly.Exports} */ (rt) });
+      return /** @type {() => number} */ (instance.exports.run)();
+    }
     if (number !== 1) throw new RangeError(`syscall ${number} is not offered to compiled programs here`);
     output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length));
     return length;
@@ -191,11 +220,19 @@ export function startSession(bytes) {
   memory = /** @type {WebAssembly.Memory} */ (runtime.exports.memory);
   const status = /** @type {() => number} */ (runtime.exports.run)();
   if (status !== 0) throw new Error(`the runtime's start answered ${status}: ${output}`);
-  const rt = runtime.exports;
+  rt = runtime.exports;
   return {
     link(line) {
-      const instance = new WebAssembly.Instance(new WebAssembly.Module(line), { env: { syscall }, rt });
+      const instance = new WebAssembly.Instance(new WebAssembly.Module(line), { env: { syscall }, rt: /** @type {WebAssembly.Exports} */ (rt) });
       return /** @type {() => number} */ (instance.exports.run)();
+    },
+    type(line) {
+      // A line typed at the runtime's own REPL, which compiles it with the
+      // compiler linked into the session, when one is.
+      const exports = /** @type {WebAssembly.Exports} */ (rt);
+      const bytes = new TextEncoder().encode(line);
+      new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, 8192, bytes.length).set(bytes);
+      return /** @type {(a: number, n: number) => number} */ (exports.repl)(8192, bytes.length);
     },
     output: () => output,
   };

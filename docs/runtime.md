@@ -207,29 +207,32 @@ in the host until E6 gives the page a compiled one (`compile-runtime` and
 `tools/cog-compile.mjs`).
 
 - **The runtime's module** is the runtime alone. Its start puts every cell it
-  made into the `globals` table, in the order the compiler made them, and the
-  compiler's session remembers each cell's index. It exports the table, its
-  memory, the fixed globals 0 to 6 (`g0` … `g6`: the constants and the output
-  position) and the three exception tags (`tag0` … `tag2`).
+  made into the `globals` table, `%session-cell`'s first. It exports the
+  table, its memory, the fixed globals 0 to 6 (`g0` … `g6`: the constants and
+  the output position) and the three exception tags (`tag0` … `tag2`).
 - **A line's module** imports all of those as `rt.*`, so its index spaces
   start where a whole program's do and the same code serves both. Its own
   globals are mutable and start null. A prologue at the top of its `run`
   fills them in the order the compiler made them:
-  - a cell the session has is read from the table by its index;
-  - a new cell is made, and stored at the next index, after the table has
-    grown by the line's count of new cells;
+  - a cell is the runtime's `%session-cell` of its name, given as a string:
+    the session's cell of that name, or a new one. The runtime keeps every
+    cell by name, its own from the table and the ones lines make. A public
+    name the runtime defines is a new cell set from the runtime's own value
+    the first time a line names it, so a line that redefines `car` changes
+    its own, as a whole program does. `%session-cell`'s own cell is the
+    table's first, so a line reaches it without asking for it;
   - a symbol is the runtime's: `string->symbol` interns its name, so a
     quoted symbol on one line is `eq?` to the same symbol read or made on
     another;
   - a constant is built after the symbols it holds.
+- Linking by name, not by index, is what lets more than one compiler link
+  lines into one session: the host's, and lib/compiler/ itself once it is
+  linked in (below). A line's bytes depend on its text alone.
 - A line carries its own copies of the support functions, so a line module is
-  about 1.2 to 2 KB, and compiles in about 4 ms in the reference evaluator.
-  The runtime's module is about 230 KB and compiles in about half a second.
-- **What a session keeps** between lines, in the compiler: the cells' indexes,
-  the global macros, the libraries and the names the runtime defines. A line
-  that refers to one of the runtime's names before any line has made that
-  cell copies the runtime's value into a new public cell, as a whole
-  program's start does.
+  about 1.7 to 2.3 KB, and compiles in about 4 ms in the reference evaluator.
+  The runtime's module is about 300 KB and compiles in about half a second.
+- **What a session keeps** between lines, in the compiler: the global macros
+  and the libraries. The cells are the runtime's to keep.
 - Each line's `run` catches what its forms leave uncaught, prints
   `error: …`, and answers 1, and the next line goes on. This is the shape a
   session in `startSession` uses; the REPL compiles its lines another way,
@@ -239,6 +242,34 @@ in the host until E6 gives the page a compiled one (`compile-runtime` and
 each run linked line by line and compared with the reference evaluator
 evaluating the same lines. cog-lisp writes the same runtime and line modules,
 byte for byte.
+
+### eval, and the compiler in the session
+
+lib/compiler/ itself joins a session as a line of the runtime's own code
+(`compile-runtime-line`): its names are the runtime's private ones, as
+runtime.lisp's are, so what it uses no line can change, as Common Lisp keeps
+its compiler in a package of its own. When it runs, it hands the runtime its
+procedure through `%install-eval!`. From then on:
+
+- `eval` compiles its datum with that compiler, as a line of the session, and
+  links it: the bytes go to the host in syscall 17, the machine's
+  `run_module`, which instantiates them against the runtime's exports and
+  runs them. The value comes back through `%line-value`.
+- The REPL compiles each typed datum the same way, through `eval`, rather
+  than handing its text to the host.
+- The compiler may be in the middle of compiling something else when `eval`
+  is called: for `compile-files`, or for an outer `eval`, as when a
+  `define-macro`'s expander is evaluated. So `eval` keeps the compiler's
+  state aside and puts it back after, as Common Lisp's `compile-file` binds
+  its special variables, and compiles with the live session's macros and
+  libraries.
+- The compiler's own definitions that it evaluates when it loads, the
+  `syntax-rules` expander's, are compiled as the runtime's own code too.
+
+The compiler in the session compiles `runtime.lisp` to the bytes the
+reference evaluator does, which is E6's fixpoint for the runtime's module.
+A pace types every session in `tests/compiler/sessions/` and
+`tests/compiler/eval/` at such a session's REPL, and checks those bytes.
 
 ### The compiled REPL
 
@@ -366,8 +397,10 @@ has a linear memory only for staging:
 
 As built, in the first page: output is buffered at 0 to 4095, a typed line or
 a line's source is staged at 8192, a path at 12288, and `read` delivers up to
-16384 bytes at 16384. A file is read whole, a chunk a call, a character per
-byte, as E3's prompt reads one.
+16384 bytes at 16384. A file is read whole, its chunks one after another from
+16384, and then decoded as UTF-8, Common Lisp's usual external format. A byte
+that starts no well-formed character is a character of its own, so a Latin-1
+file the machine wrote reads back. A module `eval` links is staged at 65536.
 
 WebAssembly has no bulk copy between a GC array and linear memory, so the copy
 is a loop of `array.get` and `i32.store8`. The memory starts at one page and

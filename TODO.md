@@ -1138,17 +1138,12 @@ it.
 
 ### E6. The compiler compiles itself
 
-Waits on one thing the compiler uses but the compiled runtime lacks (two
-more, exact integers of any size and reading files, are done):
-
-- `eval` that compiles a datum with the compiler's own code and links it
-  through the runtime, for `define-macro` expanders and `%define-for-macros`.
-
-The probe is to compile `lib/compiler/compile.lisp` as a program and run it.
-Today it compiles, to a module of about 560 KB that validates, and running it
-reads `syntax-rules.lisp` and stops at `unbound variable: eval`, where it
-evaluates that file's forms. Run it again after `eval`, as another gap may
-stand behind it.
+What it waited on is done: exact integers of any size, reading files, and
+`eval` that compiles with the compiler's own code (E7's compiler in the
+session). lib/compiler/, compiled as a line of the runtime's own code and
+linked into a session, already compiles `runtime.lisp` to the bytes the
+reference evaluator does (a pace in `tools/paces-wasm.mjs` checks it). What
+is left is the stages below, which compile lib/compiler/ itself.
 
 - [ ] Stage 1: the reference evaluator runs `lib/compiler/` on its own source and
       writes a module. Stage 2: stage 1 compiles the same source. Stage 3: stage
@@ -1197,6 +1192,18 @@ place until E6 gives the seed.
 - [ ] **The compiler in the page.** E6's seed, linked against the runtime, so
       the runtime compiles its own lines. `eval` of any datum then compiles
       and links it (28 suite checks wait on this).
+      **In part:** the compiler in the session. lib/compiler/ joins a
+      session as a line of the runtime's own code (`compile-runtime-line`),
+      and installs itself as the runtime's `eval`, which compiles a datum as
+      a line and links it through `run_module` (17); the REPL compiles each
+      datum the same way. Lines link to cells by name, so both compilers can
+      link into one session. A pace types every session at such a REPL,
+      `tests/compiler/eval/` among them, and all match the reference
+      evaluator but two whose difference is the REPL's (its abort restart,
+      and a value it prints). Along the way: `gensym`; UTF-8 when reading
+      files; and hashing kept below 2^24, which a fixnum past 2^26 broke.
+      Still to do: the page, which waits on E6's seed; and a whole program's
+      `eval`, as a whole program has no compiler in it.
 - [ ] **The machine in a worker,** as the open question on the break loop
       settles: cross-origin isolation from `public/sw.js` and Tauri, the
       console handing lines over a `SharedArrayBuffer`, the syscalls blocking

@@ -22,6 +22,8 @@
  *   and the machine's, through the arena E3's prompt reads files in, and the
  *   call is the machine's own. A pending answer (-1) goes back to the
  *   runtime, which reports it, as nothing can wait for it on this thread.
+ * - 17, run_module(address, length): a line module the compiler in the
+ *   session compiled for eval, linked against the runtime's exports and run.
  *
  * `repl` answers 0 at the prompt, 1 with a datum left open, and 256 plus the
  * status when the line called `exit`, which halts the machine.
@@ -129,6 +131,12 @@ export function createReplKernel(options) {
           return count;
         }
         if (number === SYSCALL.close) return host.syscall(SYSCALL.close, address);
+        if (number === SYSCALL.run_module) {
+          // A line eval compiled in the session, linked and run.
+          const module = new WebAssembly.Module(bytes(address, length).slice());
+          const line = new WebAssembly.Instance(module, { env: { syscall }, rt: /** @type {WebAssembly.Exports} */ (exports) });
+          return /** @type {() => number} */ (line.exports.run)();
+        }
         if (number === 1) {
           print(host, text(address, length));
           return length;

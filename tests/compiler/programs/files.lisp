@@ -39,3 +39,7 @@
 (newline)
 (load "tests/compiler/files/nope.lisp")
 (display "not reached")
+
+;;; a file is read as UTF-8
+(define s (call-with-input-file "tests/compiler/files/utf8.txt" read-line))
+(write (list s (string-length s) (map char->integer (string->list (substring s 0 3)))))

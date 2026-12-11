@@ -17,7 +17,7 @@ import { createCog, evaluate } from '../src/cog/index.js';
 import { FEATURES, MODULES, missingLine, probe, stackDepth } from '../src/wasm/probe.js';
 import { runSuiteInWorker, suites } from './cog-suites.mjs';
 import {
-  compile, compileLine, compileRuntime, compiler, reference, referenceSession, runCompiled, startSession,
+  compile, compileLine, compileRuntime, compileRuntimeLine, compiler, reference, referenceSession, runCompiled, startSession,
 } from './cog-compile.mjs';
 import { check, group, report, skip } from './paces-fixtures.mjs';
 
@@ -231,6 +231,69 @@ for (const session of programs('tests/compiler/sessions')) {
     const linked = startSession(compileRuntime(lisp));
     for (const line of lines) linked.link(compileLine(lisp, line));
     assert.equal(linked.output(), referenceSession(lines));
+  });
+}
+
+group('compiler / the compiler in the session');
+
+// lib/compiler/ itself, compiled as a line and linked into a session, so the
+// runtime's REPL compiles each typed line with it and eval compiles its datum
+// the same way (TODO.md, E7). Every session above, and those in
+// tests/compiler/eval/, typed at that REPL, print what the reference
+// evaluator prints for the same lines, prompts and restart lists aside.
+{
+  const compilerModule = compileRuntimeLine(lisp, readFileSync(join(ROOT, 'lib/compiler/compile.lisp'), 'utf8'), 'lib/compiler/');
+  const runtimeModule = compileRuntime(lisp);
+  /** @returns {ReturnType<typeof startSession>} a session with the compiler linked in */
+  const selfHosted = () => {
+    const session = startSession(runtimeModule);
+    const status = session.link(compilerModule);
+    if (status !== 0) throw new Error(`the compiler did not link: ${session.output()}`);
+    return session;
+  };
+  /**
+   * Type lines at the session's REPL.
+   *
+   * @param {ReturnType<typeof startSession>} linked the session
+   * @param {string[]} lines the lines
+   * @returns {string} what each printed, without the prompt after it and the restart lists
+   */
+  const typeAll = (linked, lines) => {
+    let printed = '';
+    for (const line of lines) {
+      const before = linked.output().length;
+      linked.type(line);
+      printed += linked.output().slice(before).replace(/> $/u, '').replace(/^restarts:.*\n/gmu, '');
+    }
+    return printed;
+  };
+  // At the REPL a line runs inside the REPL's abort restart, as at E3's
+  // prompt, so compute-restarts lists it where a linked line's does not; and
+  // the REPL prints a line's value, where a linked line prints nothing.
+  const REPL_ONLY = new Set([
+    'basics: a restart offered on one line is gone on the next',
+    'basics: closures made on one line are called on another',
+  ]);
+  for (const session of [...programs('tests/compiler/sessions'), ...programs('tests/compiler/eval')]) {
+    if (REPL_ONLY.has(session.name)) {
+      skip(`${session.name}, compiled in the session`, 'the REPL differs: its abort restart, or a value it prints');
+      continue;
+    }
+    await check(`${session.name}, compiled in the session`, () => {
+      const lines = session.source.split('\n').filter((line) => line.trim() !== '' && !line.startsWith(';'));
+      assert.equal(typeAll(selfHosted(), lines), referenceSession(lines));
+    });
+  }
+  await check('the compiler in the session compiles the runtime to the bytes the reference evaluator does', () => {
+    const linked = selfHosted();
+    const printed = typeAll(linked, [
+      '(define %rt (compile-runtime "lib/compiler/runtime.lisp"))',
+      '(display (vector-length %rt))',
+      '(display (let loop ((i 0) (s 0)) (if (< i (vector-length %rt)) (loop (+ i 1) (modulo (+ (* s 31) (vector-ref %rt i)) 1000000007)) s)))',
+    ]);
+    let sum = 0;
+    for (const byte of runtimeModule) sum = (sum * 31 + byte) % 1000000007;
+    assert.equal(printed, `${runtimeModule.length}${sum}`);
   });
 }
 
