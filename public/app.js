@@ -13,7 +13,9 @@
  * Its machine runs in a worker, which needs the page cross-origin isolated:
  * `sw.js` adds the headers to what it serves, so the page is isolated once the
  * service worker controls it. A first visit is not, so the page waits for the
- * worker to take control and reloads, once.
+ * worker to take control and reloads, once. That is the one way it runs: a
+ * page that cannot be isolated (`file://`, plain http, a browser that will not)
+ * says so instead of booting.
  *
  * `?kernel=cog` boots E3's prompt instead, `src/cog/kernel.js`: the reference
  * evaluator in JavaScript. The page fetches the language's own `lib/` files
@@ -29,7 +31,6 @@
 
 import { loadWasmKernel } from './src/os/wasm.js';
 import { COG_LIBRARY, createCogKernel } from './src/cog/kernel.js';
-import { createReplKernel } from './src/wasm/repl-kernel.js';
 import { canRunInWorker, createReplWorkerKernel } from './src/wasm/repl-worker-kernel.js';
 import { restoreImage, saveImage } from './src/os/image.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
@@ -42,8 +43,12 @@ import { createConsole } from './src/os/console.js';
 import * as native from './src/os/native.js';
 import { RequestQueue } from './src/os/requests.js';
 
+/** Why the page will not start, said in words: no stack goes with it. */
+class StartupError extends Error {}
+
 /**
- * Replace the page with the startup error, including its stack.
+ * Replace the page with the startup error, including its stack unless it is a
+ * `StartupError`, which says all there is to say.
  *
  * @param {unknown} error Whatever `main()` rejected with.
  * @returns {void}
@@ -51,7 +56,8 @@ import { RequestQueue } from './src/os/requests.js';
 function showError(error) {
   const message = document.createElement('pre');
   message.id = 'error';
-  message.textContent = `wdos could not start.\n\n${error?.stack ?? error}`;
+  const reason = error instanceof StartupError ? error.message : (/** @type {any} */ (error)?.stack ?? error);
+  message.textContent = `wdos could not start.\n\n${reason}`;
   document.body.replaceChildren(message);
 }
 
@@ -76,7 +82,7 @@ const RELOADED_FOR_ISOLATION = 'wdos-reloaded-for-isolation';
  * first visit) waits for it to take control and reloads, once per tab, so a
  * browser that will not isolate the page is not reloaded again and again. In
  * the desktop app the page is isolated already; on `file://` or plain http
- * there is no service worker, and the machine runs on the page's thread.
+ * there is no service worker, and `main` says the page cannot run the REPL.
  *
  * @returns {Promise<void>} settled when the page should go on booting; it
  *   never settles when the page reloads
@@ -89,7 +95,7 @@ async function isolate() {
   if ('__TAURI_INTERNALS__' in window || !('serviceWorker' in navigator) || !window.isSecureContext) return;
   if (sessionStorage.getItem(RELOADED_FOR_ISOLATION) !== null) return;
   // The worker installs the shell, activates and claims this page; a minute is
-  // room for a slow first download, past which the page boots as it is.
+  // room for a slow first download, past which the page says it is not isolated.
   const controlled = await new Promise((resolve) => {
     if (navigator.serviceWorker.controller !== null) {
       resolve(true);
@@ -123,10 +129,9 @@ async function loadKernel() {
 
 /**
  * The compiled cog-lisp REPL: the committed runtime, and the compiler that
- * joins its session to compile each line. Its machine runs in a worker when
- * the page is cross-origin isolated (`isolate`), so a file the browser's
- * store answers late is simply waited for. Where the page cannot be isolated
- * it runs on the page's thread, where such a read is an error.
+ * joins its session to compile each line. Its machine runs in a worker, which
+ * needs the page cross-origin isolated (`isolate`), so a file the browser's
+ * store answers late is simply waited for.
  *
  * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }>} the kernel; it brings no memory of its own
  * @throws {Error} when a module cannot be fetched
@@ -139,8 +144,7 @@ async function loadCompiledKernel() {
       return new Uint8Array(await response.arrayBuffer());
     }),
   );
-  const create = canRunInWorker() ? createReplWorkerKernel : createReplKernel;
-  return { kernel: create({ runtime, compiler }), memory: undefined };
+  return { kernel: createReplWorkerKernel({ runtime, compiler }), memory: undefined };
 }
 
 /**
@@ -178,7 +182,17 @@ async function main() {
   registerOfflineShell();
   // The compiled REPL, the default, wants its machine in a worker.
   const asked = new URLSearchParams(window.location.search).get('kernel');
-  if (asked !== 'cog' && asked !== 'rust') await isolate();
+  if (asked !== 'cog' && asked !== 'rust') {
+    await isolate();
+    if (!canRunInWorker()) {
+      throw new StartupError(
+        'The Lisp REPL runs in a worker, which needs the page cross-origin isolated,\n' +
+          'and this one is not. wdos isolates itself through its service worker, so\n' +
+          'it must be served over https or from localhost, not opened as a file.\n' +
+          'If it is served that way already, reload the page once more.',
+      );
+    }
+  }
   const atlas = await loadFontAtlas();
   const screen = createDisplaySystem({ atlas });
   const text = screen.text;

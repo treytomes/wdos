@@ -307,11 +307,11 @@ read it.
 ### The compiled REPL
 
 The REPL is Lisp, in the runtime (`%repl-line` and what follows it in
-`lib/compiler/runtime.lisp`), and `src/wasm/repl-kernel.js` is a kernel image
-that drives it. At boot the kernel starts the runtime, then links the
-compiler into its session (the seed, `assets/wasm/`), so the runtime compiles
-its own lines and the host only links them. The line's value comes back
-through a cell, not an `adopt` call as the plan above has it.
+`lib/compiler/runtime.lisp`), and a kernel image drives it, its machine in a
+worker ("The machine in a worker", below). At boot the kernel starts the
+runtime, then links the compiler into its session (the seed, `assets/wasm/`),
+so the runtime compiles its own lines and the host only links them. The line's
+value comes back through a cell, not an `adopt` call as the plan above has it.
 
 1. The runtime exports `repl(address, length)`. The kernel copies a typed
    line into the runtime's memory at 8192 and calls it. A length of -1 prints
@@ -358,9 +358,9 @@ boot file, as cog-lisp's REPL has none.
 ### The machine in a worker
 
 On the page's thread nothing can wait. A file in the browser's store answers
-its first call with `-1`, pending, so there the compiled prompt reports
-`no answer yet`. When the page is cross-origin isolated, the runtime runs in a
-worker instead, and the worker can wait.
+its first call with `-1`, pending, and a prompt there could only report
+`no answer yet`. So the runtime runs in a worker, which can wait, and nowhere
+else.
 
 - The worker half is `src/wasm/repl-worker.js`. It holds the runtime and the
   compiler and runs the REPL as a loop: read a line, run it, read the next.
@@ -369,7 +369,8 @@ worker instead, and the worker can wait.
 - **Output** is posted to the page without waiting.
 - **Every other call** (`read_line`, the seven file calls) is posted, and the
   worker sleeps in `Atomics.wait` on a shared `Int32Array`.
-  - The page makes the machine's call, as `repl-kernel.js` would.
+  - The page makes the machine's call, staging paths and bytes through the
+    arena E3's prompt reads files in.
   - On `-1` it makes the same call again each tick, which joins the request
     in flight, until the answer comes.
   - Then it writes the answer, and any bytes it delivers, into shared memory
@@ -388,13 +389,13 @@ A first visit is not isolated, so `app.js` (`isolate`) waits for the service
 worker to take control and reloads the page, once per tab. A `sessionStorage`
 flag keeps a browser that will not isolate the page from reloading it again
 and again. In headless Edge a first visit reloads and boots isolated in about
-a second. `app.js` takes the worker kernel when `canRunInWorker()` holds. Where
-the page cannot be isolated (`file://`, plain http, no service worker) it
-takes the page-thread kernel, and there a late `/home` read is an error.
+a second. Where the page cannot be isolated (`file://`, plain http, no
+service worker) `app.js` says so in place of the console: there is one way
+the REPL runs, not a second one on the page's thread.
 
 Paces in `tools/paces-cog-kernel.mjs` run the worker
 under Node's `worker_threads` (`tools/repl-worker-node.mjs`), on a store that
-answers every call late.
+answers every call late, and the transcripts are typed into it there too.
 
 ## Conditions
 

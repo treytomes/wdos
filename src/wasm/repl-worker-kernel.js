@@ -4,8 +4,8 @@
  * the worker's, and says what the two send each other.
  *
  * The page keeps what only it can reach: the console and the machine's files,
- * through the host's numbered calls, as `repl-kernel.js` makes them on the
- * page's own thread. The worker blocks while the page makes a call. When the
+ * through the host's numbered calls. The worker blocks while the page makes a
+ * call. When the
  * machine answers a file call late (`-1`), the page makes the same call again
  * each tick, which joins the request in flight, until the answer comes. Only
  * then is the worker woken. So reading a file from the browser's store simply

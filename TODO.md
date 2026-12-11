@@ -1293,8 +1293,10 @@ place until E6 gives the seed.
       A first visit waits for the service worker to take control and
       reloads once per tab, then runs the machine in a worker. In headless
       Edge, a fresh profile's first visit reloads, boots isolated in about a
-      second, and writes and reads `/home`. Only a page that cannot be
-      isolated (`file://`, plain http) runs it on the page's thread.
+      second, and writes and reads `/home`. A page that cannot be isolated
+      (`file://`, plain http) says so in place of the console: the
+      page-thread kernel, `src/wasm/repl-kernel.js`, is gone, and the
+      transcripts are typed into the worker.
 - [x] **Reading files,** which E6 needs. A file is opened and read whole
       through the linear-memory staging area into a string input port, so
       `read`, `read-char` and `read-line` work on it as on any port:

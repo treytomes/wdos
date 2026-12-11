@@ -8,8 +8,8 @@
  * is posted to the page, and the worker blocks on `Atomics.wait` until the page
  * answers. A file call the machine answers late (`-1`, pending) is retried by
  * the page until it has an answer. So a file in the browser's store reads
- * like any other, where a prompt on the page's thread, which cannot wait, has
- * to give up or replay the line.
+ * like any other: a prompt on the page's thread, which cannot wait, would have
+ * to give up or replay the line, which is why there is none.
  *
  * The protocol, after the page's `start` message:
  *

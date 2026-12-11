@@ -499,7 +499,7 @@ function workerPrompt({ home = null, init = null } = {}) {
   };
 }
 
-await check('in a worker, the compiled REPL reads, runs and prints as on the page\'s thread', async () => {
+await check('in a worker, the compiled REPL reads, runs and prints a session at the console', async () => {
   const p = workerPrompt();
   try {
     await p.settle();

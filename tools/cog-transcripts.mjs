@@ -27,7 +27,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createCogKernel } from '../src/cog/kernel.js';
-import { createReplKernel } from '../src/wasm/repl-kernel.js';
+import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
+import { spawnNodeWorker } from './repl-worker-node.mjs';
 import { createRoot } from '../src/fs/root.js';
 import { Machine } from '../src/os/index.js';
 
@@ -66,18 +67,26 @@ export function cogTranscript(name) {
 
 /**
  * The compiled REPL's kernel (TODO.md, E7), as the page boots it: the
- * committed runtime and the compiler compiled by itself, from `assets/wasm/`.
+ * committed runtime and the compiler compiled by itself, from `assets/wasm/`,
+ * its machine in a worker thread.
  *
  * @param {boolean} [boot] whether it loads `/etc/init.lisp` first, as the page's does
+ * @param {import('../src/wasm/repl-worker-kernel.js').WorkerPort[]} [ports] where
+ *   to keep the worker it starts, for the caller to stop
  * @returns {import('../src/os/index.js').KernelImage} the kernel
  */
-export function compiledKernel(boot = false) {
-  return createReplKernel({
+export function compiledKernel(boot = false, ports = []) {
+  return createReplWorkerKernel({
     runtime: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm'))),
     compiler: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm'))),
     // Unless it boots, as the transcripts are typed: on a bare session, what
     // cog-lisp's REPL has.
     ...(boot ? {} : { init: null }),
+    spawn: () => {
+      const port = spawnNodeWorker();
+      ports.push(port);
+      return port;
+    },
   });
 }
 
@@ -107,6 +116,9 @@ export function wdosTranscript(name, options = {}) {
 export async function typeLines(typed, options = {}) {
   const queue = typed.slice();
   let printed = '';
+  // Set when the prompt asks for a line past the last: everything typed has
+  // been run and printed.
+  let drained = false;
   /** a terminal that records what it is given and reads the session's lines */
   const terminal = {
     canInput: true,
@@ -120,7 +132,9 @@ export async function typeLines(typed, options = {}) {
     /** @returns {Promise<string | null>} the next line, or one that never comes */
     input() {
       const line = queue.shift();
-      return line === undefined ? new Promise(() => {}) : Promise.resolve(line);
+      if (line !== undefined) return Promise.resolve(line);
+      drained = true;
+      return new Promise(() => {});
     },
   };
   /** @type {Machine | null} */
@@ -131,8 +145,10 @@ export async function typeLines(typed, options = {}) {
     vfs.write(fd, new TextEncoder().encode(text));
     vfs.close(fd);
   }
+  /** @type {import('../src/wasm/repl-worker-kernel.js').WorkerPort[]} */
+  const ports = [];
   const kernel = options.compiled
-    ? compiledKernel(options.boot)
+    ? compiledKernel(options.boot, ports)
     : createCogKernel({
         ...(options.boot ? {} : { init: null }),
         readLib: (path) => readFileSync(join(ROOT, path), 'utf8'),
@@ -140,12 +156,25 @@ export async function typeLines(typed, options = {}) {
   const machine = new Machine({ terminal, kernel, vfs });
   held = machine;
   machine.boot();
-  // A line is handed over a tick after it is asked for; run until every line
-  // has been read and answered, and the prompt is asking again.
-  for (let round = 0; round < queue.length * 4 + 64 && machine.status === 'running'; round += 1) {
-    machine.tick();
-    await Promise.resolve();
-    await Promise.resolve();
+  if (options.compiled) {
+    // The worker runs on its own thread: tick in real time until the prompt
+    // asks past the last line, or the machine halts.
+    try {
+      for (const start = Date.now(); !drained && machine.status === 'running' && Date.now() - start < 60000; ) {
+        machine.tick();
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      }
+    } finally {
+      for (const port of ports) port.terminate();
+    }
+  } else {
+    // A line is handed over a tick after it is asked for; run until every line
+    // has been read and answered, and the prompt is asking again.
+    for (let round = 0; round < queue.length * 4 + 64 && machine.status === 'running'; round += 1) {
+      machine.tick();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
   }
   return printed.replace(/^cog-lisp \S+\n/u, '').replace(/^restarts:.*\n/gmu, '');
 }
