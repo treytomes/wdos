@@ -56,7 +56,7 @@ below.
 | Value | Representation |
 | --- | --- |
 | Fixnum | `i31ref`: -2^30 to 2^30 - 1 |
-| Bignum | struct: sign, limbs `(array (mut i32))`. Arithmetic folds a result that fits back into an `i31ref`, so one integer has one representation |
+| Bignum | struct: sign (1 or -1), and the magnitude as a vector of 15-bit limbs, lowest first, each a fixnum. Arithmetic folds a result that fits back into an `i31ref`, so one integer has one representation. 15 bits keep every step of the arithmetic, which is Lisp, in a fixnum: a limb product plus two limbs is at most 2^30 - 1 |
 | Ratio | struct: numerator and denominator, each a fixnum or a bignum, in lowest terms with a positive denominator |
 | Float | struct: `f64` |
 | `#t`, `#f`, `()`, eof, unspecified, unbound | one struct each, made once and held in an immutable global, so each is one reference |
@@ -75,7 +75,8 @@ below.
 
 `eq?` on two exact integers compares their values, so the 31-bit fixnum boundary
 is never visible where cog-lisp's 61-bit one would not be. `eq?` is therefore
-`ref.eq`, plus a slow path that runs only when both sides are bignums. `eqv?`
+`ref.eq`, plus a slow path that runs only when both sides are bignums; `memq`
+and `assq` follow it. `eqv?`
 also compares floats by their bits and ratios by their parts.
 
 ### One recursive type group
@@ -270,7 +271,7 @@ still the host's; and the line's value comes back through a cell, not an
 
 The kernel's syscall 1 prints through the terminal. The E3 transcripts in
 `tests/cog/transcripts/` are typed into it by a pace, and print what cog-lisp
-printed but for 7 of 71 rows, which wait on floats, ratios and bignums, and on
+printed but for 7 of 71 rows, which wait on floats and ratios, and on
 `call-with-input-file`.
 
 ## Conditions
@@ -465,9 +466,14 @@ As built so far:
   `(eq? (string->symbol "a") 'a)` holds.
 - Input string ports, `read` and `string->number`. The reader is
   `src/cog/reader.js` as Lisp: what the reference evaluator reads, and its
-  read errors in its words. A number the runtime cannot hold yet (a bignum,
-  a ratio, a float) is an error that says so. A program's current input is
-  an empty port.
+  read errors in its words. A number the runtime cannot hold yet (a ratio,
+  a float) is an error that says so. A program's current input is an empty
+  port.
+- Exact integers of any size. The arithmetic is Lisp on fixnum limbs:
+  schoolbook multiplication, and Knuth's algorithm D for division. `expt`,
+  `gcd`, `lcm`, the truncate and floor divisions, `exact-integer-sqrt` and
+  `number->string` in every radix take bignums, and the compiler writes a
+  bignum constant as the struct itself.
 - Hash tables keep their keys in the order first put, as the reference
   evaluator's do. The runtime has no identity hash, so a key hashes by what
   it holds: a number, a character, a symbol's name, and in an `equal?` table
@@ -493,7 +499,6 @@ As built so far:
   - `library` declares only its name, so `lib:name` is `name`.
 
 Not yet compiled:
-- bignums (an overflow says so);
 - ratios and floats in arithmetic;
 - `eval` of anything but a constant, which needs the compiler in the
   runtime (E7);

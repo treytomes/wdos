@@ -97,10 +97,10 @@
 (define (inner) (define a 1) (define (g) (+ a 1)) (g))
 (write (inner))
 
-;;; a sum past the fixnum range [gap: bignums are not compiled yet]
+;;; a sum past the fixnum range
 (write (+ 1073741823 1))
 
-;;; a product past the fixnum range [gap: bignums are not compiled yet]
+;;; a product past the fixnum range
 (write (* 32768 32768))
 
 ;;; equal? on lists, vectors and strings

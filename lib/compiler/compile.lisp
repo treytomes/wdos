@@ -14,10 +14,9 @@
 ;;;   generate the tree -> WebAssembly instructions, in docs/runtime.md's value
 ;;;            representation and calling convention.
 ;;;
-;;; So far (E5): fixnums only (an overflow is an error that says bignums are
-;;; not compiled yet), byte strings only, cog-lisp's condition protocol with
-;;; guard and restart-case, and hygienic macros. Wide strings and the rest of
-;;; the numeric tower come next.
+;;; So far (E5): exact integers of any size, strings byte and wide,
+;;; cog-lisp's condition protocol with guard and restart-case, and hygienic
+;;; macros. Ratios and floats come next.
 
 (load "wasm.lisp")
 
@@ -58,7 +57,8 @@
          (sub final (0) (array (mut eqref)))                          ; 27 literal vector
          (sub final (9) (struct (mut arrayref)))                      ; 28 literal string
          (struct eqref eqref)                                         ; 29 hash table: equality data
-         (func (params i32 i32) (results i32)))))                     ; 30 the runtime's repl entry
+         (func (params i32 i32) (results i32))                        ; 30 the runtime's repl entry
+         (struct i32 (ref 0)))))                                      ; 31 bignum: sign, 15-bit limbs
 
 ;; The fixed globals, in index order.
 (define %g-false 0)
@@ -240,7 +240,7 @@
 (define (%const-expr d)
   ;; Instructions, valid in a constant expression, that make the datum.
   (cond ((%fixnum? d) (list (list 'i32.const d) '(ref.i31)))
-        ((exact-integer? d) (error "compile: bignums are not compiled yet:" d))
+        ((exact-integer? d) (%bignum-expr d))
         ((eq? d #f) (list (list 'global.get %g-false)))
         ((eq? d #t) (list (list 'global.get %g-true)))
         ((null? d) (list (list 'global.get %g-nil)))
@@ -252,6 +252,19 @@
         ((vector? d)
          (list (map %const-expr (vector->list d)) (list 'array.new_fixed 27 (vector-length d))))
         (else (error "compile: cannot compile the constant:" d))))
+
+;; A bignum: its sign (1 or -1), and its magnitude as a vector of 15-bit
+;; limbs, lowest first, as the runtime's arithmetic keeps it. A constant is
+;; never in the fixnum range, as the runtime folds those to fixnums.
+(define (%bignum-expr d)
+  (let loop ((m (abs d)) (limbs '()))
+    (if (= m 0)
+        (let ((limbs (reverse limbs)))
+          (list (list 'i32.const (if (< d 0) -1 1))
+                (map (lambda (l) (list (list 'i32.const l) '(ref.i31))) limbs)
+                (list 'array.new_fixed 0 (length limbs))
+                '(struct.new 31)))
+        (loop (quotient m 32768) (cons (remainder m 32768) limbs)))))
 
 (define (%gen-const d)
   (cond ((%fixnum? d) (list (list 'i32.const d) '(ref.i31)))
@@ -1263,6 +1276,35 @@
             (list 'local.get r) '(i32.const 1) '(i32.shl) '(i32.const 1) '(i32.shr_s) '(i32.ne)
             '(if) (list 'call %f-overflow) '(end)
             (list 'local.get r) '(ref.i31)))))
+
+(define (%or-false-i32 op)
+  ;; A fixnum operation answering #f when its result leaves the 31-bit range,
+  ;; for the runtime to go on in bignums.
+  (lambda (a fn tail?)
+    (let ((r (%new-local fn 'i32)))
+      (list (%fx (car a)) (%fx (cadr a)) (list op) (list 'local.tee r)
+            (list 'local.get r) '(i32.const 1) '(i32.shl) '(i32.const 1) '(i32.shr_s) '(i32.ne)
+            '(if eqref) (list 'global.get %g-false)
+            '(else) (list 'local.get r) '(ref.i31) '(end)))))
+
+(%intrinsic '%fx+? 2 (%or-false-i32 'i32.add))
+(%intrinsic '%fx-? 2 (%or-false-i32 'i32.sub))
+(%intrinsic '%fx*? 2
+  (lambda (a fn tail?)
+    (let ((r (%new-local fn 'i64)))
+      (list (%fx (car a)) '(i64.extend_i32_s) (%fx (cadr a)) '(i64.extend_i32_s) '(i64.mul)
+            (list 'local.tee r) '(i64.const -1073741824) '(i64.lt_s)
+            (list 'local.get r) '(i64.const 1073741824) '(i64.ge_s) '(i32.or)
+            '(if eqref) (list 'global.get %g-false)
+            '(else) (list 'local.get r) '(i32.wrap_i64) '(ref.i31) '(end)))))
+
+(%type-test '%bignum? 31)
+(%intrinsic '%make-bignum 2
+  (lambda (a fn tail?) (list (%fx (car a)) (cadr a) '(ref.cast 0) '(struct.new 31))))
+(%intrinsic '%bignum-sign 1
+  (lambda (a fn tail?) (list (car a) '(ref.cast 31) '(struct.get 31 0) '(ref.i31))))
+(%intrinsic '%bignum-limbs 1
+  (lambda (a fn tail?) (list (car a) '(ref.cast 31) '(struct.get 31 1))))
 
 (%intrinsic '%fx+ 2 (%checked-i32 'i32.add))
 (%intrinsic '%fx- 2 (%checked-i32 'i32.sub))

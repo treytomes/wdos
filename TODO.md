@@ -1057,13 +1057,37 @@ it.
         All in cog-lisp's words.
       - `tools/cog-compile.mjs` compiles and runs a program.
       - `tools/paces-wasm.mjs` compares each program in
-        `tests/compiler/programs/` with the reference evaluator: 110 match,
-        and 2 are skipped as known gaps (bignums).
+        `tests/compiler/programs/` with the reference evaluator: 120 match,
+        and none are skipped.
       - cog-lisp runs the same compiler and writes the same bytes.
 
-      Still to do: bignums, ratios and floats; files; the documentation
-      procedures; character classes past Latin-1, Greek and Cyrillic; and
-      the inlined fast paths.
+      Still to do: ratios and floats (the numeric tower, below); files; the
+      documentation procedures; character classes past Latin-1, Greek and
+      Cyrillic; and the inlined fast paths.
+- [ ] **The numeric tower,** cog-lisp's, as Common Lisp's: exact integers of
+      any size, exact ratios, and floats, each printed and read as the
+      reference evaluator prints and reads them. In the order E6 and the
+      transcripts need them:
+      - [x] **Exact integers of any size.** A result past the fixnum range is
+            a bignum (the rec group's type for it), and one back inside the
+            range is a fixnum again, so `eqv?` and `eq?` on small integers
+            keep working. Arithmetic, comparison, `quotient`, `remainder`,
+            `modulo`, the floor and truncate divisions, `expt`, `gcd`, `lcm`,
+            `abs`, `number->string` with a radix, and reading. Done when the 2
+            skipped bignum programs match and the self-compile probe (E6)
+            gets past wasm.lisp's 64-bit constants.
+            **Done:** a bignum is rec-group type 31, a sign and a vector of
+            15-bit limbs; the arithmetic is Lisp in `runtime.lisp`, Knuth's
+            algorithm D for division. `tests/compiler/programs/bignums.lisp`
+            has 8 programs, all matching, and the 2 skipped programs in
+            `core.lisp` run. The compiler compiles its own source, and the
+            module validates.
+      - [ ] **Ratios.** `/` of exact integers, in lowest terms, with `numerator`
+            and `denominator`. Done when `phase-9.2-numbers.lisp` and
+            `phase-9.2-procedures.lisp` run compiled.
+      - [ ] **Floats.** Arithmetic, `exact` and `inexact`, `sqrt` past exact
+            roots, and the printer's form (plain from 1.0e-4 to below 1.0e6).
+            Done when the 6 number rows of the compiled transcripts match.
 - [x] **Conditions.** A handler stack in a global; `raise` calls the handlers
       where it stands; `guard` and `restart-case` are `try_table` blocks on a
       tag carrying the target and its payload; `dynamic-wind` catches
@@ -1113,6 +1137,20 @@ it.
       loop that conses far past what the bump heap held, now collected.
 
 ### E6. The compiler compiles itself
+
+Waits on two things the compiler uses but the compiled runtime lacks (a
+third, exact integers of any size, is done):
+
+- reading files (E7's file primitives), for `load`, the runtime source and
+  `syntax-rules.lisp`;
+- `eval` that compiles a datum with the compiler's own code and links it
+  through the runtime, for `define-macro` expanders and `%define-for-macros`.
+
+The probe is to compile `lib/compiler/compile.lisp` as a program and run it.
+Today it compiles, to a module of about 560 KB that validates, and running it
+stops at `unbound variable: call-with-input-file`, where it loads
+`syntax-rules.lisp`. Run it after each of these, as another gap may stand
+behind them.
 
 - [ ] Stage 1: the reference evaluator runs `lib/compiler/` on its own source and
       writes a module. Stage 2: stage 1 compiles the same source. Stage 3: stage

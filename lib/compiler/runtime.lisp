@@ -276,27 +276,6 @@
   ;; A load of a file that is not there, now that it runs.
   (%raise-error 'LispFileError (string-append "file not found: " name) '()))
 
-(define (sqrt x)
-  ;; Exact square roots; the inexact ones wait for floats.
-  (let ((n (%number "sqrt" x)))
-    (if (%fx< n 0)
-        (%fail (string-append "sqrt: no real square root of " (%show n) " (complex numbers are not built in)")))
-    (let ((s (%isqrt n)))
-      (if (%eq? (%fx* s s) n) s (%fail (string-append "sqrt: inexact roots are not compiled yet: " (%show n)))))))
-
-(define (exact-integer-sqrt x)
-  (if (if (%fixnum? x) (%fx<= 0 x) #f)
-      (let ((s (%isqrt x))) (values s (%fx- x (%fx* s s))))
-      (%fail (string-append "exact-integer-sqrt: not an exact non-negative integer: " (%show x)))))
-
-(define (%isqrt n)
-  ;; The largest s with s * s <= n, by Newton's method from above.
-  (if (%fx< n 2)
-      n
-      (let loop ((s (%fx-quotient n 2)))
-        (let ((t (%fx-quotient (%fx+ s (%fx-quotient n s)) 2)))
-          (if (%fx< t s) (loop t) s)))))
-
 (define (%compile-failed message)
   ;; A form that did not compile, now that it runs.
   (%raise-error 'LispCompileError message '()))
@@ -340,7 +319,10 @@
 ;;; ------------------------------------------------------------- predicates
 
 (define (not x) (%eq? x #f))
-(define (eq? a b) (%eq? a b))
+(define (eq? a b)
+  ;; As the reference evaluator's, where every exact integer is one value: two
+  ;; bignums of the same value are eq?.
+  (if (%eq? a b) #t (if (%bignum? a) (if (%bignum? b) (%eq? (%int-compare a b) 0) #f) #f)))
 (define (null? x) (%eq? x '()))
 (define (pair? x) (%pair? x))
 (define (boolean? x) (if (%eq? x #t) #t (%eq? x #f)))
@@ -349,14 +331,23 @@
 (define (char? x) (%char? x))
 (define (procedure? x) (%procedure? x))
 (define (vector? x) (%vector? x))
-(define (number? x) (%fixnum? x))
-(define (integer? x) (%fixnum? x))
-(define (exact? x) (%fixnum? x))
-(define (exact-integer? x) (%fixnum? x))
+(define (number? x) (%integer? x))
+(define (integer? x) (%integer? x))
+(define (rational? x) (%integer? x))
+(define (real? x) (%integer? x))
+(define (complex? x) (%integer? x))
+(define (exact-integer? x) (%integer? x))
+(define (exact-rational? x) (%integer? x))
+(define (exact? x) (%number "exact?" x) #t)
+(define (inexact? x) (%number "inexact?" x) #f)
+(define (nan? x) (%number "nan?" x) #f)
+(define (infinite? x) (%number "infinite?" x) #f)
+(define (finite? x) (%number "finite?" x) #t)
 
 (define (eqv? a b)
   (cond ((%eq? a b) #t)
         ((%char? a) (if (%char? b) (%eq? (%char->integer a) (%char->integer b)) #f))
+        ((%bignum? a) (if (%bignum? b) (%eq? (%int-compare a b) 0) #f))
         (else #f)))
 
 ;; equal? is the reference evaluator's: it assumes two pairs or vectors equal
@@ -525,7 +516,9 @@
           (else (loop (%cdr v) (%fx- i 1))))))
 
 ;; cog-lisp's member and assoc take no equality procedure.
-(define (memq x l) (cond ((%pair? l) (if (%eq? x (%car l)) l (memq x (%cdr l)))) (else #f)))
+;; memq and assq are eq?'s, so a bignum is found by its value (see eq?).
+(define (memq x l)
+  (if (%bignum? x) (memv x l) (cond ((%pair? l) (if (%eq? x (%car l)) l (memq x (%cdr l)))) (else #f))))
 (define (memv x l) (cond ((%pair? l) (if (eqv? x (%car l)) l (memv x (%cdr l)))) (else #f)))
 (define (member x l) (cond ((%pair? l) (if (equal? x (%car l)) l (member x (%cdr l)))) (else #f)))
 
@@ -535,7 +528,7 @@
     (cond ((%pair? l) (if (same? x (%car (%pair who (%car l)))) (%car l) (loop (%cdr l))))
           (else #f))))
 
-(define (assq x l) (%assoc "assq" (lambda (a b) (%eq? a b)) x l))
+(define (assq x l) (if (%bignum? x) (%assoc "assq" eqv? x l) (%assoc "assq" (lambda (a b) (%eq? a b)) x l)))
 (define (assv x l) (%assoc "assv" eqv? x l))
 (define (assoc x l) (%assoc "assoc" equal? x l))
 
@@ -684,79 +677,420 @@
         (else (%apply f l))))
 
 ;;; ---------------------------------------------------------------- numbers
+;;;
+;;; An exact integer is a fixnum or a bignum, and one in the fixnum range is
+;;; always a fixnum, so one integer has one representation. A bignum is a sign
+;;; (1 or -1) and a magnitude: a vector of 15-bit limbs, lowest first, with no
+;;; zero limb at the top. 15 bits keep every step of the arithmetic below in a
+;;; fixnum: a limb product plus two limbs is at most 2^30 - 1.
+
+(define (%integer? x) (if (%fixnum? x) #t (%bignum? x)))
 
 (define (%number who x)
   ;; x, when it is a number; otherwise the error cog-lisp gives `who'.
   (cond ((%fixnum? x) x)
+        ((%bignum? x) x)
         ((if (%string? x) #t (%char? x))
          (%fail (string-append who ": not a number: a string or a character")))
         (else (%type-error who "not a number" x))))
 
+(define (%integer who x)
+  (if (%integer? x) x (if (%fixnum? (%number who x)) x (%type-error who "not an integer" x))))
+
+;; Magnitudes.
+
+(define (%limb v i) (if (%fx< i (%vector-length v)) (%vector-ref v i) 0))
+
+(define (%vector-head v n)
+  (let ((w (%make-vector n 0)))
+    (let loop ((i 0))
+      (if (%fx< i n) (begin (%vector-set! w i (%vector-ref v i)) (loop (%fx+ i 1))) w))))
+
+(define (%mag-trim v)
+  ;; v without zero limbs at the top.
+  (let loop ((n (%vector-length v)))
+    (if (if (%fx< 0 n) (%eq? (%vector-ref v (%fx- n 1)) 0) #f)
+        (loop (%fx- n 1))
+        (if (%eq? n (%vector-length v)) v (%vector-head v n)))))
+
+(define (%fixnum-limbs n)
+  ;; |n| as a magnitude. Worked in the negative, so the smallest fixnum,
+  ;; whose negation is no fixnum, has one.
+  (let loop ((m (if (%fx< n 0) n (%fx- 0 n))) (limbs '()))
+    (if (%eq? m 0)
+        (%list->vector (%reverse! limbs))
+        (loop (%fx-quotient m 32768) (%cons (%fx- 0 (%fx-remainder m 32768)) limbs)))))
+
+(define (%magnitude x) (if (%bignum? x) (%bignum-limbs x) (%fixnum-limbs x)))
+
+(define (%int-sign x)
+  (cond ((%bignum? x) (%bignum-sign x))
+        ((%fx< x 0) -1)
+        ((%eq? x 0) 0)
+        (else 1)))
+
+(define (%integer-of sign mag)
+  ;; The integer with this sign and magnitude: a fixnum when it fits.
+  (let ((n (%vector-length mag)))
+    (cond ((%eq? n 0) 0)
+          ((%fx< n 3)
+           (let ((v (if (%eq? n 2)
+                        (%fx+ (%vector-ref mag 0) (%fx* (%vector-ref mag 1) 32768))
+                        (%vector-ref mag 0))))
+             (if (%fx< sign 0) (%fx- 0 v) v)))
+          ((if (%eq? n 3)
+               (if (%fx< sign 0)
+                   (if (%eq? (%vector-ref mag 2) 1)
+                       (if (%eq? (%vector-ref mag 1) 0) (%eq? (%vector-ref mag 0) 0) #f)
+                       #f)
+                   #f)
+               #f)
+           -1073741824)
+          (else (%make-bignum sign mag)))))
+
+(define (%mag-compare a b)
+  ;; -1, 0 or 1, as a is less than, equal to or greater than b.
+  (let ((na (%vector-length a)) (nb (%vector-length b)))
+    (cond ((%fx< na nb) -1)
+          ((%fx< nb na) 1)
+          (else
+           (let loop ((i (%fx- na 1)))
+             (cond ((%fx< i 0) 0)
+                   ((%fx< (%vector-ref a i) (%vector-ref b i)) -1)
+                   ((%fx< (%vector-ref b i) (%vector-ref a i)) 1)
+                   (else (loop (%fx- i 1)))))))))
+
+(define (%mag-add a b)
+  (let* ((na (%vector-length a)) (nb (%vector-length b))
+         (n (if (%fx< na nb) nb na))
+         (r (%make-vector (%fx+ n 1) 0)))
+    (let loop ((i 0) (carry 0))
+      (if (%fx< i n)
+          (let ((s (%fx+ (%fx+ (%limb a i) (%limb b i)) carry)))
+            (%vector-set! r i (%fx-remainder s 32768))
+            (loop (%fx+ i 1) (%fx-quotient s 32768)))
+          (begin (%vector-set! r n carry) (%mag-trim r))))))
+
+(define (%mag-sub a b)
+  ;; a - b, for a at least b.
+  (let* ((n (%vector-length a)) (r (%make-vector n 0)))
+    (let loop ((i 0) (borrow 0))
+      (if (%fx< i n)
+          (let ((d (%fx- (%fx- (%vector-ref a i) (%limb b i)) borrow)))
+            (if (%fx< d 0)
+                (begin (%vector-set! r i (%fx+ d 32768)) (loop (%fx+ i 1) 1))
+                (begin (%vector-set! r i d) (loop (%fx+ i 1) 0))))
+          (%mag-trim r)))))
+
+(define (%mag-mul a b)
+  (let* ((na (%vector-length a)) (nb (%vector-length b))
+         (r (%make-vector (%fx+ na nb) 0)))
+    (let rows ((i 0))
+      (if (%fx< i na)
+          (let ((ai (%vector-ref a i)))
+            (let cols ((j 0) (carry 0))
+              (if (%fx< j nb)
+                  (let ((t (%fx+ (%fx+ (%fx* ai (%vector-ref b j)) (%vector-ref r (%fx+ i j))) carry)))
+                    (%vector-set! r (%fx+ i j) (%fx-remainder t 32768))
+                    (cols (%fx+ j 1) (%fx-quotient t 32768)))
+                  (%vector-set! r (%fx+ i nb) carry)))
+            (rows (%fx+ i 1)))
+          (%mag-trim r)))))
+
+(define (%mag-small-divide a d)
+  ;; (quotient . remainder) of a magnitude by a fixnum from 1 to 32767: the
+  ;; quotient a magnitude, the remainder a fixnum.
+  (let* ((n (%vector-length a)) (q (%make-vector n 0)))
+    (let loop ((i (%fx- n 1)) (rem 0))
+      (if (%fx< i 0)
+          (%cons (%mag-trim q) rem)
+          (let ((cur (%fx+ (%fx* rem 32768) (%vector-ref a i))))
+            (%vector-set! q i (%fx-quotient cur d))
+            (loop (%fx- i 1) (%fx-remainder cur d)))))))
+
+(define (%mag-small-mul a k)
+  ;; a times a fixnum from 1 to 32767, with room for one more limb.
+  (let* ((n (%vector-length a)) (r (%make-vector (%fx+ n 1) 0)))
+    (let loop ((i 0) (carry 0))
+      (if (%fx< i n)
+          (let ((t (%fx+ (%fx* (%vector-ref a i) k) carry)))
+            (%vector-set! r i (%fx-remainder t 32768))
+            (loop (%fx+ i 1) (%fx-quotient t 32768)))
+          (begin (%vector-set! r n carry) r)))))
+
+(define (%mag-divide a b)
+  ;; (quotient . remainder) of two magnitudes, b not zero: Knuth's algorithm
+  ;; D, with the divisor scaled so its top limb is at least half the base.
+  (let ((nb (%vector-length b)))
+    (cond ((%fx< (%mag-compare a b) 0) (%cons (vector) a))
+          ((%eq? nb 1)
+           (let ((qr (%mag-small-divide a (%vector-ref b 0))))
+             (%cons (%car qr) (if (%eq? (%cdr qr) 0) (vector) (vector (%cdr qr))))))
+          (else
+           (let* ((f (%fx-quotient 32768 (%fx+ (%vector-ref b (%fx- nb 1)) 1)))
+                  (u (%mag-small-mul a f))
+                  (v (%vector-head (%mag-small-mul b f) nb))
+                  (top (%vector-ref v (%fx- nb 1)))
+                  (next (%vector-ref v (%fx- nb 2)))
+                  (m (%fx- (%vector-length a) nb))
+                  (q (%make-vector (%fx+ m 1) 0)))
+             (let digit ((j m))
+               (if (%fx< j 0)
+                   (%cons (%mag-trim q)
+                          (%car (%mag-small-divide (%mag-trim (%vector-head u nb)) f)))
+                   (let* ((num (%fx+ (%fx* (%vector-ref u (%fx+ j nb)) 32768)
+                                     (%vector-ref u (%fx+ j (%fx- nb 1)))))
+                          (qhat (%fx-quotient num top))
+                          (qhat (if (%fx< qhat 32768) qhat 32767))
+                          (rhat (%fx- num (%fx* qhat top)))
+                          (qhat (let refine ((qhat qhat) (rhat rhat))
+                                  (if (if (%fx< rhat 32768)
+                                          (%fx< (%fx+ (%fx* rhat 32768) (%vector-ref u (%fx+ j (%fx- nb 2))))
+                                                (%fx* qhat next))
+                                          #f)
+                                      (refine (%fx- qhat 1) (%fx+ rhat top))
+                                      qhat))))
+                     ;; u[j .. j+nb] -= qhat * v
+                     (let sub ((i 0) (carry 0) (borrow 0))
+                       (if (%fx< i nb)
+                           (let* ((p (%fx+ (%fx* qhat (%vector-ref v i)) carry))
+                                  (t (%fx- (%fx- (%vector-ref u (%fx+ i j)) (%fx-remainder p 32768)) borrow)))
+                             (if (%fx< t 0)
+                                 (begin (%vector-set! u (%fx+ i j) (%fx+ t 32768))
+                                        (sub (%fx+ i 1) (%fx-quotient p 32768) 1))
+                                 (begin (%vector-set! u (%fx+ i j) t)
+                                        (sub (%fx+ i 1) (%fx-quotient p 32768) 0))))
+                           (let ((t (%fx- (%fx- (%vector-ref u (%fx+ j nb)) carry) borrow)))
+                             (if (%fx< t 0)
+                                 ;; qhat was one too many: add v back.
+                                 (begin
+                                   (%vector-set! u (%fx+ j nb) (%fx+ t 32768))
+                                   (let add ((i 0) (carry 0))
+                                     (if (%fx< i nb)
+                                         (let ((s (%fx+ (%fx+ (%vector-ref u (%fx+ i j)) (%vector-ref v i)) carry)))
+                                           (%vector-set! u (%fx+ i j) (%fx-remainder s 32768))
+                                           (add (%fx+ i 1) (%fx-quotient s 32768)))
+                                         (%vector-set! u (%fx+ j nb)
+                                                       (%fx-remainder (%fx+ (%vector-ref u (%fx+ j nb)) carry) 32768))))
+                                   (%vector-set! q j (%fx- qhat 1)))
+                                 (begin (%vector-set! u (%fx+ j nb) t)
+                                        (%vector-set! q j qhat))))))
+                     (digit (%fx- j 1))))))))))
+
+;; Integers.
+
+(define (%int-negate x)
+  (cond ((%bignum? x) (%integer-of (%fx- 0 (%bignum-sign x)) (%bignum-limbs x)))
+        ((%eq? x -1073741824) (%make-bignum 1 (%fixnum-limbs x)))
+        (else (%fx- 0 x))))
+
+(define (%int-add a b)
+  (let ((s (if (if (%fixnum? a) (%fixnum? b) #f) (%fx+? a b) #f)))
+    (if s s (%big-add a b))))
+
+(define (%big-add a b)
+  (let ((sa (%int-sign a)) (sb (%int-sign b)))
+    (cond ((%eq? sa 0) b)
+          ((%eq? sb 0) a)
+          ((%eq? sa sb) (%integer-of sa (%mag-add (%magnitude a) (%magnitude b))))
+          (else
+           (let* ((ma (%magnitude a)) (mb (%magnitude b)) (c (%mag-compare ma mb)))
+             (cond ((%eq? c 0) 0)
+                   ((%fx< 0 c) (%integer-of sa (%mag-sub ma mb)))
+                   (else (%integer-of sb (%mag-sub mb ma)))))))))
+
+(define (%int-sub a b)
+  (let ((s (if (if (%fixnum? a) (%fixnum? b) #f) (%fx-? a b) #f)))
+    (if s s (%big-add a (%int-negate b)))))
+
+(define (%int-mul a b)
+  (let ((p (if (if (%fixnum? a) (%fixnum? b) #f) (%fx*? a b) #f)))
+    (if p p (%integer-of (%fx* (%int-sign a) (%int-sign b)) (%mag-mul (%magnitude a) (%magnitude b))))))
+
+(define (%int-compare a b)
+  (if (if (%fixnum? a) (%fixnum? b) #f)
+      (cond ((%fx< a b) -1) ((%eq? a b) 0) (else 1))
+      (let ((sa (%int-sign a)) (sb (%int-sign b)))
+        (cond ((%fx< sa sb) -1)
+              ((%fx< sb sa) 1)
+              ((%fx< sa 0) (%mag-compare (%magnitude b) (%magnitude a)))
+              (else (%mag-compare (%magnitude a) (%magnitude b)))))))
+
+(define (%int-divide a b)
+  ;; (quotient . remainder), the quotient truncated, for b not zero.
+  (cond ((if (%fixnum? a) (if (%fixnum? b) (not (%eq? b -1)) #f) #f)
+         (%cons (%fx-quotient a b) (%fx-remainder a b)))
+        ((%eq? b -1) (%cons (%int-negate a) 0))
+        (else
+         (let ((qr (%mag-divide (%magnitude a) (%magnitude b))) (sa (%int-sign a)))
+           (%cons (%integer-of (%fx* sa (%int-sign b)) (%car qr)) (%integer-of sa (%cdr qr)))))))
+
+(define (%int-floor-divide a b)
+  ;; (quotient . remainder), the quotient rounded down.
+  (let* ((qr (%int-divide a b)) (r (%cdr qr)))
+    (if (if (%eq? r 0) #f (not (%eq? (%int-sign r) (%int-sign b))))
+        (%cons (%int-sub (%car qr) 1) (%int-add r b))
+        qr)))
+
+(define (%int-zero? x) (%eq? x 0))
+
+(define (%int-even? n)
+  (%eq? (%fx-remainder (if (%bignum? n) (%vector-ref (%bignum-limbs n) 0) n) 2) 0))
+
+;; The procedures.
+
 (define (+ . xs)
   (let loop ((xs xs) (sum 0))
-    (if (%pair? xs) (loop (%cdr xs) (%fx+ sum (%number "+" (%car xs)))) sum)))
+    (if (%pair? xs) (loop (%cdr xs) (%int-add sum (%number "+" (%car xs)))) sum)))
 
 (define (* . xs)
   (let loop ((xs xs) (product 1))
-    (if (%pair? xs) (loop (%cdr xs) (%fx* product (%number "*" (%car xs)))) product)))
+    (if (%pair? xs) (loop (%cdr xs) (%int-mul product (%number "*" (%car xs)))) product)))
 
 (define (- x . ys)
   (if (%eq? ys '())
-      (%fx- 0 (%number "-" x))
+      (%int-negate (%number "-" x))
       (let loop ((ys ys) (difference (%number "-" x)))
-        (if (%pair? ys) (loop (%cdr ys) (%fx- difference (%number "-" (%car ys)))) difference))))
+        (if (%pair? ys) (loop (%cdr ys) (%int-sub difference (%number "-" (%car ys)))) difference))))
 
-(define (%chain who less? x ys)
+(define (%chain who holds? x ys)
   ;; Whether each argument stands in the relation to the next.
   (let loop ((x (%number who x)) (ys ys))
     (cond ((%eq? ys '()) #t)
           (else (let ((y (%number who (%car ys))))
-                  (if (less? x y) (loop y (%cdr ys)) (begin (%check-numbers who (%cdr ys)) #f)))))))
+                  (if (holds? (%int-compare x y)) (loop y (%cdr ys)) (begin (%check-numbers who (%cdr ys)) #f)))))))
 
 (define (%check-numbers who ys)
   (for-each (lambda (y) (%number who y)) ys))
 
-(define (< x . ys) (%chain "<" (lambda (a b) (%fx< a b)) x ys))
-(define (> x . ys) (%chain ">" (lambda (a b) (%fx< b a)) x ys))
-(define (<= x . ys) (%chain "<=" (lambda (a b) (%fx<= a b)) x ys))
-(define (>= x . ys) (%chain ">=" (lambda (a b) (%fx<= b a)) x ys))
-(define (= x . ys) (%chain "=" (lambda (a b) (%fx= a b)) x ys))
+(define (< x . ys) (%chain "<" (lambda (c) (%eq? c -1)) x ys))
+(define (> x . ys) (%chain ">" (lambda (c) (%eq? c 1)) x ys))
+(define (<= x . ys) (%chain "<=" (lambda (c) (not (%eq? c 1))) x ys))
+(define (>= x . ys) (%chain ">=" (lambda (c) (not (%eq? c -1))) x ys))
+(define (= x . ys) (%chain "=" (lambda (c) (%eq? c 0)) x ys))
 
 (define (zero? x) (%eq? (%number "zero?" x) 0))
-(define (positive? x) (%fx< 0 (%number "positive?" x)))
-(define (negative? x) (%fx< (%number "negative?" x) 0))
-(define (abs x) (if (%fx< (%number "abs" x) 0) (%fx- 0 x) x))
-(define (min x . ys) (let loop ((m (%number "min" x)) (ys ys)) (if (%pair? ys) (loop (if (%fx< (%number "min" (%car ys)) m) (%car ys) m) (%cdr ys)) m)))
-(define (max x . ys) (let loop ((m (%number "max" x)) (ys ys)) (if (%pair? ys) (loop (if (%fx< m (%number "max" (%car ys))) (%car ys) m) (%cdr ys)) m)))
+(define (positive? x) (%eq? (%int-sign (%number "positive?" x)) 1))
+(define (negative? x) (%eq? (%int-sign (%number "negative?" x)) -1))
+(define (abs x) (if (%eq? (%int-sign (%number "abs" x)) -1) (%int-negate x) x))
+(define (magnitude x) (if (%eq? (%int-sign (%number "magnitude" x)) -1) (%int-negate x) x))
+(define (square x) (%int-mul (%number "square" x) x))
 
-(define (%divisor who d)
-  (if (%eq? (%number who d) 0)
-      (%fail (string-append who ": division by zero"))
-      d))
+(define (%extreme who wanted x ys)
+  (let loop ((m (%number who x)) (ys ys))
+    (if (%pair? ys)
+        (let ((y (%number who (%car ys))))
+          (loop (if (%eq? (%int-compare y m) wanted) y m) (%cdr ys)))
+        m)))
 
-(define (quotient a b) (%fx-quotient (%number "quotient" a) (%divisor "quotient" b)))
-(define (remainder a b) (%fx-remainder (%number "remainder" a) (%divisor "remainder" b)))
-(define (modulo a b)
-  (let ((r (%fx-remainder (%number "modulo" a) (%divisor "modulo" b))))
-    (if (if (%eq? r 0) #f (if (%fx< r 0) (not (%fx< b 0)) (%fx< b 0))) (%fx+ r b) r)))
-(define (even? n) (%eq? (remainder n 2) 0))
-(define (odd? n) (not (even? n)))
+(define (min x . ys) (%extreme "min" -1 x ys))
+(define (max x . ys) (%extreme "max" 1 x ys))
+
+(define (%divide who a b floor?)
+  (let ((a (%integer who a)) (b (%integer who b)))
+    (if (%eq? b 0) (%fail (string-append who ": division by zero")))
+    (if floor? (%int-floor-divide a b) (%int-divide a b))))
+
+(define (quotient a b) (%car (%divide "quotient" a b #f)))
+(define (remainder a b) (%cdr (%divide "remainder" a b #f)))
+(define (modulo a b) (%cdr (%divide "modulo" a b #t)))
+(define (truncate-quotient a b) (%car (%divide "truncate-quotient" a b #f)))
+(define (truncate-remainder a b) (%cdr (%divide "truncate-remainder" a b #f)))
+(define (floor-quotient a b) (%car (%divide "floor-quotient" a b #t)))
+(define (floor-remainder a b) (%cdr (%divide "floor-remainder" a b #t)))
+(define (truncate/ a b) (let ((qr (%divide "truncate/" a b #f))) (values (%car qr) (%cdr qr))))
+(define (floor/ a b) (let ((qr (%divide "floor/" a b #t))) (values (%car qr) (%cdr qr))))
+
+(define (even? n) (%int-even? (%integer "even?" n)))
+(define (odd? n) (not (%int-even? (%integer "odd?" n))))
+
+(define (%gcd a b)
+  (if (%eq? b 0) a (%gcd b (%cdr (%int-divide a b)))))
+
+(define (gcd . ns)
+  (let loop ((ns ns) (acc 0))
+    (if (%pair? ns) (loop (%cdr ns) (%gcd acc (abs (%integer "gcd" (%car ns))))) acc)))
+
+(define (lcm . ns)
+  (let loop ((ns ns) (acc 1))
+    (if (%pair? ns)
+        (let ((n (abs (%integer "lcm" (%car ns)))))
+          (loop (%cdr ns)
+                (if (if (%eq? n 0) #t (%eq? acc 0)) 0 (%int-mul (%car (%int-divide acc (%gcd acc n))) n))))
+        acc)))
+
+(define (floor x) (%number "floor" x))
+(define (ceiling x) (%number "ceiling" x))
+(define (truncate x) (%number "truncate" x))
+(define (round x) (%number "round" x))
+(define (numerator x) (%number "numerator" x))
+(define (denominator x) (%number "denominator" x) 1)
+(define (exact x) (%number "exact" x))
+(define (inexact->exact x) (%number "inexact->exact" x))
+
+(define (expt b e)
+  (let ((base (%number "expt" b)) (power (%number "expt" e)))
+    (cond ((not (%eq? (%int-sign power) -1))
+           (let loop ((result 1) (base base) (power power))
+             (cond ((%eq? power 0) result)
+                   ((%int-even? power) (loop result (%int-mul base base) (%car (%int-divide power 2))))
+                   (else (loop (%int-mul result base) base (%int-sub power 1))))))
+          ((%eq? base 0) (%fail "expt: division by zero"))
+          ((%eq? base 1) 1)
+          ((%eq? base -1) (if (%int-even? power) 1 -1))
+          (else (%fail (string-append "expt: ratios are not compiled yet: " (%show base) " to the " (%show power)))))))
+
+(define (%bit-length n)
+  ;; The bits of a positive integer's magnitude.
+  (let* ((mag (%magnitude n)) (k (%vector-length mag)))
+    (let loop ((top (%vector-ref mag (%fx- k 1))) (bits (%fx* 15 (%fx- k 1))))
+      (if (%eq? top 0) bits (loop (%fx-quotient top 2) (%fx+ bits 1))))))
+
+(define (%isqrt n)
+  ;; The largest s with s * s <= n, by Newton's method from a power of two
+  ;; above the root.
+  (if (%eq? (%int-compare n 2) -1)
+      n
+      (let loop ((s (expt 2 (%fx-quotient (%fx+ (%bit-length n) 1) 2))))
+        (let ((t (%car (%int-divide (%int-add s (%car (%int-divide n s))) 2))))
+          (if (%eq? (%int-compare t s) -1) (loop t) s)))))
+
+(define (sqrt x)
+  ;; Exact square roots; the inexact ones wait for floats.
+  (let ((n (%number "sqrt" x)))
+    (if (%eq? (%int-sign n) -1)
+        (%fail (string-append "sqrt: no real square root of " (%show n) " (complex numbers are not built in)")))
+    (let ((s (%isqrt n)))
+      (if (%eq? (%int-compare (%int-mul s s) n) 0)
+          s
+          (%fail (string-append "sqrt: inexact roots are not compiled yet: " (%show n)))))))
+
+(define (exact-integer-sqrt x)
+  (if (if (%integer? x) (not (%eq? (%int-sign x) -1)) #f)
+      (let ((s (%isqrt x))) (values s (%int-sub x (%int-mul s s))))
+      (%fail (string-append "exact-integer-sqrt: not an exact non-negative integer: " (%show x)))))
 
 (define (number->string n . radix)
-  ;; Digits in the radix. Negative numbers are worked in the negative, so the
-  ;; smallest fixnum, whose negation is not a fixnum, prints too.
+  ;; Digits in the radix. A fixnum is worked in the negative, so the smallest
+  ;; fixnum, whose negation is not a fixnum, prints too.
   (%optional "number->string" radix 1 2)
   (let ((r (if (%pair? radix) (%car radix) 10)))
     (if (not (memv r '(2 8 10 16))) (%fail "number->string: the radix must be 2, 8, 10 or 16"))
     (let ((n (%number "number->string" n)))
-      (if (%eq? n 0)
-          "0"
-          (let loop ((m (if (%fx< n 0) n (%fx- 0 n))) (digits '()))
-            (if (%eq? m 0)
-                (list->string (if (%fx< n 0) (%cons #\- digits) digits))
-                (let ((d (%fx- 0 (%fx-remainder m r))))
-                  (loop (%fx-quotient m r)
-                        (%cons (%integer->char (if (%fx< d 10) (%fx+ 48 d) (%fx+ 87 d))) digits)))))))))
+      (cond ((%eq? n 0) "0")
+            ((%bignum? n)
+             (let loop ((m (%bignum-limbs n)) (digits '()))
+               (if (%eq? (%vector-length m) 0)
+                   (list->string (if (%fx< (%bignum-sign n) 0) (%cons #\- digits) digits))
+                   (let ((qr (%mag-small-divide m r)))
+                     (loop (%car qr) (%cons (%digit-char (%cdr qr)) digits))))))
+            (else
+             (let loop ((m (if (%fx< n 0) n (%fx- 0 n))) (digits '()))
+               (if (%eq? m 0)
+                   (list->string (if (%fx< n 0) (%cons #\- digits) digits))
+                   (loop (%fx-quotient m r) (%cons (%digit-char (%fx- 0 (%fx-remainder m r))) digits)))))))))
+
+(define (%digit-char d) (%integer->char (if (%fx< d 10) (%fx+ 48 d) (%fx+ 87 d))))
 
 ;;; ----------------------------------------------------------- characters
 ;;;
@@ -1377,6 +1711,7 @@
 
 (define (%print x written?)
   (cond ((%fixnum? x) (%put-string (number->string x)))
+        ((%bignum? x) (%put-string (number->string x)))
         ((if (if (%pair? x) #t (%vector? x)) (%print-label x) #f) #t)
         ((%eq? x #t) (%put-string "#t"))
         ((%eq? x #f) (%put-string "#f"))
@@ -1651,23 +1986,20 @@
     (if (if d (%fx< d radix) #f) d #f)))
 
 (define (%digits-value codes radix)
-  ;; The value of a list of digit codes, negated, so that the smallest fixnum
-  ;; has one; #f when the list is empty or one is no digit; overflow when the
-  ;; value is past a fixnum's.
+  ;; The value of a list of digit codes, an exact integer; #f when the list
+  ;; is empty or one is no digit.
   (if (%pair? codes)
       (let loop ((codes codes) (n 0))
         (if (%pair? codes)
             (let ((d (%digit-of (%car codes) radix)))
-              (cond ((not d) #f)
-                    ((%fx< n (%fx-quotient (%fx+ -1073741824 d) radix)) 'overflow)
-                    (else (loop (%cdr codes) (%fx- (%fx* n radix) d)))))
+              (if d (loop (%cdr codes) (%int-add (%int-mul n radix) d)) #f))
             n))
       #f))
 
 (define (%digits-magnitude codes radix)
   ;; The value of digit codes as a non-negative fixnum, or #f.
   (let ((v (%digits-value codes radix)))
-    (if (if (%fixnum? v) (not (%eq? v -1073741824)) #f) (%fx- 0 v) #f)))
+    (if (%fixnum? v) v #f)))
 
 (define (%read-bar-symbol port)
   (let loop ((acc '()))
@@ -1820,20 +2152,17 @@
            => (lambda (parts)
                 (let ((num (%signed (%digits-value (%car parts) radix) negative?))
                       (den (%signed (%digits-value (%cdr parts) radix) #f)))
-                  (cond ((%eq? den 0) (string-append "division by zero: " (%substring text start n)))
-                        ((if (%fixnum? num) (%fixnum? den) #f)
-                         (if (%eq? (%fx-remainder num den) 0) (%fx-quotient num den) '(unheld)))
-                        (else '(unheld))))))
+                  (if (%eq? den 0)
+                      (string-append "division by zero: " (%substring text start n))
+                      (let ((qr (%int-divide num den)))
+                        (if (%eq? (%cdr qr) 0) (%car qr) '(unheld)))))))
           ((not (%eq? radix 10)) #f)
           ((%decimal? digits) '(unheld))
           (else #f))))
 
 (define (%signed v negative?)
-  ;; A value %digits-value gave, negated, with its sign.
-  (cond ((not (%fixnum? v)) '(unheld))
-        (negative? v)
-        ((%eq? v -1073741824) '(unheld))
-        (else (%fx- 0 v))))
+  ;; A value %digits-value gave, with its sign.
+  (if negative? (%int-negate v) v))
 
 (define (%all-digits? codes radix)
   (if (%pair? codes)
@@ -1920,6 +2249,12 @@
 (define (%hash x equal? depth)
   ;; A non-negative fixnum, the same for keys the table's equality holds for.
   (cond ((%fixnum? x) (if (%fx< x 0) (%fx- 0 (%fx+ x 1)) x))
+        ((%bignum? x)
+         (let ((limbs (%bignum-limbs x)))
+           (let loop ((i 0) (h (%fx+ 8 (%bignum-sign x))))
+             (if (%fx< i (%vector-length limbs))
+                 (loop (%fx+ i 1) (%fx-remainder (%fx+ (%fx* h 31) (%vector-ref limbs i)) 16777213))
+                 h))))
         ((%char? x) (%fx+ (%char->integer x) 7))
         ((%symbol? x) (%string-hash (%symbol->string x)))
         ((not equal?) 3)
