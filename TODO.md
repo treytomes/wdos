@@ -957,7 +957,7 @@ itself, and the prompt's evaluator from E3 until E7.
 - [x] An unhandled error prints `error: …` and then `restarts:` with the
       restarts that were active where it was raised, innermost first, as
       cog-lisp's REPL does at a console. The break loop waits for the open
-      question below.
+      question below; it came with the compiled REPL (E7).
 - [x] A pace types a session into the prompt and compares each row with
       cog-lisp's own transcript of the same text, captured once and committed.
       The sessions live in `tests/cog/transcripts/`, and `tools/cog-transcripts.mjs`
@@ -1358,12 +1358,34 @@ place until E6 gives the seed.
       `scan`, `unlink` and `mkdir` (11, 13, 14, 15). The runtime keeps the
       current directory. A device is a file to these calls, so writing
       `/dev/console` is writing a file.
-- [ ] The break loop, as Common Lisp's debugger: a REPL nested in the failed
+- [x] The break loop, as Common Lisp's debugger: a REPL nested in the failed
       computation, at a level shown in its prompt, offering the restarts by
       number and name; `abort` returns to the level above. It takes over
       `%repl-failed` in `lib/compiler/runtime.lisp`, where an unhandled
       error arrives, and `%break`, where Ctrl+C does, so an interrupt's
       `continue` resumes the loop.
+      **Done** (docs/runtime.md, "Conditions"):
+      - **Where it opens.** An unhandled error, or Ctrl+C, opens a REPL
+        where the computation stands, at the prompt `1> `. It lists the
+        restarts numbered, `restarts: [0] use-value [1] store-value
+        [2] abort`, and reads its lines through `read_line`, which blocks
+        in the worker.
+      - **Choosing.** A number or a name chooses a restart. `use-value` and
+        `store-value` ask for the value, as Common Lisp's interactive
+        restarts do. Anything else runs as a form.
+      - **Levels.** An error at a break opens the next level, which offers
+        the abort back to the level above before the one to the top, as
+        SBCL does. `(abort)` returns one level.
+      - **Not interactive.** Where the console gives no lines (the
+        transcripts, now typed into a worker that is not interactive, and
+        the Node hosts) the old report-and-return stays, so the transcripts
+        still match cog-lisp's piped output.
+      - **`apply` takes two arguments,** as cog-lisp's does: it has no
+        spread form. The break first called `(apply f a rest)`, which
+        raised outside any handler and escaped the runtime.
+      Paces nest levels, choose restarts by number and by name, give
+      `store-value` a value, and break into a running loop, resume it and
+      abort it. The same session ran in headless Edge.
 - [ ] `compile` writes a module the runtime links, and `run` links and runs it.
 - [ ] The E3 transcripts produce the same rows. Then the Rust prompt is retired.
 
@@ -1433,8 +1455,8 @@ stays cog-lisp's; Common Lisp settles how the environment behaves.
   only some browsers and only Wasm frames, so it is the first: the machine
   runs in a worker and blocks on `Atomics.wait`. That reverses D1's "no
   worker". A spike has proved cross-origin isolation through `public/sw.js`
-  and Tauri (E7, "The machine in a worker"). Until the machine moves there,
-  E3's prompt prints the restarts and returns to `>`.
+  and Tauri (E7, "The machine in a worker"). The compiled REPL has the break
+  loop (E7). E3's prompt prints the restarts and returns to `>`, as it did.
 - **Does the prompt keep a step budget?** Settled, as Common Lisp does: no. A
   runaway loop runs until a person interrupts it. Ctrl+C at the console sets a
   flag in shared memory, the compiled code checks it at procedure entry and

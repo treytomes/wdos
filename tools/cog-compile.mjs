@@ -119,8 +119,10 @@ export function runCompiled(bytes) {
     if (answer !== null) return answer;
     // math: a float function, as the reference evaluator computes it.
     if (number === 23) return mathCall(/** @type {WebAssembly.Memory} */ (memory), address, length);
-    // interrupted: there is no console here to press Ctrl+C at.
+    // interrupted, and read_line: there is no console here to press Ctrl+C
+    // at or to read a line from, so no break loop.
     if (number === 24) return 0;
+    if (number === 6) return -1;
     if (number !== 1) throw new RangeError(`syscall ${number} is not offered to compiled programs here`);
     output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length), { stream: true });
     return length;
@@ -206,8 +208,10 @@ export function startSession(bytes) {
     }
     // math: a float function, as the reference evaluator computes it.
     if (number === 23) return mathCall(/** @type {WebAssembly.Memory} */ (memory), address, length);
-    // interrupted: there is no console here to press Ctrl+C at.
+    // interrupted, and read_line: there is no console here to press Ctrl+C
+    // at or to read a line from, so no break loop.
     if (number === 24) return 0;
+    if (number === 6) return -1;
     if (number !== 1) throw new RangeError(`syscall ${number} is not offered to compiled programs here`);
     output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length), { stream: true });
     return length;

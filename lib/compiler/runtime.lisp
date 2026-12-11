@@ -3259,6 +3259,8 @@
 (define %line-value (if #f #f))   ; what the last line linked answered
 (define %repl-buffer "")          ; typed text not yet run: a datum left open
 (define %repl-abort #f)           ; the REPL's own abort restart, while a datum runs
+(define %level 0)                 ; the break level the REPL reads at; 0 at the top
+(define %level-abort #f)          ; the abort of the datum running at a break level
 
 (define (%repl-line address length)
   ;; The repl export: a typed line, staged at address, added to the datum
@@ -3272,7 +3274,7 @@
              (if (%fx< length -1) (%repl-boot (%memory-utf8 address (%fx- -1 length)))))
       (begin
         (set! %repl-buffer (string-append %repl-buffer (%memory-string address length) (string #\newline)))
-        (%repl-run)))
+        (%repl-run %repl-eval)))
   (if (%repl-open?) 1 (begin (display "> ") 0)))
 
 ;; The boot file loads as a line would, so what it prints and what it raises
@@ -3292,8 +3294,9 @@
 (define %repl-incomplete (%cons 'incomplete '()))
 (define %repl-unreadable (%cons 'unreadable '()))
 
-(define (%repl-run)
-  ;; Every complete datum at the front of the buffer, in turn.
+(define (%repl-run run)
+  ;; Every complete datum at the front of the buffer, in turn, its text
+  ;; handed to run.
   (let* ((port (%input-port %repl-buffer))
          (datum (guard (e (#t
                            (if (if (read-error? e) (%incomplete-read? e) #f)
@@ -3304,9 +3307,9 @@
           ((if (%eq? datum %repl-unreadable) #t (eof-object? datum)) (set! %repl-buffer ""))
           (else
            (let ((end (%cdr (%port-data port))))
-             (%repl-eval (%substring %repl-buffer 0 end))
+             (run (%substring %repl-buffer 0 end))
              (set! %repl-buffer (%substring %repl-buffer end (%string-length %repl-buffer)))
-             (%repl-run))))))
+             (%repl-run run))))))
 
 (define (%incomplete-read? c)
   ;; Whether a read error says the input stopped inside a datum, which the
@@ -3327,19 +3330,141 @@
           (begin (write %line-value) (newline)))))
 
 (define (%repl-failed c)
-  ;; The REPL's handler, the outermost: the error and the restarts on offer
-  ;; where it was raised, then back to the prompt.
-  (%report-error c)
-  (%show-restarts)
-  (invoke-restart %repl-abort))
+  ;; The REPL's handler, the outermost: the error, then the break loop where
+  ;; it was raised.
+  (%break (lambda () (%report-error c))))
 
-(define (%show-restarts)
-  ;; The restarts on offer, innermost first, on a line of their own.
-  (let ((names (map restart-name (compute-restarts))))
-    (if (%pair? names)
-        (begin (display "restarts:")
-               (for-each (lambda (n) (display " ") (display n)) names)
-               (newline)))))
+(define (%show-restarts restarts numbered?)
+  ;; The restarts on offer on a line of their own, numbered at a break.
+  (if (%pair? restarts)
+      (begin (display "restarts:")
+             (let loop ((rs restarts) (i 0))
+               (if (%pair? rs)
+                   (begin (display " ")
+                          (if numbered? (begin (display "[") (display i) (display "] ")))
+                          (display (restart-name (%car rs)))
+                          (loop (%cdr rs) (%fx+ i 1)))))
+             (newline))))
+
+;;; ---------------------------------------------------------- the break loop
+;;;
+;;; As Common Lisp's debugger, and cog-lisp's at a console: an error no
+;;; handler took, or Ctrl+C, opens a REPL nested where the computation stands,
+;;; with the stack still live for its restarts. Its prompt shows its level,
+;;; `1> '. It lists the restarts on offer by number; a number or a restart's
+;;; name chooses one, and anything else runs as at the top. abort returns to
+;;; the level above: a datum run at a break has an abort of its own, which a
+;;; deeper break offers before the ones below it, as SBCL's debugger does.
+;;; Where the console gives no lines, as when input is piped, there is no
+;;; break: the restarts are listed and the REPL goes back to its prompt, as
+;;; cog-lisp's does.
+
+(define %line-at 8192)            ; where a line read at a break is staged
+
+(define (%break report)
+  ;; Report, then the break loop here, until a restart leaves it. What it
+  ;; changes is put back however it is left.
+  (let ((output %output) (level %level) (own %level-abort) (buffer %repl-buffer) (restarts %restarts))
+    (%protect
+     (lambda ()
+       (set! %output %console)
+       (report)
+       (let ((offered (if own (%before-aborts own (compute-restarts)) (compute-restarts))))
+         (if (%eq? (%syscall 6 %line-at 0 0 0) 0)
+             (begin
+               (%show-restarts offered #t)
+               ;; The datum's own abort, kept hidden while it ran, so that
+               ;; (abort) there returned to the level above it.
+               (if own (set! %restarts (%cons own %restarts)))
+               (set! %level (%fx+ level 1))
+               (set! %level-abort #f)
+               (set! %repl-buffer "")
+               (%break-loop (%fx+ level 1) offered))
+             (begin
+               (%show-restarts offered #f)
+               (%to-top)))))
+     (lambda ()
+       (set! %output output) (set! %level level) (set! %level-abort own)
+       (set! %repl-buffer buffer) (set! %restarts restarts)))))
+
+(define (%to-top)
+  ;; Back to the top level's prompt.
+  (invoke-restart (if %repl-abort %repl-abort (%find-restart 'abort))))
+
+(define (%before-aborts r restarts)
+  ;; restarts with r ahead of the first abort among them.
+  (cond ((%eq? restarts '()) (list r))
+        ((%eq? (restart-name (%car restarts)) 'abort) (%cons r restarts))
+        (else (%cons (%car restarts) (%before-aborts r (%cdr restarts))))))
+
+(define (%break-loop level offered)
+  ;; Lines read and run at this level, until a restart unwinds out of it. The
+  ;; end of the console's lines returns to the top.
+  (let loop ()
+    (if (not (%repl-open?)) (begin (display level) (display "> ")))
+    (let ((line (%read-console-line)))
+      (if line
+          (begin
+            (set! %repl-buffer (string-append %repl-buffer line (string #\newline)))
+            (%repl-run (lambda (text) (%break-eval text offered)))
+            (loop))
+          (%to-top)))))
+
+(define (%read-console-line)
+  ;; A line typed at the console, a character per byte, as the repl export is
+  ;; handed one; "" for one emptied with Escape; #f when the console gives none.
+  (%flush)
+  (let ((count (%syscall 6 %line-at 4096 0 0)))
+    (cond ((%fx< 0 count) (%memory-string %line-at count))
+          ((%eq? count -2) "")
+          (else #f))))
+
+(define (%break-eval text offered)
+  ;; A datum typed at a break: a restart chosen by its number or its name, or
+  ;; a form run as at the top. Its abort brings an error in it back to this
+  ;; level; it is hidden while the datum runs, and a deeper break offers it.
+  (let* ((datum (read (open-input-string text)))
+         (chosen (%chosen datum offered)))
+    (if chosen
+        (let ((args (%restart-arguments chosen)))
+          (if args (apply invoke-restart (%cons chosen args))))
+        (begin
+          (set! %line-value (if #f #f))
+          (if (restart-case
+                  (begin
+                    (set! %level-abort (%car %restarts))
+                    (set! %restarts (%cdr %restarts))
+                    (with-exception-handler %repl-failed (lambda () (set! %line-value (eval datum)) #t)))
+                (abort () #f))
+              (if (not (%eq? %line-value (if #f #f)))
+                  (begin (write %line-value) (newline))))
+          (set! %level-abort #f)))))
+
+(define (%chosen datum offered)
+  ;; The restart a datum typed at a break names: its number in the list, or
+  ;; the first of that name; else #f.
+  (cond ((%fixnum? datum)
+         (if (if (%fx< datum 0) #f (%fx< datum (length offered))) (list-ref offered datum) #f))
+        ((%symbol? datum)
+         (let loop ((rs offered))
+           (cond ((%eq? rs '()) #f)
+                 ((%eq? (restart-name (%car rs)) datum) (%car rs))
+                 (else (loop (%cdr rs))))))
+        (else #f)))
+
+(define (%restart-arguments r)
+  ;; What a restart chosen at a break is invoked with: use-value and
+  ;; store-value ask for a value, as Common Lisp's interactive restarts do,
+  ;; and the rest take none. #f when no value came.
+  (if (memq (restart-name r) '(use-value store-value))
+      (begin
+        (display "value: ")
+        (let ((line (%read-console-line)))
+          (if line
+              (guard (e (#t (%report-error e) #f))
+                (list (eval (read (open-input-string line)))))
+              #f)))
+      '()))
 
 ;;; ------------------------------------------------- interrupts and traps
 ;;;
@@ -3351,22 +3476,13 @@
 ;;; reports it through the reset export, %repl-reset.
 
 (define (%interrupt)
-  ;; The top level, entered where the computation stands, with a continue
+  ;; The break loop, entered where the computation stands, with a continue
   ;; restart that returns here so the computation goes on, as SBCL's
   ;; interactive interrupt offers. With no abort to return to there is no
   ;; top level to enter, and the computation goes on.
-  (let ((abort (%find-restart 'abort)))
-    (if abort
-        (restart-case (%break "interrupted" abort)
-          (continue () (if #f #f))))))
-
-(define (%break message abort)
-  ;; Until the break loop, the top level reports as for an error no handler
-  ;; took, at the console, and returns to the prompt.
-  (set! %output %console)
-  (display "error: ") (display message) (newline)
-  (%show-restarts)
-  (invoke-restart abort))
+  (if (%find-restart 'abort)
+      (restart-case (%break (lambda () (display "error: interrupted") (newline)))
+        (continue () (if #f #f)))))
 
 (define (%repl-reset address length)
   ;; The reset export: a trap ended the last call into the runtime, and the
@@ -3387,6 +3503,8 @@
   (set! %print-assigned '())
   (set! %repl-buffer "")
   (set! %repl-abort #f)
+  (set! %level 0)
+  (set! %level-abort #f)
   (set! %line-value (if #f #f))
   (display "error: ") (display (%memory-utf8 address length)) (newline)
   (display "> ")

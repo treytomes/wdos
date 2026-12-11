@@ -506,6 +506,7 @@ await check('in a worker, the compiled REPL reads, runs and prints a session at 
     await p.type('(define (sq x) (* x x)) (sq 12)');
     await p.type('(display "hi")');
     await p.type('(car 5)');
+    await p.type('0');
     await p.type('(list 1/2 (exact->inexact 1/3) "s")');
     assert.deepEqual(p.rows(), [
       'cog-lisp 0.1.0',
@@ -514,7 +515,8 @@ await check('in a worker, the compiled REPL reads, runs and prints a session at 
       '> (display "hi")',
       'hi> (car 5)',
       'error: car: not a pair: 5',
-      'restarts: abort',
+      'restarts: [0] abort',
+      '1> 0',
       '> (list 1/2 (exact->inexact 1/3) "s")',
       '(1/2 0.3333333333333333 "s")',
       '>',
@@ -591,32 +593,87 @@ await check('in a worker, a loop that never ends leaves the page\'s thread free,
   }
 });
 
-// Ctrl+C (docs/runtime.md, "Conditions"): the running line enters the top
-// level where it stands, which reports it with the restarts on offer, continue
-// among them, and returns to the prompt. No handler sees it, after thunks run
-// on the way out, and the session goes on. At the prompt there is nothing to
-// interrupt.
-await check('in a worker, Ctrl+C interrupts a running loop where it stands, and the session goes on', async () => {
+/**
+ * Type a line that keeps running, and tick until the worker has it: a line is
+ * handed over a tick after it is asked for.
+ *
+ * @param {ReturnType<typeof workerPrompt>} p the prompt
+ * @param {string} line the line
+ * @returns {Promise<void>} resolves once the worker runs it
+ */
+async function start(p, line) {
+  await p.type(line, false);
+  for (let i = 0; i < 5; i += 1) {
+    p.machine.tick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+// Ctrl+C (docs/runtime.md, "Conditions"): the running line enters the break
+// loop where it stands, with a continue restart that resumes it. No handler
+// sees it. At the break the computation's dynamic state is live, so the
+// parameter has its inner value; abort leaves it, after thunks run on the way
+// out, and the session goes on. At a prompt there is nothing to interrupt.
+await check('in a worker, Ctrl+C breaks into a running loop, continue resumes it, and abort leaves it', async () => {
   const p = workerPrompt();
   try {
     await p.settle();
     await p.type('(define p (make-parameter 1))');
-    await p.type('(guard (e (#t (display "caught"))) (parameterize ((p 2)) (dynamic-wind (lambda () #f) (lambda () (let loop () (loop))) (lambda () (display "after ")))))', false);
-    // The line is handed over a tick after it is asked for.
-    for (let i = 0; i < 5; i += 1) {
-      p.machine.tick();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+    await start(p, '(guard (e (#t (display "caught"))) (parameterize ((p 2)) (dynamic-wind (lambda () #f) (lambda () (let loop () (loop))) (lambda () (display "after ")))))');
     assert.equal(p.machine.interrupt(), true, 'a running line can be interrupted');
     await p.settle();
     await p.type('(p)');
+    assert.equal(p.machine.interrupt(), false, 'at a break\'s prompt there is nothing to interrupt');
+    await start(p, 'continue');
+    assert.equal(p.machine.interrupt(), true, 'continue resumed the loop');
+    await p.settle();
+    await p.type('abort');
+    await p.type('(p)');
     assert.equal(p.machine.interrupt(), false, 'at the prompt there is nothing to interrupt');
-    assert.deepEqual(p.rows().slice(-6), [
+    assert.deepEqual(p.rows().slice(-12), [
       ' () #f) (lambda () (let loop () (loop))) (lambda () (display "after ")))))',
       'error: interrupted',
-      'restarts: continue abort',
+      'restarts: [0] continue [1] abort',
+      '1> (p)',
+      '2',
+      '1> continue',
+      'error: interrupted',
+      'restarts: [0] continue [1] abort',
+      '1> abort',
       'after > (p)',
       '1',
+      '>',
+    ]);
+  } finally {
+    p.close();
+  }
+});
+
+// The break loop (TODO.md, E7): an error opens a REPL nested where it was
+// raised, at a level its prompt shows. Forms run there as at the top, and an
+// error in one opens the next level, which offers the abort back to the level
+// above it before the one to the top. (abort) returns to the level above.
+await check('in a worker, errors nest break levels, and abort returns to the level above', async () => {
+  const p = workerPrompt();
+  try {
+    await p.settle();
+    await p.type('(car 1)');
+    await p.type('(+ 1 2)');
+    await p.type('(cdr 2)');
+    await p.type('(abort)');
+    await p.type('abort');
+    assert.deepEqual(p.rows(), [
+      'cog-lisp 0.1.0',
+      '> (car 1)',
+      'error: car: not a pair: 1',
+      'restarts: [0] abort',
+      '1> (+ 1 2)',
+      '3',
+      '1> (cdr 2)',
+      'error: cdr: not a pair: 2',
+      'restarts: [0] abort [1] abort',
+      '2> (abort)',
+      '1> abort',
       '>',
     ]);
   } finally {
@@ -635,14 +692,19 @@ await check('in a worker, a stack overflow is reported and the session goes on a
     await p.type('(define (deep n) (+ 1 (deep n))) (define q (make-parameter 1))');
     await p.type('(parameterize ((q 2)) (display "before ") (with-output-to-string (lambda () (deep 0))))');
     await p.type('(list (q) (deep? 1))');
-    await p.type('(define (deep? n) (> n 0)) (list (q) (deep? 1))');
-    assert.deepEqual(p.rows().slice(-7), [
+    await p.type('1');
+    await p.type('(lambda (n) (> n 0))');
+    await p.type('(deep? 2)');
+    assert.deepEqual(p.rows().slice(-10), [
       'before error: stack overflow',
       '> (list (q) (deep? 1))',
       'error: unbound variable: deep?',
-      'restarts: use-value store-value abort',
-      '> (define (deep? n) (> n 0)) (list (q) (deep? 1))',
+      'restarts: [0] use-value [1] store-value [2] abort',
+      '1> 1',
+      'value: (lambda (n) (> n 0))',
       '(1 #t)',
+      '> (deep? 2)',
+      '#t',
       '>',
     ]);
   } finally {

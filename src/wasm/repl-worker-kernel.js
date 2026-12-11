@@ -63,6 +63,9 @@ const PENDING = Symbol('pending');
  *   `/etc/init.lisp` unless a caller says otherwise; null loads nothing
  * @property {() => WorkerPort} [spawn] how to start the worker; the page's
  *   module worker by default
+ * @property {boolean} [interactive] whether a person types the lines, so an
+ *   error opens the break loop: true by default, false for typed transcripts,
+ *   which then print what a piped session does
  */
 
 /**
@@ -250,6 +253,7 @@ export function createReplWorkerKernel(options) {
         control,
         data,
         room: DATA_ROOM,
+        interactive: options.interactive ?? true,
       });
     },
     tick(host) {

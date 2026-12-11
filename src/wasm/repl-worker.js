@@ -27,6 +27,12 @@
  * `math` (23) and `run_module` (17) never leave the worker: the first is
  * JavaScript's `Math`, and the second links a line against the runtime here.
  *
+ * The break loop reads its own lines (`read_line`, 6, with the runtime's
+ * address and capacity), as the loop below does, through the page. A
+ * capacity of 0 only asks whether the console gives lines: 0 when the session
+ * is interactive, as the page's is, and -1 when it is not, as typed
+ * transcripts are, which then have no break loop.
+ *
  * Nor does `interrupted` (24): the page sets `control[2]` when Ctrl+C is
  * pressed while a line runs, and the worker reads it and clears it, without
  * waiting. A trap (a stack overflow, or a bug the compiler let through) ends
@@ -59,6 +65,8 @@ const INVALID = -7;
  *   2: set by the page when Ctrl+C is pressed
  * @property {Uint8Array<SharedArrayBuffer>} data bytes the page delivers with an answer
  * @property {number} room the most file bytes one call carries either way
+ * @property {boolean} [interactive] whether a person types the lines, so an
+ *   error opens the break loop; true unless said
  */
 
 /**
@@ -157,6 +165,16 @@ function run(start) {
         return link(bytes(a, b).slice());
       case SYSCALL.math:
         return mathCall(/** @type {WebAssembly.Memory} */ (memory), a, b);
+      case SYSCALL.read_line: {
+        // read_line(address, capacity): a line for the break loop.
+        if (start.interactive === false) return READ_LINE.unavailable;
+        if (b === 0) return 0;
+        const count = call(SYSCALL.read_line, []);
+        if (count <= 0) return count;
+        const length = Math.min(count, b);
+        bytes(a, length).set(data.subarray(0, length));
+        return length;
+      }
       case SYSCALL.interrupted:
         return booted && Atomics.exchange(control, 2, 0) !== 0 ? 1 : 0;
       default:

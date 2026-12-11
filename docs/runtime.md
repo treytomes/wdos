@@ -434,9 +434,32 @@ The protocol is cog-lisp's, and the reference evaluator implements it in
   The module's `run` catches both and answers 1 after printing `error: …`, or
   the status.
 - **The top level** of the REPL (E7) enters the break loop, as Common Lisp's
-  debugger does: a REPL nested where the error was raised, which prints the
-  error and the active restarts and reads a line with the stack still live.
-  `abort` throws to the level above.
+  debugger does, and as cog-lisp's REPL does at a console. It is a REPL
+  nested where the error was raised (`%break` in `runtime.lisp`), with the
+  stack still live.
+  - It prints the error, then the restarts on offer, numbered:
+    `restarts: [0] use-value [1] store-value [2] abort`.
+  - It reads lines at a prompt that shows its level, `1> `, through
+    `read_line` (6), which in the worker blocks until the console hands a
+    line over.
+  - A number or a restart's name chooses that restart. `use-value` and
+    `store-value` ask for the value at a `value: ` prompt, as Common Lisp's
+    interactive restarts do. Anything else is a form, run as at the top,
+    and the computation's dynamic state is still in force.
+  - An error in a form opens the next level. Each form at a break runs with
+    an abort of its own back to that level. It is hidden while the form
+    runs, so `(abort)` typed there returns to the level above. A deeper
+    level offers it before the aborts below it, as SBCL's debugger lists
+    "return to level 1" before "return to the top".
+  - The break puts back what it changed (the output port, the level, the
+    restarts) however it is left. A restart that returns, such as
+    `continue` or `use-value`, goes on with the computation.
+  - Where the console gives no lines there is no break: `read_line` with a
+    capacity of 0 answers -1, the restarts are listed unnumbered, and the
+    REPL goes back to its prompt. Input that is piped behaves this way in
+    cog-lisp, so the transcripts, typed into a worker that is not
+    interactive, still print what cog-lisp prints. So do the Node hosts in
+    `tools/cog-compile.mjs`.
 
 Three kinds of failure are not Lisp conditions, and no Lisp handler sees them:
 
@@ -453,14 +476,13 @@ Three kinds of failure are not Lisp conditions, and no Lisp handler sees them:
     the worker kernel sets a flag in shared memory (`control[2]`), which the
     worker reads and clears when asked. At the prompt Ctrl+C does nothing.
   - When it was pressed, the runtime's `%interrupt` runs where the
-    computation stands. It enters the top level with a `continue` restart,
+    computation stands. It enters the break loop with a `continue` restart,
     which returns there so the computation goes on, as SBCL's interactive
     interrupt does. The report reads as cog-lisp's: `error: interrupted`.
-  - No handler sees it: `guard` and `with-exception-handler` do not. The
-    restarts unwind as for any `abort`, so after thunks run and parameters
-    are put back.
-  - Until the break loop, the top level reports and returns to the prompt,
-    so `continue` is listed but not yet chosen.
+    At a break's prompt there is nothing running, and Ctrl+C does nothing.
+  - No handler sees it: `guard` and `with-exception-handler` do not.
+    `abort` unwinds as it does from any break, so after thunks run and
+    parameters are put back.
 - **Traps.** WebAssembly cannot catch a trap, so a stack overflow, or a bug the
   compiler let through, ends the call into the runtime with a JavaScript
   error. The worker catches it and stages its words: `stack overflow` for the

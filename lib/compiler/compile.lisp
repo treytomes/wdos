@@ -1478,6 +1478,9 @@
 ;; Every symbol the module names, for string->symbol to intern into.
 (%intrinsic '%symbol-table 0 (lambda (a fn tail?) (list (list 'global.get %g-symbols))))
 (%intrinsic '%null? 1 (lambda (a fn tail?) (%bool (list (car a) '(ref.is_null)))))
+;; What is staged for the console, sent to it now: before the REPL waits for
+;; a line, so its prompt is on the screen.
+(%intrinsic '%flush 0 (lambda (a fn tail?) (list (list 'call %f-flush) %unspecified-code)))
 (%intrinsic '%write-byte 1
   (lambda (a fn tail?) (list (%fx (car a)) (list 'call %f-put-byte) %unspecified-code)))
 (%intrinsic '%apply 2

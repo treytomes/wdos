@@ -82,6 +82,8 @@ export function compiledKernel(boot = false, ports = []) {
     // Unless it boots, as the transcripts are typed: on a bare session, what
     // cog-lisp's REPL has.
     ...(boot ? {} : { init: null }),
+    // Typed in, as cog-lisp's transcripts are piped: no break loop.
+    interactive: false,
     spawn: () => {
       const port = spawnNodeWorker();
       ports.push(port);
