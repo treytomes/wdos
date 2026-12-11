@@ -577,7 +577,7 @@ await check('in a worker, compile-file writes a module that load links and runs,
     await p.settle();
     await p.type('(compile-file "/home/lib.lisp")');
     await p.type('(twice (display "x"))');
-    await p.type('(compile-file-pathname "lib" \':output-file "out/lib.o")');
+    await p.type('(compile-file-pathname "lib" :output-file "out/lib.o")');
     await p.type('(load "/home/lib.wasm")');
     await p.type('(list (sq 7) part)');
     await p.type('(compile-file "/home/none.lisp")');
@@ -586,7 +586,7 @@ await check('in a worker, compile-file writes a module that load links and runs,
       '> (compile-file "/home/lib.lisp")',
       '"/home/lib.wasm"',
       '> (twice (display "x"))',
-      'xx> (compile-file-pathname "lib" \':output-file "out/lib.o")',
+      'xx> (compile-file-pathname "lib" :output-file "out/lib.o")',
       '"out/lib.o"',
       '> (load "/home/lib.wasm")',
       'hi hi "/home/lib.wasm"',

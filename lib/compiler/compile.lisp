@@ -312,6 +312,18 @@
 (define (%identifier? x) (or (symbol? x) (%alias? x)))
 (define (%id-symbol x) (if (%alias? x) (%alias-base x) x))
 
+(define (%cl-keyword? x)
+  ;; Whether x is a keyword: a symbol spelled with a leading colon. As the
+  ;; standard has it, a keyword is a constant whose value is itself, so it
+  ;; evaluates to itself and cannot be defined or set.
+  (and (%identifier? x)
+       (let ((name (symbol->string (%id-symbol x))))
+         (and (> (string-length name) 1) (char=? (string-ref name 0) #\:)))))
+
+(define (%not-a-keyword who x)
+  (if (%cl-keyword? x)
+      (%compile-error (string-append who ": " (symbol->string (%id-symbol x)) " is a keyword, a constant"))))
+
 ;; A meaning: a local variable #(%var symbol), a macro #(%macro kind
 ;; expander), or, for an identifier bound nowhere, its global symbol.
 (define (%var-meaning s) (vector '%var s))
@@ -430,7 +442,8 @@
   (set! %special-forms (cons (cons name expand) %special-forms)))
 
 (define (%expand x)
-  (cond ((%identifier? x)
+  (cond ((%cl-keyword? x) (list '%const (%id-symbol x)))
+        ((%identifier? x)
          (let ((m (%meaning x %env)))
            (cond ((%var-meaning? m) (list '%ref (%var-meaning-symbol m)))
                  ((%macro-of m)
@@ -476,10 +489,12 @@
 (define (%definition x)
   ;; (define name value) or (define (name . params) body ...), as
   ;; (identifier . value-source).
-  (if (pair? (cadr x))
-      (cons (caadr x)
-            (cons (%k '%named-lambda) (cons (%id-symbol (caadr x)) (cons (cdadr x) (cddr x)))))
-      (cons (cadr x) (if (pair? (cddr x)) (caddr x) (%unspecified-source)))))
+  (let ((d (if (pair? (cadr x))
+               (cons (caadr x)
+                     (cons (%k '%named-lambda) (cons (%id-symbol (caadr x)) (cons (cdadr x) (cddr x)))))
+               (cons (cadr x) (if (pair? (cddr x)) (caddr x) (%unspecified-source))))))
+    (%not-a-keyword "define" (car d))
+    d))
 
 (define (%named name source)
   ;; A lambda bound to a name is named by it, so it prints as #<procedure name>.
@@ -638,6 +653,7 @@
     (if (not (and (list? x) (= (length x) 3)))
         (%compile-error (string-append "set!: bad syntax: " (%clc-show x))))
     (let ((target (cadr x)))
+      (%not-a-keyword "set!" target)
       (cond ((%identifier? target)
              (let ((m (%meaning target %env)))
                (cond ((%var-meaning? m) (list '%set! (%var-meaning-symbol m) (%expand (caddr x))))

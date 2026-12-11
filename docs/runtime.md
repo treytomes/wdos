@@ -291,8 +291,7 @@ the runtime, `%install-compile-file!`. It writes the module's bytes to
 - A `load` in the file stays a call. It reads its file when the module runs,
   as the standard's `compile-file` leaves it.
 - `compile-file-pathname` answers the path it would write. The one option is
-  `':output-file` and a path, quoted: keywords are plain symbols in
-  cog-lisp (TODO.md, open questions).
+  `:output-file` and a path.
 
 `load` tells the two kinds of file apart by what they hold, as the standard's
 does. A file that starts with WebAssembly's magic, `\0asm`, is linked and run

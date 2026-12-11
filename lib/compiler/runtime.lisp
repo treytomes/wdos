@@ -3217,8 +3217,7 @@
 
 (define (compile-file input . options)
   ;; Compiles input; answers the compiled file's path in full. The one option
-  ;; is ':output-file and its path: keywords are plain symbols in cog-lisp,
-  ;; so it is quoted.
+  ;; is :output-file and its path.
   (if (not %file-compiler) (%no-compiler "compile-file"))
   (let* ((name (%string "compile-file" input))
          (output (%compile-file-output "compile-file" name options))
@@ -3227,7 +3226,7 @@
     (%write-bytes "compile-file" output (if (%vector? bytes) bytes (list->vector bytes)))))
 
 (define (compile-file-pathname input . options)
-  ;; The path compile-file writes for input: its ':output-file, or input
+  ;; The path compile-file writes for input: its :output-file, or input
   ;; with its type made wasm.
   (%compile-file-output "compile-file-pathname" (%string "compile-file-pathname" input) options))
 
@@ -3236,8 +3235,8 @@
         ((if (%eq? (%car options) ':output-file) (%pair? (%cdr options)) #f)
          (if (%eq? (%cdr (%cdr options)) '())
              (%string who (%car (%cdr options)))
-             (%fail (string-append who ": ':output-file is the only option"))))
-        (else (%fail (string-append who ": the only option is ':output-file and a path")))))
+             (%fail (string-append who ": :output-file is the only option"))))
+        (else (%fail (string-append who ": the only option is :output-file and a path")))))
 
 (define (%with-type path type)
   ;; path with its type, what follows the last dot of its last segment,

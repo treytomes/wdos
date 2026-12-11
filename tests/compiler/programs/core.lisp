@@ -164,3 +164,16 @@
 
 ;;; length of an improper list
 (write (length '(1 2 . 3)))
+
+;;; a keyword evaluates to itself, as the standard has it, and is a symbol
+(write (list :a (eq? :a ':a) (symbol? :b) (let-syntax ((k (syntax-rules () ((_) :c)))) (k))))
+
+;;; a keyword cannot be defined
+(define :x 1)
+
+;;; a keyword cannot be set, even inside a procedure
+(define (f) (set! :x 1))
+(f)
+
+;;; a keyword cannot be an internal definition
+(define (g) (define :y 2) :y)

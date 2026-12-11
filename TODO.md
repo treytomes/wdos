@@ -1479,12 +1479,12 @@ stays cog-lisp's; Common Lisp settles how the environment behaves.
   while the machine runs. The budgets of `src/lisp/` and E3's prompt stay
   until they are retired.
 
-- **Keywords do not evaluate to themselves.** In cog-lisp `:output-file` is
-  a plain symbol, so it is unbound when evaluated; `compile-file` takes the
-  option quoted, `':output-file`. The standard has keywords self-evaluate,
-  and by it they should. That changes the dialect in the reference evaluator
-  and the compiler together, so it is its own item, not part of
-  `compile-file`.
+- **Do keywords evaluate to themselves?** Settled, as Common Lisp does: yes.
+  A symbol spelled with a leading colon, `:output-file`, is a constant whose
+  value is itself, in the reference evaluator and the compiler alike, and
+  `define` or `set!` of one is an error. cog-lisp had them as plain symbols,
+  unbound when evaluated. They are still symbols: there is no keyword
+  package, so `(symbol? :a)` is true and `(eq? :a ':a)` too.
 
 ## Out of scope for now
 

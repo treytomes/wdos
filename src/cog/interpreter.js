@@ -173,6 +173,20 @@ export function isIdentifier(x) {
 }
 
 /**
+ * Whether an identifier is a keyword: a symbol spelled with a leading colon,
+ * as `:output-file` is. As the standard has it, a keyword is a constant whose
+ * value is itself, so it evaluates to itself and cannot be defined or set.
+ *
+ * @param {Value} x a value
+ * @returns {boolean} whether it is a keyword
+ */
+export function isKeyword(x) {
+  if (!isIdentifier(x)) return false;
+  const name = baseName(x);
+  return name.length > 1 && name.startsWith(':');
+}
+
+/**
  * A datum with every alias replaced by the symbol it is spelled with, sharing
  * whatever needs no change, as cog-lisp's `lc-strip` does.
  *
@@ -438,6 +452,7 @@ export class Interpreter {
    */
   analyze(form, scope) {
     for (;;) {
+      if (isKeyword(form)) return { k: 'const', v: form instanceof Alias ? form.base : form };
       if (isIdentifier(form)) return this.analyzeVariable(form, scope);
       if (!(form instanceof Pair)) {
         if (form instanceof MString || Array.isArray(form)) return { k: 'const', v: strip(form) };
@@ -593,6 +608,7 @@ export class Interpreter {
       target = target.car;
     }
     if (!isIdentifier(target)) throw compileError(`define: bad name: ${show(strip(target))}`);
+    if (isKeyword(target)) throw compileError(`define: ${baseName(target)} is a keyword, a constant`);
     if (body.length > 1) throw badSyntax('define', form);
     void scope;
     return { name: target, value: body.length === 0 ? list([coreAlias('if', this), false, false]) : body[0] };
@@ -1352,6 +1368,7 @@ function installSpecials(interp) {
       return interp.analyze(list([list([core('setter'), call[0]]), ...call.slice(1), parts[2]]), scope);
     }
     if (!isIdentifier(target)) throw compileError(`set!: bad name: ${show(strip(target))}`);
+    if (isKeyword(target)) throw compileError(`set!: ${baseName(target)} is a keyword, a constant`);
     const meaning = interp.resolve(target, scope);
     const value = interp.analyze(parts[2], scope);
     if (meaning instanceof LocalBinding) {
