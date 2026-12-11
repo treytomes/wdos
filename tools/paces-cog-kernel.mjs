@@ -418,6 +418,31 @@ await check('the compiled REPL loads and reads the machine\'s files as E3\'s pro
   assert.equal(await typeLines(typed, { compiled: true, files }), await typeLines(typed, { files }));
 });
 
+// require loads a file once, as E3's prompt's does: a second require of it
+// does nothing.
+await check('the compiled REPL requires a file once, as E3\'s prompt does', async () => {
+  const files = { '/etc/count.lisp': '(set! loads (+ loads 1))\n(display "loaded ")\n' };
+  const typed = ['(define loads 0)','(require "/etc/count.lisp")', '(require "/etc/count.lisp")', 'loads'];
+  assert.equal(await typeLines(typed, { compiled: true, files }), await typeLines(typed, { files }));
+});
+
+// A library's name is a file in the machine's /lib: the compiled REPL has no
+// library folder of its own, as the reference prompt's lib/ is.
+await check('the compiled REPL requires a library by name from /lib, once', async () => {
+  const out = await typeLines(
+    [
+      '(make-directory "/lib")',
+      '(call-with-output-file "/lib/greet.lisp" (lambda (p) (write (quote (begin (display "loaded ") (define (greet who) (string-append "hi " who)))) p)))',
+      "(require 'greet)",
+      "(require 'greet)",
+      '(greet "you")',
+    ],
+    { compiled: true },
+  );
+  assert.equal(out.split('loaded').length - 1, 1, out);
+  assert.ok(out.includes('"hi you"'), out);
+});
+
 // The compiled REPL boots as E3's prompt does: it loads the seeded
 // /etc/init.lisp, which loads /bin, and the programs there run compiled. They
 // list, make, write, copy and remove files and directories, and fail in the

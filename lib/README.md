@@ -17,9 +17,28 @@ shows exactly these.
 | `test.lisp` | `eval-all` reads and evaluates each form in Lisp instead of asking Smalltalk's compiler; `check-error-class` asks `%condition-kind?` instead of `isKindOf:` |
 | `cl.lisp` | `boundp` asks `%global-bound?`; a condition type in `handler-case` and `handler-bind` names a condition kind, tested by `%condition-kind?`, instead of a Smalltalk class (`ZeroDivide` is the kind of an exact division by zero) |
 | `compiler/syntax-rules.lisp` | a macro is `(%make-syntax name expander)` and an alias `(%make-alias id env)` instead of a `LispSyntax` and a `LispAlias`; `sr-unbound?` asks `%global-bound?` |
+| `format.lisp` | its one `[format category: …]` send is commented out until `documentation-category` exists (TODO.md, E10) |
+| `json.lisp` | `json-read` parses in Lisp (`%json-parse`, with `\u` escapes and surrogate pairs) instead of asking STON, and words its failure `json-read: <what> at offset N`; its two category sends are commented out |
+| `pretty.lisp` | the `smalltalk-nil?` clause that printed `#<null>` is gone: no Smalltalk nil reaches a wdos program |
+| `core.lisp` | its category sends are commented out; `[proc name]` becomes `(%procedure-name proc)` and setting a setter's documentation `(%set-procedure-documentation! proc doc)`; the section on the environment, `require-path` and `imports`, built on Pharo, is cut, with a note: wdos's evaluators give `library` and `require` themselves, `lib/` being the library path |
 
 The `%` names are the reference evaluator's (`src/cog/`): the hooks a cog-lisp
 program reaches through Smalltalk, given to these files directly instead.
+
+### Loaded, and not yet
+
+`pretty.lisp` loads with `(require 'pretty)`, in either evaluator; a whole
+program the compiler builds has the library put in place, as a `load` of a
+literal path is. `format.lisp` and `json.lisp` are cog-lisp built-ins, loaded
+when its image is built, so their suites expect `format` and `json-read` bound
+without a `require`. wdos does not load them at boot yet (TODO.md, E2), so
+until it does, `(load "lib/format.lisp")` reaches them.
+
+`core.lisp` is not loaded by either evaluator. The reference evaluator still
+writes the derived forms in JavaScript, and the compiler has its own. Loading
+it needs hooks neither evaluator offers yet: `%guard`, `%guard-no-match`,
+`%restart-case`, `%dynamic-ref` and `%dynamic-bind` (cog-lisp's primitives),
+and `%procedure-name` and `%set-procedure-documentation!` (wdos's edits).
 
 ## wdos's own
 

@@ -16,7 +16,14 @@ as cog-lisp has it.
 | `phase-7.7-conditions.lisp` | AC-2's Smalltalk send (`[3 frobnicate]`) and AC-10 (Smalltalk's `on:do:` and `ensure:`) replaced; AC-5 reads `"(1 2"` with `read` from a string port instead of `LispReader` |
 | `phase-7.8-native-data.lisp` | the two AC-11 checks that send Smalltalk messages replaced |
 | `phase-9.3-derived-forms.lisp` | AC-3 asks `%global-macro?` instead of `LispEnvironment` |
-| the other ten | none |
+| the other sixteen | none |
+
+`format.lisp`, `format-lisp-expert.lisp`, `format-params-lisp-expert.lisp`,
+`format-parse-lisp-expert.lisp`, `json.lisp` and `pretty.lisp` test
+[lib/](../../lib/README.md)'s libraries of those names. cog-lisp builds
+`format` and `json` in, so their suites do not load them, and they pass only a
+check or two until wdos loads them at boot (TODO.md, E2). With the libraries
+loaded first, each passes every check but its `documentation` one.
 
 `phase-9.2-new-number-type.lisp` was left out: its number type is built through
 interop (`examples/dual.lisp`).

@@ -351,6 +351,11 @@ group('compiler / vendored suites');
  * its `eval` of anything but a constant fails (docs/runtime.md).
  */
 const SUITE_FLOORS = /** @type {Record<string, number>} */ ({
+  format: 1,
+  'format-lisp-expert': 0,
+  'format-params-lisp-expert': 0,
+  'format-parse-lisp-expert': 1,
+  json: 1,
   'lists-r7rs-srfi1': 47,
   'lists-srfi1-more': 30,
   parameterize: 17,
@@ -361,6 +366,7 @@ const SUITE_FLOORS = /** @type {Record<string, number>} */ ({
   'phase-9.2-procedures': 69,
   'phase-9.3-derived-forms': 24,
   'phase-9.4-generalized-set': 65,
+  pretty: 16,
   'strings-prefix': 11,
   'test-data': 23,
   'test-groundwork': 10,

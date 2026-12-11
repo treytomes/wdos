@@ -790,18 +790,22 @@ As built so far:
 - A form that does not compile is an error when it runs, a
   `LispCompileError`, as in the reference evaluator, where each form is
   compiled just before it runs. What came before it still runs.
-- A whole program is one module, so three things happen at compile time:
+- A whole program is one module, so four things happen at compile time:
   - a top-level `load` of a literal path puts the file's forms in place;
+  - a top-level `(require 'name)` puts `lib/name.lisp` in place, once, and
+    tells the runtime it is loaded;
   - `(eval 'datum)` of a constant compiles the datum where it stands, in
     the global environment, which is what `eval` would do;
   - `library` declares only its name, so `lib:name` is `name`.
 
 Reading files: `open-input-file`, `call-with-input-file`,
-`with-input-from-file`, `file-exists?` and `load` read a file whole, through
+`with-input-from-file`, `file-exists?`, `load` and `require` read a file whole, through
 the staging area, into a string input port, and fail in the reference
 evaluator's words. A relative path is relative to the folder of the file being
 loaded. A whole program starts in its own folder, and a `load` the compiler
-puts in place enters the file's folder while its forms run.
+puts in place enters the file's folder while its forms run. `require` loads
+a file once: a symbol names `/lib/name.lisp` on the machine, a string a path as
+`load` takes it.
 
 Writing files, as the reference evaluator writes them: `open-output-file`,
 `call-with-output-file` and `with-output-to-file` give a string port that

@@ -31,7 +31,8 @@ properly licensed sheet can be dropped in by replacing
 
 ## cog-lisp sources and suites
 
-`lib/test.lisp`, `lib/cl.lisp`, `lib/compiler/syntax-rules.lisp` and the suites in
+`lib/test.lisp`, `lib/cl.lisp`, `lib/compiler/syntax-rules.lisp`, `lib/core.lisp`,
+`lib/format.lisp`, `lib/pretty.lisp`, `lib/json.lisp` and the suites in
 `tests/cog/` come from [cog-lisp](https://github.com/treytomes/cog-lisp), at commit
 `f919499a0e3db6bfc0d775f9174ee488ee60c197`.
 

@@ -869,8 +869,22 @@ What the plan rests on, checked on 2026-12-10:
       [tests/cog/README.md](tests/cog/README.md) name the cog-lisp commit and
       list the edits, and [LICENSES/README.md](LICENSES/README.md) records them
       (cog-lisp is MIT, by the same owner).
-- [ ] Copy `core.lisp`, `format.lisp`, `pretty.lisp` and `json.lisp` as E2
-      reaches them, and the suites that need them.
+- [x] Copy `core.lisp`, `format.lisp`, `pretty.lisp` and `json.lisp` as E2
+      reaches them, and the suites that need them. In with six suites
+      (`format`, its three `-lisp-expert` suites, `json` and `pretty`); the
+      edits are in [lib/README.md](lib/README.md), `json-read` among them,
+      which parses in Lisp instead of STON. `require` came with them: both
+      evaluators load `(require 'name)` from the library folder once, and the
+      compiler puts a library a whole program requires in place, as it does a
+      literal `load`. pretty passes 16 of 17 in both evaluators; format and
+      json pass a check or two, as cog-lisp builds them in and wdos does not
+      load them yet. Loaded first, every one of the six passes all but its
+      `documentation` check. Left to E2: loading `format.lisp` and
+      `json.lisp` at boot, and `core.lisp` in place of the derived forms
+      written in JavaScript, which needs `%guard`, `%restart-case`,
+      `%dynamic-ref`, `%dynamic-bind`, `%procedure-name` and
+      `%set-procedure-documentation!`. At the compiled prompt, `(require
+      'name)` reads the machine's `/lib`, which nothing seeds yet.
 - [x] `tools/cog-suites.mjs` runs each vendored suite through the reference
       evaluator, each in a worker with a 64 MB stack, and prints
       `suite passed/total`, or the reason when the suite stops. A suite's
@@ -1553,10 +1567,10 @@ Live testing of the display API (Track F) waits on this.
 - **Not runnable here:** `public/probe.html` in Tauri on Linux (WebKitGTK) and
   macOS (E4) belongs in [TODO-TAURI.md](TODO-TAURI.md), with the minimum
   versions it finds.
-- **To decide:** whether `format` and the rest of cog-lisp's portable library
-  (`core.lisp`, `format.lisp`, `pretty.lisp`, `json.lisp`, and the portable
-  suites not yet vendored, about seven) close E or open the next phase (see
-  "Open questions"). They are new surface rather than a gap in what E built;
+- **To decide:** whether loading `format` and the rest of cog-lisp's
+  portable library (`core.lisp`, `format.lisp`, `pretty.lisp` and `json.lisp`,
+  vendored in E1, and any portable suite not yet vendored) closes
+  E or opens the next phase (see "Open questions"). They are new surface rather than a gap in what E built;
   `core.lisp` would also move the reference evaluator's derived forms out of
   JavaScript (E2).
 
@@ -1773,9 +1787,9 @@ stays cog-lisp's; Common Lisp settles how the environment behaves.
   package, so `(symbol? :a)` is true and `(eq? :a ':a)` too.
 
 - **Do `format` and cog-lisp's other portable libraries close Track E?**
-  Open (E10). `format` is in neither evaluator; `core.lisp`, `format.lisp`,
-  `pretty.lisp` and `json.lisp` are not vendored, nor about seven portable
-  suites. They are new surface, not a gap between the compiled runtime and the
+  Open (E10). `core.lisp`, `format.lisp`, `pretty.lisp` and `json.lisp` are
+  vendored (E1), with their six suites, but `format` and `json` are not
+  loaded at boot and `core.lisp` is not loaded at all. They are new surface, not a gap between the compiled runtime and the
   reference, so they could open the next phase instead. The display API (Track
   F) needs none of them.
 

@@ -3185,6 +3185,22 @@
      (lambda () (set! %load-dirs saved)))
     (%resolve-path name)))
 
+;; require, as cog-lisp's (specs/18-library-path.md) and the reference
+;; evaluator's: a symbol names a library in /lib, a string a file relative to
+;; the file being loaded, and each loads once. The compiler puts a library a
+;; whole program requires in place, and tells %required! so.
+(define %required '())   ; the full paths require has loaded
+
+(define (%required! path) (set! %required (%cons path %required)))
+
+(define (require name)
+  (let ((path (if (symbol? name)
+                  (string-append "/lib/" (symbol->string name) ".lisp")
+                  (%machine-path (%string "require" name)))))
+    (if (not (member path %required))
+        (begin (%required! path) (load path)))
+    (if #f #f)))
+
 (define (%module-at? at count)
   ;; Whether the count bytes at at are a WebAssembly module: they start with
   ;; its magic, \0asm.

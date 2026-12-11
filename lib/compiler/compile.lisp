@@ -142,6 +142,7 @@
              (set! %session-size 0)
              (set! %macros '())
              (set! %libraries '())
+             (set! %libraries-in-place '())
              (set! %runtime-defined '())))
   (set! %functions '())
   (set! %next-function %first-lambda-function)
@@ -892,19 +893,51 @@
   (lambda (x)
     (if (and (not %repl-line?) (null? %env) (pair? (cdr x)) (string? (cadr x)) (null? (cddr x))
              (file-exists? (%path-join %source-dir (cadr x))))
-        (let* ((path (%path-join %source-dir (cadr x)))
-               (forms (call-with-input-file path %read-all))
-               (saved %source-dir))
-          (set! %source-dir (%path-dir path))
-          (let ((code (map (lambda (form) (%expand-guarded form %expand)) forms)))
-            (set! %source-dir saved)
-            ;; While its forms run, the file's relative paths are relative to
-            ;; its folder, as they would be had it loaded when it ran.
-            (cons '%begin
-                  (append (list (%load-dir-call '%enter-load (list (list '%const (%path-dir path)))))
-                          code
-                          (list (%load-dir-call '%leave-load '()) (list '%const path))))))
+        (%load-in-place (%path-join %source-dir (cadr x)))
         (%runtime-call x))))
+
+(define (%load-in-place path)
+  ;; The forms of the file at path, expanded where the load of it stood.
+  (let* ((forms (call-with-input-file path %read-all))
+         (saved %source-dir))
+    (set! %source-dir (%path-dir path))
+    (let ((code (map (lambda (form) (%expand-guarded form %expand)) forms)))
+      (set! %source-dir saved)
+      ;; While its forms run, the file's relative paths are relative to
+      ;; its folder, as they would be had it loaded when it ran.
+      (cons '%begin
+            (append (list (%load-dir-call '%enter-load (list (list '%const (%path-dir path)))))
+                    code
+                    (list (%load-dir-call '%leave-load '()) (list '%const path)))))))
+
+;; cog-lisp's require (specs/18-library-path.md): (require 'name) loads
+;; name.lisp from the library folder, once. Common Lisp's require, deprecated
+;; but still in the standard, does the same for a module name. In a whole
+;; program, a require of a quoted name at the top level is the library's forms,
+;; in place, as a load of a literal path is: the compiler reads lib/, where it
+;; runs. Any other require is a call of the runtime's, which loads /lib/name.lisp
+;; from the machine when it runs, and so is every require at the prompt.
+(define %library-dir "lib/")   ; where the compiler finds a library
+(define %libraries-in-place '())   ; the libraries this program has put in place
+
+(%special 'require
+  (lambda (x)
+    (let ((name (and (pair? (cdr x)) (null? (cddr x))
+                     (pair? (cadr x)) (eq? (car (cadr x)) 'quote)
+                     (pair? (cdr (cadr x))) (symbol? (cadr (cadr x)))
+                     (symbol->string (cadr (cadr x))))))
+      (cond ((not (and name (not %repl-line?) (null? %env)
+                       (file-exists? (string-append %library-dir name ".lisp"))))
+             (%runtime-call x))
+            ((member name %libraries-in-place) '(%unspecified))
+            (else
+             (set! %libraries-in-place (cons name %libraries-in-place))
+             ;; The runtime learns it too, so a later require of it at run
+             ;; time does not load it again.
+             (list '%begin
+                   (%load-dir-call '%required! (list (list '%const (string-append "/lib/" name ".lisp"))))
+                   (%load-in-place (string-append %library-dir name ".lisp"))
+                   '(%unspecified)))))))
 
 (define (%load-dir-call name args)
   (cons '%call (cons (list '%ref (%private-name name)) args)))
