@@ -27,9 +27,8 @@ export const STATUS = Object.freeze({
 });
 
 /**
- * What each negative status is called when a Lisp program is handed one: a
- * symbol to compare against, rather than a bare number. `errno?` in
- * `src/lisp/fs.js` is what tests for it.
+ * What each negative status is called when a Lisp program is handed one, the
+ * words a file error says (`src/cog/system.js`) where it has none of its own.
  */
 /** @type {Readonly<Record<number, string>>} */
 export const ERRNO = Object.freeze({

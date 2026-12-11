@@ -9,9 +9,7 @@
  */
 
 import { OPEN, STATUS } from '../fs/status.js';
-import { compileProgram, valueOfBits } from '../lisp/compile.js';
-import { LispError, displayText, repr } from '../lisp/values.js';
-import { READ_LINE, SYSCALL, VALUE_TEXT_LIMIT } from './abi.js';
+import { READ_LINE, SYSCALL } from './abi.js';
 import { FILE_KIND, IMAGE_FILES_ROOM, applyFiles, collectFiles, decodeFiles } from './image-files.js';
 
 /**
@@ -231,21 +229,10 @@ export class Host {
         return this._unlink(first);
       case SYSCALL.mkdir:
         return this._mkdir(first);
-      case SYSCALL.compile:
-        return this._compile(first, second, third, fourth);
-      case SYSCALL.run_module:
-        return this._runModule(first, second);
       case SYSCALL.image_files:
         return this._imageFiles(first, second, third);
       case SYSCALL.image_apply:
         return this._imageApply(first, second);
-      case SYSCALL.write_value:
-        // A compiled program's call: the value is in the module's memory, which
-        // only `run_module` holds.
-        throw new RangeError('write_value reads a compiled program\'s memory');
-      case SYSCALL.pow:
-        // A compiled program's call too: its two values are in its scratch area.
-        throw new RangeError('pow reads a compiled program\'s memory');
       default:
         throw new RangeError(`unknown syscall ${number}`);
     }
@@ -705,161 +692,6 @@ export class Host {
 
     const key = `${String(SYSCALL.image_apply)}:${String(stage)}:${String(size)}`;
     return this._join(key, () => this.imageApply(this._memory.readBytes(stage, size)));
-  }
-
-  /**
-   * `compile`: turn Lisp text in the kernel's memory into a `wasm32` module, in
-   * the kernel's memory.
-   *
-   * The compiler is this project's own (`src/lisp/compile.js`), so a machine
-   * compiles a script without a toolchain and without leaving the ABI: the text
-   * arrives at an address and the module leaves at one.
-   *
-   * @param {number} source byte offset of the Lisp text, UTF-8
-   * @param {number} length how many bytes of it
-   * @param {number} buffer byte offset to write the module at
-   * @param {number} capacity how many bytes fit there
-   * @returns {number} the module's byte count, {@link STATUS.noSpace} when it does
-   *   not fit, or {@link STATUS.invalid} when the compiler refuses the program
-   */
-  _compile(source, length, buffer, capacity) {
-    const size = Math.trunc(length);
-    const room = Math.trunc(capacity);
-    if (!Number.isFinite(size) || size < 0 || !Number.isFinite(room) || room < 0) {
-      return STATUS.invalid;
-    }
-
-    /** @type {Uint8Array<ArrayBuffer>} */
-    let module;
-    try {
-      module = compileProgram(this._memory.readString(source, size)).bytes;
-    } catch (error) {
-      // A form the compiler cannot take is a program that will not compile, not a
-      // host failure: the machine learns the status and the session carries on.
-      if (error instanceof LispError) return STATUS.invalid;
-      throw error;
-    }
-
-    if (module.length > room) return STATUS.noSpace;
-    this._memory.writeBytes(buffer, module);
-    return module.length;
-  }
-
-  /**
-   * `run_module`: instantiate a module from the kernel's memory against this
-   * host, run it, and print what it answers.
-   *
-   * The module imports `env.syscall`, and the function it gets is this host's
-   * own, so a compiled program reaches the console and the filesystem by the same
-   * numbers the kernel does. Its answer is printed at the caret as `display`
-   * would print it, and the call answers a status rather than a value: a syscall
-   * has one integer to give.
-   *
-   * @param {number} pointer byte offset of the module
-   * @param {number} length how many bytes it is
-   * @returns {number} {@link STATUS.ok} once the answer is printed, or
-   *   {@link STATUS.invalid} for bytes this host cannot run
-   */
-  _runModule(pointer, length) {
-    const size = Math.trunc(length);
-    if (!Number.isFinite(size) || size < 0) return STATUS.invalid;
-
-    /** @type {WebAssembly.Instance} */
-    let instance;
-    const output = new TextDecoder();
-    try {
-      const module = new WebAssembly.Module(new Uint8Array(this._memory.readBytes(pointer, size)));
-      instance = new WebAssembly.Instance(module, {
-        env: {
-          /**
-           * The kernel's boundary again, one level down: a compiled program's
-           * calls land on the host that is running it.
-           *
-           * @param {number} number the syscall number
-           * @param {number} first the first argument
-           * @param {number} second the second
-           * @param {number} third the third
-           * @param {number} fourth the fourth
-           * @returns {number} the call's result
-           */
-          syscall: (number, first, second, third, fourth) => {
-            // A compiled program's memory is its own, so a write reads the
-            // bytes there and not in the kernel's memory.
-            if (number === SYSCALL.write) {
-              const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
-              const start = Math.max(0, Math.trunc(first));
-              const length = Math.max(0, Math.trunc(second));
-              if (start + length > memory.buffer.byteLength) return STATUS.invalid;
-              // Streamed: a flush can end inside a character's UTF-8 bytes.
-              const text = output.decode(new Uint8Array(memory.buffer, start, length), { stream: true });
-              if (text.length > 0) this._terminal.print(text);
-              return length;
-            }
-            // A value is a pointer into the module's memory too, so the host
-            // reads it there and prints the form the evaluator prints: mode 0
-            // the display form, mode 1 the written one.
-            if (number === SYSCALL.write_value) {
-              const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
-              const bits = (BigInt(second >>> 0) << 32n) | BigInt(first >>> 0);
-              const value = valueOfBits(bits, memory);
-              const text = third === 1 ? repr(value) : displayText(value);
-              if (text.length > 0) this._terminal.print(text);
-              return text.length;
-            }
-            // A failure message reads as the evaluator's does, so the host
-            // writes a value's text into the module's room for it and answers
-            // the byte count. The text stops short of a character it cannot fit.
-            if (number === SYSCALL.format_value) {
-              const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
-              const bits = (BigInt(second >>> 0) << 32n) | BigInt(first >>> 0);
-              const value = valueOfBits(bits, memory);
-              const text = third === 1 ? repr(value) : displayText(value);
-              const at = Math.trunc(fourth);
-              const room = memory.buffer.byteLength - at;
-              if (!Number.isFinite(at) || at < 0 || room <= 0) return STATUS.invalid;
-              const bytes = new TextEncoder().encode(text);
-              let size = Math.min(bytes.length, VALUE_TEXT_LIMIT, room);
-              // A byte past the cut that continues a character moves the cut
-              // back to that character's start.
-              while (size > 0 && size < bytes.length && ((bytes[size] ?? 0) & 0xc0) === 0x80) size -= 1;
-              new Uint8Array(memory.buffer, at, size).set(bytes.subarray(0, size));
-              return size;
-            }
-            // The module puts two values in its scratch area, and the host has
-            // the power the evaluator uses, so the answer is the evaluator's.
-            if (number === SYSCALL.pow) {
-              const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
-              if (first + 24 > memory.buffer.byteLength) return STATUS.invalid;
-              const view = new DataView(memory.buffer);
-              const base = view.getFloat64(first, true);
-              const exponent = view.getFloat64(first + 8, true);
-              view.setFloat64(first + 16, base ** exponent, true);
-              return STATUS.ok;
-            }
-            return this.syscall(number, first, second, third, fourth);
-          },
-        },
-      });
-    } catch {
-      return STATUS.invalid;
-    }
-
-    const run = /** @type {(() => bigint) | undefined} */ (instance.exports.run_bits);
-    if (typeof run !== 'function') return STATUS.invalid;
-
-    let bits;
-    try {
-      bits = run();
-    } catch {
-      // A module that traps is a program that failed, not a host that broke.
-      return STATUS.invalid;
-    }
-
-    // A string or a list is a pointer into the module's memory, so the host
-    // reads the value with the memory the module exported.
-    const memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
-    this._terminal.print(`${displayText(valueOfBits(bits, memory))}\n`);
-    return STATUS.ok;
   }
 
   /**

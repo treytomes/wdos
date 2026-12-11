@@ -1466,9 +1466,15 @@ place until E6 gives the seed.
       `tools/paces-lisp.mjs` and the `os wasm` paces. The store line's check
       stays, as `os home`; the ones about the Rust prompt's line log have
       nothing left to check.
-- [ ] `src/lisp/` and `src/lisp/compile.js` become frozen fixtures, with the
+- [x] `src/lisp/` and `src/lisp/compile.js` become frozen fixtures, with the
       compiler's stale arithmetic note corrected, and leave with their paces
-      once nothing compares against them.
+      once nothing compares against them. With the Rust kernel gone nothing
+      did, so they skipped being fixtures and left at once, with
+      `tools/paces-lisp-compile.mjs`. So did the host's half of the Rust
+      prompt's compiled programs: `compile` (16), `write_value` (20), `pow`
+      (21) and `format_value` (22), whose numbers stay unused, and the host's
+      own `run_module`; compiled cog-lisp's worker answers `run_module` and
+      `math` itself. The note went with the file it was in.
 - [ ] [README.md](README.md), [AGENTS.md](AGENTS.md), [docs/os.md](docs/os.md)
       and [docs/core.md](docs/core.md) describe one Lisp.
 

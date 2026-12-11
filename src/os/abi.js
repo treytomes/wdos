@@ -3,20 +3,12 @@
  *
  * These numbers are the contract between a kernel and the host. The stage-1
  * kernel is a plain ES module, but it calls through the same numeric syscalls a
- * `wasm32-unknown-unknown` kernel will import, so the boundary is settled before
- * a compiler enters the picture: the kernel owns linear memory, stages bytes in
- * it, and asks the host to act on them by number.
+ * WebAssembly kernel imports: the kernel owns linear memory, stages bytes in it,
+ * and asks the host to act on them by number.
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
 export const ABI_VERSION = 17;
-
-/**
- * The most bytes a value's written form may take in a failure message. A
- * compiled program holds that much room at its format scratch, and the host
- * stops the text there rather than past the room it was given.
- */
-export const VALUE_TEXT_LIMIT = 256;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -59,42 +51,16 @@ export const INITIAL_PAGES = 16;
  *   the scripts it carries back where they came from, and a tree that never had
  *   `/etc` needs it made before `/etc/init.lisp` can be written.
  *
- * Version 8 added the two calls a compiled program needs:
+ * Version 8 added `run_module(buffer, length)`, and version 9 `image_files`
+ * and `image_apply`. Compiled cog-lisp's worker answers all three
+ * itself (`src/wasm/repl-worker.js`): `run_module` links a module the session
+ * compiled, and the image calls carry the files a session wrote
+ * (docs/runtime.md, "Images"). The host still answers the image calls for a
+ * kernel that stages them in its own memory.
  *
- * - `compile(source, length, buffer, capacity)` compile the Lisp text at
- *   `source` into a `wasm32` module, written at `buffer`; the module's byte
- *   count, `STATUS.noSpace` when it will not fit, or `STATUS.invalid` when the
- *   compiler refuses the program.
- * - `run_module(buffer, length)` the module there is instantiated against this
- *   same host and its `run` is called; what it answers is printed at the console
- *   and the call answers `STATUS.ok`, or `STATUS.invalid` for bytes that are not
- *   a module this host can run.
- *
- * Version 11 added one call, version 12 widened it from a number to any value,
- * and version 13 gave it a mode:
- *
- * - `write_value(low, high, mode)` print a value at the console, its 64 bits
- *   split into two integers, low half first; the byte count. Mode 0 prints the
- *   display form and mode 1 the written form, which quotes a string. The host
- *   reads the value out of the module's memory, so only a compiled program can
- *   make this call. A number reads exactly as the evaluator prints it, a list as
- *   `(1 2 "three")`, a symbol as its name, and a procedure as `#<procedure
- *   sq>`, or `#<primitive car>` for one the compiler wraps.
- *
- * Version 14 added one call:
- *
- * - `pow(at)` raise the value at `at` to the value at `at + 8`, both `f64`s in
- *   the module's memory, and stop the answer at `at + 16`; `0`. WASM has no
- *   power instruction, and the host has the `**` the evaluator uses, so
- *   `(expt 1.1 100)` reads the same on both sides.
- *
- * Version 15 added one call:
- *
- * - `format_value(low, high, mode, at)` write a value's text at `at` in the
- *   module's memory, at most {@link VALUE_TEXT_LIMIT} bytes, low half of its
- *   bits first, and answer the byte count. Mode 0 writes the display form and
- *   mode 1 the written form, as `write_value` prints them. A failure message
- *   built from it reads exactly as the evaluator's does, value and all.
+ * `compile` (16), `write_value` (20), `pow` (21) and `format_value` (22) were
+ * the calls of the Rust prompt's compiled programs. They left with it in
+ * Track E9, and their numbers are not given to anything else.
  *
  * Version 16 added one call, for compiled cog-lisp (`lib/compiler/`):
  *
@@ -134,13 +100,9 @@ export const SYSCALL = Object.freeze({
   scan: 13,
   unlink: 14,
   mkdir: 15,
-  compile: 16,
   run_module: 17,
   image_files: 18,
   image_apply: 19,
-  write_value: 20,
-  pow: 21,
-  format_value: 22,
   math: 23,
   interrupted: 24,
 });

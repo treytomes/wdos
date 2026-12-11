@@ -1,8 +1,8 @@
 /**
  * The values of cog-lisp's language, as the reference evaluator holds them.
  *
- * TODO.md Track E, E2. The shapes follow cog-lisp's data model, not wdos's
- * older dialect in `src/lisp/`: lists are mutable pairs, not arrays; an exact
+ * TODO.md Track E, E2. The shapes follow cog-lisp's data model: lists are
+ * mutable pairs, not arrays; an exact
  * integer is a `bigint` and a float a `number`, so `1` and `1.0` stay apart;
  * strings are mutable unless they are literals; symbols and characters are
  * interned, so `eq?` is identity for both, as it is for cog-lisp's immediate
