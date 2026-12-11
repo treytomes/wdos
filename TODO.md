@@ -114,6 +114,10 @@ Settled on 2026-12-10, for Track E:
 - **The syscall ABI stays.** A compiled module still has a linear memory, used
   only to stage the bytes a syscall reads or writes; one ABI still serves the
   browser and Tauri.
+- **A deep recursion spills to the heap** (settled 2026-12-11, E11). Calls run
+  on the Wasm stack; past a depth mark the frames are saved on the heap and
+  resumed from there on an empty stack, as Pharo's contexts are, so recursion
+  is as deep as memory allows.
 
 ## What the order actually is
 
@@ -161,9 +165,10 @@ prepared for an image, and persistence waits.
 | 18 | Images of a collected heap | E8 | `save` and `restore` survive the move off linear memory |
 | 19 | Retire what E replaced | E9 | One Lisp, one compiler |
 | 20 | Close Track E | E10 | Compiled matches the reference, and the record is true |
-| 21 | The display API, settled and written down | F1 | Every later F step depends on its boundary |
-| 22 | Layers, pixels, images, sprites, tiles, off-screen displays | F2–F7 | One display type at a time, each with paces |
-| 23 | The demo, in Lisp, and live testing | F8 | The acceptance test: `public/demo.js` rewritten at the prompt |
+| 21 | Frames on the heap | E11 | A recursion as deep as cog-lisp's, in the page's worker |
+| 22 | The display API, settled and written down | F1 | Every later F step depends on its boundary |
+| 23 | Layers, pixels, images, sprites, tiles, off-screen displays | F2–F7 | One display type at a time, each with paces |
+| 24 | The demo, in Lisp, and live testing | F8 | The acceptance test: `public/demo.js` rewritten at the prompt |
 
 A1 and B1 start in parallel: neither touches the other's files, and A1 is the part
 with the most product risk. E3 and E4 can run side by side once E2 runs the
@@ -1731,9 +1736,9 @@ Live testing of the display API (Track F) waits on this.
       list's cdr, so only nesting along the car recurses: `write` printed a
       list nested 1,000 deep in the page and 20,000 in Node. docs/runtime.md
       has the table. A pace holds Node's worker to about four fifths of its
-      figures. **Worth deciding:** 1,800 is low for a person's recursion over
-      a list; deeper frames need smaller frames (the compiler's speed work,
-      deferred from Track E) or frames on the heap, as cog-lisp's are.
+      figures. **Decided:** 1,800 is low for a person's recursion over a
+      list, so frames spill to the heap when deep, as cog-lisp's live there:
+      E11.
 - [ ] **The page probes before it boots,** E4's open item, unblocked since E7:
       run `src/wasm/probe.js` before instantiating the runtime, and print
       `missingLine`'s sentence in place of the console on an engine without
@@ -1777,6 +1782,83 @@ Live testing of the display API (Track F) waits on this.
 - **To decide:** whether vendoring any portable suite not yet vendored
   closes E or opens the next phase. `core.lisp`, `format`, `json` and
   `pretty` are in (E1, E2).
+
+### E11. Frames on the heap
+
+Decided on 2026-12-11. A compiled non-tail recursion goes about 1,840 deep in
+the page's worker (E10's "Stack depth"); cog-lisp's contexts live on Pharo's
+heap and go a million deep. wdos takes Pharo's model, **spill when deep**:
+calls run on the Wasm stack as they do now, and past a depth mark the stack is
+unwound into frames on the heap and the computation resumes from them on an
+empty stack. Every non-tail call site is resumable, the runtime's included, and
+the normal path pays as little as the engine allows. The method is Asyncify's
+(rewinding by guards) and that of "Continuations from Generalized Stack
+Inspection" (Pettyjohn et al., ICFP 2005: each frame saves itself as an
+exception passes), done in `%gen` instead of on finished bytes.
+
+Not chosen: Wasm stack switching and JSPI, which would give real stacks but
+are not in every engine wdos runs on; converting every procedure to
+continuation-passing style, which costs every call; and one resume function per
+call site, which grows code with the square of a procedure's size.
+
+- [ ] **Written down and probed first.** docs/runtime.md's "Stack depth" gets
+      the protocol below, and a hand-written Wasm prototype (beside
+      `src/wasm/probe.js`) spills and resumes a `down` recursion in Node and in
+      Edge's worker. It measures what a `try_table` around each call costs on
+      the normal path, and what one spill and resume cost per frame, before the
+      compiler depends on either.
+- [ ] **A depth mark.** A global `%g-depth` (an `i32`, appended after the
+      current globals) counts the stack's weight since the nearest trampoline.
+      A non-tail call site adds its function's weight (its locals' count and a
+      constant) before calling and takes it off after, so a procedure with
+      many locals counts for more. At the mark the site spills instead of
+      calling. The mark comes from Edge's worker figures with a wide margin; a
+      hook lets a pace set it low.
+- [ ] **No value is only on the operand stack across a call.** Where a node's
+      later operand holds a call site, its earlier operands go into locals
+      first: a call's arguments, an intrinsic's, `gset`'s cell, and the rest
+      `%gen` builds. In `(cons n (down (+ n 1)))`, `n` is in a local when
+      `down` is called. The suites pass unchanged.
+- [ ] **The spill.** A new tag, `%tag-spill` (3), and frame types appended to
+      `%runtime-types`. The site that reaches the mark throws it with the call
+      it was about to make, its callee and arguments, as the innermost frame.
+      Every non-tail call site sits in a `try_table` that catches `%tag-spill`,
+      adds its function's frame to the payload's chain and throws it on: the
+      procedure, the site's number, and the function's locals in an array,
+      with `i32` and `exnref` locals boxed. `%protect` and `%catch-unwind` are
+      call sites like any other: a spill passes them without running an
+      `after` thunk or a handler.
+- [ ] **The resume.** A procedure called with an argument count of -1 takes a
+      heap frame and either a value or an exception. The test sits inside the
+      arity check's failing branch, so a normal call pays nothing more. It
+      restores its locals and rewinds: each node that holds call sites knows
+      their range of numbers, and while rewinding it runs only the child that
+      holds the target, skipping those before it, whose values the locals
+      already hold. At the target the value stands in for the call, or the
+      exception is thrown there, inside the same `try_table`s as before, and
+      rewinding ends.
+- [ ] **Trampolines.** The top level (a program's `run`, the runtime's `repl`
+      and `reset`) and each hand-written function that calls Lisp
+      (`%call-runtime`) catch `%tag-spill` and run the chain on the emptied
+      stack: the pending call first, then each value handed to the next frame
+      outward. An exception out of a resumed frame goes to the next frame as
+      its exception, so `%protect`, `%catch-unwind`, `handler-case`,
+      `dynamic-wind` and `parameterize` see it as they would have on the
+      stack. A trampoline keeps the chain in its own locals and zeroes
+      `%g-depth`, restoring it when it returns.
+- [ ] **What else meets a spill,** checked with a test each: conditions
+      (`%handlers` is a global list, and a handler runs before anything
+      unwinds, deep or not); restarts; the fuel poll and an interrupt during
+      a resume; `eval` and `load` inside a deep recursion; `save` called deep,
+      where the chain is in a trampoline's locals, not in the image; and
+      `error: stack overflow`, kept for recursion the counter misjudges and
+      for the host's own.
+- [ ] **Paces.** The stack depth pace's floors become a million deep, as
+      cog-lisp's are, in a Node worker and (with `--browser`) in Edge's: the
+      three recursions and `write` of a nested list. Transcript sessions that
+      left deep recursion out include it. The fixpoint pace holds, and the
+      compiler's own build time and the runtime's size are recorded before and
+      after in docs/runtime.md.
 
 ---
 

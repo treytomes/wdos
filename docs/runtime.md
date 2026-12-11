@@ -557,7 +557,10 @@ built-ins go along a list's cdr in loops, so `map`, `append`, `length`,
 car recurses. A pace (`tools/paces-cog-kernel.mjs`) holds Node's worker to
 about four fifths of these figures, so compiled frames cannot grow unnoticed.
 Making frames smaller is the compiler's speed work (known calls, inlined
-fixnum arithmetic), deferred from Track E.
+fixnum arithmetic), deferred from Track E. Lifting the limit is E11's work,
+settled on 2026-12-11: past a depth mark the frames spill to the heap and the
+computation resumes from them on an empty stack, as Pharo's contexts do. This
+section will hold its protocol.
 
 ## Staging bytes for the host
 
