@@ -800,7 +800,9 @@ As built so far:
   - a top-level `(require 'name)` puts `lib/name.lisp` in place, once, and
     tells the runtime it is loaded;
   - `(eval 'datum)` of a constant compiles the datum where it stands, in
-    the global environment, which is what `eval` would do;
+    the global environment, as such a program has no compiler when it runs.
+    A line of a session does not: its `eval` compiles when it runs, as the
+    standard's does, so a macro defined before then is used;
   - `library` declares only its name, so `lib:name` is `name`.
 
 Reading files: `open-input-file`, `call-with-input-file`,

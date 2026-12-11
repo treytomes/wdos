@@ -2902,6 +2902,7 @@
 (define %read-at 16384)       ; where read delivers bytes
 (define %read-room 16384)
 (define %load-dirs '())       ; the folders of the files being loaded, innermost first
+(define %load-paths '())      ; and their paths, #f for a whole program's start
 
 (define %file-reasons
   '((-1 . "no answer yet") (-2 . "file not found") (-3 . "not a directory") (-4 . "is a directory")
@@ -2966,13 +2967,27 @@
   (let ((path (%resolve-path name)))
     (%normal-path (if (%absolute-path? path) path (string-append %cwd "/" path)))))
 
-(define (%enter-load dir)
+(define (%enter-load dir . path)
   ;; A file's forms start running: its relative paths are relative to dir.
-  ;; The compiler calls this around a load it put in place, and at the start
-  ;; of a whole program, with the program's folder.
-  (set! %load-dirs (%cons dir %load-dirs)))
+  ;; The compiler calls this around a load it put in place, with the file's
+  ;; path, and at the start of a whole program, with the program's folder.
+  (set! %load-dirs (%cons dir %load-dirs))
+  (set! %load-paths (%cons (if (%pair? path) (%car path) #f) %load-paths)))
 
-(define (%leave-load) (set! %load-dirs (%cdr %load-dirs)))
+(define (%leave-load)
+  (set! %load-dirs (%cdr %load-dirs))
+  (set! %load-paths (%cdr %load-paths)))
+
+(define (current-load-path)
+  ;; The path of the file being loaded, as the reference evaluator answers
+  ;; it, or #f when none is.
+  (if (%pair? %load-paths) (%car %load-paths) #f))
+
+(define (command-line)
+  ;; R7RS's: the program, then its arguments. The compiled REPL is the
+  ;; machine's cog-lisp, as the reference prompt names itself
+  ;; (src/cog/kernel.js), and is given none.
+  (list "cog-lisp"))
 
 (define (%path-folder path)
   (let loop ((i (%fx- (%string-length path) 1)))
@@ -3172,8 +3187,10 @@
          (count (%read-raw #f name))
          (compiled? (%module-at? %read-at count))
          (port (if compiled? #f (%input-port (%memory-utf8 %read-at count))))
-         (saved %load-dirs))
+         (saved %load-dirs)
+         (saved-paths %load-paths))
     (set! %load-dirs (%cons (%path-folder full) %load-dirs))
+    (set! %load-paths (%cons (%resolve-path name) %load-paths))
     (%protect
      (lambda ()
        (if compiled?
@@ -3182,7 +3199,7 @@
              (let ((form (read port)))
                (if (not (eof-object? form))
                    (begin (%eval-top form) (loop)))))))
-     (lambda () (set! %load-dirs saved)))
+     (lambda () (set! %load-dirs saved) (set! %load-paths saved-paths)))
     (%resolve-path name)))
 
 ;; require, as cog-lisp's (specs/18-library-path.md) and the reference
@@ -3302,6 +3319,20 @@
 (define (%install-eval! compile)
   (set! %eval-compiler compile)
   (if #f #f))
+
+;; %global-macro?, as the reference evaluator's: whether a name is a global
+;; macro. The compiler knows its session's macros, and hands the runtime its
+;; question through %install-macro-query! when it joins; without it, no name
+;; is one.
+(define %macro-query #f)
+
+(define (%install-macro-query! query)
+  (set! %macro-query query)
+  (if #f #f))
+
+(define (%global-macro? name)
+  (%symbol "%global-macro?" name)
+  (if %macro-query (%macro-query name) #f))
 
 (define (%no-compiler who)
   (%raise-error 'LispCompileError (string-append who ": the compiler is not in the runtime") '()))

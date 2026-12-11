@@ -1522,33 +1522,49 @@ refuses an engine it cannot run on in words, and the record says what is true.
 Live testing of the display API (Track F) waits on this.
 
 - [ ] **The compiled suites match the reference evaluator.** The reference
-      passes 724 of 731 checks; compiled, the suites pass 697 of the 713 they
-      run (531 of 535 and 504 of 517 before `format` and `json` joined, which
-      pass the same in both). The 18 fewer checks are hidden, not passed: a failure early in a
-      group ends the group, so `phase-9.3-derived-forms` runs 26 checks
-      compiled and 40 in the reference, and `test-groundwork` 12 and 16. The
-      real gap is about 31 checks, from these causes:
-      - [ ] `handler-case`, `handler-bind` and `ignore-errors` are unbound in
-            compiled `eval` (4 checks in `phase-7.7-conditions`), though
-            `lib/cl.lisp` defines them and the reference passes them. The
-            library's macros do not reach a compiled session's runtime `eval`.
-            Likely the first fix, and possibly the same cause as the next.
-      - [ ] `%global-macro?` is unbound and `=>` is evaluated as a variable
-            (`phase-9.3-derived-forms` AC-3: 2 checks, hiding 14).
-      - [ ] `current-load-path` is unbound, and the suite's temporary file is
-            written to `/tests/cog/unit-test.tmp`, a path that is not there
-            (`test-groundwork`: 2 checks, hiding 4).
+      passes 724 of 731 checks; compiled, the suites pass 723 of the same 731,
+      every check run (697 of 713 when E10 began, 18 hidden). What is left is
+      documentation: the compiled side's 1 check of `procedure-documentation`,
+      and 7 checks of `documentation` and `documentation-category` in each.
+      - [x] `handler-case`, `handler-bind` and `ignore-errors` were unbound
+            in a compiled test's body (4 checks in `phase-7.7-conditions`).
+            `define-test` wraps a body in `(eval '(let () body ...))`, so it
+            compiles when the test runs, after an earlier test loaded
+            `lib/cl.lisp`. The compiler compiled an `eval` of a constant where
+            it stood, before that load. It now does so only in a whole
+            program, which has no compiler when it runs; a line of a session
+            calls `eval`, which compiles when it runs, as the standard's does.
+            And `paces-wasm` loads each suite at the compiled REPL,
+            `(load "tests/cog/x.lisp")`, as a person would, instead of
+            compiling it whole outside the session: the session's compiler
+            knows the suite's definitions only when it compiles them itself.
+      - [x] `%global-macro?` and `case` with `=>` (`phase-9.3-derived-forms`
+            AC-3: 2 checks, hiding 14). The runtime asks the session's
+            compiler, which answers #t for its macros and for the derived
+            forms it compiles itself, as Common Lisp's `macro-function` does
+            for `cond` and not for `if`; the reference's hook no longer
+            answers #t for every special form. The compiler's `case` calls a
+            clause's `=>` procedure with the key.
+      - [x] `current-load-path` and `command-line` (`test-groundwork`: 2
+            checks, hiding 4). The runtime keeps the path of each file being
+            loaded beside its folder; `command-line` answers `("cog-lisp")`,
+            as the reference prompt names itself. The suite's temporary file
+            needed a host that writes: `tools/cog-compile.mjs`'s session keeps
+            what a module writes in memory, over the repository's files, as
+            `tools/cog-suites.mjs` does for the reference.
       - [ ] `procedure-documentation` is unbound compiled
-            (`phase-9.4-generalized-set`, 1 check); the reference has it.
+            (`phase-9.4-generalized-set`, 1 check): compiled closures keep no
+            documentation string yet.
       - [ ] `documentation` and `documentation-category` are in neither
             evaluator (7 checks in each: `format`, `format-lisp-expert`,
             `json`, `lists-r7rs-srfi1`, `lists-srfi1-more`, `parameterize`,
-            `strings-prefix`). They need
-            cog-lisp's reference documentation as data (E2).
-      - [ ] The pace compares each suite's compiled total with the reference's,
-            not only its passes, so a hidden group fails the pace instead of
-            lowering the count. Floors rise to the reference's counts as each
-            cause is fixed.
+            `strings-prefix`). Built-ins written in JavaScript, and the
+            compiled runtime's procedures, carry none: they need cog-lisp's
+            reference documentation as data.
+      - [x] The pace compares each suite's compiled total with the
+            reference's, not only its passes, so a hidden group fails the
+            pace instead of lowering the count. Floors are at the reference's
+            counts but for the documentation checks.
 - [ ] **Stack depth,** E5's open item: measure how deep a compiled
       procedure with real frames recurses in Node and Edge, and record it in
       docs/runtime.md's "Stack depth", which still says E5 will. The overflow

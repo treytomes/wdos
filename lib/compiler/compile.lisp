@@ -799,18 +799,23 @@
                          (loop (cdr clauses))))))))))
 
 (%special 'case
+  ;; A clause's => calls its procedure with the key, as lib/core.lisp's case
+  ;; and R7RS's do, after else as after a list of data.
   (lambda (x)
     (let ((key (gensym)))
       (%expand
        (list (%k 'let) (list (list key (cadr x)))
              (cons (%k 'cond)
                    (map (lambda (clause)
-                          (if (%keyword? (car clause) 'else)
-                              clause
-                              (cons (cons (%k 'or)
-                                          (map (lambda (d) (list (%k 'eqv?) key (list (%k 'quote) d)))
-                                               (car clause)))
-                                    (cdr clause))))
+                          (let ((body (if (and (pair? (cdr clause)) (%keyword? (cadr clause) '=>))
+                                          (list (list (caddr clause) key))
+                                          (cdr clause))))
+                            (if (%keyword? (car clause) 'else)
+                                (cons (car clause) body)
+                                (cons (cons (%k 'or)
+                                            (map (lambda (d) (list (%k 'eqv?) key (list (%k 'quote) d)))
+                                                 (car clause)))
+                                      body))))
                         (cddr x))))))))
 
 (%special 'do
@@ -906,7 +911,7 @@
       ;; While its forms run, the file's relative paths are relative to
       ;; its folder, as they would be had it loaded when it ran.
       (cons '%begin
-            (append (list (%load-dir-call '%enter-load (list (list '%const (%path-dir path)))))
+            (append (list (%load-dir-call '%enter-load (list (list '%const (%path-dir path)) (list '%const path))))
                     code
                     (list (%load-dir-call '%leave-load '()) (list '%const path)))))))
 
@@ -962,10 +967,14 @@
                 (else (loop (+ i 1))))))))
 
 (%special 'eval
-  ;; (eval 'datum) is the datum compiled where it stands, in the global
-  ;; environment, as eval would compile it. Any other eval is a call.
+  ;; In a whole program, (eval 'datum) is the datum compiled where it stands,
+  ;; in the global environment: such a program has no compiler when it runs.
+  ;; Any other eval is a call, which compiles the datum when it runs, as the
+  ;; standard's eval does, so a macro defined before then is used: a line of
+  ;; a session always has the session's compiler to call.
   (lambda (x)
-    (if (and (pair? (cdr x)) (pair? (cadr x)) (%keyword? (car (cadr x)) 'quote)
+    (if (and (not (eq? %mode 'line))
+             (pair? (cdr x)) (pair? (cadr x)) (%keyword? (car (cadr x)) 'quote)
              (or (null? (cddr x)) (null? (cdddr x))))
         (let ((saved %in-eval))
           (set! %in-eval #t)
@@ -2108,11 +2117,23 @@
      (lambda () (%set-compiler-state! saved)))
     bytes))
 
-;; In a compiled session the runtime offers %install-eval! and
-;; %install-compile-file!; the reference evaluator and cog-lisp, which have
-;; their own eval, do not.
+;; The derived forms this compiler compiles itself, which lib/core.lisp
+;; defines as macros: %global-macro? answers #t for them, as Common Lisp's
+;; macro-function does for cond, and #f for the special forms, as for if.
+(define %derived-forms
+  '(and case cond do guard let* let*-values let-values letrec letrec* or
+    parameterize quasiquote restart-case unless when))
+
+(define (%session-macro? name)
+  ;; Whether name is a macro of the live session, or a derived form.
+  (if (or (memq name %derived-forms) (%lookup-global name %live-macros)) #t #f))
+
+;; In a compiled session the runtime offers %install-eval!,
+;; %install-compile-file! and %install-macro-query!; the reference evaluator
+;; and cog-lisp, which have their own eval, do not.
 (guard (e (#t #f)) (%install-eval! %eval-compiled))
 (guard (e (#t #f)) (%install-compile-file! %compile-file-compiled))
+(guard (e (#t #f)) (%install-macro-query! %session-macro?))
 
 ;;; ------------------------------------------------------------ syntax-rules
 

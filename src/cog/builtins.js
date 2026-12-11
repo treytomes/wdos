@@ -1589,10 +1589,14 @@ function installHooks(interp, def) {
     const cell = interp.globals.get(symbol('%global-bound?', s));
     return cell !== undefined && (cell.bound || cell.macro !== null);
   });
+  // Whether a name is a global macro, as Common Lisp's macro-function: true
+  // for cond, false for if. guard is a derived form this evaluator keeps as a
+  // special form (lib/README.md), so it answers true too, as the compiler's
+  // derived forms do.
   def('%global-macro?', 1, 1, ([s]) => {
     const name = symbol('%global-macro?', s);
     const cell = interp.globals.get(name);
-    return (cell !== undefined && cell.macro !== null) || interp.specials.has(name.name);
+    return (cell !== undefined && cell.macro !== null) || name.name === 'guard';
   });
   def('%condition-kind?', 2, 2, ([c, kind]) => {
     if (!(c instanceof Condition)) return false;

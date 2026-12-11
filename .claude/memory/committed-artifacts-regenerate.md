@@ -13,6 +13,11 @@ Two committed artifacts are derived from source, and the paces check that they m
   unchanged. `--from-scratch` starts from the reference evaluator; `--check` only
   verifies. The paces in `tools/paces-wasm.mjs` ("the compiler compiles itself") fail
   until it is run.
+  - "no fixpoint" from a plain `npm run compiler` is expected when the change alters
+    code the compiler emits *into its own build*. For example, on 2026-12-11
+    `%enter-load` gained a path argument, and compile.lisp splices in wasm.lisp. The
+    old seed compiles the new compiler the old way, so it takes one more generation to
+    settle. Run `npm run compiler -- --from-scratch` (about 10 s), then `--check`.
 - **The offline shell's cache version** in `public/sw.js`, a hash of every precached
   file. That covers `src/`, `public/`, the seed and parts of `lib/`. Any change there
   needs `npm run shell`, or `tools/paces-pwa.mjs` fails ("the cache version matches").

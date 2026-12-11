@@ -64,29 +64,48 @@ export function compile(interp, source, dir = '') {
 
 /**
  * The file calls a compiled module makes, served from this repository's files:
- * open (8), read (10) and close (9), with the machine's numbers and statuses
- * (src/os/abi.js, src/fs/status.js), and addresses in the module's memory. A
- * relative path is relative to the repository's root.
+ * open (8), read (10), write (11), close (9) and unlink (14), with the
+ * machine's numbers, flags and statuses (src/os/abi.js, src/fs/status.js), and
+ * addresses in the module's memory. A relative path is relative to the
+ * repository's root. What a module writes or deletes stays in memory, over
+ * the repository's files, as `tools/cog-suites.mjs` keeps a suite's writes
+ * for the reference evaluator: a run leaves the working tree as it found it.
  *
  * @param {() => WebAssembly.Memory} memory the module's memory
  * @returns {(number: number, a: number, b: number, c: number) => number | null}
  *   the call's answer, or null for a call that is not a file call
  */
 function diskFiles(memory) {
-  /** @type {Map<number, { bytes: Uint8Array | null, at: number }>} */
+  /** @type {Map<number, { bytes: Uint8Array | null, at: number, path: string, written: Uint8Array[] | null }>} */
   const open = new Map();
+  /** @type {Map<string, Uint8Array | null>} a written file's bytes, or null once deleted */
+  const written = new Map();
   let next = 3;
+  /** @param {number} at the path's address @returns {string} it, as the disk names it */
+  const pathAt = (at) => {
+    const bytes = new Uint8Array(memory().buffer, at);
+    const path = new TextDecoder().decode(bytes.subarray(0, bytes.indexOf(0)));
+    // The runtime asks for whole paths, from its current directory, /: here
+    // the repository's root. A drive's path is the disk's.
+    return /^[A-Za-z]:/u.test(path) ? path : join(ROOT, path);
+  };
+  /** @param {string} full a path @returns {boolean} whether a file or directory is there */
+  const there = (full) => (written.has(full) ? written.get(full) !== null : existsSync(full));
   return (number, a, b, c) => {
     if (number === 8) {
-      const bytes = new Uint8Array(memory().buffer, a);
-      const path = new TextDecoder().decode(bytes.subarray(0, bytes.indexOf(0)));
-      // The runtime asks for whole paths, from its current directory, /:
-      // here the repository's root. A drive's path is the disk's.
-      const full = /^[A-Za-z]:/u.test(path) ? path : join(ROOT, path);
-      if (!existsSync(full)) return -2;
+      const full = pathAt(a);
       const fd = next;
+      if (b & 2) {
+        // write: create and truncate are what the runtime asks for (14).
+        if (!there(full) && !(b & 4)) return -2;
+        next += 1;
+        open.set(fd, { bytes: null, at: 0, path: full, written: [] });
+        return fd;
+      }
+      if (!there(full)) return -2;
       next += 1;
-      open.set(fd, { bytes: statSync(full).isDirectory() ? null : readFileSync(full), at: 0 });
+      const bytes = written.get(full) ?? (statSync(full).isDirectory() ? null : readFileSync(full));
+      open.set(fd, { bytes, at: 0, path: full, written: null });
       return fd;
     }
     if (number === 10) {
@@ -98,7 +117,25 @@ function diskFiles(memory) {
       file.at += chunk.length;
       return chunk.length;
     }
-    if (number === 9) return open.delete(a) ? 0 : -6;
+    if (number === 11) {
+      const file = open.get(a);
+      if (file === undefined || file.written === null) return -6;
+      file.written.push(new Uint8Array(memory().buffer, b, c).slice());
+      return c;
+    }
+    if (number === 9) {
+      const file = open.get(a);
+      if (file === undefined) return -6;
+      if (file.written !== null) written.set(file.path, Buffer.concat(file.written));
+      open.delete(a);
+      return 0;
+    }
+    if (number === 14) {
+      const full = pathAt(a);
+      if (!there(full)) return -2;
+      written.set(full, null);
+      return 0;
+    }
     return null;
   };
 }

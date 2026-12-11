@@ -340,15 +340,19 @@ group('compiler / vendored suites');
 
 /**
  * How many checks of each of cog-lisp's suites (tests/cog/) pass compiled, at
- * least: the compiler's progress toward running them all, which a change may
- * raise but must not lower. A suite the compiler still refuses as a whole is
- * listed as skipped, with why. Raise a floor when the compiler reaches more.
+ * least, which a change may raise but must not lower. Raise a floor when the
+ * compiled runtime reaches more; a floor below the reference evaluator's
+ * count is a known gap (TODO.md, E10).
  *
- * A suite is compiled as a file and linked into a session that has the
- * compiler in it, as Common Lisp loads a compiled file into an image that has
- * its compiler, and as the prompt's `compile-file` and `load` do. So the suite's
- * `eval` compiles at run time. A whole program has no compiler in it, and
- * its `eval` of anything but a constant fails (docs/runtime.md).
+ * A suite is loaded at the compiled REPL, `(load "tests/cog/x.lisp")`, as a
+ * person would load it at the prompt and as the reference evaluator runs it:
+ * each form is compiled by the session's compiler just before it runs, so a
+ * macro an earlier form defines is there for a later one, and a test's
+ * `eval` compiles when the test runs.
+ *
+ * Each suite must also run as many checks as it does in the reference
+ * evaluator. A failure early in a group ends the group, so a suite that runs
+ * fewer has checks hidden, not passed, and fails here.
  */
 const SUITE_FLOORS = /** @type {Record<string, number>} */ ({
   format: 65,
@@ -360,46 +364,46 @@ const SUITE_FLOORS = /** @type {Record<string, number>} */ ({
   'lists-srfi1-more': 30,
   parameterize: 17,
   'phase-4-runtime': 43,
-  'phase-7.7-conditions': 39,
+  'phase-7.7-conditions': 43,
   'phase-7.8-native-data': 45,
   'phase-9.2-numbers': 81,
   'phase-9.2-procedures': 69,
-  'phase-9.3-derived-forms': 24,
+  'phase-9.3-derived-forms': 40,
   'phase-9.4-generalized-set': 65,
   pretty: 17,
   'strings-prefix': 11,
   'test-data': 23,
-  'test-groundwork': 10,
+  'test-groundwork': 16,
 });
 
 let suitePassed = 0;
 let suiteTotal = 0;
+let referencePassed = 0;
 const seeded = seed(false);
+const references = new Map(
+  (await Promise.all(suites('tests/cog').map((suite) => runSuiteInWorker(suite)))).map((r) => [r.suite, r]),
+);
 for (const suite of suites('tests/cog')) {
-  const source = readFileSync(join(ROOT, 'tests/cog', `${suite}.lisp`), 'utf8');
-  /** @type {Uint8Array<ArrayBuffer>} */
-  let bytes;
-  try {
-    // A session of its own in the compiler, so no suite's macros reach the next.
-    compileRuntime(lisp);
-    bytes = compileLine(lisp, source, 'tests/cog/');
-  } catch (error) {
-    skip(`${suite}.lisp`, `the compiler refuses it: ${error instanceof Error ? error.message : String(error)}`);
-    continue;
-  }
-  await check(`${suite}.lisp passes at least ${SUITE_FLOORS[suite] ?? 0} checks compiled`, () => {
+  const reference = /** @type {import('./cog-suites.mjs').SuiteResult} */ (references.get(suite));
+  await check(`${suite}.lisp passes at least ${SUITE_FLOORS[suite] ?? 0} checks compiled, of the reference's ${reference.total}`, () => {
+    // A session of its own, so no suite's definitions reach the next.
     const session = startSession(seeded.runtime);
     assert.equal(session.link(seeded.compiler), 0, `the compiler did not link: ${session.output()}`);
-    session.link(bytes);
+    session.type(`(load "tests/cog/${suite}.lisp")`);
     const output = session.output();
     const result = /== RESULT: (\d+)\/(\d+) checks passed ==/u.exec(output);
     assert.ok(result !== null, `it did not report: ${output.slice(-300)}`);
     const passed = Number(result[1]);
+    const total = Number(result[2]);
     suitePassed += passed;
-    suiteTotal += Number(result[2]);
+    suiteTotal += total;
+    referencePassed += reference.passed;
+    assert.equal(total, reference.total, `it ran ${total} checks, where the reference runs ${reference.total}: some are hidden`);
     assert.ok(passed >= (SUITE_FLOORS[suite] ?? 0), `${passed} passed, fewer than ${SUITE_FLOORS[suite]}`);
   });
 }
-console.log(`  compiled, the suites pass ${suitePassed} of the ${suiteTotal} checks they ran`);
+console.log(
+  `  compiled, the suites pass ${suitePassed} of their ${suiteTotal} checks; the reference evaluator passes ${referencePassed}`,
+);
 
 report();
