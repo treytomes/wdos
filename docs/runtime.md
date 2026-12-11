@@ -527,13 +527,37 @@ Three kinds of failure are not Lisp conditions, and no Lisp handler sees them:
 ## Stack depth
 
 Proper tail calls make loops free, but non-tail recursion uses the engine's
-stack, which a page cannot enlarge. A minimal function recurses about 17,900
-deep in Node 24 and Edge 158 (`stackDepth()` in the probe). A compiled procedure
-with real frames goes less deep. cog-lisp, whose contexts live on Pharo's heap,
-recurses a million deep. That is a known difference. A transcript session
+stack, which a page cannot enlarge. cog-lisp, whose contexts live on Pharo's
+heap, recurses a million deep. That is a known difference. A transcript session
 leaves it out, and a program that goes too deep gets `error: stack overflow`
-and keeps its session. E5 measures the depth of compiled procedures and records
-it here.
+and keeps its session.
+
+The page runs the REPL in a module worker, and a browser gives a worker a
+smaller stack than its page. Measured on 2026-12-11 with
+`node tools/stack-depth.mjs --browser`, which runs the compiled REPL's own
+worker, in Node and in headless Edge, and counts how deep each procedure got
+before the overflow:
+
+| Recursion | Edge 158, the page's worker | Node 24, a worker |
+| --- | --- | --- |
+| `(+ 1 (down (+ n 1)))` | 1,844 | 14,643 |
+| `(cons n (down (+ n 1)))` | 1,845 | 14,643 |
+| three locals live across the call | 1,334 | 10,592 |
+| a nested list `write` prints, of 1,000, 2,000, 5,000, 10,000, 20,000, 50,000 | 1,000 | 20,000 |
+| a minimal Wasm function (`stackDepth()` in the probe) | 9,054 | 597,437 |
+| the same, on the main thread | 17,919 | 17,855 |
+
+So in the page a non-tail recursion over a list of about 1,800 elements is
+the limit, and fewer when the procedure keeps more live. Edge's worker has
+about half its main thread's stack, and a compiled frame is about five times
+a minimal one. (Node's minimal figure in a worker is so large that the probe
+must be optimised there; the compiled figures are the ones to read.) The
+built-ins go along a list's cdr in loops, so `map`, `append`, `length`,
+`equal?` and the printer take a list of any length; only nesting along the
+car recurses. A pace (`tools/paces-cog-kernel.mjs`) holds Node's worker to
+about four fifths of these figures, so compiled frames cannot grow unnoticed.
+Making frames smaller is the compiler's speed work (known calls, inlined
+fixnum arithmetic), deferred from Track E.
 
 ## Staging bytes for the host
 

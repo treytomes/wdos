@@ -1153,10 +1153,11 @@ it.
       - `tests/compiler/programs/conditions.lisp` has 26 programs, all
         matching the reference evaluator.
       - `handler-case`, `handler-bind` and `ignore-errors` are still to do.
-- [ ] **Stack depth.** The Wasm stack is the engine's. Measure how deep non-tail
+- [x] **Stack depth.** The Wasm stack is the engine's. Measure how deep non-tail
       recursion goes, and have the host report a stack overflow trap as
       `error: stack overflow` and keep the session. Document the depth in
-      `docs/runtime.md`.
+      `docs/runtime.md`. **Done** with E10's "Stack depth": the report and the
+      kept session came in E7, the measurement on 2026-12-11.
 - [ ] Paces: each vendored suite compiled and run, its output compared with the
       reference evaluator's.
       **In part:** `tools/paces-wasm.mjs` compiles each suite in `tests/cog/`
@@ -1715,10 +1716,24 @@ Live testing of the display API (Track F) waits on this.
             reference's, not only its passes, so a hidden group fails the
             pace instead of lowering the count. Floors are at the reference's
             counts but for the documentation checks.
-- [ ] **Stack depth,** E5's open item: measure how deep a compiled
+- [x] **Stack depth,** E5's open item: measure how deep a compiled
       procedure with real frames recurses in Node and Edge, and record it in
       docs/runtime.md's "Stack depth", which still says E5 will. The overflow
-      itself is reported and the session kept (E7).
+      itself is reported and the session kept (E7). **Done:**
+      `node tools/stack-depth.mjs --browser` runs the compiled REPL's own
+      worker in Node and in headless Edge (served with the isolation headers,
+      read through the DevTools protocol, past the managed profile's sign-in
+      page). In the page's worker, Edge 158, a one-argument non-tail
+      recursion goes 1,844 deep and one with three locals live 1,334; in a
+      Node worker 14,643 and 10,592. Edge's worker has about half its main
+      thread's stack (9,054 minimal Wasm calls against 17,919), and a
+      compiled frame is about five minimal ones. The built-ins loop along a
+      list's cdr, so only nesting along the car recurses: `write` printed a
+      list nested 1,000 deep in the page and 20,000 in Node. docs/runtime.md
+      has the table. A pace holds Node's worker to about four fifths of its
+      figures. **Worth deciding:** 1,800 is low for a person's recursion over
+      a list; deeper frames need smaller frames (the compiler's speed work,
+      deferred from Track E) or frames on the heap, as cog-lisp's are.
 - [ ] **The page probes before it boots,** E4's open item, unblocked since E7:
       run `src/wasm/probe.js` before instantiating the runtime, and print
       `missingLine`'s sentence in place of the console on an engine without
@@ -1988,3 +2003,10 @@ stays cog-lisp's; Common Lisp settles how the environment behaves.
 Sound, mouse and gamepad input beyond text input, and raw disk images. The VFS
 and ABI v5 come first; the Lisp REPL and the Lisp-to-WASM compiler follow, and
 the display layer, boot path, VFS and ABI stay covered by `npm run paces`.
+
+`/bin/man`, a program as `ls` and `cat` are: `(man 'car)` printing what
+`(documentation 'car)` answers, with its section from
+`(documentation-category 'car)`. Neither Common Lisp nor R7RS nor cog-lisp
+has a `man`; Common Lisp's nearest are `documentation`, `describe` and
+`apropos`. The documentation it would print is in both evaluators since
+E10. Noted 2026-12-11, to come back to.

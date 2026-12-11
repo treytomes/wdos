@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>wdos: stack depth</title>
+  </head>
+  <body>
+    <pre id="out">measuring…</pre>
+    <script type="module">
+      // The compiled REPL in the page's own module worker, as wdos runs it:
+      // tools/stack-depth.mjs --browser opens this page and reads the result.
+      import { measure } from './measure.js';
+      import { stackDepth } from '../../src/wasm/probe.js';
+
+      const out = document.getElementById('out');
+      try {
+        const [runtime, compiler] = await Promise.all(
+          ['wdos-runtime.wasm', 'wdos-compiler.wasm'].map(async (name) => {
+            const response = await fetch(`../../assets/wasm/${name}`);
+            return new Uint8Array(await response.arrayBuffer());
+          }),
+        );
+        const result = await measure({ runtime, compiler });
+        const inWorker = await new Promise((resolve) => {
+          const worker = new Worker(new URL('./minimal-worker.js', import.meta.url), { type: 'module' });
+          worker.onmessage = (event) => {
+            resolve(event.data);
+            worker.terminate();
+          };
+        });
+        globalThis.stackDepthResult = { ...result, minimal: stackDepth(), minimalInWorker: inWorker };
+        out.textContent = JSON.stringify(globalThis.stackDepthResult, null, 2);
+      } catch (error) {
+        globalThis.stackDepthResult = { error: String(error && error.stack ? error.stack : error) };
+        out.textContent = globalThis.stackDepthResult.error;
+      }
+    </script>
+  </body>
+</html>

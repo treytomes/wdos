@@ -22,6 +22,7 @@ import { cogTranscript, sessions, typeLines, wdosTranscript } from './cog-transc
 import { addFile, quiet, store } from './opfs-fake.mjs';
 import { ATLAS, check, group, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
 import { spawnNodeWorker } from './repl-worker-node.mjs';
+import { measure } from './stack-depth/measure.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -908,6 +909,23 @@ await check('in a worker, errors nest break levels, (abort) ends a form, and the
   } finally {
     p.close();
   }
+});
+
+// How deep a compiled procedure recurses in a worker, as docs/runtime.md's
+// "Stack depth" records it from tools/stack-depth.mjs. Node's worker is the
+// one a pace can run; floors at about four fifths of what it measured
+// (14,643, 10,592 and 20,000 on 2026-12-11), so a change that makes compiled
+// frames much larger fails here, not first in a person's page, where the
+// worker's stack is about an eighth as deep.
+await check('in a worker, compiled recursion goes as deep as docs/runtime.md records', async () => {
+  const runtime = new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm')));
+  const compiler = new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm')));
+  const found = await measure({ runtime, compiler, spawn: spawnNodeWorker });
+  const [simple, list, locals] = found.shapes.map((shape) => shape.depth);
+  assert.ok((simple ?? 0) >= 12000, `one argument: ${simple} deep`);
+  assert.ok((list ?? 0) >= 12000, `building a list: ${list} deep`);
+  assert.ok((locals ?? 0) >= 8500, `three locals: ${locals} deep`);
+  assert.ok(found.nesting >= 10000, `write printed nesting ${found.nesting} deep`);
 });
 
 // A trap ends the call into the runtime with no Lisp code run: the worker
