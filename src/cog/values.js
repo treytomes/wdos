@@ -185,19 +185,6 @@ export class Primitive extends Procedure {
   }
 }
 
-/** A parameter object: a procedure of no arguments with a dynamic value. */
-export class Parameter extends Procedure {
-  /**
-   * @param {Value} value its starting value, already converted
-   * @param {Procedure | null} converter what `parameterize` passes a new value through
-   */
-  constructor(value, converter) {
-    super(null);
-    this.value = value;
-    this.converter = converter;
-  }
-}
-
 /**
  * A condition: what `error` signals and what a primitive's failure becomes.
  * `kind` is the class cog-lisp would make it (`LispError`, `LispUnboundError`,

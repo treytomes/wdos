@@ -11,7 +11,11 @@
  * Run by `npm run paces`, after the Lisp checks.
  */
 
-import { createCog, displayString, evaluate } from '../src/cog/index.js';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { createCog, displayString, evaluate, writeString } from '../src/cog/index.js';
 import { runSuiteInWorker, suites } from './cog-suites.mjs';
 
 /**
@@ -57,6 +61,34 @@ for (const [shape, source] of Object.entries(TAIL_CALLS)) {
   const ok = outcome.error === null && displayString(outcome.value) === 'done';
   if (!ok) failed += 1;
   console.log(`  ${ok ? 'ok  ' : 'FAIL'} cog / tail calls / ${shape}${ok ? '' : `: ${outcome.error ?? displayString(outcome.value)}`}`);
+}
+
+/* The built-in libraries, lib/core.lisp, format.lisp and json.lisp, loaded
+   at boot with names of their own, as the compiled runtime's are: a program
+   that redefines car and cdr has its own, and what the libraries define goes
+   on using the built-ins. Each is what the form answers after those
+   redefinitions. */
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+/** @type {Record<string, [string, string]>} */
+const OWN_NAMES = {
+  'the program has its own car': ["(car '(1 2))", 'mine'],
+  'format': ['(format #f "~a, ~s" (list 1 2) "x")', '"(1 2), \\"x\\""'],
+  'a parameter, from core.lisp': ['(let ((p (make-parameter 1))) (list (p) (parameterize ((p 2)) (p))))', '(1 2)'],
+  'restart-case, from core.lisp': ["(restart-case (invoke-restart 'again 41) (again (v) (+ v 1)))", '42'],
+  'cond with =>, from core.lisp': ["(cond ((assv 2 '((2 . b))) => cdr) (else 'none))", 'mine'],
+  'a syntax-rules macro of the program\'s': [
+    '(define-syntax swap! (syntax-rules () ((_ a b) (let ((t a)) (set! a b) (set! b t))))) (let ((x 1) (y 2)) (swap! x y) (list x y))',
+    '(2 1)',
+  ],
+};
+const libraries = createCog({ readFile: (path) => readFileSync(join(ROOT, path), 'utf8'), libRoot: 'lib' });
+evaluate(libraries, "(define (car p) 'mine) (define (cdr p) 'mine)");
+for (const [shape, [source, want]] of Object.entries(OWN_NAMES)) {
+  const outcome = evaluate(libraries, source);
+  const got = outcome.error ?? writeString(outcome.value);
+  const ok = outcome.error === null && got === want;
+  if (!ok) failed += 1;
+  console.log(`  ${ok ? 'ok  ' : 'FAIL'} cog / built-in libraries keep their names / ${shape}${ok ? '' : `: ${got}, want ${want}`}`);
 }
 
 const results = await Promise.all(suites().map((suite) => runSuiteInWorker(suite)));

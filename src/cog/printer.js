@@ -21,7 +21,6 @@ import {
   NIL,
   OutputPort,
   Pair,
-  Parameter,
   Procedure,
   Restart,
   Sym,
@@ -192,7 +191,6 @@ function atomText(value, written) {
   if (value instanceof Sym) return written ? writeSymbol(value) : value.name;
   if (value instanceof Char) return written ? writeChar(value.code) : String.fromCodePoint(value.code);
   if (value instanceof Alias) return written ? writeSymbol(value.base) : value.base.name;
-  if (value instanceof Parameter) return '#<procedure>';
   if (value instanceof Procedure) return value.name === null ? '#<procedure>' : `#<procedure ${value.name}>`;
   if (value instanceof HashTable) return `#<hash-table ${value.map.size}>`;
   if (value instanceof Condition) return `#<condition ${value.message}>`;

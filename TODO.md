@@ -881,11 +881,10 @@ What the plan rests on, checked on 2026-12-10:
       runtime ends with `(require 'format)` and `(require 'json)`, which put
       them in place so their names are the runtime's. The six suites pass
       the same in both evaluators, every check but the three
-      `documentation` ones. Left to E2: `core.lisp` in place of the derived
-      forms written in JavaScript, which needs `%guard`, `%restart-case`,
-      `%dynamic-ref`, `%dynamic-bind`, `%procedure-name` and
-      `%set-procedure-documentation!`. At the compiled prompt, `(require
-      'name)` reads the machine's `/lib`, which nothing seeds yet.
+      `documentation` ones. `core.lisp` loads at boot in the reference
+      evaluator, first of the three (see E2's Evaluation). At the compiled
+      prompt, `(require 'name)` reads the machine's `/lib`, which nothing
+      seeds yet.
 - [x] `tools/cog-suites.mjs` runs each vendored suite through the reference
       evaluator, each in a worker with a 64 MB stack, and prints
       `suite passed/total`, or the reason when the suite stops. A suite's
@@ -922,8 +921,21 @@ itself, and the prompt's evaluator from E3 until E7.
       `letrec-syntax`, `quasiquote`, `quote`, `set!` with setters,
       `syntax-error`), documentation strings, internal definitions, and proper
       tail calls by a trampoline; the derived forms as `lib/core.lisp` defines
-      them where the port allows. (For now the derived forms are written in
-      JavaScript, in `src/cog/interpreter.js`, until `core.lisp` is vendored.)
+      them. `createCog` loads the macro expander and `core.lisp` at boot, as
+      cog-lisp's image has them, so `cond`, `case`, `do`, `let-values`,
+      `restart-case`, `parameterize`, `make-parameter`, `setter` and the rest
+      are `core.lisp`'s, over the hooks `%restart-case`, `%dynamic-ref`,
+      `%dynamic-bind`, `%procedure-name` and `%set-procedure-documentation!`.
+      The derived forms written in JavaScript (`src/cog/interpreter.js`)
+      stay as the seed that loads them, as cog-lisp's seed compiler's forms
+      do: `syntax-rules.lisp` is written with `cond` and `let*`. Two parts are
+      wdos's own, as `lib/README.md` says: `guard`, which tests its clauses
+      where the condition was raised, and the list procedures, which follow
+      SRFI 1 in full. The built-in libraries load with names of their own,
+      as the compiled runtime's are, so a program that redefines `car` does
+      not reach them. The compiler keeps its own derived forms and
+      `runtime.lisp`'s procedures, which the same suites hold to the same
+      behaviour.
 - [x] **Hygienic macros.** `lib/compiler/syntax-rules.lisp` runs on the evaluator.
       Its two Smalltalk constructions, `LispSyntax` and `LispAlias`, become the
       evaluator's macro and alias values, and the `lc-*` calls it makes are the
@@ -1571,11 +1583,9 @@ Live testing of the display API (Track F) waits on this.
 - **Not runnable here:** `public/probe.html` in Tauri on Linux (WebKitGTK) and
   macOS (E4) belongs in [TODO-TAURI.md](TODO-TAURI.md), with the minimum
   versions it finds.
-- **To decide:** whether loading `core.lisp`, and vendoring any portable
-  suite not yet vendored, closes E or opens the next phase (see "Open
-  questions"). `format`, `json` and `pretty` are in, in both evaluators.
-  `core.lisp` would move the reference evaluator's derived forms out of
-  JavaScript (E2).
+- **To decide:** whether vendoring any portable suite not yet vendored
+  closes E or opens the next phase. `core.lisp`, `format`, `json` and
+  `pretty` are in (E1, E2).
 
 ---
 
@@ -1789,12 +1799,13 @@ stays cog-lisp's; Common Lisp settles how the environment behaves.
   unbound when evaluated. They are still symbols: there is no keyword
   package, so `(symbol? :a)` is true and `(eq? :a ':a)` too.
 
-- **Does loading `core.lisp` close Track E?**
-  Open (E10). `format`, `json` and `pretty` are settled: vendored (E1), and
-  `format` and `json` loaded at boot in both evaluators, as cog-lisp's image
-  has them. `core.lisp` is vendored but loaded by neither. It is not a gap
-  between the compiled runtime and the reference, so it could open the next
-  phase instead. The display API (Track F) does not need it.
+- **Do cog-lisp's portable libraries close Track E?** Settled (2026-12-11):
+  they are in. `format` and `json` load at boot in both evaluators, as
+  cog-lisp's image has them; `pretty` loads with `require`. `core.lisp` loads
+  at boot in the reference evaluator only: the compiler compiles every
+  derived form itself, and the compiled runtime defines every procedure
+  `core.lisp` does, so the compiled side keeps its own, held to the same
+  behaviour by the suites.
 
 ## Out of scope for now
 

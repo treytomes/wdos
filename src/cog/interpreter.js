@@ -34,7 +34,6 @@ import {
   NIL,
   OutputPort,
   Pair,
-  Parameter,
   Primitive,
   Procedure,
   Restart,
@@ -298,6 +297,8 @@ export class Interpreter {
     this.handlers = [];
     /** @type {Restart[]} innermost last */
     this.restarts = [];
+    /** @type {Map<Value, Value>} the parameters parameterize has bound, by key */
+    this.dynamic = new Map();
     this.console = new OutputPort(options.write ?? null);
     this.output = this.console;
     /** what `read` with no port reads: nothing, until a host gives it a console */
@@ -660,6 +661,51 @@ export class Interpreter {
     return value;
   }
 
+  /**
+   * Run body, which loads the language's own libraries, with names of their
+   * own, as the compiled runtime's are (docs/runtime.md): every global they
+   * name is a cell of theirs while they load, holding what the shared one
+   * held, so their code keeps the built-ins it saw. Once they are loaded,
+   * what they defined is copied to the shared cells, where a program sees it.
+   * So a program that redefines `car` changes its own, and `cadr`, `format`
+   * and the macro expander go on as before.
+   *
+   * @param {() => void} body the loading
+   */
+  withOwnNames(body) {
+    const shared = this.globals;
+    /** @type {Map<Sym, Cell>} */
+    const own = new Map();
+    for (const [name, cell] of shared) {
+      const copy = new Cell(name);
+      copy.value = cell.value;
+      copy.bound = cell.bound;
+      copy.macro = cell.macro;
+      own.set(name, copy);
+    }
+    this.globals = own;
+    try {
+      body();
+    } finally {
+      this.globals = shared;
+      /** @type {Map<Cell, Cell>} each cell of theirs, and the shared cell it became */
+      const published = new Map();
+      for (const [name, cell] of own) {
+        const before = shared.get(name);
+        if (before !== undefined && before.value === cell.value && before.bound === cell.bound && before.macro === cell.macro) {
+          continue;
+        }
+        // library:name and name were one cell while they loaded: so they stay.
+        const target = published.get(cell) ?? this.cell(name);
+        shared.set(name, target);
+        target.value = cell.value;
+        target.bound = cell.bound;
+        target.macro = cell.macro;
+        published.set(cell, target);
+      }
+    }
+  }
+
   /** Load `lib/compiler/syntax-rules.lisp` the first time a macro needs it. */
   loadExpander() {
     if (this.expanderLoaded) return;
@@ -824,15 +870,6 @@ export class Interpreter {
           frame = result.frame;
           continue;
         }
-        case 'restart-case': {
-          const result = this.runRestartCase(node, frame);
-          if (result.node === null) return result.value;
-          frame = result.frame;
-          node = result.node;
-          continue;
-        }
-        case 'parameterize':
-          return this.runParameterize(node, frame);
         default:
           throw new Error(`unknown node: ${node.k}`);
       }
@@ -885,10 +922,6 @@ export class Interpreter {
         if (error instanceof CogError) return this.raiseError(error);
         throw error;
       }
-    }
-    if (fn instanceof Parameter) {
-      if (args.length === 0) return fn.value;
-      return this.raiseError(new CogError('a parameter takes no arguments', 'LispArityError'));
     }
     return this.raiseError(new CogError(`object is not applicable: ${show(fn)}`));
   }
@@ -1073,30 +1106,66 @@ export class Interpreter {
   }
 
   /**
-   * Run a `restart-case`: its form with its restarts established; a restart
-   * invoked unwinds here and runs its body in tail position.
+   * cog-lisp's `%restart-case`, which `lib/core.lisp`'s `restart-case` expands
+   * to: thunk called with a restart for each `(name . procedure)` of specs.
+   * A restart invoked unwinds here and answers its procedure's value on the
+   * restart's arguments.
    *
-   * @param {Node} node the restart-case node
-   * @param {Frame | null} frame its frame
-   * @returns {{value: Value, node: null, frame: null} | {value: null, node: Node, frame: Frame}} the form's value, or the restart body to run
+   * @param {Value} thunk the form, as a procedure of no arguments
+   * @param {[Sym, Value][]} specs each restart's name and procedure
+   * @returns {Value} the form's value, or the invoked restart's
    */
-  runRestartCase(node, frame) {
+  restartCase(thunk, specs) {
     const token = {};
-    const cases = /** @type {Node[]} */ (node.cases);
-    const restarts = cases.map((c) => new Restart(c.name, token));
+    const restarts = specs.map(([name]) => new Restart(name, token));
     const depth = this.restarts.length;
     // Innermost last, and the first case is the innermost of its own.
     this.restarts.push(...[...restarts].reverse());
+    /** @type {RestartUnwind} */
+    let unwound;
     try {
-      return { value: this.run(node.form, frame), node: null, frame: null };
+      return this.apply(thunk, []);
     } catch (transfer) {
       if (!(transfer instanceof RestartUnwind) || transfer.token !== token) throw transfer;
-      const lambda = /** @type {Node} */ (cases[transfer.index]).lambda;
-      const closure = new Closure(lambda, frame);
-      return { value: null, node: lambda.body, frame: this.bind(closure, transfer.args) };
+      unwound = transfer;
     } finally {
       for (const r of restarts) r.active = false;
       this.restarts.length = depth;
+    }
+    return this.apply(/** @type {[Sym, Value]} */ (specs[unwound.index])[1], unwound.args);
+  }
+
+  /**
+   * cog-lisp's `%dynamic-ref`, which `lib/core.lisp`'s parameters read: the
+   * value bound to key in this run's dynamic bindings, or fallback.
+   *
+   * @param {Value} key a parameter's key
+   * @param {Value} fallback its global value
+   * @returns {Value} its value here
+   */
+  dynamicRef(key, fallback) {
+    return this.dynamic.has(key) ? /** @type {Value} */ (this.dynamic.get(key)) : fallback;
+  }
+
+  /**
+   * cog-lisp's `%dynamic-bind`, which `lib/core.lisp`'s `parameterize` expands
+   * to: thunk called with each key bound to its value, the old bindings given
+   * back however it is left.
+   *
+   * @param {Value[]} keys the parameters' keys
+   * @param {Value[]} values their values, already converted
+   * @param {Value} thunk the body
+   * @returns {Value} the body's value
+   */
+  dynamicBind(keys, values, thunk) {
+    const saved = this.dynamic;
+    const bound = new Map(saved);
+    keys.forEach((key, i) => bound.set(key, values[i]));
+    this.dynamic = bound;
+    try {
+      return this.apply(thunk, []);
+    } finally {
+      this.dynamic = saved;
     }
   }
 
@@ -1135,34 +1204,6 @@ export class Interpreter {
       if (r.active && r.name === name) return r;
     }
     return undefined;
-  }
-
-  /**
-   * Run a `parameterize` body with its parameters' values given, and give the
-   * old ones back however the body is left.
-   *
-   * @param {Node} node the parameterize node
-   * @param {Frame | null} frame its frame
-   * @returns {Value} the body's value
-   */
-  runParameterize(node, frame) {
-    const params = /** @type {Node[]} */ (node.params).map((p) => this.run(p, frame));
-    const values = /** @type {Node[]} */ (node.values).map((v) => this.run(v, frame));
-    const converted = params.map((p, i) => {
-      if (!(p instanceof Parameter)) return this.raiseError(new CogError(`parameterize: not a parameter: ${show(p)}`));
-      return p.converter === null ? values[i] : this.apply(p.converter, [values[i]]);
-    });
-    const old = params.map((p) => p.value);
-    params.forEach((p, i) => {
-      p.value = converted[i];
-    });
-    try {
-      return this.run(node.body, new Frame(new Array(node.bodySize).fill(UNASSIGNED), frame));
-    } finally {
-      params.forEach((p, i) => {
-        p.value = old[i];
-      });
-    }
   }
 
   /**
@@ -1485,32 +1526,9 @@ function installSpecials(interp) {
     return { k: 'guard', clauses, size: clauseScope.size, body, bodySize: bodyScope.size };
   });
 
-  S.set('restart-case', (form, scope) => {
-    // (restart-case form (name (param ...) body ...) ...)
-    const parts = items(form);
-    if (parts.length < 2) throw badSyntax('restart-case', form);
-    const cases = parts.slice(2).map((c) => {
-      const spec = items(c);
-      if (spec.length < 3 || !isIdentifier(spec[0])) throw badSyntax('restart-case', form);
-      const name = spec[0] instanceof Alias ? spec[0].base : /** @type {Sym} */ (spec[0]);
-      return { name, lambda: interp.analyzeLambda(spec[1], spec.slice(2), scope, name.name) };
-    });
-    return { k: 'restart-case', form: interp.analyze(parts[1], scope), cases };
-  });
-
-  S.set('parameterize', (form, scope) => {
-    const parts = items(form);
-    if (parts.length < 3) throw badSyntax('parameterize', form);
-    const bindings = items(parts[1]).map((b) => items(b));
-    const bodyScope = new Scope(scope, true);
-    return {
-      k: 'parameterize',
-      params: bindings.map((b) => interp.analyze(b[0], scope)),
-      values: bindings.map((b) => interp.analyze(b[1], scope)),
-      body: interp.analyzeBody(parts.slice(2), bodyScope, 'parameterize'),
-      bodySize: bodyScope.size,
-    };
-  });
+  // restart-case and parameterize are lib/core.lisp's macros, over
+  // %restart-case, %dynamic-ref and %dynamic-bind (builtins.js), as cog-lisp's
+  // are. guard stays a special form: see lib/README.md.
 
   S.set('library', (form) => {
     const parts = items(form);

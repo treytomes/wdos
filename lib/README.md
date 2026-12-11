@@ -20,7 +20,7 @@ shows exactly these.
 | `format.lisp` | its one `[format category: …]` send is commented out until `documentation-category` exists (TODO.md, E10) |
 | `json.lisp` | `json-read` parses in Lisp (`%json-parse`, with `\u` escapes and surrogate pairs) instead of asking STON, and words its failure `json-read: <what> at offset N`; its two category sends are commented out |
 | `pretty.lisp` | the `smalltalk-nil?` clause that printed `#<null>` is gone: no Smalltalk nil reaches a wdos program |
-| `core.lisp` | its category sends are commented out; `[proc name]` becomes `(%procedure-name proc)` and setting a setter's documentation `(%set-procedure-documentation! proc doc)`; the section on the environment, `require-path` and `imports`, built on Pharo, is cut, with a note: wdos's evaluators give `library` and `require` themselves, `lib/` being the library path |
+| `core.lisp` | its category sends are commented out; `[proc name]` becomes `(%procedure-name proc)` and setting a setter's documentation `(%set-procedure-documentation! proc doc)`; the section on the environment, `require-path` and `imports`, built on Pharo, is cut, with a note: wdos's evaluators give `library` and `require` themselves, `lib/` being the library path; `guard` is commented out, as wdos's tests its clauses where the condition was raised, as R7RS asks, where cog-lisp's `%guard` unwinds first; the lists and string prefixes are commented out, as wdos's built-ins follow SRFI 1 in full (several lists for `fold` and the rest, arity errors, each `c[ad]r` name in its own errors) |
 
 The `%` names are the reference evaluator's (`src/cog/`): the hooks a cog-lisp
 program reaches through Smalltalk, given to these files directly instead.
@@ -37,11 +37,21 @@ runtime's, as `car` is. A later `require` of either does nothing.
 program the compiler builds has the library put in place, as a `load` of a
 literal path is.
 
-`core.lisp` is not loaded by either evaluator. The reference evaluator still
-writes the derived forms in JavaScript, and the compiler has its own. Loading
-it needs hooks neither evaluator offers yet: `%guard`, `%guard-no-match`,
-`%restart-case`, `%dynamic-ref` and `%dynamic-bind` (cog-lisp's primitives),
-and `%procedure-name` and `%set-procedure-documentation!` (wdos's edits).
+`core.lisp` loads at boot in the reference evaluator, before `format` and
+`json`, after the macro expander it is written with: its derived forms,
+`restart-case`, parameters and setters replace the evaluator's JavaScript
+ones, which stay as the seed that loads them. Its hooks are the reference
+evaluator's: `%restart-case`, `%dynamic-ref` and `%dynamic-bind` (cog-lisp's
+primitives), and `%procedure-name` and `%set-procedure-documentation!`
+(wdos's edits). The compiled runtime does not load it: the compiler compiles
+every derived form itself, and `compiler/runtime.lisp` defines every
+procedure it does.
+
+The built-in libraries, and the macro expander, load with names of their own,
+as the compiled runtime's are: a global they name is theirs while they load,
+and what they define is then copied where a program sees it. So a program
+that redefines `car` has its own, and `format`, `parameterize` and every
+macro go on as before.
 
 ## wdos's own
 

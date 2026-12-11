@@ -780,6 +780,11 @@ As built so far:
 - Case and character classes cover ASCII, Latin-1, Greek and Cyrillic, and
   `ß` uppercases to `SS`. The reference evaluator uses all of Unicode's
   tables, so a character outside those scripts can classify differently.
+- The compiler's derived forms (`cond`, `case`, `do`, `let-values`,
+  `restart-case`, `parameterize` and the rest) and the runtime's procedures
+  are the compiled side's own implementation of `lib/core.lisp`, which the
+  reference evaluator loads at boot. The vendored suites hold the two to the
+  same behaviour.
 - The runtime's names are its own. Every global the runtime defines has a
   private cell, which the runtime's code uses. A program that refers to one
   of those names gets a cell of its own, set from the runtime's when the

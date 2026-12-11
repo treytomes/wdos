@@ -50,7 +50,6 @@ import {
   NIL,
   OutputPort,
   Pair,
-  Parameter,
   Primitive,
   Procedure,
   Ratio,
@@ -1187,9 +1186,25 @@ function installControl(interp, def, call) {
     const v = call(producer, []);
     return call(consumer, v instanceof Values ? v.items : [v]);
   });
-  def('make-parameter', 1, 2, ([value, converter]) => {
-    const c = converter === undefined ? null : proc('make-parameter', converter);
-    return new Parameter(c === null ? value : call(c, [value]), c);
+  // The hooks lib/core.lisp reaches through Smalltalk in cog-lisp, for its
+  // restart-case, make-parameter and parameterize, and its setters.
+  def('%restart-case', 2, 2, ([thunk, specs]) =>
+    interp.restartCase(
+      proc('%restart-case', thunk),
+      items('%restart-case', specs).map((spec) => {
+        if (!(spec instanceof Pair) || !(spec.car instanceof Sym)) throw new CogError(`%restart-case: not a restart: ${show(spec)}`);
+        return [spec.car, proc('%restart-case', spec.cdr)];
+      }),
+    ),
+  );
+  def('%dynamic-ref', 2, 2, ([key, fallback]) => interp.dynamicRef(key, fallback));
+  def('%dynamic-bind', 3, 3, ([keys, values, thunk]) =>
+    interp.dynamicBind(items('%dynamic-bind', keys), items('%dynamic-bind', values), proc('%dynamic-bind', thunk)),
+  );
+  def('%procedure-name', 1, 1, ([p]) => new MString(proc('%procedure-name', p).name ?? 'anonymous'));
+  def('%set-procedure-documentation!', 2, 2, ([p, doc]) => {
+    proc('%set-procedure-documentation!', p).doc = doc instanceof MString ? doc.text : null;
+    return UNSPECIFIED;
   });
   def('dynamic-wind', 3, 3, ([before, thunk, after]) => {
     call(before, []);

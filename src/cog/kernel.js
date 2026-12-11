@@ -45,6 +45,7 @@ export const COG_KERNEL = Object.freeze({ name: 'cog-lisp', version: '0.1.0' });
  */
 export const COG_LIBRARY = Object.freeze([
   'lib/compiler/syntax-rules.lisp',
+  'lib/core.lisp',
   'lib/format.lisp',
   'lib/json.lisp',
   'lib/cl.lisp',

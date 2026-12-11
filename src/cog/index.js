@@ -25,15 +25,20 @@ export { readAll } from './reader.js';
 /** @typedef {import('./values.js').Value} Value */
 
 /**
- * The libraries cog-lisp builds into its image after its core, so a program
- * has `format`, `json-read` and `json-write` without a `require`. Each is
- * `lib/name.lisp`, loaded as `(require 'name)` would load it.
+ * The libraries cog-lisp builds into its image, in its order: `core`, the
+ * derived forms and the procedures written in Lisp, then `format` and `json`,
+ * so a program has them all without a `require`. Each is `lib/name.lisp`,
+ * loaded as `(require 'name)` would load it. The derived forms written in
+ * JavaScript (interpreter.js) are the seed that loads them: `syntax-rules`
+ * is written with them, and `core`'s replace them once it is loaded, as
+ * cog-lisp's seed compiler's forms are replaced.
  */
-export const BUILT_IN_LIBRARIES = Object.freeze(['format', 'json']);
+export const BUILT_IN_LIBRARIES = Object.freeze(['core', 'format', 'json']);
 
 /**
  * A new interpreter with cog-lisp's built-ins, and its built-in libraries
- * loaded through `readFile` from `libRoot`.
+ * loaded through `readFile` from `libRoot`, after the macro expander they are
+ * written with.
  *
  * @param {InterpreterOptions & { bare?: boolean }} [options] the host's hooks;
  *   `bare` leaves the built-in libraries out, for a host with no `lib/`
@@ -44,15 +49,20 @@ export function createCog(options = {}) {
   const interp = new Interpreter(options);
   installBuiltins(interp);
   if (!options.bare) {
-    for (const name of BUILT_IN_LIBRARIES) {
-      const path = `${interp.libRoot}/${name}.lisp`;
-      interp.required.add(path);
-      try {
-        interp.loadFile(path, false);
-      } catch (error) {
-        throw new Error(`${path} did not load: ${error instanceof CogError ? error.message : String(error)}`);
+    // With names of their own, as the compiled runtime's: a program's
+    // redefinition of car does not reach them.
+    interp.withOwnNames(() => {
+      interp.loadExpander();
+      for (const name of BUILT_IN_LIBRARIES) {
+        const path = `${interp.libRoot}/${name}.lisp`;
+        interp.required.add(path);
+        try {
+          interp.loadFile(path, false);
+        } catch (error) {
+          throw new Error(`${path} did not load: ${error instanceof CogError ? error.message : String(error)}`);
+        }
       }
-    }
+    });
   }
   return interp;
 }
