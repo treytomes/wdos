@@ -1138,19 +1138,17 @@ it.
 
 ### E6. The compiler compiles itself
 
-Waits on two things the compiler uses but the compiled runtime lacks (a
-third, exact integers of any size, is done):
+Waits on one thing the compiler uses but the compiled runtime lacks (two
+more, exact integers of any size and reading files, are done):
 
-- reading files (E7's file primitives), for `load`, the runtime source and
-  `syntax-rules.lisp`;
 - `eval` that compiles a datum with the compiler's own code and links it
   through the runtime, for `define-macro` expanders and `%define-for-macros`.
 
 The probe is to compile `lib/compiler/compile.lisp` as a program and run it.
 Today it compiles, to a module of about 560 KB that validates, and running it
-stops at `unbound variable: call-with-input-file`, where it loads
-`syntax-rules.lisp`. Run it after each of these, as another gap may stand
-behind them.
+reads `syntax-rules.lisp` and stops at `unbound variable: eval`, where it
+evaluates that file's forms. Run it again after `eval`, as another gap may
+stand behind it.
 
 - [ ] Stage 1: the reference evaluator runs `lib/compiler/` on its own source and
       writes a module. Stage 2: stage 1 compiles the same source. Stage 3: stage
@@ -1194,8 +1192,8 @@ place until E6 gives the seed.
       (docs/runtime.md, "The compiled REPL"). The runtime hands the host the
       datum's text in syscall 2, since the host holds the compiler. A pace
       types the E3 transcripts into it: 64 of 71 rows match, and the other 7
-      wait on the numeric tower and on files. The page still runs E3's
-      prompt, until the compiler is in the page.
+      wait on the numeric tower and on files (65 since reading files, below).
+      The page still runs E3's prompt, until the compiler is in the page.
 - [ ] **The compiler in the page.** E6's seed, linked against the runtime, so
       the runtime compiles its own lines. `eval` of any datum then compiles
       and links it (28 suite checks wait on this).
@@ -1209,8 +1207,28 @@ place until E6 gives the seed.
       interactive interrupt does, and a trap resets the runtime and keeps the
       session.
 - [ ] `/etc/init.lisp` and `/bin` are compiled at boot.
-- [ ] The file primitives and devices go over the same syscalls, through the
-      linear-memory staging area.
+- [x] **Reading files,** which E6 needs. A file is opened and read whole
+      through the linear-memory staging area into a string input port, so
+      `read`, `read-char` and `read-line` work on it as on any port:
+      `open-input-file`, `call-with-input-file`, `with-input-from-file`,
+      `file-exists?`, and `load` when it runs, not only at compile time.
+      Errors in the reference evaluator's words (`file not found: …`). In the
+      page a pending read is an error that says so, until the machine is in
+      a worker. Done when the compiled transcripts' errors:8 row matches and
+      the self-compile probe (E6) gets past `syntax-rules.lisp`.
+      **Done:** the runtime's files section, over the machine's `open`,
+      `read` and `close` (8, 10, 9). The REPL kernel forwards them through
+      E3's file arena, and `tools/cog-compile.mjs` serves them from disk. A
+      relative path is relative to the folder of the file being loaded; a
+      whole program starts in its own folder, and a `load` the compiler puts
+      in place moves into the file's. At the prompt `load` reads the
+      machine's file and links each form through the REPL; outside the REPL
+      a `load` that runs only reads, until `eval` is compiled.
+      `tests/compiler/programs/files.lisp` has 7 programs, all matching, and
+      a pace loads a file at the compiled REPL as at E3's prompt. 65 of 71
+      transcript rows now match, the rest waiting on ratios and floats.
+- [ ] **Writing files and devices** over the same syscalls: output ports to
+      files, and the rest of the file primitives.
 - [ ] The break loop, as Common Lisp's debugger: a REPL nested in the failed
       computation, at a level shown in its prompt, offering the restarts by
       number and name; `abort` returns to the level above.

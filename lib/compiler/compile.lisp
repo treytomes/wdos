@@ -803,24 +803,31 @@
           (else (loop (+ i 1) start parts)))))
 
 (%special 'load
-  ;; A load of a literal path at the top level is the file's forms, in
-  ;; place: the program and what it loads are one module. It answers the
-  ;; path, as cog-lisp's load does. Any other load is a call.
+  ;; In a whole program, a load of a literal path at the top level is the
+  ;; file's forms, in place: the program and what it loads are one module. It
+  ;; answers the path, as cog-lisp's load does. Any other load is a call of
+  ;; the runtime's load, which reads the file when it runs: so is a load of
+  ;; a file that is not there, which fails then in the reference evaluator's
+  ;; words, and every load at the prompt, which reads the machine's files.
   (lambda (x)
-    (if (and (null? %env) (pair? (cdr x)) (string? (cadr x)) (null? (cddr x))
-             (not (file-exists? (%path-join %source-dir (cadr x)))))
-        ;; A file that is not there is the reference evaluator's error, when
-        ;; the load runs.
-        (list '%call (list '%ref (%private-name '%file-not-found)) (list '%const (cadr x)))
-    (if (and (null? %env) (pair? (cdr x)) (string? (cadr x)) (null? (cddr x)))
+    (if (and (eq? %mode 'whole) (null? %env) (pair? (cdr x)) (string? (cadr x)) (null? (cddr x))
+             (file-exists? (%path-join %source-dir (cadr x))))
         (let* ((path (%path-join %source-dir (cadr x)))
                (forms (call-with-input-file path %read-all))
                (saved %source-dir))
           (set! %source-dir (%path-dir path))
           (let ((code (map (lambda (form) (%expand-guarded form %expand)) forms)))
             (set! %source-dir saved)
-            (cons '%begin (append code (list (list '%const path))))))
-        (%runtime-call x)))))
+            ;; While its forms run, the file's relative paths are relative to
+            ;; its folder, as they would be had it loaded when it ran.
+            (cons '%begin
+                  (append (list (%load-dir-call '%enter-load (list (list '%const (%path-dir path)))))
+                          code
+                          (list (%load-dir-call '%leave-load '()) (list '%const path))))))
+        (%runtime-call x))))
+
+(define (%load-dir-call name args)
+  (cons '%call (cons (list '%ref (%private-name name)) args)))
 
 ;; A compiled program has one namespace, so a library declaration declares
 ;; only its name: lib:name, for a library lib, is name.
@@ -1773,9 +1780,14 @@
   ;; folder the source is in, ending in /, for its loads.
   (set! %mode 'whole)
   (set! %source-dir (if (pair? dir) (car dir) ""))
+  ;; The program runs as a file loaded from its folder would: its relative
+  ;; paths are relative to that folder.
   (compile-program
    (append (call-with-input-file runtime-path %read-all)
-           (cons '(%program) (%read-all (open-input-string source))))))
+           (cons '(%program)
+                 (if (string=? %source-dir "")
+                     (%read-all (open-input-string source))
+                     (cons (list '%enter-load %source-dir) (%read-all (open-input-string source))))))))
 
 ;;; ------------------------------------------------------------ syntax-rules
 

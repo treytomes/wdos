@@ -272,10 +272,6 @@
 
 ;;; ---------------------------------------------- the errors the runtime raises
 
-(define (%file-not-found name)
-  ;; A load of a file that is not there, now that it runs.
-  (%raise-error 'LispFileError (string-append "file not found: " name) '()))
-
 (define (%compile-failed message)
   ;; A form that did not compile, now that it runs.
   (%raise-error 'LispCompileError message '()))
@@ -2403,6 +2399,146 @@
     (%vector-set! data 3 0)
     (if #f #f)))
 
+;;; ------------------------------------------------------------------ files
+;;;
+;;; Reading files, over the machine's own syscalls with addresses in the
+;;; runtime's memory: open (8), read (10) and close (9). A file is read whole
+;;; into a string, a character per byte, as the machine's prompt reads one, and
+;;; then it is a string input port like any other. A failed call is a
+;;; LispFileError in the reference evaluator's words; a pending one (-1) says
+;;; it had no answer yet, as nothing can wait for it until the machine is in a
+;;; worker.
+
+(define %path-at 12288)       ; a path, NUL-terminated UTF-8
+(define %read-at 16384)       ; where read delivers bytes
+(define %read-room 16384)
+(define %load-dirs '())       ; the folders of the files being loaded, innermost first
+
+(define %file-reasons
+  '((-1 . "no answer yet") (-2 . "file not found") (-3 . "not a directory") (-4 . "is a directory")
+    (-5 . "no space left") (-6 . "bad handle") (-7 . "invalid path or name") (-8 . "busy")))
+
+(define (%file-failed who status name)
+  (let ((reason (assv status %file-reasons)))
+    (%raise-error 'LispFileError
+                  (string-append (if who (string-append who ": ") "")
+                                 (if reason (%cdr reason) (string-append "status " (number->string status)))
+                                 ": " name)
+                  '())))
+
+(define (%code-at s i) (%char->integer (%string-ref s i)))
+
+(define (%absolute-path? p)
+  ;; /..., or a drive letter's C:...
+  (let ((n (%string-length p)))
+    (cond ((%eq? n 0) #f)
+          ((%eq? (%code-at p 0) 47) #t)
+          (else (if (%fx< 1 n) (%eq? (%code-at p 1) 58) #f)))))
+
+(define (%path-parts s)
+  ;; The segments of a path between its slashes.
+  (let ((n (%string-length s)))
+    (let loop ((i 0) (start 0) (parts '()))
+      (cond ((%eq? i n) (%reverse! (if (%fx< start i) (%cons (%substring s start i) parts) parts)))
+            ((%eq? (%code-at s i) 47)
+             (loop (%fx+ i 1) (%fx+ i 1) (if (%fx< start i) (%cons (%substring s start i) parts) parts)))
+            (else (loop (%fx+ i 1) start parts))))))
+
+(define (%resolve-path name)
+  ;; A relative path is relative to the folder of the file being loaded, its
+  ;; . and .. segments resolved, as the reference evaluator's resolvePath.
+  (if (if (%absolute-path? name) #t (%eq? %load-dirs '()))
+      name
+      (let* ((dir (%car %load-dirs))
+             (lead (if (%absolute-path? dir) (if (%eq? (%code-at dir 0) 47) "/" "") ""))
+             (out (let loop ((parts (%path-parts (string-append dir "/" name))) (out '()))
+                    (cond ((%eq? parts '()) (%reverse! out))
+                          ((string=? (%car parts) ".") (loop (%cdr parts) out))
+                          ((if (string=? (%car parts) "..") (if (%pair? out) (not (string=? (%car out) "..")) #f) #f)
+                           (loop (%cdr parts) (%cdr out)))
+                          (else (loop (%cdr parts) (%cons (%car parts) out)))))))
+        (let join ((out out) (text lead))
+          (cond ((%eq? out '()) text)
+                ((if (string=? text "") #t (string=? text "/")) (join (%cdr out) (string-append text (%car out))))
+                (else (join (%cdr out) (string-append text "/" (%car out)))))))))
+
+(define (%enter-load dir)
+  ;; A file's forms start running: its relative paths are relative to dir.
+  ;; The compiler calls this around a load it put in place, and at the start
+  ;; of a whole program, with the program's folder.
+  (set! %load-dirs (%cons dir %load-dirs)))
+
+(define (%leave-load) (set! %load-dirs (%cdr %load-dirs)))
+
+(define (%path-folder path)
+  (let loop ((i (%fx- (%string-length path) 1)))
+    (cond ((%fx< i 0) ".")
+          ((%eq? (%code-at path i) 47) (if (%eq? i 0) "/" (%substring path 0 i)))
+          (else (loop (%fx- i 1))))))
+
+(define (%stage-path path)
+  (%store-byte (%fx+ %path-at (%stage-utf8 path %path-at)) 0)
+  %path-at)
+
+(define (%open-file path) (%syscall 8 (%stage-path path) 1 0 0))
+
+(define (%read-file who name)
+  ;; The text of the file name names; who is the procedure, or #f for load,
+  ;; whose message names none.
+  (let* ((path (%resolve-path name)) (fd (%open-file path)))
+    (if (%fx< fd 0) (%file-failed who (if who fd -2) name))
+    (let loop ((chunks '()))
+      (let ((count (%syscall 10 fd %read-at %read-room 0)))
+        (cond ((%fx< count 0)
+               (%syscall 9 fd 0 0 0)
+               (%file-failed who (if who count -2) name))
+              ((%eq? count 0)
+               (%syscall 9 fd 0 0 0)
+               (apply string-append (%reverse! chunks)))
+              (else (loop (%cons (%memory-string %read-at count) chunks))))))))
+
+(define (file-exists? path)
+  (let ((fd (%open-file (%resolve-path (%string "file-exists?" path)))))
+    (if (%fx< fd 0) #f (begin (%syscall 9 fd 0 0 0) #t))))
+
+(define (open-input-file path)
+  (%input-port (%read-file "open-input-file" (%string "open-input-file" path))))
+
+(define (call-with-input-file path f)
+  (f (%input-port (%read-file "call-with-input-file" (%string "call-with-input-file" path)))))
+
+(define (with-input-from-file path thunk)
+  (let ((port (%input-port (%read-file "with-input-from-file" (%string "with-input-from-file" path))))
+        (saved %stdin))
+    (set! %stdin port)
+    (%protect thunk (lambda () (set! %stdin saved)))))
+
+(define (load path)
+  ;; Each form of the file, in turn, at the top level; answers the path, as
+  ;; cog-lisp's load does. Forms run through the REPL's link, as there is no
+  ;; compiler in the runtime yet (E6), so outside the REPL a load that runs
+  ;; only reads the file.
+  (let* ((name (%string "load" path))
+         (full (%resolve-path name))
+         (port (%input-port (%read-file #f name)))
+         (saved %load-dirs))
+    (set! %load-dirs (%cons (%path-folder full) %load-dirs))
+    (%protect
+     (lambda ()
+       (let loop ()
+         (let ((form (read port)))
+           (if (not (eof-object? form))
+               (begin (%eval-top form) (loop))))))
+     (lambda () (set! %load-dirs saved)))
+    full))
+
+(define (%eval-top form)
+  (if %repl-active?
+      (%link-line (with-output-to-string (lambda () (write form))))
+      (%raise-error 'LispCompileError
+                    (string-append "load: evaluating " (%show form) " needs the compiler in the runtime")
+                    '())))
+
 ;;; ---------------------------------------------------------------- the REPL
 ;;;
 ;;; cog-lisp's REPL, as the reference evaluator's prompt (src/cog/kernel.js)
@@ -2422,12 +2558,14 @@
 (define %repl-buffer "")          ; typed text not yet run: a datum left open
 (define %repl-abort #f)           ; the REPL's own abort restart, while a datum runs
 (define %line-at 8192)            ; where typed lines and line sources are staged
+(define %repl-active? #f)         ; whether the REPL is running, so load can link forms
 
 (define (%repl-line address length)
   ;; The repl export: a typed line, staged at address, added to the datum
   ;; left open and every complete datum run; a negative length starts the
   ;; REPL instead. Answers 1 when a datum is left open, and 0 after printing
   ;; the prompt.
+  (set! %repl-active? #t)
   (if (%fx< length 0)
       (begin (display "cog-lisp 0.1.0") (newline))
       (begin

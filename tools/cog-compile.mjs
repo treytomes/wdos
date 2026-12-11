@@ -6,14 +6,15 @@
  * The compiler is Lisp, so the reference evaluator runs it here. It reads
  * lib/compiler/runtime.lisp, then the program, and answers the module's bytes.
  * The module imports the machine's syscall and prints through `write`
- * (syscall 1), so this host implements that one call.
+ * (syscall 1), and reads files through open, read and close (8, 10, 9), so
+ * this host implements those, with this repository's files.
  *
  *   node tools/cog-compile.mjs '<program>'          print both outputs
  *   node tools/cog-compile.mjs --wasm out.wasm '<program>'   also write the module
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createCog, evaluate } from '../src/cog/index.js';
@@ -58,6 +59,46 @@ export function compile(interp, source, dir = '') {
   return Uint8Array.from(/** @type {unknown[]} */ (outcome.value), (byte) => Number(byte));
 }
 
+
+/**
+ * The file calls a compiled module makes, served from this repository's files:
+ * open (8), read (10) and close (9), with the machine's numbers and statuses
+ * (src/os/abi.js, src/fs/status.js), and addresses in the module's memory. A
+ * relative path is relative to the repository's root.
+ *
+ * @param {() => WebAssembly.Memory} memory the module's memory
+ * @returns {(number: number, a: number, b: number, c: number) => number | null}
+ *   the call's answer, or null for a call that is not a file call
+ */
+function diskFiles(memory) {
+  /** @type {Map<number, { bytes: Uint8Array | null, at: number }>} */
+  const open = new Map();
+  let next = 3;
+  return (number, a, b, c) => {
+    if (number === 8) {
+      const bytes = new Uint8Array(memory().buffer, a);
+      const path = new TextDecoder().decode(bytes.subarray(0, bytes.indexOf(0)));
+      const full = isAbsolute(path) ? path : join(ROOT, path);
+      if (!existsSync(full)) return -2;
+      const fd = next;
+      next += 1;
+      open.set(fd, { bytes: statSync(full).isDirectory() ? null : readFileSync(full), at: 0 });
+      return fd;
+    }
+    if (number === 10) {
+      const file = open.get(a);
+      if (file === undefined) return -6;
+      if (file.bytes === null) return -4;
+      const chunk = file.bytes.subarray(file.at, file.at + c);
+      new Uint8Array(memory().buffer, b, chunk.length).set(chunk);
+      file.at += chunk.length;
+      return chunk.length;
+    }
+    if (number === 9) return open.delete(a) ? 0 : -6;
+    return null;
+  };
+}
+
 /**
  * Run a compiled module and collect what it prints.
  *
@@ -69,7 +110,10 @@ export function runCompiled(bytes) {
   /** @type {WebAssembly.Memory | null} */
   let memory = null;
   const decoder = new TextDecoder();
-  const syscall = (/** @type {number} */ number, /** @type {number} */ address, /** @type {number} */ length) => {
+  const files = diskFiles(() => /** @type {WebAssembly.Memory} */ (memory));
+  const syscall = (/** @type {number} */ number, /** @type {number} */ address, /** @type {number} */ length, /** @type {number} */ c) => {
+    const answer = files(number, address, length, c);
+    if (answer !== null) return answer;
     if (number !== 1) throw new RangeError(`syscall ${number} is not offered to compiled programs here`);
     output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length));
     return length;
@@ -135,7 +179,10 @@ export function startSession(bytes) {
   /** @type {WebAssembly.Memory | null} */
   let memory = null;
   const decoder = new TextDecoder();
-  const syscall = (/** @type {number} */ number, /** @type {number} */ address, /** @type {number} */ length) => {
+  const files = diskFiles(() => /** @type {WebAssembly.Memory} */ (memory));
+  const syscall = (/** @type {number} */ number, /** @type {number} */ address, /** @type {number} */ length, /** @type {number} */ c) => {
+    const answer = files(number, address, length, c);
+    if (answer !== null) return answer;
     if (number !== 1) throw new RangeError(`syscall ${number} is not offered to compiled programs here`);
     output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length));
     return length;

@@ -17,11 +17,17 @@
  *   compiler in the runtime, the host compiles it (`compileLine`), links the
  *   line's module against the runtime's exports and runs it. What the line
  *   raises passes through here untouched, to the REPL that called.
+ * - 8, 10 and 9, open, read and close, with the machine's numbers and
+ *   statuses: the path and the bytes are copied between the runtime's memory
+ *   and the machine's, through the arena E3's prompt reads files in, and the
+ *   call is the machine's own. A pending answer (-1) goes back to the
+ *   runtime, which reports it, as nothing can wait for it on this thread.
  *
  * `repl` answers 0 at the prompt, 1 with a datum left open, and 256 plus the
  * status when the line called `exit`, which halts the machine.
  */
 
+import { ARENA_BASE, ARENA_SIZE } from '../cog/system.js';
 import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
 
 /** Where `read_line` writes a typed line, in the machine's memory. */
@@ -38,6 +44,16 @@ const OUT_CAPACITY = 0x1000;
 
 /** Where the runtime takes a typed line, in its own memory. */
 const RUNTIME_LINE_AT = 8192;
+
+/** Room for a path, NUL included, at the start of the file arena. */
+const PATH_ROOM = 256;
+
+/** Where file bytes are read, in the machine's memory, and how many fit. */
+const DATA_AT = ARENA_BASE + PATH_ROOM;
+const DATA_ROOM = ARENA_SIZE - PATH_ROOM;
+
+/** The status for a path too long to stage, as the machine words it. */
+const INVALID = -7;
 
 /**
  * Options for the kernel.
@@ -97,7 +113,22 @@ export function createReplKernel(options) {
         decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length));
       /** @type {WebAssembly.Exports | null} */
       let exports = null;
-      const syscall = (/** @type {number} */ number, /** @type {number} */ address, /** @type {number} */ length) => {
+      const bytes = (/** @type {number} */ address, /** @type {number} */ length) =>
+        new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length);
+      const syscall = (/** @type {number} */ number, /** @type {number} */ address, /** @type {number} */ length, /** @type {number} */ c) => {
+        if (number === SYSCALL.open) {
+          const all = bytes(address, /** @type {WebAssembly.Memory} */ (memory).buffer.byteLength - address);
+          const path = all.subarray(0, all.indexOf(0) + 1);
+          if (path.length === 0 || path.length > PATH_ROOM) return INVALID;
+          host.memory.writeBytes(ARENA_BASE, path);
+          return host.syscall(SYSCALL.open, ARENA_BASE, length);
+        }
+        if (number === SYSCALL.read) {
+          const count = host.syscall(SYSCALL.read, address, DATA_AT, Math.min(c, DATA_ROOM));
+          if (count > 0) bytes(length, count).set(host.memory.readBytes(DATA_AT, count));
+          return count;
+        }
+        if (number === SYSCALL.close) return host.syscall(SYSCALL.close, address);
         if (number === 1) {
           print(host, text(address, length));
           return length;

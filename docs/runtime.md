@@ -269,10 +269,13 @@ still the host's; and the line's value comes back through a cell, not an
    and answers 0. `exit` throws the exit tag, which `repl` catches and
    answers 256 plus the status, and the kernel halts the machine with it.
 
-The kernel's syscall 1 prints through the terminal. The E3 transcripts in
-`tests/cog/transcripts/` are typed into it by a pace, and print what cog-lisp
-printed but for 7 of 71 rows, which wait on floats and ratios, and on
-`call-with-input-file`.
+The kernel's syscall 1 prints through the terminal. Syscalls 8, 10 and 9 are
+the machine's `open`, `read` and `close`, with addresses in the runtime's
+memory: the kernel copies the path and the bytes through the arena E3's prompt
+reads files in, and makes the machine's own call. So `load` at the compiled
+prompt reads the machine's file and links each of its forms as a line. The E3
+transcripts in `tests/cog/transcripts/` are typed into it by a pace, and print
+what cog-lisp printed but for 6 of 71 rows, which wait on floats and ratios.
 
 ## Conditions
 
@@ -360,6 +363,11 @@ has a linear memory only for staging:
   folds it.
 - **In:** the bytes `read_line`, `read` and `scan` deliver are copied out into
   new strings.
+
+As built, in the first page: output is buffered at 0 to 4095, a typed line or
+a line's source is staged at 8192, a path at 12288, and `read` delivers up to
+16384 bytes at 16384. A file is read whole, a chunk a call, a character per
+byte, as E3's prompt reads one.
 
 WebAssembly has no bulk copy between a GC array and linear memory, so the copy
 is a loop of `array.get` and `i32.store8`. The memory starts at one page and
@@ -498,11 +506,18 @@ As built so far:
     the global environment, which is what `eval` would do;
   - `library` declares only its name, so `lib:name` is `name`.
 
+Reading files: `open-input-file`, `call-with-input-file`,
+`with-input-from-file`, `file-exists?` and `load` read a file whole, through
+the staging area, into a string input port, and fail in the reference
+evaluator's words. A relative path is relative to the folder of the file being
+loaded. A whole program starts in its own folder, and a `load` the compiler
+puts in place enters the file's folder while its forms run.
+
 Not yet compiled:
 - ratios and floats in arithmetic;
 - `eval` of anything but a constant, which needs the compiler in the
-  runtime (E7);
-- files;
+  runtime (E7); so outside the REPL a `load` that runs only reads its file;
+- writing files;
 - libraries' private names;
 - symbol interning across modules: each module has its own symbol table
   until E7 moves it into the shared runtime.

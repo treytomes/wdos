@@ -15,7 +15,7 @@ import { TextDisplay } from '../src/display/text.js';
 import { OpfsProvider } from '../src/fs/providers/opfs.js';
 import { createRoot } from '../src/fs/root.js';
 import { Machine } from '../src/os/index.js';
-import { cogTranscript, sessions, wdosTranscript } from './cog-transcripts.mjs';
+import { cogTranscript, sessions, typeLines, wdosTranscript } from './cog-transcripts.mjs';
 import { addFile, quiet, store } from './opfs-fake.mjs';
 import { ATLAS, check, group, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
 
@@ -364,12 +364,11 @@ group('cog kernel / compiled transcripts');
 
 // The same sessions typed into the compiled REPL (TODO.md, E7): the runtime and
 // each line compiled by lib/compiler/. It prints the same rows, but for these,
-// which wait on the numeric tower and on files, both still to be compiled.
+// which wait on ratios and floats, the rest of the numeric tower.
 const COMPILED_GAPS = new Map([
-  ['errors:8', 'files: call-with-input-file'],
   ['errors:24', 'floats'],
   ['errors:26', 'floats: exact'],
-  ['printing:1', 'floats, ratios and bignums'],
+  ['printing:1', 'floats and ratios'],
   ['printing:2', 'floats'],
   ['printing:3', 'floats'],
   ['printing:17', 'ratios'],
@@ -384,5 +383,24 @@ for (const name of sessions()) {
     });
   });
 }
+
+// The compiled REPL reads the machine's files, as E3's prompt does: a load
+// runs each form of the file, a relative path in it is relative to its
+// folder, and a file that is not there is the same error.
+await check('the compiled REPL loads and reads the machine\'s files as E3\'s prompt does', async () => {
+  const files = {
+    '/etc/twice.lisp': '(define (twice x) (* 2 x))\n(define first-line (call-with-input-file "words.txt" read-line))\n',
+    '/etc/words.txt': 'alpha beta\ngamma\n',
+  };
+  const typed = [
+    '(load "/etc/twice.lisp")',
+    '(list (twice 21) first-line)',
+    '(file-exists? "/etc/words.txt")',
+    '(call-with-input-file "/etc/words.txt" (lambda (p) (read p) (read p)))',
+    '(open-input-file "/etc/nope.txt")',
+    '(twice 5)',
+  ];
+  assert.equal(await typeLines(typed, { compiled: true, files }), await typeLines(typed, { files }));
+});
 
 report();

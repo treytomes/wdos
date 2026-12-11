@@ -85,8 +85,22 @@ export function compiledKernel() {
  *   rather than E3's prompt
  * @returns {Promise<string>} the text, without the banner and the `restarts:` lines
  */
-export async function wdosTranscript(name, options = {}) {
-  const queue = lines(name);
+export function wdosTranscript(name, options = {}) {
+  return typeLines(lines(name), options);
+}
+
+/**
+ * What the wdos prompt prints for lines typed at it, in a machine holding
+ * some files.
+ *
+ * @param {string[]} typed the lines
+ * @param {{ compiled?: boolean, files?: Record<string, string> }} [options] whether
+ *   to type them into the compiled REPL rather than E3's prompt, and files to
+ *   write into the machine first, by absolute path
+ * @returns {Promise<string>} the text, without the banner and the `restarts:` lines
+ */
+export async function typeLines(typed, options = {}) {
+  const queue = typed.slice();
   let printed = '';
   /** a terminal that records what it is given and reads the session's lines */
   const terminal = {
@@ -107,6 +121,11 @@ export async function wdosTranscript(name, options = {}) {
   /** @type {Machine | null} */
   let held = null;
   const vfs = createRoot({ sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes) });
+  for (const [path, text] of Object.entries(options.files ?? {})) {
+    const fd = /** @type {number} */ (vfs.open(path, 2 | 4 | 8));
+    vfs.write(fd, new TextEncoder().encode(text));
+    vfs.close(fd);
+  }
   const kernel = options.compiled
     ? compiledKernel()
     : createCogKernel({ init: null, readLib: (path) => readFileSync(join(ROOT, path), 'utf8') });

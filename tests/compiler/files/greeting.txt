@@ -1,0 +1,3 @@
+hello, file
+(1 2 "three" #\4)
+last line
