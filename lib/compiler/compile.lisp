@@ -1767,13 +1767,6 @@
 ;; runtime's %line-value, and what it raises or throws is the REPL's to catch.
 (define %repl-line? #f)
 
-(define (compile-repl-line source)
-  ;; One datum the REPL read, as a line module for its link call.
-  (set! %repl-line? #t)
-  (let ((bytes (compile-line source)))
-    (set! %repl-line? #f)
-    bytes))
-
 (define (compile-line source . dir)
   ;; One line of the session compile-runtime started, as a module that links
   ;; against the runtime's and against the lines before it.
@@ -1851,10 +1844,9 @@
   ;; The entries now has ahead of before, which it extends, ahead of current.
   (if (or (eq? now before) (null? now)) current (cons (car now) (%added (cdr now) before current))))
 
-(define (%eval-compiled form . own)
+(define (%eval-compiled form)
   ;; The runtime's eval: form as a line of the live session, as module bytes
-  ;; whose run leaves its value in the runtime's %line-value. With own, the
-  ;; line is the runtime's own code, its names the runtime's private ones.
+  ;; whose run leaves its value in the runtime's %line-value.
   (let ((saved (%compiler-state)) (bytes #f))
     (dynamic-wind
      (lambda () #f)
@@ -1866,7 +1858,7 @@
          (set! %repl-line? #t)
          (set! %source-dir "")
          (set! %live? #t)
-         (set! bytes (compile-program (if (pair? own) (list form) (list '(%program) form))))
+         (set! bytes (compile-program (list '(%program) form)))
          ;; What this compile added, ahead of what a nested eval added meanwhile.
          (set! %live-macros (%added %macros macros %live-macros))
          (set! %live-libraries (%added %libraries libraries %live-libraries))))
@@ -1875,13 +1867,7 @@
 
 ;; In a compiled session the runtime offers %install-eval!; the reference
 ;; evaluator and cog-lisp, which have their own eval, do not.
-(define %in-session? (guard (e (#t #f)) (%install-eval! %eval-compiled) #t))
-
-(define (%eval-own form)
-  ;; A definition of the compiler's own, evaluated where it runs: in a
-  ;; compiled session as the runtime's own code, beside the rest of the
-  ;; compiler's, and elsewhere by the Lisp running it.
-  (if %in-session? (%link-module (%eval-compiled form #t)) (eval form)))
+(guard (e (#t #f)) (%install-eval! %eval-compiled))
 
 ;;; ------------------------------------------------------------ syntax-rules
 
@@ -1936,6 +1922,16 @@
     (let ((form (read port)))
       (if (eof-object? form) (reverse forms) (loop (cons form forms))))))
 
-;; Read while this file loads, so the name is found beside it.
-(for-each (lambda (form) (%eval-own (%sr-rename form)))
-          (call-with-input-file "syntax-rules.lisp" %read-all))
+;; The file's definitions, renamed, in place: read when this form is expanded,
+;; not when it runs, so the compiler compiled carries them and reads no file
+;; when it starts (E7, the compiler in the page). The Lisp running this file
+;; expands it either while loading it, where the name is found beside it, or
+;; while compiling it, from the repository's root.
+(define-macro (%include-syntax-rules)
+  (cons 'begin
+        (map %sr-rename
+             (call-with-input-file
+              (if (file-exists? "syntax-rules.lisp") "syntax-rules.lisp" "lib/compiler/syntax-rules.lisp")
+              %read-all))))
+
+(%include-syntax-rules)

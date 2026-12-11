@@ -2586,9 +2586,7 @@
     full))
 
 (define (%eval-top form)
-  (cond (%eval-compiler (eval form))
-        (%repl-active? (%link-line (with-output-to-string (lambda () (write form)))))
-        (else (%no-compiler "load"))))
+  (if %eval-compiler (eval form) (%no-compiler "load")))
 
 ;;; ------------------------------------------------------------------- eval
 ;;;
@@ -2680,15 +2678,12 @@
 (define %line-value (if #f #f))   ; what the last line linked answered
 (define %repl-buffer "")          ; typed text not yet run: a datum left open
 (define %repl-abort #f)           ; the REPL's own abort restart, while a datum runs
-(define %line-at 8192)            ; where typed lines and line sources are staged
-(define %repl-active? #f)         ; whether the REPL is running, so load can link forms
 
 (define (%repl-line address length)
   ;; The repl export: a typed line, staged at address, added to the datum
   ;; left open and every complete datum run; a negative length starts the
   ;; REPL instead. Answers 1 when a datum is left open, and 0 after printing
   ;; the prompt.
-  (set! %repl-active? #t)
   (if (%fx< length 0)
       (begin (display "cog-lisp 0.1.0") (newline))
       (begin
@@ -2753,17 +2748,9 @@
   (invoke-restart %repl-abort))
 
 (define (%link-line text)
-  ;; With the compiler in the session, the datum is eval's. Without, syscall
-  ;; 2, link: the host compiles the staged text as a line module, links it
-  ;; and runs it. It answers 0, or a negative status when it could not.
-  (if %eval-compiler
-      (set! %line-value (eval (read (open-input-string text))))
-      (%link-by-host text)))
-
-(define (%link-by-host text)
-  (let ((status (%syscall 2 %line-at (%stage-utf8 text %line-at) 0 0)))
-    (if (not (%eq? status 0))
-        (%fail (string-append "the host could not link the line: status " (number->string status))))))
+  ;; The datum is eval's: the compiler in the session compiles it as a line,
+  ;; and the host links it and runs it (run_module, 17).
+  (set! %line-value (eval (read (open-input-string text)))))
 
 (define (%memory-string address length)
   ;; The bytes at address as a string, a character per byte, as the console

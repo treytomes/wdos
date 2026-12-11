@@ -263,8 +263,10 @@ procedure through `%install-eval!`. From then on:
   state aside and puts it back after, as Common Lisp's `compile-file` binds
   its special variables, and compiles with the live session's macros and
   libraries.
-- The compiler's own definitions that it evaluates when it loads, the
-  `syntax-rules` expander's, are compiled as the runtime's own code too.
+- The `syntax-rules` expander, `lib/compiler/syntax-rules.lisp`, which the
+  compiler shares with the reference evaluator, is read when `compile.lisp`
+  is expanded, by a `define-macro`, so its definitions are compiled into the
+  compiler with the rest. The compiled compiler reads no file when it starts.
 
 The compiler in the session compiles `runtime.lisp` to the bytes the
 reference evaluator does. A pace types every session in
@@ -301,10 +303,10 @@ literal `-0.0`.
 
 The REPL is Lisp, in the runtime (`%repl-line` and what follows it in
 `lib/compiler/runtime.lisp`), and `src/wasm/repl-kernel.js` is a kernel image
-that drives it. The steps differ from the plan above in two ways: the runtime
-hands the host the datum's text, not module bytes, because the compiler is
-still the host's; and the line's value comes back through a cell, not an
-`adopt` call.
+that drives it. At boot the kernel starts the runtime, then links the
+compiler into its session (the seed, `assets/wasm/`), so the runtime compiles
+its own lines and the host only links them. The line's value comes back
+through a cell, not an `adopt` call as the plan above has it.
 
 1. The runtime exports `repl(address, length)`. The kernel copies a typed
    line into the runtime's memory at 8192 and calls it. A length of -1 prints
@@ -312,11 +314,12 @@ still the host's; and the line's value comes back through a cell, not an
 2. `%repl-line` adds the line to a buffer and reads it with `read`. A datum
    left open answers 1, and the kernel hands it the next line without a
    prompt. A read error prints `error: …` and drops the buffer.
-3. Each complete datum's text is staged at 8192 and goes to the host in
-   syscall 2. The host compiles it with `compile-repl-line`, instantiates the
-   module against the runtime's exports, and calls its `run`, which leaves the
-   value in the `%line-value` cell. A line compiled for the REPL catches
-   nothing itself: its errors reach the REPL's handler.
+3. Each complete datum goes to `eval`. The compiler in the session compiles
+   it as a line, and the bytes go to the host in syscall 17, `run_module`,
+   which instantiates the module against the runtime's exports and calls its
+   `run`. That leaves the value in the `%line-value` cell. A line compiled
+   for the REPL catches nothing itself: its errors reach the REPL's handler.
+   Without a compiler in the session, `eval` is an error that says so.
 4. `%repl-eval` runs the line inside a `restart-case` with an `abort`
    restart, under `with-exception-handler`. The handler prints `error: …`
    and `restarts: …` (the active restarts, innermost first), then invokes
@@ -331,8 +334,14 @@ the machine's `open`, `read` and `close`, with addresses in the runtime's
 memory: the kernel copies the path and the bytes through the arena E3's prompt
 reads files in, and makes the machine's own call. So `load` at the compiled
 prompt reads the machine's file and links each of its forms as a line. The E3
-transcripts in `tests/cog/transcripts/` are typed into it by a pace, and print
-what cog-lisp printed but for 6 of 71 rows, which wait on floats and ratios.
+transcripts in `tests/cog/transcripts/` are typed into it by a pace, with the
+committed seed as the page boots it, and print what cog-lisp printed but for 6
+of 71 rows, which wait on floats and ratios.
+
+The page boots it with `?kernel=compiled`. It fetches the runtime and the
+compiler, which the offline shell precaches, and boots in under a second. It
+does not run `/etc/init.lisp` yet, so it starts on an empty session. E3's
+prompt stays the default until it does, and until floats and ratios are in.
 
 ## Conditions
 

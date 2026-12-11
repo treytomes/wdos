@@ -172,21 +172,6 @@ export function compileRuntimeLine(interp, source, dir = '') {
 }
 
 /**
- * Compile one datum the compiled REPL read, as a line of the session
- * {@link compileRuntime} started: its value goes to the runtime's REPL.
- *
- * @param {Interpreter} interp the same interpreter
- * @param {string} source the datum's text
- * @returns {Uint8Array<ArrayBuffer>} the line's module
- */
-export function compileReplLine(interp, source) {
-  interp.defineGlobal(sym('%source'), new MString(source));
-  const outcome = evaluate(interp, '(compile-repl-line %source)');
-  if (outcome.error !== null) throw new Error(outcome.error);
-  return Uint8Array.from(/** @type {unknown[]} */ (outcome.value), (byte) => Number(byte));
-}
-
-/**
  * Instantiate a runtime module and run its start, for lines to link against.
  *
  * @param {Uint8Array<ArrayBuffer>} bytes the runtime's module

@@ -18,7 +18,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '66ad010d5bfd';
+const VERSION = 'f5c0de37305a';
 const CACHE = `wdos-${VERSION}`;
 
 /** The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs. */
@@ -35,6 +35,8 @@ const PRECACHE = [
   './assets/fonts/cp437-8x12.atlas.png',
   './assets/fonts/cp437-8x12.atlas.json',
   './assets/wasm/wdos-kernel.wasm',
+  './assets/wasm/wdos-runtime.wasm',
+  './assets/wasm/wdos-compiler.wasm',
   './lib/cl.lisp',
   './lib/compiler/syntax-rules.lisp',
   './lib/test.lisp',
@@ -94,6 +96,7 @@ const PRECACHE = [
   './src/os/picker.js',
   './src/os/requests.js',
   './src/os/store.js',
+  './src/wasm/repl-kernel.js',
 ];
 
 self.addEventListener('install', (event) => {

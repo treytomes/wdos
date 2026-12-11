@@ -28,7 +28,6 @@ import { fileURLToPath } from 'node:url';
 
 import { createCogKernel } from '../src/cog/kernel.js';
 import { createReplKernel } from '../src/wasm/repl-kernel.js';
-import { compileReplLine, compileRuntime, compiler } from './cog-compile.mjs';
 import { createRoot } from '../src/fs/root.js';
 import { Machine } from '../src/os/index.js';
 
@@ -66,15 +65,16 @@ export function cogTranscript(name) {
 }
 
 /**
- * The compiled REPL's kernel (TODO.md, E7), its runtime compiled afresh and its
- * lines compiled by the reference evaluator running `lib/compiler/`.
+ * The compiled REPL's kernel (TODO.md, E7), as the page boots it: the
+ * committed runtime and the compiler compiled by itself, from `assets/wasm/`.
  *
  * @returns {import('../src/os/index.js').KernelImage} the kernel
  */
 export function compiledKernel() {
-  const lisp = compiler();
-  const runtime = compileRuntime(lisp);
-  return createReplKernel({ runtime, compileLine: (text) => compileReplLine(lisp, text) });
+  return createReplKernel({
+    runtime: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm'))),
+    compiler: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm'))),
+  });
 }
 
 /**

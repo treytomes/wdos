@@ -1196,15 +1196,27 @@ place until E6 gives the seed.
       `error: …` and the restarts, as E3's prompt does. Until E6, the host
       runs the compiler for the runtime's `link_module`.
       **Done:** the runtime's `repl` export and `src/wasm/repl-kernel.js`
-      (docs/runtime.md, "The compiled REPL"). The runtime hands the host the
-      datum's text in syscall 2, since the host holds the compiler. A pace
+      (docs/runtime.md, "The compiled REPL"). The runtime handed the host the
+      datum's text in syscall 2, while the host held the compiler; since the
+      compiler is in the page (below), it compiles its own lines. A pace
       types the E3 transcripts into it: 64 of 71 rows match, and the other 7
       wait on the numeric tower and on files (65 since reading files, below).
       The page still runs E3's prompt, until the compiler is in the page.
-- [ ] **The compiler in the page.** E6's seed, linked against the runtime, so
+- [x] **The compiler in the page.** E6's seed, linked against the runtime, so
       the runtime compiles its own lines. `eval` of any datum then compiles
       and links it (28 suite checks wait on this).
-      **In part:** the compiler in the session. lib/compiler/ joins a
+      **Done:** `?kernel=compiled` boots the committed runtime and links the
+      committed compiler into its session, so every line and every `eval` is
+      compiled in the page. It boots in under a second. Loads and reads of the
+      machine's files work there, and so do macros, conditions with their
+      restarts, and bignums. The `syntax-rules` expander is read when
+      `compile.lisp` is expanded, so the compiled compiler reads no file when
+      it starts. Syscall 2, the host compiling a line, is gone. The
+      transcripts pace types into the seed, as the page boots it. The 28
+      suite checks are a whole program's `eval`, the item below. E3's prompt
+      stays the default until `/etc/init.lisp` runs compiled (below) and
+      floats and ratios are in.
+      Before that, the compiler in the session. lib/compiler/ joins a
       session as a line of the runtime's own code (`compile-runtime-line`),
       and installs itself as the runtime's `eval`, which compiles a datum as
       a line and links it through `run_module` (17); the REPL compiles each
@@ -1214,8 +1226,10 @@ place until E6 gives the seed.
       evaluator but two whose difference is the REPL's (its abort restart,
       and a value it prints). Along the way: `gensym`; UTF-8 when reading
       files; and hashing kept below 2^24, which a fixnum past 2^26 broke.
-      Still to do: the page, which E6's seed (`assets/wasm/`) now allows;
-      and a whole program's `eval`, as a whole program has no compiler in it.
+- [ ] **A whole program's `eval`.** A program compiled whole has no compiler
+      in it, so its `eval` of anything but a constant fails. The vendored
+      suites are compiled whole, and 28 of their checks wait on this. Link
+      the compiler in, as the page does, or run them as sessions.
 - [ ] **The machine in a worker,** as the open question on the break loop
       settles: cross-origin isolation from `public/sw.js` and Tauri, the
       console handing lines over a `SharedArrayBuffer`, the syscalls blocking

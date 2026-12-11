@@ -97,15 +97,17 @@ await check('page / the console boots the compiled kernel', async () => {
   assert.match(script, /onResize\(title\)/, 'and the tab title follows the grid');
 });
 
-await check('page / the console boots the cog-lisp prompt, with its lib/ files; ?kernel=rust the compiled one', async () => {
+await check('page / the console boots the cog-lisp prompt, with its lib/ files; ?kernel=compiled the compiled REPL, ?kernel=rust the old prompt', async () => {
   const script = await read('public/app.js');
   assert.match(script, /from '\.\/src\/cog\/kernel\.js'/, 'the page imports the cog kernel');
-  assert.match(script, /get\('kernel'\) === 'rust'/, 'the query chooses the compiled prompt');
-  assert.match(script, /rust \? await loadKernel\(\) : await loadCogKernel\(\)/, 'and cog-lisp is the default');
+  assert.match(script, /const rust = choice === 'rust'/, 'the query chooses the old compiled prompt');
+  assert.match(script, /choice === 'compiled'\s*\? await loadCompiledKernel\(\)\s*: await loadCogKernel\(\)/, 'or the compiled REPL, and cog-lisp is the default');
+  assert.match(script, /'assets\/wasm\/wdos-runtime\.wasm', 'assets\/wasm\/wdos-compiler\.wasm'/, 'which boots the committed runtime and compiler');
   assert.match(script, /seed: !rust/, 'whose tree is not seeded with the cog-lisp /etc and /bin');
   assert.match(script, /COG_LIBRARY\.map/, 'and its lib/ files are fetched before it boots');
   const site = await read('tools/build-site.mjs');
   assert.match(site, /cp\(join\(root, 'lib'\)/, 'the site ships lib/');
+  assert.match(site, /cp\(wasm, join\(dist, 'assets\/wasm'\)/, 'and every committed module');
 });
 await check('page / Ctrl+O opens the picker and says so through the console', async () => {
   const script = await read('public/app.js');

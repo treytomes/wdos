@@ -9,6 +9,11 @@
  * language's own `lib/` files first, because the prompt reads them
  * synchronously; the offline shell precaches them with the modules.
  *
+ * `?kernel=compiled` boots the compiled cog-lisp REPL instead (TODO.md, E7): the
+ * runtime `lib/compiler/runtime.lisp` compiles to, with lib/compiler/ itself,
+ * compiled by itself (E6), linked in to compile each line. Both are committed
+ * in `assets/wasm/`. It does not run `/etc/init.lisp` yet.
+ *
  * `?kernel=rust` boots the compiled prompt from before, `assets/wasm/wdos-kernel.wasm`,
  * which speaks the older dialect and still has `save`, `restore`, `compile` and
  * `run`, until Track E7 and E8 bring those to cog-lisp. Its tree is not seeded,
@@ -18,6 +23,7 @@
 
 import { loadWasmKernel } from './src/os/wasm.js';
 import { COG_LIBRARY, createCogKernel } from './src/cog/kernel.js';
+import { createReplKernel } from './src/wasm/repl-kernel.js';
 import { restoreImage, saveImage } from './src/os/image.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
@@ -69,6 +75,24 @@ async function loadKernel() {
 }
 
 /**
+ * The compiled cog-lisp REPL: the committed runtime, and the compiler that
+ * joins its session to compile each line.
+ *
+ * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }>} the kernel; it brings no memory of its own
+ * @throws {Error} when a module cannot be fetched
+ */
+async function loadCompiledKernel() {
+  const [runtime, compiler] = await Promise.all(
+    ['assets/wasm/wdos-runtime.wasm', 'assets/wasm/wdos-compiler.wasm'].map(async (path) => {
+      const response = await fetch(path);
+      if (!response.ok) throw new Error(`${path} did not load: ${response.status} ${response.statusText}`);
+      return new Uint8Array(await response.arrayBuffer());
+    }),
+  );
+  return { kernel: createReplKernel({ runtime, compiler }), memory: undefined };
+}
+
+/**
  * The cog-lisp prompt, with its `lib/` files fetched and kept for it to read.
  *
  * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }>} the kernel; it brings no memory of its own
@@ -116,7 +140,8 @@ async function main() {
    * tree seeds itself. `/home` is the browser's own store when it has one, and a
    * memory tree when it does not.
    */
-  const rust = new URLSearchParams(window.location.search).get('kernel') === 'rust';
+  const choice = new URLSearchParams(window.location.search).get('kernel');
+  const rust = choice === 'rust';
   const files = createRoot({
     sink: (bytes) => wdos.machine.host.printCells(bytes),
     seed: !rust,
@@ -185,7 +210,11 @@ async function main() {
     true,
   );
 
-  const kernel = rust ? await loadKernel() : await loadCogKernel();
+  const kernel = rust
+    ? await loadKernel()
+    : choice === 'compiled'
+      ? await loadCompiledKernel()
+      : await loadCogKernel();
   const wdos = createConsole({
     text,
     memory: kernel.memory,

@@ -3,7 +3,12 @@
  * E7.
  *
  * The REPL is Lisp, in `lib/compiler/runtime.lisp`, compiled into the runtime's
- * module. This image only carries lines between the machine and that module,
+ * module, and so is the compiler that compiles each line: lib/compiler/,
+ * compiled by itself (E6), is linked into the session at boot and installs
+ * itself as the runtime's `eval`. The page boots the committed pair,
+ * `assets/wasm/wdos-runtime.wasm` and `wdos-compiler.wasm`.
+ *
+ * This image only carries lines between the machine and that module,
  * as E3's prompt (`src/cog/kernel.js`) carries them to the reference
  * evaluator: it reads a line through `read_line` at the console's caret,
  * stages it in the runtime's memory, and calls the module's `repl` export,
@@ -13,17 +18,15 @@
  *
  * - 1, write(address, length): UTF-8 text for the console, printed through
  *   `write_cells` a cell per character (one past 0xFF is drawn as `?`);
- * - 2, link(address, length): the UTF-8 text of one datum. Until E6 puts the
- *   compiler in the runtime, the host compiles it (`compileLine`), links the
- *   line's module against the runtime's exports and runs it. What the line
- *   raises passes through here untouched, to the REPL that called.
  * - 8, 10 and 9, open, read and close, with the machine's numbers and
  *   statuses: the path and the bytes are copied between the runtime's memory
  *   and the machine's, through the arena E3's prompt reads files in, and the
  *   call is the machine's own. A pending answer (-1) goes back to the
  *   runtime, which reports it, as nothing can wait for it on this thread.
  * - 17, run_module(address, length): a line module the compiler in the
- *   session compiled for eval, linked against the runtime's exports and run.
+ *   session compiled, for the REPL or for eval, linked against the runtime's
+ *   exports and run. What the line raises passes through here untouched, to
+ *   the REPL or the eval that called.
  *
  * `repl` answers 0 at the prompt, 1 with a datum left open, and 256 plus the
  * status when the line called `exit`, which halts the machine.
@@ -62,8 +65,8 @@ const INVALID = -7;
  *
  * @typedef {object} ReplKernelOptions
  * @property {Uint8Array<ArrayBuffer>} runtime the runtime's module, from `compile-runtime`
- * @property {(text: string) => Uint8Array<ArrayBuffer>} compileLine one datum's text as a line
- *   module of that runtime's session, from `compile-repl-line`
+ * @property {Uint8Array<ArrayBuffer>} compiler lib/compiler/ as a line of the runtime's own
+ *   code, from `compile-runtime-line`, linked in at boot
  */
 
 /**
@@ -85,11 +88,10 @@ function print(host, text) {
 /**
  * The compiled REPL as a kernel image.
  *
- * @param {ReplKernelOptions} options its runtime, and how to compile a line
+ * @param {ReplKernelOptions} options its runtime and its compiler
  * @returns {import('../os/index.js').KernelImage} the kernel
  */
 export function createReplKernel(options) {
-  const decoder = new TextDecoder();
   /** @type {{ exports: WebAssembly.Exports, memory: WebAssembly.Memory, headless: boolean } | null} */
   let state = null;
 
@@ -112,8 +114,6 @@ export function createReplKernel(options) {
       /** @type {WebAssembly.Memory | null} */
       let memory = null;
       const output = new TextDecoder();
-      const text =(/** @type {number} */ address, /** @type {number} */ length) =>
-        decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length));
       /** @type {WebAssembly.Exports | null} */
       let exports = null;
       const bytes = (/** @type {number} */ address, /** @type {number} */ length) =>
@@ -132,12 +132,7 @@ export function createReplKernel(options) {
           return count;
         }
         if (number === SYSCALL.close) return host.syscall(SYSCALL.close, address);
-        if (number === SYSCALL.run_module) {
-          // A line eval compiled in the session, linked and run.
-          const module = new WebAssembly.Module(bytes(address, length).slice());
-          const line = new WebAssembly.Instance(module, { env: { syscall }, rt: /** @type {WebAssembly.Exports} */ (exports) });
-          return /** @type {() => number} */ (line.exports.run)();
-        }
+        if (number === SYSCALL.run_module) return link(bytes(address, length).slice());
         if (number === 1) {
           // Streamed, as the runtime flushes its output buffer where it fills,
           // which can fall inside a character's UTF-8 bytes.
@@ -145,24 +140,28 @@ export function createReplKernel(options) {
           if (printed !== '') print(host, printed);
           return length;
         }
-        if (number === 2) {
-          let bytes;
-          try {
-            bytes = options.compileLine(text(address, length));
-          } catch {
-            return -1;
-          }
-          const line = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { syscall }, rt: /** @type {WebAssembly.Exports} */ (exports) });
-          return /** @type {() => number} */ (line.exports.run)();
-        }
         return -1;
+      };
+      /**
+       * Link a line's module against the runtime's exports and run it.
+       *
+       * @param {Uint8Array<ArrayBuffer>} line the module
+       * @returns {number} what its `run` answered
+       */
+      const link = (line) => {
+        const instance = new WebAssembly.Instance(new WebAssembly.Module(line), {
+          env: { syscall },
+          rt: /** @type {WebAssembly.Exports} */ (exports),
+        });
+        return /** @type {() => number} */ (instance.exports.run)();
       };
       const runtime = new WebAssembly.Instance(new WebAssembly.Module(options.runtime), { env: { syscall } });
       exports = runtime.exports;
       memory = /** @type {WebAssembly.Memory} */ (exports.memory);
       state = { exports, memory, headless: false };
       host.syscall(SYSCALL.clear);
-      const status = /** @type {() => number} */ (exports.run)();
+      // The runtime starts, then the compiler joins the session.
+      const status = /** @type {() => number} */ (exports.run)() || link(options.compiler);
       if (status !== 0) {
         host.syscall(SYSCALL.exit, status);
         return;
