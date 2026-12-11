@@ -3193,7 +3193,7 @@
   ;; The module read to %read-at, linked and run by the host (run_module,
   ;; 17), which copies it first. What it raises reaches load's caller; the
   ;; value it leaves is not load's.
-  (let* ((saved %line-value) (status (%syscall 17 %read-at count 0 0)))
+  (let* ((saved %line-value) (status (%link-at %read-at count)))
     (set! %line-value saved)
     (if (not (%eq? status 0))
         (%fail (string-append "load: the host could not link the module: status " (number->string status))))))
@@ -3302,9 +3302,44 @@
     (let loop ((i 0))
       (if (%fx< i n)
           (begin (%store-byte (%fx+ %module-at i) (%vector-ref bytes i)) (loop (%fx+ i 1)))))
-    (let ((status (%syscall 17 %module-at n 0 0)))
+    (let ((status (%link-at %module-at n)))
       (if (not (%eq? status 0))
           (%fail (string-append "the host could not link the module: status " (number->string status)))))))
+
+;;; ------------------------------------------------------ the session's modules
+;;;
+;;; Every module linked into the session, in the order it was linked, which an
+;;; image carries: a procedure is written as its module's place in this list,
+;;; its place in that module's codes, and what it captured (docs/runtime.md,
+;;; "Images"). Each module says it is linked from the top of its run, with its
+;;; codes and its stamp. The runtime's and the compiler's carry no bytes: every
+;;; session has them, and an image names them by their stamps.
+
+(define %modules '())        ; newest first: #(codes stamp bytes), bytes a byte string or #f
+(define %linking-bytes #f)   ; the bytes of the module being linked, as a byte string
+(define %relinking? #f)      ; whether a restore is linking modules again, to link and not run
+
+(define (%module-linked codes stamp)
+  ;; From the top of a module's run: it is linked. Answers whether to run it.
+  (set! %modules (%cons (vector codes stamp %linking-bytes) %modules))
+  (set! %linking-bytes #f)
+  (not %relinking?))
+
+(define (%link-at at count)
+  ;; The count bytes at at, a module, linked and run by the host (run_module,
+  ;; 17); answers its status. The session keeps the bytes, for an image.
+  (set! %linking-bytes (%memory-byte-string at count))
+  (let ((status (%syscall 17 at count 0 0)))
+    (set! %linking-bytes #f)
+    status))
+
+(define (%memory-byte-string at count)
+  ;; The count bytes at at, as a string of characters 0 to 255.
+  (let ((s (make-string count)))
+    (let loop ((i 0))
+      (if (%fx< i count)
+          (begin (string-set! s i (integer->char (%load-byte (%fx+ at i)))) (loop (%fx+ i 1)))))
+    s))
 
 ;;; -------------------------------------------------------- a session's cells
 ;;;
@@ -3632,3 +3667,7 @@
          (%store-byte (%fx+ at 2) (%fx+ 128 (%fx-remainder (%fx-quotient code 64) 64)))
          (%store-byte (%fx+ at 3) (%fx+ 128 (%fx-remainder code 64)))
          (%fx+ at 4))))
+
+;; The runtime is the session's first module. It says so last of all its
+;; forms, when %module-linked is defined.
+(%module-linked (%own-codes) (%own-stamp))

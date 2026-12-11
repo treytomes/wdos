@@ -66,7 +66,7 @@ below.
 | String | struct: one mutable field holding an `(array (mut i8))` until a character above 255 is stored, then an `(array (mut i32))`, as Pharo widens a `ByteString` |
 | Vector | `(array (mut eqref))` |
 | Hash table | struct: its equality, and a vector of the count, the buckets, and the entries in the order their keys were first put. The algorithm is Lisp. Keys hash by what they hold, as there is no identity hash: see "What the first slice compiles" |
-| Procedure | struct: code (a typed function reference), arity, name, documentation |
+| Procedure | struct: code (a typed function reference), arity, name, and where the code is: its module's codes and its index there (see "Images") |
 | Closure | a subtype of procedure, adding its environment: `(array (mut eqref))` |
 | Box | struct: one mutable `eqref`, for a variable that is both captured and assigned |
 | Global cell | struct: value, symbol. The value is the unbound object until defined |
@@ -574,8 +574,21 @@ copy. It holds:
   order the modules were linked. A procedure is written as its module, its
   function index and its environment.
 
+A procedure can be written that way because each module keeps its codes:
+global 9, an array of every procedure's function in the order the compiler
+made them, and global 10, its stamp, a hash of those procedures' arities and
+names. A procedure holds its module's codes and its index there, beside the
+function itself. A module's run says it is linked as it starts, after its
+prologue, with its codes and stamp (`%module-linked`), and the runtime keeps
+that list, newest first, with each module's bytes as `eval` and `load` linked
+them. The runtime is first; it says so as its last form. The compiler, which
+the host links at boot, is second. Neither has bytes kept: every session has
+both, and an image names them by their stamps.
+
 Restoring an image links the modules again in that order and rebuilds the
-graph. An image whose hash or ABI version differs is refused, as is one that
+graph. `%module-linked` answers whether to run the module: during a restore
+it answers `#f`, and the module returns after its prologue, so it is linked
+again with nothing in it run. An image whose hash or ABI version differs is refused, as is one that
 is cut short, padded, or not an image at all, as images are refused now.
 Scripts and the files a session wrote travel as they do now (ABI 9's
 `image_files`).

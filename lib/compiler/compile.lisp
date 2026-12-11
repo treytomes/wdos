@@ -28,8 +28,8 @@
   '((rec (sub () (array (mut eqref)))                                 ; 0 vector
          (func (params (ref 2) i32 eqref eqref eqref eqref (ref null 0))
                (results eqref))                                       ; 1 code
-         (sub () (struct (ref 1) i32 eqref))                          ; 2 procedure: code arity name
-         (sub final (2) (struct (ref 1) i32 eqref (ref 0)))           ; 3 closure: and its environment
+         (sub () (struct (ref 1) i32 eqref (ref null 33) i32))        ; 2 procedure: code arity name codes index
+         (sub final (2) (struct (ref 1) i32 eqref (ref null 33) i32 (ref 0))) ; 3 closure: and its environment
          (struct (mut eqref) (mut eqref))                             ; 4 pair
          (struct (mut eqref))                                         ; 5 box
          (struct (mut eqref) eqref)                                   ; 6 global cell: value symbol
@@ -59,7 +59,8 @@
          (struct eqref eqref)                                         ; 29 hash table: equality data
          (func (params i32 i32) (results i32))                        ; 30 the runtime's repl entry
          (struct i32 (ref 0))                                         ; 31 bignum: sign, 15-bit limbs
-         (struct eqref eqref))))                                      ; 32 ratio: numerator denominator
+         (struct eqref eqref)                                         ; 32 ratio: numerator denominator
+         (array (ref 1)))))                                           ; 33 a module's codes, its procedures' functions
 
 ;; The fixed globals, in index order.
 (define %g-false 0)
@@ -71,6 +72,8 @@
 (define %g-out 6)
 (define %g-fuel 7)        ; procedure entries left before the next interrupt poll
 (define %g-symbols 8)     ; a vector of the module's symbols, set at the start
+(define %g-codes 9)       ; the module's codes (type 33): each procedure's function, in the order made
+(define %g-stamp 10)      ; a fixnum that tells the module's procedures apart from another build's
 
 ;; How many procedure entries run between two polls for an interrupt: each
 ;; poll is a call to the host, so it is rare, and still often enough that
@@ -108,6 +111,9 @@
 (define %symbol-globals '()) ; symbol -> global index
 (define %cell-globals '())   ; symbol -> global index of its cell
 (define %declared '())       ; function indices ref.func names
+(define %lambdas '())        ; the procedures' function indices, newest first: the codes, reversed
+(define %lambda-count 0)     ; how many; a procedure's index in the codes is its place among them
+(define %lambda-hash 0)      ; the stamp: a hash of each procedure's arity and name, in order
 
 ;; What kind of module is being written (docs/runtime.md, "A line's module"):
 ;;   whole    the runtime and a program together, as one module
@@ -140,6 +146,9 @@
   (set! %symbol-globals '())
   (set! %cell-globals '())
   (set! %declared '())
+  (set! %lambdas '())
+  (set! %lambda-count 0)
+  (set! %lambda-hash 7)
   (set! %env '())
   (set! %in-eval #f)
   (set! %in-program #f)
@@ -151,7 +160,47 @@
                   '(0 1 2 3 4 5))
         (%add-global 'i32 #t '((i32.const 0)))
         (%add-global 'i32 #t (list (list 'i32.const %fuel)))))
-  (%add-global 'eqref #t (list (list 'global.get %g-nil))))
+  (%add-global 'eqref #t (list (list 'global.get %g-nil)))
+  ;; The codes and the stamp, known only once every procedure is compiled:
+  ;; a line sets them at the top of its run, before its prologue; another
+  ;; module's are filled in then (%codes-and-stamp).
+  (%add-raw-global! (if (eq? %mode 'line) '((ref null 33) #t ((ref.null 33))) '((ref 33) #f ((%codes)))))
+  (%add-raw-global! (if (eq? %mode 'line) '(i32 #t ((i32.const 0))) '(i32 #f ((%stamp))))))
+
+(define (%add-raw-global! entry)
+  (set! %globals (cons entry %globals))
+  (set! %next-global (+ %next-global 1)))
+
+(define (%codes-code)
+  ;; The module's codes: each procedure's function, in the order they were made.
+  (let ((indices (reverse %lambdas)))
+    (append (map (lambda (i) (list 'ref.func i)) indices)
+            (list (list 'array.new_fixed 33 (length indices))))))
+
+(define (%fill-codes-and-stamp!)
+  ;; A module that is not a line: its codes and stamp globals' constant
+  ;; expressions, now that every procedure is compiled.
+  (set! %globals
+        (map (lambda (g)
+               (cond ((equal? (caddr g) '((%codes))) (list (car g) (cadr g) (%codes-code)))
+                     ((equal? (caddr g) '((%stamp))) (list (car g) (cadr g) (list (list 'i32.const %lambda-hash))))
+                     (else g)))
+             %globals)))
+
+(define (%hash-step h x)
+  ;; One step of the stamp's hash, kept within a fixnum.
+  (modulo (+ (* h 31) x) 536870909))
+
+(define (%note-lambda! index L)
+  ;; L's function, as the next of the module's procedures; answers its place.
+  (let ((ordinal %lambda-count) (name (%lambda-name L)))
+    (set! %lambdas (cons index %lambdas))
+    (set! %lambda-count (+ ordinal 1))
+    (set! %lambda-hash (%hash-step %lambda-hash (%arity-code L)))
+    (if (symbol? name)
+        (for-each (lambda (c) (set! %lambda-hash (%hash-step %lambda-hash (char->integer c))))
+                  (string->list (symbol->string name))))
+    ordinal))
 
 (define (%flatten tree)
   ;; A code tree to a flat instruction list. An instruction is a list whose
@@ -1199,9 +1248,13 @@
   (+ (* 2 (length (%lambda-fixed L))) (if (%lambda-rest L) 1 0)))
 
 (define (%gen-lambda L fn)
-  (let* ((index (%compile-lambda L))
+  ;; A procedure is its function, arity and name, and where its function is:
+  ;; its module's codes, and its place there, which an image writes for it.
+  (let* ((compiled (%compile-lambda L))
+         (index (car compiled))
          (name (if (%lambda-name L) (%gen-const (%lambda-name L)) '((ref.null none))))
-         (head (list (list 'ref.func index) (list 'i32.const (%arity-code L)) name))
+         (head (list (list 'ref.func index) (list 'i32.const (%arity-code L)) name
+                     (list 'global.get %g-codes) (list 'i32.const (cdr compiled))))
          (frees (%lambda-frees L)))
     (if (null? frees)
         ;; Nothing captured: one procedure, made once, as a constant.
@@ -1240,8 +1293,10 @@
              out)))))
 
 (define (%compile-lambda L)
-  ;; L's code, as a function of type 1; answers its index.
+  ;; L's code, as a function of type 1; answers its index and its place in
+  ;; the module's codes.
   (let* ((index (%alloc-function))
+         (ordinal (%note-lambda! index L))
          (fn (vector 'code 7 '() #f L))
          (fixed (%lambda-fixed L))
          (rest (%lambda-rest L)))
@@ -1252,13 +1307,13 @@
            (check (list '(local.get 1) (list 'i32.const (length fixed)) (if rest '(i32.lt_s) '(i32.ne))
                         '(if) '(local.get 0) '(local.get 1) (list 'call %f-arity) '(end)))
            (env (if (vector-ref fn 3)
-                    (list '(local.get 0) '(ref.cast 3) '(struct.get 3 3) (list 'local.set (vector-ref fn 3)))
+                    (list '(local.get 0) '(ref.cast 3) '(struct.get 3 5) (list 'local.set (vector-ref fn 3)))
                     '()))
            (params (%gen-params fixed rest fn))
            (body (%gen (%lambda-body L) fn #t)))
       (%add-function index 1 (reverse (vector-ref fn 2)) (list poll check env params body))
       (set! %declared (cons index %declared))
-      index)))
+      (cons index ordinal))))
 
 ;;; -------------------------------------------------------------- intrinsics
 
@@ -1288,6 +1343,31 @@
 (%type-test '%char? 11)
 (%type-test '%float? 12)
 (%type-test '%procedure? 2)
+(%type-test '%closure? 3)
+;; Where a procedure's function is, and a procedure made again from there:
+;; what an image writes for one, and reads back.
+(%intrinsic '%own-codes 0 (lambda (a fn tail?) (list (list 'global.get %g-codes))))
+(%intrinsic '%own-stamp 0 (lambda (a fn tail?) (list (list 'global.get %g-stamp) '(ref.i31))))
+(%intrinsic '%procedure-codes 1
+  (lambda (a fn tail?) (list (car a) '(ref.cast 2) '(struct.get 2 3))))
+(%intrinsic '%procedure-index 1
+  (lambda (a fn tail?) (list (car a) '(ref.cast 2) '(struct.get 2 4) '(ref.i31))))
+(%intrinsic '%closure-environment 1
+  (lambda (a fn tail?) (list (car a) '(ref.cast 3) '(struct.get 3 5))))
+(%intrinsic '%codes-length 1
+  (lambda (a fn tail?) (list (car a) '(ref.cast 33) '(array.len) '(ref.i31))))
+(%intrinsic '%codes? 1 (lambda (a fn tail?) (%bool (list (car a) '(ref.test 33)))))
+(define (%procedure-head a)
+  ;; (codes index arity name): the code, arity, name, codes and index of a
+  ;; procedure, as struct.new takes them.
+  (let ((codes (car a)) (index (%fx (cadr a))))
+    (list codes '(ref.cast 33) index '(array.get 33)
+          (%fx (caddr a)) (cadddr a)
+          codes '(ref.cast 33) index)))
+(%intrinsic '%make-procedure 4
+  (lambda (a fn tail?) (list (%procedure-head a) '(struct.new 2))))
+(%intrinsic '%make-closure 5
+  (lambda (a fn tail?) (list (%procedure-head a) (list-ref a 4) '(ref.cast 0) '(struct.new 3))))
 (%type-test '%vector? 0)
 (%type-test '%literal-vector? 27)
 (%type-test '%literal-string? 28)
@@ -1786,12 +1866,23 @@
     (%emit-support!)
     (if repl (%add-function repl 30 '((1 eqref)) (%repl-entry-code '%repl-line)))
     (if reset (%add-function reset 30 '((1 eqref)) (%repl-entry-code '%repl-reset)))
+    (if (not (eq? %mode 'line)) (%fill-codes-and-stamp!))
     (%add-function run 18 (reverse (vector-ref fn 2))
                    (if (eq? %mode 'line)
-                       ;; The prologue fills the globals in the order they
-                       ;; were made.
-                       (list (reverse %prologue)
-                             (if %repl-line? (list body '(i32.const 0)) code))
+                       ;; The codes first, which the prologue's procedures
+                       ;; name; then the prologue fills the globals in the
+                       ;; order they were made. Then the module is the
+                       ;; session's, and the runtime says whether to run it:
+                       ;; a restore links a module again without running it.
+                       (let ((linked (%call-runtime '%module-linked
+                                                    (list (list (list 'global.get %g-codes))
+                                                          (list (list 'i32.const %lambda-hash) '(ref.i31))))))
+                         (list (%codes-code) (list 'global.set %g-codes)
+                               (list 'i32.const %lambda-hash) (list 'global.set %g-stamp)
+                               (reverse %prologue)
+                               linked (list 'global.get %g-false) '(ref.eq)
+                               '(if) '(i32.const 0) '(return) '(end)
+                               (if %repl-line? (list body '(i32.const 0)) code)))
                        ;; The symbol table last, when every symbol has its global.
                        (list (map (lambda (entry) (list 'global.get (cdr entry))) (reverse %symbol-globals))
                              (list 'array.new_fixed 0 (length %symbol-globals))
@@ -1902,7 +1993,7 @@
   (vector %functions %next-function %globals %next-global %symbol-globals %cell-globals
           %declared %env %in-eval %in-program %program-globals %prologue %new-cells
           %mode %source-dir %repl-line? %repl-function %session-cells %session-size
-          %macros %libraries %runtime-defined %live?))
+          %macros %libraries %runtime-defined %live? %lambdas %lambda-count %lambda-hash))
 
 (define (%set-compiler-state! v)
   (set! %functions (vector-ref v 0)) (set! %next-function (vector-ref v 1))
@@ -1916,7 +2007,8 @@
   (set! %repl-function (vector-ref v 16)) (set! %session-cells (vector-ref v 17))
   (set! %session-size (vector-ref v 18)) (set! %macros (vector-ref v 19))
   (set! %libraries (vector-ref v 20)) (set! %runtime-defined (vector-ref v 21))
-  (set! %live? (vector-ref v 22)))
+  (set! %live? (vector-ref v 22)) (set! %lambdas (vector-ref v 23))
+  (set! %lambda-count (vector-ref v 24)) (set! %lambda-hash (vector-ref v 25)))
 
 (define (%added now before current)
   ;; The entries now has ahead of before, which it extends, ahead of current.
