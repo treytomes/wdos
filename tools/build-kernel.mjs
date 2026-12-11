@@ -15,7 +15,7 @@
 import { execFileSync } from 'node:child_process';
 import { cp, mkdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const TARGET = 'wasm32-unknown-unknown';
@@ -31,7 +31,8 @@ const LIBRARY_RS = join(ROOT, 'kernel', 'src', 'library.rs');
  * @returns {Promise<void>}
  */
 async function writeLibrary() {
-  const { STANDARD_LIBRARY } = await import(LIBRARY);
+  // A URL, not a path: on Windows `import` refuses a drive letter.
+  const { STANDARD_LIBRARY } = await import(pathToFileURL(LIBRARY).href);
   let body = '';
   for (const byte of Buffer.from(STANDARD_LIBRARY, 'utf8')) {
     if (byte === 0x5c) body += '\\\\';
