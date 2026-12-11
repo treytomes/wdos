@@ -337,6 +337,16 @@ await check('the boot script prints the store line the page leaves in /etc/store
   assert.equal(text.cell(0, 2), '>', 'and the prompt starts the next row');
 });
 
+await check("a seed with the page's lib/ makes /lib and its folders first", () => {
+  const vfs = createRoot({ seed: false });
+  const report = seedRoot(vfs, [
+    ['/lib/documentation.lisp', '(car "Lists" procedure "(car pair)" "The first element of pair.")\n'],
+    ['/lib/compiler/syntax-rules.lisp', ';; the expander\n'],
+  ]);
+  assert.equal(report.failed, 0, 'nothing failed');
+  assert.deepEqual(report.created, ['/etc', '/bin', '/lib', '/lib/compiler', '/lib/documentation.lisp', '/lib/compiler/syntax-rules.lisp']);
+});
+
 await check('a fresh root is seeded with /etc and /bin, and a second seed keeps what is there', async () => {
   const vfs = createRoot({ seed: false });
   const first = seedRoot(vfs);

@@ -1521,13 +1521,12 @@ suite check the reference evaluator passes, its limits are measured, the page
 refuses an engine it cannot run on in words, and the record says what is true.
 Live testing of the display API (Track F) waits on this.
 
-- [ ] **The compiled suites match the reference evaluator.** The reference
-      passes 751 of 751 checks, since it has documentation; compiled, the
-      suites pass 724 of 731, with 20 checks hidden behind a check of
-      `documentation` that stops its group (697 of 713 when E10 began, 18
-      hidden). What is left is documentation: the compiled side's 7 checks of
-      `documentation` and `documentation-category`, and the 20 behind them. `HIDDEN`, in
-      tools/paces-wasm.mjs, names each suite's hidden count exactly.
+- [ ] **The compiled suites match the reference evaluator.** Both pass
+      751 of 751 checks, every check run in each (697 of 713 compiled when E10
+      began, 18 hidden), and every compiled floor is the reference's total.
+      `HIDDEN`, in tools/paces-wasm.mjs, which named each suite's checks a
+      known gap hid, is empty. What is left is the documentation's own paces,
+      below.
       - [x] `handler-case`, `handler-bind` and `ignore-errors` were unbound
             in a compiled test's body (4 checks in `phase-7.7-conditions`).
             `define-test` wraps a body in `(eval '(let () body ...))`, so it
@@ -1650,13 +1649,28 @@ Live testing of the display API (Track F) waits on this.
                   docs/runtime.md, "A procedure", says so. A built-in the
                   runtime defines without a string, such as `car`, answers
                   `#f` until the next box.
-            - [ ] **Compiled built-ins and macros:** `documentation` asks the
+            - [x] **Compiled built-ins and macros:** `documentation` asks the
                   session's compiler about a macro, as `%global-macro?` does,
                   and reads a built-in's from `/lib/documentation.lisp` on
                   the machine the first time it is asked. The machine's tree
                   is seeded with `/lib`, as with `/bin`, from wdos's `lib/`,
                   which also makes `(require 'pretty)` work at the compiled
-                  prompt.
+                  prompt. **Done:** the compiler installs
+                  `%install-syntax-query!`, which says what a name means as
+                  a form's head: a special or derived form, a session macro
+                  with its documentation, or neither. A compiled macro keeps
+                  a `define-syntax` or `define-macro` string as a fourth
+                  element; one from an older image has three, and none.
+                  `documentation` and `documentation-category` look a name up
+                  as the reference evaluator does, and a name still bound to
+                  the runtime's own value is a built-in, answering the data
+                  file's text, as does `procedure-documentation`; a
+                  redefined `car` answers its own, or `#f`. The page fetches
+                  `lib/` before it builds the machine and seeds `/lib` with
+                  it, folders first (`seedRoot` makes each file's folders);
+                  the root is a memory tree, so each boot writes the page's
+                  `lib/` again and an update reaches it. Both evaluators pass
+                  751 of 751.
             - [ ] **Paces:** every public name in either evaluator has an
                   entry, and every entry names something bound, so the table
                   cannot drift; `documentation` answers the same text in

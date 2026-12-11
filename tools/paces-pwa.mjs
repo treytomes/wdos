@@ -100,15 +100,23 @@ await check("page / the console boots the compiled REPL, isolated; ?kernel=cog E
   const script = await read('public/app.js');
   assert.match(script, /from '\.\/src\/cog\/kernel\.js'/, 'the page imports the cog kernel');
   assert.match(script, /const compiled = choice !== 'cog'/, "the query chooses E3's prompt");
-  assert.match(script, /compiled \? await loadCompiledKernel\(\) : await loadCogKernel\(\)/, 'and the compiled REPL is the default');
+  assert.match(script, /compiled \? await loadCompiledKernel\(\) : loadCogKernel\(library\)/, 'and the compiled REPL is the default');
   assert.match(script, /if \(compiled\) \{\s*await isolate\(\)/, 'which waits for isolation before it boots');
   assert.match(script, /sessionStorage\.setItem\(RELOADED_FOR_ISOLATION/, 'reloading once per tab at most');
   assert.match(script, /if \(!canRunInWorker\(\)\) \{\s*throw new StartupError/, 'and says so where it cannot be isolated');
   assert.match(script, /kernel: createReplWorkerKernel\(/, 'and runs the machine in a worker, the one way it runs');
   assert.doesNotMatch(script, /createReplKernel/, 'with no page-thread machine beside it');
   assert.match(script, /'assets\/wasm\/wdos-runtime\.wasm', 'assets\/wasm\/wdos-compiler\.wasm'/, 'which boots the committed runtime and compiler');
-  assert.doesNotMatch(script, /seed:/, 'on a tree seeded with the cog-lisp /etc and /bin');
+  assert.match(
+    script,
+    /seed: \[\.\.\.SEED_FILES, \.\.\.\[\.\.\.library\]/,
+    "on a tree seeded with the cog-lisp /etc and /bin, and the page's lib/ at /lib",
+  );
   assert.match(script, /COG_LIBRARY\.map/, 'and its lib/ files are fetched before it boots');
+  assert.ok(
+    script.indexOf('await fetchLibrary()') < script.indexOf('createRoot({'),
+    'before the root is made, which is seeded with them',
+  );
   const site = await read('tools/build-site.mjs');
   assert.match(site, /cp\(join\(root, 'lib'\)/, 'the site ships lib/');
   assert.match(site, /cp\(wasm, join\(dist, 'assets\/wasm'\)/, 'and every committed module');

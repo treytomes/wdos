@@ -368,14 +368,14 @@ group('compiler / vendored suites');
  * fewer has checks hidden, not passed, and fails here.
  */
 const SUITE_FLOORS = /** @type {Record<string, number>} */ ({
-  format: 65,
-  'format-lisp-expert': 35,
+  format: 67,
+  'format-lisp-expert': 36,
   'format-params-lisp-expert': 26,
   'format-parse-lisp-expert': 19,
-  json: 31,
-  'lists-r7rs-srfi1': 47,
-  'lists-srfi1-more': 30,
-  parameterize: 17,
+  json: 33,
+  'lists-r7rs-srfi1': 59,
+  'lists-srfi1-more': 36,
+  parameterize: 19,
   'phase-4-runtime': 43,
   'phase-7.7-conditions': 43,
   'phase-7.8-native-data': 45,
@@ -384,25 +384,17 @@ const SUITE_FLOORS = /** @type {Record<string, number>} */ ({
   'phase-9.3-derived-forms': 40,
   'phase-9.4-generalized-set': 66,
   pretty: 17,
-  'strings-prefix': 11,
+  'strings-prefix': 13,
   'test-data': 23,
   'test-groundwork': 16,
 });
 
 /**
- * How many of a suite's checks the compiled runtime does not reach, exactly:
- * a check of documentation stops its group there, where the reference
- * evaluator has documentation (TODO.md, E10, "Compiled built-ins and
- * macros"). Empty once the compiled runtime has it too.
+ * How many of a suite's checks the compiled runtime does not reach, exactly,
+ * for a gap known and recorded in TODO.md. Empty since E10's documentation:
+ * every check runs in both evaluators.
  */
-const HIDDEN = /** @type {Record<string, number>} */ ({
-  format: 1,
-  json: 1,
-  'lists-r7rs-srfi1': 11,
-  'lists-srfi1-more': 5,
-  parameterize: 1,
-  'strings-prefix': 1,
-});
+const HIDDEN = /** @type {Record<string, number>} */ ({});
 
 let suitePassed = 0;
 let suiteTotal = 0;

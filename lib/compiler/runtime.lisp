@@ -285,17 +285,22 @@
 (define %procedure-docs '())   ; (procedure . documentation) given one after it was made
 
 (define (procedure-documentation proc)
+  ;; Its own string; a built-in's is /lib/documentation.lisp's, as the
+  ;; reference evaluator gives it.
   (let* ((p (%procedure "procedure-documentation" proc))
-         (given (assq p %procedure-docs)))
-    (if given
-        (%cdr given)
+         (given (assq p %procedure-docs))
+         (builtin (if given #f (%procedure-builtin-doc p))))
+    (cond
+     (given (%cdr given))
+     (builtin (%vector-ref builtin 2))
+     (else
         (let ((codes (%procedure-codes p)) (index (%procedure-index p)))
           (let loop ((ms %modules))
             (cond ((%eq? ms '()) #f)
                   ((%eq? (%vector-ref (%car ms) 0) codes)
                    (let ((entry (assv index (%vector-ref (%car ms) 3))))
                      (if entry (%cdr entry) #f)))
-                  (else (loop (%cdr ms)))))))))
+                  (else (loop (%cdr ms))))))))))
 
 ;;; ---------------------------------------------- the errors the runtime raises
 
@@ -3364,6 +3369,103 @@
 (define (%global-macro? name)
   (%symbol "%global-macro?" name)
   (if %macro-query (%macro-query name) #f))
+
+;; The session's compiler also says what a name means as a form's head, for
+;; documentation: special, (macro . documentation-or-#f), or #f.
+(define %syntax-query #f)
+
+(define (%install-syntax-query! query)
+  (set! %syntax-query query)
+  (if #f #f))
+
+;;; Documentation (TODO.md, E10), as the reference evaluator gives it: a
+;;; built-in's from /lib/documentation.lisp, which the machine is seeded with
+;;; and which is read the first time it is wanted; another procedure's or
+;;; macro's from its own string. A name is looked up as a form's head is
+;;; understood: special form, then macro, then the variable's value. A
+;;; built-in is a name still bound to the runtime's own value, so a
+;;; redefined car answers its own documentation, or #f.
+
+(define %builtin-docs #f)   ; name -> #(category kind documentation), once read
+
+(define (%builtin-doc name)
+  ;; name's entry in /lib/documentation.lisp, or #f: none, or no file.
+  (if (not %builtin-docs) (%read-builtin-docs! "/lib/documentation.lisp"))
+  (hash-table-ref/default %builtin-docs (%symbol->string name) #f))
+
+(define (%read-builtin-docs! path)
+  ;; An entry is (name category kind call-form description), and its
+  ;; documentation the call form, a newline and the description; a later
+  ;; entry for a name replaces an earlier one.
+  (set! %builtin-docs (make-hash-table equal?))
+  (if (file-exists? path)
+      (call-with-input-file path
+        (lambda (port)
+          (let loop ((form (read port)))
+            (if (not (eof-object? form))
+                (begin
+                  (if (if (%pair? form) (not (%eq? (%car form) 'categories)) #f)
+                      (let ((parts (list->vector form)))
+                        (hash-table-set! %builtin-docs (%symbol->string (%vector-ref parts 0))
+                                         (vector (%vector-ref parts 1) (%vector-ref parts 2)
+                                                 (string-append (%vector-ref parts 3) "\n"
+                                                                (%vector-ref parts 4))))))
+                  (loop (read port)))))))))
+
+(define (%runtime-own? name value)
+  ;; Whether value is what the runtime itself binds name to.
+  (if (not %cells) (%index-cells!))
+  (let ((own (hash-table-ref/default %cells (string-append "%runtime." (%symbol->string name)) #f)))
+    (if own (%eq? (%cell-value own) value) #f)))
+
+(define (%global-value name)
+  ;; name's value in the session, or the unbound marker.
+  (if (not %cells) (%index-cells!))
+  (let ((cell (hash-table-ref/default %cells (%symbol->string name) #f)))
+    (if cell
+        (%cell-value cell)
+        (let ((own (hash-table-ref/default %cells (string-append "%runtime." (%symbol->string name)) #f)))
+          (if own (%cell-value own) (%unbound))))))
+
+(define (%procedure-builtin-doc p)
+  ;; p's entry in /lib/documentation.lisp when it is a built-in, or #f.
+  (let ((name (%procedure-name p)))
+    (if (if (%symbol? name) (%runtime-own? name p) #f) (%builtin-doc name) #f)))
+
+(define (%documentation-of who x)
+  ;; (kind category documentation) of what x means, kind function or
+  ;; variable; or #f when it has none.
+  (if (%procedure? x)
+      (let ((text (procedure-documentation x)) (entry (%procedure-builtin-doc x)))
+        (if text (list 'function (if entry (%vector-ref entry 0) #f) text) #f))
+      (let* ((name (%symbol who x)) (syntax (if %syntax-query (%syntax-query name) #f)))
+        (cond ((%eq? syntax 'special)
+               (let ((entry (%builtin-doc name)))
+                 (if entry (list 'function (%vector-ref entry 0) (%vector-ref entry 2)) #f)))
+              ((%pair? syntax) (if (%cdr syntax) (list 'function #f (%cdr syntax)) #f))
+              (else
+               (let ((value (%global-value name)))
+                 (cond ((%eq? value (%unbound)) #f)
+                       ((%procedure? value) (%documentation-of who value))
+                       (else
+                        (let ((entry (if (%runtime-own? name value) (%builtin-doc name) #f)))
+                          (if entry (list 'variable (%vector-ref entry 0) (%vector-ref entry 2)) #f))))))))))
+
+(define %documentation-types '(t function variable compiler-macro method-combination setf structure type))
+
+(define (documentation x . doc-type)
+  ;; Common Lisp's doc-type says which meaning of the name: function for a
+  ;; special form, a macro or a procedure, variable for a variable's value,
+  ;; t (or none) for either. A procedure may stand for its name.
+  (let ((wanted (if (%pair? doc-type) (%symbol "documentation" (%car doc-type)) 't)))
+    (if (not (memq wanted %documentation-types))
+        (%fail (string-append "documentation: not a documentation type: " (%symbol->string wanted))))
+    (let ((doc (%documentation-of "documentation" x)))
+      (if (if doc (if (%eq? wanted 't) #t (%eq? wanted (%car doc))) #f) (%car (%cdr (%cdr doc))) #f))))
+
+(define (documentation-category x)
+  (let ((doc (%documentation-of "documentation-category" x)))
+    (if doc (%car (%cdr doc)) #f)))
 
 (define (%no-compiler who)
   (%raise-error 'LispCompileError (string-append who ": the compiler is not in the runtime") '()))

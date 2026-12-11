@@ -407,7 +407,12 @@
 (define (%var-meaning? m) (and (vector? m) (= (vector-length m) 2) (eq? (vector-ref m 0) '%var)))
 (define (%var-meaning-symbol m) (vector-ref m 1))
 (define (%macro-make kind expander) (vector '%macro kind expander))
-(define (%macro? m) (and (vector? m) (= (vector-length m) 3) (eq? (vector-ref m 0) '%macro)))
+;; A macro with documentation carries it fourth; one an image saved before
+;; macros had any has three.
+(define (%macro? m) (and (vector? m) (memv (vector-length m) '(3 4)) (eq? (vector-ref m 0) '%macro)))
+(define (%macro-doc m) (and (= (vector-length m) 4) (vector-ref m 3)))
+(define (%documented-macro m doc)
+  (if (string? doc) (vector '%macro (vector-ref m 1) (vector-ref m 2) doc) m))
 
 (define %env '())     ; identifier -> meaning, innermost first: where expansion is
 (define %macros '())  ; global symbol -> macro, from top-level definitions
@@ -494,16 +499,22 @@
       (let ((head (cadr form)))
         (if (not (and (pair? head) (%identifier? (car head))))
             (error "compile: define-macro: bad syntax:" (%strip form)))
+        ;; A string before at least one more form is its documentation, as
+        ;; a lambda's is.
         (cons (car head)
-              (%macro-make 'define-macro
-                           (eval (%strip (cons 'lambda (cons (cdr head) (cddr form))))))))
+              (%documented-macro
+               (%macro-make 'define-macro
+                            (eval (%strip (cons 'lambda (cons (cdr head) (cddr form))))))
+               (and (pair? (cddr form)) (pair? (cdddr form)) (caddr form)))))
+      ;; (define-syntax name [documentation] transformer)
       (let ((name (cadr form)) (spec (list-ref form (- (length form) 1))))
         (if (not (and (%identifier? name) (<= 3 (length form) 4)))
             (error "compile: define-syntax: bad syntax:" (%strip form)))
         (if (not (and (pair? spec) (%keyword? (car spec) 'syntax-rules)))
             (error "compile: define-syntax: only syntax-rules transformers are compiled:"
                    (%id-symbol name)))
-        (cons name (%csr-make spec %env (%id-symbol name))))))
+        (cons name (%documented-macro (%csr-make spec %env (%id-symbol name))
+                                      (and (= (length form) 4) (caddr form)))))))
 
 (define (%define-macro-form x)
   ;; A top-level define-syntax or define-macro defines a global macro.
@@ -2159,12 +2170,23 @@
   ;; Whether name is a macro of the live session, or a derived form.
   (if (or (memq name %derived-forms) (%lookup-global name %live-macros)) #t #f))
 
+(define (%session-syntax name)
+  ;; What name means to this compiler as a form's head, for documentation:
+  ;; special for a special form or a derived form, as the expander tries those
+  ;; first; (macro . documentation-or-#f) for a macro of the live session;
+  ;; #f for a variable.
+  (cond ((assq name %special-forms) 'special)
+        ((%lookup-global name %live-macros) => (lambda (m) (cons 'macro (%macro-doc m))))
+        (else #f)))
+
 ;; In a compiled session the runtime offers %install-eval!,
-;; %install-compile-file! and %install-macro-query!; the reference evaluator
+;; %install-compile-file!, %install-macro-query! and %install-syntax-query!;
+;; the reference evaluator
 ;; and cog-lisp, which have their own eval, do not.
 (guard (e (#t #f)) (%install-eval! %eval-compiled))
 (guard (e (#t #f)) (%install-compile-file! %compile-file-compiled))
 (guard (e (#t #f)) (%install-macro-query! %session-macro?))
+(guard (e (#t #f)) (%install-syntax-query! %session-syntax))
 
 ;;; ------------------------------------------------------------ syntax-rules
 

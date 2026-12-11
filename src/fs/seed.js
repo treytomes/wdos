@@ -3,7 +3,8 @@
  *
  * A machine should not start on an empty disk. `/etc` holds the boot script,
  * `/bin` holds the programs that script loads, and `/home` and `/tmp` are mount
- * points the table already answers for. Seeding only ever creates: a file that is
+ * points the table already answers for. A caller may add more, such as the
+ * page's `/lib`; the folders a file is in are made first. Seeding only ever creates: a file that is
  * there is left exactly as it is, so an edit survives every later boot, and an
  * entry that is already a directory is not made again.
  *
@@ -17,6 +18,26 @@ import { OPEN } from './status.js';
 
 /** The directories a seeded system has. `/home` and `/tmp` are mounts, not entries. */
 const DIRECTORIES = Object.freeze(['/etc', '/bin']);
+
+/**
+ * The directories to make: the seeded system's, then each folder a file is
+ * in, outermost first, each once.
+ *
+ * @param {ReadonlyArray<readonly [string, string]>} files the files to write
+ * @returns {string[]} the directories, in the order to make them
+ */
+function directoriesFor(files) {
+  /** @type {string[]} */
+  const found = [...DIRECTORIES];
+  for (const [path] of files) {
+    const parts = path.split('/').filter(Boolean).slice(0, -1);
+    for (let i = 1; i <= parts.length; i += 1) {
+      const folder = `/${parts.slice(0, i).join('/')}`;
+      if (!found.includes(folder)) found.push(folder);
+    }
+  }
+  return found;
+}
 
 /**
  * What seeding did, for a caller that wants to say so.
@@ -61,7 +82,7 @@ export function seedRoot(vfs, files = SEED_FILES) {
   const kept = [];
   let failed = 0;
 
-  for (const path of DIRECTORIES) {
+  for (const path of directoriesFor(files)) {
     if (atOnce(vfs.mkdir(path)) >= 0) {
       created.push(path);
       continue;

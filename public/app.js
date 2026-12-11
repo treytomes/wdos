@@ -25,6 +25,7 @@
  */
 
 import { COG_LIBRARY, createCogKernel } from './src/cog/kernel.js';
+import { SEED_FILES } from './src/cog/programs.js';
 import { canRunInWorker, createReplWorkerKernel } from './src/wasm/repl-worker-kernel.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
@@ -127,21 +128,33 @@ async function loadCompiledKernel() {
 }
 
 /**
- * The cog-lisp prompt, with its `lib/` files fetched and kept for it to read.
+ * The language's own `lib/` files, fetched: the reference prompt reads them
+ * through `readLib`, and the machine is seeded with them at `/lib`, where
+ * the compiled REPL's `require` and `documentation` read them.
  *
- * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }>} the kernel; it brings no memory of its own
+ * @returns {Promise<Map<string, string>>} each file's text, by its path in `lib/`
  * @throws {Error} when a `lib/` file cannot be fetched
  */
-async function loadCogKernel() {
+async function fetchLibrary() {
   /** @type {Map<string, string>} */
   const library = new Map();
   await Promise.all(
     COG_LIBRARY.map(async (path) => {
       const response = await fetch(path);
-      if (!response.ok) throw new Error(` did not load: ${response.status} ${response.statusText}`);
+      if (!response.ok) throw new Error(`${path} did not load: ${response.status} ${response.statusText}`);
       library.set(path, await response.text());
     }),
   );
+  return library;
+}
+
+/**
+ * The cog-lisp prompt, reading its `lib/` files from what the page fetched.
+ *
+ * @param {Map<string, string>} library the `lib/` files, by path
+ * @returns {{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }} the kernel; it brings no memory of its own
+ */
+function loadCogKernel(library) {
   const readLib = (/** @type {string} */ path) => {
     const text = library.get(path);
     if (text === undefined) throw new Error(`not in lib/: ${path}`);
@@ -173,6 +186,7 @@ async function main() {
       );
     }
   }
+  const library = await fetchLibrary();
   const atlas = await loadFontAtlas();
   const screen = createDisplaySystem({ atlas });
   const text = screen.text;
@@ -190,6 +204,9 @@ async function main() {
    */
   const files = createRoot({
     sink: (bytes) => wdos.machine.host.printCells(bytes),
+    // The system's files, then the language's own at /lib. The root is a
+    // memory tree, so each boot writes the page's lib/ again.
+    seed: [...SEED_FILES, ...[...library].map(([path, text]) => /** @type {const} */ ([`/${path}`, text]))],
     home: home.provider,
     // The desktop shell can reach the computer's own disk through its Rust
     // commands, scoped to the root the app was given, and its network through
@@ -255,7 +272,7 @@ async function main() {
     true,
   );
 
-  const kernel = compiled ? await loadCompiledKernel() : await loadCogKernel();
+  const kernel = compiled ? await loadCompiledKernel() : loadCogKernel(library);
   const wdos = createConsole({
     text,
     memory: kernel.memory,
