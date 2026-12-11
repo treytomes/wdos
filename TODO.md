@@ -1373,9 +1373,14 @@ place until E6 gives the seed.
       - **Choosing.** A number or a name chooses a restart. `use-value` and
         `store-value` ask for the value, as Common Lisp's interactive
         restarts do. Anything else runs as a form.
-      - **Levels.** An error at a break opens the next level, which offers
-        the abort back to the level above before the one to the top, as
-        SBCL does. `(abort)` returns one level.
+      - **Levels.** Each form runs inside an abort back to its level's
+        reader. The standard's `abort` invokes the most recently established
+        one, and its ABORT restart returns to the innermost command level.
+        So `(abort)` in a form at a break ends that form. An error there
+        opens the next level, which lists the abort back to each level above
+        it, innermost first, so the listed `abort` climbs one level.
+        cog-lisp's `(abort)` goes to the top. Where the two differ, the
+        standard decides, and the owner settled that on 2026-12-11.
       - **Not interactive.** Where the console gives no lines (the
         transcripts, now typed into a worker that is not interactive, and
         the Node hosts) the old report-and-return stays, so the transcripts

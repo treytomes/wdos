@@ -650,10 +650,12 @@ await check('in a worker, Ctrl+C breaks into a running loop, continue resumes it
 });
 
 // The break loop (TODO.md, E7): an error opens a REPL nested where it was
-// raised, at a level its prompt shows. Forms run there as at the top, and an
-// error in one opens the next level, which offers the abort back to the level
-// above it before the one to the top. (abort) returns to the level above.
-await check('in a worker, errors nest break levels, and abort returns to the level above', async () => {
+// raised, at a level its prompt shows. Forms run there as at the top, each
+// inside an abort back to its level's reader, as the standard's ABORT restart
+// has it: (abort) in one ends that form. An error in one opens the next
+// level, which lists the abort back to each level above it, innermost first,
+// and choosing the first goes up one level.
+await check('in a worker, errors nest break levels, (abort) ends a form, and the listed abort climbs a level', async () => {
   const p = workerPrompt();
   try {
     await p.settle();
@@ -661,6 +663,7 @@ await check('in a worker, errors nest break levels, and abort returns to the lev
     await p.type('(+ 1 2)');
     await p.type('(cdr 2)');
     await p.type('(abort)');
+    await p.type('abort');
     await p.type('abort');
     assert.deepEqual(p.rows(), [
       'cog-lisp 0.1.0',
@@ -673,6 +676,7 @@ await check('in a worker, errors nest break levels, and abort returns to the lev
       'error: cdr: not a pair: 2',
       'restarts: [0] abort [1] abort',
       '2> (abort)',
+      '2> abort',
       '1> abort',
       '>',
     ]);

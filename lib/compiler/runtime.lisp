@@ -3260,7 +3260,6 @@
 (define %repl-buffer "")          ; typed text not yet run: a datum left open
 (define %repl-abort #f)           ; the REPL's own abort restart, while a datum runs
 (define %level 0)                 ; the break level the REPL reads at; 0 at the top
-(define %level-abort #f)          ; the abort of the datum running at a break level
 
 (define (%repl-line address length)
   ;; The repl export: a typed line, staged at address, added to the datum
@@ -3352,9 +3351,11 @@
 ;;; handler took, or Ctrl+C, opens a REPL nested where the computation stands,
 ;;; with the stack still live for its restarts. Its prompt shows its level,
 ;;; `1> '. It lists the restarts on offer by number; a number or a restart's
-;;; name chooses one, and anything else runs as at the top. abort returns to
-;;; the level above: a datum run at a break has an abort of its own, which a
-;;; deeper break offers before the ones below it, as SBCL's debugger does.
+;;; name chooses one, and anything else runs as at the top. Each datum, at
+;;; any level, runs inside an abort restart back to its level's reader, the
+;;; innermost command level, as the standard's ABORT restart has it. So
+;;; (abort) in a form typed at a break ends that form, and a deeper break
+;;; lists the abort back to each level above it, innermost first.
 ;;; Where the console gives no lines, as when input is piped, there is no
 ;;; break: the restarts are listed and the REPL goes back to its prompt, as
 ;;; cog-lisp's does.
@@ -3364,38 +3365,27 @@
 (define (%break report)
   ;; Report, then the break loop here, until a restart leaves it. What it
   ;; changes is put back however it is left.
-  (let ((output %output) (level %level) (own %level-abort) (buffer %repl-buffer) (restarts %restarts))
+  (let ((output %output) (level %level) (buffer %repl-buffer))
     (%protect
      (lambda ()
        (set! %output %console)
        (report)
-       (let ((offered (if own (%before-aborts own (compute-restarts)) (compute-restarts))))
+       (let ((offered (compute-restarts)))
          (if (%eq? (%syscall 6 %line-at 0 0 0) 0)
              (begin
                (%show-restarts offered #t)
-               ;; The datum's own abort, kept hidden while it ran, so that
-               ;; (abort) there returned to the level above it.
-               (if own (set! %restarts (%cons own %restarts)))
                (set! %level (%fx+ level 1))
-               (set! %level-abort #f)
                (set! %repl-buffer "")
                (%break-loop (%fx+ level 1) offered))
              (begin
                (%show-restarts offered #f)
                (%to-top)))))
      (lambda ()
-       (set! %output output) (set! %level level) (set! %level-abort own)
-       (set! %repl-buffer buffer) (set! %restarts restarts)))))
+       (set! %output output) (set! %level level) (set! %repl-buffer buffer)))))
 
 (define (%to-top)
   ;; Back to the top level's prompt.
   (invoke-restart (if %repl-abort %repl-abort (%find-restart 'abort))))
-
-(define (%before-aborts r restarts)
-  ;; restarts with r ahead of the first abort among them.
-  (cond ((%eq? restarts '()) (list r))
-        ((%eq? (restart-name (%car restarts)) 'abort) (%cons r restarts))
-        (else (%cons (%car restarts) (%before-aborts r (%cdr restarts))))))
 
 (define (%break-loop level offered)
   ;; Lines read and run at this level, until a restart unwinds out of it. The
@@ -3421,8 +3411,8 @@
 
 (define (%break-eval text offered)
   ;; A datum typed at a break: a restart chosen by its number or its name, or
-  ;; a form run as at the top. Its abort brings an error in it back to this
-  ;; level; it is hidden while the datum runs, and a deeper break offers it.
+  ;; a form run as at the top, inside an abort restart back to this level's
+  ;; reader.
   (let* ((datum (read (open-input-string text)))
          (chosen (%chosen datum offered)))
     (if chosen
@@ -3431,14 +3421,10 @@
         (begin
           (set! %line-value (if #f #f))
           (if (restart-case
-                  (begin
-                    (set! %level-abort (%car %restarts))
-                    (set! %restarts (%cdr %restarts))
-                    (with-exception-handler %repl-failed (lambda () (set! %line-value (eval datum)) #t)))
+                  (with-exception-handler %repl-failed (lambda () (set! %line-value (eval datum)) #t))
                 (abort () #f))
               (if (not (%eq? %line-value (if #f #f)))
-                  (begin (write %line-value) (newline))))
-          (set! %level-abort #f)))))
+                  (begin (write %line-value) (newline))))))))
 
 (define (%chosen datum offered)
   ;; The restart a datum typed at a break names: its number in the list, or
@@ -3504,7 +3490,6 @@
   (set! %repl-buffer "")
   (set! %repl-abort #f)
   (set! %level 0)
-  (set! %level-abort #f)
   (set! %line-value (if #f #f))
   (display "error: ") (display (%memory-utf8 address length)) (newline)
   (display "> ")

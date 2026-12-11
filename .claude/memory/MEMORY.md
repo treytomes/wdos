@@ -1,6 +1,6 @@
 - [Lisp-driven shell goal](lisp-driven-shell-goal.md) — the wdos prompt should be all Lisp, modeled on cog-lisp
 - [cog-lisp reuse](cog-lisp-reuse.md) — which cog-lisp files port to wdos and which are Pharo-bound
-- [Common Lisp tiebreaker](common-lisp-tiebreaker.md) — settle open design questions the way Common Lisp would
+- [Common Lisp tiebreaker](common-lisp-tiebreaker.md) — settle open design questions the way Common Lisp would; where sources disagree, the CLHS text wins
 - [Regenerate committed artifacts](committed-artifacts-regenerate.md) — after lib/compiler/ or src/ changes run npm run compiler, then npm run shell
 - [Browser testing and the service worker](browser-testing-service-worker.md) — local tests get stale cached files; fresh profile per run; how to drive the page
 - [Editing Lisp sources safely](editing-lisp-sources-safely.md) — Python edit scripts with unique-match asserts, not heredocs/sed/node -e

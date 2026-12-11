@@ -25,3 +25,11 @@ reference point for the environment's behavior.
   and behavior questions, not to turn the dialect into CL.
 - Only ask when CL gives no answer, or its answer conflicts with something the owner
   has already decided.
+- **Where sources disagree, the ANSI standard (the CLHS) wins** (owner, 2026-12-11):
+  over cog-lisp's behavior, an implementation's habit (SBCL's), and TODO.md's own
+  wording. Look up what the standard text says and follow it. Implementations are
+  evidence only where the standard leaves the behavior open. First case: `(abort)` at a
+  break. CLHS says `abort` invokes the most recently established abort restart, and the
+  ABORT restart returns to the innermost command level. So a form typed at a break has
+  a visible abort back to that level's reader. Hiding it so `(abort)` climbed a level
+  was rejected.

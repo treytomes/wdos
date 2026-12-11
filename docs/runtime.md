@@ -446,13 +446,18 @@ The protocol is cog-lisp's, and the reference evaluator implements it in
     `store-value` ask for the value at a `value: ` prompt, as Common Lisp's
     interactive restarts do. Anything else is a form, run as at the top,
     and the computation's dynamic state is still in force.
-  - An error in a form opens the next level. Each form at a break runs with
-    an abort of its own back to that level. It is hidden while the form
-    runs, so `(abort)` typed there returns to the level above. A deeper
-    level offers it before the aborts below it, as SBCL's debugger lists
-    "return to level 1" before "return to the top".
+  - Each form, at the top or at a break, runs inside an `abort` restart back
+    to its level's reader. The standard says `abort` invokes the most
+    recently established restart named abort, and that the ABORT restart
+    returns to the innermost command level. So `(abort)` in a form typed at
+    a break ends that form, and the break stays.
+  - An error in a form opens the next level. Its list holds the abort back
+    to each level above it, innermost first, so `abort`, or its number,
+    climbs one level, as SBCL lists "return to level 1" before "return to
+    the top". cog-lisp's `(abort)` goes straight to the top; where the two
+    differ, the standard decides.
   - The break puts back what it changed (the output port, the level, the
-    restarts) however it is left. A restart that returns, such as
+    datum left open) however it is left. A restart that returns, such as
     `continue` or `use-value`, goes on with the computation.
   - Where the console gives no lines there is no break: `read_line` with a
     capacity of 0 answers -1, the restarts are listed unnumbered, and the
