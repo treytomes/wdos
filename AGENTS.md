@@ -10,6 +10,7 @@ This file captures the essential, verified information future OpenCode sessions 
 | `npm run atlas` | Regenerates the CP437 glyph atlas PNG + JSON from the glyph sheet `assets/fonts/oem437_12.png`. The image is **generated, not committed**; CI re-generates it each run. |
 | `npm run atlas -- --check` | Fails if the committed atlas descriptor drifts from the glyph sheet. Run before committing. |
 | `npm run wasm` | Builds the Rust kernel to `assets/wasm/wdos-kernel.wasm`. Needs `cargo` + `rustup target add wasm32-unknown-unknown`. The committed WASM is checked in so CI needs no Rust. |
+| `npm run compiler` | Rebuilds the compiled Lisp compiler from its committed seed, `assets/wasm/wdos-runtime.wasm` and `wdos-compiler.wasm`, and writes them back once they compile themselves unchanged. Run it after changing `lib/compiler/`, or the paces fail. `--from-scratch` starts from the reference evaluator; `--check` only verifies. |
 | `npm run typecheck` | Runs `tsc --noEmit` — catches JSDoc/TypeScript errors in `src/` and `tools/`. |
 | `npm run paces` | Headless pacing checks, run in order by `tools/paces-run.mjs`. Includes display, OS, path, VFS and Tauri-launcher checks. Exits non-zero on first failure. |
 | `npm run paces -- --browser` | Runs the same checks in a visible browser page; `Ctrl+C` stops it. |
@@ -104,6 +105,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 |---|---|
 | Changing the font/atlas | Edit `assets/fonts/oem437_12.png` (a 16×16 grid of 8×12 cells), then run `npm run atlas` (or `npm run atlas -- --check` to verify). |
 | Changing the kernel | Modify `kernel/src/` then run `npm run wasm`. The `.wasm` file in `assets/wasm/` is the committed artifact. |
+| Changing the Lisp compiler | Modify `lib/compiler/` then run `npm run compiler`, which rebuilds the committed seed in `assets/wasm/`. |
 | Adding/fixing icons | Edit the 16×16 art grid in `tools/make-icons.mjs` (`SCREEN` / `MASKABLE` arrays), then run `npm run icons`. |
 | Adding a new pacing check | Add it to the `MODULES` array in `tools/paces-run.mjs` in the correct order. |
 | Changing the filesystem | Keep `src/fs/` free of `src/display/` and browser globals; add cases to `tools/paces-path.mjs` or `tools/paces-vfs.mjs`. |

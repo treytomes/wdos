@@ -1145,16 +1145,28 @@ linked into a session, already compiles `runtime.lisp` to the bytes the
 reference evaluator does (a pace in `tools/paces-wasm.mjs` checks it). What
 is left is the stages below, which compile lib/compiler/ itself.
 
-- [ ] Stage 1: the reference evaluator runs `lib/compiler/` on its own source and
+- [x] Stage 1: the reference evaluator runs `lib/compiler/` on its own source and
       writes a module. Stage 2: stage 1 compiles the same source. Stage 3: stage
       2 does. Stages 2 and 3 must be identical, byte for byte.
-- [ ] Commit the seed at `assets/wasm/wdos-compiler.wasm`, as the kernel is
+      **Done:** stages 1, 2 and 3 are all identical: a runtime of 301436
+      bytes and a compiler of 350756. Two fixes came first. The hosts decode
+      a compiled program's output as a stream, because a flush can end inside
+      a character's UTF-8 bytes. And `wasm.lisp` makes negative zero rather
+      than reading `-0.0`, which the compiled reader cannot read yet.
+- [x] Commit the seed at `assets/wasm/wdos-compiler.wasm`, as the kernel is
       committed. `npm run compiler` rebuilds it from the committed seed, and
       starts from the reference evaluator only with `--from-scratch`.
-- [ ] A pace rebuilds the compiler from the seed and compares the result with the
+      **Done:** beside it is `assets/wasm/wdos-runtime.wasm`, the runtime it
+      links against, as the seed needs a runtime to run in.
+      `tools/build-compiler.mjs` writes both only when the rebuilt pair
+      writes itself again; `--check` fails when the seed is stale.
+- [x] A pace rebuilds the compiler from the seed and compares the result with the
       seed, so the fixpoint holds in CI.
-- [ ] Optional cross-check, outside CI: cog-lisp runs the same compiler source
+      **Done:** `tools/paces-wasm.mjs`, "the compiler compiles itself": the
+      reference evaluator writes the seed, and the seed writes itself.
+- [x] Optional cross-check, outside CI: cog-lisp runs the same compiler source
       and writes the same bytes.
+      **Done:** it does, for both modules.
 
 ### E7. The compiled runtime runs the prompt
 
@@ -1202,8 +1214,8 @@ place until E6 gives the seed.
       evaluator but two whose difference is the REPL's (its abort restart,
       and a value it prints). Along the way: `gensym`; UTF-8 when reading
       files; and hashing kept below 2^24, which a fixnum past 2^26 broke.
-      Still to do: the page, which waits on E6's seed; and a whole program's
-      `eval`, as a whole program has no compiler in it.
+      Still to do: the page, which E6's seed (`assets/wasm/`) now allows;
+      and a whole program's `eval`, as a whole program has no compiler in it.
 - [ ] **The machine in a worker,** as the open question on the break loop
       settles: cross-origin isolation from `public/sw.js` and Tauri, the
       console handing lines over a `SharedArrayBuffer`, the syscalls blocking

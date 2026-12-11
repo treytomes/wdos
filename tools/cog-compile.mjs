@@ -115,7 +115,7 @@ export function runCompiled(bytes) {
     const answer = files(number, address, length, c);
     if (answer !== null) return answer;
     if (number !== 1) throw new RangeError(`syscall ${number} is not offered to compiled programs here`);
-    output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length));
+    output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length), { stream: true });
     return length;
   };
   const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { syscall } });
@@ -213,7 +213,7 @@ export function startSession(bytes) {
       return /** @type {() => number} */ (instance.exports.run)();
     }
     if (number !== 1) throw new RangeError(`syscall ${number} is not offered to compiled programs here`);
-    output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length));
+    output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length), { stream: true });
     return length;
   };
   const runtime = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { syscall } });
@@ -235,6 +235,46 @@ export function startSession(bytes) {
       return /** @type {(a: number, n: number) => number} */ (exports.repl)(8192, bytes.length);
     },
     output: () => output,
+  };
+}
+
+/**
+ * One stage of the compiler compiling itself (TODO.md, E6): a session of the
+ * given runtime with the given compiler linked in, in which the compiler
+ * compiles the runtime and then itself, as the reference evaluator does in
+ * `compileRuntime` and `compileRuntimeLine`.
+ *
+ * @param {Uint8Array<ArrayBuffer>} runtime the runtime's module
+ * @param {Uint8Array<ArrayBuffer>} compiler lib/compiler/, as a line of the runtime's own code
+ * @returns {{ runtime: Uint8Array<ArrayBuffer>, compiler: Uint8Array<ArrayBuffer> }} what it wrote
+ * @throws {Error} when the compiler does not link, or a compile fails
+ */
+export function selfCompile(runtime, compiler) {
+  const session = startSession(runtime);
+  if (session.link(compiler) !== 0) throw new Error(`the compiler did not link: ${session.output()}`);
+  /**
+   * The bytes of a vector an expression answers, displayed between markers as
+   * a string of the characters with those codes.
+   *
+   * @param {string} expression the expression
+   * @returns {Uint8Array<ArrayBuffer>} the bytes
+   */
+  const bytesOf = (expression) => {
+    const before = session.output().length;
+    session.type(
+      `(let ((v ${expression})) (display "<<") (display (list->string (map integer->char (vector->list v)))) (display ">>|"))`,
+    );
+    const printed = session.output().slice(before);
+    const start = printed.indexOf('<<');
+    const end = printed.lastIndexOf('>>|');
+    if (start < 0 || end < start) throw new Error(`the compile failed: ${printed.slice(0, 2000)}`);
+    return Uint8Array.from(printed.slice(start + 2, end), (char) => /** @type {number} */ (char.codePointAt(0)));
+  };
+  return {
+    runtime: bytesOf('(compile-runtime "lib/compiler/runtime.lisp")'),
+    compiler: bytesOf(
+      '(compile-runtime-line (call-with-input-file "lib/compiler/compile.lisp" (lambda (p) (read-string 100000000 p))) "lib/compiler/")',
+    ),
   };
 }
 

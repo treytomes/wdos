@@ -98,7 +98,9 @@
   (let ((x (inexact x)))
     (cond ((nan? x) #x7FF8000000000000)
           ((infinite? x) (if (> x 0) #x7FF0000000000000 #xFFF0000000000000))
-          ((= x 0) (if (eqv? x -0.0) #x8000000000000000 0))
+          ;; Negative zero made, not read: the compiled reader has no floats
+          ;; yet, and this file is read by the compiler compiling itself (E6).
+          ((= x 0) (if (eqv? x (- (inexact 0))) #x8000000000000000 0))
           (else
            (let* ((sign (if (< x 0) #x8000000000000000 0))
                   (r (exact (abs x)))

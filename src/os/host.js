@@ -766,6 +766,7 @@ export class Host {
 
     /** @type {WebAssembly.Instance} */
     let instance;
+    const output = new TextDecoder();
     try {
       const module = new WebAssembly.Module(new Uint8Array(this._memory.readBytes(pointer, size)));
       instance = new WebAssembly.Instance(module, {
@@ -789,7 +790,8 @@ export class Host {
               const start = Math.max(0, Math.trunc(first));
               const length = Math.max(0, Math.trunc(second));
               if (start + length > memory.buffer.byteLength) return STATUS.invalid;
-              const text = new TextDecoder().decode(new Uint8Array(memory.buffer, start, length));
+              // Streamed: a flush can end inside a character's UTF-8 bytes.
+              const text = output.decode(new Uint8Array(memory.buffer, start, length), { stream: true });
               if (text.length > 0) this._terminal.print(text);
               return length;
             }

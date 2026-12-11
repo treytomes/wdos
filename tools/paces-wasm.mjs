@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createCog, evaluate } from '../src/cog/index.js';
 import { FEATURES, MODULES, missingLine, probe, stackDepth } from '../src/wasm/probe.js';
+import { rebuild, seed } from './build-compiler.mjs';
 import { runSuiteInWorker, suites } from './cog-suites.mjs';
 import {
   compile, compileLine, compileRuntime, compileRuntimeLine, compiler, reference, referenceSession, runCompiled, startSession,
@@ -294,6 +295,28 @@ group('compiler / the compiler in the session');
     let sum = 0;
     for (const byte of runtimeModule) sum = (sum * 31 + byte) % 1000000007;
     assert.equal(printed, `${runtimeModule.length}${sum}`);
+  });
+}
+
+group('compiler / the compiler compiles itself');
+
+// The committed seed, assets/wasm/wdos-runtime.wasm and wdos-compiler.wasm, is
+// what lib/compiler/ builds (TODO.md, E6): the reference evaluator running it
+// writes the seed, and the seed, run in a session, writes itself again. A
+// change to lib/compiler/ fails here until `npm run compiler` rebuilds it.
+{
+  const committed = seed(false);
+  const sameBytes = (/** @type {Uint8Array} */ a, /** @type {Uint8Array} */ b) =>
+    a.length === b.length && a.every((byte, i) => byte === b[i]);
+  await check('the reference evaluator, running lib/compiler/, writes the committed seed', () => {
+    const scratch = seed(true);
+    assert.ok(sameBytes(scratch.runtime, committed.runtime), 'the runtime differs: run npm run compiler');
+    assert.ok(sameBytes(scratch.compiler, committed.compiler), 'the compiler differs: run npm run compiler');
+  });
+  await check('the committed seed, compiling itself, writes itself again byte for byte', () => {
+    const built = rebuild(committed);
+    assert.ok(sameBytes(built.runtime, committed.runtime), 'the runtime differs');
+    assert.ok(sameBytes(built.compiler, committed.compiler), 'the compiler differs');
   });
 }
 

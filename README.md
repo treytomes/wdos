@@ -51,6 +51,7 @@ is still to come.
 npm start        # prints the project banner
 npm run atlas    # regenerates the CP437 glyph atlas from the vendored font
 npm run wasm     # builds the Rust kernel to assets/wasm/ (needs cargo)
+npm run compiler # rebuilds the Lisp compiler in assets/wasm/ from its seed
 npm run site     # assembles dist/: index.html, app.js, src/ and the atlas
 npm run icons    # regenerates the installed-app icons from their art grid
 npm run shell    # rewrites the offline-shell cache version from the precached files

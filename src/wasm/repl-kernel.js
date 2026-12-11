@@ -111,7 +111,8 @@ export function createReplKernel(options) {
     boot(host) {
       /** @type {WebAssembly.Memory | null} */
       let memory = null;
-      const text = (/** @type {number} */ address, /** @type {number} */ length) =>
+      const output = new TextDecoder();
+      const text =(/** @type {number} */ address, /** @type {number} */ length) =>
         decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length));
       /** @type {WebAssembly.Exports | null} */
       let exports = null;
@@ -138,7 +139,10 @@ export function createReplKernel(options) {
           return /** @type {() => number} */ (line.exports.run)();
         }
         if (number === 1) {
-          print(host, text(address, length));
+          // Streamed, as the runtime flushes its output buffer where it fills,
+          // which can fall inside a character's UTF-8 bytes.
+          const printed = output.decode(bytes(address, length), { stream: true });
+          if (printed !== '') print(host, printed);
           return length;
         }
         if (number === 2) {

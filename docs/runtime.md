@@ -267,9 +267,35 @@ procedure through `%install-eval!`. From then on:
   `syntax-rules` expander's, are compiled as the runtime's own code too.
 
 The compiler in the session compiles `runtime.lisp` to the bytes the
-reference evaluator does, which is E6's fixpoint for the runtime's module.
-A pace types every session in `tests/compiler/sessions/` and
-`tests/compiler/eval/` at such a session's REPL, and checks those bytes.
+reference evaluator does. A pace types every session in
+`tests/compiler/sessions/` and `tests/compiler/eval/` at such a session's
+REPL, and checks those bytes.
+
+### The compiler compiles itself
+
+In such a session the compiler also compiles `compile.lisp`, and so itself,
+to the bytes the reference evaluator does. That is the fixpoint, and it is
+reached at once: the reference evaluator's modules (stage 1) write
+themselves again in a session (stage 2), and those do too (stage 3).
+
+The result is committed as the seed, as the kernel is:
+
+- `assets/wasm/wdos-runtime.wasm`, the runtime lines link against;
+- `assets/wasm/wdos-compiler.wasm`, lib/compiler/ compiled as a line of the
+  runtime's own code.
+
+`npm run compiler` (`tools/build-compiler.mjs`) rebuilds both from the
+committed seed. It writes them only when the rebuilt pair writes itself again
+unchanged. `--from-scratch` starts from the reference evaluator instead, and
+`--check` fails when the seed is not what lib/compiler/ builds. Two paces in
+`tools/paces-wasm.mjs` hold this in CI: the reference evaluator writes the
+seed, and the seed writes itself. So a change to lib/compiler/ fails the
+paces until `npm run compiler` is run. cog-lisp, running the same source,
+writes the same bytes.
+
+The compiler reads its own source with the compiled reader, which has no
+floats yet. So `wasm.lisp` makes negative zero with `(- (inexact 0))`, not the
+literal `-0.0`.
 
 ### The compiled REPL
 
