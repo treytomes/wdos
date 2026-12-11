@@ -555,10 +555,11 @@ console and one that only prints writes at its caret.
 
 ### The cog-lisp prompt
 
-The page boots this prompt by default: `src/cog/kernel.js`, which runs the
-cog-lisp evaluator in `src/cog/` (TODO.md, Track E3). `?kernel=compiled` boots
-cog-lisp compiled to WebAssembly instead, whose runtime compiles each line
-with the compiler linked into it (docs/runtime.md, "The compiled REPL").
+The page boots cog-lisp compiled to WebAssembly by default, whose runtime
+compiles each line with the compiler linked into it (docs/runtime.md, "The
+compiled REPL"), its machine in a worker. `?kernel=cog` boots this prompt
+instead: `src/cog/kernel.js`, which runs the cog-lisp evaluator in `src/cog/`
+(TODO.md, Track E3), the reference the compiled one is checked against.
 `?kernel=rust` boots the older compiled prompt, on an unseeded tree. That is where `save`, `restore`,
 `compile` and `run` still live until Track E brings them to cog-lisp. When E is
 done, cog-lisp's is the only Lisp. The cog-lisp prompt is a kernel image like

@@ -3,17 +3,22 @@
  * the cog-lisp prompt and tick it once a frame so the prompt is always ready for
  * the next line.
  *
- * The prompt is `src/cog/kernel.js` (TODO.md, Track E3). It runs the machine's
- * own `/etc/init.lisp`, which loads the programs in `/bin`, so what a program
- * defines comes from a file a person can change. The page fetches the
- * language's own `lib/` files first, because the prompt reads them
- * synchronously; the offline shell precaches them with the modules.
+ * The prompt is cog-lisp compiled to WebAssembly (TODO.md, E7): the runtime
+ * `lib/compiler/runtime.lisp` compiles to, with lib/compiler/ itself, compiled
+ * by itself (E6), linked in to compile each line. Both are committed in
+ * `assets/wasm/`. It runs the machine's own `/etc/init.lisp`, which loads the
+ * programs in `/bin`, so what a program defines comes from a file a person can
+ * change.
  *
- * `?kernel=compiled` boots the compiled cog-lisp REPL instead (TODO.md, E7): the
- * runtime `lib/compiler/runtime.lisp` compiles to, with lib/compiler/ itself,
- * compiled by itself (E6), linked in to compile each line. Both are committed
- * in `assets/wasm/`. It loads `/etc/init.lisp` before its first prompt, as
- * the cog-lisp prompt does.
+ * Its machine runs in a worker, which needs the page cross-origin isolated:
+ * `sw.js` adds the headers to what it serves, so the page is isolated once the
+ * service worker controls it. A first visit is not, so the page waits for the
+ * worker to take control and reloads, once.
+ *
+ * `?kernel=cog` boots E3's prompt instead, `src/cog/kernel.js`: the reference
+ * evaluator in JavaScript. The page fetches the language's own `lib/` files
+ * first, because that prompt reads them synchronously; the offline shell
+ * precaches them with the modules.
  *
  * `?kernel=rust` boots the compiled prompt from before, `assets/wasm/wdos-kernel.wasm`,
  * which speaks the older dialect and still has `save`, `restore`, `compile` and
@@ -62,6 +67,46 @@ function registerOfflineShell() {
   });
 }
 
+/** The `sessionStorage` key that says this tab has reloaded for isolation. */
+const RELOADED_FOR_ISOLATION = 'wdos-reloaded-for-isolation';
+
+/**
+ * Make sure the page is cross-origin isolated, as the compiled machine's worker
+ * needs, when it can be. A page the service worker does not control yet (a
+ * first visit) waits for it to take control and reloads, once per tab, so a
+ * browser that will not isolate the page is not reloaded again and again. In
+ * the desktop app the page is isolated already; on `file://` or plain http
+ * there is no service worker, and the machine runs on the page's thread.
+ *
+ * @returns {Promise<void>} settled when the page should go on booting; it
+ *   never settles when the page reloads
+ */
+async function isolate() {
+  if (globalThis.crossOriginIsolated) {
+    sessionStorage.removeItem(RELOADED_FOR_ISOLATION);
+    return;
+  }
+  if ('__TAURI_INTERNALS__' in window || !('serviceWorker' in navigator) || !window.isSecureContext) return;
+  if (sessionStorage.getItem(RELOADED_FOR_ISOLATION) !== null) return;
+  // The worker installs the shell, activates and claims this page; a minute is
+  // room for a slow first download, past which the page boots as it is.
+  const controlled = await new Promise((resolve) => {
+    if (navigator.serviceWorker.controller !== null) {
+      resolve(true);
+      return;
+    }
+    const timer = setTimeout(() => resolve(false), 60000);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
+  if (!controlled) return;
+  sessionStorage.setItem(RELOADED_FOR_ISOLATION, '1');
+  window.location.reload();
+  await new Promise(() => {});
+}
+
 /**
  * Fetch the committed kernel module and hand it back with its memory.
  *
@@ -79,10 +124,9 @@ async function loadKernel() {
 /**
  * The compiled cog-lisp REPL: the committed runtime, and the compiler that
  * joins its session to compile each line. Its machine runs in a worker when
- * the page is cross-origin isolated, as `sw.js` serves it from the second
- * load on, so a file the browser's store answers late is simply waited for.
- * Without isolation it runs on the page's thread, where such a read is an
- * error.
+ * the page is cross-origin isolated (`isolate`), so a file the browser's
+ * store answers late is simply waited for. Where the page cannot be isolated
+ * it runs on the page's thread, where such a read is an error.
  *
  * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }>} the kernel; it brings no memory of its own
  * @throws {Error} when a module cannot be fetched
@@ -132,6 +176,9 @@ async function loadCogKernel() {
  */
 async function main() {
   registerOfflineShell();
+  // The compiled REPL, the default, wants its machine in a worker.
+  const asked = new URLSearchParams(window.location.search).get('kernel');
+  if (asked !== 'cog' && asked !== 'rust') await isolate();
   const atlas = await loadFontAtlas();
   const screen = createDisplaySystem({ atlas });
   const text = screen.text;
@@ -219,9 +266,9 @@ async function main() {
 
   const kernel = rust
     ? await loadKernel()
-    : choice === 'compiled'
-      ? await loadCompiledKernel()
-      : await loadCogKernel();
+    : choice === 'cog'
+      ? await loadCogKernel()
+      : await loadCompiledKernel();
   const wdos = createConsole({
     text,
     memory: kernel.memory,

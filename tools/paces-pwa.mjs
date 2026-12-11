@@ -97,11 +97,14 @@ await check('page / the console boots the compiled kernel', async () => {
   assert.match(script, /onResize\(title\)/, 'and the tab title follows the grid');
 });
 
-await check('page / the console boots the cog-lisp prompt, with its lib/ files; ?kernel=compiled the compiled REPL, ?kernel=rust the old prompt', async () => {
+await check("page / the console boots the compiled REPL, isolated; ?kernel=cog E3's prompt with its lib/ files, ?kernel=rust the old prompt", async () => {
   const script = await read('public/app.js');
   assert.match(script, /from '\.\/src\/cog\/kernel\.js'/, 'the page imports the cog kernel');
   assert.match(script, /const rust = choice === 'rust'/, 'the query chooses the old compiled prompt');
-  assert.match(script, /choice === 'compiled'\s*\? await loadCompiledKernel\(\)\s*: await loadCogKernel\(\)/, 'or the compiled REPL, and cog-lisp is the default');
+  assert.match(script, /choice === 'cog'\s*\? await loadCogKernel\(\)\s*: await loadCompiledKernel\(\)/, "or E3's prompt, and the compiled REPL is the default");
+  assert.match(script, /if \(asked !== 'cog' && asked !== 'rust'\) await isolate\(\)/, 'which waits for isolation before it boots');
+  assert.match(script, /sessionStorage\.setItem\(RELOADED_FOR_ISOLATION/, 'reloading once per tab at most');
+  assert.match(script, /canRunInWorker\(\) \? createReplWorkerKernel : createReplKernel/, 'and runs the machine in a worker when isolated');
   assert.match(script, /'assets\/wasm\/wdos-runtime\.wasm', 'assets\/wasm\/wdos-compiler\.wasm'/, 'which boots the committed runtime and compiler');
   assert.match(script, /seed: !rust/, 'whose tree is not seeded with the cog-lisp /etc and /bin');
   assert.match(script, /COG_LIBRARY\.map/, 'and its lib/ files are fetched before it boots');

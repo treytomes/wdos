@@ -1279,7 +1279,7 @@ place until E6 gives the seed.
       writing files and E3's directory procedures (below). A pace boots both
       prompts on a seeded machine and types a session that uses every program
       and the new primitives, with their errors. Both print the same.
-- [ ] **The page boots the compiled REPL by default,** and E3's prompt goes
+- [x] **The page boots the compiled REPL by default,** and E3's prompt goes
       behind a `?kernel=cog` query, as the Rust prompt went behind
       `?kernel=rust`. Floats and ratios are in, every compiled transcript
       row matches, and on an isolated page the machine runs in a worker, so
@@ -1288,6 +1288,13 @@ place until E6 gives the seed.
       second load on. On the first, the compiled prompt runs on the page's
       thread, where a `/home` read fails. Either boot E3's prompt on an
       unisolated page, or reload once when the worker takes control.
+      **Done**, by reloading, so there is one path: `app.js` boots the
+      compiled REPL unless `?kernel=cog` or `?kernel=rust` asks otherwise.
+      A first visit waits for the service worker to take control and
+      reloads once per tab, then runs the machine in a worker. In headless
+      Edge, a fresh profile's first visit reloads, boots isolated in about a
+      second, and writes and reads `/home`. Only a page that cannot be
+      isolated (`file://`, plain http) runs it on the page's thread.
 - [x] **Reading files,** which E6 needs. A file is opened and read whole
       through the linear-memory staging area into a string input port, so
       `read`, `read-char` and `read-line` work on it as on any port:

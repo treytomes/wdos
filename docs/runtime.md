@@ -343,8 +343,9 @@ transcripts in `tests/cog/transcripts/` are typed into it by a pace, with the
 committed seed as the page boots it, and print what cog-lisp printed, every
 row.
 
-The page boots it with `?kernel=compiled`. It fetches the runtime and the
-compiler, which the offline shell precaches, and boots in under a second.
+The page boots it by default (`?kernel=compiled` names it too). It fetches
+the runtime and the compiler, which the offline shell precaches, and boots in
+under a second.
 Before the first prompt the runtime loads the machine's `/etc/init.lisp`, as
 E3's prompt does. The kernel hands it the path in the start call: a `repl`
 length of -1 - n, with the path's n bytes at 8192. It loads as a typed line
@@ -381,9 +382,17 @@ worker instead, and the worker can wait.
 
 Isolation comes from the COOP and COEP headers. `public/sw.js` adds them to
 everything it serves, since GitHub Pages cannot send them, so a page is
-isolated from its second load on. The desktop app sends them itself. `app.js`
-takes the worker kernel when `canRunInWorker()` holds, and the page-thread
-kernel when it does not. Paces in `tools/paces-cog-kernel.mjs` run the worker
+isolated from its second load on. The desktop app sends them itself.
+
+A first visit is not isolated, so `app.js` (`isolate`) waits for the service
+worker to take control and reloads the page, once per tab. A `sessionStorage`
+flag keeps a browser that will not isolate the page from reloading it again
+and again. In headless Edge a first visit reloads and boots isolated in about
+a second. `app.js` takes the worker kernel when `canRunInWorker()` holds. Where
+the page cannot be isolated (`file://`, plain http, no service worker) it
+takes the page-thread kernel, and there a late `/home` read is an error.
+
+Paces in `tools/paces-cog-kernel.mjs` run the worker
 under Node's `worker_threads` (`tools/repl-worker-node.mjs`), on a store that
 answers every call late.
 
