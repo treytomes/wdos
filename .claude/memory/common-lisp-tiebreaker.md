@@ -33,3 +33,8 @@ reference point for the environment's behavior.
   ABORT restart returns to the innermost command level. So a form typed at a break has
   a visible abort back to that level's reader. Hiding it so `(abort)` climbed a level
   was rejected.
+- **No departures from the standard yet** (owner, 2026-12-11): keeping to it makes the
+  language easier to pick up. Live with the standard for a while after it is fully
+  built before deciding where to change it. Don't propose "improvements" on the
+  standard's behavior in the meantime. Note a rough edge in TODO.md's open questions,
+  for later.

@@ -1391,7 +1391,15 @@ place until E6 gives the seed.
       Paces nest levels, choose restarts by number and by name, give
       `store-value` a value, and break into a running loop, resume it and
       abort it. The same session ran in headless Edge.
-- [ ] `compile` writes a module the runtime links, and `run` links and runs it.
+- [x] `compile` writes a module the runtime links, and `run` links and runs it.
+      Done as the standard has it, under its names: `compile-file` turns
+      `x.lisp` into `x.wasm`, and `load` links and runs a file that holds a
+      module, telling it from source by WebAssembly's magic
+      (docs/runtime.md, "compile-file, and load of compiled code"). The
+      module is the file's forms compiled as one line of the session, so it
+      loads into any session of the same runtime. A pace compiles a file
+      with a macro and a `load` in it, loads the module there and in a new
+      session, and opens the break on a missing file.
 - [ ] The E3 transcripts produce the same rows. Then the Rust prompt is retired.
 
 ### E8. Images of a collected heap
@@ -1470,6 +1478,13 @@ stays cog-lisp's; Common Lisp settles how the environment behaves.
   interrupt does. That needs the worker (above), whose page stays responsive
   while the machine runs. The budgets of `src/lisp/` and E3's prompt stay
   until they are retired.
+
+- **Keywords do not evaluate to themselves.** In cog-lisp `:output-file` is
+  a plain symbol, so it is unbound when evaluated; `compile-file` takes the
+  option quoted, `':output-file`. The standard has keywords self-evaluate,
+  and by it they should. That changes the dialect in the reference evaluator
+  and the compiler together, so it is its own item, not part of
+  `compile-file`.
 
 ## Out of scope for now
 

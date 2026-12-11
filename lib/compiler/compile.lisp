@@ -1909,6 +1909,20 @@
 (define (%eval-compiled form)
   ;; The runtime's eval: form as a line of the live session, as module bytes
   ;; whose run leaves its value in the runtime's %line-value.
+  (%compile-live (list '(%program) form)))
+
+(define (%compile-file-compiled source)
+  ;; The runtime's compile-file: the forms of a file's text as one line of the
+  ;; live session, as module bytes, which load links when it runs. A load in
+  ;; them stays a load: it reads its file when the module runs, as the
+  ;; standard's compile-file leaves it, not now. Macros the file defines are
+  ;; the session's from here on, as eval's are.
+  (%compile-live (cons '(%program) (%read-all (open-input-string source)))))
+
+(define (%compile-live forms)
+  ;; forms as a line of the live session, compiled as the REPL's lines are:
+  ;; what they raise reaches whoever runs them, and the last one's value is
+  ;; left in %line-value.
   (let ((saved (%compiler-state)) (bytes #f))
     (dynamic-wind
      (lambda () #f)
@@ -1920,16 +1934,18 @@
          (set! %repl-line? #t)
          (set! %source-dir "")
          (set! %live? #t)
-         (set! bytes (compile-program (list '(%program) form)))
+         (set! bytes (compile-program forms))
          ;; What this compile added, ahead of what a nested eval added meanwhile.
          (set! %live-macros (%added %macros macros %live-macros))
          (set! %live-libraries (%added %libraries libraries %live-libraries))))
      (lambda () (%set-compiler-state! saved)))
     bytes))
 
-;; In a compiled session the runtime offers %install-eval!; the reference
-;; evaluator and cog-lisp, which have their own eval, do not.
+;; In a compiled session the runtime offers %install-eval! and
+;; %install-compile-file!; the reference evaluator and cog-lisp, which have
+;; their own eval, do not.
 (guard (e (#t #f)) (%install-eval! %eval-compiled))
+(guard (e (#t #f)) (%install-compile-file! %compile-file-compiled))
 
 ;;; ------------------------------------------------------------ syntax-rules
 

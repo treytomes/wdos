@@ -346,7 +346,7 @@ group('compiler / vendored suites');
  *
  * A suite is compiled as a file and linked into a session that has the
  * compiler in it, as Common Lisp loads a compiled file into an image that has
- * its compiler, and as the prompt's `compile` and `run` will. So the suite's
+ * its compiler, and as the prompt's `compile-file` and `load` do. So the suite's
  * `eval` compiles at run time. A whole program has no compiler in it, and
  * its `eval` of anything but a constant fails (docs/runtime.md).
  */

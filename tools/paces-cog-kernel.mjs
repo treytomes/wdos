@@ -475,7 +475,7 @@ function workerPrompt({ home = null, init = null } = {}) {
       if (machine.status === 'running') machine.tick();
       await new Promise((resolve) => setTimeout(resolve, 5));
       const now = rows().join('\n');
-      still = now === last && (rows().at(-1) === '>' || machine.status !== 'running') ? still + 1 : 0;
+      still = now === last && (/^\d*>$/u.test(rows().at(-1) ?? '') || machine.status !== 'running') ? still + 1 : 0;
       last = now;
     }
   };
@@ -555,6 +555,59 @@ await check('in a worker, a file the store answers late is read where the line s
     ]);
   } finally {
     p.close();
+  }
+});
+
+// compile-file and load (TODO.md, E7), as the standard's: compile-file turns
+// x.lisp into x.wasm, a module of the source's forms, and load tells the two
+// kinds of file apart by what they hold. Loading the module runs the forms,
+// in this session or a new one; a macro the file defines is the session's
+// once it is compiled. A load in the file reads its file when the module runs.
+await check('in a worker, compile-file writes a module that load links and runs, in a new session too', async () => {
+  const root = store();
+  addFile(root, 'lib.lisp').data = new TextEncoder().encode(
+    '(define-syntax twice (syntax-rules () ((_ e) (begin e e))))\n' +
+      '(define (sq x) (* x x))\n' +
+      '(twice (display "hi "))\n' +
+      '(load "part.lisp")\n',
+  );
+  addFile(root, 'part.lisp').data = new TextEncoder().encode('(define part 1)');
+  const p = workerPrompt({ home: new OpfsProvider({ root }) });
+  try {
+    await p.settle();
+    await p.type('(compile-file "/home/lib.lisp")');
+    await p.type('(twice (display "x"))');
+    await p.type('(compile-file-pathname "lib" \':output-file "out/lib.o")');
+    await p.type('(load "/home/lib.wasm")');
+    await p.type('(list (sq 7) part)');
+    await p.type('(compile-file "/home/none.lisp")');
+    assert.deepEqual(p.rows(), [
+      'cog-lisp 0.1.0',
+      '> (compile-file "/home/lib.lisp")',
+      '"/home/lib.wasm"',
+      '> (twice (display "x"))',
+      'xx> (compile-file-pathname "lib" \':output-file "out/lib.o")',
+      '"out/lib.o"',
+      '> (load "/home/lib.wasm")',
+      'hi hi "/home/lib.wasm"',
+      '> (list (sq 7) part)',
+      '(49 1)',
+      '> (compile-file "/home/none.lisp")',
+      'error: compile-file: file not found: /home/none.lisp',
+      'restarts: [0] abort',
+      '1>',
+    ]);
+  } finally {
+    p.close();
+  }
+  const q = workerPrompt({ home: new OpfsProvider({ root }) });
+  try {
+    await q.settle();
+    await q.type('(load "/home/lib.wasm")');
+    await q.type('(sq 8)');
+    assert.deepEqual(q.rows(), ['cog-lisp 0.1.0', '> (load "/home/lib.wasm")', 'hi hi "/home/lib.wasm"', '> (sq 8)', '64', '>']);
+  } finally {
+    q.close();
   }
 });
 

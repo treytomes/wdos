@@ -2987,6 +2987,10 @@
 (define (%read-file who name)
   ;; The text of the file name names; who is the procedure, or #f for load,
   ;; whose message names none.
+  (%memory-utf8 %read-at (%read-raw who name)))
+
+(define (%read-raw who name)
+  ;; The bytes of the file name names, at %read-at; answers their count.
   (let* ((path (%machine-path name)) (fd (%open-file path)))
     (if (%fx< fd 0) (%file-failed who (if who fd -2) name))
     ;; The bytes go one after another from %read-at, the memory grown for
@@ -3001,7 +3005,7 @@
                  (%file-failed who (if who count -2) name))
                 ((%eq? count 0)
                  (%syscall 9 fd 0 0 0)
-                 (%memory-utf8 %read-at total))
+                 total)
                 (else (loop (%fx+ total count)))))))))
 
 (define (%memory-room end)
@@ -3147,27 +3151,119 @@
     (if #f #f)))
 
 (define (load path)
-  ;; Each form of the file, in turn, at the top level; answers the path, as
-  ;; cog-lisp's load does: relative to the file being loaded, not to the
-  ;; current directory. Each form is eval's, so it needs the compiler in the
-  ;; session. Its relative paths are relative to its folder, in full, so a
+  ;; A file of source or of compiled code, told apart by what it holds, as the
+  ;; standard's load does; answers the path, as cog-lisp's load does: relative
+  ;; to the file being loaded, not to the current directory.
+  ;; - Source: each form in turn, at the top level. Each is eval's, so it
+  ;;   needs the compiler in the session.
+  ;; - Compiled code, a WebAssembly module from compile-file: linked into the
+  ;;   session and run. It needs no compiler.
+  ;; Either way its relative paths are relative to its folder, in full, so a
   ;; change of directory while it runs does not move them.
   (let* ((name (%string "load" path))
          (full (%machine-path name))
-         (port (%input-port (%read-file #f name)))
+         (count (%read-raw #f name))
+         (compiled? (%module-at? %read-at count))
+         (port (if compiled? #f (%input-port (%memory-utf8 %read-at count))))
          (saved %load-dirs))
     (set! %load-dirs (%cons (%path-folder full) %load-dirs))
     (%protect
      (lambda ()
-       (let loop ()
-         (let ((form (read port)))
-           (if (not (eof-object? form))
-               (begin (%eval-top form) (loop))))))
+       (if compiled?
+           (%load-compiled count)
+           (let loop ()
+             (let ((form (read port)))
+               (if (not (eof-object? form))
+                   (begin (%eval-top form) (loop)))))))
      (lambda () (set! %load-dirs saved)))
     (%resolve-path name)))
 
+(define (%module-at? at count)
+  ;; Whether the count bytes at at are a WebAssembly module: they start with
+  ;; its magic, \0asm.
+  (if (%fx< count 4)
+      #f
+      (if (%eq? (%load-byte at) 0)
+          (if (%eq? (%load-byte (%fx+ at 1)) 97)
+              (if (%eq? (%load-byte (%fx+ at 2)) 115) (%eq? (%load-byte (%fx+ at 3)) 109) #f)
+              #f)
+          #f)))
+
+(define (%load-compiled count)
+  ;; The module read to %read-at, linked and run by the host (run_module,
+  ;; 17), which copies it first. What it raises reaches load's caller; the
+  ;; value it leaves is not load's.
+  (let* ((saved %line-value) (status (%syscall 17 %read-at count 0 0)))
+    (set! %line-value saved)
+    (if (not (%eq? status 0))
+        (%fail (string-append "load: the host could not link the module: status " (number->string status))))))
+
 (define (%eval-top form)
   (if %eval-compiler (eval form) (%no-compiler "load")))
+
+;;; ----------------------------------------------------------- compile-file
+;;;
+;;; As the standard's: compile-file turns a file of source into a file of
+;;; compiled code, x.lisp into x.wasm, which load loads (above). The compiled
+;;; file is the source's forms compiled as one line of the session, by the
+;;; compiler in it, so it links against the runtime's exports by name, and
+;;; loads into any session of the same runtime.
+
+(define %file-compiler #f)
+
+(define (%install-compile-file! compile)
+  (set! %file-compiler compile)
+  (if #f #f))
+
+(define (compile-file input . options)
+  ;; Compiles input; answers the compiled file's path in full. The one option
+  ;; is ':output-file and its path: keywords are plain symbols in cog-lisp,
+  ;; so it is quoted.
+  (if (not %file-compiler) (%no-compiler "compile-file"))
+  (let* ((name (%string "compile-file" input))
+         (output (%compile-file-output "compile-file" name options))
+         (source (%read-file "compile-file" name))
+         (bytes (%file-compiler source)))
+    (%write-bytes "compile-file" output (if (%vector? bytes) bytes (list->vector bytes)))))
+
+(define (compile-file-pathname input . options)
+  ;; The path compile-file writes for input: its ':output-file, or input
+  ;; with its type made wasm.
+  (%compile-file-output "compile-file-pathname" (%string "compile-file-pathname" input) options))
+
+(define (%compile-file-output who input options)
+  (cond ((%eq? options '()) (%with-type input "wasm"))
+        ((if (%eq? (%car options) ':output-file) (%pair? (%cdr options)) #f)
+         (if (%eq? (%cdr (%cdr options)) '())
+             (%string who (%car (%cdr options)))
+             (%fail (string-append who ": ':output-file is the only option"))))
+        (else (%fail (string-append who ": the only option is ':output-file and a path")))))
+
+(define (%with-type path type)
+  ;; path with its type, what follows the last dot of its last segment,
+  ;; replaced by type, or type added when it has none.
+  (let loop ((i (%fx- (%string-length path) 1)))
+    (cond ((%fx< i 1) (string-append path "." type))
+          ((%eq? (%code-at path i) 47) (string-append path "." type))
+          ((if (%eq? (%code-at path i) 46) (not (%eq? (%code-at path (%fx- i 1)) 47)) #f)
+           (string-append (%substring path 0 i) "." type))
+          (else (loop (%fx- i 1))))))
+
+(define (%write-bytes who name bytes)
+  ;; The file name names made or replaced, holding the vector of byte values;
+  ;; answers its path in full.
+  (let* ((path (%machine-path name))
+         (n (%vector-length bytes))
+         (fd (%syscall 8 (%stage-path path) 14 0 0)))   ; write, create, truncate
+    (if (%fx< fd 0) (%file-failed who fd name))
+    (%memory-room (%fx+ %read-at n))
+    (let loop ((i 0))
+      (if (%fx< i n)
+          (begin (%store-byte (%fx+ %read-at i) (%vector-ref bytes i)) (loop (%fx+ i 1)))))
+    (let* ((written (%syscall 11 fd %read-at n 0)) (closed (%syscall 9 fd 0 0 0)))
+      (cond ((%fx< written 0) (%file-failed who written name))
+            ((%fx< closed 0) (%file-failed who closed name))))
+    path))
 
 ;;; ------------------------------------------------------------------- eval
 ;;;

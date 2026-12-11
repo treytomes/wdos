@@ -276,6 +276,30 @@ reference evaluator does. A pace types every session in
 `tests/compiler/sessions/` and `tests/compiler/eval/` at such a session's
 REPL, and checks those bytes.
 
+### compile-file, and load of compiled code
+
+As the standard's. `(compile-file "x.lisp")` reads the file and compiles its
+forms with the compiler in the session, through a second procedure it hands
+the runtime, `%install-compile-file!`. It writes the module's bytes to
+`x.wasm` and answers that path in full.
+
+- The forms are compiled as one line of the session, as `eval`'s are. So the
+  module links against the runtime's exports by name and loads into any
+  session of the same runtime, not only the one that compiled it.
+- A macro the file defines is the session's from the compile on, as
+  `eval`'s are.
+- A `load` in the file stays a call. It reads its file when the module runs,
+  as the standard's `compile-file` leaves it.
+- `compile-file-pathname` answers the path it would write. The one option is
+  `':output-file` and a path, quoted: keywords are plain symbols in
+  cog-lisp (TODO.md, open questions).
+
+`load` tells the two kinds of file apart by what they hold, as the standard's
+does. A file that starts with WebAssembly's magic, `\0asm`, is linked and run
+through syscall 17. It needs no compiler, and its relative paths are relative
+to its folder, as a source file's are. The value its last form leaves is not
+`load`'s, which answers the path.
+
 ### The compiler compiles itself
 
 In such a session the compiler also compiles `compile.lisp`, and so itself,
