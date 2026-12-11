@@ -15,9 +15,11 @@ import { TextDisplay } from '../src/display/text.js';
 import { OpfsProvider } from '../src/fs/providers/opfs.js';
 import { createRoot } from '../src/fs/root.js';
 import { Machine } from '../src/os/index.js';
+import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
 import { cogTranscript, sessions, typeLines, wdosTranscript } from './cog-transcripts.mjs';
 import { addFile, quiet, store } from './opfs-fake.mjs';
 import { ATLAS, check, group, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
+import { spawnNodeWorker } from './repl-worker-node.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -419,6 +421,174 @@ await check('the compiled REPL boots through /etc/init.lisp and runs /bin as E3\
   assert.match(e3, /^home: a test machine\n/u, 'the boot script ran');
   assert.match(e3, /h\u00e9llo/u, 'and the session wrote and read a file');
   assert.equal(await typeLines(typed, { compiled: true, files, boot: true }), e3);
+});
+
+group('cog kernel / compiled, in a worker');
+
+/**
+ * The compiled REPL with its machine in a worker thread, on an 80x20 console.
+ * The worker runs on its own, so the page's side is ticked in real time until
+ * the prompt is back and nothing changes.
+ *
+ * @param {object} [options] how to build it
+ * @param {import('../src/fs/vfs.js').Provider | null} [options.home] what answers under `/home`
+ * @param {string | null} [options.init] a file to load at boot; none when not said
+ * @returns {{ machine: Machine, type: (line: string, wait?: boolean) => Promise<void>, settle: () => Promise<void>, rows: () => string[], close: () => void }} the prompt
+ */
+function workerPrompt({ home = null, init = null } = {}) {
+  const keyboard = makeKeyboard();
+  const text = new TextDisplay({ atlas: ATLAS, window: keyboard.window });
+  text.layout(pageOf(640, 240));
+  /** @type {Machine | null} */
+  let held = null;
+  const vfs = createRoot({ sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes), home });
+  /** @type {import('../src/wasm/repl-worker-kernel.js').WorkerPort[]} */
+  const ports = [];
+  const kernel = createReplWorkerKernel({
+    runtime: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm'))),
+    compiler: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm'))),
+    init,
+    spawn: () => {
+      const port = spawnNodeWorker();
+      ports.push(port);
+      return port;
+    },
+  });
+  const machine = new Machine({ terminal: text, kernel, vfs });
+  held = machine;
+  machine.boot();
+  const rows = () => {
+    /** @type {string[]} */
+    const all = [];
+    for (let row = 0; row < text.rows; row += 1) {
+      let line = '';
+      for (let column = 0; column < text.cols; column += 1) line += text.cell(column, row);
+      all.push(line.replace(/ +$/u, ''));
+    }
+    while (all.length > 0 && all[all.length - 1] === '') all.pop();
+    return all;
+  };
+  const settle = async () => {
+    let last = '';
+    let still = 0;
+    for (const start = Date.now(); Date.now() - start < 20000 && still < 10; ) {
+      if (machine.status === 'running') machine.tick();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const now = rows().join('\n');
+      still = now === last && (rows().at(-1) === '>' || machine.status !== 'running') ? still + 1 : 0;
+      last = now;
+    }
+  };
+  return {
+    machine,
+    rows,
+    settle,
+    async type(line, wait = true) {
+      for (const key of line) keyboard.key(key);
+      keyboard.key('Enter');
+      if (wait) {
+        await settle();
+      } else {
+        machine.tick();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    },
+    close() {
+      for (const port of ports) port.terminate();
+    },
+  };
+}
+
+await check('in a worker, the compiled REPL reads, runs and prints as on the page\'s thread', async () => {
+  const p = workerPrompt();
+  try {
+    await p.settle();
+    await p.type('(define (sq x) (* x x)) (sq 12)');
+    await p.type('(display "hi")');
+    await p.type('(car 5)');
+    await p.type('(list 1/2 (exact->inexact 1/3) "s")');
+    assert.deepEqual(p.rows(), [
+      'cog-lisp 0.1.0',
+      '> (define (sq x) (* x x)) (sq 12)',
+      '144',
+      '> (display "hi")',
+      'hi> (car 5)',
+      'error: car: not a pair: 5',
+      'restarts: abort',
+      '> (list 1/2 (exact->inexact 1/3) "s")',
+      '(1/2 0.3333333333333333 "s")',
+      '>',
+    ]);
+  } finally {
+    p.close();
+  }
+});
+
+// The point of the worker: a file call the browser's store answers late
+// blocks the worker until the answer comes, and the line goes on from there.
+// Nothing runs twice, so what the line printed before the load is printed
+// once, and so is what the file prints.
+await check('in a worker, a file the store answers late is read where the line stands, with nothing run again', async () => {
+  const root = store();
+  addFile(root, 'note.lisp').data = new TextEncoder().encode('(define noted 41) (display "loaded ")');
+  const p = workerPrompt({ home: new OpfsProvider({ root }) });
+  try {
+    await p.settle();
+    await p.type('(define count 0) (set! count (+ count 1)) (display "first ") (load "/home/note.lisp") (list count (+ noted 1))');
+    await p.type('(with-output-to-file "/home/out.txt" (lambda () (write (list noted "late"))))');
+    await p.type('(call-with-input-file "/home/out.txt" read)');
+    await p.type('(directory-list "/home")');
+    assert.deepEqual(p.rows(), [
+      'cog-lisp 0.1.0',
+      '> (define count 0) (set! count (+ count 1)) (display "first ") (load "/home/note',
+      '.lisp") (list count (+ noted 1))',
+      'first loaded "/home/note.lisp"',
+      '(1 42)',
+      '> (with-output-to-file "/home/out.txt" (lambda () (write (list noted "late"))))',
+      '> (call-with-input-file "/home/out.txt" read)',
+      '(41 "late")',
+      '> (directory-list "/home")',
+      '("note.lisp" "out.txt")',
+      '>',
+    ]);
+  } finally {
+    p.close();
+  }
+});
+
+await check('in a worker, boot loads an init file the store answers late', async () => {
+  const root = store();
+  addFile(root, 'init.lisp').data = new TextEncoder().encode('(define greeting "hello")');
+  const p = workerPrompt({ home: new OpfsProvider({ root }), init: '/home/init.lisp' });
+  try {
+    await p.settle();
+    await p.type('greeting');
+    assert.deepEqual(p.rows(), ['cog-lisp 0.1.0', '> greeting', '"hello"', '>']);
+  } finally {
+    p.close();
+  }
+});
+
+await check('in a worker, a loop that never ends leaves the page\'s thread free, and exit halts the machine', async () => {
+  const p = workerPrompt();
+  try {
+    await p.settle();
+    await p.type('(let loop () (loop))', false);
+    const started = Date.now();
+    for (let i = 0; i < 20; i += 1) p.machine.tick();
+    assert.ok(Date.now() - started < 1000, 'ticks return while the worker loops');
+    assert.equal(p.machine.status, 'running');
+  } finally {
+    p.close();
+  }
+  const q = workerPrompt();
+  try {
+    await q.settle();
+    await q.type('(exit 3)');
+    assert.equal(q.machine.status, 'halted');
+  } finally {
+    q.close();
+  }
 });
 
 report();

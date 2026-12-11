@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '5f0238257ce1';
+const VERSION = 'a76d39884834';
 const CACHE = `wdos-${VERSION}`;
 
 /** The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs. */
@@ -104,6 +104,8 @@ const PRECACHE = [
   './src/os/store.js',
   './src/wasm/math.js',
   './src/wasm/repl-kernel.js',
+  './src/wasm/repl-worker-kernel.js',
+  './src/wasm/repl-worker.js',
 ];
 
 self.addEventListener('install', (event) => {

@@ -352,8 +352,40 @@ would run, so what it prints and raises is reported the same way. The boot
 script loads `/bin`, and those programs then run compiled. A pace boots both
 prompts on a seeded machine and types a session that uses every one of them,
 and they print the same. The transcripts are typed on a bare session, with no
-boot file, as cog-lisp's REPL has none. E3's prompt stays the default until a
-read can wait for the browser's store (TODO.md, E7).
+boot file, as cog-lisp's REPL has none.
+
+### The machine in a worker
+
+On the page's thread nothing can wait. A file in the browser's store answers
+its first call with `-1`, pending, so there the compiled prompt reports
+`no answer yet`. When the page is cross-origin isolated, the runtime runs in a
+worker instead, and the worker can wait.
+
+- The worker half is `src/wasm/repl-worker.js`. It holds the runtime and the
+  compiler and runs the REPL as a loop: read a line, run it, read the next.
+- The page half is `src/wasm/repl-worker-kernel.js`. It keeps the console and
+  the machine's files, the calls only the page can make.
+- **Output** is posted to the page without waiting.
+- **Every other call** (`read_line`, the seven file calls) is posted, and the
+  worker sleeps in `Atomics.wait` on a shared `Int32Array`.
+  - The page makes the machine's call, as `repl-kernel.js` would.
+  - On `-1` it makes the same call again each tick, which joins the request
+    in flight, until the answer comes.
+  - Then it writes the answer, and any bytes it delivers, into shared memory
+    and wakes the worker.
+  - A line never has to be run again, so what it printed before the read is
+    printed once.
+- `math` and `run_module` never leave the worker.
+- `exit` halts the machine and stops the worker.
+- A loop that never ends leaves the page's thread free.
+
+Isolation comes from the COOP and COEP headers. `public/sw.js` adds them to
+everything it serves, since GitHub Pages cannot send them, so a page is
+isolated from its second load on. The desktop app sends them itself. `app.js`
+takes the worker kernel when `canRunInWorker()` holds, and the page-thread
+kernel when it does not. Paces in `tools/paces-cog-kernel.mjs` run the worker
+under Node's `worker_threads` (`tools/repl-worker-node.mjs`), on a store that
+answers every call late.
 
 ## Conditions
 

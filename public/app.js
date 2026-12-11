@@ -25,6 +25,7 @@
 import { loadWasmKernel } from './src/os/wasm.js';
 import { COG_LIBRARY, createCogKernel } from './src/cog/kernel.js';
 import { createReplKernel } from './src/wasm/repl-kernel.js';
+import { canRunInWorker, createReplWorkerKernel } from './src/wasm/repl-worker-kernel.js';
 import { restoreImage, saveImage } from './src/os/image.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
@@ -77,7 +78,11 @@ async function loadKernel() {
 
 /**
  * The compiled cog-lisp REPL: the committed runtime, and the compiler that
- * joins its session to compile each line.
+ * joins its session to compile each line. Its machine runs in a worker when
+ * the page is cross-origin isolated, as `sw.js` serves it from the second
+ * load on, so a file the browser's store answers late is simply waited for.
+ * Without isolation it runs on the page's thread, where such a read is an
+ * error.
  *
  * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }>} the kernel; it brings no memory of its own
  * @throws {Error} when a module cannot be fetched
@@ -90,7 +95,8 @@ async function loadCompiledKernel() {
       return new Uint8Array(await response.arrayBuffer());
     }),
   );
-  return { kernel: createReplKernel({ runtime, compiler }), memory: undefined };
+  const create = canRunInWorker() ? createReplWorkerKernel : createReplKernel;
+  return { kernel: create({ runtime, compiler }), memory: undefined };
 }
 
 /**

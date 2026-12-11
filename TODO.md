@@ -1243,7 +1243,7 @@ place until E6 gives the seed.
       in it, so its `eval` of anything but a constant fails. The vendored
       suites are compiled whole, and 28 of their checks wait on this. Link
       the compiler in, as the page does, or run them as sessions.
-- [ ] **The machine in a worker,** as the open question on the break loop
+- [x] **The machine in a worker,** as the open question on the break loop
       settles: cross-origin isolation from `public/sw.js` and Tauri, the
       console handing lines over a `SharedArrayBuffer`, the syscalls blocking
       on `Atomics.wait` instead of answering `-1`, so the line replay and the
@@ -1256,6 +1256,17 @@ place until E6 gives the seed.
       (`app.security.headers`) and is isolated from its first load, checked
       in the debug build over WebView2's remote debugging.
       `tools/paces-pwa.mjs` holds both configurations.
+      **Done** for the compiled REPL (docs/runtime.md, "The machine in a
+      worker"). On an isolated page the runtime runs in a worker
+      (`src/wasm/repl-worker.js`). Each call only the page can make is
+      posted, and the worker blocks on `Atomics.wait` until the page
+      answers. A late file call is retried on the page's side until it has
+      an answer, so nothing is replayed. In headless Edge, the isolated
+      page writes, reads, lists and deletes files in `/home`, the browser's
+      store; the first, unisolated load still says `no answer yet`. Paces
+      run the worker under Node on a store that answers every call late.
+      E3's prompt and the Rust prompt keep the line replay until they are
+      retired.
 - [ ] **Interrupts and traps,** as docs/runtime.md's Conditions says: Ctrl+C
       enters the break loop with `continue` and `abort`, as Common Lisp's
       interactive interrupt does, and a trap resets the runtime and keeps the
@@ -1270,10 +1281,13 @@ place until E6 gives the seed.
       and the new primitives, with their errors. Both print the same.
 - [ ] **The page boots the compiled REPL by default,** and E3's prompt goes
       behind a `?kernel=cog` query, as the Rust prompt went behind
-      `?kernel=rust`. Floats and ratios are in, and every compiled transcript
-      row matches. What it still waits on is pending file calls (the worker,
-      above): until then, a read of `/home` from the browser's store is an
-      error at the compiled prompt, where E3's prompt replays the line.
+      `?kernel=rust`. Floats and ratios are in, every compiled transcript
+      row matches, and on an isolated page the machine runs in a worker, so
+      `/home` reads as any other file (above). What is left is the first
+      visit. The page is isolated only once `sw.js` controls it, from the
+      second load on. On the first, the compiled prompt runs on the page's
+      thread, where a `/home` read fails. Either boot E3's prompt on an
+      unisolated page, or reload once when the worker takes control.
 - [x] **Reading files,** which E6 needs. A file is opened and read whole
       through the linear-memory staging area into a string input port, so
       `read`, `read-char` and `read-line` work on it as on any port:

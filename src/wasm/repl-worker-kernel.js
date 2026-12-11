@@ -1,0 +1,259 @@
+/**
+ * The compiled REPL as a kernel image whose machine runs in a worker: TODO.md,
+ * E7, "The machine in a worker". This is the page's half; `repl-worker.js` is
+ * the worker's, and says what the two send each other.
+ *
+ * The page keeps what only it can reach: the console and the machine's files,
+ * through the host's numbered calls, as `repl-kernel.js` makes them on the
+ * page's own thread. The worker blocks while the page makes a call. When the
+ * machine answers a file call late (`-1`), the page makes the same call again
+ * each tick, which joins the request in flight, until the answer comes. Only
+ * then is the worker woken. So reading a file from the browser's store simply
+ * takes longer, and no line has to be run again.
+ *
+ * It needs `SharedArrayBuffer`, so cross-origin isolation (`public/sw.js`, and
+ * the desktop app's own headers). `canRunInWorker` says whether the page has it.
+ */
+
+import { ARENA_BASE, ARENA_SIZE } from '../cog/system.js';
+import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
+
+/** Where `read_line` writes a typed line, in the machine's memory. */
+const LINE_AT = 0x1000;
+
+/** The longest line `read_line` hands over. */
+const LINE_CAPACITY = 0x1000;
+
+/** Where output is staged for `write_cells`, in the machine's memory. */
+const OUT_AT = 0x3000;
+
+/** How many cells one `write_cells` call prints. */
+const OUT_CAPACITY = 0x1000;
+
+/** Room for a path, NUL included, at the start of the file arena. */
+const PATH_ROOM = 256;
+
+/** Where file bytes are staged, in the machine's memory, and how many fit. */
+const DATA_AT = ARENA_BASE + PATH_ROOM;
+const DATA_ROOM = ARENA_SIZE - PATH_ROOM;
+
+/** A call the machine has not answered yet. */
+const PENDING = Symbol('pending');
+
+/**
+ * The worker, as the kernel uses it: the page's `Worker`, or a test's stand-in.
+ *
+ * @typedef {object} WorkerPort
+ * @property {(message: unknown) => void} post send it a message
+ * @property {(handler: (message: any) => void) => void} listen take what it sends
+ * @property {() => void} terminate stop it
+ */
+
+/**
+ * Options for the kernel.
+ *
+ * @typedef {object} ReplWorkerKernelOptions
+ * @property {Uint8Array<ArrayBuffer>} runtime the runtime's module
+ * @property {Uint8Array<ArrayBuffer>} compiler lib/compiler/ as a line of the runtime's own code
+ * @property {string | null} [init] a file to load at boot, when it is there:
+ *   `/etc/init.lisp` unless a caller says otherwise; null loads nothing
+ * @property {() => WorkerPort} [spawn] how to start the worker; the page's
+ *   module worker by default
+ */
+
+/**
+ * Whether this page can run the machine in a worker.
+ *
+ * @returns {boolean} whether it has workers and is cross-origin isolated
+ */
+export function canRunInWorker() {
+  return typeof Worker === 'function' && typeof SharedArrayBuffer === 'function' && globalThis.crossOriginIsolated === true;
+}
+
+/**
+ * The page's module worker running `repl-worker.js`.
+ *
+ * @returns {WorkerPort} it
+ */
+function spawnPageWorker() {
+  const worker = new Worker(new URL('./repl-worker.js', import.meta.url), { type: 'module' });
+  return {
+    post: (message) => worker.postMessage(message),
+    listen: (handler) => {
+      worker.onmessage = (event) => handler(event.data);
+      worker.onerror = (event) => {
+        event.preventDefault();
+        handler({ type: 'fault', message: event.message || 'the worker failed to start' });
+      };
+    },
+    terminate: () => worker.terminate(),
+  };
+}
+
+/**
+ * Print text at the console's caret, a cell per character.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {string} text the text
+ * @returns {void}
+ */
+function print(host, text) {
+  const codes = Array.from(text, (c) => /** @type {number} */ (c.codePointAt(0)));
+  for (let at = 0; at < codes.length; at += OUT_CAPACITY) {
+    const chunk = codes.slice(at, at + OUT_CAPACITY);
+    chunk.forEach((code, i) => host.memory.writeU8(OUT_AT + i, code > 0xff ? 0x3f : code));
+    host.syscall(SYSCALL.write_cells, OUT_AT, chunk.length);
+  }
+}
+
+/**
+ * The compiled REPL, its machine in a worker, as a kernel image.
+ *
+ * @param {ReplWorkerKernelOptions} options its runtime and its compiler
+ * @returns {import('../os/index.js').KernelImage} the kernel
+ */
+export function createReplWorkerKernel(options) {
+  const control = new Int32Array(new SharedArrayBuffer(8));
+  const data = new Uint8Array(new SharedArrayBuffer(Math.max(LINE_CAPACITY, DATA_ROOM)));
+  const output = new TextDecoder();
+  /** @type {WorkerPort | null} */
+  let worker = null;
+  /** @type {import('../os/host.js').Host | null} */
+  let machine = null;
+  /** @type {{ number: number, args: number[], payload?: Uint8Array } | null} */
+  let waiting = null;
+
+  /**
+   * Make a call the worker asked for, once.
+   *
+   * @param {import('../os/host.js').Host} host the machine
+   * @param {{ number: number, args: number[], payload?: Uint8Array }} request the call
+   * @returns {number | typeof PENDING} the answer, or PENDING when there is none yet
+   */
+  const attempt = (host, request) => {
+    const { number, args, payload } = request;
+    /** @param {number} answer @returns {number | typeof PENDING} */
+    const unlessPending = (answer) => (answer === -1 ? PENDING : answer);
+    /** @param {number} count @returns {number} */
+    const deliver = (count) => {
+      if (count > 0) data.set(host.memory.readBytes(DATA_AT, count));
+      return count;
+    };
+    switch (number) {
+      case SYSCALL.read_line: {
+        const count = host.syscall(SYSCALL.read_line, LINE_AT, LINE_CAPACITY, CARET_ORIGIN);
+        if (count === READ_LINE.waiting) return PENDING;
+        if (count > 0) data.set(host.memory.readBytes(LINE_AT, count));
+        return count;
+      }
+      case SYSCALL.open:
+        host.memory.writeBytes(ARENA_BASE, /** @type {Uint8Array} */ (payload));
+        return unlessPending(host.syscall(number, ARENA_BASE, args[0] ?? 0));
+      case SYSCALL.unlink:
+      case SYSCALL.mkdir:
+        host.memory.writeBytes(ARENA_BASE, /** @type {Uint8Array} */ (payload));
+        return unlessPending(host.syscall(number, ARENA_BASE));
+      case SYSCALL.read: {
+        const answer = unlessPending(host.syscall(number, args[0] ?? 0, DATA_AT, Math.min(args[1] ?? 0, DATA_ROOM)));
+        return answer === PENDING ? answer : deliver(answer);
+      }
+      case SYSCALL.write_file: {
+        const piece = /** @type {Uint8Array} */ (payload).subarray(0, DATA_ROOM);
+        host.memory.writeBytes(DATA_AT, piece);
+        return unlessPending(host.syscall(number, args[0] ?? 0, DATA_AT, piece.length));
+      }
+      case SYSCALL.scan: {
+        const answer = unlessPending(
+          host.syscall(number, args[0] ?? 0, args[1] ?? 0, DATA_AT, Math.min(args[2] ?? 0, DATA_ROOM)),
+        );
+        return answer === PENDING ? answer : deliver(answer);
+      }
+      case SYSCALL.close:
+        return unlessPending(host.syscall(number, args[0] ?? 0));
+      default:
+        return -1;
+    }
+  };
+
+  /**
+   * Try the call the worker waits on, and wake it when it has an answer.
+   *
+   * @param {import('../os/host.js').Host} host the machine
+   * @returns {boolean} whether it was answered
+   */
+  const settle = (host) => {
+    if (waiting === null || host.halted) return false;
+    const answer = attempt(host, waiting);
+    if (answer === PENDING) return false;
+    waiting = null;
+    Atomics.store(control, 1, answer);
+    Atomics.store(control, 0, 1);
+    Atomics.notify(control, 0);
+    return true;
+  };
+
+  /**
+   * Stop the machine with a status, and the worker with it.
+   *
+   * @param {import('../os/host.js').Host} host the machine
+   * @param {number} status the exit status
+   * @returns {void}
+   */
+  const halt = (host, status) => {
+    worker?.terminate();
+    worker = null;
+    if (!host.halted) host.syscall(SYSCALL.exit, status);
+  };
+
+  /**
+   * Take a message from the worker.
+   *
+   * @param {any} message what it sent
+   * @returns {void}
+   */
+  const receive = (message) => {
+    const host = machine;
+    if (host === null || host.halted) return;
+    if (message.type === 'write') {
+      // Streamed, as the runtime flushes where its buffer fills, which can be
+      // inside a character's UTF-8 bytes.
+      const text = output.decode(message.bytes, { stream: true });
+      if (text !== '') print(host, text);
+    } else if (message.type === 'call') {
+      waiting = message;
+      settle(host);
+    } else if (message.type === 'exit') {
+      halt(host, message.status);
+    } else if (message.type === 'fault') {
+      print(host, `error: the machine stopped: ${message.message}\n`);
+      halt(host, 1);
+    }
+  };
+
+  return {
+    name: 'cog-lisp (compiled, in a worker)',
+    boot(host) {
+      machine = host;
+      host.syscall(SYSCALL.clear);
+      worker = (options.spawn ?? spawnPageWorker)();
+      worker.listen(receive);
+      worker.post({
+        type: 'start',
+        runtime: options.runtime,
+        compiler: options.compiler,
+        init: options.init === undefined ? '/etc/init.lisp' : options.init,
+        control,
+        data,
+        room: DATA_ROOM,
+      });
+    },
+    tick(host) {
+      if (host.halted) {
+        worker?.terminate();
+        worker = null;
+        return 0;
+      }
+      return settle(host) ? 1 : 0;
+    },
+  };
+}
