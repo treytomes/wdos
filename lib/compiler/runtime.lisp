@@ -321,6 +321,25 @@
 
 (define (%overflow) (%fail "integer overflow: bignums are not compiled yet"))
 
+(define (%too-deep)
+  ;; A call site found the stack's depth past its mark (docs/runtime.md,
+  ;; "Frames on the heap"). Until frames spill to the heap, that is an error,
+  ;; raised with room above the mark for the handlers that take it: %f-deep
+  ;; has raised the mark by the slack, and it is put back however the raise
+  ;; is left.
+  (let ((mark (%depth-mark)))
+    (%protect (lambda () (%fail "stack overflow"))
+              (lambda () (%set-depth-mark! (- mark (%stack-slack)))))))
+
+(define (%stack-mark . mark)
+  ;; The depth mark, or with an argument, a new one and the old: for the
+  ;; paces, which set it low to see what reaches it.
+  (let ((old (%depth-mark)))
+    (if (pair? mark) (%set-depth-mark! (%car mark)))
+    old))
+
+(define (%stack-depth) (%depth))
+
 (define (%arguments n)
   (if (%eq? n 1) "1 argument" (string-append (number->string n) " arguments")))
 

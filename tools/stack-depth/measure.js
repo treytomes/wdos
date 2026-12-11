@@ -5,33 +5,37 @@
  * `tools/stack-depth.mjs`, and the browser's, `tools/stack-depth/index.html`.
  *
  * Each shape recurses until the engine's stack overflows, noting how deep it
- * got in a global before each call deeper. The overflow is a trap, which the
- * REPL reports as `error: stack overflow` and keeps the session, so the next
- * line reads the global. The machine here is a stand-in for the page's: a
+ * got in a global before each call deeper, and the depth the compiled code
+ * counted there (`%stack-depth`, docs/runtime.md, "Frames on the heap"),
+ * which the depth mark is set from. The overflow is a trap, which the REPL
+ * reports as `error: stack overflow` and keeps the session, so the next line
+ * reads the globals. The machine here is a stand-in for the page's: a
  * console that types the lines and keeps what is printed, and no files.
  */
 
 import { createReplWorkerKernel } from '../../src/wasm/repl-worker-kernel.js';
 import { READ_LINE, SYSCALL } from '../../src/os/abi.js';
 
+/** What each shape does first: note how deep it is, and the depth counted. */
+const NOTE = '(set! depth n) (set! units (%runtime.%stack-depth))';
+
 /**
  * The procedures measured: a name, and a definition that recurses on n,
- * setting `depth` to n first. Each is non-tail, as a recursion that builds or
- * sums as it returns is.
+ * noting how deep it is first. Each is non-tail, as a recursion that builds
+ * or sums as it returns is.
  */
 export const SHAPES = Object.freeze([
   {
     name: 'one argument, adding as it returns',
-    define: '(define (down n) (set! depth n) (+ 1 (down (+ n 1))))',
+    define: `(define (down n) ${NOTE} (+ 1 (down (+ n 1))))`,
   },
   {
     name: 'building a list as it returns',
-    define: '(define (down n) (set! depth n) (cons n (down (+ n 1))))',
+    define: `(define (down n) ${NOTE} (cons n (down (+ n 1))))`,
   },
   {
     name: 'three locals live across the call',
-    define:
-      '(define (down n) (set! depth n) (let ((a (* n 2)) (b (+ n 1)) (c (list n))) (+ a b (car c) (down (+ n 1)))))',
+    define: `(define (down n) ${NOTE} (let ((a (* n 2)) (b (+ n 1)) (c (list n))) (+ a b (car c) (down (+ n 1)))))`,
   },
 ]);
 
@@ -45,9 +49,9 @@ export const NESTINGS = Object.freeze([1000, 2000, 5000, 10000, 20000, 50000]);
  */
 export function lines() {
   /** @type {string[]} */
-  const out = ['(define depth 0)'];
+  const out = ['(define depth 0)', '(define units 0)'];
   SHAPES.forEach((shape, i) => {
-    out.push('(set! depth 0)', shape.define, '(down 0)', `(display (list 'shape ${i} depth)) (newline)`);
+    out.push('(set! depth 0)', shape.define, '(down 0)', `(display (list 'shape ${i} depth units)) (newline)`);
   });
   out.push(
     '(define (nest n) (let loop ((i 0) (x 0)) (if (= i n) x (loop (+ i 1) (list x)))))',
@@ -61,7 +65,8 @@ export function lines() {
 
 /**
  * @typedef {object} Measurement
- * @property {{ name: string, depth: number }[]} shapes how deep each shape got
+ * @property {{ name: string, depth: number, units: number }[]} shapes how deep each shape got, and the
+ *   depth the compiled code counted there
  * @property {number} nesting the deepest nesting `write` printed, of those tried
  * @property {string} output everything the session printed
  */
@@ -74,8 +79,8 @@ export function lines() {
  */
 export function readOutput(output) {
   const shapes = SHAPES.map((shape, i) => {
-    const found = new RegExp(`\\(shape ${i} (\\d+)\\)`, 'u').exec(output);
-    return { name: shape.name, depth: found === null ? -1 : Number(found[1]) };
+    const found = new RegExp(`\\(shape ${i} (\\d+) (\\d+)\\)`, 'u').exec(output);
+    return { name: shape.name, depth: found === null ? -1 : Number(found[1]), units: found === null ? -1 : Number(found[2]) };
   });
   let nesting = 0;
   for (const n of NESTINGS) if (new RegExp(`\\(nest ${n} \\d+\\)`, 'u').test(output)) nesting = n;

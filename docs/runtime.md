@@ -211,8 +211,9 @@ in the host until E6 gives the page a compiled one (`compile-runtime` and
 
 - **The runtime's module** is the runtime alone. Its start puts every cell it
   made into the `globals` table, `%session-cell`'s first. It exports the
-  table, its memory, the fixed globals 0 to 6 (`g0` … `g6`: the constants and
-  the output position) and the three exception tags (`tag0` … `tag2`).
+  table, its memory, the fixed globals 0 to 9 (`g0` … `g9`: the constants,
+  the output position, the fuel, and the stack's depth and mark) and the
+  three exception tags (`tag0` … `tag2`).
 - **A line's module** imports all of those as `rt.*`, so its index spaces
   start where a whole program's do and the same code serves both. Its own
   globals are mutable and start null. A prologue at the top of its `run`
@@ -540,15 +541,17 @@ before the overflow:
 
 | Recursion | Edge 158, the page's worker | Node 24, a worker |
 | --- | --- | --- |
-| `(+ 1 (down (+ n 1)))` | 1,844 | 14,643 |
-| `(cons n (down (+ n 1)))` | 1,845 | 14,643 |
-| three locals live across the call | 1,334 | 10,592 |
+| `(+ 1 (down (+ n 1)))` | 1,650 | 13,101 |
+| `(cons n (down (+ n 1)))` | 1,650 | 13,101 |
+| three locals live across the call | 1,229 | 9,761 |
 | a nested list `write` prints, of 1,000, 2,000, 5,000, 10,000, 20,000, 50,000 | 1,000 | 20,000 |
 | a minimal Wasm function (`stackDepth()` in the probe) | 9,054 | 597,437 |
 | the same, on the main thread | 17,919 | 17,855 |
 
-So in the page a non-tail recursion over a list of about 1,800 elements is
-the limit, and fewer when the procedure keeps more live. Edge's worker has
+So in the page a non-tail recursion over a list of about 1,600 elements is
+the limit, and fewer when the procedure keeps more live. (Before the depth
+was counted, in the next section, it was about 1,800: 1,844, 1,845 and
+1,334 in Edge's worker, 14,643, 14,643 and 10,592 in Node's.) Edge's worker has
 about half its main thread's stack, and a compiled frame is about five times
 a minimal one. (Node's minimal figure in a worker is so large that the probe
 must be optimised there; the compiled figures are the ones to read.) The
@@ -580,6 +583,30 @@ the same shape.
   mark it unwinds instead of calling. A procedure remembers the depth it
   began at and a catch puts it back, since an exception skips the sites that
   would have taken theirs off. A resumed procedure began at 0.
+
+  As built: the depth and the mark are the fixed globals 8 and 9 (`g8`,
+  `g9`), which the runtime exports and every line imports, the compiler's
+  included. A non-tail call adds its caller's weight: 8 and the number of
+  its function's locals, filled in once the function is written, since a
+  frame's size grows with its locals. Past the mark it calls the support
+  function `%f-deep`. `%catch-unwind`, `%protect` and the catches of a
+  module's run put the depth back; `repl` and `reset`, the outermost
+  entries, start it at 0, which also clears what a trap left. No mark is set
+  (it is the largest fixnum) until frames spill. Until then `%f-deep`
+  raises the mark by 4,000 and raises `stack overflow`, a condition like
+  any other; the mark comes down again however the raise is left. Raising
+  and running the handlers weighs about 2,000. `(%runtime.%stack-mark n)`
+  sets a mark and answers the old one, and `(%runtime.%stack-depth)` answers
+  the depth, for the paces.
+
+  At the engine's own overflow the depth counted was 41,592, 41,592 and
+  44,597 in Edge's worker for the three recursions of "Stack depth", and
+  327,867, 327,867 and 351,749 in Node's: weighing a frame by its locals
+  tracks its size to within 7 percent. The spill's mark is 16,000, under two
+  fifths of what Edge's worker holds. Counting costs 4 to 12 percent of a
+  compiled program's time (`(fib 25)`, building and summing lists, `sort`),
+  about a tenth of the depth today's frames reach, and 12 percent of the
+  runtime's bytes and 19 of the compiler's.
 - **Unwinding.** The site at the mark sets the global `unwinding` flag, saves
   its frame and returns. Every non-tail call site tests the flag when its
   call returns, and saves its frame and returns too. A frame is the
@@ -684,8 +711,8 @@ Numbers are written seven bits a byte, lowest first, and signed ones zigzag.
 A procedure is written as its module, its index in that module's codes, its
 arity and name, and, for a closure, what it captured. It can be, because each
 module keeps its codes:
-global 9, an array of every procedure's function in the order the compiler
-made them, and global 10, its stamp, a hash of those procedures' arities and
+global 11, an array of every procedure's function in the order the compiler
+made them, and global 12, its stamp, a hash of those procedures' arities and
 names. A procedure holds its module's codes and its index there, beside the
 function itself. A module's run says it is linked as it starts, after its
 prologue, with its codes and stamp (`%module-linked`), and the runtime keeps

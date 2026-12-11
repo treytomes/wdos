@@ -166,9 +166,10 @@ prepared for an image, and persistence waits.
 | 19 | Retire what E replaced | E9 | One Lisp, one compiler |
 | 20 | Close Track E | E10 | Compiled matches the reference, and the record is true |
 | 21 | Frames on the heap | E11 | A recursion as deep as cog-lisp's, in the page's worker |
-| 22 | The display API, settled and written down | F1 | Every later F step depends on its boundary |
-| 23 | Layers, pixels, images, sprites, tiles, off-screen displays | F2–F7 | One display type at a time, each with paces |
-| 24 | The demo, in Lisp, and live testing | F8 | The acceptance test: `public/demo.js` rewritten at the prompt |
+| 22 | Refresh the documentation | Docs | After E11, so the manual describes the runtime as it ends up |
+| 23 | The display API, settled and written down | F1 | Every later F step depends on its boundary |
+| 24 | Layers, pixels, images, sprites, tiles, off-screen displays | F2–F7 | One display type at a time, each with paces |
+| 25 | The demo, in Lisp, and live testing | F8 | The acceptance test: `public/demo.js` rewritten at the prompt |
 
 A1 and B1 start in parallel: neither touches the other's files, and A1 is the part
 with the most product risk. E3 and E4 can run side by side once E2 runs the
@@ -1818,14 +1819,32 @@ call site, which grows code with the square of a procedure's size.
       it); a frame that spills costs about 75 ns by the flag and 660 to 1,200
       by exception. docs/runtime.md, "Frames on the heap", has the protocol
       and the figures. The flag is the method below.
-- [ ] **A depth mark.** A global `%g-depth` (an `i32`, appended after the
+- [x] **A depth mark.** A global `%g-depth` (an `i32`, appended after the
       current globals) counts the stack's weight since the nearest trampoline.
       A non-tail call site adds its function's weight (its locals' count and a
       constant) before calling and takes it off after, so a procedure with
       many locals counts for more. At the mark the site spills instead of
       calling. A procedure keeps the depth it began at, and a catch puts it
       back; a resumed procedure began at 0. The mark comes from Edge's worker
-      figures with a wide margin; a hook lets a pace set it low.
+      figures with a wide margin; a hook lets a pace set it low. **Done,**
+      but for what the mark does: the fixed globals 8 and 9 are the depth and
+      the mark, which every line imports. A non-tail call adds its caller's
+      weight, 8 and its function's locals, and past the mark calls `%f-deep`.
+      Until frames spill, that raises `stack overflow`, a condition `guard`
+      and `handler-case` take, with the mark raised by 4,000 while it is
+      handled (a raise and its handlers weigh about 2,000). `%catch-unwind`,
+      `%protect` and a run's catches put the depth back; `repl` and `reset`
+      start it at 0. No mark is set until the spill: `(%runtime.%stack-mark
+      n)` sets one, and a pace in `tools/paces-wasm.mjs` holds the raise,
+      `guard`, `dynamic-wind` and the depth and mark coming back. At the
+      engine's own overflow the depth counted is 41,600 to 44,600 in Edge's
+      worker and 328,000 to 352,000 in Node's, whichever shape recursed:
+      locals track a frame's size to within 7 percent. So the spill's mark is
+      16,000, under two fifths of Edge's worker. The counting costs 4 to 12
+      percent of a compiled program's time (`fib`, list building, `sort`),
+      about 10 percent of the depth today's frames reach (1,844 to 1,650 in
+      Edge's worker), and 12 percent of the runtime's bytes and 19 of the
+      compiler's.
 - [ ] **No value is only on the operand stack across a call.** Where a node's
       later operand holds a call site, its earlier operands go into locals
       first: a call's arguments, an intrinsic's, `gset`'s cell, and the rest
@@ -1873,6 +1892,30 @@ call site, which grows code with the square of a procedure's size.
       left deep recursion out include it. The fixpoint pace holds, and the
       compiler's own build time and the runtime's size are recorded before and
       after in docs/runtime.md.
+
+---
+
+## Documentation refresh
+
+Run once E11 is finished, before Track F starts. The user manual is
+[docs/manual/](docs/manual/README.md). Its examples were typed into the compiled
+REPL on 2026-12-11, while E11 was in progress.
+
+- [ ] **`load`'s answer matches its documentation.** `lib/documentation.lisp`
+      (wdos's own entry) says `load` answers the file's full path. The compiled
+      REPL answers the path as typed instead: `(cd "/home")` then
+      `(load "hello.lisp")` answers `"hello.lisp"`, not `"/home/hello.lisp"`,
+      and the same happens for a compiled module. Check what the reference
+      evaluator and cog-lisp answer, then fix whichever is wrong: the runtime,
+      or the entry. If the entry changes, run `node tools/manual-glossary.mjs`
+      to regenerate the glossary. Chapter 4 ("Loading a file") describes the
+      current behaviour and needs updating either way.
+- [ ] **The manual matches the machine.** Type each chapter's examples into
+      the compiled REPL again and correct any output that has changed. Chapter
+      6's "Stack depth" section gives the ~1,800-call limit that E11 removes.
+- [ ] **The glossary is current.** `node tools/manual-glossary.mjs --check`
+      passes. To decide: whether that check joins `npm run paces`, so CI catches
+      a stale glossary.
 
 ---
 

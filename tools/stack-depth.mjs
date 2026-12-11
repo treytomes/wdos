@@ -41,7 +41,9 @@ const compiler = new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compil
  */
 function show(where, m) {
   console.log(where);
-  for (const shape of m.shapes) console.log(`  ${String(shape.depth).padStart(8)}  ${shape.name}`);
+  for (const shape of m.shapes) {
+    console.log(`  ${String(shape.depth).padStart(8)}  ${shape.name} (depth counted: ${shape.units})`);
+  }
   console.log(`  ${String(m.nesting).padStart(8)}  nesting write printed, of those tried`);
   if (m.shapes.some((shape) => shape.depth < 0)) console.log(m.output);
 }

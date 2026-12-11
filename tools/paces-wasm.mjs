@@ -312,6 +312,28 @@ group('compiler / the compiler in the session');
     for (const byte of runtimeModule) sum = (sum * 31 + byte) % 1000000007;
     assert.equal(printed, `${runtimeModule.length}${sum}`);
   });
+  // The depth mark (TODO.md, E11; docs/runtime.md, "Frames on the heap"):
+  // no mark until one is set; a non-tail call counts its caller's frame onto
+  // the depth; past a mark set low a recursion raises `stack overflow`,
+  // which guard takes and dynamic-wind's after sees once each time; and
+  // however the raise is left, caught or at the REPL, the depth and the mark
+  // come back. Each line's top level has its own weight, so depths are
+  // compared within a line, or between two lines alike.
+  await check('a recursion past the depth mark raises stack overflow, and the depth and the mark come back', () => {
+    const printed = typeAll(selfHosted(), [
+      '(define (down n) (if (= n 0) (%runtime.%stack-depth) (+ 0 (down (- n 1)))))',
+      '(define unwound 0)',
+      '(define (deep-guarded) (guard (e ((error-object? e) (error-object-message e))) (dynamic-wind (lambda () #f) (lambda () (down 100000)) (lambda () (set! unwound (+ unwound 1))))))',
+      '(define default-mark (%runtime.%stack-mark 20000))',
+      '(display (list default-mark (let ((w (- (down 10) (down 0)))) (and (> w 0) (= 0 (modulo w 10)))) (= (%runtime.%stack-depth) (begin (deep-guarded) (%runtime.%stack-depth))) (deep-guarded) unwound (%runtime.%stack-mark)))',
+      '(display (%runtime.%stack-depth))',
+      '(down 100000)',
+      '(abort)',
+      '(display (%runtime.%stack-depth))',
+      '(display (%runtime.%stack-mark))',
+    ]);
+    assert.match(printed, /^\(1073741823 #t #t stack overflow 2 20000\)(\d+)error: stack overflow\n\1 ?20000$/u);
+  });
 }
 
 group('compiler / the compiler compiles itself');

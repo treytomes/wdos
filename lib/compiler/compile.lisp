@@ -72,9 +72,24 @@
 (define %g-eof 5)
 (define %g-out 6)
 (define %g-fuel 7)        ; procedure entries left before the next interrupt poll
-(define %g-symbols 8)     ; a vector of the module's symbols, set at the start
-(define %g-codes 9)       ; the module's codes (type 33): each procedure's function, in the order made
-(define %g-stamp 10)      ; a fixnum that tells the module's procedures apart from another build's
+(define %g-depth 8)       ; the stack's weight since the outermost entry (docs/runtime.md, "Frames on the heap")
+(define %g-mark 9)        ; the depth past which a call site does not call
+(define %g-symbols 10)    ; a vector of the module's symbols, set at the start
+(define %g-codes 11)      ; the module's codes (type 33): each procedure's function, in the order made
+(define %g-stamp 12)      ; a fixnum that tells the module's procedures apart from another build's
+
+;; The mark when nothing has set one: no depth reaches it, and it is the
+;; largest fixnum, as %depth-mark answers it.
+(define %no-mark 1073741823)
+
+;; A frame's weight is the function's locals and this, in the units the
+;; depth counts: about a minimal Wasm frame's share each.
+(define %frame-base 8)
+
+;; The depth a raise at the mark has above it for its handlers: %f-deep
+;; raises the mark by this before any Lisp runs, so the runtime's own calls
+;; do not reach it again.
+(define %stack-slack 4000)
 
 ;; How many procedure entries run between two polls for an interrupt: each
 ;; poll is a call to the host, so it is rare, and still often enough that
@@ -96,7 +111,8 @@
 (define %f-overflow 8)
 (define %f-arity 9)
 (define %f-poll 10)
-(define %first-lambda-function 11)
+(define %f-deep 11)
+(define %first-lambda-function 12)
 
 ;; The exception tags, each carrying one eqref: 0 a raise no handler took, on
 ;; its way to the top level; 1 an unwinding to a guard or a restart-case, as
@@ -163,12 +179,14 @@
   (set! %in-program #f)
   (set! %program-globals '())
   (if (eq? %mode 'line)
-      (set! %next-global 8)          ; the fixed globals are the runtime's, imported
+      (set! %next-global 10)         ; the fixed globals are the runtime's, imported
       (begin
         (for-each (lambda (k) (%add-global 'eqref #f (list (list 'i32.const k) '(struct.new 13))))
                   '(0 1 2 3 4 5))
         (%add-global 'i32 #t '((i32.const 0)))
-        (%add-global 'i32 #t (list (list 'i32.const %fuel)))))
+        (%add-global 'i32 #t (list (list 'i32.const %fuel)))
+        (%add-global 'i32 #t '((i32.const 0)))
+        (%add-global 'i32 #t (list (list 'i32.const %no-mark)))))
   (%add-global 'eqref #t (list (list 'global.get %g-nil)))
   ;; The codes and the stamp, known only once every procedure is compiled:
   ;; a line sets them at the top of its run, before its prologue; another
@@ -1292,7 +1310,29 @@
           (list 'i32.const (length args))
           (%gen-args args)
           (list 'local.get t) '(ref.cast 2) '(struct.get 2 0)
-          (if (and tail? (eq? (vector-ref fn 0) 'code)) '(return_call_ref 1) '(call_ref 1)))))
+          (if (and tail? (eq? (vector-ref fn 0) 'code))
+              '(return_call_ref 1)
+              (%counted-call)))))
+
+;; The function being written: its weight's instruction, (i32.const w),
+;; which every one of its non-tail calls shares and which is filled in once
+;; its locals are all made (%weigh!).
+(define %weight (list 'i32.const %frame-base))
+
+(define (%counted-call)
+  ;; A non-tail call that counts its caller's frame onto the depth while it
+  ;; runs. Past the mark, %f-deep is called first (docs/runtime.md, "Frames
+  ;; on the heap"). A call a raise leaves never takes its weight off: the
+  ;; catch puts the depth back to what it was when its try began.
+  (list (list 'global.get %g-depth) %weight '(i32.add) (list 'global.set %g-depth)
+        (list 'global.get %g-depth) (list 'global.get %g-mark) '(i32.gt_u)
+        '(if) (list 'call %f-deep) '(end)
+        '(call_ref 1)
+        (list 'global.get %g-depth) %weight '(i32.sub) (list 'global.set %g-depth)))
+
+(define (%weigh! weight fn)
+  ;; A function's weight, now that its locals are all made.
+  (set-car! (cdr weight) (+ %frame-base (vector-ref fn 1))))
 
 (define (%gen-global-call s args fn)
   (%gen-call (%gen-bound-check s fn) args fn #f))
@@ -1395,8 +1435,12 @@
            (env (if (vector-ref fn 3)
                     (list '(local.get 0) '(ref.cast 3) '(struct.get 3 5) (list 'local.set (vector-ref fn 3)))
                     '()))
+           (outer %weight)
+           (weight (begin (set! %weight (list 'i32.const %frame-base)) %weight))
            (params (%gen-params fixed rest fn))
            (body (%gen (%lambda-body L) fn #t)))
+      (%weigh! weight fn)
+      (set! %weight outer)
       (%add-function index 1 (reverse (vector-ref fn 2)) (list poll check env params body))
       (set! %declared (cons index %declared))
       (cons index ordinal))))
@@ -1435,6 +1479,12 @@
 (%intrinsic '%own-codes 0 (lambda (a fn tail?) (list (list 'global.get %g-codes))))
 (%intrinsic '%own-stamp 0 (lambda (a fn tail?) (list (list 'global.get %g-stamp) '(ref.i31))))
 (%intrinsic '%own-docs 0 (lambda (a fn tail?) (%own-docs-code)))
+;; The stack's depth and its mark (docs/runtime.md, "Frames on the heap").
+(%intrinsic '%depth 0 (lambda (a fn tail?) (list (list 'global.get %g-depth) '(ref.i31))))
+(%intrinsic '%depth-mark 0 (lambda (a fn tail?) (list (list 'global.get %g-mark) '(ref.i31))))
+(%intrinsic '%stack-slack 0 (lambda (a fn tail?) (list (list 'i32.const %stack-slack) '(ref.i31))))
+(%intrinsic '%set-depth-mark! 1
+  (lambda (a fn tail?) (list (%fx (car a)) (list 'global.set %g-mark) %unspecified-code)))
 (%intrinsic '%procedure-codes 1
   (lambda (a fn tail?) (list (car a) '(ref.cast 2) '(struct.get 2 3))))
 (%intrinsic '%procedure-index 1
@@ -1749,13 +1799,16 @@
   ;; unwinding to this target arrives, the handler called with its value,
   ;; outside the try. An unwinding to another target goes on outward.
   (lambda (a fn tail?)
-    (let ((target (%new-local fn 'eqref)) (handler (%new-local fn 'eqref)) (p (%new-local fn 'eqref)))
+    (let ((target (%new-local fn 'eqref)) (handler (%new-local fn 'eqref)) (p (%new-local fn 'eqref))
+          (depth (%new-local fn 'i32)))
       (list (car a) (list 'local.set target) (caddr a) (list 'local.set handler)
+            (list 'global.get %g-depth) (list 'local.set depth)
             '(block eqref) '(block eqref)
             (list 'try_table 'eqref (list 'catch %tag-unwind 0))
             (%gen-call (cadr a) '() fn #f)
             '(end) '(br 1)
             '(end)
+            (list 'local.get depth) (list 'global.set %g-depth)
             (list 'local.tee p) '(ref.cast 4) '(struct.get 4 0) (list 'local.get target) '(ref.eq)
             '(if eqref)
             (%gen-call (list (list 'local.get handler))
@@ -1769,8 +1822,10 @@
   ;; thunk is left: when it returns, and when an exception leaves it, which
   ;; then goes on.
   (lambda (a fn tail?)
-    (let ((after (%new-local fn 'eqref)) (v (%new-local fn 'eqref)) (x (%new-local fn 'exnref)))
+    (let ((after (%new-local fn 'eqref)) (v (%new-local fn 'eqref)) (x (%new-local fn 'exnref))
+          (depth (%new-local fn 'i32)))
       (list (cadr a) (list 'local.set after)
+            (list 'global.get %g-depth) (list 'local.set depth)
             '(block eqref) '(block exnref)
             '(try_table eqref (catch_all_ref 0))
             (%gen-call (car a) '() fn #f)
@@ -1778,7 +1833,8 @@
             (list 'local.set v) (%gen-call (list (list 'local.get after)) '() fn #f) '(drop)
             (list 'local.get v) '(br 1)
             '(end)
-            (list 'local.set x) (%gen-call (list (list 'local.get after)) '() fn #f) '(drop)
+            (list 'local.set x) (list 'local.get depth) (list 'global.set %g-depth)
+            (%gen-call (list (list 'local.get after)) '() fn #f) '(drop)
             (list 'local.get x) '(throw_ref)
             '(end)))))
 
@@ -1878,6 +1934,11 @@
           '(i32.const 0) (list 'global.set %g-out)))
   (%add-function %f-overflow 15 '()
     (list (%call-runtime '%overflow '()) '(drop)))
+  ;; A call site found the depth past the mark: the mark goes up by the
+  ;; slack first, which %too-deep takes off again however its raise is left.
+  (%add-function %f-deep 15 '()
+    (list (list 'global.get %g-mark) (list 'i32.const %stack-slack) '(i32.add) (list 'global.set %g-mark)
+          (%call-runtime '%too-deep '()) '(drop)))
   ;; A procedure's entry found its fuel spent: fill it again, and ask the host
   ;; whether the machine was interrupted (24, interrupted). When it was, the
   ;; runtime's %interrupt runs here, where the computation stands.
@@ -1903,7 +1964,8 @@
                                             (list "rt" "memory" '(memory 1)))
                                       (map (lambda (k) (list "rt" (%shared-name "g" k) '(global eqref)))
                                            '(0 1 2 3 4 5))
-                                      (list (list "rt" "g6" '(global i32 #t)) (list "rt" "g7" '(global i32 #t)))
+                                      (map (lambda (k) (list "rt" (%shared-name "g" k) '(global i32 #t)))
+                                           '(6 7 8 9))
                                       (map (lambda (k) (list "rt" (%shared-name "tag" k) '(tag 16))) '(0 1 2))))
                 (cons 'func (map cadr functions))
                 (cons 'global (reverse %globals))
@@ -1922,7 +1984,7 @@
                               (if (eq? %mode 'runtime)
                                   (append (list (list "globals" 'table 0) (list "repl" 'func %repl-function)
                                                 (list "reset" 'func (+ %repl-function 1)))
-                                          (map (lambda (k) (list (%shared-name "g" k) 'global k)) '(0 1 2 3 4 5 6 7))
+                                          (map (lambda (k) (list (%shared-name "g" k) 'global k)) '(0 1 2 3 4 5 6 7 8 9))
                                           (map (lambda (k) (list (%shared-name "tag" k) 'tag k)) '(0 1 2)))
                                   '())))
                 (list 'elem (cons 'declare (reverse %declared)))
@@ -1935,6 +1997,7 @@
   (%reset!)
   (let* ((top (%make-lambda 'top #f))
          (fn (vector 'run 0 '() #f top))
+         (outer %weight)
          ;; Every form is expanded before any is resolved, so the program's
          ;; start knows which runtime names the program refers to.
          (cores (map (lambda (form) (%expand-guarded form %expand)) (%splice-begins forms)))
@@ -1944,6 +2007,10 @@
                             (let ((r (%expand-guarded core (lambda (c) (%resolve c '() top)))))
                               (if (eq? (car r) '%call) (%resolve r '() top) r))))
                         cores))
+         ;; The run function's weight, made after the forms are expanded: an
+         ;; expansion may compile and run code, which writes a module of its
+         ;; own and leaves another weight in %weight.
+         (weight (begin (set! %weight (list 'i32.const %frame-base)) %weight))
          (body (if (and (eq? %mode 'line) %repl-line?)
                    ;; The last form's value into the runtime's %line-value.
                    (let loop ((rs resolved) (out '()))
@@ -1957,21 +2024,26 @@
                            (else (loop (cdr rs) (cons (list (%gen (car rs) fn #f) '(drop)) out)))))
                    (map (lambda (r) (list (%gen r fn #f) '(drop))) resolved)))
          (payload (%new-local fn 'eqref))
+         (depth (%new-local fn 'i32))
          (report (%gen-global-call (%private-name '%report-error) (list (list (list 'local.get payload))) fn))
          ;; 0 when the forms finish; 1 after reporting a raise no handler
-         ;; took; exit's status.
-         (code (list '(block eqref) '(block eqref)
+         ;; took; exit's status. A raise or an exit puts the depth back.
+         (code (list (list 'global.get %g-depth) (list 'local.set depth)
+                     '(block eqref) '(block eqref)
                      (list 'try_table '() (list 'catch %tag-uncaught 0) (list 'catch %tag-exit 1))
                      body (list 'call %f-flush) '(i32.const 0) '(return)
                      '(end) '(unreachable) '(end)
-                     (list 'local.set payload) report '(drop)
+                     (list 'local.set payload) (list 'local.get depth) (list 'global.set %g-depth)
+                     report '(drop)
                      (list 'call %f-flush) '(i32.const 1) '(return)
                      '(end)
-                     (list 'local.set payload) (list 'call %f-flush)
+                     (list 'local.set payload) (list 'local.get depth) (list 'global.set %g-depth)
+                     (list 'call %f-flush)
                      (list 'local.get payload) '(ref.cast i31) '(i31.get_s)))
          (run (%alloc-function))
          (repl (and (eq? %mode 'runtime) (%alloc-function)))
          (reset (and repl (%alloc-function))))
+    (%weigh! weight fn)
     (%emit-support!)
     (if repl (%add-function repl 30 '((1 eqref)) (%repl-entry-code '%repl-line)))
     (if reset (%add-function reset 30 '((1 eqref)) (%repl-entry-code '%repl-reset)))
@@ -2000,6 +2072,7 @@
                              (if (eq? %mode 'runtime) (%place-cells) '())
                              code)))
     (set! %repl-function repl)
+    (set! %weight outer)
     (wasm-module-bytes (%module-sections run))))
 
 (define %repl-function #f)
@@ -2008,7 +2081,10 @@
   ;; The runtime's exports repl(address, length) and reset(address, length),
   ;; which follows it: the runtime's procedure name on the bytes staged at
   ;; address, answering what it answers, or 256 plus the status when it exits.
-  (list '(block eqref)
+  ;; Each is the outermost entry, so the stack is empty and the depth 0: a
+  ;; trap may have left it anything.
+  (list '(i32.const 0) (list 'global.set %g-depth)
+        '(block eqref)
         (list 'try_table '() (list 'catch %tag-exit 0))
         (%call-runtime name '(((local.get 0) (ref.i31)) ((local.get 1) (ref.i31))))
         '(ref.cast i31) '(i31.get_s)
