@@ -160,6 +160,10 @@ prepared for an image, and persistence waits.
 | 17 | The compiled runtime runs the prompt | E7 | Replaces `eval.rs` and the line-replay prompt |
 | 18 | Images of a collected heap | E8 | `save` and `restore` survive the move off linear memory |
 | 19 | Retire what E replaced | E9 | One Lisp, one compiler |
+| 20 | Close Track E | E10 | Compiled matches the reference, and the record is true |
+| 21 | The display API, settled and written down | F1 | Every later F step depends on its boundary |
+| 22 | Layers, pixels, images, sprites, tiles, off-screen displays | F2–F7 | One display type at a time, each with paces |
+| 23 | The demo, in Lisp, and live testing | F8 | The acceptance test: `public/demo.js` rewritten at the prompt |
 
 A1 and B1 start in parallel: neither touches the other's files, and A1 is the part
 with the most product risk. E3 and E4 can run side by side once E2 runs the
@@ -1482,6 +1486,233 @@ place until E6 gives the seed.
       The seed's own pace, which lived in `paces-lisp.mjs`, moved to
       `paces-cog-kernel.mjs`.
 
+### E10. What closes Track E
+
+Reviewed on 2026-12-11. Track E is done when the compiled runtime passes every
+suite check the reference evaluator passes, its limits are measured, the page
+refuses an engine it cannot run on in words, and the record says what is true.
+Live testing of the display API (Track F) waits on this.
+
+- [ ] **The compiled suites match the reference evaluator.** The reference
+      passes 531 of 535 checks; compiled, the suites pass 504 of the 517 they
+      run. The 18 fewer checks are hidden, not passed: a failure early in a
+      group ends the group, so `phase-9.3-derived-forms` runs 26 checks
+      compiled and 40 in the reference, and `test-groundwork` 12 and 16. The
+      real gap is about 31 checks, from these causes:
+      - [ ] `handler-case`, `handler-bind` and `ignore-errors` are unbound in
+            compiled `eval` (4 checks in `phase-7.7-conditions`), though
+            `lib/cl.lisp` defines them and the reference passes them. The
+            library's macros do not reach a compiled session's runtime `eval`.
+            Likely the first fix, and possibly the same cause as the next.
+      - [ ] `%global-macro?` is unbound and `=>` is evaluated as a variable
+            (`phase-9.3-derived-forms` AC-3: 2 checks, hiding 14).
+      - [ ] `current-load-path` is unbound, and the suite's temporary file is
+            written to `/tests/cog/unit-test.tmp`, a path that is not there
+            (`test-groundwork`: 2 checks, hiding 4).
+      - [ ] `procedure-documentation` is unbound compiled
+            (`phase-9.4-generalized-set`, 1 check); the reference has it.
+      - [ ] `documentation` and `documentation-category` are in neither
+            evaluator (4 checks in each: `lists-r7rs-srfi1`,
+            `lists-srfi1-more`, `parameterize`, `strings-prefix`). They need
+            cog-lisp's reference documentation as data (E2).
+      - [ ] The pace compares each suite's compiled total with the reference's,
+            not only its passes, so a hidden group fails the pace instead of
+            lowering the count. Floors rise to the reference's counts as each
+            cause is fixed.
+- [ ] **Stack depth,** E5's open item: measure how deep a compiled
+      procedure with real frames recurses in Node and Edge, and record it in
+      docs/runtime.md's "Stack depth", which still says E5 will. The overflow
+      itself is reported and the session kept (E7).
+- [ ] **The page probes before it boots,** E4's open item, unblocked since E7:
+      run `src/wasm/probe.js` before instantiating the runtime, and print
+      `missingLine`'s sentence in place of the console on an engine without
+      WasmGC, tail calls or `exnref`.
+- [ ] **E2's remaining paces:** reader round trips, every printed form, and
+      each example in cog-lisp's conditions spec.
+- [ ] **The record says what is true.**
+      - [ ] Stale text in this file: E3's first item still says the page boots
+            E3's prompt by default with `?kernel=rust` beside it; E7 says the
+            Rust kernel is rebuilt for ABI 17 and that two prompts keep the
+            line replay "until they are retired"; the open question on the step
+            budget says the budgets of `src/lisp/` stay. Two settled decisions
+            are stale too: "The compiled kernel becomes the only kernel" names
+            the Rust kernel as the program, and "The kernel passes absolute
+            paths" names a second normalizer in Rust.
+      - [ ] [DONE.md](DONE.md): "The Lisp port begins" and "Lisp, compiled to
+            WASM" describe the retired dialect and its compiler as current.
+            Mark them as history, and move Track E's finished items there,
+            leaving this file what is open.
+      - [ ] Say on purpose that `?kernel=cog` keeps its 5-second budget per
+            datum: it is the oracle, on the page's thread, and cannot be
+            interrupted any other way. The compiled REPL has no budget, as
+            settled.
+- **Moved out of E, to after it:** the compiler's speed (known calls; inlined
+  fixnum arithmetic and `car`/`cdr` behind their guards); character classes
+  past Latin-1, Greek and Cyrillic. Both are correct today and only slower or
+  narrower than they could be.
+- **Not runnable here:** `public/probe.html` in Tauri on Linux (WebKitGTK) and
+  macOS (E4) belongs in [TODO-TAURI.md](TODO-TAURI.md), with the minimum
+  versions it finds.
+- **To decide:** whether `format` and the rest of cog-lisp's portable library
+  (`core.lisp`, `format.lisp`, `pretty.lisp`, `json.lisp`, and the portable
+  suites not yet vendored, about seven) close E or open the next phase (see
+  "Open questions"). They are new surface rather than a gap in what E built;
+  `core.lisp` would also move the reference evaluator's derived forms out of
+  JavaScript (E2).
+
+---
+
+## Track F — The display from Lisp
+
+The display system (`src/display/`, [docs/display.md](docs/display.md)) has
+eight layers of six modes: solid color, CP437 text, a page-sized RGBA pixel
+buffer, a tile map over a tile set, and sprites. A Lisp program reaches none of
+it yet: the console prints at its caret through `write_cells`, and that is all.
+Track F gives a program the rest, so a person can plot pixels, move sprites,
+load images, set tile maps, build tile sets and make off-screen displays from
+the prompt, and test the machine live. It starts when Track E closes (E10).
+
+cog-lisp has a console and a TUI library in its specs (`specs/29-console.md`,
+`specs/32-tui.md`) but no pixel graphics, so there is no API to copy. Mini
+Micro's display, which the layer model already follows in spirit, is the guide
+for what a program can do; cog-lisp's conventions are the guide for how it is
+spelled: a library loaded with `(require 'display)`, `!` on what mutates, `?`
+on predicates, errors in cog-lisp's words as conditions a program can guard.
+
+### F1. The boundary, settled and written down
+
+The machine runs in a worker and the display lives on the page's thread, so
+every display call crosses the same boundary the console does. That boundary is
+the design, and it is settled in [docs/display.md](docs/display.md) and
+[docs/os.md](docs/os.md) before code depends on it, as E4 settled the runtime.
+
+- [ ] **How calls cross.** A drawing call answers nothing a program needs, so
+      it should not cost a round trip through `Atomics.wait`: draws are
+      staged into a command buffer in the runtime's linear memory and posted
+      without waiting, as console output is, and flushed when the buffer
+      fills, when the program waits for a frame, and before any call that
+      answers. A query (a pixel's color, an image's size, the page's size,
+      whether two sprites overlap) flushes and blocks. Settle whether this is
+      one new numbered call carrying the buffer (ABI 18, `display`), or a
+      device, `/dev/display`, written as `/dev/net` and `/dev/db` are; the
+      lean is the numbered call, since the console's own path is numbered and
+      a device's bytes would need a format of their own anyway.
+- [ ] **What a program holds.** A display, an image, a sprite and a tile set
+      live on the page; a program holds a handle to each, a Lisp value that
+      prints as `#<sprite 12>` and answers its own predicate. Settle when the
+      page's object is freed: explicitly (`free!`), when the session starts
+      over, or when the handle is collected (WasmGC gives no finalizer; the
+      worker's host could register the handle with a `FinalizationRegistry`).
+- [ ] **What an image of the session does with them.** A handle cannot travel
+      in a saved image as it is (E8 refuses what it cannot write). Settle
+      whether `save` refuses a session that holds one, writes the page's
+      state (pixels, tile cells, sprite fields) into the image, or carries how
+      each was made (an image's file path) and remakes it on `restore`.
+- [ ] **The console's own layer.** The console is the text display on layer 3,
+      over a solid color on layer 7. Settle what a program may do there: the
+      lean is that layer 3 stays the console's, a program takes the other
+      layers, and `(console-display)` answers the console's handle for reading
+      its size and colors but not for replacing it. Layer order puts a program's
+      layer 0 to 2 in front of the console.
+- [ ] **Colors as Lisp values.** The settled decision is `{ r, g, b, a }`
+      objects, never hex strings. In Lisp that is a color value made by
+      `(color r g b [a])`, read back with `color-red` and the rest, printed as
+      `#<color 255 0 0 255>`, with the CGA palette as named constants
+      (`color:black` to `color:white`). Settle the spelling with cog-lisp's
+      namespaces (`specs/27-namespaces.md`).
+- [ ] **Time and the frame.** A program that animates needs the frame, not a
+      busy loop: `(wait-frame)` blocks the worker until the page's next frame
+      and flushes what was drawn, and `(get-internal-real-time)` with
+      `internal-time-units-per-second` gives the clock, as Common Lisp does.
+      Ctrl+C still breaks into an animation loop (E7).
+- [ ] **The page's size.** Every display is page-sized and re-lays itself out on
+      a resize (docs/display.md, "Resizing"). A program reads the size
+      (`(display-size)`, in CSS pixels, and the text grid in cells) and can
+      notice a change.
+- [ ] **Input past a line.** Moving a sprite by hand needs keys as they are
+      pressed, which `read_line` does not give; mouse and gamepad are out of
+      scope. Settle whether a key-state call (`(key-pressed? 'left)`) and a
+      queue of key events are part of F or a track of their own.
+- [ ] **Both evaluators.** The reference evaluator gets the same builtins over
+      the same calls, so it stays the oracle compiled code is compared with,
+      and the paces drive both with the display system's recording stubs
+      (`tools/paces-fixtures.mjs`), headless, as the layer paces do.
+
+### F2. Layers
+
+- [ ] `(display n)` answers the handle in slot `n`, `(display-mode n)` its
+      mode, and `(set-display-mode! n 'pixel)` swaps in that slot's display of
+      the mode, as `manager.setMode` does; the old handle is detached, as
+      docs/display.md says, and using it is an error that says so.
+- [ ] A display's `alpha`, read and set, with the layer's range errors.
+- [ ] A solid-color layer's color.
+- [ ] A text layer other than the console's: `print`, cells and their colors,
+      and `inverse`, at a program's own layer.
+
+### F3. Pixels
+
+- [ ] `set-pixel!` and `pixel`, `draw-line`, `draw-rect`, `fill-rect`,
+      `draw-poly`, `fill-poly`, `draw-ellipse`, `fill-ellipse`, `clear!` and
+      the scrolls, over `PixelDisplay`'s primitives, with a pen color and
+      per-call colors. Clipping and alpha blending are the layer's own.
+- [ ] A loop that plots many points in one frame costs one post, not one per
+      point (F1's command buffer); a pace counts the posts.
+
+### F4. Images
+
+- [ ] **Loading.** `(load-image "/home/ship.png")` reads the file through the
+      machine's tree, so `/home`, `/mnt/<name>` and `/mnt/host` all work, and
+      the page decodes it (`createImageBitmap`, which a worker also has). PNG
+      first. Node paces decode with the PNG reader the glyph paces already use
+      (`tools/glyph-sheet.mjs`). A file that is not an image is an error that
+      names it.
+- [ ] **Making and reading.** An image of a size, filled or blank; its width
+      and height; a pixel's color; and an image cut from a pixel display or
+      another image (`image-region`), which is how a sprite sheet is split.
+- [ ] **Drawing.** `draw-image` onto a pixel display, with the source and
+      destination rectangles `drawImage` takes.
+- [ ] **Saving.** Writing an image back to a PNG file, so what a program drew
+      can leave the machine.
+
+### F5. Sprites
+
+- [ ] `(make-sprite image)` and its fields: `x`, `y` (the centre), `scale`,
+      `rotation` in degrees clockwise, `tint`, `visible`, `image`; adding a
+      sprite to a sprite display and removing it; `sort-by-y`.
+- [ ] `sprite-overlap?` and a sprite's bounds, as the layer computes them.
+- [ ] Moving many sprites a frame is one post (F1); a pace moves a hundred
+      and counts.
+
+### F6. Tile sets and tile maps
+
+- [ ] A tile set is an image and a tile size; a tile display takes one, with
+      its cell size, and `set-tile!`, `tile`, `clear!`, the odd-row and
+      odd-column offsets, `overlap`, and the scrolls.
+- [ ] **Building a tile set** from parts: draw or paste images into an
+      off-screen pixel display (F7) and take its image as the set, so a
+      program composes a set from separate files.
+- [ ] Setting a whole map from a list or a vector of rows in one call.
+
+### F7. Off-screen displays
+
+- [ ] `(make-display 'pixel)` (and each other mode) makes a display in no slot,
+      drawn to like any other, as `manager.create` does; `(install-display!
+      d n)` puts it in slot `n`, as `display.install` does.
+- [ ] An off-screen display is an image source: a sprite, a tile set and
+      `draw-image` take one, so a program renders once and reuses the result.
+
+### F8. The demo in Lisp, and live testing
+
+- [ ] `public/demo.js`'s scenes, rewritten as Lisp a person can load at the
+      prompt (each mode alone, then all together), are the acceptance test:
+      they run in the compiled REPL and in the reference evaluator, and a
+      pace runs them headless.
+- [ ] A live session in headless Edge, as E8's was checked: load an image,
+      plot, move sprites over a tile map across frames, resize the page, and
+      break in with Ctrl+C.
+- [ ] Documented: docs/display.md gains "From Lisp", docs/os.md the new call,
+      and the library's procedures carry documentation strings.
+
 ---
 
 ## Open questions
@@ -1540,6 +1771,13 @@ stays cog-lisp's; Common Lisp settles how the environment behaves.
   `define` or `set!` of one is an error. cog-lisp had them as plain symbols,
   unbound when evaluated. They are still symbols: there is no keyword
   package, so `(symbol? :a)` is true and `(eq? :a ':a)` too.
+
+- **Do `format` and cog-lisp's other portable libraries close Track E?**
+  Open (E10). `format` is in neither evaluator; `core.lisp`, `format.lisp`,
+  `pretty.lisp` and `json.lisp` are not vendored, nor about seven portable
+  suites. They are new surface, not a gap between the compiled runtime and the
+  reference, so they could open the next phase instead. The display API (Track
+  F) needs none of them.
 
 ## Out of scope for now
 
