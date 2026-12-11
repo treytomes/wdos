@@ -564,17 +564,31 @@ staged it, so it is never part of an image.
 
 ## Images
 
-The heap is no longer linear memory, so an image (E8) is a serialization, not a
-copy. It holds:
+The heap is the engine's, not linear memory, so an image (E8) is a
+serialization, not a copy. `(save path)` writes the session to a file and
+says how many bytes, `saved /home/s.img: 31396 bytes`. `(restore path)` puts
+the session back from one, in place of the session it is typed into:
+`session started over`, then `restored /home/s.img: 31396 bytes`. Both are
+the runtime's procedures and need the compiler in the session, as the
+prompt's is. An image is, in order:
 
-- a header with the type group's hash and the ABI version;
-- every value reachable from the global table, written as a graph that keeps
-  shared structure and cycles;
-- the bytes of every module that a reachable procedure's code lives in, in the
-  order the modules were linked. A procedure is written as its module, its
-  function index and its environment.
+- `WDL1`, then a version, the type group's hash and the stamps of the
+  runtime and the compiler it was saved with. An image whose hash or stamps
+  differ is refused, so is one of another layout, such as the Rust prompt's
+  `WDI1`;
+- the bytes of every module `eval` and `load` linked into the session, in the
+  order they were linked;
+- every public cell that holds a value, by name, and its value;
+- the compiler's macros and libraries, the current directory and the count
+  `gensym` is at.
 
-A procedure can be written that way because each module keeps its codes:
+Numbers are written seven bits a byte, lowest first, and signed ones zigzag.
+
+### A procedure
+
+A procedure is written as its module, its index in that module's codes, its
+arity and name, and, for a closure, what it captured. It can be, because each
+module keeps its codes:
 global 9, an array of every procedure's function in the order the compiler
 made them, and global 10, its stamp, a hash of those procedures' arities and
 names. A procedure holds its module's codes and its index there, beside the
@@ -583,15 +597,52 @@ prologue, with its codes and stamp (`%module-linked`), and the runtime keeps
 that list, newest first, with each module's bytes as `eval` and `load` linked
 them. The runtime is first; it says so as its last form. The compiler, which
 the host links at boot, is second. Neither has bytes kept: every session has
-both, and an image names them by their stamps.
+both, and an image names them as modules 0 and 1, by their stamps. A
+procedure of a module whose bytes were not kept cannot be saved.
 
-Restoring an image links the modules again in that order and rebuilds the
-graph. `%module-linked` answers whether to run the module: during a restore
-it answers `#f`, and the module returns after its prologue, so it is linked
-again with nothing in it run. An image whose hash or ABI version differs is refused, as is one that
-is cut short, padded, or not an image at all, as images are refused now.
-Scripts and the files a session wrote travel as they do now (ABI 9's
-`image_files`).
+### The graph
+
+Values are written as a graph, so shared structure and cycles come back as
+they were. Every object that may be shared (a pair, string, vector, gensym,
+procedure, box, hash table, multiple values, condition or port) is numbered
+the first time it is written, and written again as that number. WebAssembly
+gives no address to number by, so the host does it: the `identity` import
+(`src/wasm/identity.js`) keeps a `Map` from each object to the order it was
+first seen in, as an address-based `eq` table would, and forgets it when the
+image is done. Every module imports it, beside `syscall`, so every module's
+function indices start at the same place.
+
+- A run of pairs, each the last one's cdr, is written as one list: the reader
+  makes them all, then their cars, so a list a million long is no deeper
+  than one.
+- A vector, a box, a hash table, multiple values and a closure's environment
+  are made before what they hold, so what they hold may hold them.
+- A condition and a port are made after what they hold. One that holds itself
+  cannot be saved, and `save` says so.
+- Fixnums, characters, floats (their eight bytes), bignums and ratios (their
+  digits) and interned symbols are written by value. A restart, and a
+  module's codes, cannot be saved.
+- What the runtime and the compiler made before any line ran is written by
+  name, not by value: the runtime notes it at boot, as each private cell's
+  value then. Every session has its own, and a value restored must be the
+  session's, so a saved `eq?` is still `eq?` to the session's, which
+  `make-hash-table` asks for, and a saved console port is the console.
+- A parameter is a closure the runtime's `make-parameter` made, so an image
+  carries whether one was, and a restore makes it a parameter again.
+
+### Restoring
+
+Restoring an image checks its header, then links the modules again in their
+order. `%module-linked` answers whether to run a module: during a restore it
+answers `#f`, and the module returns after its prologue, so it is linked
+again with nothing in it run. Then every value is read. Only then does the
+session start over: every public variable it defined is unbound, and a name
+the runtime defines has the runtime's value again. Then the image's values
+are put back. So an image cut short, padded, or not an image at all is
+refused with the session as it was.
+
+The files a session wrote travel as the Rust prompt's did (ABI 9's
+`image_files`): not yet.
 
 ## Where the runtime's code comes from
 

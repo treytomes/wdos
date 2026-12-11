@@ -41,6 +41,7 @@
  * level back, and the session goes on.
  */
 
+import { createIdentity } from './identity.js';
 import { mathCall } from './math.js';
 import { READ_LINE, SYSCALL } from '../os/abi.js';
 
@@ -117,6 +118,9 @@ function run(start) {
     return end < 0 || end + 1 > PATH_ROOM ? null : all.slice(0, end + 1);
   };
 
+  // The host's identity, for the runtime's image writer (identity.js).
+  const identity = createIdentity();
+
   const syscall = (
     /** @type {number} */ number,
     /** @type {number} */ a,
@@ -190,7 +194,7 @@ function run(start) {
    */
   const link = (line) => {
     const instance = new WebAssembly.Instance(new WebAssembly.Module(line), {
-      env: { syscall },
+      env: { syscall, identity },
       rt: /** @type {WebAssembly.Exports} */ (exports),
     });
     return /** @type {() => number} */ (instance.exports.run)();
@@ -222,7 +226,7 @@ function run(start) {
     return false;
   };
 
-  const runtime = new WebAssembly.Instance(new WebAssembly.Module(start.runtime), { env: { syscall } });
+  const runtime = new WebAssembly.Instance(new WebAssembly.Module(start.runtime), { env: { syscall, identity } });
   exports = runtime.exports;
   memory = /** @type {WebAssembly.Memory} */ (exports.memory);
   // The runtime starts, then the compiler joins the session.

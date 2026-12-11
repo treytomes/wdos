@@ -60,7 +60,8 @@
          (func (params i32 i32) (results i32))                        ; 30 the runtime's repl entry
          (struct i32 (ref 0))                                         ; 31 bignum: sign, 15-bit limbs
          (struct eqref eqref)                                         ; 32 ratio: numerator denominator
-         (array (ref 1)))))                                           ; 33 a module's codes, its procedures' functions
+         (array (ref 1))                                              ; 33 a module's codes, its procedures' functions
+         (func (params eqref) (results i32)))))                       ; 34 identity
 
 ;; The fixed globals, in index order.
 (define %g-false 0)
@@ -80,19 +81,22 @@
 ;; Ctrl+C is answered at once.
 (define %fuel 100000)
 
-;; The support functions the compiler writes into every module. Function 0
-;; is the imported syscall.
+;; The support functions the compiler writes into every module. Functions 0
+;; and 1 are imported: the machine's syscall, and the host's identity, which
+;; numbers objects as it first sees them, for an image to find what it has
+;; written already (docs/runtime.md, "Images").
 (define %f-syscall 0)
-(define %f-rest-list 1)
-(define %f-apply 2)
-(define %f-not-applicable 3)
-(define %f-unbound 4)
-(define %f-put-byte 5)
-(define %f-flush 6)
-(define %f-overflow 7)
-(define %f-arity 8)
-(define %f-poll 9)
-(define %first-lambda-function 10)
+(define %f-identity 1)
+(define %f-rest-list 2)
+(define %f-apply 3)
+(define %f-not-applicable 4)
+(define %f-unbound 5)
+(define %f-put-byte 6)
+(define %f-flush 7)
+(define %f-overflow 8)
+(define %f-arity 9)
+(define %f-poll 10)
+(define %first-lambda-function 11)
 
 ;; The exception tags, each carrying one eqref: 0 a raise no handler took, on
 ;; its way to the top level; 1 an unwinding to a guard or a restart-case, as
@@ -1357,6 +1361,27 @@
 (%intrinsic '%codes-length 1
   (lambda (a fn tail?) (list (car a) '(ref.cast 33) '(array.len) '(ref.i31))))
 (%intrinsic '%codes? 1 (lambda (a fn tail?) (%bool (list (car a) '(ref.test 33)))))
+;; The host's number for an object: the order it was first seen in, or -1
+;; when this is the first time; null forgets every number.
+(%intrinsic '%identity 1 (lambda (a fn tail?) (list (car a) (list 'call %f-identity) '(ref.i31))))
+;; A variable both captured and assigned, as a closure's environment holds it.
+(%type-test '%box? 5)
+(%type-test '%cell? 6)
+(%intrinsic '%make-box 1 (lambda (a fn tail?) (list (car a) '(struct.new 5))))
+(%intrinsic '%box-value 1 (lambda (a fn tail?) (list (car a) '(ref.cast 5) '(struct.get 5 0))))
+(%intrinsic '%box-set! 2
+  (lambda (a fn tail?) (list (car a) '(ref.cast 5) (cadr a) '(struct.set 5 0) %unspecified-code)))
+;; A hash of the type group, which an image is refused without.
+(%intrinsic '%types-hash 0 (lambda (a fn tail?) (list (list 'i32.const (%tree-hash %runtime-types 7)) '(ref.i31))))
+(define (%tree-hash x h)
+  (cond ((pair? x) (%tree-hash (cdr x) (%tree-hash (car x) (%hash-step h 40))))
+        ((null? x) (%hash-step h 41))
+        ((symbol? x)
+         (let loop ((cs (string->list (symbol->string x))) (h (%hash-step h 42)))
+           (if (null? cs) h (loop (cdr cs) (%hash-step h (char->integer (car cs)))))))
+        ((exact-integer? x) (%hash-step h (modulo x 536870909)))
+        ((eq? x #t) (%hash-step h 43))
+        (else (%hash-step h 44))))
 (define (%procedure-head a)
   ;; (codes index arity name): the code, arity, name, codes and index of a
   ;; procedure, as struct.new takes them.
@@ -1784,12 +1809,13 @@
 (define (%module-sections run-index)
   (let ((table (make-vector %next-function #f)))
     (for-each (lambda (f) (vector-set! table (car f) f)) %functions)
-    (let ((functions (cdr (vector->list table))))   ; function 0 is the import
+    (let ((functions (cddr (vector->list table))))   ; functions 0 and 1 are the imports
       (for-each (lambda (f) (if (not f) (error "compile: a function was never written"))) functions)
       (if (eq? %mode 'line)
           ;; A line takes the runtime's table, memory, fixed globals and tags.
           (list (cons 'type %runtime-types)
                 (cons 'import (append (list (list "env" "syscall" (list 'func 17))
+                                            (list "env" "identity" (list 'func 34))
                                             (list "rt" "globals" '(table eqref 0))
                                             (list "rt" "memory" '(memory 1)))
                                       (map (lambda (k) (list "rt" (%shared-name "g" k) '(global eqref)))
@@ -1802,7 +1828,7 @@
                 (list 'elem (cons 'declare (reverse %declared)))
                 (cons 'code (map (lambda (f) (list (caddr f) (cadddr f))) functions)))
           (list (cons 'type %runtime-types)
-                (list 'import (list "env" "syscall" (list 'func 17)))
+                (list 'import (list "env" "syscall" (list 'func 17)) (list "env" "identity" (list 'func 34)))
                 (cons 'func (map cadr functions))
                 (list 'table '(eqref 0))
                 (list 'memory '(1))

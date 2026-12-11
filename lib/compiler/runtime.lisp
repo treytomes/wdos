@@ -1758,16 +1758,22 @@
 (define %made-symbols '())
 
 (define (string->symbol s)
-  (let* ((s (%string "string->symbol" s)) (table (%symbol-table)) (n (%vector-length table)))
+  (let ((s (%string "string->symbol" s)))
+    (or (%find-symbol s)
+        (let ((sym (%make-symbol (%make-literal-string (%substring s 0 (%string-length s))))))
+          (set! %made-symbols (%cons sym %made-symbols))
+          sym))))
+
+(define (%find-symbol s)
+  ;; The symbol interned as s, or #f.
+  (let* ((table (%symbol-table)) (n (%vector-length table)))
     (let loop ((i 0))
       (cond ((%fx< i n)
              (if (%string-same? s (%symbol->string (%vector-ref table i))) (%vector-ref table i) (loop (%fx+ i 1))))
             (else
              (let made ((l %made-symbols))
                (cond ((%pair? l) (if (%string-same? s (%symbol->string (%car l))) (%car l) (made (%cdr l))))
-                     (else (let ((sym (%make-symbol (%make-literal-string (%substring s 0 (%string-length s))))))
-                             (set! %made-symbols (%cons sym %made-symbols))
-                             sym)))))))))
+                     (else #f))))))))
 
 (define (%string-map who f s)
   (let* ((s (%string who s)) (n (%string-length s)) (out (%make-string n #\space)))
@@ -2989,15 +2995,16 @@
   ;; whose message names none.
   (%memory-utf8 %read-at (%read-raw who name)))
 
-(define (%read-raw who name)
-  ;; The bytes of the file name names, at %read-at; answers their count.
-  (let* ((path (%machine-path name)) (fd (%open-file path)))
+(define (%read-raw who name . at)
+  ;; The bytes of the file name names, at %read-at unless at says; answers
+  ;; their count.
+  (let* ((path (%machine-path name)) (fd (%open-file path)) (base (if (%pair? at) (%car at) %read-at)))
     (if (%fx< fd 0) (%file-failed who (if who fd -2) name))
     ;; The bytes go one after another from %read-at, the memory grown for
     ;; them, and are decoded once they are all there, so no character is cut
     ;; between two reads.
     (let loop ((total 0))
-      (let ((at (%fx+ %read-at total)))
+      (let ((at (%fx+ base total)))
         (%memory-room (%fx+ at %read-room))
         (let ((count (%syscall 10 fd at %read-room 0)))
           (cond ((%fx< count 0)
@@ -3399,7 +3406,8 @@
   ;; /etc/init.lisp. Answers 1 when a datum is left open, and 0 after
   ;; printing the prompt.
   (if (%fx< length 0)
-      (begin (display "cog-lisp 0.1.0") (newline)
+      (begin (%note-boot-objects!)
+             (display "cog-lisp 0.1.0") (newline)
              (if (%fx< length -1) (%repl-boot (%memory-utf8 address (%fx- -1 length)))))
       (begin
         (set! %repl-buffer (string-append %repl-buffer (%memory-string address length) (string #\newline)))
@@ -3667,6 +3675,517 @@
          (%store-byte (%fx+ at 2) (%fx+ 128 (%fx-remainder (%fx-quotient code 64) 64)))
          (%store-byte (%fx+ at 3) (%fx+ 128 (%fx-remainder code 64)))
          (%fx+ at 4))))
+
+;;; ----------------------------------------------------------------- images
+;;;
+;;; save writes the session to a file, and restore puts a session back from
+;;; one (docs/runtime.md, "Images"). The heap is the engine's, so an image is
+;;; not a copy of memory but a serialization: the modules the session linked,
+;;; in order, and every value its cells hold, written as a graph that keeps
+;;; shared structure and cycles. A procedure is its module, its place in that
+;;; module's codes, and what it captured.
+;;;
+;;; What the runtime and the compiler made before any line ran is written by
+;;; name, not by value: every session has its own, and a restored value must
+;;; be the session's, so that (eq? p eq?) still holds for a saved eq?.
+
+(define %image-at 1048576)   ; where an image is written and read: clear of the staging areas
+(define %image-end 0)        ; the writer's next byte
+(define %image-room 0)       ; how much of the memory the writer knows it has
+(define %image-boot '())     ; (private cell name . its value) for what boot made
+(define %image-boot-names #f); the writer's: each boot object's name, by its number
+(define %image-module-numbers '()) ; the writer's: (codes . the module's number)
+(define %image-open '())     ; the writer's: what is being written that cannot be made first
+(define %image-objects #f)   ; the reader's: each object, by its number
+(define %image-count 0)      ; the reader's: how many it has numbered
+(define %image-pos 0)        ; the reader's next byte
+(define %image-limit 0)      ; and its end
+(define %image-codes #f)     ; the reader's: each module's codes, by its number
+
+;; Kinds, as the image writes them.
+(define %img-null 0)
+(define %img-false 1)
+(define %img-true 2)
+(define %img-nil 3)
+(define %img-unspecified 4)
+(define %img-eof 5)
+(define %img-unbound 6)
+(define %img-fixnum 7)
+(define %img-ref 8)
+(define %img-boot 9)
+(define %img-char 10)
+(define %img-float 11)
+(define %img-exact 12)       ; a bignum or a ratio, as its digits
+(define %img-symbol 13)
+(define %img-gensym 14)
+(define %img-string 15)
+(define %img-vector 16)
+(define %img-list 17)
+(define %img-procedure 18)
+(define %img-closure 19)
+(define %img-box 20)
+(define %img-table 21)
+(define %img-values 22)
+(define %img-condition 23)
+(define %img-port 24)
+(define %img-cell 25)
+
+(define (%private-cell-name? name)
+  ;; Whether a cell's name is one of the runtime's or the compiler's own.
+  (if (%fx< 9 (%string-length name)) (%string-same? (%substring name 0 9) "%runtime.") #f))
+
+(define (%numbered? x)
+  ;; Whether an image numbers x, as an object that may be shared.
+  (if (%pair? x) #t
+      (if (%string? x) #t
+          (if (%vector? x) #t
+              (if (%procedure? x) #t
+                  (if (%box? x) #t
+                      (if (%table? x) #t
+                          (if (%values? x) #t
+                              (if (%condition? x) #t
+                                  (if (%port? x) #t
+                                      (if (%symbol? x) (%gensym? x) #f)))))))))))
+
+(define (%gensym? s)
+  ;; Whether the symbol s is not the one its name is interned as.
+  (not (%eq? (%find-symbol (%symbol->string s)) s)))
+
+(define (%note-boot-objects!)
+  ;; What the runtime and the compiler made, now that they are both linked
+  ;; and before any line runs: an image writes these by their cells' names.
+  (if (not %cells) (%index-cells!))
+  (set! %image-boot
+        (fold (lambda (entry acc)
+                (let ((name (%car entry)) (value (%cell-value (%cdr entry))))
+                  (if (if (%private-cell-name? name) (%numbered? value) #f) (%cons (%cons name value) acc) acc)))
+              '() (hash-table->alist %cells))))
+
+;;; The writer
+
+(define (%image-byte b)
+  (if (not (%fx< %image-end %image-room))
+      (begin (%memory-room (%fx+ %image-end 65536))
+             (set! %image-room (%fx* (%memory-pages) 65536))))
+  (%store-byte %image-end b)
+  (set! %image-end (%fx+ %image-end 1)))
+
+(define (%image-uint n)
+  ;; A non-negative integer, seven bits a byte, lowest first.
+  (if (< n 128)
+      (%image-byte n)
+      (begin (%image-byte (+ 128 (remainder n 128))) (%image-uint (quotient n 128)))))
+
+(define (%image-int n) (%image-uint (if (< n 0) (- (* -2 n) 1) (* 2 n))))
+
+(define (%image-text s)
+  (let ((n (%string-length s)))
+    (%image-uint n)
+    (let loop ((i 0))
+      (if (%fx< i n) (begin (%image-uint (%char->integer (%string-ref s i))) (loop (%fx+ i 1)))))))
+
+(define (%image-bytes s)
+  ;; A byte string's bytes, as they are.
+  (let ((n (%string-length s)))
+    (%image-uint n)
+    (let loop ((i 0))
+      (if (%fx< i n) (begin (%image-byte (%char->integer (%string-ref s i))) (loop (%fx+ i 1)))))))
+
+(define (%image-refuse what)
+  (%fail (string-append "save: " what " cannot be saved")))
+
+(define (%image-value x)
+  (cond ((%null? x) (%image-uint %img-null))
+        ((%fixnum? x) (%image-uint %img-fixnum) (%image-int x))
+        ((%eq? x #f) (%image-uint %img-false))
+        ((%eq? x #t) (%image-uint %img-true))
+        ((%eq? x '()) (%image-uint %img-nil))
+        ((%eq? x (if #f #f)) (%image-uint %img-unspecified))
+        ((%eq? x (%eof)) (%image-uint %img-eof))
+        ((%eq? x (%unbound)) (%image-uint %img-unbound))
+        ((%char? x) (%image-uint %img-char) (%image-uint (%char->integer x)))
+        ((%float? x)
+         (%image-uint %img-float)
+         (%memory-room (%fx+ %image-end 8))
+         (%store-f64 %image-end x)
+         (set! %image-end (%fx+ %image-end 8)))
+        ((if (%bignum? x) #t (%ratio? x)) (%image-uint %img-exact) (%image-text (number->string x)))
+        ((if (%symbol? x) (not (%gensym? x)) #f)
+         (%image-uint %img-symbol) (%image-text (%symbol->string x)))
+        ((%cell? x) (%image-uint %img-cell) (%image-text (%symbol->string (%cell-name x))))
+        ((%restart? x) (%image-refuse "a restart"))
+        ((%codes? x) (%image-refuse "a module's codes"))
+        ((%numbered? x)
+         (let ((id (%identity x)))
+           (cond ((%eq? id -1) (%image-object x))
+                 ((%fx< id (%vector-length %image-boot-names))
+                  (%image-uint %img-boot) (%image-text (%vector-ref %image-boot-names id)))
+                 ((memq x %image-open)
+                  (%image-refuse (string-append "a cycle through " (%show x))))
+                 (else (%image-uint %img-ref) (%image-uint (%fx- id (%vector-length %image-boot-names)))))))
+        (else (%image-refuse (%show x)))))
+
+(define (%image-object x)
+  ;; x, the first time the image meets it: numbered next, as the reader
+  ;; numbers it.
+  (cond ((%pair? x) (%image-list x))
+        ((%string? x)
+         (%image-uint %img-string) (%image-uint (if (%literal-string? x) 1 0)) (%image-text x))
+        ((%symbol? x) (%image-uint %img-gensym) (%image-text (%symbol->string x)))
+        ((%vector? x)
+         (let ((n (%vector-length x)))
+           (%image-uint %img-vector) (%image-uint (if (%literal-vector? x) 1 0)) (%image-uint n)
+           (let loop ((i 0)) (if (%fx< i n) (begin (%image-value (%vector-ref x i)) (loop (%fx+ i 1)))))))
+        ((%procedure? x) (%image-procedure x))
+        ((%box? x) (%image-uint %img-box) (%image-value (%box-value x)))
+        ((%table? x)
+         ;; Made before its data, which may hold it.
+         (let* ((data (%table-data x)) (n (%vector-length data)))
+           (%image-uint %img-table) (%image-value (%table-equality x)) (%image-uint n)
+           (let loop ((i 0)) (if (%fx< i n) (begin (%image-value (%vector-ref data i)) (loop (%fx+ i 1)))))))
+        ((%values? x)
+         (let* ((items (%values-items x)) (n (%vector-length items)))
+           (%image-uint %img-values) (%image-uint n)
+           (let loop ((i 0)) (if (%fx< i n) (begin (%image-value (%vector-ref items i)) (loop (%fx+ i 1)))))))
+        ((%condition? x)
+         (%image-made-after x
+           (lambda ()
+             (%image-uint %img-condition)
+             (%image-value (%condition-kind x)) (%image-value (%condition-message x))
+             (%image-value (%condition-irritants x)))))
+        ((%port? x)
+         (%image-made-after x
+           (lambda () (%image-uint %img-port) (%image-uint (%port-kind x)) (%image-value (%port-data x)))))))
+
+(define (%image-made-after x write)
+  ;; x, which the reader makes only after what it holds: nothing it holds
+  ;; may hold it.
+  (set! %image-open (%cons x %image-open))
+  (write)
+  (set! %image-open (%cdr %image-open)))
+
+(define (%image-list x)
+  ;; A run of pairs, each the cdr of the last and seen for the first time,
+  ;; numbered in turn; then their cars; then what the last one's cdr is.
+  (let loop ((p (%cdr x)) (n 1))
+    (if (if (%pair? p) (%eq? (%identity p) -1) #f)
+        (loop (%cdr p) (%fx+ n 1))
+        (begin
+          (%image-uint %img-list) (%image-uint n)
+          (let cars ((q x) (k 0))
+            (if (%fx< k n) (begin (%image-value (%car q)) (cars (%cdr q) (%fx+ k 1)))))
+          (%image-value p)))))
+
+(define (%image-procedure p)
+  (let* ((codes (%procedure-codes p))
+         (entry (if (%null? codes) #f (assq codes %image-module-numbers)))
+         (module (if entry (%cdr entry) #f)))
+    (if (not module) (%image-refuse (string-append (%show p) ", from a module the session did not keep,")))
+    (%image-uint (if (%closure? p) %img-closure %img-procedure))
+    (%image-uint module)
+    (%image-uint (%procedure-index p))
+    (%image-uint (%procedure-arity p))
+    (%image-value (%procedure-name p))
+    (if (%closure? p)
+        (let* ((env (%closure-environment p)) (n (%vector-length env)))
+          (%image-uint (if (memq p %parameters) 1 0))
+          (%image-uint n)
+          (let loop ((i 0)) (if (%fx< i n) (begin (%image-value (%vector-ref env i)) (loop (%fx+ i 1)))))))))
+
+;;; The reader
+
+(define (%image-bad why) (%fail (string-append "restore: not an image of this session's Lisp: " why)))
+
+(define (%image-read-byte)
+  (if (not (%fx< %image-pos %image-limit)) (%image-bad "it is cut short"))
+  (let ((b (%load-byte %image-pos)))
+    (set! %image-pos (%fx+ %image-pos 1))
+    b))
+
+(define (%image-read-uint)
+  (let loop ((scale 1) (n 0))
+    (let ((b (%image-read-byte)))
+      (if (%fx< b 128)
+          (+ n (* b scale))
+          (loop (* scale 128) (+ n (* (%fx- b 128) scale)))))))
+
+(define (%image-read-int)
+  (let ((z (%image-read-uint)))
+    (if (even? z) (quotient z 2) (- 0 (quotient (+ z 1) 2)))))
+
+(define (%image-read-text)
+  (let* ((n (%image-read-uint)) (s (make-string n)))
+    (let loop ((i 0))
+      (if (%fx< i n) (begin (string-set! s i (integer->char (%image-read-uint))) (loop (%fx+ i 1)))))
+    s))
+
+(define (%image-number! x)
+  ;; x as the next object numbered; answers it.
+  (if (not (%fx< %image-count (%vector-length %image-objects)))
+      (let ((more (%make-vector (%fx* 2 (%vector-length %image-objects)) #f)))
+        (let loop ((i 0))
+          (if (%fx< i %image-count) (begin (%vector-set! more i (%vector-ref %image-objects i)) (loop (%fx+ i 1)))))
+        (set! %image-objects more)))
+  (%vector-set! %image-objects %image-count x)
+  (set! %image-count (%fx+ %image-count 1))
+  x)
+
+(define (%image-read-value)
+  (let ((kind (%image-read-uint)))
+    (cond ((%eq? kind %img-null) (%null))
+          ((%eq? kind %img-false) #f)
+          ((%eq? kind %img-true) #t)
+          ((%eq? kind %img-nil) '())
+          ((%eq? kind %img-unspecified) (if #f #f))
+          ((%eq? kind %img-eof) (%eof))
+          ((%eq? kind %img-unbound) (%unbound))
+          ((%eq? kind %img-fixnum) (%image-read-int))
+          ((%eq? kind %img-ref)
+           (let ((id (%image-read-uint)))
+             (if (not (%fx< id %image-count)) (%image-bad "an object is named before it is made"))
+             (%vector-ref %image-objects id)))
+          ((%eq? kind %img-boot)
+           (let* ((name (%image-read-text)) (cell (hash-table-ref/default %cells name #f)))
+             (if (not cell) (%image-bad (string-append "this Lisp has no " name)))
+             (%cell-value cell)))
+          ((%eq? kind %img-char) (integer->char (%image-read-uint)))
+          ((%eq? kind %img-float)
+           (if (%fx< %image-limit (%fx+ %image-pos 8)) (%image-bad "it is cut short"))
+           (let ((x (%load-f64 %image-pos))) (set! %image-pos (%fx+ %image-pos 8)) x))
+          ((%eq? kind %img-exact) (string->number (%image-read-text)))
+          ((%eq? kind %img-symbol) (string->symbol (%image-read-text)))
+          ((%eq? kind %img-cell) (%session-cell (%image-read-text)))
+          ((%eq? kind %img-gensym) (%image-number! (%make-symbol (%make-literal-string (%image-read-text)))))
+          ((%eq? kind %img-string)
+           (let* ((literal? (%eq? (%image-read-uint) 1)) (s (%image-read-text)))
+             (%image-number! (if literal? (%make-literal-string s) s))))
+          ((%eq? kind %img-vector)
+           (let* ((literal? (%eq? (%image-read-uint) 1)) (n (%image-read-uint))
+                  (v (%image-number! (if literal? (%make-literal-vector n #f) (%make-vector n #f)))))
+             (%image-fill! v n)
+             v))
+          ((%eq? kind %img-list) (%image-read-list))
+          ((%eq? kind %img-procedure) (%image-read-procedure #f))
+          ((%eq? kind %img-closure) (%image-read-procedure #t))
+          ((%eq? kind %img-box)
+           (let ((b (%image-number! (%make-box #f))))
+             (%box-set! b (%image-read-value))
+             b))
+          ((%eq? kind %img-table)
+           (let* ((equality (%image-read-value)) (n (%image-read-uint)) (data (%make-vector n #f))
+                  (t (%image-number! (%make-table equality data))))
+             (%image-fill! data n)
+             t))
+          ((%eq? kind %img-values)
+           (let* ((n (%image-read-uint)) (items (%make-vector n #f))
+                  (v (%image-number! (%make-values items))))
+             (%image-fill! items n)
+             v))
+          ((%eq? kind %img-condition)
+           (let* ((at (%image-reserve!)) (kind (%image-read-value)) (message (%image-read-value))
+                  (irritants (%image-read-value)))
+             (%image-place! at (%make-condition kind message irritants))))
+          ((%eq? kind %img-port)
+           (let* ((at (%image-reserve!)) (kind (%image-read-uint)) (data (%image-read-value)))
+             (%image-place! at (%make-port kind data))))
+          (else (%image-bad (string-append "it holds a value of kind " (number->string kind)))))))
+
+(define (%image-fill! v n)
+  (let loop ((i 0)) (if (%fx< i n) (begin (%vector-set! v i (%image-read-value)) (loop (%fx+ i 1))))))
+
+(define (%image-reserve!)
+  ;; A number for an object made after what it holds.
+  (let ((at %image-count)) (%image-number! #f) at))
+
+(define (%image-place! at x) (%vector-set! %image-objects at x) x)
+
+(define (%image-read-list)
+  (let* ((n (%image-read-uint))
+         (first (%image-number! (%cons #f '()))))
+    (let link ((p first) (k 1))
+      (if (%fx< k n)
+          (let ((next (%image-number! (%cons #f '()))))
+            (%set-cdr! p next)
+            (link next (%fx+ k 1)))
+          (begin
+            (let cars ((q first) (k 0))
+              (if (%fx< k n) (begin (%set-car! q (%image-read-value)) (cars (%cdr q) (%fx+ k 1)))))
+            (%set-cdr! p (%image-read-value))
+            first)))))
+
+(define (%image-read-procedure closure?)
+  (let* ((module (%image-read-uint)) (index (%image-read-uint)) (arity (%image-read-uint))
+         (codes (if (%fx< module (%vector-length %image-codes)) (%vector-ref %image-codes module) #f)))
+    (if (if codes (%fx< index (%codes-length codes)) #f)
+        #f
+        (%image-bad "a procedure's code is not where it says"))
+    (if closure?
+        (let* ((at (%image-reserve!)) (name (%image-read-value))
+               (parameter? (%eq? (%image-read-uint) 1)) (n (%image-read-uint))
+               (env (%make-vector n #f))
+               (p (%image-place! at (%make-closure codes index arity name env))))
+          (%image-fill! env n)
+          (if parameter? (set! %parameters (%cons p %parameters)))
+          p)
+        (let* ((at (%image-reserve!)) (name (%image-read-value)))
+          (%image-place! at (%make-procedure codes index arity name))))))
+
+;;; save and restore
+
+(define %image-magic '(87 68 76 49))   ; WDL1
+(define %image-version 1)
+
+(define (%session-modules who)
+  ;; The session's modules, oldest first: the runtime, the compiler, then
+  ;; every module eval and load linked.
+  (let ((all (reverse %modules)))
+    (if (if %file-compiler (if (%pair? all) (%pair? (%cdr all)) #f) #f) all (%no-compiler who))))
+
+(define (save path)
+  ;; The session, to the file at path: its modules and every value its cells
+  ;; hold. Says how many bytes it wrote.
+  (let* ((name (%string "save" path))
+         (full (%machine-path name))
+         (modules (%session-modules "save")))
+    (if (%eq? %image-boot '()) (%note-boot-objects!))
+    (%protect
+     (lambda ()
+       (%identity (%null))
+       ;; Boot's objects take the first numbers, and are written by name.
+       (let ((names (fold (lambda (entry acc)
+                            (if (%eq? (%identity (%cdr entry)) -1) (%cons (%car entry) acc) acc))
+                          '() %image-boot)))
+         (set! %image-boot-names (list->vector (reverse names))))
+       (set! %image-module-numbers '())
+       (set! %image-open '())
+       (set! %image-end %image-at)
+       (set! %image-room 0)
+       (for-each %image-byte %image-magic)
+       (%image-uint %image-version)
+       (%image-uint (%types-hash))
+       (%image-uint (%vector-ref (%car modules) 1))
+       (%image-uint (%vector-ref (%car (%cdr modules)) 1))
+       ;; The modules: the runtime is 0, the compiler 1, and the rest in the
+       ;; order they were linked. Only those with their bytes kept are written.
+       (let loop ((ms modules) (k 0) (kept '()))
+         (if (%pair? ms)
+             (let* ((m (%car ms)) (bytes (%vector-ref m 2)))
+               (cond ((%fx< k 2)
+                      (set! %image-module-numbers (%cons (%cons (%vector-ref m 0) k) %image-module-numbers))
+                      (loop (%cdr ms) (%fx+ k 1) kept))
+                     (bytes
+                      (set! %image-module-numbers (%cons (%cons (%vector-ref m 0) k) %image-module-numbers))
+                      (loop (%cdr ms) (%fx+ k 1) (%cons bytes kept)))
+                     (else (loop (%cdr ms) k kept))))
+             (begin (%image-uint (length kept))
+                    (for-each %image-bytes (reverse kept)))))
+       ;; Every public cell that holds a value.
+       (let ((cells (fold (lambda (entry acc)
+                            (if (if (%private-cell-name? (%car entry)) #f
+                                    (not (%eq? (%cell-value (%cdr entry)) (%unbound))))
+                                (%cons entry acc)
+                                acc))
+                          '() (hash-table->alist %cells))))
+         (%image-uint (length cells))
+         (for-each (lambda (entry) (%image-text (%car entry)) (%image-value (%cell-value (%cdr entry))))
+                   (reverse cells)))
+       ;; The compiler's macros and libraries, the directory, the gensyms.
+       (%image-value (%cell-value (%session-cell "%runtime.%live-macros")))
+       (%image-value (%cell-value (%session-cell "%runtime.%live-libraries")))
+       (%image-text %cwd)
+       (%image-uint %gensym-count)
+       (%write-image "save" name full (%fx- %image-end %image-at)))
+     (lambda ()
+       (%identity (%null))
+       (set! %image-boot-names #f)
+       (set! %image-module-numbers '())
+       (set! %image-open '())))
+    (display "saved ") (display full) (display ": ")
+    (display (%fx- %image-end %image-at)) (display " bytes") (newline)))
+
+(define (%write-image who name full count)
+  (let ((fd (%syscall 8 (%stage-path full) 14 0 0)))   ; write, create, truncate
+    (if (%fx< fd 0) (%file-failed who fd name))
+    (let* ((written (%syscall 11 fd %image-at count 0)) (closed (%syscall 9 fd 0 0 0)))
+      (cond ((%fx< written 0) (%file-failed who written name))
+            ((%fx< closed 0) (%file-failed who closed name))))))
+
+(define (restore path)
+  ;; The session the image at path was saved from, put back in place of this
+  ;; one: every public variable this session defined is unbound first, then
+  ;; the image's modules are linked again, without running them, and its
+  ;; values put back.
+  (let* ((name (%string "restore" path))
+         (full (%machine-path name))
+         (modules (%session-modules "restore"))
+         (count (%read-raw "restore" name %image-at)))
+    (set! %image-pos %image-at)
+    (set! %image-limit (%fx+ %image-at count))
+    (for-each (lambda (b) (if (not (%eq? (%image-read-byte) b)) (%image-bad "it does not start as one")))
+              %image-magic)
+    (if (not (%eq? (%image-read-uint) %image-version)) (%image-bad "it is of another version"))
+    (if (not (%eq? (%image-read-uint) (%types-hash))) (%image-bad "its types are another Lisp's"))
+    (if (not (%eq? (%image-read-uint) (%vector-ref (%car modules) 1))) (%image-bad "its runtime is another"))
+    (if (not (%eq? (%image-read-uint) (%vector-ref (%car (%cdr modules)) 1))) (%image-bad "its compiler is another"))
+    ;; The modules, linked again in order, each found by its codes. Linking
+    ;; one runs nothing and changes no variable, so an image refused after
+    ;; this leaves the session as it was.
+    (let ((n (%image-read-uint)))
+      (set! %image-codes (%make-vector (%fx+ n 2) #f))
+      (%vector-set! %image-codes 0 (%vector-ref (%car modules) 0))
+      (%vector-set! %image-codes 1 (%vector-ref (%car (%cdr modules)) 0))
+      (%protect
+       (lambda ()
+         (set! %relinking? #t)
+         (let loop ((k 0))
+           (if (%fx< k n)
+               (let* ((length (%image-read-uint)) (at %image-pos))
+                 (if (%fx< %image-limit (%fx+ at length)) (%image-bad "it is cut short"))
+                 (set! %image-pos (%fx+ at length))
+                 (let ((status (%link-at at length)))
+                   (if (not (%eq? status 0))
+                       (%fail (string-append "restore: the host could not link a module: status " (number->string status)))))
+                 (%vector-set! %image-codes (%fx+ k 2) (%vector-ref (%car %modules) 0))
+                 (loop (%fx+ k 1))))))
+       (lambda () (set! %relinking? #f))))
+    ;; The values, every one read before any is put back, so that an image
+    ;; cut short or padded is refused with the session as it was.
+    (set! %image-objects (%make-vector 64 #f))
+    (set! %image-count 0)
+    (let ((read
+           (%protect
+            (lambda ()
+              (let* ((cells (let loop ((k (%image-read-uint)) (out '()))
+                              (if (%eq? k 0)
+                                  (reverse out)
+                                  (let* ((cell-name (%image-read-text)) (value (%image-read-value)))
+                                    (loop (- k 1) (%cons (%cons cell-name value) out))))))
+                     (macros (%image-read-value))
+                     (libraries (%image-read-value))
+                     (cwd (%image-read-text))
+                     (gensyms (%image-read-uint)))
+                (if (not (%eq? %image-pos %image-limit)) (%image-bad "it is longer than it says"))
+                (vector cells macros libraries cwd gensyms)))
+            (lambda () (set! %image-objects #f) (set! %image-codes #f)))))
+      (%start-over!)
+      (display "session started over") (newline)
+      (for-each (lambda (entry) (%cell-set! (%session-cell (%car entry)) (%cdr entry))) (%vector-ref read 0))
+      (%cell-set! (%session-cell "%runtime.%live-macros") (%vector-ref read 1))
+      (%cell-set! (%session-cell "%runtime.%live-libraries") (%vector-ref read 2))
+      (set! %cwd (%vector-ref read 3))
+      (set! %gensym-count (%vector-ref read 4)))
+    (display "restored ") (display full) (display ": ") (display count) (display " bytes") (newline)))
+
+(define (%start-over!)
+  ;; Every public variable as a fresh session has it: the runtime's own value
+  ;; for a name the runtime defines, and unbound for any other.
+  (if (not %cells) (%index-cells!))
+  (for-each (lambda (entry)
+              (let ((name (%car entry)))
+                (if (not (%private-cell-name? name))
+                    (let ((private (hash-table-ref/default %cells (string-append "%runtime." name) #f)))
+                      (%cell-set! (%cdr entry) (if private (%cell-value private) (%unbound)))))))
+            (hash-table->alist %cells)))
 
 ;; The runtime is the session's first module. It says so last of all its
 ;; forms, when %module-linked is defined.

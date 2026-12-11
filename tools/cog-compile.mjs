@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createCog, evaluate } from '../src/cog/index.js';
 import { MString, sym } from '../src/cog/values.js';
+import { createIdentity } from '../src/wasm/identity.js';
 import { mathCall } from '../src/wasm/math.js';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -114,6 +115,7 @@ export function runCompiled(bytes) {
   let memory = null;
   const decoder = new TextDecoder();
   const files = diskFiles(() => /** @type {WebAssembly.Memory} */ (memory));
+  const identity = createIdentity();
   const syscall = (/** @type {number} */ number, /** @type {number} */ address, /** @type {number} */ length, /** @type {number} */ c) => {
     const answer = files(number, address, length, c);
     if (answer !== null) return answer;
@@ -127,7 +129,7 @@ export function runCompiled(bytes) {
     output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length), { stream: true });
     return length;
   };
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { syscall } });
+  const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { syscall, identity } });
   memory = /** @type {WebAssembly.Memory} */ (instance.exports.memory);
   const status = /** @type {() => number} */ (instance.exports.run)();
   return { output, status };
@@ -197,13 +199,14 @@ export function startSession(bytes) {
   const files = diskFiles(() => /** @type {WebAssembly.Memory} */ (memory));
   /** @type {WebAssembly.Exports | null} */
   let rt = null;
+  const identity = createIdentity();
   const syscall = (/** @type {number} */ number, /** @type {number} */ address, /** @type {number} */ length, /** @type {number} */ c) => {
     const answer = files(number, address, length, c);
     if (answer !== null) return answer;
     if (number === 17) {
       // run_module: a line eval compiled in the session, linked and run.
       const bytes = new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length).slice();
-      const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { syscall }, rt: /** @type {WebAssembly.Exports} */ (rt) });
+      const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { syscall, identity }, rt: /** @type {WebAssembly.Exports} */ (rt) });
       return /** @type {() => number} */ (instance.exports.run)();
     }
     // math: a float function, as the reference evaluator computes it.
@@ -216,14 +219,14 @@ export function startSession(bytes) {
     output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length), { stream: true });
     return length;
   };
-  const runtime = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { syscall } });
+  const runtime = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { syscall, identity } });
   memory = /** @type {WebAssembly.Memory} */ (runtime.exports.memory);
   const status = /** @type {() => number} */ (runtime.exports.run)();
   if (status !== 0) throw new Error(`the runtime's start answered ${status}: ${output}`);
   rt = runtime.exports;
   return {
     link(line) {
-      const instance = new WebAssembly.Instance(new WebAssembly.Module(line), { env: { syscall }, rt: /** @type {WebAssembly.Exports} */ (rt) });
+      const instance = new WebAssembly.Instance(new WebAssembly.Module(line), { env: { syscall, identity }, rt: /** @type {WebAssembly.Exports} */ (rt) });
       return /** @type {() => number} */ (instance.exports.run)();
     },
     type(line) {

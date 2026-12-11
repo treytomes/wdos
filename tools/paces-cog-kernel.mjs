@@ -611,6 +611,109 @@ await check('in a worker, compile-file writes a module that load links and runs,
   }
 });
 
+// Images (TODO.md, E8): save writes the session's modules and every value
+// its cells hold, as a graph; restore, in a new session, links the modules
+// again without running them and puts the values back. Procedures, a closure
+// and the state it keeps, a hash table, shared structure, a parameter and a
+// macro all come back working, and what the runtime made stays the runtime's
+// own: a saved eq? is still eq? to the session's.
+await check('in a worker, save writes the session and restore puts it back in a new one', async () => {
+  const root = store();
+  const p = workerPrompt({ home: new OpfsProvider({ root }) });
+  try {
+    await p.settle();
+    await p.type('(define (sq x) (* x x)) (define counter (let ((n 0)) (lambda () (set! n (+ n 1)) n)))');
+    await p.type('(counter) (define t (make-hash-table)) (hash-table-set! t \'a (list 1 2.5 "s" #\\c))');
+    await p.type('(define shared (list \'x)) (define both (cons shared shared)) (define e eq?)');
+    await p.type('(define-syntax swap! (syntax-rules () ((_ a b) (let ((v a)) (set! a b) (set! b v)))))');
+    await p.type('(define p (make-parameter 10)) (define big (expt 2 100)) (define r 1/3)');
+    await p.type('(save "/home/s.img")');
+    const saved = p.rows().at(-2) ?? '';
+    assert.match(saved, /^saved \/home\/s\.img: \d+ bytes$/u);
+  } finally {
+    p.close();
+  }
+  const q = workerPrompt({ home: new OpfsProvider({ root }) });
+  try {
+    await q.settle();
+    await q.type('(define gone 1)');
+    await q.type('(restore "/home/s.img")');
+    await q.type('(list (sq 5) (counter) (hash-table-ref/default t \'a #f) (p))');
+    await q.type('(list (eq? (car both) (cdr both)) (eq? e eq?) (parameterize ((p 3)) (p)))');
+    await q.type('(let ((a 1) (b 2)) (swap! a b) (list a b))');
+    await q.type('(list big r)');
+    await q.type('gone');
+    const rows = q.rows();
+    assert.deepEqual(rows.slice(2, 4), ['> (restore "/home/s.img")', 'session started over']);
+    assert.match(rows[4] ?? '', /^restored \/home\/s\.img: \d+ bytes$/u);
+    assert.deepEqual(rows.slice(5), [
+      '> (list (sq 5) (counter) (hash-table-ref/default t \'a #f) (p))',
+      '(25 2 (1 2.5 "s" #\\c) 10)',
+      '> (list (eq? (car both) (cdr both)) (eq? e eq?) (parameterize ((p 3)) (p)))',
+      '(#t #t 3)',
+      '> (let ((a 1) (b 2)) (swap! a b) (list a b))',
+      '(2 1)',
+      '> (list big r)',
+      '(1267650600228229401496703205376 1/3)',
+      '> gone',
+      'error: unbound variable: gone',
+      'restarts: [0] use-value [1] store-value [2] abort',
+      '1>',
+    ]);
+  } finally {
+    q.close();
+  }
+});
+
+// An image cut short, padded, or not an image at all is refused, as images
+// always were, and the session it was to replace goes on as it was: every
+// value is read before the session starts over.
+await check('in a worker, restore refuses a cut, padded or foreign file and keeps the session', async () => {
+  const root = store();
+  const p = workerPrompt({ home: new OpfsProvider({ root }) });
+  try {
+    await p.settle();
+    await p.type('(define kept (list 1 2)) (save "/home/s.img")');
+  } finally {
+    p.close();
+  }
+  const image = /** @type {any} */ (root.entries.get('s.img')).data.slice();
+  addFile(root, 'cut.img').data = image.slice(0, image.length - 3);
+  const padded = new Uint8Array(image.length + 1);
+  padded.set(image);
+  addFile(root, 'padded.img').data = padded;
+  addFile(root, 'note.lisp').data = new TextEncoder().encode('(define noted 41)');
+  const q = workerPrompt({ home: new OpfsProvider({ root }) });
+  try {
+    await q.settle();
+    await q.type('(define mine 7)');
+    for (const name of ['cut.img', 'padded.img', 'note.lisp']) {
+      await q.type(`(restore "/home/${name}")`);
+      await q.type('0');
+    }
+    await q.type('(list mine (guard (e (#t \'none)) kept))');
+    assert.deepEqual(q.rows().slice(2), [
+      '> (restore "/home/cut.img")',
+      'error: restore: not an image of this session\'s Lisp: it is cut short',
+      'restarts: [0] abort',
+      '1> 0',
+      '> (restore "/home/padded.img")',
+      'error: restore: not an image of this session\'s Lisp: it is longer than it says',
+      'restarts: [0] abort',
+      '1> 0',
+      '> (restore "/home/note.lisp")',
+      'error: restore: not an image of this session\'s Lisp: it does not start as one',
+      'restarts: [0] abort',
+      '1> 0',
+      '> (list mine (guard (e (#t \'none)) kept))',
+      '(7 none)',
+      '>',
+    ]);
+  } finally {
+    q.close();
+  }
+});
+
 await check('in a worker, boot loads an init file the store answers late', async () => {
   const root = store();
   addFile(root, 'init.lisp').data = new TextEncoder().encode('(define greeting "hello")');

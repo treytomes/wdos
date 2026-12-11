@@ -1411,16 +1411,36 @@ place until E6 gives the seed.
 
 ### E8. Images of a collected heap
 
-- [ ] The heap is no longer in linear memory, so an image becomes a
+- [x] The heap is no longer in linear memory, so an image becomes a
       serialization: every value reachable from the global table, written as a
       graph that keeps shared structure and cycles, plus the bytes of every
       module a procedure lives in, in load order. A procedure is its module, its
-      function index and what it captured.
+      function index and what it captured. Done (docs/runtime.md, "Images"):
+      - **Every module keeps its codes,** an array of its procedures'
+        functions, and a stamp, and a procedure keeps its module's codes and
+        its index there. The runtime keeps every module linked, in order,
+        with the bytes `eval` and `load` linked.
+      - **The host numbers objects** for the graph, through a new import,
+        `identity`, as an address-based `eq` table would: WebAssembly gives no
+        address to read.
+      - **What boot made is written by name,** so a restored `eq?` is the
+        session's own, as `make-hash-table` needs.
+      - **Restore is in place,** as `reset` is: the session it is typed into
+        starts over, then takes the image's modules, linked again without
+        running, and its values. Every value is read first, so a refused
+        image leaves the session as it was.
 - [ ] `save`, `restore` and the page's buttons keep their words, and the image
       checks keep refusing a cut, padded or foreign file. Scripts and written
       files travel as they do now (ABI 9's `image_files`).
-- [ ] A pace saves a session holding procedures, closures and a hash table,
-      restores it into a fresh machine, and calls them.
+      - [x] `(save path)` and `(restore path)` say `saved …: N bytes`,
+            `session started over` and `restored …: N bytes`, and refuse a
+            cut, padded or foreign file, the Rust prompt's included.
+      - [ ] The files the session wrote travel with the image.
+      - [ ] The page's buttons save and restore the compiled REPL's session.
+- [x] A pace saves a session holding procedures, closures and a hash table,
+      restores it into a fresh machine, and calls them. It also carries shared
+      structure, a parameter, a macro, a bignum and a ratio, and checks that
+      a saved `eq?` is the session's.
 
 ### E9. Retire what E replaced
 
