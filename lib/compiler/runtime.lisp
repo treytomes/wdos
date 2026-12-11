@@ -2995,7 +2995,7 @@
   (list "Special forms" "Derived forms" "Equality and types" "Numbers" "Lists"
         "Characters" "Strings" "Vectors" "Hash tables" "Control"
         "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files"
-        "The system" "Directories" "Compiled code" "Images"))
+        "The system" "The compiler and reader" "Directories" "Compiled code" "Images"))
 
 (define (%path-folder path)
   (let loop ((i (%fx- (%string-length path) 1)))

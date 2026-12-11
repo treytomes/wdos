@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'b5fcdf3e0928';
+const VERSION = '14f4c34a56be';
 const CACHE = `wdos-${VERSION}`;
 
 /** The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs. */
@@ -45,6 +45,7 @@ const PRECACHE = [
   './lib/cl.lisp',
   './lib/compiler/syntax-rules.lisp',
   './lib/core.lisp',
+  './lib/documentation.lisp',
   './lib/format.lisp',
   './lib/json.lisp',
   './lib/pretty.lisp',

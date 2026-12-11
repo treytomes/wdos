@@ -1522,10 +1522,13 @@ refuses an engine it cannot run on in words, and the record says what is true.
 Live testing of the display API (Track F) waits on this.
 
 - [ ] **The compiled suites match the reference evaluator.** The reference
-      passes 724 of 731 checks; compiled, the suites pass 723 of the same 731,
-      every check run (697 of 713 when E10 began, 18 hidden). What is left is
-      documentation: the compiled side's 1 check of `procedure-documentation`,
-      and 7 checks of `documentation` and `documentation-category` in each.
+      passes 751 of 751 checks, since it has documentation; compiled, the
+      suites pass 723 of 731, with 20 checks hidden behind a check of
+      `documentation` that stops its group (697 of 713 when E10 began, 18
+      hidden). What is left is documentation: the compiled side's 1 check of
+      `procedure-documentation`, its 7 of `documentation` and
+      `documentation-category`, and the 20 behind them. `HIDDEN`, in
+      tools/paces-wasm.mjs, names each suite's hidden count exactly.
       - [x] `handler-case`, `handler-bind` and `ignore-errors` were unbound
             in a compiled test's body (4 checks in `phase-7.7-conditions`).
             `define-test` wraps a body in `(eval '(let () body ...))`, so it
@@ -1607,12 +1610,29 @@ Live testing of the display API (Track F) waits on this.
                   A pace holds both to the file. "The compiler and reader"
                   joins the file and the list when `documentation` is bound
                   and `tools/vendor-docs.mjs` runs again.
-            - [ ] **The reference evaluator** reads the file at boot: a
+            - [x] **The reference evaluator** reads the file at boot: a
                   JavaScript built-in, a special form and a macro get their
                   documentation from it, and a macro keeps its
                   `define-syntax` string. `documentation` takes Common Lisp's
                   optional second argument too, `(documentation 'car
-                  'function)`.
+                  'function)`. **Done:** it reads the file after the
+                  libraries and after the host's own built-ins (the
+                  kernel's directory procedures, through `createCog`'s new
+                  `extend`). A procedure and a macro hold their text and
+                  section, as `procedure-documentation` reads; a special
+                  form's and a variable's are kept beside them, a variable's
+                  only while it holds its built-in value. A macro keeps its
+                  `define-syntax` string, and a `define-macro` one before
+                  its body. `documentation` looks a name up as a form's head
+                  is understood, special form, then macro, then value, so a
+                  redefined `car` answers its own documentation or `#f`; its
+                  doc-type is `function`, `variable` or `t`, and Common
+                  Lisp's others answer `#f`. With `documentation` bound, the
+                  vendored data gained "The compiler and reader" (both
+                  names), and `documentation-categories` with it. The
+                  reference passes 751 of 751, its floors raised to match;
+                  `lib/documentation.lisp` is in `COG_LIBRARY` and the
+                  service worker's precache.
             - [ ] **Compiled procedures:** the compiler keeps each
                   `lambda`'s documentation string in a table of its module,
                   beside the module's codes; a procedure already holds its
@@ -1629,7 +1649,8 @@ Live testing of the display API (Track F) waits on this.
             - [ ] **Paces:** every public name in either evaluator has an
                   entry, and every entry names something bound, so the table
                   cannot drift; `documentation` answers the same text in
-                  both evaluators; the suites pass 731 of 731 in both.
+                  both evaluators; the suites pass 751 of 751 in both, and
+                  `HIDDEN` in tools/paces-wasm.mjs is empty.
       - [x] The pace compares each suite's compiled total with the
             reference's, not only its passes, so a hidden group fails the
             pace instead of lowering the count. Floors are at the reference's

@@ -178,7 +178,7 @@ The procedure (set! (proc arg ...) value) calls, as (s arg ... value): set-car! 
         s
         (error (string-append "setter: no setter for "
                               (with-output-to-string (lambda () (display proc))))))))
-;; wdos: categories wait for documentation-category (TODO.md, E10): [setter category: "Control"]
+;; wdos: the category is documentation.lisp's (TODO.md, E10): [setter category: "Control"]
 
 (define (%builtin-setter! get set)
   (hash-table-set! %setters get set)
@@ -206,7 +206,7 @@ A procedure that does what get does and whose setter is set, as SRFI 17 specifie
     (%set-procedure-documentation! proc (procedure-documentation get))
     (hash-table-set! %setters proc set)
     proc))
-;; wdos: categories wait for documentation-category (TODO.md, E10): [getter-with-setter category: "Control"]
+;; wdos: the category is documentation.lisp's (TODO.md, E10): [getter-with-setter category: "Control"]
 
 ;;; wdos: the environment, require-path, require, library and imports
 ;;; (specs/18-library-path.md, specs/27-namespaces.md) are left out here. Every
@@ -395,7 +395,7 @@ A procedure that does what get does and whose setter is set, as SRFI 17 specifie
 ;;   (let ((same (if (pair? same?) (car same?) equal?)))
 ;;     (filter (lambda (entry) (not (same key (car entry)))) alist)))
 ;;
-;; ;; wdos: categories wait for documentation-category (TODO.md, E10):
+;; ;; wdos: the category is documentation.lisp's (TODO.md, E10):
 ;; ;; (for-each (lambda (p) [p category: "Lists"])
 ;; ;;           (list any every find filter-map append-map alist-delete))
 ;;
@@ -413,7 +413,7 @@ A procedure that does what get does and whose setter is set, as SRFI 17 specifie
 ;;   (let ((n (string-length suffix)) (m (string-length s)))
 ;;     (and (<= n m) (string=? suffix (substring s (- m n) m)))))
 ;;
-;; ;; wdos: categories wait for documentation-category (TODO.md, E10):
+;; ;; wdos: the category is documentation.lisp's (TODO.md, E10):
 ;; ;; (for-each (lambda (p) [p category: "Strings"]) (list string-prefix? string-suffix?))
 
 ;;; Parameters (R7RS 4.2.6; R-3). A parameter is a procedure answering its
@@ -452,15 +452,14 @@ Evaluates the body with each param giving value (after its converter), and gives
     ((_ ((param value) ...) body ...)
      (%parameterize (list param ...) (list value ...) (lambda () body ...)))))
 
-;; wdos: categories wait for documentation-category (TODO.md, E10): [make-parameter category: "Control"]
+;; wdos: the category is documentation.lisp's (TODO.md, E10): [make-parameter category: "Control"]
 
 (define (documentation-categories)
   "(documentation-categories)
 The sections of the reference of the built-ins, in its order: the ones documentation-category answers."
   ;; wdos: the sections of lib/documentation.lisp, in its order (TODO.md, E10):
   ;; cog-lisp's without Network, Smalltalk interop and Language server, then
-  ;; wdos's own. "The compiler and reader" comes back, before Directories,
-  ;; when documentation is bound. cog-lisp's list:
+  ;; wdos's own. cog-lisp's list:
   ;; '("Special forms" "Derived forms" "Equality and types" "Numbers" "Lists"
   ;;   "Characters" "Strings" "Vectors" "Hash tables" "Control"
   ;;   "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files" "Network"
@@ -468,10 +467,10 @@ The sections of the reference of the built-ins, in its order: the ones documenta
   '("Special forms" "Derived forms" "Equality and types" "Numbers" "Lists"
     "Characters" "Strings" "Vectors" "Hash tables" "Control"
     "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files"
-    "The system" "Directories" "Compiled code" "Images"))
-;; wdos: categories wait for documentation-category (TODO.md, E10): [documentation-categories category: "Evaluation and macros"]
+    "The system" "The compiler and reader" "Directories" "Compiled code" "Images"))
+;; wdos: the category is documentation.lisp's (TODO.md, E10): [documentation-categories category: "Evaluation and macros"]
 
-;; wdos: categories wait for documentation-category (TODO.md, E10):
+;; wdos: the category is documentation.lisp's (TODO.md, E10):
 ;; (for-each (lambda (p) [p category: "Lists"])
 ;;           (list list-tail list-ref filter remove delete delete-duplicates fold reduce iota sort
 ;;                 caar cadr cdar cddr caaar caadr cadar caddr cdaar cdadr cddar cdddr

@@ -140,7 +140,7 @@ The value of the JSON text in string: an object is a hash table with string keys
   ;; wdos: parsed by %json-parse, above, instead of STONJSON
   (guard (e (#t (error (string-append "json-read: " (error-object-message e)))))
     (%json-parse text)))
-;; wdos: categories wait for documentation-category (TODO.md, E10): [json-read category: "Ports"]
+;; wdos: the category is documentation.lisp's (TODO.md, E10): [json-read category: "Ports"]
 
 ;; writing
 (define (%json-hex4 n)
@@ -211,4 +211,4 @@ Writes value as JSON text, to port or the current output: a hash table with stri
   (let ((text (open-output-string)))
     (%json-write value text)
     (write-string (get-output-string text) (if (pair? port) (car port) (current-output-port)))))
-;; wdos: categories wait for documentation-category (TODO.md, E10): [json-write category: "Ports"]
+;; wdos: the category is documentation.lisp's (TODO.md, E10): [json-write category: "Ports"]

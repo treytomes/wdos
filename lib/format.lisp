@@ -495,4 +495,4 @@ Writes control with its ~ directives filled in from the arguments. destination i
         ((eq? destination #t)
          (format-run (current-output-port) (car rest) (cdr rest)))
         (else (format-run destination (car rest) (cdr rest)))))
-;; wdos: categories wait for documentation-category (TODO.md, E10): [format category: "Output"]
+;; wdos: the category is documentation.lisp's (TODO.md, E10): [format category: "Output"]

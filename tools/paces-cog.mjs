@@ -24,14 +24,14 @@ import { runSuiteInWorker, suites } from './cog-suites.mjs';
  * @type {Record<string, { floor: number, gap?: string }>}
  */
 const FLOORS = {
-  format: { floor: 65, gap: 'documentation: no reference documentation yet' },
-  'format-lisp-expert': { floor: 35, gap: 'documentation: no reference documentation yet' },
+  format: { floor: 67 },
+  'format-lisp-expert': { floor: 36 },
   'format-params-lisp-expert': { floor: 26 },
   'format-parse-lisp-expert': { floor: 19 },
-  json: { floor: 31, gap: 'documentation: no reference documentation yet' },
-  'lists-r7rs-srfi1': { floor: 47, gap: 'documentation-category: no reference documentation yet' },
-  'lists-srfi1-more': { floor: 30, gap: 'documentation: no reference documentation yet' },
-  parameterize: { floor: 17, gap: 'documentation: no reference documentation yet' },
+  json: { floor: 33 },
+  'lists-r7rs-srfi1': { floor: 59 },
+  'lists-srfi1-more': { floor: 36 },
+  parameterize: { floor: 19 },
   'phase-4-runtime': { floor: 43 },
   'phase-7.7-conditions': { floor: 43 },
   'phase-7.8-native-data': { floor: 45 },
@@ -40,7 +40,7 @@ const FLOORS = {
   'phase-9.3-derived-forms': { floor: 40 },
   'phase-9.4-generalized-set': { floor: 66 },
   pretty: { floor: 17 },
-  'strings-prefix': { floor: 11, gap: 'documentation: no reference documentation yet' },
+  'strings-prefix': { floor: 13 },
   'test-data': { floor: 23 },
   'test-groundwork': { floor: 16 },
 };

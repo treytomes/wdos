@@ -22,7 +22,7 @@
 
 import { CogError, GuardUnwind, Interrupt, RestartUnwind, Transfer, Uncaught } from './errors.js';
 import { show } from './printer.js';
-import { read } from './reader.js';
+import { read, readAll } from './reader.js';
 import {
   Alias,
   Condition,
@@ -249,6 +249,14 @@ function badSyntax(name, form) {
 }
 
 /**
+ * A built-in's documentation, from lib/documentation.lisp.
+ *
+ * @typedef {object} Documented
+ * @property {string} text its call form, a newline, and what it does
+ * @property {string | null} category the section of the reference it is in
+ */
+
+/**
  * Options for a new interpreter.
  *
  * @typedef {object} InterpreterOptions
@@ -316,7 +324,69 @@ export class Interpreter {
     this.applyPrimitive = null;
     /** @type {Map<string, (form: Value, scope: Scope) => Node>} */
     this.specials = new Map();
+    /** @type {Map<string, Documented>} a special form's documentation, which it has no value to hold */
+    this.formDocs = new Map();
+    /** @type {Map<Sym, Documented & { value: Value }>} a built-in variable's, while it holds its value */
+    this.valueDocs = new Map();
     installSpecials(this);
+  }
+
+  /* ------------------------------------------------------- documentation */
+
+  /**
+   * Give the built-ins their documentation from lib/documentation.lisp
+   * (TODO.md, E10): a procedure and a macro hold theirs, as a closure holds
+   * its string; a special form's and a variable's are kept here. A name this
+   * evaluator does not bind (the compiled runtime's own) is passed over. An
+   * entry is (name category kind call-form description), and its
+   * documentation is the call form, a newline and the description.
+   *
+   * @param {string} text the file's text
+   */
+  installDocumentation(text) {
+    for (const form of readAll(text)) {
+      const parts = items(form);
+      const [name, category, , call, description] = parts;
+      if (!(name instanceof Sym) || name.name === 'categories') continue;
+      if (parts.length !== 5 || !(category instanceof MString) || !(call instanceof MString) || !(description instanceof MString)) {
+        throw new CogError(`documentation.lisp: not an entry: ${show(form)}`);
+      }
+      const doc = { text: `${call.text}\n${description.text}`, category: category.text };
+      const cell = this.globals.get(name);
+      if (this.specials.has(name.name)) {
+        this.formDocs.set(name.name, doc);
+      } else if (cell?.macro) {
+        cell.macro.doc = doc.text;
+        cell.macro.category = doc.category;
+      } else if (cell?.bound && cell.value instanceof Procedure) {
+        cell.value.doc = doc.text;
+        cell.value.category = doc.category;
+      } else if (cell?.bound) {
+        this.valueDocs.set(name, { ...doc, value: cell.value });
+      }
+    }
+  }
+
+  /**
+   * The documentation of what a name means here, as `documentation` looks it
+   * up: the special form, the macro, or the global's value, in the order a
+   * form's head is understood.
+   *
+   * @param {Sym} name the name
+   * @returns {(Documented & { kind: 'function' | 'variable' }) | null} its documentation, or `null`
+   */
+  documentationOf(name) {
+    const form = this.formDocs.get(name.name);
+    if (this.specials.has(name.name)) return form === undefined ? null : { ...form, kind: 'function' };
+    const cell = this.globals.get(name);
+    if (cell === undefined) return null;
+    if (cell.macro) return cell.macro.doc === null ? null : { text: cell.macro.doc, category: cell.macro.category, kind: 'function' };
+    if (!cell.bound) return null;
+    if (cell.value instanceof Procedure) {
+      return cell.value.doc === null ? null : { text: cell.value.doc, category: cell.value.category, kind: 'function' };
+    }
+    const value = this.valueDocs.get(name);
+    return value !== undefined && value.value === cell.value ? { text: value.text, category: value.category, kind: 'variable' } : null;
   }
 
   /* ------------------------------------------------------------- globals */
@@ -630,13 +700,21 @@ export class Interpreter {
       if (!(head instanceof Pair) || !isIdentifier(head.car)) throw badSyntax('define-macro', form);
       const lambda = list([coreAlias('lambda', this), head.cdr, ...parts.slice(2)]);
       const expander = this.run(this.analyzeNamed(lambda, scope, baseName(head.car)), null);
-      return { name: head.car, macro: new Macro(baseName(head.car), 'define-macro', expander) };
+      const macro = new Macro(baseName(head.car), 'define-macro', expander);
+      // A string before at least one more form is its documentation, as a
+      // lambda's is.
+      const doc = parts.length > 3 ? strip(parts[2]) : null;
+      if (doc instanceof MString) macro.doc = doc.text;
+      return { name: head.car, macro };
     }
     // (define-syntax name [documentation] transformer)
     const name = parts[1];
     if (!isIdentifier(name) || parts.length < 3 || parts.length > 4) throw badSyntax('define-syntax', form);
     const transformer = parts[parts.length - 1];
-    return { name, macro: this.transformer(transformer, scope, baseName(name)) };
+    const macro = this.transformer(transformer, scope, baseName(name));
+    const doc = parts.length === 4 ? strip(parts[2]) : null;
+    if (doc instanceof MString) macro.doc = doc.text;
+    return { name, macro };
   }
 
   /**

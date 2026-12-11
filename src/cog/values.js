@@ -164,6 +164,8 @@ export class Procedure {
     this.name = name;
     /** @type {string | null} */
     this.doc = null;
+    /** @type {string | null} the section of the reference it is in, for a built-in */
+    this.category = null;
     /** @type {Procedure | null} the setter `(set! (proc …) v)` reaches */
     this.setter = null;
   }
@@ -242,6 +244,10 @@ export class Macro {
     this.name = name;
     this.kind = kind;
     this.expander = expander;
+    /** @type {string | null} its documentation: its call form, a newline, what it does */
+    this.doc = null;
+    /** @type {string | null} the section of the reference it is in, for a built-in */
+    this.category = null;
   }
 }
 

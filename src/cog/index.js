@@ -36,18 +36,27 @@ export { readAll } from './reader.js';
 export const BUILT_IN_LIBRARIES = Object.freeze(['core', 'format', 'json']);
 
 /**
+ * The built-ins' documentation, in `lib/`: cog-lisp's, vendored by
+ * tools/vendor-docs.mjs, and wdos's own. Read at boot, after the libraries.
+ */
+export const DOCUMENTATION = 'documentation.lisp';
+
+/**
  * A new interpreter with cog-lisp's built-ins, and its built-in libraries
  * loaded through `readFile` from `libRoot`, after the macro expander they are
  * written with.
  *
- * @param {InterpreterOptions & { bare?: boolean }} [options] the host's hooks;
- *   `bare` leaves the built-in libraries out, for a host with no `lib/`
+ * @param {InterpreterOptions & { bare?: boolean, extend?: (interp: Interpreter) => void }} [options]
+ *   the host's hooks; `bare` leaves the built-in libraries and their
+ *   documentation out, for a host with no `lib/`; `extend` adds the host's
+ *   own built-ins, before the documentation is given out, so they get theirs
  * @returns {Interpreter} the interpreter
  * @throws {Error} when a built-in library does not load
  */
 export function createCog(options = {}) {
   const interp = new Interpreter(options);
   installBuiltins(interp);
+  options.extend?.(interp);
   if (!options.bare) {
     // With names of their own, as the compiled runtime's: a program's
     // redefinition of car does not reach them.
@@ -63,6 +72,13 @@ export function createCog(options = {}) {
         }
       }
     });
+    // The built-ins' documentation, once they are all in place (TODO.md, E10).
+    const path = `${interp.libRoot}/${DOCUMENTATION}`;
+    try {
+      interp.installDocumentation(interp.readFile(path));
+    } catch (error) {
+      throw new Error(`${path} did not load: ${error instanceof CogError ? error.message : String(error)}`);
+    }
   }
   return interp;
 }

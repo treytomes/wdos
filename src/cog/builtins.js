@@ -185,6 +185,9 @@ function chr(who, x) {
   return x;
 }
 
+/** Common Lisp's documentation types, which `documentation` takes. */
+const DOC_TYPES = new Set(['t', 'function', 'variable', 'compiler-macro', 'method-combination', 'setf', 'structure', 'type']);
+
 /**
  * @param {string} who the procedure
  * @param {Value} x the argument
@@ -1332,6 +1335,25 @@ function installControl(interp, def, call) {
     return UNSPECIFIED;
   });
   def('gensym', 0, 1, ([prefix]) => gensym(prefix === undefined ? 'g' : prefix instanceof MString ? prefix.text : displayString(prefix)));
+  // (documentation name [doc-type]): Common Lisp's, whose doc-type says
+  // which meaning of the name: function for a special form, a macro or a
+  // procedure, variable for a variable's value, t (or none) for either. A
+  // procedure itself may stand for its name. Any other of Common Lisp's types
+  // names nothing wdos documents.
+  def('documentation', 1, 2, ([x, type]) => {
+    const wanted = type === undefined ? 't' : symbol('documentation', type).name;
+    if (!DOC_TYPES.has(wanted)) throw new CogError(`documentation: not a documentation type: ${show(type ?? NIL)}`);
+    if (x instanceof Procedure) {
+      return x.doc === null || !(wanted === 't' || wanted === 'function') ? false : new MString(x.doc);
+    }
+    const doc = interp.documentationOf(symbol('documentation', x));
+    if (doc === null || !(wanted === 't' || wanted === doc.kind)) return false;
+    return new MString(doc.text);
+  });
+  def('documentation-category', 1, 1, ([x]) => {
+    const doc = x instanceof Procedure ? { category: x.category } : interp.documentationOf(symbol('documentation-category', x));
+    return doc === null || doc.category === null ? false : new MString(doc.category);
+  });
   def('procedure-documentation', 1, 1, ([p]) => {
     const doc = proc('procedure-documentation', p).doc;
     return doc === null ? false : new MString(doc);
