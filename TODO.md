@@ -1400,7 +1400,14 @@ place until E6 gives the seed.
       loads into any session of the same runtime. A pace compiles a file
       with a macro and a `load` in it, loads the module there and in a new
       session, and opens the break on a missing file.
-- [ ] The E3 transcripts produce the same rows. Then the Rust prompt is retired.
+- [x] The E3 transcripts produce the same rows. Every session in
+      `tests/cog/transcripts/` typed into the compiled REPL prints what
+      cog-lisp printed, and a pace holds it there ("cog kernel / compiled
+      transcripts"). The Rust prompt is not retired yet: `?kernel=rust` is
+      still the only way to `save` and `restore` an image in the page, so it
+      stays reachable until E8 brings images to the compiled REPL, and leaves
+      with its code in E9 (owner, 2026-12-11). `compile` and `run` are
+      `compile-file` and `load` now (above).
 
 ### E8. Images of a collected heap
 
@@ -1417,6 +1424,8 @@ place until E6 gives the seed.
 
 ### E9. Retire what E replaced
 
+- [ ] `?kernel=rust` leaves the page, once E8's images are in the compiled
+      REPL, and with it the page's code that loads the Rust prompt.
 - [ ] `kernel/src/eval.rs`, `reader.rs` and `library.rs`, and the parity paces
       that drive them. The Rust shell's other words move to the Lisp REPL or
       go.

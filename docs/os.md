@@ -567,8 +567,9 @@ cross-origin isolated, as the worker needs, says so instead. `?kernel=cog`
 boots this prompt instead: `src/cog/kernel.js`, which runs the cog-lisp
 evaluator in `src/cog/`
 (TODO.md, Track E3), the reference the compiled one is checked against.
-`?kernel=rust` boots the older compiled prompt, on an unseeded tree. That is where `save`, `restore`,
-`compile` and `run` still live until Track E brings them to cog-lisp. When E is
+`?kernel=rust` boots the older compiled prompt, on an unseeded tree. That is where `save` and
+`restore` still live until Track E8 brings images to cog-lisp; it leaves in E9.
+cog-lisp's `compile-file` and `load` take the place of its `compile` and `run`. When E is
 done, cog-lisp's is the only Lisp. The cog-lisp prompt is a kernel image like
 any other. It prints with `write_cells`,
 reads with `read_line` at the console's caret, and reaches the files through the

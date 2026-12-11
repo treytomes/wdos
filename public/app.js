@@ -23,8 +23,9 @@
  * precaches them with the modules.
  *
  * `?kernel=rust` boots the compiled prompt from before, `assets/wasm/wdos-kernel.wasm`,
- * which speaks the older dialect and still has `save`, `restore`, `compile` and
- * `run`, until Track E7 and E8 bring those to cog-lisp. Its tree is not seeded,
+ * which speaks the older dialect and still has `save` and `restore`, until Track
+ * E8 brings images to cog-lisp; it leaves in E9. Its `compile` and `run` are
+ * cog-lisp's `compile-file` and `load`. Its tree is not seeded,
  * because the seeded `/etc` and `/bin` are cog-lisp: it boots on the standard
  * library it carries.
  */
