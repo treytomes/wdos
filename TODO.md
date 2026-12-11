@@ -884,7 +884,7 @@ What the plan rests on, checked on 2026-12-10:
       `documentation` ones. `core.lisp` loads at boot in the reference
       evaluator, first of the three (see E2's Evaluation). At the compiled
       prompt, `(require 'name)` reads the machine's `/lib`, which nothing
-      seeds yet.
+      seeds yet; E10's documentation plan seeds it.
 - [x] `tools/cog-suites.mjs` runs each vendored suite through the reference
       evaluator, each in a worker with a 64 MB stack, and prints
       `suite passed/total`, or the reason when the suite stops. A suite's
@@ -1552,15 +1552,59 @@ Live testing of the display API (Track F) waits on this.
             needed a host that writes: `tools/cog-compile.mjs`'s session keeps
             what a module writes in memory, over the repository's files, as
             `tools/cog-suites.mjs` does for the reference.
-      - [ ] `procedure-documentation` is unbound compiled
-            (`phase-9.4-generalized-set`, 1 check): compiled closures keep no
-            documentation string yet.
-      - [ ] `documentation` and `documentation-category` are in neither
-            evaluator (7 checks in each: `format`, `format-lisp-expert`,
-            `json`, `lists-r7rs-srfi1`, `lists-srfi1-more`, `parameterize`,
-            `strings-prefix`). Built-ins written in JavaScript, and the
-            compiled runtime's procedures, carry none: they need cog-lisp's
-            reference documentation as data.
+      - [ ] **Documentation,** as cog-lisp's
+            `specs/16-phase-10-documentation-and-editor.md` (10.1) has it:
+            `(documentation 'name)`, `(procedure-documentation f)` and
+            `(documentation-category 'name)`, and every public built-in
+            documented. Missing: `procedure-documentation` compiled
+            (`phase-9.4-generalized-set`, 1 check), and `documentation` and
+            `documentation-category` in both (7 checks in each: `format`,
+            `format-lisp-expert`, `json`, `lists-r7rs-srfi1`,
+            `lists-srfi1-more`, `parameterize`, `strings-prefix`). Planned
+            2026-12-11:
+            - [ ] **The data.** `tools/vendor-docs.mjs` reads cog-lisp's
+                  `docs/builtins.md`, which its image generates from the
+                  documentation `documentation` answers, into
+                  `lib/documentation.lisp`: per name its category, kind, call
+                  form and description, only for names wdos binds (319 of
+                  cog-lisp's 380; the other 61 are Smalltalk interop, the
+                  network, coverage, the language server and cog-lisp's
+                  bootstrap and reader). The cog-lisp commit is recorded, as
+                  for the other vendored files.
+            - [ ] **wdos's own entries,** in a marked section of the same
+                  file: the directory procedures, `compile-file`, `save`,
+                  `restore`, `require`, `current-load-path`, `boolean=?` and
+                  the rest of wdos's public names. Library internals
+                  (`format-*`, `sr-*`, `lc-*`) stay undocumented and private,
+                  as in cog-lisp.
+            - [ ] **Categories:** cog-lisp's, in its order, without Smalltalk
+                  interop, Language server and Network, plus sections of
+                  wdos's own for its own surface (such as Directories and
+                  Images). `documentation-categories` (`lib/core.lisp`)
+                  answers that list, as a marked edit.
+            - [ ] **The reference evaluator** reads the file at boot: a
+                  JavaScript built-in, a special form and a macro get their
+                  documentation from it, and a macro keeps its
+                  `define-syntax` string. `documentation` takes Common Lisp's
+                  optional second argument too, `(documentation 'car
+                  'function)`.
+            - [ ] **Compiled procedures:** the compiler keeps each
+                  `lambda`'s documentation string in a table of its module,
+                  beside the module's codes; a procedure already holds its
+                  module's codes and its index there. No change to the
+                  procedure struct or the image format: a restore relinks
+                  the modules, and their tables with them.
+            - [ ] **Compiled built-ins and macros:** `documentation` asks the
+                  session's compiler about a macro, as `%global-macro?` does,
+                  and reads a built-in's from `/lib/documentation.lisp` on
+                  the machine the first time it is asked. The machine's tree
+                  is seeded with `/lib`, as with `/bin`, from wdos's `lib/`,
+                  which also makes `(require 'pretty)` work at the compiled
+                  prompt.
+            - [ ] **Paces:** every public name in either evaluator has an
+                  entry, and every entry names something bound, so the table
+                  cannot drift; `documentation` answers the same text in
+                  both evaluators; the suites pass 731 of 731 in both.
       - [x] The pace compares each suite's compiled total with the
             reference's, not only its passes, so a hidden group fails the
             pace instead of lowering the count. Floors are at the reference's
