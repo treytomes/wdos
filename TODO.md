@@ -1562,18 +1562,23 @@ Live testing of the display API (Track F) waits on this.
             `format-lisp-expert`, `json`, `lists-r7rs-srfi1`,
             `lists-srfi1-more`, `parameterize`, `strings-prefix`). Planned
             2026-12-11:
-            - [ ] **The data.** `tools/vendor-docs.mjs` reads cog-lisp's
+            - [x] **The data.** `tools/vendor-docs.mjs` reads cog-lisp's
                   `docs/builtins.md`, which its image generates from the
                   documentation `documentation` answers, into
                   `lib/documentation.lisp`: per name its category, kind, call
-                  form and description, only for names wdos binds (319 of
-                  cog-lisp's 380; the other 61 are Smalltalk interop, the
-                  network, coverage, the language server and cog-lisp's
-                  bootstrap and reader). The cog-lisp commit is recorded, as
-                  for the other vendored files.
+                  form and description, only for names wdos binds. **Done:**
+                  318 of cog-lisp's 380, from commit `f919499`, recorded in the
+                  file's header with the sections and names left out. The
+                  Smalltalk interop section is left out whole, though wdos
+                  binds `list->array`: there it answers a vector, so its entry
+                  is wdos's own. `documentation` and `documentation-category`
+                  are left out until they are bound; a re-run then takes them.
+                  A run rewrites only the part above wdos's own entries.
+                  Every form reads in the reference evaluator.
             - [ ] **wdos's own entries,** in a marked section of the same
                   file: the directory procedures, `compile-file`, `save`,
-                  `restore`, `require`, `current-load-path`, `boolean=?` and
+                  `restore`, `require`, `current-load-path`, `boolean=?`,
+                  `list->array` and
                   the rest of wdos's public names. Library internals
                   (`format-*`, `sr-*`, `lc-*`) stay undocumented and private,
                   as in cog-lisp.
