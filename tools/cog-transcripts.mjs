@@ -68,12 +68,16 @@ export function cogTranscript(name) {
  * The compiled REPL's kernel (TODO.md, E7), as the page boots it: the
  * committed runtime and the compiler compiled by itself, from `assets/wasm/`.
  *
+ * @param {boolean} [boot] whether it loads `/etc/init.lisp` first, as the page's does
  * @returns {import('../src/os/index.js').KernelImage} the kernel
  */
-export function compiledKernel() {
+export function compiledKernel(boot = false) {
   return createReplKernel({
     runtime: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm'))),
     compiler: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm'))),
+    // Unless it boots, as the transcripts are typed: on a bare session, what
+    // cog-lisp's REPL has.
+    ...(boot ? {} : { init: null }),
   });
 }
 
@@ -94,9 +98,10 @@ export function wdosTranscript(name, options = {}) {
  * some files.
  *
  * @param {string[]} typed the lines
- * @param {{ compiled?: boolean, files?: Record<string, string> }} [options] whether
- *   to type them into the compiled REPL rather than E3's prompt, and files to
- *   write into the machine first, by absolute path
+ * @param {{ compiled?: boolean, files?: Record<string, string>, boot?: boolean }} [options] whether
+ *   to type them into the compiled REPL rather than E3's prompt, files to
+ *   write into the machine first, by absolute path, and whether the prompt
+ *   loads the seeded `/etc/init.lisp` first, as the page's does
  * @returns {Promise<string>} the text, without the banner and the `restarts:` lines
  */
 export async function typeLines(typed, options = {}) {
@@ -127,8 +132,11 @@ export async function typeLines(typed, options = {}) {
     vfs.close(fd);
   }
   const kernel = options.compiled
-    ? compiledKernel()
-    : createCogKernel({ init: null, readLib: (path) => readFileSync(join(ROOT, path), 'utf8') });
+    ? compiledKernel(options.boot)
+    : createCogKernel({
+        ...(options.boot ? {} : { init: null }),
+        readLib: (path) => readFileSync(join(ROOT, path), 'utf8'),
+      });
   const machine = new Machine({ terminal, kernel, vfs });
   held = machine;
   machine.boot();

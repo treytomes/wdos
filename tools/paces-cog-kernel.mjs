@@ -403,4 +403,35 @@ await check('the compiled REPL loads and reads the machine\'s files as E3\'s pro
   assert.equal(await typeLines(typed, { compiled: true, files }), await typeLines(typed, { files }));
 });
 
+// The compiled REPL boots as E3's prompt does: it loads the seeded
+// /etc/init.lisp, which loads /bin, and the programs there run compiled. They
+// list, make, write, copy and remove files and directories, and fail in the
+// same words.
+await check('the compiled REPL boots through /etc/init.lisp and runs /bin as E3\'s prompt does', async () => {
+  const files = { '/etc/store.txt': 'home: a test machine' };
+  const typed = [
+    '(ls "/bin")',
+    '(echo "a" 1 (quote b))',
+    '(cd "/tmp") (pwd)',
+    '(mkdir "/tmp/new")',
+    '(call-with-output-file "new/x.txt" (lambda (p) (write-string "h\u00e9llo" p) (newline p)))',
+    '(cat "/tmp/new/x.txt")',
+    '(cp "new/x.txt" "/tmp/y.txt") (ls)',
+    '(rm "/tmp/y.txt") (ls "/tmp")',
+    '(ls "/nope")',
+    '(directory? "/etc") (directory? "/etc/init.lisp")',
+    '(delete-file "/nope")',
+    '(make-directory "/tmp/new")',
+    '(change-directory "/etc/init.lisp")',
+    '(call-with-output-file "/nodir/x" (lambda (p) 1))',
+    '(with-output-to-file "/tmp/w" (lambda () (display 42) 7))',
+    '(cat "/tmp/w")',
+    '(file-exists? "w") (cd "..") (load "tmp/w")',
+  ];
+  const e3 = await typeLines(typed, { files, boot: true });
+  assert.match(e3, /^home: a test machine\n/u, 'the boot script ran');
+  assert.match(e3, /h\u00e9llo/u, 'and the session wrote and read a file');
+  assert.equal(await typeLines(typed, { compiled: true, files, boot: true }), e3);
+});
+
 report();

@@ -12,7 +12,8 @@
  * `?kernel=compiled` boots the compiled cog-lisp REPL instead (TODO.md, E7): the
  * runtime `lib/compiler/runtime.lisp` compiles to, with lib/compiler/ itself,
  * compiled by itself (E6), linked in to compile each line. Both are committed
- * in `assets/wasm/`. It does not run `/etc/init.lisp` yet.
+ * in `assets/wasm/`. It loads `/etc/init.lisp` before its first prompt, as
+ * the cog-lisp prompt does.
  *
  * `?kernel=rust` boots the compiled prompt from before, `assets/wasm/wdos-kernel.wasm`,
  * which speaks the older dialect and still has `save`, `restore`, `compile` and

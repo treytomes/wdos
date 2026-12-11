@@ -339,9 +339,16 @@ committed seed as the page boots it, and print what cog-lisp printed but for 6
 of 71 rows, which wait on floats and ratios.
 
 The page boots it with `?kernel=compiled`. It fetches the runtime and the
-compiler, which the offline shell precaches, and boots in under a second. It
-does not run `/etc/init.lisp` yet, so it starts on an empty session. E3's
-prompt stays the default until it does, and until floats and ratios are in.
+compiler, which the offline shell precaches, and boots in under a second.
+Before the first prompt the runtime loads the machine's `/etc/init.lisp`, as
+E3's prompt does. The kernel hands it the path in the start call: a `repl`
+length of -1 - n, with the path's n bytes at 8192. It loads as a typed line
+would run, so what it prints and raises is reported the same way. The boot
+script loads `/bin`, and those programs then run compiled. A pace boots both
+prompts on a seeded machine and types a session that uses every one of them,
+and they print the same. The transcripts are typed on a bare session, with no
+boot file, as cog-lisp's REPL has none. E3's prompt stays the default until
+floats and ratios are in.
 
 ## Conditions
 
@@ -424,9 +431,9 @@ The host's file and console calls take addresses in linear memory, as they do
 for the Rust kernel. The compiled runtime keeps its heap in GC objects, so it
 has a linear memory only for staging:
 
-- **Out:** a path is copied into it as NUL-terminated UTF-8, and text for
-  `write_cells` as cells. A character above 255 becomes `?`, as the console
-  folds it.
+- **Out:** a path is copied into it as NUL-terminated UTF-8, a file's text
+  for `write_file` as UTF-8, and text for `write_cells` as cells. A character
+  above 255 becomes `?`, as the console folds it.
 - **In:** the bytes `read_line`, `read` and `scan` deliver are copied out into
   new strings.
 
@@ -435,7 +442,9 @@ a line's source is staged at 8192, a path at 12288, and `read` delivers up to
 16384 bytes at 16384. A file is read whole, its chunks one after another from
 16384, and then decoded as UTF-8, Common Lisp's usual external format. A byte
 that starts no well-formed character is a character of its own, so a Latin-1
-file the machine wrote reads back. A module `eval` links is staged at 65536.
+file the machine wrote reads back. A file is written whole from 16384 too, and
+a directory's entry is scanned there. A module `eval` links is staged at
+65536.
 
 WebAssembly has no bulk copy between a GC array and linear memory, so the copy
 is a loop of `array.get` and `i32.store8`. The memory starts at one page and
@@ -581,11 +590,24 @@ evaluator's words. A relative path is relative to the folder of the file being
 loaded. A whole program starts in its own folder, and a `load` the compiler
 puts in place enters the file's folder while its forms run.
 
+Writing files, as the reference evaluator writes them: `open-output-file`,
+`call-with-output-file` and `with-output-to-file` give a string port that
+gathers its text, and `close-port` or `close-output-port` writes the file,
+made or replaced, as UTF-8. A failed write is `close-port: …: path`.
+`delete-file` removes a file.
+
+The machine's directories are E3's procedures, cog-lisp having none:
+`current-directory`, `change-directory`, `directory-list`, `directory?` and
+`make-directory`. They fail naming the path in full, as `src/cog/system.js`
+does. The machine's calls take whole paths, so the runtime keeps the current
+directory and resolves against it, after the folder of the file being loaded.
+`load` answers the path resolved against that folder only, as cog-lisp's
+does. In `tools/cog-compile.mjs` the repository is the machine's root.
+
 Not yet compiled:
 - ratios and floats in arithmetic;
-- `eval` of anything but a constant, which needs the compiler in the
-  runtime (E7); so outside the REPL a `load` that runs only reads its file;
-- writing files;
+- in a whole program, `eval` of anything but a constant, as a whole program
+  has no compiler in it; so there a `load` that runs only reads its file;
 - libraries' private names;
 - symbol interning across modules: each module has its own symbol table
   until E7 moves it into the shared runtime.

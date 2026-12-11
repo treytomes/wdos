@@ -1822,9 +1822,7 @@
 (define (eof-object) (%eof))
 (define (eof-object? x) (%eq? x (%eof)))
 (define (char-ready? . p) (%optional "char-ready?" p 0 1) #t)
-(define (close-port p) (if #f #f))
 (define (close-input-port p) (if #f #f))
-(define (close-output-port p) (if #f #f))
 
 (define (read-char . p)
   (%optional "read-char" p 0 1)
@@ -2474,18 +2472,33 @@
   ;; . and .. segments resolved, as the reference evaluator's resolvePath.
   (if (if (%absolute-path? name) #t (%eq? %load-dirs '()))
       name
-      (let* ((dir (%car %load-dirs))
-             (lead (if (%absolute-path? dir) (if (%eq? (%code-at dir 0) 47) "/" "") ""))
-             (out (let loop ((parts (%path-parts (string-append dir "/" name))) (out '()))
-                    (cond ((%eq? parts '()) (%reverse! out))
-                          ((string=? (%car parts) ".") (loop (%cdr parts) out))
-                          ((if (string=? (%car parts) "..") (if (%pair? out) (not (string=? (%car out) "..")) #f) #f)
-                           (loop (%cdr parts) (%cdr out)))
-                          (else (loop (%cdr parts) (%cons (%car parts) out)))))))
-        (let join ((out out) (text lead))
-          (cond ((%eq? out '()) text)
-                ((if (string=? text "") #t (string=? text "/")) (join (%cdr out) (string-append text (%car out))))
-                (else (join (%cdr out) (string-append text "/" (%car out)))))))))
+      (%normal-path (string-append (%car %load-dirs) "/" name))))
+
+(define (%normal-path path)
+  ;; path with its . and .. segments resolved, and no doubled slash; one that
+  ;; starts with / keeps it, and .. at the root stays there.
+  (let* ((lead (if (if (%fx< 0 (%string-length path)) (%eq? (%code-at path 0) 47) #f) "/" ""))
+         (out (let loop ((parts (%path-parts path)) (out '()))
+                (cond ((%eq? parts '()) (%reverse! out))
+                      ((string=? (%car parts) ".") (loop (%cdr parts) out))
+                      ((if (string=? (%car parts) "..") (if (%pair? out) (not (string=? (%car out) "..")) #f) #f)
+                       (loop (%cdr parts) (%cdr out)))
+                      ((if (string=? (%car parts) "..") (string=? lead "/") #f) (loop (%cdr parts) out))
+                      (else (loop (%cdr parts) (%cons (%car parts) out)))))))
+    (let join ((out out) (text lead))
+      (cond ((%eq? out '()) (if (string=? text "") "." text))
+            ((if (string=? text "") #t (string=? text "/")) (join (%cdr out) (string-append text (%car out))))
+            (else (join (%cdr out) (string-append text "/" (%car out))))))))
+
+;; The directory a relative path starts from, as E3's prompt keeps it
+;; (src/cog/system.js): the machine's calls take whole paths.
+(define %cwd "/")
+
+(define (%machine-path name)
+  ;; name as the machine is asked for it: relative to the file being loaded,
+  ;; then to the current directory, and resolved.
+  (let ((path (%resolve-path name)))
+    (%normal-path (if (%absolute-path? path) path (string-append %cwd "/" path)))))
 
 (define (%enter-load dir)
   ;; A file's forms start running: its relative paths are relative to dir.
@@ -2507,10 +2520,14 @@
 
 (define (%open-file path) (%syscall 8 (%stage-path path) 1 0 0))
 
+(define (%file-call number path)
+  ;; unlink (14) or mkdir (15) on path: answers its status.
+  (%syscall number (%stage-path path) 0 0 0))
+
 (define (%read-file who name)
   ;; The text of the file name names; who is the procedure, or #f for load,
   ;; whose message names none.
-  (let* ((path (%resolve-path name)) (fd (%open-file path)))
+  (let* ((path (%machine-path name)) (fd (%open-file path)))
     (if (%fx< fd 0) (%file-failed who (if who fd -2) name))
     ;; The bytes go one after another from %read-at, the memory grown for
     ;; them, and are decoded once they are all there, so no character is cut
@@ -2551,7 +2568,7 @@
           (%codes->string codes)))))
 
 (define (file-exists? path)
-  (let ((fd (%open-file (%resolve-path (%string "file-exists?" path)))))
+  (let ((fd (%open-file (%machine-path (%string "file-exists?" path)))))
     (if (%fx< fd 0) #f (begin (%syscall 9 fd 0 0 0) #t))))
 
 (define (open-input-file path)
@@ -2566,13 +2583,117 @@
     (set! %stdin port)
     (%protect thunk (lambda () (set! %stdin saved)))))
 
+;;; Writing files, as the reference evaluator writes them: an output file port
+;;; is a string port that gathers its text, and closing it writes the file,
+;;; made or replaced, as UTF-8.
+
+(define %file-ports '())      ; (port . path) for each output file port not yet closed
+
+(define (%open-output-file who path)
+  (let ((port (%string-port)))
+    (set! %file-ports (%cons (%cons port (%machine-path (%string who path))) %file-ports))
+    port))
+
+(define (open-output-file path) (%open-output-file "open-output-file" path))
+
+(define (%close-port p)
+  ;; An output file port writes its file, once.
+  (let ((entry (assq p %file-ports)))
+    (if entry
+        (begin
+          (set! %file-ports (%remove-port p %file-ports))
+          (%write-file (%cdr entry) (%port-string p))))
+    (if #f #f)))
+
+(define (%remove-port p entries)
+  (cond ((%eq? entries '()) '())
+        ((%eq? (%car (%car entries)) p) (%cdr entries))
+        (else (%cons (%car entries) (%remove-port p (%cdr entries))))))
+
+(define (%write-file path text)
+  ;; The file at path made or replaced, holding text.
+  (let ((fd (%syscall 8 (%stage-path path) 14 0 0)))   ; write, create, truncate
+    (if (%fx< fd 0) (%file-failed "close-port" fd path))
+    (let* ((count (%stage-utf8 text %read-at))
+           (written (%syscall 11 fd %read-at count 0))
+           (closed (%syscall 9 fd 0 0 0)))
+      (cond ((%fx< written 0) (%file-failed "close-port" written path))
+            ((%fx< closed 0) (%file-failed "close-port" closed path))))))
+
+(define (close-port p) (%close-port p))
+(define (close-output-port p) (%close-port p))
+
+(define (call-with-output-file path f)
+  (let* ((port (%open-output-file "call-with-output-file" path)) (value (f port)))
+    (%close-port port)
+    value))
+
+(define (with-output-to-file path thunk)
+  (let ((port (%open-output-file "with-output-to-file" path)) (saved %output))
+    (set! %output port)
+    (let ((value (%protect thunk (lambda () (set! %output saved)))))
+      (%close-port port)
+      value)))
+
+(define (delete-file path)
+  (let* ((name (%string "delete-file" path)) (status (%file-call 14 (%machine-path name))))
+    (if (%fx< status 0) (%file-failed "delete-file" status name))
+    (if #f #f)))
+
+;;; The machine's directories, as E3's prompt offers them (src/cog/system.js):
+;;; cog-lisp has files but no directories, so these are wdos's own. They fail
+;;; as the file procedures do, naming the path in full.
+
+(define (current-directory) %cwd)
+
+(define (%scan fd index)
+  ;; scan (13): a directory's entry at index, as its name's byte count at
+  ;; %read-at; 0 past the last, or a status.
+  (%memory-room (%fx+ %read-at %read-room))
+  (%syscall 13 fd index %read-at %read-room))
+
+(define (%directory-entry path)
+  ;; Whether path opens and answers scan, which a directory does and a file
+  ;; does not: the entry's count or status, or the open's status.
+  (let ((fd (%open-file path)))
+    (if (%fx< fd 0)
+        fd
+        (let ((entry (%scan fd 0)))
+          (%syscall 9 fd 0 0 0)
+          entry))))
+
+(define (change-directory path)
+  (let* ((full (%machine-path (%string "change-directory" path))) (entry (%directory-entry full)))
+    (if (%fx< entry 0) (%file-failed "change-directory" entry full))
+    (set! %cwd full)
+    full))
+
+(define (directory? path)
+  (not (%fx< (%directory-entry (%machine-path (%string "directory?" path))) 0)))
+
+(define (directory-list path)
+  (let* ((full (%machine-path (%string "directory-list" path))) (fd (%open-file full)))
+    (if (%fx< fd 0) (%file-failed "directory-list" fd full))
+    ;; . and .. are entries 0 and 1.
+    (let loop ((index 2) (names '()))
+      (let ((count (%scan fd index)))
+        (cond ((%fx< count 0) (%syscall 9 fd 0 0 0) (%file-failed "directory-list" count full))
+              ((%eq? count 0) (%syscall 9 fd 0 0 0) (%reverse! names))
+              (else (loop (%fx+ index 1) (%cons (%memory-utf8 %read-at count) names))))))))
+
+(define (make-directory path)
+  (let* ((full (%machine-path (%string "make-directory" path))) (status (%file-call 15 full)))
+    (if (%fx< status 0) (%file-failed "make-directory" status full))
+    (if #f #f)))
+
 (define (load path)
   ;; Each form of the file, in turn, at the top level; answers the path, as
-  ;; cog-lisp's load does. Forms run through the REPL's link, as there is no
-  ;; compiler in the runtime yet (E6), so outside the REPL a load that runs
-  ;; only reads the file.
+  ;; cog-lisp's load does: relative to the file being loaded, not to the
+  ;; current directory. Each form is eval's, so it needs the compiler in the
+  ;; session. Its relative paths are relative to its folder, in full, so a
+  ;; change of directory while it runs does not move them.
   (let* ((name (%string "load" path))
-         (full (%resolve-path name))
+         (full (%machine-path name))
          (port (%input-port (%read-file #f name)))
          (saved %load-dirs))
     (set! %load-dirs (%cons (%path-folder full) %load-dirs))
@@ -2583,7 +2704,7 @@
            (if (not (eof-object? form))
                (begin (%eval-top form) (loop))))))
      (lambda () (set! %load-dirs saved)))
-    full))
+    (%resolve-path name)))
 
 (define (%eval-top form)
   (if %eval-compiler (eval form) (%no-compiler "load")))
@@ -2682,14 +2803,23 @@
 (define (%repl-line address length)
   ;; The repl export: a typed line, staged at address, added to the datum
   ;; left open and every complete datum run; a negative length starts the
-  ;; REPL instead. Answers 1 when a datum is left open, and 0 after printing
-  ;; the prompt.
+  ;; REPL instead. -1 starts it bare; -1 - n first loads the boot file whose
+  ;; path is the n bytes at address, when it is there, as E3's prompt loads
+  ;; /etc/init.lisp. Answers 1 when a datum is left open, and 0 after
+  ;; printing the prompt.
   (if (%fx< length 0)
-      (begin (display "cog-lisp 0.1.0") (newline))
+      (begin (display "cog-lisp 0.1.0") (newline)
+             (if (%fx< length -1) (%repl-boot (%memory-utf8 address (%fx- -1 length)))))
       (begin
         (set! %repl-buffer (string-append %repl-buffer (%memory-string address length) (string #\newline)))
         (%repl-run)))
   (if (%repl-open?) 1 (begin (display "> ") 0)))
+
+;; The boot file loads as a line would, so what it prints and what it raises
+;; is reported as a typed line's, and the prompt comes after.
+(define (%repl-boot path)
+  (let ((quoted (with-output-to-string (lambda () (write path)))))
+    (%repl-eval (string-append "(if (file-exists? " quoted ") (begin (load " quoted ") (if #f #f)))"))))
 
 (define (%repl-open?)
   ;; Whether the buffer holds anything but blanks: a datum left open.

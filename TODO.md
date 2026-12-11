@@ -1239,7 +1239,20 @@ place until E6 gives the seed.
       enters the break loop with `continue` and `abort`, as Common Lisp's
       interactive interrupt does, and a trap resets the runtime and keeps the
       session.
-- [ ] `/etc/init.lisp` and `/bin` are compiled at boot.
+- [x] `/etc/init.lisp` and `/bin` are compiled at boot.
+      **Done:** the compiled REPL loads `/etc/init.lisp` before its first
+      prompt, as E3's prompt does: the kernel hands the runtime the path in
+      its start call (`init`, as `createCogKernel` has it). The boot script
+      loads `/bin`, and every program there runs compiled, which took
+      writing files and E3's directory procedures (below). A pace boots both
+      prompts on a seeded machine and types a session that uses every program
+      and the new primitives, with their errors. Both print the same.
+- [ ] **The page boots the compiled REPL by default,** and E3's prompt goes
+      behind a `?kernel=cog` query, as the Rust prompt went behind
+      `?kernel=rust`. It waits on floats and ratios, the 6 compiled transcript
+      rows they hold back, and on pending file calls (the worker, above): until
+      then, a read of `/home` from the browser's store is an error at the
+      compiled prompt where E3's prompt replays the line.
 - [x] **Reading files,** which E6 needs. A file is opened and read whole
       through the linear-memory staging area into a string input port, so
       `read`, `read-char` and `read-line` work on it as on any port:
@@ -1260,8 +1273,16 @@ place until E6 gives the seed.
       `tests/compiler/programs/files.lisp` has 7 programs, all matching, and
       a pace loads a file at the compiled REPL as at E3's prompt. 65 of 71
       transcript rows now match, the rest waiting on ratios and floats.
-- [ ] **Writing files and devices** over the same syscalls: output ports to
+- [x] **Writing files and devices** over the same syscalls: output ports to
       files, and the rest of the file primitives.
+      **Done:** `open-output-file`, `call-with-output-file`,
+      `with-output-to-file`, `close-port` and `close-output-port` write a file
+      whole when the port closes, as the reference evaluator does, as UTF-8.
+      Also `delete-file`, and E3's `current-directory`, `change-directory`,
+      `directory-list`, `directory?` and `make-directory`, over `write_file`,
+      `scan`, `unlink` and `mkdir` (11, 13, 14, 15). The runtime keeps the
+      current directory. A device is a file to these calls, so writing
+      `/dev/console` is writing a file.
 - [ ] The break loop, as Common Lisp's debugger: a REPL nested in the failed
       computation, at a level shown in its prompt, offering the restarts by
       number and name; `abort` returns to the level above.

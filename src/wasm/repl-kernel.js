@@ -18,15 +18,19 @@
  *
  * - 1, write(address, length): UTF-8 text for the console, printed through
  *   `write_cells` a cell per character (one past 0xFF is drawn as `?`);
- * - 8, 10 and 9, open, read and close, with the machine's numbers and
- *   statuses: the path and the bytes are copied between the runtime's memory
- *   and the machine's, through the arena E3's prompt reads files in, and the
- *   call is the machine's own. A pending answer (-1) goes back to the
- *   runtime, which reports it, as nothing can wait for it on this thread.
+ * - the file calls, with the machine's numbers and statuses: 8 open, 9
+ *   close, 10 read, 11 write_file, 13 scan, 14 unlink and 15 mkdir. The path
+ *   and the bytes are copied between the runtime's memory and the machine's,
+ *   through the arena E3's prompt reads files in, and the call is the
+ *   machine's own. A pending answer (-1) goes back to the runtime, which
+ *   reports it, as nothing can wait for it on this thread.
  * - 17, run_module(address, length): a line module the compiler in the
  *   session compiled, for the REPL or for eval, linked against the runtime's
  *   exports and run. What the line raises passes through here untouched, to
  *   the REPL or the eval that called.
+ *
+ * At boot the runtime loads the machine's `/etc/init.lisp`, when it is there,
+ * before the first prompt, as E3's prompt does.
  *
  * `repl` answers 0 at the prompt, 1 with a datum left open, and 256 plus the
  * status when the line called `exit`, which halts the machine.
@@ -67,6 +71,8 @@ const INVALID = -7;
  * @property {Uint8Array<ArrayBuffer>} runtime the runtime's module, from `compile-runtime`
  * @property {Uint8Array<ArrayBuffer>} compiler lib/compiler/ as a line of the runtime's own
  *   code, from `compile-runtime-line`, linked in at boot
+ * @property {string | null} [init] a file to load at boot, when it is there:
+ *   `/etc/init.lisp` unless a caller says otherwise; null loads nothing
  */
 
 /**
@@ -99,7 +105,8 @@ export function createReplKernel(options) {
    * Run the REPL on a line, or start it, and halt the machine on an exit.
    *
    * @param {import('../os/host.js').Host} host the syscall surface
-   * @param {number} length the line's length at RUNTIME_LINE_AT, or -1 to start
+   * @param {number} length the line's length at RUNTIME_LINE_AT; to start, -1,
+   *   or -1 minus the length of the boot file's path there
    * @returns {void}
    */
   const repl = (host, length) => {
@@ -118,17 +125,51 @@ export function createReplKernel(options) {
       let exports = null;
       const bytes = (/** @type {number} */ address, /** @type {number} */ length) =>
         new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length);
-      const syscall = (/** @type {number} */ number, /** @type {number} */ address, /** @type {number} */ length, /** @type {number} */ c) => {
-        if (number === SYSCALL.open) {
-          const all = bytes(address, /** @type {WebAssembly.Memory} */ (memory).buffer.byteLength - address);
-          const path = all.subarray(0, all.indexOf(0) + 1);
-          if (path.length === 0 || path.length > PATH_ROOM) return INVALID;
-          host.memory.writeBytes(ARENA_BASE, path);
-          return host.syscall(SYSCALL.open, ARENA_BASE, length);
+      /**
+       * Copy a NUL-terminated path from the runtime's memory into the arena.
+       *
+       * @param {number} address where it is
+       * @returns {boolean} whether it fit
+       */
+      const stagePath = (address) => {
+        const all = bytes(address, /** @type {WebAssembly.Memory} */ (memory).buffer.byteLength - address);
+        const path = all.subarray(0, all.indexOf(0) + 1);
+        if (path.length === 0 || path.length > PATH_ROOM) return false;
+        host.memory.writeBytes(ARENA_BASE, path);
+        return true;
+      };
+      const syscall = (
+        /** @type {number} */ number,
+        /** @type {number} */ address,
+        /** @type {number} */ length,
+        /** @type {number} */ c,
+        /** @type {number} */ d,
+      ) => {
+        if (number === SYSCALL.open) return stagePath(address) ? host.syscall(SYSCALL.open, ARENA_BASE, length) : INVALID;
+        if (number === SYSCALL.unlink || number === SYSCALL.mkdir) {
+          return stagePath(address) ? host.syscall(number, ARENA_BASE) : INVALID;
         }
         if (number === SYSCALL.read) {
           const count = host.syscall(SYSCALL.read, address, DATA_AT, Math.min(c, DATA_ROOM));
           if (count > 0) bytes(length, count).set(host.memory.readBytes(DATA_AT, count));
+          return count;
+        }
+        if (number === SYSCALL.write_file) {
+          // write_file(handle, address, count): through the arena a piece at a
+          // time; it answers the count, or the first failure's status.
+          for (let done = 0; done < c; ) {
+            const piece = Math.min(c - done, DATA_ROOM);
+            host.memory.writeBytes(DATA_AT, bytes(length + done, piece));
+            const wrote = host.syscall(SYSCALL.write_file, address, DATA_AT, piece);
+            if (wrote < 0) return wrote;
+            done += wrote;
+          }
+          return c;
+        }
+        if (number === SYSCALL.scan) {
+          // scan(handle, index, address, capacity): one entry's name.
+          const count = host.syscall(SYSCALL.scan, address, length, DATA_AT, Math.min(d, DATA_ROOM));
+          if (count > 0) bytes(c, count).set(host.memory.readBytes(DATA_AT, count));
           return count;
         }
         if (number === SYSCALL.close) return host.syscall(SYSCALL.close, address);
@@ -166,7 +207,14 @@ export function createReplKernel(options) {
         host.syscall(SYSCALL.exit, status);
         return;
       }
-      repl(host, -1);
+      const init = options.init === undefined ? '/etc/init.lisp' : options.init;
+      if (init) {
+        const path = new TextEncoder().encode(init);
+        bytes(RUNTIME_LINE_AT, path.length).set(path);
+        repl(host, -1 - path.length);
+      } else {
+        repl(host, -1);
+      }
     },
     tick(host) {
       const s = state;

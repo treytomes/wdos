@@ -14,7 +14,7 @@
  */
 
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createCog, evaluate } from '../src/cog/index.js';
@@ -78,7 +78,9 @@ function diskFiles(memory) {
     if (number === 8) {
       const bytes = new Uint8Array(memory().buffer, a);
       const path = new TextDecoder().decode(bytes.subarray(0, bytes.indexOf(0)));
-      const full = isAbsolute(path) ? path : join(ROOT, path);
+      // The runtime asks for whole paths, from its current directory, /:
+      // here the repository's root. A drive's path is the disk's.
+      const full = /^[A-Za-z]:/u.test(path) ? path : join(ROOT, path);
       if (!existsSync(full)) return -2;
       const fd = next;
       next += 1;
