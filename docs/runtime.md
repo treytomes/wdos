@@ -230,13 +230,48 @@ in the host until E6 gives the page a compiled one (`compile-runtime` and
   cell copies the runtime's value into a new public cell, as a whole
   program's start does.
 - Each line's `run` catches what its forms leave uncaught, prints
-  `error: …`, and answers 1, and the next line goes on. The value is not
-  printed yet: that is the REPL's job, and `adopt` comes with it.
+  `error: …`, and answers 1, and the next line goes on. This is the shape a
+  session in `startSession` uses; the REPL compiles its lines another way,
+  below.
 
 `tests/compiler/sessions/` holds sessions, one prompt line per source line,
 each run linked line by line and compared with the reference evaluator
 evaluating the same lines. cog-lisp writes the same runtime and line modules,
 byte for byte.
+
+### The compiled REPL
+
+The REPL is Lisp, in the runtime (`%repl-line` and what follows it in
+`lib/compiler/runtime.lisp`), and `src/wasm/repl-kernel.js` is a kernel image
+that drives it. The steps differ from the plan above in two ways: the runtime
+hands the host the datum's text, not module bytes, because the compiler is
+still the host's; and the line's value comes back through a cell, not an
+`adopt` call.
+
+1. The runtime exports `repl(address, length)`. The kernel copies a typed
+   line into the runtime's memory at 8192 and calls it. A length of -1 prints
+   the banner instead.
+2. `%repl-line` adds the line to a buffer and reads it with `read`. A datum
+   left open answers 1, and the kernel hands it the next line without a
+   prompt. A read error prints `error: …` and drops the buffer.
+3. Each complete datum's text is staged at 8192 and goes to the host in
+   syscall 2. The host compiles it with `compile-repl-line`, instantiates the
+   module against the runtime's exports, and calls its `run`, which leaves the
+   value in the `%line-value` cell. A line compiled for the REPL catches
+   nothing itself: its errors reach the REPL's handler.
+4. `%repl-eval` runs the line inside a `restart-case` with an `abort`
+   restart, under `with-exception-handler`. The handler prints `error: …`
+   and `restarts: …` (the active restarts, innermost first), then invokes
+   that `abort`, as E3's prompt does. A Wasm exception passes through the
+   host's frames to it.
+5. The value, unless it is unspecified, is written, and `repl` prints `> `
+   and answers 0. `exit` throws the exit tag, which `repl` catches and
+   answers 256 plus the status, and the kernel halts the machine with it.
+
+The kernel's syscall 1 prints through the terminal. The E3 transcripts in
+`tests/cog/transcripts/` are typed into it by a pace, and print what cog-lisp
+printed but for 7 of 71 rows, which wait on floats, ratios and bignums, and on
+`call-with-input-file`.
 
 ## Conditions
 

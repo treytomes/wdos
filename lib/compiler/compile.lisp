@@ -57,7 +57,8 @@
          (func (params eqref i32) (results))                          ; 26 arity error
          (sub final (0) (array (mut eqref)))                          ; 27 literal vector
          (sub final (9) (struct (mut arrayref)))                      ; 28 literal string
-         (struct eqref eqref))))                                      ; 29 hash table: equality data
+         (struct eqref eqref)                                         ; 29 hash table: equality data
+         (func (params i32 i32) (results i32)))))                     ; 30 the runtime's repl entry
 
 ;; The fixed globals, in index order.
 (define %g-false 0)
@@ -793,6 +794,11 @@
   ;; place: the program and what it loads are one module. It answers the
   ;; path, as cog-lisp's load does. Any other load is a call.
   (lambda (x)
+    (if (and (null? %env) (pair? (cdr x)) (string? (cadr x)) (null? (cddr x))
+             (not (file-exists? (%path-join %source-dir (cadr x)))))
+        ;; A file that is not there is the reference evaluator's error, when
+        ;; the load runs.
+        (list '%call (list '%ref (%private-name '%file-not-found)) (list '%const (cadr x)))
     (if (and (null? %env) (pair? (cdr x)) (string? (cadr x)) (null? (cddr x)))
         (let* ((path (%path-join %source-dir (cadr x)))
                (forms (call-with-input-file path %read-all))
@@ -801,7 +807,7 @@
           (let ((code (map (lambda (form) (%expand-guarded form %expand)) forms)))
             (set! %source-dir saved)
             (cons '%begin (append code (list (list '%const path))))))
-        (%runtime-call x))))
+        (%runtime-call x)))))
 
 ;; A compiled program has one namespace, so a library declaration declares
 ;; only its name: lib:name, for a library lib, is name.
@@ -1364,6 +1370,14 @@
   (lambda (a fn tail?) (list (car a) '(ref.cast 2) '(struct.get 2 1) '(ref.i31))))
 (%intrinsic '%null 0 (lambda (a fn tail?) '((ref.null none))))
 (%intrinsic '%eof 0 (lambda (a fn tail?) (list (list 'global.get %g-eof))))
+;; Linear memory, which holds only what is staged for the host, and the host.
+(%intrinsic '%load-byte 1 (lambda (a fn tail?) (list (%fx (car a)) '(i32.load8_u 0 0) '(ref.i31))))
+(%intrinsic '%store-byte 2
+  (lambda (a fn tail?) (list (%fx (car a)) (%fx (cadr a)) '(i32.store8 0 0) %unspecified-code)))
+(%intrinsic '%memory-pages 0 (lambda (a fn tail?) '((memory.size) (ref.i31))))
+(%intrinsic '%memory-grow 1 (lambda (a fn tail?) (list (%fx (car a)) '(memory.grow) '(ref.i31))))
+(%intrinsic '%syscall 5
+  (lambda (a fn tail?) (list (map %fx a) (list 'call %f-syscall) '(ref.i31))))
 ;; Every symbol the module names, for string->symbol to intern into.
 (%intrinsic '%symbol-table 0 (lambda (a fn tail?) (list (list 'global.get %g-symbols))))
 (%intrinsic '%null? 1 (lambda (a fn tail?) (%bool (list (car a) '(ref.is_null)))))
@@ -1589,7 +1603,7 @@
                 (cons 'export
                       (append (list (list "run" 'func run-index) (list "memory" 'memory 0))
                               (if (eq? %mode 'runtime)
-                                  (append (list (list "globals" 'table 0))
+                                  (append (list (list "globals" 'table 0) (list "repl" 'func %repl-function))
                                           (map (lambda (k) (list (%shared-name "g" k) 'global k)) '(0 1 2 3 4 5 6))
                                           (map (lambda (k) (list (%shared-name "tag" k) 'tag k)) '(0 1 2)))
                                   '())))
@@ -1612,7 +1626,18 @@
                             (let ((r (%expand-guarded core (lambda (c) (%resolve c '() top)))))
                               (if (eq? (car r) '%call) (%resolve r '() top) r))))
                         cores))
-         (body (map (lambda (r) (list (%gen r fn #f) '(drop))) resolved))
+         (body (if (and (eq? %mode 'line) %repl-line?)
+                   ;; The last form's value into the runtime's %line-value.
+                   (let loop ((rs resolved) (out '()))
+                     (cond ((null? rs) (reverse out))
+                           ((null? (cdr rs))
+                            (let ((t (%new-local fn 'eqref)))
+                              (reverse (cons (list (%gen (car rs) fn #f) (list 'local.set t)
+                                                   (list 'global.get (%cell-global (%private-name '%line-value)))
+                                                   (list 'local.get t) '(struct.set 6 0))
+                                             out))))
+                           (else (loop (cdr rs) (cons (list (%gen (car rs) fn #f) '(drop)) out)))))
+                   (map (lambda (r) (list (%gen r fn #f) '(drop))) resolved)))
          (payload (%new-local fn 'eqref))
          (report (%gen-global-call (%private-name '%report-error) (list (list (list 'local.get payload))) fn))
          ;; 0 when the forms finish; 1 after reporting a raise no handler
@@ -1626,8 +1651,10 @@
                      '(end)
                      (list 'local.set payload) (list 'call %f-flush)
                      (list 'local.get payload) '(ref.cast i31) '(i31.get_s)))
-         (run (%alloc-function)))
+         (run (%alloc-function))
+         (repl (and (eq? %mode 'runtime) (%alloc-function))))
     (%emit-support!)
+    (if repl (%add-function repl 30 '((1 eqref)) (%repl-entry-code)))
     (%add-function run 18 (reverse (vector-ref fn 2))
                    (if (eq? %mode 'line)
                        ;; The table grows by the line's new cells, then the
@@ -1636,14 +1663,30 @@
                                  (list '(ref.null eq) (list 'i32.const %new-cells) '(table.grow 0) '(drop))
                                  '())
                              (reverse %prologue)
-                             code)
+                             (if %repl-line? (list body '(i32.const 0)) code))
                        ;; The symbol table last, when every symbol has its global.
                        (list (map (lambda (entry) (list 'global.get (cdr entry))) (reverse %symbol-globals))
                              (list 'array.new_fixed 0 (length %symbol-globals))
                              (list 'global.set %g-symbols)
                              (if (eq? %mode 'runtime) (%place-cells) '())
                              code)))
+    (set! %repl-function repl)
     (wasm-module-bytes (%module-sections run))))
+
+(define %repl-function #f)
+
+(define (%repl-entry-code)
+  ;; The runtime's export repl(address, length): the runtime's %repl-line on a
+  ;; typed line staged at address, answering what it answers, or 256 plus the
+  ;; status when the line exits.
+  (list '(block eqref)
+        (list 'try_table '() (list 'catch %tag-exit 0))
+        (%call-runtime '%repl-line '(((local.get 0) (ref.i31)) ((local.get 1) (ref.i31))))
+        '(ref.cast i31) '(i31.get_s)
+        (list 'call %f-flush) '(return)
+        '(end) '(unreachable) '(end)
+        '(local.set 2) (list 'call %f-flush)
+        '(local.get 2) '(ref.cast i31) '(i31.get_s) '(i32.const 256) '(i32.add)))
 
 (define (%place-cells)
   ;; The runtime's start: every cell into the table, in the order they were
@@ -1664,6 +1707,17 @@
   ;; starts a session: the lines compiled after it are its.
   (set! %mode 'runtime)
   (compile-program (call-with-input-file runtime-path %read-all)))
+
+;; Whether the line being compiled is the REPL's: its value goes to the
+;; runtime's %line-value, and what it raises or throws is the REPL's to catch.
+(define %repl-line? #f)
+
+(define (compile-repl-line source)
+  ;; One datum the REPL read, as a line module for its link call.
+  (set! %repl-line? #t)
+  (let ((bytes (compile-line source)))
+    (set! %repl-line? #f)
+    bytes))
 
 (define (compile-line source . dir)
   ;; One line of the session compile-runtime started, as a module that links

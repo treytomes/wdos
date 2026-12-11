@@ -12,7 +12,7 @@
  *   node tools/cog-compile.mjs --wasm out.wasm '<program>'   also write the module
  */
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -32,7 +32,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 export function compiler() {
   const interp = createCog({
     readFile: (path) => readFileSync(join(ROOT, path), 'utf8'),
-    fileExists: () => true,
+    fileExists: (path) => existsSync(join(ROOT, path)),
     write: () => {},
     libRoot: 'lib',
   });
@@ -108,6 +108,21 @@ export function compileLine(interp, source) {
 }
 
 /**
+ * Compile one datum the compiled REPL read, as a line of the session
+ * {@link compileRuntime} started: its value goes to the runtime's REPL.
+ *
+ * @param {Interpreter} interp the same interpreter
+ * @param {string} source the datum's text
+ * @returns {Uint8Array<ArrayBuffer>} the line's module
+ */
+export function compileReplLine(interp, source) {
+  interp.defineGlobal(sym('%source'), new MString(source));
+  const outcome = evaluate(interp, '(compile-repl-line %source)');
+  if (outcome.error !== null) throw new Error(outcome.error);
+  return Uint8Array.from(/** @type {unknown[]} */ (outcome.value), (byte) => Number(byte));
+}
+
+/**
  * Instantiate a runtime module and run its start, for lines to link against.
  *
  * @param {Uint8Array<ArrayBuffer>} bytes the runtime's module
@@ -152,7 +167,7 @@ export function referenceSession(lines) {
   const interp = createCog({
     write: (text) => chunks.push(text),
     readFile: (path) => readFileSync(join(ROOT, path), 'utf8'),
-    fileExists: () => true,
+    fileExists: (path) => existsSync(join(ROOT, path)),
     libRoot: 'lib',
   });
   for (const line of lines) {
@@ -175,7 +190,7 @@ export function reference(source) {
   const interp = createCog({
     write: (text) => chunks.push(text),
     readFile: (path) => readFileSync(join(ROOT, path), 'utf8'),
-    fileExists: () => true,
+    fileExists: (path) => existsSync(join(ROOT, path)),
     libRoot: 'lib',
   });
   const outcome = evaluate(interp, source);

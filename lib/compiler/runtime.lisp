@@ -210,14 +210,17 @@
 (define (make-parameter value . converter)
   (let* ((convert (if (%pair? converter) (%procedure "make-parameter" (%car converter)) #f))
          (value (if convert (convert value) value))
-         (p (lambda args
+         ;; In a begin, so that it is not named p: a parameter prints as
+         ;; #<procedure>, as the reference evaluator's does.
+         (p (begin
+             (lambda args
               (cond ((%eq? args '()) value)
                     ((%eq? (%car args) %parameter-key)
                      (let ((v (%car (%cdr (%cdr args)))))
                        (if (%eq? (%car (%cdr args)) 'convert)
                            (if convert (convert v) v)
                            (set! value v))))
-                    (else (%raise-error 'LispArityError "a parameter takes no arguments" '()))))))
+                    (else (%raise-error 'LispArityError "a parameter takes no arguments" '())))))))
     (set! %parameters (%cons p %parameters))
     p))
 
@@ -268,6 +271,31 @@
     copy))
 
 ;;; ---------------------------------------------- the errors the runtime raises
+
+(define (%file-not-found name)
+  ;; A load of a file that is not there, now that it runs.
+  (%raise-error 'LispFileError (string-append "file not found: " name) '()))
+
+(define (sqrt x)
+  ;; Exact square roots; the inexact ones wait for floats.
+  (let ((n (%number "sqrt" x)))
+    (if (%fx< n 0)
+        (%fail (string-append "sqrt: no real square root of " (%show n) " (complex numbers are not built in)")))
+    (let ((s (%isqrt n)))
+      (if (%eq? (%fx* s s) n) s (%fail (string-append "sqrt: inexact roots are not compiled yet: " (%show n)))))))
+
+(define (exact-integer-sqrt x)
+  (if (if (%fixnum? x) (%fx<= 0 x) #f)
+      (let ((s (%isqrt x))) (values s (%fx- x (%fx* s s))))
+      (%fail (string-append "exact-integer-sqrt: not an exact non-negative integer: " (%show x)))))
+
+(define (%isqrt n)
+  ;; The largest s with s * s <= n, by Newton's method from above.
+  (if (%fx< n 2)
+      n
+      (let loop ((s (%fx-quotient n 2)))
+        (let ((t (%fx-quotient (%fx+ s (%fx-quotient n s)) 2)))
+          (if (%fx< t s) (loop t) s)))))
 
 (define (%compile-failed message)
   ;; A form that did not compile, now that it runs.
@@ -2039,3 +2067,137 @@
     (%vector-set! data 2 (%make-vector 8 #f))
     (%vector-set! data 3 0)
     (if #f #f)))
+
+;;; ---------------------------------------------------------------- the REPL
+;;;
+;;; cog-lisp's REPL, as the reference evaluator's prompt (src/cog/kernel.js)
+;;; runs it: `> ' only when no datum is open; each datum run as soon as it is
+;;; complete, inside an abort restart; its value written unless unspecified;
+;;; a failure printed as `error: ...' with the restarts that were active where
+;;; it was raised, innermost first. A read error drops what was typed.
+;;;
+;;; The host hands the REPL a line at a time through the module's repl export
+;;; (TODO.md, E7). Until the compiler runs in the runtime (E6), a datum is
+;;; compiled by the host: the REPL stages its text and makes syscall 2, link,
+;;; and the host compiles it as a line module, links it, and runs it. The
+;;; line's value comes back in %line-value, and what it raises reaches the
+;;; REPL's handler through the host's frames.
+
+(define %line-value (if #f #f))   ; what the last line linked answered
+(define %repl-buffer "")          ; typed text not yet run: a datum left open
+(define %repl-abort #f)           ; the REPL's own abort restart, while a datum runs
+(define %line-at 8192)            ; where typed lines and line sources are staged
+
+(define (%repl-line address length)
+  ;; The repl export: a typed line, staged at address, added to the datum
+  ;; left open and every complete datum run; a negative length starts the
+  ;; REPL instead. Answers 1 when a datum is left open, and 0 after printing
+  ;; the prompt.
+  (if (%fx< length 0)
+      (begin (display "cog-lisp 0.1.0") (newline))
+      (begin
+        (set! %repl-buffer (string-append %repl-buffer (%memory-string address length) (string #\newline)))
+        (%repl-run)))
+  (if (%repl-open?) 1 (begin (display "> ") 0)))
+
+(define (%repl-open?)
+  ;; Whether the buffer holds anything but blanks: a datum left open.
+  (let ((n (%string-length %repl-buffer)))
+    (let loop ((i 0))
+      (cond ((%eq? i n) #f)
+            ((%space-at? %repl-buffer i) (loop (%fx+ i 1)))
+            (else #t)))))
+
+(define %repl-incomplete (%cons 'incomplete '()))
+(define %repl-unreadable (%cons 'unreadable '()))
+
+(define (%repl-run)
+  ;; Every complete datum at the front of the buffer, in turn.
+  (let* ((port (%input-port %repl-buffer))
+         (datum (guard (e (#t
+                           (if (if (read-error? e) (%incomplete-read? e) #f)
+                               %repl-incomplete
+                               (begin (%report-error e) %repl-unreadable))))
+                  (read port))))
+    (cond ((%eq? datum %repl-incomplete) #f)
+          ((if (%eq? datum %repl-unreadable) #t (eof-object? datum)) (set! %repl-buffer ""))
+          (else
+           (let ((end (%cdr (%port-data port))))
+             (%repl-eval (%substring %repl-buffer 0 end))
+             (set! %repl-buffer (%substring %repl-buffer end (%string-length %repl-buffer)))
+             (%repl-run))))))
+
+(define (%incomplete-read? c)
+  ;; Whether a read error says the input stopped inside a datum, which the
+  ;; next line may finish, as the reference evaluator's reader marks it.
+  (let ((m (condition-report c)))
+    (if (string-prefix? "unexpected end of input" m) #t (string-prefix? "unterminated" m))))
+
+(define (%repl-eval text)
+  ;; One datum's text: compiled, linked and run inside the REPL's abort
+  ;; restart, under the handler that reports what nothing else handles.
+  (set! %line-value (if #f #f))
+  (if (restart-case
+          (begin
+            (set! %repl-abort (find-restart 'abort))
+            (with-exception-handler %repl-failed (lambda () (%link-line text) #t)))
+        (abort () #f))
+      (if (not (%eq? %line-value (if #f #f)))
+          (begin (write %line-value) (newline)))))
+
+(define (%repl-failed c)
+  ;; The REPL's handler, the outermost: the error and the restarts on offer
+  ;; where it was raised, then back to the prompt.
+  (%report-error c)
+  (let ((names (map restart-name (compute-restarts))))
+    (if (%pair? names)
+        (begin (display "restarts:")
+               (for-each (lambda (n) (display " ") (display n)) names)
+               (newline))))
+  (invoke-restart %repl-abort))
+
+(define (%link-line text)
+  ;; Syscall 2, link: the host compiles the staged text as a line module,
+  ;; links it and runs it. It answers 0, or a negative status when it could
+  ;; not.
+  (let ((status (%syscall 2 %line-at (%stage-utf8 text %line-at) 0 0)))
+    (if (not (%eq? status 0))
+        (%fail (string-append "the host could not link the line: status " (number->string status))))))
+
+(define (%memory-string address length)
+  ;; The bytes at address as a string, a character per byte, as the console
+  ;; hands a typed line over.
+  (let ((s (%make-string length #\space)))
+    (let loop ((i 0))
+      (if (%fx< i length)
+          (begin (%string-put! s i (%integer->char (%load-byte (%fx+ address i)))) (loop (%fx+ i 1)))
+          s))))
+
+(define (%stage-utf8 s address)
+  ;; s as UTF-8 at address, the memory grown to hold it; answers the count of
+  ;; bytes.
+  (let* ((n (%string-length s)) (end (%fx+ address (%fx* 4 n))) (have (%fx* (%memory-pages) 65536)))
+    (if (%fx< have end) (%memory-grow (%fx+ 1 (%fx-quotient (%fx- end have) 65536))))
+    (let loop ((i 0) (at address))
+      (if (%fx< i n)
+          (loop (%fx+ i 1) (%store-code (%char->integer (%string-ref s i)) at))
+          (%fx- at address)))))
+
+(define (%store-code code at)
+  ;; A code's UTF-8 at at; answers where the next goes.
+  (cond ((%fx< code 128) (%store-byte at code) (%fx+ at 1))
+        ((%fx< code 2048)
+         (%store-byte at (%fx+ 192 (%fx-quotient code 64)))
+         (%store-byte (%fx+ at 1) (%fx+ 128 (%fx-remainder code 64)))
+         (%fx+ at 2))
+        ((%fx< code 65536)
+         (%store-byte at (%fx+ 224 (%fx-quotient code 4096)))
+         (%store-byte (%fx+ at 1) (%fx+ 128 (%fx-remainder (%fx-quotient code 64) 64)))
+         (%store-byte (%fx+ at 2) (%fx+ 128 (%fx-remainder code 64)))
+         (%fx+ at 3))
+        (else
+         (%store-byte at (%fx+ 240 (%fx-quotient code 262144)))
+         (%store-byte (%fx+ at 1) (%fx+ 128 (%fx-remainder (%fx-quotient code 4096) 64)))
+         (%store-byte (%fx+ at 2) (%fx+ 128 (%fx-remainder (%fx-quotient code 64) 64)))
+         (%store-byte (%fx+ at 3) (%fx+ 128 (%fx-remainder code 64)))
+         (%fx+ at 4))))

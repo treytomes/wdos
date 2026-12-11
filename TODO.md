@@ -1147,11 +1147,17 @@ place until E6 gives the seed.
       `startSession` in `tools/cog-compile.mjs` (docs/runtime.md, "As built
       so far"). `tests/compiler/sessions/basics.lisp` has 10 sessions, all
       matching the reference evaluator, and cog-lisp writes the same bytes.
-- [ ] **The REPL is Lisp, compiled.** A line is read, compiled into a module,
+- [x] **The REPL is Lisp, compiled.** A line is read, compiled into a module,
       linked through `link_module` and run inside the `abort` restart; its
       value is printed in the reference evaluator's form, and an error prints
       `error: …` and the restarts, as E3's prompt does. Until E6, the host
       runs the compiler for the runtime's `link_module`.
+      **Done:** the runtime's `repl` export and `src/wasm/repl-kernel.js`
+      (docs/runtime.md, "The compiled REPL"). The runtime hands the host the
+      datum's text in syscall 2, since the host holds the compiler. A pace
+      types the E3 transcripts into it: 64 of 71 rows match, and the other 7
+      wait on the numeric tower and on files. The page still runs E3's
+      prompt, until the compiler is in the page.
 - [ ] **The compiler in the page.** E6's seed, linked against the runtime, so
       the runtime compiles its own lines. `eval` of any datum then compiles
       and links it (28 suite checks wait on this).

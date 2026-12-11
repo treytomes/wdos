@@ -8,6 +8,7 @@
  *
  *   node tools/cog-transcripts.mjs --capture        run cog-lisp, write every .out
  *   node tools/cog-transcripts.mjs [name ...]       compare, and show a difference
+ *   node tools/cog-transcripts.mjs --compiled ...   compare the compiled REPL (E7)
  *
  * cog-lisp is found at `COGLISP_HOME`, or beside this repository at
  * `../cog-lisp`.
@@ -26,6 +27,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createCogKernel } from '../src/cog/kernel.js';
+import { createReplKernel } from '../src/wasm/repl-kernel.js';
+import { compileReplLine, compileRuntime, compiler } from './cog-compile.mjs';
 import { createRoot } from '../src/fs/root.js';
 import { Machine } from '../src/os/index.js';
 
@@ -63,12 +66,26 @@ export function cogTranscript(name) {
 }
 
 /**
+ * The compiled REPL's kernel (TODO.md, E7), its runtime compiled afresh and its
+ * lines compiled by the reference evaluator running `lib/compiler/`.
+ *
+ * @returns {import('../src/os/index.js').KernelImage} the kernel
+ */
+export function compiledKernel() {
+  const lisp = compiler();
+  const runtime = compileRuntime(lisp);
+  return createReplKernel({ runtime, compileLine: (text) => compileReplLine(lisp, text) });
+}
+
+/**
  * What the wdos prompt prints for a session's lines.
  *
  * @param {string} name the session
+ * @param {{ compiled?: boolean }} [options] whether to type it into the compiled REPL
+ *   rather than E3's prompt
  * @returns {Promise<string>} the text, without the banner and the `restarts:` lines
  */
-export async function wdosTranscript(name) {
+export async function wdosTranscript(name, options = {}) {
   const queue = lines(name);
   let printed = '';
   /** a terminal that records what it is given and reads the session's lines */
@@ -90,7 +107,9 @@ export async function wdosTranscript(name) {
   /** @type {Machine | null} */
   let held = null;
   const vfs = createRoot({ sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes) });
-  const kernel = createCogKernel({ init: null, readLib: (path) => readFileSync(join(ROOT, path), 'utf8') });
+  const kernel = options.compiled
+    ? compiledKernel()
+    : createCogKernel({ init: null, readLib: (path) => readFileSync(join(ROOT, path), 'utf8') });
   const machine = new Machine({ terminal, kernel, vfs });
   held = machine;
   machine.boot();
@@ -151,7 +170,7 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.
     let failed = 0;
     for (const name of chosen) {
       const want = cogTranscript(name).split('\n');
-      const got = (await wdosTranscript(name)).split('\n');
+      const got = (await wdosTranscript(name, { compiled: args.includes('--compiled') })).split('\n');
       const at = want.findIndex((line, i) => line !== got[i]);
       const same = at === -1 && want.length === got.length;
       if (same) {

@@ -360,4 +360,29 @@ for (const name of sessions()) {
   });
 }
 
+group('cog kernel / compiled transcripts');
+
+// The same sessions typed into the compiled REPL (TODO.md, E7): the runtime and
+// each line compiled by lib/compiler/. It prints the same rows, but for these,
+// which wait on the numeric tower and on files, both still to be compiled.
+const COMPILED_GAPS = new Map([
+  ['errors:8', 'files: call-with-input-file'],
+  ['errors:24', 'floats'],
+  ['errors:26', 'floats: exact'],
+  ['printing:1', 'floats, ratios and bignums'],
+  ['printing:2', 'floats'],
+  ['printing:3', 'floats'],
+  ['printing:17', 'ratios'],
+]);
+for (const name of sessions()) {
+  await check(`${name}: the compiled REPL prints what cog-lisp printed`, async () => {
+    const want = cogTranscript(name).split('\n');
+    const got = (await wdosTranscript(name, { compiled: true })).split('\n');
+    assert.equal(got.length, want.length, 'as many rows');
+    want.forEach((row, i) => {
+      if (!COMPILED_GAPS.has(`${name}:${i + 1}`)) assert.equal(got[i], row, `row ${i + 1}`);
+    });
+  });
+}
+
 report();

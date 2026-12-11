@@ -1,0 +1,147 @@
+/**
+ * A kernel image whose prompt is the compiled runtime's REPL: TODO.md Track E,
+ * E7.
+ *
+ * The REPL is Lisp, in `lib/compiler/runtime.lisp`, compiled into the runtime's
+ * module. This image only carries lines between the machine and that module,
+ * as E3's prompt (`src/cog/kernel.js`) carries them to the reference
+ * evaluator: it reads a line through `read_line` at the console's caret,
+ * stages it in the runtime's memory, and calls the module's `repl` export,
+ * which runs every complete datum and prints the prompt.
+ *
+ * The runtime calls back through its one import, `env.syscall`:
+ *
+ * - 1, write(address, length): UTF-8 text for the console, printed through
+ *   `write_cells` a cell per character (one past 0xFF is drawn as `?`);
+ * - 2, link(address, length): the UTF-8 text of one datum. Until E6 puts the
+ *   compiler in the runtime, the host compiles it (`compileLine`), links the
+ *   line's module against the runtime's exports and runs it. What the line
+ *   raises passes through here untouched, to the REPL that called.
+ *
+ * `repl` answers 0 at the prompt, 1 with a datum left open, and 256 plus the
+ * status when the line called `exit`, which halts the machine.
+ */
+
+import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
+
+/** Where `read_line` writes a typed line, in the machine's memory. */
+const LINE_AT = 0x1000;
+
+/** The longest line `read_line` hands over. */
+const LINE_CAPACITY = 0x1000;
+
+/** Where output is staged for `write_cells`, in the machine's memory. */
+const OUT_AT = 0x3000;
+
+/** How many cells one `write_cells` call prints. */
+const OUT_CAPACITY = 0x1000;
+
+/** Where the runtime takes a typed line, in its own memory. */
+const RUNTIME_LINE_AT = 8192;
+
+/**
+ * Options for the kernel.
+ *
+ * @typedef {object} ReplKernelOptions
+ * @property {Uint8Array<ArrayBuffer>} runtime the runtime's module, from `compile-runtime`
+ * @property {(text: string) => Uint8Array<ArrayBuffer>} compileLine one datum's text as a line
+ *   module of that runtime's session, from `compile-repl-line`
+ */
+
+/**
+ * Print text at the console's caret, a cell per character.
+ *
+ * @param {import('../os/host.js').Host} host the machine's syscall surface
+ * @param {string} text the text
+ * @returns {void}
+ */
+function print(host, text) {
+  const codes = Array.from(text, (c) => /** @type {number} */ (c.codePointAt(0)));
+  for (let at = 0; at < codes.length; at += OUT_CAPACITY) {
+    const chunk = codes.slice(at, at + OUT_CAPACITY);
+    chunk.forEach((code, i) => host.memory.writeU8(OUT_AT + i, code > 0xff ? 0x3f : code));
+    host.syscall(SYSCALL.write_cells, OUT_AT, chunk.length);
+  }
+}
+
+/**
+ * The compiled REPL as a kernel image.
+ *
+ * @param {ReplKernelOptions} options its runtime, and how to compile a line
+ * @returns {import('../os/index.js').KernelImage} the kernel
+ */
+export function createReplKernel(options) {
+  const decoder = new TextDecoder();
+  /** @type {{ exports: WebAssembly.Exports, memory: WebAssembly.Memory, headless: boolean } | null} */
+  let state = null;
+
+  /**
+   * Run the REPL on a line, or start it, and halt the machine on an exit.
+   *
+   * @param {import('../os/host.js').Host} host the syscall surface
+   * @param {number} length the line's length at RUNTIME_LINE_AT, or -1 to start
+   * @returns {void}
+   */
+  const repl = (host, length) => {
+    const s = /** @type {NonNullable<typeof state>} */ (state);
+    const answer = /** @type {(a: number, n: number) => number} */ (s.exports.repl)(RUNTIME_LINE_AT, length);
+    if (answer >= 256) host.syscall(SYSCALL.exit, answer - 256);
+  };
+
+  return {
+    name: 'cog-lisp (compiled)',
+    boot(host) {
+      /** @type {WebAssembly.Memory | null} */
+      let memory = null;
+      const text = (/** @type {number} */ address, /** @type {number} */ length) =>
+        decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length));
+      /** @type {WebAssembly.Exports | null} */
+      let exports = null;
+      const syscall = (/** @type {number} */ number, /** @type {number} */ address, /** @type {number} */ length) => {
+        if (number === 1) {
+          print(host, text(address, length));
+          return length;
+        }
+        if (number === 2) {
+          let bytes;
+          try {
+            bytes = options.compileLine(text(address, length));
+          } catch {
+            return -1;
+          }
+          const line = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: { syscall }, rt: /** @type {WebAssembly.Exports} */ (exports) });
+          return /** @type {() => number} */ (line.exports.run)();
+        }
+        return -1;
+      };
+      const runtime = new WebAssembly.Instance(new WebAssembly.Module(options.runtime), { env: { syscall } });
+      exports = runtime.exports;
+      memory = /** @type {WebAssembly.Memory} */ (exports.memory);
+      state = { exports, memory, headless: false };
+      host.syscall(SYSCALL.clear);
+      const status = /** @type {() => number} */ (exports.run)();
+      if (status !== 0) {
+        host.syscall(SYSCALL.exit, status);
+        return;
+      }
+      repl(host, -1);
+    },
+    tick(host) {
+      const s = state;
+      if (s === null || host.halted) return 0;
+      let lines = 0;
+      while (!s.headless && !host.halted) {
+        const count = host.syscall(SYSCALL.read_line, LINE_AT, LINE_CAPACITY, CARET_ORIGIN);
+        if (count === READ_LINE.waiting) break;
+        if (count === READ_LINE.unavailable) {
+          s.headless = true;
+          break;
+        }
+        lines += 1;
+        new Uint8Array(s.memory.buffer, RUNTIME_LINE_AT, count).set(host.memory.readBytes(LINE_AT, count));
+        repl(host, count);
+      }
+      return lines;
+    },
+  };
+}
