@@ -1576,13 +1576,23 @@ Live testing of the display API (Track F) waits on this.
             datum: it is the oracle, on the page's thread, and cannot be
             interrupted any other way. The compiled REPL has no budget, as
             settled.
-- **Moved out of E, to after it:** the compiler's speed (known calls; inlined
-  fixnum arithmetic and `car`/`cdr` behind their guards); character classes
-  past Latin-1, Greek and Cyrillic. Both are correct today and only slower or
-  narrower than they could be.
-- **Not runnable here:** `public/probe.html` in Tauri on Linux (WebKitGTK) and
-  macOS (E4) belongs in [TODO-TAURI.md](TODO-TAURI.md), with the minimum
-  versions it finds.
+      - [ ] **No open box is left before E10.** Each E4 and E5 item still
+            open either closes with the E10 work above or moves out, so Track
+            E reads as done when it is:
+            - E4's Tauri item is ticked, pointing to
+              [TODO-TAURI.md](TODO-TAURI.md) section 5, which holds the macOS
+              and Linux probes. They cannot be run from this Windows machine.
+            - E5's "The front end" and "Code and runtime" are split into what
+              is done, ticked, and what is left, which moves out (below).
+            - E5's "Stack depth", its suite paces, and the `handler-case`
+              line under Conditions are ticked when the E10 items that
+              finish them are, and say so.
+            - E5's stale totals (476 of 517) give the current ones.
+            - What moves out goes to a new section, "Deferred from Track E",
+              after Track F: the compiler's speed (known calls; inlined
+              fixnum arithmetic and `car`/`cdr` behind their guards), and
+              character classes past Latin-1, Greek and Cyrillic. Both are
+              correct today, only slower or narrower than they could be.
 - **To decide:** whether vendoring any portable suite not yet vendored
   closes E or opens the next phase. `core.lisp`, `format`, `json` and
   `pretty` are in (E1, E2).
