@@ -641,8 +641,32 @@ the runtime defines has the runtime's value again. Then the image's values
 are put back. So an image cut short, padded, or not an image at all is
 refused with the session as it was.
 
-The files a session wrote travel as the Rust prompt's did (ABI 9's
-`image_files`): not yet.
+### The files a session wrote
+
+The files travel as the Rust prompt's did, in the section docs/os.md
+describes ("Images"), after the session part. `save` asks the host for it
+(`image_files`, 18) with the image's own file left out, and a session that
+wrote nothing adds nothing. The host fits what it can in 1 MiB and counts the
+rest, and `save` says so: `saved /home/big.img: 972953 bytes (1 file not
+carried)`. `restore` checks the section's shape with the rest of the image,
+puts the files back (`image_apply`, 19) before the session starts over, and
+says what the image went without: `image was saved without 1 file`.
+
+The worker's page stages only 3840 bytes a call, so the two calls cross it in
+pieces. For `image_files` the page gathers the whole section once, answers
+its length with the first piece, and answers each later piece by its offset.
+For `image_apply` the worker sends the section a piece at a time, and the
+page puts the files back once it has the last.
+
+### The page's buttons
+
+With the compiled REPL the buttons beside the console type for the person, at
+an empty prompt, what the person would type, so the console shows the Lisp
+that ran. Save types `(save "/home/session.img")` and, once it ends at the
+top level, hands the file to the browser as a download. The list of images
+in `/home` types `(restore "/home/…")`. A file from the disk is written to
+`/tmp/restore.img` and restored from there. A line still running, or one half
+typed, is the person's, and the button says so instead of typing.
 
 ## Where the runtime's code comes from
 

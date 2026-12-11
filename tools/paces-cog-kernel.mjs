@@ -616,7 +616,9 @@ await check('in a worker, compile-file writes a module that load links and runs,
 // again without running them and puts the values back. Procedures, a closure
 // and the state it keeps, a hash table, shared structure, a parameter and a
 // macro all come back working, and what the runtime made stays the runtime's
-// own: a saved eq? is still eq? to the session's.
+// own: a saved eq? is still eq? to the session's. The files the session wrote
+// travel with the image, as they did with the Rust prompt's: the new session's
+// store has only the image, and the file is back after the restore.
 await check('in a worker, save writes the session and restore puts it back in a new one', async () => {
   const root = store();
   const p = workerPrompt({ home: new OpfsProvider({ root }) });
@@ -627,13 +629,16 @@ await check('in a worker, save writes the session and restore puts it back in a 
     await p.type('(define shared (list \'x)) (define both (cons shared shared)) (define e eq?)');
     await p.type('(define-syntax swap! (syntax-rules () ((_ a b) (let ((v a)) (set! a b) (set! b v)))))');
     await p.type('(define p (make-parameter 10)) (define big (expt 2 100)) (define r 1/3)');
+    await p.type('(call-with-output-file "/home/notes.txt" (lambda (o) (write (make-string 5000 #\\n) o)))');
     await p.type('(save "/home/s.img")');
     const saved = p.rows().at(-2) ?? '';
     assert.match(saved, /^saved \/home\/s\.img: \d+ bytes$/u);
   } finally {
     p.close();
   }
-  const q = workerPrompt({ home: new OpfsProvider({ root }) });
+  const fresh = store();
+  addFile(fresh, 's.img').data = /** @type {any} */ (root.entries.get('s.img')).data.slice();
+  const q = workerPrompt({ home: new OpfsProvider({ root: fresh }) });
   try {
     await q.settle();
     await q.type('(define gone 1)');
@@ -642,6 +647,7 @@ await check('in a worker, save writes the session and restore puts it back in a 
     await q.type('(list (eq? (car both) (cdr both)) (eq? e eq?) (parameterize ((p 3)) (p)))');
     await q.type('(let ((a 1) (b 2)) (swap! a b) (list a b))');
     await q.type('(list big r)');
+    await q.type('(string-length (call-with-input-file "/home/notes.txt" read))');
     await q.type('gone');
     const rows = q.rows();
     assert.deepEqual(rows.slice(2, 4), ['> (restore "/home/s.img")', 'session started over']);
@@ -655,6 +661,8 @@ await check('in a worker, save writes the session and restore puts it back in a 
       '(2 1)',
       '> (list big r)',
       '(1267650600228229401496703205376 1/3)',
+      '> (string-length (call-with-input-file "/home/notes.txt" read))',
+      '5000',
       '> gone',
       'error: unbound variable: gone',
       'restarts: [0] use-value [1] store-value [2] abort',

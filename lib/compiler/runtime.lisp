@@ -4046,7 +4046,8 @@
   ;; hold. Says how many bytes it wrote.
   (let* ((name (%string "save" path))
          (full (%machine-path name))
-         (modules (%session-modules "save")))
+         (modules (%session-modules "save"))
+         (dropped 0))
     (if (%eq? %image-boot '()) (%note-boot-objects!))
     (%protect
      (lambda ()
@@ -4094,6 +4095,7 @@
        (%image-value (%cell-value (%session-cell "%runtime.%live-libraries")))
        (%image-text %cwd)
        (%image-uint %gensym-count)
+       (set! dropped (%image-files full))
        (%write-image "save" name full (%fx- %image-end %image-at)))
      (lambda ()
        (%identity (%null))
@@ -4101,7 +4103,52 @@
        (set! %image-module-numbers '())
        (set! %image-open '())))
     (display "saved ") (display full) (display ": ")
-    (display (%fx- %image-end %image-at)) (display " bytes") (newline)))
+    (display (%fx- %image-end %image-at)) (display " bytes")
+    (if (> dropped 0)
+        (begin (display " (") (display dropped) (display (if (= dropped 1) " file" " files"))
+               (display " not carried)")))
+    (newline)))
+
+(define %image-files-room 1048576)   ; the most the files section takes, as the Rust prompt's
+
+(define (%image-files full)
+  ;; The files the session wrote, as the host gathers them (image_files, 18),
+  ;; after the session part, the image's own file left out; answers how many
+  ;; the section had no room for. A session that wrote nothing adds nothing.
+  (%memory-room (%fx+ %image-end %image-files-room))
+  (let ((count (%syscall 18 %image-end %image-files-room (%stage-path full) 0)))
+    (cond ((%fx< count 0)
+           (%fail (string-append "save: the files the session wrote could not be gathered: status "
+                                 (number->string count))))
+          ((%eq? count 0) 0)
+          (else (set! %image-end (%fx+ %image-end count))
+                (%image-u32 (%fx- %image-end count))))))
+
+(define (%image-u32 at)
+  ;; The little-endian word at at, as the host writes the files section.
+  (+ (%load-byte at) (* 256 (%load-byte (%fx+ at 1))) (* 65536 (%load-byte (%fx+ at 2)))
+     (* 16777216 (%load-byte (%fx+ at 3)))))
+
+(define (%image-check-files at end)
+  ;; Whether the bytes from at to end are a files section as the host writes
+  ;; one: the count it left out, a count of entries, then each one's kind,
+  ;; path and bytes, ending at end. Answers the count it left out.
+  (if (%eq? at end)
+      0
+      (begin
+        (if (%fx< (%fx- end at) 8) (%image-bad "it is longer than it says"))
+        (let loop ((k (%image-u32 (%fx+ at 4))) (p (%fx+ at 8)))
+          (if (> k 0)
+              (begin
+                (if (< end (+ p 8)) (%image-bad "its files are cut short"))
+                (let* ((kind (%image-u32 p)) (length (%image-u32 (%fx+ p 4))) (q (+ p 8)))
+                  (if (if (< 2 kind) #t (%eq? length 0)) (%image-bad "its files are not as the host writes them"))
+                  (if (< end (+ q length 4)) (%image-bad "its files are cut short"))
+                  (let ((next (+ q length 4 (%image-u32 (+ q length)))))
+                    (if (< end next) (%image-bad "its files are cut short"))
+                    (loop (- k 1) next))))
+              (if (not (%eq? p end)) (%image-bad "it is longer than it says"))))
+        (%image-u32 at))))
 
 (define (%write-image who name full count)
   (let ((fd (%syscall 8 (%stage-path full) 14 0 0)))   ; write, create, truncate
@@ -4118,7 +4165,8 @@
   (let* ((name (%string "restore" path))
          (full (%machine-path name))
          (modules (%session-modules "restore"))
-         (count (%read-raw "restore" name %image-at)))
+         (count (%read-raw "restore" name %image-at))
+         (dropped 0))
     (set! %image-pos %image-at)
     (set! %image-limit (%fx+ %image-at count))
     (for-each (lambda (b) (if (not (%eq? (%image-read-byte) b)) (%image-bad "it does not start as one")))
@@ -4163,10 +4211,19 @@
                      (macros (%image-read-value))
                      (libraries (%image-read-value))
                      (cwd (%image-read-text))
-                     (gensyms (%image-read-uint)))
-                (if (not (%eq? %image-pos %image-limit)) (%image-bad "it is longer than it says"))
-                (vector cells macros libraries cwd gensyms)))
+                     (gensyms (%image-read-uint))
+                     (dropped (%image-check-files %image-pos %image-limit)))
+                (vector cells macros libraries cwd gensyms dropped %image-pos)))
             (lambda () (set! %image-objects #f) (set! %image-codes #f)))))
+      ;; The files the session wrote go back into the tree first, as the Rust
+      ;; prompt's restore put them back (image_apply, 19).
+      (let ((files-at (%vector-ref read 6)))
+        (if (%fx< files-at %image-limit)
+            (let ((status (%syscall 19 files-at (%fx- %image-limit files-at) 0 0)))
+              (if (%fx< status 0)
+                  (%fail (string-append "restore: the image's files could not be put back: status "
+                                        (number->string status)))))))
+      (set! dropped (%vector-ref read 5))
       (%start-over!)
       (display "session started over") (newline)
       (for-each (lambda (entry) (%cell-set! (%session-cell (%car entry)) (%cdr entry))) (%vector-ref read 0))
@@ -4174,7 +4231,10 @@
       (%cell-set! (%session-cell "%runtime.%live-libraries") (%vector-ref read 2))
       (set! %cwd (%vector-ref read 3))
       (set! %gensym-count (%vector-ref read 4)))
-    (display "restored ") (display full) (display ": ") (display count) (display " bytes") (newline)))
+    (display "restored ") (display full) (display ": ") (display count) (display " bytes") (newline)
+    (if (> dropped 0)
+        (begin (display "image was saved without ") (display dropped)
+               (display (if (= dropped 1) " file" " files")) (newline)))))
 
 (define (%start-over!)
   ;; Every public variable as a fresh session has it: the runtime's own value

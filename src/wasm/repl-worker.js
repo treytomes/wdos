@@ -165,6 +165,36 @@ function run(start) {
       }
       case SYSCALL.close:
         return call(number, [a]);
+      case SYSCALL.image_files: {
+        // image_files(stage, capacity, path): the files the session wrote, as
+        // the page gathers them, a piece the size of its staging room at a
+        // time; it answers the section's length, and each piece's.
+        const staged = c === 0 ? new Uint8Array([0]) : path(c);
+        if (staged === null) return INVALID;
+        const total = call(number, [b], staged);
+        if (total <= 0) return total;
+        let done = Math.min(total, room);
+        bytes(a, done).set(data.subarray(0, done));
+        while (done < total) {
+          const count = call(number, [b, done]);
+          if (count <= 0) return count < 0 ? count : INVALID;
+          bytes(a + done, count).set(data.subarray(0, count));
+          done += count;
+        }
+        return total;
+      }
+      case SYSCALL.image_apply: {
+        // image_apply(stage, length): the section handed to the page a piece
+        // at a time; the last piece's answer is the tree's.
+        let answer = 0;
+        for (let done = 0; done < b; ) {
+          const piece = bytes(a + done, Math.min(b - done, room)).slice();
+          answer = call(number, [b, done], piece);
+          if (answer < 0) return answer;
+          done += piece.length;
+        }
+        return answer;
+      }
       case SYSCALL.run_module:
         return link(bytes(a, b).slice());
       case SYSCALL.math:

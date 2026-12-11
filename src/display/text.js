@@ -302,6 +302,16 @@ export class TextDisplay extends Display {
   }
 
   /**
+   * What is typed at the input in progress: a caller that types for a person,
+   * as the page's image buttons do, types only at an empty prompt.
+   *
+   * @returns {string | null} the typed text, or null when no input is in progress
+   */
+  get typing() {
+    return this._input ? this._input.text.join('') : null;
+  }
+
+  /**
    * Cursor column, clamped to the visible grid.
    *
    * @returns {number} the current column

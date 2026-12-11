@@ -294,10 +294,13 @@ async function main() {
   // The control beside the console: one button writes the session to a file the
   // person keeps and to `/home/session.img`, where the browser's store keeps it; a
   // list offers the images `/home` already holds; and the last button takes a file
-  // from the disk. None of them takes a path to type: a restore goes through the
-  // kernel, which starts the session over and puts the image's scripts back the
-  // same way `restore <path>` does. The console says what happened in both cases,
-  // because the kernel prints the lines it always prints.
+  // from the disk. None of them takes a path to type. With the compiled REPL they
+  // type for the person, at an empty prompt, what the person would type:
+  // `(save "/home/session.img")` or `(restore "…")`, so the console shows the Lisp
+  // that ran and says what happened in the REPL's own words. With the Rust prompt
+  // a restore goes through the kernel, which starts the session over and puts the
+  // image's scripts back the same way `restore <path>` does.
+  const compiled = !rust && choice !== 'cog';
   const saveButton = document.getElementById('session-save');
   const restoreButton = document.getElementById('session-restore');
   const restoreFile = /** @type {HTMLInputElement | null} */ (
@@ -306,10 +309,58 @@ async function main() {
   const imageList = /** @type {HTMLSelectElement | null} */ (
     document.getElementById('session-images')
   );
-  // Images are the compiled prompt's: a kernel without the calls has no controls.
-  if (!kernel.kernel.image) {
+  // A kernel with no images, E3's prompt, has no controls.
+  if (!kernel.kernel.image && !compiled) {
     for (const control of [saveButton, restoreButton, imageList]) control?.remove();
   }
+
+  /**
+   * Type a line at the REPL's prompt for a person, and wait for the prompt to come
+   * back. Only an empty prompt takes one: a line still running, or one half
+   * typed, is the person's.
+   *
+   * @param {string} line the Lisp to type
+   * @returns {Promise<boolean>} whether the line ended at the top level, not in a
+   *   break, whose prompt is `1>`
+   * @throws {Error} when the prompt is not empty, or the machine stops
+   */
+  const typeLine = async (line) => {
+    if (text.typing !== '') {
+      throw new Error(text.typing === null ? 'a line is still running' : 'a line is half typed');
+    }
+    for (const key of [...line, 'Enter']) window.dispatchEvent(new KeyboardEvent('keydown', { key }));
+    for (const started = Date.now(); text.typing !== ''; ) {
+      if (wdos.machine.status !== 'running') throw new Error('the machine stopped');
+      if (Date.now() - started > 120000) throw new Error('the line did not finish');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    let prompt = '';
+    for (let column = 0; column < text.column; column += 1) prompt += text.cell(column, text.row);
+    return prompt.trimEnd() === '>';
+  };
+
+  /**
+   * A path as a Lisp string.
+   *
+   * @param {string} path the path
+   * @returns {string} it, quoted
+   */
+  const lispString = (path) => `"${path.replace(/[\\"]/gu, (c) => `\\${c}`)}"`;
+
+  /**
+   * Hand bytes to the browser as a file the person keeps.
+   *
+   * @param {Uint8Array} bytes the image
+   * @returns {void}
+   */
+  const download = (bytes) => {
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'session.img';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   /**
    * Say what a control could not do, as one line at the console.
@@ -395,6 +446,18 @@ async function main() {
   };
 
   saveButton?.addEventListener('click', async () => {
+    if (compiled) {
+      try {
+        // The REPL writes /home/session.img and says so; the download is read
+        // back from there, once the save has ended at the top level.
+        if (!(await typeLine('(save "/home/session.img")'))) return;
+        download(await readTreeFile('/home/session.img'));
+        await listImages();
+      } catch (error) {
+        await sayFailure('save', error);
+      }
+      return;
+    }
     try {
       // The image's own file is left out of its file section: an image that
       // carried the last image would grow with every save. A session that wrote
@@ -404,12 +467,7 @@ async function main() {
 
       // The download is the copy a person carries away; `/home/session.img` is the
       // copy the machine keeps, in the store the browser gives back next time.
-      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'session.img';
-      link.click();
-      URL.revokeObjectURL(url);
+      download(bytes);
 
       const fd = await files.open('/home/session.img', OPEN.write | OPEN.create | OPEN.truncate);
       let kept = 0;
@@ -437,6 +495,10 @@ async function main() {
     if (path === '') return;
     imageList.value = '';
     try {
+      if (compiled) {
+        await typeLine(`(restore ${lispString(path)})`);
+        return;
+      }
       await restoreImage(wdos.machine, await readTreeFile(path));
     } catch (error) {
       await sayFailure('restore', error);
@@ -458,7 +520,18 @@ async function main() {
     restoreFile.value = '';
     if (file === undefined) return;
     try {
-      await restoreImage(wdos.machine, new Uint8Array(await file.arrayBuffer()));
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (compiled) {
+        // The REPL restores from the tree, so the file goes there first.
+        const fd = await files.open('/tmp/restore.img', OPEN.write | OPEN.create | OPEN.truncate);
+        if (typeof fd !== 'number' || fd < 0) throw new Error(`/tmp/restore.img: ${String(fd)}`);
+        const wrote = await files.write(fd, bytes);
+        await files.close(fd);
+        if (wrote !== bytes.length) throw new Error(`/tmp/restore.img: ${String(wrote)}`);
+        await typeLine('(restore "/tmp/restore.img")');
+        return;
+      }
+      await restoreImage(wdos.machine, bytes);
     } catch (error) {
       await sayFailure('restore', error);
     }

@@ -21,6 +21,8 @@
 
 import { ARENA_BASE, ARENA_SIZE } from '../cog/system.js';
 import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
+import { IMAGE_FILES_ROOM } from '../os/image-files.js';
+import { STATUS } from '../fs/status.js';
 
 /** Where `read_line` writes a typed line, in the machine's memory. */
 const LINE_AT = 0x1000;
@@ -130,6 +132,17 @@ export function createReplWorkerKernel(options) {
   let machine = null;
   /** @type {{ number: number, args: number[], payload?: Uint8Array } | null} */
   let waiting = null;
+  // An image's files, which cross the staging room a piece at a time: the
+  // section being handed to the worker, or gathered from it, and the tree's
+  // answer to one being put back.
+  /** @type {Uint8Array | null} */
+  let section = null;
+  /** @type {Promise<void> | null} */
+  let gathering = null;
+  /** @type {Uint8Array | null} */
+  let applying = null;
+  /** @type {{ status: number | null } | null} */
+  let applied = null;
 
   /**
    * Make a call the worker asked for, once.
@@ -178,6 +191,69 @@ export function createReplWorkerKernel(options) {
       }
       case SYSCALL.close:
         return unlessPending(host.syscall(number, args[0] ?? 0));
+      case SYSCALL.image_files: {
+        // [capacity]: gather the section, answer its length and hand over
+        // its first piece; [capacity, offset]: the piece from there.
+        if (args.length > 1) {
+          const from = args[1] ?? 0;
+          const piece = (section ?? new Uint8Array(0)).subarray(from, from + DATA_ROOM);
+          data.set(piece);
+          if (section !== null && from + piece.length >= section.length) section = null;
+          return piece.length;
+        }
+        if (gathering !== null) return PENDING;
+        if (section === null) {
+          const path = payload !== undefined && payload.length > 1 ? new TextDecoder().decode(payload.subarray(0, payload.length - 1)) : null;
+          const room = Math.min(args[0] ?? 0, IMAGE_FILES_ROOM);
+          const gathered = host.imageFiles(path, room);
+          if (gathered instanceof Promise) {
+            gathering = gathered.then(
+              (bytes) => {
+                section = bytes;
+                gathering = null;
+              },
+              () => {
+                section = new Uint8Array(0);
+                gathering = null;
+              },
+            );
+            return PENDING;
+          }
+          section = gathered;
+        }
+        const total = section.length;
+        data.set(section.subarray(0, DATA_ROOM));
+        if (total <= DATA_ROOM) section = null;
+        return total;
+      }
+      case SYSCALL.image_apply: {
+        // [length, offset] and a piece: gathered until the last, then put
+        // back into the tree, whose answer is the last piece's.
+        if (applied !== null) {
+          if (applied.status === null) return PENDING;
+          const status = applied.status;
+          applied = null;
+          applying = null;
+          return status;
+        }
+        const total = args[0] ?? 0;
+        const from = args[1] ?? 0;
+        const piece = payload ?? new Uint8Array(0);
+        if (from === 0 || applying === null) applying = new Uint8Array(total);
+        applying.set(piece, from);
+        if (from + piece.length < total) return 0;
+        const state = { status: /** @type {number | null} */ (null) };
+        applied = state;
+        host.imageApply(applying).then(
+          (status) => {
+            state.status = status;
+          },
+          () => {
+            state.status = STATUS.invalid;
+          },
+        );
+        return PENDING;
+      }
       default:
         return -1;
     }

@@ -1429,14 +1429,19 @@ place until E6 gives the seed.
         starts over, then takes the image's modules, linked again without
         running, and its values. Every value is read first, so a refused
         image leaves the session as it was.
-- [ ] `save`, `restore` and the page's buttons keep their words, and the image
+- [x] `save`, `restore` and the page's buttons keep their words, and the image
       checks keep refusing a cut, padded or foreign file. Scripts and written
       files travel as they do now (ABI 9's `image_files`).
       - [x] `(save path)` and `(restore path)` say `saved …: N bytes`,
             `session started over` and `restored …: N bytes`, and refuse a
             cut, padded or foreign file, the Rust prompt's included.
-      - [ ] The files the session wrote travel with the image.
-      - [ ] The page's buttons save and restore the compiled REPL's session.
+      - [x] The files the session wrote travel with the image, in the Rust
+            prompt's section, across the worker's staging room in pieces. No
+            scripts travel: the image carries the modules they compiled to.
+      - [x] The page's buttons type `(save "/home/session.img")` and
+            `(restore "…")` at an empty prompt, so the console shows the Lisp
+            that ran. Checked in headless Edge: save, reload the page,
+            restore from the list, and a closure's count goes on.
 - [x] A pace saves a session holding procedures, closures and a hash table,
       restores it into a fresh machine, and calls them. It also carries shared
       structure, a parameter, a macro, a bignum and a ratio, and checks that

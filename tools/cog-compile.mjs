@@ -125,6 +125,9 @@ export function runCompiled(bytes) {
     // at or to read a line from, so no break loop.
     if (number === 24) return 0;
     if (number === 6) return -1;
+    // image_files and image_apply: this host records no writes, so an image
+    // carries no files and puts none back.
+    if (number === 18 || number === 19) return 0;
     if (number !== 1) throw new RangeError(`syscall ${number} is not offered to compiled programs here`);
     output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length), { stream: true });
     return length;
@@ -215,6 +218,9 @@ export function startSession(bytes) {
     // at or to read a line from, so no break loop.
     if (number === 24) return 0;
     if (number === 6) return -1;
+    // image_files and image_apply: this host records no writes, so an image
+    // carries no files and puts none back.
+    if (number === 18 || number === 19) return 0;
     if (number !== 1) throw new RangeError(`syscall ${number} is not offered to compiled programs here`);
     output += decoder.decode(new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length), { stream: true });
     return length;
