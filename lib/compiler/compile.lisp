@@ -85,9 +85,16 @@
 (define %g-codes 14)      ; the module's codes (type 33): each procedure's function, in the order made
 (define %g-stamp 15)      ; a fixnum that tells the module's procedures apart from another build's
 
-;; The mark when nothing has set one: no depth reaches it, and it is the
-;; largest fixnum, as %depth-mark answers it.
+;; A mark no depth reaches: the largest fixnum, as %depth-mark answers it.
+;; `(%runtime.%stack-mark 1073741823)` sets it, for measuring how deep the
+;; engine's own stack goes.
 (define %no-mark 1073741823)
+
+;; The mark a module starts with (docs/runtime.md, "Frames on the heap"). The
+;; depth counted at the engine's own overflow is about 44,000 in Edge's
+;; worker, the shallowest stack the runtime runs on, and 60,000 to 100,000 on
+;; Node's main thread; past this the frames spill to the heap instead.
+(define %default-mark 16000)
 
 ;; The most a trampoline's chain holds, in units of %frame-base and each
 ;; frame's saved locals: a recursion that would hold more raises `stack
@@ -197,7 +204,7 @@
         (%add-global 'i32 #t '((i32.const 0)))
         (%add-global 'i32 #t (list (list 'i32.const %fuel)))
         (%add-global 'i32 #t '((i32.const 0)))
-        (%add-global 'i32 #t (list (list 'i32.const %no-mark)))
+        (%add-global 'i32 #t (list (list 'i32.const %default-mark)))
         (%add-global 'i32 #t '((i32.const 0)))
         (%add-global 'eqref #t '((ref.null eq)))
         (%add-global 'eqref #t '((ref.null eq)))))

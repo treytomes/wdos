@@ -1958,12 +1958,30 @@ call site, which grows code with the square of a procedure's size.
       24 million units, about 2.7 million small frames) and raises
       `stack overflow` past it, where it would otherwise fill the heap.
       `repl` and `reset` also clear a spill a trap might leave.
-- [ ] **Paces.** The stack depth pace's floors become a million deep, as
+- [x] **Paces.** The stack depth pace's floors become a million deep, as
       cog-lisp's are, in a Node worker and (with `--browser`) in Edge's: the
       three recursions and `write` of a nested list. Transcript sessions that
       left deep recursion out include it. The fixpoint pace holds, and the
       compiler's own build time and the runtime's size are recorded before and
-      after in docs/runtime.md.
+      after in docs/runtime.md. **Done:** a module starts with the mark at
+      16,000 (`%default-mark`): Edge's worker overflows at a counted depth
+      of about 44,000, Node's main thread between 60,000 and 100,000.
+      `tools/stack-depth/measure.js` measures the engine's stack with the
+      mark lifted, as before, then each recursion and `write` a million
+      deep with the default mark; both workers answer all four, and the
+      kernel pace holds Node's to them. `write` needed a change: its cycle
+      check was quadratic past 400 deep, and now runs Brent's algorithm
+      along the whole walk, so a million deep writes in about a second. A
+      new transcript session, `deep`, goes a million deep and matches
+      cog-lisp's in the compiled REPL; E3's prompt leaves it out
+      (`COMPILED_ONLY`), as `loops` stays at 1,000. A recursion without
+      end now meets the heap's cap, not the engine's stack, so its `stack
+      overflow` is an error like any other, and at a console it breaks
+      where it was raised; the pace for a trap lifts the mark to keep
+      testing one. The fixpoint holds.
+      The compiler's rebuild went from 6.0 seconds before E11 to 10.5,
+      and the runtime from 584,351 bytes to 889,852 (116,009 to 178,720
+      compressed), docs/runtime.md, "What E11 cost the build".
 
 ---
 

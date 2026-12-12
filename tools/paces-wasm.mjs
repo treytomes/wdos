@@ -313,13 +313,13 @@ group('compiler / the compiler in the session');
     assert.equal(printed, `${runtimeModule.length}${sum}`);
   });
   // Frames on the heap (TODO.md, E11; docs/runtime.md, "Frames on the
-  // heap"): no mark until one is set. Past a mark set low, 30, which every
-  // frame but a procedure's first passes, the stack unwinds into frames on
-  // the heap and they resume from there: a recursion thousands deep answers,
-  // the compiler in the session goes on compiling, and what is between the
-  // frames sees a raise, an unwinding, a restart and a parameter as it would
-  // on the stack. An error no handler takes still ends the line, and the
-  // mark comes back.
+  // heap"): the mark is 16,000 until one is set. Past a mark set low, 30,
+  // which every frame but a procedure's first passes, the stack unwinds into
+  // frames on the heap and they resume from there: a recursion thousands
+  // deep answers, the compiler in the session goes on compiling, and what is
+  // between the frames sees a raise, an unwinding, a restart and a parameter
+  // as it would on the stack. An error no handler takes still ends the line,
+  // and the mark comes back.
   await check('past the depth mark frames go to the heap and resume, and handlers among them see what they would on the stack', () => {
     const printed = typeAll(selfHosted(), [
       '(define default-mark (%runtime.%stack-mark 30))',
@@ -338,7 +338,7 @@ group('compiler / the compiler in the session');
       '(abort)',
       '(display (%runtime.%stack-mark))',
     ]);
-    assert.equal(printed, '(1073741823 3000 bottom 1 3000 2000 2001 (restarted 7) 4000 1 0)error: bottom 0\n30');
+    assert.equal(printed, '(16000 3000 bottom 1 3000 2000 2001 (restarted 7) 4000 1 0)error: bottom 0\n30');
   });
 }
 

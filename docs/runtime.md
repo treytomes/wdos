@@ -530,34 +530,44 @@ Three kinds of failure are not Lisp conditions, and no Lisp handler sees them:
 
 Proper tail calls make loops free, but non-tail recursion uses the engine's
 stack, which a page cannot enlarge. cog-lisp, whose contexts live on Pharo's
-heap, recurses a million deep. That is a known difference. A transcript session
-leaves it out, and a program that goes too deep gets `error: stack overflow`
-and keeps its session.
+heap, recurses a million deep, and since E11 so does the compiled REPL: past
+a depth mark of 16,000, set by default, its frames spill to the heap (the
+next section). The transcript session `deep` (`tests/cog/transcripts/`)
+recurses a million deep in each shape below, writes a list nested a million
+deep, compares two with `equal?` and raises from the bottom of one, and the
+compiled REPL prints what cog-lisp printed. E3's prompt, the reference
+evaluator on the engine's stack, leaves that session out, and there a
+program that goes too deep still gets `error: stack overflow` and keeps its
+session.
 
 The page runs the REPL in a module worker, and a browser gives a worker a
 smaller stack than its page. Measured on 2026-12-11 with
 `node tools/stack-depth.mjs --browser`, which runs the compiled REPL's own
-worker, in Node and in headless Edge, and counts how deep each procedure got
-before the overflow:
+worker, in Node and in headless Edge. With the mark lifted, it counts how
+deep each procedure got before the engine's stack overflowed:
 
 | Recursion | Edge 158, the page's worker | Node 24, a worker |
 | --- | --- | --- |
 | `(+ 1 (down (+ n 1)))` | 1,566 | 12,445 |
 | `(cons n (down (+ n 1)))` | 1,567 | 12,445 |
 | three locals live across the call | 1,160 | 9,218 |
-| a nested list `write` prints, of 1,000, 2,000, 5,000, 10,000, 20,000, 50,000 | 1,000 | 20,000 |
+| a nested list `write` prints, of 1,000, 2,000, 5,000, 10,000, 20,000, 50,000 | 1,000 | 10,000 |
 | a minimal Wasm function (`stackDepth()` in the probe) | 9,054 | 597,437 |
 | the same, on the main thread | 17,919 | 17,855 |
 
-So in the page a non-tail recursion over a list of about 1,500 elements is
-the limit, and fewer when the procedure keeps more live. (Before the depth
-was counted, in the next section, it was about 1,800: 1,844, 1,845 and
-1,334 in Edge's worker, 14,643, 14,643 and 10,592 in Node's. Before a
-frame could spill it was 1,694, 1,695 and 1,229, and 13,455, 13,455 and
-9,761; before it could resume, 1,489, 1,489 and 947, and 11,850, 11,850
-and 7,541.) These are the limits with no mark set, as there is none by
-default yet; with one, frames go to the heap before the engine's limit
-(the next section). Edge's worker has
+So in the page a non-tail recursion over a list of about 1,500 elements
+fills the engine's stack, and fewer when the procedure keeps more live.
+(Before the depth was counted, in the next section, it was about 1,800:
+1,844, 1,845 and 1,334 in Edge's worker, 14,643, 14,643 and 10,592 in
+Node's. Before a frame could spill it was 1,694, 1,695 and 1,229, and
+13,455, 13,455 and 9,761; before it could resume, 1,489, 1,489 and 947,
+and 11,850, 11,850 and 7,541.) With the default mark, which the tool puts
+back next, the frames go to the heap first, and each of the three
+recursions and `write` go a million deep, in both workers: five seconds
+for all four in Node's, eleven in Edge's. A pace in
+`tools/paces-cog-kernel.mjs` holds Node's worker to both. (`write` went
+20,000 deep before its cycle check walked the whole list, below; with the
+mark, that check costs nothing in depth.) Edge's worker has
 about half its main thread's stack, and a compiled frame is about five times
 a minimal one. (Node's minimal figure in a worker is so large that the probe
 must be optimised there; the compiled figures are the ones to read.) The
@@ -573,7 +583,7 @@ next section).
 
 ## Frames on the heap
 
-TODO.md's E11, being built. Calls run on the Wasm stack as they do now; past
+TODO.md's E11, finished on 2026-12-11. Calls run on the Wasm stack; past
 a depth mark the stack unwinds into frames on the heap, and the computation
 resumes from those frames on an empty stack. This is the protocol, as
 `tools/heap-frames/prototype.lisp` writes it by hand, and each part as the
@@ -597,10 +607,16 @@ compiler emits it.
   frame's size grows with its locals. Past the mark it spills, below.
   `%catch-unwind`, `%protect` and the catches of a
   module's run put the depth back; `repl` and `reset`, the outermost
-  entries, start it at 0, which also clears what a trap left. No mark is set
-  (it is the largest fixnum) until E11's paces. `(%runtime.%stack-mark n)`
-  sets a mark and answers the old one, and `(%runtime.%stack-depth)` answers
-  the depth, for the paces.
+  entries, start it at 0, which also clears what a trap left. A module
+  starts with the mark at 16,000 (`%default-mark` in
+  `lib/compiler/compile.lisp`). The depth counted at the engine's own
+  overflow is about 44,000 in Edge's worker, the shallowest stack the
+  runtime runs on (it runs only in workers), and between 60,000 and
+  100,000 on Node's main thread, where the tools run it: so the mark
+  leaves the stack more than half empty. `(%runtime.%stack-mark n)` sets a
+  mark and answers the old one, and `(%runtime.%stack-depth)` answers the
+  depth, for the paces; a mark of 1,073,741,823, the largest fixnum, is
+  never reached, and lets the engine's stack overflow.
 
   At the engine's own overflow the depth counted was 42,695, 42,720 and
   45,830 in Edge's worker for the three recursions of "Stack depth", and
@@ -763,6 +779,26 @@ compiler emits it.
   `eval` is one: each module's run counts afresh. `repl` and `reset`
   also clear the unwinding flag and the chain, in case a trap leaves
   them set.
+
+  One cost was the printer's own, which the engine's stack had hidden.
+  `write` looks for cycles before it prints. Its first walk gave up 400
+  deep and handed the value to the second, which kept the path as a list
+  and searched it at every node: quadratic in the nesting, six seconds for
+  a list nested 64,000 deep and far too long for a million. The first walk
+  now runs Brent's algorithm along the walk's path, through cars and cdrs
+  alike, to any depth, so a value with no cycle is cleared in one walk: a
+  list nested a million deep writes in about a second. Only a value with a
+  cycle takes the second walk.
+- **What E11 cost the build.** The compiler's rebuild of itself
+  (`node tools/build-compiler.mjs --check`, which compiles the runtime and
+  the compiler twice and compares them) took 6.0 seconds before E11 and
+  10.5 after: 6.6 once the depth was counted, 6.8 with operands kept in
+  locals, 8.0 with the spill and 10.6 with the resume (the least of three
+  interleaved runs at each commit, on 2026-12-11). The default mark costs
+  it nothing. The runtime grew from 584,351 bytes (116,009 compressed) to
+  889,852 (178,720), and the compiler from 439,033 (83,809) to 816,091
+  (161,517). As with a compiled program's time, fewer call sites (known
+  calls, inlined fixnum arithmetic) are what would win it back.
 
 Measured on 2026-12-11 with `node tools/heap-frames.mjs --browser`, which
 writes the prototype through `wasm.lisp` and runs it in a Node worker and in

@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { stackDepth } from '../src/wasm/probe.js';
 import { inEdge } from './edge-page.mjs';
 import { spawnNodeWorker } from './repl-worker-node.mjs';
-import { measure } from './stack-depth/measure.js';
+import { DEEP, measure } from './stack-depth/measure.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const runtime = new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm')));
@@ -40,12 +40,15 @@ const compiler = new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compil
  * @returns {void}
  */
 function show(where, m) {
-  console.log(where);
+  console.log(`${where}, the mark lifted: how deep the engine's stack goes`);
   for (const shape of m.shapes) {
     console.log(`  ${String(shape.depth).padStart(8)}  ${shape.name} (depth counted: ${shape.units})`);
   }
   console.log(`  ${String(m.nesting).padStart(8)}  nesting write printed, of those tried`);
-  if (m.shapes.some((shape) => shape.depth < 0)) console.log(m.output);
+  console.log(`${where}, the default mark (${m.mark}): ${DEEP} deep, spilling to the heap`);
+  for (const shape of m.shapes) console.log(`  ${shape.deep ? 'answered' : 'FAILED  '}  ${shape.name}`);
+  console.log(`  ${m.deepNesting ? 'answered' : 'FAILED  '}  write of a list nested ${DEEP} deep`);
+  if (m.shapes.some((shape) => shape.depth < 0 || !shape.deep) || !m.deepNesting) console.log(m.output.slice(-2000));
 }
 
 console.log(`minimal Wasm recursion, Node's main thread: ${stackDepth()} calls`);

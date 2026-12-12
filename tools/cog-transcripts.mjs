@@ -13,6 +13,10 @@
  * cog-lisp is found at `COGLISP_HOME`, or beside this repository at
  * `../cog-lisp`.
  *
+ * A session in COMPILED_ONLY is compared only with `--compiled`: `deep`
+ * recurses a million deep, which the compiled REPL's frames on the heap allow
+ * (TODO.md, E11) and E3's prompt, on the engine's stack, does not.
+ *
  * Piped input is not echoed, so the comparison is of what each REPL itself
  * printed: the wdos prompt runs against a terminal that records its prints and
  * hands it the session's lines, never drawing them. Three things are set aside
@@ -34,6 +38,9 @@ import { Machine } from '../src/os/index.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = join(ROOT, 'tests', 'cog', 'transcripts');
+
+/** Sessions E3's prompt leaves out, as they recurse deeper than its stack. */
+export const COMPILED_ONLY = Object.freeze(new Set(['deep']));
 
 /** @returns {string[]} the sessions' names, without `.lisp` */
 export function sessions() {
@@ -226,9 +233,14 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.
     }
   } else {
     let failed = 0;
+    const compiled = args.includes('--compiled');
     for (const name of chosen) {
+      if (!compiled && COMPILED_ONLY.has(name)) {
+        console.log(`skip  ${name} (the compiled REPL's only)`);
+        continue;
+      }
       const want = cogTranscript(name).split('\n');
-      const got = (await wdosTranscript(name, { compiled: args.includes('--compiled') })).split('\n');
+      const got = (await wdosTranscript(name, { compiled })).split('\n');
       const at = want.findIndex((line, i) => line !== got[i]);
       const same = at === -1 && want.length === got.length;
       if (same) {

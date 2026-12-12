@@ -18,7 +18,7 @@ import { seedRoot } from '../src/fs/seed.js';
 import { OPEN } from '../src/fs/status.js';
 import { Machine } from '../src/os/index.js';
 import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
-import { cogTranscript, sessions, typeLines, wdosTranscript } from './cog-transcripts.mjs';
+import { COMPILED_ONLY, cogTranscript, sessions, typeLines, wdosTranscript } from './cog-transcripts.mjs';
 import { addFile, quiet, store } from './opfs-fake.mjs';
 import { ATLAS, check, group, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
 import { spawnNodeWorker } from './repl-worker-node.mjs';
@@ -392,8 +392,9 @@ group('cog kernel / transcripts');
 // what it printed is committed beside it (`node tools/cog-transcripts.mjs
 // --capture` takes it again). The wdos prompt is to print the same, but for the
 // restarts line it adds after an error, which cog-lisp's break loop prints in
-// its own words at a console and not at all when piped.
-for (const name of sessions()) {
+// its own words at a console and not at all when piped. It leaves out the
+// sessions that recurse a million deep, which its stack does not hold.
+for (const name of sessions().filter((session) => !COMPILED_ONLY.has(session))) {
   await check(`${name}: the prompt prints what cog-lisp printed`, async () => {
     assert.equal(await wdosTranscript(name), cogTranscript(name));
   });
@@ -403,7 +404,8 @@ group('cog kernel / compiled transcripts');
 
 // The same sessions typed into the compiled REPL (TODO.md, E7): the runtime and
 // each line compiled by lib/compiler/. It prints the same rows, floats and
-// ratios included.
+// ratios included, and `deep` too, a million deep with the default mark
+// (E11).
 for (const name of sessions()) {
   await check(`${name}: the compiled REPL prints what cog-lisp printed`, async () => {
     assert.equal(await wdosTranscript(name, { compiled: true }), cogTranscript(name));
@@ -913,10 +915,11 @@ await check('in a worker, errors nest break levels, (abort) ends a form, and the
 
 // How deep a compiled procedure recurses in a worker, as docs/runtime.md's
 // "Stack depth" records it from tools/stack-depth.mjs. Node's worker is the
-// one a pace can run; floors at about four fifths of what it measured
-// (14,643, 10,592 and 20,000 on 2026-12-11), so a change that makes compiled
+// one a pace can run. With the mark lifted, the engine's own stack: floors at
+// about four fifths of what it measured, so a change that makes compiled
 // frames much larger fails here, not first in a person's page, where the
-// worker's stack is about an eighth as deep.
+// worker's stack is about an eighth as deep. With the default mark, each
+// recursion and `write` go a million deep, as cog-lisp's floors do.
 await check('in a worker, compiled recursion goes as deep as docs/runtime.md records', async () => {
   const runtime = new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm')));
   const compiler = new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm')));
@@ -925,17 +928,24 @@ await check('in a worker, compiled recursion goes as deep as docs/runtime.md rec
   assert.ok((simple ?? 0) >= 9500, `one argument: ${simple} deep`);
   assert.ok((list ?? 0) >= 9500, `building a list: ${list} deep`);
   assert.ok((locals ?? 0) >= 6000, `three locals: ${locals} deep`);
-  assert.ok(found.nesting >= 10000, `write printed nesting ${found.nesting} deep`);
+  assert.ok(found.nesting >= 5000, `write printed nesting ${found.nesting} deep`);
+  assert.equal(found.mark, 16000, 'the default mark');
+  for (const shape of found.shapes) assert.ok(shape.deep, `${shape.name}: not a million deep`);
+  assert.ok(found.deepNesting, 'write: not a million deep');
 });
 
 // A trap ends the call into the runtime with no Lisp code run: the worker
 // reports it through the runtime's reset, which puts the top level back. What
 // the line printed before it stays, the session's definitions stay, and
-// parameters and the output port are as they were.
+// parameters and the output port are as they were. The mark is lifted, so
+// the engine's own stack overflows: with the default mark the recursion
+// spills to the heap until its cap raises `stack overflow` as an error (the
+// paces after these), which breaks where it is raised, as other errors do.
 await check('in a worker, a stack overflow is reported and the session goes on as it was', async () => {
   const p = workerPrompt();
   try {
     await p.settle();
+    await p.type('(%runtime.%stack-mark 1073741823)');
     await p.type('(define (deep n) (+ 1 (deep n))) (define q (make-parameter 1))');
     await p.type('(parameterize ((q 2)) (display "before ") (with-output-to-string (lambda () (deep 0))))');
     await p.type('(list (q) (deep? 1))');

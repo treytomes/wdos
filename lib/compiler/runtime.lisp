@@ -2143,41 +2143,54 @@
 ;;; Cycles. As the reference evaluator's printer does, a pair or vector
 ;;; reached again from inside itself is labeled: #0=(1 2 . #0#). Finding them
 ;;; takes two steps, so that printing what has no cycle costs nothing more:
-;;; %acyclic? proves most values free of cycles in one walk, with Brent's
-;;; algorithm along each cdr chain; only a value it cannot clear is walked
-;;; again, tracking the path, for the nodes to label.
+;;; %acyclic? proves a value free of cycles in one walk, with Brent's
+;;; algorithm along the walk's path, through cars and cdrs alike; only a value
+;;; with a cycle is walked again, tracking the path, for the nodes to label.
+;;; The path is never kept as a list, so a list nested a million deep is
+;;; cleared in one walk, as E11 lets the printer go that deep.
 
 (define %print-labels '())     ; the nodes to label
 (define %print-assigned '())   ; (node . number) for the labels printed so far
 
 (define (%print-top x written?)
   (let ((saved-labels %print-labels) (saved-assigned %print-assigned))
-    (set! %print-labels (if (%acyclic? x 0) '() (%cycle-labels x)))
+    (set! %print-labels (if (%acyclic? x #f 1 0) '() (%cycle-labels x)))
     (set! %print-assigned '())
     (%print x written?)
     (set! %print-labels saved-labels)
     (set! %print-assigned saved-assigned)))
 
-(define (%acyclic? x depth)
-  ;; #t when x surely has no cycle; #f when it may, or nests too deep to tell.
-  (cond ((%fx< 400 depth) #f)
-        ((%pair? x)
-         (let loop ((hare x) (tortoise #f) (power 1) (steps 0))
-           (cond ((not (%pair? hare)) (%acyclic? hare (%fx+ depth 1)))
-                 ((not (%acyclic? (%car hare) (%fx+ depth 1))) #f)
+(define (%acyclic? x tortoise power steps)
+  ;; #t when no path down from x comes back to a node on it. The path from
+  ;; the root to x is summed up as Brent's algorithm keeps it: tortoise, a
+  ;; node on it (#f at the root), saved when steps reached power. Each node
+  ;; is a step, a car's or a cdr's. A path that cycles meets its tortoise
+  ;; within twice the cycle's length once power passes that length, and a
+  ;; path that meets its tortoise has come back to a node it holds.
+  (cond ((%pair? x)
+         (let loop ((hare x) (tortoise tortoise) (power power) (steps steps))
+           (cond ((not (%pair? hare)) (%acyclic? hare tortoise power steps))
+                 ((%eq? hare tortoise) #f)
                  (else
                   (let* ((reset? (%eq? steps power))
                          (tortoise (if reset? hare tortoise))
-                         (next (%cdr hare)))
-                    (if (%eq? next tortoise)
-                        #f
-                        (loop next tortoise (if reset? (%fx* power 2) power) (if reset? 1 (%fx+ steps 1)))))))))
+                         (power (if reset? (%fx* power 2) power))
+                         (steps (if reset? 1 (%fx+ steps 1))))
+                    (if (%acyclic? (%car hare) tortoise power steps)
+                        (loop (%cdr hare) tortoise power steps)
+                        #f))))))
         ((%vector? x)
-         (let ((n (%vector-length x)))
-           (let loop ((i 0))
-             (cond ((%eq? i n) #t)
-                   ((%acyclic? (%vector-ref x i) (%fx+ depth 1)) (loop (%fx+ i 1)))
-                   (else #f)))))
+         (if (%eq? x tortoise)
+             #f
+             (let* ((reset? (%eq? steps power))
+                    (tortoise (if reset? x tortoise))
+                    (power (if reset? (%fx* power 2) power))
+                    (steps (if reset? 1 (%fx+ steps 1)))
+                    (n (%vector-length x)))
+               (let loop ((i 0))
+                 (cond ((%eq? i n) #t)
+                       ((%acyclic? (%vector-ref x i) tortoise power steps) (loop (%fx+ i 1)))
+                       (else #f))))))
         (else #t)))
 
 (define (%cycle-labels root)
