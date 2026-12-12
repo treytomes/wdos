@@ -205,6 +205,34 @@ await check('page / the console links the user manual, in a new tab', async () =
   assert.match(link?.[0] ?? '', /rel="[^"]*noopener/u, 'and the new tab gets no handle on this page');
 });
 
+// The error replaces the page, and with it the page's own link to the manual, so
+// the message carries one. Without it, a reader whose wdos will not start has
+// nothing to follow.
+await check("page / the start-up error links to the manual's troubleshooting chapter", async () => {
+  const script = await read('public/app.js');
+  const target = /link\.href = '(docs\/manual\/[^']+)'/u.exec(script)?.[1] ?? '';
+  assert.ok(target !== '', 'the start-up error has a link to the manual');
+  assert.match(script, /link\.textContent = '[^']+'/u, 'the link says what it is for');
+  assert.match(script, /help\.append\(link\)/u, 'the link goes inside the element the error shows');
+  assert.match(
+    script,
+    /document\.body\.replaceChildren\(message, help\)/u,
+    'the message and the link both take the page',
+  );
+
+  const folder = await mkdtemp(join(tmpdir(), 'wdos-manual-'));
+  try {
+    const pages = (await writeManual(folder)).map((file) => basename(file));
+    const page = target.slice('docs/manual/'.length);
+    assert.ok(pages.includes(page), `${target} is a page the manual has`);
+
+    const html = await readFile(join(folder, page), 'utf8');
+    assert.match(html, /<h1[^>]*>[^<]*goes wrong/u, `${target} is the chapter on what to do`);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
 await check('manual / every page is precached, and each chapter links to its neighbours', async () => {
   const target = await mkdtemp(join(tmpdir(), 'wdos-manual-'));
   try {
