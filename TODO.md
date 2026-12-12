@@ -962,10 +962,12 @@ itself, and the prompt's evaluator from E3 until E7.
       host's hooks are in place, and `format`, `json-read` and `json-write`
       from `lib/`, loaded at boot. Still to do: the reference documentation
       behind `documentation` and `documentation-category`.
-- [ ] Paces in `tools/paces-cog.mjs`: reader round trips, every printed form, a
+- [x] Paces in `tools/paces-cog.mjs`: reader round trips, every printed form, a
       tail call a million deep in each shape (self, mutual, through `apply`),
       each example of cog-lisp's conditions spec, and the suite floors. The
-      tail calls and the floors are in.
+      tail calls and the floors are in. **Done** with E10's "E2's remaining
+      paces", in `tools/paces-cog-kernel.mjs`, where the transcripts are
+      paced against cog-lisp's own output in both prompts.
 
 ### E3. The prompt speaks cog-lisp
 
@@ -1755,8 +1757,28 @@ Live testing of the display API (Track F) waits on this.
       refuse `try_table` it shows `it lacks exnref (does not validate)` in
       the console's place. `tools/paces-pwa.mjs` checks the order and the
       words.
-- [ ] **E2's remaining paces:** reader round trips, every printed form, and
-      each example in cog-lisp's conditions spec.
+- [x] **E2's remaining paces:** reader round trips, every printed form, and
+      each example in cog-lisp's conditions spec. **Done,** with cog-lisp as
+      the oracle and both of wdos's evaluators held to it
+      (tests/cog/README.md):
+      - Transcript `round-trips`: the reader spec's AC-22 and AC-23, 56
+        data of every kind written and read back `equal?`, floats `eqv?`.
+      - Transcript `printed-forms`, beside `printing`: `display` and
+        `write`, escapes, characters, the unspecified value, end of file,
+        ports, a condition's report, restarts, multiple values,
+        procedures, hash tables and cycles.
+      - The conditions spec's four examples, vendored in
+        `tests/cog/examples/` with their Smalltalk sends replaced, loaded
+        at each prompt as a person runs a file, on a machine holding the
+        page's `lib/` (`typeLines`' new `lib` option), and printing what
+        cog-lisp's runner printed.
+
+      Both printers differed from cog-lisp's on control characters, and now
+      write as it does: `#\x7` and `#\x7f` by code, where they used R7RS's
+      names (`#\alarm`, `#\delete`, and `backspace` and `escape`), and a
+      NUL in a string as `\0`, not `\x0;`. cog-lisp names only `null`,
+      `tab`, `newline`, `return` and `space`. Both readers still take the
+      R7RS names.
 - [ ] **The record says what is true.**
       - [ ] Stale text in this file: E3's first item still says the page boots
             E3's prompt by default with `?kernel=rust` beside it; E7 says the

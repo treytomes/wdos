@@ -1,0 +1,9 @@
+(checked-sqrt: negative argument: (-4))
+checked-sqrt: negative argument: -9
+4
+((symbol out-of-paper) (list jammed) (string on fire) (other 42))
+car: not a pair: 5
+division by zero
+object is not applicable: 42
+(outer-caught not-a-string)
+404

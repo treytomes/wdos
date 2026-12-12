@@ -2123,21 +2123,24 @@
                   ((%eq? c 10) (%put-string "\\n"))
                   ((%eq? c 9) (%put-string "\\t"))
                   ((%eq? c 13) (%put-string "\\r"))
+                  ((%eq? c 0) (%put-string "\\0"))
                   ((if (%fx< c 32) #t (%eq? c 127))
                    (begin (%put-string "\\x") (%put-hex c) (%put-code 59)))
                   (else (%put-code c)))
             (loop (%fx+ i 1))))))
   (%put-code 34))
 
+;; The names `write` gives characters: cog-lisp's five. Every other control
+;; character is written by its code (#\x7), as cog-lisp's printer does, though
+;; the reader also takes R7RS's names for them.
 (define %char-names
-  '((0 . "null") (7 . "alarm") (8 . "backspace") (9 . "tab") (10 . "newline")
-    (13 . "return") (27 . "escape") (32 . "space") (127 . "delete")))
+  '((0 . "null") (9 . "tab") (10 . "newline") (13 . "return") (32 . "space")))
 
 (define (%write-char code)
   (%put-string "#\\")
   (let ((name (assv code %char-names)))
     (cond (name (%put-string (%cdr name)))
-          ((%fx< code 32) (begin (%put-code 120) (%put-hex code)))
+          ((if (%fx< code 32) #t (%eq? code 127)) (begin (%put-code 120) (%put-hex code)))
           (else (%put-code code)))))
 
 ;;; Cycles. As the reference evaluator's printer does, a pair or vector

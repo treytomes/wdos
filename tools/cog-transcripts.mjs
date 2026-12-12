@@ -30,7 +30,8 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createCogKernel } from '../src/cog/kernel.js';
+import { COG_LIBRARY, createCogKernel } from '../src/cog/kernel.js';
+import { SEED_FILES } from '../src/cog/programs.js';
 import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
 import { spawnNodeWorker } from './repl-worker-node.mjs';
 import { createRoot } from '../src/fs/root.js';
@@ -116,10 +117,12 @@ export function wdosTranscript(name, options = {}) {
  * some files.
  *
  * @param {string[]} typed the lines
- * @param {{ compiled?: boolean, files?: Record<string, string>, boot?: boolean }} [options] whether
+ * @param {{ compiled?: boolean, files?: Record<string, string>, boot?: boolean, lib?: boolean }} [options] whether
  *   to type them into the compiled REPL rather than E3's prompt, files to
- *   write into the machine first, by absolute path, and whether the prompt
- *   loads the seeded `/etc/init.lisp` first, as the page's does
+ *   write into the machine first, by absolute path, whether the prompt
+ *   loads the seeded `/etc/init.lisp` first, as the page's does, and whether
+ *   the machine holds the language's `lib/` files at `/lib`, as the page's
+ *   does, where the compiled REPL's `require` reads them
  * @returns {Promise<string>} the text, without the banner and the `restarts:` lines
  */
 export async function typeLines(typed, options = {}) {
@@ -148,7 +151,12 @@ export async function typeLines(typed, options = {}) {
   };
   /** @type {Machine | null} */
   let held = null;
-  const vfs = createRoot({ sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes) });
+  const vfs = createRoot({
+    sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes),
+    ...(options.lib
+      ? { seed: [...SEED_FILES, ...COG_LIBRARY.map((path) => /** @type {const} */ ([`/${path}`, readFileSync(join(ROOT, path), 'utf8')]))] }
+      : {}),
+  });
   for (const [path, text] of Object.entries(options.files ?? {})) {
     const fd = /** @type {number} */ (vfs.open(path, 2 | 4 | 8));
     vfs.write(fd, new TextEncoder().encode(text));

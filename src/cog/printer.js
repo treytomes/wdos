@@ -30,17 +30,17 @@ import {
 
 /** @typedef {import('./values.js').Value} Value */
 
-/** Names `write` gives the characters that have one. */
+/**
+ * Names `write` gives the characters that have one: cog-lisp's five. Every
+ * other control character is written by its code (`#\x7`), as cog-lisp's
+ * printer does, though the reader also takes R7RS's names for them.
+ */
 const CHAR_NAMES = new Map([
   [0, 'null'],
-  [7, 'alarm'],
-  [8, 'backspace'],
   [9, 'tab'],
   [10, 'newline'],
   [13, 'return'],
-  [27, 'escape'],
   [32, 'space'],
-  [127, 'delete'],
 ]);
 
 /**
@@ -218,6 +218,7 @@ function writeStringLiteral(text) {
     else if (c === '\n') out += '\\n';
     else if (c === '\t') out += '\\t';
     else if (c === '\r') out += '\\r';
+    else if (code === 0) out += '\\0';
     else if (code < 32 || code === 127) out += `\\x${code.toString(16)};`;
     else out += c;
   }
@@ -231,7 +232,7 @@ function writeStringLiteral(text) {
 function writeChar(code) {
   const name = CHAR_NAMES.get(code);
   if (name !== undefined) return `#\\${name}`;
-  if (code < 32) return `#\\x${code.toString(16)}`;
+  if (code < 32 || code === 127) return `#\\x${code.toString(16)}`;
   return `#\\${String.fromCodePoint(code)}`;
 }
 

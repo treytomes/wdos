@@ -6,7 +6,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -413,6 +413,28 @@ for (const name of sessions().filter((session) => !COMPILED_ONLY.has(session))) 
   await check(`${name}: the prompt prints what cog-lisp printed`, async () => {
     assert.equal(await wdosTranscript(name), cogTranscript(name));
   });
+}
+
+group('cog kernel / the conditions spec\'s examples');
+
+// cog-lisp's conditions spec (specs/10-phase-7.7-conditions-restarts.md, section
+// 9) lands each feature with an example in its examples/ folder and the output
+// its runner checks. tests/cog/examples/ has the four, with their Smalltalk
+// sends replaced (tests/cog/README.md). Each is loaded at each prompt, as a
+// person runs a file, on a machine holding the page's lib/ at /lib, and prints
+// what cog-lisp's runner printed, then the path load answers.
+{
+  const dir = join(ROOT, 'tests/cog/examples');
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.lisp')).sort()) {
+    const name = file.slice(0, -'.lisp'.length);
+    const files = { [`/home/${file}`]: readFileSync(join(dir, file), 'utf8') };
+    const want = `> ${readFileSync(join(dir, `${name}.expected`), 'utf8')}"/home/${file}"\n> `;
+    for (const compiled of [false, true]) {
+      await check(`${name}: ${compiled ? 'the compiled REPL' : 'the prompt'} prints what cog-lisp's runner printed`, async () => {
+        assert.equal(await typeLines([`(load "/home/${file}")`], { compiled, files, lib: true }), want);
+      });
+    }
+  }
 }
 
 group('cog kernel / compiled transcripts');

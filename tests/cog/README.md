@@ -27,3 +27,34 @@ the reference documentation (TODO.md, E10).
 
 `phase-9.2-new-number-type.lisp` was left out: its number type is built through
 interop (`examples/dual.lisp`).
+
+## examples/
+
+The four examples cog-lisp's conditions spec lands with
+(`specs/10-phase-7.7-conditions-restarts.md`, section 9), from its
+`examples/`, at the same commit, each with the `.expected` output its runner
+checks. `tools/paces-cog-kernel.mjs` loads each at E3's prompt and at the
+compiled REPL, on a machine holding the page's `lib/` at `/lib`, and wants
+that output. A Smalltalk send is replaced under a `; wdos:` comment, with
+what gives the same output where there is one:
+
+| Example | Edits |
+| --- | --- |
+| `conditions-basics` | `[x sqrt]` is `(sqrt x)`. `[42 frobnicate]`, a message 42 does not understand, is `(42 'frobnicate)`, calling 42; its expected line is wdos's words for that, `object is not applicable: 42`, where cog-lisp's are `42 does not understand #frobnicate` |
+| `restarts`, `conditions-cl` | `[s asInteger]` and `(smalltalk-nil? n)` are `(string->number s)` and `(not n)`; `[... size]` is `string-length` |
+| `conditions-cl` | `handler-case`'s `ZeroDivide` clause, a Smalltalk exception class, is folded into its `error` clause, which answers `infinity` for `division by zero` |
+| `conditions-handlers` | none |
+
+## transcripts/
+
+Sessions typed into cog-lisp's own REPL, with what it printed committed beside
+each (`node tools/cog-transcripts.mjs --capture`). Both of wdos's prompts are
+paced to print the same. `round-trips` is the reader spec's round trip
+(`specs/00-phase-1-reader-printer.md`, AC-22 and AC-23): every kind of datum
+the reader makes, written and read back `equal?`, and floats `eqv?`.
+`printed-forms` covers what `printing` does not: `display` beside `write`,
+string escapes, characters by name and by code, the unspecified value, end
+of file, ports, a condition's report, restarts, multiple values, procedures,
+hash tables and cycles. Three of its lines were left out, as they write a
+condition object, which cog-lisp prints as Pharo's own (`LispError: boom`).
+`deep` recurses a million deep, and only the compiled REPL runs it.

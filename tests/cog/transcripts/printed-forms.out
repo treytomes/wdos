@@ -1,0 +1,23 @@
+> ("tab\there" "back\\slash" "quote\"d" "line\nfeed" "ret\rurn" "")> (tab	here back\slash quote"d line
+feed )> (#\a #\A #\space #\newline #\tab #\A #\( #\; #\")> (a   ( ")> (#\null #\x7 #\x8 #\return #\x1b #\x7f)> ("\0" "\x7;" "\x1b;")> (sym str 1.5 -2 1/2 #t () #(v c))> (sym "str" 1.5 -2 1/2 #t () #("v" #\c))> (#<unspecified>)> > (#<eof>)> #<input-port>> #<output-port>> #<input-port>> "boom 1 \"two\" three"> sym> (1 "two")> #<restart r>
+> (r abort)
+> 1 2
+> 
+> a "b" #\c
+> > #<procedure named>
+> (#<procedure named> #<procedure> #<procedure car>)
+> #<hash-table 2>
+> #0=(1 2 3 . #0#)
+> #0=(#0# 2)
+> #0=#(1 #0#)
+> ((x) (x))
+> (quote x y)
+> (quote)
+> (quote . x)
+> ( a b 1)> 1.2345678901234567e19
+> (1.0e22 1.0e21 1.2345678901234568e20 1.0e-6 1.0e-7 -1.0e-7)
+> (1267650600228229401496703205376 -1267650600228229401496703205376 1267650600228229401496703205376/3 4.2255020007607644e29)
+> "zzz"
+> "bc"
+> ((#\a #\b) "ab")
+> 
