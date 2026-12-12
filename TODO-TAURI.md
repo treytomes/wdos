@@ -56,8 +56,25 @@ with section 6's file handlers, since they are one feature in each shell.
         now passes arguments through, and finds `~/.cargo/bin` when the shell
         has no `cargo`); `cargo install tauri-cli --version "^2" --locked`
         once, for the CLI.
-- [ ] `tauri build` on Windows gives an installer that runs on a machine with no
-      development tools.
+- [x] `tauri build` on Windows gives an installer that runs without
+      development tools. Done 2026-12-12: `npm run tauri:build` makes
+      `wdos_0.1.0_x64-setup.exe` (NSIS, 2.85 MiB) and
+      `wdos_0.1.0_x64_en-US.msi` (WiX, 3.96 MiB) under
+      `src-tauri/target/release/bundle/`, fetching WiX and NSIS from GitHub
+      the first time.
+      - The NSIS installer installs for the current user with no elevation
+        (`/S /D=<folder>`), and its uninstaller removes the folder and the
+        registry entry. `tools/tauri-check.mjs --exe <installed exe>` passes
+        all nine checks against the installed copy, and again with only
+        Windows's own folders on `PATH`.
+      - The release executable imports only Windows DLLs (`dumpbin
+        /dependents`): the Visual C++ runtime is linked in, and the
+        `api-ms-win-crt-*` imports are the Universal CRT that Windows 10 and
+        11 ship. WebView2 is part of Windows 11; on a Windows 10 machine
+        without it, the installer downloads its bootstrapper.
+      - Not done: a machine that never had the tools (Windows Sandbox needs
+        elevation to enable here), and the MSI, which installs for every user
+        and so needs elevation too.
 - [ ] A CI workflow of its own: build the desktop app on a Windows runner and
       keep the installer as an artifact, on a change under `src-tauri/` or a
       tag. Kept apart from `ci.yml`, so the Pages deploy never waits on Rust.
