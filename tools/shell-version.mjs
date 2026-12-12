@@ -7,6 +7,10 @@
  * shortened to twelve hex digits. Editing any precached file, or adding one to
  * the list, moves the version; nothing bumps it by hand, and nobody can forget.
  *
+ * The manual's pages are generated from its Markdown by `tools/manual-site.mjs`,
+ * so that tool's own bytes are in the digest too: a change to the converter
+ * changes the pages, and the version moves with it.
+ *
  * The files hashed are the repository copies, which `npm run site` copies into
  * `dist/` byte for byte, so the hash describes the built site too.
  *
@@ -92,6 +96,10 @@ export function committedVersion(script) {
 export async function shellVersion(root = ROOT) {
   const script = await readFile(join(root, SHELL), 'utf8');
   const hash = createHash('sha256');
+
+  // The converter that makes the manual's pages, hashed once.
+  const converter = await readFile(join(root, 'tools/manual-site.mjs'));
+  hash.update('tools/manual-site.mjs').update('\0').update(String(converter.length)).update('\0').update(converter);
 
   for (const entry of precacheEntries(script)) {
     const bytes = await readFile(join(root, shellFile(entry)));

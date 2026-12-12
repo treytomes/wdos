@@ -5,8 +5,9 @@ Lisp. This manual is for people who use it: how to start it, how to work at its
 prompt, where your files live, how to load and compile programs, and how to keep
 a whole working session as an *image*.
 
-The other files in [`docs/`](../) describe how wdos is built. You don't need
-them to use it.
+The other files in the repository's
+[`docs/`](https://github.com/treytomes/wdos/tree/main/docs) folder describe how
+wdos is built. You don't need them to use it.
 
 wdos ships this manual with the site: the published copy is
 <https://treytomes.github.io/wdos/docs/manual/>, and the console page's **user
@@ -63,6 +64,8 @@ node tools/manual-glossary.mjs --check   # fail if it is out of date
 Chapters 1 to 7 are written by hand. `npm run site` converts them to the HTML
 pages in `dist/docs/manual/` with `tools/manual-site.mjs`, and the offline shell
 precaches those pages; a link to a chapter's `.md` file becomes a link to its
-page. Their examples were typed into the
+page. Each chapter page also links to the chapter before it and the one after,
+in chapter order. The chapter order is the file name order, so a new chapter
+need only be named with the next number. Their examples were typed into the
 compiled REPL on 2026-12-11. If the prompt's wording changes, the examples
 need updating too.

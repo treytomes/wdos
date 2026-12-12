@@ -352,6 +352,19 @@ const STYLE = `
   th { background: #06181c; }
   ul, ol { padding-left: 1.3rem; }
   li { margin: 0.2rem 0; }
+  nav.chapters {
+    position: static;
+    display: flex;
+    gap: 1rem;
+    margin-top: 3rem;
+    padding: 1rem 0 0;
+    background: none;
+    border-top: 1px solid #1d4b52;
+    border-bottom: 0;
+  }
+  nav.chapters a { max-width: 45%; }
+  nav.chapters a { margin-right: 0; }
+  nav.chapters a.next { margin-left: auto; text-align: right; }
 `;
 
 /**
@@ -360,10 +373,21 @@ const STYLE = `
  * @param {string} title the page's title
  * @param {string} text the page's body
  * @param {boolean} home whether the page is the manual's index
+ * @param {Chapter | null} [previous] the chapter before this one, if any
+ * @param {Chapter | null} [following] the chapter after it, if any
  * @returns {string} the whole page
  */
-function page(title, text, home) {
+function page(title, text, home, previous = null, following = null) {
   const trail = home ? '' : ' / <a href="./">manual</a>';
+  const steps = [
+    previous === null
+      ? ''
+      : `<a class="previous" rel="prev" href="${previous.name}">&larr; ${escapeHtml(previous.title)}</a>`,
+    following === null
+      ? ''
+      : `<a class="next" rel="next" href="${following.name}">${escapeHtml(following.title)} &rarr;</a>`,
+  ].filter((step) => step !== '');
+  const chapters = steps.length === 0 ? '' : `\n    <nav class="chapters">${steps.join('')}</nav>`;
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -375,7 +399,7 @@ function page(title, text, home) {
   <body>
     <nav><a href="../../index.html">wdos</a>${trail}</nav>
     <main>
-${text}
+${text}${chapters}
     </main>
   </body>
 </html>
@@ -394,7 +418,17 @@ function title(markdown) {
 }
 
 /**
- * Write every manual page as HTML.
+ * A page a reader can step to: the chapter's page and the chapter's title.
+ *
+ * @typedef {object} Chapter
+ * @property {string} name the page's file name
+ * @property {string} title the chapter's title
+ */
+
+/**
+ * Write every manual page as HTML. Each chapter links to the chapter before it
+ * and the one after, in chapter order, so a reader moves through the manual
+ * without returning to the index.
  *
  * @param {string} target absolute path of the directory to write into
  * @returns {Promise<string[]>} the pages written, in order
@@ -404,15 +438,39 @@ export async function writeManual(target) {
     .filter((file) => file.endsWith('.md'))
     .sort((a, b) => (a === 'README.md' ? -1 : b === 'README.md' ? 1 : a.localeCompare(b, 'en')));
 
+  /** @type {{ file: string, name: string, title: string, markdown: string }[]} */
+  const pages = [];
+  for (const file of files) {
+    const markdown = await readFile(join(ROOT, SOURCE, file), 'utf8');
+    pages.push({
+      file,
+      name: file === 'README.md' ? 'index.html' : file.replace(/\.md$/u, '.html'),
+      title: title(markdown),
+      markdown,
+    });
+  }
+
+  /**
+   * The chapter at an index in `pages`, unless it is the index page itself.
+   *
+   * @param {number} at the index
+   * @returns {Chapter | null} the chapter, or `null`
+   */
+  const chapter = (at) => {
+    const entry = pages[at];
+    if (entry === undefined || entry.file === 'README.md') return null;
+    return { name: entry.name, title: entry.title };
+  };
+
   await mkdir(target, { recursive: true });
 
   /** @type {string[]} */
   const written = [];
-  for (const file of files) {
-    const markdown = await readFile(join(ROOT, SOURCE, file), 'utf8');
-    const name = file === 'README.md' ? 'index.html' : file.replace(/\.md$/u, '.html');
-    await writeFile(join(target, name), page(title(markdown), body(markdown), file === 'README.md'));
-    written.push(join(target, name));
+  for (const [at, current] of pages.entries()) {
+    const home = current.file === 'README.md';
+    const html = page(current.title, body(current.markdown), home, chapter(at - 1), chapter(at + 1));
+    await writeFile(join(target, current.name), html);
+    written.push(join(target, current.name));
   }
   return written;
 }
