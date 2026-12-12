@@ -9,3 +9,4 @@
 - [TODO.md is the dashboard](todo-is-the-dashboard.md) — the owner monitors wdos through TODO.md; keep every box's state true, move deferred work explicitly
 - [Compiler state is re-entrant](compiler-state-reentrant.md) — expansion can re-enter compile-program in the compiled compiler; save/restore per-compile globals
 - [Benchmarks are noisy](bench-noise.md) — compare minimums of interleaved runs, not single runs
+- [Console cuts long lines on the last row](console-bottom-row-truncation.md) — a worker line that "hangs" with an empty write may be a cut-off line
