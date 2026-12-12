@@ -275,8 +275,11 @@ it again while `src/cog/system.js` answers the calls it already made from a log.
 Each datum has a log of its own, so the data before it on the line are not run
 again, and what it printed is held until the attempt that finishes. A datum may
 run for 5 seconds before it is interrupted (`Interrupt`, which no handler catches
-either), because a browser tab cannot preempt a loop. `(exit n)` halts the
-machine with status `n`.
+either), because a browser tab cannot preempt a loop. The budget is kept on
+purpose: this prompt is the oracle the compiled runtime is held to, it runs on
+the page's thread, and a budget is the only way to interrupt it there. The
+compiled REPL, in its worker, has none: Ctrl+C interrupts it (docs/runtime.md).
+`(exit n)` halts the machine with status `n`.
 
 ## Lisp, compiled
 
