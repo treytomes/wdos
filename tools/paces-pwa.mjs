@@ -189,9 +189,9 @@ await check('page / every module the page imports is precached', async () => {
 // the pages are generated at `npm run site`. All of it fails silently in a
 // browser: a link that goes nowhere, a page the shell never cached, and a
 // chapter that leaves a reader at a dead end.
-await check('page / the console links the user manual', async () => {
+await check('page / the console links the user manual, in a new tab', async () => {
   const html = await read('public/index.html');
-  const link = /<a id="manual" href="([^"]+)">user manual<\/a>/u.exec(html);
+  const link = /<a id="manual"[^>]*href="([^"]+)"[^>]*>user manual<\/a>/u.exec(html);
   assert.ok(link, 'the page has a link with id="manual" reading "user manual"');
 
   const target = link?.[1] ?? '';
@@ -199,6 +199,10 @@ await check('page / the console links the user manual', async () => {
     target.endsWith('docs/manual/index.html'),
     `the link opens the manual's index, not '${target}'`,
   );
+
+  // A new tab keeps the wdos session on the page the reader came from.
+  assert.match(link?.[0] ?? '', /target="_blank"/u, 'the link opens in a new tab');
+  assert.match(link?.[0] ?? '', /rel="[^"]*noopener/u, 'and the new tab gets no handle on this page');
 });
 
 await check('manual / every page is precached, and each chapter links to its neighbours', async () => {

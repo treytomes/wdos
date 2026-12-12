@@ -116,7 +116,8 @@ The page also has a few controls:
   bottom left, are the image controls ([Chapter 5](05-images.md)).
 - **display demos**, at the bottom right, opens a demonstration of the
   graphics layers.
-- **user manual**, just above it, opens this manual.
+- **user manual**, just above it, opens this manual in a new tab, so the
+  session stays where it is.
 - The browser tab's title shows the size of the text grid, such as
   `wdos - 160x50`.
 
