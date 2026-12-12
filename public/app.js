@@ -48,6 +48,9 @@ class StartupError extends Error {}
  * Replace the page with the startup error, including its stack unless it is a
  * `StartupError`, which says all there is to say.
  *
+ * The error takes the page, and the page's `user manual` link with it, so the
+ * message carries a link to the chapter that says what to do instead.
+ *
  * @param {unknown} error Whatever `main()` rejected with.
  * @returns {void}
  */
@@ -56,7 +59,15 @@ function showError(error) {
   message.id = 'error';
   const reason = error instanceof StartupError ? error.message : (/** @type {any} */ (error)?.stack ?? error);
   message.textContent = `wdos could not start.\n\n${reason}`;
-  document.body.replaceChildren(message);
+
+  const help = document.createElement('p');
+  help.id = 'error-help';
+  const link = document.createElement('a');
+  link.href = 'docs/manual/07-when-something-goes-wrong.html';
+  link.textContent = 'Chapter 7 of the manual says what to do.';
+  help.append(link);
+
+  document.body.replaceChildren(message, help);
 }
 
 /**

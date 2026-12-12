@@ -204,9 +204,11 @@ wdos can't reach anything outside it.
 the rest is the page:
 
 ```lisp
-> (cat "/dev/net/example.com/index.html")
+> (cat "/dev/net/example.com")
 ```
 
-This reads `https://example.com/index.html`. If a request takes longer than
-ten seconds, it fails as *busy*. A `404` is reported as a file that wasn't
-found. `/dev/net` can only be read, and the browser version doesn't have it.
+This reads `https://example.com/`, the front page of that host. Add a path to
+read a page of it: `/dev/net/example.com/docs/index.html` reads
+`https://example.com/docs/index.html`. If a request takes longer than ten
+seconds, it fails as *busy*. A `404` is reported as a file that wasn't found.
+`/dev/net` can only be read, and the browser version doesn't have it.
