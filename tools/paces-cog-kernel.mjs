@@ -213,6 +213,21 @@ await check('a form that runs past its budget is interrupted, and the prompt car
   assert.deepEqual(p.rows().slice(2), ['error: interrupted: the form ran past its time budget', '> (+ 1 1)', '2', '>']);
 });
 
+// The form a long-line pace types on the bottom row: 120 characters, so it
+// wraps onto a second row, and its value says it arrived whole.
+const LONG_FORM = `(string-length "${'x'.repeat(100)}") ; ${'y'.repeat(80)}`.slice(0, 120);
+
+// A line typed when the prompt is on the screen's last row scrolls the page up
+// as it wraps, and reaches the reader whole. It was once cut at the right edge,
+// leaving an unbalanced form the reader waited on for good.
+await check('a line longer than a row, typed on the bottom row, is read whole', async () => {
+  const p = prompt({ init: null });
+  for (let i = 0; i < 12; i += 1) await p.type(`${i}`);
+  assert.equal(p.rows().length, 20, 'the prompt is on the last row');
+  await p.type(LONG_FORM);
+  assert.deepEqual(p.rows().slice(-4), [`> ${LONG_FORM.slice(0, 78)}`, LONG_FORM.slice(78), '100', '>']);
+});
+
 await check('a deep recursion reports a stack overflow instead of killing the machine', async () => {
   const p = prompt();
   await p.type('(define (down n) (+ 1 (down n)))');
@@ -941,6 +956,21 @@ await check('in a worker, compiled recursion goes as deep as docs/runtime.md rec
 // the engine's own stack overflows: with the default mark the recursion
 // spills to the heap until its cap raises `stack overflow` as an error (the
 // paces after these), which breaks where it is raised, as other errors do.
+// The same in the compiled REPL's worker: a long line typed on the bottom row
+// arrives whole (docs/display.md, input()).
+await check('in a worker, a line longer than a row, typed on the bottom row, is read whole', async () => {
+  const p = workerPrompt();
+  try {
+    await p.settle();
+    for (let i = 0; i < 12; i += 1) await p.type(`${i}`);
+    assert.equal(p.rows().length, 20, 'the prompt is on the last row');
+    await p.type(LONG_FORM);
+    assert.deepEqual(p.rows().slice(-4), [`> ${LONG_FORM.slice(0, 78)}`, LONG_FORM.slice(78), '100', '>']);
+  } finally {
+    p.close();
+  }
+});
+
 await check('in a worker, a stack overflow is reported and the session goes on as it was', async () => {
   const p = workerPrompt();
   try {

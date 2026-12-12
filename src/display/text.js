@@ -107,7 +107,9 @@ function glyphCode(char) {
  * @property {string[]} text typed characters, in order
  * @property {number} cursor insertion point within `text`
  * @property {number} limit cells available to the typed text after the prompt
- * @property {number} capacity cells from the cursor to the bottom-right cell
+ * @property {number} capacity cells the prompt and the line can take: from the
+ *   prompt's column on the top row to the bottom-right cell, as the page scrolls
+ *   up under a line that reaches the bottom
  * @property {number} originColumn column the prompt starts at
  * @property {number} originRow row the prompt starts at
  * @property {number} drawn cells the previous redraw touched
@@ -449,8 +451,10 @@ export class TextDisplay extends Display {
    * accepted — newest first, keeping the half-typed line as a draft and putting
    * it back when the walk returns past the newest. Enter resolves with the line, Escape resolves
    * with null; both leave the typed line on screen and move to the next row,
-   * scrolling at the bottom. The line wraps at the right edge and stops at the
-   * bottom-right cell instead of scrolling the page mid-edit.
+   * scrolling at the bottom. The line wraps at the right edge; when it needs a
+   * row below the last, the page scrolls up under it, as a terminal's does, so
+   * a line typed on the bottom row loses nothing. It stops only when its first
+   * row has reached the top and the screen is full.
    *
    * Options: `prompt`, `value`, `mask` (a CP437 character drawn instead of the
    * typed text) and `window` (defaults to the window the display was created
@@ -462,8 +466,8 @@ export class TextDisplay extends Display {
    *   the prompt stay on screen either way
    * @throws {Error} when another input is already in progress, or the window
    *   cannot take a keydown listener
-   * @throws {RangeError} when the prompt does not fit between the cursor and the
-   *   bottom-right cell
+   * @throws {RangeError} when the prompt does not fit between the cursor's
+   *   column on the top row and the bottom-right cell
    * @throws {TypeError} when the mask is neither one CP437 character nor null
    */
   input({ prompt = '', value = '', mask = null, window: win } = {}) {
@@ -475,10 +479,10 @@ export class TextDisplay extends Display {
     }
 
     const promptText = [...String(prompt)].filter(isInputChar).join('');
-    const capacity = (this._rows - this._row) * this._cols - this._column;
+    const capacity = this._rows * this._cols - this._column;
     if (promptText.length >= capacity) {
       throw new RangeError(
-        `prompt needs ${promptText.length} cells but only ${capacity} fit from the cursor`,
+        `prompt needs ${promptText.length} cells but only ${capacity} fit on the screen`,
       );
     }
     if (mask !== null && !isInputChar(mask)) {
@@ -944,6 +948,9 @@ export class TextDisplay extends Display {
   _drawInput(state) {
     const chars = [...state.prompt];
     for (const char of state.text) chars.push(state.mask ?? char);
+    // The cell after the last character, where the cursor rests, must be on
+    // screen too, unless the line fills the screen.
+    this._scrollForInput(state, Math.min(chars.length, state.capacity - 1));
 
     let foreground = this._color;
     let background = this._backgroundColor;
@@ -966,6 +973,25 @@ export class TextDisplay extends Display {
     state.drawn = chars.length;
 
     this._placeInputCursor(state);
+    this.markDirty();
+  }
+
+  /**
+   * Scroll the page up until the line's nth cell is on screen, moving the
+   * editor's origin up with the text. The page never scrolls back down when the
+   * line shrinks, as a terminal's does not.
+   *
+   * @param {InputState} state the open line editor
+   * @param {number} index offset from the prompt's first cell; below capacity
+   * @returns {void}
+   */
+  _scrollForInput(state, index) {
+    const row = Math.floor((state.originColumn + index) / this._cols) + state.originRow;
+    const over = Math.min(row - (this._rows - 1), state.originRow);
+    if (over <= 0) return;
+    this._shiftRows(-over);
+    state.originRow -= over;
+    this._row = Math.max(0, this._row - over);
     this.markDirty();
   }
 

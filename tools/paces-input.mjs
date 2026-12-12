@@ -316,7 +316,11 @@ await check('Backspace, Delete, arrows, Home and End edit the line', async () =>
 
 /* ------------------------------------------------------------- edges / limit */
 
-await check('typing stops at the bottom-right cell instead of scrolling', async () => {
+// A line that reaches the bottom row scrolls the page up under it, as a
+// terminal's does, so a line typed on the last row keeps every character: it
+// once stopped at the bottom-right cell, which cut a long form short and left
+// the REPL waiting for the rest.
+await check('typing past the bottom row scrolls the page up, and stops when the line fills the screen', async () => {
   const keyboard = makeKeyboard();
   const text = new TextDisplay({ atlas: ATLAS, window: asWindow(keyboard) });
   text.layout(pageOf(80, 36));
@@ -328,21 +332,48 @@ await check('typing stops at the bottom-right cell instead of scrolling', async 
   text.column = 4;
 
   const pending = text.input();
-  const letters = 'abcdefghijklmnopqrst';
-  for (const letter of letters) keyboard.key(letter);
-
-  assert.equal(text.cell(4, 1), 'a');
-  assert.equal(text.cell(9, 1), 'f');
-  assert.equal(text.cell(0, 2), 'g');
-  assert.equal(text.cell(9, 2), 'p', '16 cells fit, so only a-p are accepted');
-  assert.equal(text.cell(0, 0), '#', 'the page did not scroll mid-edit');
-  assert.equal(text.row, 2, 'the cursor rests on the last cell');
+  for (const letter of 'abcdefghijklmno') keyboard.key(letter);
+  assert.equal(text.cell(0, 0), '#', 'the line and its cursor fit below the origin');
+  assert.equal(text.cell(8, 2), 'o');
+  assert.equal(text.row, 2);
   assert.equal(text.column, 9);
+
+  keyboard.key('p');
+  assert.equal(text.cell(0, 0), ' ', 'the page scrolled up one row, for the cursor');
+  assert.equal(text.cell(4, 0), 'a', 'the line starts on the top row now');
+  assert.equal(text.cell(9, 1), 'p');
+  assert.equal(text.row, 2, 'the cursor follows the line');
+  assert.equal(text.column, 0);
+
+  for (const letter of 'qrstuvwxyz') keyboard.key(letter);
+  assert.equal(text.cell(9, 2), 'z', '26 cells fit from the origin to the bottom-right');
+  keyboard.key('!');
+  assert.equal(text.cell(9, 2), 'z', 'a full screen takes no more');
+  assert.equal(text.cell(4, 0), 'a', 'and the line keeps its start');
 
   keyboard.key('Escape');
   assert.equal(await pending, null, 'Escape cancels');
   assert.equal(text.inputActive, false);
   assert.equal(keyboard.keydownCount(), 0);
+});
+
+await check('a line typed on the bottom row keeps every character, and Enter moves past it', async () => {
+  const keyboard = makeKeyboard();
+  const text = new TextDisplay({ atlas: ATLAS, window: asWindow(keyboard) });
+  text.layout(pageOf(80, 36));
+  text.print('one\ntwo\n> ');
+  assert.equal(text.row, 2);
+
+  const pending = text.input();
+  const line = '(list 1 2 3 4 5)';
+  for (const letter of line) keyboard.key(letter);
+  keyboard.key('Enter');
+  assert.equal(await pending, line, 'nothing was cut');
+  assert.equal(text.cell(0, 0), '>', 'the rows above scrolled away');
+  assert.equal(text.cell(2, 0), '(');
+  assert.equal(text.cell(7, 1), ')');
+  assert.equal(text.row, 2, 'the next row is the last');
+  assert.equal(text.column, 0);
 });
 
 /* -------------------------------------------------------------- wrapped line */

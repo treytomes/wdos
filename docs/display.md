@@ -60,8 +60,9 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
   cursor costs two redraws a second rather than one per frame. `input()` reads
   one line at the cursor: printable keys insert, Backspace/Delete and the
   arrow/Home/End keys edit, Enter resolves with the line and Escape resolves
-  with `null`. The line wraps at the right edge and stops at the last cell
-  instead of scrolling mid-edit; a `mask` character hides the typed text, and
+  with `null`. The line wraps at the right edge, and the page scrolls up under
+  it when it needs a row below the last, as a terminal's does; it stops only
+  when it fills the screen. A `mask` character hides the typed text, and
   the typed line is left on screen. Up and Down recall the lines the layer
   already accepted — a ring of `historyLimit` (64 by default), newest first —
   and the half-typed line is kept as a draft while one is recalled and put back
