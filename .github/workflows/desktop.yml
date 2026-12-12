@@ -1,0 +1,82 @@
+name: Desktop app (Windows)
+
+# The desktop app's Windows installers, built apart from the Pages deploy so
+# that deploy never waits on Rust (TODO-TAURI.md, section 1). It runs when the
+# desktop's own code changes, on a version tag, and by hand; a change to the
+# page alone does not rebuild the installers, so run it by hand before taking
+# installers that should carry one.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src-tauri/**'
+      - 'src/os/native.js'
+      - 'src/fs/providers/host.js'
+      - 'src/fs/providers/net.js'
+      - 'tools/tauri.mjs'
+      - '.github/workflows/desktop.yml'
+    # Path filters are not applied to a tag push, so every version tag builds.
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push makes an older build's installers pointless.
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      # The crate's target directory, and ~/.cargo/bin, where the Tauri CLI
+      # lands, so a later run skips both the compile and the CLI's install.
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The crate embeds dist/ at compile time, so it is built before the
+      # tests compile; the Tauri build assembles it again.
+      - name: Assemble the site
+        run: |
+          npm run atlas
+          npm run site
+
+      - name: Test the desktop crate
+        working-directory: src-tauri
+        run: cargo test --locked
+
+      # The same CLI a developer installs (TODO-TAURI.md, section 1). Already
+      # installed from the cache, this answers at once.
+      - name: Install the Tauri CLI
+        run: cargo install tauri-cli --version 2.13.0 --locked
+
+      - name: Build the installers
+        run: npm run tauri:build
+
+      - name: Upload the installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: wdos-windows-${{ github.sha }}
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error

@@ -76,9 +76,18 @@ with section 6's file handlers, since they are one feature in each shell.
         installs for every user and so needs elevation. Both are
         [TODO-TEST-SANDBOX.md](TODO-TEST-SANDBOX.md), in Windows Sandbox,
         which is enabled and waits on a restart.
-- [ ] A CI workflow of its own: build the desktop app on a Windows runner and
-      keep the installer as an artifact, on a change under `src-tauri/` or a
-      tag. Kept apart from `ci.yml`, so the Pages deploy never waits on Rust.
+- [x] A CI workflow of its own, kept apart from `ci.yml` so the Pages deploy
+      never waits on Rust: `.github/workflows/desktop.yml`, written
+      2026-12-12. On `windows-latest` it builds `dist/`, runs `cargo test`,
+      installs the Tauri CLI as a developer does (cached with `~/.cargo/bin`),
+      runs `npm run tauri:build` and keeps both installers as the artifact
+      `wdos-windows-<commit>`. It runs on a push to `main` that touches
+      `src-tauri/`, the desktop's page files or the Tauri tools, on a `v*`
+      tag, and by hand. A change to the page alone does not rebuild the
+      installers: run it by hand before taking ones that should carry it.
+- [ ] The workflow's first run on GitHub succeeds, and its installer passes
+      `tools/tauri-check.mjs --exe` once installed. It needs a push to `main`
+      (which also deploys Pages); every step but the upload was run here.
 
 ## 2. Hardening, before any new native power
 
