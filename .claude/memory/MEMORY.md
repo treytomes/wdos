@@ -5,7 +5,7 @@
 - [Browser testing and the service worker](browser-testing-service-worker.md) — local tests get stale cached files; fresh profile per run; how to drive the page
 - [Editing Lisp sources safely](editing-lisp-sources-safely.md) — Python edit scripts with unique-match asserts, not heredocs/sed/node -e
 - [Runtime and compiler share names](runtime-and-compiler-share-names.md) — a runtime name the compiler also defines is overwritten in a session; start-time values call only what's above
-- [Rust kernel builds natively](rust-kernel-builds-natively.md) — the Rust kernel was retired in E9; Rust (with ~/.cargo/bin on PATH) now serves only src-tauri
+- [Rust and the desktop app](rust-kernel-builds-natively.md) — Rust serves only src-tauri; rebuild, then check the real window with tools/tauri-check.mjs; never branch on OS error words
 - [TODO.md is the dashboard](todo-is-the-dashboard.md) — the owner monitors wdos through TODO.md; keep every box's state true, move deferred work explicitly
 - [Compiler state is re-entrant](compiler-state-reentrant.md) — expansion can re-enter compile-program in the compiled compiler; save/restore per-compile globals
 - [Benchmarks are noisy](bench-noise.md) — compare minimums of interleaved runs, not single runs

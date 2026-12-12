@@ -14,10 +14,13 @@
  * The paths it takes are relative to the root the desktop shell scoped itself
  * to, so the mount's `/` is that root and `..` cannot climb out of it.
  *
- * A desktop answers failures as strings — `"{path}: No such file or directory
- * (os error 2)"` — so `hostStatus` is where a message becomes an errno. It reads
- * the words the platforms' own `io::Error` prints, which is the only part of a
- * failure that crosses the bridge.
+ * The desktop rejects a failed call with `{ kind, message }`, the kind taken
+ * from Rust's `io::ErrorKind`, and `hostStatus` is where a kind becomes an
+ * errno. The words are the platform's own and differ between them: Windows says
+ * "The system cannot find the file specified" where Linux says "No such file or
+ * directory", and reading the words is what once made every create under
+ * `/mnt/host` on Windows an invalid path. They are read only for a failure that
+ * carries no kind.
  */
 
 import { OPEN, SEEK, STATUS } from '../status.js';
@@ -75,17 +78,32 @@ const REFUSED = /read-?only|permission denied|access is denied/i;
 const ESCAPES = /escapes root|invalid path/i;
 
 /**
- * The status a bridge failure means.
+ * The status each kind `src-tauri/src/lib.rs` sends means. A kind not here —
+ * `refused`, `not-empty`, `exists`, `outside`, `other` — is `invalid`, which is
+ * what the memory mount answers for each of them.
  *
- * The words are the ones Rust's `io::Error` prints, which is all the bridge
- * passes on, so this is the whole of what a missing file and a read-only one have
- * in common with the other providers' statuses.
+ * @type {Readonly<Record<string, number>>}
+ */
+const KINDS = Object.freeze({
+  'not-found': STATUS.notFound,
+  'not-a-directory': STATUS.notDirectory,
+  'is-a-directory': STATUS.isDirectory,
+});
+
+/**
+ * The status a bridge failure means: by its `kind` when it has one, as the
+ * desktop's always does, and otherwise by the words Linux and macOS print.
  *
  * @param {unknown} error what a bridge call rejected with
  * @returns {number} the status the ABI speaks
  */
 export function hostStatus(error) {
-  const message = error instanceof Error ? error.message : String(error);
+  const kind = /** @type {{ kind?: unknown }} */ (error ?? {}).kind;
+  if (typeof kind === 'string') return KINDS[kind] ?? STATUS.invalid;
+  const message =
+    error instanceof Error
+      ? error.message
+      : String(/** @type {{ message?: unknown }} */ (error ?? {}).message ?? error);
   if (MISSING.test(message)) return STATUS.notFound;
   if (NOT_A_DIRECTORY.test(message)) return STATUS.notDirectory;
   if (IS_A_DIRECTORY.test(message)) return STATUS.isDirectory;

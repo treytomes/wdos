@@ -35,12 +35,27 @@ with section 6's file handlers, since they are one feature in each shell.
 
 ## 1. The desktop app runs today's runtime
 
-- [ ] `tauri dev` on Windows against the compiled runtime. Nothing has been
-      checked in the window since E7's isolation spike (8e99406). Check that
-      the page is `crossOriginIsolated` and the worker starts, the engine check
-      passes in WebView2, the prompt boots `/etc/init.lisp`, `/mnt/host` and
-      `/dev/net` answer from Lisp, an image saves and restores, and Ctrl+C
-      interrupts a runaway loop.
+- [x] The window against the compiled runtime, on Windows. Done 2026-12-12:
+      `node tools/tauri-check.mjs` starts the built app with WebView2's
+      remote debugging on, types at its prompt and reads the console's cells,
+      so the check is repeatable. Nine claims pass in WebView2 158: the engine
+      check and the prompt's boot, cross-origin isolation, `/home` on the
+      webview's store, `/mnt/host` listing, reading and writing the disk,
+      `/dev/net` reading `https://example.com`, an image saved and restored,
+      and Ctrl+C entering the break loop with `abort` back to the prompt.
+      - **Found and fixed:** a file could not be created under `/mnt/host` on
+        Windows. `hostStatus` read a failure's words, and Windows's words for
+        a missing file ("The system cannot find the file specified") are not
+        Linux's, so a create's not-found was read as an invalid path. The
+        `fs_*` commands now reject with `{ kind, message }`, the kind from
+        `io::ErrorKind`, and the page reads the kind (`cargo test` and
+        `tools/paces-host.mjs` hold both sides). Every write of a new file
+        there had failed since D2; the paces' fake bridge spoke Linux's words.
+      - Build the window first: the page is embedded in the executable.
+        `npm run tauri:build -- --debug --no-bundle` builds it (the wrapper
+        now passes arguments through, and finds `~/.cargo/bin` when the shell
+        has no `cargo`); `cargo install tauri-cli --version "^2" --locked`
+        once, for the CLI.
 - [ ] `tauri build` on Windows gives an installer that runs on a machine with no
       development tools.
 - [ ] A CI workflow of its own: build the desktop app on a Windows runner and

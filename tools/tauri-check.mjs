@@ -1,0 +1,283 @@
+/**
+ * Check the desktop app against the runtime it was built with
+ * (TODO-TAURI.md, "The desktop app runs today's runtime").
+ *
+ * The paces drive the native providers against fakes, so none of them runs the
+ * window. This does: it starts the built app with WebView2's remote debugging
+ * on, types at its prompt through the DevTools protocol and reads the console's
+ * cells back, as a person at the window would. A window opens while it runs.
+ *
+ *   node tools/tauri-check.mjs [--exe <path>] [--no-net]
+ *
+ * Build the app first (`npm run tauri:build -- --debug --no-bundle`, or
+ * `npm run tauri:dev` once), because the page is embedded in the executable:
+ * an old build checks an old page. `/mnt/host` is a fresh temporary folder,
+ * handed in as `WDOS_FS_ROOT`. `--no-net` skips `/dev/net`, which needs
+ * `https://example.com` to answer. Windows only, as WebView2 is.
+ *
+ * The image check saves `/home/tauri-check.img` in the app's own store and
+ * deletes it again.
+ */
+
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+/** @param {string} name @returns {string | undefined} the value after `--name` */
+const option = (name) => {
+  const at = process.argv.indexOf(`--${name}`);
+  return at >= 0 ? process.argv[at + 1] : undefined;
+};
+const exe = option('exe') ?? join(ROOT, 'src-tauri/target/debug/wdos-desktop.exe');
+const withNet = !process.argv.includes('--no-net');
+
+if (!existsSync(exe)) {
+  console.error(`no desktop app at ${exe}: build it first, or name it with --exe`);
+  process.exit(2);
+}
+
+const sleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const hostRoot = mkdtempSync(join(tmpdir(), 'wdos-tauri-'));
+const TOKEN = `from the host disk ${process.pid}`;
+writeFileSync(join(hostRoot, 'hello.txt'), TOKEN);
+
+const port = 9600 + Math.floor(Math.random() * 300);
+const app = spawn(exe, [], {
+  stdio: 'ignore',
+  env: {
+    ...process.env,
+    WDOS_FS_ROOT: hostRoot,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+  },
+});
+
+/** @type {{ name: string, status: 'pass' | 'fail' | 'skip', detail?: string }[]} */
+const results = [];
+
+try {
+  /** @type {string | undefined} */
+  let socketUrl;
+  for (const start = Date.now(); socketUrl === undefined && Date.now() - start < 30000; ) {
+    await sleep(500);
+    try {
+      const targets = /** @type {{ type: string, webSocketDebuggerUrl: string }[]} */ (
+        await (await fetch(`http://127.0.0.1:${port}/json`)).json()
+      );
+      socketUrl = targets.find((t) => t.type === 'page')?.webSocketDebuggerUrl;
+    } catch {
+      // The window is still starting.
+    }
+  }
+  if (socketUrl === undefined) throw new Error('the window did not open a page for the DevTools protocol');
+
+  const socket = new WebSocket(socketUrl);
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onerror = reject;
+  });
+  let id = 0;
+  /** @type {Map<number, (result: any) => void>} */
+  const waiting = new Map();
+  socket.onmessage = (event) => {
+    const message = JSON.parse(String(event.data));
+    waiting.get(message.id)?.(message.result);
+    waiting.delete(message.id);
+  };
+  /** @param {string} method @param {object} [params] @returns {Promise<any>} its result */
+  const call = (method, params = {}) =>
+    new Promise((resolve) => {
+      id += 1;
+      waiting.set(id, resolve);
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  /** @param {string} expression @returns {Promise<any>} its value */
+  const evaluate = async (expression) => (await call('Runtime.evaluate', { expression, returnByValue: true }))?.result?.value;
+
+  /** The console's text, row by row, trailing blanks dropped; or the page's error. */
+  const screen = () =>
+    evaluate(`(() => {
+      const failed = document.getElementById('error')?.textContent;
+      if (failed) return 'PAGE ERROR: ' + failed;
+      const t = globalThis.wdos?.text;
+      if (!t) return '';
+      const rows = [];
+      for (let r = 0; r < t.rows; r += 1) {
+        let line = '';
+        for (let c = 0; c < t.cols; c += 1) line += t.cell(c, r);
+        rows.push(line.replace(/ +$/, ''));
+      }
+      while (rows.length && rows[rows.length - 1] === '') rows.pop();
+      return rows.join('\\n');
+    })()`).then((text) => String(text ?? ''));
+
+  /**
+   * Wait until the screen satisfies a test.
+   *
+   * @param {(text: string) => boolean} test what to wait for
+   * @param {number} [timeout] how long, in milliseconds
+   * @returns {Promise<string>} the screen when it passed, or the last one seen
+   */
+  const until = async (test, timeout = 15000) => {
+    let text = '';
+    for (const start = Date.now(); Date.now() - start < timeout; await sleep(200)) {
+      text = await screen();
+      if (test(text)) return text;
+    }
+    return text;
+  };
+
+  /** @param {string} line typed at the prompt, then Enter */
+  const type = async (line) => {
+    for (const ch of line) await call('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch });
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  };
+
+  /** The text after the last echo of a typed line. */
+  const after = (/** @type {string} */ text, /** @type {string} */ line) => {
+    const at = text.lastIndexOf(line);
+    return at < 0 ? '' : text.slice(at + line.length);
+  };
+
+  /**
+   * Type a line and wait for what it should print.
+   *
+   * @param {string} line typed at the prompt
+   * @param {string} expected text that must follow its echo
+   * @param {number} [timeout] how long to wait, in milliseconds
+   * @returns {Promise<{ ok: boolean, text: string }>} whether it came, and the screen
+   */
+  const answer = async (line, expected, timeout) => {
+    await type(line);
+    const text = await until((t) => after(t, line).includes(expected), timeout);
+    return { ok: after(text, line).includes(expected), text };
+  };
+
+  /** The prompt the screen ends at: `>` at the top, `1>` and on in the break loop. */
+  const promptOf = (/** @type {string} */ text) => (text.split('\n').pop() ?? '').trim();
+
+  /** Leave the break loop, one `abort` a level, so the next check starts at `>`. */
+  const toTop = async () => {
+    for (let level = 0; level < 10; level += 1) {
+      const prompt = promptOf(await screen());
+      if (!/^\d+>$/.test(prompt)) return;
+      await type('abort');
+      await until((t) => promptOf(t) !== prompt, 5000);
+    }
+  };
+
+  /** @param {string} name @param {() => Promise<string | true>} fn true, or why it failed */
+  const check = async (name, fn) => {
+    await toTop();
+    try {
+      const outcome = await fn();
+      results.push(outcome === true ? { name, status: 'pass' } : { name, status: 'fail', detail: outcome });
+    } catch (error) {
+      results.push({ name, status: 'fail', detail: error instanceof Error ? error.message : String(error) });
+    }
+  };
+  const tail = (/** @type {string} */ text) => `the screen ends:\n${text.split('\n').slice(-8).join('\n')}`;
+
+  await check('the engine check passes and the prompt boots', async () => {
+    const text = await until((t) => t.startsWith('PAGE ERROR') || /^>\s*$/m.test(t), 60000);
+    if (text.startsWith('PAGE ERROR')) return text;
+    return /^>\s*$/m.test(text) || tail(text);
+  });
+
+  await check('the page is cross-origin isolated', async () => {
+    const isolated = await evaluate('[self.crossOriginIsolated, typeof SharedArrayBuffer].join(" ")');
+    return isolated === 'true function' || `crossOriginIsolated, SharedArrayBuffer: ${isolated}`;
+  });
+
+  await check("/home is the webview's own store", async () => {
+    const line = '(cat "/etc/store.txt")';
+    const { ok, text } = await answer(line, 'home: ');
+    if (!ok) return tail(text);
+    const said = after(text, line).split('\n').find((row) => row.startsWith('home: ')) ?? '';
+    return !said.includes('memory only') || said;
+  });
+
+  await check('/mnt/host lists the folder it was given', async () => {
+    const { ok, text } = await answer('(ls "/mnt/host")', 'hello.txt');
+    return ok || tail(text);
+  });
+
+  await check('/mnt/host reads a file from the disk', async () => {
+    const { ok, text } = await answer('(cat "/mnt/host/hello.txt")', TOKEN);
+    return ok || tail(text);
+  });
+
+  await check('/mnt/host writes a file to the disk', async () => {
+    await type('(call-with-output-file "/mnt/host/written.txt" (lambda (out) (write-string "written by wdos" out)))');
+    const written = join(hostRoot, 'written.txt');
+    for (const start = Date.now(); Date.now() - start < 10000 && !existsSync(written); ) await sleep(200);
+    if (!existsSync(written)) return tail(await screen());
+    const bytes = readFileSync(written, 'utf8');
+    return bytes === 'written by wdos' || `the file holds ${JSON.stringify(bytes)}`;
+  });
+
+  if (withNet) {
+    await check('/dev/net reads https://example.com', async () => {
+      const { ok, text } = await answer('(cat "/dev/net/example.com")', 'Example Domain', 20000);
+      return ok || tail(text);
+    });
+  } else {
+    results.push({ name: '/dev/net reads https://example.com', status: 'skip', detail: '--no-net' });
+  }
+
+  await check('an image saves and restores', async () => {
+    const steps = /** @type {[string, string][]} */ ([
+      ['(define kept (* 101 42))', '>'],
+      ['(save "/home/tauri-check.img")', '>'],
+      ['(define kept 0)', '>'],
+      ['(restore "/home/tauri-check.img")', '>'],
+    ]);
+    for (const [line, expected] of steps) {
+      const { ok, text } = await answer(line, expected);
+      if (!ok) return `${line}: ${tail(text)}`;
+    }
+    const { ok, text } = await answer('kept', '4242');
+    await answer('(delete-file "/home/tauri-check.img")', '>');
+    return ok || tail(text);
+  });
+
+  await check('Ctrl+C interrupts a runaway loop, and abort returns to the prompt', async () => {
+    const loop = '(let spin () (spin))';
+    await type(loop);
+    await sleep(1000);
+    await call('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'c',
+      code: 'KeyC',
+      windowsVirtualKeyCode: 67,
+      modifiers: 2,
+    });
+    const text = await until((t) => after(t, loop).includes('error: interrupted'), 10000);
+    if (!after(text, loop).includes('error: interrupted')) return tail(text);
+    await type('abort');
+    const back = await until((t) => promptOf(t) === '>', 5000);
+    if (promptOf(back) !== '>') return tail(back);
+    const sum = await answer('(+ 40 2)', '42');
+    return sum.ok || tail(sum.text);
+  });
+
+  socket.close();
+} catch (error) {
+  results.push({ name: 'the window', status: 'fail', detail: error instanceof Error ? error.message : String(error) });
+} finally {
+  app.kill();
+  await sleep(1000);
+  rmSync(hostRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
+for (const result of results) {
+  console.log(`${result.status.padEnd(4)}  ${result.name}`);
+  if (result.detail) console.log(`      ${result.detail.replaceAll('\n', '\n      ')}`);
+}
+const failed = results.filter((result) => result.status === 'fail').length;
+console.log(`\n${results.length - failed} of ${results.length} checks did not fail`);
+process.exit(failed === 0 ? 0 : 1);

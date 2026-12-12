@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
@@ -102,6 +103,61 @@ impl HttpError {
     }
 }
 
+/// Why a filesystem command failed, as a kind the page branches on.
+///
+/// The words `io::Error` prints are the platform's own: "No such file or
+/// directory" on Linux and macOS, "The system cannot find the file specified" on
+/// Windows. A page that matched them read a missing file on Windows as an
+/// invalid path, so a create under `/mnt/host` was refused. `io::ErrorKind` is
+/// the same on every platform, so the kind crosses the bridge and the words
+/// travel only for a person to read.
+#[derive(Debug, Serialize)]
+struct FsError {
+    kind: &'static str,
+    message: String,
+}
+
+impl FsError {
+    /// An `io::Error` on `path`, by its kind.
+    fn io(path: &str, error: &io::Error) -> Self {
+        let kind = match error.kind() {
+            io::ErrorKind::NotFound => "not-found",
+            io::ErrorKind::NotADirectory => "not-a-directory",
+            io::ErrorKind::IsADirectory => "is-a-directory",
+            io::ErrorKind::DirectoryNotEmpty => "not-empty",
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => "refused",
+            io::ErrorKind::AlreadyExists => "exists",
+            _ => "other",
+        };
+        Self {
+            kind,
+            message: format!("{path}: {error}"),
+        }
+    }
+
+    /// A path the scope will not reach: outside the root, or not a path at all.
+    fn outside(message: String) -> Self {
+        Self {
+            kind: "outside",
+            message,
+        }
+    }
+
+    /// A failure of another kind, with its words.
+    fn other(message: String) -> Self {
+        Self {
+            kind: "other",
+            message,
+        }
+    }
+}
+
+impl From<String> for FsError {
+    fn from(message: String) -> Self {
+        Self::other(message)
+    }
+}
+
 fn file_kind(meta: &fs::Metadata) -> &'static str {
     if meta.is_dir() {
         "dir"
@@ -114,9 +170,9 @@ fn file_kind(meta: &fs::Metadata) -> &'static str {
 
 /// Resolve a user-supplied path against `root`, rejecting any `..` or symlink
 /// traversal that would escape `root`.
-fn resolve_scoped_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
+fn resolve_scoped_path(root: &Path, rel: &str) -> Result<PathBuf, FsError> {
     let canonical_root = fs::canonicalize(root)
-        .map_err(|e| format!("invalid filesystem root {}: {e}", root.display()))?;
+        .map_err(|e| FsError::io(&root.display().to_string(), &e))?;
 
     let trimmed = rel.trim_start_matches(['/', '\\']);
     let mut joined = canonical_root.clone();
@@ -127,20 +183,20 @@ fn resolve_scoped_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
             Component::Normal(part) => joined.push(part),
             Component::ParentDir => {
                 if joined == canonical_root {
-                    return Err(format!("path escapes root: {rel}"));
+                    return Err(FsError::outside(format!("path escapes root: {rel}")));
                 }
                 joined.pop();
             }
             Component::RootDir | Component::Prefix(_) => {
-                return Err(format!("invalid path component in: {rel}"));
+                return Err(FsError::outside(format!("invalid path component in: {rel}")));
             }
         }
     }
 
     if joined.exists() {
-        let canonical = fs::canonicalize(&joined).map_err(|e| format!("{rel}: {e}"))?;
+        let canonical = fs::canonicalize(&joined).map_err(|e| FsError::io(rel, &e))?;
         if !canonical.starts_with(&canonical_root) {
-            return Err(format!("path escapes root via symlink: {rel}"));
+            return Err(FsError::outside(format!("path escapes root via symlink: {rel}")));
         }
         return Ok(canonical);
     }
@@ -151,11 +207,11 @@ fn resolve_scoped_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
     while !ancestor.exists() {
         ancestor = ancestor
             .parent()
-            .ok_or_else(|| format!("path has no existing ancestor: {rel}"))?;
+            .ok_or_else(|| FsError::outside(format!("path has no existing ancestor: {rel}")))?;
     }
-    let canonical_ancestor = fs::canonicalize(ancestor).map_err(|e| format!("{rel}: {e}"))?;
+    let canonical_ancestor = fs::canonicalize(ancestor).map_err(|e| FsError::io(rel, &e))?;
     if !canonical_ancestor.starts_with(&canonical_root) {
-        return Err(format!("path escapes root via symlink: {rel}"));
+        return Err(FsError::outside(format!("path escapes root via symlink: {rel}")));
     }
 
     Ok(joined)
@@ -172,31 +228,34 @@ fn host_info() -> HostInfo {
 }
 
 #[tauri::command]
-fn fs_get_root(scope: State<FsScope>) -> Result<String, String> {
+fn fs_get_root(scope: State<FsScope>) -> Result<String, FsError> {
     let root = scope.root()?;
     Ok(root.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
-fn fs_set_root(scope: State<FsScope>, path: String) -> Result<String, String> {
+fn fs_set_root(scope: State<FsScope>, path: String) -> Result<String, FsError> {
     let candidate = PathBuf::from(&path);
-    let canonical = fs::canonicalize(&candidate).map_err(|e| format!("{path}: {e}"))?;
+    let canonical = fs::canonicalize(&candidate).map_err(|e| FsError::io(&path, &e))?;
     if !canonical.is_dir() {
-        return Err(format!("{path}: not a directory"));
+        return Err(FsError {
+            kind: "not-a-directory",
+            message: format!("{path}: not a directory"),
+        });
     }
     let mut guard = scope
         .root
         .lock()
-        .map_err(|_| "filesystem scope lock poisoned".to_string())?;
+        .map_err(|_| FsError::other("filesystem scope lock poisoned".to_string()))?;
     *guard = canonical.clone();
     Ok(canonical.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
-fn fs_stat(scope: State<FsScope>, path: String) -> Result<FsStat, String> {
+fn fs_stat(scope: State<FsScope>, path: String) -> Result<FsStat, FsError> {
     let root = scope.root()?;
     let target = resolve_scoped_path(&root, &path)?;
-    let meta = fs::metadata(&target).map_err(|e| format!("{path}: {e}"))?;
+    let meta = fs::metadata(&target).map_err(|e| FsError::io(&path, &e))?;
     let modified_ms = meta
         .modified()
         .ok()
@@ -217,14 +276,14 @@ fn fs_stat(scope: State<FsScope>, path: String) -> Result<FsStat, String> {
 }
 
 #[tauri::command]
-fn fs_list(scope: State<FsScope>, path: String) -> Result<Vec<FsEntry>, String> {
+fn fs_list(scope: State<FsScope>, path: String) -> Result<Vec<FsEntry>, FsError> {
     let root = scope.root()?;
     let target = resolve_scoped_path(&root, &path)?;
-    let entries = fs::read_dir(&target).map_err(|e| format!("{path}: {e}"))?;
+    let entries = fs::read_dir(&target).map_err(|e| FsError::io(&path, &e))?;
     let mut items = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|e| format!("{path}: {e}"))?;
-        let meta = entry.metadata().map_err(|e| format!("{path}: {e}"))?;
+        let entry = entry.map_err(|e| FsError::io(&path, &e))?;
+        let meta = entry.metadata().map_err(|e| FsError::io(&path, &e))?;
         items.push(FsEntry {
             name: entry.file_name().to_string_lossy().into_owned(),
             kind: file_kind(&meta),
@@ -236,52 +295,52 @@ fn fs_list(scope: State<FsScope>, path: String) -> Result<Vec<FsEntry>, String> 
 }
 
 #[tauri::command]
-fn fs_read_text(scope: State<FsScope>, path: String) -> Result<String, String> {
+fn fs_read_text(scope: State<FsScope>, path: String) -> Result<String, FsError> {
     let root = scope.root()?;
     let target = resolve_scoped_path(&root, &path)?;
-    fs::read_to_string(&target).map_err(|e| format!("{path}: {e}"))
+    fs::read_to_string(&target).map_err(|e| FsError::io(&path, &e))
 }
 
 #[tauri::command]
-fn fs_write_text(scope: State<FsScope>, path: String, contents: String) -> Result<(), String> {
+fn fs_write_text(scope: State<FsScope>, path: String, contents: String) -> Result<(), FsError> {
     let root = scope.root()?;
     let target = resolve_scoped_path(&root, &path)?;
-    fs::write(&target, contents).map_err(|e| format!("{path}: {e}"))
+    fs::write(&target, contents).map_err(|e| FsError::io(&path, &e))
 }
 
 #[tauri::command]
-fn fs_read_bytes(scope: State<FsScope>, path: String) -> Result<Vec<u8>, String> {
+fn fs_read_bytes(scope: State<FsScope>, path: String) -> Result<Vec<u8>, FsError> {
     let root = scope.root()?;
     let target = resolve_scoped_path(&root, &path)?;
-    fs::read(&target).map_err(|e| format!("{path}: {e}"))
+    fs::read(&target).map_err(|e| FsError::io(&path, &e))
 }
 
 #[tauri::command]
-fn fs_write_bytes(scope: State<FsScope>, path: String, contents: Vec<u8>) -> Result<(), String> {
+fn fs_write_bytes(scope: State<FsScope>, path: String, contents: Vec<u8>) -> Result<(), FsError> {
     let root = scope.root()?;
     let target = resolve_scoped_path(&root, &path)?;
-    fs::write(&target, contents).map_err(|e| format!("{path}: {e}"))
+    fs::write(&target, contents).map_err(|e| FsError::io(&path, &e))
 }
 
 #[tauri::command]
-fn fs_mkdir(scope: State<FsScope>, path: String) -> Result<(), String> {
+fn fs_mkdir(scope: State<FsScope>, path: String) -> Result<(), FsError> {
     let root = scope.root()?;
     let target = resolve_scoped_path(&root, &path)?;
-    fs::create_dir_all(&target).map_err(|e| format!("{path}: {e}"))
+    fs::create_dir_all(&target).map_err(|e| FsError::io(&path, &e))
 }
 
 #[tauri::command]
-fn fs_remove(scope: State<FsScope>, path: String) -> Result<(), String> {
+fn fs_remove(scope: State<FsScope>, path: String) -> Result<(), FsError> {
     let root = scope.root()?;
     let target = resolve_scoped_path(&root, &path)?;
     if target == root {
-        return Err("cannot remove filesystem root".to_string());
+        return Err(FsError::outside("cannot remove filesystem root".to_string()));
     }
-    let meta = fs::metadata(&target).map_err(|e| format!("{path}: {e}"))?;
+    let meta = fs::metadata(&target).map_err(|e| FsError::io(&path, &e))?;
     if meta.is_dir() {
-        fs::remove_dir(&target).map_err(|e| format!("{path}: {e}"))
+        fs::remove_dir(&target).map_err(|e| FsError::io(&path, &e))
     } else {
-        fs::remove_file(&target).map_err(|e| format!("{path}: {e}"))
+        fs::remove_file(&target).map_err(|e| FsError::io(&path, &e))
     }
 }
 
@@ -362,8 +421,9 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_scoped_path;
+    use super::{resolve_scoped_path, FsError};
     use std::fs;
+    use std::io;
     use std::path::PathBuf;
 
     fn make_temp_root(name: &str) -> PathBuf {
@@ -403,6 +463,21 @@ mod tests {
         let root = make_temp_root("newfile");
         let resolved = resolve_scoped_path(&root, "sub/new.txt").unwrap();
         assert_eq!(resolved, root.join("sub/new.txt"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The page reads a failure's kind, never its words, which differ on
+    /// Windows: a missing file must be `not-found` wherever this runs.
+    #[test]
+    fn reports_failures_by_kind() {
+        let root = make_temp_root("kinds");
+        fs::write(root.join("file.txt"), "x").unwrap();
+        let kind = |path: &str, result: io::Result<()>| FsError::io(path, &result.unwrap_err()).kind;
+        assert_eq!(kind("nope.txt", fs::metadata(root.join("nope.txt")).map(|_| ())), "not-found");
+        assert_eq!(kind("nope/", fs::read_dir(root.join("nope")).map(|_| ())), "not-found");
+        assert_eq!(kind("file.txt/", fs::read_dir(root.join("file.txt")).map(|_| ())), "not-a-directory");
+        assert_eq!(kind("sub", fs::create_dir(root.join("sub"))), "exists");
+        assert_eq!(resolve_scoped_path(&root, "..").unwrap_err().kind, "outside");
         let _ = fs::remove_dir_all(&root);
     }
 }

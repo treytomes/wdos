@@ -372,6 +372,47 @@ await check("a failure's words become the status the ABI speaks", () => {
   assert.equal(hostStatus('something else entirely'), STATUS.invalid, 'and anything else is an argument refused');
 });
 
+// What the desktop sends: `{ kind, message }`, with the platform's own words.
+// Windows's are not the words above, and reading them is what made a create
+// under `/mnt/host` an invalid path there.
+const windows = (/** @type {string} */ kind, /** @type {string} */ message) => ({ kind, message });
+
+await check("a failure's kind becomes the status, whatever its words", () => {
+  assert.equal(hostStatus(windows('not-found', 'n.txt: The system cannot find the file specified. (os error 2)')), STATUS.notFound);
+  assert.equal(hostStatus(windows('not-found', 'n: The system cannot find the path specified. (os error 3)')), STATUS.notFound);
+  assert.equal(hostStatus(windows('not-a-directory', 'f.txt: The directory name is invalid. (os error 267)')), STATUS.notDirectory);
+  assert.equal(hostStatus(windows('is-a-directory', 'd: Access is denied. (os error 5)')), STATUS.isDirectory);
+  assert.equal(hostStatus(windows('refused', 'f.txt: Access is denied. (os error 5)')), STATUS.invalid);
+  assert.equal(hostStatus(windows('outside', 'path escapes root: ..')), STATUS.invalid);
+  assert.equal(hostStatus(windows('a kind not yet sent', 'no such file')), STATUS.invalid, 'and a kind wins over its words');
+});
+
+await check("a create opens through a bridge that fails in Windows's words", async () => {
+  /** @type {Map<string, Uint8Array>} */
+  const written = new Map();
+  const provider = new HostProvider({
+    stat: async (path) => {
+      if (path === '') return { kind: 'dir' };
+      throw windows('not-found', `${path}: The system cannot find the file specified. (os error 2)`);
+    },
+    list: async () => [],
+    read: async (path) => {
+      throw windows('not-found', `${path}: The system cannot find the file specified. (os error 2)`);
+    },
+    write: async (path, data) => {
+      written.set(path, data);
+    },
+    mkdir: async () => {},
+    remove: async () => {},
+  });
+  const handle = await provider.open('/new.txt', OPEN.write | OPEN.create | OPEN.truncate);
+  assert.ok(handle >= 0, `the create is a handle, not ${handle}`);
+  assert.equal(provider.write(handle, bytes('made')), 4);
+  assert.equal(await provider.close(handle), STATUS.ok);
+  assert.equal(new TextDecoder().decode(written.get('new.txt')), 'made');
+  assert.equal(await provider.open('/missing.txt', OPEN.read), STATUS.notFound, 'and a read of a missing file is not-found');
+});
+
 await check('the host mount answers a machine through the same syscalls', async () => {
   const { vfs, host } = mountOf();
   host.files.set('etc/motd', bytes('from the host\n'));

@@ -11,7 +11,8 @@
  */
 
 import { spawn } from 'node:child_process';
-import { dirname, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -75,15 +76,25 @@ export function cleanEnv(env) {
 }
 
 /**
- * Run `cargo tauri <mode>` and forward its exit status.
+ * Run `cargo tauri <mode> [args]` and forward its exit status. The arguments
+ * pass through, so `npm run tauri:build -- --debug --no-bundle` builds the
+ * window `tools/tauri-check.mjs` checks.
+ *
+ * Rustup puts `cargo` in `~/.cargo/bin`, which a shell started before it was
+ * installed, or one that never read the profile that adds it, does not have on
+ * its `PATH`; it is added at the end here, so a `cargo` already found wins.
  *
  * @param {'dev' | 'build'} mode Tauri command to run
+ * @param {string[]} args more arguments for `cargo tauri`
  * @returns {void}
  */
-function main(mode) {
-  const child = spawn('cargo', ['tauri', mode], {
+function main(mode, args) {
+  const env = cleanEnv(process.env);
+  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+  env[pathKey] = [env[pathKey], join(homedir(), '.cargo', 'bin')].filter(Boolean).join(delimiter);
+  const child = spawn('cargo', ['tauri', mode, ...args], {
     cwd: ROOT,
-    env: cleanEnv(process.env),
+    env,
     stdio: 'inherit',
   });
 
@@ -106,9 +117,9 @@ function main(mode) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const mode = process.argv[2];
   if (mode !== 'dev' && mode !== 'build') {
-    console.error('usage: node tools/tauri.mjs <dev|build>');
+    console.error('usage: node tools/tauri.mjs <dev|build> [cargo tauri arguments]');
     process.exitCode = 2;
   } else {
-    main(mode);
+    main(mode, process.argv.slice(3));
   }
 }
