@@ -321,6 +321,11 @@
 
 (define (%overflow) (%fail "integer overflow: bignums are not compiled yet"))
 
+(define (%too-deep)
+  ;; A trampoline's chain holds as much as it may (docs/runtime.md, "Frames
+  ;; on the heap"): the recursion ends as one past the engine's stack does.
+  (%fail "stack overflow"))
+
 (define (%stack-mark . mark)
   ;; The depth mark, or with an argument, a new one and the old: for the
   ;; paces, which set it low to see what reaches it.

@@ -1934,13 +1934,30 @@ call site, which grows code with the square of a procedure's size.
       Fewer call sites (the deferred known calls and inlined arithmetic)
       would win it back. No mark is set by default yet: that is the
       paces' step.
-- [ ] **What else meets a spill,** checked with a test each: conditions
+- [x] **What else meets a spill,** checked with a test each: conditions
       (`%handlers` is a global list, and a handler runs before anything
       unwinds, deep or not); restarts; the fuel poll and an interrupt during
       a resume; `eval` and `load` inside a deep recursion; `save` called deep,
       where the chain is in a trampoline's locals, not in the image; and
       `error: stack overflow`, kept for recursion the counter misjudges and
-      for the host's own.
+      for the host's own. **Done:** three worker paces in
+      `tools/paces-cog-kernel.mjs`, the first two at mark 30:
+      - Ctrl+C into a recursion that keeps spilling, with deep lines at
+        the break, then `continue` and `abort`; `use-value` and
+        `store-value` 2,000 frames down.
+      - `eval`, `load` and `save` 2,000 down; a handler recursing 3,000
+        deep for a raise 2,000 down; and the deep image restored.
+      - At mark 16,000: a million deep answers; a recursion without end
+        ends in `stack overflow`, which `guard` takes and
+        `dynamic-wind` sees; and a recursion through `eval`, which the
+        counter misjudges, meets the engine's overflow and the session
+        goes on.
+
+      None of the first group needed a change. The recursion without end
+      did: the trampoline now caps what its chain holds (`%held-limit`,
+      24 million units, about 2.7 million small frames) and raises
+      `stack overflow` past it, where it would otherwise fill the heap.
+      `repl` and `reset` also clear a spill a trap might leave.
 - [ ] **Paces.** The stack depth pace's floors become a million deep, as
       cog-lisp's are, in a Node worker and (with `--browser`) in Edge's: the
       three recursions and `write` of a nested list. Transcript sessions that

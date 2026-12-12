@@ -730,6 +730,39 @@ compiler emits it.
   (116,000) and 439,033 (83,000) before E11. The native depth grew
   ("Stack depth"), as fewer locals are saved; the depth counted at the
   engine's overflow is 44,229, 44,257 and 46,793 in Edge's worker.
+- **What else meets a spill.** Most of the machine needs nothing of its
+  own, as these are Lisp frames like any other, or boundaries with their own
+  trampolines. With the mark at 30, `tools/paces-cog-kernel.mjs` checks each
+  in a worker:
+
+  - Ctrl+C. The fuel poll is at a procedure's entry, before a resume's
+    test, and `%f-poll` enters Lisp through `%call-runtime`. So an
+    interrupt breaks into a recursion that keeps spilling, the break's
+    lines can recurse deep themselves, and `continue` and `abort` leave
+    as they do on the stack.
+  - Restarts and conditions. `%handlers` and `%restarts` are globals,
+    which a spill leaves alone, and a handler runs where the raise is,
+    deep or not. `use-value` and `store-value` offered 2,000 frames down
+    answer there, and a handler that recurses 3,000 deep, called by a
+    raise 2,000 down, answers too.
+  - `eval`, `load` and `save` called 2,000 frames down. A module's run is a
+    boundary, and so is the compiler's own work. An image saved deep is
+    like any other: the frames are in a trampoline's locals, not in it,
+    and restoring it brings the session back.
+
+  Two limits stay. A recursion that never ends would fill the heap, so a
+  trampoline counts what its chain holds, in the depth's units: 8 and the
+  locals each frame saves. Past 24,000,000 (`%held-limit`), about 2.7
+  million frames of a procedure that saves one local, the runtime's
+  `%too-deep` raises `stack overflow` as the innermost frame's
+  exception. So `guard` takes it and `dynamic-wind`'s after thunks run.
+  On Node's main thread, 5 million such frames fit in a 512 MB heap and
+  10 million do not, and a million spill and resume in about half a
+  second. A recursion the counter misjudges still meets the engine's
+  own overflow, which `reset` reports as before. A recursion through
+  `eval` is one: each module's run counts afresh. `repl` and `reset`
+  also clear the unwinding flag and the chain, in case a trap leaves
+  them set.
 
 Measured on 2026-12-11 with `node tools/heap-frames.mjs --browser`, which
 writes the prototype through `wasm.lisp` and runs it in a Node worker and in

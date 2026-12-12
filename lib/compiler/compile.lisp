@@ -89,6 +89,13 @@
 ;; largest fixnum, as %depth-mark answers it.
 (define %no-mark 1073741823)
 
+;; The most a trampoline's chain holds, in units of %frame-base and each
+;; frame's saved locals: a recursion that would hold more raises `stack
+;; overflow`, as one past the engine's stack does when no mark is set, rather
+;; than filling the heap. About 2.7 million frames of a procedure that saves
+;; one local, a few hundred megabytes.
+(define %held-limit 24000000)
+
 ;; A frame's weight is the function's locals and this, in the units the
 ;; depth counts: about a minimal Wasm frame's share each.
 (define %frame-base 8)
@@ -2181,6 +2188,18 @@
           ;; Where Lisp is entered from a support function, a spill stops.
           (%resume-if-unwinding d))))
 
+(define (%count-chain)
+  ;; In the trampoline: what the chain saved from %g-head holds, added to
+  ;; local 5, walking it through local 6.
+  (list (list 'global.get %g-head) '(local.set 6)
+        '(block) '(loop)
+        '(local.get 6) '(ref.is_null) '(br_if 1)
+        '(local.get 5) (list 'i32.const %frame-base) '(i32.add)
+        '(local.get 6) '(ref.cast 35) '(struct.get 35 2) '(array.len) '(i32.add) '(local.set 5)
+        '(local.get 6) '(ref.cast 35) '(struct.get 35 3) '(local.set 6)
+        '(br 0)
+        '(end) '(end)))
+
 (define (%nth-argument k)
   ;; In the rest-list helper: argument k (local 8) of a0..a3 and the vector.
   (list '(local.get 8) '(i32.const 4) '(i32.lt_s)
@@ -2284,9 +2303,16 @@
   ;; exception (-2). A frame that spills again puts its frames in front of
   ;; the rest. The last frame's value is the call's, or its exception goes
   ;; on, with the depth put back to argument 0.
-  ;; Locals: 1 the frame, 2 the next, 3 the value or boxed exception, 4 the mode.
-  (%add-function %f-resume 37 '((3 eqref) (1 i32))
+  ;;
+  ;; The trampoline counts what its chain holds (%held-limit): past the
+  ;; limit, the runtime's %too-deep raises stack overflow where the
+  ;; innermost frame would have made its call, and the frame gets it as its
+  ;; exception, so handlers and after thunks among the frames see it.
+  ;; Locals: 1 the frame, 2 the next, 3 the value or boxed exception, 4 the
+  ;; mode, 5 what the chain holds, 6 a frame counted, 7 the depth a raise keeps.
+  (%add-function %f-resume 37 '((3 eqref) (1 i32) (1 i32) (1 eqref) (1 i32))
     (list '(i32.const 0) (list 'global.set %g-unwinding)
+          (%count-chain)
           (list 'global.get %g-head) '(local.set 1)
           '(ref.null eq) (list 'global.set %g-head) '(ref.null eq) (list 'global.set %g-tail)
           '(i32.const -3) '(local.set 4)
@@ -2296,15 +2322,25 @@
           '(block)
           '(block exnref)
           '(try_table eqref (catch_all_ref 0))
+          '(local.get 4) '(i32.const -2) '(i32.ne)
+          '(local.get 5) (list 'i32.const %held-limit) '(i32.gt_u) '(i32.and)
+          '(if eqref)
+          '(local.get 1) '(local.set 2)
+          (%call-runtime '%too-deep '() 7)
+          '(else)
+          '(local.get 5) (list 'i32.const %frame-base) '(i32.sub)
+          '(local.get 1) '(ref.cast 35) '(struct.get 35 2) '(array.len) '(i32.sub) '(local.set 5)
           '(local.get 1) '(ref.cast 35) '(struct.get 35 0)
           '(local.get 4) '(local.get 1) '(local.get 3) '(ref.null eq) '(ref.null eq) '(ref.null 0)
           '(local.get 1) '(ref.cast 35) '(struct.get 35 0) '(struct.get 2 0)
           '(call_ref 1)
           '(end)
+          '(end)
           '(local.set 3)
           (list 'global.get %g-unwinding)
           '(if)
           '(i32.const 0) (list 'global.set %g-unwinding)
+          (%count-chain)
           (list 'global.get %g-tail) '(ref.cast 35) '(local.get 2) '(struct.set 35 3)
           (list 'global.get %g-head) '(local.set 1)
           '(ref.null eq) (list 'global.set %g-head) '(ref.null eq) (list 'global.set %g-tail)
@@ -2470,9 +2506,11 @@
   ;; The runtime's exports repl(address, length) and reset(address, length),
   ;; which follows it: the runtime's procedure name on the bytes staged at
   ;; address, answering what it answers, or 256 plus the status when it exits.
-  ;; Each is the outermost entry, so the stack is empty and the depth 0: a
-  ;; trap may have left it anything.
+  ;; Each is the outermost entry, so the stack is empty, the depth 0 and no
+  ;; frames spilled: a trap may have left them anything.
   (list '(i32.const 0) (list 'global.set %g-depth)
+        '(i32.const 0) (list 'global.set %g-unwinding)
+        '(ref.null eq) (list 'global.set %g-head) '(ref.null eq) (list 'global.set %g-tail)
         '(block eqref)
         (list 'try_table '() (list 'catch %tag-exit 0))
         (%call-runtime name '(((local.get 0) (ref.i31)) ((local.get 1) (ref.i31))) 3)

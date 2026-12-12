@@ -959,4 +959,149 @@ await check('in a worker, a stack overflow is reported and the session goes on a
   }
 });
 
+// What else meets a spill (TODO.md, E11; docs/runtime.md, "Frames on the
+// heap"), with the mark set low, 30, so that nearly every call's frame goes to
+// the heap and back. Ctrl+C breaks into a recursion that keeps spilling, the
+// break's lines run deep themselves, and continue and abort leave as they do
+// on the stack. The unbound variable's restarts, offered 2,000 frames down,
+// answer there.
+await check('in a worker, past a low mark, Ctrl+C and restarts work where frames spill', async () => {
+  const p = workerPrompt();
+  try {
+    await p.settle();
+    await p.type('(%runtime.%stack-mark 30)');
+    await p.type('(define p (make-parameter 1))');
+    await p.type("(define (down n) (if (= n 0) '() (cons n (down (- n 1)))))");
+    await start(p, '(parameterize ((p 2)) (let loop () (down 3000) (loop)))');
+    assert.equal(p.machine.interrupt(), true, 'the recursion can be interrupted');
+    await p.settle();
+    await p.type('(p)');
+    await p.type('(length (down 2000))');
+    await start(p, 'continue');
+    assert.equal(p.machine.interrupt(), true, 'continue resumed it');
+    await p.settle();
+    await p.type('abort');
+    await p.type('(p)');
+    assert.deepEqual(p.rows().slice(-14), [
+      '> (parameterize ((p 2)) (let loop () (down 3000) (loop)))',
+      'error: interrupted',
+      'restarts: [0] continue [1] abort',
+      '1> (p)',
+      '2',
+      '1> (length (down 2000))',
+      '2000',
+      '1> continue',
+      'error: interrupted',
+      'restarts: [0] continue [1] abort',
+      '1> abort',
+      '> (p)',
+      '1',
+      '>',
+    ]);
+    await p.type('(define (bad n) (if (= n 0) nope (+ 1 (bad (- n 1)))))');
+    await p.type('(bad 2000)');
+    await p.type('(use-value 5)');
+    await p.type('(bad 2000)');
+    await p.type('store-value');
+    await p.type('7');
+    await p.type('(bad 2000)');
+    assert.deepEqual(p.rows().slice(-14), [
+      '> (bad 2000)',
+      'error: unbound variable: nope',
+      'restarts: [0] use-value [1] store-value [2] abort',
+      '1> (use-value 5)',
+      '2005',
+      '> (bad 2000)',
+      'error: unbound variable: nope',
+      'restarts: [0] use-value [1] store-value [2] abort',
+      '1> store-value',
+      'value: 7',
+      '2007',
+      '> (bad 2000)',
+      '2007',
+      '>',
+    ]);
+  } finally {
+    p.close();
+  }
+});
+
+// eval, load and save, each called 2,000 frames down past a low mark, and a
+// handler that recurses 3,000 deep where a raise 2,000 down calls it. The
+// image saved deep is a session's like any other: the frames were in a
+// trampoline's locals, not in it, and restoring it brings back what was
+// defined, the loaded file's definitions too.
+await check('in a worker, past a low mark, eval, load, save and a handler run deep', async () => {
+  const p = workerPrompt({ home: new OpfsProvider({ root: store() }) });
+  /** @param {string} line it @param {number} [rows] how many rows its answer takes @returns {Promise<string[]>} the answer */
+  const answer = async (line, rows = 1) => {
+    await p.type(line);
+    return p.rows().slice(-1 - rows, -1);
+  };
+  try {
+    await p.settle();
+    await p.type('(%runtime.%stack-mark 30)');
+    await p.type("(define (down n) (if (= n 0) '() (cons n (down (- n 1)))))");
+    await p.type("(define (ev n) (if (= n 0) (eval '(length (down 2000))) (+ 1 (ev (- n 1)))))");
+    assert.deepEqual(await answer('(ev 2000)'), ['4000']);
+    await p.type('(define (put f x) (call-with-output-file f (lambda (o) (write x o))))');
+    await p.type('(put "/home/l" \'(define l (length (down 1500))))');
+    await p.type('(define (ld n) (if (= n 0) (begin (load "/home/l") l) (+ 1 (ld (- n 1)))))');
+    assert.deepEqual(await answer('(ld 2000)'), ['3500']);
+    await p.type('(define (sv n) (if (= n 0) (begin (save "/home/d") 0) (+ 1 (sv (- n 1)))))');
+    const saved = await answer('(sv 2000)', 2);
+    assert.match(saved[0] ?? '', /^saved \/home\/d: \d+ bytes$/u);
+    assert.equal(saved[1], '2000');
+    await p.type("(define (ask n) (if (= n 0) (raise-continuable 'm) (+ 1 (ask (- n 1)))))");
+    await p.type('(define (h e) (length (down 3000)))');
+    assert.deepEqual(await answer('(with-exception-handler h (lambda () (ask 2000)))'), ['5000']);
+    const restored = await answer('(restore "/home/d")', 2);
+    assert.equal(restored[0], 'session started over');
+    assert.match(restored[1] ?? '', /^restored \/home\/d: \d+ bytes$/u);
+    assert.deepEqual(await answer('(list (ev 10) (ld 10) (length (down 3000)))'), ['(2010 1510 3000)']);
+  } finally {
+    p.close();
+  }
+});
+
+// The limits, with the mark at 16,000. A recursion a million deep answers. One
+// that never ends stops where its trampoline's chain holds as much as it may,
+// with `stack overflow`, which guard takes and dynamic-wind's after thunk sees.
+// One the counter misjudges, as a recursion through eval is counted afresh in
+// each module's run, meets the engine's own overflow, as it did before frames
+// could spill, and the session goes on.
+await check('in a worker, past the mark a million deep answers, and a recursion without end still overflows', async () => {
+  const p = workerPrompt();
+  try {
+    await p.settle();
+    await p.type('(%runtime.%stack-mark 16000)');
+    await p.type('(define (sum n) (if (= n 0) 0 (+ n (sum (- n 1)))))');
+    await p.type('(sum 1000000)');
+    await p.type('(define (deep n) (+ 1 (deep n))) (define w 0)');
+    await p.type('(define (wound) (dynamic-wind (lambda () #f) deep0 (lambda () (set! w 1))))');
+    await p.type('(define (deep0) (deep 0))');
+    await p.type('(list (guard (e ((error-object? e) (error-object-message e))) (wound)) w)');
+    await p.type("(define (ev n) (if (= n 0) 0 (+ 1 (eval (list 'ev (- n 1))))))");
+    await p.type('(ev 100000)');
+    await p.type('(+ 1 2)');
+    assert.deepEqual(p.rows().slice(-13), [
+      '> (sum 1000000)',
+      '500000500000',
+      '> (define (deep n) (+ 1 (deep n))) (define w 0)',
+      '> (define (wound) (dynamic-wind (lambda () #f) deep0 (lambda () (set! w 1))))',
+      '> (define (deep0) (deep 0))',
+      '> (list (guard (e ((error-object? e) (error-object-message e))) (wound)) w)',
+      '("stack overflow" 1)',
+      "> (define (ev n) (if (= n 0) 0 (+ 1 (eval (list 'ev (- n 1))))))",
+      '> (ev 100000)',
+      'error: stack overflow',
+      '> (+ 1 2)',
+      '3',
+      '>',
+    ]);
+  } finally {
+    p.close();
+  }
+});
+
 report();
