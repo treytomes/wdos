@@ -85,9 +85,12 @@ with section 6's file handlers, since they are one feature in each shell.
       `src-tauri/`, the desktop's page files or the Tauri tools, on a `v*`
       tag, and by hand. A change to the page alone does not rebuild the
       installers: run it by hand before taking ones that should carry it.
-- [ ] The workflow's first run on GitHub succeeds, and its installer passes
-      `tools/tauri-check.mjs --exe` once installed. It needs a push to `main`
-      (which also deploys Pages); every step but the upload was run here.
+- [x] The workflow's first run on GitHub succeeds, and its installer passes
+      `tools/tauri-check.mjs --exe` once installed. Done 2026-12-12: run
+      49036149595, for 112655d, took 15 minutes, most of it compiling the
+      Tauri CLI before the cache had it. Its NSIS installer, downloaded with
+      `gh run download`, installed for the current user, passed all eleven
+      checks and uninstalled cleanly.
 
 ## 2. Hardening, before any new native power
 
