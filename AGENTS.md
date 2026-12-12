@@ -13,7 +13,7 @@ This file captures the essential, verified information future OpenCode sessions 
 | `npm run typecheck` | Runs `tsc --noEmit` — catches JSDoc/TypeScript errors in `src/` and `tools/`. |
 | `npm run paces` | Headless pacing checks, run in order by `tools/paces-run.mjs`. Includes display, OS, path, VFS and Tauri-launcher checks. Exits non-zero on first failure. |
 | `npm run paces -- --browser` | Runs the same checks in a visible browser page; `Ctrl+C` stops it. |
-| `npm run site` | Assembles `dist/`: index.html, app.js, `src/`, `lib/`, the atlas, and the compiled runtime and compiler in `assets/wasm/` that the page fetches and boots. They are committed, so the site ships them as they stand and only a change to `lib/compiler/` needs `npm run compiler` first. **Must run after `atlas`**; CI order is atlas → paces → typecheck → site. |
+| `npm run site` | Assembles `dist/`: index.html, app.js, `src/`, `lib/`, the atlas, and the compiled runtime and compiler in `assets/wasm/` that the page fetches and boots. It also converts the manual's Markdown, `docs/manual/*.md`, to the HTML pages in `dist/docs/manual/` with `tools/manual-site.mjs`: a browser shows a `.md` file as text or downloads it, so the site ships HTML, and the console page's **user manual** link opens `docs/manual/index.html`. They are committed, so the site ships them as they stand and only a change to `lib/compiler/` needs `npm run compiler` first. **Must run after `atlas`**; CI order is atlas → paces → typecheck → site. |
 | `npm run icons` | Regenerates the installed-app icons (192px, 512px, maskable-512px) from the art grid. |
 | `npm run icons -- --check` | Fails if any committed icon PNG drifts from the art grid. |
 | `npm run tauri:dev` / `npm run tauri:build` | Launch desktop Tauri through `tools/tauri.mjs`, which strips Snap linker/module paths (`LD_*`, `GTK_PATH`, `GIO_MODULE_DIR`, `XDG_*`) that otherwise break the app and WebKit with `__libc_pthread_init` symbol errors. |
@@ -33,9 +33,10 @@ This file captures the essential, verified information future OpenCode sessions 
 | `lib/` | cog-lisp's own library and its compiler to WebAssembly (`lib/compiler/`). |
 | `assets/fonts/` | The project's own CP437 8×12 glyph sheet (`oem437_12.png`) + generated atlas PNG + JSON descriptor. The atlas PNG is **generated, not committed** — run `npm run atlas` to regenerate. |
 | `public/` | Page, demos, entry points, manifest, icons, and the offline shell cache. Icons are generated from the art grid by `tools/make-icons.mjs`. |
-| `tools/` | Build scripts: font atlas, icons, shell version, site assembly, pacing checks. |
-| `dist/` | Built site output — published to GitHub Pages. Never edit directly; regenerate with `npm run site`. |
+| `tools/` | Build scripts: font atlas, icons, shell version, site assembly (the manual's HTML included), the glossary, the manual's pages, pacing checks. |
+| `dist/` | Built site output — published to GitHub Pages, the manual's HTML pages at `dist/docs/manual/` included. Never edit directly; regenerate with `npm run site`. |
 | `docs/` | Display architecture and design notes. |
+| `docs/manual/` | The user manual, written in Markdown. `npm run site` turns it into the HTML pages in `dist/docs/manual/`; the chapter order is the file name order. |
 | `TODO.md` | Remaining work and design decisions. |
 
 ## Build & Test Order Matters
@@ -85,6 +86,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 - **The compiled REPL is committed.** `assets/wasm/wdos-runtime.wasm` and `wdos-compiler.wasm` are checked in, and rebuild themselves from that seed: run `npm run compiler` after changing `lib/compiler/`.
 - **Frame budget is 16 ms.** The display loop warns once per second when a paint exceeds it (configurable via `frameBudget` option in `createDisplaySystem()`).
 - **`npm run paces` exits non-zero on any failure.** The 20 pacing modules run sequentially and stop at the first failure.
+- **The manual ships as HTML, and `tools/paces-pwa.mjs` guards it.** `npm run site` converts `docs/manual/*.md` to `dist/docs/manual/` and `public/sw.js` precaches every page, so the manual works offline. The installed-app paces fail when the console page loses its **user manual** link, when the start-up error loses its link to chapter 7, when a chapter page loses its previous or next link, or when the shell stops precaching a page the manual builds. The cache version hashes the Markdown each page comes from **and** `tools/manual-site.mjs`, so editing a chapter or the converter needs `npm run shell`.
 - **A silent push trigger is a repo-side outage, not a YAML bug.** See "When CI stops running on push" above before editing `.github/workflows/`.
 - **`npm run site` depends on atlas + paces passing.** The CI workflow runs them in order and will fail if earlier steps fail.
 - **No `npm test` alias.** Pacing checks are invoked via `npm run paces`. There is no other test runner.
@@ -108,6 +110,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 | Changing the Lisp compiler | Modify `lib/compiler/` then run `npm run compiler`, which rebuilds the committed seed in `assets/wasm/`. |
 | Adding/fixing icons | Edit the 16×16 art grid in `tools/make-icons.mjs` (`SCREEN` / `MASKABLE` arrays), then run `npm run icons`. |
 | Adding a new pacing check | Add it to the `MODULES` array in `tools/paces-run.mjs` in the correct order. |
+| Changing the manual | Edit `docs/manual/*.md`, then `npm run shell` (the pages are precached, so the cache version moves) and `npm run site`. Chapter 8 is generated: change `lib/documentation.lisp` and run `node tools/manual-glossary.mjs`, never the `.md` by hand. |
 | Changing the filesystem | Keep `src/fs/` free of `src/display/` and browser globals; add cases to `tools/paces-path.mjs` or `tools/paces-vfs.mjs`. |
 | Changing the frame budget | Edit the `frameBudget` option passed to `createDisplaySystem()` in `src/display/index.js`; also update the default in `tools/paces.mjs` and the check in `tools/paces-compositing.mjs`. |
 | Verifying the setup before making changes | Run `npm run atlas -- --check && npm run typecheck && npm run paces` to ensure everything is green. |
