@@ -72,9 +72,10 @@ with section 6's file handlers, since they are one feature in each shell.
         `api-ms-win-crt-*` imports are the Universal CRT that Windows 10 and
         11 ship. WebView2 is part of Windows 11; on a Windows 10 machine
         without it, the installer downloads its bootstrapper.
-      - Not done: a machine that never had the tools (Windows Sandbox needs
-        elevation to enable here), and the MSI, which installs for every user
-        and so needs elevation too.
+      - Not done: a machine that never had the tools, and the MSI, which
+        installs for every user and so needs elevation. Both are
+        [TODO-TEST-SANDBOX.md](TODO-TEST-SANDBOX.md), in Windows Sandbox,
+        which is enabled and waits on a restart.
 - [ ] A CI workflow of its own: build the desktop app on a Windows runner and
       keep the installer as an artifact, on a change under `src-tauri/` or a
       tag. Kept apart from `ci.yml`, so the Pages deploy never waits on Rust.
