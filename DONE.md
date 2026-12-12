@@ -2944,6 +2944,35 @@ derived from the precached files by `npm run shell`, so editing a precached file
 or adding one to the list moves the version without anyone remembering to bump it,
 and a stale version fails the paces.
 
+## The desktop shell
+
+The same `dist/` runs in a desktop window through Tauri v2. `src-tauri/` is its
+own crate: `tauri.conf.json` points `frontendDist` at `../dist`, sets
+`withGlobalTauri` so the page stays plain ES modules, and sends the
+cross-origin isolation headers the worker needs, as `public/sw.js` does in the
+browser. The page registers no service worker inside Tauri. The icons are
+generated from `public/icons/icon-512.png`. `npm run tauri:dev` and
+`npm run tauri:build` go through `tools/tauri.mjs`, which strips the Snap
+library paths a Snap-launched Linux terminal exports, because they break GTK
+before any application code runs; `build.rs` compiles the `xsettings` schema
+Linux needs.
+
+`src/os/native.js` is the bridge: `isTauri()`, `invokeNative()` and a wrapper
+for each Rust command, falling back cleanly in the browser. The commands are
+`host_info`, the `fs_*` set (root, stat, list, text and bytes read and write,
+`mkdir`, remove), all confined to one root, `WDOS_FS_ROOT` or the working
+directory, canonicalized and checked against traversal, and `http_request`,
+which makes CORS-free requests through `reqwest` and reports a timeout by its
+kind rather than its words. `createRoot` mounts them at `/mnt/host` and
+`/dev/net` only inside Tauri, so a browser has neither (D2, above);
+`tools/paces-host.mjs` and `tools/paces-net.mjs` drive both providers against
+fakes, so no pace needs Tauri. WebView2 is Edge's engine, which has every
+feature the compiled runtime needs (E4).
+
+TODO-TAURI.md holds what is open for both shells: checking the window against
+today's runtime, a build workflow, hardening, and the native features still to
+come.
+
 ## How it is checked
 
 `npm run typecheck` runs `tsc --noEmit` over every `src/` and `tools/` module with

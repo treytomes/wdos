@@ -1,62 +1,130 @@
-# TODO — Tauri desktop shell for wdos
+# TODO — the desktop shell, and the installed web app
 
-Package and run `wdos` as a native desktop application via Tauri v2 while keeping the browser PWA and GitHub Pages build intact. Both outlets run the exact same `dist/` frontend and `wdos-kernel.wasm` binary; Tauri adds an optional native host layer for local files, databases, CORS-free networking, and host tools.
+wdos runs in two shells: the browser, installed or not, as a PWA; and a desktop
+window, through Tauri v2. Both run the same `dist/` and the same compiled
+runtime, and the desktop adds a native host for the computer's own files and
+network. What exists, the scaffold, the bridge and the mounts it serves, is in
+[DONE.md](DONE.md), "The desktop shell". This file is what is still open.
+
+Suggested order: section 1, then 2, then section 3's file associations together
+with section 6's file handlers, since they are one feature in each shell.
 
 ## Goals and constraints
 
-- **Zero bundler, shared `dist/`:** Point Tauri's `frontendDist` directly at `../dist` built by `npm run site`, and enable `withGlobalTauri: true` so `public/` and `src/` stay plain ES modules.
-- **Isolated Rust crate:** Keep `src-tauri/Cargo.toml` separate from `kernel/Cargo.toml` (no shared Cargo workspace). `kernel/` is `#![no_std]` for `wasm32-unknown-unknown`; `src-tauri/` is `std` native.
-- **PWA untouched:** `npm run paces`, `npm run shell`, `public/sw.js`, and the GitHub Pages workflow must continue to work with zero Tauri dependencies.
-- **Same kernel, pluggable host:** `Host#syscall` stays synchronous and non-blocking (polled on `tick()`, like `read_line` in ABI v3) so async Tauri `invoke()` calls and async browser APIs (OPFS, `fetch`, `showDirectoryPicker`) sit behind the same boundary.
+- **Zero bundler, one `dist/`.** Tauri's `frontendDist` is `../dist`, built by
+  `npm run site`, and `withGlobalTauri: true` keeps `public/` and `src/` plain
+  ES modules.
+- **One Rust crate.** `src-tauri/` is the only Rust in the repository since E9
+  retired the kernel. It is native `std` code and nothing in the page needs it.
+- **The PWA needs no Tauri.** `npm run paces`, `npm run shell`, `public/sw.js`
+  and the Pages workflow run with no Rust and no Tauri; the paces drive the
+  native providers against fakes (`tools/paces-host.mjs`,
+  `tools/paces-net.mjs`).
+- **Same runtime, pluggable host.** The compiled runtime runs in a worker. Every
+  machine call goes to the page, and the worker blocks on `Atomics.wait` until
+  the page answers; a provider that answers late (`-1`) is retried by the page.
+  So an async `invoke()` sits behind the same boundary as OPFS, and a native
+  capability arrives as a mount or a device where it can, not as a new
+  syscall.
+- **Cross-origin isolated in both shells.** The worker needs
+  `SharedArrayBuffer`: `public/sw.js` adds COOP and COEP in the browser, and
+  `tauri.conf.json` sends them in the desktop window.
+- **Absent, not faked.** A browser mounts no `/mnt/host` and no `/dev/net`, and
+  a native feature added below is likewise missing in the browser rather than
+  imitated with something weaker.
 
-## 0. Prerequisites and environment check
+## 1. The desktop app runs today's runtime
 
-- [x] Verify Rust/Cargo toolchain and host Tauri v2 system dependencies (e.g., WebKitGTK, GTK, `libssl-dev` on Linux).
-- [x] Decide how to invoke Tauri CLI (`cargo install tauri-cli --version ^2`).
-- [x] Confirm `npm run atlas && npm run site && npm run paces` passes on the current baseline before adding `src-tauri/`.
+- [ ] `tauri dev` on Windows against the compiled runtime. Nothing has been
+      checked in the window since E7's isolation spike (8e99406). Check that
+      the page is `crossOriginIsolated` and the worker starts, the engine check
+      passes in WebView2, the prompt boots `/etc/init.lisp`, `/mnt/host` and
+      `/dev/net` answer from Lisp, an image saves and restores, and Ctrl+C
+      interrupts a runaway loop.
+- [ ] `tauri build` on Windows gives an installer that runs on a machine with no
+      development tools.
+- [ ] A CI workflow of its own: build the desktop app on a Windows runner and
+      keep the installer as an artifact, on a change under `src-tauri/` or a
+      tag. Kept apart from `ci.yml`, so the Pages deploy never waits on Rust.
 
-## 1. Scaffold `src-tauri/`
+## 2. Hardening, before any new native power
 
-- [x] Create `src-tauri/` with:
-  - `src-tauri/Cargo.toml` (`tauri = "2"`, `serde`, `serde_json`)
-  - `src-tauri/build.rs` (`tauri_build::build()` + Linux `xsettings` compatibility schema compilation)
-  - `src-tauri/src/main.rs` and `src-tauri/src/lib.rs`
-  - `src-tauri/tauri.conf.json` (`frontendDist: "../dist"`, `withGlobalTauri: true`, window defaults suited to the full-viewport CP437 canvas)
-  - `src-tauri/capabilities/default.json` (minimal core window/app permissions)
-- [x] Generate or copy desktop app icons into `src-tauri/icons/` (generated from `public/icons/icon-512.png`).
-- [x] Update `.gitignore` to ignore `src-tauri/target/` and `src-tauri/gen/`.
-- [x] Add `package.json` convenience scripts (`tauri:dev`, `tauri:build`).
+- [ ] A content security policy instead of `"csp": null`: only what the page
+      loads, which includes compiling Wasm (`'wasm-unsafe-eval'`) and a module
+      worker.
+- [ ] Each custom command behind a permission of its own: list the commands in
+      `build.rs`'s app manifest, and grant the main window only what it uses in
+      `capabilities/default.json`. Today `core:default` is the only permission,
+      and every command can be called.
+- [ ] **To decide:** whether the page may call `fs_set_root` at all, or the
+      root changes only through a native dialog (section 3).
+- [ ] **To decide:** whether `http_request` reaches any URL, as it does now, or
+      only hosts a person has allowed.
 
-## 2. Boot `wdos` in the Tauri window
+## 3. The computer's own files
 
-- [x] Guard `registerOfflineShell()` in `public/app.js` so `sw.js` does not register when running inside Tauri (`window.__TAURI_INTERNALS__`).
-- [x] Verify `tauri dev` launches the window, loads `assets/fonts/cp437-8x12.atlas.png` and `assets/wasm/wdos-kernel.wasm`, renders the sanity kernel cleanly on resize/DPR changes, and accepts keyboard input at the prompt.
-- [x] Verify `demo.html` also works inside the Tauri window (or link navigation behaves cleanly).
-- [x] Confirm `npm run paces` still passes with no regressions.
+- [ ] `/home` on the app's data directory, through the `fs_*` bridge, instead of
+      WebView2's OPFS, so a person's files live where they can see them and
+      back them up. What OPFS already holds is copied across once.
+- [ ] A native folder picker (`tauri-plugin-dialog`) chooses what `/mnt/host`
+      shows, replacing a typed path to `fs_set_root`, and Ctrl+O uses it in the
+      desktop window. WebKit has no `showDirectoryPicker`, so on macOS and
+      Linux this is the only picker there is.
+- [ ] File associations and command-line arguments: `wdos script.lisp` loads the
+      script and `wdos session.img` restores the image, and opening either file
+      does the same. `tauri-plugin-single-instance` hands a second launch's file
+      to the window already running.
 
-## 3. Native host bridge (JS <-> Tauri IPC)
+## 4. Network and databases
 
-- [x] Add a thin runtime detection helper (`src/os/native.js`: `isTauri()`, `invokeNative()`, `getHostInfo()`) that uses `window.__TAURI__.core.invoke` when in Tauri and falls back cleanly in the browser PWA.
-- [x] Implement initial Tauri commands in `src-tauri/src/` to validate the bridge end-to-end:
-  - [x] `host_info`: report OS/arch and Tauri host availability.
-  - [x] Scoped filesystem commands (`fs_get_root`, `fs_set_root`, `fs_stat`, `fs_list`, `fs_read_text`, `fs_write_text`, `fs_read_bytes`, `fs_write_bytes`, `fs_mkdir`, `fs_remove`) rooted in `FsScope` (`WDOS_FS_ROOT` or cwd) with traversal/symlink checks.
-  - [x] `http_request` (or `fetch` proxy): CORS-free HTTP/HTTPS calls for local LLMs (Ollama, `llama.cpp`) and cloud model APIs.
-- [x] Keep any async Tauri command results queued/polled cleanly so they integrate with `wdos`'s frame-loop `tick()` model.
+- [ ] Stream `http_request` through a Tauri channel, so `/dev/net` reads a
+      response as it arrives: a local model's tokens, rather than the whole
+      body once the request has finished.
+- [ ] A native database: SQLite through `rusqlite`, as a device. **To decide
+      first:** how a query and its rows look as a file write and read, and
+      whether it takes `/dev/db`'s place in the desktop window (where `/dev/db`
+      is `localStorage` today) or is a device of its own, such as `/dev/sql`.
 
-## 4. Future integration (once VFS / Lisp layer lands)
+## 5. Host processes
 
-- [ ] Wire Tauri host drivers into the Unix-style VFS mounts (`/mnt/host`, `/dev/net`, `/dev/db`) behind the syscall boundary.
-- [ ] Add database bridge commands (local SQLite file access or Postgres/DB client) exposed as VFS/device nodes.
-- [ ] Add optional, explicitly-permitted host process execution (`/dev/proc`) for running native CLI tools from the Lisp shell.
-- [ ] Test `tauri build` for native desktop bundles and (optionally) add a dedicated GitHub Actions workflow separate from the Pages deploy.
+- [ ] `/dev/proc`: run a native program from the prompt and read its output as
+      a file. Only programs a person has allowed run, through
+      `tauri-plugin-shell`'s scope. The worker can wait, so a run can look like
+      a plain call from Lisp. Not before section 2.
 
-## 5. WebAssembly features in each webview (TODO.md, Track E4)
+## 6. The installed web app
+
+- [ ] The manifest: a description that is true (it still says "a
+      browser-hosted DOS environment compiled to WebAssembly"), `shortcuts`,
+      `file_handlers` with `launchQueue` for `.lisp` and `.img` files (section
+      3's associations, in the browser), and a `share_target` that hands text
+      or a script to the prompt.
+- [ ] The clipboard, in both shells: paste into the line editor, and copy from
+      the screen. Nothing in `src/` uses the clipboard yet.
+- [ ] Keyboard Lock in fullscreen, so chords such as Ctrl+W reach the console
+      instead of the browser.
+- [ ] An update notice: when `sw.js` installs a new version, say so at the
+      console instead of switching silently on the next load.
+- [ ] **To try:** the folder picker as a Lisp call. Ctrl+O exists because a Lisp
+      call could not wait, and with the worker it can. Open: whether the Enter
+      that ran the line still counts as the user activation
+      `showDirectoryPicker` needs by the time the call reaches the page.
+
+## 7. Small comforts
+
+- [ ] The window's size and position remembered between runs
+      (`tauri-plugin-window-state`).
+- [ ] Signed builds, and updates through Tauri's updater plugin, once section
+      1's workflow exists.
+
+## 8. WebAssembly features in each webview
 
 The compiled runtime ([docs/runtime.md](docs/runtime.md)) needs WasmGC, `i31ref`,
 tail calls through function references, `exnref`, GC types shared between
 modules, and a shared table of `eqref`. Open `probe.html` (from `public/`, at
 the site root) in the webview. It prints a verdict and a JSON record. Paste the
-record here, with the OS and webview version.
+record here, with the OS and webview version. Each needs a machine of that
+kind; neither can be run from Windows.
 
 - [x] Windows, WebView2: Edge 158 has every needed feature, and JSPI too
       (probed headless on 2026-12-10). WebView2 is the same engine.

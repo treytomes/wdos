@@ -157,7 +157,7 @@ What is open:
   closes E or opens the next phase. `core.lisp`, `format`, `json` and
   `pretty` are in (E1, E2).
 - The Tauri webviews on macOS and Linux are probed from those machines:
-  [TODO-TAURI.md](TODO-TAURI.md), section 5.
+  [TODO-TAURI.md](TODO-TAURI.md), "WebAssembly features in each webview".
 - What Track E left correct but slower or narrower than it could be is
   "Deferred from Track E", after Track F.
 
