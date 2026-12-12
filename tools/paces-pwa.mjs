@@ -1,23 +1,27 @@
 /**
- * Installed-app paces: the manifest, the icons and the offline shell.
+ * Installed-app paces: the manifest, the icons, the offline shell and the user
+ * manual.
  *
  * Nothing here needs a browser. It reads what the site ships and checks the
  * parts that fail silently: a manifest that is not installable, an icon that is
  * not the size it claims, a precache list naming a file that no longer exists,
- * a page that never points at the manifest, and a cache version that no longer
- * matches the files the shell precaches.
+ * a page that never points at the manifest, a cache version that no longer
+ * matches the files the shell precaches, and a manual a reader cannot walk
+ * through.
  *
  * Run by `npm run paces`, after the tile checks.
  */
 
 import assert from 'node:assert/strict';
 
-import { access, readFile } from 'node:fs/promises';
-import { dirname, join, posix } from 'node:path';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { COG_LIBRARY } from '../src/cog/kernel.js';
 import { iconFiles } from './make-icons.mjs';
+import { writeManual } from './manual-site.mjs';
 import { committedVersion, precacheEntries, shellFile, shellVersion } from './shell-version.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -177,6 +181,60 @@ await check('page / every module the page imports is precached', async () => {
 
   const missing = [...seen].filter((module) => !precached.has(module));
   assert.deepEqual(missing, [], 'the shell precaches every module the page loads');
+});
+
+/* -------------------------------------------------------------- the manual */
+
+// The console page's **user manual** link is the only way into the manual, and
+// the pages are generated at `npm run site`. All of it fails silently in a
+// browser: a link that goes nowhere, a page the shell never cached, and a
+// chapter that leaves a reader at a dead end.
+await check('page / the console links the user manual', async () => {
+  const html = await read('public/index.html');
+  const link = /<a id="manual" href="([^"]+)">user manual<\/a>/u.exec(html);
+  assert.ok(link, 'the page has a link with id="manual" reading "user manual"');
+
+  const target = link?.[1] ?? '';
+  assert.ok(
+    target.endsWith('docs/manual/index.html'),
+    `the link opens the manual's index, not '${target}'`,
+  );
+});
+
+await check('manual / every page is precached, and each chapter links to its neighbours', async () => {
+  const target = await mkdtemp(join(tmpdir(), 'wdos-manual-'));
+  try {
+    const written = (await writeManual(target)).map((file) => basename(file));
+    assert.ok(written.includes('index.html'), 'the manual has an index page');
+
+    // A page the shell does not precache is absent from an offline manual, and
+    // absent only when the reader has no network.
+    const precached = new Set(precacheEntries(await read('public/sw.js')));
+    const missing = written
+      .map((name) => `./docs/manual/${name}`)
+      .filter((entry) => !precached.has(entry));
+    assert.deepEqual(missing, [], 'the shell precaches every page of the manual');
+
+    // Chapter order is file name order, which is the order the converter links.
+    const chapters = written.filter((name) => name !== 'index.html').sort();
+    assert.ok(chapters.length >= 2, `the manual has ${chapters.length} chapter pages`);
+
+    for (const [at, name] of chapters.entries()) {
+      const html = await readFile(join(target, name), 'utf8');
+      const previous = /<a class="previous"[^>]*href="([^"]+)"/u.exec(html)?.[1] ?? '';
+      const following = /<a class="next"[^>]*href="([^"]+)"/u.exec(html)?.[1] ?? '';
+      const before = chapters[at - 1] ?? '';
+      const after = chapters[at + 1] ?? '';
+
+      assert.equal(previous, before, `${name} links back to '${before}', not '${previous}'`);
+      assert.equal(following, after, `${name} links on to '${after}', not '${following}'`);
+    }
+
+    const index = await readFile(join(target, 'index.html'), 'utf8');
+    assert.ok(index.includes(`href="${chapters[0]}"`), `the index leads to ${chapters[0]}`);
+  } finally {
+    await rm(target, { recursive: true, force: true });
+  }
 });
 
 /* ------------------------------------------------------------ the manifest */
