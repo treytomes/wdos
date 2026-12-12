@@ -317,15 +317,18 @@ group('compiler / the compiler in the session');
   // the depth; past a mark set low a recursion raises `stack overflow`,
   // which guard takes and dynamic-wind's after sees once each time; and
   // however the raise is left, caught or at the REPL, the depth and the mark
-  // come back. Each line's top level has its own weight, so depths are
-  // compared within a line, or between two lines alike.
+  // come back. Each line's top level has its own weight, and a call's
+  // operands are computed with its weight counted or before it is, so
+  // depths are compared as a let*'s bindings, or between two lines alike.
   await check('a recursion past the depth mark raises stack overflow, and the depth and the mark come back', () => {
     const printed = typeAll(selfHosted(), [
       '(define (down n) (if (= n 0) (%runtime.%stack-depth) (+ 0 (down (- n 1)))))',
       '(define unwound 0)',
       '(define (deep-guarded) (guard (e ((error-object? e) (error-object-message e))) (dynamic-wind (lambda () #f) (lambda () (down 100000)) (lambda () (set! unwound (+ unwound 1))))))',
       '(define default-mark (%runtime.%stack-mark 20000))',
-      '(display (list default-mark (let ((w (- (down 10) (down 0)))) (and (> w 0) (= 0 (modulo w 10)))) (= (%runtime.%stack-depth) (begin (deep-guarded) (%runtime.%stack-depth))) (deep-guarded) unwound (%runtime.%stack-mark)))',
+      '(define (ten-deeper) (let* ((a (down 0)) (b (down 10)) (w (- b a))) (and (> w 0) (= 0 (modulo w 10)))))',
+      '(define (depth-kept) (let* ((before (%runtime.%stack-depth)) (r (deep-guarded)) (after (%runtime.%stack-depth))) (= before after)))',
+      '(display (list default-mark (ten-deeper) (depth-kept) (deep-guarded) unwound (%runtime.%stack-mark)))',
       '(display (%runtime.%stack-depth))',
       '(down 100000)',
       '(abort)',

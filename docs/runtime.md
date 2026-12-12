@@ -541,14 +541,14 @@ before the overflow:
 
 | Recursion | Edge 158, the page's worker | Node 24, a worker |
 | --- | --- | --- |
-| `(+ 1 (down (+ n 1)))` | 1,650 | 13,101 |
-| `(cons n (down (+ n 1)))` | 1,650 | 13,101 |
+| `(+ 1 (down (+ n 1)))` | 1,694 | 13,455 |
+| `(cons n (down (+ n 1)))` | 1,695 | 13,455 |
 | three locals live across the call | 1,229 | 9,761 |
 | a nested list `write` prints, of 1,000, 2,000, 5,000, 10,000, 20,000, 50,000 | 1,000 | 20,000 |
 | a minimal Wasm function (`stackDepth()` in the probe) | 9,054 | 597,437 |
 | the same, on the main thread | 17,919 | 17,855 |
 
-So in the page a non-tail recursion over a list of about 1,600 elements is
+So in the page a non-tail recursion over a list of about 1,700 elements is
 the limit, and fewer when the procedure keeps more live. (Before the depth
 was counted, in the next section, it was about 1,800: 1,844, 1,845 and
 1,334 in Edge's worker, 14,643, 14,643 and 10,592 in Node's.) Edge's worker has
@@ -599,14 +599,16 @@ the same shape.
   sets a mark and answers the old one, and `(%runtime.%stack-depth)` answers
   the depth, for the paces.
 
-  At the engine's own overflow the depth counted was 41,592, 41,592 and
-  44,597 in Edge's worker for the three recursions of "Stack depth", and
-  327,867, 327,867 and 351,749 in Node's: weighing a frame by its locals
+  At the engine's own overflow the depth counted was 42,695, 42,720 and
+  45,830 in Edge's worker for the three recursions of "Stack depth", and
+  336,720, 336,720 and 361,514 in Node's: weighing a frame by its locals
   tracks its size to within 7 percent. The spill's mark is 16,000, under two
   fifths of what Edge's worker holds. Counting costs 4 to 12 percent of a
   compiled program's time (`(fib 25)`, building and summing lists, `sort`),
   about a tenth of the depth today's frames reach, and 12 percent of the
-  runtime's bytes and 19 of the compiler's.
+  runtime's bytes and 19 of the compiler's. (Measured when the count came
+  after the arguments, as first built; the figures above are since it
+  moved before them, with the operands in locals.)
 - **Unwinding.** The site at the mark sets the global `unwinding` flag, saves
   its frame and returns. Every non-tail call site tests the flag when its
   call returns, and saves its frame and returns too. A frame is the
@@ -617,6 +619,19 @@ the same shape.
 - **Nothing only on the operand stack.** A value computed before a call
   site and used after it is in a local, which the frame saves. A constant or
   a local's own value is pushed again by the rewind, and needs none.
+
+  As built: a call's operands before the last one that makes a call (a
+  call, a non-tail `apply`, or the try of `%catch-unwind` or `%protect`)
+  are computed into locals first, unless they are constants or variables
+  nothing assigns; the procedure is in a local already. An intrinsic whose
+  argument makes a call has each such argument in a local first, as some
+  generators compute their arguments out of order or use one twice. What an
+  assignment pushes before its value, a cell or a box, never changes.
+
+  A call counts its frame, and meets the mark, before its own arguments are
+  computed. So a call is a site with its arguments inside it: when it is
+  made again on a resume, nothing of it has run, and its arguments need no
+  locals. In `(cons (car x) (f x))` only `(car x)` goes in a local.
 - **Rewinding.** A resumed procedure restores its locals and sets the site
   it is going back to. Until it gets there, each test is skipped and the
   branch holding the site is taken, and each computation whose value the

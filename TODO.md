@@ -1845,12 +1845,29 @@ call site, which grows code with the square of a procedure's size.
       about 10 percent of the depth today's frames reach (1,844 to 1,650 in
       Edge's worker), and 12 percent of the runtime's bytes and 19 of the
       compiler's.
-- [ ] **No value is only on the operand stack across a call.** Where a node's
+- [x] **No value is only on the operand stack across a call.** Where a node's
       later operand holds a call site, its earlier operands go into locals
       first: a call's arguments, an intrinsic's, `gset`'s cell, and the rest
       `%gen` builds. A constant or a local's value needs no temporary, as the
-      rewind pushes it again: in `(cons n (down (+ n 1)))`, `(+ n 1)` goes in
-      a local and `n` does not. The suites pass unchanged.
+      rewind pushes it again. The suites pass unchanged. **Done:** a call's
+      operands before the last that makes a call (a call, a non-tail
+      `apply`, or the try of `%catch-unwind` or `%protect`) are computed
+      into locals first, unless they are constants or variables nothing
+      assigns; the procedure is in its local already. An intrinsic whose
+      argument makes a call has every such argument in a local first, since
+      some generators compute their arguments out of order or use one twice.
+      A cell or a box pushed before an assignment's value never changes, so
+      `lset`, `gset` and `gdef` needed nothing; `let`, `if` and `seq` leave
+      nothing below. A call now counts its frame, and meets the mark, before
+      its own arguments are computed, so the call made again when it
+      resumes computes them for the first time and its arguments need no
+      locals: in `(cons (car x) (f x))`, `(car x)` goes in a local, and
+      `x` and `(f x)`'s own argument do not. A non-tail `apply`, which the
+      depth step missed, is counted too. The suites pass unchanged, 751 of
+      751 in both evaluators; a compiled program runs as fast as before;
+      the runtime grew 0.4 percent and the compiler 2.9; and Edge's worker
+      goes 1,694 deep, against 1,650. The resumes' pace, every suite run
+      with a low mark, is what will hold it.
 - [ ] **The spill.** A global flag, `%g-unwinding`, and frame types
       appended to `%runtime-types`. The site that reaches the mark sets the
       flag, saves its frame and returns; every non-tail call site tests the
@@ -1858,7 +1875,8 @@ call site, which grows code with the square of a procedure's size.
       is the procedure, the site's number, and the function's locals in an
       array, with `i32` and `exnref` locals boxed; the frames are chained
       innermost first, and the innermost makes its call again when it
-      resumes. Nothing is thrown, so `%protect` and `%catch-unwind` need no
+      resumes, its arguments computed then, as the mark is met before
+      them. Nothing is thrown, so `%protect` and `%catch-unwind` need no
       change: their thunk's call is a site like any other, which returns
       before an `after` thunk or a handler could run.
 - [ ] **The resume.** A procedure called with an argument count of -1 takes a

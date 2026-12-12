@@ -7,3 +7,4 @@
 - [Runtime and compiler share names](runtime-and-compiler-share-names.md) — a runtime name the compiler also defines is overwritten in a session; start-time values call only what's above
 - [Rust kernel builds natively](rust-kernel-builds-natively.md) — the Rust kernel was retired in E9; Rust (with ~/.cargo/bin on PATH) now serves only src-tauri
 - [TODO.md is the dashboard](todo-is-the-dashboard.md) — the owner monitors wdos through TODO.md; keep every box's state true, move deferred work explicitly
+- [Compiler state is re-entrant](compiler-state-reentrant.md) — expansion can re-enter compile-program in the compiled compiler; save/restore per-compile globals

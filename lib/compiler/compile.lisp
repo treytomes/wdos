@@ -1303,8 +1303,14 @@
 
 (define (%gen-call f args fn tail?)
   (let ((t (%new-local fn 'eqref)))
-    (list f (list 'local.set t)
-          (list 'local.get t) '(ref.test 2) '(i32.eqz)
+    (list f (list 'local.set t) (%gen-call-from t args fn tail?))))
+
+(define (%gen-call-from t args fn tail?)
+  ;; A call of the procedure in local t, on the arguments' code. A call not
+  ;; in tail position counts its caller's frame before its arguments are
+  ;; computed, so that at the mark nothing of the call has run yet.
+  (list (if (and tail? (eq? (vector-ref fn 0) 'code)) '() (%count-in))
+        (list 'local.get t) '(ref.test 2) '(i32.eqz)
           '(if) (list 'local.get t) (list 'call %f-not-applicable) '(end)
           (list 'local.get t) '(ref.cast 2)
           (list 'i32.const (length args))
@@ -1312,23 +1318,76 @@
           (list 'local.get t) '(ref.cast 2) '(struct.get 2 0)
           (if (and tail? (eq? (vector-ref fn 0) 'code))
               '(return_call_ref 1)
-              (%counted-call)))))
+              (list '(call_ref 1) (%count-out)))))
+
+;;; Nothing only on the operand stack across a call (TODO.md, E11; docs/
+;;; runtime.md, "Frames on the heap"). A frame on the heap holds a function's
+;;; locals, not what its operand stack held when it called; a resume pushes
+;;; again what it can push again, and skips what it computed. So a value an
+;;; operand computed, which a later operand's call would find on the stack,
+;;; goes into a local first.
+
+(define (%site? x)
+  ;; Whether x, not in tail position, makes a call a spill can unwind
+  ;; through: a call, apply, or a try around one. A lambda's body is its own
+  ;; function's. A call to the runtime from a support function (an unbound
+  ;; variable, an overflow, an interrupt) is not one: it will resume its own
+  ;; spill where it stands.
+  (case (car x)
+    ((%const %unspecified lref gref lambda) #f)
+    ((lset gset gdef) (%site? (caddr x)))
+    ((if seq) (%any-site? (cdr x)))
+    ((call) #t)
+    ((intrinsic) (or (and (memq (cadr x) '(%apply %catch-unwind %protect)) #t) (%any-site? (cddr x))))
+    ((let) (or (%any-site? (caddr x)) (%site? (cadddr x))))
+    (else #t)))
+
+(define (%any-site? xs)
+  (and (pair? xs) (or (%site? (car xs)) (%any-site? (cdr xs)))))
+
+(define (%stable? x)
+  ;; Whether x's value is the same pushed again after a resume, with nothing
+  ;; done twice: a constant, or a variable nothing assigns.
+  (case (car x)
+    ((%const %unspecified) #t)
+    ((lref) (not (%var-assigned? (cadr x))))
+    (else #f)))
+
+(define (%operands xs all? fn)
+  ;; The operands' code, as (stores . codes). Before the last operand that
+  ;; makes a call, or with all? every operand, one that is not stable is
+  ;; computed into a local by the stores, in order, and its code reads it.
+  ;; The rest are pushed where they stand.
+  (let ((last (let loop ((xs xs) (i 0) (found -1))
+                (cond ((null? xs) found)
+                      ((%site? (car xs)) (loop (cdr xs) (+ i 1) i))
+                      (else (loop (cdr xs) (+ i 1) found))))))
+    (let loop ((xs xs) (i 0) (stores '()) (codes '()))
+      (cond ((null? xs) (cons (reverse stores) (reverse codes)))
+            ((and (or all? (< i last)) (>= last 0) (not (%stable? (car xs))))
+             (let* ((code (%gen (car xs) fn #f)) (l (%new-local fn 'eqref)))
+               (loop (cdr xs) (+ i 1) (cons (list code (list 'local.set l)) stores)
+                     (cons (list (list 'local.get l)) codes))))
+            (else (loop (cdr xs) (+ i 1) stores (cons (%gen (car xs) fn #f) codes)))))))
 
 ;; The function being written: its weight's instruction, (i32.const w),
 ;; which every one of its non-tail calls shares and which is filled in once
 ;; its locals are all made (%weigh!).
 (define %weight (list 'i32.const %frame-base))
 
-(define (%counted-call)
-  ;; A non-tail call that counts its caller's frame onto the depth while it
-  ;; runs. Past the mark, %f-deep is called first (docs/runtime.md, "Frames
-  ;; on the heap"). A call a raise leaves never takes its weight off: the
-  ;; catch puts the depth back to what it was when its try began.
+(define (%count-in)
+  ;; A non-tail call counts its caller's frame onto the depth while it runs,
+  ;; from before its arguments are computed. Past the mark, %f-deep is called
+  ;; (docs/runtime.md, "Frames on the heap"). A call a raise leaves never
+  ;; takes its weight off: the catch puts the depth back to what it was when
+  ;; its try began.
   (list (list 'global.get %g-depth) %weight '(i32.add) (list 'global.set %g-depth)
         (list 'global.get %g-depth) (list 'global.get %g-mark) '(i32.gt_u)
-        '(if) (list 'call %f-deep) '(end)
-        '(call_ref 1)
-        (list 'global.get %g-depth) %weight '(i32.sub) (list 'global.set %g-depth)))
+        '(if) (list 'call %f-deep) '(end)))
+
+(define (%count-out)
+  ;; The call returned: its weight off the depth.
+  (list (list 'global.get %g-depth) %weight '(i32.sub) (list 'global.set %g-depth)))
 
 (define (%weigh! weight fn)
   ;; A function's weight, now that its locals are all made.
@@ -1356,10 +1415,16 @@
            (reverse (cons (%gen (car es) fn tail?) out))
            (loop (cdr es) (cons (list (%gen (car es) fn #f) '(drop)) out)))))
     ((call)
-     (%gen-call (%gen (cadr x) fn #f) (map (lambda (a) (%gen a fn #f)) (cddr x)) fn tail?))
+     ;; The procedure first, into its local; then the arguments.
+     (let* ((f (%gen (cadr x) fn #f)) (t (%new-local fn 'eqref)) (args (%operands (cddr x) #f fn)))
+       (list f (list 'local.set t) (car args) (%gen-call-from t (cdr args) fn tail?))))
     ((intrinsic)
-     (let ((entry (assq (cadr x) %intrinsics)))
-       ((caddr entry) (map (lambda (a) (%gen a fn #f)) (cddr x)) fn tail?)))
+     ;; A generator may push an argument's value before it computes the
+     ;; next, compute them out of order, or use one twice: when one makes a
+     ;; call, each that is not stable goes into a local first.
+     (let ((entry (assq (cadr x) %intrinsics))
+           (args (%operands (cddr x) (and (pair? (cddr x)) (pair? (cdddr x))) fn)))
+       (list (car args) ((caddr entry) (cdr args) fn tail?))))
     ((let)
      (list (%map-two (lambda (v init)
                   (let ((l (%new-local fn 'eqref)) (code (%gen init fn #f)))
@@ -1739,8 +1804,9 @@
   (lambda (a fn tail?) (list (%fx (car a)) (list 'call %f-put-byte) %unspecified-code)))
 (%intrinsic '%apply 2
   (lambda (a fn tail?)
-    (list (car a) (cadr a)
-          (list (if (and tail? (eq? (vector-ref fn 0) 'code)) 'return_call 'call) %f-apply))))
+    (if (and tail? (eq? (vector-ref fn 0) 'code))
+        (list (car a) (cadr a) (list 'return_call %f-apply))
+        (list (%count-in) (car a) (cadr a) (list 'call %f-apply) (%count-out)))))
 
 (define (%struct-intrinsics type fields)
   ;; (name index): an accessor %name for each of a struct type's fields.
