@@ -16,7 +16,9 @@
  * `https://example.com` to answer. Windows only, as WebView2 is.
  *
  * The image check saves `/home/tauri-check.img` in the app's own store and
- * deletes it again.
+ * deletes it again. The page is loaded once more with its console attached,
+ * and every content-security violation it reports during the run fails the
+ * last check.
  */
 
 import { spawn } from 'node:child_process';
@@ -83,10 +85,22 @@ try {
   let id = 0;
   /** @type {Map<number, (result: any) => void>} */
   const waiting = new Map();
+  /** What the page's console said about its content security policy. */
+  const violations = /** @type {string[]} */ ([]);
+  const CSP = /content security policy|refused to/i;
   socket.onmessage = (event) => {
     const message = JSON.parse(String(event.data));
-    waiting.get(message.id)?.(message.result);
-    waiting.delete(message.id);
+    if (message.id !== undefined) {
+      waiting.get(message.id)?.(message.result);
+      waiting.delete(message.id);
+      return;
+    }
+    /** @type {string} */
+    let said = '';
+    if (message.method === 'Log.entryAdded') said = message.params.entry.text;
+    if (message.method === 'Runtime.consoleAPICalled') said = message.params.args.map((/** @type {any} */ a) => a.value ?? a.description).join(' ');
+    if (message.method === 'Runtime.exceptionThrown') said = message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text;
+    if (CSP.test(said)) violations.push(said);
   };
   /** @param {string} method @param {object} [params] @returns {Promise<any>} its result */
   const call = (method, params = {}) =>
@@ -97,6 +111,14 @@ try {
     });
   /** @param {string} expression @returns {Promise<any>} its value */
   const evaluate = async (expression) => (await call('Runtime.evaluate', { expression, returnByValue: true }))?.result?.value;
+
+  // Load the page again with the console attached, so a violation of its
+  // content security policy at boot is heard, not only one after it.
+  await call('Log.enable');
+  await call('Runtime.enable');
+  await call('Page.enable');
+  await call('Page.reload', { ignoreCache: true });
+  await sleep(500);
 
   /** The console's text, row by row, trailing blanks dropped; or the page's error. */
   const screen = () =>
@@ -263,6 +285,36 @@ try {
     if (promptOf(back) !== '>') return tail(back);
     const sum = await answer('(+ 40 2)', '42');
     return sum.ok || tail(sum.text);
+  });
+
+  await check('nothing the page did broke its content security policy', async () => {
+    return violations.length === 0 || violations.join('\n');
+  });
+
+  // Last, because it breaks the policy on purpose. Code DevTools evaluates may
+  // `eval` whatever the policy says, so the test is a load the policy governs:
+  // a fetch from another origin, which `connect-src` refuses.
+  await check('the policy is in force: a fetch from another origin is refused', async () => {
+    const result = await call('Runtime.evaluate', {
+      awaitPromise: true,
+      returnByValue: true,
+      expression: `new Promise((resolve) => {
+        document.addEventListener('securitypolicyviolation', (e) => resolve('refused by ' + e.effectiveDirective), { once: true });
+        fetch('https://example.com/').then(() => resolve('fetched'), () => {});
+        setTimeout(() => resolve('no answer'), 5000);
+      })`,
+    });
+    const answer = result?.result?.value;
+    if (answer !== 'refused by connect-src') return `the fetch: ${answer}`;
+    // The console reported it too, so the check before this one, which found
+    // nothing, was listening.
+    const heard = await (async () => {
+      for (const start = Date.now(); Date.now() - start < 3000; await sleep(100)) {
+        if (violations.some((said) => said.includes('example.com'))) return true;
+      }
+      return false;
+    })();
+    return heard || 'the console did not report the refusal, so a silent run proves nothing';
   });
 
   socket.close();

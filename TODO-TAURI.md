@@ -91,9 +91,18 @@ with section 6's file handlers, since they are one feature in each shell.
 
 ## 2. Hardening, before any new native power
 
-- [ ] A content security policy instead of `"csp": null`: only what the page
-      loads, which includes compiling Wasm (`'wasm-unsafe-eval'`) and a module
-      worker.
+- [x] A content security policy instead of `"csp": null`, done 2026-12-12:
+      everything from the app's own origin, compiling Wasm
+      (`'wasm-unsafe-eval'`), the module worker, and Tauri's IPC (`ipc:` and
+      `http://ipc.localhost`); no objects, no `<base>`, no form posts. Tauri
+      sends it as a header and adds hashes for its own scripts and a nonce for
+      `index.html`'s inline style, so nothing needs `'unsafe-inline'`.
+      `tools/tauri-check.mjs` reloads the page with its console attached and
+      fails on any violation, then breaks the policy on purpose (a fetch from
+      another origin) to show it is in force and that the console is heard.
+      The probe, the demos and the manual load with no violation either.
+      macOS and Linux reach the IPC through `ipc:`, which is allowed but
+      untried.
 - [ ] Each custom command behind a permission of its own: list the commands in
       `build.rs`'s app manifest, and grant the main window only what it uses in
       `capabilities/default.json`. Today `core:default` is the only permission,
