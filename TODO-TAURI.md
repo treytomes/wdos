@@ -106,12 +106,20 @@ with section 6's file handlers, since they are one feature in each shell.
       The probe, the demos and the manual load with no violation either.
       macOS and Linux reach the IPC through `ipc:`, which is allowed but
       untried.
-- [ ] Each custom command behind a permission of its own: list the commands in
-      `build.rs`'s app manifest, and grant the main window only what it uses in
-      `capabilities/default.json`. Today `core:default` is the only permission,
-      and every command can be called.
+- [x] Each custom command behind a permission of its own, done 2026-12-12.
+      `build.rs` declares all twelve in its app manifest, so each needs
+      `allow-<command>`, and `capabilities/default.json` grants the main
+      window the seven the page calls: the six `fs_*` calls behind
+      `/mnt/host` and `http_request`. `host_info`, `fs_get_root`,
+      `fs_set_root`, `fs_read_text` and `fs_write_text` are registered and
+      granted to no window, so a script in the page that reaches
+      `__TAURI__` is refused them ("fs_set_root not allowed"), where before
+      it could move `/mnt/host` anywhere on the disk. `tools/tauri-check.mjs`
+      checks the refusal; each granted call was tried in the window.
 - [ ] **To decide:** whether the page may call `fs_set_root` at all, or the
-      root changes only through a native dialog (section 3).
+      root changes only through a native dialog (section 3). Until then no
+      window is granted it, so the root is `WDOS_FS_ROOT` or the folder the
+      app started in, and nothing in the page changes it.
 - [ ] **To decide:** whether `http_request` reaches any URL, as it does now, or
       only hosts a person has allowed.
 
