@@ -64,7 +64,8 @@
          (func (params eqref) (results i32))                          ; 34 identity
          (struct (ref 2) i32 (ref 0) (mut eqref))                     ; 35 frame: procedure site locals caller
          (struct exnref)                                              ; 36 an exception a frame saved
-         (func (params) (results eqref)))))                           ; 37 resume
+         (func (params i32) (results eqref))                          ; 37 resume: the depth to put back
+         (func (params eqref i32) (results eqref)))))                 ; 38 rewound: a value, or an exception thrown
 
 ;; The fixed globals, in index order.
 (define %g-false 0)
@@ -114,7 +115,8 @@
 (define %f-poll 10)
 (define %f-resume 11)
 (define %f-append 12)
-(define %first-lambda-function 13)
+(define %f-rewound 13)
+(define %first-lambda-function 14)
 
 ;; The exception tags, each carrying one eqref: 0 a raise no handler took, on
 ;; its way to the top level; 1 an unwinding to a guard or a restart-case, as
@@ -294,6 +296,11 @@
 (define (%fixnum? n)
   (and (exact-integer? n) (<= -1073741824 n 1073741823)))
 
+;; A module's run has no parameters, and its first local, made before any
+;; other, is an i32 the prologue's calls to the runtime keep the depth in
+;; (%call-runtime). They run one after another, so they share it.
+(define %run-depth-local 0)
+
 (define (%string-expr s . literal)
   ;; A string's characters are bytes (type 7) when every code fits in one,
   ;; and wide (type 8) otherwise. A literal is type 28, which the runtime
@@ -309,7 +316,8 @@
       (let ((g (%add-global 'eqref #f
                             (if (eq? %mode 'line)
                                 ;; The runtime's symbol of that name.
-                                (%call-runtime 'string->symbol (list (%string-expr (symbol->string s) #t)))
+                                (%call-runtime 'string->symbol (list (%string-expr (symbol->string s) #t))
+                                               %run-depth-local)
                                 (list (%string-expr (symbol->string s) #t) '(struct.new 10))))))
         (set! %symbol-globals (cons (cons s g) %symbol-globals))
         g)))
@@ -331,7 +339,8 @@
   (if (eq? s (%private-name '%session-cell))
       (%add-global '(ref 6) #f (list '(i32.const 0) '(table.get 0) '(ref.cast 6)))
       (%add-global '(ref 6) #f
-                   (list (%call-runtime '%session-cell (list (%string-expr (symbol->string s) #t)))
+                   (list (%call-runtime '%session-cell (list (%string-expr (symbol->string s) #t))
+                                        %run-depth-local)
                          '(ref.cast 6)))))
 
 (define (%module-cell s)
@@ -1241,6 +1250,11 @@
 
 ;;; -------------------------------------------------------------- generation
 
+;; The type of a local whose value is never needed after a call site, or is
+;; computed again when a resume rewinds past it: an eqref a frame does not
+;; save (%saved-locals saves the locals typed eqref and exnref).
+(define %scratch '(ref null eq))
+
 ;; A function being generated: #(kind next-local locals env-local lambda)
 ;; kind is code (a procedure, of type 1) or run (the module's entry).
 (define (%new-local fn type)
@@ -1278,7 +1292,7 @@
   ;; The cell's value. An unbound one goes to the runtime, which raises the
   ;; error with use-value and store-value on offer and answers what a restart
   ;; supplies.
-  (let ((cell (%cell-global s)) (t (%new-local fn 'eqref)))
+  (let ((cell (%cell-global s)) (t (%new-local fn %scratch)))
     (list (list 'global.get cell) '(struct.get 6 0) (list 'local.tee t)
           (list 'global.get %g-unbound) '(ref.eq)
           '(if eqref) (list 'global.get cell) (list 'call %f-unbound)
@@ -1307,7 +1321,9 @@
                        out)))))
 
 (define (%gen-call f args fn tail?)
-  (let ((t (%new-local fn 'eqref)))
+  ;; f's code is a variable's, or an intrinsic's operand that makes no call:
+  ;; a resume computes it again.
+  (let ((t (%new-local fn %scratch)))
     (list f (list 'local.set t) (%gen-call-from t args fn tail?))))
 
 (define (%gen-call-from t args fn tail?)
@@ -1370,8 +1386,10 @@
     (let loop ((xs xs) (i 0) (stores '()) (codes '()))
       (cond ((null? xs) (cons (reverse stores) (reverse codes)))
             ((and (or all? (< i last)) (>= last 0) (not (%stable? (car xs))))
-             (let* ((code (%gen (car xs) fn #f)) (l (%new-local fn 'eqref)))
-               (loop (cdr xs) (+ i 1) (cons (list code (list 'local.set l)) stores)
+             (let* ((code (%gen (car xs) fn #f)) (l (%new-local fn 'eqref))
+                    (store (list code (list 'local.set l))))
+               (loop (cdr xs) (+ i 1)
+                     (cons (if (%rewinds? fn) (%unless-past store %site-count fn) store) stores)
                      (cons (list (list 'local.get l)) codes))))
             (else (loop (cdr xs) (+ i 1) stores (cons (%gen (car xs) fn #f) codes)))))))
 
@@ -1380,10 +1398,27 @@
 ;; its locals are all made (%weigh!).
 (define %weight (list 'i32.const %frame-base))
 
-;; The procedure being written: how many call sites it has so far, and the
-;; i32 local a spill puts the site's number in, made at its first site.
+;; The procedure being written: how many call sites it has so far; the i32
+;; local a spill puts the site's number in, and a resume the site it goes
+;; back to (0 when it is not rewinding); and the local a resume's value or
+;; exception is kept in until the site takes it.
 (define %site-count 0)
 (define %site-local #f)
+(define %resume-value #f)
+
+(define (%rewinds? fn)
+  ;; Whether fn is a procedure, whose frame a resume rewinds.
+  (eq? (vector-ref fn 0) 'code))
+
+(define (%rewind-local fn)
+  (if (not %site-local) (set! %site-local (%new-local fn 'i32)))
+  %site-local)
+
+(define (%unless-past code last fn)
+  ;; code, which leaves nothing, skipped while a resume rewinds to a site
+  ;; after the site numbered last: what it did, its frame holds.
+  (list (list 'local.get (%rewind-local fn)) (list 'i32.const last) '(i32.le_u)
+        '(if) code '(end)))
 
 (define (%site-code fn)
   ;; A non-tail call's code before and after it, as (before . after)
@@ -1393,48 +1428,72 @@
   ;; puts the depth back to what it was when its try began.
   ;;
   ;; In a procedure the call is a site, numbered in the order the sites are
-  ;; written. Past the mark the site sets the unwinding flag and saves its
-  ;; frame instead of calling; when the call returns unwinding, it saves its
-  ;; frame too. Either way (%spill-at k) branches to the procedure's save
-  ;; (%save-code), which returns. In a module's run, which is not a
-  ;; procedure and has no frame to save, a call that returns unwinding has
-  ;; its value from %f-resume, which runs the frames saved.
+  ;; written, which is post order: a call's own number follows its
+  ;; arguments'. Past the mark the site saves its frame instead of
+  ;; calling, and the save sets the unwinding flag; when the call returns
+  ;; unwinding, it saves its frame too. Either way (%spill-at k) branches to the procedure's save
+  ;; (%save-code), which returns. A resumed procedure (its argument count
+  ;; is negative) never spills, rewinding or not, so a resume always gets
+  ;; further: its callees spill instead.
+  ;;
+  ;; The site is a block. A resume rewinding to it stops rewinding there:
+  ;; with a value (mode -1) the value is the block's, with an exception (-2)
+  ;; it is thrown there, inside the try_tables the call was in, and to make
+  ;; the call (-3) the site goes on as a call does.
+  ;;
+  ;; In a module's run, which is not a procedure and has no frame to save,
+  ;; a call that returns unwinding has its value from %f-resume, which runs
+  ;; the frames saved and puts back the depth the call had.
   (let ((add (list (list 'global.get %g-depth) %weight '(i32.add) (list 'global.set %g-depth)))
         (sub (list (list 'global.get %g-depth) %weight '(i32.sub) (list 'global.set %g-depth))))
-    (if (eq? (vector-ref fn 0) 'code)
-        (begin
-          (set! %site-count (+ %site-count 1))
-          (if (not %site-local) (set! %site-local (%new-local fn 'i32)))
-          (let ((k %site-count))
-            (cons (list add (list 'global.get %g-depth) (list 'global.get %g-mark) '(i32.gt_u)
-                        '(if) '(i32.const 1) (list 'global.set %g-unwinding) (list '%spill-at k) '(end))
-                  (list (list 'global.get %g-unwinding) '(if) (list '%spill-at k) '(end) sub))))
-        (cons add (list (%resume-if-unwinding) sub)))))
+    (if (%rewinds? fn)
+        (let* ((r (%rewind-local fn))
+               (v (or %resume-value
+                      (begin (set! %resume-value (%new-local fn '(ref null eq))) %resume-value)))
+               (k (begin (set! %site-count (+ %site-count 1)) %site-count)))
+          (cons (list '(block eqref)
+                      (list 'local.get r) (list 'i32.const k) '(i32.eq)
+                      '(if) '(i32.const 0) (list 'local.set r)
+                      (list 'local.get v) '(local.get 1) (list 'call %f-rewound) '(br_on_non_null 1)
+                      '(end)
+                      add (list 'global.get %g-depth) (list 'global.get %g-mark) '(i32.gt_u)
+                      '(if)
+                      '(local.get 1) '(i32.const 0) '(i32.ge_s)
+                      '(if) (list '%spill-at k) '(end)
+                      '(end))
+                (list (list 'global.get %g-unwinding) '(if) (list '%spill-at k) '(end) sub '(end))))
+        (let ((d (%new-local fn 'i32)))
+          (cons (list add (list 'global.get %g-depth) (list 'local.set d))
+                (list (%resume-if-unwinding d) sub))))))
 
-(define (%resume-if-unwinding)
+(define (%resume-if-unwinding d)
   ;; After a call that leaves an eqref, where Lisp is entered and no frame
-  ;; can be saved: when it returned unwinding, the value is the frames'.
-  (list (list 'global.get %g-unwinding) '(if 25) '(drop) (list 'call %f-resume) '(end)))
+  ;; can be saved: when it returned unwinding, the value is the frames',
+  ;; and the depth is put back to the one in local d.
+  (list (list 'global.get %g-unwinding) '(if 25) '(drop) (list 'local.get d) (list 'call %f-resume) '(end)))
 
 (define (%saved-locals fn)
-  ;; (index . type) of each local a frame saves: the first four arguments,
-  ;; which are the parameters' locals, and every eqref or exnref local after
-  ;; the rest vector. An i32 local is not live across a call but for a try's
-  ;; depth, which a resume starts at 0, and the closure's environment is
-  ;; read again from the procedure.
+  ;; (index . type) of each local a frame saves: the arguments' locals that
+  ;; are fixed parameters' (a rest list is made into a local of its own),
+  ;; and every eqref or exnref local after the rest vector. An i32 local is
+  ;; not live across a call but for a try's depth, which a resume starts at
+  ;; 0; the closure's environment is read again from the procedure; and a
+  ;; scratch local is never needed after a site.
   (let loop ((entries (reverse (vector-ref fn 2))) (i 7)
-             (out (list (cons 5 'eqref) (cons 4 'eqref) (cons 3 'eqref) (cons 2 'eqref))))
+             (out (let params ((k (min 4 (length (%lambda-fixed (vector-ref fn 4))))) (out '()))
+                    (if (= k 0) out (params (- k 1) (cons (cons (+ 1 k) 'eqref) out))))))
     (if (null? entries)
         (reverse out)
         (let ((type (cadr (car entries))))
           (loop (cdr entries) (+ i 1)
                 (if (memq type '(eqref exnref)) (cons (cons i type) out) out))))))
 
-(define (%save-code fn s)
+(define (%save-code saved s)
   ;; The procedure's frame onto the chain, its site in local s; then a
   ;; return, the value unused.
-  (let ((saved (%saved-locals fn)))
-    (list '(local.get 0) (list 'local.get s)
+  (let ()
+    (list '(i32.const 1) (list 'global.set %g-unwinding)
+          '(local.get 0) (list 'local.get s)
           (map (lambda (e)
                  (if (eq? (cdr e) 'exnref)
                      (list (list 'local.get (car e)) '(struct.new 36))
@@ -1444,6 +1503,22 @@
           '(ref.null eq) '(struct.new 35)
           (list 'call %f-append)
           '(ref.null eq))))
+
+(define (%restore-code saved r v a)
+  ;; A resume's entry: the frame is argument 0 and the value or exception
+  ;; argument 1. The value into local v, the site into r, and the frame's
+  ;; locals back where they were, through local a.
+  (list '(local.get 3) (list 'local.set v)
+        '(local.get 2) '(ref.cast 35) '(struct.get 35 1) (list 'local.set r)
+        '(local.get 2) '(ref.cast 35) '(struct.get 35 2) (list 'local.set a)
+        (let loop ((es saved) (j 0) (out '()))
+          (if (null? es)
+              (reverse out)
+              (loop (cdr es) (+ j 1)
+                    (cons (list (list 'local.get a) (list 'i32.const j) '(array.get 0)
+                                (if (eq? (cdr (car es)) 'exnref) '((ref.cast 36) (struct.get 36 0)) '())
+                                (list 'local.set (car (car es))))
+                          out))))))
 
 (define (%resolve-spills instrs s)
   ;; Each (%spill-at k) of a procedure's flat code, as k into local s and a
@@ -1479,17 +1554,44 @@
     ((gdef) (%gen-gdef (cadr x) (%gen (caddr x) fn #f)))
     ((if)
      ;; The binary if's first arm runs on a non-zero condition: here, on #f.
-     (list (%gen (cadr x) fn #f) (list 'global.get %g-false) '(ref.eq)
-           '(if eqref) (%gen (cadddr x) fn tail?) '(else) (%gen (caddr x) fn tail?) '(end)))
+     ;; While a resume rewinds to a site in an arm, the test is not computed
+     ;; again: the site's number says which arm.
+     (let* ((test (%gen (cadr x) fn #f))
+            (test-last %site-count)
+            (alternative (%gen (cadddr x) fn tail?))
+            (alternative-last %site-count)
+            (consequent (%gen (caddr x) fn tail?))
+            (condition (if (and (%rewinds? fn) (> %site-count test-last))
+                           (list (list 'local.get (%rewind-local fn)) (list 'i32.const test-last) '(i32.gt_u)
+                                 '(if i32)
+                                 (list 'local.get (%rewind-local fn)) (list 'i32.const alternative-last) '(i32.le_u)
+                                 '(else) test (list 'global.get %g-false) '(ref.eq)
+                                 '(end))
+                           (list test (list 'global.get %g-false) '(ref.eq)))))
+       (list condition '(if eqref) alternative '(else) consequent '(end))))
     ((seq)
      (let loop ((es (cdr x)) (out '()))
        (if (null? (cdr es))
            (reverse (cons (%gen (car es) fn tail?) out))
-           (loop (cdr es) (cons (list (%gen (car es) fn #f) '(drop)) out)))))
+           (let ((code (list (%gen (car es) fn #f) '(drop))))
+             (loop (cdr es)
+                   (cons (if (and (%rewinds? fn) (%any-site? (cdr es)))
+                             (%unless-past code %site-count fn)
+                             code)
+                         out))))))
     ((call)
-     ;; The procedure first, into its local; then the arguments.
-     (let* ((f (%gen (cadr x) fn #f)) (t (%new-local fn 'eqref)) (args (%operands (cddr x) #f fn)))
-       (list f (list 'local.set t) (car args) (%gen-call-from t (cdr args) fn tail?))))
+     ;; The procedure first, into its local; then the arguments. A variable's
+     ;; value is read again on a resume; anything else is not computed again.
+     (let* ((again? (memq (car (cadr x)) '(%const %unspecified lref gref)))
+            (f (%gen (cadr x) fn #f))
+            (f-last %site-count)
+            (t (%new-local fn (if again? %scratch 'eqref)))
+            (args (%operands (cddr x) #f fn))
+            (set-f (list f (list 'local.set t))))
+       (list (if (and (%rewinds? fn) (not again?) (or (not tail?) (%any-site? (cddr x))))
+                 (%unless-past set-f f-last fn)
+                 set-f)
+             (car args) (%gen-call-from t (cdr args) fn tail?))))
     ((intrinsic)
      ;; A generator may push an argument's value before it computes the
      ;; next, compute them out of order, or use one twice: when one makes a
@@ -1498,12 +1600,23 @@
            (args (%operands (cddr x) (and (pair? (cddr x)) (pair? (cdddr x))) fn)))
        (list (car args) ((caddr entry) (cdr args) fn tail?))))
     ((let)
-     (list (%map-two (lambda (v init)
-                  (let ((l (%new-local fn 'eqref)) (code (%gen init fn #f)))
-                    (%var-local! v l)
-                    (list code (if (%var-boxed? v) '(struct.new 5) '()) (list 'local.set l))))
-                (cadr x) (caddr x))
-           (%gen (cadddr x) fn tail?)))
+     ;; Each init into its variable's local, in order. One before a call site
+     ;; is not computed again on a resume, unless it is stable.
+     (let loop ((vs (cadr x)) (inits (caddr x)) (out '()))
+       (if (null? vs)
+           (list (reverse out) (%gen (cadddr x) fn tail?))
+           (let* ((v (car vs)) (init (car inits))
+                  (l (%new-local fn 'eqref))
+                  (code (%gen init fn #f))
+                  (store (begin (%var-local! v l)
+                                (list code (if (%var-boxed? v) '(struct.new 5) '()) (list 'local.set l)))))
+             (loop (cdr vs) (cdr inits)
+                   (cons (if (and (%rewinds? fn)
+                                  (or (%any-site? (cdr inits)) (%site? (cadddr x)))
+                                  (not (and (%stable? init) (not (%var-boxed? v)))))
+                             (%unless-past store %site-count fn)
+                             store)
+                         out))))))
     ((lambda) (%gen-lambda (cadr x) fn))
     (else (error "compile: cannot generate:" x))))
 
@@ -1567,32 +1680,49 @@
         (vector-set! fn 3 (%new-local fn '(ref null 0))))
     (let* ((poll (list (list 'global.get %g-fuel) '(i32.const 1) '(i32.sub) (list 'global.set %g-fuel)
                        (list 'global.get %g-fuel) '(i32.eqz) '(if) (list 'call %f-poll) '(end)))
-           (check (list '(local.get 1) (list 'i32.const (length fixed)) (if rest '(i32.lt_s) '(i32.ne))
-                        '(if) '(local.get 0) '(local.get 1) (list 'call %f-arity) '(end)))
+           (arity (list '(local.get 0) '(local.get 1) (list 'call %f-arity)))
            (env (if (vector-ref fn 3)
                     (list '(local.get 0) '(ref.cast 3) '(struct.get 3 5) (list 'local.set (vector-ref fn 3)))
                     '()))
            (outer %weight)
            (outer-sites %site-count)
            (outer-site-local %site-local)
+           (outer-value %resume-value)
            (weight (begin (set! %weight (list 'i32.const %frame-base))
                           (set! %site-count 0)
                           (set! %site-local #f)
+                          (set! %resume-value #f)
                           %weight))
            (params (%gen-params fixed rest fn))
            (body (%gen (%lambda-body L) fn #t))
            (s %site-local)
-           ;; With call sites, the body is in a block that a spill branches
-           ;; out of, to the frame's save.
-           (code (if s
+           (sites? (> %site-count 0))
+           ;; With call sites, a negative argument count is a resume
+           ;; (docs/runtime.md, "Frames on the heap"), which the arity check
+           ;; finds: it puts the frame's locals back and skips binding the
+           ;; parameters. The body is in a block that a spill branches out
+           ;; of, to the frame's save.
+           (a (and sites? (%new-local fn '(ref null 0))))
+           (saved (and sites? (%saved-locals fn)))
+           (check (list '(local.get 1) (list 'i32.const (length fixed)) (if rest '(i32.lt_s) '(i32.ne))
+                        '(if)
+                        (if sites?
+                            (list '(local.get 1) '(i32.const 0) '(i32.lt_s)
+                                  '(if) (%restore-code saved s %resume-value a) '(else) arity '(end))
+                            arity)
+                        '(end)))
+           (code (if sites?
                      (%resolve-spills
-                      (%flatten (list poll check env params '(block) body '(return) '(end) (%save-code fn s)))
+                      (%flatten (list poll check env
+                                      (if (null? params) '() (list (list 'local.get s) '(i32.eqz) '(if) params '(end)))
+                                      '(block) body '(return) '(end) (%save-code saved s)))
                       s)
                      (list poll check env params body))))
       (%weigh! weight fn)
       (set! %weight outer)
       (set! %site-count outer-sites)
       (set! %site-local outer-site-local)
+      (set! %resume-value outer-value)
       (%add-function index 1 (reverse (vector-ref fn 2)) code)
       (set! %declared (cons index %declared))
       (cons index ordinal))))
@@ -1958,20 +2088,32 @@
   ;; unwinding to this target arrives, the handler called with its value,
   ;; outside the try. An unwinding to another target goes on outward.
   (lambda (a fn tail?)
-    (let ((target (%new-local fn 'eqref)) (handler (%new-local fn 'eqref)) (p (%new-local fn 'eqref))
-          (depth (%new-local fn 'i32)))
-      (list (car a) (list 'local.set target) (caddr a) (list 'local.set handler)
+    ;; A resume rewinding to the handler's call goes past the try, as the
+    ;; unwinding it caught did, with that unwinding from its frame.
+    (let* ((target (%new-local fn 'eqref)) (handler (%new-local fn 'eqref)) (p (%new-local fn 'eqref))
+           (depth (%new-local fn 'i32))
+           (rewinds (%rewinds? fn))
+           (first %site-count)
+           (call (%gen-call (cadr a) '() fn #f))
+           (call-last %site-count)
+           (handle (%gen-call (list (list 'local.get handler))
+                              (list (list (list 'local.get p) '(ref.cast 4) '(struct.get 4 1))) fn #f))
+           (setup (list (car a) (list 'local.set target) (caddr a) (list 'local.set handler))))
+      (list (if rewinds (%unless-past setup first fn) setup)
             (list 'global.get %g-depth) (list 'local.set depth)
             '(block eqref) '(block eqref)
+            (if rewinds
+                (list (list 'local.get (%rewind-local fn)) (list 'i32.const call-last) '(i32.gt_u)
+                      '(if) (list 'local.get p) '(br 1) '(end))
+                '())
             (list 'try_table 'eqref (list 'catch %tag-unwind 0))
-            (%gen-call (cadr a) '() fn #f)
+            call
             '(end) '(br 1)
             '(end)
             (list 'local.get depth) (list 'global.set %g-depth)
             (list 'local.tee p) '(ref.cast 4) '(struct.get 4 0) (list 'local.get target) '(ref.eq)
             '(if eqref)
-            (%gen-call (list (list 'local.get handler))
-                       (list (list (list 'local.get p) '(ref.cast 4) '(struct.get 4 1))) fn #f)
+            handle
             '(else) (list 'local.get p) (list 'throw %tag-unwind)
             '(end)
             '(end)))))
@@ -1981,30 +2123,55 @@
   ;; thunk is left: when it returns, and when an exception leaves it, which
   ;; then goes on.
   (lambda (a fn tail?)
-    (let ((after (%new-local fn 'eqref)) (v (%new-local fn 'eqref)) (x (%new-local fn 'exnref))
-          (depth (%new-local fn 'i32)))
-      (list (cadr a) (list 'local.set after)
+    ;; A resume rewinding to an after call goes past the try: with the
+    ;; thunk's value, or with the exception, as its frame holds them.
+    (let* ((after (%new-local fn 'eqref)) (v (%new-local fn 'eqref)) (x (%new-local fn 'exnref))
+           (depth (%new-local fn 'i32))
+           (rewinds (%rewinds? fn))
+           (first %site-count)
+           (call (%gen-call (car a) '() fn #f))
+           (call-last %site-count)
+           (returned (%gen-call (list (list 'local.get after)) '() fn #f))
+           (returned-last %site-count)
+           (raised (%gen-call (list (list 'local.get after)) '() fn #f))
+           (setup (list (cadr a) (list 'local.set after))))
+      (list (if rewinds (%unless-past setup first fn) setup)
             (list 'global.get %g-depth) (list 'local.set depth)
             '(block eqref) '(block exnref)
-            '(try_table eqref (catch_all_ref 0))
-            (%gen-call (car a) '() fn #f)
-            '(end)
-            (list 'local.set v) (%gen-call (list (list 'local.get after)) '() fn #f) '(drop)
+            (if rewinds
+                (let ((r (%rewind-local fn)))
+                  (list '(block eqref)
+                        (list 'local.get r) (list 'i32.const call-last) '(i32.gt_u)
+                        '(if)
+                        (list 'local.get r) (list 'i32.const returned-last) '(i32.gt_u)
+                        '(if) (list 'local.get x) '(br 3) '(end)
+                        (list 'local.get v) '(br 1)
+                        '(end)
+                        '(try_table eqref (catch_all_ref 1))
+                        call
+                        '(end)
+                        '(end)))
+                (list '(try_table eqref (catch_all_ref 0))
+                      call
+                      '(end)))
+            (list 'local.set v) returned '(drop)
             (list 'local.get v) '(br 1)
             '(end)
             (list 'local.set x) (list 'local.get depth) (list 'global.set %g-depth)
-            (%gen-call (list (list 'local.get after)) '() fn #f) '(drop)
+            raised '(drop)
             (list 'local.get x) '(throw_ref)
             '(end)))))
 
 ;;; ------------------------------------------------------- support functions
 
-(define (%call-runtime name args)
+(define (%call-runtime name args d)
   ;; A support function's call to a runtime procedure, through its cell, with
   ;; up to four arguments' code. There is no bound check: the runtime defines
-  ;; every name the support functions call.
+  ;; every name the support functions call. The i32 local d keeps the depth
+  ;; for a spill's frames to be run at.
   (let ((cell (%cell-global (%private-name name))) (n (length args)))
-    (list (list 'global.get cell) '(struct.get 6 0) '(ref.cast 2)
+    (list (list 'global.get %g-depth) (list 'local.set d)
+          (list 'global.get cell) '(struct.get 6 0) '(ref.cast 2)
           (list 'i32.const n)
           args
           (let pad ((k n)) (if (< k 4) (cons '(ref.null eq) (pad (+ k 1))) '()))
@@ -2012,7 +2179,7 @@
           (list 'global.get cell) '(struct.get 6 0) '(ref.cast 2) '(struct.get 2 0)
           '(call_ref 1)
           ;; Where Lisp is entered from a support function, a spill stops.
-          (%resume-if-unwinding))))
+          (%resume-if-unwinding d))))
 
 (define (%nth-argument k)
   ;; In the rest-list helper: argument k (local 8) of a0..a3 and the vector.
@@ -2076,12 +2243,12 @@
           '(local.get 0) '(ref.cast 2) '(struct.get 2 0) '(return_call_ref 1)))
   ;; These four raise cog-lisp's errors, through the runtime's procedures. Only
   ;; the unbound variable's returns: with what a restart supplied.
-  (%add-function %f-not-applicable 16 '()
-    (list (%call-runtime '%not-applicable '(((local.get 0)))) '(drop)))
-  (%add-function %f-unbound 25 '()
-    (%call-runtime '%unbound-variable '(((local.get 0)))))
-  (%add-function %f-arity 26 '()
-    (list (%call-runtime '%arity-error '(((local.get 0)) ((local.get 1) (ref.i31)))) '(drop)))
+  (%add-function %f-not-applicable 16 '((1 i32))
+    (list (%call-runtime '%not-applicable '(((local.get 0))) 1) '(drop)))
+  (%add-function %f-unbound 25 '((1 i32))
+    (%call-runtime '%unbound-variable '(((local.get 0))) 1))
+  (%add-function %f-arity 26 '((1 i32))
+    (list (%call-runtime '%arity-error '(((local.get 0)) ((local.get 1) (ref.i31))) 2) '(drop)))
   ;; One byte into the staging area, flushed to the console when it fills.
   (%add-function %f-put-byte 21 '()
     (list (list 'global.get %g-out) '(local.get 0) '(i32.store8 0 0)
@@ -2093,32 +2260,78 @@
     (list '(i32.const 1) '(i32.const 0) (list 'global.get %g-out) '(i32.const 0) '(i32.const 0)
           (list 'call %f-syscall) '(drop)
           '(i32.const 0) (list 'global.set %g-out)))
-  (%add-function %f-overflow 15 '()
-    (list (%call-runtime '%overflow '()) '(drop)))
+  (%add-function %f-overflow 15 '((1 i32))
+    (list (%call-runtime '%overflow '() 0) '(drop)))
   ;; A frame saved onto the chain's outer end.
   (%add-function %f-append 16 '()
     (list (list 'global.get %g-tail) '(ref.is_null)
           '(if) '(local.get 0) (list 'global.set %g-head)
           '(else) (list 'global.get %g-tail) '(ref.cast 35) '(local.get 0) '(struct.set 35 3) '(end)
           '(local.get 0) (list 'global.set %g-tail)))
-  ;; Where Lisp is entered, a call returned unwinding: the frames saved,
-  ;; taken off the chain. Until frames resume (TODO.md, E11), the runtime
-  ;; keeps them for the paces and raises stack overflow, from a depth of 0:
-  ;; the unwinding took no weight off, and the raise's catch puts it back.
-  (%add-function %f-resume 37 '((1 eqref))
+  ;; A resumed site's value (mode -1), its exception thrown (-2), or null to
+  ;; make its call (-3). No Lisp value is null.
+  (%add-function %f-rewound 38 '()
+    (list '(local.get 1) '(i32.const -2) '(i32.eq)
+          '(if) '(local.get 0) '(ref.cast 36) '(struct.get 36 0) '(throw_ref) '(end)
+          '(local.get 1) '(i32.const -3) '(i32.eq)
+          '(if) '(ref.null eq) '(return) '(end)
+          '(local.get 0)))
+  ;; The trampoline (docs/runtime.md, "Frames on the heap"). Where Lisp is
+  ;; entered, a call returned unwinding: the frames saved are taken off the
+  ;; chain, into local 1, and run on the emptied stack, each from a depth of
+  ;; 0. The innermost makes its call again (-3); each value goes to the next
+  ;; frame out (-1), and an exception out of a frame goes to it as its
+  ;; exception (-2). A frame that spills again puts its frames in front of
+  ;; the rest. The last frame's value is the call's, or its exception goes
+  ;; on, with the depth put back to argument 0.
+  ;; Locals: 1 the frame, 2 the next, 3 the value or boxed exception, 4 the mode.
+  (%add-function %f-resume 37 '((3 eqref) (1 i32))
     (list '(i32.const 0) (list 'global.set %g-unwinding)
-          '(i32.const 0) (list 'global.set %g-depth)
-          (list 'global.get %g-head) '(local.set 0)
+          (list 'global.get %g-head) '(local.set 1)
           '(ref.null eq) (list 'global.set %g-head) '(ref.null eq) (list 'global.set %g-tail)
-          (%call-runtime '%spilled '(((local.get 0))))))
+          '(i32.const -3) '(local.set 4)
+          '(loop)
+          '(local.get 1) '(ref.cast 35) '(struct.get 35 3) '(local.set 2)
+          '(i32.const 0) (list 'global.set %g-depth)
+          '(block)
+          '(block exnref)
+          '(try_table eqref (catch_all_ref 0))
+          '(local.get 1) '(ref.cast 35) '(struct.get 35 0)
+          '(local.get 4) '(local.get 1) '(local.get 3) '(ref.null eq) '(ref.null eq) '(ref.null 0)
+          '(local.get 1) '(ref.cast 35) '(struct.get 35 0) '(struct.get 2 0)
+          '(call_ref 1)
+          '(end)
+          '(local.set 3)
+          (list 'global.get %g-unwinding)
+          '(if)
+          '(i32.const 0) (list 'global.set %g-unwinding)
+          (list 'global.get %g-tail) '(ref.cast 35) '(local.get 2) '(struct.set 35 3)
+          (list 'global.get %g-head) '(local.set 1)
+          '(ref.null eq) (list 'global.set %g-head) '(ref.null eq) (list 'global.set %g-tail)
+          '(i32.const -3) '(local.set 4)
+          '(br 3)
+          '(end)
+          '(i32.const -1) '(local.set 4)
+          '(br 1)
+          '(end)
+          '(struct.new 36) '(local.set 3)
+          '(i32.const -2) '(local.set 4)
+          '(end)
+          '(local.get 2) '(ref.is_null) '(i32.eqz)
+          '(if) '(local.get 2) '(local.set 1) '(br 1) '(end)
+          '(end)
+          '(local.get 0) (list 'global.set %g-depth)
+          '(local.get 4) '(i32.const -2) '(i32.eq)
+          '(if) '(local.get 3) '(ref.cast 36) '(struct.get 36 0) '(throw_ref) '(end)
+          '(local.get 3)))
   ;; A procedure's entry found its fuel spent: fill it again, and ask the host
   ;; whether the machine was interrupted (24, interrupted). When it was, the
   ;; runtime's %interrupt runs here, where the computation stands.
-  (%add-function %f-poll 15 '()
+  (%add-function %f-poll 15 '((1 i32))
     (list (list 'i32.const %fuel) (list 'global.set %g-fuel)
           '(i32.const 24) '(i32.const 0) '(i32.const 0) '(i32.const 0) '(i32.const 0)
           (list 'call %f-syscall)
-          '(if) (%call-runtime '%interrupt '()) '(drop) '(end))))
+          '(if) (%call-runtime '%interrupt '() 0) '(drop) '(end))))
 
 ;;; ----------------------------------------------------------------- program
 
@@ -2171,6 +2384,7 @@
   (%reset!)
   (let* ((top (%make-lambda 'top #f))
          (fn (vector 'run 0 '() #f top))
+         (run-depth (%new-local fn 'i32))   ; %run-depth-local
          (outer %weight)
          ;; Every form is expanded before any is resolved, so the program's
          ;; start knows which runtime names the program refers to.
@@ -2219,8 +2433,8 @@
          (reset (and repl (%alloc-function))))
     (%weigh! weight fn)
     (%emit-support!)
-    (if repl (%add-function repl 30 '((1 eqref)) (%repl-entry-code '%repl-line)))
-    (if reset (%add-function reset 30 '((1 eqref)) (%repl-entry-code '%repl-reset)))
+    (if repl (%add-function repl 30 '((1 eqref) (1 i32)) (%repl-entry-code '%repl-line)))
+    (if reset (%add-function reset 30 '((1 eqref) (1 i32)) (%repl-entry-code '%repl-reset)))
     (if (not (eq? %mode 'line)) (%fill-codes-and-stamp!))
     (%add-function run 18 (reverse (vector-ref fn 2))
                    (if (eq? %mode 'line)
@@ -2232,7 +2446,8 @@
                        (let ((linked (%call-runtime '%module-linked
                                                     (list (list (list 'global.get %g-codes))
                                                           (list (list 'i32.const %lambda-hash) '(ref.i31))
-                                                          (%own-docs-code)))))
+                                                          (%own-docs-code))
+                                                    %run-depth-local)))
                          (list (%codes-code) (list 'global.set %g-codes)
                                (list 'i32.const %lambda-hash) (list 'global.set %g-stamp)
                                (reverse %prologue)
@@ -2260,7 +2475,7 @@
   (list '(i32.const 0) (list 'global.set %g-depth)
         '(block eqref)
         (list 'try_table '() (list 'catch %tag-exit 0))
-        (%call-runtime name '(((local.get 0) (ref.i31)) ((local.get 1) (ref.i31))))
+        (%call-runtime name '(((local.get 0) (ref.i31)) ((local.get 1) (ref.i31))) 3)
         '(ref.cast i31) '(i31.get_s)
         (list 'call %f-flush) '(return)
         '(end) '(unreachable) '(end)

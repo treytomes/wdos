@@ -312,31 +312,33 @@ group('compiler / the compiler in the session');
     for (const byte of runtimeModule) sum = (sum * 31 + byte) % 1000000007;
     assert.equal(printed, `${runtimeModule.length}${sum}`);
   });
-  // The depth mark and the spill (TODO.md, E11; docs/runtime.md, "Frames on
-  // the heap"): no mark until one is set; a non-tail call counts its
-  // caller's frame onto the depth; past a mark set low the stack unwinds
-  // into frames on the heap, innermost first, each its procedure's and its
-  // site's; where Lisp was entered the spill ends, until frames resume, in
-  // `stack overflow`; and the depth and the mark come back. The innermost
-  // `down` met the mark calling `=`, and every one outside it at its own
-  // call, a later site. Each line's top
-  // level has its own weight, so depths are compared between two lines alike.
-  await check('a recursion past the depth mark spills its frames to the heap, and the depth and the mark come back', () => {
+  // Frames on the heap (TODO.md, E11; docs/runtime.md, "Frames on the
+  // heap"): no mark until one is set. Past a mark set low, 30, which every
+  // frame but a procedure's first passes, the stack unwinds into frames on
+  // the heap and they resume from there: a recursion thousands deep answers,
+  // the compiler in the session goes on compiling, and what is between the
+  // frames sees a raise, an unwinding, a restart and a parameter as it would
+  // on the stack. An error no handler takes still ends the line, and the
+  // mark comes back.
+  await check('past the depth mark frames go to the heap and resume, and handlers among them see what they would on the stack', () => {
     const printed = typeAll(selfHosted(), [
+      '(define default-mark (%runtime.%stack-mark 30))',
       "(define (down n) (if (= n 0) '() (cons n (down (- n 1)))))",
-      '(define default-mark (%runtime.%stack-mark 5000))',
-      '(display (list default-mark (length (down 100))))',
-      '(display (%runtime.%stack-depth))',
-      '(down 1000)',
+      '(define (bottom n) (if (= n 0) (error "bottom" n) (cons n (bottom (- n 1)))))',
+      '(define unwound 0)',
+      '(define (wound-guard) (guard (e ((error-object? e) (error-object-message e))) (dynamic-wind (lambda () #f) (lambda () (bottom 3000)) (lambda () (set! unwound (+ unwound 1))))))',
+      "(define (deep-guard n) (if (= n 0) (raise 'x) (+ 1 (guard (e ((symbol? e) (* 1000 n))) (deep-guard (- n 1))))))",
+      '(define (wind n) (if (= n 0) 0 (dynamic-wind (lambda () #f) (lambda () (+ 1 (wind (- n 1)))) (lambda () (set! unwound (+ unwound 1))))))',
+      "(define (escape n) (if (= n 0) (invoke-restart 'use 7) (+ 1 (escape (- n 1)))))",
+      "(define (ask n) (if (= n 0) (raise-continuable 'more) (+ 1 (ask (- n 1)))))",
+      '(define p (make-parameter 0))',
+      '(define (pd n) (if (= n 0) (p) (parameterize ((p n)) (+ 0 (pd (- n 1))))))',
+      "(display (let* ((a (length (down 3000))) (b (wound-guard)) (c unwound) (d (deep-guard 2000)) (e (wind 2000)) (f unwound) (g (restart-case (escape 3000) (use (v) (list 'restarted v)))) (h (with-exception-handler (lambda (e) 1000) (lambda () (ask 3000)))) (i (pd 2000)) (j (p))) (list default-mark a b c d e f g h i j)))",
+      '(bottom 2000)',
       '(abort)',
-      '(display (%runtime.%stack-depth))',
-      '(define fs (%runtime.%spill-frames))',
-      "(define downs (let skip ((f fs)) (if (eq? (car (car f)) 'down) f (skip (cdr f)))))",
-      '(define outer (cdr downs))',
-      '(display (list (> (length outer) 100) (let all ((f outer)) (or (null? f) (and (equal? (car f) (car outer)) (all (cdr f))))) (< (cadr (car downs)) (cadr (car outer)))))',
       '(display (%runtime.%stack-mark))',
     ]);
-    assert.match(printed, /^\(1073741823 100\)(\d+)error: stack overflow\n\1\(#t #t #t\)5000$/u);
+    assert.equal(printed, '(1073741823 3000 bottom 1 3000 2000 2001 (restarted 7) 4000 1 0)error: bottom 0\n30');
   });
 }
 

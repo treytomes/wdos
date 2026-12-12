@@ -542,9 +542,9 @@ before the overflow:
 
 | Recursion | Edge 158, the page's worker | Node 24, a worker |
 | --- | --- | --- |
-| `(+ 1 (down (+ n 1)))` | 1,489 | 11,850 |
-| `(cons n (down (+ n 1)))` | 1,489 | 11,850 |
-| three locals live across the call | 947 | 7,541 |
+| `(+ 1 (down (+ n 1)))` | 1,566 | 12,445 |
+| `(cons n (down (+ n 1)))` | 1,567 | 12,445 |
+| three locals live across the call | 1,160 | 9,218 |
 | a nested list `write` prints, of 1,000, 2,000, 5,000, 10,000, 20,000, 50,000 | 1,000 | 20,000 |
 | a minimal Wasm function (`stackDepth()` in the probe) | 9,054 | 597,437 |
 | the same, on the main thread | 17,919 | 17,855 |
@@ -554,7 +554,10 @@ the limit, and fewer when the procedure keeps more live. (Before the depth
 was counted, in the next section, it was about 1,800: 1,844, 1,845 and
 1,334 in Edge's worker, 14,643, 14,643 and 10,592 in Node's. Before a
 frame could spill it was 1,694, 1,695 and 1,229, and 13,455, 13,455 and
-9,761.) Edge's worker has
+9,761; before it could resume, 1,489, 1,489 and 947, and 11,850, 11,850
+and 7,541.) These are the limits with no mark set, as there is none by
+default yet; with one, frames go to the heap before the engine's limit
+(the next section). Edge's worker has
 about half its main thread's stack, and a compiled frame is about five times
 a minimal one. (Node's minimal figure in a worker is so large that the probe
 must be optimised there; the compiled figures are the ones to read.) The
@@ -573,8 +576,8 @@ next section).
 TODO.md's E11, being built. Calls run on the Wasm stack as they do now; past
 a depth mark the stack unwinds into frames on the heap, and the computation
 resumes from those frames on an empty stack. This is the protocol, as
-`tools/heap-frames/prototype.lisp` writes it by hand; the compiler will emit
-the same shape.
+`tools/heap-frames/prototype.lisp` writes it by hand, and each part as the
+compiler emits it.
 
 - **A procedure's modes.** The calling convention's argument count doubles
   as a mode. A count of 0 or more is a call. -1 resumes a frame with the
@@ -591,11 +594,11 @@ the same shape.
   `g9`), which the runtime exports and every line imports, the compiler's
   included. A non-tail call adds its caller's weight: 8 and the number of
   its function's locals, filled in once the function is written, since a
-  frame's size grows with its locals. Past the mark it calls the support
-  spills, below. `%catch-unwind`, `%protect` and the catches of a
+  frame's size grows with its locals. Past the mark it spills, below.
+  `%catch-unwind`, `%protect` and the catches of a
   module's run put the depth back; `repl` and `reset`, the outermost
   entries, start it at 0, which also clears what a trap left. No mark is set
-  (it is the largest fixnum) until frames resume. `(%runtime.%stack-mark n)`
+  (it is the largest fixnum) until E11's paces. `(%runtime.%stack-mark n)`
   sets a mark and answers the old one, and `(%runtime.%stack-depth)` answers
   the depth, for the paces.
 
@@ -621,25 +624,17 @@ the same shape.
   and outermost frames are 11 and 12, both null when nothing is spilled.
   A frame is type 35, `(struct (ref 2) i32 (ref 0) (mut eqref))`: the
   procedure, the site's number, an array of the locals, and the caller.
-  The locals saved are the four unboxed parameters and every `eqref` local
-  after the rest list; an `exnref` local goes in a box, type 36, and the
-  `i32` temporaries need no saving. A procedure with sites numbers them
+  The locals saved are the arguments' locals that fixed parameters use
+  (up to four) and every `eqref` local after the rest vector; an `exnref`
+  local goes in a box, type 36. The `i32` temporaries need no saving, nor
+  does a scratch local, typed `(ref null eq)`: the bound check's, and a
+  call's procedure when it is a variable's value, read again on a resume.
+  The save sets the unwinding flag. A procedure with sites numbers them
   in post order, so each subtree's are a run, and has one more local, the
   site it is leaving by. Its body sits in a block whose end saves the
   frame, appends it at the chain's outer end with the support function
   `%f-append`, and returns null; a site leaves by setting that local and
   branching out of the block, from however deep it is.
-
-  Until frames resume, where Lisp was entered the spill ends in
-  `stack overflow`: a module's run, and each hand-written function that
-  calls Lisp, test the flag after the call and call `%f-resume`, which
-  clears the flag, the depth and the chain and hands the chain to the
-  runtime's `%spilled`. That keeps it, for `(%runtime.%spill-frames)`,
-  each frame's procedure name, site and count of locals, innermost first,
-  and raises the error. So a `guard` or `unwind-protect` among the
-  spilled frames does not see it, as it will once they resume; one
-  outside them does. A pace in `tools/paces-wasm.mjs` sets the mark to
-  5,000, spills a recursion 1,000 deep, and reads the chain back.
 
   The flag's test and the block cost about 10 percent of `(fib 25)`'s
   time, 5 to 9 percent of building lists and nothing measurable of
@@ -647,7 +642,8 @@ the same shape.
   of the compiler's (539,375 to 650,578); and about an eighth of the
   native depth, a fifth with three locals live ("Stack depth"). The
   depth counted at the engine's overflow is now 39,070, 39,070 and 36,354
-  in Edge's worker, so the mark of 16,000 keeps its margin.
+  in Edge's worker, so the mark of 16,000 keeps its margin. (Measured as
+  the spill was first built, when a spill ended in `stack overflow`.)
 - **Nothing only on the operand stack.** A value computed before a call
   site and used after it is in a local, which the frame saves. A constant or
   a local's own value is pushed again by the rewind, and needs none.
@@ -670,6 +666,28 @@ the same shape.
   frame holds is skipped. At the site the resume's value stands in for the
   call, or the exception is thrown there, inside the same `try_table`s as
   when it was saved, or the call is made again, and rewinding ends.
+
+  As built: a procedure with sites tests for a resume in its arity
+  check's failing branch, as a negative count fails it. A resume keeps
+  the value in a scratch local, puts the site in the site local, which
+  is 0 when not rewinding, puts the saved locals back, and skips binding
+  the parameters. Then the body runs as it does, but for these:
+
+  - Work before a later site is skipped while the target is past it: a
+    `begin`'s forms, a `let`'s inits, operands kept in locals, and a
+    callee that is not a variable. A variable's value, a constant, and a
+    stable `let` init are computed again, as they need no local.
+  - An `if` whose arms hold sites does not test again: the target's
+    number says which arm, as sites are numbered in post order.
+  - Each site is a block. The site that is the target stops the rewind
+    and calls the support function `%f-rewound`, which answers the value
+    (-1), throws the exception (-2), or answers null (-3), when the site
+    goes on to make its call.
+  - `%catch-unwind` and `%protect` go straight to their handler's or
+    `after`'s call when the target is there, with the unwinding, value or
+    exception their frame holds.
+  - A resumed procedure never spills, rewinding or not: its callees
+    spill instead. So each resume gets further, at any mark, even 1.
 - **The trampoline.** Whatever calls Lisp from outside it tests the flag when
   the call returns. When it is set, it takes the chain and runs it: the
   innermost frame makes its call again, each value goes to the next frame
@@ -677,6 +695,41 @@ the same shape.
   exception, so handlers and `unwind-protect` among the saved frames see it
   as they would have on the stack. A frame that unwinds again puts its new
   chain in front of the rest. The last frame's value is the call's.
+
+  As built: the support function `%f-resume`, which a module's run calls
+  after a site whose call returns unwinding, and `%call-runtime` after
+  its call (the support functions' way into Lisp, `repl` and `reset`
+  among them). It takes the chain into its locals and clears the
+  globals, so a trampoline inside a resumed frame starts its own. Each
+  frame is called with the frame and the value, from a depth of 0, in a
+  `try_table` whose `catch_all_ref` boxes an exception for the next frame.
+  Once the chain is run, the depth is the one its caller kept: a run's
+  site keeps it in a local of its own, and `%call-runtime` in one its
+  function gives it.
+
+  A pace in `tools/paces-wasm.mjs` sets the mark to 30, which nearly every
+  call passes, with the compiler in the session compiling each line. A
+  recursion 3,000 deep answers. Across thousands of resumed frames, these
+  give their usual answers: `guard` around `dynamic-wind`, a raise caught
+  2,000 frames down, 2,000 nested `dynamic-wind`s, `restart-case`,
+  `raise-continuable`'s handler, and `parameterize`. An error no handler
+  takes still ends the line. The same lines gave the same answers at
+  marks 1, 200 and 5,000. With the mark at 5,000, a recursion 100,000
+  deep returns on Node's main thread, where the stack holds about 1,000
+  compiled frames.
+
+  Against the spill as built, the rewind's code costs about 20 percent of
+  a compiled program's time: the least of five runs was 70 ms against 57
+  for `(fib 25)`, 389 against 332 for building lists, 69 against 59 for
+  `sort`. Leaving the guards out saved a tenth of `fib`'s time and
+  nothing of the others'; moving each site's test into the branch past
+  the mark saved nothing measurable. Fewer call sites, the compiler's
+  deferred speed work, is what would win it back. The runtime is 889,355
+  bytes (179,000 compressed), and the compiler 812,016 (159,000), against
+  744,764 (149,000) and 650,578 (126,000) for the spill, and 584,351
+  (116,000) and 439,033 (83,000) before E11. The native depth grew
+  ("Stack depth"), as fewer locals are saved; the depth counted at the
+  engine's overflow is 44,229, 44,257 and 46,793 in Edge's worker.
 
 Measured on 2026-12-11 with `node tools/heap-frames.mjs --browser`, which
 writes the prototype through `wasm.lisp` and runs it in a Node worker and in

@@ -321,27 +321,6 @@
 
 (define (%overflow) (%fail "integer overflow: bignums are not compiled yet"))
 
-;; The frames the last spill saved (docs/runtime.md, "Frames on the heap").
-(define %last-spill #f)
-
-(define (%spilled chain)
-  ;; A spill reached where Lisp was entered, with its frames. Until frames
-  ;; resume (TODO.md, E11), they are kept for the paces, and the computation
-  ;; ends in stack overflow.
-  (set! %last-spill chain)
-  (%fail "stack overflow"))
-
-(define (%spill-frames)
-  ;; The last spill's frames, innermost first: each its procedure's name,
-  ;; its site, and how many locals it saved. For the paces.
-  (let loop ((f %last-spill) (out '()))
-    (if (%frame? f)
-        (loop (%frame-caller f)
-              (%cons (list (%procedure-name (%frame-procedure f)) (%frame-site f)
-                           (%vector-length (%frame-locals f)))
-                     out))
-        (reverse out))))
-
 (define (%stack-mark . mark)
   ;; The depth mark, or with an argument, a new one and the old: for the
   ;; paces, which set it low to see what reaches it.

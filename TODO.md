@@ -1894,7 +1894,7 @@ call site, which grows code with the square of a procedure's size.
       of the compiler's; and Edge's worker now goes 1,489 deep (947 with
       three locals), Node's 11,850 (7,541), so the native-depth pace
       holds Node to 9,500 and 6,000. Smaller code is for later.
-- [ ] **The resume.** A procedure called with an argument count of -1 takes a
+- [x] **The resume.** A procedure called with an argument count of -1 takes a
       heap frame and either a value or an exception. The test sits inside the
       arity check's failing branch, so a normal call pays nothing more. It
       restores its locals and rewinds: each node that holds call sites knows
@@ -1902,8 +1902,17 @@ call site, which grows code with the square of a procedure's size.
       holds the target, skipping those before it, whose values the locals
       already hold. At the target the value stands in for the call, or the
       exception is thrown there, inside the same `try_table`s as before, and
-      rewinding ends.
-- [ ] **Trampolines.** The top level (a program's `run`, the runtime's `repl`
+      rewinding ends. **Done,** with modes -1 (a value), -2 (an exception)
+      and -3 (make the call). The site local holds the target, so a
+      normal call pays only for the guards, a test of that local before a
+      `begin`'s forms, a `let`'s inits, stored operands and an `if` whose
+      arms hold sites. Each site is a block whose target stops the rewind
+      through `%f-rewound`. `%catch-unwind` and `%protect` jump to their
+      handler's or `after`'s call. A resumed procedure never spills, so a
+      resume gets further at any mark. A frame saves only the locals live
+      across a site (not scratch ones, nor arguments past the fixed
+      parameters). docs/runtime.md, "Frames on the heap", has it as built.
+- [x] **Trampolines.** The top level (a program's `run`, the runtime's `repl`
       and `reset`) and each hand-written function that calls Lisp
       (`%call-runtime`) test the flag when the call returns, and run the chain
       on the emptied stack: the innermost frame's call first, then each value
@@ -1911,7 +1920,20 @@ call site, which grows code with the square of a procedure's size.
       its exception, so `%protect`, `%catch-unwind`, `handler-case`,
       `dynamic-wind` and `parameterize` see it as they would have on the
       stack. A trampoline keeps the chain in its own locals and zeroes
-      `%g-depth`, restoring it when it returns.
+      `%g-depth`, restoring it when it returns. **Done,** as `%f-resume`,
+      with the resume, as one cannot be tested without the other. A run's
+      site and `%call-runtime` keep the depth to put back in a local. A
+      pace at mark 30 runs a recursion 3,000 deep, `guard` and
+      `dynamic-wind`, a raise caught 2,000 down, `restart-case`,
+      `raise-continuable` and `parameterize` across resumed frames; the
+      same lines agree at marks 1, 200 and 5,000. Every pace passes, 751
+      of 751 suite checks and 217 compiler paces. The cost, against the
+      spill: about 20 percent of a compiled program's time (`(fib 25)` 70
+      ms against 57, the least of five runs), and 20 and 27 percent more
+      compressed bytes for the runtime and the compiler (179 and 159 KB).
+      Fewer call sites (the deferred known calls and inlined arithmetic)
+      would win it back. No mark is set by default yet: that is the
+      paces' step.
 - [ ] **What else meets a spill,** checked with a test each: conditions
       (`%handlers` is a global list, and a handler runs before anything
       unwinds, deep or not); restarts; the fuel poll and an interrupt during
