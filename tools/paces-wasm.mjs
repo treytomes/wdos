@@ -312,30 +312,31 @@ group('compiler / the compiler in the session');
     for (const byte of runtimeModule) sum = (sum * 31 + byte) % 1000000007;
     assert.equal(printed, `${runtimeModule.length}${sum}`);
   });
-  // The depth mark (TODO.md, E11; docs/runtime.md, "Frames on the heap"):
-  // no mark until one is set; a non-tail call counts its caller's frame onto
-  // the depth; past a mark set low a recursion raises `stack overflow`,
-  // which guard takes and dynamic-wind's after sees once each time; and
-  // however the raise is left, caught or at the REPL, the depth and the mark
-  // come back. Each line's top level has its own weight, and a call's
-  // operands are computed with its weight counted or before it is, so
-  // depths are compared as a let*'s bindings, or between two lines alike.
-  await check('a recursion past the depth mark raises stack overflow, and the depth and the mark come back', () => {
+  // The depth mark and the spill (TODO.md, E11; docs/runtime.md, "Frames on
+  // the heap"): no mark until one is set; a non-tail call counts its
+  // caller's frame onto the depth; past a mark set low the stack unwinds
+  // into frames on the heap, innermost first, each its procedure's and its
+  // site's; where Lisp was entered the spill ends, until frames resume, in
+  // `stack overflow`; and the depth and the mark come back. The innermost
+  // `down` met the mark calling `=`, and every one outside it at its own
+  // call, a later site. Each line's top
+  // level has its own weight, so depths are compared between two lines alike.
+  await check('a recursion past the depth mark spills its frames to the heap, and the depth and the mark come back', () => {
     const printed = typeAll(selfHosted(), [
-      '(define (down n) (if (= n 0) (%runtime.%stack-depth) (+ 0 (down (- n 1)))))',
-      '(define unwound 0)',
-      '(define (deep-guarded) (guard (e ((error-object? e) (error-object-message e))) (dynamic-wind (lambda () #f) (lambda () (down 100000)) (lambda () (set! unwound (+ unwound 1))))))',
-      '(define default-mark (%runtime.%stack-mark 20000))',
-      '(define (ten-deeper) (let* ((a (down 0)) (b (down 10)) (w (- b a))) (and (> w 0) (= 0 (modulo w 10)))))',
-      '(define (depth-kept) (let* ((before (%runtime.%stack-depth)) (r (deep-guarded)) (after (%runtime.%stack-depth))) (= before after)))',
-      '(display (list default-mark (ten-deeper) (depth-kept) (deep-guarded) unwound (%runtime.%stack-mark)))',
+      "(define (down n) (if (= n 0) '() (cons n (down (- n 1)))))",
+      '(define default-mark (%runtime.%stack-mark 5000))',
+      '(display (list default-mark (length (down 100))))',
       '(display (%runtime.%stack-depth))',
-      '(down 100000)',
+      '(down 1000)',
       '(abort)',
       '(display (%runtime.%stack-depth))',
+      '(define fs (%runtime.%spill-frames))',
+      "(define downs (let skip ((f fs)) (if (eq? (car (car f)) 'down) f (skip (cdr f)))))",
+      '(define outer (cdr downs))',
+      '(display (list (> (length outer) 100) (let all ((f outer)) (or (null? f) (and (equal? (car f) (car outer)) (all (cdr f))))) (< (cadr (car downs)) (cadr (car outer)))))',
       '(display (%runtime.%stack-mark))',
     ]);
-    assert.match(printed, /^\(1073741823 #t #t stack overflow 2 20000\)(\d+)error: stack overflow\n\1 ?20000$/u);
+    assert.match(printed, /^\(1073741823 100\)(\d+)error: stack overflow\n\1\(#t #t #t\)5000$/u);
   });
 }
 

@@ -922,9 +922,9 @@ await check('in a worker, compiled recursion goes as deep as docs/runtime.md rec
   const compiler = new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm')));
   const found = await measure({ runtime, compiler, spawn: spawnNodeWorker });
   const [simple, list, locals] = found.shapes.map((shape) => shape.depth);
-  assert.ok((simple ?? 0) >= 12000, `one argument: ${simple} deep`);
-  assert.ok((list ?? 0) >= 12000, `building a list: ${list} deep`);
-  assert.ok((locals ?? 0) >= 8500, `three locals: ${locals} deep`);
+  assert.ok((simple ?? 0) >= 9500, `one argument: ${simple} deep`);
+  assert.ok((list ?? 0) >= 9500, `building a list: ${list} deep`);
+  assert.ok((locals ?? 0) >= 6000, `three locals: ${locals} deep`);
   assert.ok(found.nesting >= 10000, `write printed nesting ${found.nesting} deep`);
 });
 

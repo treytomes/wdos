@@ -1868,7 +1868,7 @@ call site, which grows code with the square of a procedure's size.
       the runtime grew 0.4 percent and the compiler 2.9; and Edge's worker
       goes 1,694 deep, against 1,650. The resumes' pace, every suite run
       with a low mark, is what will hold it.
-- [ ] **The spill.** A global flag, `%g-unwinding`, and frame types
+- [x] **The spill.** A global flag, `%g-unwinding`, and frame types
       appended to `%runtime-types`. The site that reaches the mark sets the
       flag, saves its frame and returns; every non-tail call site tests the
       flag when its call returns, and saves its frame and returns too. A frame
@@ -1878,7 +1878,22 @@ call site, which grows code with the square of a procedure's size.
       resumes, its arguments computed then, as the mark is met before
       them. Nothing is thrown, so `%protect` and `%catch-unwind` need no
       change: their thunk's call is a site like any other, which returns
-      before an `after` thunk or a handler could run.
+      before an `after` thunk or a handler could run. **Done:** the flag
+      and the chain's two ends are the fixed globals 10 to 12; a frame is
+      type 35, with an `exnref` boxed in type 36. A procedure with sites
+      numbers them in post order and keeps its body in a block whose end
+      saves the frame and appends it outward with `%f-append`; a site
+      sets the site local and branches there. Until the resume, a module's
+      run and `%call-runtime` end a spill in `stack overflow` through
+      `%f-resume` and the runtime's `%spilled`, which keeps the chain for
+      `(%runtime.%spill-frames)`; a `guard` among the spilled frames
+      misses it until they resume. The depth-mark pace became a spill
+      pace, mark 5,000, 1,000 deep. Every pace passes, 751 of 751 suite
+      checks. It costs about 10 percent of `(fib 25)`, 5 to 9 of list
+      building, none of `sort`; 14 percent of the runtime's bytes and 21
+      of the compiler's; and Edge's worker now goes 1,489 deep (947 with
+      three locals), Node's 11,850 (7,541), so the native-depth pace
+      holds Node to 9,500 and 6,000. Smaller code is for later.
 - [ ] **The resume.** A procedure called with an argument count of -1 takes a
       heap frame and either a value or an exception. The test sits inside the
       arity check's failing branch, so a normal call pays nothing more. It

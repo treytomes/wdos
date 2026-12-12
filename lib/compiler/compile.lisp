@@ -61,7 +61,10 @@
          (struct i32 (ref 0))                                         ; 31 bignum: sign, 15-bit limbs
          (struct eqref eqref)                                         ; 32 ratio: numerator denominator
          (array (ref 1))                                              ; 33 a module's codes, its procedures' functions
-         (func (params eqref) (results i32)))))                       ; 34 identity
+         (func (params eqref) (results i32))                          ; 34 identity
+         (struct (ref 2) i32 (ref 0) (mut eqref))                     ; 35 frame: procedure site locals caller
+         (struct exnref)                                              ; 36 an exception a frame saved
+         (func (params) (results eqref)))))                           ; 37 resume
 
 ;; The fixed globals, in index order.
 (define %g-false 0)
@@ -74,9 +77,12 @@
 (define %g-fuel 7)        ; procedure entries left before the next interrupt poll
 (define %g-depth 8)       ; the stack's weight since the outermost entry (docs/runtime.md, "Frames on the heap")
 (define %g-mark 9)        ; the depth past which a call site does not call
-(define %g-symbols 10)    ; a vector of the module's symbols, set at the start
-(define %g-codes 11)      ; the module's codes (type 33): each procedure's function, in the order made
-(define %g-stamp 12)      ; a fixnum that tells the module's procedures apart from another build's
+(define %g-unwinding 10)  ; 1 while the stack unwinds into frames on the heap
+(define %g-head 11)       ; the frames saved so far: the innermost
+(define %g-tail 12)       ; and the outermost
+(define %g-symbols 13)    ; a vector of the module's symbols, set at the start
+(define %g-codes 14)      ; the module's codes (type 33): each procedure's function, in the order made
+(define %g-stamp 15)      ; a fixnum that tells the module's procedures apart from another build's
 
 ;; The mark when nothing has set one: no depth reaches it, and it is the
 ;; largest fixnum, as %depth-mark answers it.
@@ -85,11 +91,6 @@
 ;; A frame's weight is the function's locals and this, in the units the
 ;; depth counts: about a minimal Wasm frame's share each.
 (define %frame-base 8)
-
-;; The depth a raise at the mark has above it for its handlers: %f-deep
-;; raises the mark by this before any Lisp runs, so the runtime's own calls
-;; do not reach it again.
-(define %stack-slack 4000)
 
 ;; How many procedure entries run between two polls for an interrupt: each
 ;; poll is a call to the host, so it is rare, and still often enough that
@@ -111,8 +112,9 @@
 (define %f-overflow 8)
 (define %f-arity 9)
 (define %f-poll 10)
-(define %f-deep 11)
-(define %first-lambda-function 12)
+(define %f-resume 11)
+(define %f-append 12)
+(define %first-lambda-function 13)
 
 ;; The exception tags, each carrying one eqref: 0 a raise no handler took, on
 ;; its way to the top level; 1 an unwinding to a guard or a restart-case, as
@@ -179,14 +181,17 @@
   (set! %in-program #f)
   (set! %program-globals '())
   (if (eq? %mode 'line)
-      (set! %next-global 10)         ; the fixed globals are the runtime's, imported
+      (set! %next-global 13)         ; the fixed globals are the runtime's, imported
       (begin
         (for-each (lambda (k) (%add-global 'eqref #f (list (list 'i32.const k) '(struct.new 13))))
                   '(0 1 2 3 4 5))
         (%add-global 'i32 #t '((i32.const 0)))
         (%add-global 'i32 #t (list (list 'i32.const %fuel)))
         (%add-global 'i32 #t '((i32.const 0)))
-        (%add-global 'i32 #t (list (list 'i32.const %no-mark)))))
+        (%add-global 'i32 #t (list (list 'i32.const %no-mark)))
+        (%add-global 'i32 #t '((i32.const 0)))
+        (%add-global 'eqref #t '((ref.null eq)))
+        (%add-global 'eqref #t '((ref.null eq)))))
   (%add-global 'eqref #t (list (list 'global.get %g-nil)))
   ;; The codes and the stamp, known only once every procedure is compiled:
   ;; a line sets them at the top of its run, before its prologue; another
@@ -1309,16 +1314,16 @@
   ;; A call of the procedure in local t, on the arguments' code. A call not
   ;; in tail position counts its caller's frame before its arguments are
   ;; computed, so that at the mark nothing of the call has run yet.
-  (list (if (and tail? (eq? (vector-ref fn 0) 'code)) '() (%count-in))
-        (list 'local.get t) '(ref.test 2) '(i32.eqz)
+  (let* ((tail (and tail? (eq? (vector-ref fn 0) 'code)))
+         (site (if tail #f (%site-code fn))))
+    (list (if site (car site) '())
+          (list 'local.get t) '(ref.test 2) '(i32.eqz)
           '(if) (list 'local.get t) (list 'call %f-not-applicable) '(end)
           (list 'local.get t) '(ref.cast 2)
           (list 'i32.const (length args))
           (%gen-args args)
           (list 'local.get t) '(ref.cast 2) '(struct.get 2 0)
-          (if (and tail? (eq? (vector-ref fn 0) 'code))
-              '(return_call_ref 1)
-              (list '(call_ref 1) (%count-out)))))
+          (if tail '(return_call_ref 1) (list '(call_ref 1) (cdr site))))))
 
 ;;; Nothing only on the operand stack across a call (TODO.md, E11; docs/
 ;;; runtime.md, "Frames on the heap"). A frame on the heap holds a function's
@@ -1375,19 +1380,86 @@
 ;; its locals are all made (%weigh!).
 (define %weight (list 'i32.const %frame-base))
 
-(define (%count-in)
-  ;; A non-tail call counts its caller's frame onto the depth while it runs,
-  ;; from before its arguments are computed. Past the mark, %f-deep is called
-  ;; (docs/runtime.md, "Frames on the heap"). A call a raise leaves never
-  ;; takes its weight off: the catch puts the depth back to what it was when
-  ;; its try began.
-  (list (list 'global.get %g-depth) %weight '(i32.add) (list 'global.set %g-depth)
-        (list 'global.get %g-depth) (list 'global.get %g-mark) '(i32.gt_u)
-        '(if) (list 'call %f-deep) '(end)))
+;; The procedure being written: how many call sites it has so far, and the
+;; i32 local a spill puts the site's number in, made at its first site.
+(define %site-count 0)
+(define %site-local #f)
 
-(define (%count-out)
-  ;; The call returned: its weight off the depth.
-  (list (list 'global.get %g-depth) %weight '(i32.sub) (list 'global.set %g-depth)))
+(define (%site-code fn)
+  ;; A non-tail call's code before and after it, as (before . after)
+  ;; (docs/runtime.md, "Frames on the heap"). A call counts its caller's
+  ;; frame onto the depth while it runs, from before its arguments are
+  ;; computed. A call a raise leaves never takes its weight off: the catch
+  ;; puts the depth back to what it was when its try began.
+  ;;
+  ;; In a procedure the call is a site, numbered in the order the sites are
+  ;; written. Past the mark the site sets the unwinding flag and saves its
+  ;; frame instead of calling; when the call returns unwinding, it saves its
+  ;; frame too. Either way (%spill-at k) branches to the procedure's save
+  ;; (%save-code), which returns. In a module's run, which is not a
+  ;; procedure and has no frame to save, a call that returns unwinding has
+  ;; its value from %f-resume, which runs the frames saved.
+  (let ((add (list (list 'global.get %g-depth) %weight '(i32.add) (list 'global.set %g-depth)))
+        (sub (list (list 'global.get %g-depth) %weight '(i32.sub) (list 'global.set %g-depth))))
+    (if (eq? (vector-ref fn 0) 'code)
+        (begin
+          (set! %site-count (+ %site-count 1))
+          (if (not %site-local) (set! %site-local (%new-local fn 'i32)))
+          (let ((k %site-count))
+            (cons (list add (list 'global.get %g-depth) (list 'global.get %g-mark) '(i32.gt_u)
+                        '(if) '(i32.const 1) (list 'global.set %g-unwinding) (list '%spill-at k) '(end))
+                  (list (list 'global.get %g-unwinding) '(if) (list '%spill-at k) '(end) sub))))
+        (cons add (list (%resume-if-unwinding) sub)))))
+
+(define (%resume-if-unwinding)
+  ;; After a call that leaves an eqref, where Lisp is entered and no frame
+  ;; can be saved: when it returned unwinding, the value is the frames'.
+  (list (list 'global.get %g-unwinding) '(if 25) '(drop) (list 'call %f-resume) '(end)))
+
+(define (%saved-locals fn)
+  ;; (index . type) of each local a frame saves: the first four arguments,
+  ;; which are the parameters' locals, and every eqref or exnref local after
+  ;; the rest vector. An i32 local is not live across a call but for a try's
+  ;; depth, which a resume starts at 0, and the closure's environment is
+  ;; read again from the procedure.
+  (let loop ((entries (reverse (vector-ref fn 2))) (i 7)
+             (out (list (cons 5 'eqref) (cons 4 'eqref) (cons 3 'eqref) (cons 2 'eqref))))
+    (if (null? entries)
+        (reverse out)
+        (let ((type (cadr (car entries))))
+          (loop (cdr entries) (+ i 1)
+                (if (memq type '(eqref exnref)) (cons (cons i type) out) out))))))
+
+(define (%save-code fn s)
+  ;; The procedure's frame onto the chain, its site in local s; then a
+  ;; return, the value unused.
+  (let ((saved (%saved-locals fn)))
+    (list '(local.get 0) (list 'local.get s)
+          (map (lambda (e)
+                 (if (eq? (cdr e) 'exnref)
+                     (list (list 'local.get (car e)) '(struct.new 36))
+                     (list (list 'local.get (car e)))))
+               saved)
+          (list 'array.new_fixed 0 (length saved))
+          '(ref.null eq) '(struct.new 35)
+          (list 'call %f-append)
+          '(ref.null eq))))
+
+(define (%resolve-spills instrs s)
+  ;; Each (%spill-at k) of a procedure's flat code, as k into local s and a
+  ;; branch to the block around its body, the outermost.
+  (let loop ((is instrs) (depth 0) (out '()))
+    (if (null? is)
+        (reverse out)
+        (let ((i (car is)))
+          (case (car i)
+            ((block loop if try_table) (loop (cdr is) (+ depth 1) (cons i out)))
+            ((end) (loop (cdr is) (- depth 1) (cons i out)))
+            ((%spill-at)
+             (loop (cdr is) depth
+                   (cons (list 'br (- depth 1))
+                         (cons (list 'local.set s) (cons (list 'i32.const (cadr i)) out)))))
+            (else (loop (cdr is) depth (cons i out))))))))
 
 (define (%weigh! weight fn)
   ;; A function's weight, now that its locals are all made.
@@ -1501,12 +1573,27 @@
                     (list '(local.get 0) '(ref.cast 3) '(struct.get 3 5) (list 'local.set (vector-ref fn 3)))
                     '()))
            (outer %weight)
-           (weight (begin (set! %weight (list 'i32.const %frame-base)) %weight))
+           (outer-sites %site-count)
+           (outer-site-local %site-local)
+           (weight (begin (set! %weight (list 'i32.const %frame-base))
+                          (set! %site-count 0)
+                          (set! %site-local #f)
+                          %weight))
            (params (%gen-params fixed rest fn))
-           (body (%gen (%lambda-body L) fn #t)))
+           (body (%gen (%lambda-body L) fn #t))
+           (s %site-local)
+           ;; With call sites, the body is in a block that a spill branches
+           ;; out of, to the frame's save.
+           (code (if s
+                     (%resolve-spills
+                      (%flatten (list poll check env params '(block) body '(return) '(end) (%save-code fn s)))
+                      s)
+                     (list poll check env params body))))
       (%weigh! weight fn)
       (set! %weight outer)
-      (%add-function index 1 (reverse (vector-ref fn 2)) (list poll check env params body))
+      (set! %site-count outer-sites)
+      (set! %site-local outer-site-local)
+      (%add-function index 1 (reverse (vector-ref fn 2)) code)
       (set! %declared (cons index %declared))
       (cons index ordinal))))
 
@@ -1547,7 +1634,6 @@
 ;; The stack's depth and its mark (docs/runtime.md, "Frames on the heap").
 (%intrinsic '%depth 0 (lambda (a fn tail?) (list (list 'global.get %g-depth) '(ref.i31))))
 (%intrinsic '%depth-mark 0 (lambda (a fn tail?) (list (list 'global.get %g-mark) '(ref.i31))))
-(%intrinsic '%stack-slack 0 (lambda (a fn tail?) (list (list 'i32.const %stack-slack) '(ref.i31))))
 (%intrinsic '%set-depth-mark! 1
   (lambda (a fn tail?) (list (%fx (car a)) (list 'global.set %g-mark) %unspecified-code)))
 (%intrinsic '%procedure-codes 1
@@ -1806,7 +1892,8 @@
   (lambda (a fn tail?)
     (if (and tail? (eq? (vector-ref fn 0) 'code))
         (list (car a) (cadr a) (list 'return_call %f-apply))
-        (list (%count-in) (car a) (cadr a) (list 'call %f-apply) (%count-out)))))
+        (let ((site (%site-code fn)))
+          (list (car site) (car a) (cadr a) (list 'call %f-apply) (cdr site))))))
 
 (define (%struct-intrinsics type fields)
   ;; (name index): an accessor %name for each of a struct type's fields.
@@ -1846,6 +1933,12 @@
 (%intrinsic '%make-values 1
   (lambda (a fn tail?) (list (car a) '(ref.cast 0) '(struct.new 14))))
 (%struct-intrinsics 14 '((%values-items 0)))
+
+;; A frame on the heap (docs/runtime.md, "Frames on the heap").
+(%type-test '%frame? 35)
+(%struct-intrinsics 35 '((%frame-procedure 0) (%frame-locals 2) (%frame-caller 3)))
+(%intrinsic '%frame-site 1
+  (lambda (a fn tail?) (list (car a) '(ref.cast 35) '(struct.get 35 1) '(ref.i31))))
 
 (%struct-intrinsics 6 '((%cell-name 1) (%cell-value 0)))
 (%intrinsic '%make-cell 2 (lambda (a fn tail?) (list (car a) (cadr a) '(struct.new 6))))
@@ -1917,7 +2010,9 @@
           (let pad ((k n)) (if (< k 4) (cons '(ref.null eq) (pad (+ k 1))) '()))
           '(ref.null 0)
           (list 'global.get cell) '(struct.get 6 0) '(ref.cast 2) '(struct.get 2 0)
-          '(call_ref 1))))
+          '(call_ref 1)
+          ;; Where Lisp is entered from a support function, a spill stops.
+          (%resume-if-unwinding))))
 
 (define (%nth-argument k)
   ;; In the rest-list helper: argument k (local 8) of a0..a3 and the vector.
@@ -2000,11 +2095,22 @@
           '(i32.const 0) (list 'global.set %g-out)))
   (%add-function %f-overflow 15 '()
     (list (%call-runtime '%overflow '()) '(drop)))
-  ;; A call site found the depth past the mark: the mark goes up by the
-  ;; slack first, which %too-deep takes off again however its raise is left.
-  (%add-function %f-deep 15 '()
-    (list (list 'global.get %g-mark) (list 'i32.const %stack-slack) '(i32.add) (list 'global.set %g-mark)
-          (%call-runtime '%too-deep '()) '(drop)))
+  ;; A frame saved onto the chain's outer end.
+  (%add-function %f-append 16 '()
+    (list (list 'global.get %g-tail) '(ref.is_null)
+          '(if) '(local.get 0) (list 'global.set %g-head)
+          '(else) (list 'global.get %g-tail) '(ref.cast 35) '(local.get 0) '(struct.set 35 3) '(end)
+          '(local.get 0) (list 'global.set %g-tail)))
+  ;; Where Lisp is entered, a call returned unwinding: the frames saved,
+  ;; taken off the chain. Until frames resume (TODO.md, E11), the runtime
+  ;; keeps them for the paces and raises stack overflow, from a depth of 0:
+  ;; the unwinding took no weight off, and the raise's catch puts it back.
+  (%add-function %f-resume 37 '((1 eqref))
+    (list '(i32.const 0) (list 'global.set %g-unwinding)
+          '(i32.const 0) (list 'global.set %g-depth)
+          (list 'global.get %g-head) '(local.set 0)
+          '(ref.null eq) (list 'global.set %g-head) '(ref.null eq) (list 'global.set %g-tail)
+          (%call-runtime '%spilled '(((local.get 0))))))
   ;; A procedure's entry found its fuel spent: fill it again, and ask the host
   ;; whether the machine was interrupted (24, interrupted). When it was, the
   ;; runtime's %interrupt runs here, where the computation stands.
@@ -2031,7 +2137,9 @@
                                       (map (lambda (k) (list "rt" (%shared-name "g" k) '(global eqref)))
                                            '(0 1 2 3 4 5))
                                       (map (lambda (k) (list "rt" (%shared-name "g" k) '(global i32 #t)))
-                                           '(6 7 8 9))
+                                           '(6 7 8 9 10))
+                                      (map (lambda (k) (list "rt" (%shared-name "g" k) '(global eqref #t)))
+                                           '(11 12))
                                       (map (lambda (k) (list "rt" (%shared-name "tag" k) '(tag 16))) '(0 1 2))))
                 (cons 'func (map cadr functions))
                 (cons 'global (reverse %globals))
@@ -2050,7 +2158,7 @@
                               (if (eq? %mode 'runtime)
                                   (append (list (list "globals" 'table 0) (list "repl" 'func %repl-function)
                                                 (list "reset" 'func (+ %repl-function 1)))
-                                          (map (lambda (k) (list (%shared-name "g" k) 'global k)) '(0 1 2 3 4 5 6 7 8 9))
+                                          (map (lambda (k) (list (%shared-name "g" k) 'global k)) '(0 1 2 3 4 5 6 7 8 9 10 11 12))
                                           (map (lambda (k) (list (%shared-name "tag" k) 'tag k)) '(0 1 2)))
                                   '())))
                 (list 'elem (cons 'declare (reverse %declared)))
