@@ -3,6 +3,8 @@
 A DOS-style system for the browser: a full-screen text console, a command shell, a
 filesystem rooted at `/` and programs, built on WebAssembly and JavaScript.
 
+To use it rather than build it, start with the [user manual](docs/manual/README.md).
+
 wdos is **not an x86 emulator**. There is no CPU, no BIOS and no memory map to
 virtualise; the hardware a real DOS machine needed is replaced by the browser.
 What wdos reproduces is the behavior and feel of DOS — the console, the commands,
@@ -127,6 +129,7 @@ Without an atlas the system starts with only the background layer lit.
 | `lib/`           | cog-lisp's own library, and its compiler to WebAssembly   |
 | `assets/wasm/`   | The compiled runtime and compiler the page boots           |
 | `docs/`          | Display architecture and design notes                      |
+| `docs/manual/`   | The user manual: launching, the prompt, files, compiling, images, glossary |
 | `LICENSES/`      | Third-party notices and licence status                     |
 | `public/`        | Page, demos, entry points, manifest, icons and the offline shell |
 | `tools/`         | Build scripts (font atlas, icons, shell version, site assembly) |

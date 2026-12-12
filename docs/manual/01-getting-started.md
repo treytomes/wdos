@@ -1,0 +1,269 @@
+# 1. Getting started
+
+## What wdos is
+
+wdos is a text console in the style of DOS that runs in a web browser. The page
+is the screen: a grid of 8×12 characters in the original IBM PC font (code
+page 437) fills the window and resizes with it. There is a prompt, a current
+directory, a filesystem and programs, as on any command-line system.
+
+The difference is the command language. **At the wdos prompt you type Lisp, not
+DOS commands.** Listing a directory is `(ls)`, changing directory is
+`(cd "/home")` and showing a file is `(cat "notes.txt")`. These "commands" are
+ordinary Lisp procedures stored in files under `/bin`. You can read them,
+change them, and write your own in the same way.
+
+A few things set wdos apart:
+
+- **The Lisp is cog-lisp.** It's close to Scheme (R7RS). It adds hash tables,
+  exact integers of any size and exact fractions, and two kinds of macro:
+  `define-macro` and `syntax-rules`. It also has Common Lisp's way of reporting
+  errors, called *conditions and restarts*: an error pauses your program so
+  that you can choose how to go on. Where a behaviour is in question, wdos does
+  what Common Lisp would do.
+- **Everything you type is compiled.** Each form is compiled to WebAssembly
+  and run, by a compiler that is itself written in that Lisp. You don't have
+  to do anything for this to happen: the prompt feels like an interpreter. You
+  can also compile whole files to `.wasm` modules ([Chapter 4](04-source-files.md)).
+- **Your whole session can be saved.** An *image* records everything you have
+  defined, and `restore` brings it back later, even in another browser
+  ([Chapter 5](05-images.md)).
+- **It is not an emulator.** There is no x86 processor, BIOS or MS-DOS
+  underneath. wdos looks and behaves like DOS, but it doesn't run DOS programs.
+
+## What you need
+
+A current desktop browser with WebAssembly garbage collection, tail calls and
+exception references:
+
+| Browser | Version |
+| --- | --- |
+| Chrome or Edge | 137 or later |
+| Firefox | 131 or later |
+| Safari | 18.4 or later |
+
+The page must be served over `https://` or from `localhost`. If you open
+`index.html` as a file, wdos explains why it cannot start instead of booting.
+
+## Launching wdos
+
+### In the browser
+
+Open **<https://treytomes.github.io/wdos/>**.
+
+On your first visit the page **reloads itself once**. That is expected. wdos
+installs a service worker, and the service worker has to control the page
+before the Lisp machine can run in its background thread. Later visits start
+directly, in about a second.
+
+After one visit wdos also works offline, because the service worker keeps a
+copy of everything it needs. The browser may also offer to *install* wdos as an
+app (an install icon in the address bar, or **Install** in the browser menu).
+Installed, wdos opens in a window of its own, without the browser's toolbars.
+
+### From a copy of the source
+
+You need Node.js 20 or later. In the repository:
+
+```sh
+npm ci                 # install the build tools
+npm run atlas          # build the font atlas the console draws with
+npm run site           # assemble the site in dist/
+python3 -m http.server 3001 --directory dist
+```
+
+Then open <http://localhost:3001/>. Any static web server will do, as long as
+you reach it through `localhost` or `https`.
+
+### As a desktop app
+
+wdos can also run in a desktop window through [Tauri](https://tauri.app). From
+the repository, with a Rust toolchain installed:
+
+```sh
+npm run tauri:dev
+```
+
+The desktop app adds two things the browser doesn't have:
+
+- `/mnt/host`, a folder on your computer's disk. It's the folder named by the
+  `WDOS_FS_ROOT` environment variable, or the folder the app was started in.
+- `/dev/net`, for reading web pages and other URLs as if they were files.
+
+The app has been run on Windows only. On macOS and Linux it hasn't been tested
+yet, and the minimum versions it needs there are not known.
+
+## What you see
+
+When wdos has started, the window shows something like this:
+
+```
+cog-lisp 0.1.0
+home: treytomes.github.io, 1.2 MB of 10.0 GB used, persisted
+>
+```
+
+- `cog-lisp 0.1.0` is the banner: the language and its version.
+- The `home:` line says where your files in `/home` are kept. *persisted*
+  means the browser has agreed to keep them. `home: memory only` means the
+  browser gave wdos no storage, so files in `/home` disappear when the page
+  reloads. Your figures will differ from the ones shown here.
+- `>` is the prompt. wdos is waiting for you to type a form.
+
+The page also has a few controls:
+
+- **save image**, the **restore image:** list and **from a file**, at the
+  bottom left, are the image controls ([Chapter 5](05-images.md)).
+- **display demos**, at the bottom right, opens a demonstration of the
+  graphics layers.
+- **user manual**, just above it, opens this manual.
+- The browser tab's title shows the size of the text grid, such as
+  `wdos - 160x50`.
+
+## Your first session
+
+Type each line after the `>` and press **Enter**:
+
+```lisp
+> (+ 1 2)
+3
+> (define (square n) (* n n))
+> (square 12)
+144
+> (expt 2 100)
+1267650600228229401496703205376
+> (/ 1 3)
+1/3
+> (exact->inexact 1/3)
+0.3333333333333333
+```
+
+A few points about what happened:
+
+- A form is evaluated as soon as it is complete, and its value is printed.
+- `define` prints nothing. The name `square` is now defined for the rest of
+  the session.
+- Integers have no size limit, and dividing two integers gives an exact
+  fraction. `exact->inexact` turns a fraction into a decimal number.
+
+[Chapter 2](02-the-prompt.md) covers the prompt in full: forms that span
+several lines, the editing keys and command history, and the documentation that
+is built into the system.
+
+### Look around the filesystem
+
+```lisp
+> (pwd)
+/
+> (ls "/bin")
+echo.lisp
+ls.lisp
+cat.lisp
+cp.lisp
+rm.lisp
+mkdir.lisp
+cd.lisp
+> (cd "/home")
+"/home"
+> (cat "/bin/cd.lisp")
+;; (cd "/home") moves the current directory; (pwd) says where it is.
+(define (cd . directory)
+  "(cd [directory])
+Makes directory the current one, or / with none, and answers it."
+  (change-directory (if (null? directory) "/" (car directory))))
+...
+```
+
+The last command shows that `cd` is just a Lisp procedure in a file.
+
+**Keep your own work in `/home`.** It's the only folder that survives reloading
+the page. Everything else under `/` is rebuilt each time wdos starts.
+[Chapter 3](03-files-and-directories.md) has the full map and the programs in
+`/bin`.
+
+### Write a source file, then load it
+
+wdos doesn't have a text editor yet. You can write a file from the prompt, or
+mount a folder from your computer with **Ctrl+O** and edit files there in your
+usual editor ([Chapter 4](04-source-files.md#getting-files-onto-the-machine)).
+This example writes a file from the prompt and loads it:
+
+```lisp
+> (call-with-output-file "/home/hello.lisp"
+    (lambda (out)
+      (write-string "(define (greet name) (string-append \"Hello, \" name \"!\"))" out)))
+> (load "/home/hello.lisp")
+"/home/hello.lisp"
+> (greet "world")
+"Hello, world!"
+```
+
+`load` reads each form in the file and evaluates it, as if you had typed it.
+Its value is the full path of the file it loaded.
+
+### Compile a file, then run the result
+
+```lisp
+> (compile-file "/home/hello.lisp")
+"/home/hello.wasm"
+> (load "/home/hello.wasm")
+"/home/hello.wasm"
+```
+
+`compile-file` writes a WebAssembly module next to the source file. `load` can
+tell a module from source text and runs either. See
+[Chapter 4](04-source-files.md) for when compiling is worth it.
+
+### Save your session as an image
+
+```lisp
+> (save "/home/session.img")
+saved /home/session.img: 105064 bytes
+```
+
+The number of bytes will be different for you. That file now holds everything
+you have defined: `square`, `greet` and any data you have built. Later, even after reloading the page, bring it all back:
+
+```lisp
+> (restore "/home/session.img")
+session started over
+restored /home/session.img: 105064 bytes
+> (square 5)
+25
+```
+
+The **save image** button does the same as the `save` call, and also downloads
+the image so that you have a copy outside the browser.
+[Chapter 5](05-images.md) covers images in full.
+
+### When something goes wrong
+
+```lisp
+> (car 5)
+error: car: not a pair: 5
+restarts: [0] abort
+1> abort
+>
+```
+
+An error opens the *break loop*. Its prompt is `1>` instead of `>`. To return
+to the normal prompt, type `abort` (or its number, `0`). To stop a program that
+is running too long, press **Ctrl+C**. [Chapter 6](06-errors-and-the-break-loop.md)
+explains the restarts it offers.
+
+### Stopping
+
+`(exit)` halts the machine and the console stops responding. Reload the page to
+start a new session. Your files in `/home`, and any image you saved, are still
+there.
+
+## Where to go next
+
+- To find out what a built-in name does, type `(documentation 'name)` at the
+  prompt, or look it up in the [glossary](08-glossary.md).
+- If you already know some Lisp, skim [Chapter 2](02-the-prompt.md) for what
+  is specific to wdos, then read [Chapters 3](03-files-and-directories.md) and
+  [4](04-source-files.md).
+- If you are new to Lisp, try the examples in each chapter as you read them.
+  Common Lisp and Scheme tutorials mostly apply. Where a tutorial and wdos
+  differ, the glossary describes wdos.

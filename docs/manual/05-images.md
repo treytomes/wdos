@@ -1,0 +1,150 @@
+# 5. Images
+
+## What an image is
+
+An **image** is your whole working session saved in one file. It holds
+everything the session has built up, not the text you typed:
+
+- every procedure you defined, including closures and the private state they
+  hold;
+- every value your variables hold, such as lists, vectors, strings, hash
+  tables and numbers of any size, with shared parts and cycles intact;
+- the macros you defined and the libraries you loaded;
+- the current directory;
+- **the files your session wrote**: files it created or changed, directories
+  it made and files it deleted, anywhere except `/dev`.
+
+When you restore an image, the session continues where it left off. A counter
+that had reached 2 counts on from 2. A hash table still holds its keys.
+
+Smalltalk and Common Lisp systems work this way too. A source file holds the
+*instructions* for building something. An image holds the *thing itself*,
+already built. You need both:
+
+| | Source file (`.lisp`) | Image (`.img`) |
+| --- | --- | --- |
+| Holds | the text of your definitions | the live session: code, data, state, written files |
+| Readable and editable | yes | no |
+| Keeps data built at the prompt | only if you write it out | yes |
+| Survives a wdos update | yes | no: an image belongs to the wdos version that saved it |
+
+An image doesn't hold the screen's contents, your command history, or a
+computation that is still in progress.
+
+## Saving
+
+```lisp
+> (save "/home/day1.img")
+saved /home/day1.img: 85980 bytes
+```
+
+Save to `/home` (or a mounted folder) so the image survives a reload. The
+extension doesn't matter to wdos, but the page's image list only shows files in
+`/home` whose names end in `.img`.
+
+## Restoring
+
+```lisp
+> (restore "/home/day1.img")
+session started over
+restored /home/day1.img: 85980 bytes
+```
+
+Restoring **replaces** the current session; it doesn't merge with it. In
+order, `restore`:
+
+1. reads and checks the whole image. If the image is damaged, cut short, or
+   not an image at all, `restore` refuses it and **your session is left
+   exactly as it was**:
+
+   ```lisp
+   > (restore "/home/fake.img")
+   error: restore: not an image of this session's Lisp: it does not start as one
+   ```
+
+2. puts back the files the image carries;
+3. starts the session over, which removes every name you have defined
+   (built-in names return to their original values);
+4. brings back the image's code and values.
+
+Anything you defined after the save is gone once the restore finishes:
+
+```lisp
+> (define later 1)
+> (restore "/home/day1.img")
+session started over
+restored /home/day1.img: 85980 bytes
+> later
+error: unbound variable: later
+```
+
+You can restore in a new session, after a reload, in another browser, or on
+another computer. The only requirement is the same version of wdos. To restore
+on another computer, copy the `.img` file there — the one you downloaded with
+**save image** — then use **from a file** on the page
+([the buttons on the page](#the-buttons-on-the-page)).
+
+## The buttons on the page
+
+The controls at the bottom left of the page do the same work with the mouse:
+
+| Control | What it does |
+| --- | --- |
+| **save image** | Types `(save "/home/session.img")` at the prompt, then downloads the image to your computer as `session.img` |
+| **restore image:** list | Lists the `.img` files in `/home`. Choosing one types `(restore "/home/…")` |
+| **from a file** | Lets you choose an image on your computer. It is copied to `/tmp/restore.img` and restored from there |
+
+The buttons type real Lisp at the prompt, so you see exactly what ran and what
+it answered. They only work at an empty `>` prompt. If a line is half typed or
+still running, the console tells you instead:
+
+```
+error: cannot save: a line is half typed
+```
+
+The download from **save image** is your copy outside the browser. Keep it if
+you might clear the browser's site data, or if you want to move a session to
+another computer.
+
+## Files that travel with an image
+
+The image carries what your session did to files, so a restored session finds
+the files it expects:
+
+```lisp
+> (call-with-output-file "/home/todo.txt" (lambda (out) (write-string "buy milk" out)))
+> (save "/home/day1.img")
+saved /home/day1.img: 85980 bytes
+> (delete-file "/home/todo.txt")
+> (restore "/home/day1.img")
+session started over
+restored /home/day1.img: 85980 bytes
+> (cat "/home/todo.txt")
+buy milk
+```
+
+Limits:
+
+- The image file itself is never included, so an image doesn't contain the
+  image saved before it.
+- About 1 MiB of files fits in an image. If your session wrote more, `save`
+  tells you how many files were left out:
+  `saved /home/big.img: 972953 bytes (1 file not carried)`. When you restore
+  that image, wdos reminds you: `image was saved without 1 file`.
+- Only files the session *wrote* are carried. A file you only read is not.
+
+## What cannot be saved
+
+Nearly every value can be saved. The exceptions are a *restart* (a value from
+the condition system, [Chapter 6](06-errors-and-the-break-loop.md)) and a
+condition or port that contains itself. If a variable holds one of these,
+`save` reports an error instead of saving.
+
+## Good habits
+
+- **Keep your source files.** An image can't be edited, and it won't restore
+  after a wdos update. Your `.lisp` files can always rebuild the session.
+- **Save under different names** (`day1.img`, `day2.img`) when you want to be
+  able to go back to an earlier state.
+- **Download a copy** from time to time with the **save image** button. Files
+  in `/home` live in the browser, and clearing the site's data deletes them.

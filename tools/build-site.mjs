@@ -1,16 +1,22 @@
 /**
  * Assemble the site into dist/: the page and its entry point, the modules they
- * import, and the generated font atlas.
+ * import, the generated font atlas and the user manual.
  *
  * The layout mirrors the repository, so `import './src/display/index.js'` works
  * both from dist/ and when serving the repository root. The compiled runtime
  * and compiler are shipped beside the page, because the page boots them: they
  * are fetched once and precached with the rest of the shell.
+ *
+ * The manual ships as HTML in `dist/docs/manual/`, converted from
+ * `docs/manual/*.md` by `tools/manual-site.mjs`, so the page's **user manual**
+ * link opens a readable page instead of a file the browser downloads.
  */
 
 import { cp, mkdir, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { writeManual } from './manual-site.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const dist = join(root, 'dist');
@@ -46,8 +52,12 @@ await cp(join(root, 'lib'), join(dist, 'lib'), { recursive: true });
   await cp(atlasPng, join(dist, 'assets/fonts/cp437-8x12.atlas.png'));
   await cp(atlasJson, join(dist, 'assets/fonts/cp437-8x12.atlas.json'));
   await cp(wasm, join(dist, 'assets/wasm'), { recursive: true });
+  // The manual's pages, from the Markdown a person edits.
+  await writeManual(join(dist, 'docs', 'manual'));
 
-  console.log('site assembled in dist/: index.html, app.js, src/, lib/, assets/fonts/, assets/wasm/');
+  console.log(
+    'site assembled in dist/: index.html, app.js, src/, lib/, docs/manual/, assets/fonts/, assets/wasm/',
+  );
 }
 
 main().catch((error) => {

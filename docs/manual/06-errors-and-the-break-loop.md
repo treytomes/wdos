@@ -1,0 +1,250 @@
+# 6. Errors, the break loop and interrupting
+
+wdos handles errors the way Common Lisp does. An error doesn't throw you back
+to the prompt and discard what was happening. It **pauses** the computation and
+opens a prompt *inside* it, where you can look around, then decide how to
+continue.
+
+## Reading an error
+
+```lisp
+> (car 5)
+error: car: not a pair: 5
+restarts: [0] abort
+1>
+```
+
+- `error:` is followed by what went wrong. It usually names the procedure that
+  complained (`car`) and the value it was given (`5`).
+- `restarts:` lists the ways to continue from here, numbered.
+- `1>` is the **break loop**'s prompt. The number is the level: how many
+  errors deep you are.
+
+## Choosing a restart
+
+At a break prompt, type a restart's **number** or its **name**:
+
+```lisp
+> (car 5)
+error: car: not a pair: 5
+restarts: [0] abort
+1> abort
+>
+```
+
+`abort` gives up on the computation and goes back one level. Here, that is the
+top-level `>` prompt.
+
+Some errors offer more than `abort`. A name that isn't defined offers to
+supply a value:
+
+```lisp
+> (* 2 missing)
+error: unbound variable: missing
+restarts: [0] use-value [1] store-value [2] abort
+1> use-value
+value: 21
+42
+```
+
+- **`use-value`** asks for a value to use *this once*. The computation goes on
+  as if `missing` had been `21`, and the original form finishes with `42`.
+- **`store-value`** asks for a value and also *defines* `missing` with it, so
+  that later uses of the name work too.
+
+At the `value:` prompt, the line you type is evaluated, so it can be any form,
+such as `(+ 20 1)`, not just a number.
+
+## Looking around before you choose
+
+Anything at a break prompt that isn't a restart is evaluated as a form, inside
+the paused computation. You can inspect variables, call procedures, or define
+the missing procedure before choosing `use-value`:
+
+```lisp
+> (define n 0)
+> (let loop () (set! n (+ n 1)) (loop))
+error: interrupted
+restarts: [0] continue [1] abort
+1> (> n 0)
+#t
+1> continue
+error: interrupted
+restarts: [0] continue [1] abort
+1> abort
+>
+```
+
+Here the loop was interrupted with **Ctrl+C** and inspected. `continue` let it
+run on, and after a second Ctrl+C, `abort` stopped it.
+
+## Errors inside errors
+
+An error in a form you type at a break opens the next level, `2>`. The list
+grows with an `abort` for each level, innermost first, so `abort` climbs back
+one level at a time:
+
+```lisp
+> (car '())
+error: car: not a pair: ()
+restarts: [0] abort
+1> (vector-ref (vector 1 2) 5)
+error: vector-ref: index 5 out of range for a vector of length 2
+restarts: [0] abort [1] abort
+2> abort
+1> abort
+>
+```
+
+Typing `(abort)` as a form ends just that form and keeps you at the same
+level.
+
+## Interrupting with Ctrl+C
+
+wdos never stops a computation by itself: a loop that never ends runs until
+you stop it. Press **Ctrl+C** while a form is running:
+
+```
+error: interrupted
+restarts: [0] continue [1] abort
+1>
+```
+
+- **`continue`** resumes the computation exactly where it stopped.
+- **`abort`** abandons it. Cleanup code (the *after* part of `dynamic-wind`)
+  still runs on the way out.
+
+Ctrl+C does nothing at an idle prompt, and it doesn't interfere with copying
+text you have selected. Your own error handlers never see an interrupt, so a
+`guard` can't swallow it.
+
+## Stack overflow
+
+A recursion that is too deep ends with:
+
+```lisp
+> (define (depth n) (if (= n 0) 0 (+ 1 (depth (- n 1)))))
+> (depth 100000)
+error: stack overflow
+>
+```
+
+The session keeps every definition and returns straight to the `>` prompt.
+
+At present, a recursion that is *not* in tail position can nest between about
+1,500 and 5,000 calls deep in the browser before this happens. The figure
+depends on the browser and on how many values the procedure keeps live. Work is
+under way to remove that limit. Calls in **tail position** use no stack at all. So write loops as
+`named let`, `do`, or recursion where the recursive call is the last thing a
+procedure does:
+
+```lisp
+;; Nests one call per step: a large n overflows.
+(define (sum-to n) (if (= n 0) 0 (+ n (sum-to (- n 1)))))
+
+;; Tail recursive: runs in constant space for any n.
+(define (sum-to n)
+  (let loop ((i n) (total 0))
+    (if (= i 0) total (loop (- i 1) (+ total i)))))
+```
+
+## Handling errors in your own code
+
+### Raising an error
+
+`(error message irritant ...)` raises an error. The irritants are the values
+that explain it, and they are shown after the message:
+
+```lisp
+> (error "it broke:" 42)
+error: it broke: 42
+```
+
+### Catching with `guard`
+
+`guard` catches what is raised in its body. Each clause is written like a
+`cond` clause. If no clause matches, the condition carries on outward
+unhandled:
+
+```lisp
+> (guard (e ((error-object? e) (error-object-message e)))
+    (error "it broke:" 42))
+"it broke:"
+> (guard (e ((string? e) (string-append "caught " e)))
+    (raise "a string"))
+"caught a string"
+> (guard (e ((file-error? e) (condition-report e)))
+    (cat "/missing.txt"))
+"call-with-input-file: file not found: /missing.txt"
+```
+
+- `(error-object-message e)` and `(error-object-irritants e)` take an error
+  apart.
+- `(condition-report e)` gives the full text the prompt would print.
+- `error-object?`, `file-error?` and `read-error?` test what kind of error it
+  is.
+- `raise` can raise any value, not only error objects.
+
+### Offering restarts with `restart-case`
+
+A procedure can offer its callers ways to recover, without deciding for them:
+
+```lisp
+> (define (safe-div a b)
+    (restart-case
+      (if (= b 0) (error "division by zero:" a) (/ a b))
+      (use-value (v) v)))
+> (safe-div 10 4)
+5/2
+> (safe-div 10 0)
+error: division by zero: 10
+restarts: [0] use-value [1] abort
+1> use-value
+value: 0
+0
+```
+
+A program can choose the restart itself, from a handler. A handler runs
+*before* anything is unwound, so the restart is still there to invoke:
+
+```lisp
+> (with-exception-handler
+    (lambda (c) (invoke-restart 'use-value 99))
+    (lambda () (safe-div 1 0)))
+99
+```
+
+With `(require 'cl)` you can write the same thing with Common Lisp's
+`handler-case`, `handler-bind`, `ignore-errors` and `unwind-protect`.
+
+### Cleaning up with `dynamic-wind`
+
+`(dynamic-wind before thunk after)` makes sure `after` runs however `thunk` is
+left: normally, through an error, or by a restart:
+
+```lisp
+> (dynamic-wind (lambda () (display "in "))
+                (lambda () (error "oops"))
+                (lambda () (display "out ")))
+in error: oops
+restarts: [0] abort
+1> abort
+out >
+```
+
+`after` ran when the `abort` restart unwound the computation, not when the
+error was raised. In wdos, handlers and the break loop run while the
+computation is still in place.
+
+## The words in error messages
+
+wdos uses the same wording as cog-lisp, so errors are predictable:
+
+| Message | Meaning |
+| --- | --- |
+| `unbound variable: x` | Nothing is defined with the name `x` |
+| `car: not a pair: 5` | A procedure was given a value of the wrong kind |
+| `vector-ref: index 5 out of range for a vector of length 2` | An index past the end |
+| `file not found: /path` | No such file or directory |
+| `interrupted` | You pressed Ctrl+C |
+| `stack overflow` | Recursion too deep; see above |

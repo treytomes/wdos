@@ -50,6 +50,10 @@ export function precacheEntries(script) {
  * (`./src/...`, `./assets/...`, `./lib/...`), everything else ships from `public/`, and the
  * start url `./` is the console page itself.
  *
+ * The manual is the exception: its pages are HTML generated from
+ * `docs/manual/*.md` by `tools/manual-site.mjs` at `npm run site`, so each page
+ * hashes the Markdown it was made from.
+ *
  * @param {string} entry a `./`-relative precache entry
  * @returns {string} the repository-relative path to those bytes
  * @throws {Error} when the entry is not relative to the site root
@@ -59,6 +63,10 @@ export function shellFile(entry) {
 
   const relative = entry.slice(2);
   if (relative === '' || relative === 'index.html') return 'public/index.html';
+  if (relative.startsWith('docs/manual/')) {
+    if (relative === 'docs/manual/index.html') return 'docs/manual/README.md';
+    return relative.replace(/\.html$/u, '.md');
+  }
   if (relative.startsWith('src/') || relative.startsWith('assets/') || relative.startsWith('lib/')) return relative;
   return `public/${relative}`;
 }

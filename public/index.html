@@ -21,10 +21,10 @@
       body {
         overflow: hidden;
       }
-      #demos {
+      #demos,
+      #manual {
         position: fixed;
         right: 0.75rem;
-        bottom: 0.75rem;
         z-index: 2;
         padding: 0.25rem 0.6rem;
         color: #8fd4dd;
@@ -34,9 +34,16 @@
         font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         text-decoration: none;
       }
-      #demos:hover {
+      #demos:hover,
+      #manual:hover {
         color: #001014;
         background: #6fd3e0;
+      }
+      #demos {
+        bottom: 0.75rem;
+      }
+      #manual {
+        bottom: 2.9rem;
       }
       #image {
         position: fixed;
@@ -90,6 +97,7 @@
         aria-label="a session image to restore"
       />
     </div>
+    <a id="manual" href="docs/manual/index.html">user manual</a>
     <a id="demos" href="demo.html">display demos</a>
     <noscript>wdos needs JavaScript enabled.</noscript>
     <script type="module" src="app.js"></script>

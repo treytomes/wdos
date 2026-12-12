@@ -1,0 +1,202 @@
+# 2. The prompt
+
+The `>` prompt is a Lisp REPL: it **r**eads a form, **e**valuates it,
+**p**rints the value and **l**oops back for the next one. It's the only shell
+wdos has, so you do all your work through it.
+
+## Words this manual uses
+
+- A **form** is a piece of Lisp text that can be evaluated: `42`, `"text"`,
+  `square`, `(square 12)`.
+- A **procedure** is what other languages call a function. `(square 12)`
+  *calls* `square` with the *argument* `12`.
+- A procedure **answers** a value, which means it returns it.
+- A **special form** or **macro** looks like a call but has its own rules for
+  which parts are evaluated. Examples are `define`, `if`, `let` and `cond`.
+- A **symbol** is a name used as data, written with a quote: `'car`.
+- The **session** is everything you have defined since wdos started, or since
+  the last `restore`.
+
+## Typing forms
+
+A form runs as soon as it is complete. If you press Enter before the closing
+parenthesis, wdos waits for more without printing a prompt, so you can spread a
+form over several lines:
+
+```lisp
+> (define (sum-to n)
+  (if (= n 0)
+      0
+      (+ n (sum-to (- n 1)))))
+> (sum-to 100)
+5050
+```
+
+You can also put several forms on one line. Each one runs in turn:
+
+```lisp
+> (define (sq x) (* x x)) (sq 12)
+144
+```
+
+### If a form is left unfinished
+
+A form that is missing its closing parenthesis keeps the prompt away. wdos is
+still waiting for the rest of the form, so finish it: type the missing `)` and
+press **Enter**.
+
+```lisp
+> (define (double n) (* 2 n)
+  )
+> (double 5)
+10
+```
+
+If what you type does not make a valid form, wdos prints an error and opens the
+break loop. Type `abort` to go back to the `>` prompt
+([Chapter 6](06-errors-and-the-break-loop.md)).
+
+A line that you have not submitted yet is different. Press **Escape** to throw
+it away. Escape also works on a line that you started and then changed your
+mind about.
+
+### What gets printed
+
+- **A value is printed the way `write` prints it**, so you can tell what kind
+  of thing it is. Strings appear in quotes and characters as `#\a`:
+
+  ```lisp
+  > (list 1/2 "s" #\a (vector 1 2))
+  (1/2 "s" #\a #(1 2))
+  ```
+
+- **Some forms print nothing.** `define` prints nothing, and so does anything
+  whose value is *unspecified*. That includes the `/bin` programs such as `ls`
+  and `cat`, which display their output and then answer nothing.
+- **Output is not followed by a new line unless you ask for one.** `display`
+  writes exactly what you give it, so the next prompt continues on the same
+  line:
+
+  ```lisp
+  > (display "hi")
+  hi>
+  ```
+
+  Add `(newline)` when you want the line ended, or use `echo` from `/bin`,
+  which ends the line for you:
+
+  ```lisp
+  > (echo "hello" 42 'world)
+  hello 42 world
+  ```
+
+### Printed forms of values
+
+| You type | wdos prints | What it is |
+| --- | --- | --- |
+| `42`, `-7` | `42`, `-7` | exact integer, of any size |
+| `(/ 6 4)` | `3/2` | exact fraction, always in lowest terms |
+| `1.5`, `(sqrt 2)` | `1.5`, `1.4142135623730951` | floating-point number |
+| `#t`, `#f` | `#t`, `#f` | true and false. Every value except `#f` counts as true |
+| `"text"` | `"text"` | string |
+| `#\a`, `#\space` | `#\a`, `#\space` | character |
+| `'apple` | `apple` | symbol |
+| `:size` | `:size` | keyword: a symbol that evaluates to itself |
+| `'(1 2 3)`, `'()` | `(1 2 3)`, `()` | list, and the empty list |
+| `(vector 1 2)` | `#(1 2)` | vector |
+| `car` | `#<procedure car>` | procedure |
+
+## Keys
+
+| Key | What it does |
+| --- | --- |
+| **Enter** | Submit the line |
+| **Escape** | Throw away the line you are typing and show the prompt again. The line is not added to the history |
+| **Backspace**, **Delete** | Delete the character before or under the cursor |
+| **←**, **→**, **Home**, **End** | Move within the line |
+| **↑**, **↓** | Go back and forward through the last 64 lines you typed |
+| **Ctrl+C** | Interrupt the form that is running ([Chapter 6](06-errors-and-the-break-loop.md#interrupting-with-ctrlc)) |
+| **Ctrl+O** | Choose a folder on your computer and mount it at `/mnt/<its name>` ([Chapter 3](03-files-and-directories.md#mounting-a-folder-from-your-computer)) |
+
+You can't paste into the console yet. To bring in a long piece of code, put it
+in a file and `load` it ([Chapter 4](04-source-files.md)).
+
+## Definitions last for the whole session
+
+A name you `define` stays defined until you redefine it, `restore` an image, or
+reload the page. Procedures can use names that you define later, so you can
+write definitions in any order.
+
+You can also redefine built-in names. A definition of your own `car` replaces
+the built-in for your code. The system's own libraries keep using the original,
+so they don't break.
+
+## Getting help at the prompt
+
+Every built-in name has documentation. The first line is the call form, and the
+rest describes what it does:
+
+```lisp
+> (documentation 'car)
+"(car pair)\nThe first element of pair."
+> (display (documentation 'map))
+(map proc list)
+A new list of the results of calling proc on each element of list.
+> (documentation-category 'map)
+"Lists"
+> (documentation-categories)
+("Special forms" "Derived forms" "Equality and types" "Numbers" "Lists" ...)
+```
+
+Wrap `documentation` in `display` to read the text without the quotes and the
+`\n`. The same text, grouped by category, is in the
+[glossary](08-glossary.md).
+
+### Documenting your own procedures
+
+If the first thing in a procedure's body is a string, and at least one more
+form follows it, that string is the procedure's documentation. By convention
+its first line is the call form:
+
+```lisp
+> (define (greet name)
+    "(greet name)
+Says hello to name."
+    (string-append "Hello, " name "!"))
+> (documentation 'greet)
+"(greet name)\nSays hello to name."
+```
+
+`(procedure-documentation greet)` does the same lookup, given the procedure
+itself rather than its name.
+
+## About the language
+
+wdos's Lisp is cog-lisp's. If you know Scheme, most of it will be familiar:
+`define`, `lambda`, `let`, named `let`, `cond`, `case`, `do`, tail calls that
+use no stack, `syntax-rules` macros, `call-with-output-file` and the rest. It
+differs from standard Scheme in a few ways:
+
+- **Common Lisp conditions and restarts.** Errors don't unwind the stack
+  before handlers run, and `restart-case`, `invoke-restart`, `use-value` and
+  `store-value` are built in ([Chapter 6](06-errors-and-the-break-loop.md)).
+- **Extras:** hash tables, multiple values, parameters (`make-parameter`,
+  `parameterize`), `gensym`, `define-macro`, `format` with Common Lisp
+  directives, JSON (`json-read`, `json-write`), and *setters*, so that
+  `(set! (car x) 1)` and `(set! (vector-ref v 0) 1)` work.
+- **Not included:** `call/cc`, bytevectors, records and promises.
+- **Keywords** such as `:output-file` evaluate to themselves, as in Common
+  Lisp.
+- **More Common Lisp:** `(require 'cl)` adds `defun`, `setf`, `dolist`,
+  `handler-case`, `unwind-protect` and other Common Lisp names
+  ([glossary](08-glossary.md#not-listed-here)).
+
+When this manual and a Scheme or Common Lisp book disagree, wdos does what the
+manual says. When the manual doesn't cover something, wdos aims to do what
+Common Lisp would.
+
+## Ending a session
+
+`(exit)` stops the Lisp machine, and the console no longer accepts input.
+Reload the page to start a new session. Your `/home` files and saved images are
+kept.

@@ -24,10 +24,14 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'c912426a94ac';
+const VERSION = 'b7a70a7277a0';
 const CACHE = `wdos-${VERSION}`;
 
-/** The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs. */
+/**
+ * The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs.
+ * The pages at ./docs/manual/ are HTML the site build makes from
+ * docs/manual/*.md, so the console link to the manual works offline too.
+ */
 const PRECACHE = [
   './',
   './index.html',
@@ -101,6 +105,15 @@ const PRECACHE = [
   './src/wasm/probe.js',
   './src/wasm/repl-worker-kernel.js',
   './src/wasm/repl-worker.js',
+  './docs/manual/index.html',
+  './docs/manual/01-getting-started.html',
+  './docs/manual/02-the-prompt.html',
+  './docs/manual/03-files-and-directories.html',
+  './docs/manual/04-source-files.html',
+  './docs/manual/05-images.html',
+  './docs/manual/06-errors-and-the-break-loop.html',
+  './docs/manual/07-when-something-goes-wrong.html',
+  './docs/manual/08-glossary.html',
 ];
 
 self.addEventListener('install', (event) => {

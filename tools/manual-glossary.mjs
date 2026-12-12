@@ -1,0 +1,241 @@
+#!/usr/bin/env node
+/**
+ * Write the user manual's glossary, docs/manual/08-glossary.md, from
+ * lib/documentation.lisp: the same data `(documentation 'name)` and
+ * `(documentation-category 'name)` answer at the prompt, so the manual and the
+ * machine cannot disagree.
+ *
+ * The file is read with the reference evaluator's own reader. Its rules are
+ * the file's: a `(categories ...)` form adds sections in order, a later entry
+ * for a name replaces an earlier one (its section too), and a section left
+ * with no entries is not one.
+ *
+ *   node tools/manual-glossary.mjs           rewrite the glossary
+ *   node tools/manual-glossary.mjs --check   fail if it is out of date
+ */
+
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { readAll } from '../src/cog/reader.js';
+import { MString, NIL, Pair, Sym } from '../src/cog/values.js';
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const SOURCE = join(ROOT, 'lib', 'documentation.lisp');
+const OUT = join(ROOT, 'docs', 'manual', '08-glossary.md');
+
+/**
+ * @typedef {object} Entry
+ * @property {string} name the name it documents
+ * @property {string} category the section it belongs in
+ * @property {string} kind procedure, macro, special-form or value
+ * @property {string} call its call form
+ * @property {string} description what it does
+ */
+
+/**
+ * The items of a proper list.
+ *
+ * @param {unknown} value a list
+ * @returns {unknown[]} its items
+ * @throws {Error} for anything that is not a proper list
+ */
+function items(value) {
+  /** @type {unknown[]} */
+  const out = [];
+  let rest = value;
+  while (rest instanceof Pair) {
+    out.push(rest.car);
+    rest = rest.cdr;
+  }
+  if (rest !== NIL) throw new Error('documentation.lisp: a form is not a proper list');
+  return out;
+}
+
+/**
+ * The text of a symbol or string.
+ *
+ * @param {unknown} value a symbol or a string
+ * @param {string} what what it is, for the error
+ * @returns {string} its text
+ * @throws {Error} for anything else
+ */
+function text(value, what) {
+  if (value instanceof Sym) return value.name;
+  if (value instanceof MString) return value.text;
+  throw new Error(`documentation.lisp: ${what} is not a symbol or a string`);
+}
+
+/**
+ * The sections, in order, and the entries in each, as the file defines them.
+ *
+ * @param {string} source the file's text
+ * @returns {{ name: string, entries: Entry[] }[]} the sections that have entries
+ */
+export function parseDocumentation(source) {
+  /** @type {string[]} */
+  const order = [];
+  /** @type {Map<string, Entry>} */
+  const byName = new Map();
+  for (const form of readAll(source)) {
+    const [head, ...rest] = items(form);
+    const name = text(head, 'a form head');
+    if (name === 'categories') {
+      for (const category of rest) {
+        const title = text(category, 'a category');
+        if (!order.includes(title)) order.push(title);
+      }
+      continue;
+    }
+    const [category, kind, call, description] = rest;
+    if (rest.length !== 4) throw new Error(`documentation.lisp: ${name} is not (name category kind call description)`);
+    // A later entry replaces an earlier one; deleting first puts it in the
+    // later entry's place, which is where its new section lists it.
+    byName.delete(name);
+    byName.set(name, {
+      name,
+      category: text(category, `${name}'s category`),
+      kind: text(kind, `${name}'s kind`),
+      call: text(call, `${name}'s call form`),
+      description: text(description, `${name}'s description`),
+    });
+  }
+  const entries = [...byName.values()];
+  for (const entry of entries) {
+    if (!order.includes(entry.category)) throw new Error(`documentation.lisp: ${entry.name}'s section, ${entry.category}, is not in a (categories ...) form`);
+  }
+  return order
+    .map((name) => ({
+      name,
+      entries: entries
+        .filter((entry) => entry.category === name)
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
+    }))
+    .filter((section) => section.entries.length > 0);
+}
+
+/**
+ * Text as an inline code span, whatever backticks it holds.
+ *
+ * @param {string} value the text
+ * @returns {string} Markdown for it
+ */
+function code(value) {
+  if (!value.includes('`')) return `\`${value}\``;
+  return `\`\` ${value} \`\``;
+}
+
+/**
+ * Prose with Markdown's active characters escaped, so a description reads as
+ * written: `~*` and `(a . b)` stay as they are.
+ *
+ * @param {string} value the description
+ * @returns {string} Markdown for it
+ */
+function prose(value) {
+  return value.replace(/[\\`*_[\]<>|#]/gu, (c) => `\\${c}`);
+}
+
+/**
+ * The anchor GitHub gives a heading.
+ *
+ * @param {string} heading the heading's text
+ * @returns {string} its anchor
+ */
+function anchor(heading) {
+  return heading
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N} -]/gu, '')
+    .replace(/ /gu, '-');
+}
+
+/** What each kind is called in the glossary. */
+const KINDS = /** @type {Readonly<Record<string, string>>} */ ({
+  procedure: 'procedure',
+  macro: 'macro',
+  'special-form': 'special form',
+  value: 'value',
+});
+
+/**
+ * The glossary's Markdown.
+ *
+ * @param {{ name: string, entries: Entry[] }[]} sections the sections, in order
+ * @returns {string} the file's text
+ */
+export function renderGlossary(sections) {
+  const count = sections.reduce((sum, section) => sum + section.entries.length, 0);
+  const out = [
+    '<!-- Generated by tools/manual-glossary.mjs from lib/documentation.lisp. Do not edit by hand: change the data and run the tool. -->',
+    '',
+    '# 8. Glossary of built-in forms',
+    '',
+    `Every name below is built in: it is there at the first \`>\` prompt, with no \`require\`. There are ${count}, in ${sections.length} sections. The text is the same text the machine gives you, so you can always ask it instead:`,
+    '',
+    '```lisp',
+    "> (display (documentation 'map))",
+    '(map proc list)',
+    'A new list of the results of calling proc on each element of list.',
+    "> (documentation-category 'map)",
+    '"Lists"',
+    '```',
+    '',
+    '## How to read an entry',
+    '',
+    '- The **call form** comes first. A name in it stands for an argument you supply. `[x]` means `x` may be left out, and `x ...` means any number of them, none included. Where a form has two shapes, both are given, separated by a comma.',
+    '- The **kind** says how the name is evaluated:',
+    '  - a *procedure* evaluates all its arguments first, and is a value you can pass around: `(map car pairs)`;',
+    '  - a *special form* or *macro* decides for itself which of its operands to evaluate, and when, so it is not a value;',
+    '  - a *value* is a variable that holds something, not something you call.',
+    '- **Answers** means *returns*. **Signals an error** means it raises a condition you can catch with `guard` (see [Chapter 6](06-errors-and-the-break-loop.md)).',
+    '- **True** means any value but `#f`. A procedure whose name ends in `?` is a predicate; one whose name ends in `!` changes its argument.',
+    '',
+    'Procedures you define yourself can be documented the same way: a string as the first form of the body, before at least one more form, is the documentation, and `documentation` finds it.',
+    '',
+    '### Not listed here',
+    '',
+    'Three libraries ship in `/lib` but are loaded on request, so their names are not built in:',
+    '',
+    "- `(require 'cl)` — Common Lisp names over the same language: `defun`, `defmacro`, `defvar`, `defparameter`, `setq`, `setf`, `progn`, `prog1`, `labels`, `flet`, `dolist`, `dotimes`, `first` to `tenth`, `rest`, `nth`, `last`, `mapcar`, `funcall`, `push`, `pop`, `handler-case`, `handler-bind`, `ignore-errors`, `unwind-protect`, `t`, `nil` and Common Lisp's predicates (`consp`, `null`, `zerop` and the rest).",
+    "- `(require 'pretty)` — `pretty-string`, a value written over indented lines.",
+    "- `(require 'test)` — a small test framework: `define-test`, `check`, `check-true`, `check-false`, `check-error`, `run-tests`.",
+    '',
+    'The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which also defines `pwd`) are not built in either: `/etc/init.lisp` loads them at boot. [Chapter 3](03-files-and-directories.md) describes them.',
+    '',
+    '## Sections',
+    '',
+  ];
+  for (const section of sections) {
+    out.push(`- [${section.name}](#${anchor(section.name)}) — ${section.entries.map((entry) => code(entry.name)).join(', ')}`);
+  }
+  for (const section of sections) {
+    out.push('', `## ${section.name}`, '');
+    for (const entry of section.entries) {
+      out.push(`**${code(entry.name)}** · *${KINDS[entry.kind] ?? entry.kind}*  `);
+      out.push(`${code(entry.call)}  `);
+      out.push(prose(entry.description), '');
+    }
+  }
+  return `${out.join('\n').replace(/\n+$/u, '')}\n`;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const glossary = renderGlossary(parseDocumentation(readFileSync(SOURCE, 'utf8')));
+  if (process.argv.includes('--check')) {
+    let current = '';
+    try {
+      current = readFileSync(OUT, 'utf8');
+    } catch {
+      // A missing glossary is out of date.
+    }
+    if (current.replace(/\r\n/gu, '\n') !== glossary) {
+      console.error('docs/manual/08-glossary.md is out of date: run node tools/manual-glossary.mjs');
+      process.exit(1);
+    }
+    console.log('docs/manual/08-glossary.md is current');
+  } else {
+    writeFileSync(OUT, glossary);
+    console.log(`wrote docs/manual/08-glossary.md`);
+  }
+}
