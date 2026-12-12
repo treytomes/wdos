@@ -41,11 +41,13 @@ Firefox 131 and Safari 18.4. Tauri on macOS (system WebKit) and on Linux
 page is `public/probe.html`, served at the site root. It prints a verdict and a
 JSON record to copy into [TODO-TAURI.md](../TODO-TAURI.md).
 
-When the page boots the compiled runtime (E7), it runs `probe()` first. If the
-engine lacks a needed feature, it prints `missingLine`'s sentence, such as
-`this engine cannot run the compiled runtime: it lacks exnref (does not validate)`,
-and stays on the cog-lisp evaluator. A person never sees a bare instantiation
-error.
+Before the page boots the compiled runtime, it runs `probe()` (E10,
+`refuseMissingFeatures` in `public/app.js`), before it even reloads to be
+isolated. If the engine lacks a needed feature, `missingLine`'s sentence, such
+as `this engine cannot run the compiled runtime: it lacks exnref (does not
+validate)`, takes the console's place, with the browser versions that have the
+features and a pointer to `?kernel=cog`, the JavaScript evaluator, which needs
+none of them. A person never sees a bare instantiation error.
 
 ## Values
 

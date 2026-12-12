@@ -101,7 +101,18 @@ await check("page / the console boots the compiled REPL, isolated; ?kernel=cog E
   assert.match(script, /from '\.\/src\/cog\/kernel\.js'/, 'the page imports the cog kernel');
   assert.match(script, /const compiled = choice !== 'cog'/, "the query chooses E3's prompt");
   assert.match(script, /compiled \? await loadCompiledKernel\(\) : loadCogKernel\(library\)/, 'and the compiled REPL is the default');
-  assert.match(script, /if \(compiled\) \{\s*await isolate\(\)/, 'which waits for isolation before it boots');
+  assert.match(
+    script,
+    /if \(compiled\) \{\s*refuseMissingFeatures\(\);\s*await isolate\(\)/,
+    'which asks the engine for its features first, then waits for isolation before it boots',
+  );
+  assert.match(script, /import \{ missingLine, probe \} from '\.\/src\/wasm\/probe\.js'/, 'with the probe the paces run');
+  assert.match(
+    script,
+    /const missing = missingLine\(probe\(\)\);\s*if \(missing === null\) return;\s*throw new StartupError\(/,
+    'and says what is missing in place of the console',
+  );
+  assert.match(script, /\?kernel=cog/, 'pointing to the prompt that needs none of it');
   assert.match(script, /sessionStorage\.setItem\(RELOADED_FOR_ISOLATION/, 'reloading once per tab at most');
   assert.match(script, /if \(!canRunInWorker\(\)\) \{\s*throw new StartupError/, 'and says so where it cannot be isolated');
   assert.match(script, /kernel: createReplWorkerKernel\(/, 'and runs the machine in a worker, the one way it runs');

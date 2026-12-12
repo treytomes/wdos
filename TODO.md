@@ -1031,10 +1031,11 @@ itself, and the prompt's evaluator from E3 until E7.
       is recorded but not needed. Node 24.15 has every needed feature and no
       JSPI. Headless Edge 158 (WebView2's engine) has all of them and JSPI.
       Plain recursion stops at about 17,900 calls in both.
-- [ ] The page runs the same probe before it boots the compiled runtime, and
+- [x] The page runs the same probe before it boots the compiled runtime, and
       prints `missingLine`'s sentence instead of failing to instantiate. This
       waits for E7, when there is a compiled runtime to boot. `public/probe.html`
-      runs the probe on its own today.
+      runs the probe on its own today. **Done** with E10's "The page probes
+      before it boots".
 - [ ] Run `probe.html` in Tauri on Linux (WebKitGTK) and macOS, and record the
       minimum versions in [TODO-TAURI.md](TODO-TAURI.md). Neither can be run
       from this Windows machine.
@@ -1740,10 +1741,20 @@ Live testing of the display API (Track F) waits on this.
       figures. **Decided:** 1,800 is low for a person's recursion over a
       list, so frames spill to the heap when deep, as cog-lisp's live there:
       E11.
-- [ ] **The page probes before it boots,** E4's open item, unblocked since E7:
+- [x] **The page probes before it boots,** E4's open item, unblocked since E7:
       run `src/wasm/probe.js` before instantiating the runtime, and print
       `missingLine`'s sentence in place of the console on an engine without
-      WasmGC, tail calls or `exnref`.
+      WasmGC, tail calls or `exnref`. **Done:** `refuseMissingFeatures` in
+      `public/app.js` runs first, before the page reloads to be isolated, so
+      an engine that cannot run the runtime is not reloaded for nothing. Its
+      sentence names what is missing, the browsers that have it (Chrome or
+      Edge 137, Firefox 131, Safari 18.4) and `?kernel=cog`, which needs none
+      of it; docs/runtime.md planned a silent fall back to that prompt
+      instead, and now says this. The shell precaches the probe. In headless
+      Edge the page boots as before, and with `WebAssembly.validate` made to
+      refuse `try_table` it shows `it lacks exnref (does not validate)` in
+      the console's place. `tools/paces-pwa.mjs` checks the order and the
+      words.
 - [ ] **E2's remaining paces:** reader round trips, every printed form, and
       each example in cog-lisp's conditions spec.
 - [ ] **The record says what is true.**

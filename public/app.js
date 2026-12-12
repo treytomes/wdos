@@ -15,7 +15,10 @@
  * service worker controls it. A first visit is not, so the page waits for the
  * worker to take control and reloads, once. That is the one way it runs: a
  * page that cannot be isolated (`file://`, plain http, a browser that will not)
- * says so instead of booting.
+ * says so instead of booting. So does an engine that lacks a WebAssembly feature
+ * the runtime is built on: `src/wasm/probe.js` asks the engine first, and its
+ * sentence takes the console's place, rather than an instantiation error about
+ * bytes.
  *
  * `?kernel=cog` boots E3's prompt instead, `src/cog/kernel.js`: the reference
  * evaluator in JavaScript. The page fetches the language's own `lib/` files
@@ -27,6 +30,7 @@
 import { COG_LIBRARY, createCogKernel } from './src/cog/kernel.js';
 import { SEED_FILES } from './src/cog/programs.js';
 import { canRunInWorker, createReplWorkerKernel } from './src/wasm/repl-worker-kernel.js';
+import { missingLine, probe } from './src/wasm/probe.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
 import { openHome, writeNote } from './src/os/home.js';
@@ -65,6 +69,28 @@ function registerOfflineShell() {
   navigator.serviceWorker.register('sw.js', { scope: './' }).catch((error) => {
     console.warn('wdos: the offline shell did not register:', error);
   });
+}
+
+/**
+ * Refuse, in words, an engine that cannot run the compiled runtime: one that
+ * lacks WasmGC, tail calls or `exnref`, or runs one of them wrongly
+ * (docs/runtime.md, "The engine it needs"). Checked before anything else, so such a
+ * page is not reloaded for isolation first. The worker runs on the same
+ * engine as the page, so the page's answer is the worker's.
+ *
+ * @returns {void}
+ * @throws {StartupError} naming what is missing, where to get it, and E3's
+ *   prompt, which needs none of it
+ */
+function refuseMissingFeatures() {
+  const missing = missingLine(probe());
+  if (missing === null) return;
+  throw new StartupError(
+    `The Lisp REPL is compiled to WebAssembly, and ${missing}.\n\n` +
+      'It needs WasmGC, tail calls and exceptions with exnref: Chrome or Edge 137,\n' +
+      'Firefox 131 or Safari 18.4, or newer. probe.html lists what this engine has.\n' +
+      'The JavaScript evaluator runs here: open the page with ?kernel=cog.',
+  );
 }
 
 /** The `sessionStorage` key that says this tab has reloaded for isolation. */
@@ -176,6 +202,7 @@ async function main() {
   const choice = new URLSearchParams(window.location.search).get('kernel');
   const compiled = choice !== 'cog';
   if (compiled) {
+    refuseMissingFeatures();
     await isolate();
     if (!canRunInWorker()) {
       throw new StartupError(
