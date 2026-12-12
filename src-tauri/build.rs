@@ -15,5 +15,25 @@ fn main() {
         assert!(status.success(), "glib-compile-schemas failed");
     }
 
-    tauri_build::build();
+    // Every command the app registers, declared so that each needs a
+    // permission (`allow-<command>`) before a window may call it. Without this
+    // list every registered command is open to every window; with it, a
+    // capability in `capabilities/` grants a window only what it uses.
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "host_info",
+            "fs_get_root",
+            "fs_set_root",
+            "fs_stat",
+            "fs_list",
+            "fs_read_text",
+            "fs_write_text",
+            "fs_read_bytes",
+            "fs_write_bytes",
+            "fs_mkdir",
+            "fs_remove",
+            "http_request",
+        ]),
+    ))
+    .expect("failed to run tauri-build");
 }

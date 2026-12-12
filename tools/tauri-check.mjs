@@ -223,6 +223,21 @@ try {
     return !said.includes('memory only') || said;
   });
 
+  // The capability grants the window only the commands the page calls. A
+  // script in the page reaches the bridge as easily as the page does, so a
+  // command left out must be refused, not merely unused. The root it asks for
+  // is the one the app already has, so an allowed call would change nothing.
+  await check('a command the window is not granted is refused: fs_set_root', async () => {
+    const result = await call('Runtime.evaluate', {
+      awaitPromise: true,
+      returnByValue: true,
+      expression: `globalThis.__TAURI__.core.invoke('fs_set_root', { path: ${JSON.stringify(hostRoot)} })
+        .then(() => 'allowed', (e) => 'refused: ' + String(e?.message ?? e))`,
+    });
+    const answer = String(result?.result?.value);
+    return /^refused: .*not allowed/i.test(answer) || answer;
+  });
+
   await check('/mnt/host lists the folder it was given', async () => {
     const { ok, text } = await answer('(ls "/mnt/host")', 'hello.txt');
     return ok || tail(text);

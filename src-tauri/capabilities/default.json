@@ -1,7 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for the wdos main window",
+  "description": "The main window: core window and app calls, and the seven commands the page calls. The /mnt/host mount (src/fs/providers/host.js) uses the six fs_* calls here, and /dev/net uses http_request. host_info, fs_get_root, fs_set_root, fs_read_text and fs_write_text are registered but granted to no window.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "allow-fs-stat",
+    "allow-fs-list",
+    "allow-fs-read-bytes",
+    "allow-fs-write-bytes",
+    "allow-fs-mkdir",
+    "allow-fs-remove",
+    "allow-http-request"
+  ]
 }
