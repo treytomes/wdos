@@ -63,7 +63,7 @@ Installed, wdos opens in a window of its own, without the browser's toolbars.
 
 ### From a copy of the source
 
-You need Node.js 20 or later. In the repository:
+You need Node.js 24 or later. In the repository:
 
 ```sh
 npm ci                 # install the build tools

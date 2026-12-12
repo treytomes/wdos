@@ -17,7 +17,7 @@
     "tauri:build": "node tools/tauri.mjs build"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "keywords": [
     "wasm",

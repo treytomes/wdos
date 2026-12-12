@@ -45,7 +45,7 @@ is still to come.
 
 ## Requirements
 
-- Node.js 20 or newer (for development tooling)
+- Node.js 24 or newer (for development tooling; `.nvmrc` names it)
 
 ## Getting started
 

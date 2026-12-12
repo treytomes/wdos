@@ -95,7 +95,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 ## Environment
 
-- **Node.js 20+** is required (engine set in `package.json`).
+- **Node.js 24+** is required: `.nvmrc` names the version, which CI reads, and `package.json` sets the engine.
 - `python3 -m http.server 3001 --directory dist` is the recommended way to serve the site locally for browsing.
 - The pacing checks run headless in Node; they do not need a browser unless using `--browser`.
 - The project uses `type: "module"` and `module: "NodeNext"` in `tsconfig.json`.
