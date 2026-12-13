@@ -67,5 +67,5 @@ precaches those pages; a link to a chapter's `.md` file becomes a link to its
 page. Each chapter page also links to the chapter before it and the one after,
 in chapter order. The chapter order is the file name order, so a new chapter
 need only be named with the next number. Their examples were typed into the
-compiled REPL on 2026-12-11. If the prompt's wording changes, the examples
+compiled REPL again on 2026-12-13. If the prompt's wording changes, the examples
 need updating too.
