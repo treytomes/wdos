@@ -171,8 +171,8 @@ fn file_kind(meta: &fs::Metadata) -> &'static str {
 /// Resolve a user-supplied path against `root`, rejecting any `..` or symlink
 /// traversal that would escape `root`.
 fn resolve_scoped_path(root: &Path, rel: &str) -> Result<PathBuf, FsError> {
-    let canonical_root = fs::canonicalize(root)
-        .map_err(|e| FsError::io(&root.display().to_string(), &e))?;
+    let canonical_root =
+        fs::canonicalize(root).map_err(|e| FsError::io(&root.display().to_string(), &e))?;
 
     let trimmed = rel.trim_start_matches(['/', '\\']);
     let mut joined = canonical_root.clone();
@@ -188,7 +188,9 @@ fn resolve_scoped_path(root: &Path, rel: &str) -> Result<PathBuf, FsError> {
                 joined.pop();
             }
             Component::RootDir | Component::Prefix(_) => {
-                return Err(FsError::outside(format!("invalid path component in: {rel}")));
+                return Err(FsError::outside(format!(
+                    "invalid path component in: {rel}"
+                )));
             }
         }
     }
@@ -196,7 +198,9 @@ fn resolve_scoped_path(root: &Path, rel: &str) -> Result<PathBuf, FsError> {
     if joined.exists() {
         let canonical = fs::canonicalize(&joined).map_err(|e| FsError::io(rel, &e))?;
         if !canonical.starts_with(&canonical_root) {
-            return Err(FsError::outside(format!("path escapes root via symlink: {rel}")));
+            return Err(FsError::outside(format!(
+                "path escapes root via symlink: {rel}"
+            )));
         }
         return Ok(canonical);
     }
@@ -211,7 +215,9 @@ fn resolve_scoped_path(root: &Path, rel: &str) -> Result<PathBuf, FsError> {
     }
     let canonical_ancestor = fs::canonicalize(ancestor).map_err(|e| FsError::io(rel, &e))?;
     if !canonical_ancestor.starts_with(&canonical_root) {
-        return Err(FsError::outside(format!("path escapes root via symlink: {rel}")));
+        return Err(FsError::outside(format!(
+            "path escapes root via symlink: {rel}"
+        )));
     }
 
     Ok(joined)
@@ -334,13 +340,30 @@ fn fs_remove(scope: State<FsScope>, path: String) -> Result<(), FsError> {
     let root = scope.root()?;
     let target = resolve_scoped_path(&root, &path)?;
     if target == root {
-        return Err(FsError::outside("cannot remove filesystem root".to_string()));
+        return Err(FsError::outside(
+            "cannot remove filesystem root".to_string(),
+        ));
     }
     let meta = fs::metadata(&target).map_err(|e| FsError::io(&path, &e))?;
     if meta.is_dir() {
         fs::remove_dir(&target).map_err(|e| FsError::io(&path, &e))
     } else {
         fs::remove_file(&target).map_err(|e| FsError::io(&path, &e))
+    }
+}
+
+/// The URL a request may reach: any host, over `http` or `https` and nothing
+/// else (TODO-TAURI.md, section 2, settled 2026-12-12). The page's content
+/// security policy does not cover a request Rust makes, so the scheme is
+/// checked here, before `reqwest` sees the URL.
+fn web_url(url: &str) -> Result<reqwest::Url, HttpError> {
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|e| HttpError::refused(format!("invalid URL {url}: {e}")))?;
+    match parsed.scheme() {
+        "http" | "https" => Ok(parsed),
+        other => Err(HttpError::refused(format!(
+            "{url}: only http and https are allowed, not {other}"
+        ))),
     }
 }
 
@@ -353,8 +376,9 @@ async fn http_request(
     let method = reqwest::Method::from_bytes(method_str.as_bytes())
         .map_err(|e| HttpError::refused(format!("invalid HTTP method {method_str}: {e}")))?;
 
+    let url = web_url(&request.url)?;
     let mut builder = client
-        .request(method, &request.url)
+        .request(method, url)
         .timeout(Duration::from_millis(request.timeout_ms.unwrap_or(30_000)));
 
     if let Some(headers) = request.headers {
@@ -421,7 +445,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_scoped_path, FsError};
+    use super::{resolve_scoped_path, web_url, FsError};
     use std::fs;
     use std::io;
     use std::path::PathBuf;
@@ -466,18 +490,47 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// Any host over http or https, and no other scheme.
+    #[test]
+    fn requests_reach_only_http_and_https() {
+        assert!(web_url("https://example.com/").is_ok());
+        assert!(web_url("http://127.0.0.1:11434/api/tags").is_ok());
+        for refused in [
+            "file:///C:/Windows/win.ini",
+            "ftp://example.com/",
+            "data:text/plain,hi",
+            "example.com",
+        ] {
+            let error = web_url(refused).unwrap_err();
+            assert!(!error.timed_out, "{refused}");
+        }
+    }
+
     /// The page reads a failure's kind, never its words, which differ on
     /// Windows: a missing file must be `not-found` wherever this runs.
     #[test]
     fn reports_failures_by_kind() {
         let root = make_temp_root("kinds");
         fs::write(root.join("file.txt"), "x").unwrap();
-        let kind = |path: &str, result: io::Result<()>| FsError::io(path, &result.unwrap_err()).kind;
-        assert_eq!(kind("nope.txt", fs::metadata(root.join("nope.txt")).map(|_| ())), "not-found");
-        assert_eq!(kind("nope/", fs::read_dir(root.join("nope")).map(|_| ())), "not-found");
-        assert_eq!(kind("file.txt/", fs::read_dir(root.join("file.txt")).map(|_| ())), "not-a-directory");
+        let kind =
+            |path: &str, result: io::Result<()>| FsError::io(path, &result.unwrap_err()).kind;
+        assert_eq!(
+            kind("nope.txt", fs::metadata(root.join("nope.txt")).map(|_| ())),
+            "not-found"
+        );
+        assert_eq!(
+            kind("nope/", fs::read_dir(root.join("nope")).map(|_| ())),
+            "not-found"
+        );
+        assert_eq!(
+            kind("file.txt/", fs::read_dir(root.join("file.txt")).map(|_| ())),
+            "not-a-directory"
+        );
         assert_eq!(kind("sub", fs::create_dir(root.join("sub"))), "exists");
-        assert_eq!(resolve_scoped_path(&root, "..").unwrap_err().kind, "outside");
+        assert_eq!(
+            resolve_scoped_path(&root, "..").unwrap_err().kind,
+            "outside"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }

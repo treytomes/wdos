@@ -116,12 +116,17 @@ with section 6's file handlers, since they are one feature in each shell.
       `__TAURI__` is refused them ("fs_set_root not allowed"), where before
       it could move `/mnt/host` anywhere on the disk. `tools/tauri-check.mjs`
       checks the refusal; each granted call was tried in the window.
-- [ ] **To decide:** whether the page may call `fs_set_root` at all, or the
-      root changes only through a native dialog (section 3). Until then no
-      window is granted it, so the root is `WDOS_FS_ROOT` or the folder the
-      app started in, and nothing in the page changes it.
-- [ ] **To decide:** whether `http_request` reaches any URL, as it does now, or
-      only hosts a person has allowed.
+- [x] **Settled 2026-12-12:** the page never calls `fs_set_root`. The root
+      changes only through the native folder picker (section 3), so only a
+      person choosing a folder moves `/mnt/host`, never a script. Until the
+      picker lands, no window is granted `fs_set_root`, and the root is
+      `WDOS_FS_ROOT` or the folder the app started in.
+- [x] **Settled 2026-12-12:** `http_request` reaches any URL, as it did:
+      `/dev/net` exists for local models and web APIs, and the page is the
+      app's own code. Rust now refuses any scheme but `http` and `https`
+      (`web_url`, with a `cargo test`), since the page's content security
+      policy does not cover a request Rust makes; a `file:` URL is refused in
+      words.
 
 ## 3. The computer's own files
 
@@ -129,9 +134,11 @@ with section 6's file handlers, since they are one feature in each shell.
       WebView2's OPFS, so a person's files live where they can see them and
       back them up. What OPFS already holds is copied across once.
 - [ ] A native folder picker (`tauri-plugin-dialog`) chooses what `/mnt/host`
-      shows, replacing a typed path to `fs_set_root`, and Ctrl+O uses it in the
-      desktop window. WebKit has no `showDirectoryPicker`, so on macOS and
-      Linux this is the only picker there is.
+      shows, and Ctrl+O uses it in the desktop window. The dialog opens and
+      sets the root in Rust, in one command the window is granted, so the
+      page never names a path and `fs_set_root` stays granted to no window
+      (section 2). WebKit has no `showDirectoryPicker`, so on macOS and Linux
+      this is the only picker there is.
 - [ ] File associations and command-line arguments: `wdos script.lisp` loads the
       script and `wdos session.img` restores the image, and opening either file
       does the same. `tauri-plugin-single-instance` hands a second launch's file
