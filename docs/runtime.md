@@ -184,7 +184,7 @@ At the prompt, each datum becomes one module, and the steps go like this:
    of integers. cog-lisp has no bytevectors, so this is the only container
    both dialects share.
 2. The runtime copies the bytes into its staging area in linear memory and
-   makes one host call, `link_module(buffer, length)`.
+   makes one host call, `run_module(buffer, length)`.
 3. The host compiles and instantiates the module synchronously, with the
    runtime's exports and the `globals` table as its imports.
 4. The module's start function reads its cells, then hands its top-level
@@ -976,8 +976,7 @@ typed, is the person's, and the button says so instead of typing.
 
 The runtime is Lisp: `lib/compiler/runtime.lisp`, compiled into every module
 ahead of the program. Bignum arithmetic, string widening, hash tables, the
-printer, `read`, the condition protocol and the REPL are to be written there
-too.
+printer, `read`, the condition protocol and the REPL are written there too.
 
 What Lisp cannot express is reached through intrinsics, such as `%car`,
 `%fx+`, `%string-ref`, `%catch-unwind` and `%protect`:
@@ -1157,8 +1156,6 @@ Not yet compiled:
   the prompt is. cog-lisp's vendored suites run that way in
   `tools/paces-wasm.mjs`.
 - libraries' private names;
-- symbol interning across modules: each module has its own symbol table
-  until E7 moves it into the shared runtime.
 
 `tests/compiler/programs/` lists what does work. Each program there is
 compiled, run, and compared with the reference evaluator.
