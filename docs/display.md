@@ -33,7 +33,8 @@ the current object back with `manager.display(n)` after a mode change.
 - `manager.text` and `manager.gfx` resolve to the frontmost text and pixel
   displays, or `null`.
 
-`createDisplaySystem()` constructs the manager, registers all six modes and
+`createDisplaySystem()` constructs the manager, registers a display for each of
+the five display modes (`off` has none, it is a slot with nothing in it) and
 installs the default stack: CP437 text on layer 3 over a solid background on layer
 7, or only the background when no font atlas is supplied.
 
