@@ -51,7 +51,7 @@ export function precacheEntries(script) {
  * Where a precache entry's bytes live in the repository.
  *
  * The display modules and the font atlas are served from the repository root
- * (`./src/...`, `./assets/...`, `./lib/...`), everything else ships from `public/`, and the
+ * (`./src/...`, `./assets/...`, `./lib/...`, `./docs/examples/...`), everything else ships from `public/`, and the
  * start url `./` is the console page itself.
  *
  * The manual is the exception: its pages are HTML generated from
@@ -71,7 +71,14 @@ export function shellFile(entry) {
     if (relative === 'docs/manual/index.html') return 'docs/manual/README.md';
     return relative.replace(/\.html$/u, '.md');
   }
-  if (relative.startsWith('src/') || relative.startsWith('assets/') || relative.startsWith('lib/')) return relative;
+  if (
+    relative.startsWith('src/') ||
+    relative.startsWith('assets/') ||
+    relative.startsWith('lib/') ||
+    relative.startsWith('docs/examples/')
+  ) {
+    return relative;
+  }
   return `public/${relative}`;
 }
 

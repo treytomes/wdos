@@ -3037,6 +3037,17 @@ rebuilt from the reference evaluator. `tests/compiler/programs/records.lisp`
 and `tests/compiler/eval/records.lisp` hold the two evaluators to each other,
 and a kernel pace saves and restores a record.
 
+Example programs, 2026-12-13: `docs/examples/` holds nineteen short programs,
+one topic each: lists, strings, vectors, numbers, hash tables, records,
+control, conditions, macros, `format`, JSON, files, a library and a program
+that requires it, and the `test`, `pretty`, `cl` and `net` libraries, with
+`/dev/db`. Its README links each to its chapter of the manual. The page seeds
+them at `/examples` on every boot, beside `/lib`, so `(load
+"/examples/lists.lisp")` runs one at the prompt, and the shell precaches them.
+Each ends with the output it prints, and `tools/paces-examples.mjs` loads
+every one at the compiled prompt, with `/dev/db` on a store in memory and
+`/dev/net` answered by a stand-in model server, and holds it to that output.
+
 TODO-TAURI.md holds what is open for both shells: checking the window against
 today's runtime, a build workflow, hardening, and the native features still to
 come.

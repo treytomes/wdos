@@ -24,13 +24,14 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'f3627c6e9a29';
+const VERSION = 'cbc5ae1b3bf0';
 const CACHE = `wdos-${VERSION}`;
 
 /**
  * The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs.
  * The pages at ./docs/manual/ are HTML the site build makes from
- * docs/manual/*.md, so the console link to the manual works offline too.
+ * docs/manual/*.md, so the console link to the manual works offline too. The
+ * programs at ./docs/examples/ are seeded at /examples, so they boot offline.
  */
 const PRECACHE = [
   './',
@@ -55,6 +56,25 @@ const PRECACHE = [
   './lib/net.lisp',
   './lib/pretty.lisp',
   './lib/test.lisp',
+  './docs/examples/common-lisp.lisp',
+  './docs/examples/conditions.lisp',
+  './docs/examples/control.lisp',
+  './docs/examples/files.lisp',
+  './docs/examples/format.lisp',
+  './docs/examples/hash-tables.lisp',
+  './docs/examples/json.lisp',
+  './docs/examples/lists.lisp',
+  './docs/examples/macros.lisp',
+  './docs/examples/net.lisp',
+  './docs/examples/numbers.lisp',
+  './docs/examples/pretty.lisp',
+  './docs/examples/records.lisp',
+  './docs/examples/records-db.lisp',
+  './docs/examples/shapes.lisp',
+  './docs/examples/strings.lisp',
+  './docs/examples/testing.lisp',
+  './docs/examples/using-a-library.lisp',
+  './docs/examples/vectors.lisp',
   './src/cog/builtins.js',
   './src/cog/errors.js',
   './src/cog/index.js',

@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { COG_LIBRARY } from '../src/cog/kernel.js';
+import { COG_EXAMPLES, COG_LIBRARY } from '../src/cog/kernel.js';
 import { iconFiles } from './make-icons.mjs';
 import { parseDocumentation, renderGlossary } from './manual-glossary.mjs';
 import { writeManual } from './manual-site.mjs';
@@ -125,10 +125,16 @@ await check("page / the console boots the compiled REPL, isolated; ?kernel=cog E
   assert.match(script, /'assets\/wasm\/wdos-runtime\.wasm', 'assets\/wasm\/wdos-compiler\.wasm'/, 'which boots the committed runtime and compiler');
   assert.match(
     script,
-    /seed: \[\.\.\.SEED_FILES, \.\.\.\[\.\.\.library\]/,
+    /seed: \[\s*\.\.\.SEED_FILES,\s*\.\.\.\[\.\.\.library\]/,
     "on a tree seeded with the cog-lisp /etc and /bin, and the page's lib/ at /lib",
   );
-  assert.match(script, /COG_LIBRARY\.map/, 'and its lib/ files are fetched before it boots');
+  assert.match(script, /fetchTexts\(COG_LIBRARY\)/, 'and its lib/ files are fetched before it boots');
+  assert.match(script, /fetchTexts\(COG_EXAMPLES\)/, 'and so are the example programs');
+  assert.match(
+    script,
+    /\.\.\.\[\.\.\.examples\]\.map\(\(\[path, text\]\) => \/\*\* @type \{const\} \*\/ \(\[examplePath\(path\), text\]\)\)/,
+    'which are seeded at /examples',
+  );
   assert.ok(
     script.indexOf('await fetchLibrary()') < script.indexOf('createRoot({'),
     'before the root is made, which is seeded with them',
@@ -642,6 +648,9 @@ await check('service worker / the shell precaches files that exist', async () =>
   );
   for (const path of COG_LIBRARY) {
     assert.ok(entries.includes(`./${path}`), `${path} is precached, so ?kernel=cog boots offline`);
+  }
+  for (const path of COG_EXAMPLES) {
+    assert.ok(entries.includes(`./${path}`), `${path} is precached, so /examples is there offline`);
   }
 
   for (const entry of entries) {

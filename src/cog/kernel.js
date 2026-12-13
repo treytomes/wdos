@@ -55,6 +55,44 @@ export const COG_LIBRARY = Object.freeze([
   'lib/documentation.lisp',
 ]);
 
+/**
+ * The example programs, which a page serves beside its `lib/` and seeds at
+ * `/examples`, so `(load "/examples/lists.lisp")` runs one at the prompt. Each
+ * ends with what it prints, which the examples paces hold it to.
+ */
+export const COG_EXAMPLES = Object.freeze([
+  'docs/examples/lists.lisp',
+  'docs/examples/strings.lisp',
+  'docs/examples/vectors.lisp',
+  'docs/examples/numbers.lisp',
+  'docs/examples/hash-tables.lisp',
+  'docs/examples/records.lisp',
+  'docs/examples/control.lisp',
+  'docs/examples/conditions.lisp',
+  'docs/examples/macros.lisp',
+  'docs/examples/format.lisp',
+  'docs/examples/json.lisp',
+  'docs/examples/files.lisp',
+  'docs/examples/shapes.lisp',
+  'docs/examples/using-a-library.lisp',
+  'docs/examples/testing.lisp',
+  'docs/examples/pretty.lisp',
+  'docs/examples/common-lisp.lisp',
+  'docs/examples/records-db.lisp',
+  'docs/examples/net.lisp',
+]);
+
+/**
+ * Where an example is seeded on the machine: `docs/examples/x.lisp` at
+ * `/examples/x.lisp`.
+ *
+ * @param {string} path the example's path in the repository
+ * @returns {string} its path on the machine
+ */
+export function examplePath(path) {
+  return `/examples/${path.slice(path.lastIndexOf('/') + 1)}`;
+}
+
 /** Where `read_line` writes a typed line. */
 const LINE_AT = 0x1000;
 

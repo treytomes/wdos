@@ -49,6 +49,11 @@ async function main() {
   await cp(join(root, 'src'), join(dist, 'src'), { recursive: true });
 // The cog-lisp prompt's own Lisp files, which `?kernel=cog` fetches.
 await cp(join(root, 'lib'), join(dist, 'lib'), { recursive: true });
+  // The example programs, which the page seeds at /examples.
+  await cp(join(root, 'docs', 'examples'), join(dist, 'docs', 'examples'), {
+    recursive: true,
+    filter: (source) => !source.endsWith('.md'),
+  });
   await cp(atlasPng, join(dist, 'assets/fonts/cp437-8x12.atlas.png'));
   await cp(atlasJson, join(dist, 'assets/fonts/cp437-8x12.atlas.json'));
   await cp(wasm, join(dist, 'assets/wasm'), { recursive: true });
@@ -56,7 +61,7 @@ await cp(join(root, 'lib'), join(dist, 'lib'), { recursive: true });
   await writeManual(join(dist, 'docs', 'manual'));
 
   console.log(
-    'site assembled in dist/: index.html, app.js, src/, lib/, docs/manual/, assets/fonts/, assets/wasm/',
+    'site assembled in dist/: index.html, app.js, src/, lib/, docs/manual/, docs/examples/, assets/fonts/, assets/wasm/',
   );
 }
 
