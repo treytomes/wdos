@@ -106,6 +106,8 @@ function getOrCreateCanvas(doc) {
  * @param {(width: number, height: number) => (HTMLCanvasElement | OffscreenCanvas | null)} [options.createCanvas] - canvas factory for `ImageData` sources
  * @param {() => number} [options.now] - clock in milliseconds, `performance.now` by default
  * @param {number} [options.maxDpr] - cap on the device pixel ratio passed to the page
+ * @param {number} [options.insetBottom=0] - CSS pixels of page chrome along the
+ *   bottom, such as the toolbar, that the display leaves clear
  * @param {number} [options.frameBudget=16] - milliseconds a paint may take before it is counted and warned about
  * @param {(message: string) => void} [options.warn] - where over-budget warnings go, `console.warn` by default
  * @returns {DisplaySystem} the running system
@@ -121,6 +123,7 @@ export function createDisplaySystem({
   createCanvas,
   now,
   maxDpr,
+  insetBottom,
   frameBudget = 16,
   warn,
 } = {}) {
@@ -138,7 +141,7 @@ export function createDisplaySystem({
   let lastOverBudgetWarn = -Infinity;
 
   const target = canvas ?? getOrCreateCanvas(doc);
-  const page = createPage({ canvas: target, window: win, document: doc, maxDpr });
+  const page = createPage({ canvas: target, window: win, document: doc, maxDpr, insetBottom });
 
   const manager = new DisplayManager();
   manager.registerType(displayMode.solidColor, (options) => new SolidColorDisplay(options));

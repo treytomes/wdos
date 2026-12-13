@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window: core window and app calls (core:default, which includes listening for the wdos://opened event), and the eighteen commands the page calls. The /mnt/host mount (src/fs/providers/host.js) and a folder at /home use the six fs_* calls here, the /home disk slot (src/os/disk.js) uses the three home_* calls, open_next hands over a file a person opened with wdos, /dev/net uses http_stream and http_cancel to read a body as it arrives (http_request, the whole body at once, stays granted for a caller that wants that), and /dev/sql uses the five sql_* calls to open a database in the app's data folder, run a statement, read its rows and close. host_info, fs_get_root, fs_set_root, fs_read_text and fs_write_text are registered but granted to no window.",
+  "description": "The main window: core window and app calls (core:default, which includes listening for the wdos://opened event), and the nineteen commands the page calls. The /mnt/host mount (src/fs/providers/host.js) and a folder at /home use the six fs_* calls here, the /home disk slot (src/os/disk.js) uses the three home_* calls, open_next hands over a file a person opened with wdos, open_manual opens the user manual in a window of its own, /dev/net uses http_stream and http_cancel to read a body as it arrives (http_request, the whole body at once, stays granted for a caller that wants that), and /dev/sql uses the five sql_* calls to open a database in the app's data folder, run a statement, read its rows and close. host_info, fs_get_root, fs_set_root, fs_read_text and fs_write_text are registered but granted to no window.",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -14,6 +14,7 @@
     "allow-home-choose",
     "allow-home-current",
     "allow-home-release",
+    "allow-open-manual",
     "allow-open-next",
     "allow-http-request",
     "allow-http-stream",

@@ -97,7 +97,8 @@ home: unchanged, folders cannot be chosen here
 
 Choosing a folder for `/home` uses the browser's folder chooser, which is not
 in every browser. Chrome and Edge have it. Firefox and Safari do not, so the
-page has no **choose folder** button there. Use Chrome or Edge for this.
+**/home** menu has no **choose a folder…** item there. Use Chrome or Edge for
+this.
 
 The other lines that choosing a folder can print:
 

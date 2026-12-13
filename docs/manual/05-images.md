@@ -82,18 +82,19 @@ error: unbound variable: later
 You can restore in a new session, after a reload, in another browser, or on
 another computer. The only requirement is the same version of wdos. To restore
 on another computer, copy the `.wdimg` file there — the one you downloaded with
-**save image** — then use **from a file** on the page
+**save image** — then use **from a file…** in the **session image** menu
 ([the buttons on the page](#the-buttons-on-the-page)).
 
 ## The buttons on the page
 
-The controls at the bottom left of the page do the same work with the mouse:
+The **session image** menu, in the toolbar along the bottom of the page, does
+the same work with the mouse:
 
-| Control | What it does |
+| Item | What it does |
 | --- | --- |
 | **save image** | Types `(save "/home/session.wdimg")` at the prompt, then downloads the image to your computer as `session.wdimg` |
-| **restore image:** list | Lists the `.wdimg` files in `/home`. Choosing one types `(restore "/home/…")` |
-| **from a file** | Lets you choose an image on your computer. It is copied to `/tmp/restore.wdimg` and restored from there |
+| the images under **restore image:** | Lists the `.wdimg` files in `/home`. Choosing one types `(restore "/home/…")` |
+| **from a file…** | Lets you choose an image on your computer. It is copied to `/tmp/restore.wdimg` and restored from there |
 
 The buttons type real Lisp at the prompt, so you see exactly what ran and what
 it answered. They only work at an empty `>` prompt. If a line is half typed or

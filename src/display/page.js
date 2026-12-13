@@ -1,5 +1,6 @@
 /**
- * The page: the whole viewport is the display surface.
+ * The page: the whole viewport is the display surface, less any chrome the page
+ * keeps along the bottom, such as its toolbar (`insetBottom`).
  *
  * The canvas backing store follows the viewport size, the device pixel ratio
  * and browser zoom. Sizes are in CSS pixels; `canvas.width`/`height` are the
@@ -16,7 +17,7 @@
  *
  * @typedef {object} Page
  * @property {number} width viewport width in CSS pixels
- * @property {number} height viewport height in CSS pixels
+ * @property {number} height viewport height in CSS pixels, less the bottom inset
  * @property {number} dpr device pixel ratio, from 1 to the cap
  * @property {HTMLCanvasElement} canvas the canvas the displays draw into
  * @property {CanvasRenderingContext2D} context its 2D context, smoothing off
@@ -48,19 +49,22 @@ const MAX_DPR = 2;
 
 /**
  * Make the canvas cover the page, and the page hold nothing else: no margin, no
- * scrollbars, no browser background showing through.
+ * scrollbars, no browser background showing through. With a bottom inset the
+ * canvas stops that many pixels above the viewport's bottom, so the page's own
+ * chrome — the toolbar — takes space of its own instead of covering the display.
  *
  * @param {HTMLCanvasElement} canvas the display canvas
  * @param {Document | null | undefined} doc the document to style, if there is one
+ * @param {number} [insetBottom=0] CSS pixels kept clear at the bottom
  * @returns {HTMLCanvasElement} the same canvas
  */
-export function mountCanvas(canvas, doc) {
+export function mountCanvas(canvas, doc, insetBottom = 0) {
   const { style } = canvas;
   style.position = 'fixed';
   style.top = '0';
   style.left = '0';
   style.width = '100%';
-  style.height = '100%';
+  style.height = insetBottom > 0 ? `calc(100% - ${insetBottom}px)` : '100%';
   style.display = 'block';
   style.imageRendering = 'pixelated';
   style.touchAction = 'none';
@@ -91,20 +95,27 @@ export function mountCanvas(canvas, doc) {
  * @param {Window} [options.window=globalThis.window] the window to measure
  * @param {Document} [options.document=globalThis.document] the document to style
  * @param {number} [options.maxDpr=2] the highest device pixel ratio to honour
+ * @param {number} [options.insetBottom=0] CSS pixels of page chrome along the
+ *   bottom, such as the toolbar, that the display must leave clear
  * @returns {Page} the live page, already measured once
  * @throws {Error} when the canvas, its 2D context or the window is missing
  * @throws {RangeError} when `maxDpr` is not a number of at least 1
+ * @throws {RangeError} when `insetBottom` is not a number of at least 0
  */
 export function createPage({
   canvas,
   window: win = globalThis.window,
   document: doc = globalThis.document,
   maxDpr = MAX_DPR,
+  insetBottom = 0,
 } = {}) {
   if (!canvas) throw new Error('createPage needs a canvas');
   if (!win) throw new Error('createPage needs a window');
   if (typeof maxDpr !== 'number' || !Number.isFinite(maxDpr) || maxDpr < 1) {
     throw new RangeError(`maxDpr must be a number of at least 1, got ${String(maxDpr)}`);
+  }
+  if (typeof insetBottom !== 'number' || !Number.isFinite(insetBottom) || insetBottom < 0) {
+    throw new RangeError(`insetBottom must be a number of at least 0, got ${String(insetBottom)}`);
   }
 
   const context = canvas.getContext('2d', { alpha: false });
@@ -116,7 +127,7 @@ export function createPage({
   /** @type {CanvasRenderingContext2D} */
   const ctx = context;
 
-  mountCanvas(canvas, doc);
+  mountCanvas(canvas, doc, insetBottom);
   context.imageSmoothingEnabled = false;
 
   const listeners = new Set();
@@ -178,7 +189,8 @@ export function createPage({
   function measure() {
     const viewport = win.visualViewport;
     const width = dimension(viewport ? viewport.width : win.innerWidth);
-    const height = dimension(viewport ? viewport.height : win.innerHeight);
+    // The chrome along the bottom is not the display's: rows lay out above it.
+    const height = Math.max(0, dimension(viewport ? viewport.height : win.innerHeight) - insetBottom);
     const raw = Number.isFinite(win.devicePixelRatio) ? win.devicePixelRatio : 1;
     const dpr = Math.min(maxDpr, Math.max(1, Math.round(raw * 100) / 100));
     return { width, height, dpr };

@@ -11,8 +11,8 @@ wdos doesn't have a built-in text editor yet. There are three ways to put a
 source file on the machine:
 
 1. **Point `/home` at a folder on your computer (recommended).** Press
-   **Right Ctrl+O** or click **choose folder**, choose your project folder,
-   and `/home` shows it
+   **Right Ctrl+O** or choose **choose a folder…** from the **/home** menu,
+   choose your project folder, and `/home` shows it
    ([Chapter 3](03-files-and-directories.md#mounting-a-folder-from-your-computer)).
    Edit files in your usual editor and load them from wdos. A change you save
    in your editor is visible the next time you load the file. This needs

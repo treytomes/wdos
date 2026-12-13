@@ -35,6 +35,7 @@ fn main() {
             "home_choose",
             "home_current",
             "home_release",
+            "open_manual",
             "open_next",
             "http_request",
             "http_stream",

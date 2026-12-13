@@ -287,6 +287,17 @@ export function homeFolders() {
 }
 
 /**
+ * Open the user manual in a window of its own, as the desktop app does: its
+ * single window has no tabs, so a `target="_blank"` link there opens nothing.
+ * A window already showing the manual is brought to the front.
+ *
+ * @returns {Promise<void>} resolves once the window is there
+ */
+export function openManual() {
+  return invokeNative('open_manual');
+}
+
+/**
  * A file a person opened with wdos: `/home` now shows `folder`, and the file
  * is `/home/<file>`. `source` is loaded and `image` restored.
  *

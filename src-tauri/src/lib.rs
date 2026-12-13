@@ -641,6 +641,32 @@ fn home_release(home: State<HomeDisk>) -> Result<(), FsError> {
     home.set(None)
 }
 
+/// Show the user manual in a window of its own.
+///
+/// The app has one window and no tabs, so the page's `target="_blank"` link to
+/// the manual opens nothing there. The manual ships in the frontend (`dist/`)
+/// beside the console, so a second window loads the same pages offline. One
+/// already open is brought to the front instead of a second one.
+#[tauri::command]
+async fn open_manual(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("manual") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+    tauri::WebviewWindowBuilder::new(
+        &app,
+        "manual",
+        tauri::WebviewUrl::App("docs/manual/index.html".into()),
+    )
+    .title("wdos — user manual")
+    .inner_size(820.0, 700.0)
+    .build()
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 /// The next file a person opened, with `/home` pointed at its folder; `None`
 /// when none waits. A file wdos does not open, or one that is not there, is
 /// an error and leaves `/home` as it was; the next call takes the next file.
@@ -1029,6 +1055,7 @@ pub fn run() {
             home_choose,
             home_current,
             home_release,
+            open_manual,
             open_next,
             http_request,
             http_stream,

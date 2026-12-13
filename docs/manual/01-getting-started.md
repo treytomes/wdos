@@ -124,12 +124,12 @@ home: treytomes.github.io, 1.2 MB of 10.0 GB used, persisted
 
 The page also has a few controls:
 
-- **save image**, the **restore image:** list and **from a file**, at the
-  bottom left, are the image controls ([Chapter 5](05-images.md)).
-- **display demos**, at the bottom right, opens a demonstration of the
-  graphics layers.
-- **user manual**, just above it, opens this manual in a new tab, so the
-  session stays where it is.
+- The toolbar along the bottom holds the controls. Its **/home** button says
+  what `/home` is and offers the ways to change it. Its **session image** menu
+  saves and restores images ([Chapter 5](05-images.md)).
+- **display demos** opens a demonstration of the graphics layers.
+- **user manual** opens this manual in a new tab, so the session stays where it
+  is. In the desktop app it opens in a window of its own.
 - The browser tab's title shows the size of the text grid, such as
   `wdos - 160x50`.
 
@@ -206,7 +206,7 @@ This example writes a file from the prompt and loads it:
     (lambda (out)
       (write-string "(define (greet name) (string-append \"Hello, \" name \"!\"))" out)))
 > (load "/home/hello.lisp")
-"/home/hello.lisp"
+"/home/hello.lisp
 > (greet "world")
 "Hello, world!"
 ```

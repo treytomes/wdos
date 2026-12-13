@@ -203,18 +203,18 @@ This is the best way to work on source files with an editor outside wdos
 ([Chapter 4](04-source-files.md#getting-files-onto-the-machine)).
 
 - Right Ctrl+O doesn't disturb the line you are typing.
-- The label at the bottom left says what `/home` shows. Click **app's store**
-  to put the store back.
+- The **/home** button in the toolbar says what `/home` shows. Choose **app's
+  store** from its menu to put the store back.
 - wdos remembers the folder. The desktop app shows it again the next time it
   starts. The browser remembers it too, but asks for permission again on your
   next visit. Until you give it, `/home` is the store, and the boot line says
-  `home: projects waits for a click to reconnect`. Click **reconnect
-  projects**, or press Right Ctrl+O.
+  `home: projects waits for a click to reconnect`. Choose **reconnect
+  projects** from the **/home** menu, or press Right Ctrl+O.
 - If you cancel, the line reads `home: unchanged, no folder was chosen`. If
   you don't allow the folder, it reads
   `home: unchanged, the folder may not be written`.
 - Chrome, Edge and the desktop app can choose a folder. Firefox and Safari
-  can't, so the page has no **choose folder** button there.
+  can't, so the **/home** menu has no **choose a folder…** item there.
 - No Right Ctrl on your keyboard? Choose another host key
   ([Chapter 2](02-the-prompt.md#keys)), or use the button.
 

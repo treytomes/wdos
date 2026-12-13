@@ -250,7 +250,12 @@ async function main() {
   // The example programs, seeded at /examples for (load "/examples/...").
   const examples = await fetchTexts(COG_EXAMPLES);
   const atlas = await loadFontAtlas();
-  const screen = createDisplaySystem({ atlas });
+  // The toolbar along the bottom of the page holds the controls that change the
+  // machine: what /home is, the host key, and the session images. It takes its
+  // own space, so the display stops above it and no control covers the text.
+  const toolbar = document.getElementById('toolbar');
+  const insetBottom = toolbar === null ? 0 : Math.round(toolbar.getBoundingClientRect().height);
+  const screen = createDisplaySystem({ atlas, insetBottom });
   const text = screen.text;
 
   // What `/home` is comes back with the line that says so: the origin, the room
@@ -370,24 +375,30 @@ async function main() {
     vfs: files,
   });
 
-  // The control beside the console: one button writes the session to a file the
-  // person keeps and to `/home/session.wdimg`, where the browser's store keeps it; a
-  // list offers the images `/home` already holds; and the last button takes a file
-  // from the disk. None of them takes a path to type. They type for the person,
-  // at an empty prompt, what the person would type: `(save "/home/session.wdimg")`
-  // or `(restore "…")`, so the console shows the Lisp that ran and says what
-  // happened in the REPL's own words.
+  // The image menu in the toolbar: one item writes the session to a file the
+  // person keeps and to `/home/session.wdimg`, where the browser's store keeps it;
+  // the items under **restore image:** offer the images `/home` already holds; and
+  // the last item takes a file from the disk. None of them takes a path to type.
+  // They type for the person, at an empty prompt, what the person would type:
+  // `(save "/home/session.wdimg")` or `(restore "…")`, so the console shows the
+  // Lisp that ran and says what happened in the REPL's own words.
   const saveButton = document.getElementById('session-save');
   const restoreButton = document.getElementById('session-restore');
   const restoreFile = /** @type {HTMLInputElement | null} */ (
     document.getElementById('session-file')
   );
-  const imageList = /** @type {HTMLSelectElement | null} */ (
+  const imageList = /** @type {HTMLDivElement | null} */ (
     document.getElementById('session-images')
+  );
+  const imageMenu = document.getElementById('image-menu');
+  const imagePanel = /** @type {HTMLDialogElement | null} */ (
+    document.getElementById('image-panel')
   );
   // E3's prompt has no images, so it has no controls.
   if (!compiled) {
-    for (const control of [saveButton, restoreButton, imageList, restoreFile]) control?.remove();
+    for (const control of [saveButton, restoreButton, imageList, restoreFile, imageMenu, imagePanel]) {
+      control?.remove();
+    }
   }
 
   /**
@@ -482,20 +493,50 @@ async function main() {
   };
 
   /**
-   * Fill the list with the images `/home` holds, under the label that says what it
-   * is. The choice a person already made survives a refresh that still offers it.
+   * Type a restore of one image at the prompt.
+   *
+   * @param {string} path the image's absolute path
+   * @returns {Promise<void>} resolves once the line ended, or its failure is said
+   */
+  const restoreImage = async (path) => {
+    try {
+      await typeLine(`(restore ${lispString(path)})`);
+    } catch (error) {
+      await sayFailure('restore', error);
+    }
+  };
+
+  /**
+   * Fill the menu's **restore image:** list with the images `/home` holds: one
+   * button each, which types `(restore "…")`. `/home` is read every time the menu
+   * opens, since the browser's store answers late and a stale list is worse than
+   * none.
    *
    * @returns {Promise<void>} resolves once the list is current
    */
   const listImages = async () => {
     if (imageList === null) return;
     const paths = await homeImages();
-    const chosen = imageList.value;
+    if (paths.length === 0) {
+      const none = document.createElement('p');
+      none.className = 'label';
+      none.textContent = 'no image in /home';
+      imageList.replaceChildren(none);
+      return;
+    }
     imageList.replaceChildren(
-      new Option(paths.length > 0 ? 'restore image:' : 'no image in /home', ''),
-      ...paths.map((path) => new Option(path.slice('/home/'.length), path)),
+      ...paths.map((path) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = path.slice('/home/'.length);
+        button.title = path;
+        button.addEventListener('click', () => {
+          closeMenus();
+          void restoreImage(path);
+        });
+        return button;
+      }),
     );
-    if (chosen !== '' && paths.includes(chosen)) imageList.value = chosen;
   };
 
   /**
@@ -529,6 +570,7 @@ async function main() {
   };
 
   saveButton?.addEventListener('click', async () => {
+    closeMenus();
     try {
       // The REPL writes /home/session.wdimg and says so: that is the copy the
       // browser's store gives back next time. The download, the copy a person
@@ -542,29 +584,13 @@ async function main() {
     }
   });
 
-  imageList?.addEventListener('change', async () => {
-    const path = imageList.value;
-    if (path === '') return;
-    imageList.value = '';
-    try {
-      await typeLine(`(restore ${lispString(path)})`);
-    } catch (error) {
-      await sayFailure('restore', error);
-    }
+  restoreButton?.addEventListener('click', () => {
+    closeMenus();
+    restoreFile?.click();
   });
 
-  restoreButton?.addEventListener('click', () => restoreFile?.click());
-
-  // The list is what `/home` holds now, which for a machine that has saved once is
-  // the image it saved. The store is read asynchronously, so the list is filled
-  // again whenever a person reaches for it: the first fill can come back before the
-  // browser's store has answered, and a stale list of images is worse than none.
-  void listImages();
-  imageList?.addEventListener('focus', () => void listImages());
-  imageList?.addEventListener('pointerdown', () => void listImages());
-
-  // The disk control: what `/home` is, and the buttons that change it. Each
-  // change refills the image list, since the images are the new disk's.
+  // The disk controls in the toolbar: what `/home` is, and the buttons that change
+  // it. Each change refills the image list, since the images are the new disk's.
   const diskState = document.getElementById('disk-state');
   const diskChoose = document.getElementById('disk-choose');
   const diskReconnect = document.getElementById('disk-reconnect');
@@ -605,9 +631,75 @@ async function main() {
     if (diskStore !== null) diskStore.hidden = state.kind !== 'folder';
     void listImages();
   });
-  diskChoose?.addEventListener('click', () => void disk.choose());
-  diskReconnect?.addEventListener('click', () => void disk.reconnect());
-  diskStore?.addEventListener('click', () => void disk.useStore());
+  diskChoose?.addEventListener('click', () => {
+    closeMenus();
+    void disk.choose();
+  });
+  diskReconnect?.addEventListener('click', () => {
+    closeMenus();
+    void disk.reconnect();
+  });
+  diskStore?.addEventListener('click', () => {
+    closeMenus();
+    void disk.useStore();
+  });
+
+  // The toolbar's two menus: the button opens its panel just above the toolbar,
+  // and a click elsewhere, Escape, or choosing an item closes it. The panels are
+  // `dialog`s, so the toolbar's own sideways scrolling cannot clip them, and a
+  // non-modal one leaves the console's keyboard alone.
+  const diskMenu = document.getElementById('disk-menu');
+  const diskPanel = /** @type {HTMLDialogElement | null} */ (document.getElementById('disk-panel'));
+  /** @type {{ button: HTMLElement | null, panel: HTMLDialogElement | null }[]} */
+  const menus = [
+    { button: diskMenu, panel: diskPanel },
+    { button: imageMenu, panel: imagePanel },
+  ];
+  /** Close every menu, if one is open. */
+  const closeMenus = () => {
+    for (const { button, panel } of menus) {
+      if (panel !== null && panel.open) panel.close();
+      button?.setAttribute('aria-expanded', 'false');
+    }
+  };
+  for (const { button, panel } of menus) {
+    button?.addEventListener('click', () => {
+      if (panel === null) return;
+      const wasOpen = panel.open;
+      closeMenus();
+      if (wasOpen) return;
+      if (panel === imagePanel) void listImages();
+      panel.show();
+      // Over its button, kept inside the window's edges.
+      const box = button.getBoundingClientRect();
+      const room = globalThis.innerWidth - panel.offsetWidth - 8;
+      panel.style.left = `${Math.max(8, Math.min(box.left, room))}px`;
+      button.setAttribute('aria-expanded', 'true');
+    });
+  }
+  document.addEventListener(
+    'pointerdown',
+    (event) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      for (const { button, panel } of menus) {
+        if (button?.contains(target) === true || panel?.contains(target) === true) return;
+      }
+      closeMenus();
+    },
+    true,
+  );
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeMenus();
+  });
+
+  // The manual is a page the app keeps beside itself. A browser opens it in a new
+  // tab; the desktop window has no tabs, so it asks Rust for a window of its own.
+  document.getElementById('manual')?.addEventListener('click', (event) => {
+    if (!native.isTauri()) return;
+    event.preventDefault();
+    native.openManual().catch((error) => void sayFailure('open the user manual', error));
+  });
 
   restoreFile?.addEventListener('change', async () => {
     const file = restoreFile.files?.[0];
