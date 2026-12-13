@@ -106,7 +106,12 @@ await check("page / the console boots the compiled REPL, isolated; ?kernel=cog E
   const script = await read('public/app.js');
   assert.match(script, /from '\.\/src\/cog\/kernel\.js'/, 'the page imports the cog kernel');
   assert.match(script, /const compiled = choice !== 'cog'/, "the query chooses E3's prompt");
-  assert.match(script, /compiled \? await loadCompiledKernel\(\) : loadCogKernel\(library\)/, 'and the compiled REPL is the default');
+  assert.match(
+    script,
+    /compiled \? await loadCompiledKernel\(config\) : loadCogKernel\(library, config\)/,
+    'and the compiled REPL is the default',
+  );
+  assert.match(script, /const config = await fetchAppConfig\(\)/, 'with the app config its boot header prints');
   assert.match(
     script,
     /if \(compiled\) \{\s*refuseMissingFeatures\(\);\s*await isolate\(\)/,
@@ -147,6 +152,7 @@ await check("page / the console boots the compiled REPL, isolated; ?kernel=cog E
   const site = await read('tools/build-site.mjs');
   assert.match(site, /cp\(join\(root, 'lib'\)/, 'the site ships lib/');
   assert.match(site, /cp\(wasm, join\(dist, 'assets\/wasm'\)/, 'and every committed module');
+  assert.match(site, /cp\(join\(root, 'package\.json'\)/, "and the app's config, which the page fetches");
 });
 await check('page / host+O chooses the folder /home shows, and says so through the console', async () => {
   const script = await read('public/app.js');

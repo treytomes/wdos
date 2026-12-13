@@ -18,6 +18,7 @@ import { seedRoot } from '../src/fs/seed.js';
 import { OPEN } from '../src/fs/status.js';
 import { Machine } from '../src/os/index.js';
 import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
+import { APP_BANNER, APP_CONFIG } from './app-config.mjs';
 import { COMPILED_ONLY, cogTranscript, sessions, typeLines, wdosTranscript } from './cog-transcripts.mjs';
 import { addFile, quiet, store } from './opfs-fake.mjs';
 import { ATLAS, check, group, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
@@ -45,6 +46,7 @@ function prompt({ home = null, timeBudgetMs, init } = {}) {
   const kernel = createCogKernel({
     timeBudgetMs,
     init,
+    config: APP_CONFIG,
     readLib: (path) => readFileSync(join(ROOT, path), 'utf8'),
   });
   const machine = new Machine({ terminal: text, kernel, vfs });
@@ -76,9 +78,9 @@ function prompt({ home = null, timeBudgetMs, init } = {}) {
 
 group('cog kernel');
 
-await check('boot announces cog-lisp and prompts', () => {
+await check('boot announces the app from its config, and prompts', () => {
   const { rows, machine } = prompt();
-  assert.deepEqual(rows(), ['cog-lisp 0.1.0', '>']);
+  assert.deepEqual(rows(), [APP_BANNER, '>']);
   assert.equal(machine.status, 'running');
 });
 
@@ -91,7 +93,7 @@ await check('a session reads, evaluates and prints as cog-lisp\'s REPL does', as
   await p.type('(list 1/2 "s" #\\a (vector 1 2))');
   await p.type('(if #f #f)');
   assert.deepEqual(p.rows(), [
-    'cog-lisp 0.1.0',
+    APP_BANNER,
     '> (define (sq x) (* x x))',
     '> (sq 12)',
     '144',
@@ -130,14 +132,14 @@ await check('a datum left open is read on to the next line, with no prompt betwe
   await p.type('(+ 1');
   await p.type('2)');
   await p.type('1 2 (+ 1 2)');
-  assert.deepEqual(p.rows(), ['cog-lisp 0.1.0', '> (+ 1', '2)', '3', '> 1 2 (+ 1 2)', '1', '2', '3', '>']);
+  assert.deepEqual(p.rows(), [APP_BANNER, '> (+ 1', '2)', '3', '> 1 2 (+ 1 2)', '1', '2', '3', '>']);
 });
 
 await check('a read error drops the rest of the line and the prompt carries on', async () => {
   const p = prompt();
   await p.type('1 ) 2');
   await p.type('7');
-  assert.deepEqual(p.rows(), ['cog-lisp 0.1.0', '> 1 ) 2', '1', 'error: unexpected )', '> 7', '7', '>']);
+  assert.deepEqual(p.rows(), [APP_BANNER, '> 1 ) 2', '1', 'error: unexpected )', '> 7', '7', '>']);
 });
 
 await check('syntax-rules, conditions and restarts work at the prompt', async () => {
@@ -198,7 +200,7 @@ await check('a file call that answers late stops the datum, which finishes once 
     p.machine.tick();
   }
   assert.deepEqual(p.rows(), [
-    'cog-lisp 0.1.0',
+    APP_BANNER,
     '> (display "first ") (load "/home/note.lisp") (+ noted 1)',
     'first loaded "/home/note.lisp"',
     '42',
@@ -238,7 +240,7 @@ await check('a deep recursion reports a stack overflow instead of killing the ma
 
 await check('boot loads its init file when the tree has one', async () => {
   const missing = prompt({ init: '/tmp/none.lisp' });
-  assert.deepEqual(missing.rows(), ['cog-lisp 0.1.0', '>'], 'a missing init file is passed over');
+  assert.deepEqual(missing.rows(), [APP_BANNER, '>'], 'a missing init file is passed over');
 
   // The init file is on a store that answers late, so the boot itself waits.
   const root = store();
@@ -249,7 +251,7 @@ await check('boot loads its init file when the tree has one', async () => {
     p.machine.tick();
   }
   await p.type('greeting');
-  assert.deepEqual(p.rows(), ['cog-lisp 0.1.0', '> greeting', '"hello"', '>']);
+  assert.deepEqual(p.rows(), [APP_BANNER, '> greeting', '"hello"', '>']);
 });
 
 group('cog kernel / bin');
@@ -343,7 +345,11 @@ await check('the boot script prints the store line the page leaves in /etc/store
   const fd = /** @type {number} */ (vfs.open('/etc/store.txt', 2 | 4 | 8));
   vfs.write(fd, new TextEncoder().encode('home: test, 1 MB free'));
   vfs.close(fd);
-  const machine = new Machine({ terminal: text, kernel: createCogKernel({ readLib: (path) => readFileSync(join(ROOT, path), 'utf8') }), vfs });
+  const machine = new Machine({
+    terminal: text,
+    kernel: createCogKernel({ config: APP_CONFIG, readLib: (path) => readFileSync(join(ROOT, path), 'utf8') }),
+    vfs,
+  });
   held = machine;
   machine.boot();
   machine.tick();
@@ -548,6 +554,7 @@ function workerPrompt({ home = null, init = null } = {}) {
   const kernel = createReplWorkerKernel({
     runtime: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm'))),
     compiler: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm'))),
+    config: APP_CONFIG,
     init,
     spawn: () => {
       const port = spawnNodeWorker();
@@ -610,7 +617,7 @@ await check('in a worker, the compiled REPL reads, runs and prints a session at 
     await p.type('0');
     await p.type('(list 1/2 (exact->inexact 1/3) "s")');
     assert.deepEqual(p.rows(), [
-      'cog-lisp 0.1.0',
+      APP_BANNER,
       '> (define (sq x) (* x x)) (sq 12)',
       '144',
       '> (display "hi")',
@@ -642,7 +649,7 @@ await check('in a worker, a file the store answers late is read where the line s
     await p.type('(call-with-input-file "/home/out.txt" read)');
     await p.type('(directory-list "/home")');
     assert.deepEqual(p.rows(), [
-      'cog-lisp 0.1.0',
+      APP_BANNER,
       '> (define count 0) (set! count (+ count 1)) (display "first ") (load "/home/note',
       '.lisp") (list count (+ noted 1))',
       'first loaded "/home/note.lisp"',
@@ -683,7 +690,7 @@ await check('in a worker, compile-file writes a module that load links and runs,
     await p.type('(list (sq 7) part)');
     await p.type('(compile-file "/home/none.lisp")');
     assert.deepEqual(p.rows(), [
-      'cog-lisp 0.1.0',
+      APP_BANNER,
       '> (compile-file "/home/lib.lisp")',
       '"/home/lib.wasm"',
       '> (twice (display "x"))',
@@ -706,7 +713,7 @@ await check('in a worker, compile-file writes a module that load links and runs,
     await q.settle();
     await q.type('(load "/home/lib.wasm")');
     await q.type('(sq 8)');
-    assert.deepEqual(q.rows(), ['cog-lisp 0.1.0', '> (load "/home/lib.wasm")', 'hi hi "/home/lib.wasm"', '> (sq 8)', '64', '>']);
+    assert.deepEqual(q.rows(), [APP_BANNER, '> (load "/home/lib.wasm")', 'hi hi "/home/lib.wasm"', '> (sq 8)', '64', '>']);
   } finally {
     q.close();
   }
@@ -866,7 +873,7 @@ await check('in a worker, boot loads an init file the store answers late', async
   try {
     await p.settle();
     await p.type('greeting');
-    assert.deepEqual(p.rows(), ['cog-lisp 0.1.0', '> greeting', '"hello"', '>']);
+    assert.deepEqual(p.rows(), [APP_BANNER, '> greeting', '"hello"', '>']);
   } finally {
     p.close();
   }
@@ -967,7 +974,7 @@ await check('in a worker, errors nest break levels, (abort) ends a form, and the
     await p.type('abort');
     await p.type('abort');
     assert.deepEqual(p.rows(), [
-      'cog-lisp 0.1.0',
+      APP_BANNER,
       '> (car 1)',
       'error: car: not a pair: 1',
       'restarts: [0] abort',
@@ -996,7 +1003,7 @@ await check('in a worker, errors nest break levels, (abort) ends a form, and the
 await check('in a worker, compiled recursion goes as deep as docs/runtime.md records', async () => {
   const runtime = new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm')));
   const compiler = new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm')));
-  const found = await measure({ runtime, compiler, spawn: spawnNodeWorker });
+  const found = await measure({ runtime, compiler, config: APP_CONFIG, spawn: spawnNodeWorker });
   const [simple, list, locals] = found.shapes.map((shape) => shape.depth);
   assert.ok((simple ?? 0) >= 9500, `one argument: ${simple} deep`);
   assert.ok((list ?? 0) >= 9500, `building a list: ${list} deep`);

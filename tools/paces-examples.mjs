@@ -25,6 +25,7 @@ import { TextDisplay } from '../src/display/text.js';
 import { createRoot } from '../src/fs/root.js';
 import { Machine } from '../src/os/index.js';
 import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
+import { APP_CONFIG } from './app-config.mjs';
 import { ATLAS, check, group, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
 import { spawnNodeWorker } from './repl-worker-node.mjs';
 
@@ -104,6 +105,7 @@ function examplesPrompt() {
   const kernel = createReplWorkerKernel({
     runtime: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm'))),
     compiler: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm'))),
+    config: APP_CONFIG,
     spawn: () => {
       const port = spawnNodeWorker();
       ports.push(port);

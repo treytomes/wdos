@@ -23,6 +23,7 @@
  * where it stands.
  */
 
+import { bannerLine } from '../config.js';
 import { ARENA_BASE, ARENA_SIZE } from '../cog/system.js';
 import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
 import { IMAGE_FILES_ROOM } from '../os/image-files.js';
@@ -72,6 +73,8 @@ const PENDING = Symbol('pending');
  * @property {boolean} [interactive] whether a person types the lines, so an
  *   error opens the break loop: true by default, false for typed transcripts,
  *   which then print what a piped session does
+ * @property {import('../config.js').AppConfig} [config] the app's name and version,
+ *   which the boot header prints
  */
 
 /**
@@ -148,6 +151,10 @@ function print(host, text) {
  * @returns {import('../os/index.js').KernelImage} the kernel
  */
 export function createReplWorkerKernel(options) {
+  if (options.config === undefined) {
+    throw new Error("createReplWorkerKernel needs options.config: the app's name and version");
+  }
+  const header = bannerLine(options.config);
   // 0: an answer is ready; 1: the answer; 2: Ctrl+C was pressed.
   const control = new Int32Array(new SharedArrayBuffer(12));
   const data = new Uint8Array(new SharedArrayBuffer(Math.max(LINE_CAPACITY, DATA_ROOM)));
@@ -345,6 +352,8 @@ export function createReplWorkerKernel(options) {
     boot(host) {
       machine = host;
       host.syscall(SYSCALL.clear);
+      // The app's header, from its config: the runtime names no app.
+      print(host, `${header}\n`);
       worker = (options.spawn ?? spawnPageWorker)();
       worker.listen(receive);
       worker.post({

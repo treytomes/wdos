@@ -386,8 +386,8 @@ so the runtime compiles its own lines and the host only links them. The line's
 value comes back through a cell, not an `adopt` call as the plan above has it.
 
 1. The runtime exports `repl(address, length)`. The kernel copies a typed
-   line into the runtime's memory at 8192 and calls it. A length of -1 prints
-   the banner instead.
+   line into the runtime's memory at 8192 and calls it. A length of -1 starts
+   the REPL instead, after the kernel has printed the app's header.
 2. `%repl-line` adds the line to a buffer and reads it with `read`. A datum
    left open answers 1, and the kernel hands it the next line without a
    prompt. A read error prints `error: …` and drops the buffer.

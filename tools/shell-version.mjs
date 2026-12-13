@@ -52,7 +52,8 @@ export function precacheEntries(script) {
  *
  * The display modules and the font atlas are served from the repository root
  * (`./src/...`, `./assets/...`, `./lib/...`, `./docs/examples/...`), everything else ships from `public/`, and the
- * start url `./` is the console page itself.
+ * start url `./` is the console page itself. `./package.json` is the app's own
+ * config, which the page fetches, so it is the repository's too.
  *
  * The manual is the exception: its pages are HTML generated from
  * `docs/manual/*.md` by `tools/manual-site.mjs` at `npm run site`, so each page
@@ -67,6 +68,7 @@ export function shellFile(entry) {
 
   const relative = entry.slice(2);
   if (relative === '' || relative === 'index.html') return 'public/index.html';
+  if (relative === 'package.json') return 'package.json';
   if (relative.startsWith('docs/manual/')) {
     if (relative === 'docs/manual/index.html') return 'docs/manual/README.md';
     return relative.replace(/\.html$/u, '.md');
