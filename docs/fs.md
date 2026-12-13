@@ -379,7 +379,9 @@ says: any method, the headers as a list of pairs, so a name given twice is sent
 twice, and the body as bytes, which cross the JSON bridge as a list of numbers;
 its start event answers the response's headers as a list too.
 `tools/tauri-check.mjs` POSTs through a folder in the window. A Lisp program
-cannot write `ctl` yet: that waits for a port that both reads and writes. It follows Plan 9's webfs: a request is a folder of files, and every step
+holds `ctl` with `open-input-output-file`, whose every write reaches the device
+before the call returns (docs/runtime.md), and writes `postbody` with
+`call-with-output-file`. It follows Plan 9's webfs: a request is a folder of files, and every step
 of it is an open, a read, a write or a close, so the ABI needs nothing new.
 Mapping methods onto open modes was set aside because PATCH and headers have no
 mode to map to; a raw TCP device, with HTTP in Lisp, because https needs TLS,

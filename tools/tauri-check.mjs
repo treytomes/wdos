@@ -506,6 +506,25 @@ try {
     return true;
   });
 
+  await check('a Lisp program makes a request through a folder: ctl, postbody, body', async () => {
+    const lines = [
+      '(define ctl (open-input-output-file "/dev/net/clone"))',
+      '(define n (read-line ctl))',
+      `(write-string "url http://127.0.0.1:${serverPort}/echo\\nrequest PUT\\n" ctl)`,
+      '(call-with-output-file (string-append "/dev/net/" n "/postbody") (lambda (o) (write-string "hi" o)))',
+      '(cat (string-append "/dev/net/" n "/body"))',
+    ];
+    for (const line of lines) {
+      await type(line);
+      await until((t) => promptOf(t) === '>', 10000);
+    }
+    const shown = await until((t) => t.includes('"body":"6869"'), 10000);
+    await type('(close-port ctl)');
+    await until((t) => promptOf(t) === '>', 10000);
+    if (!shown.includes('"method":"PUT"') || !shown.includes('"body":"6869"')) return `the server's echo did not show: ${tail(shown)}`;
+    return true;
+  });
+
   await check('Ctrl+C stops a read that waits on a silent server, and abort closes its request', async () => {
     const line = `(cat "/dev/net/127.0.0.1:${serverPort}/silent")`;
     await type(line);

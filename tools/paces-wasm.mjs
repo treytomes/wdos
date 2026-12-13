@@ -589,6 +589,92 @@ await check('a file on the disk still reads exactly k characters, across refills
   assert.ok(session.output().slice(before).includes(`(lines ${lines})`), `every line, ${lines}: ${session.output().slice(before, before + 200)}`);
 });
 
+group('compiler / a file read and written');
+
+/**
+ * A session with a two-way file, `/two/ctl`, as `/dev/net`'s ctl is: it takes
+ * writes, refusing one that says `bad`, and reads `7`.
+ *
+ * @returns {{ session: ReturnType<typeof startSession>, writes: string[], flags: number[], closed: () => number }} the session and what the file saw
+ */
+function twoWaySession() {
+  /** @type {string[]} */
+  const writes = [];
+  /** @type {number[]} */
+  const flags = [];
+  let closes = 0;
+  /** @type {Map<number, number>} */
+  const offsets = new Map();
+  let next = 2000;
+  const session = startSession(seeded.runtime, (disk, memory) => (number, a, b, c) => {
+    if (number === 8) {
+      const raw = new Uint8Array(memory().buffer, a);
+      const path = new TextDecoder().decode(raw.subarray(0, raw.indexOf(0)));
+      if (path === '/two/ctl') {
+        flags.push(b);
+        next += 1;
+        offsets.set(next, 0);
+        return next;
+      }
+      if (path.startsWith('/two/')) return -2;
+    }
+    const offset = offsets.get(a);
+    if (offset !== undefined && number === 11) {
+      const said = new TextDecoder().decode(new Uint8Array(memory().buffer, b, c));
+      if (said.includes('bad')) return -7;
+      writes.push(said);
+      return c;
+    }
+    if (offset !== undefined && number === 10) {
+      if (offset > 0) return 0;
+      new Uint8Array(memory().buffer, b, 1).set([0x37]);
+      offsets.set(a, 1);
+      return 1;
+    }
+    if (offset !== undefined && number === 9) {
+      offsets.delete(a);
+      closes += 1;
+      return 0;
+    }
+    return disk(number, a, b, c);
+  });
+  assert.equal(session.link(seeded.compiler), 0, `the compiler did not link: ${session.output()}`);
+  return { session, writes, flags, closed: () => closes };
+}
+
+await check('open-input-output-file writes each call to the file at once, and reads it', () => {
+  const { session, writes, flags, closed } = twoWaySession();
+  session.type('(define p (open-input-output-file "/two/ctl"))');
+  assert.deepEqual(flags, [3], 'the file is opened to read and write, neither made nor emptied');
+  session.type('(write-string "url http://localhost:11434/api/generate\nrequest POST\n" p)');
+  assert.deepEqual(writes, ['url http://localhost:11434/api/generate\nrequest POST\n'], 'one write-string is one write, sent before it returns');
+  session.type('(display "header a: b" p) (newline p)');
+  assert.deepEqual(writes.slice(1), ['header a: b', '\n'], 'and so is each display and newline');
+  session.type('(write (read-line p))');
+  assert.match(session.output(), /"7"/u, 'the same port reads the file');
+  assert.equal(closed(), 0, 'and reading to its end leaves it open');
+  session.type('(write-string "idle 5000" p)');
+  assert.equal(writes.at(-1), 'idle 5000', 'so a write after the read still reaches it');
+  session.type('(close-output-port p)');
+  assert.equal(closed(), 1, 'close-output-port closes the one file');
+});
+
+await check('call-with-input-output-file closes its file, and a refused write is that call\'s error', () => {
+  const { session, closed } = twoWaySession();
+  session.type('(write (call-with-input-output-file "/two/ctl" (lambda (p) (write-string "url x" p) (read p))))');
+  assert.match(session.output(), /7> $/u, 'proc reads what the file answers');
+  assert.equal(closed(), 1, 'and the file is closed as it returns');
+  session.type('(call-with-input-output-file "/two/ctl" (lambda (p) (write-string "bad\n" p)))');
+  assert.match(session.output(), /write-string: refused: \/two\/ctl/u, 'a write the file refused names the call and the file');
+  assert.equal(closed(), 2, 'and the file is closed as the error leaves');
+});
+
+await check('open-input-output-file needs a file that is there', () => {
+  const { session } = twoWaySession();
+  session.type('(open-input-output-file "/two/none")');
+  assert.match(session.output(), /open-input-output-file: file not found: \/two\/none/u);
+});
+
 group('compiler / documentation');
 
 // lib/documentation.lisp documents every public built-in of either
@@ -645,6 +731,10 @@ group('compiler / documentation');
     'compile-file-pathname': 'compiled',
     save: 'compiled',
     restore: 'compiled',
+    // A file read and written through one open fd, for /dev/net's ctl: the
+    // reference reads a file whole and has no fd to hold.
+    'open-input-output-file': 'compiled',
+    'call-with-input-output-file': 'compiled',
   });
 
   await check('every public name either evaluator binds has an entry in lib/documentation.lisp', () => {

@@ -944,6 +944,9 @@
 (call-with-input-file "Files" procedure
   "(call-with-input-file path proc)"
   "Calls proc with an input port on the file, closed afterwards.")
+(call-with-input-output-file "Files" procedure
+  "(call-with-input-output-file path proc)"
+  "Calls proc with a port that reads and writes the file, as open-input-output-file gives, closed afterwards.")
 (call-with-output-file "Files" procedure
   "(call-with-output-file path proc)"
   "Calls proc with an output port on the file, closed afterwards.")
@@ -952,7 +955,7 @@
   "Closes the input port.")
 (close-output-port "Files" procedure
   "(close-output-port port)"
-  "Closes the output port, so what was written is in its file.")
+  "Closes the output port, so what was written is in its file. On a port from open-input-output-file it closes the file.")
 (close-port "Files" procedure
   "(close-port port)"
   "Closes port.")
@@ -980,6 +983,9 @@
 (open-input-file "Files" procedure
   "(open-input-file path)"
   "An input port reading the file at path.")
+(open-input-output-file "Files" procedure
+  "(open-input-output-file path)"
+  "A port that reads and writes the file at path, which must exist, for a device such as /dev/net/clone. Each write to it, such as one write-string, reaches the file before the call returns.")
 (open-output-file "Files" procedure
   "(open-output-file path)"
   "An output port writing the file at path, which is replaced.")

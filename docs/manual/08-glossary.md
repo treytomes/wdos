@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 331, in 20 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 333, in 20 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -50,7 +50,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Evaluation and macros](#evaluation-and-macros) — `documentation-categories`, `eval`, `gensym`, `macroexpand`, `macroexpand-1`
 - [Output](#output) — `display`, `format`, `newline`, `write`
 - [Ports](#ports) — `char-ready?`, `eof-object`, `eof-object?`, `get-output-string`, `json-read`, `json-write`, `open-input-string`, `open-output-string`, `peek-char`, `read`, `read-char`, `read-line`, `read-string`, `with-output-to-string`, `write-char`, `write-string`
-- [Files](#files) — `call-with-input-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `file-exists?`, `open-input-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
+- [Files](#files) — `call-with-input-file`, `call-with-input-output-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `file-exists?`, `open-input-file`, `open-input-output-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
 - [The system](#the-system) — `exit`, `load`, `procedure-documentation`
 - [The compiler and reader](#the-compiler-and-reader) — `documentation`, `documentation-category`
 - [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `make-directory`
@@ -1301,6 +1301,10 @@ Writes the characters of string to port.
 `(call-with-input-file path proc)`  
 Calls proc with an input port on the file, closed afterwards.
 
+**`call-with-input-output-file`** · *procedure*  
+`(call-with-input-output-file path proc)`  
+Calls proc with a port that reads and writes the file, as open-input-output-file gives, closed afterwards.
+
 **`call-with-output-file`** · *procedure*  
 `(call-with-output-file path proc)`  
 Calls proc with an output port on the file, closed afterwards.
@@ -1311,7 +1315,7 @@ Closes the input port.
 
 **`close-output-port`** · *procedure*  
 `(close-output-port port)`  
-Closes the output port, so what was written is in its file.
+Closes the output port, so what was written is in its file. On a port from open-input-output-file it closes the file.
 
 **`close-port`** · *procedure*  
 `(close-port port)`  
@@ -1348,6 +1352,10 @@ True if there is a file at path.
 **`open-input-file`** · *procedure*  
 `(open-input-file path)`  
 An input port reading the file at path.
+
+**`open-input-output-file`** · *procedure*  
+`(open-input-output-file path)`  
+A port that reads and writes the file at path, which must exist, for a device such as /dev/net/clone. Each write to it, such as one write-string, reaches the file before the call returns.
 
 **`open-output-file`** · *procedure*  
 `(open-output-file path)`  

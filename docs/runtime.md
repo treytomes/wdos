@@ -184,7 +184,7 @@ At the prompt, each datum becomes one module, and the steps go like this:
    of integers. cog-lisp has no bytevectors, so this is the only container
    both dialects share.
 2. The runtime copies the bytes into its staging area in linear memory and
-   makes one host call, `run_module(buffer, length)`.
+   makes one host call, `link_module(buffer, length)`.
 3. The host compiles and instantiates the module synchronously, with the
    runtime's exports and the `globals` table as its imports.
 4. The module's start function reads its cells, then hands its top-level
@@ -976,7 +976,8 @@ typed, is the person's, and the button says so instead of typing.
 
 The runtime is Lisp: `lib/compiler/runtime.lisp`, compiled into every module
 ahead of the program. Bignum arithmetic, string widening, hash tables, the
-printer, `read`, the condition protocol and the REPL are written there too.
+printer, `read`, the condition protocol and the REPL are to be written there
+too.
 
 What Lisp cannot express is reached through intrinsics, such as `%car`,
 `%fx+`, `%string-ref`, `%catch-unwind` and `%protect`:
@@ -1139,6 +1140,22 @@ gathers its text, and `close-port` or `close-output-port` writes the file,
 made or replaced, as UTF-8. A failed write is `close-port: …: path`.
 `delete-file` removes a file.
 
+Reading and writing one file, which the reference evaluator cannot, since it
+reads a file whole and holds no fd: `open-input-output-file` and
+`call-with-input-output-file` open a file that is there to read and write
+(flags 3, neither made nor emptied), for a device whose file is a
+conversation, such as `/dev/net`'s `ctl` (docs/fs.md). The port is a file
+input port, read as one is, and its output is not buffered: each call that
+writes to it — a `write-string`, a `display`, a `newline` — is one write to the
+file, sent before the call returns. So a command has reached the device before
+the program opens the next file, a `ctl` line refused is that call's error
+(`write-string: refused: /dev/net/clone`), and there is nothing to flush.
+Reading to the end of what the file holds does not close it, as it does an
+input file, since a write may still come: `ctl` answers its number and then
+end of file, and takes its commands after. Closing either side, `close-port`, `close-input-port` or `close-output-port`,
+closes the file. A disk file's reads and writes share the one offset the
+filesystem keeps.
+
 The machine's directories are E3's procedures, cog-lisp having none:
 `current-directory`, `change-directory`, `directory-list`, `directory?` and
 `make-directory`. They fail naming the path in full, as `src/cog/system.js`
@@ -1156,6 +1173,8 @@ Not yet compiled:
   the prompt is. cog-lisp's vendored suites run that way in
   `tools/paces-wasm.mjs`.
 - libraries' private names;
+- symbol interning across modules: each module has its own symbol table
+  until E7 moves it into the shared runtime.
 
 `tests/compiler/programs/` lists what does work. Each program there is
 compiled, run, and compared with the reference evaluator.

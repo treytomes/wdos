@@ -292,11 +292,22 @@ plan to copy `/home` into the app's data directory.
       `tools/tauri-check.mjs` POSTs through a folder from the page, with a
       header given twice and a body that is not UTF-8, and reads `status` and
       a cookie set twice from `headers` (18 checks).
-- [ ] **One fd, written and read, from Lisp.** A connection is held by its
+- [x] **One fd, written and read, from Lisp.** A connection is held by its
       `ctl`, which a program both reads (for `<n>`) and writes (the lines), and
       the runtime has no such port: an output file writes its text only when
       it closes. Add one, such as an input/output port on an open fd, without
-      changing what `open-input-file` and `open-output-file` do.
+      changing what `open-input-file` and `open-output-file` do. Done
+      2026-12-12: `open-input-output-file` and `call-with-input-output-file`,
+      in the compiled runtime only (the reference reads files whole and holds
+      no fd; the documentation pace records why). Output to the port is not
+      buffered: each `write-string`, `display` or `newline` is one write, sent
+      before the call returns, so a command is at the device before `body`
+      opens and no flush is needed; a write the device refuses is
+      `write-string: refused: <path>`. Reading to its end leaves it open,
+      unlike an input file, since `ctl` answers its number and then takes
+      commands. `close-output-port` on such a port closes its file. Three new
+      checks in `tools/paces-wasm.mjs`, and `tools/tauri-check.mjs` types a
+      PUT through a folder at the prompt (19 checks).
 - [ ] **A Lisp library over the files,** `(require 'net)`: one procedure
       such as `(net-request method url headers body)` that answers the body as
       an input port, and the status and headers beside it. It is made only of

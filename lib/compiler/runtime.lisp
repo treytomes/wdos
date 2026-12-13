@@ -2063,9 +2063,16 @@
   (if (if (%port? p) (not (%eq? (%port-kind p) 2)) #f) p (%type-error who "not an output port" p)))
 
 (define (%with-port who port thunk)
-  ;; Output to the optional port argument, or to the current output.
+  ;; Output to the optional port argument, or to the current output. To an
+  ;; input/output file port, the call's text is one write to its file, sent
+  ;; before the call returns.
   (%optional who port (if (%string-same? who "newline") 0 1) (if (%string-same? who "newline") 1 2))
-  (if (%pair? port) (%to-port (%output-port who (%car port)) thunk) (thunk)))
+  (if (%pair? port)
+      (let ((writer (%writer-of (%car port))))
+        (if writer
+            (begin (%to-port writer thunk) (%send-written who (%input-of (%car port))))
+            (%to-port (%output-port who (%car port)) thunk)))
+      (thunk)))
 
 (define (newline . port) (%with-port "newline" port (lambda () (%put-code 10))))
 (define (display x . port) (%with-port "display" port (lambda () (%print-top x #f))))
@@ -3252,7 +3259,9 @@
                      (begin (%close-input port)
                             (%file-failed (%vector-ref state 1) count (%vector-ref state 2)))))
                 ((%eq? count 0)
-                 (%close-input port)
+                 ;; The end of an input file closes it; an input/output
+                 ;; file's stays open for its writes, as ctl's must.
+                 (if (%eq? (%vector-length state) 6) #f (%close-input port))
                  (if (%fx< 0 kept)
                      (begin (%append-text port (%memory-utf8 %read-at kept)) #t)
                      #f))
@@ -3278,6 +3287,55 @@
         (saved %stdin))
     (set! %stdin port)
     (%protect thunk (lambda () (set! %stdin saved) (%close-input port)))))
+
+;;; A file read and written through one open fd, for a device whose file is a
+;;; conversation: /dev/net's ctl takes a connection's commands and answers its
+;;; number (docs/fs.md, "Any request: connection folders"). The port is a file
+;;; input port, read as one is, whose state also holds a string port its
+;;; output gathers in. Output is not buffered: each call that writes to the
+;;; port -- write-string, display, newline -- is one write to the file, sent
+;;; before the call returns, so a command has reached the device before the
+;;; program opens the next file, and a refused command is that call's error.
+;;; The file is opened to read and write, neither made nor emptied, so it is
+;;; for a file that is there; a disk file's reads and writes share one offset.
+
+(define (%open-input-output who name)
+  (let ((fd (%syscall 8 (%stage-path (%machine-path name)) 3 0 0)))   ; read, write
+    (if (%fx< fd 0) (%file-failed who fd name))
+    (let ((port (%input-port "")))
+      (set! %file-inputs
+            (%cons (%cons port (vector fd who name '() #t (%string-port))) %file-inputs))
+      port)))
+
+(define (%writer-of port)
+  ;; The string port an input/output file port's output gathers in, or #f for
+  ;; any other port.
+  (let ((state (%input-of port)))
+    (if state (if (%eq? (%vector-length state) 6) (%vector-ref state 5) #f) #f)))
+
+(define (%send-written who state)
+  ;; What the port's output gathered, as one write to its file.
+  (let* ((writer (%vector-ref state 5)) (text (%port-string writer)))
+    (%set-cdr! (%port-data writer) 0)
+    (if (%fx< 0 (%string-length text))
+        (let* ((count (%stage-utf8 text %read-at))
+               (written (%syscall 11 (%vector-ref state 0) %read-at count 0)))
+          (cond ((%eq? written -7)
+                 ;; The file was there, so -7 is not the path: the device
+                 ;; refused what was written, as ctl refuses a command.
+                 (%raise-error 'LispFileError
+                               (string-append who ": refused: " (%vector-ref state 2)) '()))
+                ((%fx< written 0) (%file-failed who written (%vector-ref state 2))))))
+    (if #f #f)))
+
+(define (open-input-output-file path)
+  (%open-input-output "open-input-output-file" (%string "open-input-output-file" path)))
+
+(define (call-with-input-output-file path f)
+  ;; The file is closed once f returns, or is left, as call-with-input-file's.
+  (let ((port (%open-input-output "call-with-input-output-file"
+                                  (%string "call-with-input-output-file" path))))
+    (%protect (lambda () (f port)) (lambda () (%close-input port)))))
 
 ;;; Writing files, as the reference evaluator writes them: an output file port
 ;;; is a string port that gathers its text, and closing it writes the file,
@@ -3317,7 +3375,10 @@
             ((%fx< closed 0) (%file-failed "close-port" closed path))))))
 
 (define (close-port p) (%close-input p) (%close-port p))
-(define (close-output-port p) (%close-port p))
+(define (close-output-port p)
+  ;; An input/output file port has one file, which either side's close closes.
+  (if (%writer-of p) (%close-input p))
+  (%close-port p))
 
 (define (call-with-output-file path f)
   (let* ((port (%open-output-file "call-with-output-file" path)) (value (f port)))
