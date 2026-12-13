@@ -374,9 +374,12 @@ A path can only be read, so `/dev/net/<host>/<path>` can only GET, and a local
 model generates only on a POST with a body. This is the design for every other
 request, settled on 2026-12-12 and built in the order TODO-TAURI.md section 4
 gives. The device serves it (`src/fs/providers/net.js`, held by
-`tools/paces-net.mjs`); the desktop's bridge does not yet carry a method,
-headers or a body to Rust, so in the window a folder can make only a GET until
-that task is done. It follows Plan 9's webfs: a request is a folder of files, and every step
+`tools/paces-net.mjs`), and the desktop's `http_stream` carries what a folder
+says: any method, the headers as a list of pairs, so a name given twice is sent
+twice, and the body as bytes, which cross the JSON bridge as a list of numbers;
+its start event answers the response's headers as a list too.
+`tools/tauri-check.mjs` POSTs through a folder in the window. A Lisp program
+cannot write `ctl` yet: that waits for a port that both reads and writes. It follows Plan 9's webfs: a request is a folder of files, and every step
 of it is an open, a read, a write or a close, so the ABI needs nothing new.
 Mapping methods onto open modes was set aside because PATCH and headers have no
 mode to map to; a raw TCP device, with HTTP in Lisp, because https needs TLS,

@@ -34,8 +34,8 @@
  * @typedef {object} HttpRequestOptions
  * @property {string} url target URL
  * @property {string} [method] HTTP method (defaults to `'GET'`)
- * @property {Record<string, string>} [headers] request headers
- * @property {string} [body] request body
+ * @property {Record<string, string> | [string, string][]} [headers] request headers: a map, or a list of pairs, which keeps their order and a name given twice
+ * @property {string | Uint8Array} [body] request body, as text or bytes
  * @property {number} [timeout_ms] request timeout in milliseconds; the desktop's `http_request` gives up on it, and a plain `fetch` gets it as an abort signal; for `httpStream`, how long the head may take
  * @property {number} [idle_ms] for `httpStream`: how long the body may go quiet before the desktop gives the request up (five minutes unless said)
  */
@@ -303,6 +303,17 @@ export function httpFailure(error) {
 }
 
 /**
+ * A request as it crosses to Rust: the IPC is JSON, which has no bytes, so a
+ * body of bytes goes as a list of numbers, which Rust reads as `Vec<u8>`.
+ *
+ * @param {HttpRequestOptions} request the request
+ * @returns {object} the same request, ready for `invoke`
+ */
+function wire(request) {
+  return request.body instanceof Uint8Array ? { ...request, body: Array.from(request.body) } : request;
+}
+
+/**
  * Perform an HTTP/HTTPS request. Inside Tauri this routes through the native
  * Rust client (bypassing browser CORS); in a browser it falls back to `fetch`.
  *
@@ -317,7 +328,7 @@ export function httpFailure(error) {
 export async function httpRequest(request) {
   if (isTauri()) {
     try {
-      return await invokeNative('http_request', { request });
+      return await invokeNative('http_request', { request: wire(request) });
     } catch (error) {
       throw httpFailure(error);
     }
@@ -327,7 +338,7 @@ export async function httpRequest(request) {
     const response = await fetch(request.url, {
       method: request.method ?? 'GET',
       headers: request.headers,
-      body: request.body,
+      body: /** @type {BodyInit | undefined} */ (request.body),
       signal: request.timeout_ms === undefined ? undefined : AbortSignal.timeout(request.timeout_ms),
     });
     /** @type {Record<string, string>} */
@@ -394,11 +405,11 @@ export function httpStream(request) {
     woken?.();
   };
 
-  /** @type {(head: { status: number, ok: boolean }) => void} */
+  /** @type {(head: { status: number, ok: boolean, headers: [string, string][] }) => void} */
   let started = () => {};
   /** @type {(error: HttpFailureError) => void} */
   let refused = () => {};
-  /** @type {Promise<{ status: number, ok: boolean }>} */
+  /** @type {Promise<{ status: number, ok: boolean, headers: [string, string][] }>} */
   const head = new Promise((resolve, reject) => {
     started = resolve;
     refused = reject;
@@ -424,14 +435,17 @@ export function httpStream(request) {
       if (bytes !== null) {
         if (!ended && failure === null) chunks.push(bytes);
       } else {
-        const event = /** @type {{ event?: string, status?: number, ok?: boolean }} */ (message);
-        if (event.event === 'start') started({ status: Number(event.status), ok: event.ok === true });
+        const event = /** @type {{ event?: string, status?: number, ok?: boolean, headers?: [string, string][] }} */ (message);
+        if (event.event === 'start') {
+          // The headers are a list of pairs, so one that came twice survives.
+          started({ status: Number(event.status), ok: event.ok === true, headers: Array.isArray(event.headers) ? event.headers : [] });
+        }
         else if (event.event === 'end') ended = true;
         else if (event.event === 'failed') fail(httpFailure(message));
       }
       stir();
     };
-    invokeNative('http_stream', { id, request, channel }).catch((/** @type {unknown} */ error) => fail(httpFailure(error)));
+    invokeNative('http_stream', { id, request: wire(request), channel }).catch((/** @type {unknown} */ error) => fail(httpFailure(error)));
   }
 
   return {

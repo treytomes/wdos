@@ -282,10 +282,16 @@ plan to copy `/home` into the app's data directory.
       need not send one. The shorthand still sends only `url` and
       `timeout_ms`, so the window is unchanged; a folder's method, headers and
       body wait for the bridge.
-- [ ] **The bridge:** `http_stream` takes any method, the headers as a list
+- [x] **The bridge:** `http_stream` takes any method, the headers as a list
       of pairs, and a body as bytes rather than a `String`, and its start
       event answers the response's headers as a list, so a header that came
-      twice survives. `cargo test` and the native.js bridge with it.
+      twice survives. `cargo test` and the native.js bridge with it. Done
+      2026-12-12: Rust takes headers as a list or a map and a body as text or
+      bytes (a list of numbers, since the IPC is JSON), so `http_request`'s
+      callers are unchanged; two new `cargo test`s (9 in all), and
+      `tools/tauri-check.mjs` POSTs through a folder from the page, with a
+      header given twice and a body that is not UTF-8, and reads `status` and
+      a cookie set twice from `headers` (18 checks).
 - [ ] **One fd, written and read, from Lisp.** A connection is held by its
       `ctl`, which a program both reads (for `<n>`) and writes (the lines), and
       the runtime has no such port: an output file writes its text only when

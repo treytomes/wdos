@@ -66,7 +66,8 @@ writeFileSync(join(homeRoot, 'home.txt'), `on the home disk ${process.pid}`);
 
 // A server on this computer, for /dev/net to stream from: /tokens sends one
 // line, then waits for the check to let it send the other; /silent sends a
-// head and nothing more, and says when its connection closes.
+// head and nothing more, and says when its connection closes; /echo answers
+// 201 with what it was sent, and a cookie set twice.
 /** @type {() => void} */
 let release = () => {};
 const released = new Promise((resolve) => {
@@ -74,6 +75,27 @@ const released = new Promise((resolve) => {
 });
 let silentClosed = false;
 const server = createServer((request, response) => {
+  if (request.url === '/echo') {
+    /** @type {Buffer[]} */
+    const parts = [];
+    request.on('data', (part) => parts.push(part));
+    request.on('end', () => {
+      response.writeHead(201, [
+        ['Content-Type', 'application/json'],
+        ['Set-Cookie', 'a=1'],
+        ['Set-Cookie', 'b=2'],
+      ]);
+      response.end(
+        JSON.stringify({
+          method: request.method,
+          trace: request.headers['x-trace'],
+          type: request.headers['content-type'],
+          body: Buffer.concat(parts).toString('hex'),
+        }),
+      );
+    });
+    return;
+  }
   response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
   if (request.url === '/tokens') {
     response.write('first token\n');
@@ -436,6 +458,52 @@ try {
     release();
     const rest = await until((t) => after(t, line).includes('second token') && promptOf(t) === '>', 15000);
     return (after(rest, line).includes('second token') && promptOf(rest) === '>') || tail(rest);
+  });
+
+  await check('a connection folder POSTs with headers and a body of bytes, and reads status and headers', async () => {
+    const result = await call('Runtime.evaluate', {
+      awaitPromise: true,
+      returnByValue: true,
+      expression: `(async () => {
+        const f = wdos.files;
+        const encode = (t) => new TextEncoder().encode(t);
+        const readAll = async (h) => {
+          let out = '';
+          const b = new Uint8Array(256);
+          for (;;) {
+            const c = await f.read(h, b);
+            if (c < 0) return 'status ' + c;
+            if (c === 0) return out;
+            out += new TextDecoder().decode(b.subarray(0, c));
+          }
+        };
+        const ctl = await f.open('/dev/net/clone', 3);
+        const n = await readAll(ctl);
+        await f.write(ctl, encode('url http://127.0.0.1:${serverPort}/echo\\nrequest POST\\nheader content-type: application/octet-stream\\nheader x-trace: a\\nheader x-trace: b\\n'));
+        const post = await f.open('/dev/net/' + n + '/postbody', 14);
+        await f.write(post, new Uint8Array([0, 1, 255, 10]));
+        await f.close(post);
+        const body = await f.open('/dev/net/' + n + '/body', 1);
+        if (body < 0) return 'body opened as ' + body;
+        const answer = await readAll(body);
+        const status = await readAll(await f.open('/dev/net/' + n + '/status', 1));
+        const headers = await readAll(await f.open('/dev/net/' + n + '/headers', 1));
+        await f.close(body);
+        await f.close(ctl);
+        return JSON.stringify({ answer, status, headers });
+      })()`,
+    });
+    const value = result?.result?.value;
+    if (typeof value !== 'string' || !value.startsWith('{')) return `the page answered ${JSON.stringify(value ?? result)}`;
+    const { answer, status, headers } = JSON.parse(value);
+    const sent = JSON.parse(answer);
+    if (sent.method !== 'POST') return `the server saw ${sent.method}`;
+    if (sent.trace !== 'a, b') return `x-trace given twice arrived as ${JSON.stringify(sent.trace)}`;
+    if (sent.type !== 'application/octet-stream') return `content-type arrived as ${sent.type}`;
+    if (sent.body !== '0001ff0a') return `the body arrived as ${sent.body}, not 0001ff0a`;
+    if (status !== '201 Created') return `status read ${JSON.stringify(status)}`;
+    if (!headers.includes('set-cookie: a=1\nset-cookie: b=2\n')) return `headers read ${JSON.stringify(headers)}`;
+    return true;
   });
 
   await check('Ctrl+C stops a read that waits on a silent server, and abort closes its request', async () => {

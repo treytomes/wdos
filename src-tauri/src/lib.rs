@@ -213,12 +213,41 @@ struct FsStat {
     modified_ms: Option<u64>,
 }
 
+/// A request's headers: a list of pairs, which keeps their order and a name
+/// given twice, as `/dev/net`'s `ctl` sends them; or a map, as a caller that
+/// has one header of each name may.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Headers {
+    List(Vec<(String, String)>),
+    Map(HashMap<String, String>),
+}
+
+impl Headers {
+    /// Every header, in order.
+    fn pairs(&self) -> Vec<(&str, &str)> {
+        match self {
+            Self::List(list) => list.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect(),
+            Self::Map(map) => map.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect(),
+        }
+    }
+}
+
+/// A request's body: text, or bytes as a list of numbers, since a body a
+/// program wrote to `/dev/net`'s `postbody` need not be UTF-8.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Body {
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
 #[derive(Deserialize)]
 struct HttpRequest {
     url: String,
     method: Option<String>,
-    headers: Option<HashMap<String, String>>,
-    body: Option<String>,
+    headers: Option<Headers>,
+    body: Option<Body>,
     timeout_ms: Option<u64>,
     /// For `http_stream`: how long the body may go quiet between two chunks
     /// before the request is given up. Five minutes unless the page says.
@@ -669,13 +698,31 @@ fn request_of(
 
     let url = web_url(&request.url)?;
     let mut builder = client.request(method, url);
-    for (name, value) in request.headers.iter().flatten() {
+    // `header` appends, so a name given twice is sent twice.
+    for (name, value) in request.headers.iter().flat_map(Headers::pairs) {
         builder = builder.header(name, value);
     }
-    if let Some(body) = &request.body {
-        builder = builder.body(body.clone());
+    match &request.body {
+        Some(Body::Text(text)) => builder = builder.body(text.clone()),
+        Some(Body::Bytes(bytes)) => builder = builder.body(bytes.clone()),
+        None => {}
     }
     Ok(builder)
+}
+
+/// A response's headers in the order they came, names in lower case, a
+/// header that came twice there twice: `/dev/net`'s `headers` file. A value
+/// that is not UTF-8 is read as far as it is.
+fn header_list(headers: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_lowercase(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        })
+        .collect()
 }
 
 /// A response's headers, by lowercase name.
@@ -729,11 +776,12 @@ struct Streams {
 #[derive(Serialize)]
 #[serde(tag = "event", rename_all = "kebab-case")]
 enum StreamEvent {
-    /// The response's head: the body follows.
+    /// The response's head: the body follows. The headers are a list of
+    /// pairs, so one that came twice survives.
     Start {
         status: u16,
         ok: bool,
-        headers: HashMap<String, String>,
+        headers: Vec<(String, String)>,
     },
     /// The body is all there.
     End,
@@ -780,7 +828,7 @@ async fn stream_body(
     let start = StreamEvent::Start {
         status: status.as_u16(),
         ok: status.is_success(),
-        headers: headers_of(&response),
+        headers: header_list(response.headers()),
     };
     if !say(channel, &start) {
         return Ok(());
@@ -914,13 +962,78 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        opened_kind, opened_paths, resolve_scoped_path, root_of, web_url, FsError, FsScope,
-        HomeDisk,
+        header_list, opened_kind, opened_paths, request_of, resolve_scoped_path, root_of, web_url,
+        FsError, FsScope, HomeDisk, HttpRequest,
     };
     use std::fs;
     use std::io;
     use std::path::Path;
     use std::path::PathBuf;
+
+    /// What `request_of` builds from a request as the page sends it.
+    fn built(json: &str) -> reqwest::Request {
+        let request: HttpRequest = serde_json::from_str(json).unwrap();
+        request_of(&reqwest::Client::new(), &request)
+            .ok()
+            .unwrap()
+            .build()
+            .unwrap()
+    }
+
+    /// `/dev/net`'s `ctl` sends headers as a list, which keeps their order
+    /// and a name given twice, and `postbody` sends bytes; a map and text,
+    /// as before, still work.
+    #[test]
+    fn a_request_carries_its_method_headers_and_body() {
+        let listed = built(
+            r#"{"url":"http://localhost:11434/api/generate","method":"PATCH",
+                "headers":[["content-type","application/json"],["x-trace","a"],["x-trace","b"]],
+                "body":[123,34,255,125]}"#,
+        );
+        assert_eq!(listed.method().as_str(), "PATCH");
+        let traces: Vec<_> = listed
+            .headers()
+            .get_all("x-trace")
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect();
+        assert_eq!(traces, ["a", "b"]);
+        assert_eq!(listed.headers()["content-type"], "application/json");
+        assert_eq!(
+            listed.body().and_then(reqwest::Body::as_bytes),
+            Some(&[123u8, 34, 255, 125][..])
+        );
+
+        let mapped = built(
+            r#"{"url":"https://example.com/","headers":{"accept":"text/plain"},"body":"hi"}"#,
+        );
+        assert_eq!(mapped.method().as_str(), "GET");
+        assert_eq!(mapped.headers()["accept"], "text/plain");
+        assert_eq!(
+            mapped.body().and_then(reqwest::Body::as_bytes),
+            Some(&b"hi"[..])
+        );
+    }
+
+    /// The headers a stream's start event answers: in order, names in lower
+    /// case, one that came twice there twice.
+    #[test]
+    fn response_headers_are_a_list() {
+        use reqwest::header::{HeaderMap, HeaderValue};
+        let mut headers = HeaderMap::new();
+        headers.append("Content-Type", HeaderValue::from_static("application/json"));
+        headers.append("Set-Cookie", HeaderValue::from_static("a=1"));
+        headers.append("Set-Cookie", HeaderValue::from_static("b=2"));
+        let list = header_list(&headers);
+        assert_eq!(
+            list,
+            [
+                ("content-type".to_string(), "application/json".to_string()),
+                ("set-cookie".to_string(), "a=1".to_string()),
+                ("set-cookie".to_string(), "b=2".to_string()),
+            ]
+        );
+    }
 
     fn make_temp_root(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("wdos-fs-test-{name}-{}", std::process::id()));
