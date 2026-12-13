@@ -178,9 +178,18 @@ REPL on 2026-12-11, while E11 was in progress.
       entry was wrong, not the runtime: `lib/documentation.lisp` now says what
       both answer, chapter 4 ("Loading a file") says the same, and
       `node tools/manual-glossary.mjs` regenerated the glossary.
-- [ ] **The manual matches the machine.** Type each chapter's examples into
-      the compiled REPL again and correct any output that has changed. Chapter
-      6's "Stack depth" section gives the ~1,800-call limit that E11 removes.
+- [x] **The manual matches the machine.** Every chapter's examples were typed
+      into the compiled REPL again. Two things were wrong. Chapter 6's stack
+      section gave the small limit that E11 removes: the frames now live in the
+      machine's memory, so `(depth 100000)` answers `100000`, `(depth 1000000)`
+      answers `1000000`, and a recursion with no end stops past about 2,666,000
+      calls there (2,666,000 answers, 2,666,600 raises `stack overflow`, and
+      the session keeps its definitions). Chapter 3's copy example ran
+      `directory-list` on the current directory, which the `(cd)` examples one
+      block earlier leave at `/`; it now makes `/bin` current first and shows
+      the copies in `/tmp`. Every other example answers what the page shows,
+      including `/dev/db` (typed with a records store behind it) and chapter 4's
+      `load` and `compile-file` (typed with its files in place).
 - [ ] **The glossary is current.** `node tools/manual-glossary.mjs --check`
       passes. To decide: whether that check joins `npm run paces`, so CI catches
       a stale glossary.

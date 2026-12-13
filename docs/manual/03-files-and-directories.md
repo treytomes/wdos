@@ -84,8 +84,21 @@ not `cat notes.txt`. Because the programs are procedures, you can combine them
 with the rest of the language:
 
 ```lisp
+> (cd "/bin")
+"/bin"
 > (for-each (lambda (f) (cp f (string-append "/tmp/" f))) (directory-list "."))
+> (ls "/tmp")
+echo.lisp
+ls.lisp
+cat.lisp
+cp.lisp
+rm.lisp
+mkdir.lisp
+cd.lisp
 ```
+
+The names come back relative to the current directory, so make `/bin` current
+first; `cp` then finds each file and writes its copy into `/tmp`.
 
 To read how a program works, `cat` it: `(cat "/bin/ls.lisp")`.
 
@@ -220,6 +233,11 @@ the rest is the page:
 
 This reads `https://example.com/`, the front page of that host. Add a path to
 read a page of it: `/dev/net/example.com/docs/index.html` reads
-`https://example.com/docs/index.html`. If a request takes longer than ten
-seconds, it fails as *busy*. A `404` is reported as a file that wasn't found.
-`/dev/net` can only be read, and the browser version doesn't have it.
+`https://example.com/docs/index.html`. The page is shown as it arrives, so a
+server that sends its answer a piece at a time, such as a language model running
+on your computer, shows each piece as it comes. A server on your own computer is
+reached over `http`: `/dev/net/localhost:8080/` reads `http://localhost:8080/`.
+If a server hasn't started answering within ten seconds, the read fails as
+*busy*, and Ctrl+C stops a read that is still waiting. A `404` is reported as a
+file that wasn't found. `/dev/net` can only be read, and the browser version
+doesn't have it.
