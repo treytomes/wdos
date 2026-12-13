@@ -112,9 +112,11 @@ const RELOADED_FOR_ISOLATION = 'wdos-reloaded-for-isolation';
  * Make sure the page is cross-origin isolated, as the compiled machine's worker
  * needs, when it can be. A page the service worker does not control yet (a
  * first visit) waits for it to take control and reloads, once per tab, so a
- * browser that will not isolate the page is not reloaded again and again. In
- * the desktop app the page is isolated already; on `file://` or plain http
- * there is no service worker, and `main` says the page cannot run the REPL.
+ * browser that will not isolate the page is not reloaded again and again. The
+ * desktop window needs no service worker: its page has the shared buffer
+ * without being isolated (`src-tauri/src/main.rs`), and `isolate` leaves it be.
+ * On `file://` or plain http there is no service worker, and `main` says the
+ * page cannot run the REPL.
  *
  * @returns {Promise<void>} settled when the page should go on booting; it
  *   never settles when the page reloads
@@ -227,7 +229,9 @@ async function main() {
   if (compiled) {
     refuseMissingFeatures();
     await isolate();
-    if (!canRunInWorker()) {
+    // A browser must isolate the page first; the desktop window runs without
+    // isolation on Linux, where WebKitGTK ignores the headers (`canRunInWorker`).
+    if (!canRunInWorker({ desktop: native.isTauri() })) {
       throw new StartupError(
         'The Lisp REPL runs in a worker, which needs the page cross-origin isolated,\n' +
           'and this one is not. wdos isolates itself through its service worker, so\n' +

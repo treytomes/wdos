@@ -234,8 +234,8 @@ its caret.
 
 The page boots cog-lisp compiled to WebAssembly by default, whose runtime
 compiles each line with the compiler linked into it (docs/runtime.md, "The
-compiled REPL"), its machine in a worker; a page that cannot be
-cross-origin isolated, as the worker needs, says so instead. `?kernel=cog`
+compiled REPL"), its machine in a worker; a page whose engine will not give it
+a shared buffer, as the worker needs, says so instead. `?kernel=cog`
 boots this prompt instead: `src/cog/kernel.js`, which runs the cog-lisp
 evaluator in `src/cog/`
 (TODO.md, Track E3), the reference the compiled one is checked against. It has

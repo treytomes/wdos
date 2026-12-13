@@ -3,18 +3,19 @@
  * it leaves in a global: the measuring tools' way into a browser's worker
  * (tools/stack-depth.mjs, tools/heap-frames.mjs).
  *
- * The repository is served with the headers cross-origin isolation needs, as
- * the page is, and the page is read through the DevTools protocol. A managed
- * Edge may open a sign-in page in a fresh profile instead of the one asked
- * for, so the page is navigated to once the protocol is up.
+ * The repository is served by `tools/dev-server.mjs`, which sends the headers
+ * cross-origin isolation needs, and the page is read through the DevTools
+ * protocol. A managed Edge may open a sign-in page in a fresh profile instead of
+ * the one asked for, so the page is navigated to once the protocol is up.
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join, normalize, sep } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { startDevServer } from './dev-server.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -48,26 +49,8 @@ function edgePath() {
  */
 export async function inEdge({ page, result, extra = {}, timeout = 180000 }) {
   const edge = edgePath();
-  /** @type {Record<string, string>} */
-  const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm' };
-  const server = createServer((request, response) => {
-    const url = decodeURIComponent(new URL(request.url ?? '/', 'http://x').pathname);
-    const path = normalize(join(ROOT, url));
-    const own = extra[url.replace(/^\//, '')];
-    if (own === undefined && (!path.startsWith(normalize(ROOT)) || !existsSync(path) || path.endsWith(sep))) {
-      response.writeHead(404).end();
-      return;
-    }
-    response.writeHead(200, {
-      'Content-Type': types[extname(path)] ?? 'application/octet-stream',
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp',
-    });
-    response.end(own ?? readFileSync(path));
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
-  const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
-  const url = `http://127.0.0.1:${port}/${page}`;
+  const server = await startDevServer({ dir: ROOT, extra, port: 0 });
+  const url = `${server.url}/${page}`;
   const profile = mkdtempSync(join(tmpdir(), 'wdos-edge-'));
   const debug = 9300 + Math.floor(Math.random() * 500);
   const browser = spawn(
@@ -128,7 +111,7 @@ export async function inEdge({ page, result, extra = {}, timeout = 180000 }) {
     throw new Error(`the page did not finish in ${timeout / 1000} seconds`);
   } finally {
     browser.kill();
-    server.close();
+    await server.close();
     await new Promise((resolve) => setTimeout(resolve, 500));
     rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }

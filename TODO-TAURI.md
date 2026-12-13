@@ -28,7 +28,11 @@ with section 6's file handlers, since they are one feature in each shell.
   syscall.
 - **Cross-origin isolated in both shells.** The worker needs
   `SharedArrayBuffer`: `public/sw.js` adds COOP and COEP in the browser, and
-  `tauri.conf.json` sends them in the desktop window.
+  `tauri.conf.json` sends them in the desktop window. In development
+  `tools/dev-server.mjs` serves `dist/` with them, because the Tauri CLI's own
+  dev server sends a content type and nothing else, so `tauri dev`'s page was
+  not isolated and stopped at the "not cross-origin isolated" message (fixed
+  2026-12-13).
 - **Absent, not faked.** A browser mounts no `/mnt/host` and no `/dev/net`, and
   a native feature added below is likewise missing in the browser rather than
   imitated with something weaker.
@@ -477,8 +481,32 @@ kind; neither can be run from Windows.
 - [x] Windows, WebView2: Edge 158 has every needed feature, and JSPI too
       (probed headless on 2026-12-10). WebView2 is the same engine.
 - [ ] macOS, system WebKit: the first macOS release whose WebKit has all of them.
-- [ ] Linux, WebKitGTK: the first WebKitGTK release that has all of them, and
-      what the common distributions ship.
+- [x] Linux, WebKitGTK: 2.52.6 on Ubuntu 26.04 has every needed feature. The
+      engine check passes and the prompt boots in `npm run tauri:dev`
+      (2026-12-13). Two things around it were missing, both fixed:
+      `crossOriginIsolated` is false on `tauri://localhost` — WebKitGTK
+      delivers the COOP and COEP headers over http, as the development server
+      serves them, but ignores them on the custom scheme — and
+      `SharedArrayBuffer` was absent even on the isolated http page. It is
+      turned on with JavaScriptCore's `JSC_useSharedArrayBuffer`, which
+      `src-tauri/src/main.rs` sets before the window opens, and
+      `canRunInWorker` stays strict for browsers (isolation and a buffer) and is
+      relaxed only for the window, where it asks the engine for a buffer instead
+      of reading the flag. Probed in the built app: a worker received the page's
+      buffer and `Atomics.wait` woke it, with `crossOriginIsolated` false.
+      **Still blocked after that, by the engine:** the window boots and the
+      worker starts, then the first line's module fails to link — `error: the
+      machine stopped: imported Tag rt:tag0 signature doesn't match the imported
+      WebAssembly Tag's signature`. JavaScriptCore will not take the runtime's
+      tag where a line's module imports one, though both modules declare the
+      same type (index 16, one `eqref`: `compile.lisp` writes `(tag 16 16 16)`
+      for every module). WebKit bug 260039 records tag linking as incomplete.
+      wdos cannot dodge it:
+      the line's top level catches the runtime's `uncaught`, `unwind` and `exit`
+      tags by index, so a tag of its own would not catch them, and `catch_all_ref`
+      cannot tell them apart. It needs a WebKitGTK whose JSC canonicalizes tag
+      signatures, or a webview that is not WebKit; until then the Linux window
+      runs no compiled REPL (`?kernel=cog` runs the JavaScript one in a browser).
 
 ## Deferred
 

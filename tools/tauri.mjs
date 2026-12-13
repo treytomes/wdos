@@ -8,12 +8,19 @@
  * route fails with `__libc_pthread_init` / GLIBC_PRIVATE symbol lookup errors
  * before any application code runs. Filter Snap paths out for the child only;
  * the rest of the environment, including legitimate library paths, is left.
+ *
+ * `dev` also serves `dist/` itself, through `tools/dev-server.mjs`, which sends
+ * the COOP and COEP headers the built app's `app.security.headers` send: the
+ * Tauri CLI's built-in dev server sends neither, so the page it served was not
+ * cross-origin isolated and the compiled REPL's worker could not start there.
  */
 
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { startDevServer } from './dev-server.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = dirname(HERE);
@@ -80,18 +87,31 @@ export function cleanEnv(env) {
  * pass through, so `npm run tauri:build -- --debug --no-bundle` builds the
  * window `tools/tauri-check.mjs` checks.
  *
+ * In `dev`, `dist/` is served by `tools/dev-server.mjs`, and the window is sent
+ * to it with `build.devUrl` instead of the CLI's built-in server, so its page is
+ * cross-origin isolated as the built app's is. `--no-dev-server` leaves the
+ * serving to whoever asked for that.
+ *
  * Rustup puts `cargo` in `~/.cargo/bin`, which a shell started before it was
  * installed, or one that never read the profile that adds it, does not have on
  * its `PATH`; it is added at the end here, so a `cargo` already found wins.
  *
  * @param {'dev' | 'build'} mode Tauri command to run
  * @param {string[]} args more arguments for `cargo tauri`
- * @returns {void}
+ * @returns {Promise<void>} settled once `cargo tauri` has exited
  */
-function main(mode, args) {
+async function main(mode, args) {
   const env = cleanEnv(process.env);
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
   env[pathKey] = [env[pathKey], join(homedir(), '.cargo', 'bin')].filter(Boolean).join(delimiter);
+
+  const serveDev = mode === 'dev' && !args.includes('--no-dev-server');
+  const dev = serveDev ? await startDevServer({ dir: join(ROOT, 'dist'), log: true }) : null;
+  if (dev !== null) {
+    console.error(`tauri dev: serving dist/ at ${dev.url}, cross-origin isolated`);
+    args.push('--config', JSON.stringify({ build: { devUrl: dev.url } }));
+  }
+
   const child = spawn('cargo', ['tauri', mode, ...args], {
     cwd: ROOT,
     env,
@@ -103,6 +123,7 @@ function main(mode, args) {
     process.exitCode = 1;
   });
   child.on('close', (code, signal) => {
+    if (dev !== null) void dev.close();
     if (code !== null) process.exitCode = code;
     else if (signal !== null) process.exitCode = 128 + (signal === 'SIGKILL' ? 9 : 2);
   });
@@ -120,6 +141,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.error('usage: node tools/tauri.mjs <dev|build> [cargo tauri arguments]');
     process.exitCode = 2;
   } else {
-    main(mode, process.argv.slice(3));
+    main(mode, process.argv.slice(3)).catch((error) => {
+      console.error(`tauri ${mode}: ${error instanceof Error ? error.message : error}`);
+      process.exitCode = 1;
+    });
   }
 }

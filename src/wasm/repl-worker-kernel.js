@@ -11,8 +11,12 @@
  * then is the worker woken. So reading a file from the browser's store simply
  * takes longer, and no line has to be run again.
  *
- * It needs `SharedArrayBuffer`, so cross-origin isolation (`public/sw.js`, and
- * the desktop app's own headers). `canRunInWorker` says whether the page has it.
+ * It needs `SharedArrayBuffer`, which a browser page gets when it is
+ * cross-origin isolated (`public/sw.js`, and the desktop app's own headers).
+ * The desktop window on Linux is the one exception, and only there: WebKitGTK
+ * does not honour those headers on `tauri://localhost`, so the app turns the
+ * buffer on itself (`src-tauri/src/main.rs`). `canRunInWorker` says whether the
+ * page has it, and stays strict for every page that is not the window.
  *
  * `interrupt` is Ctrl+C: while a line runs, it sets a flag the worker's
  * compiled code polls (`interrupted`, 24), and the line enters the top level
@@ -73,10 +77,32 @@ const PENDING = Symbol('pending');
 /**
  * Whether this page can run the machine in a worker.
  *
- * @returns {boolean} whether it has workers and is cross-origin isolated
+ * A browser page is strict: it must be cross-origin isolated, and its engine
+ * must then have a `SharedArrayBuffer`, which is the memory the worker blocks
+ * on (`Atomics.wait`). Both are required, because an engine can isolate a page
+ * and still hand it no buffer (WebKitGTK 2.52 does exactly that), and a page
+ * that fails either says so rather than booting.
+ *
+ * The desktop window is relaxed, and only it: on Linux WebKitGTK ignores the
+ * COOP and COEP headers on `tauri://localhost`, so the window's page is never
+ * cross-origin isolated, and `src-tauri/src/main.rs` turns the buffer on with
+ * JavaScriptCore's `JSC_useSharedArrayBuffer` instead. There the engine's own
+ * answer decides: the buffer either constructs or it does not, and a worker
+ * then takes it and blocks on it as it does in a browser.
+ *
+ * @param {{ desktop?: boolean }} [options] `desktop` says this is the Tauri
+ *   window, the one shell that runs the page without isolation
+ * @returns {boolean} whether it has workers and a shared buffer to hand one
  */
-export function canRunInWorker() {
-  return typeof Worker === 'function' && typeof SharedArrayBuffer === 'function' && globalThis.crossOriginIsolated === true;
+export function canRunInWorker({ desktop = false } = {}) {
+  if (typeof Worker !== 'function' || typeof SharedArrayBuffer !== 'function') return false;
+  if (globalThis.crossOriginIsolated === true) return true;
+  if (!desktop) return false;
+  try {
+    return new SharedArrayBuffer(4).byteLength === 4;
+  } catch {
+    return false;
+  }
 }
 
 /**

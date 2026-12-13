@@ -49,9 +49,33 @@ fn ensure_xsettings_schema() {
     }
 }
 
+/// Let the web process make a `SharedArrayBuffer`.
+///
+/// wdos's compiled REPL runs in a worker that blocks its calls on `Atomics.wait`
+/// (docs/runtime.md), so the page needs a shared buffer on top of the COOP and
+/// COEP headers that make it cross-origin isolated. WebView2 exposes one to an
+/// isolated page. WebKitGTK does too, once its web process starts isolated,
+/// which the WebKit commit that enabled it for the GTK port arranges. The
+/// WebKitGTK a distribution ships (2.52.6 on Ubuntu 26.04) does not: there, an
+/// isolated page reports `crossOriginIsolated` true and still has no
+/// `SharedArrayBuffer`. The
+/// WebKit commit that enabled it for the GTK port says the switch is
+/// `JSC_useSharedArrayBuffer=true`, which JavaScriptCore reads from the
+/// environment when the web process starts, so it is set here, before the
+/// window opens. A page the app loads is the app's own, so nothing else is
+/// gaining the buffer.
+#[cfg(target_os = "linux")]
+fn allow_shared_array_buffer() {
+    if std::env::var_os("JSC_useSharedArrayBuffer").is_none() {
+        std::env::set_var("JSC_useSharedArrayBuffer", "1");
+    }
+}
+
 fn main() {
     #[cfg(target_os = "linux")]
     ensure_xsettings_schema();
+    #[cfg(target_os = "linux")]
+    allow_shared_array_buffer();
 
     wdos_desktop_lib::run()
 }

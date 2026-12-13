@@ -20,6 +20,7 @@ import { basename, dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { COG_EXAMPLES, COG_LIBRARY } from '../src/cog/kernel.js';
+import { startDevServer } from './dev-server.mjs';
 import { iconFiles } from './make-icons.mjs';
 import { parseDocumentation, renderGlossary } from './manual-glossary.mjs';
 import { writeManual } from './manual-site.mjs';
@@ -119,7 +120,11 @@ await check("page / the console boots the compiled REPL, isolated; ?kernel=cog E
   );
   assert.match(script, /\?kernel=cog/, 'pointing to the prompt that needs none of it');
   assert.match(script, /sessionStorage\.setItem\(RELOADED_FOR_ISOLATION/, 'reloading once per tab at most');
-  assert.match(script, /if \(!canRunInWorker\(\)\) \{\s*throw new StartupError/, 'and says so where it cannot be isolated');
+  assert.match(
+    script,
+    /if \(!canRunInWorker\(\{ desktop: native\.isTauri\(\) \}\)\) \{\s*throw new StartupError/,
+    'and says so where it cannot be isolated, the desktop window being the one shell that is relaxed',
+  );
   assert.match(script, /kernel: createReplWorkerKernel\(/, 'and runs the machine in a worker, the one way it runs');
   assert.doesNotMatch(script, /createReplKernel/, 'with no page-thread machine beside it');
   assert.match(script, /'assets\/wasm\/wdos-runtime\.wasm', 'assets\/wasm\/wdos-compiler\.wasm'/, 'which boots the committed runtime and compiler');
@@ -686,6 +691,22 @@ await check('service worker / what it serves is cross-origin isolated, and so is
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Embedder-Policy': 'require-corp',
   });
+});
+
+// `npm run tauri:dev` serves `dist/` through tools/dev-server.mjs instead of the
+// Tauri CLI's built-in server, which sends no such headers: a page it served was
+// not isolated, and the compiled REPL's worker could not start in it.
+await check('dev server / the page it serves is cross-origin isolated', async () => {
+  const server = await startDevServer({ dir: PUBLIC, port: 0 });
+  try {
+    const response = await fetch(`${server.url}/index.html`);
+    assert.equal(response.status, 200, 'index.html is served');
+    assert.equal(response.headers.get('cross-origin-opener-policy'), 'same-origin', 'COOP');
+    assert.equal(response.headers.get('cross-origin-embedder-policy'), 'require-corp', 'COEP');
+    assert.match(await response.text(), /<html/, 'and the body is the page');
+  } finally {
+    await server.close();
+  }
 });
 
 await check('service worker / the cache version matches the precached files', async () => {

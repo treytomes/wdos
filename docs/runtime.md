@@ -455,7 +455,22 @@ else.
 
 Isolation comes from the COOP and COEP headers. `public/sw.js` adds them to
 everything it serves, since GitHub Pages cannot send them, so a page is
-isolated from its second load on. The desktop app sends them itself.
+isolated from its second load on. The desktop app sends them itself, through
+`tauri.conf.json`'s `app.security.headers`; in development `tools/dev-server.mjs`
+serves `dist/` with the same headers, since the Tauri CLI's own dev server sends
+none and its page could not start the REPL.
+
+`canRunInWorker` is strict for every page that is not the desktop window: it
+asks for cross-origin isolation *and* a `SharedArrayBuffer`. WebKitGTK on Linux
+is why both are asked for. It honours the headers over http, as the development
+server serves them, but ignores them on the app's `tauri://localhost`, where
+`crossOriginIsolated` stays false; and it hands out no `SharedArrayBuffer` even
+on an isolated page until the web process sets JavaScriptCore's
+`useSharedArrayBuffer`, which `src/main.rs` of the desktop app asks for before
+the window opens. So the window is the one shell that is relaxed: its page is
+not isolated and has the buffer, a worker takes it and blocks on it as one does
+in a browser, and there the engine's own answer decides — the buffer either
+constructs or it does not.
 
 A first visit is not isolated, so `app.js` (`isolate`) waits for the service
 worker to take control and reloads the page, once per tab. A `sessionStorage`
