@@ -20,7 +20,7 @@
  * Piped input is not echoed, so the comparison is of what each REPL itself
  * printed: the wdos prompt runs against a terminal that records its prints and
  * hands it the session's lines, never drawing them. Three things are set aside
- * as known differences: the wdos banner, the `restarts:` line wdos prints as
+ * as known differences: the app's header, the `restarts:` line wdos prints as
  * cog-lisp does only at a console, and the newline cog-lisp ends its output
  * with at the end of its input.
  */
@@ -36,6 +36,7 @@ import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
 import { spawnNodeWorker } from './repl-worker-node.mjs';
 import { createRoot } from '../src/fs/root.js';
 import { Machine } from '../src/os/index.js';
+import { APP_CONFIG, stripHeader } from './app-config.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = join(ROOT, 'tests', 'cog', 'transcripts');
@@ -87,6 +88,7 @@ export function compiledKernel(boot = false, ports = []) {
   return createReplWorkerKernel({
     runtime: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm'))),
     compiler: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm'))),
+    config: APP_CONFIG,
     // Unless it boots, as the transcripts are typed: on a bare session, what
     // cog-lisp's REPL has.
     ...(boot ? {} : { init: null }),
@@ -169,6 +171,7 @@ export async function typeLines(typed, options = {}) {
     : createCogKernel({
         ...(options.boot ? {} : { init: null }),
         readLib: (path) => readFileSync(join(ROOT, path), 'utf8'),
+        config: APP_CONFIG,
       });
   const machine = new Machine({ terminal, kernel, vfs });
   held = machine;
@@ -193,7 +196,7 @@ export async function typeLines(typed, options = {}) {
       await Promise.resolve();
     }
   }
-  return printed.replace(/^cog-lisp \S+\n/u, '').replace(/^restarts:.*\n/gmu, '');
+  return stripHeader(printed);
 }
 
 /**

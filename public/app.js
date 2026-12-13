@@ -28,6 +28,7 @@
  */
 
 import { COG_EXAMPLES, COG_LIBRARY, createCogKernel, examplePath } from './src/cog/kernel.js';
+import { fetchAppConfig } from './src/config.js';
 import { SEED_FILES } from './src/cog/programs.js';
 import { canRunInWorker, createReplWorkerKernel } from './src/wasm/repl-worker-kernel.js';
 import { missingLine, probe } from './src/wasm/probe.js';
@@ -153,10 +154,11 @@ async function isolate() {
  * needs the page cross-origin isolated (`isolate`), so a file the browser's
  * store answers late is simply waited for.
  *
+ * @param {import('./src/config.js').AppConfig} config the app's name and version, which the boot header prints
  * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }>} the kernel; it brings no memory of its own
  * @throws {Error} when a module cannot be fetched
  */
-async function loadCompiledKernel() {
+async function loadCompiledKernel(config) {
   const [runtime, compiler] = await Promise.all(
     ['assets/wasm/wdos-runtime.wasm', 'assets/wasm/wdos-compiler.wasm'].map(async (path) => {
       const response = await fetch(path);
@@ -164,7 +166,7 @@ async function loadCompiledKernel() {
       return new Uint8Array(await response.arrayBuffer());
     }),
   );
-  return { kernel: createReplWorkerKernel({ runtime, compiler }), memory: undefined };
+  return { kernel: createReplWorkerKernel({ runtime, compiler, config }), memory: undefined };
 }
 
 /**
@@ -203,15 +205,16 @@ async function fetchLibrary() {
  * The cog-lisp prompt, reading its `lib/` files from what the page fetched.
  *
  * @param {Map<string, string>} library the `lib/` files, by path
+ * @param {import('./src/config.js').AppConfig} config the app's name and version, which the boot header prints
  * @returns {{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }} the kernel; it brings no memory of its own
  */
-function loadCogKernel(library) {
+function loadCogKernel(library, config) {
   const readLib = (/** @type {string} */ path) => {
     const text = library.get(path);
     if (text === undefined) throw new Error(`not in lib/: ${path}`);
     return text;
   };
-  return { kernel: createCogKernel({ readLib }), memory: undefined };
+  return { kernel: createCogKernel({ readLib, config }), memory: undefined };
 }
 
 /**
@@ -241,6 +244,9 @@ async function main() {
     }
   }
   const library = await fetchLibrary();
+  // The app's own name and version, which the boot header prints: the page's
+  // package.json, so the header and the package say the same.
+  const config = await fetchAppConfig();
   // The example programs, seeded at /examples for (load "/examples/...").
   const examples = await fetchTexts(COG_EXAMPLES);
   const atlas = await loadFontAtlas();
@@ -356,7 +362,7 @@ async function main() {
     },
   });
 
-  const kernel = compiled ? await loadCompiledKernel() : loadCogKernel(library);
+  const kernel = compiled ? await loadCompiledKernel(config) : loadCogKernel(library, config);
   const wdos = createConsole({
     text,
     memory: kernel.memory,

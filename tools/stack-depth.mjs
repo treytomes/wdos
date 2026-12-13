@@ -24,6 +24,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { stackDepth } from '../src/wasm/probe.js';
+import { APP_CONFIG } from './app-config.mjs';
 import { inEdge } from './edge-page.mjs';
 import { spawnNodeWorker } from './repl-worker-node.mjs';
 import { DEEP, measure } from './stack-depth/measure.js';
@@ -64,7 +65,7 @@ console.log(`minimal Wasm recursion, Node's main thread: ${stackDepth()} calls`)
   });
   console.log(`minimal Wasm recursion, a Node worker: ${inWorker} calls`);
 }
-show('node, worker_threads worker', await measure({ runtime, compiler, spawn: spawnNodeWorker }));
+show('node, worker_threads worker', await measure({ runtime, compiler, config: APP_CONFIG, spawn: spawnNodeWorker }));
 
 if (process.argv.includes('--browser')) {
   /** @type {import('./stack-depth/measure.js').Measurement & { minimal: number, minimalInWorker: number }} */

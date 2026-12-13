@@ -128,12 +128,13 @@ export function readOutput(output) {
  * @param {object} options what to run
  * @param {Uint8Array<ArrayBuffer>} options.runtime the runtime's module
  * @param {Uint8Array<ArrayBuffer>} options.compiler the compiler's module
+ * @param {import('../../src/config.js').AppConfig} options.config the app's name and version, which the boot header prints
  * @param {() => import('../../src/wasm/repl-worker-kernel.js').WorkerPort} [options.spawn] how to start the
  *   worker: the page's module worker by default, or Node's
  * @param {number} [options.timeout] how long to wait, in milliseconds
  * @returns {Promise<Measurement>} how deep each shape got
  */
-export async function measure({ runtime, compiler, spawn, timeout = 120000 }) {
+export async function measure({ runtime, compiler, config, spawn, timeout = 120000 }) {
   const typed = lines();
   const memory = new Uint8Array(1 << 16);
   let printed = '';
@@ -174,7 +175,14 @@ export async function measure({ runtime, compiler, spawn, timeout = 120000 }) {
       }
     },
   });
-  const kernel = createReplWorkerKernel({ runtime, compiler, init: null, interactive: false, ...(spawn ? { spawn } : {}) });
+  const kernel = createReplWorkerKernel({
+    runtime,
+    compiler,
+    config,
+    init: null,
+    interactive: false,
+    ...(spawn ? { spawn } : {}),
+  });
   kernel.boot(host);
   const start = Date.now();
   while (!/\bdone\b/u.test(printed) && !halted && Date.now() - start < timeout) {

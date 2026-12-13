@@ -20,7 +20,9 @@
             return new Uint8Array(await response.arrayBuffer());
           }),
         );
-        const result = await measure({ runtime, compiler });
+        // The app's name and version, which the boot header prints.
+        const config = await (await fetch('../../package.json')).json();
+        const result = await measure({ runtime, compiler, config });
         const inWorker = await new Promise((resolve) => {
           const worker = new Worker(new URL('./minimal-worker.js', import.meta.url), { type: 'module' });
           worker.onmessage = (event) => {

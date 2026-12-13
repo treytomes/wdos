@@ -3890,10 +3890,10 @@
   ;; REPL instead. -1 starts it bare; -1 - n first loads the boot file whose
   ;; path is the n bytes at address, when it is there, as E3's prompt loads
   ;; /etc/init.lisp. Answers 1 when a datum is left open, and 0 after
-  ;; printing the prompt.
+  ;; printing the prompt. The header above it all is the host's, from the
+  ;; app's own config: the runtime names no app.
   (if (%fx< length 0)
       (begin (%note-boot-objects!)
-             (display "cog-lisp 0.1.0") (newline)
              (if (%fx< length -1) (%repl-boot (%memory-utf8 address (%fx- -1 length)))))
       (begin
         (set! %repl-buffer (string-append %repl-buffer (%memory-string address length) (string #\newline)))

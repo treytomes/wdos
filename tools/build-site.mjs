@@ -46,6 +46,9 @@ async function main() {
   await mkdir(join(dist, 'assets/fonts'), { recursive: true });
 
   await cp(join(root, 'public'), dist, { recursive: true });
+  // The app's own config, which the page fetches for the name and version its
+  // boot header prints.
+  await cp(join(root, 'package.json'), join(dist, 'package.json'));
   await cp(join(root, 'src'), join(dist, 'src'), { recursive: true });
 // The cog-lisp prompt's own Lisp files, which `?kernel=cog` fetches.
 await cp(join(root, 'lib'), join(dist, 'lib'), { recursive: true });
@@ -61,7 +64,7 @@ await cp(join(root, 'lib'), join(dist, 'lib'), { recursive: true });
   await writeManual(join(dist, 'docs', 'manual'));
 
   console.log(
-    'site assembled in dist/: index.html, app.js, src/, lib/, docs/manual/, docs/examples/, assets/fonts/, assets/wasm/',
+    'site assembled in dist/: index.html, app.js, package.json, src/, lib/, docs/manual/, docs/examples/, assets/fonts/, assets/wasm/',
   );
 }
 

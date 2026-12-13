@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '52e48143b943';
+const VERSION = 'c1aef09d97bc';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -33,6 +33,8 @@ const CACHE = `wdos-${VERSION}`;
  * docs/manual/*.md, so the console link to the manual works offline too. The
  * programs at ./docs/examples/ are seeded at /examples, so they boot offline.
  */
+// `./package.json` is the app's config: the page fetches it for the name and
+// version its boot header prints, so it is there offline too.
 const PRECACHE = [
   './',
   './index.html',
@@ -40,6 +42,7 @@ const PRECACHE = [
   './demo.html',
   './demo.js',
   './manifest.webmanifest',
+  './package.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
@@ -86,6 +89,7 @@ const PRECACHE = [
   './src/cog/reader.js',
   './src/cog/system.js',
   './src/cog/values.js',
+  './src/config.js',
   './src/core/screen.js',
   './src/display/color.js',
   './src/display/display.js',

@@ -25,6 +25,7 @@
  * so the data before it on the line are not run again.
  */
 
+import { bannerLine } from '../config.js';
 import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
 import { createCog, describe } from './index.js';
 import { CogError, Exit, Interrupt, Pending, Uncaught } from './errors.js';
@@ -34,8 +35,8 @@ import { INIT_PATH } from './programs.js';
 import { FileFailure, HostFiles, installSystem } from './system.js';
 import { EOF, InputPort, UNSPECIFIED } from './values.js';
 
-/** What the kernel reports about itself. */
-export const COG_KERNEL = Object.freeze({ name: 'cog-lisp', version: '0.1.0' });
+/** What the prompt answers `command-line`: the language's name, as cog-lisp's does. */
+export const COG_KERNEL = Object.freeze({ name: 'cog-lisp' });
 
 /**
  * The language's own files, which a page serves beside its modules and hands
@@ -118,6 +119,8 @@ const TIME_BUDGET_MS = 5000;
  * @property {string} [libRoot] where `lib/` is, for `require` and the macro expander
  * @property {(path: string) => string} [readLib] reads a file under `libRoot`, which
  *   lives with the page rather than on the machine's disk
+ * @property {import('../config.js').AppConfig} [config] the app's name and version,
+ *   which the boot header prints
  */
 
 /**
@@ -161,6 +164,10 @@ function print(host, text) {
  * @returns {import('../os/index.js').KernelImage} the kernel
  */
 export function createCogKernel(options = {}) {
+  if (options.config === undefined) {
+    throw new Error("createCogKernel needs options.config: the app's name and version");
+  }
+  const header = bannerLine(options.config);
   const budget = options.timeBudgetMs ?? TIME_BUDGET_MS;
   const libRoot = options.libRoot ?? 'lib';
   /** @type {PromptState | null} */
@@ -283,7 +290,7 @@ export function createCogKernel(options = {}) {
       });
       state = s;
       host.syscall(SYSCALL.clear);
-      say(host, s, `${COG_KERNEL.name} ${COG_KERNEL.version}\n`);
+      say(host, s, `${header}\n`);
       const init = options.init === undefined ? INIT_PATH : options.init;
       if (init) {
         s.buffer = `(if (file-exists? ${JSON.stringify(init)}) (begin (load ${JSON.stringify(init)}) (if #f #f)))`;
