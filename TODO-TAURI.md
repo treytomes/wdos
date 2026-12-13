@@ -269,14 +269,23 @@ plan to copy `/home` into the app's data directory.
       - What each failure answers (a `ctl` line it refuses, `body` opened with
         no `url`, a `postbody` written after `body` was opened), and how many
         connections may be open at once.
-- [ ] **The device:** `src/fs/providers/net.js` serves `clone`, the
+- [x] **The device:** `src/fs/providers/net.js` serves `clone`, the
       connection folders and their files; the shorthand becomes a clone that
       GETs inside the device. `tools/paces-net.mjs` drives the grammar, the
-      files and their lifetime against a transport in memory.
-- [ ] **The bridge:** `http_stream` takes any method, the headers, and a body
-      as bytes rather than a `String`, and its start event carries the reason
-      phrase beside the status and headers. `cargo test` and the native.js
-      bridge with it.
+      files and their lifetime against a transport in memory. Done
+      2026-12-12, with 13 new checks (31 in all). Settled while building it,
+      and written into docs/fs.md: any handle holds a connection, its folder
+      and `status` included; closing `body` before its end cancels at once,
+      since `body` opens once; an open of `postbody` with `truncate` starts it
+      again, so `call-with-output-file` writes a whole body; `status`'s reason
+      is the standard one for the code, which the device knows, so the bridge
+      need not send one. The shorthand still sends only `url` and
+      `timeout_ms`, so the window is unchanged; a folder's method, headers and
+      body wait for the bridge.
+- [ ] **The bridge:** `http_stream` takes any method, the headers as a list
+      of pairs, and a body as bytes rather than a `String`, and its start
+      event answers the response's headers as a list, so a header that came
+      twice survives. `cargo test` and the native.js bridge with it.
 - [ ] **One fd, written and read, from Lisp.** A connection is held by its
       `ctl`, which a program both reads (for `<n>`) and writes (the lines), and
       the runtime has no such port: an output file writes its text only when

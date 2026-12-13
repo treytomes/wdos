@@ -362,18 +362,21 @@ So the device branches on a flag: `-8` for a request that ran out, `-7` for one
 that failed for its own reason. A sentence that says "timed out" without the flag
 is `-7`, because a transport's words are not its contract.
 
-There is nothing to list. `/dev/net` is a directory with no entries, because a
-host is a URL a program already knows rather than a name the device could hand
-back; `dir /dev/net` says so instead of pretending a tree is there. `/dev`'s
-provider does list `net` — the wiring that mounts the device asks it to — so a
-`dir /dev` shows the mount beside the console it also cannot read.
+No host is listed, because a host is a URL a program already knows rather than
+a name the device could hand back: `dir /dev/net` lists `clone` and the
+connections that are open (below), never a tree of sites. `/dev`'s provider
+does list `net` — the wiring that mounts the device asks it to — so a `dir /dev`
+shows the mount beside the console it also cannot read.
 
-### Any request: connection folders (designed, not yet built)
+### Any request: connection folders
 
 A path can only be read, so `/dev/net/<host>/<path>` can only GET, and a local
 model generates only on a POST with a body. This is the design for every other
 request, settled on 2026-12-12 and built in the order TODO-TAURI.md section 4
-gives. It follows Plan 9's webfs: a request is a folder of files, and every step
+gives. The device serves it (`src/fs/providers/net.js`, held by
+`tools/paces-net.mjs`); the desktop's bridge does not yet carry a method,
+headers or a body to Rust, so in the window a folder can make only a GET until
+that task is done. It follows Plan 9's webfs: a request is a folder of files, and every step
 of it is an open, a read, a write or a close, so the ABI needs nothing new.
 Mapping methods onto open modes was set aside because PATCH and headers have no
 mode to map to; a raw TCP device, with HTTP in Lisp, because https needs TLS,
@@ -396,11 +399,12 @@ number, so a program learns its folder from the handle it already holds, and
 needs no second open. Reading `ctl` answers the number as digits with no newline,
 as Plan 9's does, which `read`, `read-line` and `read-string` all take.
 
-**Its lifetime is its handles.** A folder lives while any handle on it is open:
-the `clone` handle, a `ctl` opened by path, `postbody` or `body`. When the last
-one closes, the request is cancelled if its body has not ended, and the folder
-goes. Nothing is cleaned up by hand, and a program that stops reading early
-stops the download, as closing a shorthand file does today. A program opens
+**Its lifetime is its handles.** A folder lives while any handle on it or in
+it is open: the `clone` handle, the folder itself, or any of its files. When the
+last one closes, the folder goes. Closing `body` before the body has ended
+cancels the request at once, since `body` opens only once and nobody could read
+the rest; so a program that stops reading early stops the download, as closing
+a shorthand file does. Nothing is cleaned up by hand. A program opens
 `body` before it closes `ctl`; one that closes `ctl` first has ended the
 connection, and opening `/dev/net/<n>/body` after that is `-2`. A restored
 session has no connections, since devices are not part of an image.
@@ -439,8 +443,11 @@ be opened once; a second open is `-7`. Reads, idle and the 4 MiB limit are the
 shorthand's.
 
 **`postbody` is bytes,** the request's body exactly as written, appended across
-writes and across opens, up to the device's limit (`-5` past it). It may not be
-read (`-7`), and a write once `body` has been opened is `-7`. A request whose
+writes and across opens, up to the device's limit (`-5` past it). An open with
+`truncate` starts it again, as an output file's open does, so
+`(call-with-output-file "/dev/net/7/postbody" ...)` writes the whole body.
+It may not be opened to read or read (`-7`), and opening or
+writing it once `body` has been opened is `-7`. A request whose
 `postbody` was never written sends no body.
 
 **`status` and `headers`** can be opened once the head has come, so after

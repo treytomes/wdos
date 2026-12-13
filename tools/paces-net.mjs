@@ -1,5 +1,7 @@
 /**
- * Net-device paces: a URL read through `/dev/net` with a fake `http_request`.
+ * Net-device paces: a URL read through `/dev/net` with a fake `http_request`,
+ * and any request made through a connection folder (`clone`, `ctl`,
+ * `postbody`, `body`, `status`, `headers`, after Plan 9's webfs).
  *
  * `src/fs/providers/net.js` takes the request as one promise, so the real
  * provider runs here against a transport in memory that answers the statuses and
@@ -128,10 +130,7 @@ await check('the network is at /dev/net, and /dev lists it', async () => {
   const devices = await list(vfs, '/dev');
   assert.deepEqual(devices, ['console', 'tty', 'null', 'net'], 'and `dir /dev` shows it beside the devices');
 
-  const root = await vfs.open('/dev/net', OPEN.read);
-  assert.ok(root >= 0, 'the mount root is a directory');
-  const buffer = new Uint8Array(8);
-  assert.equal(await vfs.scan(/** @type {number} */ (root), 2, buffer), STATUS.ok, 'with no entries: a host is a URL, not a name');
+  assert.deepEqual(await list(vfs, '/dev/net'), ['clone'], 'the root lists clone and no host: a host is a URL, not a name');
 
   const bare = createRoot();
   assert.deepEqual(await list(bare, '/dev'), ['console', 'tty', 'null'], 'a machine without a bridge lists only its devices');
@@ -555,6 +554,360 @@ await check('a host on this computer is reached over http, any other over https'
   assert.equal(provider.urlOf('/example.com/x'), 'https://example.com/x');
   assert.equal(provider.urlOf('/127.0.0.1.example.com/x'), 'https://127.0.0.1.example.com/x', 'a name that only starts like one is not');
   assert.equal(provider.urlOf('/localhostile.com/x'), 'https://localhostile.com/x');
+});
+
+/* ------------------------------------------------------- connection folders */
+
+/**
+ * A transport that keeps every request whole, and answers what the pace says.
+ *
+ * @param {{ status?: number, headers?: [string, string][] | Record<string, string>, body?: string }} [answer] what every request answers
+ * @returns {{ asked: import('../src/fs/providers/net.js').NetRequest[], request: import('../src/fs/providers/net.js').Request }} the transport
+ */
+function keeper(answer = {}) {
+  /** @type {import('../src/fs/providers/net.js').NetRequest[]} */
+  const asked = [];
+  return {
+    asked,
+    request: async (options) => {
+      asked.push(options);
+      const status = answer.status ?? 200;
+      return { status, ok: status >= 200 && status < 300, headers: answer.headers, body: answer.body ?? '' };
+    },
+  };
+}
+
+/**
+ * Write text to a handle.
+ *
+ * @param {NetProvider} provider the device
+ * @param {number} handle where
+ * @param {string} words what
+ * @returns {number} what the write answered
+ */
+const say = (provider, handle, words) => /** @type {number} */ (provider.write(handle, bytes(words)));
+
+/**
+ * Read a handle to its end, as text.
+ *
+ * @param {NetProvider} provider the device
+ * @param {number} handle where
+ * @returns {Promise<string>} what it read
+ */
+async function readAll(provider, handle) {
+  let out = '';
+  const buffer = new Uint8Array(64);
+  for (;;) {
+    const count = await provider.read(handle, buffer);
+    assert.ok(count >= 0, `a read answered ${String(count)}`);
+    if (count === 0) return out;
+    out += text(buffer.subarray(0, count));
+  }
+}
+
+const BOTH = OPEN.read | OPEN.write;
+
+await check('clone makes a numbered folder, and its ctl reads the number', async () => {
+  const { request } = keeper();
+  const vfs = new Vfs().mount('/', new MemoryProvider({ now: () => 0 })).mount('/dev/net', new NetProvider({ request }));
+
+  const first = await vfs.open('/dev/net/clone', BOTH);
+  assert.ok(first >= 0, 'clone opens');
+  const buffer = new Uint8Array(8);
+  const count = /** @type {number} */ (await vfs.read(/** @type {number} */ (first), buffer));
+  assert.equal(text(buffer.subarray(0, count)), '1', 'and reads its number, with no newline');
+  assert.deepEqual(await list(vfs, '/dev/net'), ['clone', '1'], 'the root lists the folder');
+  assert.deepEqual(await list(vfs, '/dev/net/1'), ['ctl', 'postbody', 'body', 'status', 'headers'], 'and the folder its files');
+
+  const second = await vfs.open('/dev/net/clone', BOTH);
+  const again = /** @type {number} */ (await vfs.read(/** @type {number} */ (second), buffer));
+  assert.equal(text(buffer.subarray(0, again)), '2', 'each clone is a connection of its own');
+
+  assert.equal(await vfs.close(/** @type {number} */ (first)), STATUS.ok);
+  assert.equal(await vfs.open('/dev/net/1', OPEN.read), STATUS.notFound, 'a folder goes with its last handle');
+  const third = await vfs.open('/dev/net/clone', BOTH);
+  const next = /** @type {number} */ (await vfs.read(/** @type {number} */ (third), buffer));
+  assert.equal(text(buffer.subarray(0, next)), '3', 'and its number is not given out again');
+
+  const ctl = await vfs.open('/dev/net/2/ctl', OPEN.read);
+  const named = /** @type {number} */ (await vfs.read(/** @type {number} */ (ctl), buffer));
+  assert.equal(text(buffer.subarray(0, named)), '2', 'a ctl opened by its path is the same connection');
+});
+
+await check('ctl says the method, URL and headers, and postbody the body', async () => {
+  const net = keeper({ status: 201, body: 'made' });
+  const provider = new NetProvider({ request: net.request });
+  const ctl = /** @type {number} */ (provider.open('/clone', BOTH));
+
+  assert.equal(say(provider, ctl, 'url http://localhost:11434/api/generate\nrequest POST\n'), 53, 'a write of two commands takes every byte');
+  assert.equal(say(provider, ctl, 'header content-type: application/json\r\n\n  header X-Trace:  a b  \nheader x-trace: c'), 82, 'CRLF, blank lines and a missing last newline are all fine');
+  assert.equal(say(provider, ctl, 'timeout 2500\nidle 60000'), 23);
+
+  const post = /** @type {number} */ (provider.open('/1/postbody', OPEN.write | OPEN.create | OPEN.truncate));
+  assert.ok(post >= 0, 'postbody opens as an output file opens');
+  assert.equal(say(provider, post, '{"model":'), 9);
+  assert.equal(say(provider, post, '"llama3"}'), 9, 'and every write is appended');
+  assert.equal(provider.close(post), STATUS.ok);
+
+  const body = await provider.open('/1/body', OPEN.read);
+  assert.ok(body >= 0, 'opening body sends the request');
+  assert.equal(net.asked.length, 1);
+  const asked = /** @type {import('../src/fs/providers/net.js').NetRequest} */ (net.asked[0]);
+  assert.deepEqual(
+    { ...asked, body: text(/** @type {Uint8Array} */ (asked.body)) },
+    {
+      url: 'http://localhost:11434/api/generate',
+      timeout_ms: 2500,
+      idle_ms: 60000,
+      method: 'POST',
+      headers: [
+        ['content-type', 'application/json'],
+        ['X-Trace', 'a b'],
+        ['x-trace', 'c'],
+      ],
+      body: '{"model":"llama3"}',
+    },
+    'the request is what the files said: a header given twice is sent twice, in order',
+  );
+  assert.equal(await readAll(provider, body), 'made');
+
+  const status = /** @type {number} */ (provider.open('/1/status', OPEN.read));
+  assert.equal(await readAll(provider, status), '201 Created', 'status is the code and its reason');
+});
+
+await check('a folder that says only a URL sends a GET with no body', async () => {
+  const net = keeper({ body: 'page' });
+  const provider = new NetProvider({ request: net.request });
+  const ctl = /** @type {number} */ (provider.open('/clone', BOTH));
+  say(provider, ctl, 'url https://example.com/x?y=1');
+  const body = await provider.open('/1/body', OPEN.read);
+  assert.equal(await readAll(provider, /** @type {number} */ (body)), 'page');
+  assert.deepEqual(net.asked, [{ url: 'https://example.com/x?y=1', timeout_ms: 10_000, method: 'GET' }]);
+});
+
+await check('a ctl write is taken whole or not at all, and an unknown line is refused', async () => {
+  const net = keeper();
+  const provider = new NetProvider({ request: net.request });
+  const ctl = /** @type {number} */ (provider.open('/clone', BOTH));
+
+  /** @type {[string, string][]} */
+  const refused = [
+    ['urll https://example.com/', 'a command the device does not know'],
+    ['url ftp://example.com/', 'a URL that is not http or https'],
+    ['url example.com', 'a URL with no scheme'],
+    ['request GET POST', 'a method that is not one token'],
+    ['request', 'a method left out'],
+    ['header no-colon', 'a header with no colon'],
+    ['header bad name: x', 'a header name that is not a token'],
+    ['header Host: example.org', 'host, which the URL sets'],
+    ['header Content-Length: 4', 'content-length, which the body sets'],
+    ['header transfer-encoding: chunked', 'transfer-encoding'],
+    ['header connection: close', 'connection'],
+    ['timeout 0', 'a timeout of nothing'],
+    ['timeout soon', 'a timeout that is not a number'],
+    ['idle 99999999999', 'an idle past a day'],
+  ];
+  for (const [line, why] of refused) assert.equal(say(provider, ctl, line), STATUS.invalid, `-7: ${why}`);
+  assert.equal(provider.write(ctl, Uint8Array.from([0x75, 0x72, 0x6c, 0x20, 0xff])), STATUS.invalid, '-7: text that is not UTF-8');
+
+  assert.equal(say(provider, ctl, 'url https://example.com/\nfrob\n'), STATUS.invalid, 'a good line beside a bad one');
+  assert.equal(await provider.open('/1/body', OPEN.read), STATUS.invalid, 'is not taken either: there is still no URL, so body is -7');
+  assert.equal(net.asked.length, 0, 'and nothing was sent');
+
+  const readOnly = /** @type {number} */ (provider.open('/clone', OPEN.read));
+  assert.equal(say(provider, readOnly, 'url https://example.com/'), STATUS.invalid, '-7: a ctl opened only to read');
+  const writeOnly = /** @type {number} */ (provider.open('/clone', OPEN.write));
+  assert.equal(provider.read(writeOnly, new Uint8Array(4)), STATUS.invalid, '-7: a ctl opened only to write');
+});
+
+await check('url and request given again replace, header adds', async () => {
+  const net = keeper();
+  const provider = new NetProvider({ request: net.request });
+  const ctl = /** @type {number} */ (provider.open('/clone', BOTH));
+  say(provider, ctl, 'url https://a.example/\nrequest PUT\nheader a: 1');
+  say(provider, ctl, 'url https://b.example/\nrequest PATCH\nheader a: 2');
+  await provider.open('/1/body', OPEN.read);
+  const asked = /** @type {import('../src/fs/providers/net.js').NetRequest} */ (net.asked[0]);
+  assert.equal(asked.url, 'https://b.example/');
+  assert.equal(asked.method, 'PATCH', 'any method is a line like any other');
+  assert.deepEqual(asked.headers, [
+    ['a', '1'],
+    ['a', '2'],
+  ]);
+});
+
+await check('the request goes once: after body opens, ctl and postbody are closed to it', async () => {
+  const provider = new NetProvider({ request: keeper().request });
+  const ctl = /** @type {number} */ (provider.open('/clone', BOTH));
+  const post = /** @type {number} */ (provider.open('/1/postbody', OPEN.write));
+  say(provider, ctl, 'url https://example.com/');
+  const body = await provider.open('/1/body', OPEN.read);
+  assert.ok(body >= 0);
+  assert.equal(say(provider, ctl, 'header a: b'), STATUS.invalid, '-7: a command after the request went');
+  assert.equal(say(provider, post, 'late'), STATUS.invalid, '-7: a body written after it went');
+  assert.equal(provider.open('/1/postbody', OPEN.write), STATUS.invalid, '-7: postbody cannot be opened again');
+  assert.equal(await provider.open('/1/body', OPEN.read), STATUS.invalid, '-7: body opens once');
+});
+
+await check('postbody is written, never read, and truncate starts it again', async () => {
+  const net = keeper();
+  const provider = new NetProvider({ request: net.request, limit: 8 });
+  const ctl = /** @type {number} */ (provider.open('/clone', BOTH));
+  say(provider, ctl, 'url https://example.com/\nrequest POST');
+  assert.equal(provider.open('/1/postbody', OPEN.read), STATUS.invalid, '-7: opened to read');
+
+  const post = /** @type {number} */ (provider.open('/1/postbody', OPEN.write));
+  assert.equal(say(provider, post, 'first'), 5);
+  assert.equal(provider.read(post, new Uint8Array(4)), STATUS.invalid, '-7: read');
+  assert.equal(say(provider, post, 'more'), STATUS.noSpace, '-5: past the device\'s limit');
+  provider.close(post);
+
+  const again = /** @type {number} */ (provider.open('/1/postbody', OPEN.write | OPEN.create | OPEN.truncate));
+  assert.equal(say(provider, again, 'second'), 6, 'an open with truncate starts it again');
+  provider.close(again);
+  await provider.open('/1/body', OPEN.read);
+  assert.equal(text(/** @type {Uint8Array} */ (net.asked[0]?.body)), 'second');
+});
+
+await check('a folder\'s body opens on any status, and status and headers say it', async () => {
+  const net = keeper({
+    status: 404,
+    headers: [
+      ['Content-Type', 'application/json'],
+      ['set-cookie', 'a=1'],
+      ['set-cookie', 'b=2'],
+    ],
+    body: '{"error":"no model"}',
+  });
+  const provider = new NetProvider({ request: net.request });
+  const ctl = /** @type {number} */ (provider.open('/clone', BOTH));
+  say(provider, ctl, 'url http://localhost:11434/api/generate');
+  assert.equal(provider.open('/1/status', OPEN.read), STATUS.invalid, '-7: status before the head has come');
+  assert.equal(provider.open('/1/headers', OPEN.read), STATUS.invalid, '-7: headers too');
+
+  const body = await provider.open('/1/body', OPEN.read);
+  assert.ok(body >= 0, 'a 404 opens the body, which says what went wrong');
+  assert.equal(await readAll(provider, /** @type {number} */ (body)), '{"error":"no model"}');
+  assert.equal(await readAll(provider, /** @type {number} */ (provider.open('/1/status', OPEN.read))), '404 Not Found');
+  assert.equal(
+    await readAll(provider, /** @type {number} */ (provider.open('/1/headers', OPEN.read))),
+    'content-type: application/json\nset-cookie: a=1\nset-cookie: b=2\n',
+    'every header, in order, names in lower case, one that came twice there twice',
+  );
+  assert.equal(provider.open('/1/status', OPEN.write), STATUS.invalid, '-7: status is read');
+
+  const odd = new NetProvider({ request: keeper({ status: 299, headers: { server: 'x' } }).request });
+  const other = /** @type {number} */ (odd.open('/clone', BOTH));
+  say(odd, other, 'url https://example.com/');
+  await odd.open('/1/body', OPEN.read);
+  assert.equal(await readAll(odd, /** @type {number} */ (odd.open('/1/status', OPEN.read))), '299', 'a code with no standard reason is the code alone');
+  assert.equal(await readAll(odd, /** @type {number} */ (odd.open('/1/headers', OPEN.read))), 'server: x\n', 'and headers as a map are taken too');
+});
+
+await check('a folder that fails says so at body, and a refused body is not tried again', async () => {
+  const refused = new NetProvider({
+    request: async () => {
+      throw new Error('request failed: connection refused');
+    },
+  });
+  const ctl = /** @type {number} */ (refused.open('/clone', BOTH));
+  say(refused, ctl, 'url http://localhost:9/');
+  assert.equal(await refused.open('/1/body', OPEN.read), STATUS.invalid, '-7: the request failed for its own reason');
+  assert.equal(refused.open('/1/status', OPEN.read), STATUS.invalid, 'and there is no status to read');
+  assert.equal(await refused.open('/1/body', OPEN.read), STATUS.invalid, 'nor a second try on the same folder');
+  assert.equal(refused.openConnections, 1, 'whose ctl still holds it');
+
+  const hand = handStream();
+  const slow = new NetProvider({ stream: hand.stream });
+  const quick = /** @type {number} */ (slow.open('/clone', BOTH));
+  say(slow, quick, 'url https://example.com/\ntimeout 25');
+  assert.equal(await slow.open('/1/body', OPEN.read), STATUS.busy, '-8: ctl\'s timeout is the head\'s deadline');
+  assert.equal(hand.cancelled(), 1, 'and the request is stopped');
+});
+
+await check('a connection lives while any handle on it is open', async () => {
+  const hand = handStream();
+  const provider = new NetProvider({ stream: hand.stream });
+  const ctl = /** @type {number} */ (provider.open('/clone', BOTH));
+  say(provider, ctl, 'url https://example.com/tokens');
+  const opening = provider.open('/1/body', OPEN.read);
+  await quiet();
+  hand.start();
+  const body = /** @type {number} */ (await opening);
+  assert.equal(provider.close(ctl), STATUS.ok);
+  assert.equal(provider.openConnections, 1, 'body holds the folder once ctl is closed');
+  const status = /** @type {number} */ (provider.open('/1/status', OPEN.read));
+  assert.ok(status >= 0, 'so its files still open');
+
+  hand.send('first');
+  assert.equal(await provider.read(body, new Uint8Array(16)), 5);
+  assert.equal(provider.close(body), STATUS.ok);
+  assert.equal(hand.cancelled(), 1, 'closing body before its end stops the request, since body opens once');
+  assert.equal(provider.openConnections, 1, 'though status still holds the folder');
+  provider.close(status);
+  assert.equal(provider.openConnections, 0, 'and the last handle lets it go');
+  assert.equal(provider.openHandles, 0);
+
+  const early = new NetProvider({ stream: handStream().stream });
+  const gone = /** @type {number} */ (early.open('/clone', BOTH));
+  say(early, gone, 'url https://example.com/');
+  early.close(gone);
+  assert.equal(await early.open('/1/body', OPEN.read), STATUS.notFound, '-2: closing ctl first ended the connection');
+});
+
+await check('at most so many connections are open, shorthand files included', async () => {
+  const provider = new NetProvider({ request: keeper({ body: 'x' }).request, connections: 2 });
+  const one = /** @type {number} */ (provider.open('/clone', BOTH));
+  const page = await provider.open('/example.com', OPEN.read);
+  assert.ok(page >= 0, 'a shorthand file is a connection too');
+  assert.deepEqual(provider.openConnections, 2);
+  assert.equal(provider.open('/clone', BOTH), STATUS.noSpace, '-5: one past the most');
+  assert.equal(await provider.open('/example.com', OPEN.read), STATUS.noSpace, 'for a shorthand path as well');
+  provider.close(one);
+  assert.ok(/** @type {number} */ (provider.open('/clone', BOTH)) >= 0, 'and closing one makes room');
+});
+
+await check('clone and numbers are the device\'s own, never hosts', async () => {
+  const net = keeper();
+  const provider = new NetProvider({ request: net.request });
+  assert.equal(provider.urlOf('/clone'), null);
+  assert.equal(provider.urlOf('/42/x'), null);
+  assert.equal(provider.open('/7', OPEN.read), STATUS.notFound, '-2: a folder that is not open');
+  assert.equal(provider.open('/07', OPEN.read), STATUS.notFound, 'and digits that are not a folder\'s name');
+  assert.equal(provider.open('/clone/x', OPEN.read), STATUS.notDirectory, '-3: clone is a file');
+  const ctl = /** @type {number} */ (provider.open('/clone', BOTH));
+  assert.equal(provider.open('/1/nothing', OPEN.read), STATUS.notFound, '-2: a file a folder does not have');
+  assert.equal(provider.open('/1/ctl/x', OPEN.read), STATUS.notDirectory);
+  assert.equal(provider.open('/1', OPEN.write), STATUS.isDirectory, '-4: a folder is not written');
+  assert.equal(provider.read(/** @type {number} */ (provider.open('/1', OPEN.read)), new Uint8Array(2)), STATUS.isDirectory);
+  provider.close(ctl);
+  assert.equal(net.asked.length, 0, 'and none of it asked the network anything');
+});
+
+await check('a connection is made and read through a machine\'s own syscalls', async () => {
+  const net = keeper({ body: 'generated' });
+  const vfs = new Vfs().mount('/', new MemoryProvider({ now: () => 0 })).mount('/dev/net', new NetProvider({ request: net.request }));
+  const memory = new Memory();
+  const machine = new Host({ memory, terminal: { print() {}, clear() {} }, vfs });
+
+  memory.writeBytes(0x100, [...bytes('/dev/net/clone'), 0]);
+  const ctl = machine.syscall(SYSCALL.open, 0x100, BOTH);
+  assert.ok(ctl >= 0, 'clone opens at once: making a folder asks nothing of the network');
+  assert.equal(machine.syscall(SYSCALL.read, ctl, 0x200, 16), 1);
+  assert.equal(text(memory.readBytes(0x200, 1)), '1');
+
+  const command = bytes('url http://localhost:11434/api/generate\nrequest POST\n');
+  memory.writeBytes(0x300, [...command]);
+  assert.equal(machine.syscall(SYSCALL.write_file, ctl, 0x300, command.length), command.length, 'write_file gives ctl its commands');
+
+  memory.writeBytes(0x100, [...bytes('/dev/net/1/body'), 0]);
+  assert.equal(machine.syscall(SYSCALL.open, 0x100, OPEN.read), STATUS.pending, 'body sends, so the kernel is told to ask again');
+  await quiet();
+  const body = machine.syscall(SYSCALL.open, 0x100, OPEN.read);
+  assert.ok(body >= 0, 'and the retry finds it');
+  const count = machine.syscall(SYSCALL.read, body, 0x200, 64);
+  assert.equal(text(memory.readBytes(0x200, count)), 'generated');
+  assert.equal(net.asked[0]?.method, 'POST');
 });
 
 /* ------------------------------------------------------------------ report */
