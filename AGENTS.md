@@ -13,7 +13,8 @@ This file captures the essential, verified information future OpenCode sessions 
 | `npm run typecheck` | Runs `tsc --noEmit` — catches JSDoc/TypeScript errors in `src/` and `tools/`. |
 | `npm run paces` | Headless pacing checks, run in order by `tools/paces-run.mjs`. Includes display, OS, path, VFS and Tauri-launcher checks. Exits non-zero on first failure. |
 | `npm run paces -- --browser` | Runs the same checks in a visible browser page; `Ctrl+C` stops it. |
-| `npm run site` | Assembles `dist/`: index.html, app.js, `src/`, `lib/`, the atlas, and the compiled runtime and compiler in `assets/wasm/` that the page fetches and boots. It also converts the manual's Markdown, `docs/manual/*.md`, to the HTML pages in `dist/docs/manual/` with `tools/manual-site.mjs`: a browser shows a `.md` file as text or downloads it, so the site ships HTML, and the console page's **user manual** link opens `docs/manual/index.html`. They are committed, so the site ships them as they stand and only a change to `lib/compiler/` needs `npm run compiler` first. **Must run after `atlas`**; CI order is atlas → paces → typecheck → site. |
+| `npm run site` | Assembles `dist/`: index.html, app.js, `src/`, `lib/`, the atlas, and the compiled runtime and compiler in `assets/wasm/` that the page fetches and boots. It also converts the manual's Markdown, `docs/manual/*.md`, to the HTML pages in `dist/docs/manual/` with `tools/manual-site.mjs`: a browser shows a `.md` file as text or downloads it, so the site ships HTML, and the console page's **user manual** link opens `docs/manual/index.html`. `dist/` is not committed: CI builds it and publishes it, and a change to `lib/compiler/` still needs `npm run compiler` first. **Must run after `atlas`**; CI order is atlas → paces → typecheck → site. |
+| `npm run shell` | Writes the offline shell's cache version, `public/sw.js`, as the hash of the files the shell precaches. Run it after editing anything that list holds: the manual (`docs/manual/*.md`), `tools/manual-site.mjs`, `public/`, `lib/`, or the atlas. |
 | `npm run icons` | Regenerates the installed-app icons (192px, 512px, maskable-512px) from the art grid. |
 | `npm run icons -- --check` | Fails if any committed icon PNG drifts from the art grid. |
 | `npm run tauri:dev` / `npm run tauri:build` | Launch desktop Tauri through `tools/tauri.mjs`, which strips Snap linker/module paths (`LD_*`, `GTK_PATH`, `GIO_MODULE_DIR`, `XDG_*`) that otherwise break the app and WebKit with `__libc_pthread_init` symbol errors. |
@@ -45,7 +46,7 @@ CI (`.github/workflows/ci.yml`) enforces this sequence:
 
 1. `npm ci` — install deps
 2. `npm run atlas -- --check` — verify the committed atlas matches the glyph sheet
-3. `npm run atlas` — regenerate atlas if check failed
+3. `npm run atlas` — generate the atlas; its PNG is not committed, so CI builds it every run
 4. `npm run paces` — headless pacing checks; fails fast on first error
 5. `npm run typecheck` — `tsc --noEmit`
 6. `npm run site` — assemble dist/ (depends on atlas being up to date)
@@ -112,5 +113,5 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 | Adding a new pacing check | Add it to the `MODULES` array in `tools/paces-run.mjs` in the correct order. |
 | Changing the manual | Edit `docs/manual/*.md`, then `npm run shell` (the pages are precached, so the cache version moves) and `npm run site`. Chapter 8 is generated: change `lib/documentation.lisp` and run `node tools/manual-glossary.mjs`, never the `.md` by hand. |
 | Changing the filesystem | Keep `src/fs/` free of `src/display/` and browser globals; add cases to `tools/paces-path.mjs` or `tools/paces-vfs.mjs`. |
-| Changing the frame budget | Edit the `frameBudget` option passed to `createDisplaySystem()` in `src/display/index.js`; also update the default in `tools/paces.mjs` and the check in `tools/paces-compositing.mjs`. |
+| Changing the frame budget | Edit the `frameBudget` option passed to `createDisplaySystem()` in `src/display/index.js`; also update the value the check in `tools/paces-compositing.mjs` passes and expects. |
 | Verifying the setup before making changes | Run `npm run atlas -- --check && npm run typecheck && npm run paces` to ensure everything is green. |
