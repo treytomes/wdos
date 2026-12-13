@@ -149,7 +149,7 @@ await check('page / host+O chooses the folder /home shows, and says so through t
   );
   assert.doesNotMatch(script, /picker\.js|isPickKey/, "Ctrl+O is retired: the chord is the programs' again");
   const page = await read('public/index.html');
-  for (const id of ['disk-state', 'disk-choose', 'disk-reconnect', 'disk-store']) {
+  for (const id of ['disk-state', 'disk-choose', 'disk-reconnect', 'disk-store', 'host-key']) {
     assert.match(page, new RegExp(`id="${id}"`, 'u'), `the page has #${id}`);
   }
 });
@@ -310,25 +310,29 @@ function plain(html) {
 }
 
 /**
- * The text of each list a page holds, one string per top-level `<ul>` or
- * `<ol>`. Content that belongs to an item is inside its list; content that
- * fell out of the item is a sibling of the list and appears in none of these
- * strings.
+ * The lists a page holds, one entry per top-level `<ul>` or `<ol>`: its text,
+ * whether a list sits inside it, and whether a table does. Content that belongs
+ * to an item is inside its list; content that fell out of the item is a sibling
+ * of the list and appears in none of these entries.
  *
  * @param {string} html the page
- * @returns {string[]} each list's text
+ * @returns {{text: string, nested: boolean, table: boolean}[]} each list
  */
-function listTexts(html) {
-  /** @type {string[]} */
-  const texts = [];
+function listRegions(html) {
+  /** @type {{text: string, nested: boolean, table: boolean}[]} */
+  const regions = [];
   let depth = 0;
   let buffer = '';
+  let nested = false;
+  let table = false;
 
   for (const token of html.match(/<\/?[^>]*>|[^<]+/gu) ?? []) {
     if (!token.startsWith('<')) {
       if (depth > 0) buffer += token;
       continue;
     }
+
+    if (depth > 0 && /^<table\b/u.test(token)) table = true;
 
     // A block boundary separates words. A tag inside a line leaves the text
     // around it as it stands, so '/bin</code>, which' reads '/bin, which'.
@@ -340,19 +344,45 @@ function listTexts(html) {
     if (tag === null) continue;
 
     if (tag[1] === '') {
+      if (depth > 0) nested = true;
       depth += 1;
       continue;
     }
 
     depth -= 1;
     if (depth <= 0) {
+      const text = plain(buffer);
+      if (text !== '') regions.push({ text, nested, table });
       depth = 0;
-      texts.push(plain(buffer));
       buffer = '';
+      nested = false;
+      table = false;
     }
   }
 
-  return texts.filter((text) => text !== '');
+  return regions;
+}
+
+/**
+ * A line of Markdown as a list item, or null.
+ *
+ * @param {string} line one line of Markdown
+ * @returns {{indent: number, text: string} | null} the item
+ */
+function listItem(line) {
+  const match = /^(\s*)(?:[-*]|\d+\.)\s+(.*)$/u.exec(line);
+  if (match === null) return null;
+  return { indent: match[1]?.length ?? 0, text: match[2] ?? '' };
+}
+
+/**
+ * Whether a line starts something other than a paragraph.
+ *
+ * @param {string} line one line of Markdown
+ * @returns {boolean} true for a heading, fence, table row or comment
+ */
+function startsBlock(line) {
+  return /^\s*(?:#{1,6}\s|```|\||<!--)/u.test(line);
 }
 
 /**
@@ -372,94 +402,139 @@ function phrase(text) {
 
 /**
  * What a page writes under its list items, as the reader should see it: the
- * example after a colon, and any second paragraph. Each entry is one block that
- * is indented past a list item in the Markdown, so it belongs inside that item.
+ * example after a colon, a second paragraph, a table, and the items of a nested
+ * list. Each entry is written indented past a list item in the Markdown, so it
+ * belongs inside that item.
  *
  * @param {string} markdown the page's Markdown
- * @returns {{line: number, text: string}[]} each block, and the line it starts on
+ * @returns {{line: number, kind: 'example' | 'paragraph' | 'list' | 'table', text: string}[]} each block, and the line it starts on
  */
 function underListItems(markdown) {
   const lines = markdown.split('\n');
-  /** @type {{line: number, text: string}[]} */
+  /** @type {{line: number, kind: 'example' | 'paragraph' | 'list' | 'table', text: string}[]} */
   const blocks = [];
+  let fenced = false;
 
-  for (let at = 1; at < lines.length - 1; at += 1) {
-    if ((lines[at] ?? '').trim() !== '') continue;
+  for (const [at, line] of lines.entries()) {
+    if (/^\s*```/u.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+
+    // An item indented past the one above it is a list nested in that item.
+    const item = listItem(line);
+    if (item !== null && item.indent > 0) {
+      const text = phrase(item.text);
+      if (text !== '') blocks.push({ line: at + 1, kind: 'list', text });
+      continue;
+    }
+
+    // A blank line, then content indented past the item, is that item's too.
+    if (line.trim() !== '') continue;
     const next = lines[at + 1] ?? '';
     const spaces = indentation(next);
     if (next.trim() === '' || spaces === 0) continue;
 
     // The item is the nearest block above that is not itself written under one.
     let above = at - 1;
-    /** @type {RegExpExecArray | null} */
-    let item = null;
+    let indent = -1;
     for (;;) {
       while (above >= 0 && (lines[above] ?? '').trim() !== '') above -= 1;
       const start = lines[above + 1] ?? '';
-      item = /^(\s*)(?:[-*]|\d+\.)\s+\S/u.exec(start);
-      if (item !== null) break;
+      const found = /^(\s*)(?:[-*]|\d+\.)\s+\S/u.exec(start);
+      if (found !== null) {
+        indent = found[1]?.length ?? 0;
+        break;
+      }
       if (indentation(start) === 0) break;
       above -= 1;
     }
-    if (item === null) continue;
-    if (spaces <= (item[1]?.length ?? 0)) continue;
+    if (indent === -1 || spaces <= indent) continue;
 
     /** @type {string[]} */
     const block = [];
     let index = at + 1;
     while (index < lines.length) {
       const row = lines[index] ?? '';
-      if (row.trim() === '' || indentation(row) <= (item[1]?.length ?? 0)) break;
-      block.push(row.slice(indentation(row)));
+      if (row.trim() === '' || indentation(row) <= indent) break;
+      block.push(row.trim());
       index += 1;
     }
 
-    // A fenced example is checked by its first line of code; a paragraph by all
-    // of its text.
-    if (/^```/u.test(block[0] ?? '')) {
-      const code = block.find((row, place) => place > 0 && !/^```/u.test(row) && row !== '');
-      if (code !== undefined) blocks.push({ line: at + 2, text: code });
+    // A fenced example is checked by its first line of code.
+    const first = block[0] ?? '';
+    if (/^```/u.test(first)) {
+      const code = block.find((row, place) => place > 0 && !/^```/u.test(row));
+      if (code !== undefined) blocks.push({ line: at + 2, kind: 'example', text: code });
       continue;
     }
 
+    if (/^\|/u.test(first)) {
+      const cells = block
+        .filter((row) => /^\|/u.test(row) && !/^\|[\s:|-]+\|$/u.test(row))
+        .flatMap((row) => row.replace(/^\|/u, '').replace(/\|$/u, '').split('|'))
+        .map((cell) => phrase(cell))
+        .filter((cell) => cell !== '');
+      if (cells.length > 0) blocks.push({ line: at + 2, kind: 'table', text: cells.join(' ') });
+      continue;
+    }
+
+    // A nested list after a blank line: its items are read as nested items.
+    if (listItem(first) !== null) continue;
+
     const text = phrase(block.join(' '));
-    if (text !== '') blocks.push({ line: at + 2, text });
+    if (text !== '') blocks.push({ line: at + 2, kind: 'paragraph', text });
   }
 
   return blocks;
 }
 
-// A list item that ends with a colon carries its example, or a second
-// paragraph, indented under it in the Markdown. The converter once stopped the
-// item at the blank line above that content, so the content was laid out at the
-// left edge, outside the list: chapter 2 lost the blocks under three bullets,
-// chapter 4 the examples under its steps, and chapter 5 the restore example
-// under step 1. The page still showed every word, so only a reader noticed.
-await check('manual / every example and paragraph under a list item stays inside the list', async () => {
+// A list item that ends with a colon carries its example, a second paragraph, a
+// table or a nested list, indented under it in the Markdown. The converter once
+// stopped the item at the blank line above that content, so the content was
+// laid out at the left edge, outside the list: chapter 2 lost the blocks under
+// three bullets, chapter 4 the examples under its steps, and chapter 5 the
+// restore example under step 1. The page still showed every word, so only a
+// reader noticed.
+await check('manual / every example, paragraph, nested list and table under a list item stays inside the list', async () => {
   const target = await mkdtemp(join(tmpdir(), 'wdos-manual-'));
   try {
     await writeManual(target);
     const sources = (await readdir(join(ROOT, 'docs', 'manual')))
       .filter((file) => file.endsWith('.md'))
       .sort();
-    let found = 0;
+    /** @type {Record<string, number>} */
+    const counts = {};
 
     for (const source of sources) {
       const page = source === 'README.md' ? 'index.html' : `${source.slice(0, -3)}.html`;
       const markdown = await read(`docs/manual/${source}`);
-      const lists = listTexts(await readFile(join(target, page), 'utf8'));
+      const regions = listRegions(await readFile(join(target, page), 'utf8'));
 
       for (const block of underListItems(markdown)) {
-        found += 1;
-        const inside = lists.some((text) => text.includes(block.text));
+        counts[block.kind] = (counts[block.kind] ?? 0) + 1;
+
+        // A nested list has to be a list inside the list, and a table a table
+        // inside it: words alone would pass for a paragraph or for a run of
+        // dashes, and the loss would stay quiet.
+        const holds = regions.some((region) => {
+          if (!region.text.includes(block.text)) return false;
+          if (block.kind === 'list') return region.nested;
+          if (block.kind === 'table') return region.table;
+          return true;
+        });
+
         assert.ok(
-          inside,
-          `${source}:${block.line} writes "${block.text}" under a list item, but ${page} lays it out outside the list`,
+          holds,
+          `${source}:${block.line} writes "${block.text}" under a list item, but ${page} keeps it outside its list`,
         );
       }
     }
 
-    assert.ok(found > 0, 'the manual writes an example or a paragraph under a list item');
+    assert.ok((counts.example ?? 0) > 0, 'the manual writes an example under a list item');
+    assert.ok((counts.paragraph ?? 0) > 0, 'the manual writes a second paragraph under a list item');
+    assert.ok((counts.list ?? 0) > 0, 'the manual writes a nested list under a list item');
   } finally {
     await rm(target, { recursive: true, force: true });
   }

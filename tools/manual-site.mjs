@@ -154,8 +154,9 @@ function indentation(line) {
 
 /**
  * What is written under a list item, indented past it: its code blocks, its
- * nested list and any further paragraphs. This is the content the manual puts
- * after a colon at the end of an item, such as the example of a form.
+ * table, its nested list and any further paragraphs. This is the content the
+ * manual puts after a colon at the end of an item, such as the example of a
+ * form.
  *
  * @param {string[]} lines the Markdown, split into lines
  * @param {number} start the index of the first line of it
@@ -189,6 +190,20 @@ function under(lines, start, indent) {
       continue;
     }
 
+    if (/^\s*\|/u.test(line)) {
+      // A table written under the item, its rows indented with it.
+      const spaces = indentation(line);
+      /** @type {string[]} */
+      const rows = [];
+      while (index < lines.length && /^\s*\|/u.test(lines[index] ?? '')) {
+        rows.push((lines[index] ?? '').slice(spaces));
+        index += 1;
+      }
+      const [html] = table(rows, 0);
+      out.push(html);
+      continue;
+    }
+
     const item = listItem(line);
     if (item !== null) {
       const [html, next] = list(lines, index, item.indent);
@@ -212,7 +227,12 @@ function under(lines, start, indent) {
       if (/ {2,}$/u.test(text)) joined += '\u0001';
       index += 1;
     }
-    if (joined !== '') out.push(`<p>${inline(joined)}</p>`);
+    if (joined === '') {
+      // A block this reader does not know: keep its words rather than stop.
+      joined = line.trim();
+      index += 1;
+    }
+    out.push(`<p>${inline(joined)}</p>`);
   }
 
   return [out.join('\n'), index];
