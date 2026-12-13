@@ -14,7 +14,7 @@
 
 import assert from 'node:assert/strict';
 
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -136,13 +136,22 @@ await check("page / the console boots the compiled REPL, isolated; ?kernel=cog E
   assert.match(site, /cp\(join\(root, 'lib'\)/, 'the site ships lib/');
   assert.match(site, /cp\(wasm, join\(dist, 'assets\/wasm'\)/, 'and every committed module');
 });
-await check('page / Ctrl+O opens the picker and says so through the console', async () => {
+await check('page / host+O chooses the folder /home shows, and says so through the console', async () => {
   const script = await read('public/app.js');
-  assert.match(script, /isPickKey\(event\)/, 'the page asks the helper which key it is');
-  assert.match(script, /addEventListener\(\s*'keydown'/, 'a key listener opens the picker');
-  assert.match(script, /'\/dev\/console'/, 'and the answer is written to the console device');
-  assert.match(script, /pickedLine\(picked\)/, 'as the one line the picker module formats');
-  assert.match(script, /showDirectoryPicker/, 'the browser picker is what asks for the directory');
+  assert.match(script, /createHomeDisk\(\{/, '/home is the disk slot');
+  assert.match(script, /desktopFolders\(native\.homeFolders\(\)\)/, 'which the desktop fills from Rust');
+  assert.match(script, /showDirectoryPicker/, 'and the browser from its own picker');
+  assert.match(script, /await disk\.start\(\)/, 'a remembered folder comes back at boot');
+  assert.match(script, /'\/dev\/console'/, 'and each change is said through the console device');
+  assert.ok(
+    script.indexOf('listenForHostKey({') > -1 && script.indexOf('listenForHostKey({') < script.indexOf('createConsole({'),
+    'the host key listens before the console, so no program sees its chords',
+  );
+  assert.doesNotMatch(script, /picker\.js|isPickKey/, 'Ctrl+O is retired: the chord is the programs\' again');
+  const page = await read('public/index.html');
+  for (const id of ['disk-state', 'disk-choose', 'disk-reconnect', 'disk-store']) {
+    assert.match(page, new RegExp(`id="${id}"`, 'u'), `the page has #${id}`);
+  }
 });
 
 await check('page / the console registers the offline shell', async () => {
@@ -264,6 +273,193 @@ await check('manual / every page is precached, and each chapter links to its nei
 
     const index = await readFile(join(target, 'index.html'), 'utf8');
     assert.ok(index.includes(`href="${chapters[0]}"`), `the index leads to ${chapters[0]}`);
+  } finally {
+    await rm(target, { recursive: true, force: true });
+  }
+});
+
+/**
+ * The spaces before a line's first character.
+ *
+ * @param {string} line one line of Markdown
+ * @returns {number} how many there are
+ */
+function indentation(line) {
+  return /^\s*/u.exec(line)?.[0].length ?? 0;
+}
+
+/**
+ * Markup as the reader sees it: tags out, entities read, spaces run together.
+ *
+ * @param {string} html the markup
+ * @returns {string} the text
+ */
+function plain(html) {
+  return html
+    // A block boundary separates words; a tag inside a line leaves the text
+    // around it as it stands, so '/bin</code>, which' reads '/bin, which'.
+    .replace(/<\/?(?:p|li|ul|ol|pre|h[1-6]|table|tr|td|th|main|nav|div)\b[^>]*>/gu, ' ')
+    .replace(/<[^>]*>/gu, '')
+    .replace(/&lt;/gu, '<')
+    .replace(/&gt;/gu, '>')
+    .replace(/&quot;/gu, '"')
+    .replace(/&#39;/gu, "'")
+    .replace(/&amp;/gu, '&')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
+/**
+ * The text of each list a page holds, one string per top-level `<ul>` or
+ * `<ol>`. Content that belongs to an item is inside its list; content that
+ * fell out of the item is a sibling of the list and appears in none of these
+ * strings.
+ *
+ * @param {string} html the page
+ * @returns {string[]} each list's text
+ */
+function listTexts(html) {
+  /** @type {string[]} */
+  const texts = [];
+  let depth = 0;
+  let buffer = '';
+
+  for (const token of html.match(/<\/?[^>]*>|[^<]+/gu) ?? []) {
+    if (!token.startsWith('<')) {
+      if (depth > 0) buffer += token;
+      continue;
+    }
+
+    // A block boundary separates words. A tag inside a line leaves the text
+    // around it as it stands, so '/bin</code>, which' reads '/bin, which'.
+    if (depth > 0 && /^<\/?(?:p|li|pre|h[1-6]|table|tr|td|th|div|br)\b/u.test(token)) {
+      buffer += ' ';
+    }
+
+    const tag = /^<(\/?)(?:ul|ol)\b/u.exec(token);
+    if (tag === null) continue;
+
+    if (tag[1] === '') {
+      depth += 1;
+      continue;
+    }
+
+    depth -= 1;
+    if (depth <= 0) {
+      depth = 0;
+      texts.push(plain(buffer));
+      buffer = '';
+    }
+  }
+
+  return texts.filter((text) => text !== '');
+}
+
+/**
+ * A line of Markdown as the text it becomes: a code span keeps its text, a link
+ * keeps its label, and the bold and italic marks go.
+ *
+ * @param {string} text the Markdown
+ * @returns {string} the text, spaces run together
+ */
+function phrase(text) {
+  return text
+    .replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1')
+    .replace(/[`*_]/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
+/**
+ * What a page writes under its list items, as the reader should see it: the
+ * example after a colon, and any second paragraph. Each entry is one block that
+ * is indented past a list item in the Markdown, so it belongs inside that item.
+ *
+ * @param {string} markdown the page's Markdown
+ * @returns {{line: number, text: string}[]} each block, and the line it starts on
+ */
+function underListItems(markdown) {
+  const lines = markdown.split('\n');
+  /** @type {{line: number, text: string}[]} */
+  const blocks = [];
+
+  for (let at = 1; at < lines.length - 1; at += 1) {
+    if ((lines[at] ?? '').trim() !== '') continue;
+    const next = lines[at + 1] ?? '';
+    const spaces = indentation(next);
+    if (next.trim() === '' || spaces === 0) continue;
+
+    // The item is the nearest block above that is not itself written under one.
+    let above = at - 1;
+    /** @type {RegExpExecArray | null} */
+    let item = null;
+    for (;;) {
+      while (above >= 0 && (lines[above] ?? '').trim() !== '') above -= 1;
+      const start = lines[above + 1] ?? '';
+      item = /^(\s*)(?:[-*]|\d+\.)\s+\S/u.exec(start);
+      if (item !== null) break;
+      if (indentation(start) === 0) break;
+      above -= 1;
+    }
+    if (item === null) continue;
+    if (spaces <= (item[1]?.length ?? 0)) continue;
+
+    /** @type {string[]} */
+    const block = [];
+    let index = at + 1;
+    while (index < lines.length) {
+      const row = lines[index] ?? '';
+      if (row.trim() === '' || indentation(row) <= (item[1]?.length ?? 0)) break;
+      block.push(row.slice(indentation(row)));
+      index += 1;
+    }
+
+    // A fenced example is checked by its first line of code; a paragraph by all
+    // of its text.
+    if (/^```/u.test(block[0] ?? '')) {
+      const code = block.find((row, place) => place > 0 && !/^```/u.test(row) && row !== '');
+      if (code !== undefined) blocks.push({ line: at + 2, text: code });
+      continue;
+    }
+
+    const text = phrase(block.join(' '));
+    if (text !== '') blocks.push({ line: at + 2, text });
+  }
+
+  return blocks;
+}
+
+// A list item that ends with a colon carries its example, or a second
+// paragraph, indented under it in the Markdown. The converter once stopped the
+// item at the blank line above that content, so the content was laid out at the
+// left edge, outside the list: chapter 2 lost the blocks under three bullets,
+// chapter 4 the examples under its steps, and chapter 5 the restore example
+// under step 1. The page still showed every word, so only a reader noticed.
+await check('manual / every example and paragraph under a list item stays inside the list', async () => {
+  const target = await mkdtemp(join(tmpdir(), 'wdos-manual-'));
+  try {
+    await writeManual(target);
+    const sources = (await readdir(join(ROOT, 'docs', 'manual')))
+      .filter((file) => file.endsWith('.md'))
+      .sort();
+    let found = 0;
+
+    for (const source of sources) {
+      const page = source === 'README.md' ? 'index.html' : `${source.slice(0, -3)}.html`;
+      const markdown = await read(`docs/manual/${source}`);
+      const lists = listTexts(await readFile(join(target, page), 'utf8'));
+
+      for (const block of underListItems(markdown)) {
+        found += 1;
+        const inside = lists.some((text) => text.includes(block.text));
+        assert.ok(
+          inside,
+          `${source}:${block.line} writes "${block.text}" under a list item, but ${page} lays it out outside the list`,
+        );
+      }
+    }
+
+    assert.ok(found > 0, 'the manual writes an example or a paragraph under a list item');
   } finally {
     await rm(target, { recursive: true, force: true });
   }
