@@ -39,9 +39,11 @@ strictly back to front with a per-layer alpha, so a whole layer can fade without
 its contents changing, and the manager gives every layer a clean context so
 leaked state cannot reach the layer above. The loop warns when a paint passes its
 16 ms budget, and the device pixel ratio is capped at 2. The deployed page runs
-the text layer as a live console booting the committed WebAssembly kernel, and
-`demo.html` demonstrates each layer with a toolbar. The filesystem behind the shell
-is still to come.
+the text layer as a live console booting the compiled Lisp REPL, and `demo.html`
+demonstrates each layer with a toolbar. The filesystem behind the prompt is in
+place: a root at `/` with `/etc`, `/bin` and `/tmp`, `/home` on the browser's own
+store, `/dev/db` for records that outlive a reload, images that keep a whole
+session, and the user manual in `docs/manual/`.
 
 ## Requirements
 
@@ -133,7 +135,7 @@ Without an atlas the system starts with only the background layer lit.
 | `LICENSES/`      | Third-party notices and licence status                     |
 | `public/`        | Page, demos, entry points, manifest, icons and the offline shell |
 | `tools/`         | Build scripts (font atlas, icons, shell version, site assembly) |
-| `test/`          | Planned: tests for the display system and the core         |
+| `tests/`         | cog-lisp's suites and transcripts, and the compiler's sessions and programs |
 
 ## The display system
 
