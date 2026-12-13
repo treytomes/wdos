@@ -394,7 +394,7 @@ else.
 - The page half is `src/wasm/repl-worker-kernel.js`. It keeps the console and
   the machine's files, the calls only the page can make.
 - **Output** is posted to the page without waiting.
-- **Every other call** (`read_line`, the seven file calls) is posted, and the
+- **Every other call** (`read_line`, the eight file calls) is posted, and the
   worker sleeps in `Atomics.wait` on a shared `Int32Array`.
   - The page makes the machine's call, staging paths and bytes through the
     arena E3's prompt reads files in.

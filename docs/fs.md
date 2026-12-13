@@ -1,7 +1,7 @@
 # The filesystem
 
 The shell behind the prompt has a current directory, and `cd` and `dir` walk it
-through the file calls of ABI v6. This document settles what they stand on:
+through the file calls of ABI 17. This document settles what they stand on:
 one root, `/`, with directories, files and devices hanging off it, and a storage
 provider that can be the Origin Private File System in a browser or a plain
 object in a test.
@@ -565,7 +565,7 @@ prompt and the typed line again below it — with the kernel's own `> ` in front
 because those cells are kept and moved with it. So the answer is a line of its own
 above the prompt, and the line the user was typing is unchanged and still editable.
 
-## The ABI: version 7, polled
+## The ABI: version 17, polled
 
 OPFS is asynchronous and the ABI is integers in, integers out, on a kernel that
 is synchronous. The machine already solved this for input: `read_line` returns
@@ -621,7 +621,7 @@ is counted only for an open that succeeded.
 - A halt clears the table. An answer nobody picked up is closed like any other
   fd, and a handle that arrives after the halt is closed as it arrives, so an
   open that was out when the machine stopped leaks nothing.
-- All seven file calls join it, not just `open`: the async mount answers a
+- All eight file calls join it, not just `open`: the async mount answers a
   promise for `read`, `write`, `seek`, `scan`, `close` and `unlink` too, and the
   host holds the bytes or the name until it settles.
 - `src/os/requests.js` is not this table. It answers a request id that a caller
@@ -685,7 +685,7 @@ delivered before the retry rebuilt the buffer, and only the length was left.
 - `src/cog/programs.js` — the programs `/bin` holds (`echo`, `ls`, `cat`, `cp`,
   `rm`, `mkdir`, `cd` and `pwd`) as cog-lisp source, and `/etc/init.lisp`,
   which loads them.
-- `src/os/host.js` — the seven calls as syscalls, plus the handle table and the
+- `src/os/host.js` — the eight calls as syscalls, plus the handle table and the
   in-flight table a retried call joins.
 - `src/core/sanity.js` — `cd` and `dir` on top of the same calls, the shell the
   OS paces drive.

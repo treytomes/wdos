@@ -164,7 +164,7 @@ argument the capacity `scan` needs and 0 everywhere else.
   is and reads back exactly what was written. Nothing is decoded: a cell byte is
   drawn as that glyph. The console keeps the caret, wraps the row and scrolls at
   the bottom, so a program never touches the frame.
-- The seven file calls are the filesystem's (`src/fs/`, documented in `fs.md`).
+- The eight file calls are the filesystem's (`src/fs/`, documented in `fs.md`).
   `open` copies a NUL-terminated UTF-8 path out of the kernel's memory — at most
   4096 bytes, so a kernel that forgets the terminator gets a status instead of a
   host walking off its image — and touches the filesystem only afterwards, so a
@@ -184,7 +184,7 @@ argument the capacity `scan` needs and 0 everywhere else.
 - `-1` is pending, and the same call with the same arguments joins the request
   already in flight: the retry takes the answer when it arrives, so an `open`
   that had to wait hands its fd back on a later tick instead of opening the file
-  again. All seven file calls answer it. [fs.md](fs.md) settles the shape. The
+  again. All eight file calls answer it. [fs.md](fs.md) settles the shape. The
   compiled REPL's machine runs in a worker, which sleeps until the answer comes,
   so a line waits where it stands (docs/runtime.md, "The machine in a worker").
   The reference evaluator behind `?kernel=cog` cannot wait inside a form, so
