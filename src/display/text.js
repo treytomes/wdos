@@ -23,8 +23,14 @@ const ROW_COUNT = 25;
 
 /** CP437 codes the printer and the line editor treat specially. */
 const SPACE = 0x20;
-/** The tab the line editor inserts. It takes one cell and is drawn blank. */
+/** The tab the line editor inserts. */
 const TAB = '\t';
+/**
+ * How the editor shows a tab: CP437's right arrow, code 0x1A. A tab is one cell
+ * in the line and a blank one looks like a space, so the arrow is what tells a
+ * person the key worked. Only the echo draws it; the line keeps its tab.
+ */
+const TAB_MARK = 0x1a;
 const QUESTION_MARK = 0x3f;
 const NEWLINE = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
@@ -448,7 +454,8 @@ export class TextDisplay extends Display {
   /**
    * Read one line at the cursor, echoing it into the grid.
    *
-   * Printable keys insert at the cursor, and Tab inserts a tab; Backspace,
+   * Printable keys insert at the cursor, and Tab inserts a tab, echoed as an
+   * arrow (`→`, CP437 0x1A) so it does not read as a space; Backspace,
    * Delete, Left, Right, Home and End edit and move it. Up and Down walk the
    * lines this display already accepted — newest first, keeping the half-typed
    * line as a draft and putting it back when the walk returns past the newest.
@@ -969,7 +976,7 @@ export class TextDisplay extends Display {
       if (!cell) break;
       const at = cell.row * this._backingCols + cell.column;
       const char = chars[index];
-      this._cells[at] = char === undefined || char === TAB ? SPACE : glyphCode(char);
+      this._cells[at] = char === undefined ? SPACE : char === TAB ? TAB_MARK : glyphCode(char);
       this._fg[at] = foreground;
       this._bg[at] = background;
     }
@@ -1032,8 +1039,9 @@ export class TextDisplay extends Display {
    * Handle one keydown while the line editor is open: Enter and Escape finish
    * it, the editing keys move and change the text, and a printable character or
    * Tab inserts at the cursor until the line is full. Tab is the editor's so the
-   * browser does not move the focus to the page's buttons instead. Keys the
-   * editor does not use are left alone, so the page still sees them.
+   * browser does not move the focus to the page's buttons instead, and it is
+   * echoed as an arrow so a person can see it. Keys the editor does not use are
+   * left alone, so the page still sees them.
    *
    * @param {InputState} state the open line editor
    * @param {KeyboardEvent} event the keydown event

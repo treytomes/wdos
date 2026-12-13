@@ -326,7 +326,7 @@ await check('Tab inserts a tab and keeps the focus in the console', async () => 
   const prevented = keyboard.prevented;
   keyboard.key('Tab');
   assert.equal(keyboard.prevented, prevented + 1, 'the browser does not move the focus to the next control');
-  assert.equal(text.cell(3, 0), ' ', 'a tab is a blank cell on the grid');
+  assert.equal(text.cell(3, 0), '\x1a', 'the tab is echoed as the CP437 right arrow, so it is visible');
   assert.equal(text.column, 4, 'and the cursor moves past it');
 
   keyboard.key('b');
