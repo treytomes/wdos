@@ -143,6 +143,82 @@ function startsBlock(line) {
 }
 
 /**
+ * The spaces before a line's first character.
+ *
+ * @param {string} line one line of Markdown
+ * @returns {number} how many there are
+ */
+function indentation(line) {
+  return /^\s*/u.exec(line)?.[0].length ?? 0;
+}
+
+/**
+ * What is written under a list item, indented past it: its code blocks, its
+ * nested list and any further paragraphs. This is the content the manual puts
+ * after a colon at the end of an item, such as the example of a form.
+ *
+ * @param {string[]} lines the Markdown, split into lines
+ * @param {number} start the index of the first line of it
+ * @param {number} indent the spaces before that line
+ * @returns {[string, number]} the HTML, and the index after it
+ */
+function under(lines, start, indent) {
+  /** @type {string[]} */
+  const out = [];
+  let index = start;
+
+  while (index < lines.length) {
+    const line = lines[index] ?? '';
+    if (line.trim() === '') {
+      index += 1;
+      continue;
+    }
+    if (indentation(line) < indent) break;
+
+    if (/^\s*```/u.test(line)) {
+      const spaces = indentation(line);
+      /** @type {string[]} */
+      const code = [];
+      index += 1;
+      while (index < lines.length && !/^\s*```/u.test(lines[index] ?? '')) {
+        code.push((lines[index] ?? '').slice(spaces));
+        index += 1;
+      }
+      index += 1;
+      out.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`);
+      continue;
+    }
+
+    const item = listItem(line);
+    if (item !== null) {
+      const [html, next] = list(lines, index, item.indent);
+      out.push(html);
+      index = next;
+      continue;
+    }
+
+    let joined = '';
+    while (index < lines.length) {
+      const text = lines[index] ?? '';
+      if (
+        text.trim() === '' ||
+        indentation(text) < indent ||
+        startsBlock(text) ||
+        listItem(text) !== null
+      ) {
+        break;
+      }
+      joined += `${joined === '' ? '' : ' '}${text.trim()}`;
+      if (/ {2,}$/u.test(text)) joined += '\u0001';
+      index += 1;
+    }
+    if (joined !== '') out.push(`<p>${inline(joined)}</p>`);
+  }
+
+  return [out.join('\n'), index];
+}
+
+/**
  * A table: its header row, its rule and its body rows.
  *
  * @param {string[]} lines the Markdown, split into lines
@@ -219,6 +295,20 @@ function list(lines, start, indent) {
       index += 1;
     }
     items.push({ text, nested: '' });
+
+    // A blank line, then content indented past the item, is still the item's:
+    // the example of a form, a second paragraph, or a nested list.
+    for (;;) {
+      let at = index;
+      while (at < lines.length && (lines[at] ?? '').trim() === '') at += 1;
+      const line = lines[at] ?? '';
+      if (at === index || line === '' || indentation(line) <= indent) break;
+
+      const [html, next] = under(lines, at, indentation(line));
+      const last = items[items.length - 1];
+      if (last !== undefined) last.nested += html;
+      index = next;
+    }
 
     // A blank line between two items is the space between them.
     while (
