@@ -39,6 +39,11 @@ fn main() {
             "http_request",
             "http_stream",
             "http_cancel",
+            "sql_open",
+            "sql_run",
+            "sql_next",
+            "sql_end",
+            "sql_close",
         ]),
     ))
     .expect("failed to run tauri-build");

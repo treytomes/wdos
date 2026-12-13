@@ -64,6 +64,45 @@
  */
 
 /**
+ * One value of a row or a parameter, as `/dev/sql`'s bridge carries it
+ * (src-tauri/src/sql.rs): tagged with its type, an integer and a real as their
+ * digits, so a 64-bit integer arrives exact. A real may be `inf` or `-inf`.
+ *
+ * @typedef {'null' | { int: string } | { real: string } | { text: string } | { blob: number[] }} SqlValue
+ */
+
+/**
+ * A statement's rows, a batch of them, as the bridge answers.
+ *
+ * @typedef {object} SqlBatch
+ * @property {string[]} columns the statement's column names (from `sqlRun` only)
+ * @property {SqlValue[][]} rows the rows, each its values in column order
+ * @property {boolean} done whether the statement is over, no rows left
+ * @property {number} changes the rows the statement and its triggers changed
+ * @property {number} rowid the connection's last inserted row id
+ */
+
+/**
+ * A failure of the database bridge, by its kind: `failed` for the statement's
+ * own reason, `busy` for a lock held past the timeout, `interrupted` when the
+ * connection closed under it, `gone` for a connection that is not open. The
+ * message is SQLite's words, for `status`.
+ *
+ * @typedef {Error & { kind: string }} SqlFailureError
+ */
+
+/**
+ * `/dev/sql`'s transport: SQLite in the desktop app (docs/fs.md).
+ *
+ * @typedef {object} SqlTransport
+ * @property {(name: string) => Promise<number>} open open a named database as a new connection
+ * @property {(id: number, sql: string, params: SqlValue[], busyMs: number, rows: number) => Promise<SqlBatch>} run run one statement, and its first rows
+ * @property {(id: number, rows: number) => Promise<SqlBatch>} next the running statement's next rows
+ * @property {(id: number) => Promise<void>} end end the running statement
+ * @property {(id: number) => Promise<void>} close close the connection
+ */
+
+/**
  * Check whether the page is running inside a Tauri webview.
  *
  * @returns {boolean}
@@ -471,3 +510,49 @@ export function httpStream(request) {
     },
   };
 }
+
+/**
+ * A database bridge's rejection as one error with its kind on it, so the
+ * device branches on the kind and shows the words.
+ *
+ * @param {unknown} error what the bridge rejected with
+ * @returns {SqlFailureError} the failure
+ */
+export function sqlFailure(error) {
+  const shaped = typeof error === 'object' && error !== null ? /** @type {{ kind?: string, message?: string }} */ (error) : null;
+  const failure = /** @type {SqlFailureError} */ (
+    new Error(shaped?.message ?? (error instanceof Error ? error.message : String(error)))
+  );
+  failure.kind = typeof shaped?.kind === 'string' ? shaped.kind : 'failed';
+  return failure;
+}
+
+/**
+ * Invoke one of the `sql_*` commands, its rejection a {@link SqlFailureError}.
+ *
+ * @template T
+ * @param {string} command the command
+ * @param {Record<string, unknown>} args its arguments
+ * @returns {Promise<T>} its answer
+ */
+async function invokeSql(command, args) {
+  try {
+    return await invokeNative(command, args);
+  } catch (error) {
+    throw sqlFailure(error);
+  }
+}
+
+/**
+ * The desktop's SQLite, for `/dev/sql` (src-tauri/src/sql.rs). Only the
+ * desktop has it: the browser has no `/dev/sql`.
+ *
+ * @type {SqlTransport}
+ */
+export const nativeSql = {
+  open: (name) => invokeSql('sql_open', { name }),
+  run: (id, sql, params, busyMs, rows) => invokeSql('sql_run', { id, sql, params, busyMs, rows }),
+  next: (id, rows) => invokeSql('sql_next', { id, rows }),
+  end: (id) => invokeSql('sql_end', { id }),
+  close: (id) => invokeSql('sql_close', { id }),
+};

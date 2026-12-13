@@ -405,11 +405,24 @@ plan to copy `/home` into the app's data directory.
         another connection has locked.
       - Limits: how many connections, how large a database or a result, and
         how a long query is stopped (Ctrl+C, as a waiting read is).
-- [ ] **The bridge:** `rusqlite` with its own SQLite built in, and commands to
+- [x] **The bridge:** `rusqlite` with its own SQLite built in, and commands to
       open a named database in the app's data folder, run a statement with
       its parameters, step its rows, and close; connections held in Rust by
       number, as `http_stream`'s requests are. `cargo test`, and the
-      native.js bridge with it.
+      native.js bridge with it. Done 2026-12-13: `src-tauri/src/sql.rs`
+      (rusqlite 0.44, bundled), each connection on a thread of its own so a
+      statement keeps its rows between batches; `sql_open`, `sql_run`,
+      `sql_next`, `sql_end` and `sql_close`, granted to the window, and
+      `nativeSql` in `src/os/native.js`. Values cross tagged (`{"int":"…"}`,
+      `{"real":"…"}`, `{"text":…}`, `{"blob":[…]}`, `"null"`), so 64 bits
+      arrive exact. A failure is `failed`, `busy`, `interrupted` or `gone`,
+      with SQLite's words, without the SQL and offset rusqlite adds to a
+      syntax error. Settled while building it: `changes` counts from the
+      statement's start, triggers included, since SQLite's own count is the
+      last `INSERT`'s even after a `SELECT`; a debug build takes the folder
+      from `WDOS_SQL_DIR`, as `/home`'s picker takes `WDOS_HOME_PICK`. Five
+      new `cargo test`s (14 in all), and `tools/tauri-check.mjs` drives the
+      bridge from the page (23 checks).
 - [ ] **The device:** `src/fs/providers/sql.js` serves `clone`, the folders
       and their files over a transport, and a pace drives the grammar, the
       files and their lifetime against a SQLite in memory or a fake.

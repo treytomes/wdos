@@ -24,7 +24,10 @@
  * temporary folder; the second launch hands each to the first window and exits.
  * The streaming checks read `/dev/net` from a server this script runs on
  * `127.0.0.1`, which a loopback host reaches over plain http: one body it
- * holds half sent, and one it never sends. The page is loaded once more with its console attached,
+ * holds half sent, and one it never sends. The database check opens a
+ * database through the `sql_*` bridge in a fourth temporary folder, which a
+ * debug build takes from `WDOS_SQL_DIR` instead of the app's data folder.
+ * The page is loaded once more with its console attached,
  * and every content-security violation it reports during the run fails the
  * last check.
  */
@@ -62,6 +65,7 @@ const OPEN_NAME = basename(openRoot);
 writeFileSync(join(openRoot, 'helper.lisp'), '(define helper-seven 7)\n');
 writeFileSync(join(openRoot, 'main.lisp'), '(load "/home/helper.lisp")\n(define opened-answer (* 6 helper-seven))\n');
 const HOME_NAME = basename(homeRoot);
+const sqlRoot = mkdtempSync(join(tmpdir(), 'wdos-sql-'));
 writeFileSync(join(homeRoot, 'home.txt'), `on the home disk ${process.pid}`);
 
 // A server on this computer, for /dev/net to stream from: /tokens sends one
@@ -142,6 +146,7 @@ const app = spawn(exe, [], {
     ...process.env,
     WDOS_FS_ROOT: hostRoot,
     WDOS_HOME_PICK: homeRoot,
+    WDOS_SQL_DIR: sqlRoot,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   },
 });
@@ -485,6 +490,53 @@ try {
     return (after(rest, line).includes('second token') && promptOf(rest) === '>') || tail(rest);
   });
 
+  // /dev/sql's bridge, from the page (TODO-TAURI.md, section 4): the window
+  // may call the sql_* commands, a named database is a file in the folder,
+  // values of every type cross both ways with a 64-bit integer exact, rows
+  // come a batch at a time, and a refusal answers its kind and SQLite's words.
+  await check('the sql bridge opens a database by name, binds every type, and reads rows in batches', async () => {
+    const result = await call('Runtime.evaluate', {
+      awaitPromise: true,
+      returnByValue: true,
+      expression: `(async () => {
+        const invoke = window.__TAURI__.core.invoke;
+        const refusal = (p) => p.then((v) => ({ answered: v }), (e) => e);
+        const id = await invoke('sql_open', { name: 'Check' });
+        const run = (sql, params = []) => invoke('sql_run', { id, sql, params, busyMs: 1000, rows: 1 });
+        await run('create table t (i integer, r real, s text, b blob, n)');
+        const put = await run('insert into t values (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)', [
+          { int: '9223372036854775807' }, { real: '1.5' }, { text: 'ada\\nlovelace' }, { blob: [0, 255] }, 'null',
+          { int: '-1' }, { real: 'inf' }, { text: '' }, { blob: [] }, { int: '0' },
+        ]);
+        const first = await run('select * from t order by i desc');
+        const second = await invoke('sql_next', { id, rows: 1 });
+        const third = await invoke('sql_next', { id, rows: 1 });
+        const syntax = await refusal(run('selec 1'));
+        const badName = await refusal(invoke('sql_open', { name: '../x' }));
+        await invoke('sql_close', { id });
+        const gone = await refusal(invoke('sql_run', { id, sql: 'select 1', params: [], busyMs: 0, rows: 1 }));
+        return JSON.stringify({ put, first, second, third, syntax, badName, gone });
+      })()`,
+    });
+    const value = result?.result?.value;
+    if (typeof value !== 'string' || !value.startsWith('{')) return `the page answered ${JSON.stringify(value ?? result)}`;
+    const { put, first, second, third, syntax, badName, gone } = JSON.parse(value);
+    if (!existsSync(join(sqlRoot, 'check.db'))) return 'no check.db in the folder WDOS_SQL_DIR named';
+    if (put.changes !== 2 || put.rowid !== 2 || put.done !== true) return `the insert answered ${JSON.stringify(put)}`;
+    if (JSON.stringify(first.columns) !== '["i","r","s","b","n"]' || first.done !== false) return `the select began ${JSON.stringify(first)}`;
+    const rows = JSON.stringify([...first.rows, ...second.rows]);
+    const expected = JSON.stringify([
+      [{ int: '9223372036854775807' }, { real: '1.5' }, { text: 'ada\nlovelace' }, { blob: [0, 255] }, 'null'],
+      [{ int: '-1' }, { real: 'inf' }, { text: '' }, { blob: [] }, { int: '0' }],
+    ]);
+    if (rows !== expected) return `the rows came back as ${rows}`;
+    if (third.done !== true || third.rows.length !== 0) return `the select did not end: ${JSON.stringify(third)}`;
+    if (syntax.kind !== 'failed' || syntax.message !== 'near "selec": syntax error') return `a syntax error answered ${JSON.stringify(syntax)}`;
+    if (badName.kind !== 'failed') return `a name with a path in it answered ${JSON.stringify(badName)}`;
+    if (gone.kind !== 'gone') return `a closed connection answered ${JSON.stringify(gone)}`;
+    return true;
+  });
+
   await check('a connection folder POSTs with headers and a body of bytes, and reads status and headers', async () => {
     const result = await call('Runtime.evaluate', {
       awaitPromise: true,
@@ -682,6 +734,7 @@ try {
   rmSync(hostRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   rmSync(homeRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   rmSync(openRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(sqlRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 for (const result of results) {

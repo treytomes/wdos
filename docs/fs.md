@@ -548,6 +548,16 @@ lines, a statement and its parameters are files written whole, and opening
 `call-with-output-file`, as it does a request's; `(require 'sql)` will make
 those steps a call or two, made of nothing else.
 
+The bridge is built: `src-tauri/src/sql.rs` holds each connection on a thread
+of its own, since a statement read a batch at a time keeps its connection
+borrowed between batches, and the page reaches it through five commands,
+`sql_open`, `sql_run` (a statement and its first rows), `sql_next`, `sql_end`
+and `sql_close`, as `nativeSql` in `src/os/native.js`. A failure answers its
+kind (`failed`, `busy`, `interrupted`, `gone`) and SQLite's words. A debug
+build takes the databases' folder from `WDOS_SQL_DIR` when it is set, so
+`tools/tauri-check.mjs` leaves nothing in a person's own; a release build always
+uses the app's.
+
 **A database is a name, not a path.** `database notes` names `notes.db` in the
 app's own data folder (`sql/notes.db` there), so nothing else on the computer
 is reachable through the device, as `/dev/db`'s records are the app's own. A
@@ -661,8 +671,9 @@ vector of strings, `#("id" "name" "age")`, and `#()` for a statement that has
 none. It can be opened once `data` has been opened for the statement.
 
 **`status`** reads one line about the last statement: `ok <changes>
-<rowid>`, the rows it inserted, updated or deleted and the connection's last
-inserted row id (`ok 1 17`), or `error <message>`, SQLite's own words or the
+<rowid>`, the rows it and its triggers inserted, updated or deleted, counted
+from the statement's own start so that a `SELECT` or a `CREATE TABLE` is 0,
+and the connection's last inserted row id (`ok 1 17`), or `error <message>`, SQLite's own words or the
 device's, on one line (`error near "SELEC": syntax error`). A program that
 got `-7` from `data` reads `status` to learn why. Before the first statement
 there is nothing to say, and opening `status` is `-7`. A statement whose rows

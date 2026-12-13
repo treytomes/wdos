@@ -10,6 +10,8 @@ use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Notify;
 
+mod sql;
+
 /// Root directory that all `fs_*` commands are confined to.
 struct FsScope {
     root: Mutex<PathBuf>,
@@ -894,6 +896,69 @@ fn http_cancel(streams: State<Streams>, id: String) {
     }
 }
 
+/// Run `work`, which may wait on SQLite for as long as a query takes, off the
+/// window's thread.
+async fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, sql::SqlError> + Send + 'static,
+) -> Result<T, sql::SqlError> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| sql::SqlError {
+            kind: "failed",
+            message: e.to_string(),
+        })?
+}
+
+/// Open the database `name` names, in the app's data folder, as a new
+/// connection for `/dev/sql` (docs/fs.md); its number.
+#[tauri::command]
+async fn sql_open(
+    databases: State<'_, Arc<sql::Databases>>,
+    name: String,
+) -> Result<u64, sql::SqlError> {
+    let databases = databases.inner().clone();
+    off_thread(move || databases.open(&name)).await
+}
+
+/// Run one statement on connection `id` with its parameters, waiting up to
+/// `busy_ms` for another connection's lock, and answer its first `rows` rows.
+#[tauri::command]
+async fn sql_run(
+    databases: State<'_, Arc<sql::Databases>>,
+    id: u64,
+    sql: String,
+    params: Vec<sql::Value>,
+    busy_ms: u64,
+    rows: usize,
+) -> Result<sql::Batch, sql::SqlError> {
+    let databases = databases.inner().clone();
+    off_thread(move || databases.run(id, sql, params, busy_ms, rows)).await
+}
+
+/// The running statement's next `rows` rows.
+#[tauri::command]
+async fn sql_next(
+    databases: State<'_, Arc<sql::Databases>>,
+    id: u64,
+    rows: usize,
+) -> Result<sql::Batch, sql::SqlError> {
+    let databases = databases.inner().clone();
+    off_thread(move || databases.next(id, rows)).await
+}
+
+/// End the running statement, its rows unread.
+#[tauri::command]
+async fn sql_end(databases: State<'_, Arc<sql::Databases>>, id: u64) -> Result<(), sql::SqlError> {
+    let databases = databases.inner().clone();
+    off_thread(move || databases.end(id)).await
+}
+
+/// Close connection `id`, interrupting a statement still running.
+#[tauri::command]
+fn sql_close(databases: State<'_, Arc<sql::Databases>>, id: u64) {
+    databases.close(id);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let http_client = reqwest::Client::builder()
@@ -933,6 +998,20 @@ pub fn run() {
                 .ok()
                 .map(|dir| dir.join("disks.json"));
             app.manage(HomeDisk::load(remembered));
+            // `/dev/sql`'s databases are in the app's data folder. A debug
+            // build takes the folder from `WDOS_SQL_DIR` when that is set, so
+            // `tools/tauri-check.mjs` leaves nothing in a person's own; a
+            // release build always uses the app's.
+            let preset = if cfg!(debug_assertions) {
+                std::env::var_os("WDOS_SQL_DIR").map(PathBuf::from)
+            } else {
+                None
+            };
+            let databases = match preset {
+                Some(folder) => folder,
+                None => app.path().app_data_dir()?.join("sql"),
+            };
+            app.manage(Arc::new(sql::Databases::new(databases)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -954,6 +1033,11 @@ pub fn run() {
             http_request,
             http_stream,
             http_cancel,
+            sql_open,
+            sql_run,
+            sql_next,
+            sql_end,
+            sql_close,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
