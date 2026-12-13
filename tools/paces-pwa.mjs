@@ -696,6 +696,19 @@ await check('service worker / what it serves is cross-origin isolated, and so is
 // `npm run tauri:dev` serves `dist/` through tools/dev-server.mjs instead of the
 // Tauri CLI's built-in server, which sends no such headers: a page it served was
 // not isolated, and the compiled REPL's worker could not start in it.
+// The desktop windows differ on purpose: JavaScriptCore cannot link the
+// compiled runtime's tags (AGENTS.md says why), so the WebKit builds load the
+// reference evaluator, while the base config, and so Windows, keeps the
+// compiled one.
+await check('desktop configs / only the WebKit builds load the reference evaluator', async () => {
+  const base = JSON.parse(await read('src-tauri/tauri.conf.json'));
+  assert.equal(base.app.windows[0].url, undefined, 'the base window loads index.html and the compiled REPL');
+  for (const platform of ['linux', 'macos']) {
+    const config = JSON.parse(await read(`src-tauri/tauri.${platform}.conf.json`));
+    assert.equal(config.app.windows[0].url, 'index.html?kernel=cog', `${platform} loads the reference evaluator`);
+  }
+});
+
 await check('dev server / the page it serves is cross-origin isolated', async () => {
   const server = await startDevServer({ dir: PUBLIC, port: 0 });
   try {

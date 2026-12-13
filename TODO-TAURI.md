@@ -506,7 +506,14 @@ kind; neither can be run from Windows.
       tags by index, so a tag of its own would not catch them, and `catch_all_ref`
       cannot tell them apart. It needs a WebKitGTK whose JSC canonicalizes tag
       signatures, or a webview that is not WebKit; until then the Linux window
-      runs no compiled REPL (`?kernel=cog` runs the JavaScript one in a browser).
+      runs no compiled REPL.
+      **Workaround, 2026-12-13:** `src-tauri/tauri.linux.conf.json` and
+      `tauri.macos.conf.json` load `index.html?kernel=cog`, so those builds boot
+      the reference evaluator and work: the window shows the prompt, answers a
+      line, and runs an opened `.lisp` file (a script wrote `/home/booted.txt`).
+      The base config leaves Windows on the compiled REPL. AGENTS.md carries the
+      watch note: when JavaScriptCore links a tag import that carries a GC type,
+      the two platform files go and both platforms run the same REPL again.
 
 ## Deferred
 
