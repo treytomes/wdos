@@ -3185,8 +3185,18 @@
 (define (%input-of port)
   (let ((entry (assq port %file-inputs))) (if entry (%cdr entry) #f)))
 
+(define (%open-or-interrupt path flags)
+  ;; The open syscall, except that one Ctrl+C cut short (the page answers an
+  ;; open still waiting, such as a /dev/net body whose server is loading a
+  ;; model, when Ctrl+C is pressed) enters the break loop, whose continue asks
+  ;; again; the host joins that to the open still in flight.
+  (let ((fd (%syscall 8 (%stage-path path) flags 0 0)))
+    (if (if (%fx< fd 0) (%eq? (%syscall 24 0 0 0 0) 1) #f)
+        (begin (%interrupt) (%open-or-interrupt path flags))
+        fd)))
+
 (define (%open-input who name)
-  (let ((fd (%open-file (%machine-path name))))
+  (let ((fd (%open-or-interrupt (%machine-path name) 1)))
     (if (%fx< fd 0) (%file-failed who fd name))
     (let ((port (%input-port "")))
       (set! %file-inputs (%cons (%cons port (vector fd who name '() #t)) %file-inputs))
@@ -3300,7 +3310,7 @@
 ;;; for a file that is there; a disk file's reads and writes share one offset.
 
 (define (%open-input-output who name)
-  (let ((fd (%syscall 8 (%stage-path (%machine-path name)) 3 0 0)))   ; read, write
+  (let ((fd (%open-or-interrupt (%machine-path name) 3)))   ; read, write
     (if (%fx< fd 0) (%file-failed who fd name))
     (let ((port (%input-port "")))
       (set! %file-inputs

@@ -157,6 +157,7 @@ const TIMED_OUT = Symbol('timed out');
  * @property {{ status: number, headers: Header[] } | null} head the response's head, once it came
  * @property {Body | null} body the response's body, once the head came
  * @property {number} handles how many handles are open on it or in it
+ * @property {BodyStream | null} sending the request while its head is awaited, so letting the connection go stops it
  */
 
 /**
@@ -528,13 +529,11 @@ export class NetProvider {
       return connection.head === null ? STATUS.invalid : this.#handle(kind, connection, flags);
     }
 
-    // `body`: the first open sends the request.
+    // `body`: the first open sends the request. The open holds nothing while
+    // it waits for the head: a program that lets the folder go meanwhile —
+    // Ctrl+C and abort, say, while a model loads — stops the request.
     if (connection.sent || connection.url === null) return STATUS.invalid;
-    // Held while the request is out, so a folder whose other handles close
-    // meanwhile is still there when the head comes.
-    connection.handles += 1;
     return this.#send(connection).then((status) => {
-      connection.handles -= 1;
       if (status !== STATUS.ok) {
         this.#release(connection);
         return status;
@@ -567,6 +566,7 @@ export class NetProvider {
       head: null,
       body: null,
       handles: 0,
+      sending: null,
     };
     this.#nextConnection += 1;
     this.#connections.set(connection.number, connection);
@@ -609,9 +609,17 @@ export class NetProvider {
       // because a transport that ignores the field or never settles would
       // otherwise hold a program's `cat` open for as long as it felt like.
       stream = this.#stream(this.#requestOf(connection));
+      connection.sending = stream;
       head = await within(stream.head, connection.timeout);
     } catch (error) {
       return ranOut(error) ? STATUS.busy : STATUS.invalid;
+    } finally {
+      connection.sending = null;
+    }
+    if (this.#connections.get(connection.number) !== connection) {
+      // Let go while the head was coming: nobody is left to read it.
+      stream.cancel();
+      return STATUS.notFound;
     }
     if (head === TIMED_OUT) {
       stream.cancel();
@@ -713,6 +721,7 @@ export class NetProvider {
    */
   #release(connection) {
     if (connection.handles > 0) return;
+    connection.sending?.cancel();
     this.#stop(connection.body);
     this.#connections.delete(connection.number);
   }

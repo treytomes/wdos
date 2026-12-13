@@ -26,8 +26,14 @@
 ;;; says what went wrong.
 
 (library net
-  (export net-request net-response? net-response-status net-response-headers
-          net-response-body net-header))
+  (export net-request net-timeout net-response? net-response-status
+          net-response-headers net-response-body net-header))
+
+(define net-timeout
+  ;; Five minutes, as the device's idle is: a local model sends nothing, not
+  ;; even its head, until it has loaded, which can take a minute or more the
+  ;; first time. The device's own ten seconds are for a path read as a page.
+  (make-parameter 300000))
 
 (define (%net-line? s)
   ;; A string a ctl line can carry: no line break inside it.
@@ -41,9 +47,13 @@
   ;; ctl's lines for the request, as one string: one write, taken whole.
   (%net-check "the method" method)
   (%net-check "the URL" url)
+  (let ((timeout (net-timeout)))
+    (if (not (and (exact-integer? timeout) (< 0 timeout)))
+        (error "net-request: net-timeout must be a positive whole number of milliseconds" timeout)))
   (string-append
    "url " url "\n"
    "request " method "\n"
+   "timeout " (number->string (net-timeout)) "\n"
    (string-join
     (map (lambda (header)
            (if (not (pair? header))
@@ -103,7 +113,8 @@ Makes an HTTP request through /dev/net and answers its response once the head
 has come: method is a string such as \"POST\", url a full URL, headers a list
 of (name . value) strings, and body a string sent as UTF-8, or #f for none.
 Read the answer from (net-response-body response) as it arrives, and close
-that port when done. Any status is a response."
+that port when done. Any status is a response. The head may take as long as
+(net-timeout) says, five minutes unless parameterized; Ctrl+C stops the wait."
   (let ((headers (if (pair? options) (car options) '()))
         (body (if (and (pair? options) (pair? (cdr options))) (cadr options) #f)))
     (if (not (list? headers)) (error "net-request: headers must be a list of (name . value)" headers))

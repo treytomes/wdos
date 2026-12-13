@@ -1125,7 +1125,11 @@ next read, which may wait. A file on the disk always fills the room, so its
 by `close-input-port` or `close-port`, and by `call-with-input-file` as it
 returns or unwinds, which is what stops a request a program left early. Ctrl+C
 reaches a read that is waiting: the page answers it busy, and the runtime,
-seeing the interrupt, enters the break loop, whose continue reads again.
+seeing the interrupt, enters the break loop, whose continue reads again. An
+open that is waiting, such as `/dev/net`'s `body` awaiting a server's head, is
+answered the same way: `%open-or-interrupt` sees the interrupt behind the
+failed open, enters the break loop, and a continue opens again, which the host
+joins to the open still under way.
 `file-exists?` opens the file and closes it again, reading nothing. A relative path is relative to the folder of the file being
 loaded. A whole program starts in its own folder, and a `load` the compiler
 puts in place enters the file's folder while its forms run. `require` loads

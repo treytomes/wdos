@@ -448,7 +448,9 @@ that asked for a request is owed the server's answer, whose body often says
 what went wrong; `status` says which it was. This is where the folder parts
 from the shorthand, whose path is a file and so turns 404 into `-2`. `body` may
 be opened once; a second open is `-7`. Reads, idle and the 4 MiB limit are the
-shorthand's.
+shorthand's. The open under way is not a handle: if the folder's last handle
+closes while the head is awaited, the folder goes and the request is cancelled,
+and the open answers `-2`.
 
 **`postbody` is bytes,** the request's body exactly as written, appended across
 writes and across opens, up to the device's limit (`-5` past it). An open with

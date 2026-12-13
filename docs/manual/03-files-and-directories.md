@@ -239,5 +239,73 @@ on your computer, shows each piece as it comes. A server on your own computer is
 reached over `http`: `/dev/net/localhost:8080/` reads `http://localhost:8080/`.
 If a server hasn't started answering within ten seconds, the read fails as
 *busy*, and Ctrl+C stops a read that is still waiting. A `404` is reported as a
-file that wasn't found. `/dev/net` can only be read, and the browser version
-doesn't have it.
+file that wasn't found. A path like this only fetches a page; to send anything,
+see the next section. The browser version doesn't have `/dev/net`.
+
+### Sending a request
+
+To send data, choose the method or add headers, load the `net` library and call
+`net-request` with the method, the URL, a list of headers and the body. This asks
+a language model running on your computer (Ollama, in this example) to answer a
+question:
+
+```lisp
+> (require 'net)
+> (define r (net-request "POST" "http://localhost:11434/api/generate"
+              (list (cons "content-type" "application/json"))
+              "{\"model\":\"llama3\",\"prompt\":\"Why is the sky blue?\"}"))
+> (net-response-status r)
+200
+```
+
+`net-request` returns once the server has started answering. The first time you
+ask, the model may take a minute or more to load before it does; `net-request`
+waits up to five minutes, and Ctrl+C stops the wait. To wait a different time,
+give `net-timeout` a number of milliseconds:
+`(parameterize ((net-timeout 30000)) (net-request ...))`.
+
+The answer itself is read from `(net-response-body r)`, a port like any file's,
+as it arrives. Ollama sends its reply a few words at a time, each as a line of
+JSON such as `{"response":" blue","done":false}`. This prints each line's words
+as soon as they come, then closes the port, which ends the request:
+
+```lisp
+> (let ((body (net-response-body r)))
+    (let loop ((line (read-line body)))
+      (unless (eof-object? line)
+        (display (hash-table-ref/default (json-read line) "response" ""))
+        (loop (read-line body))))
+    (newline)
+    (close-port body))
+```
+
+`json-read` turns a line into Lisp data, an object into a hash table. Close the
+body when you have read what you need: if the server is still sending, closing
+it stops the request.
+
+The headers and the body are optional, so `(net-request "GET" url)` is the
+simplest request. Any method works, `PUT`, `PATCH` and `DELETE` included.
+`(net-response-headers r)` lists the response's headers as `(name . value)` pairs,
+and `(net-header r "content-type")` finds one by name. A response with an error
+status, such as `404`, is still a response: its status says what happened, and its
+body often says why. A server that doesn't answer is an error:
+`net-request: no answer in time` when it didn't start answering within
+`net-timeout`, or `net-request: the request failed` when it couldn't be reached
+at all.
+
+`net-request` works the way everything else in wdos does: through files. Opening
+`/dev/net/clone` starts a request and reads its number, say `3`, and the request's
+files are in `/dev/net/3/`:
+
+| File | What it is |
+| --- | --- |
+| `/dev/net/clone`, or `ctl` | write lines such as `url http://...`, `request POST` and `header name: value` |
+| `postbody` | write the request's body here |
+| `body` | opening it sends the request; read the answer from it |
+| `status` | the status, such as `200 OK` |
+| `headers` | the response's headers, one per line |
+
+`open-input-output-file` opens `clone` so you can both read its number and write
+its lines. You won't usually need this, since `net-request` does it all, but
+`(ls "/dev/net")` lists the requests that are open, and their files can be read
+while a request is going.

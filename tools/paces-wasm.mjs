@@ -748,8 +748,8 @@ await check('net-request writes ctl and postbody, opens body, and answers status
   );
   assert.equal(
     written.ctl,
-    'url http://localhost:11434/api/generate\nrequest POST\nheader content-type: application/json\nheader x-trace: a\n',
-    'every ctl line, in one write',
+    'url http://localhost:11434/api/generate\nrequest POST\ntimeout 300000\nheader content-type: application/json\nheader x-trace: a\n',
+    'every ctl line, in one write, with five minutes for the head',
   );
   assert.equal(written.postbody, '{}', 'the body, through postbody');
   assert.deepEqual(opened, ['clone', 'postbody', 'body', 'status', 'headers'], 'in the order the device needs');
@@ -769,8 +769,16 @@ await check('net-request writes ctl and postbody, opens body, and answers status
 await check('a GET with no body writes no postbody', () => {
   const { session, opened, written } = netSession();
   session.type('(define r (net-request "GET" "https://example.com/"))');
-  assert.equal(written.ctl, 'url https://example.com/\nrequest GET\n');
+  assert.equal(written.ctl, 'url https://example.com/\nrequest GET\ntimeout 300000\n');
   assert.ok(!opened.includes('postbody'));
+});
+
+await check('net-timeout says how long the head may take, and is checked', () => {
+  const { session, written } = netSession();
+  session.type('(parameterize ((net-timeout 2500)) (net-request "GET" "https://example.com/"))');
+  assert.equal(written.ctl, 'url https://example.com/\nrequest GET\ntimeout 2500\n');
+  session.type('(parameterize ((net-timeout 0)) (net-request "GET" "https://example.com/"))');
+  assert.match(session.output(), /net-request: net-timeout must be a positive whole number of milliseconds/u);
 });
 
 await check('a request that got no answer says so, and its ctl is closed', () => {

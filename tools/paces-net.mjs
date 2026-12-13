@@ -855,6 +855,21 @@ await check('a connection lives while any handle on it is open', async () => {
   assert.equal(await early.open('/1/body', OPEN.read), STATUS.notFound, '-2: closing ctl first ended the connection');
 });
 
+await check('letting a folder go while its head is awaited stops the request', async () => {
+  const hand = handStream();
+  const provider = new NetProvider({ stream: hand.stream });
+  const ctl = /** @type {number} */ (provider.open('/clone', BOTH));
+  say(provider, ctl, 'url http://localhost:11434/api/generate');
+  const opening = provider.open('/1/body', OPEN.read);
+  await quiet();
+  assert.equal(provider.close(ctl), STATUS.ok);
+  assert.equal(hand.cancelled(), 1, 'a model still loading is told to stop');
+  assert.equal(provider.openConnections, 0, 'and the folder goes at once');
+  hand.start();
+  assert.equal(await opening, STATUS.notFound, '-2: the open that waited finds no folder');
+  assert.equal(provider.openHandles, 0, 'and leaves no handle behind');
+});
+
 await check('at most so many connections are open, shorthand files included', async () => {
   const provider = new NetProvider({ request: keeper({ body: 'x' }).request, connections: 2 });
   const one = /** @type {number} */ (provider.open('/clone', BOTH));

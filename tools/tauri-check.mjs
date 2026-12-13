@@ -74,7 +74,32 @@ const released = new Promise((resolve) => {
   release = () => resolve(undefined);
 });
 let silentClosed = false;
+// /stream answers a POST one line at once and the next when the check says,
+// so a program's read of the first is seen before the server has finished.
+/** @type {() => void} */
+let releaseStream = () => {};
+const streamReleased = new Promise((resolve) => {
+  releaseStream = () => resolve(undefined);
+});
+/** @type {string[]} */
+const streamAsked = [];
+let noheadClosed = false;
 const server = createServer((request, response) => {
+  if (request.url === '/nohead') {
+    // A server that takes the request and never answers, as a local model
+    // does while it loads; it says when its connection closes.
+    request.on('close', () => {
+      noheadClosed = true;
+    });
+    return;
+  }
+  if (request.url === '/stream') {
+    streamAsked.push(`${request.method} ${String(request.headers['x-model'])}`);
+    response.writeHead(200, { 'content-type': 'application/x-ndjson' });
+    response.write('{"response":"first piece"}\n');
+    void streamReleased.then(() => response.end('{"response":"second piece","done":true}\n'));
+    return;
+  }
   if (request.url === '/echo') {
     /** @type {Buffer[]} */
     const parts = [];
@@ -543,6 +568,43 @@ try {
     return true;
   });
 
+  await check('net-request POSTs with a header, and its body reads as the server sends it', async () => {
+    const lines = [
+      `(define s (net-request "POST" "http://127.0.0.1:${serverPort}/stream" (list (cons "x-model" "tiny")) "{}"))`,
+      '(define in (net-response-body s))',
+      '(display (read-line in))',
+    ];
+    for (const line of lines) {
+      await type(line);
+      await until((t) => promptOf(t) === '>', 10000);
+    }
+    const first = await screen();
+    if (!first.includes('{"response":"first piece"}')) return `the first line did not show: ${tail(first)}`;
+    if (first.includes('second piece')) return 'the second line came before the server sent it';
+    if (streamAsked.join() !== 'POST tiny') return `the server was asked ${JSON.stringify(streamAsked)}`;
+    await type('(display (read-line in))');
+    await sleep(500);
+    releaseStream();
+    const rest = await until((t) => t.includes('"second piece"') && promptOf(t) === '>', 10000);
+    await type('(close-port in)');
+    await until((t) => promptOf(t) === '>', 10000);
+    return rest.includes('"second piece"') || tail(rest);
+  });
+
+  await check('Ctrl+C stops a net-request still waiting for its head, and abort lets it go', async () => {
+    const line = `(net-request "GET" "http://127.0.0.1:${serverPort}/nohead")`;
+    await type(line);
+    await sleep(1500);
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67, modifiers: 2 });
+    const stopped = await until((t) => after(t, line).includes('error: interrupted'), 10000);
+    if (!after(stopped, line).includes('error: interrupted')) return `Ctrl+C did not reach the waiting open: ${tail(stopped)}`;
+    await type('abort');
+    const back = await until((t) => promptOf(t) === '>', 5000);
+    if (promptOf(back) !== '>') return tail(back);
+    for (const start = Date.now(); !noheadClosed && Date.now() - start < 5000; ) await sleep(100);
+    return noheadClosed || 'the request was left open after abort let the connection go';
+  });
+
   await check('Ctrl+C stops a read that waits on a silent server, and abort closes its request', async () => {
     const line = `(cat "/dev/net/127.0.0.1:${serverPort}/silent")`;
     await type(line);
@@ -613,6 +675,7 @@ try {
 } finally {
   app.kill();
   release();
+  releaseStream();
   server.closeAllConnections();
   server.close();
   await sleep(1000);

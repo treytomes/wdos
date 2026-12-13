@@ -3005,6 +3005,26 @@ prints its tokens as they come. Ctrl+C reaches a read that waits. A host on
 this computer is reached over `http`. `tools/tauri-check.mjs` streams from a
 server of its own.
 
+`/dev/net` sends any request, 2026-12-12, as a folder of files after Plan 9's
+webfs (docs/fs.md, "Any request: connection folders"). Opening `clone` makes a
+connection and reads its number; lines written to it say the `url`, the
+`request` method and each `header`; `postbody` takes the body; opening `body`
+sends the request and reads the answer as it streams, on any status; `status`
+and `headers` say what came back. Every step is a file operation, so the ABI
+did not change. The device keeps a connection while any handle on it is open,
+and the shorthand path is now a connection it makes for itself. Rust's
+`http_stream` carries the method, the headers as a list and the body as bytes.
+The compiled runtime gained `open-input-output-file`, whose every write reaches
+the file before the call returns, for `ctl`; `(require 'net)` wraps the steps
+in `net-request`, which waits up to `net-timeout` (five minutes, since a model's
+first load takes over a minute) for the answer to start, and chapter 3 of the
+manual shows it asking a local model a question. Ctrl+C reaches an open that is
+waiting as it does a waiting read, and letting a connection go while its head is
+awaited cancels the request. `tools/paces-net.mjs` drives the device, `tools/paces-wasm.mjs` the
+port and the library, and `tools/tauri-check.mjs` sends a POST, a PUT and a
+streamed POST to a server of its own, from the page and from the prompt, and
+stops with Ctrl+C a request whose server never answers.
+
 TODO-TAURI.md holds what is open for both shells: checking the window against
 today's runtime, a build workflow, hardening, and the native features still to
 come.

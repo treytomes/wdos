@@ -323,10 +323,17 @@ plan to copy `/home` into the app's data directory.
       only. Four checks in `tools/paces-wasm.mjs` against a `/dev/net` made
       by hand, and `tools/tauri-check.mjs` POSTs through it at the prompt (20
       checks).
-- [ ] **Checked and told:** `tools/tauri-check.mjs` POSTs with a header to
+- [x] **Checked and told:** `tools/tauri-check.mjs` POSTs with a header to
       its own server and reads the answer as it streams; the manual's chapter
       3 shows a request to a local model; docs/fs.md and DONE.md say what was
       built.
+      **Done 2026-12-12.** Trying the manual's example on Ollama found a
+      model's first load takes over a minute to start answering, past the
+      ten-second head timeout, so `net-request` now sends a `timeout` from a
+      `net-timeout` parameter, five minutes by default. Ctrl+C now reaches an
+      open that is waiting, as it did a waiting read, and letting the folder
+      go while the head is awaited cancels the request. tauri-check also stops
+      a request with Ctrl+C before its head comes.
 - [ ] A native database: SQLite through `rusqlite`, as a device. **To decide
       first:** whether it takes `/dev/db`'s place in the desktop window (where
       `/dev/db` is `localStorage` today) or is a device of its own, such as

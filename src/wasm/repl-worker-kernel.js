@@ -349,8 +349,11 @@ export function createReplWorkerKernel(options) {
       // answered, and the flag above is polled only while code runs. So the
       // read is answered now, `busy`, and the runtime, seeing a failed read
       // with the flag set, enters the break loop; its `continue` reads again,
-      // and the device still has the body coming.
-      if (waiting?.number === SYSCALL.read) {
+      // and the device still has the body coming. An open waiting on a head
+      // is answered the same way: a local model may load for a minute before
+      // it answers, and the host still has the open in flight, so the
+      // `continue` joins it rather than opening twice.
+      if (waiting?.number === SYSCALL.read || waiting?.number === SYSCALL.open) {
         waiting = null;
         Atomics.store(control, 1, STATUS.busy);
         Atomics.store(control, 0, 1);
