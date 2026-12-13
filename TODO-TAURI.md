@@ -147,8 +147,17 @@ plan to copy `/home` into the app's data directory.
       from Left (`event.code` `ControlRight`), so Left Ctrl and everything
       else stay the programs'. Host+O chooses `/home`'s folder; host+C
       interrupts, as Ctrl+C does, since the key keeps Right Ctrl+C from the
-      console. Most Mac keyboards have no Right Ctrl, so a Mac needs another
-      key, set later; the control's button works there meanwhile.
+      console. A chord's action goes by the physical key, so AltGr+O on a
+      layout where it types `ó` is still host+O.
+- [x] **The host key is configurable,** done 2026-12-12: many laptops have no
+      Right Ctrl (a Copilot key sits there), and most Macs have none. The
+      control's **host key** button takes the next key pressed, which no
+      program sees, and `localStorage` keeps it as `wdos.host-key` in both
+      shells; Escape keeps the key there is. Keys that type a character, and
+      Left Ctrl, either Shift, the Windows keys, Enter, Escape, Tab,
+      Backspace, Delete, Space, Home, End and the arrows, are refused.
+      `tools/paces-disk.mjs` holds it, and `tools/tauri-check.mjs` chooses
+      Right Alt with the button and presses Right Alt+O in the window.
 - [x] **`/home` can be swapped while the machine runs.** Done 2026-12-12:
       `Vfs.remount` puts a new disk at a mount point, as a new entry in the
       table, so a file already open on the old disk keeps working until it is
@@ -183,8 +192,6 @@ plan to copy `/home` into the app's data directory.
       programs' again. `src/os/picker.js` and `tools/paces-picked.mjs` are
       gone; the manual (chapters 1 to 4 and 7) and docs/fs.md describe the
       slot.
-- [ ] **Deferred:** a second slot, as Mini Micro's `/usr2`, and a disk in a file,
-      as its `.minidisk` (a zip that mounts like a folder).
 - [ ] File associations and command-line arguments: `wdos script.lisp` loads the
       script and `wdos session.img` restores the image, and opening either file
       does the same. `tauri-plugin-single-instance` hands a second launch's file
@@ -246,3 +253,7 @@ kind; neither can be run from Windows.
 - [ ] macOS, system WebKit: the first macOS release whose WebKit has all of them.
 - [ ] Linux, WebKitGTK: the first WebKitGTK release that has all of them, and
       what the common distributions ship.
+
+## Deferred
+
+- [ ] A second slot, as Mini Micro's `/usr2`, and a disk in a file, as its `.minidisk` (a zip that mounts like a folder).

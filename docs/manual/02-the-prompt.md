@@ -122,6 +122,13 @@ mind about.
 the page, not to the program that is running, so every other Ctrl key stays
 free for programs. **Right Ctrl+C** interrupts, as **Ctrl+C** does.
 
+If your keyboard has no Right Ctrl, choose another host key. Click **host
+key** at the bottom left of the page, then press the key you want, such as
+**Right Alt** or **Menu**. **Escape** keeps the key you have. A key that types
+a character, and keys programs need (Left Ctrl, either Shift, Enter, Tab, the
+arrows), can't be the host key. wdos remembers your choice, and the keys in
+this manual then mean your key wherever they say Right Ctrl.
+
 You can't paste into the console yet. To bring in a long piece of code, put it
 in a file and `load` it ([Chapter 4](04-source-files.md)).
 

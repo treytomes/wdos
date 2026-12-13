@@ -316,6 +316,33 @@ try {
     return gone.ok || `the store still shows the folder: ${tail(gone.text)}`;
   });
 
+  // The host key can be another: the button takes the next key pressed. The
+  // page keeps it in localStorage, which this check empties afterwards.
+  await check('another host key, chosen with the button, takes Right Ctrl\'s place', async () => {
+    try {
+      await evaluate("document.getElementById('host-key')?.click()");
+      const altRight = { key: 'Alt', code: 'AltRight', windowsVirtualKeyCode: 18, location: 2 };
+      await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...altRight, modifiers: 1 });
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', ...altRight });
+      const set = await until((t) => t.includes('host key: Right Alt'), 5000);
+      if (!set.includes('host key: Right Alt')) return tail(set);
+      const button = await evaluate("document.getElementById('host-key')?.textContent");
+      if (button !== 'host key: Right Alt') return `the button says ${JSON.stringify(button)}`;
+
+      await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...altRight, modifiers: 1 });
+      await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'o', code: 'KeyO', windowsVirtualKeyCode: 79, modifiers: 1 });
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'o', code: 'KeyO', windowsVirtualKeyCode: 79, modifiers: 1 });
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', ...altRight });
+      const chosen = await until((t) => after(t, 'host key: Right Alt').includes(`home: the folder ${HOME_NAME}`), 10000);
+      if (!after(chosen, 'host key: Right Alt').includes(`home: the folder ${HOME_NAME}`)) return tail(chosen);
+      return true;
+    } finally {
+      await evaluate("document.getElementById('disk-store')?.click()");
+      await evaluate("localStorage.removeItem('wdos.host-key')");
+      await sleep(500);
+    }
+  });
+
   await check('Ctrl+C interrupts a runaway loop, and abort returns to the prompt', async () => {
     const loop = '(let spin () (spin))';
     await type(loop);

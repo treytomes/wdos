@@ -35,7 +35,7 @@ import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
 import { openHome, writeNote } from './src/os/home.js';
 import { browserFolders, createHomeDisk, desktopFolders, indexedDbKeys } from './src/os/disk.js';
-import { HOST_KEY_NAME, listenForHostKey } from './src/os/host-key.js';
+import { keyName, listenForHostKey, saveHostKey, savedHostKey } from './src/os/host-key.js';
 import { pageStore } from './src/os/store.js';
 import { OPEN, SEEK } from './src/fs/status.js';
 import { createConsole, isInterruptKey } from './src/os/console.js';
@@ -310,13 +310,23 @@ async function main() {
   });
   await disk.start();
 
-  // The host key (`src/os/host-key.js`): while Right Ctrl is held, the next key
-  // is the page's and never a program's. Host+O chooses the folder for `/home`,
-  // or reconnects the one waiting for a click; host+C interrupts, as Ctrl+C
-  // does, since the host key keeps every chord from the console. Registered
-  // before the console boots, so its listener is first on the window.
-  listenForHostKey({
+  // The host key (`src/os/host-key.js`): while it is held, the next key is the
+  // page's and never a program's. It is Right Ctrl unless the person chose
+  // another with the control's button, which the page's storage keeps.
+  // Host+O chooses the folder for `/home`, or reconnects the one waiting for a
+  // click; host+C interrupts, as Ctrl+C does, since the host key keeps every
+  // chord from the console. Registered before the console boots, so its
+  // listener is first on the window.
+  /** @type {Storage | null} */
+  let storage = null;
+  try {
+    storage = globalThis.localStorage ?? null;
+  } catch {
+    // A browser that refuses site data keeps the default key.
+  }
+  const hostKey = listenForHostKey({
     target: window,
+    code: savedHostKey(storage),
     actions: {
       o: () => void (disk.state.kind === 'reconnect' ? disk.reconnect() : disk.choose()),
       c: () => void wdos.machine.interrupt(),
@@ -524,7 +534,32 @@ async function main() {
   const diskReconnect = document.getElementById('disk-reconnect');
   const diskStore = document.getElementById('disk-store');
   if (!disk.canChoose) diskChoose?.remove();
-  diskChoose?.setAttribute('title', `choose a folder on this computer for /home (${HOST_KEY_NAME}+O)`);
+  const hostKeyButton = /** @type {HTMLButtonElement | null} */ (document.getElementById('host-key'));
+  /** Say the host key on the controls that use it. */
+  const showHostKey = () => {
+    const name = keyName(hostKey.code);
+    diskChoose?.setAttribute('title', `choose a folder on this computer for /home (${name}+O)`);
+    if (hostKeyButton !== null) {
+      hostKeyButton.textContent = `host key: ${name}`;
+      hostKeyButton.title = `hold ${name} and press a key to give that key to the page, never to a program; click to choose another host key`;
+    }
+  };
+  showHostKey();
+  // The button takes the next key pressed as the host key, and no program
+  // sees that key; Escape keeps the one there is.
+  hostKeyButton?.addEventListener('click', async () => {
+    hostKeyButton.blur();
+    hostKeyButton.textContent = 'press the new host key (Escape keeps it)';
+    const learned = await hostKey.learn();
+    if (learned !== null && 'code' in learned) {
+      hostKey.set(learned.code);
+      const kept = saveHostKey(storage, learned.code);
+      await say(`host key: ${keyName(learned.code)}${kept ? '' : ', for this visit only'}`);
+    } else if (learned !== null) {
+      await say(`host key: unchanged, ${learned.refused}`);
+    }
+    showHostKey();
+  });
   disk.onChange((state) => {
     if (diskState !== null) diskState.textContent = state.kind === 'folder' ? `/home: ${state.name}` : "/home: app's store";
     if (diskReconnect !== null) {
@@ -601,6 +636,8 @@ async function main() {
     // The `/home` slot, for a caller outside the console: `choose()`,
     // `reconnect()`, `useStore()` and `state`.
     disk,
+    // The host key: `code`, `set(code)` and `learn()`.
+    hostKey,
   };
 }
 

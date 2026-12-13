@@ -13,7 +13,15 @@ import assert from 'node:assert/strict';
 import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { OPEN, STATUS } from '../src/fs/status.js';
 import { Vfs } from '../src/fs/vfs.js';
-import { HOST_KEY, listenForHostKey } from '../src/os/host-key.js';
+import {
+  HOST_KEY,
+  HOST_KEY_STORAGE,
+  hostKeyRefusal,
+  keyName,
+  listenForHostKey,
+  saveHostKey,
+  savedHostKey,
+} from '../src/os/host-key.js';
 import { browserFolders, createHomeDisk, desktopFolders } from '../src/os/disk.js';
 
 /** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} one entry per check */
@@ -138,6 +146,83 @@ await check('a held chord runs once, not once per repeat', () => {
   const repeat = window.send('keydown', { code: 'KeyO', key: 'O', repeat: true });
   assert.deepEqual(ran, ['o'], 'case does not matter, and a repeat does not run it again');
   assert.equal(repeat.stopped, true, 'though the repeat is the page\'s too');
+});
+
+await check('another key can be the host key, and Right Ctrl is then the programs\'', () => {
+  const window = fakeWindow();
+  const ran = /** @type {string[]} */ ([]);
+  const key = listenForHostKey({ target: window, code: 'AltRight', actions: { o: () => ran.push('o') } });
+  window.send('keydown', { code: 'ControlRight', key: 'Control' });
+  assert.equal(window.send('keydown', { code: 'KeyO', key: 'o', ctrlKey: true }).stopped, false, 'Right Ctrl+O is a program\'s');
+  window.send('keyup', { code: 'ControlRight' });
+  const press = window.send('keydown', { code: 'AltRight', key: 'AltGraph' });
+  assert.equal(press.stopped, true, 'the host key itself reaches no program either');
+  // AltGr+O types ó on some layouts: the action goes by the physical key.
+  window.send('keydown', { code: 'KeyO', key: 'ó', altKey: true, ctrlKey: true });
+  assert.deepEqual(ran, ['o']);
+  window.send('keyup', { code: 'AltRight' });
+  key.set('ContextMenu');
+  assert.equal(key.code, 'ContextMenu');
+  window.send('keydown', { code: 'ContextMenu', key: 'ContextMenu' });
+  window.send('keydown', { code: 'KeyO', key: 'o' });
+  assert.deepEqual(ran, ['o', 'o'], 'and set() changes it while the page runs');
+});
+
+await check('learn() takes the next key, which no program sees; Escape keeps the old one', async () => {
+  const window = fakeWindow();
+  const key = listenForHostKey({ target: window, actions: {} });
+  const learned = key.learn();
+  const press = window.send('keydown', { code: 'AltRight', key: 'AltGraph' });
+  assert.deepEqual(await learned, { code: 'AltRight' });
+  assert.equal(press.stopped, true);
+  assert.equal(key.code, HOST_KEY, 'learning a key does not make it the host key: the page decides');
+
+  const refused = key.learn();
+  window.send('keydown', { code: 'KeyQ', key: 'q' });
+  assert.deepEqual(await refused, { refused: "Q types, so it is the programs'" });
+
+  const cancelled = key.learn();
+  assert.equal(window.send('keydown', { code: 'Escape', key: 'Escape' }).stopped, true);
+  assert.equal(await cancelled, null);
+  assert.equal(window.send('keydown', { code: 'KeyQ', key: 'q' }).stopped, false, 'and then keys are the programs\' again');
+});
+
+await check('a key a program needs, or one that types, cannot be the host key', () => {
+  for (const code of ['ControlLeft', 'ShiftRight', 'AltLeft', 'MetaLeft', 'Enter', 'Escape', 'Tab', 'ArrowUp']) {
+    assert.notEqual(hostKeyRefusal({ code, key: code }), null, code);
+  }
+  assert.match(String(hostKeyRefusal({ code: 'Digit7', key: '7' })), /^7 types/u);
+  for (const code of ['ControlRight', 'AltRight', 'ContextMenu', 'ScrollLock', 'Pause', 'Insert', 'F12', 'CapsLock']) {
+    assert.equal(hostKeyRefusal({ code, key: code }), null, code);
+  }
+  assert.equal(keyName('ContextMenu'), 'Menu');
+  assert.equal(keyName('AltRight'), 'Right Alt');
+  assert.equal(keyName('F12'), 'F12');
+});
+
+await check('the chosen key is kept for the next visit, and a bad one falls back to Right Ctrl', () => {
+  const kept = new Map();
+  const storage = {
+    getItem: (/** @type {string} */ name) => kept.get(name) ?? null,
+    setItem: (/** @type {string} */ name, /** @type {string} */ value) => void kept.set(name, value),
+  };
+  assert.equal(savedHostKey(storage), HOST_KEY, 'nothing chosen is Right Ctrl');
+  assert.equal(saveHostKey(storage, 'AltRight'), true);
+  assert.equal(kept.get(HOST_KEY_STORAGE), 'AltRight');
+  assert.equal(savedHostKey(storage), 'AltRight');
+  kept.set(HOST_KEY_STORAGE, 'ShiftLeft');
+  assert.equal(savedHostKey(storage), HOST_KEY, 'a key that may not be the host key is not taken from storage');
+  const refusing = {
+    getItem: () => {
+      throw new Error('SecurityError');
+    },
+    setItem: () => {
+      throw new Error('QuotaExceededError');
+    },
+  };
+  assert.equal(savedHostKey(refusing), HOST_KEY);
+  assert.equal(saveHostKey(refusing, 'AltRight'), false, 'a refusal says the key lasts only this visit');
+  assert.equal(saveHostKey(null, 'AltRight'), false);
 });
 
 await check('dispose takes every listener away', () => {

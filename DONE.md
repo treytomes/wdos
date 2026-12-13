@@ -2979,7 +2979,9 @@ permission. The desktop asks Rust, which opens the native dialog, keeps the
 folder as a second root beside `/mnt/host`'s and remembers it in `disks.json`.
 The page reaches the folder through the same `fs_*` calls with `disk: 'home'`
 and never sees its path. The slot is reached by the host key, Right Ctrl
-(`src/os/host-key.js`): while it is held, every key is the page's, so host+O
+unless a person chose another with the page's **host key** button, since many
+laptops have none (`src/os/host-key.js`): while it is held, every key is the
+page's, so host+O
 chooses a folder and no chord is taken from a program. Ctrl+O, which mounted a
 picked folder at `/mnt/<name>` ("The Lisp port begins", above), retired with `src/os/picker.js`. A
 control above the image buttons shows what `/home` is and changes it.

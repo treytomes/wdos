@@ -411,9 +411,11 @@ one line at the console, written through `/dev/console` like any program's outpu
 (`home: the folder docs`, `home: unchanged, …`), and the line `/etc/store.txt`
 holds, so the boot banner says what `/home` is.
 
-It is reached from inside the machine by the **host key**, Right Ctrl
-(`src/os/host-key.js`): while it is held, every key is the page's and none reaches
-the console, so host+O chooses a folder and every other chord stays a program's.
+It is reached from inside the machine by the **host key**, Right Ctrl unless the
+person chose another (`src/os/host-key.js`; the page's **host key** button takes
+the next key pressed and keeps it in `localStorage` as `wdos.host-key`): while it
+is held, every key is the page's and none reaches the console, so host+O chooses
+a folder and every other chord stays a program's.
 The page also has a control at the bottom left, and the slot is `wdos.disk` for a
 caller outside the console. It cannot be a Lisp command, because a picker answers a
 promise and a Lisp call cannot wait.

@@ -202,7 +202,8 @@ This is the best way to work on source files with an editor outside wdos
   `home: unchanged, the folder may not be written`.
 - Chrome, Edge and the desktop app can choose a folder. Firefox and Safari
   can't, so the page has no **choose folder** button there.
-- Most Mac keyboards have no Right Ctrl. Use the button instead.
+- No Right Ctrl on your keyboard? Choose another host key
+  ([Chapter 2](02-the-prompt.md#keys)), or use the button.
 
 ## The desktop app's extra mounts
 
