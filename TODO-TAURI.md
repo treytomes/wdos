@@ -334,12 +334,21 @@ plan to copy `/home` into the app's data directory.
       open that is waiting, as it did a waiting read, and letting the folder
       go while the head is awaited cancels the request. tauri-check also stops
       a request with Ctrl+C before its head comes.
-- [ ] A native database: SQLite through `rusqlite`, as a device. **To decide
-      first:** whether it takes `/dev/db`'s place in the desktop window (where
-      `/dev/db` is `localStorage` today) or is a device of its own, such as
-      `/dev/sql`. The starting proposal is the same shape as `/dev/net`, so
-      the devices read alike: `clone` makes a folder, `ctl` takes the
-      database and the query, and a `data` file reads the rows.
+- [x] **Settled 2026-12-12: a native database is a device of its own,
+      `/dev/sql`, shaped like `/dev/net`.** SQLite through `rusqlite`, in the
+      desktop app only. `/dev/db` stays as it is in both shells: its
+      `/dev/db/<key>` records are files of the platform's storage, and making
+      the same path mean SQL in one shell and records in the other would break
+      the programs that use it. As `/dev/net`'s requests are, a connection is a
+      folder: `clone` makes one, `ctl` takes lines, and a `data` file reads the
+      rows, so the ABI needs nothing new and the two devices read alike.
+      Settled with it: a row reads as one Lisp datum a line, a vector such as
+      `#(1 "ada" 100.5 ())`, which `read` takes, with `NULL` as `()` as
+      `json-read` reads JSON's null, and the column names in a file of their
+      own, as `headers` is `/dev/net`'s; and a database is named, not a path:
+      `notes` is `notes.db` in the app's own data folder, so nothing else on
+      the computer is reachable through it. Opening a `.db` under
+      `/mnt/host` may come later. In the browser there is no `/dev/sql`.
       **Records, settled before it: done 2026-12-12.** `net`'s response was a
       tagged vector, which printed as a vector and which `vector?` and
       anything walking data by type took for one; a second library inventing
@@ -351,6 +360,46 @@ plan to copy `/home` into the app's data directory.
       connection and result objects are records; its rows are not, since a
       query's columns are known only when it runs, so a row is a vector or a
       list beside a list of the columns.
+
+      The tasks below build it in this order.
+- [ ] **The design, written down** in docs/fs.md before any code, since the
+      names and the grammar become the API. To settle:
+      - The folder: `/dev/sql/clone`, and `/dev/sql/<n>/` with `ctl`, the
+        statement, its parameters, `data`, `columns` and a status, as
+        `/dev/net`'s are; reading `clone` answers `<n>`, the open `clone` is
+        the folder's `ctl`, and the folder lives while a handle is open.
+      - One folder is one SQLite connection, kept across statements, so
+        `BEGIN` and `COMMIT` work: whether `data` may be opened again for each
+        new statement, where `/dev/net`'s `body` opens once.
+      - The statement: SQL runs over lines, so it is a file written whole, as
+        `postbody` is, not a `ctl` line. Whether a file may hold more than one
+        statement.
+      - Parameters, bound and never pasted into the SQL, so a value cannot
+        change the statement: how a program writes them (Lisp data, one a
+        line, as the rows are read?), and which types they take.
+      - The values: `INTEGER` an exact integer, `REAL` a float, `TEXT` a
+        string, `NULL` `()`; what a `BLOB` reads as, since the language has no
+        bytevectors.
+      - What a statement that returns no rows answers (rows changed, the last
+        row id), and what each failure answers: a database name that is not a
+        name, SQL that does not parse, a constraint broken, a database
+        another connection has locked.
+      - Limits: how many connections, how large a database or a result, and
+        how a long query is stopped (Ctrl+C, as a waiting read is).
+- [ ] **The bridge:** `rusqlite` with its own SQLite built in, and commands to
+      open a named database in the app's data folder, run a statement with
+      its parameters, step its rows, and close; connections held in Rust by
+      number, as `http_stream`'s requests are. `cargo test`, and the
+      native.js bridge with it.
+- [ ] **The device:** `src/fs/providers/sql.js` serves `clone`, the folders
+      and their files over a transport, and a pace drives the grammar, the
+      files and their lifetime against a SQLite in memory or a fake.
+- [ ] **A Lisp library over the files,** `(require 'sql)`, made only of the
+      file operations above: a connection and a result are records; a row is
+      a vector, beside the list of the columns.
+- [ ] **Checked and told:** `tools/tauri-check.mjs` makes a table, inserts
+      with parameters, and reads the rows back from the prompt; the manual
+      shows a database; docs/fs.md and DONE.md say what was built.
 
 ## 5. Host processes
 
