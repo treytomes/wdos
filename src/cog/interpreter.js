@@ -1659,6 +1659,69 @@ function installDerivedForms(interp) {
     return list([LET(), list([list([t, args[0]])]), list([IF(), t, t, list([core('or'), ...args.slice(1)])])]);
   });
 
+  // define-record-type, as R7RS has it (docs/runtime.md, "Records"): the
+  // type, its constructor, its predicate, and each field's accessor and
+  // modifier, as definitions, so a body may hold one as it holds a define.
+  // Each field's place is worked out here; builtins.js's %record procedures
+  // check the type. The compiler expands it alike (compile.lisp,
+  // %record-definitions).
+  derived(interp, 'define-record-type', (form, parts) => {
+    const ids = (/** @type {Value} */ x) => {
+      const l = listItems(x);
+      return l !== null && l.every(isIdentifier) ? l : null;
+    };
+    if (parts.length < 4) throw badSyntax('define-record-type', form);
+    const [, type, maker, predicate, ...specs] = parts;
+    const makerParts = ids(maker);
+    const specParts = specs.map(ids);
+    if (
+      !isIdentifier(type) || makerParts === null || makerParts.length === 0 || !isIdentifier(predicate) ||
+      specParts.some((s) => s === null || s.length < 2 || s.length > 3)
+    ) {
+      throw badSyntax('define-record-type', form);
+    }
+    const name = /** @type {Sym} */ (strip(type));
+    const fields = specParts.map((s) => /** @type {Sym} */ (strip(/** @type {Value[]} */ (s)[0])));
+    const args = makerParts.slice(1).map((a) => /** @type {Sym} */ (strip(a)));
+    const refuse = (/** @type {string} */ what, /** @type {Sym} */ f) =>
+      compileError(`define-record-type: ${name.name}${what}${f.name}`);
+    fields.forEach((f, i) => {
+      if (fields.indexOf(f) !== i) throw refuse(': a field twice: ', f);
+    });
+    args.forEach((a, i) => {
+      if (!fields.includes(a)) throw refuse(' has no field ', a);
+      if (args.indexOf(a) !== i) throw refuse(': a field twice: ', a);
+    });
+    const params = args.map((a) => temp(a.name, interp));
+    const quoted = (/** @type {Value} */ d) => list([core('quote'), d]);
+    const r = temp('r', interp);
+    const v = temp('v', interp);
+    const x = temp('x', interp);
+    const out = [
+      list([core('define'), type, list([core('%make-record-type'), quoted(name), quoted(list(fields))])]),
+      list([
+        core('define'),
+        list([makerParts[0], ...params]),
+        list([core('%record'), type, ...fields.map((f) => (args.includes(f) ? params[args.indexOf(f)] : false))]),
+      ]),
+      list([core('define'), list([predicate, x]), list([core('%record-is?'), type, x])]),
+    ];
+    specParts.forEach((s, i) => {
+      const [, accessor, modifier] = /** @type {Value[]} */ (s);
+      out.push(list([core('define'), list([accessor, r]), list([core('%record-ref'), type, r, BigInt(i), quoted(strip(accessor))])]));
+      if (modifier !== undefined) {
+        out.push(
+          list([
+            core('define'),
+            list([modifier, r, v]),
+            list([core('%record-set!'), type, r, BigInt(i), v, quoted(strip(modifier))]),
+          ]),
+        );
+      }
+    });
+    return list([BEGIN(), ...out]);
+  });
+
   derived(interp, 'when', (form, parts) => {
     if (parts.length < 3) throw badSyntax('when', form);
     return list([IF(), parts[1], list([BEGIN(), ...parts.slice(2)])]);

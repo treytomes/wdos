@@ -53,6 +53,7 @@ import {
   Primitive,
   Procedure,
   Ratio,
+  Record,
   Restart,
   Sym,
   UNSPECIFIED,
@@ -61,6 +62,7 @@ import {
   gensym,
   list,
   listItems,
+  recordTypeName,
   sym,
 } from './values.js';
 
@@ -348,6 +350,7 @@ export function installBuiltins(interp) {
   installText(def, call);
   installVectors(def, call);
   installTables(def, call);
+  installRecords(def);
   installControl(interp, def, call);
   installPorts(interp, def, call);
   installHooks(interp, def);
@@ -357,6 +360,33 @@ export function installBuiltins(interp) {
  * @typedef {(name: string, min: number, max: number, fn: (args: Value[]) => Value) => Primitive} Def
  * @typedef {(fn: Value, args: Value[]) => Value} Call
  */
+
+/**
+ * What define-record-type expands to calls (docs/runtime.md, "Records"; its
+ * expansion is installDerivedForms's, in interpreter.js). The expansion works
+ * out each field's place; these check that what they are given is of the
+ * type. As the compiled runtime's (lib/compiler/runtime.lisp, "records"),
+ * with its words.
+ *
+ * @param {Def} def
+ */
+function installRecords(def) {
+  /** @param {Value} type @param {Value} x @returns {boolean} */
+  const is = (type, x) => x instanceof Record && x.type === type;
+  /** @param {Value} type @param {Value} r @param {Value} who @returns {never} */
+  const refused = (type, r, who) => {
+    throw new CogError(`${who.name}: not a record of type ${recordTypeName(type)}: ${show(r)}`);
+  };
+  def('%make-record-type', 2, 2, ([name, fields]) => new Record(null, [name, fields]));
+  def('%record', 1, Infinity, ([type, ...fields]) => new Record(type, fields));
+  def('%record-is?', 2, 2, ([type, x]) => is(type, x));
+  def('%record-ref', 4, 4, ([type, r, i, who]) => (is(type, r) ? r.fields[Number(i)] : refused(type, r, who)));
+  def('%record-set!', 5, 5, ([type, r, i, v, who]) => {
+    if (!is(type, r)) refused(type, r, who);
+    r.fields[Number(i)] = v;
+    return UNSPECIFIED;
+  });
+}
 
 /** @param {Def} def */
 function installEquality(def) {

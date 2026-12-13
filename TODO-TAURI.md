@@ -340,23 +340,17 @@ plan to copy `/home` into the app's data directory.
       `/dev/sql`. The starting proposal is the same shape as `/dev/net`, so
       the devices read alike: `clone` makes a folder, `ctl` takes the
       database and the query, and a `data` file reads the rows.
-      **And before it: whether the language gets record types.** `net`'s
-      response is a tagged vector, `#(net-response status headers body)`,
-      read through accessors, because cog-lisp has no records (DONE.md, "E1":
-      its surface is smaller than R7RS on purpose). It works, but it prints as
-      a vector, `vector?` says `#t` of it, and anything that walks data by
-      type walks into it. A library of rows would be the second structured
-      result, and if each library invents its own tagged vector they stop
-      reading alike. So settle it first:
-      - **Records:** `define-record-type` in both evaluators: a form in the
-        compiler and in the reference, a printed form such as
-        `#<net-response>`, a type of its own, and entries in
-        `lib/documentation.lisp` and its pace. It grows the dialect past
-        cog-lisp's. `net`'s response then moves onto it; its accessors keep
-        their names, so no program notices.
-      - **No records:** write down the tagged-vector convention `net` uses
-        (a symbol tag first, `<name>?` and accessors that check it) in
-        lib/README.md, and the database library follows it.
+      **Records, settled before it: done 2026-12-12.** `net`'s response was a
+      tagged vector, which printed as a vector and which `vector?` and
+      anything walking data by type took for one; a second library inventing
+      its own would read differently. The choice was records or a written
+      tagged-vector convention, and it was records: R7RS's
+      `define-record-type` in both evaluators, a type of its own
+      (docs/runtime.md, "Records"), past cog-lisp's dialect. `net`'s response
+      is one, its accessors' names unchanged. The database library's
+      connection and result objects are records; its rows are not, since a
+      query's columns are known only when it runs, so a row is a vector or a
+      list beside a list of the columns.
 
 ## 5. Host processes
 

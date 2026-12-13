@@ -191,11 +191,12 @@ differs from standard Scheme in a few ways:
 - **Common Lisp conditions and restarts.** Errors don't unwind the stack
   before handlers run, and `restart-case`, `invoke-restart`, `use-value` and
   `store-value` are built in ([Chapter 6](06-errors-and-the-break-loop.md)).
-- **Extras:** hash tables, multiple values, parameters (`make-parameter`,
-  `parameterize`), `gensym`, `define-macro`, `format` with Common Lisp
+- **Extras:** hash tables, records (`define-record-type`), multiple values,
+  parameters (`make-parameter`, `parameterize`), `gensym`, `define-macro`,
+  `format` with Common Lisp
   directives, JSON (`json-read`, `json-write`), and *setters*, so that
   `(set! (car x) 1)` and `(set! (vector-ref v 0) 1)` work.
-- **Not included:** `call/cc`, bytevectors, records and promises.
+- **Not included:** `call/cc`, bytevectors and promises.
 - **Keywords** such as `:output-file` evaluate to themselves, as in Common
   Lisp.
 - **More Common Lisp:** `(require 'cl)` adds `defun`, `setf`, `dolist`,

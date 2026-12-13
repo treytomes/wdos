@@ -65,7 +65,8 @@
          (struct (ref 2) i32 (ref 0) (mut eqref))                     ; 35 frame: procedure site locals caller
          (struct exnref)                                              ; 36 an exception a frame saved
          (func (params i32) (results eqref))                          ; 37 resume: the depth to put back
-         (func (params eqref i32) (results eqref)))))                 ; 38 rewound: a value, or an exception thrown
+         (func (params eqref i32) (results eqref))                    ; 38 rewound: a value, or an exception thrown
+         (struct (ref 0)))))                                          ; 39 record: its type, then its fields
 
 ;; The fixed globals, in index order.
 (define %g-false 0)
@@ -657,6 +658,8 @@
                              (cons b env) (cons b defined))))
                     ((or (%form-is? form 'define-syntax) (%form-is? form 'define-macro))
                      (scan (cdr pending) steps (cons (%macro-definition form) env) defined))
+                    ((%form-is? form 'define-record-type)
+                     (scan (cons (%record-definitions form) (cdr pending)) steps env defined))
                     (else (scan (cdr pending) (cons form steps) env defined))))))
         (%with-env env
           (lambda ()
@@ -1091,6 +1094,73 @@
            (clauses (map (lambda (b) (list (fresh (car b)) (cadr b))) (cadr x))))
       (%expand (list (%k 'let*-values) clauses
                      (cons (%k 'let) (cons (reverse renames) (cddr x))))))))
+
+;; define-record-type, as R7RS has it (docs/runtime.md, "Records"): the type,
+;; its constructor, its predicate, and each field's accessor and modifier, as
+;; definitions, so a body may hold one as it holds a define. Each field's place
+;; is worked out here; the runtime's %record procedures check the type, and
+;; say which procedure was given what. The reference evaluator expands it
+;; alike (src/cog/interpreter.js).
+(define (%record-definitions x)
+  (let* ((bad (lambda () (%compile-error (string-append "define-record-type: bad syntax: " (%clc-show x)))))
+         (ids? (lambda (l) (and (list? l) (let loop ((l l)) (or (null? l) (and (%identifier? (car l)) (loop (cdr l))))))))
+         (parts (if (and (list? x) (>= (length x) 4)) (cdr x) (bad)))
+         (type (car parts))
+         (maker (cadr parts))
+         (predicate (caddr parts))
+         (specs (cdddr parts)))
+    (if (not (and (%identifier? type) (pair? maker) (ids? maker) (%identifier? predicate)
+                  (let loop ((s specs))
+                    (or (null? s) (and (ids? (car s)) (<= 2 (length (car s)) 3) (loop (cdr s)))))))
+        (bad))
+    (let* ((name (%strip type))
+           (fields (map (lambda (s) (%strip (car s))) specs))
+           (args (map %strip (cdr maker)))
+           (refuse (lambda (what f)
+                     (%compile-error (string-append "define-record-type: " (symbol->string name) what
+                                                    (symbol->string f))))))
+      (let loop ((l fields))
+        (if (pair? l) (begin (if (memq (car l) (cdr l)) (refuse ": a field twice: " (car l))) (loop (cdr l)))))
+      (let loop ((l args))
+        (if (pair? l)
+            (begin (if (not (memq (car l) fields)) (refuse " has no field " (car l)))
+                   (if (memq (car l) (cdr l)) (refuse ": a field twice: " (car l)))
+                   (loop (cdr l)))))
+      (let* ((params (map (lambda (a) (gensym)) args))
+             (quoted (lambda (d) (list (%k 'quote) d)))
+             (runtime (lambda (s) (%k (%private-name s))))
+             (r (gensym))
+             (v (gensym))
+             (x (gensym)))
+        (cons (%k 'begin)
+              (append
+               (list (list (%k 'define) type (list (runtime '%make-record-type) (quoted name) (quoted fields)))
+                     (list (%k 'define) (cons (car maker) params)
+                           (cons (runtime '%record)
+                                 (cons type
+                                       (map (lambda (f)
+                                              (let find ((as args) (ps params))
+                                                (cond ((null? as) #f)
+                                                      ((eq? (car as) f) (car ps))
+                                                      (else (find (cdr as) (cdr ps))))))
+                                            fields))))
+                     (list (%k 'define) (list predicate x) (list (runtime '%record-is?) type x)))
+               (let loop ((s specs) (i 0) (out '()))
+                 (if (null? s)
+                     (reverse out)
+                     (let* ((spec (car s))
+                            (out (cons (list (%k 'define) (list (cadr spec) r)
+                                             (list (runtime '%record-ref) type r i (quoted (%strip (cadr spec)))))
+                                       out)))
+                       (loop (cdr s) (+ i 1)
+                             (if (pair? (cddr spec))
+                                 (cons (list (%k 'define) (list (caddr spec) r v)
+                                             (list (runtime '%record-set!) type r i v
+                                                   (quoted (%strip (caddr spec)))))
+                                       out)
+                                 out)))))))))))
+
+(%special 'define-record-type (lambda (x) (%expand (%record-definitions x))))
 
 (%special 'parameterize
   (lambda (x)
@@ -2064,6 +2134,12 @@
   (lambda (a fn tail?) (list (car a) (cadr a) '(struct.new 29))))
 (%struct-intrinsics 29 '((%table-equality 0) (%table-data 1)))
 
+;; A record of define-record-type's (docs/runtime.md, "Records").
+(%type-test '%record? 39)
+(%intrinsic '%make-record 1
+  (lambda (a fn tail?) (list (car a) '(ref.cast 0) '(struct.new 39))))
+(%struct-intrinsics 39 '((%record-slots 0)))
+
 (%type-test '%restart? 24)
 (%intrinsic '%make-restart 3
   (lambda (a fn tail?) (list (car a) (cadr a) (caddr a) '(i32.const 1) '(struct.new 24))))
@@ -2673,8 +2749,8 @@
 ;; defines as macros: %global-macro? answers #t for them, as Common Lisp's
 ;; macro-function does for cond, and #f for the special forms, as for if.
 (define %derived-forms
-  '(and case cond do guard let* let*-values let-values letrec letrec* or
-    parameterize quasiquote restart-case unless when))
+  '(and case cond define-record-type do guard let* let*-values let-values letrec
+    letrec* or parameterize quasiquote restart-case unless when))
 
 (define (%session-macro? name)
   ;; Whether name is a macro of the live session, or a derived form.
@@ -2705,16 +2781,28 @@
   %core-macros)
 
 (define (%session-macroexpand-1 form)
-  ;; (expansion) when form is a use of a macro, or #f.
+  ;; (expansion) when form is a use of a macro, or #f. define-record-type is
+  ;; no macro of core.lisp's, so it expands as the compiler expands it, with
+  ;; the runtime's names as a program spells them.
   (let ((saved %env))
     (dynamic-wind
      (lambda () (set! %env '()))
      (lambda ()
-       (let ((macro (and (pair? form) (symbol? (car form))
-                         (or (%lookup-global (car form) %live-macros)
-                             (%lookup-global (car form) (%core-macros!))))))
-         (and macro (list (%strip (%expand-macro macro form))))))
+       (if (and (pair? form) (eq? (car form) 'define-record-type))
+           (guard (e ((and (pair? e) (eq? (car e) %compile-error-tag)) (error (cdr e))))
+             (list (%public-names (%strip (%record-definitions form)))))
+           (let ((macro (and (pair? form) (symbol? (car form))
+                             (or (%lookup-global (car form) %live-macros)
+                                 (%lookup-global (car form) (%core-macros!))))))
+             (and macro (list (%strip (%expand-macro macro form)))))))
      (lambda () (set! %env saved)))))
+
+(define (%public-names x)
+  ;; x, with each of the runtime's private names spelled as a program does.
+  (cond ((and (symbol? x) (%private? x))
+         (string->symbol (substring (symbol->string x) 9 (string-length (symbol->string x)))))
+        ((pair? x) (cons (%public-names (car x)) (%public-names (cdr x))))
+        (else x)))
 
 (define (%session-syntax name)
   ;; What name means to this compiler as a form's head, for documentation:

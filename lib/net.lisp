@@ -19,7 +19,7 @@
 ;;;   (read-line (net-response-body r)) ; the first line, as soon as it comes
 ;;;   (close-port (net-response-body r))
 ;;;
-;;; A response is a vector, #(net-response status headers body). Its body is
+;;; A response is a record, which prints as #<net-response>. Its body is
 ;;; an input port that reads the answer as it arrives; closing it ends the
 ;;; connection, and stops the request when the answer has not finished. Any
 ;;; status is a response, a 404 included, because the body of an error often
@@ -132,34 +132,44 @@ that port when done. Any status is a response. The head may take as long as
              (call-with-output-file (string-append folder "postbody")
                (lambda (out) (write-string body out))))
          (let ((port (%net-open-body folder url)))
-           (vector 'net-response (%net-status folder) (%net-headers folder) port)))
+           (%make-net-response (%net-status folder) (%net-headers folder) port)))
        (lambda () (close-port ctl))))))
+
+;; The record's own procedures are private, and the public ones below call
+;; them, because a procedure define-record-type makes has no documentation
+;; string, and these have one each.
+(define-record-type <net-response>
+  (%make-net-response status headers body)
+  %net-response?
+  (status %net-response-status)
+  (headers %net-response-headers)
+  (body %net-response-body))
 
 (define (net-response? x)
   "(net-response? x)
 #t if x is a response net-request answered."
-  (and (vector? x) (= (vector-length x) 4) (eq? (vector-ref x 0) 'net-response)))
+  (%net-response? x))
 
 (define (%net-response who r)
-  (if (not (net-response? r)) (error (string-append who ": not a response") r))
+  (if (not (%net-response? r)) (error (string-append who ": not a response") r))
   r)
 
 (define (net-response-status r)
   "(net-response-status response)
 The response's status code, a number such as 200 or 404."
-  (vector-ref (%net-response "net-response-status" r) 1))
+  (%net-response-status (%net-response "net-response-status" r)))
 
 (define (net-response-headers r)
   "(net-response-headers response)
 The response's headers, a list of (name . value) in the order they came,
 names in lower case; a header that came twice is there twice."
-  (vector-ref (%net-response "net-response-headers" r) 2))
+  (%net-response-headers (%net-response "net-response-headers" r)))
 
 (define (net-response-body r)
   "(net-response-body response)
 An input port that reads the response's body as it arrives. Closing it ends
 the connection."
-  (vector-ref (%net-response "net-response-body" r) 3))
+  (%net-response-body (%net-response "net-response-body" r)))
 
 (define (net-header r name)
   "(net-header response name)

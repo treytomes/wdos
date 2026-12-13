@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 333, in 20 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 334, in 20 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -37,7 +37,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 ## Sections
 
 - [Special forms](#special-forms) — `begin`, `define`, `define-macro`, `define-syntax`, `if`, `lambda`, `let`, `let-syntax`, `letrec-syntax`, `quasiquote`, `quote`, `set!`, `syntax-error`, `syntax-rules`
-- [Derived forms](#derived-forms) — `and`, `case`, `cond`, `do`, `guard`, `let*`, `let*-values`, `let-values`, `letrec`, `letrec*`, `library`, `or`, `parameterize`, `restart-case`, `unless`, `when`
+- [Derived forms](#derived-forms) — `and`, `case`, `cond`, `define-record-type`, `do`, `guard`, `let*`, `let*-values`, `let-values`, `letrec`, `letrec*`, `library`, `or`, `parameterize`, `restart-case`, `unless`, `when`
 - [Equality and types](#equality-and-types) — `boolean=?`, `boolean?`, `char?`, `eq?`, `equal?`, `eqv?`, `integer?`, `not`, `number?`, `procedure?`, `string?`, `symbol?`
 - [Numbers](#numbers) — `*`, `+`, `-`, `/`, `<`, `<=`, `=`, `>`, `>=`, `abs`, `acos`, `asin`, `atan`, `ceiling`, `complex?`, `cos`, `denominator`, `even?`, `exact`, `exact->inexact`, `exact-integer-sqrt`, `exact-integer?`, `exact-rational?`, `exact?`, `exp`, `expt`, `finite?`, `floor`, `floor-quotient`, `floor-remainder`, `floor/`, `gcd`, `inexact`, `inexact->exact`, `inexact?`, `infinite?`, `lcm`, `log`, `magnitude`, `max`, `min`, `modulo`, `nan?`, `negative?`, `numerator`, `odd?`, `positive?`, `quotient`, `rational?`, `rationalize`, `real?`, `remainder`, `round`, `sin`, `sqrt`, `square`, `tan`, `truncate`, `truncate-quotient`, `truncate-remainder`, `truncate/`, `zero?`
 - [Lists](#lists) — `alist-delete`, `any`, `append`, `append-map`, `assoc`, `assq`, `assv`, `caaaar`, `caaadr`, `caaar`, `caadar`, `caaddr`, `caadr`, `caar`, `cadaar`, `cadadr`, `cadar`, `caddar`, `cadddr`, `caddr`, `cadr`, `car`, `cdaaar`, `cdaadr`, `cdaar`, `cdadar`, `cdaddr`, `cdadr`, `cdar`, `cddaar`, `cddadr`, `cddar`, `cdddar`, `cddddr`, `cdddr`, `cddr`, `cdr`, `cons`, `delete`, `delete-duplicates`, `every`, `filter`, `filter-map`, `find`, `fold`, `for-each`, `iota`, `length`, `list`, `list-ref`, `list-tail`, `list?`, `map`, `member`, `memq`, `memv`, `null?`, `pair?`, `reduce`, `remove`, `reverse`, `set-car!`, `set-cdr!`, `sort`
@@ -129,6 +129,10 @@ The body of the first clause with a datum eqv? to key; a clause may use =\> proc
 **`cond`** · *macro*  
 `(cond (test e ...) ... (test => proc) ... (else e ...))`  
 The body of the first clause whose test is true; with =\>, proc called with the test value; else matches anything.
+
+**`define-record-type`** · *macro*  
+`(define-record-type type (constructor field ...) predicate (field accessor [modifier]) ...)`  
+Defines a record type, as R7RS's: type itself; constructor, which makes a record from the fields it names, the others \#f; predicate, true only of the type's records; and for each field an accessor and, when one is named, a modifier, which sets it. A record is a type of its own, not a vector, and prints as \#\<type\>, without the angle brackets of a name such as \<point\>. equal? compares two records as eqv? does. A body may hold one, as it holds a define.
 
 **`do`** · *macro*  
 `(do ((var init step) ...) (test result ...) body ...)`  

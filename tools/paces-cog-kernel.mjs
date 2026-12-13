@@ -774,6 +774,42 @@ await check('in a worker, save writes the session and restore puts it back in a 
   }
 });
 
+// Records come back as records of the type they were (docs/runtime.md,
+// "Records"): the type is saved with them, as one object, so the restored
+// predicate knows a saved record and a new one alike, and a record that
+// holds itself holds itself again.
+await check('in a worker, records and their types come back from an image', async () => {
+  const root = store();
+  const p = workerPrompt({ home: new OpfsProvider({ root }) });
+  try {
+    await p.settle();
+    await p.type('(define-record-type <node> (make-node v next) node? (v node-v) (next node-next set-node-next!))');
+    await p.type('(define n (make-node 1 #f)) (set-node-next! n n) (define saved-type <node>)');
+    await p.type('(save "/home/r.img")');
+    assert.match(p.rows().at(-2) ?? '', /^saved \/home\/r\.img: \d+ bytes$/u);
+  } finally {
+    p.close();
+  }
+  const fresh = store();
+  addFile(fresh, 'r.img').data = /** @type {any} */ (root.entries.get('r.img')).data.slice();
+  const q = workerPrompt({ home: new OpfsProvider({ root: fresh }) });
+  try {
+    await q.settle();
+    await q.type('(restore "/home/r.img")');
+    await q.type('(list n (node? n) (node-v n) (eq? (node-next n) n) (eq? saved-type <node>))');
+    await q.type('(node? (make-node 2 #f))');
+    assert.deepEqual(q.rows().slice(-5), [
+      '> (list n (node? n) (node-v n) (eq? (node-next n) n) (eq? saved-type <node>))',
+      '(#<node> #t 1 #t #t)',
+      '> (node? (make-node 2 #f))',
+      '#t',
+      '>',
+    ]);
+  } finally {
+    q.close();
+  }
+});
+
 // An image cut short, padded, or not an image at all is refused, as images
 // always were, and the session it was to replace goes on as it was: every
 // value is read before the session starts over.

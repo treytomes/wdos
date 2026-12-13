@@ -756,10 +756,10 @@ await check('net-request writes ctl and postbody, opens body, and answers status
   assert.ok(closed.includes('clone'), 'ctl is closed once body holds the connection');
   assert.ok(!closed.includes('body'), 'and body stays open for the program');
   session.type(
-    '(write (list (net-response? r) (net-response-status r) (net-response-headers r) (net-header r "Content-Type") (net-header r "x-none") (read-line (net-response-body r))))',
+    '(write (list (net-response? r) (net-response-status r) (net-response-headers r) (net-header r "Content-Type") (net-header r "x-none") (read-line (net-response-body r)) r (vector? r)))',
   );
   assert.ok(
-    session.output().slice(before).includes('(#t 201 (("content-type" . "text/plain") ("x-a" . "1")) "text/plain" #f "answer")'),
+    session.output().slice(before).includes('(#t 201 (("content-type" . "text/plain") ("x-a" . "1")) "text/plain" #f "answer" #<net-response> #f)'),
     `the response: ${session.output().slice(before)}`,
   );
   session.type('(close-port (net-response-body r))');

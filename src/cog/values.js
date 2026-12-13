@@ -10,7 +10,7 @@
  *
  * A Lisp value is one of: `boolean`, `bigint`, `number`, {@link Ratio},
  * {@link Pair}, {@link NIL}, {@link Sym}, {@link Char}, {@link MString}, an
- * `Array` (a vector), {@link HashTable}, a {@link Procedure},
+ * `Array` (a vector), {@link HashTable}, {@link Record}, a {@link Procedure},
  * {@link Values}, {@link Condition}, {@link Restart}, a port, {@link Macro},
  * {@link Alias}, {@link EOF} or {@link UNSPECIFIED}.
  */
@@ -231,6 +231,34 @@ export class HashTable {
     /** @type {Map<Value, {key: Value, value: Value}>} */
     this.map = new Map();
   }
+}
+
+/**
+ * A record of a type `define-record-type` made (docs/runtime.md, "Records").
+ * A record type is a record too, whose type is null and whose fields are its
+ * name and its fields' names, as the compiled runtime holds one.
+ */
+export class Record {
+  /**
+   * @param {Record | null} type its type, or null for a record type
+   * @param {Value[]} fields its fields, in the order the type names them
+   */
+  constructor(type, fields) {
+    this.type = type;
+    this.fields = fields;
+  }
+}
+
+/**
+ * A record type's name, without the angle brackets R7RS's examples give one:
+ * `<point>` is `point`.
+ *
+ * @param {Record} type the record type
+ * @returns {string} its name
+ */
+export function recordTypeName(type) {
+  const name = /** @type {Sym} */ (type.fields[0]).name;
+  return name.length > 2 && name.startsWith('<') && name.endsWith('>') ? name.slice(1, -1) : name;
 }
 
 /** A macro: something that turns a form into another before it is analysed. */

@@ -1026,6 +1026,11 @@
 
 (categories "Directories" "Compiled code" "Images")
 
+;; Derived forms
+(define-record-type "Derived forms" macro
+  "(define-record-type type (constructor field ...) predicate (field accessor [modifier]) ...)"
+  "Defines a record type, as R7RS's: type itself; constructor, which makes a record from the fields it names, the others #f; predicate, true only of the type's records; and for each field an accessor and, when one is named, a modifier, which sets it. A record is a type of its own, not a vector, and prints as #<type>, without the angle brackets of a name such as <point>. equal? compares two records as eqv? does. A body may hold one, as it holds a define.")
+
 ;; Equality and types
 (boolean=? "Equality and types" procedure
   "(boolean=? boolean1 boolean2 boolean3 ...)"

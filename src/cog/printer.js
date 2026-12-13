@@ -22,10 +22,12 @@ import {
   OutputPort,
   Pair,
   Procedure,
+  Record,
   Restart,
   Sym,
   UNSPECIFIED,
   Values,
+  recordTypeName,
 } from './values.js';
 
 /** @typedef {import('./values.js').Value} Value */
@@ -193,6 +195,9 @@ function atomText(value, written) {
   if (value instanceof Alias) return written ? writeSymbol(value.base) : value.base.name;
   if (value instanceof Procedure) return value.name === null ? '#<procedure>' : `#<procedure ${value.name}>`;
   if (value instanceof HashTable) return `#<hash-table ${value.map.size}>`;
+  if (value instanceof Record) {
+    return value.type === null ? `#<record-type ${recordTypeName(value)}>` : `#<${recordTypeName(value.type)}>`;
+  }
   if (value instanceof Condition) return `#<condition ${value.message}>`;
   if (value instanceof Restart) return `#<restart ${value.name.name}>`;
   if (value instanceof Macro) return `#<macro ${value.name}>`;

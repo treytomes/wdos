@@ -2268,6 +2268,11 @@
         ((%eq? x (%eof)) (%put-string "#<eof>"))
         ((%table? x)
          (%put-string "#<hash-table ") (%put-string (number->string (%vector-ref (%table-data x) 0))) (%put-code 62))
+        ((%record? x)
+         (let ((type (%vector-ref (%record-slots x) 0)))
+           (if type
+               (begin (%put-string "#<") (%put-string (%record-type-name type)) (%put-code 62))
+               (begin (%put-string "#<record-type ") (%put-string (%record-type-name x)) (%put-code 62)))))
         ((%values? x)
          ;; Multiple values print as each, apart.
          (let loop ((items (vector->list (%values-items x))) (first? #t))
@@ -2789,6 +2794,43 @@
     (let* ((s (%string "string->number" s)) (parsed (%parse-number s r)))
       (cond ((if (not parsed) #t (%string? parsed)) #f)
             (else parsed)))))
+
+;;; ----------------------------------------------------------------- records
+;;;
+;;; define-record-type's records (docs/runtime.md, "Records"): a type of
+;;; their own, 39, holding one vector, whose slot 0 is the record's type and
+;;; the rest its fields in order. A record type is a record too, with #f in
+;;; slot 0, then its name and its fields' names. The compiler works out each
+;;; field's place (compile.lisp, %record-definitions); these check that what
+;;; they are given is of the type. As the reference evaluator's
+;;; (src/cog/builtins.js, installRecords), with its words.
+
+(define (%make-record-type name fields) (%make-record (vector #f name fields)))
+
+(define (%record type . fields) (%make-record (list->vector (%cons type fields))))
+
+(define (%record-is? type x) (if (%record? x) (%eq? (%vector-ref (%record-slots x) 0) type) #f))
+
+(define (%record-ref type r i who)
+  (if (%record-is? type r)
+      (%vector-ref (%record-slots r) (%fx+ i 1))
+      (%record-refused type r who)))
+
+(define (%record-set! type r i v who)
+  (if (%record-is? type r)
+      (%vector-set! (%record-slots r) (%fx+ i 1) v)
+      (%record-refused type r who)))
+
+(define (%record-refused type r who)
+  (%type-error (%symbol->string who) (string-append "not a record of type " (%record-type-name type)) r))
+
+(define (%record-type-name type)
+  ;; Its name, without the angle brackets R7RS's examples give one: <point>
+  ;; is point.
+  (let* ((s (%symbol->string (%vector-ref (%record-slots type) 1))) (n (%string-length s)))
+    (if (if (%fx< 2 n) (if (char=? (string-ref s 0) #\<) (char=? (string-ref s (%fx- n 1)) #\>) #f) #f)
+        (substring s 1 (%fx- n 1))
+        s)))
 
 ;;; ------------------------------------------------------------- hash tables
 ;;;
@@ -4173,6 +4215,7 @@
 (define %img-condition 23)
 (define %img-port 24)
 (define %img-cell 25)
+(define %img-record 26)
 
 (define (%private-cell-name? name)
   ;; Whether a cell's name is one of the runtime's or the compiler's own.
@@ -4187,9 +4230,10 @@
                   (if (%box? x) #t
                       (if (%table? x) #t
                           (if (%values? x) #t
+                              (if (%record? x) #t
                               (if (%condition? x) #t
                                   (if (%port? x) #t
-                                      (if (%symbol? x) (%gensym? x) #f)))))))))))
+                                      (if (%symbol? x) (%gensym? x) #f))))))))))))
 
 (define (%gensym? s)
   ;; Whether the symbol s is not the one its name is interned as.
@@ -4291,6 +4335,11 @@
          (let* ((items (%values-items x)) (n (%vector-length items)))
            (%image-uint %img-values) (%image-uint n)
            (let loop ((i 0)) (if (%fx< i n) (begin (%image-value (%vector-ref items i)) (loop (%fx+ i 1)))))))
+        ((%record? x)
+         ;; Made before its type and fields, which may hold it.
+         (let* ((slots (%record-slots x)) (n (%vector-length slots)))
+           (%image-uint %img-record) (%image-uint n)
+           (let loop ((i 0)) (if (%fx< i n) (begin (%image-value (%vector-ref slots i)) (loop (%fx+ i 1)))))))
         ((%condition? x)
          (%image-made-after x
            (lambda ()
@@ -4425,6 +4474,11 @@
                   (v (%image-number! (%make-values items))))
              (%image-fill! items n)
              v))
+          ((%eq? kind %img-record)
+           (let* ((n (%image-read-uint)) (slots (%make-vector n #f))
+                  (r (%image-number! (%make-record slots))))
+             (%image-fill! slots n)
+             r))
           ((%eq? kind %img-condition)
            (let* ((at (%image-reserve!)) (kind (%image-read-value)) (message (%image-read-value))
                   (irritants (%image-read-value)))

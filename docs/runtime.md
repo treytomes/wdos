@@ -73,6 +73,7 @@ below.
 | Box | struct: one mutable `eqref`, for a variable that is both captured and assigned |
 | Global cell | struct: value, symbol. The value is the unbound object until defined |
 | Multiple values | struct holding a vector, used only when the count is not one |
+| Record | struct holding a vector: the record's type, then its fields (see "Records") |
 | Condition, restart, parameter, port | a struct type each |
 
 `eq?` on two exact integers compares their values, so the 31-bit fixnum boundary
@@ -97,6 +98,50 @@ That makes the group part of the ABI between the runtime and every module and
 image built against it. The compiler emits it from one definition, a module
 records a hash of it, and adding a type means recompiling everything that
 carries the old group. An image whose hash differs is refused (see "Images").
+
+### Records
+
+`define-record-type` is R7RS's, in both evaluators. wdos added it to cog-lisp's
+dialect, which has none, so that a library's structured result is a type of its
+own rather than a tagged vector each library spells its own way. `net`'s
+response is one.
+
+```lisp
+(define-record-type <point> (make-point x y) point?
+  (x point-x set-point-x!)
+  (y point-y))
+```
+
+- **A type of its own.** A record is type 39 of the group: a struct holding one
+  vector, whose slot 0 is the record's type and the rest its fields in order.
+  `vector?` is `#f` of it, and it prints as `#<point>`: the type's name, without
+  the angle brackets R7RS's examples put around it. A record type is a record
+  too, with `#f` in slot 0, then its name and its fields' names, and prints as
+  `#<record-type point>`. The reference evaluator holds both as a `Record`
+  (`src/cog/values.js`).
+- **Definitions.** The form expands to plain definitions: the type, then a
+  constructor, a predicate, and for each field an accessor and the modifier
+  when one is named. So a body may hold one as it holds a `define`, which is
+  why the compiler's `%body` expands it in place, as the reference evaluator's
+  body does any macro. A field the constructor does not name starts as `#f`.
+- **Places worked out once.** The expansion has each field's place in it: an
+  accessor is `(%record-ref type r 1 'point-y)`. The runtime's `%record`
+  procedures check only that the record is of the type, and when it is not they
+  say which procedure was given what: `point-x: not a record of type point: 5`.
+  The compiler (`%record-definitions`) and the reference evaluator
+  (`installDerivedForms`) expand it alike, and refuse the same forms in the
+  same words: a field named twice, a constructor naming a field there is not.
+- **Identity.** Each definition makes a new type, so defining `<point>` again
+  makes records the old predicate refuses. `equal?` compares two records as
+  `eqv?` does, without looking inside, so a record holding a port or a cycle
+  costs nothing to compare; an `equal?` table keys a record by identity.
+- **Images.** A record is numbered like a vector and made before what it holds,
+  so one may hold itself. Its type is saved with it, as one object, so the
+  restored predicate knows a saved record and a new one alike.
+- **Not in it.** No `record?`, and no procedural interface to types: R7RS-small
+  has neither. A procedure the form makes has no documentation string, so a
+  library that documents its procedures keeps the record's own private and
+  documents public ones that call them, as `net` does.
 
 ## Procedures and calls
 
@@ -908,7 +953,7 @@ in a list the runtime keeps beside them.
 
 Values are written as a graph, so shared structure and cycles come back as
 they were. Every object that may be shared (a pair, string, vector, gensym,
-procedure, box, hash table, multiple values, condition or port) is numbered
+procedure, box, hash table, multiple values, record, condition or port) is numbered
 the first time it is written, and written again as that number. WebAssembly
 gives no address to number by, so the host does it: the `identity` import
 (`src/wasm/identity.js`) keeps a `Map` from each object to the order it was
@@ -919,8 +964,8 @@ function indices start at the same place.
 - A run of pairs, each the last one's cdr, is written as one list: the reader
   makes them all, then their cars, so a list a million long is no deeper
   than one.
-- A vector, a box, a hash table, multiple values and a closure's environment
-  are made before what they hold, so what they hold may hold them.
+- A vector, a box, a hash table, multiple values, a record and a closure's
+  environment are made before what they hold, so what they hold may hold them.
 - A condition and a port are made after what they hold. One that holds itself
   cannot be saved, and `save` says so.
 - Fixnums, characters, floats (their eight bytes), bignums and ratios (their

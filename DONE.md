@@ -3025,6 +3025,18 @@ port and the library, and `tools/tauri-check.mjs` sends a POST, a PUT and a
 streamed POST to a server of its own, from the page and from the prompt, and
 stops with Ctrl+C a request whose server never answers.
 
+Records, 2026-12-12: R7RS's `define-record-type`, in both evaluators, added to
+cog-lisp's dialect so that a library's structured result is a type of its own,
+not a tagged vector each library spells its own way (docs/runtime.md,
+"Records"). A record is type 39 of the runtime's group, prints as `#<point>`,
+is no vector, compares by identity, and comes back from an image as a record
+of its type, holding itself if it did. The form expands to definitions, so a
+body may hold one, and both evaluators refuse a bad one in the same words.
+`net`'s response is now one. The type group changed, so the compiler was
+rebuilt from the reference evaluator. `tests/compiler/programs/records.lisp`
+and `tests/compiler/eval/records.lisp` hold the two evaluators to each other,
+and a kernel pace saves and restores a record.
+
 TODO-TAURI.md holds what is open for both shells: checking the window against
 today's runtime, a build workflow, hardening, and the native features still to
 come.
