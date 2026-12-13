@@ -2987,6 +2987,14 @@ picked folder at `/mnt/<name>` ("The Lisp port begins", above), retired with `sr
 control above the image buttons shows what `/home` is and changes it.
 `tools/paces-disk.mjs`, `cargo test` and `tools/tauri-check.mjs` hold it.
 
+The desktop app opens files, 2026-12-12: `wdos game.lisp` loads the script,
+`wdos day1.wdimg` restores the image, and the installers associate both
+extensions with the app. A second launch hands its file to the window already
+running, through `tauri-plugin-single-instance`. Rust keeps the paths and
+points `/home` at the opened file's folder, so a script finds its neighbours,
+and the page types the `(load ...)` or `(restore ...)` at an empty prompt.
+Images took the extension `.wdimg` for it, since `.img` is Windows's disk image.
+
 TODO-TAURI.md holds what is open for both shells: checking the window against
 today's runtime, a build workflow, hardening, and the native features still to
 come.

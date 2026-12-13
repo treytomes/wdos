@@ -63,6 +63,7 @@ export const HOME = '/home';
  * @property {() => Promise<{ provider: Provider, name: string } | { waiting: string } | null>} recall the folder remembered from last time, at boot
  * @property {() => Promise<Chosen>} reconnect ask again for the remembered folder's permission, inside a click
  * @property {() => Promise<void>} forget stop remembering a folder
+ * @property {(name: string) => { provider: Provider, name: string }} [adopt] the folder the shell already pointed `/home` at, by its name: the desktop's, when a person opens a file with wdos
  */
 
 /**
@@ -167,6 +168,11 @@ export function createHomeDisk({ vfs, storeLine, backend, say = () => {}, note =
       if (state.kind !== 'reconnect') return state;
       return settle(await backend.reconnect());
     },
+    async adopt(name) {
+      if (typeof backend.adopt !== 'function') throw new Error('this shell does not open files');
+      await mount(backend.adopt(name));
+      return state;
+    },
     async useStore() {
       if (state.kind === 'folder') vfs.remount(HOME, store);
       await backend.forget();
@@ -185,6 +191,7 @@ export function createHomeDisk({ vfs, storeLine, backend, say = () => {}, note =
  * @property {() => Promise<HomeState>} choose ask for a folder and mount it
  * @property {() => Promise<HomeState>} reconnect mount the remembered folder once its permission is given again
  * @property {() => Promise<HomeState>} useStore show the app's store again, and forget the folder
+ * @property {(name: string) => Promise<HomeState>} adopt mount the folder the shell already chose, and say so
  */
 
 /* ----------------------------------------------------------------- browser */
@@ -386,5 +393,6 @@ export function desktopFolders({ choose, current, release, bridge }) {
     async forget() {
       await release();
     },
+    adopt: (name) => disk({ name }),
   };
 }

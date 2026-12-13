@@ -515,6 +515,32 @@ await check('the desktop mounts the folder Rust chose, and a closed dialog is a 
   assert.ok(recalled !== null && 'provider' in recalled && recalled.name === 'Old', 'Rust remembers between runs');
 });
 
+await check('a file opened with the desktop app mounts its folder, and the slot says so', async () => {
+  const { vfs, disk, said } = slotOver({});
+  await assert.rejects(disk.adopt('anything'), /does not open files/u, 'a shell with no files to open says so');
+
+  const { vfs: tree } = treeWithHome('on the store');
+  const heard = /** @type {string[]} */ ([]);
+  const desktop = createHomeDisk({
+    vfs: tree,
+    storeLine: 'home: the webview, persisted\n',
+    backend: desktopFolders({
+      choose: async () => null,
+      current: async () => null,
+      release: async () => {},
+      bridge: /** @type {any} */ ({}),
+    }),
+    say: (line) => {
+      heard.push(line);
+    },
+  });
+  assert.deepEqual(await desktop.adopt('games'), { kind: 'folder', name: 'games' });
+  assert.deepEqual(heard, ['home: the folder games']);
+  assert.notEqual(tree.resolve('/home')?.mount.provider, undefined);
+  assert.equal(readAll(vfs, '/home/note.txt'), 'on the store', 'the other slot is untouched');
+  assert.deepEqual(said, []);
+});
+
 /* ------------------------------------------------------------------ report */
 
 const failed = results.filter((result) => result.status === 'fail');

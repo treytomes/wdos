@@ -48,6 +48,20 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["lisp"],
+        "name": "Lisp source",
+        "description": "A Lisp program wdos loads",
+        "mimeType": "text/x-lisp"
+      },
+      {
+        "ext": ["wdimg"],
+        "name": "wdos image",
+        "description": "A wdos session, saved with (save ...)",
+        "mimeType": "application/x-wdos-image"
+      }
     ]
   }
 }

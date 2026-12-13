@@ -148,6 +148,9 @@ await check('page / host+O chooses the folder /home shows, and says so through t
     'the host key listens before the console, so no program sees its chords',
   );
   assert.doesNotMatch(script, /picker\.js|isPickKey/, "Ctrl+O is retired: the chord is the programs' again");
+  assert.match(script, /native\.onOpened\(openFiles\)/, 'a second launch hands its files to the window');
+  assert.match(script, /await native\.openNext\(\)/, 'and the page takes each opened file from Rust');
+  assert.match(script, /disk\.adopt\(next\.folder\.name\)/, 'whose folder /home then shows');
   const page = await read('public/index.html');
   for (const id of ['disk-state', 'disk-choose', 'disk-reconnect', 'disk-store', 'host-key']) {
     assert.match(page, new RegExp(`id="${id}"`, 'u'), `the page has #${id}`);

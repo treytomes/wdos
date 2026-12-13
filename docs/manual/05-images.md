@@ -21,7 +21,7 @@ Smalltalk and Common Lisp systems work this way too. A source file holds the
 *instructions* for building something. An image holds the *thing itself*,
 already built. You need both:
 
-| | Source file (`.lisp`) | Image (`.img`) |
+| | Source file (`.lisp`) | Image (`.wdimg`) |
 | --- | --- | --- |
 | Holds | the text of your definitions | the live session: code, data, state, written files |
 | Readable and editable | yes | no |
@@ -34,20 +34,21 @@ computation that is still in progress.
 ## Saving
 
 ```lisp
-> (save "/home/day1.img")
-saved /home/day1.img: 85980 bytes
+> (save "/home/day1.wdimg")
+saved /home/day1.wdimg: 85980 bytes
 ```
 
 Save to `/home` (or a mounted folder) so the image survives a reload. The
 extension doesn't matter to wdos, but the page's image list only shows files in
-`/home` whose names end in `.img`.
+`/home` whose names end in `.wdimg` (or `.img`, which images were called
+before).
 
 ## Restoring
 
 ```lisp
-> (restore "/home/day1.img")
+> (restore "/home/day1.wdimg")
 session started over
-restored /home/day1.img: 85980 bytes
+restored /home/day1.wdimg: 85980 bytes
 ```
 
 Restoring **replaces** the current session; it doesn't merge with it. In
@@ -58,7 +59,7 @@ order, `restore`:
    exactly as it was**:
 
    ```lisp
-   > (restore "/home/fake.img")
+   > (restore "/home/fake.wdimg")
    error: restore: not an image of this session's Lisp: it does not start as one
    ```
 
@@ -71,16 +72,16 @@ Anything you defined after the save is gone once the restore finishes:
 
 ```lisp
 > (define later 1)
-> (restore "/home/day1.img")
+> (restore "/home/day1.wdimg")
 session started over
-restored /home/day1.img: 85980 bytes
+restored /home/day1.wdimg: 85980 bytes
 > later
 error: unbound variable: later
 ```
 
 You can restore in a new session, after a reload, in another browser, or on
 another computer. The only requirement is the same version of wdos. To restore
-on another computer, copy the `.img` file there — the one you downloaded with
+on another computer, copy the `.wdimg` file there — the one you downloaded with
 **save image** — then use **from a file** on the page
 ([the buttons on the page](#the-buttons-on-the-page)).
 
@@ -90,9 +91,9 @@ The controls at the bottom left of the page do the same work with the mouse:
 
 | Control | What it does |
 | --- | --- |
-| **save image** | Types `(save "/home/session.img")` at the prompt, then downloads the image to your computer as `session.img` |
-| **restore image:** list | Lists the `.img` files in `/home`. Choosing one types `(restore "/home/…")` |
-| **from a file** | Lets you choose an image on your computer. It is copied to `/tmp/restore.img` and restored from there |
+| **save image** | Types `(save "/home/session.wdimg")` at the prompt, then downloads the image to your computer as `session.wdimg` |
+| **restore image:** list | Lists the `.wdimg` files in `/home`. Choosing one types `(restore "/home/…")` |
+| **from a file** | Lets you choose an image on your computer. It is copied to `/tmp/restore.wdimg` and restored from there |
 
 The buttons type real Lisp at the prompt, so you see exactly what ran and what
 it answered. They only work at an empty `>` prompt. If a line is half typed or
@@ -106,6 +107,11 @@ The download from **save image** is your copy outside the browser. Keep it if
 you might clear the browser's site data, or if you want to move a session to
 another computer.
 
+In the desktop app, opening a `.wdimg` file from your computer, or starting
+the app with one (`wdos day1.wdimg`), restores it: `/home` shows the file's
+folder, and wdos types `(restore "/home/day1.wdimg")` for you
+([Chapter 1](01-getting-started.md#as-a-desktop-app)).
+
 ## Files that travel with an image
 
 The image carries what your session did to files, so a restored session finds
@@ -113,12 +119,12 @@ the files it expects:
 
 ```lisp
 > (call-with-output-file "/home/todo.txt" (lambda (out) (write-string "buy milk" out)))
-> (save "/home/day1.img")
-saved /home/day1.img: 85980 bytes
+> (save "/home/day1.wdimg")
+saved /home/day1.wdimg: 85980 bytes
 > (delete-file "/home/todo.txt")
-> (restore "/home/day1.img")
+> (restore "/home/day1.wdimg")
 session started over
-restored /home/day1.img: 85980 bytes
+restored /home/day1.wdimg: 85980 bytes
 > (cat "/home/todo.txt")
 buy milk
 ```
@@ -129,7 +135,7 @@ Limits:
   image saved before it.
 - About 1 MiB of files fits in an image. If your session wrote more, `save`
   tells you how many files were left out:
-  `saved /home/big.img: 972953 bytes (1 file not carried)`. When you restore
+  `saved /home/big.wdimg: 972953 bytes (1 file not carried)`. When you restore
   that image, wdos reminds you: `image was saved without 1 file`.
 - Only files the session *wrote* are carried. A file you only read is not.
 
@@ -144,7 +150,7 @@ condition or port that contains itself. If a variable holds one of these,
 
 - **Keep your source files.** An image can't be edited, and it won't restore
   after a wdos update. Your `.lisp` files can always rebuild the session.
-- **Save under different names** (`day1.img`, `day2.img`) when you want to be
+- **Save under different names** (`day1.wdimg`, `day2.wdimg`) when you want to be
   able to go back to an earlier state.
 - **Download a copy** from time to time with the **save image** button. Files
   in `/home` live in the browser, and clearing the site's data deletes them.

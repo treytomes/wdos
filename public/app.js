@@ -342,10 +342,10 @@ async function main() {
   });
 
   // The control beside the console: one button writes the session to a file the
-  // person keeps and to `/home/session.img`, where the browser's store keeps it; a
+  // person keeps and to `/home/session.wdimg`, where the browser's store keeps it; a
   // list offers the images `/home` already holds; and the last button takes a file
   // from the disk. None of them takes a path to type. They type for the person,
-  // at an empty prompt, what the person would type: `(save "/home/session.img")`
+  // at an empty prompt, what the person would type: `(save "/home/session.wdimg")`
   // or `(restore "…")`, so the console shows the Lisp that ran and says what
   // happened in the REPL's own words.
   const saveButton = document.getElementById('session-save');
@@ -404,7 +404,7 @@ async function main() {
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'session.img';
+    link.download = 'session.wdimg';
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -417,14 +417,21 @@ async function main() {
    * @returns {Promise<void>} resolves once the line is written
    */
   const sayFailure = async (what, error) => {
-    const reason = error instanceof Error ? error.message : String(error);
+    // The desktop's commands reject with `{ kind, message }`, not an Error.
+    const reason =
+      error instanceof Error
+        ? error.message
+        : typeof error === 'object' && error !== null && 'message' in error
+          ? String(error.message)
+          : String(error);
     await say(`error: cannot ${what}: ${reason}`);
   };
 
   /**
    * The images `/home` holds.
    *
-   * @returns {Promise<string[]>} one absolute path per file whose name ends `.img`
+   * @returns {Promise<string[]>} one absolute path per file whose name ends
+   *   `.wdimg`, or `.img`, which images were called before
    */
   const homeImages = async () => {
     /** @type {string[]} */
@@ -439,7 +446,7 @@ async function main() {
       const count = await files.scan(fd, index, buffer);
       if (typeof count !== 'number' || count <= 0) break;
       const name = decoder.decode(buffer.subarray(0, count));
-      if (name.endsWith('.img')) found.push(`/home/${name}`);
+      if (name.endsWith('.wdimg') || name.endsWith('.img')) found.push(`/home/${name}`);
     }
     await files.close(fd);
     return found;
@@ -494,12 +501,12 @@ async function main() {
 
   saveButton?.addEventListener('click', async () => {
     try {
-      // The REPL writes /home/session.img and says so: that is the copy the
+      // The REPL writes /home/session.wdimg and says so: that is the copy the
       // browser's store gives back next time. The download, the copy a person
       // carries away, is read back from there once the save has ended at the
       // top level.
-      if (!(await typeLine('(save "/home/session.img")'))) return;
-      download(await readTreeFile('/home/session.img'));
+      if (!(await typeLine('(save "/home/session.wdimg")'))) return;
+      download(await readTreeFile('/home/session.wdimg'));
       await listImages();
     } catch (error) {
       await sayFailure('save', error);
@@ -580,12 +587,12 @@ async function main() {
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       // The REPL restores from the tree, so the file goes there first.
-      const fd = await files.open('/tmp/restore.img', OPEN.write | OPEN.create | OPEN.truncate);
-      if (typeof fd !== 'number' || fd < 0) throw new Error(`/tmp/restore.img: ${String(fd)}`);
+      const fd = await files.open('/tmp/restore.wdimg', OPEN.write | OPEN.create | OPEN.truncate);
+      if (typeof fd !== 'number' || fd < 0) throw new Error(`/tmp/restore.wdimg: ${String(fd)}`);
       const wrote = await files.write(fd, bytes);
       await files.close(fd);
-      if (wrote !== bytes.length) throw new Error(`/tmp/restore.img: ${String(wrote)}`);
-      await typeLine('(restore "/tmp/restore.img")');
+      if (wrote !== bytes.length) throw new Error(`/tmp/restore.wdimg: ${String(wrote)}`);
+      await typeLine('(restore "/tmp/restore.wdimg")');
     } catch (error) {
       await sayFailure('restore', error);
     }
@@ -623,6 +630,61 @@ async function main() {
   screen.start();
 
   document.getElementById('boot')?.remove();
+
+  /**
+   * Wait until the prompt is empty: booted, and no line running or half typed.
+   *
+   * @param {number} [timeout] how long, in milliseconds
+   * @returns {Promise<void>} resolves once it is
+   * @throws {Error} when it is not empty in time
+   */
+  const promptReady = async (timeout = 120000) => {
+    for (const started = Date.now(); text.typing !== ''; ) {
+      if (Date.now() - started > timeout) throw new Error('the prompt stayed busy');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+
+  /**
+   * Take every file a person opened with the desktop app (TODO-TAURI.md,
+   * section 3): `wdos script.lisp` on its command line, a `.lisp` or `.wdimg`
+   * file opened from the computer, or either handed over by a second launch.
+   * Rust points `/home` at the file's folder, so a script finds the files
+   * beside it, and the page types `(load "/home/…")` or `(restore "/home/…")`
+   * at an empty prompt, so the console shows what ran. One file at a time, in
+   * the order they were opened.
+   */
+  let opening = Promise.resolve();
+  const openFiles = () => {
+    opening = opening.then(async () => {
+      for (;;) {
+        /** @type {native.OpenedFile | null} */
+        let next;
+        try {
+          next = await native.openNext();
+        } catch (error) {
+          await sayFailure('open', error);
+          continue;
+        }
+        if (next === null) return;
+        try {
+          // The prompt first, so the boot banner has said what /home was and
+          // the switch is said once, above the line that loads the file.
+          await promptReady();
+          await disk.adopt(next.folder.name);
+          const path = lispString(`/home/${next.file}`);
+          await typeLine(next.kind === 'image' ? `(restore ${path})` : `(load ${path})`);
+          if (next.kind === 'image') await listImages();
+        } catch (error) {
+          await sayFailure(`open ${next.file}`, error);
+        }
+      }
+    });
+  };
+  if (native.isTauri()) {
+    void native.onOpened(openFiles);
+    openFiles();
+  }
 
   // Handy when poking at the console from the browser console.
   globalThis.wdos = {

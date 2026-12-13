@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 /// Root directory that all `fs_*` commands are confined to.
@@ -97,6 +97,72 @@ impl HomeDisk {
         }
         Ok(())
     }
+}
+
+/// Files a person opened with wdos, waiting for the page to take them
+/// (TODO-TAURI.md, section 3): the command line's (`wdos script.lisp`), which
+/// is also what Windows passes when a `.lisp` or `.wdimg` file is opened, and
+/// a second launch's, which `tauri-plugin-single-instance` hands to this one.
+///
+/// The page never names a path. It asks for the next file with `open_next`,
+/// which points `/home` at the file's folder, so a script finds the files
+/// beside it, and answers only the folder's name and the file's.
+struct Opened {
+    queue: Mutex<VecDeque<PathBuf>>,
+}
+
+impl Opened {
+    fn push(&self, paths: Vec<PathBuf>) {
+        if let Ok(mut queue) = self.queue.lock() {
+            queue.extend(paths);
+        }
+    }
+
+    fn pop(&self) -> Result<Option<PathBuf>, FsError> {
+        self.queue
+            .lock()
+            .map(|mut queue| queue.pop_front())
+            .map_err(|_| FsError::other("opened files lock poisoned".to_string()))
+    }
+}
+
+/// The files among a launch's arguments (the program's own name left out),
+/// each made absolute against the folder the launch was made in. An argument
+/// that starts with `-` is an option, not a file.
+fn opened_paths(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<PathBuf> {
+    args.into_iter()
+        .filter(|arg| !arg.is_empty() && !arg.starts_with('-'))
+        .map(|arg| {
+            let path = PathBuf::from(arg);
+            if path.is_absolute() {
+                path
+            } else {
+                cwd.join(path)
+            }
+        })
+        .collect()
+}
+
+/// What an opened file is, by its extension: `source` to load, `image` to
+/// restore. `.img`, the extension images had before `.wdimg`, still restores
+/// from the command line, though no installer claims it: on Windows it is a
+/// disk image.
+fn opened_kind(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_string_lossy().to_lowercase();
+    match ext.as_str() {
+        "lisp" => Some("source"),
+        "wdimg" | "img" => Some("image"),
+        _ => None,
+    }
+}
+
+/// An opened file, as the page sees it: `/home` now shows `folder`, and the
+/// file is `/home/<file>`.
+#[derive(Serialize)]
+struct OpenedFile {
+    folder: Folder,
+    file: String,
+    kind: &'static str,
 }
 
 /// A folder's name, as the page shows it.
@@ -539,6 +605,37 @@ fn home_release(home: State<HomeDisk>) -> Result<(), FsError> {
     home.set(None)
 }
 
+/// The next file a person opened, with `/home` pointed at its folder; `None`
+/// when none waits. A file wdos does not open, or one that is not there, is
+/// an error and leaves `/home` as it was; the next call takes the next file.
+#[tauri::command]
+fn open_next(opened: State<Opened>, home: State<HomeDisk>) -> Result<Option<OpenedFile>, FsError> {
+    let Some(path) = opened.pop()? else {
+        return Ok(None);
+    };
+    let shown = path.display().to_string();
+    let kind = opened_kind(&path).ok_or_else(|| FsError {
+        kind: "unsupported",
+        message: format!("{shown}: wdos opens .lisp and .wdimg files"),
+    })?;
+    let canonical = fs::canonicalize(&path).map_err(|e| FsError::io(&shown, &e))?;
+    if !canonical.is_file() {
+        return Err(FsError {
+            kind: "is-a-directory",
+            message: format!("{shown}: not a file"),
+        });
+    }
+    let (Some(folder), Some(file)) = (canonical.parent(), canonical.file_name()) else {
+        return Err(FsError::outside(format!("{shown}: no folder holds it")));
+    };
+    home.set(Some(folder.to_path_buf()))?;
+    Ok(Some(OpenedFile {
+        folder: folder_of(folder),
+        file: file.to_string_lossy().into_owned(),
+        kind,
+    }))
+}
+
 /// The URL a request may reach: any host, over `http` or `https` and nothing
 /// else (TODO-TAURI.md, section 2, settled 2026-12-12). The page's content
 /// security policy does not cover a request Rust makes, so the scheme is
@@ -609,8 +706,29 @@ pub fn run() {
         .build()
         .expect("failed to build HTTP client");
 
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let launched = opened_paths(std::env::args().skip(1), &cwd);
+
     tauri::Builder::default()
+        // First, so a second launch hands its files over before anything else
+        // of it starts, and exits.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            let paths = opened_paths(argv.into_iter().skip(1), Path::new(&cwd));
+            if !paths.is_empty() {
+                if let Some(opened) = app.try_state::<Opened>() {
+                    opened.push(paths);
+                }
+                let _ = app.emit("wdos://opened", ());
+            }
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
+        .manage(Opened {
+            queue: Mutex::new(launched.into()),
+        })
         .manage(FsScope::new())
         .manage(http_client)
         .setup(|app| {
@@ -637,6 +755,7 @@ pub fn run() {
             home_choose,
             home_current,
             home_release,
+            open_next,
             http_request,
         ])
         .run(tauri::generate_context!())
@@ -645,9 +764,13 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_scoped_path, root_of, web_url, FsError, FsScope, HomeDisk};
+    use super::{
+        opened_kind, opened_paths, resolve_scoped_path, root_of, web_url, FsError, FsScope,
+        HomeDisk,
+    };
     use std::fs;
     use std::io;
+    use std::path::Path;
     use std::path::PathBuf;
 
     fn make_temp_root(name: &str) -> PathBuf {
@@ -732,6 +855,30 @@ mod tests {
 
         assert_eq!(HomeDisk::load(None).folder().unwrap(), None);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A launch's files are its arguments, options left out, made absolute
+    /// against the folder it was made in; each is a source or an image by its
+    /// extension, in any case.
+    #[test]
+    fn a_launch_opens_its_files() {
+        let cwd = std::env::temp_dir();
+        let absolute = cwd.join("elsewhere").join("game.lisp");
+        let paths = opened_paths(
+            [
+                "script.lisp".to_string(),
+                "--flag".to_string(),
+                String::new(),
+                absolute.display().to_string(),
+            ],
+            &cwd,
+        );
+        assert_eq!(paths, vec![cwd.join("script.lisp"), absolute]);
+        assert_eq!(opened_kind(Path::new("a/b.lisp")), Some("source"));
+        assert_eq!(opened_kind(Path::new("SESSION.WDIMG")), Some("image"));
+        assert_eq!(opened_kind(Path::new("old.img")), Some("image"));
+        assert_eq!(opened_kind(Path::new("notes.txt")), None);
+        assert_eq!(opened_kind(Path::new("README")), None);
     }
 
     /// Any host over http or https, and no other scheme.

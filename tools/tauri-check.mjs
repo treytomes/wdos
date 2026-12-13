@@ -15,11 +15,13 @@
  * handed in as `WDOS_FS_ROOT`. `--no-net` skips `/dev/net`, which needs
  * `https://example.com` to answer. Windows only, as WebView2 is.
  *
- * The image check saves `/home/tauri-check.img` in the app's own store and
+ * The image check saves `/home/tauri-check.wdimg` in the app's own store and
  * deletes it again. The disk-slot check points `/home` at a second temporary
  * folder with Right Ctrl+O, which a debug build takes from `WDOS_HOME_PICK`
  * instead of opening the dialog, and then points it back at the store, so the
- * app's `disks.json` forgets the folder again. The page is loaded once more with its console attached,
+ * app's `disks.json` forgets the folder again. The open-file check launches the
+ * app a second time with a `.lisp` file, then a `.wdimg` file, from a third
+ * temporary folder; the second launch hands each to the first window and exits. The page is loaded once more with its console attached,
  * and every content-security violation it reports during the run fails the
  * last check.
  */
@@ -51,6 +53,10 @@ const hostRoot = mkdtempSync(join(tmpdir(), 'wdos-tauri-'));
 const TOKEN = `from the host disk ${process.pid}`;
 writeFileSync(join(hostRoot, 'hello.txt'), TOKEN);
 const homeRoot = mkdtempSync(join(tmpdir(), 'wdos-home-'));
+const openRoot = mkdtempSync(join(tmpdir(), 'wdos-open-'));
+const OPEN_NAME = basename(openRoot);
+writeFileSync(join(openRoot, 'helper.lisp'), '(define helper-seven 7)\n');
+writeFileSync(join(openRoot, 'main.lisp'), '(load "/home/helper.lisp")\n(define opened-answer (* 6 helper-seven))\n');
 const HOME_NAME = basename(homeRoot);
 writeFileSync(join(homeRoot, 'home.txt'), `on the home disk ${process.pid}`);
 
@@ -276,16 +282,16 @@ try {
   await check('an image saves and restores', async () => {
     const steps = /** @type {[string, string][]} */ ([
       ['(define kept (* 101 42))', '>'],
-      ['(save "/home/tauri-check.img")', '>'],
+      ['(save "/home/tauri-check.wdimg")', '>'],
       ['(define kept 0)', '>'],
-      ['(restore "/home/tauri-check.img")', '>'],
+      ['(restore "/home/tauri-check.wdimg")', '>'],
     ]);
     for (const [line, expected] of steps) {
       const { ok, text } = await answer(line, expected);
       if (!ok) return `${line}: ${tail(text)}`;
     }
     const { ok, text } = await answer('kept', '4242');
-    await answer('(delete-file "/home/tauri-check.img")', '>');
+    await answer('(delete-file "/home/tauri-check.wdimg")', '>');
     return ok || tail(text);
   });
 
@@ -339,6 +345,56 @@ try {
     } finally {
       await evaluate("document.getElementById('disk-store')?.click()");
       await evaluate("localStorage.removeItem('wdos.host-key')");
+      await sleep(500);
+    }
+  });
+
+  // A second launch with a file hands it to this window, whose /home becomes
+  // the file's folder: a script finds the file beside it, and an image saved
+  // there restores when it is opened.
+  await check('a file opened with a second launch loads, or restores, in this window', async () => {
+    try {
+      /** @param {string} file @returns {Promise<string | null>} null once the launch handed it over and exited */
+      const launch = async (file) => {
+        const second = spawn(exe, [join(openRoot, file)], { stdio: 'ignore' });
+        const code = await new Promise((resolve) => {
+          const timer = setTimeout(() => resolve('still running'), 15000);
+          second.on('exit', (exitCode) => {
+            clearTimeout(timer);
+            resolve(exitCode);
+          });
+        });
+        if (code !== 0) {
+          second.kill();
+          return `the second launch did not hand over ${file}: ${String(code)}`;
+        }
+        return null;
+      };
+
+      const handed = await launch('main.lisp');
+      if (handed !== null) return handed;
+      const loaded = await until((t) => t.includes(`home: the folder ${OPEN_NAME}`) && after(t, `home: the folder ${OPEN_NAME}`).includes('(load "/home/main.lisp")'), 15000);
+      if (!loaded.includes('(load "/home/main.lisp")')) return tail(loaded);
+      await until((t) => promptOf(t) === '>' && after(t, '(load "/home/main.lisp")').length > 0, 10000);
+      const answer42 = await answer('opened-answer', '42');
+      if (!answer42.ok) return `main.lisp did not load with its neighbour: ${tail(answer42.text)}`;
+
+      for (const [line, expected] of /** @type {[string, string][]} */ ([
+        ['(save "/home/opened.wdimg")', '>'],
+        ['(define opened-answer 0)', '>'],
+      ])) {
+        const step = await answer(line, expected);
+        if (!step.ok) return `${line}: ${tail(step.text)}`;
+      }
+      if (!existsSync(join(openRoot, 'opened.wdimg'))) return 'the image was not saved in the opened folder';
+      const again = await launch('opened.wdimg');
+      if (again !== null) return again;
+      const restored = await until((t) => after(t, '(define opened-answer 0)').includes('(restore "/home/opened.wdimg")') && promptOf(t) === '>', 30000);
+      if (!after(restored, '(define opened-answer 0)').includes('(restore "/home/opened.wdimg")')) return tail(restored);
+      const back = await answer('opened-answer', '42');
+      return back.ok || `the image did not restore: ${tail(back.text)}`;
+    } finally {
+      await evaluate("document.getElementById('disk-store')?.click()");
       await sleep(500);
     }
   });
@@ -401,6 +457,7 @@ try {
   await sleep(1000);
   rmSync(hostRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   rmSync(homeRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(openRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 for (const result of results) {

@@ -192,10 +192,28 @@ plan to copy `/home` into the app's data directory.
       programs' again. `src/os/picker.js` and `tools/paces-picked.mjs` are
       gone; the manual (chapters 1 to 4 and 7) and docs/fs.md describe the
       slot.
-- [ ] File associations and command-line arguments: `wdos script.lisp` loads the
-      script and `wdos session.img` restores the image, and opening either file
-      does the same. `tauri-plugin-single-instance` hands a second launch's file
-      to the window already running.
+- [x] File associations and command-line arguments, done 2026-12-12:
+      `wdos script.lisp` loads the script and `wdos session.wdimg` restores
+      the image, and opening either file does the same.
+      `tauri-plugin-single-instance` hands a second launch's file to the
+      window already running, and focuses it. Settled with it:
+      - **Images are `.wdimg`,** no longer `.img`, which on Windows is a disk
+        image that Explorer mounts: an installer that claimed it would take
+        that over. The image buttons, the manual and the runtime notes use
+        `.wdimg`; the image list still shows an `.img` in `/home`, and
+        `wdos old.img` still restores, but no installer registers `.img`.
+      - **An opened file's folder becomes `/home`,** as if chosen with
+        host+O, so a script's `(load "/home/helper.lisp")` finds the file
+        beside it. Rust keeps the paths (`open_next` points `/home` and
+        answers only names); the page waits for an empty prompt and types
+        `(load "/home/…")` or `(restore "/home/…")`, so the console shows
+        what ran.
+      - `tools/tauri-check.mjs` launches the app a second time with a
+        `.lisp` file, whose neighbour it loads, then with a `.wdimg` it
+        saved, which restores; a first launch with a file was tried by
+        hand. `cargo test` holds the arguments, and the release build makes
+        both installers with the associations. Not yet tried: double-clicking
+        a file after installing, which TODO-TEST-SANDBOX.md can add.
 
 ## 4. Network and databases
 
@@ -218,7 +236,7 @@ plan to copy `/home` into the app's data directory.
 
 - [ ] The manifest: a description that is true (it still says "a
       browser-hosted DOS environment compiled to WebAssembly"), `shortcuts`,
-      `file_handlers` with `launchQueue` for `.lisp` and `.img` files (section
+      `file_handlers` with `launchQueue` for `.lisp` and `.wdimg` files (section
       3's associations, in the browser), and a `share_target` that hands text
       or a script to the prompt.
 - [ ] The clipboard, in both shells: paste into the line editor, and copy from

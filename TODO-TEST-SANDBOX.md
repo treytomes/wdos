@@ -53,12 +53,24 @@ is in its comment.
 (cat "/mnt/host/t.txt")          ; hi
 (cat "/dev/net/example.com")     ; the page, with "Example Domain"
 (define kept 4242)
-(save "/home/t.img")
+(save "/home/t.wdimg")
 (define kept 0)
-(restore "/home/t.img")
+(restore "/home/t.wdimg")
 kept                             ; 4242
 (let spin () (spin))             ; then Ctrl+C: "error: interrupted"; type abort
 ```
+
+Then the file associations, with wdos closed:
+
+- Save `hello.lisp` in the sandbox's Documents folder, holding
+  `(display "opened") (newline)`, and double-click it. wdos starts, says
+  `home: the folder Documents`, types `(load "/home/hello.lisp")` and prints
+  `opened`.
+- Type `(save "/home/t.wdimg")`, so the image is in Documents. Leave wdos
+  open and double-click `t.wdimg` in Explorer: the same window comes to the
+  front and types `(restore "/home/t.wdimg")`, and no second window opens.
+- Explorer's right-click **Open with** on an `.img` file does not offer wdos
+  as the default: Windows keeps `.img` for disk images.
 
 ## 3. NSIS
 
@@ -75,4 +87,5 @@ kept                             ; 4242
 - [ ] Note where `/mnt/host` points. The MSI installs under Program Files,
       which only an administrator can write: the sandbox user is one, so a
       write there works here and would be refused for a normal user. That
-      bears on TODO-TAURI.md's "`/home` on the app's data directory".
+      bears on whether `/mnt/host` should default to the folder the app
+      starts in.

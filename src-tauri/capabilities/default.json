@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window: core window and app calls, and the ten commands the page calls. The /mnt/host mount (src/fs/providers/host.js) and a folder at /home use the six fs_* calls here, the /home disk slot (src/os/disk.js) uses the three home_* calls, and /dev/net uses http_request. host_info, fs_get_root, fs_set_root, fs_read_text and fs_write_text are registered but granted to no window.",
+  "description": "The main window: core window and app calls (core:default, which includes listening for the wdos://opened event), and the eleven commands the page calls. The /mnt/host mount (src/fs/providers/host.js) and a folder at /home use the six fs_* calls here, the /home disk slot (src/os/disk.js) uses the three home_* calls, open_next hands over a file a person opened with wdos, and /dev/net uses http_request. host_info, fs_get_root, fs_set_root, fs_read_text and fs_write_text are registered but granted to no window.",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -14,6 +14,7 @@
     "allow-home-choose",
     "allow-home-current",
     "allow-home-release",
+    "allow-open-next",
     "allow-http-request"
   ]
 }

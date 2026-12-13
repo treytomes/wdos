@@ -247,6 +247,40 @@ export function homeFolders() {
 }
 
 /**
+ * A file a person opened with wdos: `/home` now shows `folder`, and the file
+ * is `/home/<file>`. `source` is loaded and `image` restored.
+ *
+ * @typedef {object} OpenedFile
+ * @property {{ name: string }} folder the folder `/home` shows now
+ * @property {string} file the file's name in it
+ * @property {'source' | 'image'} kind what to do with it
+ */
+
+/**
+ * The next file a person opened with the desktop app, from its command line
+ * or a second launch, with `/home` already pointed at its folder; null when
+ * none waits. A file wdos does not open rejects with `{ kind, message }`, and
+ * the next call takes the next file.
+ *
+ * @returns {Promise<OpenedFile | null>} the file
+ */
+export function openNext() {
+  return invokeNative('open_next');
+}
+
+/**
+ * Call `listener` whenever a second launch hands this window a file.
+ *
+ * @param {() => void} listener what to do: take the files with `openNext`
+ * @returns {Promise<void>} resolves once it listens
+ */
+export async function onOpened(listener) {
+  const listen = /** @type {any} */ (globalThis).__TAURI__?.event?.listen;
+  if (typeof listen !== 'function') return;
+  await listen('wdos://opened', () => listener());
+}
+
+/**
  * A transport's rejection as one error with a flag on it.
  *
  * The desktop rejects a request with `{ timed_out, message }`, because

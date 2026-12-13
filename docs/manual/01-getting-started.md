@@ -90,6 +90,18 @@ The desktop app adds two things the browser doesn't have:
   `WDOS_FS_ROOT` environment variable, or the folder the app was started in.
 - `/dev/net`, for reading web pages and other URLs as if they were files.
 
+It also opens files. Name one when you start it, or open a `.lisp` or `.wdimg`
+file from your computer once the app is installed:
+
+```sh
+wdos game.lisp
+```
+
+`/home` then shows the folder the file is in, so the file can load the files
+beside it, and wdos types `(load "/home/game.lisp")` at the prompt. A `.wdimg`
+file is restored instead, with `(restore ...)`. If wdos is already running, the
+file goes to the window that is open.
+
 The app has been run on Windows only. On macOS and Linux it hasn't been tested
 yet, and the minimum versions it needs there are not known.
 
@@ -218,17 +230,17 @@ tell a module from source text and runs either. See
 ### Save your session as an image
 
 ```lisp
-> (save "/home/session.img")
-saved /home/session.img: 105064 bytes
+> (save "/home/session.wdimg")
+saved /home/session.wdimg: 105064 bytes
 ```
 
 The number of bytes will be different for you. That file now holds everything
 you have defined: `square`, `greet` and any data you have built. Later, even after reloading the page, bring it all back:
 
 ```lisp
-> (restore "/home/session.img")
+> (restore "/home/session.wdimg")
 session started over
-restored /home/session.img: 105064 bytes
+restored /home/session.wdimg: 105064 bytes
 > (square 5)
 25
 ```
