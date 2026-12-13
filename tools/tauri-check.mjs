@@ -525,6 +525,24 @@ try {
     return true;
   });
 
+  await check("(require 'net) makes the request in one call, and reads its status, headers and body", async () => {
+    const lines = [
+      "(require 'net)",
+      `(define r (net-request "POST" "http://127.0.0.1:${serverPort}/echo" (list (cons "x-trace" "lib")) "hey"))`,
+      '(display (list (net-response-status r) (net-header r "set-cookie")))',
+      '(display (read-line (net-response-body r)))',
+      '(close-port (net-response-body r))',
+    ];
+    for (const line of lines) {
+      await type(line);
+      await until((t) => promptOf(t) === '>', 10000);
+    }
+    const shown = await screen();
+    if (!shown.includes('(201 a=1)')) return `the status and first cookie did not show: ${tail(shown)}`;
+    if (!shown.includes('"method":"POST","trace":"lib"') || !shown.includes('"body":"686579"')) return `the server's echo did not show: ${tail(shown)}`;
+    return true;
+  });
+
   await check('Ctrl+C stops a read that waits on a silent server, and abort closes its request', async () => {
     const line = `(cat "/dev/net/127.0.0.1:${serverPort}/silent")`;
     await type(line);

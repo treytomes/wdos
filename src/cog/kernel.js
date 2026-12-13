@@ -40,8 +40,8 @@ export const COG_KERNEL = Object.freeze({ name: 'cog-lisp', version: '0.1.0' });
 /**
  * The language's own files, which a page serves beside its modules and hands
  * the kernel through `readLib`: the macro expander, the built-in libraries
- * loaded at boot, the built-ins' documentation, and the libraries `(require 'cl)`, `(require 'test)` and
- * `(require 'pretty)` load.
+ * loaded at boot, the built-ins' documentation, and the libraries `(require 'cl)`, `(require 'test)`,
+ * `(require 'pretty)` and `(require 'net)` load.
  */
 export const COG_LIBRARY = Object.freeze([
   'lib/compiler/syntax-rules.lisp',
@@ -51,6 +51,7 @@ export const COG_LIBRARY = Object.freeze([
   'lib/cl.lisp',
   'lib/test.lisp',
   'lib/pretty.lisp',
+  'lib/net.lisp',
   'lib/documentation.lisp',
 ]);
 

@@ -381,8 +381,11 @@ its start event answers the response's headers as a list too.
 `tools/tauri-check.mjs` POSTs through a folder in the window. A Lisp program
 holds `ctl` with `open-input-output-file`, whose every write reaches the device
 before the call returns (docs/runtime.md), and writes `postbody` with
-`call-with-output-file`. It follows Plan 9's webfs: a request is a folder of files, and every step
-of it is an open, a read, a write or a close, so the ABI needs nothing new.
+`call-with-output-file`; `(require 'net)` (`lib/net.lisp`) does those steps in
+one call, `net-request`, and is made of nothing else.
+
+It follows Plan 9's webfs: a request is a folder of files, and every step of it
+is an open, a read, a write or a close, so the ABI needs nothing new.
 Mapping methods onto open modes was set aside because PATCH and headers have no
 mode to map to; a raw TCP device, with HTTP in Lisp, because https needs TLS,
 which only the host can do.

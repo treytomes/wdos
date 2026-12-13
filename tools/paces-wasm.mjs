@@ -675,6 +675,121 @@ await check('open-input-output-file needs a file that is there', () => {
   assert.match(session.output(), /open-input-output-file: file not found: \/two\/none/u);
 });
 
+group('compiler / the net library');
+
+/**
+ * A session with a `/dev/net` made by hand: one connection, numbered 1,
+ * whose files answer as the device's would, and a record of what was opened,
+ * written and closed. `body` answers `bodyStatus` when it is not 0.
+ *
+ * @param {number} [bodyStatus] what opening body answers instead of a handle
+ * @returns {{ session: ReturnType<typeof startSession>, opened: string[], closed: string[], written: Record<string, string> }} the session and what the files saw
+ */
+function netSession(bodyStatus = 0) {
+  /** @type {string[]} */
+  const opened = [];
+  /** @type {string[]} */
+  const closed = [];
+  /** @type {Record<string, string>} */
+  const written = {};
+  /** @type {Record<string, string>} */
+  const files = {
+    clone: '1',
+    body: 'answer\nmore\n',
+    status: '201 Created',
+    headers: 'content-type: text/plain\nx-a: 1\n',
+  };
+  /** @type {Map<number, { name: string, offset: number }>} */
+  const handles = new Map();
+  let next = 3000;
+  const session = startSession(seeded.runtime, (disk, memory) => (number, a, b, c) => {
+    if (number === 8) {
+      const raw = new Uint8Array(memory().buffer, a);
+      const path = new TextDecoder().decode(raw.subarray(0, raw.indexOf(0)));
+      if (path.startsWith('/dev/net/')) {
+        const name = path === '/dev/net/clone' ? 'clone' : path.replace('/dev/net/1/', '');
+        opened.push(name);
+        if (name === 'body' && bodyStatus !== 0) return bodyStatus;
+        next += 1;
+        handles.set(next, { name, offset: 0 });
+        return next;
+      }
+    }
+    const open = handles.get(a);
+    if (open !== undefined && number === 11) {
+      const key = open.name === 'clone' ? 'ctl' : open.name;
+      written[key] = (written[key] ?? '') + new TextDecoder().decode(new Uint8Array(memory().buffer, b, c));
+      return c;
+    }
+    if (open !== undefined && number === 10) {
+      const data = new TextEncoder().encode(files[open.name] ?? '').subarray(open.offset);
+      const count = Math.min(c, data.length);
+      new Uint8Array(memory().buffer, b, count).set(data.subarray(0, count));
+      open.offset += count;
+      return count;
+    }
+    if (open !== undefined && number === 9) {
+      handles.delete(a);
+      closed.push(open.name);
+      return 0;
+    }
+    return disk(number, a, b, c);
+  });
+  assert.equal(session.link(seeded.compiler), 0, `the compiler did not link: ${session.output()}`);
+  session.type("(require 'net)");
+  return { session, opened, closed, written };
+}
+
+await check('net-request writes ctl and postbody, opens body, and answers status, headers and the body', () => {
+  const { session, opened, closed, written } = netSession();
+  const before = session.output().length;
+  session.type(
+    '(define r (net-request "POST" "http://localhost:11434/api/generate" (list (cons "content-type" "application/json") (cons "x-trace" "a")) "{}"))',
+  );
+  assert.equal(
+    written.ctl,
+    'url http://localhost:11434/api/generate\nrequest POST\nheader content-type: application/json\nheader x-trace: a\n',
+    'every ctl line, in one write',
+  );
+  assert.equal(written.postbody, '{}', 'the body, through postbody');
+  assert.deepEqual(opened, ['clone', 'postbody', 'body', 'status', 'headers'], 'in the order the device needs');
+  assert.ok(closed.includes('clone'), 'ctl is closed once body holds the connection');
+  assert.ok(!closed.includes('body'), 'and body stays open for the program');
+  session.type(
+    '(write (list (net-response? r) (net-response-status r) (net-response-headers r) (net-header r "Content-Type") (net-header r "x-none") (read-line (net-response-body r))))',
+  );
+  assert.ok(
+    session.output().slice(before).includes('(#t 201 (("content-type" . "text/plain") ("x-a" . "1")) "text/plain" #f "answer")'),
+    `the response: ${session.output().slice(before)}`,
+  );
+  session.type('(close-port (net-response-body r))');
+  assert.equal(closed.at(-1), 'body', 'closing the body ends the connection');
+});
+
+await check('a GET with no body writes no postbody', () => {
+  const { session, opened, written } = netSession();
+  session.type('(define r (net-request "GET" "https://example.com/"))');
+  assert.equal(written.ctl, 'url https://example.com/\nrequest GET\n');
+  assert.ok(!opened.includes('postbody'));
+});
+
+await check('a request that got no answer says so, and its ctl is closed', () => {
+  const busy = netSession(-8);
+  busy.session.type('(net-request "GET" "http://localhost:9/")');
+  assert.match(busy.session.output(), /net-request: no answer in time: http:\/\/localhost:9\//u);
+  assert.deepEqual(busy.closed, ['clone'], 'the connection is let go');
+  const failed = netSession(-7);
+  failed.session.type('(net-request "GET" "http://localhost:9/")');
+  assert.match(failed.session.output(), /net-request: the request failed: http:\/\/localhost:9\//u);
+});
+
+await check('a header that would break a ctl line is refused before anything is opened', () => {
+  const { session, opened } = netSession();
+  session.type('(net-request "GET" "https://example.com/" (list (cons "x-a" "one\\ntwo")))');
+  assert.match(session.output(), /net-request: a header's value must be a string on one line/u);
+  assert.deepEqual(opened, [], 'no connection was made');
+});
+
 group('compiler / documentation');
 
 // lib/documentation.lisp documents every public built-in of either

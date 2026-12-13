@@ -308,11 +308,21 @@ plan to copy `/home` into the app's data directory.
       commands. `close-output-port` on such a port closes its file. Three new
       checks in `tools/paces-wasm.mjs`, and `tools/tauri-check.mjs` types a
       PUT through a folder at the prompt (19 checks).
-- [ ] **A Lisp library over the files,** `(require 'net)`: one procedure
+- [x] **A Lisp library over the files,** `(require 'net)`: one procedure
       such as `(net-request method url headers body)` that answers the body as
       an input port, and the status and headers beside it. It is made only of
       the file operations above, so a program can always do the same by hand;
-      the library makes a request shorter, never different.
+      the library makes a request shorter, never different. Done 2026-12-12,
+      `lib/net.lisp`: `(net-request method url [headers [body]])` answers a
+      response, with `net-response-status`, `net-response-headers`,
+      `net-response-body` (an input port read as the body arrives) and
+      `net-header`. It closes `ctl` once `body` is open, so closing the body
+      ends the connection; a request that got no answer is `net-request: no
+      answer in time: <url>` or `net-request: the request failed: <url>`; a
+      line break in a header is refused before anything opens. Compiled
+      only. Four checks in `tools/paces-wasm.mjs` against a `/dev/net` made
+      by hand, and `tools/tauri-check.mjs` POSTs through it at the prompt (20
+      checks).
 - [ ] **Checked and told:** `tools/tauri-check.mjs` POSTs with a header to
       its own server and reads the answer as it streams; the manual's chapter
       3 shows a request to a local model; docs/fs.md and DONE.md say what was
