@@ -130,15 +130,42 @@ with section 6's file handlers, since they are one feature in each shell.
 
 ## 3. The computer's own files
 
-- [ ] `/home` on the app's data directory, through the `fs_*` bridge, instead of
-      WebView2's OPFS, so a person's files live where they can see them and
-      back them up. What OPFS already holds is copied across once.
-- [ ] A native folder picker (`tauri-plugin-dialog`) chooses what `/mnt/host`
-      shows, and Ctrl+O uses it in the desktop window. The dialog opens and
-      sets the root in Rust, in one command the window is granted, so the
-      page never names a path and `fs_set_root` stays granted to no window
-      (section 2). WebKit has no `showDirectoryPicker`, so on macOS and Linux
-      this is the only picker there is.
+Settled 2026-12-12, after Mini Micro: `/` is the system disk, rebuilt from
+the app at every boot, and `/home` is a disk slot, as Mini Micro's `/usr` is.
+The slot defaults to the app's own store (OPFS, as today) and can be pointed
+at any folder on the computer. Pointing it elsewhere is a mount, never a copy:
+the files it showed stay where they are, and pointing it back shows them
+again. `/mnt/host` stays as it is, fixed at launch. This replaces the earlier
+plan to copy `/home` into the app's data directory.
+
+- [ ] **The host key: Right Ctrl.** Held with another key, the chord belongs
+      to the page and never reaches a program, as VirtualBox's host key does.
+      Browsers tell Right Ctrl from Left (`event.code` `ControlRight`), so
+      Left Ctrl and everything else stay the programs'. Most Mac keyboards
+      have no Right Ctrl, so a Mac needs another key, set later.
+- [ ] **`/home` can be swapped while the machine runs.** `Vfs.remount` puts a
+      new disk at a mount point; a file already open on the old one keeps
+      working until it is closed.
+- [ ] **The browser's folder.** `showDirectoryPicker` (Chrome and Edge) points
+      `/home` at a folder. The handle is remembered in IndexedDB, but the
+      browser forgets the permission between visits, so each visit needs one
+      click to reconnect; until then `/home` is the store, and the control
+      says so.
+- [ ] **The desktop's folder.** Rust keeps `/home`'s folder as a second scoped
+      root beside `/mnt/host`'s, opens the native dialog itself
+      (`tauri-plugin-dialog`), remembers the folder in the app's config
+      directory and mounts it again at launch. The page never names a path,
+      so `fs_set_root` stays granted to no window (section 2). WebKit has no
+      `showDirectoryPicker`, so on macOS and Linux this is the only picker.
+- [ ] **The disk control,** beside the image buttons: what `/home` is now (the
+      app's store, or a folder's name), a button to choose a folder and one to
+      go back to the store. Host+O chooses a folder.
+- [ ] **Ctrl+O retires,** and with it the browser's `/mnt/<name>` mounts: host+O
+      and the disk slot cover the same need, and Ctrl+O goes back to
+      programs. `src/os/picker.js`, `tools/paces-picked.mjs`, the manual
+      (chapters 1 to 4 and 7) and docs/fs.md change with it.
+- [ ] **Deferred:** a second slot, as Mini Micro's `/usr2`, and a disk in a file,
+      as its `.minidisk` (a zip that mounts like a folder).
 - [ ] File associations and command-line arguments: `wdos script.lisp` loads the
       script and `wdos session.img` restores the image, and opening either file
       does the same. `tauri-plugin-single-instance` hands a second launch's file
