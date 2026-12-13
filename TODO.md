@@ -169,15 +169,15 @@ Run once E11 is finished, before Track F starts. The user manual is
 [docs/manual/](docs/manual/README.md). Its examples were typed into the compiled
 REPL on 2026-12-11, while E11 was in progress.
 
-- [ ] **`load`'s answer matches its documentation.** `lib/documentation.lisp`
-      (wdos's own entry) says `load` answers the file's full path. The compiled
-      REPL answers the path as typed instead: `(cd "/home")` then
-      `(load "hello.lisp")` answers `"hello.lisp"`, not `"/home/hello.lisp"`,
-      and the same happens for a compiled module. Check what the reference
-      evaluator and cog-lisp answer, then fix whichever is wrong: the runtime,
-      or the entry. If the entry changes, run `node tools/manual-glossary.mjs`
-      to regenerate the glossary. Chapter 4 ("Loading a file") describes the
-      current behaviour and needs updating either way.
+- [x] **`load`'s answer matches its documentation.** Neither prompt answers
+      the file's full path: `(cd "/home")` then `(load "hello.lisp")` answers
+      `"hello.lisp"` in both, and a compiled module answers as its source does.
+      Inside a file the name is resolved against the file that holds the load,
+      which the compiled REPL writes in full (`/home/util.lisp`) and the
+      reference prompt writes as its own path is held (`util.lisp`). So the
+      entry was wrong, not the runtime: `lib/documentation.lisp` now says what
+      both answer, chapter 4 ("Loading a file") says the same, and
+      `node tools/manual-glossary.mjs` regenerated the glossary.
 - [ ] **The manual matches the machine.** Type each chapter's examples into
       the compiled REPL again and correct any output that has changed. Chapter
       6's "Stack depth" section gives the ~1,800-call limit that E11 removes.

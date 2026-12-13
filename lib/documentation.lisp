@@ -1038,7 +1038,7 @@
 ;; The system
 (load "The system" procedure
   "(load path)"
-  "Loads the file at path, relative to the file being loaded, and answers its full path. Source is read and evaluated a form at a time, at the top level; a WebAssembly module from compile-file is linked into the session and run, which needs no compiler. Its own relative paths stay relative to its folder while it runs.")
+  "Loads the file at path, relative to the file being loaded, and answers the path it loaded: at the prompt, the path as you gave it; in a file, the name you gave, resolved against the file that holds the load. Source is read and evaluated a form at a time, at the top level; a WebAssembly module from compile-file is linked into the session and run, which needs no compiler. Its own relative paths stay relative to its folder while it runs.")
 
 ;; The compiler and reader
 (documentation "The compiler and reader" procedure

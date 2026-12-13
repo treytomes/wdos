@@ -39,7 +39,8 @@ To copy a file from a mounted folder into `/home`, use
 "Hello, world!"
 ```
 
-- `load` answers the path it loaded, in the form you gave it.
+- `load` answers the path it loaded: at the prompt, the path as you gave it;
+  in a file, the name you gave, resolved against the file that holds the load.
 - Anything the file prints appears before that value.
 - Everything the file defines stays defined in the session, as if you had
   typed it.

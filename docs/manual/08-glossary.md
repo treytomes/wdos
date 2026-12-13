@@ -1378,7 +1378,7 @@ Ends the program: (exit) and (exit \#t) succeed, (exit \#f) fails, (exit n) exit
 
 **`load`** · *procedure*  
 `(load path)`  
-Loads the file at path, relative to the file being loaded, and answers its full path. Source is read and evaluated a form at a time, at the top level; a WebAssembly module from compile-file is linked into the session and run, which needs no compiler. Its own relative paths stay relative to its folder while it runs.
+Loads the file at path, relative to the file being loaded, and answers the path it loaded: at the prompt, the path as you gave it; in a file, the name you gave, resolved against the file that holds the load. Source is read and evaluated a form at a time, at the top level; a WebAssembly module from compile-file is linked into the session and run, which needs no compiler. Its own relative paths stay relative to its folder while it runs.
 
 **`procedure-documentation`** · *procedure*  
 `(procedure-documentation proc)`  
