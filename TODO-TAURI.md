@@ -228,14 +228,67 @@ plan to copy `/home` into the app's data directory.
       since a local model server has no certificate. `tools/paces-net.mjs`,
       `tools/paces-wasm.mjs` and `tools/tauri-check.mjs` (against a server it
       runs) hold it.
-- [ ] Requests other than GET. `/dev/net` is a path, so a read is a GET, and
-      a local model generates only on a POST with a body. **To decide first:**
-      how a program says the method and body: a write before the read, a
-      procedure of its own, or a path form.
+- [x] **Settled 2026-12-12: any request is files, after Plan 9's webfs.**
+      `/dev/net/host/path` can only GET, and a local model generates only on a
+      POST with a body; mapping methods onto open modes leaves PATCH and
+      headers nowhere to go. Plan 9 makes a request one folder of files:
+      opening `clone` makes a connection folder, text lines written to its
+      `ctl` say the URL, the method and the headers, `postbody` takes the
+      request's body, and opening `body` sends the request and reads the
+      response. Every method and every header is the same kind of line, and
+      every step is an open, a read, a write or a close, so the ABI needs
+      nothing new. Unix itself has no file for a connection (a socket has no
+      path, and bash's `/dev/tcp` is bash's), and a raw TCP device with HTTP in
+      Lisp was set aside because https needs TLS, which only the host can do.
+      The tasks below build it in this order.
+- [ ] **The design, written down** in docs/fs.md before any code, since the
+      names and the grammar become the API. To settle there:
+      - The folder: `/dev/net/clone`, and `/dev/net/<n>/` with `ctl`,
+        `postbody`, `body`, `status` and `headers`. Reading `clone` (or `ctl`)
+        answers `<n>`, and the open `clone` is that folder's `ctl`, as in
+        webfs, so the connection lives while it is open and goes when it and
+        its files are closed: nothing to clean up by hand.
+      - The `ctl` grammar, one line a command: `url <url>`, `request <METHOD>`
+        (GET unless said), `header <Name>: <value>` (as many as needed), and
+        perhaps `timeout <ms>` and `idle <ms>`. A line it does not know is
+        `-7`, never ignored.
+      - The response: `status` reads the code and its reason (`200 OK`),
+        `headers` the response's headers, one per line, both once the head has
+        come. `body` streams, as `/dev/net` does today.
+      - The shorthand: `/dev/net/<host>/<path>` stays, as a clone that GETs,
+        so today's programs and manual still hold. `clone` and numbers are
+        reserved and are never hosts.
+      - What each failure answers (a `ctl` line it refuses, `body` opened with
+        no `url`, a `postbody` written after `body` was opened), and how many
+        connections may be open at once.
+- [ ] **The device:** `src/fs/providers/net.js` serves `clone`, the
+      connection folders and their files; the shorthand becomes a clone that
+      GETs inside the device. `tools/paces-net.mjs` drives the grammar, the
+      files and their lifetime against a transport in memory.
+- [ ] **The bridge:** `http_stream` takes any method, the headers, and a body
+      as bytes rather than a `String`, and its start event carries the reason
+      phrase beside the status and headers. `cargo test` and the native.js
+      bridge with it.
+- [ ] **One fd, written and read, from Lisp.** A connection is held by its
+      `ctl`, which a program both reads (for `<n>`) and writes (the lines), and
+      the runtime has no such port: an output file writes its text only when
+      it closes. Add one, such as an input/output port on an open fd, without
+      changing what `open-input-file` and `open-output-file` do.
+- [ ] **A Lisp library over the files,** `(require 'net)`: one procedure
+      such as `(net-request method url headers body)` that answers the body as
+      an input port, and the status and headers beside it. It is made only of
+      the file operations above, so a program can always do the same by hand;
+      the library makes a request shorter, never different.
+- [ ] **Checked and told:** `tools/tauri-check.mjs` POSTs with a header to
+      its own server and reads the answer as it streams; the manual's chapter
+      3 shows a request to a local model; docs/fs.md and DONE.md say what was
+      built.
 - [ ] A native database: SQLite through `rusqlite`, as a device. **To decide
-      first:** how a query and its rows look as a file write and read, and
-      whether it takes `/dev/db`'s place in the desktop window (where `/dev/db`
-      is `localStorage` today) or is a device of its own, such as `/dev/sql`.
+      first:** whether it takes `/dev/db`'s place in the desktop window (where
+      `/dev/db` is `localStorage` today) or is a device of its own, such as
+      `/dev/sql`. The starting proposal is the same shape as `/dev/net`, so
+      the devices read alike: `clone` makes a folder, `ctl` takes the
+      database and the query, and a `data` file reads the rows.
 
 ## 5. Host processes
 
