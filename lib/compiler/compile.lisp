@@ -66,7 +66,12 @@
          (struct exnref)                                              ; 36 an exception a frame saved
          (func (params i32) (results eqref))                          ; 37 resume: the depth to put back
          (func (params eqref i32) (results eqref))                    ; 38 rewound: a value, or an exception thrown
-         (struct (ref 0)))))                                          ; 39 record: its type, then its fields
+         (struct (ref 0)))                                            ; 39 record: its type, then its fields
+   ;; The error tags' type, outside the group. JavaScriptCore links an import
+   ;; whose tag type is a bare func type, but not one that is a rec group's
+   ;; member, so this copy sits after the group (index 40): no other index
+   ;; moves, and every module declares it the same way.
+   (func (params eqref) (results))))                                 ; 40 the error tags'
 
 ;; The fixed globals, in index order.
 (define %g-false 0)
@@ -2472,7 +2477,7 @@
                                            '(6 7 8 9 10))
                                       (map (lambda (k) (list "rt" (%shared-name "g" k) '(global eqref #t)))
                                            '(11 12))
-                                      (map (lambda (k) (list "rt" (%shared-name "tag" k) '(tag 16))) '(0 1 2))))
+                                      (map (lambda (k) (list "rt" (%shared-name "tag" k) '(tag 40))) '(0 1 2))))
                 (cons 'func (map cadr functions))
                 (cons 'global (reverse %globals))
                 (list 'export (list "run" 'func run-index))
@@ -2483,7 +2488,7 @@
                 (cons 'func (map cadr functions))
                 (list 'table '(eqref 0))
                 (list 'memory '(1))
-                (list 'tag 16 16 16)
+                (list 'tag 40 40 40)
                 (cons 'global (reverse %globals))
                 (cons 'export
                       (append (list (list "run" 'func run-index) (list "memory" 'memory 0))

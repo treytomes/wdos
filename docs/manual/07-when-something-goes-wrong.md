@@ -145,21 +145,6 @@ A form that is missing its `)` also keeps the prompt away, but nothing is
 running. Ctrl+C does not help. Type the missing `)` and press **Enter**, as
 [Chapter 2](02-the-prompt.md#if-a-form-is-left-unfinished) describes.
 
-## The desktop app on Linux and macOS
-
-The desktop app starts `cog-lisp 0.1.0` on Linux and macOS, and that banner
-says you have the **reference evaluator**, not the compiled one. The compiled
-REPL runs in a worker and links each line against the runtime; the browser
-engine those systems use, WebKit, cannot link the runtime's exception tags
-today, so the compiled machine stops on its first line. The reference
-evaluator needs none of that and works.
-
-- The language is the same, and this manual applies. The one difference is
-  that the reference evaluator has no images: the window drops **save image**
-  and the image list.
-- It is slower, because it interprets the forms instead of compiling them.
-- On Windows the app runs the compiled REPL, as the website does.
-
 ## When something looks wrong but is not
 
 Some of what wdos does is surprising and correct. Check these before you look

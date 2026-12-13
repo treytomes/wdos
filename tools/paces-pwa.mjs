@@ -696,29 +696,11 @@ await check('service worker / what it serves is cross-origin isolated, and so is
 // `npm run tauri:dev` serves `dist/` through tools/dev-server.mjs instead of the
 // Tauri CLI's built-in server, which sends no such headers: a page it served was
 // not isolated, and the compiled REPL's worker could not start in it.
-// The desktop windows differ on purpose: the compiled REPL's line does not link
-// in WebKit (AGENTS.md says what is known about why), so the WebKit builds load
-// the reference evaluator, while the base config, and so Windows, keeps the
-// compiled one.
-await check('desktop configs / only the WebKit builds load the reference evaluator', async () => {
+// The window loads `index.html` itself: no platform config sends it to the
+// reference evaluator any more, so every system runs the compiled REPL.
+await check('desktop configs / the window loads index.html and the compiled REPL', async () => {
   const base = JSON.parse(await read('src-tauri/tauri.conf.json'));
   assert.equal(base.app.windows[0].url, undefined, 'the base window loads index.html and the compiled REPL');
-  for (const platform of ['linux', 'macos']) {
-    const config = JSON.parse(await read(`src-tauri/tauri.${platform}.conf.json`));
-    assert.equal(config.app.windows[0].url, 'index.html?kernel=cog', `${platform} loads the reference evaluator`);
-  }
-});
-
-// Tauri merges a platform config over the base one by replacing the whole
-// `windows` array, so a platform file must repeat the base window exactly; a
-// field it drops or changes would silently differ from the Windows window.
-await check('desktop configs / each platform window is the base window, apart from its url', async () => {
-  const base = JSON.parse(await read('src-tauri/tauri.conf.json')).app.windows[0];
-  for (const platform of ['linux', 'macos']) {
-    const { url, ...rest } = JSON.parse(await read(`src-tauri/tauri.${platform}.conf.json`)).app.windows[0];
-    assert.notEqual(url, undefined, `${platform} sets a url`);
-    assert.deepEqual(rest, base, `${platform} window differs from the base window`);
-  }
 });
 
 await check('dev server / the page it serves is cross-origin isolated', async () => {

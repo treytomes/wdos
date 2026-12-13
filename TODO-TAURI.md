@@ -494,36 +494,32 @@ kind; neither can be run from Windows.
       relaxed only for the window, where it asks the engine for a buffer instead
       of reading the flag. Probed in the built app: a worker received the page's
       buffer and `Atomics.wait` woke it, with `crossOriginIsolated` false.
-      **Still blocked after that:** the window boots and the worker starts, then
-      the first line's module fails to link — `error: the machine stopped:
-      imported Tag rt:tag0 signature doesn't match the imported WebAssembly Tag's
-      signature`. **The cause is not known.** Known on 2026-12-13: the runtime's
-      and a line's tag sections are identical (three tags of type 16,
-      `(func (params eqref) (results))`: `compile.lisp` writes `(tag 16 16 16)`
-      for every module), and a two-module spike in the same window, WebKitGTK
-      2.52.6, linked a tag import declared with that same type. So this is not
-      simply JavaScriptCore refusing a GC-typed tag import, and WebKit bug 260039
-      — whose tag part is left out — is a candidate, not a proved cause. The next
-      step is to link the real runtime and a real line in the window and bisect
-      the pair.
-      The spike answers the other question, whether wdos can fix it itself: yes.
-      A module that imported only functions caught, with `catch_all_ref`, an
-      exception another module threw with an `i31` payload inside `eqref`, and
-      the thrower's module classified it by rethrowing the `exnref` into a
-      `try_table` that names its own tag and reading the payload; every shape
-      returned 7, and `throw_ref` reached the page as a `WebAssembly.Exception`.
-      So a compiler that throws only the runtime's own tags, and has a line ask
-      the runtime what an exception was, needs no tag import. That is a larger
-      change than this workaround, and unproved against the real pair: the line's
-      top level catches the runtime's `uncaught`, `unwind` and `exit` tags by
-      index today.
-      **Workaround, 2026-12-13:** `src-tauri/tauri.linux.conf.json` and
-      `tauri.macos.conf.json` load `index.html?kernel=cog`, so those builds boot
-      the reference evaluator and work: the window shows the prompt, answers a
-      line, and runs an opened `.lisp` file (a script wrote `/home/booted.txt`).
-      The base config leaves Windows on the compiled REPL. AGENTS.md carries the
-      watch note: when a WebKitGTK links the line against the runtime's tags, the
-      two platform files go and both platforms run the same REPL again.
+      **Then the first line's module failed to link** — `error: the machine
+      stopped: imported Tag rt:tag0 signature doesn't match the imported
+      WebAssembly Tag's signature`, though the runtime's and a line's tag
+      sections were identical (three tags of type 16). **Fixed in the compiler,
+      2026-12-13.** The cause was the type layout, not the payload: every type
+      sat in one rec group, and the tags' type was a member of it. WebKitGTK's
+      JavaScriptCore links a tag import whose type is a bare func type, but not
+      one that is a rec group's member; V8 accepts either. Two probes showed it
+      in the window: a two-module pair with the tag's type inside a group failed
+      and the same type outside a group linked, and linking the real runtime to
+      a real line failed until the tag's type was declared outside the group.
+      So type 40 now repeats the tags' `(func (params eqref) (results))` after
+      the group, `compile.lisp` writes `(tag 40 40 40)`, and a line imports
+      `rt.tag0` to `rt.tag2` at 40. Indices 0 to 39 stay where they were, so
+      nothing else in the ABI moves. Both seeds were rebuilt from the reference
+      evaluator (`npm run compiler -- --from-scratch`), because a line built with
+      the new layout cannot link against a runtime built with the old one.
+      Probed in the Linux window with the platform config moved aside: the
+      compiled REPL boots, the prompt appears, and `(+ 1 2)` answers `3`, with
+      the worker running the runtime and the compiler. The `?kernel=cog`
+      platform files are gone, so Linux, macOS and Windows run the same REPL.
+      The spike also showed that a line could do without tag imports at all —
+      `catch_all_ref` carried a GC payload across modules, and a module could
+      classify a foreign exception by rethrowing it into a `try_table` that
+      names its own tag (every shape answered 7) — so that remains a fallback if
+      a future engine breaks tag linking again.
 
 ## Deferred
 

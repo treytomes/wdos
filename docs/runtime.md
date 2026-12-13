@@ -94,6 +94,15 @@ same types (`shared-types` proves it, and proves that a group differing by one
 field fails to link). So a line takes a pair from the runtime and reads its
 `car` with no type import, which WebAssembly does not have.
 
+The one exception is the error tags' type, `(func (params eqref) (results))`. It
+is written again after the group, as type 40, and the tags and a line's `rt.tag0`
+to `rt.tag2` imports use that copy. WebKitGTK's JavaScriptCore links a tag import
+whose type is a bare function type, but not one whose type is a member of a
+recursive group, so a line written against type 16 of the group would not link
+there; V8 accepts either. Indices 0 to 39 keep their meaning, and a change of
+this layout needs the seeds rebuilt from the reference evaluator
+(`npm run compiler -- --from-scratch`).
+
 That makes the group part of the ABI between the runtime and every module and
 image built against it. The compiler emits it from one definition, a module
 records a hash of it, and adding a type means recompiling everything that
