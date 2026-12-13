@@ -368,6 +368,123 @@ back; `dir /dev/net` says so instead of pretending a tree is there. `/dev`'s
 provider does list `net` — the wiring that mounts the device asks it to — so a
 `dir /dev` shows the mount beside the console it also cannot read.
 
+### Any request: connection folders (designed, not yet built)
+
+A path can only be read, so `/dev/net/<host>/<path>` can only GET, and a local
+model generates only on a POST with a body. This is the design for every other
+request, settled on 2026-12-12 and built in the order TODO-TAURI.md section 4
+gives. It follows Plan 9's webfs: a request is a folder of files, and every step
+of it is an open, a read, a write or a close, so the ABI needs nothing new.
+Mapping methods onto open modes was set aside because PATCH and headers have no
+mode to map to; a raw TCP device, with HTTP in Lisp, because https needs TLS,
+which only the host can do.
+
+**The files.** Opening `/dev/net/clone` makes a connection, numbered from 1 and
+never reused in a session, so a stale number can never reach someone else's
+request. Its folder is `/dev/net/<n>/`:
+
+| File | Opened for | What it is |
+| --- | --- | --- |
+| `ctl` | read and write | reading answers `<n>`; writing gives commands |
+| `postbody` | write | the request's body, the bytes of every write in order |
+| `body` | read | the first open sends the request; reads stream the response's body |
+| `status` | read | the code and its reason: `200 OK` |
+| `headers` | read | the response's headers, `name: value`, one a line |
+
+The open `clone` is that folder's `ctl`, as in webfs: reading it answers the
+number, so a program learns its folder from the handle it already holds, and
+needs no second open. Reading `ctl` answers the number as digits with no newline,
+as Plan 9's does, which `read`, `read-line` and `read-string` all take.
+
+**Its lifetime is its handles.** A folder lives while any handle on it is open:
+the `clone` handle, a `ctl` opened by path, `postbody` or `body`. When the last
+one closes, the request is cancelled if its body has not ended, and the folder
+goes. Nothing is cleaned up by hand, and a program that stops reading early
+stops the download, as closing a shorthand file does today. A program opens
+`body` before it closes `ctl`; one that closes `ctl` first has ended the
+connection, and opening `/dev/net/<n>/body` after that is `-2`. A restored
+session has no connections, since devices are not part of an image.
+
+**`ctl`'s commands,** one a line:
+
+| Command | Means | Unless said |
+| --- | --- | --- |
+| `url <url>` | the URL, `http://` or `https://`, as written | required |
+| `request <method>` | the method, any HTTP token, its case kept | `GET` |
+| `header <name>: <value>` | one request header; given twice, sent twice | none |
+| `timeout <ms>` | how long the head may take to come | 10000 |
+| `idle <ms>` | how long the body may go quiet between pieces | 300000 |
+
+- A write is one or more commands separated by newlines; a last newline may be
+  left off, and blank lines are skipped. A write is taken whole or not at all:
+  when any of its lines is refused, none of them apply and the write answers
+  `-7`. A line the device does not know is refused, never ignored, so a typo
+  is an error rather than a request that quietly lacks a header.
+- `url` and `request` given again replace what was said; `header` adds.
+- A URL here says its own scheme. The shorthand's rule (loopback is `http`,
+  everything else `https`) is only for the shorthand, whose path has no scheme
+  to say.
+- The host sets `host`, `content-length`, `transfer-encoding` and `connection`
+  from the URL and the body, so a `header` line naming one of them is refused.
+- Any command once `body` has been opened is `-7`: the request has gone.
+
+**The request goes when `body` is first opened.** The open waits for the head,
+as the shorthand's does: `-8` when `timeout` ran out, `-7` when the request
+failed (no `url`, a refused connection, a name that does not resolve). Any
+status that came opens the body, a 404 or a 500 included, because a program
+that asked for a request is owed the server's answer, whose body often says
+what went wrong; `status` says which it was. This is where the folder parts
+from the shorthand, whose path is a file and so turns 404 into `-2`. `body` may
+be opened once; a second open is `-7`. Reads, idle and the 4 MiB limit are the
+shorthand's.
+
+**`postbody` is bytes,** the request's body exactly as written, appended across
+writes and across opens, up to the device's limit (`-5` past it). It may not be
+read (`-7`), and a write once `body` has been opened is `-7`. A request whose
+`postbody` was never written sends no body.
+
+**`status` and `headers`** can be opened once the head has come, so after
+`body`'s open answered; before that, opening either is `-7`. `status` is the
+code, a space and the code's standard reason (`404 Not Found`), or the code
+alone when it has none: HTTP/2 sends no reason, so the standard's is the one
+that is always there. `headers` is each response header as `name: value` and a
+newline, in the order they came, names in lower case (the host's HTTP library
+hands every name over that way, as HTTP/2 sends them), and
+a header that came twice is there twice.
+
+**The listing.** `/dev/net` lists `clone` and the folders that are open, and a
+folder lists its five files, as Plan 9's `/net/tcp` does. A host still is not
+listed, since a host is a URL a program already knows.
+
+**The shorthand stays.** `/dev/net/<host>/<path>` is a connection the device
+makes for itself: `url` from the path, `GET`, and the body opened, with today's
+statuses (404 and 410 `-2`, every other failure `-7`). So every program and
+manual example that reads a URL now goes on working. `clone` and a name of
+digits alone are the device's own and never hosts; neither is a host anyone
+can name.
+
+**At most sixteen connections** are open at once, shorthand files included; a
+seventeenth `clone` is `-5`, as a full disk is. Sixteen is far past what a
+program reading one model's reply needs, and the number stops a loop that
+forgets to close from holding the computer's connections open.
+
+**A request, step by step.** A POST to a model on this computer:
+
+1. Open `/dev/net/clone` for reading and writing, and read `7`.
+2. Write `url http://localhost:11434/api/generate`, `request POST` and
+   `header content-type: application/json` to it.
+3. Open `/dev/net/7/postbody`, write `{"model":"llama3","prompt":"Hi"}`, close it.
+4. Open `/dev/net/7/body` and read the reply as it comes.
+5. Read `/dev/net/7/status` if the answer matters: `200 OK`.
+6. Close `body`, then the `clone` handle; the folder goes.
+
+**What the rest needs.** The bridge's `http_stream` takes a body as bytes
+rather than text, and answers the headers as a list rather than a map, so a
+header that came twice survives. The runtime needs a port that both reads and
+writes one open file, for `ctl`: its output files write only when they close.
+The Lisp library, `(require 'net)`, then makes these steps one call, made of
+nothing a program could not do by hand.
+
 ## The record device: `/dev/db`
 
 A program that wants to remember something between boots should not have to find a

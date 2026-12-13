@@ -241,8 +241,16 @@ plan to copy `/home` into the app's data directory.
       path, and bash's `/dev/tcp` is bash's), and a raw TCP device with HTTP in
       Lisp was set aside because https needs TLS, which only the host can do.
       The tasks below build it in this order.
-- [ ] **The design, written down** in docs/fs.md before any code, since the
-      names and the grammar become the API. To settle there:
+- [x] **The design, written down** in docs/fs.md before any code, since the
+      names and the grammar become the API. Done 2026-12-12, in docs/fs.md's
+      "Any request: connection folders". Settled there, beyond the list
+      below: a folder's numbers are never reused in a session; it lives while
+      any handle on it is open; a `ctl` write is taken whole or not at all;
+      `host`, `content-length`, `transfer-encoding` and `connection` are the
+      host's to set; a folder's `body` opens on any status, a 404 included,
+      while the shorthand keeps turning 404 into `-2`; sixteen connections at
+      most. The bridge must also answer headers as a list, so a repeated one
+      survives. The list it set out to settle:
       - The folder: `/dev/net/clone`, and `/dev/net/<n>/` with `ctl`,
         `postbody`, `body`, `status` and `headers`. Reading `clone` (or `ctl`)
         answers `<n>`, and the open `clone` is that folder's `ctl`, as in
