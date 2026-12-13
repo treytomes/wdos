@@ -494,26 +494,36 @@ kind; neither can be run from Windows.
       relaxed only for the window, where it asks the engine for a buffer instead
       of reading the flag. Probed in the built app: a worker received the page's
       buffer and `Atomics.wait` woke it, with `crossOriginIsolated` false.
-      **Still blocked after that, by the engine:** the window boots and the
-      worker starts, then the first line's module fails to link — `error: the
-      machine stopped: imported Tag rt:tag0 signature doesn't match the imported
-      WebAssembly Tag's signature`. JavaScriptCore will not take the runtime's
-      tag where a line's module imports one, though both modules declare the
-      same type (index 16, one `eqref`: `compile.lisp` writes `(tag 16 16 16)`
-      for every module). WebKit bug 260039 records tag linking as incomplete.
-      wdos cannot dodge it:
-      the line's top level catches the runtime's `uncaught`, `unwind` and `exit`
-      tags by index, so a tag of its own would not catch them, and `catch_all_ref`
-      cannot tell them apart. It needs a WebKitGTK whose JSC canonicalizes tag
-      signatures, or a webview that is not WebKit; until then the Linux window
-      runs no compiled REPL.
+      **Still blocked after that:** the window boots and the worker starts, then
+      the first line's module fails to link — `error: the machine stopped:
+      imported Tag rt:tag0 signature doesn't match the imported WebAssembly Tag's
+      signature`. **The cause is not known.** Known on 2026-12-13: the runtime's
+      and a line's tag sections are identical (three tags of type 16,
+      `(func (params eqref) (results))`: `compile.lisp` writes `(tag 16 16 16)`
+      for every module), and a two-module spike in the same window, WebKitGTK
+      2.52.6, linked a tag import declared with that same type. So this is not
+      simply JavaScriptCore refusing a GC-typed tag import, and WebKit bug 260039
+      — whose tag part is left out — is a candidate, not a proved cause. The next
+      step is to link the real runtime and a real line in the window and bisect
+      the pair.
+      The spike answers the other question, whether wdos can fix it itself: yes.
+      A module that imported only functions caught, with `catch_all_ref`, an
+      exception another module threw with an `i31` payload inside `eqref`, and
+      the thrower's module classified it by rethrowing the `exnref` into a
+      `try_table` that names its own tag and reading the payload; every shape
+      returned 7, and `throw_ref` reached the page as a `WebAssembly.Exception`.
+      So a compiler that throws only the runtime's own tags, and has a line ask
+      the runtime what an exception was, needs no tag import. That is a larger
+      change than this workaround, and unproved against the real pair: the line's
+      top level catches the runtime's `uncaught`, `unwind` and `exit` tags by
+      index today.
       **Workaround, 2026-12-13:** `src-tauri/tauri.linux.conf.json` and
       `tauri.macos.conf.json` load `index.html?kernel=cog`, so those builds boot
       the reference evaluator and work: the window shows the prompt, answers a
       line, and runs an opened `.lisp` file (a script wrote `/home/booted.txt`).
       The base config leaves Windows on the compiled REPL. AGENTS.md carries the
-      watch note: when JavaScriptCore links a tag import that carries a GC type,
-      the two platform files go and both platforms run the same REPL again.
+      watch note: when a WebKitGTK links the line against the runtime's tags, the
+      two platform files go and both platforms run the same REPL again.
 
 ## Deferred
 
