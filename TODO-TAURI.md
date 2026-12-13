@@ -362,8 +362,27 @@ plan to copy `/home` into the app's data directory.
       list beside a list of the columns.
 
       The tasks below build it in this order.
-- [ ] **The design, written down** in docs/fs.md before any code, since the
-      names and the grammar become the API. To settle:
+- [x] **The design, written down** in docs/fs.md before any code, since the
+      names and the grammar become the API. Done 2026-12-12, in docs/fs.md's
+      "The database device: `/dev/sql`". Settled there: the folder's files
+      are `ctl`, `query`, `params`, `data`, `columns` and `status`; `ctl`
+      takes `database <name>` (1 to 64 letters, digits, `-` and `_`, folded
+      to lower case) and `timeout <ms>` for another connection's lock; one
+      folder is one connection, opened with the first statement, so a
+      transaction spans statements, and one left open is rolled back when the
+      folder goes; the database is in WAL mode. Opening `data` runs one
+      statement, which uses up `query` and `params`, so nothing is bound to
+      the wrong one, and `data` opens again for the next; more than one
+      statement in `query` is refused. Parameters are Lisp data, as rows are,
+      and their count must match. A `BLOB` is a vector of byte values both
+      ways; `#t` and `#f` bind as 1 and 0. `columns` is one Lisp vector of
+      strings. `status` reads `ok <changes> <rowid>` or `error <message>`,
+      which is how a program learns why `data` was `-7`; `-8` is a lock held
+      past `timeout`, `-5` the sixteenth connection or a 4 MiB limit. Rows
+      are fetched in batches as they are read, and the folder's last handle
+      closing interrupts a running statement. Values cross the bridge tagged,
+      an integer as digits, so 64 bits arrive exact. The list it set out to
+      settle:
       - The folder: `/dev/sql/clone`, and `/dev/sql/<n>/` with `ctl`, the
         statement, its parameters, `data`, `columns` and a status, as
         `/dev/net`'s are; reading `clone` answers `<n>`, the open `clone` is

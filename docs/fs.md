@@ -39,6 +39,7 @@ The VFS is a table of mounts, each a normalized absolute path and a provider:
   /dev      devices      synthetic; enumerated from the provider
   /dev/db   records      the platform's storage; one file per key
   /dev/net  net          a URL is a path; the desktop's `http_request`
+  /dev/sql  sql          SQLite databases in the app's folder; the desktop only
   /home     slot         the app's store (OPFS, or memory), or a folder the person chose
     /mnt/host host           the desktop's own disk, through its `fs_*` bridge
   /tmp      tmpfs        memory, discarded on reload
@@ -529,6 +530,173 @@ under a `wdos.db.` prefix, so a record with a `0x00` or a `0xff` in it survives,
 and another key in the same storage is not a record. The store is allowed to be
 slow — every call is a promise — so a program's `open` and `close` are the two
 places it can be told to wait.
+
+## The database device: `/dev/sql`
+
+SQLite, in the desktop app only, as a device of its own beside `/dev/db`. This
+is its design, settled on 2026-12-12 before any code and built in the order
+TODO-TAURI.md section 4 gives. `/dev/db` stays what it is in both shells, a
+file a key: SQL is a conversation with a connection, not a file, and giving
+`/dev/db` that second meaning in one shell would break the programs that use
+its records. The browser has no `/dev/sql`, as it has no `/dev/net`.
+
+It is shaped like `/dev/net`'s connection folders, so the two devices read
+alike and the ABI needs nothing new: a connection is a folder, `ctl` takes
+lines, a statement and its parameters are files written whole, and opening
+`data` runs the statement and reads its rows. A Lisp program holds `ctl` with
+`open-input-output-file` and writes the other files with
+`call-with-output-file`, as it does a request's; `(require 'sql)` will make
+those steps a call or two, made of nothing else.
+
+**A database is a name, not a path.** `database notes` names `notes.db` in the
+app's own data folder (`sql/notes.db` there), so nothing else on the computer
+is reachable through the device, as `/dev/db`'s records are the app's own. A
+name is 1 to 64 letters, digits, `-` and `_`, folded to lower case, so one
+name is one file on every file system; anything else, `..` and `/` among it,
+is refused. Opening a `.db` under `/mnt/host` may come later, as a command of
+its own.
+
+**The files.** Opening `/dev/sql/clone` makes a connection, numbered from 1
+and never reused in a session. Its folder is `/dev/sql/<n>/`:
+
+| File | Opened for | What it is |
+| --- | --- | --- |
+| `ctl` | read and write | reading answers `<n>`; writing gives commands |
+| `query` | write | the statement's SQL, the bytes of every write in order |
+| `params` | write | the statement's parameters, as Lisp data |
+| `data` | read | opening runs the statement; reads its rows, one a line |
+| `columns` | read | the statement's column names, as one Lisp vector |
+| `status` | read | how the last statement went: `ok` and counts, or `error` and why |
+
+The open `clone` is the folder's `ctl`, and reading it answers the number with
+no newline, as `/dev/net`'s does. **Its lifetime is its handles**, as a
+request folder's is: the folder lives while any handle on it or in it is open,
+and goes with the last one. A restored session has no connections.
+
+**One folder is one SQLite connection,** opened with the first statement and
+kept until the folder goes, so a program runs statements in turn on it and a
+transaction spans them: `BEGIN`, then the statements, then `COMMIT`. A
+transaction still open when the folder goes is rolled back, which is what
+SQLite does with a connection closed mid-transaction. Two folders on one
+database are two connections; the database is in WAL mode, so a reader does
+not wait for a writer.
+
+**`ctl`'s commands,** one a line, taken as `/dev/net`'s are: a write is one or
+more lines, taken whole or not at all, and a line the device does not know is
+`-7`, never ignored.
+
+| Command | Means | Unless said |
+| --- | --- | --- |
+| `database <name>` | the database the connection opens | required |
+| `timeout <ms>` | how long a statement waits for another connection's lock | 5000 |
+
+`database` may be given again until the first statement runs, and replaces
+what was said; after that the connection is open on its database, and a
+`database` line is `-7`. `timeout` may be given any time and holds from the
+next statement on.
+
+**A statement is a file, not a `ctl` line,** because SQL runs over lines and
+holds newlines in its strings. `query` is the SQL as UTF-8, appended across
+writes and across opens, as `postbody` is, up to the device's limit (4 MiB,
+`-5` past it); an open with `truncate` starts it again. It holds one statement: SQL left after the first statement, beyond
+spaces and comments, is refused when the statement runs, since which
+statement's rows `data` would read, and which one the parameters bind, would
+be a guess. A script of statements is a loop in the program.
+
+**Parameters are bound, never pasted into the SQL,** so no value can change
+what the statement does. `params` holds them as Lisp data, the notation the
+rows are read in, so a program writes them with `write` and reads results
+with `read`: the data in it, separated by whitespace, bind in order to the
+statement's parameters as SQLite numbers them (`?`, `?NNN`, `:name`). The
+count must be the statement's, since SQLite would bind a missing one as
+`NULL` and say nothing. `params` is appended and truncated as `query` is.
+
+**The values,** in both directions:
+
+| SQLite | Lisp |
+| --- | --- |
+| `INTEGER` | an exact integer; one outside 64 bits is refused as a parameter |
+| `REAL` | a float, written as `write` writes one (`100.0`, `1.0e21`, `+inf.0`); a NaN parameter is refused |
+| `TEXT` | a string |
+| `NULL` | `()`, as `json-read` reads JSON's null |
+| `BLOB` | a vector of the byte values, `#(0 255 16)`, since the language has no bytevectors; a vector of integers from 0 to 255 binds as one |
+
+`#t` and `#f` bind as 1 and 0, which is how SQLite keeps a boolean, and read
+back as those integers. A parameter of any other type, a symbol, a list, a
+character or a ratio, is refused rather than turned into text.
+
+**Opening `data` runs the statement.** The open prepares `query`, binds
+`params` and takes the first step, so a statement that changes rows has
+changed them when the open answers, and a statement that fails says so at the
+open:
+
+- `-7` when it failed for its own reason: no `database`, no `query`, SQL that
+  does not parse, more than one statement, parameters that do not read or do
+  not match, a constraint broken. `status` says which, in SQLite's words.
+- `-8` when another connection held its lock past `timeout`: something to try
+  again, as a request that ran out of time is.
+- `-5` when sixteen connections are already open (at `clone`), or a row is
+  past the device's limit (4 MiB).
+
+The open uses the statement up: `query` and `params` are empty again
+afterwards, whether it ran or failed, so nothing written for one statement is
+ever bound to the next. `data` is opened again for each statement, one at a
+time: a second open while one is open is `-7`, and so is writing `query` or
+`params`, or a `database` line, while it is open.
+
+**Reading `data`** answers each row as one Lisp datum and a newline, a vector
+of its values in column order: `#(1 "ada" 36 ())`. `write` escapes a newline
+inside a string, so a row is always one line, and a program reads rows with
+`read` until the end of the file, or with `read-line`. A statement that
+returns no rows, an `INSERT` or a `CREATE TABLE`, reads as an empty file.
+Rows are stepped as the program reads, a batch at a time, so a large result
+costs what has been read and not more; closing `data` before its end ends the
+statement, and its remaining rows are never fetched. Ctrl+C reaches an open or
+a read that is waiting, as it does a request's, and the folder's last handle
+closing interrupts a statement that is still running (SQLite's
+`sqlite3_interrupt`), so a long query a program gave up on stops.
+
+**`columns`** reads the last statement's column names as one Lisp datum, a
+vector of strings, `#("id" "name" "age")`, and `#()` for a statement that has
+none. It can be opened once `data` has been opened for the statement.
+
+**`status`** reads one line about the last statement: `ok <changes>
+<rowid>`, the rows it inserted, updated or deleted and the connection's last
+inserted row id (`ok 1 17`), or `error <message>`, SQLite's own words or the
+device's, on one line (`error near "SELEC": syntax error`). A program that
+got `-7` from `data` reads `status` to learn why. Before the first statement
+there is nothing to say, and opening `status` is `-7`. A statement whose rows
+fail part way, which SQLite allows, answers the next read `-7` and leaves
+`error` in `status`.
+
+**The listing.** `/dev/sql` lists `clone` and the folders that are open, and a
+folder lists its six files. Databases are not listed, as hosts are not under
+`/dev/net`; writing, `mkdir` and `remove` under `/dev/sql` are `-7`, so a
+database is made by naming it and emptied with SQL. **At most sixteen
+connections** are open at once; a seventeenth `clone` is `-5`.
+
+**A statement, step by step.** A table, a row put in, and the rows read back:
+
+1. Open `/dev/sql/clone` for reading and writing, and read `3`; write
+   `database notes`.
+2. Write `create table if not exists people (id integer primary key, name
+   text, age integer)` to `/dev/sql/3/query`, open `/dev/sql/3/data`: it is
+   empty; close it.
+3. Write `insert into people (name, age) values (?, ?)` to `query` and
+   `"ada" 36` to `params`, then open and close `data`. `status` reads `ok 1 1`.
+4. Write `select id, name, age from people` to `query`, open `data`, and read
+   `#(1 "ada" 36)`; `columns` reads `#("id" "name" "age")`.
+5. Close `data`, then the `clone` handle; the folder and its connection go.
+
+**What the rest needs.** The bridge: `rusqlite` with its own SQLite built in,
+and commands to open a named database in the app's data folder, run a
+statement with its parameters and take its first step, fetch the next batch of
+rows, end a statement, interrupt one, and close; connections held in Rust by
+number, as `http_stream`'s requests are, and a statement run off the window's
+thread. Values cross the JSON bridge tagged with their type, an integer as its
+digits, so a 64-bit integer arrives exact where a JavaScript number would round
+it. The device writes and reads the Lisp notation itself, so the bridge knows
+nothing of Lisp.
 
 ## `/home` as a disk slot
 
