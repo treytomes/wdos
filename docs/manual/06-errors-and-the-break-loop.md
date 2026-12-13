@@ -118,30 +118,39 @@ Ctrl+C does nothing at an idle prompt, and it doesn't interfere with copying
 text you have selected. Your own error handlers never see an interrupt, so a
 `guard` can't swallow it.
 
-## Stack overflow
+## Deep recursion and stack overflow
 
-A recursion that is too deep ends with:
+A call's frame is kept in the machine's memory, not on the engine's stack, so a
+recursion that is *not* in tail position can nest a million calls and answer:
 
 ```lisp
 > (define (depth n) (if (= n 0) 0 (+ 1 (depth (- n 1)))))
 > (depth 100000)
+100000
+> (depth 1000000)
+1000000
+```
+
+A recursion that never ends is still stopped for you. The machine counts the
+calls it holds, and past about 2,666,000 of them, for a procedure that keeps one
+value live, it raises:
+
+```lisp
+> (define (down n) (+ 1 (down (+ n 1))))
+> (down 0)
 error: stack overflow
 >
 ```
 
-The session keeps every definition and returns straight to the `>` prompt.
+The session keeps every definition and returns straight to the `>` prompt. The
+reference prompt, `?kernel=cog`, runs on the engine's own stack instead, so a
+recursion there overflows at a small fraction of that depth.
 
-At present, a recursion that is *not* in tail position can nest between about
-1,500 and 5,000 calls deep in the browser before this happens. The figure
-depends on the browser and on how many values the procedure keeps live. Work is
-under way to remove that limit. Calls in **tail position** use no stack at all. So write loops as
-`named let`, `do`, or recursion where the recursive call is the last thing a
-procedure does:
+Calls in **tail position** need no frame at all. So a loop written as `named
+let`, `do`, or recursion whose last act is the call runs in constant space for
+any n:
 
 ```lisp
-;; Nests one call per step: a large n overflows.
-(define (sum-to n) (if (= n 0) 0 (+ n (sum-to (- n 1)))))
-
 ;; Tail recursive: runs in constant space for any n.
 (define (sum-to n)
   (let loop ((i n) (total 0))
