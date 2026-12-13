@@ -462,6 +462,133 @@ console.log(
   `  compiled, the suites pass ${suitePassed} of their ${suiteTotal} checks; the reference evaluator passes ${referencePassed}`,
 );
 
+group('compiler / a file read as it arrives');
+
+/**
+ * A session with one more file than the disk has: `/slow/<name>`, whose bytes
+ * arrive in the pieces given, one piece a read, however much room the read
+ * gave — as `/dev/net` answers a body a local model is still writing.
+ *
+ * @param {Record<string, (string | number[])[]>} files each name's pieces, as text or bytes
+ * @returns {{ session: ReturnType<typeof startSession>, closed: string[], reads: () => number, shown: string[] }} the session, the slow files it closed, how many reads it made of them, and what the console showed as each read began
+ */
+function slowSession(files) {
+  /** @type {string[]} */
+  const closed = [];
+  /** @type {string[]} */
+  const shown = [];
+  let reads = 0;
+  /** @type {Map<number, { name: string, pieces: Uint8Array[] }>} */
+  const open = new Map();
+  let next = 1000;
+  const session = startSession(seeded.runtime, (disk, memory) => (number, a, b, c) => {
+    if (number === 8) {
+      const raw = new Uint8Array(memory().buffer, a);
+      const path = new TextDecoder().decode(raw.subarray(0, raw.indexOf(0)));
+      const name = path.startsWith('/slow/') ? path.slice('/slow/'.length) : null;
+      if (name !== null && files[name] !== undefined) {
+        next += 1;
+        open.set(next, {
+          name,
+          pieces: files[name].map((piece) => (typeof piece === 'string' ? new TextEncoder().encode(piece) : Uint8Array.from(piece))),
+        });
+        return next;
+      }
+    }
+    const file = open.get(a);
+    if (file !== undefined && number === 10) {
+      reads += 1;
+      shown.push(session.output());
+      const piece = file.pieces.shift();
+      if (piece === undefined) return 0;
+      const count = Math.min(piece.length, c);
+      new Uint8Array(memory().buffer, b, count).set(piece.subarray(0, count));
+      if (count < piece.length) file.pieces.unshift(piece.subarray(count));
+      return count;
+    }
+    if (file !== undefined && number === 9) {
+      open.delete(a);
+      closed.push(file.name);
+      return 0;
+    }
+    return disk(number, a, b, c);
+  });
+  assert.equal(session.link(seeded.compiler), 0, `the compiler did not link: ${session.output()}`);
+  return { session, closed, reads: () => reads, shown };
+}
+
+/** The pieces of a reply as a model sends it: short, a line across two, a character across two. */
+const TOKENS = ['Hel', 'lo, wor', 'ld\nsecond', ' line\n', [0xc3], [0xa9, ...new TextEncoder().encode(' done')]];
+
+await check('read-string answers each piece as it arrives, rather than waiting to fill', () => {
+  const { session, closed } = slowSession({ tokens: TOKENS });
+  session.type(
+    '(write (call-with-input-file "/slow/tokens" (lambda (p) (let loop ((s (read-string 4096 p)) (acc (quote ()))) (if (eof-object? s) (reverse acc) (loop (read-string 4096 p) (cons s acc)))))))',
+  );
+  assert.match(
+    session.output(),
+    /\("Hel" "lo, wor" "ld\\nsecond" " line\\n" "é done"\)/u,
+    'each read the file answered short is a string of its own, and a character cut between two reads is whole',
+  );
+  assert.deepEqual(closed, ['tokens'], 'the file is closed once it is read');
+});
+
+await check('what a program wrote is shown before a read that may wait', () => {
+  const { session, shown } = slowSession({ tokens: TOKENS });
+  session.type(
+    '(call-with-input-file "/slow/tokens" (lambda (p) (let loop ((s (read-string 4096 p))) (if (eof-object? s) #t (begin (write-string s) (loop (read-string 4096 p)))))))',
+  );
+  assert.match(session.output(), /Hello, world\nsecond line\né done/u, 'the whole reply, in the end');
+  assert.ok(
+    shown[2]?.endsWith('Hello, wor'),
+    `the pieces written are on the console as the third read begins: ${JSON.stringify(shown[2]?.slice(-40))}`,
+  );
+});
+
+await check('read-line reads on across pieces to the end of the line', () => {
+  const { session } = slowSession({ tokens: TOKENS });
+  session.type(
+    '(write (call-with-input-file "/slow/tokens" (lambda (p) (let loop ((l (read-line p)) (acc (quote ()))) (if (eof-object? l) (reverse acc) (loop (read-line p) (cons l acc)))))))',
+  );
+  assert.match(session.output(), /\("Hello, world" "second line" "é done"\)/u);
+});
+
+await check('read and read-char take a datum across pieces', () => {
+  const { session } = slowSession({ forms: ['(define (dou', 'ble x) (* 2 x', '))', ' 21'] });
+  session.type('(write (call-with-input-file "/slow/forms" (lambda (p) (list (read p) (read p)))))');
+  assert.match(session.output(), /\(\(define \(double x\) \(\* 2 x\)\) 21\)/u);
+});
+
+await check('a file left before its end is closed, so its request stops', () => {
+  const { session, closed, reads } = slowSession({ endless: ['first\n', 'second\n', 'third\n'] });
+  session.type('(write (call-with-input-file "/slow/endless" read-line))');
+  assert.match(session.output(), /"first"/u);
+  assert.deepEqual(closed, ['endless'], 'call-with-input-file closes it as it returns');
+  assert.equal(reads(), 1, 'having read only what the line needed');
+  session.type('(define kept (open-input-file "/slow/endless")) (write (read-line kept)) (close-input-port kept)');
+  assert.deepEqual(closed, ['endless', 'endless'], 'and close-input-port closes one opened by hand');
+});
+
+await check('a file on the disk still reads exactly k characters, across refills', () => {
+  const session = startSession(seeded.runtime);
+  assert.equal(session.link(seeded.compiler), 0);
+  const text = readFileSync(join(ROOT, 'lib/compiler/runtime.lisp'), 'utf8');
+  session.type(
+    '(write (call-with-input-file "lib/compiler/runtime.lisp" (lambda (p) (let* ((a (read-string 40000 p)) (b (read-string 7 p))) (list (string-length a) b)))))',
+  );
+  const expected = [...text].slice(40000, 40007).join('');
+  assert.ok(
+    session.output().includes(`(40000 ${JSON.stringify(expected)})`),
+    `40000 characters, then the 7 after them: ${session.output().slice(-200)}`,
+  );
+  const lines = text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+  const before = session.output().length;
+  session.type(
+    '(write (list (quote lines) (call-with-input-file "lib/compiler/runtime.lisp" (lambda (p) (let loop ((n 0)) (if (eof-object? (read-line p)) n (loop (+ n 1))))))))',
+  );
+  assert.ok(session.output().slice(before).includes(`(lines ${lines})`), `every line, ${lines}: ${session.output().slice(before, before + 200)}`);
+});
+
 group('compiler / documentation');
 
 // lib/documentation.lisp documents every public built-in of either

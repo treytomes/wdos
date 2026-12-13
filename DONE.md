@@ -2995,6 +2995,16 @@ points `/home` at the opened file's folder, so a script finds its neighbours,
 and the page types the `(load ...)` or `(restore ...)` at an empty prompt.
 Images took the extension `.wdimg` for it, since `.img` is Windows's disk image.
 
+`/dev/net` reads a body as it arrives, 2026-12-12. Rust's `http_stream` sends
+the head and each chunk down a Tauri channel, `http_cancel` stops it, and the
+device answers each read with what has come, so closing a file early ends its
+request. The runtime's file input ports read a refill at a time rather than
+whole, `read-string` answers a short read as it came, and pending output is
+shown before a read that may wait, so `(cat ...)` of a local model's reply
+prints its tokens as they come. Ctrl+C reaches a read that waits. A host on
+this computer is reached over `http`. `tools/tauri-check.mjs` streams from a
+server of its own.
+
 TODO-TAURI.md holds what is open for both shells: checking the window against
 today's runtime, a build workflow, hardening, and the native features still to
 come.

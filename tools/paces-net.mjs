@@ -353,6 +353,210 @@ await check('a URL read answers a machine through the same syscalls', async () =
   assert.equal(machine.syscall(SYSCALL.close, /** @type {number} */ (opened)), STATUS.ok, 'and nothing is held open to close');
 });
 
+/* ---------------------------------------------------------------- streaming */
+
+/**
+ * A response the pace sends by hand: the head when it says, then each chunk
+ * when it says, as `http_stream` delivers them.
+ *
+ * @returns {{
+ *   stream: (options: { url: string, timeout_ms?: number }) => import('../src/fs/providers/net.js').BodyStream,
+ *   asked: string[],
+ *   cancelled: () => number,
+ *   start: (status?: number) => void,
+ *   send: (text: string) => void,
+ *   end: () => void,
+ *   breakOff: () => void,
+ * }} the transport, and the pace's hand on it
+ */
+function handStream() {
+  /** @type {string[]} */
+  const asked = [];
+  let cancels = 0;
+  /** @type {Uint8Array[]} */
+  const chunks = [];
+  let ended = false;
+  let broken = false;
+  /** @type {(() => void) | null} */
+  let wake = null;
+  /** @type {(head: { status: number, ok: boolean }) => void} */
+  let started = () => {};
+  const head = new Promise((resolve) => {
+    started = resolve;
+  });
+  const stir = () => {
+    const woken = wake;
+    wake = null;
+    woken?.();
+  };
+  return {
+    asked,
+    cancelled: () => cancels,
+    stream: (options) => {
+      asked.push(options.url);
+      return {
+        head: /** @type {Promise<{ status: number, ok: boolean }>} */ (head),
+        async next() {
+          for (;;) {
+            const chunk = chunks.shift();
+            if (chunk !== undefined) return chunk;
+            if (broken) throw new Error('reading failed: connection reset');
+            if (ended) return null;
+            await new Promise((resolve) => {
+              wake = () => resolve(undefined);
+            });
+          }
+        },
+        cancel() {
+          cancels += 1;
+          ended = true;
+          stir();
+        },
+      };
+    },
+    start: (status = 200) => started({ status, ok: status >= 200 && status < 300 }),
+    send: (piece) => {
+      chunks.push(bytes(piece));
+      stir();
+    },
+    end: () => {
+      ended = true;
+      stir();
+    },
+    breakOff: () => {
+      broken = true;
+      stir();
+    },
+  };
+}
+
+await check('a streamed body is read as it arrives, a chunk at a time', async () => {
+  const hand = handStream();
+  const provider = new NetProvider({ stream: hand.stream });
+  const opening = provider.open('/example.com/tokens', OPEN.read);
+  await quiet();
+  hand.start();
+  const file = await opening;
+  assert.ok(file >= 0, 'the open answers once the head is in, before any of the body');
+
+  const buffer = new Uint8Array(64);
+  const first = provider.read(file, buffer);
+  assert.ok(first instanceof Promise, 'nothing has arrived, so the read waits');
+  hand.send('Hello');
+  assert.equal(await first, 5);
+  assert.equal(text(buffer.subarray(0, 5)), 'Hello', 'and answers the first chunk as soon as it comes');
+
+  hand.send(', ');
+  hand.send('world');
+  await quiet();
+  const two = provider.read(file, buffer);
+  assert.equal(typeof two, 'number', 'what has arrived already is answered at once');
+  assert.equal(text(buffer.subarray(0, /** @type {number} */ (two))), ', world', 'every chunk that came, in order');
+
+  const last = provider.read(file, buffer);
+  hand.end();
+  assert.equal(await last, 0, 'and the end of the body is the end of the file');
+  assert.equal(provider.close(file), STATUS.ok);
+  assert.equal(hand.cancelled(), 0, 'a body that ended needs no cancel');
+});
+
+await check('closing a file before its body ends stops the request', async () => {
+  const hand = handStream();
+  const provider = new NetProvider({ stream: hand.stream });
+  hand.start();
+  const file = await provider.open('/example.com/long', OPEN.read);
+  hand.send('part');
+  const buffer = new Uint8Array(8);
+  assert.equal(await provider.read(file, buffer), 4);
+  const waiting = provider.read(file, buffer);
+  assert.equal(provider.close(file), STATUS.ok);
+  assert.equal(hand.cancelled(), 1, 'the request is cancelled, so the desktop stops reading it');
+  assert.equal(await waiting, STATUS.badHandle, 'and a read still waiting learns the file is gone');
+  assert.equal(provider.openHandles, 0);
+});
+
+await check('a streamed body that grows past the limit stops there', async () => {
+  const hand = handStream();
+  const provider = new NetProvider({ stream: hand.stream, limit: 6 });
+  hand.start();
+  const file = await provider.open('/example.com/flood', OPEN.read);
+  const buffer = new Uint8Array(16);
+  hand.send('0123');
+  assert.equal(await provider.read(file, buffer), 4, 'what fits is read');
+  hand.send('456789');
+  assert.equal(await provider.read(file, buffer), STATUS.noSpace, '-5 at the read that would pass the limit');
+  assert.equal(hand.cancelled(), 1, 'and the request is stopped');
+  assert.equal(provider.read(file, buffer), STATUS.noSpace, 'every read after says so too');
+});
+
+await check('a body that goes quiet is -8 for that read, and the next read waits on', async () => {
+  const hand = handStream();
+  const provider = new NetProvider({ stream: hand.stream, idle: 30 });
+  hand.start();
+  const file = await provider.open('/example.com/thinking', OPEN.read);
+  const buffer = new Uint8Array(16);
+  assert.equal(await provider.read(file, buffer), STATUS.busy, '-8: nothing came within idle');
+  assert.equal(hand.cancelled(), 0, 'but the request is not given up');
+  const again = provider.read(file, buffer);
+  hand.send('token');
+  assert.equal(await again, 5, 'the next read gets the chunk once it comes');
+  assert.equal(text(buffer.subarray(0, 5)), 'token');
+});
+
+await check('a body that breaks off is -7 from then on', async () => {
+  const hand = handStream();
+  const provider = new NetProvider({ stream: hand.stream });
+  hand.start();
+  const file = await provider.open('/example.com/reset', OPEN.read);
+  hand.send('half');
+  const buffer = new Uint8Array(16);
+  assert.equal(await provider.read(file, buffer), 4);
+  hand.breakOff();
+  assert.equal(await provider.read(file, buffer), STATUS.invalid);
+  assert.equal(provider.read(file, buffer), STATUS.invalid);
+});
+
+await check('seeking to the end of a streamed body waits for all of it', async () => {
+  const hand = handStream();
+  const provider = new NetProvider({ stream: hand.stream });
+  hand.start();
+  const file = await provider.open('/example.com/size', OPEN.read);
+  const end = provider.seek(file, 0, SEEK.end);
+  assert.ok(end instanceof Promise, 'the end is not known yet');
+  hand.send('abc');
+  hand.send('defg');
+  hand.end();
+  assert.equal(await end, 7, 'so the seek answers the whole length once the body is over');
+  assert.equal(provider.seek(file, 0, SEEK.start), 0);
+  const buffer = new Uint8Array(16);
+  assert.equal(text(buffer.subarray(0, /** @type {number} */ (provider.read(file, buffer)))), 'abcdefg');
+});
+
+await check('a head that never comes is -8, and the request is stopped', async () => {
+  const hand = handStream();
+  const provider = new NetProvider({ stream: hand.stream, timeout: 25 });
+  assert.equal(await provider.open('/example.com/silent', OPEN.read), STATUS.busy);
+  assert.equal(hand.cancelled(), 1);
+  const missing = handStream();
+  const notThere = new NetProvider({ stream: missing.stream });
+  const opening = notThere.open('/example.com/gone', OPEN.read);
+  missing.start(404);
+  assert.equal(await opening, STATUS.notFound, 'a 404 head is -2 without reading its body');
+  assert.equal(missing.cancelled(), 1, 'and the body is not fetched');
+});
+
+await check('a host on this computer is reached over http, any other over https', () => {
+  const provider = new NetProvider({ request: async () => ({ body: '' }) });
+  assert.equal(provider.urlOf('/127.0.0.1:11434/api/tags'), 'http://127.0.0.1:11434/api/tags', 'a local model');
+  assert.equal(provider.urlOf('/localhost:8080/x'), 'http://localhost:8080/x');
+  assert.equal(provider.urlOf('/localhost'), 'http://localhost/');
+  assert.equal(provider.urlOf('/app.localhost/x'), 'http://app.localhost/x');
+  assert.equal(provider.urlOf('/[::1]:3000/x'), 'http://[::1]:3000/x');
+  assert.equal(provider.urlOf('/example.com/x'), 'https://example.com/x');
+  assert.equal(provider.urlOf('/127.0.0.1.example.com/x'), 'https://127.0.0.1.example.com/x', 'a name that only starts like one is not');
+  assert.equal(provider.urlOf('/localhostile.com/x'), 'https://localhostile.com/x');
+});
+
 /* ------------------------------------------------------------------ report */
 
 const failed = results.filter((result) => result.status === 'fail');

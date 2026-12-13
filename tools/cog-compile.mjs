@@ -223,20 +223,32 @@ export function compileRuntimeLine(interp, source, dir = '') {
 }
 
 /**
+ * The file calls a session makes: syscall number and arguments in, an answer
+ * out, or null for a call that is not a file's.
+ *
+ * @typedef {(number: number, a: number, b: number, c: number) => number | null} FileCalls
+ */
+
+/**
  * Instantiate a runtime module and run its start, for lines to link against.
  *
  * @param {Uint8Array<ArrayBuffer>} bytes the runtime's module
+ * @param {(disk: FileCalls, memory: () => WebAssembly.Memory) => FileCalls} [wrap] the file calls the
+ *   session makes, given the disk's: a pace serves a file of its own this way
  * @returns {{ link: (line: Uint8Array<ArrayBuffer>) => number, type: (line: string) => number, output: () => string }}
  *   link instantiates a line's module and runs it, answering what its `run`
  *   answered; type hands a line to the runtime's REPL, answering what `repl`
  *   answered; output is everything printed so far
  */
-export function startSession(bytes) {
+export function startSession(bytes, wrap = (disk) => disk) {
   let output = '';
   /** @type {WebAssembly.Memory | null} */
   let memory = null;
   const decoder = new TextDecoder();
-  const files = diskFiles(() => /** @type {WebAssembly.Memory} */ (memory));
+  const files = wrap(
+    diskFiles(() => /** @type {WebAssembly.Memory} */ (memory)),
+    () => /** @type {WebAssembly.Memory} */ (memory),
+  );
   /** @type {WebAssembly.Exports | null} */
   let rt = null;
   const identity = createIdentity();

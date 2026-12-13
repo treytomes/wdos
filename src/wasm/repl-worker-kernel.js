@@ -344,6 +344,18 @@ export function createReplWorkerKernel(options) {
       // At the prompt there is nothing running to interrupt.
       if (worker === null || host.halted || waiting?.number === SYSCALL.read_line) return false;
       Atomics.store(control, 2, 1);
+      // A read waiting on a file that answers late, such as a `/dev/net` body
+      // whose server is still thinking, would hold the worker until it
+      // answered, and the flag above is polled only while code runs. So the
+      // read is answered now, `busy`, and the runtime, seeing a failed read
+      // with the flag set, enters the break loop; its `continue` reads again,
+      // and the device still has the body coming.
+      if (waiting?.number === SYSCALL.read) {
+        waiting = null;
+        Atomics.store(control, 1, STATUS.busy);
+        Atomics.store(control, 0, 1);
+        Atomics.notify(control, 0);
+      }
       return true;
     },
   };

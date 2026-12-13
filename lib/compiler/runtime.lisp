@@ -2286,6 +2286,14 @@
 ;;;
 ;;; An input port is kind 2, and its data is (text . position). The current
 ;;; input is an empty one: a compiled program has no console input yet.
+;;;
+;;; A file's input port reads its file as the program reads the port, not all
+;;; at once when it opens: the text is what has been read and not yet taken,
+;;; and %refill adds the next piece when it runs out. So a file that arrives
+;;; slowly, such as a /dev/net body a local model is still writing, is read as
+;;; it comes (TODO-TAURI.md, section 4). %peek and %peek-at refill when they
+;;; reach the end of the text; a refill keeps the one character before the
+;;; position, which is all %back ever steps back over.
 
 (define (%input-port text) (%make-port 2 (%cons text 0)))
 (define %stdin (%input-port ""))
@@ -2301,11 +2309,15 @@
 (define (%peek port)
   ;; The code of the next character, or #f at the end.
   (let ((d (%port-data port)))
-    (if (%fx< (%cdr d) (%string-length (%car d))) (%char->integer (%string-ref (%car d) (%cdr d))) #f)))
+    (cond ((%fx< (%cdr d) (%string-length (%car d))) (%char->integer (%string-ref (%car d) (%cdr d))))
+          ((%refill port) (%peek port))
+          (else #f))))
 
 (define (%peek-at port k)
   (let* ((d (%port-data port)) (i (%fx+ (%cdr d) k)))
-    (if (%fx< i (%string-length (%car d))) (%char->integer (%string-ref (%car d) i)) #f)))
+    (cond ((%fx< i (%string-length (%car d))) (%char->integer (%string-ref (%car d) i)))
+          ((%refill port) (%peek-at port k))
+          (else #f))))
 
 (define (%next port)
   (let ((c (%peek port)))
@@ -2320,8 +2332,13 @@
   (let ((s (%string "open-input-string" s))) (%input-port (%substring s 0 (%string-length s)))))
 (define (eof-object) (%eof))
 (define (eof-object? x) (%eq? x (%eof)))
-(define (char-ready? . p) (%optional "char-ready?" p 0 1) #t)
-(define (close-input-port p) (if #f #f))
+(define (char-ready? . p)
+  ;; Whether a read-char would answer without waiting: a character is here,
+  ;; or the port is a string's, or its file is over.
+  (%optional "char-ready?" p 0 1)
+  (let* ((port (%in-port "char-ready?" p)) (d (%port-data port)))
+    (if (%fx< (%cdr d) (%string-length (%car d))) #t (not (%input-of port)))))
+(define (close-input-port p) (%close-input p))
 
 (define (read-char . p)
   (%optional "read-char" p 0 1)
@@ -2338,22 +2355,34 @@
     text))
 
 (define (read-line . p)
+  ;; A file's line may end in a piece not read yet, so the search reads on
+  ;; until a newline or the end of the file.
   (%optional "read-line" p 0 1)
-  (let* ((port (%in-port "read-line" p)) (d (%port-data port)) (n (%string-length (%car d))))
-    (if (%fx< (%cdr d) n)
-        (let loop ((i (%cdr d)))
-          (cond ((%eq? i n) (%take-text port n))
-                ((%eq? (%char->integer (%string-ref (%car d) i)) 10)
-                 (let ((line (%take-text port i))) (%next port) line))
-                (else (loop (%fx+ i 1)))))
+  (let ((port (%in-port "read-line" p)))
+    (if (%peek port)
+        (let scan ()
+          (let* ((d (%port-data port)) (n (%string-length (%car d))))
+            (let loop ((i (%cdr d)))
+              (cond ((%eq? i n) (if (%refill port) (scan) (%take-text port n)))
+                    ((%eq? (%char->integer (%string-ref (%car d) i)) 10)
+                     (let ((line (%take-text port i))) (%next port) line))
+                    (else (loop (%fx+ i 1)))))))
         (%eof))))
 
 (define (read-string k . p)
+  ;; The next k characters, or fewer at the end of the file; and fewer when a
+  ;; file that arrives slowly has sent no more yet, which its last read says by
+  ;; answering short (%more-ready?). A file on a disk answers each read in
+  ;; full until its end, so it reads k as it always did.
   (%optional "read-string" p 1 2)
-  (let* ((port (%in-port "read-string" p)) (d (%port-data port)) (n (%string-length (%car d))))
-    (if (%fx< (%cdr d) n)
-        (let ((k (%index-arg "read-string" k)))
-          (%take-text port (if (%fx< (%fx- n (%cdr d)) k) n (%fx+ (%cdr d) k))))
+  (let* ((port (%in-port "read-string" p)) (k (%index-arg "read-string" k)))
+    (if (%peek port)
+        (let fill ()
+          (let* ((d (%port-data port)) (n (%string-length (%car d))) (have (%fx- n (%cdr d))))
+            (cond ((not (%fx< have k)) (%take-text port (%fx+ (%cdr d) k)))
+                  ((not (%more-ready? port)) (%take-text port n))
+                  ((%refill port) (fill))
+                  (else (%take-text port n)))))
         (%eof))))
 
 ;;; The reader: src/cog/reader.js, as Lisp. It reads what the reference
@@ -3098,7 +3127,11 @@
       (let ((at (%fx+ base total)))
         (%memory-room (%fx+ at %read-room))
         (let ((count (%syscall 10 fd at %read-room 0)))
-          (cond ((%fx< count 0)
+          (cond ((if (%fx< count 0) (%eq? (%syscall 24 0 0 0 0) 1) #f)
+                 ;; Ctrl+C cut a waiting read short: the break loop, and on.
+                 (%interrupt)
+                 (loop total))
+                ((%fx< count 0)
                  (%syscall 9 fd 0 0 0)
                  (%file-failed who (if who count -2) name))
                 ((%eq? count 0)
@@ -3133,17 +3166,118 @@
   (let ((fd (%open-file (%machine-path (%string "file-exists?" path)))))
     (if (%fx< fd 0) #f (begin (%syscall 9 fd 0 0 0) #t))))
 
+;;; A file's input port: its file is open until the port has read it all or
+;;; is closed, and %file-inputs holds (port . state) for each, where state is
+;;; #(fd who name pending full?): the procedure that opened it and the name it
+;;; was given, for an error's words; the bytes of a character the last read
+;;; cut in two, which start the next; and whether the last read filled all
+;;; the room it was given, which a file that has sent no more yet does not.
+
+(define %file-inputs '())
+
+(define (%input-of port)
+  (let ((entry (assq port %file-inputs))) (if entry (%cdr entry) #f)))
+
+(define (%open-input who name)
+  (let ((fd (%open-file (%machine-path name))))
+    (if (%fx< fd 0) (%file-failed who fd name))
+    (let ((port (%input-port "")))
+      (set! %file-inputs (%cons (%cons port (vector fd who name '() #t)) %file-inputs))
+      port)))
+
+(define (%close-input port)
+  ;; Close a file input port's file, if it is still open; a port of a string
+  ;; has none.
+  (let ((state (%input-of port)))
+    (if state
+        (begin (set! %file-inputs (%remove-port port %file-inputs))
+               (%syscall 9 (%vector-ref state 0) 0 0 0)))
+    (if #f #f)))
+
+(define (%more-ready? port)
+  ;; Whether another read of the port's file would answer at once: its last
+  ;; read filled the room it was given. Not for a string's port.
+  (let ((state (%input-of port))) (if state (%vector-ref state 4) #f)))
+
+(define (%utf8-whole address length)
+  ;; How many of the length bytes at address end on a whole UTF-8 character:
+  ;; the rest start one the next read finishes.
+  (let loop ((back 1))
+    (if (if (%fx<= back 3) (%fx<= back length) #f)
+        (let ((b (%load-byte (%fx+ address (%fx- length back)))))
+          (cond ((%fx< b 128) length)
+                ((%fx< b 192) (loop (%fx+ back 1)))
+                (else (let ((need (cond ((%fx< b 224) 2) ((%fx< b 240) 3) (else 4))))
+                        (if (%fx< back need) (%fx- length back) length)))))
+        length)))
+
+(define (%bytes-at address count)
+  (let loop ((i (%fx- count 1)) (bytes '()))
+    (if (%fx< i 0) bytes (loop (%fx- i 1) (%cons (%load-byte (%fx+ address i)) bytes)))))
+
+(define (%stage-bytes bytes address)
+  ;; The bytes at address, one after another; answers how many.
+  (let loop ((bytes bytes) (i 0))
+    (if (%pair? bytes)
+        (begin (%store-byte (%fx+ address i) (%car bytes)) (loop (%cdr bytes) (%fx+ i 1)))
+        i)))
+
+(define (%append-text port more)
+  ;; The port's text with more after it, dropping what was taken but the one
+  ;; character before the position, for %back.
+  (let* ((d (%port-data port)) (text (%car d)) (n (%string-length text))
+         (from (if (%fx< 0 (%cdr d)) (%fx- (%cdr d) 1) 0)))
+    (%set-car! d (string-append (%substring text from n) more))
+    (%set-cdr! d (%fx- (%cdr d) from))))
+
+(define (%refill port)
+  ;; Read the next piece of a file input port's file after its text: #t when
+  ;; some came, #f at the end of the file, which closes it. A read that fails
+  ;; is the file's error, but a read Ctrl+C cut short (the page answers a read
+  ;; still waiting when Ctrl+C is pressed) enters the break loop, whose
+  ;; continue reads again. After a short read the file is arriving as it
+  ;; comes, so the next read may wait: what the program has written so far is
+  ;; shown first, or a cat of a model's tokens would show none until the end.
+  (let ((state (%input-of port)))
+    (if state
+        (let* ((fd (%vector-ref state 0))
+               (kept (%stage-bytes (%vector-ref state 3) %read-at))
+               (room (%fx- %read-room kept))
+               (count (begin (%memory-room (%fx+ %read-at %read-room))
+                             (if (%vector-ref state 4) #f (%flush))
+                             (%syscall 10 fd (%fx+ %read-at kept) room 0))))
+          (cond ((%fx< count 0)
+                 (if (%eq? (%syscall 24 0 0 0 0) 1)
+                     (begin (%interrupt) (%refill port))
+                     (begin (%close-input port)
+                            (%file-failed (%vector-ref state 1) count (%vector-ref state 2)))))
+                ((%eq? count 0)
+                 (%close-input port)
+                 (if (%fx< 0 kept)
+                     (begin (%append-text port (%memory-utf8 %read-at kept)) #t)
+                     #f))
+                (else
+                 (let* ((total (%fx+ kept count)) (whole (%utf8-whole %read-at total)))
+                   (%vector-set! state 3 (%bytes-at (%fx+ %read-at whole) (%fx- total whole)))
+                   (%vector-set! state 4 (%eq? count room))
+                   (if (%fx< 0 whole)
+                       (begin (%append-text port (%memory-utf8 %read-at whole)) #t)
+                       (%refill port))))))
+        #f)))
+
 (define (open-input-file path)
-  (%input-port (%read-file "open-input-file" (%string "open-input-file" path))))
+  (%open-input "open-input-file" (%string "open-input-file" path)))
 
 (define (call-with-input-file path f)
-  (f (%input-port (%read-file "call-with-input-file" (%string "call-with-input-file" path)))))
+  ;; The file is closed once f returns, or is left, as R7RS says.
+  (let ((port (%open-input "call-with-input-file" (%string "call-with-input-file" path))))
+    (%protect (lambda () (f port)) (lambda () (%close-input port)))))
 
 (define (with-input-from-file path thunk)
-  (let ((port (%input-port (%read-file "with-input-from-file" (%string "with-input-from-file" path))))
+  (let ((port (%open-input "with-input-from-file" (%string "with-input-from-file" path)))
         (saved %stdin))
     (set! %stdin port)
-    (%protect thunk (lambda () (set! %stdin saved)))))
+    (%protect thunk (lambda () (set! %stdin saved) (%close-input port)))))
 
 ;;; Writing files, as the reference evaluator writes them: an output file port
 ;;; is a string port that gathers its text, and closing it writes the file,
@@ -3182,7 +3316,7 @@
       (cond ((%fx< written 0) (%file-failed "close-port" written path))
             ((%fx< closed 0) (%file-failed "close-port" closed path))))))
 
-(define (close-port p) (%close-port p))
+(define (close-port p) (%close-input p) (%close-port p))
 (define (close-output-port p) (%close-port p))
 
 (define (call-with-output-file path f)

@@ -1109,10 +1109,24 @@ As built so far:
     standard's does, so a macro defined before then is used;
   - `library` declares only its name, so `lib:name` is `name`.
 
-Reading files: `open-input-file`, `call-with-input-file`,
-`with-input-from-file`, `file-exists?`, `load` and `require` read a file whole, through
-the staging area, into a string input port, and fail in the reference
-evaluator's words. A relative path is relative to the folder of the file being
+Reading files: `load` and `require` read a file whole, through the staging
+area, and fail in the reference evaluator's words. `open-input-file`,
+`call-with-input-file` and `with-input-from-file` read theirs as it is used,
+a refill at a time, because a file may still be arriving: `/dev/net` answers a
+body as it comes (docs/fs.md), so a `(cat ...)` of a local model's reply shows
+its tokens as they come rather than once the reply has ended. The port's
+state, kept in `%file-inputs` beside it, is the fd, the bytes of a character
+cut between two reads, and whether the last read filled the room it was given.
+A read that came back short says the file is arriving, so `read-string`
+answers what came rather than waiting to fill, `char-ready?` is true only
+while text is waiting, and the console's pending output is shown before the
+next read, which may wait. A file on the disk always fills the room, so its
+`read-string` still answers exactly k characters. A file is closed at its end,
+by `close-input-port` or `close-port`, and by `call-with-input-file` as it
+returns or unwinds, which is what stops a request a program left early. Ctrl+C
+reaches a read that is waiting: the page answers it busy, and the runtime,
+seeing the interrupt, enters the break loop, whose continue reads again.
+`file-exists?` opens the file and closes it again, reading nothing. A relative path is relative to the folder of the file being
 loaded. A whole program starts in its own folder, and a `load` the compiler
 puts in place enters the file's folder while its forms run. `require` loads
 a file once: a symbol names `/lib/name.lisp` on the machine, a string a path as

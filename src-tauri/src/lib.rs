@@ -3,10 +3,12 @@ use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+use tokio::sync::Notify;
 
 /// Root directory that all `fs_*` commands are confined to.
 struct FsScope {
@@ -218,6 +220,9 @@ struct HttpRequest {
     headers: Option<HashMap<String, String>>,
     body: Option<String>,
     timeout_ms: Option<u64>,
+    /// For `http_stream`: how long the body may go quiet between two chunks
+    /// before the request is given up. Five minutes unless the page says.
+    idle_ms: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -651,29 +656,46 @@ fn web_url(url: &str) -> Result<reqwest::Url, HttpError> {
     }
 }
 
-#[tauri::command]
-async fn http_request(
-    client: State<'_, reqwest::Client>,
-    request: HttpRequest,
-) -> Result<HttpResponse, HttpError> {
+/// A request as `reqwest` builds it: the method, the URL (`web_url`'s
+/// schemes only), the headers and the body. No timeout: each command sets
+/// its own.
+fn request_of(
+    client: &reqwest::Client,
+    request: &HttpRequest,
+) -> Result<reqwest::RequestBuilder, HttpError> {
     let method_str = request.method.as_deref().unwrap_or("GET");
     let method = reqwest::Method::from_bytes(method_str.as_bytes())
         .map_err(|e| HttpError::refused(format!("invalid HTTP method {method_str}: {e}")))?;
 
     let url = web_url(&request.url)?;
-    let mut builder = client
-        .request(method, url)
-        .timeout(Duration::from_millis(request.timeout_ms.unwrap_or(30_000)));
+    let mut builder = client.request(method, url);
+    for (name, value) in request.headers.iter().flatten() {
+        builder = builder.header(name, value);
+    }
+    if let Some(body) = &request.body {
+        builder = builder.body(body.clone());
+    }
+    Ok(builder)
+}
 
-    if let Some(headers) = request.headers {
-        for (name, value) in headers {
-            builder = builder.header(&name, &value);
+/// A response's headers, by lowercase name.
+fn headers_of(response: &reqwest::Response) -> HashMap<String, String> {
+    let mut headers = HashMap::new();
+    for (name, value) in response.headers() {
+        if let Ok(text) = value.to_str() {
+            headers.insert(name.as_str().to_lowercase(), text.to_string());
         }
     }
+    headers
+}
 
-    if let Some(body) = request.body {
-        builder = builder.body(body);
-    }
+#[tauri::command]
+async fn http_request(
+    client: State<'_, reqwest::Client>,
+    request: HttpRequest,
+) -> Result<HttpResponse, HttpError> {
+    let builder = request_of(&client, &request)?
+        .timeout(Duration::from_millis(request.timeout_ms.unwrap_or(30_000)));
 
     let response = builder
         .send()
@@ -681,12 +703,7 @@ async fn http_request(
         .map_err(|e| HttpError::of(&e, &format!("request to {} failed", request.url)))?;
 
     let status = response.status();
-    let mut response_headers = HashMap::new();
-    for (name, value) in response.headers() {
-        if let Ok(text) = value.to_str() {
-            response_headers.insert(name.as_str().to_lowercase(), text.to_string());
-        }
-    }
+    let response_headers = headers_of(&response);
     let body = response
         .text()
         .await
@@ -698,6 +715,135 @@ async fn http_request(
         headers: response_headers,
         body,
     })
+}
+
+/// The requests `http_stream` is reading, by the page's id for each, so
+/// `http_cancel` can stop one whose file a program closed early.
+#[derive(Default)]
+struct Streams {
+    cancels: Mutex<HashMap<String, Arc<Notify>>>,
+}
+
+/// What a stream says on its channel besides the body's bytes, which go as
+/// raw bytes, each chunk as `reqwest` hands it over.
+#[derive(Serialize)]
+#[serde(tag = "event", rename_all = "kebab-case")]
+enum StreamEvent {
+    /// The response's head: the body follows.
+    Start {
+        status: u16,
+        ok: bool,
+        headers: HashMap<String, String>,
+    },
+    /// The body is all there.
+    End,
+    /// No more will come: `timed_out` and `message`, as `http_request` rejects.
+    Failed {
+        #[serde(flatten)]
+        error: HttpError,
+    },
+}
+
+fn say(channel: &Channel<InvokeResponseBody>, event: &StreamEvent) -> bool {
+    serde_json::to_string(event)
+        .ok()
+        .is_some_and(|json| channel.send(InvokeResponseBody::Json(json)).is_ok())
+}
+
+/// Make the request and send its head and then its body down `channel` as
+/// the body arrives. `Ok` when the body ended, or the page cancelled, or the
+/// page stopped listening.
+async fn stream_body(
+    client: &reqwest::Client,
+    request: &HttpRequest,
+    channel: &Channel<InvokeResponseBody>,
+    cancel: &Notify,
+) -> Result<(), HttpError> {
+    let builder = request_of(client, request)?;
+    let head = Duration::from_millis(request.timeout_ms.unwrap_or(30_000));
+    let idle = Duration::from_millis(request.idle_ms.unwrap_or(300_000));
+    let waited = |what: &str| HttpError {
+        timed_out: true,
+        message: format!("{what} {}: no answer in time", request.url),
+    };
+
+    let mut response = tokio::select! {
+        sent = tokio::time::timeout(head, builder.send()) => match sent {
+            Ok(Ok(response)) => response,
+            Ok(Err(e)) => return Err(HttpError::of(&e, &format!("request to {} failed", request.url))),
+            Err(_) => return Err(waited("request to")),
+        },
+        _ = cancel.notified() => return Ok(()),
+    };
+
+    let status = response.status();
+    let start = StreamEvent::Start {
+        status: status.as_u16(),
+        ok: status.is_success(),
+        headers: headers_of(&response),
+    };
+    if !say(channel, &start) {
+        return Ok(());
+    }
+
+    loop {
+        tokio::select! {
+            chunk = tokio::time::timeout(idle, response.chunk()) => match chunk {
+                Ok(Ok(Some(bytes))) => {
+                    if channel.send(InvokeResponseBody::Raw(bytes.to_vec())).is_err() {
+                        return Ok(());
+                    }
+                }
+                Ok(Ok(None)) => return Ok(()),
+                Ok(Err(e)) => return Err(HttpError::of(&e, &format!("reading {} failed", request.url))),
+                Err(_) => return Err(waited("reading")),
+            },
+            _ = cancel.notified() => return Ok(()),
+        }
+    }
+}
+
+/// `http_request`, but the body goes down `channel` as it arrives, so a
+/// program reads a local model's tokens as they come rather than once the
+/// response has ended (TODO-TAURI.md, section 4). The channel carries a
+/// `start` event with the head, then the body's bytes, then `end` or
+/// `failed`, always in that order, so the page reads the channel alone. The
+/// command itself answers once the body is over.
+///
+/// The head must come within `timeout_ms`, as `http_request`'s whole response
+/// must; after that the body may take as long as it likes, so long as it
+/// never goes quiet for `idle_ms`. `http_cancel` with the same `id` stops it.
+#[tauri::command]
+async fn http_stream(
+    client: State<'_, reqwest::Client>,
+    streams: State<'_, Streams>,
+    id: String,
+    request: HttpRequest,
+    channel: Channel<InvokeResponseBody>,
+) -> Result<(), HttpError> {
+    let cancel = Arc::new(Notify::new());
+    if let Ok(mut cancels) = streams.cancels.lock() {
+        cancels.insert(id.clone(), cancel.clone());
+    }
+    let outcome = stream_body(&client, &request, &channel, &cancel).await;
+    if let Ok(mut cancels) = streams.cancels.lock() {
+        cancels.remove(&id);
+    }
+    match outcome {
+        Ok(()) => say(&channel, &StreamEvent::End),
+        Err(error) => say(&channel, &StreamEvent::Failed { error }),
+    };
+    Ok(())
+}
+
+/// Stop the stream `http_stream` is reading for `id`, if it still is.
+#[tauri::command]
+fn http_cancel(streams: State<Streams>, id: String) {
+    if let Ok(cancels) = streams.cancels.lock() {
+        if let Some(cancel) = cancels.get(&id) {
+            cancel.notify_one();
+        }
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -731,6 +877,7 @@ pub fn run() {
         })
         .manage(FsScope::new())
         .manage(http_client)
+        .manage(Streams::default())
         .setup(|app| {
             let remembered = app
                 .path()
@@ -757,6 +904,8 @@ pub fn run() {
             home_release,
             open_next,
             http_request,
+            http_stream,
+            http_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

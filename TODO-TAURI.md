@@ -217,9 +217,21 @@ plan to copy `/home` into the app's data directory.
 
 ## 4. Network and databases
 
-- [ ] Stream `http_request` through a Tauri channel, so `/dev/net` reads a
+- [x] Stream `http_request` through a Tauri channel, so `/dev/net` reads a
       response as it arrives: a local model's tokens, rather than the whole
-      body once the request has finished.
+      body once the request has finished. Done 2026-12-12: `http_stream` sends
+      the head and each chunk down a channel, and `http_cancel` stops it; the
+      device answers reads as chunks arrive, and closing early cancels. The
+      runtime's file input ports read lazily, so `(cat ...)` shows a body as
+      it comes, and Ctrl+C reaches a read that waits. Found on the way: a host
+      on this computer (`localhost`, `127.0.0.1`, `[::1]`) is now `http`,
+      since a local model server has no certificate. `tools/paces-net.mjs`,
+      `tools/paces-wasm.mjs` and `tools/tauri-check.mjs` (against a server it
+      runs) hold it.
+- [ ] Requests other than GET. `/dev/net` is a path, so a read is a GET, and
+      a local model generates only on a POST with a body. **To decide first:**
+      how a program says the method and body: a write before the read, a
+      procedure of its own, or a path form.
 - [ ] A native database: SQLite through `rusqlite`, as a device. **To decide
       first:** how a query and its rows look as a file write and read, and
       whether it takes `/dev/db`'s place in the desktop window (where `/dev/db`

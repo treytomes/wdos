@@ -303,18 +303,33 @@ appended to the URL as it stands. `(cat "/dev/net/example.com/docs/index.html")`
 is therefore the whole of the API: a program that can read a file can read a
 page.
 
-`src/fs/providers/net.js` takes one request as a promise — the page hands it
-`native.httpRequest`, which is `http_request` in the desktop shell — so a pace
-drives the real provider against a transport in memory and nothing here knows
-Tauri, `fetch` or a global. A browser is not given the device in `fetch`'s place:
+A host on this computer is reached over `http`, not `https`: `localhost`, a
+name under `.localhost`, `127.0.0.1` and `[::1]`, each with or without a port,
+so `/dev/net/localhost:11434/api/tags` reads a local model server's list. Every
+other host is `https`.
+
+`src/fs/providers/net.js` takes a stream — the page hands it
+`native.httpStream`, which is the desktop's `http_stream` — or, through
+`streamOf`, a request as a promise of the whole body, so a pace drives the real
+provider against a transport in memory and nothing here knows Tauri, `fetch` or
+a global. A browser is not given the device in `fetch`'s place:
 CORS would answer a program's read with a status it cannot see behind, so the
 browser simply has no `/dev/net`.
 
-The bridge answers a body and no offsets, so the whole body is read at `open` and
-the handle serves it from there; a body over the device's `limit` (4 MiB) is `-5`
-rather than a session that grows until it dies. `open` is the only call that
-crosses the network, so the ABI's pending convention does its work once: the
-kernel is told `-1`, and the retry finds the handle.
+The body is read as it arrives. `http_stream` sends the head, then each chunk
+of the body, down a Tauri channel; `open` answers once the head has come, and
+the handle gathers the chunks into its buffer as they arrive. A read answers
+whatever has come past its offset at once, and, when nothing has, waits for the
+next chunk through the ABI's pending convention, so a `(cat ...)` of a local
+model's reply shows each token as it comes. A seek to the end waits for the
+whole body. A body over the device's `limit` (4 MiB) is `-5` rather than a
+session that grows until it dies, and a body that breaks off is `-7` from the
+next read on. A body that goes quiet for five minutes (`idle`) answers a read
+`-8`, and the next read waits again; the desktop gives the request up after
+the same five minutes of quiet (`idle_ms`). Closing a handle before the body
+has ended cancels the request (`http_cancel`), so a program that read the line
+it wanted stops the download. Ctrl+C reaches a read that is waiting: the
+kernel answers it busy, and the runtime enters the break loop.
 
 A response's status is the file's status: 2xx is the body, 404 and 410 are `-2`
 because the name is not there, and anything else — including a request that could
@@ -322,7 +337,7 @@ not connect at all — is `-7`. Writing, `mkdir` and `remove` are `-7`, and so i
 path that climbs (`..`) or that has an empty component: a program names a URL the
 way a person writes one, not a path that happens to parse.
 
-A request that has not answered in ten seconds is `-8`, which a program reads as
+A request whose head has not come in ten seconds is `-8`, which a program reads as
 `(errno busy)` — something to try again, rather than a name that is wrong. The
 bridge's own default is thirty seconds, and thirty seconds of a `(cat ...)` that
 answers pending is indistinguishable from a machine that has stopped. The device

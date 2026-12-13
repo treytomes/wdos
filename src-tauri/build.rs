@@ -37,6 +37,8 @@ fn main() {
             "home_release",
             "open_next",
             "http_request",
+            "http_stream",
+            "http_cancel",
         ]),
     ))
     .expect("failed to run tauri-build");

@@ -21,12 +21,16 @@
  * instead of opening the dialog, and then points it back at the store, so the
  * app's `disks.json` forgets the folder again. The open-file check launches the
  * app a second time with a `.lisp` file, then a `.wdimg` file, from a third
- * temporary folder; the second launch hands each to the first window and exits. The page is loaded once more with its console attached,
+ * temporary folder; the second launch hands each to the first window and exits.
+ * The streaming checks read `/dev/net` from a server this script runs on
+ * `127.0.0.1`, which a loopback host reaches over plain http: one body it
+ * holds half sent, and one it never sends. The page is loaded once more with its console attached,
  * and every content-security violation it reports during the run fails the
  * last check.
  */
 
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -59,6 +63,30 @@ writeFileSync(join(openRoot, 'helper.lisp'), '(define helper-seven 7)\n');
 writeFileSync(join(openRoot, 'main.lisp'), '(load "/home/helper.lisp")\n(define opened-answer (* 6 helper-seven))\n');
 const HOME_NAME = basename(homeRoot);
 writeFileSync(join(homeRoot, 'home.txt'), `on the home disk ${process.pid}`);
+
+// A server on this computer, for /dev/net to stream from: /tokens sends one
+// line, then waits for the check to let it send the other; /silent sends a
+// head and nothing more, and says when its connection closes.
+/** @type {() => void} */
+let release = () => {};
+const released = new Promise((resolve) => {
+  release = () => resolve(undefined);
+});
+let silentClosed = false;
+const server = createServer((request, response) => {
+  response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+  if (request.url === '/tokens') {
+    response.write('first token\n');
+    void released.then(() => response.end('second token\n'));
+  } else {
+    response.flushHeaders();
+    request.on('close', () => {
+      silentClosed = true;
+    });
+  }
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+const serverPort = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
 
 const port = 9600 + Math.floor(Math.random() * 300);
 const app = spawn(exe, [], {
@@ -399,6 +427,31 @@ try {
     }
   });
 
+  await check('/dev/net shows a body as it arrives, before the server has finished', async () => {
+    const line = `(cat "/dev/net/127.0.0.1:${serverPort}/tokens")`;
+    await type(line);
+    const first = await until((t) => after(t, line).includes('first token'), 15000);
+    if (!after(first, line).includes('first token')) return `the first token did not show while the body was open: ${tail(first)}`;
+    if (after(first, line).includes('second token')) return 'the second token came before it was sent';
+    release();
+    const rest = await until((t) => after(t, line).includes('second token') && promptOf(t) === '>', 15000);
+    return (after(rest, line).includes('second token') && promptOf(rest) === '>') || tail(rest);
+  });
+
+  await check('Ctrl+C stops a read that waits on a silent server, and abort closes its request', async () => {
+    const line = `(cat "/dev/net/127.0.0.1:${serverPort}/silent")`;
+    await type(line);
+    await sleep(1500);
+    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67, modifiers: 2 });
+    const stopped = await until((t) => after(t, line).includes('error: interrupted'), 10000);
+    if (!after(stopped, line).includes('error: interrupted')) return `Ctrl+C did not reach the waiting read: ${tail(stopped)}`;
+    await type('abort');
+    const back = await until((t) => promptOf(t) === '>', 5000);
+    if (promptOf(back) !== '>') return tail(back);
+    for (const start = Date.now(); !silentClosed && Date.now() - start < 5000; ) await sleep(100);
+    return silentClosed || 'the request was left open after the program let the file go';
+  });
+
   await check('Ctrl+C interrupts a runaway loop, and abort returns to the prompt', async () => {
     const loop = '(let spin () (spin))';
     await type(loop);
@@ -454,6 +507,9 @@ try {
   results.push({ name: 'the window', status: 'fail', detail: error instanceof Error ? error.message : String(error) });
 } finally {
   app.kill();
+  release();
+  server.closeAllConnections();
+  server.close();
   await sleep(1000);
   rmSync(hostRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   rmSync(homeRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

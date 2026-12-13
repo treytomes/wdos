@@ -6,36 +6,51 @@
  * `/dev/net/example.com/docs/index.html` reads
  * `https://example.com/docs/index.html`, and `/dev/net/example.com` reads
  * `https://example.com/`. A `?` in the path is a query, because the path is
- * appended to the URL as it stands.
+ * appended to the URL as it stands. A loopback host — `localhost`, a name under
+ * it, `127.0.0.1` or `[::1]`, with or without a port — is reached over plain
+ * `http`, because a server on the same computer, such as a local model, seldom
+ * has a certificate: `/dev/net/127.0.0.1:11434/api/tags` reads
+ * `http://127.0.0.1:11434/api/tags`.
  *
- * One `http_request` is handed in by the page, so a pace drives this against a
- * fake transport and nothing here knows Tauri, `fetch` or a global. The request
- * is one round trip per open, and the ABI's pending convention is what lets a
+ * The transport is handed in by the page, so a pace drives this against a fake
+ * and nothing here knows Tauri, `fetch` or a global. It is one of two shapes:
+ *
+ * - a **stream** (`http_stream`, TODO-TAURI.md section 4): the head arrives,
+ *   then the body in chunks, as the server sends them. A read answers what has
+ *   arrived, and waits only when nothing has, so a program reads a local
+ *   model's tokens as they come. Closing the file early cancels the request.
+ * - a **request** (`http_request`): one round trip, the whole body with the
+ *   head. A read answers from the body at once.
+ *
+ * `open` waits for the head, and the ABI's pending convention is what lets a
  * kernel wait for it: `open` answers a promise, so the kernel is told `-1` and
- * asks again.
- *
- * The bridge answers a body and no offsets, so the whole body is read at `open`
- * and the handle serves it from there: reads, seeks and the end of the file cost
- * nothing, and a body over `limit` is `-5` rather than a session that grows until
- * it dies. Writing, `mkdir` and `remove` are refused — this device is read.
+ * asks again. A read that must wait for the next chunk answers a promise too.
+ * A body over `limit` is `-5` rather than a session that grows until it dies:
+ * at `open` when the whole body came with the head, and at the read that would
+ * pass it when it streams. Seeking to the end waits for the whole body, since
+ * the end is not known before. Writing, `mkdir` and `remove` are refused — this
+ * device is read.
  *
  * A response's status is the answer's status: 2xx is the body, 404 and 410 are
  * `-2` because the name is not there, and anything else — including a transport
  * failure the bridge rejected with — is `-7`.
  *
- * A request that has not answered in `timeout` milliseconds is `-8`: the bridge's
- * own default is thirty seconds, which is thirty seconds of a `(cat ...)` that a
+ * A head that has not come in `timeout` milliseconds is `-8`: the bridge's own
+ * default is thirty seconds, which is thirty seconds of a `(cat ...)` that a
  * program cannot tell from a machine that has stopped. The bridge is told to give
  * up at the same moment (`timeout_ms`), and the device answers whether or not it
  * listens: a transport that ignores the field, or one that never settles at all,
- * still gets the program its error.
+ * still gets the program its error. Once the head is in, a body may be slow — a
+ * model can think for a minute before its first token — so a read waits up to
+ * `idle` milliseconds for the next chunk before it is `-8`, and the request stays
+ * open, so the next read waits on.
  *
  * A bridge that gives up first is `-8` too, because the wait ran out either way
  * and the bridge says which it was: `http_request` rejects with `{ timed_out,
  * message }`, and the error a request rejects with here carries that as
  * `timedOut`. A failure that was not the wait — a refused connection, a name that
  * does not resolve — stays `-7`, because it is still a request a program should
- * not retry unchanged.
+ * not retry unchanged. A body that breaks off part way is `-7` from then on.
  */
 
 import { OPEN, SEEK, STATUS } from '../status.js';
@@ -49,25 +64,49 @@ import { OPEN, SEEK, STATUS } from '../status.js';
  */
 
 /**
- * What an answer from {@link NetProvider.#fetch} is when the wait ran out.
+ * A response read as it arrives: `httpStream` in `src/os/native.js`.
+ *
+ * @typedef {object} BodyStream
+ * @property {Promise<{ status?: number, ok?: boolean, body?: Uint8Array }>} head the status, once it arrives; `body` when the whole body came with it
+ * @property {() => Promise<Uint8Array | null>} next the next chunk, or null at the end; rejects when the body broke off
+ * @property {() => void} cancel stop the request
+ */
+
+/**
+ * A transport that streams.
+ *
+ * @typedef {(request: { url: string, timeout_ms?: number }) => BodyStream} Stream
+ */
+
+/**
+ * What a wait answers when it ran out.
  *
  * @type {unique symbol}
  */
 const TIMED_OUT = Symbol('timed out');
 
 /**
- * One open handle: the URL it read, the bytes it got, and where it is.
+ * One open handle: the URL it read, the bytes it has so far, and where it is.
  *
  * @typedef {object} Open
  * @property {string} url the request's URL, for a check or a message
  * @property {'file' | 'directory'} kind what it was opened on
  * @property {number} flags bits from {@link OPEN}
- * @property {Uint8Array} data the body
+ * @property {Uint8Array} data the body so far, in a buffer that grows
+ * @property {number} length how many of `data`'s bytes are the body
  * @property {number} offset where the next read starts
+ * @property {BodyStream | null} stream where the rest comes from
+ * @property {boolean} done whether the body is all here
+ * @property {number | null} failed the status every read answers once the body broke off
+ * @property {Promise<void> | null} changed settles when the body next moves on, for the reads that wait
+ * @property {(() => void) | null} moved settles `changed`
  */
 
 /** The bytes a directory handle holds. */
 const EMPTY = new Uint8Array(0);
+
+/** Hosts on this computer, which are reached over `http`. */
+const LOOPBACK = /^(localhost|[^:/]+\.localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/iu;
 
 /**
  * Whether a failed request ran out of time rather than failing for its own
@@ -114,13 +153,63 @@ function componentsOf(path) {
 }
 
 /**
+ * A whole-body transport as a stream: the body comes with the head, and there
+ * is nothing after it.
+ *
+ * @param {Request} request the transport
+ * @returns {Stream} the same transport, as a stream
+ */
+export function streamOf(request) {
+  return (options) => {
+    /** @type {Promise<{ status?: number, ok?: boolean, body?: string }>} */
+    let answer;
+    try {
+      answer = Promise.resolve(request(options));
+    } catch (error) {
+      answer = Promise.reject(error);
+    }
+    return {
+      head: answer.then((response) => ({
+        status: response.status,
+        ok: response.ok,
+        body: new TextEncoder().encode(response.body ?? ''),
+      })),
+      next: async () => null,
+      cancel() {},
+    };
+  };
+}
+
+/**
+ * Wait for a promise, but not longer than `ms`.
+ *
+ * @template T
+ * @param {Promise<T>} promise what to wait for
+ * @param {number} ms how long
+ * @returns {Promise<T | typeof TIMED_OUT>} its value, or {@link TIMED_OUT}
+ */
+async function within(promise, ms) {
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  /** @type {Promise<typeof TIMED_OUT>} */
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(TIMED_OUT), ms);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * A read-only device that reads a URL into a file.
  *
  * @implements {Provider}
  */
 export class NetProvider {
-  /** @type {Request} */
-  #request;
+  /** @type {Stream} */
+  #stream;
 
   /** @type {string} */
   #scheme;
@@ -131,6 +220,9 @@ export class NetProvider {
   /** @type {number} */
   #timeout;
 
+  /** @type {number} */
+  #idle;
+
   /** @type {Map<number, Open>} */
   #handles = new Map();
 
@@ -138,16 +230,20 @@ export class NetProvider {
 
   /**
    * @param {object} options what the device reads through
-   * @param {Request} options.request the `http_request` call
-   * @param {string} [options.scheme='https'] the scheme every path means
+   * @param {Stream} [options.stream] the `http_stream` call, which reads a body as it arrives
+   * @param {Request} [options.request] the `http_request` call, when there is no stream
+   * @param {string} [options.scheme='https'] the scheme every path means but a loopback host's
    * @param {number} [options.limit=4194304] the largest body this device will hold
-   * @param {number} [options.timeout=10000] how long a request may take before it is `-8`
+   * @param {number} [options.timeout=10000] how long a head may take before the open is `-8`
+   * @param {number} [options.idle=300000] how long a read waits for the next chunk before it is `-8`
    */
-  constructor({ request, scheme = 'https', limit = 4 * 1024 * 1024, timeout = 10_000 }) {
-    this.#request = request;
+  constructor({ stream, request, scheme = 'https', limit = 4 * 1024 * 1024, timeout = 10_000, idle = 300_000 }) {
+    if (stream === undefined && request === undefined) throw new TypeError('NetProvider needs a stream or a request');
+    this.#stream = stream ?? streamOf(/** @type {Request} */ (request));
     this.#scheme = scheme;
     this.#limit = limit;
     this.#timeout = timeout;
+    this.#idle = idle;
   }
 
   /** @returns {number} how many handles are open */
@@ -164,13 +260,14 @@ export class NetProvider {
   urlOf(path) {
     const parts = componentsOf(path);
     if (parts === null || parts.length === 0) return null;
-    const host = parts[0];
+    const host = /** @type {string} */ (parts[0]);
     const rest = parts.slice(1).join('/');
-    return `${this.#scheme}://${host}/${rest}`;
+    const scheme = LOOPBACK.test(host) ? 'http' : this.#scheme;
+    return `${scheme}://${host}/${rest}`;
   }
 
   /**
-   * Open a URL: the request is made here, and the body is the file.
+   * Open a URL: the request is made here, and its body is the file.
    *
    * @param {string} path absolute path in the provider's namespace
    * @param {number} [flags=OPEN.read] bits from {@link OPEN}
@@ -182,54 +279,105 @@ export class NetProvider {
     const parts = componentsOf(path);
     if (parts === null) return STATUS.invalid;
     if (parts.length === 0) {
-      return this.#handle({ url: '', kind: 'directory', flags, data: EMPTY, offset: 0 });
+      return this.#handle({
+        url: '',
+        kind: 'directory',
+        flags,
+        data: EMPTY,
+        length: 0,
+        offset: 0,
+        stream: null,
+        done: true,
+        failed: null,
+        changed: null,
+        moved: null,
+      });
     }
 
     const url = this.urlOf(path);
     if (url === null) return STATUS.invalid;
 
-    /** @type {{ status?: number, ok?: boolean, body?: string } | typeof TIMED_OUT} */
-    let response;
+    /** @type {BodyStream} */
+    let stream;
+    /** @type {{ status?: number, ok?: boolean, body?: Uint8Array } | typeof TIMED_OUT} */
+    let head;
     try {
-      response = await this.#fetch(url);
+      // The bridge is told the same deadline — `timeout_ms` is what the
+      // desktop passes to `reqwest` — but the answer is this one either way,
+      // because a transport that ignores the field or never settles would
+      // otherwise hold a program's `cat` open for as long as it felt like.
+      stream = this.#stream({ url, timeout_ms: this.#timeout });
+      head = await within(stream.head, this.#timeout);
     } catch (error) {
       return ranOut(error) ? STATUS.busy : STATUS.invalid;
     }
-    if (response === TIMED_OUT) return STATUS.busy;
+    if (head === TIMED_OUT) {
+      stream.cancel();
+      return STATUS.busy;
+    }
 
-    const status = statusOf(response);
-    if (status !== STATUS.ok) return status;
+    const status = statusOf(head);
+    if (status !== STATUS.ok) {
+      stream.cancel();
+      return status;
+    }
 
-    const data = new TextEncoder().encode(response.body ?? '');
-    if (data.length > this.#limit) return STATUS.noSpace;
-
-    return this.#handle({ url, kind: 'file', flags, data, offset: 0 });
+    /** @type {Open} */
+    const open = {
+      url,
+      kind: 'file',
+      flags,
+      data: EMPTY,
+      length: 0,
+      offset: 0,
+      stream,
+      done: false,
+      failed: null,
+      changed: null,
+      moved: null,
+    };
+    if (head.body !== undefined) {
+      // The whole body came with the head: there is nothing to wait for.
+      if (head.body.length > this.#limit) return STATUS.noSpace;
+      open.data = head.body;
+      open.length = head.body.length;
+      open.done = true;
+    } else {
+      this.#pump(open);
+    }
+    return this.#handle(open);
   }
 
   /**
-   * Ask the bridge for a URL, and stop waiting when it takes too long.
+   * Take the body's chunks as they arrive, into the handle's buffer, until it
+   * ends, breaks off or passes the limit: a read then answers everything that
+   * has come, at once, however many chunks that was.
    *
-   * The bridge is told the same deadline — `timeout_ms` is what the desktop's
-   * `http_request` passes to `reqwest` — but the answer is this one either way,
-   * because a transport that ignores the field or never settles would otherwise
-   * hold a program's `cat` open for as long as the bridge felt like waiting.
-   *
-   * @param {string} url the URL to read
-   * @returns {Promise<{ status?: number, ok?: boolean, body?: string } | typeof TIMED_OUT>} the answer, or {@link TIMED_OUT}
+   * @param {Open} open the handle
    */
-  async #fetch(url) {
-    /** @type {ReturnType<typeof setTimeout> | undefined} */
-    let timer;
-    /** @type {Promise<typeof TIMED_OUT>} */
-    const late = new Promise((resolve) => {
-      timer = setTimeout(() => resolve(TIMED_OUT), this.#timeout);
-    });
-
-    try {
-      return await Promise.race([this.#request({ url, timeout_ms: this.#timeout }), late]);
-    } finally {
-      clearTimeout(timer);
-    }
+  #pump(open) {
+    const stream = /** @type {BodyStream} */ (open.stream);
+    const moved = () => {
+      const settle = open.moved;
+      open.changed = null;
+      open.moved = null;
+      settle?.();
+    };
+    const step = () => {
+      stream.next().then(
+        (chunk) => {
+          if (chunk === null) open.done = true;
+          else this.#append(open, chunk);
+          moved();
+          if (!open.done && open.failed === null) step();
+        },
+        () => {
+          open.failed ??= STATUS.invalid;
+          moved();
+        },
+      );
+    };
+    step();
   }
 
   /**
@@ -246,41 +394,89 @@ export class NetProvider {
   }
 
   /**
-   * Close a handle. Nothing on the network is held open, so this only forgets it.
+   * Add a chunk to the body, unless it would pass the limit, which ends the
+   * request instead.
+   *
+   * @param {Open} open the handle
+   * @param {Uint8Array} chunk the bytes that arrived
+   */
+  #append(open, chunk) {
+    const length = open.length + chunk.length;
+    if (length > this.#limit) {
+      open.failed = STATUS.noSpace;
+      open.stream?.cancel();
+      return;
+    }
+    if (length > open.data.length) {
+      const grown = new Uint8Array(Math.max(length, open.data.length * 2, 1024));
+      grown.set(open.data.subarray(0, open.length));
+      open.data = grown;
+    }
+    open.data.set(chunk, open.length);
+    open.length = length;
+  }
+
+  /**
+   * Wait for the body to move on: a chunk, its end, or its breaking off. A
+   * read that gives up leaves the body coming for the next.
+   *
+   * @param {Open} open the handle
+   * @returns {Promise<number | null>} null once it moved, or {@link STATUS.busy} when `idle` ran out first
+   */
+  async #more(open) {
+    open.changed ??= new Promise((resolve) => {
+      open.moved = () => resolve(undefined);
+    });
+    return (await within(open.changed, this.#idle)) === TIMED_OUT ? STATUS.busy : null;
+  }
+
+  /**
+   * Close a handle, and stop its request if the body is still coming.
    *
    * @param {number} handle the handle to release
    * @returns {number} {@link STATUS.ok}, or {@link STATUS.badHandle}
    */
   close(handle) {
-    if (!this.#handles.delete(handle)) return STATUS.badHandle;
+    const open = this.#handles.get(handle);
+    if (!open) return STATUS.badHandle;
+    this.#handles.delete(handle);
+    if (!open.done && open.failed === null) open.stream?.cancel();
     return STATUS.ok;
   }
 
   /**
-   * Read body bytes at a handle's offset and advance it. Zero bytes is the end.
+   * Read body bytes at a handle's offset and advance it: what has arrived, at
+   * once, or, when nothing past the offset has, the next chunk once it comes.
+   * Zero bytes is the end.
    *
    * @param {number} handle the open handle
    * @param {Uint8Array} buffer destination; `buffer.length` is the capacity
-   * @returns {number} bytes read, or a negative {@link STATUS}
+   * @returns {number | Promise<number>} bytes read, or a negative {@link STATUS}
    */
   read(handle, buffer) {
     const open = this.#handles.get(handle);
     if (!open) return STATUS.badHandle;
     if (open.kind === 'directory') return STATUS.isDirectory;
 
-    const count = Math.min(buffer.length, Math.max(0, open.data.length - open.offset));
-    if (count > 0) buffer.set(open.data.subarray(open.offset, open.offset + count));
-    open.offset += count;
-    return count;
+    const count = Math.min(buffer.length, Math.max(0, open.length - open.offset));
+    if (count > 0 || buffer.length === 0) {
+      if (count > 0) buffer.set(open.data.subarray(open.offset, open.offset + count));
+      open.offset += count;
+      return count;
+    }
+    if (open.failed !== null) return open.failed;
+    if (open.done) return 0;
+    return this.#more(open).then((status) => status ?? this.read(handle, buffer));
   }
 
   /**
    * Move a handle's offset from the start, the current position or the end.
+   * The end is where the whole body ends, so seeking there waits for it.
    *
    * @param {number} handle the open handle
    * @param {number} offset signed displacement
    * @param {number} [whence=SEEK.start] one of {@link SEEK}
-   * @returns {number} the new absolute offset, or a negative {@link STATUS}
+   * @returns {number | Promise<number>} the new absolute offset, or a negative {@link STATUS}
    */
   seek(handle, offset, whence = SEEK.start) {
     const open = this.#handles.get(handle);
@@ -291,8 +487,11 @@ export class NetProvider {
     let base;
     if (whence === SEEK.start) base = 0;
     else if (whence === SEEK.current) base = open.offset;
-    else if (whence === SEEK.end) base = open.data.length;
-    else return STATUS.invalid;
+    else if (whence === SEEK.end) {
+      if (open.failed !== null) return open.failed;
+      if (!open.done) return this.#more(open).then((status) => status ?? this.seek(handle, offset, whence));
+      base = open.length;
+    } else return STATUS.invalid;
 
     const next = base + offset;
     if (next < 0) return STATUS.invalid;

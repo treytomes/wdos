@@ -36,7 +36,8 @@
  * @property {string} [method] HTTP method (defaults to `'GET'`)
  * @property {Record<string, string>} [headers] request headers
  * @property {string} [body] request body
- * @property {number} [timeout_ms] request timeout in milliseconds; the desktop's `http_request` gives up on it, and a plain `fetch` gets it as an abort signal
+ * @property {number} [timeout_ms] request timeout in milliseconds; the desktop's `http_request` gives up on it, and a plain `fetch` gets it as an abort signal; for `httpStream`, how long the head may take
+ * @property {number} [idle_ms] for `httpStream`: how long the body may go quiet before the desktop gives the request up (five minutes unless said)
  */
 
 /**
@@ -343,4 +344,116 @@ export async function httpRequest(request) {
   } catch (error) {
     throw httpFailure(error);
   }
+}
+
+/**
+ * A chunk as a channel hands it over: raw bytes arrive as an `ArrayBuffer`,
+ * though a typed array or a list of numbers is taken too.
+ *
+ * @param {unknown} message what the channel delivered
+ * @returns {Uint8Array | null} the bytes, or null when it was an event
+ */
+function bytesOf(message) {
+  if (message instanceof ArrayBuffer) return new Uint8Array(message);
+  if (ArrayBuffer.isView(message)) return new Uint8Array(message.buffer, message.byteOffset, message.byteLength);
+  if (Array.isArray(message)) return Uint8Array.from(message);
+  return null;
+}
+
+/**
+ * Make an HTTP request on the desktop and read its body as it arrives
+ * (TODO-TAURI.md, section 4): the desktop's `http_stream` sends the head, then
+ * each chunk of the body, down a channel, so a program reads a local model's
+ * tokens as they come rather than once the response has ended. It answers at
+ * once; the head and each chunk are promises.
+ *
+ * - `head` resolves with the status once the head arrives, and rejects with an
+ *   {@link HttpFailureError} when no head came.
+ * - `next()` resolves with the next chunk, waiting for one when none is here
+ *   yet, or with null once the body is over; it rejects when the body broke off.
+ * - `cancel()` stops the request, for a program that closed the file early.
+ *
+ * Only the desktop has it: a browser's `fetch` cannot reach most URLs a
+ * program would name, so `/dev/net` is not mounted there (`src/fs/root.js`).
+ *
+ * @param {HttpRequestOptions} request the request
+ * @returns {import('../fs/providers/net.js').BodyStream} the response, as it comes
+ */
+export function httpStream(request) {
+  const Channel = /** @type {any} */ (globalThis).__TAURI__?.core?.Channel;
+  /** @type {Uint8Array[]} */
+  const chunks = [];
+  let ended = false;
+  /** @type {HttpFailureError | null} */
+  let failure = null;
+  /** @type {(() => void) | null} */
+  let wake = null;
+  const stir = () => {
+    const woken = wake;
+    wake = null;
+    woken?.();
+  };
+
+  /** @type {(head: { status: number, ok: boolean }) => void} */
+  let started = () => {};
+  /** @type {(error: HttpFailureError) => void} */
+  let refused = () => {};
+  /** @type {Promise<{ status: number, ok: boolean }>} */
+  const head = new Promise((resolve, reject) => {
+    started = resolve;
+    refused = reject;
+  });
+  // A head nobody awaits must not be an unhandled rejection.
+  head.catch(() => {});
+
+  /** @param {HttpFailureError} error */
+  const fail = (error) => {
+    if (ended || failure !== null) return;
+    failure = error;
+    refused(error);
+    stir();
+  };
+
+  const id = globalThis.crypto.randomUUID();
+  if (typeof Channel !== 'function') {
+    fail(httpFailure(new Error('this shell has no desktop channel')));
+  } else {
+    const channel = new Channel();
+    channel.onmessage = (/** @type {unknown} */ message) => {
+      const bytes = bytesOf(message);
+      if (bytes !== null) {
+        if (!ended && failure === null) chunks.push(bytes);
+      } else {
+        const event = /** @type {{ event?: string, status?: number, ok?: boolean }} */ (message);
+        if (event.event === 'start') started({ status: Number(event.status), ok: event.ok === true });
+        else if (event.event === 'end') ended = true;
+        else if (event.event === 'failed') fail(httpFailure(message));
+      }
+      stir();
+    };
+    invokeNative('http_stream', { id, request, channel }).catch((/** @type {unknown} */ error) => fail(httpFailure(error)));
+  }
+
+  return {
+    head,
+    async next() {
+      for (;;) {
+        const chunk = chunks.shift();
+        if (chunk !== undefined) return chunk;
+        if (failure !== null) throw failure;
+        if (ended) return null;
+        await new Promise((resolve) => {
+          wake = () => resolve(undefined);
+        });
+      }
+    },
+    cancel() {
+      if (ended || failure !== null) return;
+      ended = true;
+      chunks.length = 0;
+      invokeNative('http_cancel', { id }).catch(() => {});
+      refused(httpFailure(new Error('cancelled')));
+      stir();
+    },
+  };
 }

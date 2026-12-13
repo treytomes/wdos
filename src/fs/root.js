@@ -37,7 +37,7 @@ import { Vfs } from './vfs.js';
  *   or the files to write instead (each a path and its text)
  * @param {import('./vfs.js').Provider | null} [options.home=null] what answers under `/home`; a memory tree when nobody says
  * @param {import('./providers/host.js').HostBridge | null} [options.host=null] the desktop host's calls, when the machine runs in the desktop shell
- * @param {import('./providers/net.js').Request | null} [options.net=null] the desktop host's `http_request`, when the machine may read a URL
+ * @param {import('./providers/net.js').Request | { stream: import('./providers/net.js').Stream } | null} [options.net=null] the desktop host's `http_request`, or its `http_stream` as `{ stream }`, when the machine may read a URL
  * @param {import('./providers/db.js').Store | null} [options.db=null] the platform's storage, when the machine may keep records
  * @returns {Vfs} a fresh table with `/`, `/home`, `/tmp` and `/dev` mounted
  */
@@ -79,7 +79,7 @@ export function createRoot({
   // The network is a device, so it hangs off `/dev` where the other devices do,
   // and `/dev`'s provider lists its name: `/dev/net` itself is answered by the
   // mount, not by a directory anything made.
-  if (net !== null) vfs.mount('/dev/net', new NetProvider({ request: net }));
+  if (net !== null) vfs.mount('/dev/net', new NetProvider(typeof net === 'function' ? { request: net } : net));
 
   // Records live in the platform's storage, which both the desktop window and
   // the browser have, so this device is mounted wherever a store was handed in

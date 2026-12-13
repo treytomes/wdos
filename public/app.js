@@ -254,7 +254,9 @@ async function main() {
     // CORS would turn a program's read of a URL into a status a program cannot
     // see anything behind.
     host: native.isTauri() ? native.fsBridge() : null,
-    net: native.isTauri() ? native.httpRequest : null,
+    // `/dev/net` reads a body as it arrives (`http_stream`), so a program sees
+    // a local model's tokens as they come.
+    net: native.isTauri() ? { stream: native.httpStream } : null,
     // Records live in the platform's storage, which the desktop window and the
     // browser both have: `/dev/db` is there in either, and absent only when the
     // browser refuses a `localStorage` at all.

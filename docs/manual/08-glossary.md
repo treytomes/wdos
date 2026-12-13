@@ -1232,7 +1232,7 @@ Writes x so that read reads it back: strings in quotes, characters as \#\\x.
 
 **`char-ready?`** · *procedure*  
 `(char-ready? [port])`  
-True: a character can always be read without waiting for it here.
+Whether a character can be read without waiting: false only while a file that arrives slowly, such as a /dev/net body, has sent nothing more.
 
 **`eof-object`** · *procedure*  
 `(eof-object)`  
@@ -1280,7 +1280,7 @@ The rest of the line from port, without its line break, or the eof object.
 
 **`read-string`** · *procedure*  
 `(read-string k [port])`  
-A string of the next k characters from port, fewer at its end, or the eof object.
+A string of the next k characters from port, or the eof object. Fewer at its end, and fewer when port's file arrives slowly, such as a /dev/net body, and has sent no more yet, so a program shows a reply as it comes.
 
 **`with-output-to-string`** · *procedure*  
 `(with-output-to-string thunk)`  
