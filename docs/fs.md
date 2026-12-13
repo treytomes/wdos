@@ -39,9 +39,8 @@ The VFS is a table of mounts, each a normalized absolute path and a provider:
   /dev      devices      synthetic; enumerated from the provider
   /dev/db   records      the platform's storage; one file per key
   /dev/net  net          a URL is a path; the desktop's `http_request`
-  /home     opfs         its own tree; the provider when a browser passes one
+  /home     slot         the app's store (OPFS, or memory), or a folder the person chose
     /mnt/host host           the desktop's own disk, through its `fs_*` bridge
-  /mnt/<n>  picked         a directory the user chose with `showDirectoryPicker`
   /tmp      tmpfs        memory, discarded on reload
 ```
 
@@ -382,32 +381,42 @@ and another key in the same storage is not a record. The store is allowed to be
 slow — every call is a promise — so a program's `open` and `close` are the two
 places it can be told to wait.
 
-## A directory the user picked: `/mnt/<name>`
+## `/home` as a disk slot
 
-A browser can hand a page a directory outside its own storage — Documents, a
-project, a folder on a stick — but only through `showDirectoryPicker` and only
-inside a user gesture, so this mount cannot be in the boot path. `src/os/picker.js`
-takes the picker as a function and mounts what it answers at `/mnt/<its name>` —
-`/mnt/docs` for a directory called `docs` — as an `OpfsProvider`, because a picked
-directory and OPFS answer the same File System Access calls. `/mnt` and the name
-under it are made on the root tree first, the way `/mnt/host` is: a mount is not an
-entry in a directory, and `dir /` has to reach it.
+`/home` is a slot, after Mini Micro's disks: `/` is the system disk, rebuilt at
+every boot, and `/home` shows the app's own store (OPFS, or memory where there is
+none) until a person points it at a folder on the computer. Pointing it is
+`Vfs.remount`, which swaps the provider under a mount point and never copies: the
+store's files stay in the store, and pointing the slot back shows them again. A
+file already open keeps the disk it was opened on, because a handle holds the
+mount entry it went through and `remount` puts a new entry in the table rather
+than changing the old one.
 
-The permission is asked here rather than deeper. `queryPermission` comes first, so
-a grant the browser remembers is not a dialog, and `requestPermission` only for a
-`prompt` — which the picker's own gesture is what allows. A cancel, a refusal and a
-browser with no picker are answers rather than errors: `{ mounted: null, reason }`
-with `cancelled`, `denied` or `unsupported`, and the tree is untouched, because a
-user closing a dialog is not something a program should see. A name that is already
-mounted answers `{ mounted, already: true }`.
+`src/os/disk.js` is the slot, and a backend says where a folder comes from:
 
-It is reached from inside the machine by **Ctrl+O**: the page listens for that chord
-before the console does, and the console already leaves every ctrl chord alone, so
-the line being typed is still there after the press. The result is one line at the
-console, written through `/dev/console` like any program's output — `mounted
-/mnt/docs`, `already mounted at /mnt/docs`, or `no directory mounted:` and why. The
-same pick is `await wdos.mountPicked()` for a caller outside the console; it cannot
-be a Lisp command, because a picker answers a promise and a Lisp call cannot wait.
+- In the browser, `showDirectoryPicker`, only inside a click or a key press. The
+  folder is an `OpfsProvider`, because a picked directory and OPFS answer the same
+  File System Access calls. Its handle is remembered in IndexedDB, but its
+  permission is not: `queryPermission` comes first, so a grant the browser still
+  holds is not a dialog, and a `prompt` at boot leaves the slot on the store,
+  waiting for one click to reconnect.
+- On the desktop, Rust. `home_choose` opens the native dialog on an async
+  command's thread, keeps the path as a second root beside `/mnt/host`'s, and
+  remembers it in `disks.json` in the app's config folder. The page reaches it
+  through the same `fs_*` bridge with `disk: 'home'`, and never sees the path.
+
+A cancel, a refusal and a shell with no picker are answers rather than errors —
+`cancelled`, `denied`, `unsupported` — and the tree is untouched. Every change is
+one line at the console, written through `/dev/console` like any program's output
+(`home: the folder docs`, `home: unchanged, …`), and the line `/etc/store.txt`
+holds, so the boot banner says what `/home` is.
+
+It is reached from inside the machine by the **host key**, Right Ctrl
+(`src/os/host-key.js`): while it is held, every key is the page's and none reaches
+the console, so host+O chooses a folder and every other chord stays a program's.
+The page also has a control at the bottom left, and the slot is `wdos.disk` for a
+caller outside the console. It cannot be a Lisp command, because a picker answers a
+promise and a Lisp call cannot wait.
 
 Output while a prompt is open does not land on the line being typed. `TextDisplay`
 takes the prompt off the grid, writes the text where the prompt was, and draws the

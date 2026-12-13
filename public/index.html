@@ -45,7 +45,8 @@
       #manual {
         bottom: 2.9rem;
       }
-      #image {
+      #image,
+      #disk {
         position: fixed;
         left: 0.75rem;
         bottom: 0.75rem;
@@ -53,6 +54,15 @@
         display: flex;
         gap: 0.35rem;
       }
+      #disk {
+        bottom: 2.9rem;
+        align-items: center;
+      }
+      #disk span {
+        color: #8fd4dd;
+        font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      #disk button,
       #image button,
       #image select {
         padding: 0.25rem 0.6rem;
@@ -63,12 +73,14 @@
         font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         cursor: pointer;
       }
+      #disk button:hover,
       #image button:hover,
       #image select:hover {
         color: #001014;
         background: #6fd3e0;
       }
-      #image input {
+      #image input,
+      #disk [hidden] {
         display: none;
       }
       #boot,
@@ -96,6 +108,12 @@
   </head>
   <body>
     <pre id="boot">Loading CP437 glyph atlas…</pre>
+    <div id="disk">
+      <span id="disk-state">/home: app's store</span>
+      <button id="disk-choose" type="button">choose folder</button>
+      <button id="disk-reconnect" type="button" hidden>reconnect</button>
+      <button id="disk-store" type="button" hidden>app's store</button>
+    </div>
     <div id="image">
       <button id="session-save" type="button">save image</button>
       <select id="session-images" aria-label="an image in /home to restore">

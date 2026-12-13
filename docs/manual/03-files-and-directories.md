@@ -19,12 +19,11 @@ path starts at `/` and uses forward slashes, such as `/home/notes.txt`.
 | `/etc` | System settings. `/etc/init.lisp` is the boot script | No: rebuilt each start |
 | `/bin` | The programs: `ls`, `cat`, `cp` and the rest | No: rebuilt each start |
 | `/lib` | Lisp libraries for `require`, and the built-in documentation | No: rebuilt each start |
-| `/home` | **Your files**, kept in the browser's storage for this site | **Yes**, unless the boot line says `memory only` |
+| `/home` | **Your files**: the browser's storage for this site, or a folder on your computer that you chose ([below](#mounting-a-folder-from-your-computer)) | **Yes**, unless the boot line says `memory only` |
 | `/tmp` | Scratch space, in memory | No |
 | `/dev/console`, `/dev/tty` | The screen. Writing to either prints at the prompt | — |
 | `/dev/null` | Discards whatever is written to it. Reading it gives end of file | — |
 | `/dev/db/<key>` | Small named records in the browser's local storage | Yes |
-| `/mnt/<name>` | A folder from your computer that you mounted with **Ctrl+O** | The files, yes: they are on your disk. The mount has to be made again |
 | `/mnt/host` | Desktop app only: a folder on your computer's disk | Yes: they are on your disk |
 | `/dev/net/<host>/<path>` | Desktop app only: reads a URL as a file | — |
 
@@ -172,27 +171,38 @@ app, its own storage), apart from `/home`.
 
 ## Mounting a folder from your computer
 
-Press **Ctrl+O** at any time. The browser asks you to choose a folder and to
-allow wdos to read and change it. The folder then appears at `/mnt/<its name>`,
-and the console prints a line:
+`/home` works like a disk drive. It starts with the app's own store in it:
+the browser's storage for this site, or the desktop app's own storage. You can
+put a folder from your computer in its place, and put the store back later.
+Nothing is copied. While `/home` shows the folder, the store's files wait where
+they are, and putting the store back shows them again.
+
+To choose a folder, hold **Right Ctrl** and press **O**, or click **choose
+folder** at the bottom left of the page. Choose a folder, and in the browser
+allow wdos to read and change it. The console prints a line:
 
 ```
-mounted /mnt/projects
+home: the folder projects
 ```
 
-Any change you make under `/mnt/projects` changes the real files on your disk.
+Any change you make under `/home` now changes the real files in that folder.
 This is the best way to work on source files with an editor outside wdos
 ([Chapter 4](04-source-files.md#getting-files-onto-the-machine)).
 
-- Ctrl+O doesn't disturb the line you are typing.
-- If you cancel or refuse, the line reads `no directory mounted:` followed by
-  the reason.
-- If you choose a folder that is already mounted, the line reads
-  `already mounted at /mnt/projects`.
-- A mount lasts until the page reloads. Press Ctrl+O again after reloading.
-  The browser may remember that you allowed it.
-- Only browsers that let a page open a folder support this: Chrome and Edge
-  do. Elsewhere, the line says the browser doesn't support it.
+- Right Ctrl+O doesn't disturb the line you are typing.
+- The label at the bottom left says what `/home` shows. Click **app's store**
+  to put the store back.
+- wdos remembers the folder. The desktop app shows it again the next time it
+  starts. The browser remembers it too, but asks for permission again on your
+  next visit. Until you give it, `/home` is the store, and the boot line says
+  `home: projects waits for a click to reconnect`. Click **reconnect
+  projects**, or press Right Ctrl+O.
+- If you cancel, the line reads `home: unchanged, no folder was chosen`. If
+  you don't allow the folder, it reads
+  `home: unchanged, the folder may not be written`.
+- Chrome, Edge and the desktop app can choose a folder. Firefox and Safari
+  can't, so the page has no **choose folder** button there.
+- Most Mac keyboards have no Right Ctrl. Use the button instead.
 
 ## The desktop app's extra mounts
 

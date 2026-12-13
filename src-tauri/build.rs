@@ -32,6 +32,9 @@ fn main() {
             "fs_write_bytes",
             "fs_mkdir",
             "fs_remove",
+            "home_choose",
+            "home_current",
+            "home_release",
             "http_request",
         ]),
     ))

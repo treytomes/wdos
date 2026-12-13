@@ -34,7 +34,8 @@ import { missingLine, probe } from './src/wasm/probe.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
 import { openHome, writeNote } from './src/os/home.js';
-import { isPickKey, mountPicked, pickedLine } from './src/os/picker.js';
+import { browserFolders, createHomeDisk, desktopFolders, indexedDbKeys } from './src/os/disk.js';
+import { HOST_KEY_NAME, listenForHostKey } from './src/os/host-key.js';
 import { pageStore } from './src/os/store.js';
 import { OPEN, SEEK } from './src/fs/status.js';
 import { createConsole, isInterruptKey } from './src/os/console.js';
@@ -280,35 +281,47 @@ async function main() {
   };
 
   /**
-   * Ask for a directory and mount it at `/mnt/<its name>`, then say what happened.
-   * This is the whole of the picking: the gesture is the key press or the caller's.
-   *
-   * @returns {Promise<import('./src/os/picker.js').Picked>} where it went, or why not
+   * `/home` as a disk slot (`src/os/disk.js`, TODO-TAURI.md section 3): the store
+   * `openHome` answered, until a person points it at a folder on the computer.
+   * The desktop asks Rust, which opens the native dialog and remembers the
+   * folder; the browser asks `showDirectoryPicker` and remembers the handle in
+   * IndexedDB. A folder chosen last time comes back here, before the boot script
+   * prints `/etc/store.txt`, so the banner says what `/home` is.
    */
-  const pickDirectory = async () => {
-    const picked = await mountPicked({
-      pick: () => /** @type {any} */ (globalThis).showDirectoryPicker({ mode: 'readwrite' }),
-      vfs: files,
-      locks: globalThis.navigator?.locks ?? null,
-    });
-    await say(pickedLine(picked));
-    return picked;
-  };
+  const showDirectoryPicker = /** @type {any} */ (globalThis).showDirectoryPicker;
+  const disk = createHomeDisk({
+    vfs: files,
+    storeLine: home.line,
+    backend: native.isTauri()
+      ? desktopFolders(native.homeFolders())
+      : browserFolders({
+          pick:
+            typeof showDirectoryPicker === 'function'
+              ? (options) => showDirectoryPicker.call(globalThis, options)
+              : null,
+          keep:
+            globalThis.indexedDB === undefined
+              ? { get: async () => undefined, put: async () => {}, delete: async () => {} }
+              : indexedDbKeys(globalThis.indexedDB),
+          locks: globalThis.navigator?.locks ?? null,
+        }),
+    say,
+    note: (line) => writeNote(files, line),
+  });
+  await disk.start();
 
-  // Ctrl+O opens the picker, so a directory can be mounted from inside the machine
-  // without leaving the prompt. Registered before the console boots, so this is the
-  // first listener on the window and the console never sees the chord at all; the
-  // line being typed is untouched either way.
-  window.addEventListener(
-    'keydown',
-    (event) => {
-      if (!isPickKey(event)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation?.();
-      void pickDirectory();
+  // The host key (`src/os/host-key.js`): while Right Ctrl is held, the next key
+  // is the page's and never a program's. Host+O chooses the folder for `/home`,
+  // or reconnects the one waiting for a click; host+C interrupts, as Ctrl+C
+  // does, since the host key keeps every chord from the console. Registered
+  // before the console boots, so its listener is first on the window.
+  listenForHostKey({
+    target: window,
+    actions: {
+      o: () => void (disk.state.kind === 'reconnect' ? disk.reconnect() : disk.choose()),
+      c: () => void wdos.machine.interrupt(),
     },
-    true,
-  );
+  });
 
   const kernel = compiled ? await loadCompiledKernel() : loadCogKernel(library);
   const wdos = createConsole({
@@ -504,6 +517,27 @@ async function main() {
   imageList?.addEventListener('focus', () => void listImages());
   imageList?.addEventListener('pointerdown', () => void listImages());
 
+  // The disk control: what `/home` is, and the buttons that change it. Each
+  // change refills the image list, since the images are the new disk's.
+  const diskState = document.getElementById('disk-state');
+  const diskChoose = document.getElementById('disk-choose');
+  const diskReconnect = document.getElementById('disk-reconnect');
+  const diskStore = document.getElementById('disk-store');
+  if (!disk.canChoose) diskChoose?.remove();
+  diskChoose?.setAttribute('title', `choose a folder on this computer for /home (${HOST_KEY_NAME}+O)`);
+  disk.onChange((state) => {
+    if (diskState !== null) diskState.textContent = state.kind === 'folder' ? `/home: ${state.name}` : "/home: app's store";
+    if (diskReconnect !== null) {
+      diskReconnect.hidden = state.kind !== 'reconnect';
+      diskReconnect.textContent = state.kind === 'reconnect' ? `reconnect ${state.name}` : 'reconnect';
+    }
+    if (diskStore !== null) diskStore.hidden = state.kind !== 'folder';
+    void listImages();
+  });
+  diskChoose?.addEventListener('click', () => void disk.choose());
+  diskReconnect?.addEventListener('click', () => void disk.reconnect());
+  diskStore?.addEventListener('click', () => void disk.useStore());
+
   restoreFile?.addEventListener('change', async () => {
     const file = restoreFile.files?.[0];
     restoreFile.value = '';
@@ -564,8 +598,9 @@ async function main() {
     tick: () => wdos.tick(),
     native,
     requests: new RequestQueue(),
-    // The same pick Ctrl+O makes, for a caller outside the console.
-    mountPicked: pickDirectory,
+    // The `/home` slot, for a caller outside the console: `choose()`,
+    // `reconnect()`, `useStore()` and `state`.
+    disk,
   };
 }
 

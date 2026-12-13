@@ -81,7 +81,7 @@ site, then reload. The line changes when the browser gives wdos its storage.
 
 Until then, keep work that matters outside the browser:
 
-- mount a folder from your computer with **Ctrl+O** and write there
+- point `/home` at a folder on your computer with **Right Ctrl+O** and write there
   ([Chapter 3](03-files-and-directories.md#mounting-a-folder-from-your-computer));
 - use **save image** to download each image you make
   ([Chapter 5](05-images.md#the-buttons-on-the-page));
@@ -89,28 +89,28 @@ Until then, keep work that matters outside the browser:
 
 ## A browser without the folder picker
 
-Press **Ctrl+O** and the console prints:
+Press **Right Ctrl+O** and the console prints:
 
 ```
-no directory mounted: there is no picker here
+home: unchanged, folders cannot be chosen here
 ```
 
-**Ctrl+O** opens the browser's folder chooser, which is not in every browser.
-Chrome and Edge have it. Firefox and Safari do not. Use Chrome or Edge for
-this.
+Choosing a folder for `/home` uses the browser's folder chooser, which is not
+in every browser. Chrome and Edge have it. Firefox and Safari do not, so the
+page has no **choose folder** button there. Use Chrome or Edge for this.
 
-The other lines that a pick can print:
+The other lines that choosing a folder can print:
 
 | The line | What happened | What to do |
 | --- | --- | --- |
-| `no directory mounted: the pick was cancelled` | You closed the chooser | Press **Ctrl+O** again |
-| `no directory mounted: the browser refused the permission` | You did not allow the folder | Press **Ctrl+O** again, and allow it |
-| `already mounted at /mnt/projects` | That folder is mounted | Use `/mnt/projects` |
+| `home: unchanged, no folder was chosen` | You closed the chooser | Press **Right Ctrl+O** again |
+| `home: unchanged, the folder may not be written` | You did not allow the folder | Press **Right Ctrl+O** again, and allow it |
+| `home: projects waits for a click to reconnect` | The browser asks again for a folder you chose on an earlier visit | Click **reconnect projects**, and allow it |
 
 In Firefox and Safari you can still work. Write a small file from the prompt
 ([Chapter 4](04-source-files.md#getting-files-onto-the-machine)), or use the
-desktop app, where `/mnt/host` is a folder on your computer with no picker at
-all ([Chapter 1](01-getting-started.md#as-a-desktop-app)).
+desktop app, which chooses folders with its own dialog
+([Chapter 1](01-getting-started.md#as-a-desktop-app)).
 
 ## A form that never returns
 

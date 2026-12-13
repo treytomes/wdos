@@ -5,7 +5,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
-use tauri::State;
+use tauri::{Manager, State};
+use tauri_plugin_dialog::DialogExt;
 
 /// Root directory that all `fs_*` commands are confined to.
 struct FsScope {
@@ -29,6 +30,94 @@ impl FsScope {
             .lock()
             .map(|guard| guard.clone())
             .map_err(|_| "filesystem scope lock poisoned".to_string())
+    }
+}
+
+/// The folder `/home` shows, when a person has pointed the slot at one
+/// (TODO-TAURI.md, section 3).
+///
+/// It is a second root beside `FsScope`'s, so `/mnt/host` and `/home` are two
+/// disks and a path on one never reaches the other. The page never names it:
+/// Rust asks the native dialog, keeps the answer, and remembers it in
+/// `disks.json` in the app's config folder, so the next launch shows it again.
+struct HomeDisk {
+    folder: Mutex<Option<PathBuf>>,
+    remembered: Option<PathBuf>,
+}
+
+/// What `disks.json` holds.
+#[derive(Default, Deserialize, Serialize)]
+struct Disks {
+    home: Option<PathBuf>,
+}
+
+/// The folder as the page sees it: a name to show, never a path.
+#[derive(Serialize)]
+struct Folder {
+    name: String,
+}
+
+impl HomeDisk {
+    /// The disk remembered in `remembered` (a `disks.json`), if that folder is
+    /// still there; a file that cannot be read is a slot with no folder.
+    fn load(remembered: Option<PathBuf>) -> Self {
+        let folder = remembered
+            .as_ref()
+            .and_then(|file| fs::read(file).ok())
+            .and_then(|bytes| serde_json::from_slice::<Disks>(&bytes).ok())
+            .and_then(|disks| disks.home)
+            .filter(|path| path.is_dir());
+        Self {
+            folder: Mutex::new(folder),
+            remembered,
+        }
+    }
+
+    fn folder(&self) -> Result<Option<PathBuf>, FsError> {
+        self.folder
+            .lock()
+            .map(|guard| guard.clone())
+            .map_err(|_| FsError::other("home disk lock poisoned".to_string()))
+    }
+
+    /// Point the slot at `folder`, or at nothing, and remember it.
+    fn set(&self, folder: Option<PathBuf>) -> Result<(), FsError> {
+        let mut guard = self
+            .folder
+            .lock()
+            .map_err(|_| FsError::other("home disk lock poisoned".to_string()))?;
+        *guard = folder.clone();
+        if let Some(file) = &self.remembered {
+            if let Some(dir) = file.parent() {
+                fs::create_dir_all(dir).map_err(|e| FsError::io(&dir.display().to_string(), &e))?;
+            }
+            let json = serde_json::to_vec_pretty(&Disks { home: folder })
+                .map_err(|e| FsError::other(e.to_string()))?;
+            fs::write(file, json).map_err(|e| FsError::io(&file.display().to_string(), &e))?;
+        }
+        Ok(())
+    }
+}
+
+/// A folder's name, as the page shows it.
+fn folder_of(path: &Path) -> Folder {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+    Folder { name }
+}
+
+/// The root a filesystem command works under: `/home`'s folder for the disk
+/// named `home`, and the host root (`/mnt/host`) when no disk is named.
+fn root_of(scope: &FsScope, home: &HomeDisk, disk: Option<&str>) -> Result<PathBuf, FsError> {
+    match disk {
+        None | Some("host") => Ok(scope.root()?),
+        Some("home") => home.folder()?.ok_or_else(|| FsError {
+            kind: "not-found",
+            message: "home: no folder is mounted".to_string(),
+        }),
+        Some(other) => Err(FsError::outside(format!("no disk named {other}"))),
     }
 }
 
@@ -258,8 +347,13 @@ fn fs_set_root(scope: State<FsScope>, path: String) -> Result<String, FsError> {
 }
 
 #[tauri::command]
-fn fs_stat(scope: State<FsScope>, path: String) -> Result<FsStat, FsError> {
-    let root = scope.root()?;
+fn fs_stat(
+    scope: State<FsScope>,
+    home: State<HomeDisk>,
+    disk: Option<String>,
+    path: String,
+) -> Result<FsStat, FsError> {
+    let root = root_of(&scope, &home, disk.as_deref())?;
     let target = resolve_scoped_path(&root, &path)?;
     let meta = fs::metadata(&target).map_err(|e| FsError::io(&path, &e))?;
     let modified_ms = meta
@@ -282,8 +376,13 @@ fn fs_stat(scope: State<FsScope>, path: String) -> Result<FsStat, FsError> {
 }
 
 #[tauri::command]
-fn fs_list(scope: State<FsScope>, path: String) -> Result<Vec<FsEntry>, FsError> {
-    let root = scope.root()?;
+fn fs_list(
+    scope: State<FsScope>,
+    home: State<HomeDisk>,
+    disk: Option<String>,
+    path: String,
+) -> Result<Vec<FsEntry>, FsError> {
+    let root = root_of(&scope, &home, disk.as_deref())?;
     let target = resolve_scoped_path(&root, &path)?;
     let entries = fs::read_dir(&target).map_err(|e| FsError::io(&path, &e))?;
     let mut items = Vec::new();
@@ -301,43 +400,75 @@ fn fs_list(scope: State<FsScope>, path: String) -> Result<Vec<FsEntry>, FsError>
 }
 
 #[tauri::command]
-fn fs_read_text(scope: State<FsScope>, path: String) -> Result<String, FsError> {
-    let root = scope.root()?;
+fn fs_read_text(
+    scope: State<FsScope>,
+    home: State<HomeDisk>,
+    disk: Option<String>,
+    path: String,
+) -> Result<String, FsError> {
+    let root = root_of(&scope, &home, disk.as_deref())?;
     let target = resolve_scoped_path(&root, &path)?;
     fs::read_to_string(&target).map_err(|e| FsError::io(&path, &e))
 }
 
 #[tauri::command]
-fn fs_write_text(scope: State<FsScope>, path: String, contents: String) -> Result<(), FsError> {
-    let root = scope.root()?;
+fn fs_write_text(
+    scope: State<FsScope>,
+    home: State<HomeDisk>,
+    disk: Option<String>,
+    path: String,
+    contents: String,
+) -> Result<(), FsError> {
+    let root = root_of(&scope, &home, disk.as_deref())?;
     let target = resolve_scoped_path(&root, &path)?;
     fs::write(&target, contents).map_err(|e| FsError::io(&path, &e))
 }
 
 #[tauri::command]
-fn fs_read_bytes(scope: State<FsScope>, path: String) -> Result<Vec<u8>, FsError> {
-    let root = scope.root()?;
+fn fs_read_bytes(
+    scope: State<FsScope>,
+    home: State<HomeDisk>,
+    disk: Option<String>,
+    path: String,
+) -> Result<Vec<u8>, FsError> {
+    let root = root_of(&scope, &home, disk.as_deref())?;
     let target = resolve_scoped_path(&root, &path)?;
     fs::read(&target).map_err(|e| FsError::io(&path, &e))
 }
 
 #[tauri::command]
-fn fs_write_bytes(scope: State<FsScope>, path: String, contents: Vec<u8>) -> Result<(), FsError> {
-    let root = scope.root()?;
+fn fs_write_bytes(
+    scope: State<FsScope>,
+    home: State<HomeDisk>,
+    disk: Option<String>,
+    path: String,
+    contents: Vec<u8>,
+) -> Result<(), FsError> {
+    let root = root_of(&scope, &home, disk.as_deref())?;
     let target = resolve_scoped_path(&root, &path)?;
     fs::write(&target, contents).map_err(|e| FsError::io(&path, &e))
 }
 
 #[tauri::command]
-fn fs_mkdir(scope: State<FsScope>, path: String) -> Result<(), FsError> {
-    let root = scope.root()?;
+fn fs_mkdir(
+    scope: State<FsScope>,
+    home: State<HomeDisk>,
+    disk: Option<String>,
+    path: String,
+) -> Result<(), FsError> {
+    let root = root_of(&scope, &home, disk.as_deref())?;
     let target = resolve_scoped_path(&root, &path)?;
     fs::create_dir_all(&target).map_err(|e| FsError::io(&path, &e))
 }
 
 #[tauri::command]
-fn fs_remove(scope: State<FsScope>, path: String) -> Result<(), FsError> {
-    let root = scope.root()?;
+fn fs_remove(
+    scope: State<FsScope>,
+    home: State<HomeDisk>,
+    disk: Option<String>,
+    path: String,
+) -> Result<(), FsError> {
+    let root = root_of(&scope, &home, disk.as_deref())?;
     let target = resolve_scoped_path(&root, &path)?;
     if target == root {
         return Err(FsError::outside(
@@ -350,6 +481,62 @@ fn fs_remove(scope: State<FsScope>, path: String) -> Result<(), FsError> {
     } else {
         fs::remove_file(&target).map_err(|e| FsError::io(&path, &e))
     }
+}
+
+/// Ask for a folder for `/home` with the native dialog, and mount and remember
+/// it; `None` when the dialog was closed.
+///
+/// The dialog blocks, so it waits here, on an async command's thread, never on
+/// the main thread that draws the window. A debug build reads the folder from
+/// `WDOS_HOME_PICK` when that is set, so `tools/tauri-check.mjs` can choose one
+/// without a person; a release build always asks.
+#[tauri::command]
+async fn home_choose(
+    window: tauri::Window,
+    home: State<'_, HomeDisk>,
+) -> Result<Option<Folder>, FsError> {
+    let preset = if cfg!(debug_assertions) {
+        std::env::var_os("WDOS_HOME_PICK").map(PathBuf::from)
+    } else {
+        None
+    };
+    let picked = match preset {
+        Some(path) => Some(path),
+        None => window
+            .dialog()
+            .file()
+            .set_title("Choose a folder for /home")
+            .set_parent(&window)
+            .blocking_pick_folder()
+            .map(|chosen| chosen.into_path())
+            .transpose()
+            .map_err(|e| FsError::other(e.to_string()))?,
+    };
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let canonical =
+        fs::canonicalize(&path).map_err(|e| FsError::io(&path.display().to_string(), &e))?;
+    if !canonical.is_dir() {
+        return Err(FsError {
+            kind: "not-a-directory",
+            message: format!("{}: not a directory", path.display()),
+        });
+    }
+    home.set(Some(canonical.clone()))?;
+    Ok(Some(folder_of(&canonical)))
+}
+
+/// The folder `/home` shows, if one is mounted.
+#[tauri::command]
+fn home_current(home: State<HomeDisk>) -> Result<Option<Folder>, FsError> {
+    Ok(home.folder()?.as_deref().map(folder_of))
+}
+
+/// Show the app's store at `/home` again: forget the folder.
+#[tauri::command]
+fn home_release(home: State<HomeDisk>) -> Result<(), FsError> {
+    home.set(None)
 }
 
 /// The URL a request may reach: any host, over `http` or `https` and nothing
@@ -423,8 +610,18 @@ pub fn run() {
         .expect("failed to build HTTP client");
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(FsScope::new())
         .manage(http_client)
+        .setup(|app| {
+            let remembered = app
+                .path()
+                .app_config_dir()
+                .ok()
+                .map(|dir| dir.join("disks.json"));
+            app.manage(HomeDisk::load(remembered));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             host_info,
             fs_get_root,
@@ -437,6 +634,9 @@ pub fn run() {
             fs_write_bytes,
             fs_mkdir,
             fs_remove,
+            home_choose,
+            home_current,
+            home_release,
             http_request,
         ])
         .run(tauri::generate_context!())
@@ -445,7 +645,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_scoped_path, web_url, FsError};
+    use super::{resolve_scoped_path, root_of, web_url, FsError, FsScope, HomeDisk};
     use std::fs;
     use std::io;
     use std::path::PathBuf;
@@ -487,6 +687,50 @@ mod tests {
         let root = make_temp_root("newfile");
         let resolved = resolve_scoped_path(&root, "sub/new.txt").unwrap();
         assert_eq!(resolved, root.join("sub/new.txt"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// `/home` is its own disk: no folder is `not-found`, a chosen folder is
+    /// remembered across a launch, a folder that went away is forgotten, and
+    /// the host root is untouched throughout.
+    #[test]
+    fn home_is_a_second_remembered_root() {
+        let root = make_temp_root("home");
+        let remembered = root.join("config/disks.json");
+        let scope = FsScope {
+            root: std::sync::Mutex::new(root.join("sub")),
+        };
+
+        let home = HomeDisk::load(Some(remembered.clone()));
+        assert_eq!(
+            root_of(&scope, &home, Some("home")).unwrap_err().kind,
+            "not-found"
+        );
+        assert_eq!(
+            root_of(&scope, &home, Some("floppy")).unwrap_err().kind,
+            "outside"
+        );
+
+        home.set(Some(root.clone())).unwrap();
+        assert_eq!(root_of(&scope, &home, Some("home")).unwrap(), root);
+        assert_eq!(root_of(&scope, &home, None).unwrap(), root.join("sub"));
+
+        let again = HomeDisk::load(Some(remembered.clone()));
+        assert_eq!(again.folder().unwrap(), Some(root.clone()));
+
+        again.set(None).unwrap();
+        assert_eq!(
+            HomeDisk::load(Some(remembered.clone())).folder().unwrap(),
+            None
+        );
+
+        let gone = root.join("gone");
+        fs::create_dir(&gone).unwrap();
+        again.set(Some(gone.clone())).unwrap();
+        fs::remove_dir(&gone).unwrap();
+        assert_eq!(HomeDisk::load(Some(remembered)).folder().unwrap(), None);
+
+        assert_eq!(HomeDisk::load(None).folder().unwrap(), None);
         let _ = fs::remove_dir_all(&root);
     }
 

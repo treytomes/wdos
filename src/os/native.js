@@ -208,22 +208,41 @@ export function fsRemove(path) {
 
 /**
  * The host's filesystem as a mount's bridge: every call answers a promise, and
- * every path is relative to the root the desktop shell scoped itself to.
+ * every path is relative to the root of one of Rust's disks: `host`, the root
+ * the desktop shell scoped itself to (`/mnt/host`), or `home`, the folder a
+ * person chose for `/home` (`src/os/disk.js`).
  *
  * `src/fs/providers/host.js` is what turns these into a provider; this is only
  * the six commands, so a pace hands the provider its own set and nothing in
  * `src/fs/` has to know Tauri exists.
  *
+ * @param {'host' | 'home'} [disk='host'] which of Rust's roots the paths are under
  * @returns {import('../fs/providers/host.js').HostBridge} the calls a host mount makes
  */
-export function fsBridge() {
+export function fsBridge(disk = 'host') {
   return {
-    stat: fsStat,
-    list: fsList,
-    read: fsReadBytes,
-    write: fsWriteBytes,
-    mkdir: fsMkdir,
-    remove: fsRemove,
+    stat: (path) => invokeNative('fs_stat', { disk, path }),
+    list: (path = '') => invokeNative('fs_list', { disk, path }),
+    read: async (path) => new Uint8Array(/** @type {number[]} */ (await invokeNative('fs_read_bytes', { disk, path }))),
+    write: (path, contents) => invokeNative('fs_write_bytes', { disk, path, contents: Array.from(contents) }),
+    mkdir: (path) => invokeNative('fs_mkdir', { disk, path }),
+    remove: (path) => invokeNative('fs_remove', { disk, path }),
+  };
+}
+
+/**
+ * The desktop's folders for `/home`, as `desktopFolders` in `src/os/disk.js`
+ * takes them: Rust opens the native dialog and keeps the path, so the page
+ * only ever sees the folder's name.
+ *
+ * @returns {{ choose: () => Promise<{ name: string } | null>, current: () => Promise<{ name: string } | null>, release: () => Promise<void>, bridge: import('../fs/providers/host.js').HostBridge }} the calls
+ */
+export function homeFolders() {
+  return {
+    choose: () => invokeNative('home_choose'),
+    current: () => invokeNative('home_current'),
+    release: () => invokeNative('home_release'),
+    bridge: fsBridge('home'),
   };
 }
 

@@ -16,7 +16,10 @@
  * `https://example.com` to answer. Windows only, as WebView2 is.
  *
  * The image check saves `/home/tauri-check.img` in the app's own store and
- * deletes it again. The page is loaded once more with its console attached,
+ * deletes it again. The disk-slot check points `/home` at a second temporary
+ * folder with Right Ctrl+O, which a debug build takes from `WDOS_HOME_PICK`
+ * instead of opening the dialog, and then points it back at the store, so the
+ * app's `disks.json` forgets the folder again. The page is loaded once more with its console attached,
  * and every content-security violation it reports during the run fails the
  * last check.
  */
@@ -24,7 +27,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -47,6 +50,9 @@ const sleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(
 const hostRoot = mkdtempSync(join(tmpdir(), 'wdos-tauri-'));
 const TOKEN = `from the host disk ${process.pid}`;
 writeFileSync(join(hostRoot, 'hello.txt'), TOKEN);
+const homeRoot = mkdtempSync(join(tmpdir(), 'wdos-home-'));
+const HOME_NAME = basename(homeRoot);
+writeFileSync(join(homeRoot, 'home.txt'), `on the home disk ${process.pid}`);
 
 const port = 9600 + Math.floor(Math.random() * 300);
 const app = spawn(exe, [], {
@@ -54,6 +60,7 @@ const app = spawn(exe, [], {
   env: {
     ...process.env,
     WDOS_FS_ROOT: hostRoot,
+    WDOS_HOME_PICK: homeRoot,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   },
 });
@@ -282,6 +289,33 @@ try {
     return ok || tail(text);
   });
 
+  // Right Ctrl is the host key: held, the next key is the page's. Host+O asks
+  // Rust for a folder, which a debug build takes from WDOS_HOME_PICK.
+  await check('host+O points /home at a folder, and the store comes back', async () => {
+    const right = { key: 'Control', code: 'ControlRight', windowsVirtualKeyCode: 17, location: 2 };
+    await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...right, modifiers: 2 });
+    await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'o', code: 'KeyO', windowsVirtualKeyCode: 79, modifiers: 2 });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'o', code: 'KeyO', windowsVirtualKeyCode: 79, modifiers: 2 });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', ...right });
+    const said = await until((t) => t.includes(`home: the folder ${HOME_NAME}`), 10000);
+    if (!said.includes(`home: the folder ${HOME_NAME}`)) return tail(said);
+    const label = await evaluate("document.getElementById('disk-state')?.textContent");
+    if (label !== `/home: ${HOME_NAME}`) return `the control says ${JSON.stringify(label)}`;
+
+    const read = await answer('(cat "/home/home.txt")', `on the home disk ${process.pid}`);
+    if (!read.ok) return tail(read.text);
+    await type('(call-with-output-file "/home/made.txt" (lambda (out) (write-string "made in /home" out)))');
+    const made = join(homeRoot, 'made.txt');
+    for (const start = Date.now(); Date.now() - start < 10000 && !existsSync(made); ) await sleep(200);
+    if (!existsSync(made)) return `no made.txt in the folder: ${tail(await screen())}`;
+
+    await evaluate("document.getElementById('disk-store')?.click()");
+    const back = await until((t) => after(t, `home: the folder ${HOME_NAME}`).includes("home: the app's store"), 10000);
+    if (!after(back, `home: the folder ${HOME_NAME}`).includes("home: the app's store")) return tail(back);
+    const gone = await answer('(file-exists? "/home/home.txt")', '#f');
+    return gone.ok || `the store still shows the folder: ${tail(gone.text)}`;
+  });
+
   await check('Ctrl+C interrupts a runaway loop, and abort returns to the prompt', async () => {
     const loop = '(let spin () (spin))';
     await type(loop);
@@ -339,6 +373,7 @@ try {
   app.kill();
   await sleep(1000);
   rmSync(hostRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(homeRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 for (const result of results) {

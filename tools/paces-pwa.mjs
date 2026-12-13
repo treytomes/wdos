@@ -136,13 +136,22 @@ await check("page / the console boots the compiled REPL, isolated; ?kernel=cog E
   assert.match(site, /cp\(join\(root, 'lib'\)/, 'the site ships lib/');
   assert.match(site, /cp\(wasm, join\(dist, 'assets\/wasm'\)/, 'and every committed module');
 });
-await check('page / Ctrl+O opens the picker and says so through the console', async () => {
+await check('page / host+O chooses the folder /home shows, and says so through the console', async () => {
   const script = await read('public/app.js');
-  assert.match(script, /isPickKey\(event\)/, 'the page asks the helper which key it is');
-  assert.match(script, /addEventListener\(\s*'keydown'/, 'a key listener opens the picker');
-  assert.match(script, /'\/dev\/console'/, 'and the answer is written to the console device');
-  assert.match(script, /pickedLine\(picked\)/, 'as the one line the picker module formats');
-  assert.match(script, /showDirectoryPicker/, 'the browser picker is what asks for the directory');
+  assert.match(script, /createHomeDisk\(\{/, '/home is the disk slot');
+  assert.match(script, /desktopFolders\(native\.homeFolders\(\)\)/, 'which the desktop fills from Rust');
+  assert.match(script, /showDirectoryPicker/, 'and the browser from its own picker');
+  assert.match(script, /await disk\.start\(\)/, 'a remembered folder comes back at boot');
+  assert.match(script, /'\/dev\/console'/, 'and each change is said through the console device');
+  assert.ok(
+    script.indexOf('listenForHostKey({') > -1 && script.indexOf('listenForHostKey({') < script.indexOf('createConsole({'),
+    'the host key listens before the console, so no program sees its chords',
+  );
+  assert.doesNotMatch(script, /picker\.js|isPickKey/, "Ctrl+O is retired: the chord is the programs' again");
+  const page = await read('public/index.html');
+  for (const id of ['disk-state', 'disk-choose', 'disk-reconnect', 'disk-store']) {
+    assert.match(page, new RegExp(`id="${id}"`, 'u'), `the page has #${id}`);
+  }
 });
 
 await check('page / the console registers the offline shell', async () => {

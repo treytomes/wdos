@@ -30,7 +30,7 @@ const MODULES = [
   'paces-host.mjs',
   'paces-net.mjs',
   'paces-db.mjs',
-  'paces-picked.mjs',
+  'paces-disk.mjs',
   'paces-opfs.mjs',
   'paces-cog.mjs',
   'paces-cog-kernel.mjs',

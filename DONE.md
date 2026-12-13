@@ -2969,6 +2969,22 @@ kind rather than its words. `createRoot` mounts them at `/mnt/host` and
 fakes, so no pace needs Tauri. WebView2 is Edge's engine, which has every
 feature the compiled runtime needs (E4).
 
+`/home` became a disk slot on 2026-12-12, after Mini Micro's: `/` is the
+system disk, and `/home` shows the app's own store until a person points it at
+a folder on the computer, which is a remount (`Vfs.remount`), never a copy.
+`src/os/disk.js` is the slot, with a backend for each shell. The browser asks
+`showDirectoryPicker` and remembers the handle in IndexedDB, and a remembered
+folder waits for one click to reconnect, since the browser forgets the
+permission. The desktop asks Rust, which opens the native dialog, keeps the
+folder as a second root beside `/mnt/host`'s and remembers it in `disks.json`.
+The page reaches the folder through the same `fs_*` calls with `disk: 'home'`
+and never sees its path. The slot is reached by the host key, Right Ctrl
+(`src/os/host-key.js`): while it is held, every key is the page's, so host+O
+chooses a folder and no chord is taken from a program. Ctrl+O, which mounted a
+picked folder at `/mnt/<name>` ("The Lisp port begins", above), retired with `src/os/picker.js`. A
+control above the image buttons shows what `/home` is and changes it.
+`tools/paces-disk.mjs`, `cargo test` and `tools/tauri-check.mjs` hold it.
+
 TODO-TAURI.md holds what is open for both shells: checking the window against
 today's runtime, a build workflow, hardening, and the native features still to
 come.

@@ -107,10 +107,11 @@ with section 6's file handlers, since they are one feature in each shell.
       macOS and Linux reach the IPC through `ipc:`, which is allowed but
       untried.
 - [x] Each custom command behind a permission of its own, done 2026-12-12.
-      `build.rs` declares all twelve in its app manifest, so each needs
-      `allow-<command>`, and `capabilities/default.json` grants the main
-      window the seven the page calls: the six `fs_*` calls behind
-      `/mnt/host` and `http_request`. `host_info`, `fs_get_root`,
+      `build.rs` declares all of them in its app manifest (fifteen since
+      section 3's `home_*` calls), so each needs `allow-<command>`, and
+      `capabilities/default.json` grants the main window the ten the page
+      calls: the six `fs_*` calls behind `/mnt/host` and a folder at `/home`,
+      the three `home_*` calls, and `http_request`. `host_info`, `fs_get_root`,
       `fs_set_root`, `fs_read_text` and `fs_write_text` are registered and
       granted to no window, so a script in the page that reaches
       `__TAURI__` is refused them ("fs_set_root not allowed"), where before
@@ -118,9 +119,10 @@ with section 6's file handlers, since they are one feature in each shell.
       checks the refusal; each granted call was tried in the window.
 - [x] **Settled 2026-12-12:** the page never calls `fs_set_root`. The root
       changes only through the native folder picker (section 3), so only a
-      person choosing a folder moves `/mnt/host`, never a script. Until the
-      picker lands, no window is granted `fs_set_root`, and the root is
-      `WDOS_FS_ROOT` or the folder the app started in.
+      person choosing a folder moves `/mnt/host`, never a script. The picker
+      that landed (section 3) points `/home`, not `/mnt/host`, so no window is
+      granted `fs_set_root`, and the root is `WDOS_FS_ROOT` or the folder the
+      app started in.
 - [x] **Settled 2026-12-12:** `http_request` reaches any URL, as it did:
       `/dev/net` exists for local models and web APIs, and the page is the
       app's own code. Rust now refuses any scheme but `http` and `https`
@@ -138,32 +140,49 @@ the files it showed stay where they are, and pointing it back shows them
 again. `/mnt/host` stays as it is, fixed at launch. This replaces the earlier
 plan to copy `/home` into the app's data directory.
 
-- [ ] **The host key: Right Ctrl.** Held with another key, the chord belongs
-      to the page and never reaches a program, as VirtualBox's host key does.
-      Browsers tell Right Ctrl from Left (`event.code` `ControlRight`), so
-      Left Ctrl and everything else stay the programs'. Most Mac keyboards
-      have no Right Ctrl, so a Mac needs another key, set later.
-- [ ] **`/home` can be swapped while the machine runs.** `Vfs.remount` puts a
-      new disk at a mount point; a file already open on the old one keeps
-      working until it is closed.
-- [ ] **The browser's folder.** `showDirectoryPicker` (Chrome and Edge) points
-      `/home` at a folder. The handle is remembered in IndexedDB, but the
-      browser forgets the permission between visits, so each visit needs one
-      click to reconnect; until then `/home` is the store, and the control
-      says so.
-- [ ] **The desktop's folder.** Rust keeps `/home`'s folder as a second scoped
-      root beside `/mnt/host`'s, opens the native dialog itself
-      (`tauri-plugin-dialog`), remembers the folder in the app's config
-      directory and mounts it again at launch. The page never names a path,
-      so `fs_set_root` stays granted to no window (section 2). WebKit has no
-      `showDirectoryPicker`, so on macOS and Linux this is the only picker.
-- [ ] **The disk control,** beside the image buttons: what `/home` is now (the
-      app's store, or a folder's name), a button to choose a folder and one to
-      go back to the store. Host+O chooses a folder.
-- [ ] **Ctrl+O retires,** and with it the browser's `/mnt/<name>` mounts: host+O
-      and the disk slot cover the same need, and Ctrl+O goes back to
-      programs. `src/os/picker.js`, `tools/paces-picked.mjs`, the manual
-      (chapters 1 to 4 and 7) and docs/fs.md change with it.
+- [x] **The host key: Right Ctrl.** Done 2026-12-12, `src/os/host-key.js`.
+      Held, every other key belongs to the page and never reaches a program,
+      as VirtualBox's host key does, whether or not the page gives it a
+      meaning; focus leaving the window releases it. Browsers tell Right Ctrl
+      from Left (`event.code` `ControlRight`), so Left Ctrl and everything
+      else stay the programs'. Host+O chooses `/home`'s folder; host+C
+      interrupts, as Ctrl+C does, since the key keeps Right Ctrl+C from the
+      console. Most Mac keyboards have no Right Ctrl, so a Mac needs another
+      key, set later; the control's button works there meanwhile.
+- [x] **`/home` can be swapped while the machine runs.** Done 2026-12-12:
+      `Vfs.remount` puts a new disk at a mount point, as a new entry in the
+      table, so a file already open on the old disk keeps working until it is
+      closed. `src/os/disk.js` is the slot; `tools/paces-disk.mjs` holds both.
+- [x] **The browser's folder.** Done 2026-12-12: `showDirectoryPicker`
+      (Chrome and Edge) points `/home` at a folder. The handle is remembered
+      in IndexedDB; the browser forgets the permission between visits, so a
+      remembered folder waits for one click to reconnect, and until then
+      `/home` is the store and the boot banner and the control say so.
+      `tools/paces-disk.mjs` drives it against a fake picker and fake
+      handles. Not yet tried by hand in Chrome, because the dialog needs a
+      person.
+- [x] **The desktop's folder.** Done 2026-12-12: Rust keeps `/home`'s folder as
+      a second scoped root beside `/mnt/host`'s, selected by the `fs_*`
+      calls' `disk` argument. `home_choose` opens the native dialog itself
+      (`tauri-plugin-dialog`) on an async command's thread, and
+      `disks.json` in the app's config folder remembers the folder for the
+      next launch. The page never names a path, so `fs_set_root` stays
+      granted to no window (section 2). WebKit has no `showDirectoryPicker`,
+      so on macOS and Linux this is the only picker. `cargo test` holds the
+      root and its memory, and `tools/tauri-check.mjs` presses Right Ctrl+O
+      in the window (a debug build takes the folder from `WDOS_HOME_PICK`),
+      reads and writes the folder through `/home`, and goes back to the
+      store, which empties `disks.json` again.
+- [x] **The disk control,** done 2026-12-12, above the image buttons: what
+      `/home` is now (the app's store, or a folder's name), **choose
+      folder**, **app's store** and, in the browser, **reconnect <name>**.
+      The image list refills when the disk changes. The slot is `wdos.disk`
+      for a caller outside the console.
+- [x] **Ctrl+O retired,** 2026-12-12, and with it the browser's `/mnt/<name>`
+      mounts: host+O and the disk slot cover the same need, and Ctrl+O is the
+      programs' again. `src/os/picker.js` and `tools/paces-picked.mjs` are
+      gone; the manual (chapters 1 to 4 and 7) and docs/fs.md describe the
+      slot.
 - [ ] **Deferred:** a second slot, as Mini Micro's `/usr2`, and a disk in a file,
       as its `.minidisk` (a zip that mounts like a folder).
 - [ ] File associations and command-line arguments: `wdos script.lisp` loads the
@@ -201,7 +220,7 @@ plan to copy `/home` into the app's data directory.
       instead of the browser.
 - [ ] An update notice: when `sw.js` installs a new version, say so at the
       console instead of switching silently on the next load.
-- [ ] **To try:** the folder picker as a Lisp call. Ctrl+O exists because a Lisp
+- [ ] **To try:** the folder picker as a Lisp call. Host+O exists because a Lisp
       call could not wait, and with the worker it can. Open: whether the Enter
       that ran the line still counts as the user activation
       `showDirectoryPicker` needs by the time the call reaches the page.

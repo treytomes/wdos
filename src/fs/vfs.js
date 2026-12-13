@@ -121,6 +121,39 @@ export class Vfs {
     return this;
   }
 
+  /**
+   * Put another provider at a mount point that has one, as a disk is swapped
+   * in its slot: nothing is copied, and the old provider's files stay where
+   * they are. A handle opened before the swap keeps the mount it was opened
+   * on, so a file already open on the old disk reads, writes and closes there;
+   * everything opened after it finds the new one.
+   *
+   * @param {string} path the mount point; it must be mounted already
+   * @param {Provider} provider the filesystem to put there
+   * @returns {Provider} the provider it replaced
+   * @throws {RangeError} when nothing is mounted at the path
+   * @throws {TypeError} when the provider is missing a call
+   */
+  remount(path, provider) {
+    const normalized = normalize(path);
+    const at = this._mounts.findIndex((entry) => entry.path === normalized);
+    if (at < 0) throw new RangeError(`${normalized} is not mounted`);
+    if (!provider || typeof provider !== 'object') {
+      throw new TypeError(`a provider for ${normalized} is required`);
+    }
+    const methods = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (provider));
+    for (const name of REQUIRED) {
+      if (typeof methods[name] !== 'function') {
+        throw new TypeError(`a provider for ${normalized} needs ${name}()`);
+      }
+    }
+    const previous = /** @type {Mount} */ (this._mounts[at]);
+    // A new entry, not the old one changed: a handle holds the entry it was
+    // opened through, and that is what keeps it on the old disk.
+    this._mounts[at] = { path: normalized, provider };
+    return previous.provider;
+  }
+
   /** @returns {string[]} the mount points, in insertion order */
   get mounts() {
     return this._mounts.map((entry) => entry.path);

@@ -10,12 +10,13 @@ Loading a file *is* running it.
 wdos doesn't have a built-in text editor yet. There are three ways to put a
 source file on the machine:
 
-1. **Mount a folder from your computer (recommended).** Press **Ctrl+O**,
-   choose your project folder, and it appears at `/mnt/<its name>`
+1. **Point `/home` at a folder on your computer (recommended).** Press
+   **Right Ctrl+O** or click **choose folder**, choose your project folder,
+   and `/home` shows it
    ([Chapter 3](03-files-and-directories.md#mounting-a-folder-from-your-computer)).
    Edit files in your usual editor and load them from wdos. A change you save
    in your editor is visible the next time you load the file. This needs
-   Chrome or Edge.
+   Chrome, Edge or the desktop app.
 2. **The desktop app's `/mnt/host`**, which works the same way for the folder
    the app was started in.
 3. **Write the file from the prompt.** This is fine for a few lines:

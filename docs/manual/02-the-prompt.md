@@ -116,7 +116,11 @@ mind about.
 | **←**, **→**, **Home**, **End** | Move within the line |
 | **↑**, **↓** | Go back and forward through the last 64 lines you typed |
 | **Ctrl+C** | Interrupt the form that is running ([Chapter 6](06-errors-and-the-break-loop.md#interrupting-with-ctrlc)) |
-| **Ctrl+O** | Choose a folder on your computer and mount it at `/mnt/<its name>` ([Chapter 3](03-files-and-directories.md#mounting-a-folder-from-your-computer)) |
+| **Right Ctrl+O** | Choose a folder on your computer for `/home` ([Chapter 3](03-files-and-directories.md#mounting-a-folder-from-your-computer)) |
+
+**Right Ctrl** is the *host key*. While you hold it, the key you press goes to
+the page, not to the program that is running, so every other Ctrl key stays
+free for programs. **Right Ctrl+C** interrupts, as **Ctrl+C** does.
 
 You can't paste into the console yet. To bring in a long piece of code, put it
 in a file and `load` it ([Chapter 4](04-source-files.md)).

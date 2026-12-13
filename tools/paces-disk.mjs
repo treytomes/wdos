@@ -1,0 +1,443 @@
+/**
+ * The disk slot and the host key (TODO-TAURI.md, section 3).
+ *
+ * `/home` is a slot, as Mini Micro's `/usr` is: it shows the app's store or a
+ * folder, and swapping one for the other is a remount, never a copy. The host
+ * key, Right Ctrl, makes the chord held with it the page's, so host+O can
+ * choose the folder without taking a key from a program. Both are checked
+ * here headlessly, against a fake event target and trees in memory.
+ */
+
+import assert from 'node:assert/strict';
+
+import { MemoryProvider } from '../src/fs/providers/memory.js';
+import { OPEN, STATUS } from '../src/fs/status.js';
+import { Vfs } from '../src/fs/vfs.js';
+import { HOST_KEY, listenForHostKey } from '../src/os/host-key.js';
+import { browserFolders, createHomeDisk, desktopFolders } from '../src/os/disk.js';
+
+/** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} one entry per check */
+const results = [];
+
+/**
+ * Run one check and record its outcome instead of throwing.
+ *
+ * @param {string} name what the check proves
+ * @param {() => void | Promise<void>} fn the check; it throws on failure
+ * @returns {Promise<void>} resolves once the outcome is recorded
+ */
+async function check(name, fn) {
+  try {
+    await fn();
+    results.push({ name, status: 'ok' });
+  } catch (error) {
+    results.push({ name, status: 'fail', error: error instanceof Error ? error : new Error(String(error)) });
+  }
+}
+
+/** @param {string} text @returns {Uint8Array} its UTF-8 bytes */
+const bytes = (text) => new TextEncoder().encode(text);
+
+/* ---------------------------------------------------------------- host key */
+
+/**
+ * A window in miniature: listeners by type, and a way to send it an event
+ * the way the browser would, capture listeners first.
+ */
+function fakeWindow() {
+  /** @type {Map<string, ((event: any) => void)[]>} */
+  const listeners = new Map();
+  return {
+    addEventListener(/** @type {string} */ type, /** @type {(event: any) => void} */ listener) {
+      listeners.set(type, [...(listeners.get(type) ?? []), listener]);
+    },
+    removeEventListener(/** @type {string} */ type, /** @type {(event: any) => void} */ listener) {
+      listeners.set(type, (listeners.get(type) ?? []).filter((l) => l !== listener));
+    },
+    /**
+     * Send an event; a later listener (the console's) runs only when no
+     * earlier one stopped it.
+     *
+     * @param {string} type the event's type
+     * @param {Record<string, unknown>} [fields] its fields
+     * @returns {{ stopped: boolean, prevented: boolean }} what the listeners did
+     */
+    send(type, fields = {}) {
+      const event = {
+        ...fields,
+        stopped: false,
+        prevented: false,
+        stopImmediatePropagation() {
+          this.stopped = true;
+        },
+        preventDefault() {
+          this.prevented = true;
+        },
+      };
+      for (const listener of listeners.get(type) ?? []) {
+        if (event.stopped) break;
+        listener(event);
+      }
+      return { stopped: event.stopped, prevented: event.prevented };
+    },
+    count(/** @type {string} */ type) {
+      return (listeners.get(type) ?? []).length;
+    },
+  };
+}
+
+await check('a chord held with Right Ctrl is the page\'s, and runs its action', () => {
+  const window = fakeWindow();
+  const ran = /** @type {string[]} */ ([]);
+  listenForHostKey({ target: window, actions: { o: () => ran.push('o') } });
+  window.send('keydown', { code: HOST_KEY, key: 'Control', ctrlKey: true });
+  const chord = window.send('keydown', { code: 'KeyO', key: 'o', ctrlKey: true });
+  assert.deepEqual(ran, ['o']);
+  assert.equal(chord.stopped, true, 'the console never sees it');
+  assert.equal(chord.prevented, true, "and the browser's own Ctrl+O does not run");
+});
+
+await check('a chord with no action is still the page\'s: no program sees it', () => {
+  const window = fakeWindow();
+  listenForHostKey({ target: window, actions: {} });
+  window.send('keydown', { code: HOST_KEY });
+  assert.equal(window.send('keydown', { code: 'KeyX', key: 'x', ctrlKey: true }).stopped, true);
+});
+
+await check('Left Ctrl is not the host key: its chords stay the programs\'', () => {
+  const window = fakeWindow();
+  const ran = /** @type {string[]} */ ([]);
+  listenForHostKey({ target: window, actions: { o: () => ran.push('o') } });
+  window.send('keydown', { code: 'ControlLeft', key: 'Control', ctrlKey: true });
+  const chord = window.send('keydown', { code: 'KeyO', key: 'o', ctrlKey: true });
+  assert.deepEqual(ran, []);
+  assert.equal(chord.stopped, false);
+});
+
+await check('letting Right Ctrl go, or leaving the window, ends the chord', () => {
+  const window = fakeWindow();
+  const ran = /** @type {string[]} */ ([]);
+  const key = listenForHostKey({ target: window, actions: { o: () => ran.push('o') } });
+  window.send('keydown', { code: HOST_KEY });
+  assert.equal(key.held, true);
+  window.send('keyup', { code: HOST_KEY });
+  assert.equal(key.held, false);
+  assert.equal(window.send('keydown', { code: 'KeyO', key: 'o' }).stopped, false, 'a plain o types');
+  window.send('keydown', { code: HOST_KEY });
+  window.send('blur');
+  assert.equal(key.held, false, 'a release in another window sends no keyup here');
+  assert.deepEqual(ran, []);
+});
+
+await check('a held chord runs once, not once per repeat', () => {
+  const window = fakeWindow();
+  const ran = /** @type {string[]} */ ([]);
+  listenForHostKey({ target: window, actions: { o: () => ran.push('o') } });
+  window.send('keydown', { code: HOST_KEY });
+  window.send('keydown', { code: 'KeyO', key: 'o' });
+  const repeat = window.send('keydown', { code: 'KeyO', key: 'O', repeat: true });
+  assert.deepEqual(ran, ['o'], 'case does not matter, and a repeat does not run it again');
+  assert.equal(repeat.stopped, true, 'though the repeat is the page\'s too');
+});
+
+await check('dispose takes every listener away', () => {
+  const window = fakeWindow();
+  const key = listenForHostKey({ target: window, actions: {} });
+  key.dispose();
+  assert.equal(window.count('keydown') + window.count('keyup') + window.count('blur'), 0);
+});
+
+/* ----------------------------------------------------------------- remount */
+
+/**
+ * A tree with `/` and a `/home` holding one file of its own.
+ *
+ * @param {string} said what `/home/note.txt` says
+ * @returns {{ vfs: Vfs, home: MemoryProvider }} the tree and its `/home`
+ */
+function treeWithHome(said) {
+  const home = new MemoryProvider();
+  const vfs = new Vfs().mount('/', new MemoryProvider()).mount('/home', home);
+  const fd = /** @type {number} */ (vfs.open('/home/note.txt', OPEN.write | OPEN.create));
+  vfs.write(fd, bytes(said));
+  vfs.close(fd);
+  return { vfs, home };
+}
+
+/** @param {Vfs} vfs @param {string} path @returns {string | number} the file's text, or the status */
+function readAll(vfs, path) {
+  const fd = vfs.open(path, OPEN.read);
+  if (typeof fd !== 'number' || fd < 0) return /** @type {number} */ (fd);
+  const buffer = new Uint8Array(256);
+  const count = /** @type {number} */ (vfs.read(fd, buffer));
+  vfs.close(fd);
+  return new TextDecoder().decode(buffer.subarray(0, count));
+}
+
+await check('a remount swaps the disk at /home, copying nothing', () => {
+  const { vfs, home } = treeWithHome('on the store');
+  const folder = new MemoryProvider();
+  assert.equal(vfs.remount('/home', folder), home, 'it hands back the disk it replaced');
+  assert.equal(readAll(vfs, '/home/note.txt'), STATUS.notFound, 'the new disk is not a copy of the old');
+  assert.equal(vfs.remount('/home', home), folder);
+  assert.equal(readAll(vfs, '/home/note.txt'), 'on the store', 'and swapping back shows the old files again');
+});
+
+await check('a file open on the old disk keeps working until it is closed', () => {
+  const { vfs, home } = treeWithHome('kept');
+  const fd = /** @type {number} */ (vfs.open('/home/note.txt', OPEN.read | OPEN.write));
+  vfs.remount('/home', new MemoryProvider());
+  const buffer = new Uint8Array(16);
+  assert.equal(vfs.read(fd, buffer), 4);
+  assert.equal(new TextDecoder().decode(buffer.subarray(0, 4)), 'kept');
+  assert.equal(vfs.close(fd), STATUS.ok);
+  assert.equal(home.openHandles ?? 0, 0, 'and the close reached the old disk');
+});
+
+await check('remount refuses a path with nothing mounted, and a provider that is not one', () => {
+  const { vfs } = treeWithHome('x');
+  assert.throws(() => vfs.remount('/mnt/host', new MemoryProvider()), RangeError);
+  assert.throws(() => vfs.remount('/home', /** @type {any} */ ({ open() {} })), TypeError);
+  assert.equal(readAll(vfs, '/home/note.txt'), 'x', 'and a refused remount leaves the disk in place');
+});
+
+/* -------------------------------------------------------------- the slot */
+
+/**
+ * A backend over trees in memory, recording what the slot asked of it.
+ *
+ * @param {object} [options] what it answers
+ * @param {import('../src/os/disk.js').Chosen} [options.chosen] what `choose` and `reconnect` answer
+ * @param {Awaited<ReturnType<import('../src/os/disk.js').FolderBackend['recall']>>} [options.recalled] what `recall` answers
+ * @returns {import('../src/os/disk.js').FolderBackend & { asked: string[] }} the backend
+ */
+function fakeBackend({ chosen = { refused: 'cancelled' }, recalled = null } = {}) {
+  const asked = /** @type {string[]} */ ([]);
+  return {
+    asked,
+    canChoose: true,
+    choose: async () => (asked.push('choose'), chosen),
+    recall: async () => (asked.push('recall'), recalled),
+    reconnect: async () => (asked.push('reconnect'), chosen),
+    forget: async () => {
+      asked.push('forget');
+    },
+  };
+}
+
+/**
+ * A folder in memory holding one file.
+ *
+ * @param {string} said what its `note.txt` says
+ * @returns {MemoryProvider} the folder
+ */
+function folderSaying(said) {
+  const folder = new MemoryProvider();
+  const fd = /** @type {number} */ (folder.open('/note.txt', OPEN.write | OPEN.create));
+  folder.write(fd, bytes(said));
+  folder.close(fd);
+  return folder;
+}
+
+/**
+ * A tree, a backend and a slot, with what the slot said and noted.
+ *
+ * @param {Parameters<typeof fakeBackend>[0]} [answers] what the backend answers
+ */
+function slotOver(answers) {
+  const { vfs } = treeWithHome('on the store');
+  const backend = fakeBackend(answers);
+  const said = /** @type {string[]} */ ([]);
+  const noted = /** @type {string[]} */ ([]);
+  const seen = /** @type {string[]} */ ([]);
+  const disk = createHomeDisk({
+    vfs,
+    storeLine: 'home: this origin, persisted\n',
+    backend,
+    say: (line) => {
+      said.push(line);
+    },
+    note: (line) => noted.push(line),
+  });
+  disk.onChange((state) => seen.push(state.kind));
+  return { vfs, backend, disk, said, noted, seen };
+}
+
+await check('/home starts as the store, and a chosen folder takes its place', async () => {
+  const { vfs, disk, said, noted, seen } = slotOver({ chosen: { provider: folderSaying('in the folder'), name: 'work' } });
+  assert.deepEqual(disk.state, { kind: 'store' });
+  await disk.start();
+  assert.deepEqual(disk.state, { kind: 'store' }, 'nothing remembered, so still the store');
+  assert.deepEqual(await disk.choose(), { kind: 'folder', name: 'work' });
+  assert.equal(readAll(vfs, '/home/note.txt'), 'in the folder');
+  assert.deepEqual(said, ['home: the folder work']);
+  assert.deepEqual(noted, ['home: the folder work\n'], '/etc/store.txt says so too');
+  assert.deepEqual(seen, ['store', 'folder'], 'and the control hears of it');
+});
+
+await check('going back to the store shows its files again, and forgets the folder', async () => {
+  const { vfs, backend, disk, said, noted } = slotOver({ chosen: { provider: folderSaying('folder'), name: 'work' } });
+  await disk.choose();
+  assert.deepEqual(await disk.useStore(), { kind: 'store' });
+  assert.equal(readAll(vfs, '/home/note.txt'), 'on the store', 'the store was never copied or changed');
+  assert.ok(backend.asked.includes('forget'));
+  assert.equal(said.at(-1), "home: the app's store");
+  assert.equal(noted.at(-1), 'home: this origin, persisted\n', "and the note is the store's own line again");
+});
+
+await check('a folder that was not chosen leaves /home as it was, and says why', async () => {
+  for (const [refused, words] of /** @type {const} */ ([
+    ['cancelled', 'home: unchanged, no folder was chosen'],
+    ['denied', 'home: unchanged, the folder may not be written'],
+    ['unsupported', 'home: unchanged, folders cannot be chosen here'],
+  ])) {
+    const { vfs, disk, said } = slotOver({ chosen: { refused } });
+    assert.deepEqual(await disk.choose(), { kind: 'store' });
+    assert.equal(readAll(vfs, '/home/note.txt'), 'on the store');
+    assert.deepEqual(said, [words]);
+  }
+});
+
+await check('a folder remembered from last time is mounted at start, without a word', async () => {
+  const { vfs, disk, said, noted } = slotOver({ recalled: { provider: folderSaying('again'), name: 'work' } });
+  assert.deepEqual(await disk.start(), { kind: 'folder', name: 'work' });
+  assert.equal(readAll(vfs, '/home/note.txt'), 'again');
+  assert.deepEqual(said, [], 'the boot banner prints /etc/store.txt instead');
+  assert.deepEqual(noted, ['home: the folder work\n']);
+});
+
+await check('a remembered folder without permission waits on the store for a click', async () => {
+  const { vfs, disk, noted } = slotOver({
+    recalled: { waiting: 'work' },
+    chosen: { provider: folderSaying('reconnected'), name: 'work' },
+  });
+  assert.deepEqual(await disk.start(), { kind: 'reconnect', name: 'work' });
+  assert.equal(readAll(vfs, '/home/note.txt'), 'on the store', 'until then /home is the store');
+  assert.deepEqual(
+    noted,
+    ['home: this origin, persisted\nhome: work waits for a click to reconnect\n'],
+    "/etc/store.txt is the store's line, and says the folder waits, for the boot banner to print",
+  );
+  assert.deepEqual(await disk.reconnect(), { kind: 'folder', name: 'work' });
+  assert.equal(readAll(vfs, '/home/note.txt'), 'reconnected');
+});
+
+/* -------------------------------------------------------- browser folders */
+
+/**
+ * A directory handle as the picker answers one, with a permission state.
+ *
+ * @param {string} name its name
+ * @param {'granted' | 'prompt' | 'denied'} state what `queryPermission` answers
+ * @param {'granted' | 'denied'} [asked='granted'] what `requestPermission` answers
+ */
+function handleNamed(name, state, asked = 'granted') {
+  const calls = /** @type {string[]} */ ([]);
+  return {
+    calls,
+    name,
+    queryPermission: async () => (calls.push('query'), state),
+    requestPermission: async () => (calls.push('request'), asked),
+    getDirectoryHandle: async () => {
+      throw new Error('not here');
+    },
+    getFileHandle: async () => {
+      throw new Error('not here');
+    },
+    removeEntry: async () => {},
+    values: async function* () {},
+  };
+}
+
+/** A key store over a map, as IndexedDB is in the page. */
+function mapKeys() {
+  const map = new Map();
+  return {
+    map,
+    get: async (/** @type {string} */ key) => map.get(key),
+    put: async (/** @type {string} */ key, /** @type {unknown} */ value) => {
+      map.set(key, value);
+    },
+    delete: async (/** @type {string} */ key) => {
+      map.delete(key);
+    },
+  };
+}
+
+await check('the browser remembers a chosen folder, and forgets it on request', async () => {
+  const keep = mapKeys();
+  const handle = handleNamed('work', 'granted');
+  const folders = browserFolders({ pick: async () => handle, keep });
+  const chosen = await folders.choose();
+  assert.ok('provider' in chosen && chosen.name === 'work');
+  assert.equal(keep.map.get('home'), handle);
+  await folders.forget();
+  assert.equal(keep.map.has('home'), false);
+});
+
+await check("at boot, a remembered folder whose permission lapsed waits; a click asks for it", async () => {
+  const keep = mapKeys();
+  const handle = handleNamed('work', 'prompt', 'granted');
+  keep.map.set('home', handle);
+  const folders = browserFolders({ pick: null, keep });
+  assert.deepEqual(await folders.recall(), { waiting: 'work' });
+  assert.deepEqual(handle.calls, ['query'], 'boot never shows a dialog: there is no click to show it in');
+  const again = await folders.reconnect();
+  assert.ok('provider' in again);
+  assert.deepEqual(handle.calls, ['query', 'query', 'request']);
+});
+
+await check('the browser answers a refusal for each way a pick can fail', async () => {
+  const keep = mapKeys();
+  /** @param {string} name */
+  const thrown = (name) => async () => {
+    throw Object.assign(new Error(name), { name });
+  };
+  assert.deepEqual(await browserFolders({ pick: thrown('AbortError'), keep }).choose(), { refused: 'cancelled' });
+  assert.deepEqual(await browserFolders({ pick: thrown('NotAllowedError'), keep }).choose(), { refused: 'denied' });
+  assert.deepEqual(
+    await browserFolders({ pick: async () => handleNamed('ro', 'prompt', 'denied'), keep }).choose(),
+    { refused: 'denied' },
+    'a folder whose write permission is refused',
+  );
+  const none = browserFolders({ pick: null, keep });
+  assert.equal(none.canChoose, false, 'Firefox and Safari have no picker');
+  assert.deepEqual(await none.choose(), { refused: 'unsupported' });
+  assert.equal(keep.map.size, 0, 'and nothing refused is remembered');
+});
+
+/* -------------------------------------------------------- desktop folders */
+
+await check('the desktop mounts the folder Rust chose, and a closed dialog is a cancel', async () => {
+  const released = /** @type {boolean[]} */ ([]);
+  const bridge = /** @type {any} */ ({});
+  const folders = desktopFolders({
+    choose: async () => ({ name: 'Projects' }),
+    current: async () => null,
+    release: async () => {
+      released.push(true);
+    },
+    bridge,
+  });
+  const chosen = await folders.choose();
+  assert.ok('provider' in chosen && chosen.name === 'Projects');
+  assert.equal(await folders.recall(), null);
+  await folders.forget();
+  assert.deepEqual(released, [true]);
+  const closed = desktopFolders({ choose: async () => null, current: async () => ({ name: 'Old' }), release: async () => {}, bridge });
+  assert.deepEqual(await closed.choose(), { refused: 'cancelled' });
+  const recalled = await closed.recall();
+  assert.ok(recalled !== null && 'provider' in recalled && recalled.name === 'Old', 'Rust remembers between runs');
+});
+
+/* ------------------------------------------------------------------ report */
+
+const failed = results.filter((result) => result.status === 'fail');
+
+console.log('\ndisk paces');
+for (const result of results) {
+  console.log(`  ${result.status === 'ok' ? 'ok  ' : 'FAIL'} disk / ${result.name}`);
+  if (result.error) console.log(`       ${result.error.message.split('\n').join('\n       ')}`);
+}
+console.log(`\n${results.length - failed.length} disk checks passed, ${failed.length} failed`);
+if (failed.length > 0) process.exitCode = 1;

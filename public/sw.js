@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'a3d7d5a520b1';
+const VERSION = '9fad3c89a049';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -90,14 +90,15 @@ const PRECACHE = [
   './src/fs/vfs.js',
   './src/os/abi.js',
   './src/os/console.js',
+  './src/os/disk.js',
   './src/os/image-files.js',
   './src/os/home.js',
+  './src/os/host-key.js',
   './src/os/host.js',
   './src/os/index.js',
   './src/os/kernel.js',
   './src/os/memory.js',
   './src/os/native.js',
-  './src/os/picker.js',
   './src/os/requests.js',
   './src/os/store.js',
   './src/wasm/identity.js',
