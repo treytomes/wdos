@@ -190,9 +190,13 @@ REPL on 2026-12-11, while E11 was in progress.
       the copies in `/tmp`. Every other example answers what the page shows,
       including `/dev/db` (typed with a records store behind it) and chapter 4's
       `load` and `compile-file` (typed with its files in place).
-- [ ] **The glossary is current.** `node tools/manual-glossary.mjs --check`
-      passes. To decide: whether that check joins `npm run paces`, so CI catches
-      a stale glossary.
+- [x] **The glossary is current.** `node tools/manual-glossary.mjs --check`
+      passes, and the check now joins `npm run paces`, so CI fails when the
+      glossary is stale: `tools/paces-pwa.mjs` renders chapter 8 from
+      `lib/documentation.lisp` and compares it with the page. It was worth
+      wiring in because the cache version hashes the page, not the data it came
+      from, so an unregenerated glossary shipped with a fresh version and no
+      check noticed.
 
 ---
 

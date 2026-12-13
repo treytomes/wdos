@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 
 import { COG_LIBRARY } from '../src/cog/kernel.js';
 import { iconFiles } from './make-icons.mjs';
+import { parseDocumentation, renderGlossary } from './manual-glossary.mjs';
 import { writeManual } from './manual-site.mjs';
 import { committedVersion, precacheEntries, shellFile, shellVersion } from './shell-version.mjs';
 
@@ -279,6 +280,22 @@ await check('manual / every page is precached, and each chapter links to its nei
   } finally {
     await rm(target, { recursive: true, force: true });
   }
+});
+
+// Chapter 8 is generated from lib/documentation.lisp, so the glossary is the
+// one page a hand edit cannot keep right: change the data and it must be run.
+// The cache version covers the page, not the data it came from, so without this
+// check a stale glossary ships with a fresh version and CI says nothing.
+await check('manual / the glossary is what lib/documentation.lisp says', async () => {
+  const sections = parseDocumentation(await read('lib/documentation.lisp'));
+  const expected = renderGlossary(sections);
+  const page = (await read('docs/manual/08-glossary.md')).replace(/\r\n/gu, '\n');
+
+  assert.equal(
+    page,
+    expected,
+    'docs/manual/08-glossary.md is out of date: run node tools/manual-glossary.mjs',
+  );
 });
 
 /**
