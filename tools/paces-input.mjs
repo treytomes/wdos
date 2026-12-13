@@ -302,7 +302,7 @@ await check('Backspace, Delete, arrows, Home and End edit the line', async () =>
   assert.equal(text.column, 3);
 
   const prevented = keyboard.prevented;
-  keyboard.key('Tab');
+  keyboard.key('F5');
   assert.equal(keyboard.prevented, prevented, 'keys the editor does not use are left alone');
   keyboard.key('z', { ctrlKey: true });
   assert.equal(text.cell(4, 0), ' ', 'Ctrl chords are not typed into the line');
@@ -312,6 +312,46 @@ await check('Backspace, Delete, arrows, Home and End edit the line', async () =>
   assert.equal(text.cell(0, 0), 'a');
   assert.equal(text.cell(3, 0), 'X');
   assert.equal(text.row, 1);
+});
+
+// Tab once moved the focus to the page's buttons instead of reaching the line.
+await check('Tab inserts a tab and keeps the focus in the console', async () => {
+  const keyboard = makeKeyboard();
+  const text = makeText(keyboard);
+  text.row = 0;
+  text.column = 0;
+
+  const pending = text.input({ prompt: '> ' });
+  keyboard.key('a');
+  const prevented = keyboard.prevented;
+  keyboard.key('Tab');
+  assert.equal(keyboard.prevented, prevented + 1, 'the browser does not move the focus to the next control');
+  assert.equal(text.cell(3, 0), ' ', 'a tab is a blank cell on the grid');
+  assert.equal(text.column, 4, 'and the cursor moves past it');
+
+  keyboard.key('b');
+  keyboard.key('Tab');
+  assert.equal(text.cell(4, 0), 'b', 'typing carries on after the tab');
+
+  keyboard.key('Home');
+  keyboard.key('Tab');
+  keyboard.key('Enter');
+  assert.equal(await pending, '\ta\tb\t', 'the tab is part of the line the console reads');
+});
+
+await check('a long line takes no more tabs, and Enter still submits it', async () => {
+  const keyboard = makeKeyboard();
+  const text = new TextDisplay({ atlas: ATLAS, window: asWindow(keyboard) });
+  text.layout(pageOf(80, 36));
+  assert.equal(text.cols, 10);
+  assert.equal(text.rows, 3);
+
+  const pending = text.input();
+  for (let index = 0; index < 30; index += 1) keyboard.key('Tab');
+  assert.equal(text.typing?.length, 30, 'every tab fits on a three row screen');
+
+  keyboard.key('Enter');
+  assert.equal(await pending, '\t'.repeat(30), 'the line keeps every tab');
 });
 
 /* ------------------------------------------------------------- edges / limit */

@@ -114,6 +114,7 @@ mind about.
 | **Escape** | Throw away the line you are typing and show the prompt again. The line is not added to the history |
 | **Backspace**, **Delete** | Delete the character before or under the cursor |
 | **←**, **→**, **Home**, **End** | Move within the line |
+| **Tab** | Insert a tab in the line. The console keeps the focus, so Tab never moves to the buttons on the page |
 | **↑**, **↓** | Go back and forward through the last 64 lines you typed |
 | **Ctrl+C** | Interrupt the form that is running ([Chapter 6](06-errors-and-the-break-loop.md#interrupting-with-ctrlc)) |
 | **Right Ctrl+O** | Choose a folder on your computer for `/home` ([Chapter 3](03-files-and-directories.md#mounting-a-folder-from-your-computer)) |

@@ -23,6 +23,8 @@ const ROW_COUNT = 25;
 
 /** CP437 codes the printer and the line editor treat specially. */
 const SPACE = 0x20;
+/** The tab the line editor inserts. It takes one cell and is drawn blank. */
+const TAB = '\t';
 const QUESTION_MARK = 0x3f;
 const NEWLINE = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
@@ -446,10 +448,11 @@ export class TextDisplay extends Display {
   /**
    * Read one line at the cursor, echoing it into the grid.
    *
-   * Printable keys insert at the cursor; Backspace, Delete, Left, Right, Home
-   * and End edit and move it. Up and Down walk the lines this display already
-   * accepted — newest first, keeping the half-typed line as a draft and putting
-   * it back when the walk returns past the newest. Enter resolves with the line, Escape resolves
+   * Printable keys insert at the cursor, and Tab inserts a tab; Backspace,
+   * Delete, Left, Right, Home and End edit and move it. Up and Down walk the
+   * lines this display already accepted — newest first, keeping the half-typed
+   * line as a draft and putting it back when the walk returns past the newest.
+   * Enter resolves with the line, Escape resolves
    * with null; both leave the typed line on screen and move to the next row,
    * scrolling at the bottom. The line wraps at the right edge; when it needs a
    * row below the last, the page scrolls up under it, as a terminal's does, so
@@ -966,7 +969,7 @@ export class TextDisplay extends Display {
       if (!cell) break;
       const at = cell.row * this._backingCols + cell.column;
       const char = chars[index];
-      this._cells[at] = char === undefined ? SPACE : glyphCode(char);
+      this._cells[at] = char === undefined || char === TAB ? SPACE : glyphCode(char);
       this._fg[at] = foreground;
       this._bg[at] = background;
     }
@@ -1027,9 +1030,10 @@ export class TextDisplay extends Display {
 
   /**
    * Handle one keydown while the line editor is open: Enter and Escape finish
-   * it, the editing keys move and change the text, and a printable character
-   * inserts at the cursor until the line is full. Keys the editor does not use
-   * are left alone, so the page still sees them.
+   * it, the editing keys move and change the text, and a printable character or
+   * Tab inserts at the cursor until the line is full. Tab is the editor's so the
+   * browser does not move the focus to the page's buttons instead. Keys the
+   * editor does not use are left alone, so the page still sees them.
    *
    * @param {InputState} state the open line editor
    * @param {KeyboardEvent} event the keydown event
@@ -1053,6 +1057,15 @@ export class TextDisplay extends Display {
         event.preventDefault?.();
         this._finishInput(state, null);
         return;
+      case 'Tab':
+        // The console keeps the focus: the tab goes into the line, not to the
+        // next control on the page.
+        if (state.text.length < state.limit) {
+          state.text.splice(state.cursor, 0, TAB);
+          state.cursor += 1;
+          changed = true;
+        }
+        break;
       case 'Backspace':
         if (state.cursor > 0) {
           state.text.splice(state.cursor - 1, 1);
@@ -1134,7 +1147,7 @@ export class TextDisplay extends Display {
     if (state.history === -1) state.draft = state.text.join('').slice(0, state.limit);
 
     const line = next === -1 ? state.draft : (this._history[size - 1 - next] ?? '');
-    const chars = [...line].filter(isInputChar).slice(0, state.limit);
+    const chars = [...line].filter((char) => char === TAB || isInputChar(char)).slice(0, state.limit);
     state.text = chars;
     state.cursor = chars.length;
     state.history = next;
