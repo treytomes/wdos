@@ -333,6 +333,23 @@ plan to copy `/home` into the app's data directory.
       `/dev/sql`. The starting proposal is the same shape as `/dev/net`, so
       the devices read alike: `clone` makes a folder, `ctl` takes the
       database and the query, and a `data` file reads the rows.
+      **And before it: whether the language gets record types.** `net`'s
+      response is a tagged vector, `#(net-response status headers body)`,
+      read through accessors, because cog-lisp has no records (DONE.md, "E1":
+      its surface is smaller than R7RS on purpose). It works, but it prints as
+      a vector, `vector?` says `#t` of it, and anything that walks data by
+      type walks into it. A library of rows would be the second structured
+      result, and if each library invents its own tagged vector they stop
+      reading alike. So settle it first:
+      - **Records:** `define-record-type` in both evaluators: a form in the
+        compiler and in the reference, a printed form such as
+        `#<net-response>`, a type of its own, and entries in
+        `lib/documentation.lisp` and its pace. It grows the dialect past
+        cog-lisp's. `net`'s response then moves onto it; its accessors keep
+        their names, so no program notices.
+      - **No records:** write down the tagged-vector convention `net` uses
+        (a symbol tag first, `<name>?` and accessors that check it) in
+        lib/README.md, and the database library follows it.
 
 ## 5. Host processes
 
