@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'f25cdc919cec';
+const VERSION = 'bf88f785d90b';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -73,6 +73,7 @@ const PRECACHE = [
   './docs/examples/net.lisp',
   './docs/examples/numbers.lisp',
   './docs/examples/pretty.lisp',
+  './docs/examples/regex.lisp',
   './docs/examples/records.lisp',
   './docs/examples/records-db.lisp',
   './docs/examples/shapes.lisp',
@@ -144,6 +145,7 @@ const PRECACHE = [
   './docs/manual/08-glossary.html',
   './docs/manual/09-records.html',
   './docs/manual/10-hash-tables.html',
+  './docs/manual/11-regular-expressions.html',
 ];
 
 self.addEventListener('install', (event) => {

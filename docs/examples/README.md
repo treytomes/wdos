@@ -32,6 +32,7 @@ there are lost.
 | [macros.lisp](macros.lisp) | `define-syntax` with `syntax-rules`, and `macroexpand-1` | [Glossary](../manual/08-glossary.md) |
 | [format.lisp](format.lisp) | `format` and its directives | [Glossary](../manual/08-glossary.md) |
 | [json.lisp](json.lisp) | `json-read` and `json-write` | [Glossary](../manual/08-glossary.md) |
+| [regex.lisp](regex.lisp) | `(require 'regex)`: a search, its groups, replacing, splitting and a bad pattern | [Regular expressions](../manual/11-regular-expressions.md) |
 
 ## Files, libraries and the machine
 

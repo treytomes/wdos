@@ -40,6 +40,9 @@ there too.
    `define-record-type`, fields and modifiers, and a worked example.
 10. [Hash tables](10-hash-tables.md): keys and values, the procedures that work
    on a table, how keys are compared, and a worked example.
+11. [Regular expressions](11-regular-expressions.md): a pattern as text or as
+   data, the words of a pattern, a match and its groups, replacing and
+   splitting, and what a pattern cannot do.
 
 ## Conventions
 
@@ -65,7 +68,7 @@ node tools/manual-glossary.mjs           # rewrite docs/manual/08-glossary.md
 node tools/manual-glossary.mjs --check   # fail if it is out of date
 ```
 
-Chapters 1 to 7, 9 and 10 are written by hand. `npm run site` converts them to the HTML
+Chapters 1 to 7 and 9 to 11 are written by hand. `npm run site` converts them to the HTML
 pages in `dist/docs/manual/` with `tools/manual-site.mjs`, and the offline shell
 precaches those pages; a link to a chapter's `.md` file becomes a link to its
 page. Each chapter page also links to the chapter before it and the one after,
