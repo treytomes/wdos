@@ -382,8 +382,13 @@ export function createReplWorkerKernel(options) {
       return settle(host) ? 1 : 0;
     },
     interrupt(host) {
-      // At the prompt there is nothing running to interrupt.
-      if (worker === null || host.halted || waiting?.number === SYSCALL.read_line) return false;
+      if (worker === null || host.halted) return false;
+      // The prompt's own read is made with no arguments, and at its prompt
+      // there is nothing running to interrupt. A program's read says Ctrl+C may
+      // leave it, and then the line it was waiting for goes: the editor closes
+      // where it stands, as Escape leaves a line.
+      const stoppingRead = waiting?.number === SYSCALL.read_line && (waiting.args?.[1] ?? 0) === 1;
+      if (waiting?.number === SYSCALL.read_line && !stoppingRead) return false;
       Atomics.store(control, 2, 1);
       // A read waiting on a file that answers late, such as a `/dev/net` body
       // whose server is still thinking, would hold the worker until it
@@ -396,6 +401,15 @@ export function createReplWorkerKernel(options) {
       // `continue` joins it rather than opening twice.
       if (waiting?.number === SYSCALL.read || waiting?.number === SYSCALL.open) {
         waiting = null;
+        Atomics.store(control, 1, STATUS.busy);
+        Atomics.store(control, 0, 1);
+        Atomics.notify(control, 0);
+      } else if (stoppingRead) {
+        // The waiting read is answered `busy`, which no line ever is: the
+        // runtime, seeing a failed read with the flag set, enters the break
+        // loop, and its `continue` reads the line again.
+        waiting = null;
+        host.cancelRead();
         Atomics.store(control, 1, STATUS.busy);
         Atomics.store(control, 0, 1);
         Atomics.notify(control, 0);

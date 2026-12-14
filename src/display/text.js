@@ -322,6 +322,18 @@ export class TextDisplay extends Display {
   }
 
   /**
+   * End the input in progress where it stands, as Escape does, keeping what was
+   * typed on screen: a read the console was waiting for is stopped by Ctrl+C.
+   *
+   * @returns {boolean} whether an input was in progress
+   */
+  cancelInput() {
+    if (this._input === null) return false;
+    this._finishInput(this._input, null);
+    return true;
+  }
+
+  /**
    * Cursor column, clamped to the visible grid.
    *
    * @returns {number} the current column

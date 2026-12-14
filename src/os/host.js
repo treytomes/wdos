@@ -47,6 +47,8 @@ const MAX_IN_FLIGHT = 32;
  * @property {number} [cols] columns in the grid, when the console reports them
  * @property {number} [rows] rows in the grid, when the console reports them
  * @property {(options?: { prompt?: string }) => Promise<string | null>} input read one line at the caret
+ * @property {() => boolean} [cancelInput] leave the line being typed where it
+ *   stands, as Escape does, so a read can be stopped
  */
 
 /**
@@ -338,6 +340,21 @@ export class Host {
       this._memory.writeU8(read.buffer + index, read.line.charCodeAt(index) & 0xff);
     }
     return count;
+  }
+
+  /**
+   * Leave the line the console is reading where it stands: Ctrl+C stopped the
+   * read that waited for it, so no line of it is handed over, and the next read
+   * opens a fresh editor.
+   *
+   * @returns {boolean} whether a read was in progress
+   */
+  cancelRead() {
+    if (this._read === null) return false;
+    this._read = null;
+    const console = /** @type {Terminal & Partial<LineConsole>} */ (this._terminal);
+    if (typeof console.cancelInput === 'function') console.cancelInput();
+    return true;
   }
 
   /**

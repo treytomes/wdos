@@ -591,7 +591,7 @@ group('cog kernel / compiled, in a worker');
  * @param {object} [options] how to build it
  * @param {import('../src/fs/vfs.js').Provider | null} [options.home] what answers under `/home`
  * @param {string | null} [options.init] a file to load at boot; none when not said
- * @returns {{ machine: Machine, text: TextDisplay, type: (line: string, wait?: boolean) => Promise<void>, settle: () => Promise<void>, rows: () => string[], close: () => void }} the prompt
+ * @returns {{ machine: Machine, text: TextDisplay, type: (line: string, wait?: boolean) => Promise<void>, press: (key: string) => void, settle: () => Promise<void>, rows: () => string[], close: () => void }} the prompt
  */
 function workerPrompt({ home = null, init = null } = {}) {
   const keyboard = makeKeyboard();
@@ -653,6 +653,14 @@ function workerPrompt({ home = null, init = null } = {}) {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
     },
+    /**
+     * Press one key at the console, without ending the line.
+     *
+     * @param {string} key a `KeyboardEvent.key` value, e.g. `'a'` or `'Backspace'`
+     */
+    press(key) {
+      keyboard.key(key);
+    },
     close() {
       for (const port of ports) port.terminate();
     },
@@ -679,6 +687,37 @@ await check('in a worker, the compiled REPL reads, runs and prints a session at 
       '1> 0',
       '> (list 1/2 (exact->inexact 1/3) "s")',
       '(1/2 0.3333333333333333 "s")',
+      '>',
+    ]);
+  } finally {
+    p.close();
+  }
+});
+
+// Ctrl+C leaves a read that waits the way it leaves a long-running form: the
+// break loop opens where the read stood, with the line half typed on screen and
+// the editor closed, and its continue reads the line again.
+await check('in a worker, Ctrl+C leaves a read that waits for a line, and continue reads it', async () => {
+  const p = workerPrompt();
+  try {
+    await p.settle();
+    await p.type('(display "Name? ") (read-line)', false);
+    assert.equal(await waitFor(p.machine, () => p.text.typing !== null), true, 'the editor opens while the form waits');
+    for (const key of 'ada') p.press(key);
+    assert.equal(p.machine.interrupt(), true, 'a waiting read can be stopped');
+    await p.settle();
+    assert.equal(p.text.typing, '', 'the half-typed line is left, and the break prompt reads a fresh one');
+    await p.type('continue');
+    assert.equal(await waitFor(p.machine, () => p.text.typing !== null), true, 'continue reads a line again');
+    await p.type('trey');
+    assert.deepEqual(p.rows().slice(-8), [
+      '> (display "Name? ") (read-line)',
+      'Name? ada',
+      'error: interrupted',
+      'restarts: [0] continue [1] abort',
+      '1> continue',
+      'trey',
+      '"trey"',
       '>',
     ]);
   } finally {

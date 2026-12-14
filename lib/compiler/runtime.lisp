@@ -5366,11 +5366,13 @@
   ;; One line typed at the console, added to the current input's text with its
   ;; line break; #f when the console gives no more lines. The read is the break
   ;; loop's (%read-console-line), so what the program printed shows before the
-  ;; editor opens, and a line emptied with Escape is an empty one.
-  (let ((line (%read-console-line)))
-    (if line
-        (begin (%append-text port (string-append line (string #\newline))) #t)
-        #f)))
+  ;; editor opens, and a line emptied with Escape is an empty one. Ctrl+C leaves
+  ;; the wait as it leaves a long form: the break loop opens where the read
+  ;; stood, and what its continue returns to reads the line again.
+  (let ((line (%read-console-line #t)))
+    (cond ((%eq? line 'interrupted) (%interrupt) (%console-refill port))
+          (line (begin (%append-text port (string-append line (string #\newline))) #t))
+          (else #f))))
 
 (define (%refill port)
   ;; Read the next piece of an input port after its text: a line for the
@@ -6101,7 +6103,7 @@
   ;; end of the console's lines returns to the top.
   (let loop ()
     (if (not (%repl-open?)) (begin (display level) (display "> ")))
-    (let ((line (%read-console-line)))
+    (let ((line (%read-console-line #f)))
       (if line
           (begin
             (set! %repl-buffer (string-append %repl-buffer line (string #\newline)))
@@ -6109,13 +6111,16 @@
             (loop))
           (%to-top)))))
 
-(define (%read-console-line)
+(define (%read-console-line let-stop)
   ;; A line typed at the console, a character per byte, as the repl export is
-  ;; handed one; "" for one emptied with Escape; #f when the console gives none.
+  ;; handed one; "" for one emptied with Escape; 'interrupted when Ctrl+C stopped
+  ;; the wait, which only a program's read says it may by passing let-stop; #f
+  ;; when the console gives none.
   (%flush)
-  (let ((count (%syscall 6 %line-at 4096 0 0)))
+  (let ((count (%syscall 6 %line-at 4096 (if let-stop 1 0) 0)))
     (cond ((%fx< 0 count) (%memory-string %line-at count))
           ((%eq? count -2) "")
+          ((if let-stop (%eq? (%syscall 24 0 0 0 0) 1) #f) 'interrupted)
           (else #f))))
 
 (define (%break-eval text offered)
@@ -6154,7 +6159,7 @@
   (if (memq (restart-name r) '(use-value store-value))
       (begin
         (display "value: ")
-        (let ((line (%read-console-line)))
+        (let ((line (%read-console-line #f)))
           (if line
               (guard (e (#t (%report-error e) #f))
                 (list (eval (read (open-input-string line)))))

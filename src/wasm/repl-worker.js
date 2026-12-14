@@ -202,10 +202,13 @@ function run(start) {
       case SYSCALL.math:
         return mathCall(/** @type {WebAssembly.Memory} */ (memory), a, b);
       case SYSCALL.read_line: {
-        // read_line(address, capacity): a line for the break loop.
+        // read_line(address, capacity, stop): a line for compiled code, for the
+        // break loop or for a program's read. `stop` says a program's read may
+        // be left by Ctrl+C, which the page needs to tell it from the prompt's
+        // own read: that one is made by the loop below, with no arguments.
         if (start.interactive === false) return READ_LINE.unavailable;
         if (b === 0) return 0;
-        const count = call(SYSCALL.read_line, []);
+        const count = call(SYSCALL.read_line, [b, c]);
         if (count <= 0) return count;
         const length = Math.min(count, b);
         bytes(a, length).set(data.subarray(0, length));
