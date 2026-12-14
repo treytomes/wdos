@@ -92,6 +92,9 @@ Name? ada
 `read-char` and `peek-char` take their characters from the same line, one at a
 time, and `(char-ready?)` is false at the prompt until a line is typed.
 
+Press **Ctrl+C** to stop waiting for a line: the break loop opens where the read
+stands, and `continue` reads a line again.
+
 Keys as they are pressed and released are not there yet. A program reads a
 whole line, so it cannot see one key at a time, or a key that is held down.
 
