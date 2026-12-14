@@ -31,7 +31,9 @@
 ;;;   (not p)                   a character that p does not match
 ;;;   digit alpha space word any bos eos bol eol wordb nwordb
 ;;;
-;;; A set item is (chr #\a), (range #\a #\z) or a named class.
+;;; A set item is (chr #\a), (range #\a #\z) or a named class, the POSIX ones
+;;; included: alnum, alpha, blank, cntrl, digit, graph, lower, print, punct,
+;;; space, upper and xdigit.
 ;;;
 ;;; The procedures whose names a program uses carry a documentation string;
 ;;; the helpers do not, and their comments say what they do.
@@ -345,7 +347,32 @@
   (let ((c (%p-peek st)))
     (cond ((not c) (error "regexp: unclosed ["))
           ((eq? c #\\) (%parse-set-escape st text))
+          ((and (eq? c #\[) (eq? (%p-peek-at st 1) #\:)) (%parse-posix-class st text))
           (else (%p-advance! st) (list 'chr c)))))
+
+;; [[:name:]] -- a POSIX class inside a set. A name the library does not have is
+;; an error that names it, at the position the class starts.
+(define (%parse-posix-class st text)
+  (let ((start (%p-pos st)))
+    (%p-advance! st)                              ; [
+    (%p-advance! st)                              ; :
+    (let loop ((chars '()))
+      (let ((c (%p-peek st)))
+        (cond ((not c) (%p-error text start "unclosed class"))
+              ((%name-char? c) (%p-advance! st) (loop (cons c chars)))
+              ((not (and (pair? chars)
+                         (eq? c #\:)
+                         (eq? (%p-peek-at st 1) #\])))
+               (%p-error text start "bad class"))
+              (else
+               (%p-advance! st)                   ; :
+               (%p-advance! st)                   ; ]
+               (let ((name (string->symbol (list->string (reverse chars)))))
+                 (if (not (%posix-class? name))
+                     (%p-error text start
+                               (string-append "unknown class \""
+                                              (symbol->string name) "\"")))
+                 name)))))))
 
 (define (%parse-set-escape st text)
   (let ((start (%p-pos st)))
@@ -861,12 +888,39 @@
     (or (eq? c #\space) (= code 9) (= code 10) (= code 11) (= code 12) (= code 13))))
 
 ;; (named-class? name c) -- #t when c is a character of that class.
+;; The POSIX classes, which a set holds as a named class: [[:alpha:]] is a set
+;; whose one item is alpha.
+(define (%posix-class? name)
+  (memq name '(alnum alpha blank cntrl digit graph lower print punct space upper xdigit)))
+
+(define (%xdigit-char? c)
+  (or (%decimal-digit? c)
+      (and (char<=? #\a c) (char<=? c #\f))
+      (and (char<=? #\A c) (char<=? c #\F))))
+
+(define (%control-char? c)
+  (let ((code (char->integer c)))
+    (or (< code 32) (= code 127))))
+
 (define (%named-class? name c)
   (cond ((eq? name 'digit) (%decimal-digit? c))
         ((eq? name 'alpha) (char-alphabetic? c))
         ((eq? name 'space) (%space-char? c))
         ((eq? name 'word) (%word-char? c))
         ((eq? name 'any) (not (eq? c #\newline)))
+        ((eq? name 'alnum) (or (char-alphabetic? c) (char-numeric? c)))
+        ((eq? name 'upper) (char-upper-case? c))
+        ((eq? name 'lower) (char-lower-case? c))
+        ((eq? name 'xdigit) (%xdigit-char? c))
+        ((eq? name 'blank) (or (eq? c #\space) (eq? c #\tab)))
+        ((eq? name 'cntrl) (%control-char? c))
+        ((eq? name 'punct)
+         (and (not (%control-char? c))
+              (not (%space-char? c))
+              (not (char-alphabetic? c))
+              (not (char-numeric? c))))
+        ((eq? name 'graph) (and (not (%control-char? c)) (not (%space-char? c))))
+        ((eq? name 'print) (not (%control-char? c)))
         (else (error "regexp: bad character class" name))))
 
 ;; (class-matches? spec c) -- #t when c is a character the class allows. A
@@ -1130,7 +1184,10 @@ not a letter, a digit or a space gets a backslash."
   (string-join (map %set-item->text items) ""))
 
 (define (%set-item->text item)
-  (cond ((symbol? item) (%print-name item))
+  (cond ((and (symbol? item) (%posix-class? item)
+              (not (memq item '(digit space word))))
+         (string-append "[:" (symbol->string item) ":]"))
+        ((symbol? item) (%print-name item))
         ((%is? item 'chr) (%escape-class-char (car (cdr item))))
         ((%is? item 'range)
          (string-append (%escape-class-char (car (cdr item)))

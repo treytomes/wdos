@@ -11,6 +11,7 @@
 ;;;   6  errors, and patterns that must not run away   regex-test-6-errors.lisp
 ;;;   7  the whole system in use                 regex-test-7-whole.lisp
 ;;;   8  named groups                            regex-test-8-named.lisp
+;;;   9  POSIX classes in brackets               regex-test-9-posix.lisp
 ;;;
 ;;; This file loads all seven in order and runs every check once, as the final
 ;;; test of the whole library. A part on its own is run the same way, with its
@@ -37,5 +38,6 @@
 (load "regex-test-6-errors.lisp")
 (load "regex-test-7-whole.lisp")
 (load "regex-test-8-named.lisp")
+(load "regex-test-9-posix.lisp")
 
 (run-tests)

@@ -57,8 +57,11 @@ there, and leaves a memory tree in its place when nobody passes one.
 and `/bin`, writes `/etc/init.lisp` and the seven `.lisp` files `/bin` holds, and
 leaves anything that is already there exactly as it is — every write is preceded
 by an existence check, so a second boot creates nothing and an edit to a program
-or the boot script survives every later boot. `/home` and `/tmp` need no entries:
-they are mounts, and the table answers for them.
+or the boot script survives every later boot. The seed makes no mount point:
+`createRoot` makes `/home`, `/tmp` and `/dev` as empty directories on the root
+tree before it mounts them, as it makes `/mnt` for the desktop's disk, because a
+listing walks a tree's directories and a mount is not one. `dir /` names them,
+and the mount answers every path under the name.
 
 The seed returns what it did — `{ created, kept, failed }` — instead of throwing.
 A root it cannot write to leaves `failed` above zero, the REPL then finds no

@@ -37,11 +37,12 @@ So:
 - `/home` belongs to the site you loaded wdos from. A copy served from
   `localhost` has a different `/home` from the one on `treytomes.github.io`.
 
-**Most mount points are not listed by their parent.** In the browser, `(ls "/")`
-shows `etc/`, `bin/` and `lib/`, but `/home`, `/tmp` and `/dev` are still there,
-and you can `cd` into them and list them. `/mnt` is a real directory, so it
-appears in `/` as soon as you mount a folder. In the desktop app it is there
-from the start.
+**A mount point is a folder in the tree it hangs off.** `(ls "/")` shows
+`home/`, `tmp/` and `dev/` beside `etc/`, `bin/`, `lib/` and `usr/`, and `cd`
+goes into each one. The folder itself stays empty: what you see inside it is what
+is mounted there, not what the folder holds. `/mnt` is made the same way, so it
+appears in `/` as soon as a folder is mounted at `/mnt/host`. In the desktop app
+it is there from the start.
 
 ## The current directory
 

@@ -16,7 +16,11 @@
 import { SEED_FILES } from '../cog/programs.js';
 import { OPEN } from './status.js';
 
-/** The directories a seeded system has. `/home` and `/tmp` are mounts, not entries. */
+/**
+ * The directories a seeded system has. `/home` and `/tmp` are not among them:
+ * `createRoot` makes them as the mount points they are, so a listing of `/`
+ * names them without the seed touching them.
+ */
 const DIRECTORIES = Object.freeze(['/etc', '/bin']);
 
 /**

@@ -3,7 +3,9 @@
  *
  * One root, `/`, on a memory tree, with three mounts hanging off it: `/dev` for
  * the console, and `/home` and `/tmp` as their own trees so the persistent store
- * can take `/home` without moving anything (see [docs/fs.md]). A caller that has
+ * can take `/home` without moving anything (see [docs/fs.md]). Each mount point
+ * is an empty directory on the root tree as well, so a `dir` of `/` names it: a
+ * listing walks a tree's directories, and a mount is not one. A caller that has
  * an OPFS directory handle passes it as `home`, and then `/home` is the browser's
  * store while every other path is unchanged. The root is seeded before it is
  * handed over — `/etc/init.lisp` and the programs in `/bin` — so a machine starts
@@ -55,8 +57,17 @@ export function createRoot({
   if (net !== null) devices.push('net');
   if (db !== null) devices.push('db');
 
-  const vfs = new Vfs()
-    .mount('/', new MemoryProvider({ now }))
+  const vfs = new Vfs().mount('/', new MemoryProvider({ now }));
+
+  // A mount point is a directory in the tree it hangs off, because a `dir`
+  // walks the directories a tree has and a mount is not one. Without an entry
+  // here `/` would list nothing for `/home`, `/tmp` and `/dev`, though every
+  // path under them answers. They are made before the mounts that shadow them,
+  // so it is the root tree that gets the entries. The root tree is memory, so
+  // each `mkdir` is an answer and not a promise.
+  for (const name of ['home', 'tmp', 'dev']) vfs.mkdir(`/${name}`);
+
+  vfs
     .mount('/home', home ?? new MemoryProvider({ now }))
     .mount('/tmp', new MemoryProvider({ now }))
     .mount('/dev', new ConsoleProvider({ sink, names: devices }));

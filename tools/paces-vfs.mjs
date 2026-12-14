@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 
 import { ConsoleProvider } from '../src/fs/providers/console.js';
 import { MemoryProvider } from '../src/fs/providers/memory.js';
+import { createRoot } from '../src/fs/root.js';
 import { Vfs } from '../src/fs/vfs.js';
 import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
 import { answered, handleOf } from './paces-fixtures.mjs';
@@ -438,6 +439,37 @@ await check('a write to /dev/console or /dev/tty reaches the console, a read doe
   assert.equal(vfs.read(out, new Uint8Array(4)), STATUS.invalid, 'the console is written to, never read');
   vfs.close(out);
   vfs.close(tty);
+});
+
+/* --------------------------------------------------------------- the root */
+
+await check('the root lists the folders its mounts hang off', () => {
+  const vfs = createRoot({ seed: false });
+  const root = handleOf(vfs.open('/', OPEN.read));
+  assert.deepEqual(
+    listNames(vfs, root),
+    ['home', 'tmp', 'dev'],
+    'home/, tmp/ and dev/ are directories on the root tree, so a dir of / names them',
+  );
+  vfs.close(root);
+
+  const home = handleOf(vfs.open('/home', OPEN.read));
+  assert.deepEqual(listNames(vfs, home), [], 'each is empty: what is inside it is what is mounted there');
+  vfs.close(home);
+
+  const dev = handleOf(vfs.open('/dev', OPEN.read));
+  assert.deepEqual(listNames(vfs, dev), ['console', 'tty', 'null'], 'and /dev still answers with its devices');
+  vfs.close(dev);
+});
+
+await check('a seeded root lists its mount points beside the system folders', () => {
+  const vfs = createRoot();
+  const root = handleOf(vfs.open('/', OPEN.read));
+  const names = listNames(vfs, root);
+  vfs.close(root);
+
+  assert.deepEqual(names.slice(0, 3), ['home', 'tmp', 'dev'], 'the mount points come first, as they are made first');
+  assert.ok(names.includes('etc') && names.includes('bin'), 'then the system folders the seed writes');
 });
 
 /* ------------------------------------------------------------------- report */

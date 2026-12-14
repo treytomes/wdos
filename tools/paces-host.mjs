@@ -205,7 +205,9 @@ await check('the host mounts at /mnt/host, and /mnt says where it is', async () 
   const root = await vfs.open('/', OPEN.read);
   const first = new Uint8Array(16);
   const seen = [];
-  for (let index = 2; index < 8; index += 1) {
+  // To the end of the listing: the root's folders are the seed's, the mount
+  // points' and whatever the page adds, so a fixed count would drift.
+  for (let index = 2; ; index += 1) {
     const length = await vfs.scan(/** @type {number} */ (root), index, first);
     if (length === 0) break;
     seen.push(text(first.subarray(0, /** @type {number} */ (length))));
