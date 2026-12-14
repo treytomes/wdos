@@ -24,6 +24,7 @@ import {
   compile, compileLine, compileRuntime, compileRuntimeLine, compiler, reference, referenceSession, runCompiled, startSession,
 } from './cog-compile.mjs';
 import { check, group, report, skip } from './paces-fixtures.mjs';
+import { replace, section } from './unicode-case.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -363,6 +364,20 @@ group('compiler / the compiler compiles itself');
     assert.ok(sameBytes(built.compiler, committed.compiler), 'the compiler differs');
   });
 }
+
+// The runtime's case tables are generated (`tools/unicode-case.mjs`), so they
+// are checked as the atlas and the icons are: the committed text must be what
+// the generator writes from this Node's Unicode data. A table that lags the
+// engine would fold a script one way in the compiled runtime and the other in
+// the reference evaluator.
+await check('the runtime\'s case tables are what tools/unicode-case.mjs writes', () => {
+  const source = readFileSync(join(ROOT, 'lib', 'compiler', 'runtime.lisp'), 'utf8');
+  assert.equal(
+    replace(source, section()),
+    source,
+    'lib/compiler/runtime.lisp has stale case tables: run node tools/unicode-case.mjs',
+  );
+});
 
 // In a session the compiler links in as a line of the runtime's own code, and
 // a line's define sets the session's global of that name: a runtime procedure
