@@ -130,6 +130,12 @@ a character, and keys programs need (Left Ctrl, either Shift, Enter, Tab, the
 arrows), can't be the host key. wdos remembers your choice, and the keys in
 this manual then mean your key wherever they say Right Ctrl.
 
+Next to **host key** is the **reboot** menu, which restarts the machine or
+stops it without typing. Its **reboot** item does what `(reboot)` does, and
+works even while a program is running. Its **shut down** item types `(exit)` at
+the prompt, as the image buttons type their calls, so the console shows the line
+that stopped the machine. [Ending a session](#ending-a-session) explains both.
+
 You can't paste into the console yet. To bring in a long piece of code, put it
 in a file and `load` it ([Chapter 4](04-source-files.md)).
 
@@ -213,3 +219,16 @@ Common Lisp would.
 `(exit)` stops the Lisp machine, and the console no longer accepts input.
 Reload the page to start a new session. Your `/home` files and saved images are
 kept.
+
+`(reboot)` restarts the machine instead. The page loads again, the kernel and
+`/etc/init.lisp` run from the top, and the banner appears as it did at the
+start. `/home` keeps its files, and any image you saved is still there. `/tmp`
+and everything else in memory starts over, so a definition you have not saved is
+gone.
+
+```lisp
+> (reboot)
+```
+
+The console clears as the page loads again. Give it a moment, then the banner
+and the `>` prompt are back.

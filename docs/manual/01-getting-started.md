@@ -264,11 +264,17 @@ to the normal prompt, type `abort` (or its number, `0`). To stop a program that
 is running too long, press **Ctrl+C**. [Chapter 6](06-errors-and-the-break-loop.md)
 explains the restarts it offers.
 
-### Stopping
+### Stopping, and starting again
 
 `(exit)` halts the machine and the console stops responding. Reload the page to
 start a new session. Your files in `/home`, and any image you saved, are still
 there.
+
+`(reboot)` starts the machine again instead. The page loads once more and the
+console shows the banner as it did at the start. `/home` keeps its files, and
+everything you defined since the page loaded is gone. The **reboot** menu at the
+bottom of the page does the same without typing, and its **shut down** item does
+what `(exit)` does.
 
 ## Where to go next
 
