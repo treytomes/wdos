@@ -1253,15 +1253,18 @@ not a letter, a digit or a space gets a backslash."
           ((%is? p 'chr) (string-append "[^" (%escape-class-char (car (cdr p))) "]"))
           (else (error "regexp->string: bad not form" p)))))
 
-;; A character outside a set: the short escape for a control character, a
-;; backslash for the characters the reader would otherwise take as syntax.
+;; A character outside a set: the short escape for a control character, and a
+;; backslash only for the characters the reader would otherwise take as syntax
+;; elsewhere in a pattern, which are these eleven. A "-" outside a set is a
+;; character, and so are "#", "]" and "}", so they print as they stand: the
+;; printer writes the plainest text that reads back to the same tree.
 (define (%escape-char c)
   (let ((code (char->integer c)))
     (cond ((= code 10) "\\n")
           ((= code 9) "\\t")
           ((= code 13) "\\r")
           ((= code 12) "\\f")
-          ((memq c '(#\. #\# #\* #\+ #\? #\( #\) #\[ #\] #\{ #\} #\| #\^ #\$ #\\ #\-))
+          ((memq c '(#\. #\* #\+ #\? #\( #\) #\[ #\{ #\| #\^ #\$ #\\))
            (string #\\ c))
           (else (string c)))))
 

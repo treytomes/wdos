@@ -13,6 +13,7 @@
 ;;;   8  named groups                            regex-test-8-named.lisp
 ;;;   9  POSIX classes in brackets               regex-test-9-posix.lisp
 ;;;  10  (?-i) and (?s)                           regex-test-10-flags.lisp
+;;;  11  the plainest text for a pattern          regex-test-11-plain.lisp
 ;;;
 ;;; This file loads all seven in order and runs every check once, as the final
 ;;; test of the whole library. A part on its own is run the same way, with its
@@ -41,5 +42,6 @@
 (load "regex-test-8-named.lisp")
 (load "regex-test-9-posix.lisp")
 (load "regex-test-10-flags.lisp")
+(load "regex-test-11-plain.lisp")
 
 (run-tests)
