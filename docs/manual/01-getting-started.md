@@ -261,7 +261,8 @@ restarts: [0] abort
 
 An error opens the *break loop*. Its prompt is `1>` instead of `>`. To return
 to the normal prompt, type `abort` (or its number, `0`). To stop a program that
-is running too long, press **Ctrl+C**. [Chapter 6](06-errors-and-the-break-loop.md)
+is running too long, press **Ctrl+C**. A form that waits for a line stops the
+same way, and `continue` reads a line again. [Chapter 6](06-errors-and-the-break-loop.md)
 explains the restarts it offers.
 
 ### Stopping, and starting again

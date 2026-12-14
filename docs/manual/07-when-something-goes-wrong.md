@@ -133,6 +133,9 @@ restarts: [0] continue [1] abort
 This is the break loop ([Chapter 6](06-errors-and-the-break-loop.md)). At its
 `1>` prompt you can also look at your variables before you choose.
 
+A form that waits for a line keeps the prompt away too. Press **Ctrl+C** in the
+same way, and `continue` reads a line again.
+
 Ctrl+C does nothing at an empty `>` prompt, because nothing is running. If you
 have selected text to copy, Ctrl+C copies it, as usual.
 
