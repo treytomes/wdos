@@ -268,6 +268,9 @@ function badSyntax(name, form) {
  * @property {(text: string) => void} [write] where the console's output goes
  * @property {string} [libRoot] the folder holding `lib/`'s files, for `require` and the macro expander
  * @property {() => number} [now] a clock in milliseconds, for a time budget (`Date.now` by default)
+ * @property {(() => string | null) | null} [readLine] a line typed at the console, for
+ *   `read-line` with no port: `''` for one emptied with Escape, and null when the
+ *   console gives none (a host without a keyboard throws instead)
  */
 
 /** The reference evaluator: a global environment and the dynamic state of a run. */
@@ -309,8 +312,15 @@ export class Interpreter {
     this.dynamic = new Map();
     this.console = new OutputPort(options.write ?? null);
     this.output = this.console;
-    /** what `read` with no port reads: nothing, until a host gives it a console */
-    this.input = new InputPort('');
+    /**
+     * What `read` with no port reads. At the prompt it is the console's, which
+     * has no text until a person types a line (see `readLine`); a file's port
+     * replaces it for `with-input-from-file`.
+     */
+    this.consoleInput = new InputPort('');
+    this.input = this.consoleInput;
+    /** @type {(() => string | null) | null} */
+    this.readLine = options.readLine ?? null;
     /** @type {string[]} the folders of the files being loaded, innermost last */
     this.loadDirs = [];
     /** @type {string[]} the paths of the files being loaded, innermost last */

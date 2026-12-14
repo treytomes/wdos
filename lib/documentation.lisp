@@ -894,7 +894,7 @@
 ;; Ports
 (char-ready? "Ports" procedure
   "(char-ready? [port])"
-  "Whether a character can be read without waiting: false only while a file that arrives slowly, such as a /dev/net body, has sent nothing more.")
+  "Whether a character can be read without waiting: false while a file that arrives slowly, such as a /dev/net body, has sent nothing more, and at the prompt until a line has been typed, since reading one opens the editor and waits.")
 (eof-object "Ports" procedure
   "(eof-object)"
   "The eof object, which reading answers at the end of its input.")
@@ -924,10 +924,10 @@
   "The next datum from port (the current input by default), or the eof object.")
 (read-char "Ports" procedure
   "(read-char [port])"
-  "The next character from port, or the eof object.")
+  "The next character from port, or the eof object; with no port at the prompt, the next character of the line a person types.")
 (read-line "Ports" procedure
   "(read-line [port])"
-  "The rest of the line from port, without its line break, or the eof object.")
+  "The rest of the line from port, without its line break, or the eof object. With no port at the prompt, one line a person types, which it waits for; Enter alone answers \"\".")
 (read-string "Ports" procedure
   "(read-string k [port])"
   "A string of the next k characters from port, or the eof object. Fewer at its end, and fewer when port's file arrives slowly, such as a /dev/net body, and has sent no more yet, so a program shows a reply as it comes.")

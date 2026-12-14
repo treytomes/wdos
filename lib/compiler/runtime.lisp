@@ -2303,7 +2303,9 @@
 ;;; ------------------------------------------------------------------ input
 ;;;
 ;;; An input port is kind 2, and its data is (text . position). The current
-;;; input is an empty one: a compiled program has no console input yet.
+;;; input is the console's: when its text is used up it reads one typed line
+;;; and adds it, as a file's port reads its next piece, so a program can ask a
+;;; person for a line while it runs without knowing the console's calls.
 ;;;
 ;;; A file's input port reads its file as the program reads the port, not all
 ;;; at once when it opens: the text is what has been read and not yet taken,
@@ -2352,10 +2354,14 @@
 (define (eof-object? x) (%eq? x (%eof)))
 (define (char-ready? . p)
   ;; Whether a read-char would answer without waiting: a character is here,
-  ;; or the port is a string's, or its file is over.
+  ;; or the port is a string's, or its file is over. The console's input is
+  ;; not ready until a line has been typed, since a read would open the editor
+  ;; and wait.
   (%optional "char-ready?" p 0 1)
   (let* ((port (%in-port "char-ready?" p)) (d (%port-data port)))
-    (if (%fx< (%cdr d) (%string-length (%car d))) #t (not (%input-of port)))))
+    (if (%fx< (%cdr d) (%string-length (%car d)))
+        #t
+        (if (%eq? port %stdin) #f (not (%input-of port))))))
 (define (close-input-port p) (%close-input p))
 
 (define (read-char . p)
@@ -3295,42 +3301,54 @@
     (%set-car! d (string-append (%substring text from n) more))
     (%set-cdr! d (%fx- (%cdr d) from))))
 
-(define (%refill port)
-  ;; Read the next piece of a file input port's file after its text: #t when
-  ;; some came, #f at the end of the file, which closes it. A read that fails
-  ;; is the file's error, but a read Ctrl+C cut short (the page answers a read
-  ;; still waiting when Ctrl+C is pressed) enters the break loop, whose
-  ;; continue reads again. After a short read the file is arriving as it
-  ;; comes, so the next read may wait: what the program has written so far is
-  ;; shown first, or a cat of a model's tokens would show none until the end.
-  (let ((state (%input-of port)))
-    (if state
-        (let* ((fd (%vector-ref state 0))
-               (kept (%stage-bytes (%vector-ref state 3) %read-at))
-               (room (%fx- %read-room kept))
-               (count (begin (%memory-room (%fx+ %read-at %read-room))
-                             (if (%vector-ref state 4) #f (%flush))
-                             (%syscall 10 fd (%fx+ %read-at kept) room 0))))
-          (cond ((%fx< count 0)
-                 (if (%eq? (%syscall 24 0 0 0 0) 1)
-                     (begin (%interrupt) (%refill port))
-                     (begin (%close-input port)
-                            (%file-failed (%vector-ref state 1) count (%vector-ref state 2)))))
-                ((%eq? count 0)
-                 ;; The end of an input file closes it; an input/output
-                 ;; file's stays open for its writes, as ctl's must.
-                 (if (%eq? (%vector-length state) 6) #f (%close-input port))
-                 (if (%fx< 0 kept)
-                     (begin (%append-text port (%memory-utf8 %read-at kept)) #t)
-                     #f))
-                (else
-                 (let* ((total (%fx+ kept count)) (whole (%utf8-whole %read-at total)))
-                   (%vector-set! state 3 (%bytes-at (%fx+ %read-at whole) (%fx- total whole)))
-                   (%vector-set! state 4 (%eq? count room))
-                   (if (%fx< 0 whole)
-                       (begin (%append-text port (%memory-utf8 %read-at whole)) #t)
-                       (%refill port))))))
+(define (%console-refill port)
+  ;; One line typed at the console, added to the current input's text with its
+  ;; line break; #f when the console gives no more lines. The read is the break
+  ;; loop's (%read-console-line), so what the program printed shows before the
+  ;; editor opens, and a line emptied with Escape is an empty one.
+  (let ((line (%read-console-line)))
+    (if line
+        (begin (%append-text port (string-append line (string #\newline))) #t)
         #f)))
+
+(define (%refill port)
+  ;; Read the next piece of an input port after its text: a line for the
+  ;; console's input, #t when one came; a file's next piece, #t when some came
+  ;; and #f at the end of the file, which closes it. A read that fails is the
+  ;; file's error, but a read Ctrl+C cut short (the page answers a read still
+  ;; waiting when Ctrl+C is pressed) enters the break loop, whose continue reads
+  ;; again. After a short read the file is arriving as it comes, so the next
+  ;; read may wait: what the program has written so far is shown first, or a cat
+  ;; of a model's tokens would show none until the end.
+  (let ((state (%input-of port)))
+    (cond ((%eq? port %stdin) (%console-refill port))
+          ((not state) #f)
+          (else
+           (let* ((fd (%vector-ref state 0))
+                  (kept (%stage-bytes (%vector-ref state 3) %read-at))
+                  (room (%fx- %read-room kept))
+                  (count (begin (%memory-room (%fx+ %read-at %read-room))
+                                (if (%vector-ref state 4) #f (%flush))
+                                (%syscall 10 fd (%fx+ %read-at kept) room 0))))
+             (cond ((%fx< count 0)
+                    (if (%eq? (%syscall 24 0 0 0 0) 1)
+                        (begin (%interrupt) (%refill port))
+                        (begin (%close-input port)
+                               (%file-failed (%vector-ref state 1) count (%vector-ref state 2)))))
+                   ((%eq? count 0)
+                    ;; The end of an input file closes it; an input/output
+                    ;; file's stays open for its writes, as ctl's must.
+                    (if (%eq? (%vector-length state) 6) #f (%close-input port))
+                    (if (%fx< 0 kept)
+                        (begin (%append-text port (%memory-utf8 %read-at kept)) #t)
+                        #f))
+                   (else
+                    (let* ((total (%fx+ kept count)) (whole (%utf8-whole %read-at total)))
+                      (%vector-set! state 3 (%bytes-at (%fx+ %read-at whole) (%fx- total whole)))
+                      (%vector-set! state 4 (%eq? count room))
+                      (if (%fx< 0 whole)
+                          (begin (%append-text port (%memory-utf8 %read-at whole)) #t)
+                          (%refill port))))))))))
 
 (define (open-input-file path)
   (%open-input "open-input-file" (%string "open-input-file" path)))

@@ -268,7 +268,7 @@ export function createCogKernel(options = {}) {
   return {
     name: COG_KERNEL.name,
     boot(host) {
-      const files = new HostFiles({ host });
+      const files = new HostFiles({ host, lineAt: LINE_AT, lineCapacity: LINE_CAPACITY });
       /** @type {PromptState} */
       const s = {
         interp: /** @type {any} */ (null),
@@ -288,6 +288,7 @@ export function createCogKernel(options = {}) {
         fileExists: (path) => files.exists(path),
         deleteFile: (path) => files.remove(path),
         write: (text) => s.printed.push(text),
+        readLine: () => files.consoleLine(),
         commandLine: [COG_KERNEL.name],
         libRoot,
         extend: (interp) => installSystem(interp, files),

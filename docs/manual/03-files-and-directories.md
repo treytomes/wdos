@@ -70,17 +70,30 @@ Add `\n`, or call `(newline)`, to end a line.
 The two names need no setup. They are there in the browser and in the desktop
 app, and a missing one cannot happen.
 
-You can write to them, but you cannot read them. The keyboard belongs to the
-prompt, so reading either name is an invalid path:
+You cannot read the two names. `/dev/console` and `/dev/tty` give no text, so
+reading either is an invalid path:
 
 ```lisp
 > (cat "/dev/console")
 error: call-with-input-file: invalid path or name: /dev/console
 ```
 
-wdos can't yet give a program the keys as they are pressed and released, or a
-line in the middle of a form. The prompt reads a whole line, then runs it. A
-program can read files, `/dev/net` and `/dev/db`, but not the keyboard.
+The keyboard belongs to the prompt. To ask a person for a line, read with no
+port: the line editor opens where the program printed, and the line typed there
+is the line the program reads.
+
+```lisp
+> (display "Name? ") (read-line)
+Name? ada
+"ada"
+```
+
+`read-line` answers the line without its line break. Enter alone answers `""`.
+`read-char` and `peek-char` take their characters from the same line, one at a
+time, and `(char-ready?)` is false at the prompt until a line is typed.
+
+Keys as they are pressed and released are not there yet. A program reads a
+whole line, so it cannot see one key at a time, or a key that is held down.
 
 Text goes where the caret is, in the console's colour and background. wdos has
 no call yet to put text at a given column and row, or to set a foreground or

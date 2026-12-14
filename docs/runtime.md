@@ -1123,7 +1123,11 @@ As built so far:
   `(eq? (string->symbol "a") 'a)` holds.
 - Input string ports, `read` and `string->number`. The reader is
   `src/cog/reader.js` as Lisp: what the reference evaluator reads, and its
-  read errors in its words. A program's current input is an empty port.
+  read errors in its words. A program's current input is the console's: a
+  read with no port waits for a line typed at the prompt, through the same
+  `read_line` call the prompt's own read makes, and the line is then read as
+  a port's text is. A line emptied with Enter alone is `""`, and a session
+  with no line editor answers the eof object.
 - Exact integers of any size. The arithmetic is Lisp on fixnum limbs:
   schoolbook multiplication, and Knuth's algorithm D for division. `expt`,
   `gcd`, `lcm`, the truncate and floor divisions, `exact-integer-sqrt` and

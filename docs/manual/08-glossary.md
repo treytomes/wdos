@@ -1239,7 +1239,7 @@ Writes x so that read reads it back: strings in quotes, characters as \#\\x.
 
 **`char-ready?`** · *procedure*  
 `(char-ready? [port])`  
-Whether a character can be read without waiting: false only while a file that arrives slowly, such as a /dev/net body, has sent nothing more.
+Whether a character can be read without waiting: false while a file that arrives slowly, such as a /dev/net body, has sent nothing more, and at the prompt until a line has been typed, since reading one opens the editor and waits.
 
 **`eof-object`** · *procedure*  
 `(eof-object)`  
@@ -1279,11 +1279,11 @@ The next datum from port (the current input by default), or the eof object.
 
 **`read-char`** · *procedure*  
 `(read-char [port])`  
-The next character from port, or the eof object.
+The next character from port, or the eof object; with no port at the prompt, the next character of the line a person types.
 
 **`read-line`** · *procedure*  
 `(read-line [port])`  
-The rest of the line from port, without its line break, or the eof object.
+The rest of the line from port, without its line break, or the eof object. With no port at the prompt, one line a person types, which it waits for; Enter alone answers "".
 
 **`read-string`** · *procedure*  
 `(read-string k [port])`  

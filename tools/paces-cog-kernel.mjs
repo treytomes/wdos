@@ -28,6 +28,22 @@ import { measure } from './stack-depth/measure.js';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
+ * Tick a machine until what a check waits for happens.
+ *
+ * @param {Machine} machine the machine
+ * @param {() => boolean} done what we are waiting for
+ * @returns {Promise<boolean>} whether it happened before the wait ran out
+ */
+async function waitFor(machine, done) {
+  for (const start = Date.now(); Date.now() - start < 10000; ) {
+    machine.tick();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (done()) return true;
+  }
+  return false;
+}
+
+/**
  * A booted cog-lisp prompt on an 80x20 console that can be typed at.
  *
  * @param {object} [options] how to build it
@@ -106,6 +122,34 @@ await check('a session reads, evaluates and prints as cog-lisp\'s REPL does', as
     '> (list 1/2 "s" #\\a (vector 1 2))',
     '(1/2 "s" #\\a #(1 2))',
     '> (if #f #f)',
+    '>',
+  ]);
+});
+
+// A program asks for a line: the form waits, the editor opens where it printed
+// its question, and the line a person types is what it reads. A line emptied
+// with Enter alone is "", and the next read asks for another.
+await check('a program reads a line a person types while it runs', async () => {
+  const p = prompt();
+  await p.type('(display "Name? ") (read-line)');
+  assert.equal(await waitFor(p.machine, () => p.text.typing !== null), true, 'the editor opens while the form waits');
+  await p.type('ada');
+  await waitFor(p.machine, () => (p.rows().at(-1) ?? '') === '>');
+  await p.type('(list (read-line) (read-line))');
+  assert.equal(await waitFor(p.machine, () => p.text.typing !== null), true, 'and again for the second read');
+  await p.type('one');
+  await waitFor(p.machine, () => p.text.typing !== null);
+  await p.type('');
+  await waitFor(p.machine, () => (p.rows().at(-1) ?? '') === '>');
+  assert.deepEqual(p.rows(), [
+    APP_BANNER,
+    '> (display "Name? ") (read-line)',
+    'Name? ada',
+    '"ada"',
+    '> (list (read-line) (read-line))',
+    'one',
+    '',
+    '("one" "")',
     '>',
   ]);
 });
@@ -547,7 +591,7 @@ group('cog kernel / compiled, in a worker');
  * @param {object} [options] how to build it
  * @param {import('../src/fs/vfs.js').Provider | null} [options.home] what answers under `/home`
  * @param {string | null} [options.init] a file to load at boot; none when not said
- * @returns {{ machine: Machine, type: (line: string, wait?: boolean) => Promise<void>, settle: () => Promise<void>, rows: () => string[], close: () => void }} the prompt
+ * @returns {{ machine: Machine, text: TextDisplay, type: (line: string, wait?: boolean) => Promise<void>, settle: () => Promise<void>, rows: () => string[], close: () => void }} the prompt
  */
 function workerPrompt({ home = null, init = null } = {}) {
   const keyboard = makeKeyboard();
@@ -596,6 +640,7 @@ function workerPrompt({ home = null, init = null } = {}) {
   };
   return {
     machine,
+    text,
     rows,
     settle,
     async type(line, wait = true) {
@@ -634,6 +679,37 @@ await check('in a worker, the compiled REPL reads, runs and prints a session at 
       '1> 0',
       '> (list 1/2 (exact->inexact 1/3) "s")',
       '(1/2 0.3333333333333333 "s")',
+      '>',
+    ]);
+  } finally {
+    p.close();
+  }
+});
+
+// The same, in the worker: the compiled runtime's console input is the line
+// editor, so a program's read-line waits for a person where the prompt's own
+// read of a line does.
+await check('in a worker, a program reads a line a person types while it runs', async () => {
+  const p = workerPrompt();
+  try {
+    await p.settle();
+    await p.type('(display "Name? ") (read-line)', false);
+    assert.equal(await waitFor(p.machine, () => p.text.typing !== null), true, 'the editor opens while the form waits');
+    await p.type('ada');
+    await p.type('(list (read-line) (read-line))', false);
+    await waitFor(p.machine, () => p.text.typing !== null);
+    await p.type('one', false);
+    await waitFor(p.machine, () => p.text.typing !== null);
+    await p.type('two');
+    assert.deepEqual(p.rows(), [
+      APP_BANNER,
+      '> (display "Name? ") (read-line)',
+      'Name? ada',
+      '"ada"',
+      '> (list (read-line) (read-line))',
+      'one',
+      'two',
+      '("one" "two")',
       '>',
     ]);
   } finally {

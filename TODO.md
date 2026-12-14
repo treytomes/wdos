@@ -276,13 +276,6 @@ the design, and it is settled in [docs/display.md](docs/display.md) and
       their modifiers), how a program waits for one without a busy loop, and
       whether this is part of F or a track of its own. Chapter 3, "Writing to
       the screen", says this is missing until it lands.
-- [ ] **A line inside a form.** `(read-line)` with no port answers at once at
-      the prompt, so a program cannot ask a person for a line while it runs,
-      and the manual says so (chapter 3). Settle what a form's `(read-line)`
-      does: wait for the line editor's line, as a file's read waits for its
-      bytes, or answer the end-of-file object and leave the question to the
-      program. Waiting is the lean: the editor already hands one line to the
-      machine, and E7's Ctrl+C already stops a wait.
 - [ ] **The console's text where and how a program says.** Chapter 3 says the
       console writes at the caret, in one colour. A program should be able to
       put text at a column and row, and set the foreground and background for

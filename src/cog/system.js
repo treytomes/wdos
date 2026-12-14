@@ -18,12 +18,15 @@
 
 import { normalize } from '../fs/path.js';
 import { ERRNO, OPEN, STATUS } from '../fs/status.js';
-import { SYSCALL } from '../os/abi.js';
+import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
 import { CogError, Pending, Transfer } from './errors.js';
 import { MString, UNSPECIFIED, list } from './values.js';
 
 /** Where paths and byte runs are staged in the machine's memory. */
 export const ARENA_BASE = 0x2000;
+
+/** A console read this form has asked for and not been answered yet. */
+const WAITING = Symbol('waiting');
 
 /** How many bytes the arena has: 256 for a path, the rest for a run of bytes. */
 export const ARENA_SIZE = 4096;
@@ -111,17 +114,31 @@ export class HostFiles {
    */
   #stuck = false;
 
+  /** Where `read_line` stages a typed line, and how long a line it takes. */
+  #lineAt;
+
+  #lineCapacity;
+
+  /** @type {(string | null | typeof WAITING)[]} the lines this form read, in order */
+  #lines = [];
+
+  #lineCursor = 0;
+
   /**
    * @param {object} options where the files are
    * @param {import('../os/host.js').Host} options.host the machine's syscall surface
    * @param {number} [options.base] where the arena starts
    * @param {number} [options.size] how many bytes it has
+   * @param {number} [options.lineAt] where `read_line` stages a typed line
+   * @param {number} [options.lineCapacity] the longest line `read_line` takes
    */
-  constructor({ host, base = ARENA_BASE, size = ARENA_SIZE }) {
+  constructor({ host, base = ARENA_BASE, size = ARENA_SIZE, lineAt = 0, lineCapacity = 0 }) {
     this.#host = host;
     this.#pathAt = base;
     this.#dataAt = base + PATH_ROOM;
     this.#capacity = size - PATH_ROOM;
+    this.#lineAt = lineAt;
+    this.#lineCapacity = lineCapacity;
   }
 
   /** @returns {string} the current directory, absolute */
@@ -132,6 +149,8 @@ export class HostFiles {
   /** Start a new line: the log belongs to one line. */
   beginLine() {
     this.#log = [];
+    this.#lines = [];
+    this.#lineCursor = 0;
     this.#cursor = 0;
     this.#logged = 0;
     this.#stuck = false;
@@ -141,7 +160,39 @@ export class HostFiles {
   /** Run the same line again: keep what it was answered, from the top. */
   retryLine() {
     this.#cursor = 0;
+    this.#lineCursor = 0;
     this.#cwd = this.#lineCwd;
+  }
+
+  /**
+   * A line typed at the console, for `read-line` with no port. `read_line` is
+   * polled, so a line still being typed stops the form (`Pending`) and the
+   * kernel runs it again; the lines this form already read are answered from a
+   * log, so one line is read once and a replay gets what the first pass got.
+   *
+   * @returns {string | null} the line without its break, `''` for one emptied
+   *   with Escape, and null when the console gives no more lines
+   * @throws {Pending} when no line is complete yet
+   */
+  consoleLine() {
+    if (this.#lines.length <= this.#lineCursor) this.#lines.push(WAITING);
+    const logged = this.#lines[this.#lineCursor];
+    if (logged !== undefined && logged !== WAITING) {
+      this.#lineCursor += 1;
+      return logged;
+    }
+    const count = this.#host.syscall(SYSCALL.read_line, this.#lineAt, this.#lineCapacity, CARET_ORIGIN);
+    if (count === READ_LINE.waiting) throw new Pending();
+    let line = null;
+    if (count > 0) {
+      line = '';
+      for (const byte of this.#host.memory.readBytes(this.#lineAt, count)) line += String.fromCharCode(byte);
+    } else if (count === READ_LINE.empty) {
+      line = '';
+    }
+    this.#lines[this.#lineCursor] = line;
+    this.#lineCursor += 1;
+    return line;
   }
 
   /**

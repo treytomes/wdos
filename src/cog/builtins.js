@@ -1437,6 +1437,22 @@ function installPorts(interp, def, call) {
     if (!(p instanceof InputPort)) throw new CogError(`${who}: not an input port: ${show(p)}`);
     return p;
   };
+  /**
+   * The console's next line, added to the current input when its text is used
+   * up: a read with no port at the prompt reads what a person types. A line
+   * still being typed stops the form (`Pending`), and the kernel runs the form
+   * again from where it asked.
+   *
+   * @param {InputPort} port the port about to be read
+   * @returns {void}
+   */
+  const refillConsole = (port) => {
+    if (port !== interp.consoleInput || interp.readLine === null) return;
+    if (port.pos < port.chars.length) return;
+    const line = interp.readLine();
+    if (line === null) return;
+    port.chars.push(...Array.from(line), '\n');
+  };
   def('display', 1, 2, ([x, p]) => {
     outPort('display', p).write(displayString(x));
     return UNSPECIFIED;
@@ -1478,9 +1494,14 @@ function installPorts(interp, def, call) {
     return new MString(port.chunks.join(''));
   });
   def('open-input-string', 1, 1, ([s]) => new InputPort(str('open-input-string', s).text));
-  def('read', 0, 1, ([p]) => read(inPort('read', p)));
+  def('read', 0, 1, ([p]) => {
+    const port = inPort('read', p);
+    refillConsole(port);
+    return read(port);
+  });
   def('read-char', 0, 1, ([p]) => {
     const port = inPort('read-char', p);
+    refillConsole(port);
     const c = port.chars[port.pos];
     if (c === undefined) return EOF;
     port.pos += 1;
@@ -1488,11 +1509,13 @@ function installPorts(interp, def, call) {
   });
   def('peek-char', 0, 1, ([p]) => {
     const port = inPort('peek-char', p);
+    refillConsole(port);
     const c = port.chars[port.pos];
     return c === undefined ? EOF : char(/** @type {number} */ (c.codePointAt(0)));
   });
   def('read-line', 0, 1, ([p]) => {
     const port = inPort('read-line', p);
+    refillConsole(port);
     if (port.pos >= port.chars.length) return EOF;
     let line = '';
     while (port.pos < port.chars.length && port.chars[port.pos] !== '\n') {
@@ -1504,13 +1527,19 @@ function installPorts(interp, def, call) {
   });
   def('read-string', 1, 2, ([k, p]) => {
     const port = inPort('read-string', p);
+    refillConsole(port);
     if (port.pos >= port.chars.length) return EOF;
     const n = index('read-string', k);
     const text = port.chars.slice(port.pos, port.pos + n).join('');
     port.pos = Math.min(port.chars.length, port.pos + n);
     return new MString(text);
   });
-  def('char-ready?', 0, 1, () => true);
+  def('char-ready?', 0, 1, ([p]) => {
+    const port = inPort('char-ready?', p);
+    // The console has nothing to read until a line has been typed, and asking
+    // for one would open the editor and wait.
+    return port.pos < port.chars.length || port !== interp.consoleInput;
+  });
   def('eof-object', 0, 0, () => EOF);
   def('eof-object?', 1, 1, ([x]) => x === EOF);
   /* Files, through the host's hooks. An output file port gathers its text and
