@@ -268,9 +268,29 @@ the design, and it is settled in [docs/display.md](docs/display.md) and
       (`(display-size)`, in CSS pixels, and the text grid in cells) and can
       notice a change.
 - [ ] **Input past a line.** Moving a sprite by hand needs keys as they are
-      pressed, which `read_line` does not give; mouse and gamepad are out of
-      scope. Settle whether a key-state call (`(key-pressed? 'left)`) and a
-      queue of key events are part of F or a track of their own.
+      pressed and released, which `read_line` does not give; mouse and gamepad
+      are out of scope. The page already hears both events (its `keydown` and
+      `keyup` listeners, and the line editor keeps the held host key), so the
+      events are there to hand over. Settle the calls (`(key-pressed? 'left)`, a
+      name for each key, and a queue of press, release and repeat events with
+      their modifiers), how a program waits for one without a busy loop, and
+      whether this is part of F or a track of its own. Chapter 3, "Writing to
+      the screen", says this is missing until it lands.
+- [ ] **A line inside a form.** `(read-line)` with no port answers at once at
+      the prompt, so a program cannot ask a person for a line while it runs,
+      and the manual says so (chapter 3). Settle what a form's `(read-line)`
+      does: wait for the line editor's line, as a file's read waits for its
+      bytes, or answer the end-of-file object and leave the question to the
+      program. Waiting is the lean: the editor already hands one line to the
+      machine, and E7's Ctrl+C already stops a wait.
+- [ ] **The console's text where and how a program says.** Chapter 3 says the
+      console writes at the caret, in one colour. A program should be able to
+      put text at a column and row, and set the foreground and background for
+      what it writes next, as a text layer already can (`TextDisplay.setCell`,
+      `setColor`, `setBackgroundColor`, and "Color objects, not hex strings"
+      above). Settle whether these are the console's own calls, the text layer
+      of F2, or a write through `/dev/console` carrying an attribute, and how
+      they sit beside "The console's own layer" above.
 - [ ] **Both evaluators.** The reference evaluator gets the same builtins over
       the same calls, so it stays the oracle compiled code is compared with,
       and the paces drive both with the display system's recording stubs
