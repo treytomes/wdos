@@ -24,7 +24,7 @@ path starts at `/` and uses forward slashes, such as `/home/notes.txt`.
 | `/tmp` | Scratch space, in memory | No |
 | `/dev/console`, `/dev/tty` | The screen. Writing to either prints at the prompt | — |
 | `/dev/null` | Discards whatever is written to it. Reading it gives end of file | — |
-| `/dev/db/<key>` | Small named records in the browser's local storage | Yes |
+| `/dev/db/<key>` | A small value kept under a name, in the browser's local storage | Yes |
 | `/mnt/host` | Desktop app only: a folder on your computer's disk | Yes: they are on your disk |
 | `/dev/net/<host>/<path>` | Desktop app only: reads a URL as a file | — |
 
@@ -210,11 +210,11 @@ error: change-directory: file not found: /nowhere
 restarts: [0] abort
 ```
 
-## Records in `/dev/db`
+## Entries in `/dev/db`
 
 `/dev/db` holds small values that should survive a reload without being files
-in a folder. Each record is a file named by its key. Keys can't contain `/`,
-and there are no subfolders:
+in a folder. Each entry is a file named by its key. Keys can't contain `/`, and
+there are no subfolders:
 
 ```lisp
 > (call-with-output-file "/dev/db/high-score" (lambda (out) (write 1200 out)))
@@ -224,7 +224,12 @@ high-score
 1200
 ```
 
-Records are kept in the browser's local storage for this site (in the desktop
+An entry is **not** a Lisp record ([Chapter 9](09-records.md)). It is one file
+holding one value: `/dev/db` has no fields and no types, and the value is
+whatever `read` gives back. An entry is a place to keep a value, and a record is
+a kind of value with named fields.
+
+Entries are kept in the browser's local storage for this site (in the desktop
 app, its own storage), apart from `/home`.
 
 ## Mounting a folder from your computer

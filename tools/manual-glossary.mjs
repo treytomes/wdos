@@ -150,6 +150,26 @@ function anchor(heading) {
     .replace(/ /gu, '-');
 }
 
+/**
+ * The chapter that explains a section in full, as the page says it. The glossary
+ * is also what `documentation` answers at the prompt, which prints no links, so
+ * the sentence is the page's alone and not part of the data.
+ *
+ * @type {Readonly<Record<string, string>>}
+ */
+const SECTION_CHAPTER = {
+  'Hash tables': 'Chapter 10 of the manual, [Hash tables](10-hash-tables.md), explains them and follows an example.',
+};
+
+/**
+ * The chapter that explains one entry in full, as the page says it.
+ *
+ * @type {Readonly<Record<string, string>>}
+ */
+const ENTRY_CHAPTER = {
+  'define-record-type': 'Chapter 9 of the manual, [Records](09-records.md), explains records and follows an example.',
+};
+
 /** What each kind is called in the glossary. */
 const KINDS = /** @type {Readonly<Record<string, string>>} */ ({
   procedure: 'procedure',
@@ -211,10 +231,15 @@ export function renderGlossary(sections) {
   }
   for (const section of sections) {
     out.push('', `## ${section.name}`, '');
+    const sectionChapter = SECTION_CHAPTER[section.name];
+    if (sectionChapter !== undefined) out.push(sectionChapter, '');
     for (const entry of section.entries) {
       out.push(`**${code(entry.name)}** · *${KINDS[entry.kind] ?? entry.kind}*  `);
       out.push(`${code(entry.call)}  `);
-      out.push(prose(entry.description), '');
+      out.push(prose(entry.description));
+      const entryChapter = ENTRY_CHAPTER[entry.name];
+      if (entryChapter !== undefined) out.push(entryChapter);
+      out.push('');
     }
   }
   return `${out.join('\n').replace(/\n+$/u, '')}\n`;
