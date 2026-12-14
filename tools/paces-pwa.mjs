@@ -213,6 +213,50 @@ await check('page / every module the page imports is precached', async () => {
   assert.deepEqual(missing, [], 'the shell precaches every module the page loads');
 });
 
+// The toolbar's menus are non-modal dialogs, and a non-modal dialog is not put
+// in the top layer: it paints where its own z-index says, and the console's
+// canvas is the last element in the page. A panel with no z-index therefore
+// opens behind the console, and the control looks like one that does nothing —
+// which is exactly what happened once. The canvas takes no stacking level of its
+// own, so any positive z-index on the panel is enough, until someone gives the
+// canvas one.
+await check('page / the toolbar menus open above the console, not behind it', async () => {
+  const html = await read('public/index.html');
+
+  /**
+   * One rule, by its selector.
+   *
+   * @param {string} selector the selector, exactly as the style spells it
+   * @returns {string} the rule's text, from the selector to its closing brace
+   */
+  const ruleFor = (selector) => {
+    const at = html.indexOf(`${selector} {`);
+    assert.ok(at >= 0, `the page has a ${selector} rule`);
+    return html.slice(at, html.indexOf('}', at));
+  };
+
+  /**
+   * A rule's z-index.
+   *
+   * @param {string} rule the rule's text
+   * @returns {number} the level it sets
+   */
+  const zIndexOf = (rule) => {
+    const found = /z-index:\s*(\d+)/u.exec(rule);
+    assert.ok(found !== null, `it sets a z-index: ${rule.trim()}`);
+    return Number(found[1]);
+  };
+
+  const toolbar = zIndexOf(ruleFor('#toolbar'));
+  const panel = zIndexOf(ruleFor('.panel'));
+  assert.ok(panel > toolbar, `a menu is above the toolbar (${panel} > ${toolbar})`);
+  assert.ok(panel > 0, 'and above the console, whose canvas has no z-index');
+  assert.match(html, /\.panel\[open\]\s*\{\s*display:\s*flex/u, 'an open menu is shown');
+
+  const page = await read('src/display/page.js');
+  assert.doesNotMatch(page, /z-index|zIndex/u, 'the canvas takes no stacking level that could cover a menu');
+});
+
 /* -------------------------------------------------------------- the manual */
 
 // The console page's **user manual** link is the only way into the manual, and

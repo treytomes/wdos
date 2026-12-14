@@ -641,12 +641,35 @@ fn home_release(home: State<HomeDisk>) -> Result<(), FsError> {
     home.set(None)
 }
 
+/// Whether `url` is the console page: the app's root, which every manual page
+/// links as **wdos** in its own navigation bar.
+fn is_console_url(url: &tauri::Url) -> bool {
+    matches!(url.path(), "/" | "/index.html")
+}
+
+/// Bring the console's window forward, the way a person expects the manual's
+/// **wdos** link to work in a shell with one window and no address bar.
+fn show_console(app: &tauri::AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label == "manual" {
+            continue;
+        }
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 /// Show the user manual in a window of its own.
 ///
 /// The app has one window and no tabs, so the page's `target="_blank"` link to
 /// the manual opens nothing there. The manual ships in the frontend (`dist/`)
 /// beside the console, so a second window loads the same pages offline. One
 /// already open is brought to the front instead of a second one.
+///
+/// The manual's own **wdos** link would load the console page into this window:
+/// a second console, in a window that is meant for the manual. Navigation to
+/// the console is refused there, and the console's window comes forward instead.
 #[tauri::command]
 async fn open_manual(app: tauri::AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("manual") {
@@ -655,6 +678,7 @@ async fn open_manual(app: tauri::AppHandle) -> Result<(), String> {
         let _ = window.set_focus();
         return Ok(());
     }
+    let console = app.clone();
     tauri::WebviewWindowBuilder::new(
         &app,
         "manual",
@@ -662,6 +686,13 @@ async fn open_manual(app: tauri::AppHandle) -> Result<(), String> {
     )
     .title("wdos — user manual")
     .inner_size(820.0, 700.0)
+    .on_navigation(move |url| {
+        if is_console_url(url) {
+            show_console(&console);
+            return false;
+        }
+        true
+    })
     .build()
     .map_err(|error| error.to_string())?;
     Ok(())
@@ -1073,8 +1104,8 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        header_list, opened_kind, opened_paths, request_of, resolve_scoped_path, root_of, web_url,
-        FsError, FsScope, HomeDisk, HttpRequest,
+        header_list, is_console_url, opened_kind, opened_paths, request_of, resolve_scoped_path,
+        root_of, web_url, FsError, FsScope, HomeDisk, HttpRequest,
     };
     use std::fs;
     use std::io;
@@ -1267,6 +1298,27 @@ mod tests {
         ] {
             let error = web_url(refused).unwrap_err();
             assert!(!error.timed_out, "{refused}");
+        }
+    }
+
+    /// The manual's **wdos** link points at the console, and only that link:
+    /// the manual's own pages are left to the manual window.
+    #[test]
+    fn the_manual_s_wdos_link_is_the_console() {
+        for console in [
+            "tauri://localhost/",
+            "tauri://localhost/index.html",
+            "http://127.0.0.1:1430/",
+            "http://127.0.0.1:1430/index.html",
+        ] {
+            assert!(is_console_url(&tauri::Url::parse(console).unwrap()), "{console}");
+        }
+        for manual in [
+            "tauri://localhost/docs/manual/index.html",
+            "tauri://localhost/docs/manual/02-the-prompt.html",
+            "http://127.0.0.1:1430/docs/manual/index.html",
+        ] {
+            assert!(!is_console_url(&tauri::Url::parse(manual).unwrap()), "{manual}");
         }
     }
 

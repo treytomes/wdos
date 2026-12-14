@@ -81,9 +81,13 @@
         display: none;
       }
       /* The menus open above the toolbar. They are dialogs, so the toolbar's
-         own scrolling cannot clip them, and they never take the console away. */
+         own scrolling cannot clip them, and they never take the console away.
+         A non-modal dialog is not in the top layer, and the canvas is the last
+         element in the page, so the panel needs a z-index above the canvas's
+         own or it opens behind the console and looks like nothing happened. */
       .panel {
         position: fixed;
+        z-index: 4;
         bottom: 2.9rem;
         left: 0.75rem;
         margin: 0;
