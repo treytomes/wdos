@@ -23,6 +23,7 @@
 ;;;   (alt p ...)               the first that matches
 ;;;   (rep p lo hi greedy?)     lo to hi times, hi #f for no end
 ;;;   (group n p)               a capturing group, numbered from 1
+;;;   (group n name p)          the same, with a name that a match answers to
 ;;;   (nocase p)                p, with case ignored
 ;;;   (set item ...)            a character in the set
 ;;;   (nset item ...)           a character not in the set
@@ -75,6 +76,34 @@
            (if (null? parts)
                n
                (loop (cdr parts) (+ n (%count-groups (car parts)))))))))
+
+;; The pattern a group holds, and its name or #f: (group n p) has one name
+;; fewer than (group n name p), which is how the two are told apart.
+(define (%group-body tree)
+  (if (null? (cdr (cdr (cdr tree))))
+      (car (cdr (cdr tree)))
+      (car (cdr (cdr (cdr tree))))))
+
+(define (%group-name tree)
+  (if (null? (cdr (cdr (cdr tree)))) #f (car (cdr (cdr tree)))))
+
+;; A name is a letter or an underscore, then letters, digits and underscores,
+;; because the text form has to read it back as it stands.
+(define (%name-start? c)
+  (or (char-alphabetic? c) (eq? c #\_)))
+
+(define (%name-char? c)
+  (or (char-alphabetic? c) (char-numeric? c) (eq? c #\_)))
+
+(define (%name-ok? name)
+  (and (symbol? name)
+       (let* ((text (symbol->string name))
+              (n (string-length text)))
+         (and (> n 0)
+              (%name-start? (string-ref text 0))
+              (let loop ((i 1))
+                (or (>= i n)
+                    (and (%name-char? (string-ref text i)) (loop (+ i 1)))))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Reading a text: a cursor over the pattern's characters
@@ -230,6 +259,7 @@
           (let ((c (%p-peek st)))
             (cond ((eq? c #\:) (%p-advance! st)
                    (%parse-group-body st text start))
+                  ((eq? c #\<) (%parse-named-group st text start))
                   ((eq? c #\i)
                    (%p-advance! st)
                    (if (eq? (%p-peek st) #\:)
@@ -246,6 +276,33 @@
     (if (eq? (%p-peek st) #\))
         (begin (%p-advance! st) inner)
         (%p-error text start "unclosed group"))))
+
+;; (?<name>...) -- a group with a name, as the rx form (group name p) builds it.
+;; (?<= and (?<! are lookbehind, which the engine does not have.
+(define (%parse-named-group st text start)
+  (%p-advance! st)                              ; <
+  (let ((c (%p-peek st)))
+    (if (or (eq? c #\=) (eq? c #\!))
+        (%p-error text start "unsupported group syntax")))
+  (let ((name (%parse-group-name st text start)))
+    (if (eq? (%p-peek st) #\>)
+        (%p-advance! st)
+        (%p-error text start "unclosed group name"))
+    (let ((n (+ (vector-ref st 2) 1)))
+      (vector-set! st 2 n)
+      (list 'group n name (%parse-group-body st text start)))))
+
+;; The name in (?<name>, as a symbol. It is an error to start with anything but
+;; a letter or an underscore, and the name has to be closed before its pattern.
+(define (%parse-group-name st text start)
+  (let loop ((chars '()))
+    (let ((c (%p-peek st)))
+      (cond ((not c) (%p-error text start "unclosed group name"))
+            ((%name-char? c) (%p-advance! st) (loop (cons c chars)))
+            ((null? chars) (%p-error text start "bad group name"))
+            ((and (= (length chars) 1) (not (%name-start? (car chars))))
+             (%p-error text start "bad group name"))
+            (else (string->symbol (list->string (reverse chars))))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; A set in brackets: its characters, its ranges, and a class inside it
@@ -420,10 +477,7 @@
                (error "rx: bad range" form))
            (list 'set (list 'range (car args) (car (cdr args)))))
           ((eq? head 'not) (list 'not (%rx-one form args counter)))
-          ((eq? head 'group)
-           (let ((n (+ (vector-ref counter 0) 1)))
-             (vector-set! counter 0 n)
-             (list 'group n (%rx-one form args counter))))
+          ((eq? head 'group) (%rx-group form args counter))
           ((eq? head 'nocase) (list 'nocase (%rx-one form args counter)))
           (else (error "rx: unknown form" form)))))
 
@@ -436,6 +490,36 @@
   (if (not (and (pair? args) (null? (cdr args))))
       (error "rx: this form takes one value" form))
   (car args))
+
+;; (group p) numbers the group; (group name p) names it too, and the name is a
+;; symbol, written 'year or year. The group's number is taken before its
+;; pattern is read, so the groups inside it are numbered after it.
+(define (%rx-group form args counter)
+  (let ((n (+ (vector-ref counter 0) 1)))
+    (cond ((%rx-arity? args 1)
+           (vector-set! counter 0 n)
+           (list 'group n (%rx-form (car args) counter)))
+          ((%rx-arity? args 2)
+           (let ((name (%rx-name-value (car args))))
+             (if (not (symbol? name))
+                 (error "rx: the group's name must be a symbol" form))
+             (if (not (%name-ok? name))
+                 (error "rx: bad group name" form))
+             (vector-set! counter 0 n)
+             (list 'group n name (%rx-form (car (cdr args)) counter))))
+          (else (error "rx: group takes a pattern, or a name and a pattern" form)))))
+
+(define (%rx-arity? args n)
+  (let loop ((rest args) (k n))
+    (cond ((= k 0) (null? rest))
+          ((null? rest) #f)
+          (else (loop (cdr rest) (- k 1))))))
+
+;; (rx-name-value form) -- the symbol a name form holds: year, or 'year.
+(define (%rx-name-value form)
+  (if (and (%is? form 'quote) (= (length form) 2))
+      (car (cdr form))
+      form))
 
 (define (%rx-lazy form args counter)
   (let ((p (%rx-one form args counter)))
@@ -574,7 +658,7 @@
         ((eq? (car tree) 'group)
          (let ((n (car (cdr tree))))
            (%emit! e (list 'save (* 2 n)))
-           (%compile! (car (cdr (cdr tree))) e nocase?)
+           (%compile! (%group-body tree) e nocase?)
            (%emit! e (list 'save (+ (* 2 n) 1)))))
         ((eq? (car tree) 'nocase) (%compile! (car (cdr tree)) e #t))
         ((eq? (car tree) 'set)
@@ -891,15 +975,45 @@ earlier end does not count."
     (and m (= (vector-ref m 1) (vector-length chars)))))
 
 ;;; ---------------------------------------------------------------------------
-;;; The pattern: a tree, its group count and its program, printed as #<regexp>
+;;; The pattern: a tree, its group count, its program and its names, printed
+;;; as #<regexp>
+
+;; (collect-names tree) -- (name . group number) for every named group, left to
+;; right. A name that is not a symbol of those characters, or a name used twice,
+;; is an error: a match answers by number, so two groups cannot share one.
+(define (%collect-names tree)
+  (reverse (%walk-names tree '())))
+
+(define (%walk-names tree out)
+  (if (not (pair? tree))
+      out
+      (let ((out (if (eq? (car tree) 'group) (%add-name tree out) out)))
+        (%walk-names-each
+         (if (eq? (car tree) 'group) (list (%group-body tree)) (cdr tree))
+         out))))
+
+(define (%walk-names-each parts out)
+  (if (null? parts) out (%walk-names-each (cdr parts) (%walk-names (car parts) out))))
+
+(define (%add-name tree out)
+  (let ((name (%group-name tree)))
+    (if (not name)
+        out
+        (begin
+          (if (not (%name-ok? name))
+              (error "regexp-compile: bad group name" name))
+          (if (assq name out)
+              (error "regexp-compile: duplicate group name" name))
+          (cons (cons name (car (cdr tree))) out)))))
 
 (define-record-type <regexp>
-  (%make-regexp tree groups program needs)
+  (%make-regexp tree groups program needs names)
   %regexp?
   (tree %regexp-tree)
   (groups %regexp-groups)
   (program %regexp-program)
-  (needs %regexp-needs))
+  (needs %regexp-needs)
+  (names %regexp-names))
 
 (define (regexp? x)
   "(regexp? x)
@@ -910,8 +1024,9 @@ earlier end does not count."
   "(regexp-compile tree)
 Answers the compiled pattern for a pattern tree, as the two readers build it.
 A program usually makes a pattern with (regexp text) or (rx form ...)."
-  (let ((program (%compile-tree tree)))
-    (%make-regexp tree (%count-groups tree) program (%program-needs program))))
+  (let ((names (%collect-names tree))
+        (program (%compile-tree tree)))
+    (%make-regexp tree (%count-groups tree) program (%program-needs program) names)))
 
 (define (regexp text)
   "(regexp text)
@@ -963,7 +1078,11 @@ not a letter, a digit or a space gets a backslash."
         ((eq? (car tree) 'chr) (%escape-char (car (cdr tree))))
         ((eq? (car tree) 'rep) (%print-rep tree))
         ((eq? (car tree) 'group)
-         (string-append "(" (%print-alt (car (cdr (cdr tree)))) ")"))
+         (string-append (if (%group-name tree)
+                            (string-append "(?<" (symbol->string (%group-name tree)) ">")
+                            "(")
+                        (%print-alt (%group-body tree))
+                        ")"))
         ((eq? (car tree) 'nocase)
          (string-append "(?i:" (%print-alt (car (cdr tree))) ")"))
         ((eq? (car tree) 'set) (%print-set tree #f))
@@ -1061,14 +1180,16 @@ Answers the pattern's text, which (regexp ...) reads back to the same pattern."
 ;;; A match, and the searches that find one
 
 ;; A match is the text it was found in, the number of groups the pattern has,
-;; and the slots: two indexes per group, and the whole match's start and end.
-;; A group that did not take part has #f in both of its slots.
+;; the pattern's names, and the slots: two indexes per group, and the whole
+;; match's start and end. A group that did not take part has #f in both of its
+;; slots.
 (define-record-type <regexp-match>
-  (%make-match text groups slots)
+  (%make-match text groups slots names)
   %match?
   (text %match-text)
   (groups %match-groups)
-  (slots %match-slots))
+  (slots %match-slots)
+  (names %match-names))
 
 (define (%match-slot m n)
   (vector-ref (%match-slots m) n))
@@ -1089,11 +1210,23 @@ Answers the pattern's text, which (regexp ...) reads back to the same pattern."
         (error (string-append who ": past the end") n))
     n))
 
-(define (%group-index who opt groups)
-  (let ((n (%one-index who opt "the group")))
-    (if (or (< n 0) (> n groups))
-        (error (string-append who ": no such group") n))
-    n))
+;; (group-index who opt groups names) -- the number an argument gives, whether
+;; it is the number itself or a name the pattern holds. No argument is the whole
+;; match, which is group 0.
+(define (%group-index who opt groups names)
+  (let ((x (cond ((null? opt) 0)
+                 ((null? (cdr opt)) (car opt))
+                 (else (error (string-append who ": too many arguments") opt)))))
+    (cond ((integer? x)
+           (if (or (< x 0) (> x groups))
+               (error (string-append who ": no such group") x))
+           x)
+          ((symbol? x)
+           (let ((pair (assq x names)))
+             (if pair
+                 (cdr pair)
+                 (error (string-append who ": no such group name") x))))
+          (else (error (string-append who ": the group must be a whole number or a name") x)))))
 
 (define (rx-match? x)
   "(rx-match? x)
@@ -1103,26 +1236,27 @@ one test away."
 
 (define (rx-match-string m . opt)
   "(rx-match-string m [group])
-The text of the match, or of group n; #f when the group did not match."
+The text of the match, or of group n or of the group named name; #f when the
+group did not match."
   (if (not (%match? m)) (error "rx-match-string: not a match" m))
-  (let* ((n (%group-index "rx-match-string" opt (%match-groups m)))
+  (let* ((n (%group-index "rx-match-string" opt (%match-groups m) (%match-names m)))
          (start (%match-slot m (* 2 n)))
          (end (%match-slot m (+ (* 2 n) 1))))
     (if (and start end) (substring (%match-text m) start end) #f)))
 
 (define (rx-match-start m . opt)
   "(rx-match-start m [group])
-The index where the match starts, or where group n starts; #f when the group
-did not match."
+The index where the match starts, or where group n or the group named name
+starts; #f when the group did not match."
   (if (not (%match? m)) (error "rx-match-start: not a match" m))
-  (%match-slot m (* 2 (%group-index "rx-match-start" opt (%match-groups m)))))
+  (%match-slot m (* 2 (%group-index "rx-match-start" opt (%match-groups m) (%match-names m)))))
 
 (define (rx-match-end m . opt)
   "(rx-match-end m [group])
-The index where the match ends, or where group n ends; #f when the group did
-not match."
+The index where the match ends, or where group n or the group named name ends;
+#f when the group did not match."
   (if (not (%match? m)) (error "rx-match-end: not a match" m))
-  (%match-slot m (+ (* 2 (%group-index "rx-match-end" opt (%match-groups m))) 1)))
+  (%match-slot m (+ (* 2 (%group-index "rx-match-end" opt (%match-groups m) (%match-names m))) 1)))
 
 (define (rx-match-count m)
   "(rx-match-count m)
@@ -1141,7 +1275,7 @@ works."
   (let* ((chars (%text->chars text))
          (start (%start-index "regexp-search" opt (vector-length chars)))
          (m (%run re chars start #f)))
-    (and m (%make-match text (%regexp-groups re) m))))
+    (and m (%make-match text (%regexp-groups re) m (%regexp-names re)))))
 
 (define (regexp-search-all re text . opt)
   "(regexp-search-all re text [start])
@@ -1158,7 +1292,7 @@ character on, so the walk always ends."
             (reverse out)
             (let ((end (vector-ref m 1)))
               (loop (if (= end (vector-ref m 0)) (+ end 1) end)
-                    (cons (%make-match text (%regexp-groups re) m) out))))))))
+                    (cons (%make-match text (%regexp-groups re) m (%regexp-names re)) out))))))))
 
 (define (regexp-fold kons seed re text . opt)
   "(regexp-fold kons seed re text [start])
@@ -1174,10 +1308,22 @@ last acc."
 (define (%chars-onto s out)
   (append (reverse (string->list s)) out))
 
+;; (replacement-name cs) -- the name in the \k<name> a character list holds from
+;; just after its "<", and the characters after its ">"; #f when it has no
+;; name or no ">".
+(define (%replacement-name cs)
+  (let loop ((rest cs) (chars '()))
+    (cond ((null? rest) #f)
+          ((eq? (car rest) #\>)
+           (and (pair? chars)
+                (cons (string->symbol (list->string (reverse chars))) (cdr rest))))
+          ((%name-char? (car rest)) (loop (cdr rest) (cons (car rest) chars)))
+          (else #f))))
+
 ;; (expand-replacement replacement m) -- the replacement's text for the match:
-;; "&" is the whole match, "\1" to "\9" are the groups, "\&" and "\\" are
-;; the characters themselves, and so is any other character a backslash puts
-;; a backslash in front of.
+;; "&" is the whole match, "\1" to "\9" are the groups, "\k<name>" is a named
+;; group, "\&" and "\\" are the characters themselves, and so is any other
+;; character a backslash puts a backslash in front of.
 (define (%expand-replacement replacement m)
   (let loop ((cs (string->list replacement)) (out '()))
     (cond ((null? cs) (list->string (reverse out)))
@@ -1185,6 +1331,17 @@ last acc."
           ((eq? (car cs) #\\)
            (let ((rest (cdr cs)))
              (cond ((null? rest) (loop '() (cons #\\ out)))
+                   ((and (eq? (car rest) #\k)
+                         (pair? (cdr rest))
+                         (eq? (car (cdr rest)) #\<))
+                    (let ((parsed (%replacement-name (cdr (cdr rest)))))
+                      (if (not parsed)
+                          (error "regexp: unclosed group name in the replacement" replacement))
+                      (let ((pair (assq (car parsed) (%match-names m))))
+                        (if (not pair)
+                            (error "regexp: no such group name in the replacement" (car parsed)))
+                        (loop (cdr parsed)
+                              (%chars-onto (or (rx-match-string m (cdr pair)) "") out)))))
                    ((%decimal-digit? (car rest))
                     (let ((n (- (char->integer (car rest)) (char->integer #\0))))
                       (if (<= n (%match-groups m))
@@ -1198,7 +1355,8 @@ last acc."
 (define (regexp-replace re replacement string)
   "(regexp-replace re replacement string)
 string with its first match replaced. In the replacement, & is the whole match,
-\\1 to \\9 a group, \\& a literal & and \\\\ a literal backslash."
+\\1 to \\9 a group, \\k<name> a named group, \\& a literal & and \\\\ a literal
+backslash."
   (if (not (%regexp? re)) (error "regexp-replace: not a regexp" re))
   (if (not (string? replacement)) (error "regexp-replace: not a string" replacement))
   (if (not (string? string)) (error "regexp-replace: not a string" string))
@@ -1217,12 +1375,13 @@ string with its first match replaced. In the replacement, & is the whole match,
 (define (%replace-pieces re replacement text split?)
   (let* ((chars (%text->chars text))
          (len (vector-length chars))
-         (groups (%regexp-groups re)))
+         (groups (%regexp-groups re))
+         (names (%regexp-names re)))
     (let loop ((copied 0) (from 0) (out '()))
       (let ((slots (%run re chars from #f)))
         (if (not slots)
             (reverse (cons (substring text copied len) out))
-            (let* ((m (%make-match text groups slots))
+            (let* ((m (%make-match text groups slots names))
                    (start (vector-ref slots 0))
                    (end (vector-ref slots 1))
                    (next (if (= start end) (+ end 1) end))
@@ -1261,6 +1420,7 @@ kept."
 Answers a compiled pattern from the rx forms: (seq p ...), (alt p ...), (* p),
 (+ p), (? p), (lazy rep), (between n m p), (char c), (range lo hi), (not p),
 digit, alpha, space, word, any, bos, eos, bol, eol, wordb, nwordb, (group p),
-(nocase p). A string is its characters in turn, and #\\c is one character."
+(group name p), (nocase p). A string is its characters in turn, and #\\c is
+one character."
   (syntax-rules ()
     ((_ form ...) (regex:%rx-forms->regexp (list (quote form) ...)))))
