@@ -114,6 +114,9 @@ restarts: [0] continue [1] abort
 - **`abort`** abandons it. Cleanup code (the *after* part of `dynamic-wind`)
   still runs on the way out.
 
+Ctrl+C also stops a form that waits for a line. The break loop opens where the
+read stands, and `continue` reads a line again ([Chapter 3](03-files-and-directories.md#writing-to-the-screen)).
+
 Ctrl+C does nothing at an idle prompt, and it doesn't interfere with copying
 text you have selected. Your own error handlers never see an interrupt, so a
 `guard` can't swallow it.
