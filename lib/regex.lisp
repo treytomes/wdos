@@ -976,10 +976,14 @@
            (if (car (cdr spec)) (not in?) in?)))
         (else (error "regexp: bad character class" spec))))
 
+;; A set with the case ignored matches a character's two cases too, whatever
+;; script they are in: the case procedures answer for every code point, so the
+;; fold needs no rule of its own. A character with one case folds to itself,
+;; so asking costs an answer, not a mistake, and Roman numerals, which have a
+;; case and are not letters, fold as a letter would.
 (define (%set-matches? items c nocase?)
   (or (%set-items-any? items c)
       (and nocase?
-           (char-alphabetic? c)
            (or (%set-items-any? items (char-downcase c))
                (%set-items-any? items (char-upcase c))))))
 

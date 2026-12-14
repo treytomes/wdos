@@ -1154,9 +1154,14 @@ As built so far:
   it holds: a number, a character, a symbol's name, and in an `equal?` table
   a string's characters and the first items of a pair or vector. Any other
   key shares a bucket with its kind, which is slower but still right.
-- Case and character classes cover ASCII, Latin-1, Greek and Cyrillic, and
-  `ß` uppercases to `SS`. The reference evaluator uses all of Unicode's
-  tables, so a character outside those scripts can classify differently.
+- Case covers every code point, and so do the letters. `tools/unicode-case.mjs`
+  writes `%code-upcase`, `%code-downcase` and `%code-alphabetic?` their tables
+  from the data the reference evaluator asks, V8's own: runs of `(lo hi delta)`
+  for the mappings and `(lo hi)` for the letters, searched by code. A mapping
+  that answers two characters, such as `ß`'s `SS`, is left out, since a
+  character cannot become two, and `string-upcase` makes that one itself. The
+  digit and white-space classes stay narrower: ASCII's digits, the scripts
+  `%code-digit` names, and the code points `%code-whitespace?` names.
 - The compiler's derived forms (`cond`, `case`, `do`, `let-values`,
   `restart-case`, `parameterize` and the rest) and the runtime's procedures
   are the compiled side's own implementation of `lib/core.lisp`, which the

@@ -108,14 +108,16 @@ export function letters() {
 }
 
 /**
- * One table, as the Lisp that defines it.
+ * One table, as the Lisp that defines it: a literal vector, read as it stands
+ * when the runtime starts. A list turned into a vector at start-up costs a
+ * walk of its own for every run, which is deeper than the start-up stack.
  *
  * @param {string} name the variable
  * @param {number[][]} runs the runs
  * @returns {string} the define
  */
 const table = (name, runs) =>
-  `(define ${name}\n  (list->vector\n   '(${runs.map((run) => `\n     (${run.join(' ')})`).join('')}\n     )))\n`;
+  `(define ${name}\n  '#(${runs.map((run) => `\n     (${run.join(' ')})`).join('')}\n     ))\n`;
 
 /**
  * The whole generated section, markers included.
@@ -155,7 +157,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.log('the case tables are what V8 says');
   } else {
     await writeFile(RUNTIME, wanted);
-    const count = (/** @type {string} */ name) => (wanted.split(name)[1] ?? '').split('))').length;
-    console.log(`the case tables written to lib/compiler/runtime.lisp: ${count('%case-up-runs')} up runs`);
+    console.log('the case tables written to lib/compiler/runtime.lisp');
   }
 }

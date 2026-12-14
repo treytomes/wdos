@@ -378,10 +378,14 @@ Correct today, and each paced; only slower or narrower than it could be.
       rebuilds itself in 10.5 seconds against 6.0 before E11, and the runtime
       and compiler are 889,852 and 816,091 bytes against 584,351 and 439,033
       (docs/runtime.md, "What E11 cost the build").
-- [ ] **Character classes past Latin-1, Greek and Cyrillic.**
+- [x] **Character classes past Latin-1, Greek and Cyrillic.**
       `char-alphabetic?`, the case procedures and their kin answer for
       those scripts in the compiled runtime; the rest of Unicode answers as
-      if it had no case and no letters.
+      if it had no case and no letters. Done on 2026-12-14 for case and
+      letters: `tools/unicode-case.mjs` writes their tables from V8's data,
+      the data the reference evaluator asks, so both fold every script. The
+      digit and white-space classes are still narrower than Unicode's, and
+      are what is left of this item.
 - [ ] **One table of path cases for both normalizers.** The compiled
       runtime normalizes paths itself (`%normal-path`), as the Rust kernel
       did; `tools/paces-path.mjs`'s table of cases checks only
