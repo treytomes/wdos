@@ -1154,14 +1154,16 @@ As built so far:
   it holds: a number, a character, a symbol's name, and in an `equal?` table
   a string's characters and the first items of a pair or vector. Any other
   key shares a bucket with its kind, which is slower but still right.
-- Case covers every code point, and so do the letters. `tools/unicode-case.mjs`
-  writes `%code-upcase`, `%code-downcase` and `%code-alphabetic?` their tables
-  from the data the reference evaluator asks, V8's own: runs of `(lo hi delta)`
-  for the mappings and `(lo hi)` for the letters, searched by code. A mapping
-  that answers two characters, such as `ß`'s `SS`, is left out, since a
-  character cannot become two, and `string-upcase` makes that one itself. The
-  digit and white-space classes stay narrower: ASCII's digits, the scripts
-  `%code-digit` names, and the code points `%code-whitespace?` names.
+- Case, letters, digits and white space cover every code point.
+  `tools/unicode-tables.mjs` writes the tables `%code-upcase`, `%code-downcase`,
+  `%code-alphabetic?`, `%code-digit` and `%code-whitespace?` search, from the
+  data the reference evaluator asks, V8's own: runs of `(lo hi delta)` for the
+  case mappings, and `(lo hi)` for the letters, the digits and the spaces. A
+  digit's value is its distance from the start of its run modulo ten, since
+  Unicode's decimal digits come in sets of ten. A mapping that answers two
+  characters, such as `ß`'s `SS`, is left out, since a character cannot become
+  two, and `string-upcase` makes that one itself. `digit-value` still answers
+  for the ASCII ten, as the reference evaluator's does.
 - The compiler's derived forms (`cond`, `case`, `do`, `let-values`,
   `restart-case`, `parameterize` and the rest) and the runtime's procedures
   are the compiled side's own implementation of `lib/core.lisp`, which the

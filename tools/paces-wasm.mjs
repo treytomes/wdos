@@ -24,7 +24,7 @@ import {
   compile, compileLine, compileRuntime, compileRuntimeLine, compiler, reference, referenceSession, runCompiled, startSession,
 } from './cog-compile.mjs';
 import { check, group, report, skip } from './paces-fixtures.mjs';
-import { replace, section } from './unicode-case.mjs';
+import { replace, section } from './unicode-tables.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -365,17 +365,17 @@ group('compiler / the compiler compiles itself');
   });
 }
 
-// The runtime's case tables are generated (`tools/unicode-case.mjs`), so they
-// are checked as the atlas and the icons are: the committed text must be what
-// the generator writes from this Node's Unicode data. A table that lags the
-// engine would fold a script one way in the compiled runtime and the other in
-// the reference evaluator.
-await check('the runtime\'s case tables are what tools/unicode-case.mjs writes', () => {
+// The runtime's Unicode tables are generated (`tools/unicode-tables.mjs`), so
+// they are checked as the atlas and the icons are: the committed text must be
+// what the generator writes from this Node's Unicode data. A table that lags
+// the engine would fold a script, or hold a digit or a space, one way in the
+// compiled runtime and the other in the reference evaluator.
+await check('the runtime\'s Unicode tables are what tools/unicode-tables.mjs writes', () => {
   const source = readFileSync(join(ROOT, 'lib', 'compiler', 'runtime.lisp'), 'utf8');
   assert.equal(
     replace(source, section()),
     source,
-    'lib/compiler/runtime.lisp has stale case tables: run node tools/unicode-case.mjs',
+    'lib/compiler/runtime.lisp has stale Unicode tables: run node tools/unicode-tables.mjs',
   );
 });
 
@@ -480,12 +480,12 @@ console.log(
 group('compiler / the regex suite');
 
 /**
- * How many checks wdos's regex suite runs: twelve parts, and the runner that
+ * How many checks wdos's regex suite runs: thirteen parts, and the runner that
  * loads them in order. A change may raise this; it must not lower it. The
  * compiled runtime runs every one of them, so a check that stops early fails
  * here rather than passing quietly.
  */
-const REGEX_CHECKS = 722;
+const REGEX_CHECKS = 779;
 
 // tests/regex/ is wdos's own suite for lib/regex.lisp. The reference evaluator
 // runs the runner through the suite harness; the compiled REPL loads the same

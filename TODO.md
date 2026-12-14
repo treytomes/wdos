@@ -381,11 +381,12 @@ Correct today, and each paced; only slower or narrower than it could be.
 - [x] **Character classes past Latin-1, Greek and Cyrillic.**
       `char-alphabetic?`, the case procedures and their kin answer for
       those scripts in the compiled runtime; the rest of Unicode answers as
-      if it had no case and no letters. Done on 2026-12-14 for case and
-      letters: `tools/unicode-case.mjs` writes their tables from V8's data,
-      the data the reference evaluator asks, so both fold every script. The
-      digit and white-space classes are still narrower than Unicode's, and
-      are what is left of this item.
+      if it had no case and no letters. Done on 2026-12-14:
+      `tools/unicode-tables.mjs` writes the tables from V8's data, the data
+      the reference evaluator asks, so both place answer alike for every code
+      point and every script: case, the letters `\p{L}`, the decimal digits
+      `\p{Nd}` and the white space JavaScript's `\s` names. `digit-value` still
+      answers for the ASCII ten alone, as the reference evaluator's does.
 - [ ] **One table of path cases for both normalizers.** The compiled
       runtime normalizes paths itself (`%normal-path`), as the Rust kernel
       did; `tools/paces-path.mjs`'s table of cases checks only

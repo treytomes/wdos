@@ -926,9 +926,7 @@
 (define (%word-char? c)
   (or (char-alphabetic? c) (char-numeric? c) (eq? c #\_)))
 
-(define (%space-char? c)
-  (let ((code (char->integer c)))
-    (or (eq? c #\space) (= code 9) (= code 10) (= code 11) (= code 12) (= code 13))))
+
 
 ;; (named-class? name c) -- #t when c is a character of that class.
 ;; The POSIX classes, which a set holds as a named class: [[:alpha:]] is a set
@@ -946,9 +944,13 @@
     (or (< code 32) (= code 127))))
 
 (define (%named-class? name c)
-  (cond ((eq? name 'digit) (%decimal-digit? c))
+  (cond         ;; POSIX's digit and space are the character procedures': every
+        ;; decimal digit in Unicode, and every white space JavaScript calls
+        ;; one, which is what the reference evaluator asks and what the
+        ;; compiled runtime's tables answer.
+        ((eq? name 'digit) (char-numeric? c))
         ((eq? name 'alpha) (char-alphabetic? c))
-        ((eq? name 'space) (%space-char? c))
+        ((eq? name 'space) (char-whitespace? c))
         ((eq? name 'word) (%word-char? c))
         ((eq? name 'any) (not (eq? c #\newline)))
         ((eq? name 'anynl) #t)
@@ -960,10 +962,10 @@
         ((eq? name 'cntrl) (%control-char? c))
         ((eq? name 'punct)
          (and (not (%control-char? c))
-              (not (%space-char? c))
+              (not (char-whitespace? c))
               (not (char-alphabetic? c))
               (not (char-numeric? c))))
-        ((eq? name 'graph) (and (not (%control-char? c)) (not (%space-char? c))))
+        ((eq? name 'graph) (and (not (%control-char? c)) (not (char-whitespace? c))))
         ((eq? name 'print) (not (%control-char? c)))
         (else (error "regexp: bad character class" name))))
 
