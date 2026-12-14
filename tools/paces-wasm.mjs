@@ -462,6 +462,41 @@ console.log(
   `  compiled, the suites pass ${suitePassed} of their ${suiteTotal} checks; the reference evaluator passes ${referencePassed}`,
 );
 
+group('compiler / the regex suite');
+
+/**
+ * How many checks wdos's regex suite runs: seven parts, and the runner that
+ * loads them in order. A change may raise this; it must not lower it. The
+ * compiled runtime runs every one of them, so a check that stops early fails
+ * here rather than passing quietly.
+ */
+const REGEX_CHECKS = 341;
+
+// tests/regex/ is wdos's own suite for lib/regex.lisp. The reference evaluator
+// runs the runner through the suite harness; the compiled REPL loads the same
+// file, as a person would at the prompt, and reports its checks as it goes.
+// Each part requires the library itself, so the runner's require puts it in
+// place once and the parts' own requires do nothing.
+const regexReference = await runSuiteInWorker('regex-test', 'tests/regex');
+await check(`tests/regex/regex-test.lisp passes all ${REGEX_CHECKS} checks in the reference evaluator`, () => {
+  assert.equal(regexReference.stopped, null, `stopped: ${regexReference.stopped}`);
+  assert.equal(`${regexReference.passed}/${regexReference.total}`, `${REGEX_CHECKS}/${REGEX_CHECKS}`);
+});
+await check(`tests/regex/regex-test.lisp passes all ${REGEX_CHECKS} checks compiled, as the reference evaluator does`, () => {
+  const session = startSession(seeded.runtime);
+  assert.equal(session.link(seeded.compiler), 0, `the compiler did not link: ${session.output()}`);
+  session.type('(load "tests/regex/regex-test.lisp")');
+  const output = session.output();
+  const result = /== RESULT: (\d+)\/(\d+) checks passed ==/u.exec(output);
+  assert.ok(result !== null, `it did not report: ${output.slice(-300)}`);
+  const got = `${result[1]}/${result[2]}`;
+  assert.equal(
+    got,
+    `${REGEX_CHECKS}/${REGEX_CHECKS}`,
+    `compiled: ${got}, the reference: ${regexReference.passed}/${regexReference.total}`,
+  );
+});
+
 group('compiler / a file read as it arrives');
 
 /**
