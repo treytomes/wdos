@@ -25,6 +25,8 @@
 ;;;   (group n p)               a capturing group, numbered from 1
 ;;;   (group n name p)          the same, with a name that a match answers to
 ;;;   (nocase p)                p, with case ignored
+;;;   (case p)                  p, with case kept, inside a (nocase p)
+;;;   (dotall p)                p, with . taking a newline too
 ;;;   (set item ...)            a character in the set
 ;;;   (nset item ...)           a character not in the set
 ;;;   (range #\a #\z)           a set item, lo to hi
@@ -166,23 +168,56 @@
 (define (%parse-seq st text)
   (let loop ((parts '()))
     (cond ((%p-end? st) (%seq-node (reverse parts)))
-          ;; (?i) ignores case from here to the end of this group.
-          ((%at-case-flag? st)
-           (%seq-node (append (reverse parts) (list (%parse-case-rest st text)))))
+          ;; (?i), (?-i) and (?s) hold from here to the end of this group.
+          ((%at-spread-flag? st)
+           (%seq-node (append (reverse parts)
+                              (list (%parse-spread-flag st text (%at-flag? st))))))
           (else (loop (cons (%parse-term st text) parts))))))
 
-(define (%at-case-flag? st)
+;; (flag-form-at st k) -- the flag a pattern sets at k, as (flag on? end
+;; length): #\i with case ignored or back on, #\s with . taking a newline. The
+;; end is #\) for a flag that holds to the end of its group, #\: for one with a
+;; group of its own, and #f for anything else. A dot-all flag has no off form,
+;; so (?-s) is not read, as Perl does not read it either.
+(define (%flag-form-at st k)
+  (let* ((c (%p-peek-at st k))
+         (off? (eq? c #\-))
+         (flag (if off? (%p-peek-at st (+ k 1)) c))
+         (end (if off? (%p-peek-at st (+ k 2)) (%p-peek-at st (+ k 1)))))
+    (cond ((not (or (eq? flag #\i) (eq? flag #\s))) #f)
+          ((not (or (eq? end #\)) (eq? end #\:))) #f)
+          ((and off? (eq? flag #\s)) #f)
+          (else (list flag (not off?) end (if off? (+ k 3) (+ k 2)))))))
+
+(define (%at-flag? st)
   (and (eq? (%p-peek st) #\()
        (eq? (%p-peek-at st 1) #\?)
-       (eq? (%p-peek-at st 2) #\i)
-       (eq? (%p-peek-at st 3) #\))))
+       (%flag-form-at st 2)))
 
-(define (%parse-case-rest st text)
-  (let ((start (%p-pos st)))
-    (%p-advance! st) (%p-advance! st) (%p-advance! st) (%p-advance! st)
-    (if (%p-done? st)
-        (list 'nocase (list 'seq))
-        (list 'nocase (%parse-seq st text)))))
+(define (%at-spread-flag? st)
+  (let ((form (%at-flag? st)))
+    (and form (eq? (car (cdr (cdr form))) #\)))))
+
+(define (%p-advance-n! st n)
+  (if (> n 0)
+      (begin (%p-advance! st) (%p-advance-n! st (- n 1)))
+      #f))
+
+;; (parse-spread-flag st text form) -- the flag, and the rest of the group
+;; wrapped in what it says.
+(define (%parse-spread-flag st text form)
+  (let ((length (car (cdr (cdr (cdr form))))))
+    (%p-advance-n! st length)
+    (%flag-node (car form)
+                (car (cdr form))
+                (if (%p-done? st) (list 'seq) (%parse-seq st text)))))
+
+;; (flag-node flag on? body) -- the tree a flag makes: case ignored, case kept,
+;; or . taking a newline.
+(define (%flag-node flag on? body)
+  (cond ((not (eq? flag #\i)) (list 'dotall body))
+        (on? (list 'nocase body))
+        (else (list 'case body))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Reading one term: an atom, then its repetition when it has one
@@ -258,16 +293,15 @@
     (if (eq? (%p-peek st) #\?)
         (begin
           (%p-advance! st)
-          (let ((c (%p-peek st)))
-            (cond ((eq? c #\:) (%p-advance! st)
+          (let ((c (%p-peek st))
+                (form (%flag-form-at st 0)))
+            (cond ((and form (eq? (car (cdr (cdr form))) #\:))
+                   (%p-advance-n! st (car (cdr (cdr (cdr form)))))
+                   (%flag-node (car form) (car (cdr form))
+                               (%parse-group-body st text start)))
+                  ((eq? c #\:) (%p-advance! st)
                    (%parse-group-body st text start))
                   ((eq? c #\<) (%parse-named-group st text start))
-                  ((eq? c #\i)
-                   (%p-advance! st)
-                   (if (eq? (%p-peek st) #\:)
-                       (begin (%p-advance! st)
-                              (list 'nocase (%parse-group-body st text start)))
-                       (%p-error text start "unsupported group syntax")))
                   (else (%p-error text start "unsupported group syntax")))))
         (let ((n (+ (vector-ref st 2) 1)))
           (vector-set! st 2 n)
@@ -688,6 +722,8 @@
            (%compile! (%group-body tree) e nocase?)
            (%emit! e (list 'save (+ (* 2 n) 1)))))
         ((eq? (car tree) 'nocase) (%compile! (car (cdr tree)) e #t))
+        ((eq? (car tree) 'case) (%compile! (car (cdr tree)) e #f))
+        ((eq? (car tree) 'dotall) (%compile! (%dotall-tree (car (cdr tree))) e nocase?))
         ((eq? (car tree) 'set)
          (%emit! e (list 'class (cons 'set (cons #f (cons nocase? (cdr tree)))))))
         ((eq? (car tree) 'nset)
@@ -695,6 +731,13 @@
         ((eq? (car tree) 'not)
          (%emit! e (list 'class (%negate-spec (car (cdr tree)) nocase?))))
         (else (error "regexp-compile: bad pattern tree" tree))))
+
+;; (dotall-tree tree) -- the tree with every . in it taking a newline too, as
+;; the anynl class does. The tree keeps its plain ., so the printer is the same.
+(define (%dotall-tree tree)
+  (cond ((eq? tree 'any) 'anynl)
+        ((not (pair? tree)) tree)
+        (else (cons (car tree) (map %dotall-tree (cdr tree))))))
 
 ;; A character, which is a set of two cases when the case is ignored.
 (define (%compile-char! c e nocase?)
@@ -709,7 +752,7 @@
       #f))
 
 (define (%compile-name! name e)
-  (cond ((memq name '(digit alpha space word any)) (%emit! e (list 'class name)))
+  (cond ((memq name '(digit alpha space word any anynl)) (%emit! e (list 'class name)))
         ((eq? name 'bos) (%emit! e (list 'bos)))
         ((eq? name 'eos) (%emit! e (list 'eos)))
         ((eq? name 'bol) (%emit! e (list 'bol)))
@@ -908,6 +951,7 @@
         ((eq? name 'space) (%space-char? c))
         ((eq? name 'word) (%word-char? c))
         ((eq? name 'any) (not (eq? c #\newline)))
+        ((eq? name 'anynl) #t)
         ((eq? name 'alnum) (or (char-alphabetic? c) (char-numeric? c)))
         ((eq? name 'upper) (char-upper-case? c))
         ((eq? name 'lower) (char-lower-case? c))
@@ -1139,6 +1183,10 @@ not a letter, a digit or a space gets a backslash."
                         ")"))
         ((eq? (car tree) 'nocase)
          (string-append "(?i:" (%print-alt (car (cdr tree))) ")"))
+        ((eq? (car tree) 'case)
+         (string-append "(?-i:" (%print-alt (car (cdr tree))) ")"))
+        ((eq? (car tree) 'dotall)
+         (string-append "(?s:" (%print-alt (car (cdr tree))) ")"))
         ((eq? (car tree) 'set) (%print-set tree #f))
         ((eq? (car tree) 'nset) (%print-set tree #t))
         ((eq? (car tree) 'not) (%print-not tree))

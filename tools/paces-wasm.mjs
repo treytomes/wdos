@@ -465,12 +465,12 @@ console.log(
 group('compiler / the regex suite');
 
 /**
- * How many checks wdos's regex suite runs: nine parts, and the runner that
+ * How many checks wdos's regex suite runs: ten parts, and the runner that
  * loads them in order. A change may raise this; it must not lower it. The
  * compiled runtime runs every one of them, so a check that stops early fails
  * here rather than passing quietly.
  */
-const REGEX_CHECKS = 458;
+const REGEX_CHECKS = 507;
 
 // tests/regex/ is wdos's own suite for lib/regex.lisp. The reference evaluator
 // runs the runner through the suite harness; the compiled REPL loads the same
