@@ -36,6 +36,10 @@ there too.
    form that never returns.
 8. [Glossary of built-in forms](08-glossary.md): every built-in name, grouped
    by section, with its call form and what it does.
+9. [Records: a type of your own](09-records.md): what a record is,
+   `define-record-type`, fields and modifiers, and a worked example.
+10. [Hash tables](10-hash-tables.md): keys and values, the procedures that work
+   on a table, how keys are compared, and a worked example.
 
 ## Conventions
 
@@ -61,7 +65,7 @@ node tools/manual-glossary.mjs           # rewrite docs/manual/08-glossary.md
 node tools/manual-glossary.mjs --check   # fail if it is out of date
 ```
 
-Chapters 1 to 7 are written by hand. `npm run site` converts them to the HTML
+Chapters 1 to 7, 9 and 10 are written by hand. `npm run site` converts them to the HTML
 pages in `dist/docs/manual/` with `tools/manual-site.mjs`, and the offline shell
 precaches those pages; a link to a chapter's `.md` file becomes a link to its
 page. Each chapter page also links to the chapter before it and the one after,

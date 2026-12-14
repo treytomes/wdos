@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '0b18ecbb664a';
+const VERSION = '71686d687490';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -142,6 +142,8 @@ const PRECACHE = [
   './docs/manual/06-errors-and-the-break-loop.html',
   './docs/manual/07-when-something-goes-wrong.html',
   './docs/manual/08-glossary.html',
+  './docs/manual/09-records.html',
+  './docs/manual/10-hash-tables.html',
 ];
 
 self.addEventListener('install', (event) => {

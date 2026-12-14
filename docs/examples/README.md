@@ -25,8 +25,8 @@ there are lost.
 | [strings.lisp](strings.lisp) | case, splitting and joining, searching, numbers to and from text, characters | [Glossary](../manual/08-glossary.md) |
 | [vectors.lisp](vectors.lisp) | changing a place, `vector-map`, `subvector` and a table of counts | [Glossary](../manual/08-glossary.md) |
 | [numbers.lisp](numbers.lisp) | big integers, exact fractions, rounding and division | [Glossary](../manual/08-glossary.md) |
-| [hash-tables.lisp](hash-tables.lisp) | a word count: counting, sorting the keys, walking a table | [Glossary](../manual/08-glossary.md) |
-| [records.lisp](records.lisp) | `define-record-type`: a type with its own fields and setters | [Glossary](../manual/08-glossary.md) |
+| [hash-tables.lisp](hash-tables.lisp) | a word count: counting, sorting the keys, walking a table | [Hash tables](../manual/10-hash-tables.md) |
+| [records.lisp](records.lisp) | `define-record-type`: a type with its own fields and setters | [Records](../manual/09-records.md) |
 | [control.lisp](control.lisp) | named `let`, `do`, several values, `parameterize` and `dynamic-wind` | [The prompt](../manual/02-the-prompt.md) |
 | [conditions.lisp](conditions.lisp) | `guard`, `error`, `raise` and reading an error's report | [Errors and the break loop](../manual/06-errors-and-the-break-loop.md) |
 | [macros.lisp](macros.lisp) | `define-syntax` with `syntax-rules`, and `macroexpand-1` | [Glossary](../manual/08-glossary.md) |
