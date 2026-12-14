@@ -44,6 +44,49 @@ is mounted there, not what the folder holds. `/mnt` is made the same way, so it
 appears in `/` as soon as a folder is mounted at `/mnt/host`. In the desktop app
 it is there from the start.
 
+## Writing to the screen
+
+`/dev/console` and `/dev/tty` are the screen. They are one device with two
+names: `console` is wdos's own, and `tty` is the name a Unix program looks for.
+Writing to either prints at the caret, which is where the prompt is.
+
+A program prints with `display`, `write` or `write-string`, and those already go
+to the screen. The names matter when a program's output goes somewhere else,
+such as a file:
+
+```lisp
+> (with-output-to-file "/home/log.txt"
+    (lambda ()
+      (display "step one\n")
+      (with-output-to-file "/dev/console" (lambda () (display "working...")))))
+working...> (cat "/home/log.txt")
+step one
+```
+
+The file holds `step one`, and the screen says `working...` while the form runs.
+`display` writes no line break, so `working...` ends where the prompt begins.
+Add `\n`, or call `(newline)`, to end a line.
+
+The two names need no setup. They are there in the browser and in the desktop
+app, and a missing one cannot happen.
+
+You can write to them, but you cannot read them. The keyboard belongs to the
+prompt, so reading either name is an invalid path:
+
+```lisp
+> (cat "/dev/console")
+error: call-with-input-file: invalid path or name: /dev/console
+```
+
+wdos can't yet give a program the keys as they are pressed and released, or a
+line in the middle of a form. The prompt reads a whole line, then runs it. A
+program can read files, `/dev/net` and `/dev/db`, but not the keyboard.
+
+Text goes where the caret is, in the console's colour and background. wdos has
+no call yet to put text at a given column and row, or to set a foreground or
+background colour from Lisp. `demo.html` shows what the display layers can do
+with colour and cells; the console keeps to plain text.
+
 ## The current directory
 
 ```lisp
