@@ -8,6 +8,8 @@
  * the loop; `tools/paces-layers.mjs` covers the pixel, sprite and tile layers.
  */
 
+import { beginCheck } from './paces-control.mjs';
+
 import {
   displayMode,
   DisplayManager,
@@ -159,6 +161,8 @@ export function group(name) {
  * @returns {Promise<void>} resolves once the result is recorded
  */
 export async function check(name, fn) {
+  const finish = beginCheck(`${groupName} / ${name}`);
+  if (finish === null) return;
   try {
     await fn();
     results.push({ group: groupName, name, status: 'ok' });
@@ -169,6 +173,8 @@ export async function check(name, fn) {
       status: 'fail',
       error: error instanceof Error ? error : new Error(String(error)),
     });
+  } finally {
+    finish();
   }
 }
 
@@ -206,7 +212,10 @@ export function answered(answer) {
  * @param {string} reason why it was skipped and where it does run
  */
 export function skip(name, reason) {
+  const finish = beginCheck(`${groupName} / ${name}`);
+  if (finish === null) return;
   results.push({ group: groupName, name, status: 'skip', reason });
+  finish();
 }
 
 /* ------------------------------------------------------------------ stubs */

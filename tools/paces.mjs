@@ -328,6 +328,55 @@ await check('newline and carriage return move the cursor', () => {
   );
 });
 
+await check('horizontal tabs advance to eight-column stops across print calls', () => {
+  const text = new TextDisplay({ atlas: ATLAS });
+  text.layout(pageOf(8 * 32, 12 * 3));
+  text.print('a');
+  text.print('\t');
+  assert.equal(text.column, 8);
+  text.print('c\tz');
+  assert.equal(text.cell(0, 0), 'a');
+  assert.equal(text.cell(8, 0), 'c');
+  assert.equal(text.cell(16, 0), 'z');
+  for (let col = 1; col < 8; col += 1) assert.equal(text.cell(col, 0), ' ');
+  text.print('\r\tq');
+  assert.equal(text.cell(8, 0), 'q', 'return resets tab positioning to the row start');
+  text.print('\n\tq');
+  assert.equal(text.cell(8, 1), 'q', 'newline also resets the stops');
+});
+
+await check('horizontal tabs stop at row edges and wrap pending full rows', () => {
+  const text = new TextDisplay({ atlas: ATLAS });
+  text.layout(pageOf(8 * 10, 12 * 3));
+  text.print('123456789\tc');
+  assert.equal(text.cell(9, 0), ' ');
+  assert.equal(text.cell(0, 1), 'c');
+  text.print('123456789');
+  text.print('\tx');
+  assert.equal(text.cell(8, 2), 'x', 'a tab after a full row starts on the next row');
+  text.layout(pageOf(8, 12 * 3));
+  text.clear();
+  text.print('a\tb');
+  assert.equal(text.cell(0, 0), 'a');
+  assert.equal(text.cell(0, 1), ' ');
+  assert.equal(text.cell(0, 2), 'b', 'one-column grids still advance without looping');
+});
+
+await check('horizontal tab padding clears old glyphs with the current colors', () => {
+  const text = new TextDisplay({ atlas: ATLAS });
+  text.layout(pageOf(8 * 16, 12 * 2));
+  text.print('abcdefgh');
+  text.color = color.red;
+  text.backgroundColor = color.blue;
+  text.print('\r\t');
+  for (let col = 0; col < 8; col += 1) {
+    assert.equal(text.cell(col, 0), ' ');
+    assert.deepEqual(text.getCellColor(col, 0), { fg: color.red, bg: color.blue });
+  }
+  text.setCell(0, 1, 9);
+  assert.equal(text.cell(0, 1), '\t', 'raw cell placement still addresses all CP437 glyphs');
+});
+
 await check('the full 256-glyph sheet maps to distinct, aligned atlas cells', () => {
   const text = new TextDisplay({ atlas: ATLAS });
   text.layout(pageOf(8 * 17, 12 * 18));

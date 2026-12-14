@@ -349,7 +349,7 @@ export function installBuiltins(interp) {
   installLists(def, call);
   installText(def, call);
   installVectors(def, call);
-  installTables(def, call);
+  installTables(def, call, interp);
   installRecords(def);
   installControl(interp, def, call);
   installPorts(interp, def, call);
@@ -1113,8 +1113,9 @@ function installVectors(def, call) {
 /**
  * @param {Def} def
  * @param {Call} call
+ * @param {Interpreter} interp the optional host's table observer
  */
-function installTables(def, call) {
+function installTables(def, call, interp) {
   /** @param {Value} p @returns {'eq' | 'eqv' | 'equal'} */
   const kindOf = (p) => {
     if (p === undefined) return 'equal';
@@ -1126,6 +1127,7 @@ function installTables(def, call) {
   /** @param {HashTable} t @param {Value} k @param {Value} v */
   const put = (t, k, v) => {
     t.map.set(tableKey(t, k), { key: k, value: v });
+    interp.onHashTableChange?.(t);
   };
   def('make-hash-table', 0, 2, ([p]) => new HashTable(kindOf(p)));
   def('hash-table?', 1, 1, ([t]) => t instanceof HashTable);
@@ -1150,6 +1152,7 @@ function installTables(def, call) {
   def('hash-table-delete!', 2, 2, ([t, k]) => {
     const h = table('hash-table-delete!', t);
     h.map.delete(tableKey(h, k));
+    interp.onHashTableChange?.(h);
     return UNSPECIFIED;
   });
   /** @param {Value[]} args @param {string} name @returns {boolean} */
@@ -1201,7 +1204,9 @@ function installTables(def, call) {
     return copy;
   });
   def('hash-table-clear!', 1, 1, ([t]) => {
-    table('hash-table-clear!', t).map.clear();
+    const h = table('hash-table-clear!', t);
+    h.map.clear();
+    interp.onHashTableChange?.(h);
     return UNSPECIFIED;
   });
 }

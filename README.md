@@ -59,6 +59,8 @@ npm run site     # assembles dist/: index.html, app.js, src/ and the atlas
 npm run icons    # regenerates the installed-app icons from their art grid
 npm run shell    # rewrites the offline-shell cache version from the precached files
 npm run paces    # headless display checks; exits non-zero on failure
+npm run paces -- --list      # list selectable headless modules
+npm run paces -- --module cog-kernel --check "last interactive result" --timing
 npm run paces -- --browser   # browser-only checks in a visible page (Ctrl+C stops it)
 python3 -m http.server 3001 --directory dist   # any static server, then open / 
 ```
@@ -79,6 +81,18 @@ glyph in its device-pixel cell at the current DPR, the 256 glyphs rasterising
 distinctly with their box-drawing joins and blocks tiling seamlessly, each layer
 mode painting, and real keydown events driving the line editor. The server runs
 until Ctrl+C; `--port <n>` pins its port.
+
+For everyday development, select a module with `--module NAME` (repeat it for
+several modules) and optionally select checks with `--check "text"`. The check
+filter is a literal, case-insensitive substring of the full label, including its
+group; omitted check bodies do not run. A filter matching nothing fails instead
+of reporting a false pass. `--timing` shows the ten slowest checks in each module
+and ranks module durations; module wall time includes imports and setup.
+Direct invocations such as `node tools/paces-cog-kernel.mjs --check "last interactive result" --timing`
+support the same check filter and timing report.
+
+Plain `npm run paces` remains the complete sequential, fail-fast validation used
+by CI. Focused runs do not replace it before a release or milestone.
 
 The atlas image is generated rather than committed, so build it before serving the
 site; CI runs the same site step and publishes `dist/` to Pages, so
@@ -136,6 +150,17 @@ Without an atlas the system starts with only the background layer lit.
 | `public/`        | Page, demos, entry points, manifest, icons and the offline shell |
 | `tools/`         | Build scripts (font atlas, icons, shell version, site assembly) |
 | `tests/`         | cog-lisp's suites and transcripts, and the compiler's sessions and programs |
+
+## User settings
+
+`/home/.wdos.json` holds persistent user preferences. To use four-column tab
+stops instead of the default eight, write `{"tab-width":4}` and reboot.
+Settings are read from the mounted `/home` disk before either REPL starts.
+A missing file uses defaults; invalid settings warn without preventing startup.
+The settings initialize the VM's `*env*` hash table. For a session-only change,
+evaluate `(hash-table-set! *env* 'tab-width 4)`; subsequent console output and
+editing use the new interval immediately.
+See [the manual](docs/manual/02-the-prompt.md#user-settings-homewdosjson).
 
 ## The display system
 

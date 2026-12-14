@@ -9,6 +9,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { beginCheck } from './paces-control.mjs';
 
 import { isAbsolute, MAX_COMPONENT_BYTES, normalize } from '../src/fs/path.js';
 
@@ -23,6 +24,8 @@ const results = [];
  * @returns {Promise<void>} resolves once the outcome is recorded
  */
 async function check(name, fn) {
+  const finish = beginCheck(`path / ${name}`);
+  if (finish === null) return;
   try {
     await fn();
     results.push({ name, status: 'ok' });
@@ -32,6 +35,8 @@ async function check(name, fn) {
       status: 'fail',
       error: error instanceof Error ? error : new Error(String(error)),
     });
+  } finally {
+    finish();
   }
 }
 

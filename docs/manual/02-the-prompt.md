@@ -90,6 +90,80 @@ mind about.
   hello 42 world
   ```
 
+### Horizontal tabs
+
+An actual tab advances to the next tab stop (eight columns by default), using blank spaces
+on the screen. Stops are measured from the left edge, at columns 8, 16, 24 and
+so on (counting from column 0). At the right edge, the next character wraps to
+the next row.
+
+```lisp
+> (write-string (string-append "a" "\t" "c")) (newline)
+a       c
+```
+
+The same stops apply to `display`, `write-char`, console files and the Tab key
+while editing. A tab remains one character in the input and in files: Left,
+Right, Backspace and Delete cross or remove it as one character.
+
+A string printed by `write`, or echoed as a REPL result, still shows `\t`:
+`"a\tc"`. This is the readable spelling of the tab inside the string, not
+console padding. String ports and files keep the actual tab byte.
+
+### User settings, `/home/.wdos.json`
+
+User settings live in `/home/.wdos.json`, separate from the temporary system
+boot script in `/etc`. To use **four-column** stops, make this JSON file:
+
+```json
+{
+  "tab-width": 4
+}
+```
+
+You can create or replace it from the prompt:
+
+```lisp
+> (call-with-output-file "/home/.wdos.json"
+    (lambda (out) (display "{\"tab-width\":4}\n" out)))
+> (reboot)
+```
+
+Settings are read before the prompt starts, in both evaluators and in the
+browser and desktop app. Reboot after changing the file. With `tab-width` set
+to 4, stops are at columns 4, 8, 12 and so on, and the example above prints
+`a   c`. Set it to 8 to restore the default. The interval may be any positive
+whole number.
+
+The file belongs to whichever disk is mounted at `/home`: the app's store or
+your chosen folder. It survives a reboot unless `/home` is memory only.
+Changing disks during a session does not change the current settings; reboot
+to read settings from the newly selected disk.
+
+A missing file uses defaults; wdos does not create one or overwrite yours
+automatically. Invalid JSON or an invalid interval prints a `config:` warning
+at startup and uses the default. Unknown settings are ignored with a warning.
+Settings files are limited to 16 KiB. Currently `tab-width` is the only setting.
+
+The VM keeps its environment in the global hash table `*env*`, with **symbol
+keys**, not string keys. At reboot it starts with defaults, then merges the
+settings file. Inspect or override it at the prompt:
+
+```lisp
+> (hash-table-ref *env* 'tab-width)
+8
+> (hash-table-set! *env* 'tab-width 4)
+> (write-string "a\tc") (newline)
+a   c
+```
+
+Table changes immediately affect subsequent console output and editing; they
+do not reflow text already printed. Deleting `tab-width`, clearing the table,
+or giving it an invalid value makes the console use eight columns without
+rewriting the table. Other symbols can hold your own VM environment values.
+Interactive overrides last for the session; reboot reads the configuration
+file again. The JSON spelling is `"tab-width"` only.
+
 ### Reusing the last result
 
 `_` holds the last value printed by the REPL:
@@ -133,7 +207,7 @@ first result, `_` is unbound.
 | **Escape** | Throw away the line you are typing and show the prompt again. The line is not added to the history |
 | **Backspace**, **Delete** | Delete the character before or under the cursor |
 | **←**, **→**, **Home**, **End** | Move within the line |
-| **Tab** | Insert a tab in the line, shown as **→**. The console keeps the focus, so Tab never moves to the buttons on the page |
+| **Tab** | Insert a tab and advance to the next configured stop (eight columns by default). The console keeps the focus, so Tab never moves to the buttons on the page |
 | **↑**, **↓** | Go back and forward through the last 64 lines you typed |
 | **Ctrl+C** | Interrupt the form that is running, or leave a read that waits for a line ([Chapter 6](06-errors-and-the-break-loop.md#interrupting-with-ctrlc)) |
 | **Right Ctrl+O** | Choose a folder on your computer for `/home` ([Chapter 3](03-files-and-directories.md#mounting-a-folder-from-your-computer)) |

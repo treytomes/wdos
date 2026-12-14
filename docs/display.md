@@ -54,7 +54,8 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
   produces fades and modal dimming.
 - **Text.** The grid is derived from the page: `floor(width / 8)` columns by
   `floor(height / 12)` rows. `print()` wraps at the right column, scrolls at the
-  bottom row, handles `\n` and `\r`, maps the CP437 control bytes 0x01–0x1F to
+  bottom row, handles `\n`, `\r` and `\t` (blank padding to configurable tab
+  stops, clipped at the row edge), maps the remaining CP437 control bytes 0x01–0x1F to
   their glyphs and prints anything above 0xFF as `?`. `setCell`, `setCellColor`,
   `cell`, `getCellColor` and `inverse` work on individual cells. The blink phase
   is advanced by `tick()`; only a phase flip marks the layer dirty, so a blinking

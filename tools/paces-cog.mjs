@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createCog, displayString, evaluate, writeString } from '../src/cog/index.js';
 import { runSuiteInWorker, suites } from './cog-suites.mjs';
+import { beginCheck, matchesCheck } from './paces-control.mjs';
 
 /**
  * Each suite's floor. A missing suite is a failure: a new suite needs a floor.
@@ -57,10 +58,13 @@ const TAIL_CALLS = {
 let failed = 0;
 console.log('\ncog paces');
 for (const [shape, source] of Object.entries(TAIL_CALLS)) {
+  const finish = beginCheck(`cog / tail calls / ${shape}`);
+  if (finish === null) continue;
   const outcome = evaluate(createCog({ bare: true }), source);
   const ok = outcome.error === null && displayString(outcome.value) === 'done';
   if (!ok) failed += 1;
   console.log(`  ${ok ? 'ok  ' : 'FAIL'} cog / tail calls / ${shape}${ok ? '' : `: ${outcome.error ?? displayString(outcome.value)}`}`);
+  finish();
 }
 
 /* The built-in libraries, lib/core.lisp, format.lisp and json.lisp, loaded
@@ -81,21 +85,34 @@ const OWN_NAMES = {
     '(2 1)',
   ],
 };
-const libraries = createCog({ readFile: (path) => readFileSync(join(ROOT, path), 'utf8'), libRoot: 'lib' });
-evaluate(libraries, "(define (car p) 'mine) (define (cdr p) 'mine)");
+const libraries = Object.keys(OWN_NAMES).some((shape) => matchesCheck(`cog / built-in libraries keep their names / ${shape}`))
+  ? createCog({ readFile: (path) => readFileSync(join(ROOT, path), 'utf8'), libRoot: 'lib' }) : null;
+if (libraries !== null) evaluate(libraries, "(define (car p) 'mine) (define (cdr p) 'mine)");
 for (const [shape, [source, want]] of Object.entries(OWN_NAMES)) {
+  const finish = beginCheck(`cog / built-in libraries keep their names / ${shape}`);
+  if (finish === null || libraries === null) continue;
   const outcome = evaluate(libraries, source);
   const got = outcome.error ?? writeString(outcome.value);
   const ok = outcome.error === null && got === want;
   if (!ok) failed += 1;
   console.log(`  ${ok ? 'ok  ' : 'FAIL'} cog / built-in libraries keep their names / ${shape}${ok ? '' : `: ${got}, want ${want}`}`);
+  finish();
 }
 
-const results = await Promise.all(suites().map((suite) => runSuiteInWorker(suite)));
+const results = await Promise.all(suites().map(async (suite) => {
+  const finish = beginCheck(`cog / ${suite}`);
+  if (finish === null) return null;
+  try {
+    return await runSuiteInWorker(suite);
+  } finally {
+    finish();
+  }
+}));
 
 let passed = 0;
 let total = 0;
 for (const r of results) {
+  if (r === null) continue;
   passed += r.passed;
   total += r.total;
   const entry = FLOORS[r.suite];

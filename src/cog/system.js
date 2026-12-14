@@ -20,7 +20,7 @@ import { normalize } from '../fs/path.js';
 import { ERRNO, OPEN, STATUS } from '../fs/status.js';
 import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
 import { CogError, Pending, Transfer } from './errors.js';
-import { MString, UNSPECIFIED, list } from './values.js';
+import { HashTable, MString, UNSPECIFIED, list, sym } from './values.js';
 
 /** Where paths and byte runs are staged in the machine's memory. */
 export const ARENA_BASE = 0x2000;
@@ -501,6 +501,10 @@ export class HostFiles {
  * @returns {void}
  */
 export function installSystem(interp, files) {
+  const env = new HashTable('eq');
+  const key = sym('tab-width');
+  env.map.set(key, { key, value: 8n });
+  interp.defineGlobal(sym('*env*'), env);
   /**
    * @param {string} who the procedure
    * @param {import('./values.js').Value} value its argument

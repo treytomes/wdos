@@ -196,4 +196,8 @@ with your own setup every time, do one of these:
 - keep your setup in a file in `/home`, and load it after the page starts:
   `(load "/home/setup.lisp")`;
 - or set the session up once, then save it as an image and restore it next
-  time ([Chapter 5](05-images.md)).
+time ([Chapter 5](05-images.md)).
+
+For persistent console preferences rather than Lisp startup code, use
+[`/home/.wdos.json`](02-the-prompt.md#user-settings-homewdosjson).
+For example, `{"tab-width":4}` initializes `*env*` with four-column tab stops on the next reboot.

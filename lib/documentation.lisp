@@ -35,6 +35,10 @@
 
 (categories "Special forms" "Derived forms" "Equality and types" "Numbers" "Lists" "Characters" "Strings" "Vectors" "Hash tables" "Control" "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files" "The system" "The compiler and reader")
 
+(*env* "The system" value
+  "*env*"
+  "The VM environment hash table, keyed by symbols. tab-width controls console tab stops; defaults and user settings are loaded at reboot. Interactive changes last for the session.")
+
 ;; Special forms
 (begin "Special forms" special-form
   "(begin form ...)"

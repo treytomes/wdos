@@ -161,6 +161,7 @@ export function runCompiled(bytes) {
     // interrupted, and read_line: there is no console here to press Ctrl+C
     // at or to read a line from, so no break loop.
     if (number === 24) return 0;
+    if (number === 26) return 0; // console environment: this host records raw output
     if (number === 6) return -1;
     // image_files and image_apply: this host records no writes, so an image
     // carries no files and puts none back.
@@ -266,6 +267,7 @@ export function startSession(bytes, wrap = (disk) => disk) {
     // interrupted, and read_line: there is no console here to press Ctrl+C
     // at or to read a line from, so no break loop.
     if (number === 24) return 0;
+    if (number === 26) return 0;
     if (number === 6) return -1;
     // image_files and image_apply: this host records no writes, so an image
     // carries no files and puts none back.

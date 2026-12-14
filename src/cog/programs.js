@@ -123,6 +123,8 @@ export const INIT_PATH = '/etc/init.lisp';
  * kernel.
  */
 export const INIT_SOURCE = `;; /etc/init.lisp: what this machine runs before it asks for a line.
+;; The page seeds the VM environment from the persistent user settings.
+(if (file-exists? "/etc/environment.lisp") (load "/etc/environment.lisp"))
 ;; Every line here is a file: delete one and that program is gone.
 ${PROGRAM_FILES.map((file) => `(load "/bin/${file}")`).join('\n')}
 

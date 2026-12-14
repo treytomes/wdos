@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 335, in 20 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 336, in 20 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -53,7 +53,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Output](#output) — `display`, `format`, `newline`, `write`
 - [Ports](#ports) — `char-ready?`, `eof-object`, `eof-object?`, `get-output-string`, `json-read`, `json-write`, `open-input-string`, `open-output-string`, `peek-char`, `read`, `read-char`, `read-line`, `read-string`, `with-output-to-string`, `write-char`, `write-string`
 - [Files](#files) — `call-with-input-file`, `call-with-input-output-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `file-exists?`, `open-input-file`, `open-input-output-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
-- [The system](#the-system) — `exit`, `load`, `procedure-documentation`, `reboot`
+- [The system](#the-system) — `*env*`, `exit`, `load`, `procedure-documentation`, `reboot`
 - [The compiler and reader](#the-compiler-and-reader) — `documentation`, `documentation-category`
 - [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `make-directory`
 - [Compiled code](#compiled-code) — `compile-file`, `compile-file-pathname`
@@ -1388,6 +1388,10 @@ Writes x with a datum label for every part it shares, so the sharing reads back.
 
 
 ## The system
+
+**`*env*`** · *value*  
+`*env*`  
+The VM environment hash table, keyed by symbols. tab-width controls console tab stops; defaults and user settings are loaded at reboot. Interactive changes last for the session.
 
 **`exit`** · *procedure*  
 `(exit [code])`  

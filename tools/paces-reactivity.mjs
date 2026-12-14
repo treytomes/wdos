@@ -13,6 +13,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { beginCheck } from './paces-control.mjs';
 
 import {
   createDisplaySystem,
@@ -91,6 +92,8 @@ const results = [];
  * @returns {Promise<void>} resolves once the check has been recorded
  */
 async function check(name, fn) {
+  const finish = beginCheck(`reactivity / ${name}`);
+  if (finish === null) return;
   try {
     await fn();
     results.push({ name, status: 'ok' });
@@ -100,6 +103,8 @@ async function check(name, fn) {
       status: 'fail',
       error: error instanceof Error ? error : new Error(String(error)),
     });
+  } finally {
+    finish();
   }
 }
 

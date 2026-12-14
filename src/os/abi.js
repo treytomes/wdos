@@ -8,7 +8,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 18;
+export const ABI_VERSION = 19;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -85,6 +85,10 @@ export const INITIAL_PAGES = 16;
  *   memory, starts over. A host with no page to boot another machine treats it
  *   as a halt.
  *
+ * Version 19 adds `console_env(width)` (26): apply the VM environment's
+ * effective tab-stop interval. The compiled worker posts it in order with
+ * output without waiting; a terminal with no tab-width setting ignores it.
+ *
  * `write` is 1 for the console and 11 for a handle, so the constant here is
  * `write_file`: the two calls mean different things and a kernel that mixed them
  * up would print a file's bytes at the prompt. The file calls answer the status
@@ -114,6 +118,8 @@ export const SYSCALL = Object.freeze({
   math: 23,
   interrupted: 24,
   reboot: 25,
+  /** Apply the VM environment's effective tab width; output remains ordered. */
+  console_env: 26,
 });
 
 /**

@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '596d3c3f11dd';
+const VERSION = 'a6c452ae067a';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -129,6 +129,7 @@ const PRECACHE = [
   './src/os/native.js',
   './src/os/requests.js',
   './src/os/store.js',
+  './src/os/user-config.js',
   './src/wasm/identity.js',
   './src/wasm/math.js',
   './src/wasm/probe.js',

@@ -88,7 +88,7 @@ worker calls them for `image_files` (18) and `image_apply` (19), in pieces
 (docs/runtime.md, "The files a session wrote"). A kernel that stages a section
 in its own memory makes the same two calls through `syscall`.
 
-## The syscall ABI, version 17
+## The syscall ABI, version 19
 
 `host.syscall(number, first, second, third, fourth)` — integers in, integers out.
 Compiled cog-lisp imports this one function for every effect, with its fourth
@@ -117,6 +117,8 @@ argument the capacity `scan` needs and 0 everywhere else.
 | 19 | `image_apply` | `stage`, `length` | `0`, or a negative status |
 | 23 | `math` | `op`, `at` | `0` |
 | 24 | `interrupted` | — | `1` once after Ctrl+C, else `0` |
+| 25 | `reboot` | — | `0`, and the page restarts the machine |
+| 26 | `console_env` | `tab-width` | `0`, or `invalid` for a non-positive interval |
 
 - `write` reads `length` UTF-8 bytes from `address` and appends them to the
   console. The text layer folds anything outside its CP437 code page to `?` on its
@@ -146,6 +148,13 @@ argument the capacity `scan` needs and 0 everywhere else.
   and a host with no page behind it treats it as `exit`.
 - `timeMs` comes from an injected clock, so the pacing checks drive time instead
   of waiting for it.
+- `console_env` synchronizes the VM's `*env*` table with the console's effective
+  tab stops. Mutating the symbol key `tab-width` flushes earlier output before
+  applying a new interval; invalid or missing values use eight columns without
+  changing the table. The compiled worker posts an ordered `environment` message
+  and returns without waiting. A terminal without tab stops ignores the setting.
+  At reboot the table starts from defaults and `/etc/environment.lisp` merges
+  the validated `/home/.wdos.json` settings before the normal boot script runs.
 - `consoleSize` and `present` are the core's first pair: the kernel asks how many
   cells it has, paints a characters plane and an attributes plane in its own
   memory, and hands over the two addresses. `src/core/screen.js` copies the grid

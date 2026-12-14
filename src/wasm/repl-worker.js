@@ -16,6 +16,8 @@
  * - `{ type: 'write', bytes }`: console output, as the runtime's write (1)
  *   hands it over, posted without waiting. Messages keep their order, so it
  *   reaches the console before any later call.
+ * - `{ type: 'environment', tabWidth }`: the effective width from *env*;
+ *   posted without waiting, after earlier output was flushed, before later output.
  * - `{ type: 'call', number, args, payload }`: a machine call, with a payload of
  *   bytes for the page to stage (a path, or a piece of a file being written).
  *   The page writes the answer at `control[1]` and any bytes it delivers at the
@@ -134,6 +136,10 @@ function run(start) {
       case 1:
         globalThis.postMessage({ type: 'write', bytes: bytes(a, b).slice() });
         return b;
+      case SYSCALL.console_env:
+        // Ordered with output, but not a blocking page call.
+        globalThis.postMessage({ type: 'environment', tabWidth: a });
+        return 0;
       case SYSCALL.open: {
         const staged = path(a);
         return staged === null ? INVALID : call(number, [b], staged);

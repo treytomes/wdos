@@ -16,6 +16,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { beginCheck } from './paces-control.mjs';
 
 import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { NetProvider } from '../src/fs/providers/net.js';
@@ -36,6 +37,8 @@ const results = [];
  * @returns {Promise<void>} resolves once the outcome is recorded
  */
 async function check(name, fn) {
+  const finish = beginCheck(`net / ${name}`);
+  if (finish === null) return;
   try {
     await fn();
     results.push({ name, status: 'ok' });
@@ -45,6 +48,8 @@ async function check(name, fn) {
       status: 'fail',
       error: error instanceof Error ? error : new Error(String(error)),
     });
+  } finally {
+    finish();
   }
 }
 

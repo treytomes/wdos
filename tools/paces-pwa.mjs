@@ -13,6 +13,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { beginCheck } from './paces-control.mjs';
 
 import { access, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -49,6 +50,8 @@ const results = [];
  * @returns {Promise<void>} resolves once the check has been recorded
  */
 async function check(name, fn) {
+  const finish = beginCheck(name);
+  if (finish === null) return;
   try {
     await fn();
     results.push({ name, status: 'ok' });
@@ -58,6 +61,8 @@ async function check(name, fn) {
       status: 'fail',
       error: error instanceof Error ? error : new Error(String(error)),
     });
+  } finally {
+    finish();
   }
 }
 
@@ -180,6 +185,19 @@ await check('page / the console registers the offline shell', async () => {
   assert.match(script, /navigator\.serviceWorker\.register\('sw\.js'/, 'sw.js is registered');
   assert.match(script, /isSecureContext/, 'registration is limited to secure origins');
   assert.match(script, /\.catch\(/, 'a failed registration does not crash the console');
+});
+
+await check('page / persistent user settings load after home is mounted and before either REPL boots', async () => {
+  const script = await read('public/app.js');
+  assert.match(script, /import \{ environmentSource, loadUserConfig \} from '\.\/src\/os\/user-config\.js'/u);
+  const mount = script.indexOf('await disk.start()');
+  const settings = script.indexOf('await loadUserConfig(files)');
+  const boot = script.indexOf('const wdos = createConsole');
+  assert.ok(mount >= 0 && mount < settings && settings < boot);
+  assert.match(script, /environmentSource\(userConfig\.config\)/u);
+  assert.match(script, /\/etc\/environment\.lisp/u);
+  assert.doesNotMatch(script, /text\.tabWidth = userConfig/u);
+  assert.match(script, /userConfig\.warnings\.map/u);
 });
 
 await check('page / every module the page imports is precached', async () => {

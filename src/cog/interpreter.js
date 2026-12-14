@@ -266,6 +266,7 @@ function badSyntax(name, form) {
  * @property {(path: string) => void} [deleteFile] removes a file; throws when it cannot
  * @property {string[]} [commandLine] what `command-line` answers: the program, then its arguments
  * @property {(text: string) => void} [write] where the console's output goes
+ * @property {(table: import('./values.js').HashTable) => void} [onHashTableChange] optional host observer of table mutations
  * @property {string} [libRoot] the folder holding `lib/`'s files, for `require` and the macro expander
  * @property {() => number} [now] a clock in milliseconds, for a time budget (`Date.now` by default)
  * @property {(() => string | null) | null} [readLine] a line typed at the console, for
@@ -294,6 +295,7 @@ export class Interpreter {
         throw new CogError(`cannot delete file: ${path}`, 'LispFileError');
       });
     this.commandLine = options.commandLine ?? ['cog'];
+    this.onHashTableChange = options.onHashTableChange ?? null;
     this.libRoot = options.libRoot ?? 'lib';
     /** @type {() => number} the clock a time budget is measured by */
     this.now = options.now ?? (() => Date.now());

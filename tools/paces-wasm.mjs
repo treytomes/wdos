@@ -24,6 +24,7 @@ import {
   compile, compileLine, compileRuntime, compileRuntimeLine, compiler, reference, referenceSession, runCompiled, startSession,
 } from './cog-compile.mjs';
 import { check, group, report, skip } from './paces-fixtures.mjs';
+import { matchesCheck } from './paces-control.mjs';
 import { replace, section } from './unicode-tables.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -214,14 +215,17 @@ function programs(folder = 'tests/compiler/programs') {
   return found;
 }
 
-const lisp = compiler();
+/** @type {ReturnType<typeof compiler> | null} */
+let lisp = null;
+/** @returns {ReturnType<typeof compiler>} the shared compiler, loaded only for selected checks */
+const getCompiler = () => (lisp ??= compiler());
 for (const program of programs()) {
   if (program.gap !== null) {
     skip(program.name, program.gap);
     continue;
   }
   await check(program.name, () => {
-    const compiled = runCompiled(compile(lisp, program.source));
+    const compiled = runCompiled(compile(getCompiler(), program.source));
     assert.equal(compiled.output, reference(program.source));
   });
 }
@@ -233,8 +237,8 @@ group('compiler / sessions');
 for (const session of programs('tests/compiler/sessions')) {
   await check(session.name, () => {
     const lines = session.source.split('\n').filter((line) => line.trim() !== '' && !line.startsWith(';'));
-    const linked = startSession(compileRuntime(lisp));
-    for (const line of lines) linked.link(compileLine(lisp, line));
+    const linked = startSession(compileRuntime(getCompiler()));
+    for (const line of lines) linked.link(compileLine(getCompiler(), line));
     assert.equal(linked.output(), referenceSession(lines));
   });
 }
@@ -247,10 +251,16 @@ group('compiler / the compiler in the session');
 // tests/compiler/eval/, typed at that REPL, print what the reference
 // evaluator prints for the same lines, prompts and restart lists aside.
 {
-  const compilerModule = compileRuntimeLine(lisp, readFileSync(join(ROOT, 'lib/compiler/compile.lisp'), 'utf8'), 'lib/compiler/');
-  const runtimeModule = compileRuntime(lisp);
+  /** @type {{ compilerModule: Uint8Array<ArrayBuffer>, runtimeModule: Uint8Array<ArrayBuffer> } | null} */
+  let hostedModules = null;
+  /** @returns {{ compilerModule: Uint8Array<ArrayBuffer>, runtimeModule: Uint8Array<ArrayBuffer> }} cached self-hosted modules */
+  const getHostedModules = () => (hostedModules ??= {
+    compilerModule: compileRuntimeLine(getCompiler(), readFileSync(join(ROOT, 'lib/compiler/compile.lisp'), 'utf8'), 'lib/compiler/'),
+    runtimeModule: compileRuntime(getCompiler()),
+  });
   /** @returns {ReturnType<typeof startSession>} a session with the compiler linked in */
   const selfHosted = () => {
+    const { runtimeModule, compilerModule } = getHostedModules();
     const session = startSession(runtimeModule);
     const status = session.link(compilerModule);
     if (status !== 0) throw new Error(`the compiler did not link: ${session.output()}`);
@@ -304,6 +314,7 @@ group('compiler / the compiler in the session');
   });
   await check('the compiler in the session compiles the runtime to the bytes the reference evaluator does', () => {
     const linked = selfHosted();
+    const { runtimeModule } = getHostedModules();
     const printed = typeAll(linked, [
       '(define %rt (compile-runtime "lib/compiler/runtime.lisp"))',
       '(display (vector-length %rt))',
@@ -446,12 +457,17 @@ let suitePassed = 0;
 let suiteTotal = 0;
 let referencePassed = 0;
 const seeded = seed(false);
-const references = new Map(
-  (await Promise.all(suites('tests/cog').map((suite) => runSuiteInWorker(suite)))).map((r) => [r.suite, r]),
-);
+/** @param {string} suite suite name @returns {string} its stable label, without running the reference first */
+const suiteLabel = (suite) => `${suite}.lisp passes at least ${SUITE_FLOORS[suite] ?? 0} checks compiled, compared with the reference evaluator`;
+// Start only the selected reference suites, still concurrently. A narrow
+// filter must not run all suites or compile the self-hosted compiler first.
+const references = new Map(suites('tests/cog')
+  .filter((suite) => matchesCheck(`compiler / vendored suites / ${suiteLabel(suite)}`))
+  .map((suite) => [suite, runSuiteInWorker(suite)]));
 for (const suite of suites('tests/cog')) {
-  const reference = /** @type {import('./cog-suites.mjs').SuiteResult} */ (references.get(suite));
-  await check(`${suite}.lisp passes at least ${SUITE_FLOORS[suite] ?? 0} checks compiled, of the reference's ${reference.total}`, () => {
+  await check(suiteLabel(suite), async () => {
+    const reference = await references.get(suite);
+    assert.ok(reference, 'the selected reference suite ran');
     // A session of its own, so no suite's definitions reach the next.
     const session = startSession(seeded.runtime);
     assert.equal(session.link(seeded.compiler), 0, `the compiler did not link: ${session.output()}`);

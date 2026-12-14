@@ -12,6 +12,7 @@
 
 import { color as palette, isColor, toCss } from './color.js';
 import { Display, displayMode } from './display.js';
+import { DEFAULT_USER_CONFIG, isTabWidth } from '../config.js';
 
 /** Cell size in CSS pixels: one CP437 glyph, and the layout unit of the grid. */
 const CELL_WIDTH = 8;
@@ -23,14 +24,8 @@ const ROW_COUNT = 25;
 
 /** CP437 codes the printer and the line editor treat specially. */
 const SPACE = 0x20;
-/** The tab the line editor inserts. */
+/** Horizontal tabs keep their byte in the line, but occupy cells to a tab stop. */
 const TAB = '\t';
-/**
- * How the editor shows a tab: CP437's right arrow, code 0x1A. A tab is one cell
- * in the line and a blank one looks like a space, so the arrow is what tells a
- * person the key worked. Only the echo draws it; the line keeps its tab.
- */
-const TAB_MARK = 0x1a;
 const QUESTION_MARK = 0x3f;
 const NEWLINE = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
@@ -83,6 +78,32 @@ function isInputChar(char) {
   if (typeof char !== 'string' || char.length !== 1) return false;
   const code = char.charCodeAt(0);
   return code >= SPACE && code <= LAST_GLYPH;
+}
+
+/** @param {number} column current column @param {number} cols row width @param {number} width tab interval @returns {number} cells to the next stop or row edge */
+function tabPadding(column, cols, width) {
+  return Math.min(width - column % width, cols - column);
+}
+
+/**
+ * Expand tabs for display, keeping a cell offset for every character boundary
+ * so editing moves over a tab as one character, not over its padding spaces.
+ * @param {string[]} chars logical characters
+ * @param {number} column starting column
+ * @param {number} cols row width
+ * @param {number} width tab-stop interval
+ * @returns {{ cells: string[], offsets: number[] }} displayed cells and logical offsets
+ */
+function layoutChars(chars, column, cols, width) {
+  /** @type {string[]} */
+  const cells = [];
+  const offsets = [0];
+  for (const char of chars) {
+    const padding = char === TAB ? tabPadding((column + cells.length) % cols, cols, width) : 1;
+    for (let i = 0; i < padding; i += 1) cells.push(char === TAB ? ' ' : char);
+    offsets.push(cells.length);
+  }
+  return { cells, offsets };
 }
 
 /**
@@ -169,7 +190,8 @@ export class TextDisplay extends Display {
    *   canvas factory for the tinted atlas copies
    * @param {() => number} [options.now] clock for the cursor blink, in milliseconds
    * @param {Window|null} [options.window=null] window `input()` listens on by default
-   * @param {number} [options.historyLimit=64] accepted lines the line editor remembers
+    * @param {number} [options.historyLimit=64] accepted lines the line editor remembers
+    * @param {number} [options.tabWidth=8] positive whole-number interval between tab stops
    */
   constructor({
     atlas = null,
@@ -177,12 +199,15 @@ export class TextDisplay extends Display {
     now = () => performance.now(),
     window: win = null,
     historyLimit = HISTORY_LIMIT,
+    tabWidth = DEFAULT_USER_CONFIG['tab-width'],
     ...options
   } = {}) {
     super(options);
     if (!Number.isInteger(historyLimit) || historyLimit < 1) {
       throw new TypeError('historyLimit must be a whole number of lines, at least one');
     }
+    if (!isTabWidth(tabWidth)) throw new TypeError('tabWidth must be a positive safe integer');
+    this._tabWidth = tabWidth;
     this._atlas = atlas;
     this._createCanvas = createCanvas;
     this._now = now;
@@ -247,6 +272,24 @@ export class TextDisplay extends Display {
    */
   get rows() {
     return this._rows;
+  }
+
+  /** @returns {number} columns between horizontal tab stops */
+  get tabWidth() {
+    return this._tabWidth;
+  }
+
+  /**
+   * Change stops for future output, without reflowing text already printed.
+   * @param {number} value positive whole-number interval
+   * @throws {TypeError} when the interval is invalid
+   * @throws {Error} when an edit is active; its layout must stay stable
+   */
+  set tabWidth(value) {
+    if (!isTabWidth(value)) throw new TypeError('tabWidth must be a positive safe integer');
+    if (value === this._tabWidth) return;
+    if (this._input) throw new Error('cannot change tabWidth while input is active');
+    this._tabWidth = value;
   }
 
   /**
@@ -466,8 +509,8 @@ export class TextDisplay extends Display {
   /**
    * Read one line at the cursor, echoing it into the grid.
    *
-   * Printable keys insert at the cursor, and Tab inserts a tab, echoed as an
-   * arrow (`→`, CP437 0x1A) so it does not read as a space; Backspace,
+    * Printable keys insert at the cursor, and Tab advances to the next
+    * configured tab stop (eight columns by default), retaining a single tab in the line; Backspace,
    * Delete, Left, Right, Home and End edit and move it. Up and Down walk the
    * lines this display already accepted — newest first, keeping the half-typed
    * line as a draft and putting it back when the walk returns past the newest.
@@ -500,19 +543,21 @@ export class TextDisplay extends Display {
       throw new Error('text input needs a window with addEventListener');
     }
 
-    const promptText = [...String(prompt)].filter(isInputChar).join('');
+    const editable = (/** @type {string} */ char) => char === TAB || isInputChar(char);
+    const promptText = [...String(prompt)].filter(editable).join('');
+    const promptWidth = layoutChars([...promptText], this._column, this._cols, this._tabWidth).cells.length;
     const capacity = this._rows * this._cols - this._column;
-    if (promptText.length >= capacity) {
+    if (promptWidth >= capacity) {
       throw new RangeError(
-        `prompt needs ${promptText.length} cells but only ${capacity} fit on the screen`,
+        `prompt needs ${promptWidth} cells but only ${capacity} fit on the screen`,
       );
     }
     if (mask !== null && !isInputChar(mask)) {
       throw new TypeError('mask must be one CP437 character or null');
     }
 
-    const limit = capacity - promptText.length;
-    const initial = [...String(value)].filter(isInputChar).slice(0, limit);
+    const limit = capacity - promptWidth;
+    const initial = [...String(value)].filter(editable).slice(0, limit);
     /** @type {InputState} */
     const state = {
       target,
@@ -531,6 +576,8 @@ export class TextDisplay extends Display {
       history: -1,
       draft: '',
     };
+    state.text = this._fitInput(state, initial);
+    state.cursor = state.text.length;
 
     this._input = state;
     const pending = new Promise((resolve) => {
@@ -621,8 +668,9 @@ export class TextDisplay extends Display {
   }
 
   /**
-   * Write text at the cursor. `\n` starts a new line, `\r` returns to column 0;
-   * every other byte is drawn as its CP437 glyph, including 0x01-0x1F, which
+    * Write text at the cursor. `\n` starts a new line, `\r` returns to column 0,
+    * and `\t` fills spaces to the next configured stop (or the row edge).
+    * Every other byte is drawn as its CP437 glyph, including 0x01-0x1F, which
    * the code page maps to symbols.
    *
    * While a prompt is being read, the text goes *above* it: the prompt line is
@@ -646,6 +694,13 @@ export class TextDisplay extends Display {
         this._newline();
       } else if (code === CARRIAGE_RETURN) {
         this._column = 0;
+      } else if (char === TAB) {
+        if (this._column >= this._cols) {
+          this._column = 0;
+          this._newline();
+        }
+        const width = tabPadding(this._column, this._cols, this._tabWidth);
+        for (let i = 0; i < width; i += 1) this._write(SPACE);
       } else {
         this._write(code > LAST_GLYPH ? QUESTION_MARK : code);
       }
@@ -968,8 +1023,7 @@ export class TextDisplay extends Display {
    * @returns {void}
    */
   _drawInput(state) {
-    const chars = [...state.prompt];
-    for (const char of state.text) chars.push(state.mask ?? char);
+    const { cells: chars } = this._inputLayout(state);
     // The cell after the last character, where the cursor rests, must be on
     // screen too, unless the line fills the screen.
     this._scrollForInput(state, Math.min(chars.length, state.capacity - 1));
@@ -988,7 +1042,7 @@ export class TextDisplay extends Display {
       if (!cell) break;
       const at = cell.row * this._backingCols + cell.column;
       const char = chars[index];
-      this._cells[at] = char === undefined ? SPACE : char === TAB ? TAB_MARK : glyphCode(char);
+      this._cells[at] = char === undefined ? SPACE : glyphCode(char);
       this._fg[at] = foreground;
       this._bg[at] = background;
     }
@@ -996,6 +1050,34 @@ export class TextDisplay extends Display {
 
     this._placeInputCursor(state);
     this.markDirty();
+  }
+
+  /**
+   * @param {InputState} state editor
+   * @param {string[]} [text] logical text, or a proposed edit
+   * @returns {{ cells: string[], offsets: number[] }} visual layout
+   */
+  _inputLayout(state, text = state.text) {
+    return layoutChars([...state.prompt, ...text.map((char) => state.mask ?? char)], state.originColumn, this._cols, this._tabWidth);
+  }
+
+  /** @param {InputState} state editor @param {string[]} chars recalled or initial text @returns {string[]} the longest prefix that fits */
+  _fitInput(state, chars) {
+    const { offsets } = this._inputLayout(state, chars);
+    let length = chars.length;
+    while (length > 0 && (offsets[state.prompt.length + length] ?? Infinity) > state.capacity) length -= 1;
+    return chars.slice(0, length);
+  }
+
+  /** @param {InputState} state editor @param {string} char inserted character @returns {boolean} whether the entire proposed edit fits */
+  _insertInput(state, char) {
+    if (state.text.length >= state.limit) return false;
+    const text = [...state.text];
+    text.splice(state.cursor, 0, char);
+    if (this._inputLayout(state, text).cells.length > state.capacity) return false;
+    state.text = text;
+    state.cursor += 1;
+    return true;
   }
 
   /**
@@ -1040,7 +1122,8 @@ export class TextDisplay extends Display {
    * @returns {void}
    */
   _placeInputCursor(state) {
-    const index = Math.min(state.prompt.length + state.cursor, state.capacity - 1);
+    const { offsets } = this._inputLayout(state);
+    const index = Math.min(offsets[state.prompt.length + state.cursor] ?? 0, state.capacity - 1);
     const cell = this._inputCell(state, index);
     if (!cell) return;
     this._column = cell.column;
@@ -1052,7 +1135,7 @@ export class TextDisplay extends Display {
    * it, the editing keys move and change the text, and a printable character or
    * Tab inserts at the cursor until the line is full. Tab is the editor's so the
    * browser does not move the focus to the page's buttons instead, and it is
-   * echoed as an arrow so a person can see it. Keys the editor does not use are
+    * displayed with the same tab stops as output. Keys the editor does not use are
    * left alone, so the page still sees them.
    *
    * @param {InputState} state the open line editor
@@ -1080,11 +1163,7 @@ export class TextDisplay extends Display {
       case 'Tab':
         // The console keeps the focus: the tab goes into the line, not to the
         // next control on the page.
-        if (state.text.length < state.limit) {
-          state.text.splice(state.cursor, 0, TAB);
-          state.cursor += 1;
-          changed = true;
-        }
+        changed = this._insertInput(state, TAB);
         break;
       case 'Backspace':
         if (state.cursor > 0) {
@@ -1131,11 +1210,7 @@ export class TextDisplay extends Display {
         break;
       default:
         if (isInputChar(key)) {
-          if (state.text.length < state.limit) {
-            state.text.splice(state.cursor, 0, key);
-            state.cursor += 1;
-            changed = true;
-          }
+          changed = this._insertInput(state, key);
         } else {
           handled = false;
         }
@@ -1167,7 +1242,7 @@ export class TextDisplay extends Display {
     if (state.history === -1) state.draft = state.text.join('').slice(0, state.limit);
 
     const line = next === -1 ? state.draft : (this._history[size - 1 - next] ?? '');
-    const chars = [...line].filter((char) => char === TAB || isInputChar(char)).slice(0, state.limit);
+    const chars = this._fitInput(state, [...line].filter((char) => char === TAB || isInputChar(char)).slice(0, state.limit));
     state.text = chars;
     state.cursor = chars.length;
     state.history = next;
@@ -1196,8 +1271,7 @@ export class TextDisplay extends Display {
       const end =
         state.originRow * this._cols +
         state.originColumn +
-        state.prompt.length +
-        state.text.length;
+        this._inputLayout(state).cells.length;
       this._row = Math.min(this._rows - 1, Math.floor(end / this._cols));
       this._column = 0;
       this._newline();

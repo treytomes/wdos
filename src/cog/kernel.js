@@ -33,7 +33,7 @@ import { writeString } from './printer.js';
 import { read } from './reader.js';
 import { INIT_PATH } from './programs.js';
 import { FileFailure, HostFiles, installSystem } from './system.js';
-import { EOF, InputPort, UNSPECIFIED } from './values.js';
+import { EOF, HashTable, InputPort, UNSPECIFIED, sym } from './values.js';
 
 /** What the prompt answers `command-line`: the language's name, as cog-lisp's does. */
 export const COG_KERNEL = Object.freeze({ name: 'cog-lisp' });
@@ -138,6 +138,7 @@ const TIME_BUDGET_MS = 5000;
  * @property {string[]} printed what the running datum has printed so far
  * @property {boolean} headless whether the console has no line editor
  * @property {boolean} prompted whether the prompt for the next line is printed
+ * @property {number} envWidth last width delivered to the host
  */
 
 /**
@@ -180,13 +181,31 @@ export function createCogKernel(options = {}) {
    * program leaves unfinished runs straight into the value or the prompt.
    *
    * @param {import('../os/host.js').Host} host the syscall surface
-   * @param {PromptState} _s the prompt
+   * @param {PromptState} s the prompt
    * @param {string} text what to print
    * @returns {void}
    */
-  const say = (host, _s, text) => {
+  const say = (host, s, text) => {
     if (text.length === 0) return;
+    syncEnvironment(host, s);
     print(host, text);
+  };
+
+  /** @param {import('../os/host.js').Host} host console host @param {PromptState} s VM session */
+  const syncEnvironment = (host, s) => {
+    const env = s.interp.globals.get(sym('*env*'))?.value;
+    const entry = env instanceof HashTable ? [...env.map.values()].find((e) => e.key === sym('tab-width')) : undefined;
+    const value = entry?.value;
+    const width = typeof value === 'bigint' && value > 0n ? Number(value > 1073741823n ? 1073741823n : value) : 8;
+    if (width === s.envWidth) return;
+    // Output already accumulated belongs to the old environment. Deliver it
+    // before changing the console, as the compiled runtime flushes its buffer.
+    if (s.printed.length > 0) {
+      print(host, s.printed.join(''));
+      s.printed = [];
+    }
+    host.syscall(SYSCALL.console_env, width);
+    s.envWidth = width;
   };
 
   /**
@@ -236,15 +255,22 @@ export function createCogKernel(options = {}) {
       try {
         const { value } = s.interp.withAbort(() => s.interp.evalTop(datum));
         s.waiting = false;
-        say(host, s, s.printed.join(''));
-        if (value !== UNSPECIFIED) say(host, s, `${writeString(value)}\n`);
+        const printed = s.printed.join('');
+        s.printed = [];
+        say(host, s, printed);
+        if (value !== UNSPECIFIED) {
+          s.interp.defineGlobal(sym('_'), value);
+          say(host, s, `${writeString(value)}\n`);
+        }
       } catch (thrown) {
         if (thrown instanceof Pending) {
           s.waiting = true;
           return;
         }
         s.waiting = false;
-        say(host, s, s.printed.join(''));
+        const printed = s.printed.join('');
+        s.printed = [];
+        say(host, s, printed);
         if (thrown instanceof Exit) {
           host.syscall(SYSCALL.exit, thrown.status);
           return;
@@ -280,6 +306,7 @@ export function createCogKernel(options = {}) {
         printed: [],
         headless: false,
         prompted: false,
+        envWidth: 0,
       };
       // `lib/` is the language's own, served with the page; every other path
       // is the machine's.
@@ -290,12 +317,16 @@ export function createCogKernel(options = {}) {
         fileExists: (path) => files.exists(path),
         deleteFile: (path) => files.remove(path),
         write: (text) => s.printed.push(text),
+        onHashTableChange: (table) => {
+          if (s.interp !== null && s.interp.globals.get(sym('*env*'))?.value === table) syncEnvironment(host, s);
+        },
         readLine: () => files.consoleLine(),
         commandLine: [COG_KERNEL.name],
         libRoot,
         extend: (interp) => installSystem(interp, files),
       });
       state = s;
+      syncEnvironment(host, s);
       host.syscall(SYSCALL.clear);
       say(host, s, `${header}\n`);
       const init = options.init === undefined ? INIT_PATH : options.init;

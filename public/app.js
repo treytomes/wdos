@@ -35,6 +35,7 @@ import { missingLine, probe } from './src/wasm/probe.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
 import { openHome, writeNote } from './src/os/home.js';
+import { environmentSource, loadUserConfig } from './src/os/user-config.js';
 import { browserFolders, createHomeDisk, desktopFolders, indexedDbKeys } from './src/os/disk.js';
 import { keyName, listenForHostKey, saveHostKey, savedHostKey } from './src/os/host-key.js';
 import { pageStore } from './src/os/store.js';
@@ -299,7 +300,8 @@ async function main() {
 
   // The line goes into `/etc/store.txt`, where the boot script prints it between
   // the banner and the prompt; a prompt can `cat` it again at any time.
-  writeNote(files, home.line);
+  let bootNote = home.line;
+  writeNote(files, bootNote);
 
   /**
    * Say one line at the console, the way a program would: through the console
@@ -342,9 +344,27 @@ async function main() {
           locks: globalThis.navigator?.locks ?? null,
         }),
     say,
-    note: (line) => writeNote(files, line),
+    note: (line) => {
+      bootNote = line;
+      writeNote(files, line);
+    },
   });
   await disk.start();
+
+  // Read the user's settings from the disk that is actually mounted at /home,
+  // before either evaluator boots or starts the line editor.
+  const userConfig = await loadUserConfig(files);
+  const envFile = await files.open('/etc/environment.lisp', OPEN.write | OPEN.create | OPEN.truncate);
+  if (envFile < 0) throw new Error('cannot initialize the VM environment');
+  try {
+    const source = new TextEncoder().encode(environmentSource(userConfig.config));
+    if (await files.write(envFile, source) !== source.length) throw new Error('cannot write the VM environment');
+  } finally {
+    await files.close(envFile);
+  }
+  if (userConfig.warnings.length > 0) {
+    writeNote(files, `${bootNote}${userConfig.warnings.map((warning) => `config: ${warning}\n`).join('')}`);
+  }
 
   // The host key (`src/os/host-key.js`): while it is held, the next key is the
   // page's and never a program's. It is Right Ctrl unless the person chose

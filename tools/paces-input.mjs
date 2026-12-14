@@ -10,6 +10,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { beginCheck } from './paces-control.mjs';
 
 import { DisplayManager, displayMode, TextDisplay } from '../src/display/index.js';
 
@@ -39,6 +40,8 @@ const results = [];
  * @returns {Promise<void>} resolves once the outcome is recorded
  */
 async function check(name, fn) {
+  const finish = beginCheck(`input / ${name}`);
+  if (finish === null) return;
   try {
     await fn();
     results.push({ name, status: 'ok' });
@@ -48,6 +51,8 @@ async function check(name, fn) {
       status: 'fail',
       error: error instanceof Error ? error : new Error(String(error)),
     });
+  } finally {
+    finish();
   }
 }
 
@@ -326,12 +331,13 @@ await check('Tab inserts a tab and keeps the focus in the console', async () => 
   const prevented = keyboard.prevented;
   keyboard.key('Tab');
   assert.equal(keyboard.prevented, prevented + 1, 'the browser does not move the focus to the next control');
-  assert.equal(text.cell(3, 0), '\x1a', 'the tab is echoed as the CP437 right arrow, so it is visible');
-  assert.equal(text.column, 4, 'and the cursor moves past it');
+  assert.equal(text.cell(3, 0), ' ', 'a tab uses blank padding, not a CP437 control glyph');
+  assert.equal(text.column, 8, 'the cursor advances to the next eight-column stop');
 
   keyboard.key('b');
   keyboard.key('Tab');
-  assert.equal(text.cell(4, 0), 'b', 'typing carries on after the tab');
+  assert.equal(text.cell(8, 0), 'b', 'typing carries on after the tab');
+  assert.equal(text.column, 16);
 
   keyboard.key('Home');
   keyboard.key('Tab');
@@ -348,10 +354,109 @@ await check('a long line takes no more tabs, and Enter still submits it', async 
 
   const pending = text.input();
   for (let index = 0; index < 30; index += 1) keyboard.key('Tab');
-  assert.equal(text.typing?.length, 30, 'every tab fits on a three row screen');
+  assert.equal(text.typing?.length, 6, 'each row fits a tab to column 8 and one to its right edge');
 
   keyboard.key('Enter');
-  assert.equal(await pending, '\t'.repeat(30), 'the line keeps every tab');
+  assert.equal(await pending, '\t'.repeat(6), 'the line keeps its tabs, not expanded spaces');
+});
+
+await check('tab editing moves and deletes by character while reflowing padding', async () => {
+  const keyboard = makeKeyboard();
+  const text = makeText(keyboard);
+  const pending = text.input({ value: 'a\tc' });
+  assert.equal(rowText(text, 0), 'a       c');
+  assert.equal(text.column, 9);
+  keyboard.key('ArrowLeft');
+  assert.equal(text.column, 8);
+  keyboard.key('ArrowLeft');
+  assert.equal(text.column, 1, 'Left crosses the entire tab');
+  keyboard.key('X');
+  assert.equal(rowText(text, 0), 'aX      c');
+  keyboard.key('Delete');
+  assert.equal(rowText(text, 0), 'aXc', 'Delete removes the tab and clears its old padding');
+  keyboard.key('Tab');
+  assert.equal(rowText(text, 0), 'aX      c');
+  keyboard.key('Backspace');
+  assert.equal(rowText(text, 0), 'aXc');
+  keyboard.key('Enter');
+  assert.equal(await pending, 'aXc');
+});
+
+await check('tab initial values and history are fitted by displayed width', async () => {
+  const keyboard = makeKeyboard();
+  const text = makeText(keyboard);
+  const first = text.input({ prompt: '>\t', value: 'a\tc' });
+  assert.equal(rowText(text, 0), '>       a       c');
+  assert.equal(text.column, 17);
+  keyboard.key('Enter');
+  assert.equal(await first, 'a\tc');
+  const second = text.input();
+  keyboard.key('ArrowUp');
+  assert.equal(rowText(text, 1), 'a       c');
+  assert.equal(text.column, 9);
+  keyboard.key('ArrowDown');
+  assert.equal(rowText(text, 1), '');
+  keyboard.key('Enter');
+  await second;
+
+  text.layout(pageOf(80, 12));
+  const narrow = text.input({ value: 'a\tb\tc' });
+  assert.equal(text.typing, 'a\tb\t', 'only complete characters whose displayed cells fit are kept');
+  keyboard.key('Enter');
+  assert.equal(await narrow, 'a\tb\t');
+});
+
+await check('tab insertion refuses edits whose reflow would exceed screen capacity', async () => {
+  const keyboard = makeKeyboard();
+  const text = makeText(keyboard);
+  text.layout(pageOf(80, 12));
+  const pending = text.input({ value: 'a\tb' });
+  keyboard.key('ArrowLeft');
+  keyboard.key('Tab');
+  assert.equal(text.typing, 'a\tb', 'a tab before b would push b past the last cell');
+  assert.equal(text.column, 8);
+  keyboard.key('x');
+  assert.equal(text.typing, 'a\txb');
+  keyboard.key('y');
+  assert.equal(text.typing, 'a\txb', 'ordinary insertion also accounts for tab padding');
+  keyboard.key('Home');
+  keyboard.key('z');
+  assert.equal(text.typing, 'za\txb', 'insertion that only reduces existing padding still fits');
+  keyboard.key('Enter');
+  assert.equal(await pending, 'za\txb');
+});
+
+await check('tab wrapping scrolls the editor and Enter follows the displayed line', async () => {
+  const keyboard = makeKeyboard();
+  const text = makeText(keyboard);
+  text.layout(pageOf(80, 36));
+  text.row = 2;
+  text.column = 7;
+  const pending = text.input({ value: 'a\tb' });
+  assert.equal(rowText(text, 1), '       a');
+  assert.equal(rowText(text, 2), 'b');
+  assert.equal(text.row, 2);
+  assert.equal(text.column, 1);
+  keyboard.key('Enter');
+  assert.equal(await pending, 'a\tb');
+  assert.equal(rowText(text, 1), 'b', 'Enter moves below the visual, not logical, last character');
+});
+
+await check('tabs survive output while editing and masks hide them as one character', async () => {
+  const keyboard = makeKeyboard();
+  const text = makeText(keyboard);
+  const pending = text.input({ prompt: '> ', value: 'a\tc' });
+  text.print('x\ty\n');
+  assert.equal(rowText(text, 0), 'x       y');
+  assert.equal(rowText(text, 1), '> a     c');
+  assert.equal(text.column, 9);
+  keyboard.key('Enter');
+  assert.equal(await pending, 'a\tc');
+  const masked = text.input({ value: 'a\tc', mask: '*' });
+  assert.equal(rowText(text, 2), '***');
+  assert.equal(text.column, 3);
+  keyboard.key('Enter');
+  assert.equal(await masked, 'a\tc');
 });
 
 /* ------------------------------------------------------------- edges / limit */

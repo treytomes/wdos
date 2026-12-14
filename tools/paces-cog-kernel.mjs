@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createCogKernel } from '../src/cog/kernel.js';
+import { environmentSource } from '../src/os/user-config.js';
 import { TextDisplay } from '../src/display/text.js';
 import { OpfsProvider } from '../src/fs/providers/opfs.js';
 import { createRoot } from '../src/fs/root.js';
@@ -50,15 +51,17 @@ async function waitFor(machine, done) {
  * @param {import('../src/fs/vfs.js').Provider | null} [options.home] what answers under `/home`
  * @param {number} [options.timeBudgetMs] how long one datum may run
  * @param {string | null} [options.init] a file to load at boot; `/etc/init.lisp` when not said
+ * @param {string} [options.environment] the generated VM environment file
  * @returns {{ machine: Machine, text: TextDisplay, type: (line: string) => Promise<void>, rows: () => string[] }} the prompt
  */
-function prompt({ home = null, timeBudgetMs, init } = {}) {
+function prompt({ home = null, timeBudgetMs, init, environment } = {}) {
   const keyboard = makeKeyboard();
   const text = new TextDisplay({ atlas: ATLAS, window: keyboard.window });
   text.layout(pageOf(640, 240));
   /** @type {Machine | null} */
   let held = null;
   const vfs = createRoot({ sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes), home });
+  if (environment !== undefined) seedRoot(vfs, [['/etc/environment.lisp', environment]]);
   const kernel = createCogKernel({
     timeBudgetMs,
     init,
@@ -125,6 +128,53 @@ await check('a session reads, evaluates and prints as cog-lisp\'s REPL does', as
     '>',
   ]);
 });
+
+for (const compiled of [false, true]) {
+  await check(`${compiled ? 'compiled' : 'reference'}: _ holds the last interactive result`, async () => {
+    const typed = [
+      '_',
+      '(* 6 7)',
+      '(+ _ 8)',
+      '_',
+      '(define (previous) _)',
+      '(if #f #f)',
+      '(display "hi")',
+      '',
+      '(car 5)',
+      '_',
+      '1 (+ _ 2)',
+      '(begin (eval 99) (previous))',
+      '(load "/home/last.lisp")',
+      '_',
+      '#f',
+      '_',
+      "'()",
+      '_',
+    ];
+    const want = [
+      '> error: unbound variable: _',
+      '> 42',
+      '> 50',
+      '> 50',
+      '> > > hi> > error: car: not a pair: 5',
+      '> 50',
+      '> 1',
+      '3',
+      '> 3',
+      '> 3"/home/last.lisp"',
+      '> "/home/last.lisp"',
+      '> #f',
+      '> #f',
+      '> ()',
+      '> ()',
+      '> ',
+    ].join('\n');
+    assert.equal(await typeLines(typed, {
+      compiled,
+      files: { '/home/last.lisp': '(display _) 999' },
+    }), want);
+  });
+}
 
 // A program asks for a line: the form waits, the editor opens where it printed
 // its question, and the line a person types is what it reads. A line emptied
@@ -591,15 +641,17 @@ group('cog kernel / compiled, in a worker');
  * @param {object} [options] how to build it
  * @param {import('../src/fs/vfs.js').Provider | null} [options.home] what answers under `/home`
  * @param {string | null} [options.init] a file to load at boot; none when not said
+ * @param {string} [options.environment] the generated VM environment file
  * @returns {{ machine: Machine, text: TextDisplay, type: (line: string, wait?: boolean) => Promise<void>, press: (key: string) => void, settle: () => Promise<void>, rows: () => string[], close: () => void }} the prompt
  */
-function workerPrompt({ home = null, init = null } = {}) {
+function workerPrompt({ home = null, init = null, environment } = {}) {
   const keyboard = makeKeyboard();
   const text = new TextDisplay({ atlas: ATLAS, window: keyboard.window });
   text.layout(pageOf(640, 240));
   /** @type {Machine | null} */
   let held = null;
   const vfs = createRoot({ sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes), home });
+  if (environment !== undefined) seedRoot(vfs, [['/etc/environment.lisp', environment]]);
   /** @type {import('../src/wasm/repl-worker-kernel.js').WorkerPort[]} */
   const ports = [];
   const kernel = createReplWorkerKernel({
@@ -665,6 +717,112 @@ function workerPrompt({ home = null, init = null } = {}) {
       for (const port of ports) port.terminate();
     },
   };
+}
+
+await check('compiled: a saved VM environment restores its values and the console mirror', async () => {
+  const p = workerPrompt();
+  try {
+    await p.settle();
+    await p.type("(hash-table-set! *env* 'tab-width 4)");
+    await p.type("(hash-table-set! *env* 'greeting \"hello\")");
+    await p.type('(save "/tmp/env.wdimg")');
+    await p.type("(hash-table-set! *env* 'tab-width 8)");
+    await p.type("(hash-table-set! *env* 'greeting \"changed\")");
+    await p.type('(restore "/tmp/env.wdimg")');
+    assert.equal(p.text.tabWidth, 4);
+    await p.type("(hash-table-ref *env* 'greeting)");
+    assert.deepEqual(p.rows().slice(-2), ['"hello"', '>']);
+  } finally {
+    p.close();
+  }
+});
+
+for (const compiled of [false, true]) {
+  await check(`${compiled ? 'compiled' : 'reference'}: the VM environment controls console output and input immediately`, async () => {
+    const p = compiled ? workerPrompt() : prompt({ init: null });
+    try {
+      if ('settle' in p) await p.settle();
+      await p.type("(hash-table-ref *env* 'tab-width)");
+      assert.deepEqual(p.rows().slice(-2), ['8', '>']);
+      await p.type("(hash-table-set! *env* 'tab-width 4)");
+      assert.equal(p.text.tabWidth, 4);
+      await p.type('(write-string "a\\tc") (newline)');
+      assert.deepEqual(p.rows().slice(-2), ['a   c', '>']);
+      await p.type('(call-with-output-file "/dev/console" (lambda (p) (write-string "a\\tc" p))) (newline)');
+      assert.deepEqual(p.rows().slice(-2), ['a   c', '>'], 'console files use the environment mirror too');
+      await p.type('(begin (write-string "a\\tc") (newline) (hash-table-set! *env* \'tab-width 8) (write-string "a\\tc") (newline))');
+      assert.deepEqual(p.rows().slice(-3), ['a   c', 'a       c', '>'], 'buffered output keeps the environment it was written under');
+      await p.type("(set! (hash-table-ref *env* 'tab-width) 4)");
+      assert.equal(p.text.tabWidth, 4);
+      await p.type("(hash-table-set! *env* 'greeting \"hello\")");
+      await p.type("(hash-table-ref *env* 'greeting)");
+      assert.deepEqual(p.rows().slice(-2), ['"hello"', '>']);
+      await p.type("(hash-table-update! *env* 'tab-width (lambda (n) (+ n 4)))");
+      assert.equal(p.text.tabWidth, 8);
+      await p.type("(hash-table-set! *env* 'tab-width 4)");
+      await p.type("(hash-table-delete! *env* 'tab-width)");
+      assert.equal(p.text.tabWidth, 8);
+      await p.type("(hash-table-set! *env* 'tab-width 4)");
+      await p.type("(hash-table-clear! *env*)");
+      assert.equal(p.text.tabWidth, 8);
+      await p.type("(hash-table-set! *env* 'tab-width \"bad\")");
+      assert.equal(p.text.tabWidth, 8);
+      await p.type("(hash-table-ref *env* 'tab-width)");
+      assert.deepEqual(p.rows().slice(-2), ['"bad"', '>'], 'invalid data is preserved, not silently rewritten');
+      await p.type("(hash-table-set! *env* 'tab-width 4)");
+      // The next editor consumes the synchronized interval, retaining one tab.
+      if ('press' in p) {
+        p.press('a'); p.press('Tab'); p.press('c');
+        assert.equal(p.text.column, 5, 'the prompt starts at column 2, then a tab stops at 4');
+        p.press('Escape');
+        await p.settle();
+      }
+    } finally {
+      if ('close' in p) p.close();
+    }
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: reboot seeds the VM environment from the current configuration`, async () => {
+    for (const width of [4, 8]) {
+      const options = { init: '/etc/init.lisp', environment: environmentSource({ 'tab-width': width }) };
+      const p = compiled ? workerPrompt(options) : prompt(options);
+      try {
+        if ('settle' in p) await p.settle();
+        assert.equal(p.text.tabWidth, width);
+        await p.type("(hash-table-ref *env* 'tab-width)");
+        assert.deepEqual(p.rows().slice(-2), [String(width), '>']);
+        await p.type("(hash-table-set! *env* 'tab-width 16)");
+        assert.equal(p.text.tabWidth, 16);
+        await p.type('(reboot)');
+        assert.equal(p.machine.host.rebooted, true);
+      } finally {
+        if ('close' in p) p.close();
+      }
+    }
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: horizontal tabs use console stops but retain readable string escapes`, async () => {
+    const p = compiled ? workerPrompt({ init: null }) : prompt({ init: null });
+    try {
+      if ('settle' in p) await p.settle();
+      const source = '(write-string (string-append "a" "\\t" "c")) (newline)';
+      await p.type(source);
+      assert.deepEqual(p.rows().slice(-3), [`> ${source}`, 'a       c', '>']);
+      await p.type('(display "a") (write-char #\\tab) (display "c") (newline)');
+      assert.deepEqual(p.rows().slice(-2), ['a       c', '>']);
+      await p.type('"a\\tc"');
+      assert.deepEqual(p.rows().slice(-2), ['"a\\tc"', '>'], 'write preserves a readable string literal');
+      await p.type('(with-output-to-string (lambda () (write-string "a\\tc")))');
+      assert.deepEqual(p.rows().slice(-2), ['"a\\tc"', '>'], 'string ports keep an actual tab');
+      await p.type('(call-with-output-file "/tmp/tab" (lambda (p) (write-string "a\\tc" p)))');
+      await p.type('(call-with-input-file "/tmp/tab" read-line)');
+      assert.deepEqual(p.rows().slice(-2), ['"a\\tc"', '>'], 'files also keep the actual tab byte');
+      await p.type('(call-with-output-file "/dev/console" (lambda (p) (write-string "a\\tc" p))) (newline)');
+      assert.deepEqual(p.rows().slice(-2), ['a       c', '>'], 'console-device writes use the same stops');
+    } finally {
+      if ('close' in p) p.close();
+    }
+  });
 }
 
 await check('in a worker, the compiled REPL reads, runs and prints a session at the console', async () => {
@@ -1108,6 +1266,35 @@ await check('in a worker, errors nest break levels, (abort) ends a form, and the
       '2> (abort)',
       '2> abort',
       '1> abort',
+      '>',
+    ]);
+  } finally {
+    p.close();
+  }
+});
+
+await check('in a worker, _ is available and updated at a break prompt', async () => {
+  const p = workerPrompt();
+  try {
+    await p.settle();
+    await p.type('42');
+    await p.type('(car 1)');
+    await p.type('(+ _ 8)');
+    await p.type('(abort)');
+    await p.type('abort');
+    await p.type('_');
+    assert.deepEqual(p.rows().slice(1), [
+      '> 42',
+      '42',
+      '> (car 1)',
+      'error: car: not a pair: 1',
+      'restarts: [0] abort',
+      '1> (+ _ 8)',
+      '50',
+      '1> (abort)',
+      '1> abort',
+      '> _',
+      '50',
       '>',
     ]);
   } finally {

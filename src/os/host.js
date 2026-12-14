@@ -219,6 +219,10 @@ export class Host {
         return 0;
       case SYSCALL.write:
         return this._write(first, second);
+      case SYSCALL.console_env:
+        if (!Number.isSafeInteger(first) || first < 1) return STATUS.invalid;
+        if ('tabWidth' in this._terminal) this._terminal.tabWidth = first;
+        return 0;
       case SYSCALL.timeMs:
         return Math.round(this._now() - this._bootedAt);
       case SYSCALL.clear:

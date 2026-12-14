@@ -21,6 +21,7 @@ path starts at `/` and uses forward slashes, such as `/home/notes.txt`.
 | `/lib` | Lisp libraries for `require`, and the built-in documentation | No: rebuilt each start |
 | `/usr/examples` | Example programs to `load`, one topic each | No: rebuilt each start |
 | `/home` | **Your files**: the browser's storage for this site, or a folder on your computer that you chose ([below](#mounting-a-folder-from-your-computer)) | **Yes**, unless the boot line says `memory only` |
+| `/home/.wdos.json` | [User settings](02-the-prompt.md#user-settings-homewdosjson), including the tab-stop interval | Yes, on a persistent `/home` disk |
 | `/tmp` | Scratch space, in memory | No |
 | `/dev/console`, `/dev/tty` | The screen. Writing to either prints at the prompt | — |
 | `/dev/null` | Discards whatever is written to it. Reading it gives end of file | — |

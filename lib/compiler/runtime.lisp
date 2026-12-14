@@ -28,6 +28,10 @@
 ;; Innermost first; a restart-case's first case is the innermost of its own.
 (define %restarts '())
 
+;; The effective console environment, mirrored only when a setting changes.
+(define %env-table #f)
+(define %env-width 0)
+
 (define (%signal payload continuable?)
   (let ((saved %handlers))
     (%protect
@@ -5089,7 +5093,8 @@
             (%vector-set! data 3 (%fx+ used 1))
             (%vector-set! buckets b (%cons entry (%vector-ref buckets b)))
             (%vector-set! data 0 (%fx+ (%vector-ref data 0) 1))
-            (if (%fx< (%fx* 2 (%vector-length buckets)) (%vector-ref data 0)) (%table-rehash! t)))))))
+            (if (%fx< (%fx* 2 (%vector-length buckets)) (%vector-ref data 0)) (%table-rehash! t)))))
+    (if (%eq? t %env-table) (%sync-environment))))
 
 (define (%table-rehash! t)
   ;; Twice the buckets, the entries compacted into their order.
@@ -5116,7 +5121,8 @@
           (%vector-set! buckets b (%keep "hash-table-delete!" (lambda (e) (not (%eq? e entry))) (%vector-ref buckets b)))
           (%vector-set! (%vector-ref data 2) (%vector-ref entry 2) #f)
           (%vector-set! data 0 (%fx- (%vector-ref data 0) 1))
-          (if (%fx< (%fx+ 8 (%fx* 2 (%vector-ref data 0))) (%vector-ref data 3)) (%table-rehash! t))))))
+          (if (%fx< (%fx+ 8 (%fx* 2 (%vector-ref data 0))) (%vector-ref data 3)) (%table-rehash! t))))
+    (if (%eq? t %env-table) (%sync-environment))))
 
 (define (%table-entries t)
   ;; The live entries, in their order.
@@ -5189,6 +5195,7 @@
     (%vector-set! data 1 (%make-vector 8 '()))
     (%vector-set! data 2 (%make-vector 8 #f))
     (%vector-set! data 3 0)
+    (if (%eq? t %env-table) (%sync-environment))
     (if #f #f)))
 
 ;;; ------------------------------------------------------------------ files
@@ -6035,6 +6042,24 @@
             (hash-table-set! %cells (%symbol->string (%cell-name cell)) cell)
             (loop (%fx+ i 1)))))))
 
+(define *env* (make-hash-table eq?))
+(hash-table-set! *env* 'tab-width 8)
+(set! %env-table *env*)
+
+(define (%sync-environment)
+  ;; A public *env* is a session value, not the runtime's private binding.
+  ;; Invalid or missing tab-width falls back to eight, leaving the table alone.
+  (let* ((cell (if %cells (hash-table-ref/default %cells "*env*" #f) #f))
+         (env (if cell (%cell-value cell) *env*))
+         (value (if (%table? env) (hash-table-ref/default env 'tab-width 8) 8))
+         (width (if (and (integer? value) (exact? value) (> value 0)) (min value 1073741823) 8)))
+    (set! %env-table env)
+    (if (not (= width %env-width))
+        (begin
+          (%flush)
+          (set! %env-width width)
+          (%syscall 26 width 0 0 0)))))
+
 ;;; ---------------------------------------------------------------- the REPL
 ;;;
 ;;; cog-lisp's REPL, as the reference evaluator's prompt (src/cog/kernel.js)
@@ -6065,6 +6090,10 @@
   ;; app's own config: the runtime names no app.
   (if (%fx< length 0)
       (begin (%note-boot-objects!)
+             ;; A fresh public table must not serialize as a mutable boot object.
+             (%cell-set! (%session-cell "*env*") (make-hash-table eq?))
+             (%sync-environment)
+             (hash-table-set! (%cell-value (%session-cell "*env*")) 'tab-width 8)
              (if (%fx< length -1) (%repl-boot (%memory-utf8 address (%fx- -1 length)))))
       (begin
         (set! %repl-buffer (string-append %repl-buffer (%memory-string address length) (string #\newline)))
@@ -6102,6 +6131,7 @@
           (else
            (let ((end (%cdr (%port-data port))))
              (run (%substring %repl-buffer 0 end))
+             (%sync-environment)
              (set! %repl-buffer (%substring %repl-buffer end (%string-length %repl-buffer)))
              (%repl-run run))))))
 
@@ -6120,8 +6150,16 @@
             (set! %repl-abort (find-restart 'abort))
             (with-exception-handler %repl-failed (lambda () (%link-line text) #t)))
         (abort () #f))
-      (if (not (%eq? %line-value (if #f #f)))
-          (begin (write %line-value) (newline)))))
+      (%repl-result %line-value)))
+
+(define (%repl-result value)
+  ;; Only a successful interactive result changes the public last-result
+  ;; cell. Unspecified results, errors and intermediate eval/load values do not.
+  (if (not (%eq? value (if #f #f)))
+      (begin
+        (%cell-set! (%session-cell "_") value)
+        (write value)
+        (newline))))
 
 (define (%repl-failed c)
   ;; The REPL's handler, the outermost: the error, then the break loop where
@@ -6221,8 +6259,7 @@
           (if (restart-case
                   (with-exception-handler %repl-failed (lambda () (set! %line-value (eval datum)) #t))
                 (abort () #f))
-              (if (not (%eq? %line-value (if #f #f)))
-                  (begin (write %line-value) (newline))))))))
+              (%repl-result %line-value))))))
 
 (define (%chosen datum offered)
   ;; The restart a datum typed at a break names: its number in the list, or

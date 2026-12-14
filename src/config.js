@@ -9,6 +9,14 @@
 /** Where the app's config lives, relative to the page that fetches it. */
 export const CONFIG_PATH = 'package.json';
 
+/** User settings are separate from the app's name and version. */
+export const DEFAULT_USER_CONFIG = Object.freeze({ 'tab-width': 8 });
+
+/** @param {unknown} value a proposed tab-stop interval @returns {boolean} whether it is a positive safe integer */
+export function isTabWidth(value) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
 /**
  * The app's name and its version.
  *

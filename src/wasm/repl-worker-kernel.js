@@ -331,7 +331,9 @@ export function createReplWorkerKernel(options) {
   const receive = (message) => {
     const host = machine;
     if (host === null || host.halted) return;
-    if (message.type === 'write') {
+    if (message.type === 'environment') {
+      host.syscall(SYSCALL.console_env, message.tabWidth);
+    } else if (message.type === 'write') {
       // Streamed, as the runtime flushes where its buffer fills, which can be
       // inside a character's UTF-8 bytes.
       const text = output.decode(message.bytes, { stream: true });

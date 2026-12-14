@@ -9,6 +9,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { beginCheck } from './paces-control.mjs';
 
 import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { OPEN, STATUS } from '../src/fs/status.js';
@@ -35,11 +36,15 @@ const results = [];
  * @returns {Promise<void>} resolves once the outcome is recorded
  */
 async function check(name, fn) {
+  const finish = beginCheck(`disk / ${name}`);
+  if (finish === null) return;
   try {
     await fn();
     results.push({ name, status: 'ok' });
   } catch (error) {
     results.push({ name, status: 'fail', error: error instanceof Error ? error : new Error(String(error)) });
+  } finally {
+    finish();
   }
 }
 

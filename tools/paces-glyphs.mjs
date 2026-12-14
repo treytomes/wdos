@@ -12,6 +12,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { beginCheck } from './paces-control.mjs';
 import { readFile } from 'node:fs/promises';
 
 import { color, TextDisplay, toCss } from '../src/display/index.js';
@@ -56,6 +57,8 @@ const results = [];
  * @returns {Promise<void>} resolves once the outcome is recorded
  */
 async function check(name, fn) {
+  const finish = beginCheck(`glyph sheet / ${name}`);
+  if (finish === null) return;
   try {
     await fn();
     results.push({ name, status: 'ok' });
@@ -65,6 +68,8 @@ async function check(name, fn) {
       status: 'fail',
       error: error instanceof Error ? error : new Error(String(error)),
     });
+  } finally {
+    finish();
   }
 }
 
@@ -157,8 +162,8 @@ function sheetOf() {
   for (let code = 0; code < GLYPH_COUNT; code += 1) {
     text.column = code % 16;
     text.row = Math.floor(code / 16);
-    if (code === NEWLINE || code === CARRIAGE_RETURN) {
-      // print() reserves these two for line control, so the sheet places them
+    if (code === 9 || code === NEWLINE || code === CARRIAGE_RETURN) {
+      // print() reserves these three for console control, so the sheet places them
       // directly; every other code point goes through the printer.
       text.setCell(text.column, text.row, code);
     } else {
