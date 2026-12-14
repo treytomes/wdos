@@ -1,6 +1,6 @@
 ;;; json.lisp -- reading and writing JSON
 ;;;
-;;; Load it at the prompt with (load "/examples/json.lisp"). json-read turns
+;;; Load it at the prompt with (load "/usr/examples/json.lisp"). json-read turns
 ;;; a string of JSON into Lisp data: an object into a hash table with string keys, an
 ;;; array into a vector, null into (). json-write goes the other way.
 

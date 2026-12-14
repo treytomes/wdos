@@ -1,6 +1,6 @@
 ;;; common-lisp.lisp -- Common Lisp's names, with (require 'cl)
 ;;;
-;;; Load it at the prompt with (load "/examples/common-lisp.lisp"). The
+;;; Load it at the prompt with (load "/usr/examples/common-lisp.lisp"). The
 ;;; language is a Scheme underneath; (require 'cl) adds Common Lisp's names on
 ;;; top, for working through a Common Lisp book. The top of lib/cl.lisp lists
 ;;; what works differently: there is one namespace, so a function is passed

@@ -1,6 +1,6 @@
 ;;; records-db.lisp -- /dev/db: keeping something between visits
 ;;;
-;;; Load it at the prompt with (load "/examples/records-db.lisp"). /dev/db is
+;;; Load it at the prompt with (load "/usr/examples/records-db.lisp"). /dev/db is
 ;;; the platform's own storage, in the browser and the desktop app alike: each
 ;;; record is a file, /dev/db/<key>, read and written like any other, and
 ;;; directory-list names the keys. A record survives a reload, where /tmp

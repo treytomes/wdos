@@ -52,7 +52,7 @@ async function main() {
   await cp(join(root, 'src'), join(dist, 'src'), { recursive: true });
 // The cog-lisp prompt's own Lisp files, which `?kernel=cog` fetches.
 await cp(join(root, 'lib'), join(dist, 'lib'), { recursive: true });
-  // The example programs, which the page seeds at /examples.
+  // The example programs, which the page seeds at /usr/examples.
   await cp(join(root, 'docs', 'examples'), join(dist, 'docs', 'examples'), {
     recursive: true,
     filter: (source) => !source.endsWith('.md'),

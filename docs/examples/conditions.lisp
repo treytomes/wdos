@@ -1,6 +1,6 @@
 ;;; conditions.lisp -- errors, guard, and restarts
 ;;;
-;;; Load it at the prompt with (load "/examples/conditions.lisp"). Chapter 6
+;;; Load it at the prompt with (load "/usr/examples/conditions.lisp"). Chapter 6
 ;;; of the manual shows the break loop, where an error you did not catch
 ;;; stops; this shows a program catching its own.
 

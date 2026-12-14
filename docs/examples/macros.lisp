@@ -1,6 +1,6 @@
 ;;; macros.lisp -- new syntax, with define-syntax and define-macro
 ;;;
-;;; Load it at the prompt with (load "/examples/macros.lisp"). A macro turns
+;;; Load it at the prompt with (load "/usr/examples/macros.lisp"). A macro turns
 ;;; a form into another before it runs, so it can do what a procedure cannot:
 ;;; decide which of its arguments to evaluate, and when.
 

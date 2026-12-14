@@ -1,6 +1,6 @@
 ;;; vectors.lisp -- vectors: fixed-size sequences, reached by index
 ;;;
-;;; Load it at the prompt with (load "/examples/vectors.lisp"). A vector is
+;;; Load it at the prompt with (load "/usr/examples/vectors.lisp"). A vector is
 ;;; what to use when you want the nth element at once, rather than walking a
 ;;; list to it.
 

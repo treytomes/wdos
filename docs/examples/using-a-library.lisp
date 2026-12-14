@@ -1,6 +1,6 @@
 ;;; using-a-library.lisp -- requiring a library of your own
 ;;;
-;;; Load it at the prompt with (load "/examples/using-a-library.lisp"). It
+;;; Load it at the prompt with (load "/usr/examples/using-a-library.lisp"). It
 ;;; requires shapes.lisp, beside it: a string names a file relative to the
 ;;; file being loaded, and a symbol, as in (require 'pretty), names one in
 ;;; /lib. A second require of the same file does nothing.

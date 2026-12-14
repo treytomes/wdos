@@ -58,8 +58,8 @@ export const COG_LIBRARY = Object.freeze([
 
 /**
  * The example programs, which a page serves beside its `lib/` and seeds at
- * `/examples`, so `(load "/examples/lists.lisp")` runs one at the prompt. Each
- * ends with what it prints, which the examples paces hold it to.
+ * `/usr/examples`, so `(load "/usr/examples/lists.lisp")` runs one at the
+ * prompt. Each ends with what it prints, which the examples paces hold it to.
  */
 export const COG_EXAMPLES = Object.freeze([
   'docs/examples/lists.lisp',
@@ -85,13 +85,13 @@ export const COG_EXAMPLES = Object.freeze([
 
 /**
  * Where an example is seeded on the machine: `docs/examples/x.lisp` at
- * `/examples/x.lisp`.
+ * `/usr/examples/x.lisp`, under the system's own folder as Unix keeps it.
  *
  * @param {string} path the example's path in the repository
  * @returns {string} its path on the machine
  */
 export function examplePath(path) {
-  return `/examples/${path.slice(path.lastIndexOf('/') + 1)}`;
+  return `/usr/examples/${path.slice(path.lastIndexOf('/') + 1)}`;
 }
 
 /** Where `read_line` writes a typed line. */

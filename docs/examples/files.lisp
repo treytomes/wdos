@@ -1,6 +1,6 @@
 ;;; files.lisp -- writing and reading files, and ports
 ;;;
-;;; Load it at the prompt with (load "/examples/files.lisp"). It writes under
+;;; Load it at the prompt with (load "/usr/examples/files.lisp"). It writes under
 ;;; /tmp, which is gone when the page reloads; chapter 3 of the manual says
 ;;; where files last. A port is what a program reads from or writes to: a
 ;;; file, a string, or the console.

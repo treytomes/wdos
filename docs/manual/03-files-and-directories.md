@@ -19,6 +19,7 @@ path starts at `/` and uses forward slashes, such as `/home/notes.txt`.
 | `/etc` | System settings. `/etc/init.lisp` is the boot script | No: rebuilt each start |
 | `/bin` | The programs: `ls`, `cat`, `cp` and the rest | No: rebuilt each start |
 | `/lib` | Lisp libraries for `require`, and the built-in documentation | No: rebuilt each start |
+| `/usr/examples` | Example programs to `load`, one topic each | No: rebuilt each start |
 | `/home` | **Your files**: the browser's storage for this site, or a folder on your computer that you chose ([below](#mounting-a-folder-from-your-computer)) | **Yes**, unless the boot line says `memory only` |
 | `/tmp` | Scratch space, in memory | No |
 | `/dev/console`, `/dev/tty` | The screen. Writing to either prints at the prompt | — |
@@ -30,9 +31,9 @@ path starts at `/` and uses forward slashes, such as `/home/notes.txt`.
 So:
 
 - **Keep work you care about in `/home`, or in a folder you have mounted.**
-- **Changes to `/etc`, `/bin` and `/lib` last until the next reload.** To keep
-  a changed system, save an image ([Chapter 5](05-images.md)), which carries
-  the files your session wrote.
+- **Changes to `/etc`, `/bin`, `/lib` and `/usr` last until the next reload.**
+  To keep a changed system, save an image ([Chapter 5](05-images.md)), which
+  carries the files your session wrote.
 - `/home` belongs to the site you loaded wdos from. A copy served from
   `localhost` has a different `/home` from the one on `treytomes.github.io`.
 

@@ -1,6 +1,6 @@
 ;;; testing.lisp -- unit tests with (require 'test)
 ;;;
-;;; Load it at the prompt with (load "/examples/testing.lisp"). define-test
+;;; Load it at the prompt with (load "/usr/examples/testing.lisp"). define-test
 ;;; names a group of checks; run-tests/report runs every group defined so far,
 ;;; prints a line for each check and how many passed, and gives back the
 ;;; numbers. run-tests does the same and then ends the program, with a status

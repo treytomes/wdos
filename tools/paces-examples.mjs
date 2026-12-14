@@ -5,7 +5,7 @@
  * nothing.
  *
  * The machine is the page's: a root seeded with the system, the language's
- * `lib/` at `/lib` and the examples at `/examples`, with `/dev/db` on a store
+ * `lib/` at `/lib` and the examples at `/usr/examples`, with `/dev/db` on a store
  * in memory and `/dev/net` answered by a model server that says the same
  * thing every time.
  *
@@ -75,7 +75,7 @@ function memoryStore() {
   };
 }
 
-/** The files every machine is seeded with: the system, `/lib` and `/examples`. */
+/** The files every machine is seeded with: the system, `/lib` and `/usr/examples`. */
 const SEED = /** @type {ReadonlyArray<readonly [string, string]>} */ ([
   ...SEED_FILES,
   ...COG_LIBRARY.map((path) => /** @type {const} */ ([`/${path}`, readFileSync(join(ROOT, path), 'utf8')])),

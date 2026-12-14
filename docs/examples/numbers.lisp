@@ -1,6 +1,6 @@
 ;;; numbers.lisp -- exact integers of any size, fractions, and floats
 ;;;
-;;; Load it at the prompt with (load "/examples/numbers.lisp"). An integer is
+;;; Load it at the prompt with (load "/usr/examples/numbers.lisp"). An integer is
 ;;; exact however large it grows, and dividing two integers gives an exact
 ;;; fraction rather than rounding. A number with a decimal point is a float.
 

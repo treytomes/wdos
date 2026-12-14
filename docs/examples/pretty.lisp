@@ -1,6 +1,6 @@
 ;;; pretty.lisp -- data printed readably, with (require 'pretty)
 ;;;
-;;; Load it at the prompt with (load "/examples/pretty.lisp"). pretty-string
+;;; Load it at the prompt with (load "/usr/examples/pretty.lisp"). pretty-string
 ;;; answers a value as indented text, one element a line with a comma between
 ;;; them, where write would put it all on one line.
 

@@ -1,11 +1,11 @@
 # Example programs
 
 Short, complete programs for the language and its libraries, each one a topic.
-Each is on the machine too: wdos copies this folder to `/examples` every time it
-starts, so you can run any of them at the prompt:
+Each is on the machine too: wdos copies this folder to `/usr/examples` every
+time it starts, so you can run any of them at the prompt:
 
 ```lisp
-(load "/examples/lists.lisp")
+(load "/usr/examples/lists.lisp")
 ```
 
 Each file ends with an `It prints:` comment holding the exact output, and the
@@ -13,8 +13,9 @@ paces (`tools/paces-examples.mjs`) load every example at the compiled prompt and
 hold it to that output. If you change an example, change its comment too.
 
 To change one on the machine, copy it somewhere it will be kept, such as
-`(cp "/examples/lists.lisp" "/home/lists.lisp")`, and load that copy. `/examples`
-is in memory and is written again at each start, so edits made there are lost.
+`(cp "/usr/examples/lists.lisp" "/home/lists.lisp")`, and load that copy.
+`/usr/examples` is in memory and is written again at each start, so edits made
+there are lost.
 
 ## The language
 

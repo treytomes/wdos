@@ -1,6 +1,6 @@
 ;;; records.lisp -- records: a type of your own, with define-record-type
 ;;;
-;;; Load it at the prompt with (load "/examples/records.lisp"). A record has
+;;; Load it at the prompt with (load "/usr/examples/records.lisp"). A record has
 ;;; named fields and a type of its own: it is not a vector or a list, so
 ;;; nothing mistakes it for one, and its accessors refuse anything else.
 ;;; docs/runtime.md, "Records", says how they work.

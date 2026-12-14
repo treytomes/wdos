@@ -1,6 +1,6 @@
 ;;; hash-tables.lisp -- hash tables: a word count
 ;;;
-;;; Load it at the prompt with (load "/examples/hash-tables.lisp"). A hash
+;;; Load it at the prompt with (load "/usr/examples/hash-tables.lisp"). A hash
 ;;; table maps keys to values and finds a key at once, however many there
 ;;; are. make-hash-table compares keys with equal? unless told otherwise, so
 ;;; two strings with the same letters are one key.

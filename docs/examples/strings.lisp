@@ -1,6 +1,6 @@
 ;;; strings.lisp -- strings and characters
 ;;;
-;;; Load it at the prompt with (load "/examples/strings.lisp"). display shows
+;;; Load it at the prompt with (load "/usr/examples/strings.lisp"). display shows
 ;;; a string's text; write shows it as you would type it, quotes and all.
 
 (define line "  the quick brown fox  ")

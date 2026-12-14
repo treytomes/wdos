@@ -1,6 +1,6 @@
 ;;; format.lisp -- format, with Common Lisp's directives
 ;;;
-;;; Load it at the prompt with (load "/examples/format.lisp"). format fills a
+;;; Load it at the prompt with (load "/usr/examples/format.lisp"). format fills a
 ;;; control string's ~ directives from its arguments. With #t it writes to the
 ;;; current output; with #f it answers the text as a string.
 

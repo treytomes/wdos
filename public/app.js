@@ -247,7 +247,8 @@ async function main() {
   // The app's own name and version, which the boot header prints: the page's
   // package.json, so the header and the package say the same.
   const config = await fetchAppConfig();
-  // The example programs, seeded at /examples for (load "/examples/...").
+  // The example programs, seeded at /usr/examples for
+  // (load "/usr/examples/...").
   const examples = await fetchTexts(COG_EXAMPLES);
   const atlas = await loadFontAtlas();
   // The toolbar along the bottom of the page holds the controls that change the
@@ -272,7 +273,8 @@ async function main() {
   const files = createRoot({
     sink: (bytes) => wdos.machine.host.printCells(bytes),
     // The system's files, then the language's own at /lib and the examples
-    // at /examples. The root is a memory tree, so each boot writes them again.
+    // at /usr/examples. The root is a memory tree, so each boot writes them
+    // again.
     seed: [
       ...SEED_FILES,
       ...[...library].map(([path, text]) => /** @type {const} */ ([`/${path}`, text])),

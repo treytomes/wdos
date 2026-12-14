@@ -143,7 +143,7 @@ await check("page / the console boots the compiled REPL, isolated; ?kernel=cog E
   assert.match(
     script,
     /\.\.\.\[\.\.\.examples\]\.map\(\(\[path, text\]\) => \/\*\* @type \{const\} \*\/ \(\[examplePath\(path\), text\]\)\)/,
-    'which are seeded at /examples',
+    'which are seeded at /usr/examples',
   );
   assert.ok(
     script.indexOf('await fetchLibrary()') < script.indexOf('createRoot({'),
@@ -705,7 +705,7 @@ await check('service worker / the shell precaches files that exist', async () =>
     assert.ok(entries.includes(`./${path}`), `${path} is precached, so ?kernel=cog boots offline`);
   }
   for (const path of COG_EXAMPLES) {
-    assert.ok(entries.includes(`./${path}`), `${path} is precached, so /examples is there offline`);
+    assert.ok(entries.includes(`./${path}`), `${path} is precached, so /usr/examples is there offline`);
   }
 
   for (const entry of entries) {

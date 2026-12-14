@@ -1,6 +1,6 @@
 ;;; control.lisp -- loops, several values at once, and parameters
 ;;;
-;;; Load it at the prompt with (load "/examples/control.lisp").
+;;; Load it at the prompt with (load "/usr/examples/control.lisp").
 
 ;; A named let is a loop: the name is a procedure that starts the next turn.
 ;; A call in tail position uses no stack, so this runs a million turns.

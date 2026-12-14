@@ -1,6 +1,6 @@
 ;;; lists.lisp -- lists, and association lists as small tables
 ;;;
-;;; Load it at the prompt with (load "/examples/lists.lisp"). A list is the
+;;; Load it at the prompt with (load "/usr/examples/lists.lisp"). A list is the
 ;;; language's everyday sequence: built with cons and list, taken apart with
 ;;; car and cdr, and walked with map, filter and fold.
 

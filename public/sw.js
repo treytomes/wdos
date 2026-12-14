@@ -24,14 +24,15 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '7c728bdf8ab9';
+const VERSION = 'ea57b02ebdda';
 const CACHE = `wdos-${VERSION}`;
 
 /**
  * The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs.
  * The pages at ./docs/manual/ are HTML the site build makes from
  * docs/manual/*.md, so the console link to the manual works offline too. The
- * programs at ./docs/examples/ are seeded at /examples, so they boot offline.
+ * programs at ./docs/examples/ are seeded at /usr/examples, so they boot
+ * offline.
  */
 // `./package.json` is the app's config: the page fetches it for the name and
 // version its boot header prints, so it is there offline too.
