@@ -26,11 +26,13 @@ Procedures you define yourself can be documented the same way: a string as the f
 
 ### Not listed here
 
-Three libraries ship in `/lib` but are loaded on request, so their names are not built in:
+Five libraries ship in `/lib` but are loaded on request, so their names are not built in:
 
 - `(require 'cl)` — Common Lisp names over the same language: `defun`, `defmacro`, `defvar`, `defparameter`, `setq`, `setf`, `progn`, `prog1`, `labels`, `flet`, `dolist`, `dotimes`, `first` to `tenth`, `rest`, `nth`, `last`, `mapcar`, `funcall`, `push`, `pop`, `handler-case`, `handler-bind`, `ignore-errors`, `unwind-protect`, `t`, `nil` and Common Lisp's predicates (`consp`, `null`, `zerop` and the rest).
 - `(require 'pretty)` — `pretty-string`, a value written over indented lines.
 - `(require 'test)` — a small test framework: `define-test`, `check`, `check-true`, `check-false`, `check-error`, `run-tests`.
+- `(require 'net)` — requests over `/dev/net`: `net-request`, `net-timeout`, `net-response?`, `net-response-status`, `net-response-headers`, `net-response-body` and `net-header`.
+- `(require 'regex)` — regular expressions: `regexp`, `regexp-match`, `regexp-search`, `regexp-search-all`, `regexp-fold`, `regexp-replace`, `regexp-replace-all`, `regexp-split`, `regexp-quote` and `regexp->string`, with a match's own `rx-match-string`, `rx-match-start`, `rx-match-end` and `rx-match-count`.
 
 The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which also defines `pwd`) are not built in either: `/etc/init.lisp` loads them at boot. [Chapter 3](03-files-and-directories.md) describes them.
 
@@ -1047,8 +1049,8 @@ The old name of hash-table-contains?.
 A list of the keys of table, in the order they were added.
 
 **`hash-table-ref`** · *procedure*  
-`(hash-table-ref table key [missing])`  
-The value of key in table; if there is none, the result of calling missing, or an error.
+`(hash-table-ref table key [missing [found]])`  
+The value of key in table, given to found if there is one; if there is none, the result of calling missing, or an error.
 
 **`hash-table-ref/default`** · *procedure*  
 `(hash-table-ref/default table key default)`  

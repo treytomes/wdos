@@ -102,8 +102,8 @@ beside it, and wdos types `(load "/home/game.lisp")` at the prompt. A `.wdimg`
 file is restored instead, with `(restore ...)`. If wdos is already running, the
 file goes to the window that is open.
 
-The app has been run on Windows only. On macOS and Linux it hasn't been tested
-yet, and the minimum versions it needs there are not known.
+The app has been run on Windows and on Linux. On macOS it hasn't been tested
+yet, and the minimum version it needs there is not known.
 
 ## What you see
 
@@ -206,7 +206,7 @@ This example writes a file from the prompt and loads it:
     (lambda (out)
       (write-string "(define (greet name) (string-append \"Hello, \" name \"!\"))" out)))
 > (load "/home/hello.lisp")
-"/home/hello.lisp
+"/home/hello.lisp"
 > (greet "world")
 "Hello, world!"
 ```

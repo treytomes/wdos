@@ -19,7 +19,7 @@ that work on it; each has its own entry in
 | --- | --- |
 | `(make-hash-table [equality])` | A new, empty table. Keys are compared with `equal?` unless you name another equality |
 | `(hash-table-set! table key value)` | Puts `value` in the table under `key`, replacing what was there |
-| `(hash-table-ref table key [missing])` | The value of `key`. With no value for it, calls `missing` if you gave one, and otherwise raises an error |
+| `(hash-table-ref table key [missing [found]])` | The value of `key`, given to `found` if you gave one. With no value for it, calls `missing` if you gave one, and otherwise raises an error |
 | `(hash-table-ref/default table key default)` | The value of `key`, or `default` when there is none |
 | `(hash-table-update! table key proc [missing])` | Replaces the value of `key` with `(proc value)` |
 | `(hash-table-update!/default table key proc default)` | The same, with `default` as the value when `key` is missing |

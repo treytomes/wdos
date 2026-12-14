@@ -80,7 +80,7 @@ below the first one shows the commonest.
 | `*?` `+?` `??` | The same, taking as few as the rest allows |
 | `{4}` `{2,}` `{2,4}` | Exactly four, two or more, two to four |
 | `(p)` `(?:p)` | A group that a match answers to, and one it does not |
-| `(?<year>p)` | A group named `year`, of letters, digits and `_` |
+| `(?<year>p)` | A group named `year`: a letter or `_`, then letters, digits and `_` |
 | `p\|q` | Either side, the left one first |
 | `^` `$` | The start and the end of a line |
 | `\A` `\z` | The start and the end of the string, always |
@@ -168,13 +168,14 @@ answers the index of `λ` and not of its first byte.
 ## What a pattern cannot do
 
 The engine walks the pattern once over the text and never backtracks, so a
-search costs time in proportion to the text's length whatever the pattern is.
-That is the reason for the next three rules.
+search costs time in proportion to the text's length times the pattern's size,
+and never more than that. That is the reason for the next three rules.
 
 - **No back-references.** `\1` in a pattern is an error, not a silent
   misreading. A match cannot be made to repeat an earlier group.
 - **No lookaround.** `(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)` and `(?>…)` are
-  errors that say the group is not supported, and so are `\p{…}` and `\P{…}`.
+  errors that say `unsupported group syntax`, and `\p{…}` and `\P{…}` say
+  `unsupported class escape`.
 - **The leftmost match, and the first alternative.** A search takes the match
   that starts furthest left, and the first alternative that works there, as Perl
   and JavaScript do. It does not take the longest match, as POSIX tools do:

@@ -355,9 +355,9 @@ simplest request. Any method works, `PUT`, `PATCH` and `DELETE` included.
 and `(net-header r "content-type")` finds one by name. A response with an error
 status, such as `404`, is still a response: its status says what happened, and its
 body often says why. A server that doesn't answer is an error:
-`net-request: no answer in time` when it didn't start answering within
-`net-timeout`, or `net-request: the request failed` when it couldn't be reached
-at all.
+`net-request: no answer in time: <url>` when it didn't start answering within
+`net-timeout`, or `net-request: the request failed: <url>` when it couldn't be
+reached at all.
 
 `net-request` works the way everything else in wdos does: through files. Opening
 `/dev/net/clone` starts a request and reads its number, say `3`, and the request's

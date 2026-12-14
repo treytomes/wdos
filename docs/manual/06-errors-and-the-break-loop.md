@@ -101,8 +101,10 @@ level.
 
 ## Interrupting with Ctrl+C
 
-wdos never stops a computation by itself: a loop that never ends runs until
-you stop it. Press **Ctrl+C** while a form is running:
+wdos does not stop a loop for you: one that never ends runs until you stop it.
+A recursion stops only when it runs out of room, as
+[the next section](#deep-recursion-and-stack-overflow) describes. Press
+**Ctrl+C** while a form is running:
 
 ```
 error: interrupted

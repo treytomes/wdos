@@ -90,6 +90,25 @@ mind about.
   hello 42 world
   ```
 
+### Reusing the last result
+
+`_` holds the last value printed by the REPL:
+
+```lisp
+> (* 6 7)
+42
+> (+ _ 8)
+50
+> _
+50
+```
+
+Each complete form updates it, even when several forms share a line. Errors,
+blank lines and forms that answer nothing (such as `define` or `display`)
+leave it unchanged. Evaluations inside a function or a loaded file do not
+update it; only the result of the form typed at the prompt does. Before the
+first result, `_` is unbound.
+
 ### Printed forms of values
 
 | You type | wdos prints | What it is |
@@ -126,8 +145,8 @@ free for programs. **Right Ctrl+C** interrupts, as **Ctrl+C** does.
 If your keyboard has no Right Ctrl, choose another host key. Click **host
 key** at the bottom left of the page, then press the key you want, such as
 **Right Alt** or **Menu**. **Escape** keeps the key you have. A key that types
-a character, and keys programs need (Left Ctrl, either Shift, Enter, Tab, the
-arrows), can't be the host key. wdos remembers your choice, and the keys in
+a character can't be the host key, and neither can keys programs need, such as
+Left Ctrl, either Shift, Enter, Tab, Escape, Backspace, Space and the arrows. wdos remembers your choice, and the keys in
 this manual then mean your key wherever they say Right Ctrl.
 
 Next to **host key** is the **reboot** menu, which restarts the machine or

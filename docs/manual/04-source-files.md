@@ -138,7 +138,7 @@ files to depend on each other without loading anything twice:
 (require 'pretty)         ; /lib/pretty.lisp
 ```
 
-A symbol names a library in `/lib`. Three are supplied (see the
+A symbol names a library in `/lib`. Five are supplied (see the
 [glossary](08-glossary.md#not-listed-here)):
 
 | Library | What it adds |
@@ -146,6 +146,8 @@ A symbol names a library in `/lib`. Three are supplied (see the
 | `(require 'cl)` | Common Lisp names: `defun`, `setf`, `dolist`, `handler-case`, `unwind-protect` and more |
 | `(require 'test)` | A test framework: `define-test`, `check`, `run-tests` |
 | `(require 'pretty)` | `pretty-string` |
+| `(require 'net)` | `net-request` and the response procedures, which reach a URL through `/dev/net` ([Chapter 3](03-files-and-directories.md#sending-a-request)); the desktop app only |
+| `(require 'regex)` | Regular expressions, from `regexp` to the match's own procedures ([Chapter 11](11-regular-expressions.md)) |
 
 `format` and the JSON procedures are already built in, so you don't need to
 require them.

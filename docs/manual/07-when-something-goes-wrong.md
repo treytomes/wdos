@@ -115,8 +115,8 @@ desktop app, which chooses folders with its own dialog
 
 ## A form that never returns
 
-The `>` prompt does not come back. wdos is still computing, and it never stops a
-computation by itself.
+The `>` prompt does not come back. wdos is still computing, and it does not stop
+a loop by itself.
 
 Press **Ctrl+C**. wdos stops where the computation stands and prints:
 
@@ -160,7 +160,7 @@ for a fault.
 | `(define ...)` prints nothing | A definition answers nothing, so there is nothing to print ([Chapter 2](02-the-prompt.md#what-gets-printed)) |
 | The next prompt is on the same line as your output | Output has no new line unless you ask for one: use `(newline)` or `echo` ([Chapter 2](02-the-prompt.md#what-gets-printed)) |
 | An old `.wdimg` file will not restore | An image belongs to the wdos version that saved it. Keep your `.lisp` files ([Chapter 5](05-images.md#what-an-image-is)) |
-| `error: stack overflow` | A recursion went too deep. Write the loop with tail calls ([Chapter 6](06-errors-and-the-break-loop.md#stack-overflow)) |
+| `error: stack overflow` | A recursion went too deep. Write the loop with tail calls ([Chapter 6](06-errors-and-the-break-loop.md#deep-recursion-and-stack-overflow)) |
 
 Most of all, remember that this manual describes one version of wdos. If the
 machine and the manual disagree, `(documentation 'name)` at the prompt is what

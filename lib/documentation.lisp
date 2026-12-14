@@ -756,8 +756,8 @@
   "(hash-table-keys table)"
   "A list of the keys of table, in the order they were added.")
 (hash-table-ref "Hash tables" procedure
-  "(hash-table-ref table key [missing])"
-  "The value of key in table; if there is none, the result of calling missing, or an error.")
+  "(hash-table-ref table key [missing [found]])"
+  "The value of key in table, given to found if there is one; if there is none, the result of calling missing, or an error.")
 (hash-table-ref/default "Hash tables" procedure
   "(hash-table-ref/default table key default)"
   "The value of key in table, or default.")
