@@ -190,6 +190,16 @@ REPL on 2026-12-11, while E11 was in progress.
       the copies in `/tmp`. Every other example answers what the page shows,
       including `/dev/db` (typed with a records store behind it) and chapter 4's
       `load` and `compile-file` (typed with its files in place).
+- [x] **Chapters 9 to 11 at the compiled prompt.** Their claims were run as
+      whole forms at the compiled REPL (the runtime with the compiler linked)
+      and in the reference evaluator's session, side by side: 106 forms over
+      records, hash tables and regular expressions, and no answer differed. A
+      Unicode claim was built with `integer->char`, because text typed at this
+      Node session reaches the runtime as bytes, so a typed `λ` arrives as two
+      characters, while a file spelled in UTF-8 reads as one. Two answers are
+      worth knowing for the same reason: `documentation` and
+      `documentation-category` give their entry at the prompt and in a program
+      it loads, and `#f` in a compiled module run on its own by `runCompiled`.
 - [x] **The glossary is current.** `node tools/manual-glossary.mjs --check`
       passes, and the check now joins `npm run paces`, so CI fails when the
       glossary is stale: `tools/paces-pwa.mjs` renders chapter 8 from
