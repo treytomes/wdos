@@ -88,6 +88,9 @@ export class Exit extends Transfer {
   }
 }
 
+/** `(reboot)`: the machine stops so that the page that booted it boots another. */
+export class Reboot extends Transfer {}
+
 /**
  * A file call the host has not answered yet. The host's evaluator cannot wait
  * inside a form, so this stops the whole line; the kernel runs the line again

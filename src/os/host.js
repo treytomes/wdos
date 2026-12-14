@@ -130,6 +130,11 @@ export class Host {
     /** @type {number | null} */
     this._exitCode = null;
     /**
+     * Whether the machine stopped because it asked to restart. The page that
+     * booted it boots a fresh one; a host with no page treats it as a halt.
+     */
+    this._rebooted = false;
+    /**
      * The line being read: `line` is undefined while the user is still typing,
      * null when the editor cancelled, and the line once it is ready.
      *
@@ -164,6 +169,14 @@ export class Host {
     return this._exitCode;
   }
 
+  /**
+   * @returns {boolean} whether the machine stopped to restart, so the page that
+   *   booted it should boot a fresh one
+   */
+  get rebooted() {
+    return this._rebooted;
+  }
+
   /** @returns {number} how many calls are in flight or waiting to be picked up */
   get inFlight() {
     return this._inFlight.size;
@@ -191,6 +204,15 @@ export class Host {
       case SYSCALL.exit:
         this._halted = true;
         this._exitCode = Math.trunc(first);
+        this.closeFiles();
+        return 0;
+      case SYSCALL.reboot:
+        // The machine cannot restart itself: it stops, exactly as `exit` stops
+        // it, and the page that booted it boots another. Emptied memory and a
+        // fresh kernel are the whole of the reboot.
+        this._rebooted = true;
+        this._halted = true;
+        this._exitCode = 0;
         this.closeFiles();
         return 0;
       case SYSCALL.write:

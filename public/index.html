@@ -68,7 +68,8 @@
         background: #6fd3e0;
       }
       #disk-menu::after,
-      #image-menu::after {
+      #image-menu::after,
+      #power-menu::after {
         content: ' \25BE';
       }
       #disk-state {
@@ -182,6 +183,15 @@
       <button id="image-menu" type="button" aria-haspopup="dialog" aria-expanded="false">
         session image
       </button>
+      <button
+        id="power-menu"
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded="false"
+        title="restart the machine, or stop it"
+      >
+        reboot
+      </button>
       <a id="manual" href="docs/manual/index.html" target="_blank" rel="noopener">user manual</a>
       <a id="demos" href="demo.html">display demos</a>
     </nav>
@@ -201,6 +211,10 @@
         accept=".wdimg,.img,application/octet-stream"
         aria-label="a session image to restore"
       />
+    </dialog>
+    <dialog id="power-panel" class="panel" aria-label="the machine">
+      <button id="reboot" type="button">reboot</button>
+      <button id="shutdown" type="button">shut down</button>
     </dialog>
     <noscript>wdos needs JavaScript enabled.</noscript>
     <script type="module" src="app.js"></script>

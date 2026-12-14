@@ -407,6 +407,13 @@ await check('(exit) halts the machine with its status', async () => {
   assert.equal(p.machine.exitCode, 3);
 });
 
+await check('(reboot) halts the machine for a fresh one', async () => {
+  const p = prompt();
+  await p.type('(reboot)');
+  assert.equal(p.machine.status, 'halted', 'the machine stops');
+  assert.equal(p.machine.host.rebooted, true, 'and says it stopped to reboot');
+});
+
 group('cog kernel / transcripts');
 
 // Each session in tests/cog/transcripts/ was typed into cog-lisp itself, and

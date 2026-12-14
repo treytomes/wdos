@@ -8,7 +8,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 17;
+export const ABI_VERSION = 18;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -77,6 +77,14 @@ export const INITIAL_PAGES = 16;
  *   and, on 1, enters the top level where it stands (docs/runtime.md,
  *   "Conditions"). A host with no console to interrupt answers 0.
  *
+ * Version 18 added one call:
+ *
+ * - `reboot()` the machine restarts: its host stops it and the page that booted
+ *   it boots a fresh one, so the kernel and `/etc/init.lisp` run again. `/home`
+ *   is a disk and keeps its files; the rest of the tree, and everything else in
+ *   memory, starts over. A host with no page to boot another machine treats it
+ *   as a halt.
+ *
  * `write` is 1 for the console and 11 for a handle, so the constant here is
  * `write_file`: the two calls mean different things and a kernel that mixed them
  * up would print a file's bytes at the prompt. The file calls answer the status
@@ -105,6 +113,7 @@ export const SYSCALL = Object.freeze({
   image_apply: 19,
   math: 23,
   interrupted: 24,
+  reboot: 25,
 });
 
 /**

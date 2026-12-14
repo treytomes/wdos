@@ -11,7 +11,7 @@
  * upstream, given to them directly here (see `lib/README.md`).
  */
 
-import { CogError, Exit, Transfer } from './errors.js';
+import { CogError, Exit, Reboot, Transfer } from './errors.js';
 import { Closure, isIdentifier, strip } from './interpreter.js';
 import {
   add,
@@ -1345,6 +1345,10 @@ function installControl(interp, def, call) {
   });
   def('exit', 0, 1, ([code]) => {
     throw new Exit(code === undefined || code === true ? 0 : code === false ? 1 : typeof code === 'bigint' ? Number(code) : 1);
+  });
+  def('reboot', 0, 0, () => {
+    // The machine cannot restart itself: the page that booted it boots another.
+    throw new Reboot();
   });
 
   def('eval', 1, 2, ([form]) => interp.evalTop(form));

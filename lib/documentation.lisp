@@ -1005,6 +1005,9 @@
 (exit "The system" procedure
   "(exit [code])"
   "Ends the program: (exit) and (exit #t) succeed, (exit #f) fails, (exit n) exits with n.")
+(reboot "The system" procedure
+  "(reboot)"
+  "Restarts the machine: the kernel and /etc/init.lisp run again, and /home keeps its files.")
 (load "The system" procedure
   "(load path)"
   "Reads and evaluates every form of the file at path, relative to the file being loaded, and answers the full path of that file. A library file brings in every name it exports, unqualified.")

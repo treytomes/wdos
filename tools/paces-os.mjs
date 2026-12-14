@@ -464,6 +464,19 @@ await check('exit halts the machine and refuses later work', () => {
   assert.throws(() => machine.boot(), /already halted/, 'and it does not boot again');
 });
 
+await check('reboot stops the machine for a fresh one, and refuses later work', () => {
+  const host = new Host({ memory: new Memory(), terminal: makeRecorder().terminal });
+  assert.equal(host.rebooted, false, 'a running machine has not asked to reboot');
+  assert.equal(host.halted, false);
+
+  assert.equal(host.syscall(SYSCALL.reboot), 0, 'the reboot call answers zero');
+
+  assert.equal(host.rebooted, true, 'and the machine says it stopped to reboot');
+  assert.equal(host.halted, true, 'a rebooted machine has stopped, as an exited one has');
+  assert.equal(host.exitCode, 0, 'with nothing to report as a failure');
+  assert.throws(() => host.syscall(SYSCALL.reboot), /halted/, 'and it cannot reboot itself twice');
+});
+
 await check('unknown syscalls are rejected', () => {
   const host = new Host({ memory: new Memory(), terminal: makeRecorder().terminal });
   assert.throws(() => host.syscall(99), RangeError);

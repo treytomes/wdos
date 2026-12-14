@@ -193,6 +193,12 @@
                ((%fixnum? (%car code)) (%car code))
                (else 1))))
 
+(define (reboot)
+  ;; The whole machine again: the host stops this one (reboot, 25), and the page
+  ;; that booted it boots a fresh one, so /etc/init.lisp runs from the top.
+  ;; /home is a disk and keeps its files; everything else starts over.
+  (%syscall 25 0 0 0 0))
+
 ;;; ---------------------------------------------- values, parameters, setters
 
 (define (values . xs)

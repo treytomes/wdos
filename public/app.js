@@ -650,10 +650,13 @@ async function main() {
   // non-modal one leaves the console's keyboard alone.
   const diskMenu = document.getElementById('disk-menu');
   const diskPanel = /** @type {HTMLDialogElement | null} */ (document.getElementById('disk-panel'));
+  const powerMenu = document.getElementById('power-menu');
+  const powerPanel = /** @type {HTMLDialogElement | null} */ (document.getElementById('power-panel'));
   /** @type {{ button: HTMLElement | null, panel: HTMLDialogElement | null }[]} */
   const menus = [
     { button: diskMenu, panel: diskPanel },
     { button: imageMenu, panel: imagePanel },
+    { button: powerMenu, panel: powerPanel },
   ];
   /** Close every menu, if one is open. */
   const closeMenus = () => {
@@ -691,6 +694,41 @@ async function main() {
   );
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closeMenus();
+  });
+
+  // The power menu: the machine again, or no machine. A reboot loads the page
+  // once more, so the whole machine starts from its first line; a shutdown is
+  // `(exit)` at the prompt, typed for the person as the image menu types its own
+  // forms, so the console shows the Lisp that ran.
+  /**
+   * Restart the whole machine. The page loads again, so the kernel boots from
+   * its first line and `/etc/init.lisp` runs from the top. `/home` is a disk and
+   * keeps its files; the rest of the tree, and everything else in memory, starts
+   * over. The REPL's `(reboot)` halts the machine for the same call.
+   *
+   * @returns {void}
+   */
+  const rebootMachine = () => {
+    globalThis.location.reload();
+  };
+  document.getElementById('reboot')?.addEventListener('click', () => {
+    closeMenus();
+    rebootMachine();
+  });
+  document.getElementById('shutdown')?.addEventListener('click', async () => {
+    closeMenus();
+    // A stopped machine has no prompt to take a line.
+    if (wdos.machine.status !== 'running') {
+      await sayFailure('shut down', new Error('the machine has already stopped'));
+      return;
+    }
+    try {
+      await typeLine('(exit)');
+    } catch (error) {
+      // `(exit)` stops the machine with the prompt still waiting on the line:
+      // that is the shutdown, and not a failure.
+      if (wdos.machine.status === 'running') await sayFailure('shut down', error);
+    }
   });
 
   // The manual is a page the app keeps beside itself. A browser opens it in a new
@@ -741,9 +779,14 @@ async function main() {
   );
 
   // One unit of machine time per frame. A tick that paints marks the text layer
-  // dirty, and the display system's own loop renders it.
+  // dirty, and the display system's own loop renders it. A machine that stopped
+  // to reboot is not ticked again: the page itself is the fresh machine.
   const frame = () => {
     wdos.tick();
+    if (wdos.machine.host.rebooted) {
+      rebootMachine();
+      return;
+    }
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);

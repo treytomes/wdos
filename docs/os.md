@@ -138,6 +138,12 @@ argument the capacity `scan` needs and 0 everywhere else.
   `1` once, then `0`. Compiled cog-lisp asks every 100,000 procedure entries,
   and on `1` enters the top level where it stands (docs/runtime.md,
   "Conditions"). A host with no console to interrupt answers `0`.
+- `reboot` restarts the machine: its host stops it with status `0` and records
+  that it stopped to reboot, and the page that booted it boots a fresh one, so
+  the kernel and `/etc/init.lisp` run again. `/home` is a disk and keeps its
+  files; the rest of the tree, and everything else in memory, starts over. It is
+  the one call a host cannot answer alone — a machine cannot restart itself —
+  and a host with no page behind it treats it as `exit`.
 - `timeMs` comes from an injected clock, so the pacing checks drive time instead
   of waiting for it.
 - `consoleSize` and `present` are the core's first pair: the kernel asks how many

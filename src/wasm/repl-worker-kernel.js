@@ -339,6 +339,12 @@ export function createReplWorkerKernel(options) {
     } else if (message.type === 'call') {
       waiting = message;
       settle(host);
+    } else if (message.type === 'reboot') {
+      // `(reboot)`: this machine stops for the page to boot a fresh one, and the
+      // worker running it goes with it.
+      worker?.terminate();
+      worker = null;
+      host.syscall(SYSCALL.reboot);
     } else if (message.type === 'exit') {
       halt(host, message.status);
     } else if (message.type === 'fault') {

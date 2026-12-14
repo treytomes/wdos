@@ -22,6 +22,8 @@
  *   start of `data`, then sets `control[0]` and wakes the worker.
  * - `{ type: 'exit', status }`: the REPL called `exit`, or the session did not
  *   start; the machine halts.
+ * - `{ type: 'reboot' }`: the REPL called `reboot`; the page halts this machine
+ *   and boots a fresh one, which takes this worker with it.
  * - `{ type: 'fault', message }`: the module trapped.
  *
  * `math` (23) and `run_module` (17) never leave the worker: the first is
@@ -211,6 +213,11 @@ function run(start) {
       }
       case SYSCALL.interrupted:
         return booted && Atomics.exchange(control, 2, 0) !== 0 ? 1 : 0;
+      case SYSCALL.reboot:
+        // The page halts this machine and boots another; this worker goes with
+        // the one it was running.
+        globalThis.postMessage({ type: 'reboot' });
+        return 0;
       default:
         return -1;
     }

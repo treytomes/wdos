@@ -28,7 +28,7 @@
 import { bannerLine } from '../config.js';
 import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
 import { createCog, describe } from './index.js';
-import { CogError, Exit, Interrupt, Pending, Uncaught } from './errors.js';
+import { CogError, Exit, Interrupt, Pending, Reboot, Uncaught } from './errors.js';
 import { writeString } from './printer.js';
 import { read } from './reader.js';
 import { INIT_PATH } from './programs.js';
@@ -245,6 +245,10 @@ export function createCogKernel(options = {}) {
         say(host, s, s.printed.join(''));
         if (thrown instanceof Exit) {
           host.syscall(SYSCALL.exit, thrown.status);
+          return;
+        }
+        if (thrown instanceof Reboot) {
+          host.syscall(SYSCALL.reboot);
           return;
         }
         say(host, s, `error: ${failure(thrown)}\n`);

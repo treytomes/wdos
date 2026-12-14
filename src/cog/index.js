@@ -12,7 +12,7 @@
  */
 
 import { installBuiltins, report } from './builtins.js';
-import { CogError, Exit, Interrupt, Uncaught } from './errors.js';
+import { CogError, Exit, Interrupt, Reboot, Uncaught } from './errors.js';
 import { Interpreter } from './interpreter.js';
 import { show } from './printer.js';
 import { Condition } from './values.js';
@@ -113,6 +113,9 @@ export function topLevel(body) {
     return { value: body(), error: null, exit: null };
   } catch (thrown) {
     if (thrown instanceof Exit) return { value: undefined, error: null, exit: thrown.status };
+    // `(reboot)` stops the machine that a page booted; with no page to boot
+    // another, it is the halt `exit` with no argument is.
+    if (thrown instanceof Reboot) return { value: undefined, error: null, exit: 0 };
     if (thrown instanceof Uncaught) return { value: undefined, error: describe(thrown.payload), exit: null };
     if (thrown instanceof CogError) return { value: undefined, error: thrown.message, exit: null };
     if (thrown instanceof Interrupt) return { value: undefined, error: 'interrupted: the form ran past its time budget', exit: null };
