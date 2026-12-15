@@ -397,23 +397,16 @@ In the desktop app, `/mnt/host` is a folder on your computer: the one in the
 `WDOS_FS_ROOT` environment variable, or the folder the app was started from.
 wdos can't reach anything outside it.
 
-`/dev/net` turns a URL into a path. The first part of the path is the host and
-the rest is the page:
+`/dev/net` is the desktop app's HTTP device. Its VFS-level shorthand maps a host
+and path to a GET, for example `/dev/net/example.com/docs/index.html`. Current
+Lisp input-port checks can reject those shorthand paths, including through
+`cat`; use the `net` library in the compiled desktop evaluator instead.
+The browser/PWA does not mount this device.
 
-```lisp
-> (cat "/dev/net/example.com")
-```
-
-This reads `https://example.com/`, the front page of that host. Add a path to
-read a page of it: `/dev/net/example.com/docs/index.html` reads
-`https://example.com/docs/index.html`. The page is shown as it arrives, so a
-server that sends its answer a piece at a time, such as a language model running
-on your computer, shows each piece as it comes. A server on your own computer is
-reached over `http`: `/dev/net/localhost:8080/` reads `http://localhost:8080/`.
-If a server hasn't started answering within ten seconds, the read fails as
-*busy*, and Ctrl+C stops a read that is still waiting. A `404` is reported as a
-file that wasn't found. A path like this only fetches a page; to send anything,
-see the next section. The browser version doesn't have `/dev/net`.
+[Chapter 13](13-network-resources.md) gives the complete network guide:
+GET and JSON requests, streamed replies, connection folders, safe cleanup,
+timeouts, binary ports, `(wget url [destination])`, configurable body limits
+and the current gaps in the device and Lisp interfaces.
 
 ### Sending a request
 

@@ -1,17 +1,148 @@
 # Unified input — Track G1 design contract
 
-**Accepted G1 design; G2 keyboard implementation integrated, 2026-12-14.**
+**Accepted G1 design; G2 keyboard integrated; G4 text amendment, 2026-12-14.**
 The general `key`, `resize` and `recovery` interface, scopes, held-key queries
 and exact shortcut matcher are implemented in both evaluators under ABI 24.
 See the [user reference](manual/12-console-input-and-layers.md#general-keyboard-events).
-Pointer/wheel input, position conversion and committed text remain G3/G4
-designs, not available APIs. Mixed-device examples below remain design skeletons.
+Pointer/wheel input and position conversion remain G3 designs. G4 adds committed
+text, explicitly selected composition previews/edit intentions/replacements and native
+candidate-caret placement under ABI 25. The amendment below supersedes original
+G1's “no preedit” restriction. Bounded revision-tagged surrounding context and
+native replacement are implemented, not silently inferred from an empty proxy.
 
 The direction is SDL-style: one ordered stream, immutable event values and
 device-specific accessors. This is not an SDL clone, a callback framework,
 a device registry, or an input system attached to individual display layers.
 
 ## 1. Existing foundation and compatibility boundary
+
+### Accepted G4 amendment and implementation boundary
+
+G4 supports version-one tags **6 text / 7 composition / 8 edit / 9 replacement**, bits
+**32 / 64 / 128 / 256**. Host capability mask is **499**; default general mask remains
+**19**. Composition/edit/replacement selection requires explicit text selection. Pointer
+and wheel bits are still refused. Native text-only compositions commit normally
+without preview delivery. Existing requests 27–30 remain unchanged; terminal
+request **32** sets candidate geometry, **33** installs surrounding context,
+leaving proposed G3 request 31 free.
+No syscall or WasmGC type layout changes occur.
+
+Canonical text payloads retain original G1's layout and five accessors.
+Composition payload is **u64 id at 0, u32 action at 8, u32 UTF8 length at 12,
+bytes at 16**, exact length; actions start 1, update 2, end 3, cancel 4.
+`input-event-composition-id/action/text` expose immutable identity, action and
+copied draft. Maximum draft is **3000 UTF-8 bytes**. End carries an empty preview
+when a valid final commit exceeds that preview bound. No previews are coalesced.
+Composition phases never insert; final text uses source composition and a
+separate commit identity. Admission order associates the two.
+
+Edit payload is **u64 id at 0, u32 action at 8, reserved-zero u32 at 12**,
+exactly 16 bytes. `input-event-edit-id/action` expose exact native operation
+identity and action. Tags 1–10 are delete-backward, delete-forward,
+delete-word-backward, delete-word-forward, delete-soft-line-backward,
+delete-soft-line-forward, delete-hard-line-backward, delete-hard-line-forward,
+undo, redo. Browser inputType supplies granularity; key mapping never invents
+it. Applications in text+edit scopes apply native intentions, not duplicate
+Backspace/Delete/history key commands. Other shortcuts remain key events.
+Unsupported inputType or unusable native ranges recover with scope-return;
+that means native input invalidation, not necessarily a lexical scope change.
+Without installed context, nonempty target ranges remain unsupported.
+
+`(set-input-text-caret! x y height)` uses terminal 32: three f64 values at
+0/8/16 and eight reserved zeros at 24. Signed x/y are finite drawable CSS page
+coordinates; finite height must be positive. Active text subscription required,
+write-authorized terminal and synchronous drawing/error barrier. Proxy placement
+clips to current page bounds; resize reclips, zero pages hide and cancel drafts.
+It never polls DOM geometry, scales by DPR or moves document/console caret.
+Geometry is transient.
+
+The single owner creates a labelled, laid-out native textarea only in a text
+scope. That exact internal proxy is exempt from editable exclusion; arbitrary
+page editables are not. Native composing drafts remain bounded and transient.
+Clipboard paste reads only supplied clipboard event data. Beforeinput/input and
+composition/paste trailing notifications are transaction-normalized, not
+deduplicated merely by equal strings; new genuine typing/edit operations remain
+distinct. Actual key admission order is unchanged, with #f characters in text
+scopes. Cleanup cancels drafts and removes proxy listeners; external focus is
+never stolen back. Halt/reboot/restore discard all live native state.
+
+Unlike original G1's incremental text wording, **all chunks of one ≤64 KiB
+commit reserve queue space atomically before delivery**. Insufficient slots
+discard the queue and refused transaction with overflow recovery, no partial
+commit. Subsequent overflow may still invalidate a previously delivered partial
+commit, so consumers discard their accumulation on every recovery. Oversized
+commits/drafts use payload-limit without partial insertion. Every queued part
+is scalar-safe and every envelope stays ≤3072.
+
+The implemented system is an editor input foundation, not a document model or a
+claim of every platform's mobile behavior. Native selection replacement and
+uniquely proven autocorrect use the approved context contract below.
+Native candidate UX and IME behavior still require actual Chromium/WebKit/Tauri
+validation; synthetic events only prove owner state and transport behavior.
+
+### Accepted surrounding-context/replacement extension
+
+Terminal **33** implements `(set-input-text-context! revision text start end)`.
+The packet is u64 revision0, u32 scalar start8/end12/UTF8length16/reserved-zero20,
+data24; exact24+length, maximum3024 bytes. Window length is at most3000 UTF8 bytes.
+Validate scalar Unicode, exact unsigned64 revision, scalar selection bounds,
+reserved words and full packet before effects. Initial revision0 is valid;
+changed text/window/selection strictly increases; identical revision/text/selection
+is a no-op. Same revision changed data or lower revision refuses, preserving
+the current native transaction/context. The setter is write-authorized, active
+text+replacement only, synchronous drawing/error barrier, unspecified result.
+
+It installs an immutable editor-owned WINDOW snapshot, not global document
+offsets. Scalar indices convert to native UTF16 at the capture boundary.
+Native textarea CRLF/CR normalization has an explicit reverse mapping back to
+the original window. Known installed selection is authoritative even when a
+CRLF interior shares a native position; ambiguous unknown ranges are refused.
+Paste data stays raw Unicode/CRLF/BOM. Context/selection/revision are transient.
+
+Changing context closes/replaces the LIVE native target and cancels its draft,
+but preserves queued event snapshots and the pending general reader. Removed
+targets cannot deliver late commits. Previous replacements retain revision,
+range/id/source and chunk identity; consumers reject stale revisions before
+applying, then provide a new context revision and caret. Same revision is not a
+document-wide offset or cross-scope resource identity.
+
+Tag **9** / bit **256** is `replacement`. Payload exactly:
+u64 id0/revision8; u32 start16/end20/source24/part28/final32/UTF8length36; bytes40.
+Every chunk shares id/revision/range/source, with zero-based parts and final0/1.
+Sources retain typing1/composition2/paste3. Scalar range obeys0<=start<=end<=3000;
+native admission additionally checks the exact installed window length. Native
+typing, selected insertion, composition, paste and known deletion with context
+emit replacement, not also text/edit insertion. History remains an edit intention.
+Without context, text-only behavior is unchanged, even if replacement was selected.
+Maximum replacement text64KiB, whole-transaction atomic reservation and recovery
+rules are identical to committed text; empty text can delete a selected range.
+
+Known selection/exact native ranges prove replacement. Without usable target
+ranges, only one bounded native before/after mutation is allowed. Unique minimum
+contiguous changes use independently maximal common prefix/suffix; overlapping
+prefix/suffix alternatives (e.g. aaa->aaaa) refuse rather than guessing. Native
+deletion's observed delta plus known caret/direction can prove its span, not a
+key-derived word/grapheme heuristic. Unknown/non-scalar/out-of-window ranges,
+unexpected native selection drift, unsupported intentions and ambiguous edits
+recover with scope-return input invalidation. Payload excess uses payload-limit.
+No extra recovery reason or protocol version was allocated.
+
+Navigation keys cannot silently move the hidden proxy selection; the editor owns
+navigation and provides a new selection revision. Native IME selection during
+composition is available and final insertion uses the known original selection.
+Accepted native staging is at most3000 context+65536 committed mutation UTF8 bytes.
+The browser's temporary textarea value has a68537 UTF16-unit native guard; its
+UTF8 bytes are validated before admission, and hitting the guard exceeds the
+accepted byte budget (no silently accepted truncated prefix). Previews remain
+3000 bytes plus bounded context. No full hidden document/producer
+queue, autonomous callbacks, extra consumer or clipboard polling is introduced.
+
+`input-event-replacement-id/revision/start/end/source/part/final?/text` provide
+canonical scalar fields and copied text, wrong-kind #f and ordinary non-event
+conditions. Same-runtime images preserve canonical payload sharing and historical
+revision/ranges, never context/native selection/counters. The native fixture is
+`docs/examples/g4-native-text.html`: Unicode DOM rendering, production owner/codec,
+small controlled buffer, not CP437 or a full editor/VM.
 
 Today both evaluators implement `console-input-mode`,
 `with-console-input-mode`, `console-read-event`, `console-key-down?`, and the
@@ -50,13 +181,13 @@ The observable recovery contract below belongs to general subscriptions.
 
 ### Ownership and reads
 
-| Implemented G2 procedure | Contract |
+| Implemented procedure | Contract |
 | --- | --- |
 | `(with-input-events thunk)` | Acquire general raw input for the dynamic extent of a zero-argument procedure; default admitted kinds today are `key`, `resize`, and mandatory `recovery`. It never implicitly selects later `text`. |
-| `(with-input-events kinds thunk)` | Same, with a proper list of unique symbols from `key`, `resize`, `recovery` today; `recovery` is always included implicitly. Pointer/wheel/text selections are refused until their implementation milestones. |
+| `(with-input-events kinds thunk)` | Same, with unique symbols from `key`, `resize`, `recovery`, `text`, `composition`, `edit`, `replacement`; `recovery` is implicit. Composition/edit/replacement require text. Pointer/wheel are refused. |
 | `(input-read-event [timeout-ms])` | In a general scope, consume the next event, or return `#f` on timeout. No argument waits indefinitely; 0 polls; an exact integer from 1 through 2147483647 bounds the wait in milliseconds. Explicit negative values, fractions and additional arguments are errors. |
 | `(input-event? value)` | True only for a canonical general event wrapper; false for other values, including a bare legacy console record. |
-| `(input-event-kind event)` | A kind symbol: `key`, `resize` or `recovery` today; `pointer`, `wheel` and `text` remain later-device proposals. |
+| `(input-event-kind event)` | A kind symbol: `key`, `resize`, `recovery`, `text`, `composition`, `edit`, `replacement`; pointer/wheel remain proposals. |
 | `(input-event-epoch event)` | Exact nonnegative loss/ownership epoch recorded when this event was admitted. |
 | `(input-event-sequence event)` | Exact nonnegative owner-local admission ordinal; not a timestamp. |
 | `(input-event-console-event event)` | The contained canonical console record for `key`/`resize`, otherwise `#f`; no extra event read or new record copy. |
@@ -71,8 +202,8 @@ VM clock; ignored native events do not restart its deadline.
 
 ### Device-specific accessors
 
-Key/resize/recovery accessors are implemented; pointer/wheel/text accessors
-remain proposed. A non-event argument raises a normal
+Key/resize/recovery/text/composition/edit accessors are implemented;
+pointer/wheel accessors remain proposed. A non-event argument raises a normal
 Lisp argument condition naming the accessor. A valid event of the wrong kind
 returns `#f`, including accessors whose correct-kind result is a list.
 Predicates return booleans. Lists and strings returned from accessors are fresh
@@ -86,12 +217,14 @@ or setters; ordinary record identity equality applies.
 | `wheel` | `input-event-position`: `(x y)`; `input-event-wheel-delta`: `(dx dy)`; `input-event-wheel-unit`: `pixel`/`line`/`page`; `input-event-modifiers`: snapshot. |
 | `resize` | `input-event-page-size`: `(width height)` in whole drawable CSS pixels; `input-event-console-size`: `(columns rows)`; contained legacy record reports the same cell size. |
 | `recovery` | `input-event-recovery-reason`: `overflow`/`blur`/`focus-return`/`scope-return`/`payload-limit`; `input-event-recovery-dropped`: exact count of admitted ordinary events discarded since the last delivered recovery; `input-event-recovery-keys`: held logical key symbols; `input-event-recovery-buttons`: mouse buttons held; `input-event-recovery-position`: last known mouse `(x y)` or `#f`; `input-event-page-size` and `input-event-console-size`: current size snapshot. |
-| `text` (G4) | `input-event-text`: copied committed Unicode string; `input-event-text-source`: `typing`/`composition`/`paste`; `input-event-text-commit`: owner-local commit ordinal; `input-event-text-part`: zero-based chunk index; `input-event-text-final?`: last chunk of that commit. No preedit/composition-update events in this contract. |
+| `text` (G4) | `input-event-text`: copied committed Unicode string; `input-event-text-source`: `typing`/`composition`/`paste`; `input-event-text-commit`: owner-local commit ordinal; `input-event-text-part`: zero-based chunk index; `input-event-text-final?`: last chunk of that commit. |
+| `composition` (G4 amendment) | `input-event-composition-id/action/text`: exact transaction identity, start/update/end/cancel, copied bounded draft. Never insertion. |
+| `edit` (G4 amendment) | `input-event-edit-id/action`: exact native intention identity and deletion/history action. No guessed document offsets. |
+| `replacement` (G4 extension) | `input-event-replacement-id/revision/start/end/source/part/final?/text`: immutable snapshot/range/chunks with copied text. |
 
-In shipped G2, recovery reasons are `overflow`, `blur`, `focus-return` and
-`scope-return` only; `payload-limit` belongs to future committed text.
-Recovery buttons are empty and position is `#f`. Pointer/wheel/text rows
-above describe later milestones, not installed accessors.
+Recovery reasons are `overflow`, `blur`, `focus-return`, `scope-return` and
+G4's `payload-limit`. Recovery buttons are empty and position is `#f`.
+Pointer/wheel rows describe later milestones, not installed accessors.
 
 `input-event-modifiers` is `#f` on resize/recovery/text, not a misleading empty
 keyboard snapshot. A key event can legitimately have no character. Key identity
@@ -289,8 +422,8 @@ admission; do not hold back unrelated events waiting for a future IME commit.
 One commit can become adjacent UTF-8 chunks with the same commit ordinal,
 zero-based parts and a final marker. Split only between Unicode scalars and
 fit every envelope into 3072 bytes. Do not invent key events from paste.
-An oversized commit is not stored in an unbounded ingress queue: admit chunks
-incrementally; overflow/payload-limit recovery invalidates any incomplete
+An oversized commit is not stored in an unbounded ingress queue: reserve chunks
+atomically as amended above; overflow/payload-limit recovery invalidates any incomplete
 commit. The consumer must discard its accumulated partial text on recovery.
 This design sets a maximum accepted commit of 64 KiB UTF-8; G4 must expose
 that limit in its user documentation. Larger commits
@@ -335,7 +468,7 @@ and new runtime stamps at implementation time.
 
 G2 allocates terminal request IDs **27** (`inputCapabilities`), **28**
 (`getInputSubscription`), **29** (`setInputSubscription`) and **30**
-(`readInputEvent`), under syscall `control` (27). Its capability mask is 19
+(`readInputEvent`), under syscall `control` (27). Its original capability mask is 19
 (key, resize, recovery), protocol version 1 and maximum envelope 3072 bytes.
 Legacy terminal requests 23–26 and their packets are unchanged. No new syscall
 or WasmGC type index is allocated. G3 position conversion remains unallocated.
@@ -370,8 +503,8 @@ complete actual envelope length, never greater than capacity. A too-small
 buffer fails without removing an event; the normal Lisp wrapper always supplies
 3072. G2 includes variable-length query validation in the reference path.
 
-Version-1 envelope header, little endian (G2 implements key/resize/recovery;
-the other payloads below remain proposals):
+Version-1 envelope header, little endian (key/resize/recovery and G4's
+text/composition/edit are implemented; pointer/wheel remain proposals):
 
 | Offset | Field |
 | ---: | --- |
@@ -394,6 +527,9 @@ no trailing bytes.
 | wheel (40 bytes) | f64 x at 0, y at 8, dx at 16, dy at 24; u32 unit at 32, modifier mask at 36. |
 | recovery (96 bytes) | u32 reason at 0, reserved zero at 4; u64 dropped count at 8; ten u32 key-bitset words at 16; u32 button mask at 56, position-present boolean at 60; f64 x at 64, y at 72; u32 CSS width/height at 80/84, columns/rows at 88/92. Absent position uses zero x/y. |
 | text (24 + byte-length bytes) | u64 commit at 0; u32 part at 8, final boolean at 12, source at 16, UTF-8 byte-length at 20; exactly that many bytes at 24, no NUL terminator. |
+| composition (16 + byte-length bytes) | u64 id at 0; u32 action at 8, UTF-8 byte-length at 12; exactly that many bytes at 16. Draft limit 3000 bytes. |
+| edit (16 bytes) | u64 id at 0; u32 native deletion/history action at 8, reserved zero at 12. |
+| replacement (40 + byte-length bytes) | u64 id/revision at0/8; u32 scalar start/end/source/part/final/UTF8length at16/20/24/28/32/36; bytes40. |
 
 Pointer type 1 is mouse. Pointer action tags are move 1, down 2, up 3,
 cancel 4; changed button tags are none 0, primary 1, middle 2, secondary 3,
@@ -401,7 +537,9 @@ back 4, forward 5. Held button bits follow those five nonzero tags.
 Modifier bits retain shift 1, ctrl 2, alt 4, meta 8.
 Wheel unit tags are pixel 1, line 2, page 3. Recovery reasons are overflow 1,
 blur 2, focus-return 3, scope-return 4, payload-limit 5.
-Text sources are typing 1, composition 2, paste 3. Boolean scalars are 0/1.
+Text sources are typing 1, composition 2, paste 3. Composition actions are
+start 1, update 2, end 3, cancel 4. Edit actions 1–10 are listed in the accepted
+G4 amendment. Boolean scalars are 0/1.
 The G3 mouse id is 1 within each ownership epoch, not a native resource handle.
 Resize permits zero page dimensions and nonnegative cell dimensions in the
 general protocol; legacy reads keep their existing positive-grid validation.
@@ -507,8 +645,9 @@ Staging:
 3. **G3:** extend the same owner with mouse/wheel, focus/capture routing,
    CSS geometry/conversion and bounded mirror publication. Implement the
    payload layouts and run real-browser tests; touch/pen remain later.
-4. **G4:** implement committed text admission, chunking, opt-in browser wiring
-   and later-device capability extensions, not keyboard aliases.
+4. **G4 implemented:** committed text, chunks, opt-in native capture,
+   composition/edit/replacement kinds, candidate geometry and bounded revision-tagged
+   surrounding context. Native platform validation remains required.
 5. **G5:** finish the mixed inspector, exact Ctrl+S, held-arrow, pointer-drawing
    and text examples; authoritative procedure documentation, generated glossary
    and manual; full parity/browser validation.
@@ -518,4 +657,5 @@ priority recovery, native wheel units and additive terminal controls. G2
 implements general-only recovery and strict cross-subscription read errors.
 Native Chromium keyboard/focus checks supplement headless parity checks;
 OS-reserved shortcuts, other browser engines and Tauri still need native
-coverage. G3/G4 have not shipped.
+coverage. G3 is unimplemented; G4 has headless parity and surrounding-context/
+replacement support, not a claim of native IME UX validation in every engine.

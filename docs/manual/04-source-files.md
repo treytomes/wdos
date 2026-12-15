@@ -1,9 +1,9 @@
 # 4. Source files: loading and compiling
 
 A source file is a text file of Lisp forms, usually with a name ending in
-`.lisp`. wdos runs a source file by *loading* it, which evaluates every form in
-order as if you had typed it at the prompt. wdos has no separate "run" command.
-Loading a file *is* running it.
+`.lisp`. `load` evaluates every form in order as if you had typed it at the
+prompt. `require` imports a file once. `run-file` explicitly executes a program,
+letting the file distinguish that execution from loading or importing.
 
 ## Getting files onto the machine
 
@@ -62,11 +62,12 @@ project can load its own parts by name:
 (define (main)
   (display (double 21))
   (newline))
-(main)
+(when (main-module?)
+  (main))
 ```
 
 ```lisp
-> (load "/home/proj/main.lisp")
+> (run-file "/home/proj/main.lisp")
 42
 "/home/proj/main.lisp"
 ```
@@ -76,9 +77,59 @@ While a file loads, `(current-load-path)` answers its full path.
 ### A convention for programs
 
 A file that *defines* things is a library. A file that *does* something is a
-program. Programs usually define a `main` procedure and call it at the end of
-the file, as `main.lisp` does above. That way you can call `(main)` again
-without reloading the file.
+program. Programs usually define a `main` procedure and guard its call at the
+end of the file, as `main.lisp` does above. Start the program with `run-file`;
+you can also call `(main)` again without reloading the file.
+
+### Entry guards: `run-file` and `main-module?`
+
+A file can define reusable procedures without automatically starting its
+program whenever another file imports it:
+
+```lisp
+;; /home/proj/game.lisp
+(define (game)
+  (display "Game starting!")
+  (newline))
+
+(when (main-module?)
+  (game))
+```
+
+These operations are intentionally distinct:
+
+| Operation | Evaluates the file | `main-module?` in that file |
+| --- | --- | --- |
+| `(require "game.lisp")` | Once per required path | `#f` |
+| `(load "game.lisp")` | Every call | `#f` |
+| `(run-file "game.lisp")` | Every call | `#t` |
+
+```lisp
+> (load "/home/proj/game.lisp")       ; defines game, does not start it
+"/home/proj/game.lisp"
+> (run-file "/home/proj/game.lisp")   ; defines game and starts it
+Game starting!
+"/home/proj/game.lisp"
+> (main-module?)
+#f
+```
+
+`run-file` follows `load`'s path resolution, returned path, definitions and error
+behavior. Neither is cached: an explicit run still executes a file that was
+previously required. It does not automatically find or call a procedure named
+`main`; the file's guard chooses what to run.
+
+The flag belongs to the **innermost active file-execution frame**. A `load` or
+`require` inside a running program temporarily makes it false in the dependency;
+returning to the program restores true. A nested `run-file` gives the nested
+program its own true frame. Return, errors and unwinding restore the caller.
+The flag is not saved as image state.
+
+This is a dynamic execution-context query, **not Python's stored module-name
+attribute**. Use it at a file's top level. A procedure call or `eval` inherits
+the current file frame, regardless of where that procedure was defined.
+Calling a procedure after `run-file` has finished sees `#f`, just like the
+prompt.
 
 ## Compiling a file
 
@@ -90,7 +141,7 @@ be read and compiled again each time:
 ```lisp
 > (compile-file "/home/proj/main.lisp")
 "/home/proj/main.wasm"
-> (load "/home/proj/main.wasm")
+> (run-file "/home/proj/main.wasm")
 42
 "/home/proj/main.wasm"
 ```
@@ -103,6 +154,11 @@ be read and compiled again each time:
 - **`load` runs a module.** It recognises a module by its contents, not by its
   name, and links the module into the session and runs it as it would run the
   source. Loading a module doesn't need the compiler.
+- **Entry guards work in compiled files too.** `(run-file "game.wasm")` makes
+  the guard true; `load` and `require` leave it false. The choice happens when
+  the module executes, not when `compile-file` compiles it. Both `load` and
+  `run-file` recognize modules by their contents and need no compiler to run
+  an already compiled file.
 - Macros the file defines become available in the session as soon as the file
   is compiled.
 - **A `load` inside a compiled file still happens when the module runs, and
@@ -126,6 +182,41 @@ be read and compiled again each time:
 At the prompt, loading the source is almost always enough. Compile when a file
 is large and you load it often, or when you want to hand someone a program
 without its source.
+
+### Compiler-owned source analysis
+
+The compiled evaluator provides `(compiler-analyze request)` for editor and
+agent integrations. It returns structured diagnostics, definitions, lexical
+binding identities and references, scopes, macro expansions and dependencies.
+Its ranges count **Unicode scalars**, not UTF-8 bytes or JavaScript UTF-16 units.
+Source metadata is transient; it does not alter ordinary Lisp values or images.
+
+`request` is a hash table with string keys:
+
+- `"entry"`: the URI of the entry source.
+- `"mode"`: `"source"` for sequential source-loading analysis, or `"module"`
+  for the compile-file context.
+- `"documents"`: a vector of objects with `"uri"`, `"source"` and `"imports"`.
+  Imports map a canonically printed literal `load`/`require` form to another
+  source URI in the snapshot. The editor supplies a bounded, read-only snapshot
+  and overlays unsaved buffers; the compiler never chooses a host folder.
+
+Source mode installs procedure/record declarations and literal data as macro helpers,
+but **does not run ordinary initializers, tests, input or output forms**.
+Module mode does not install those declarations. Macro bodies can still run:
+the VS Code extension uses an isolated VM with memory-only files and cancellation,
+not the live REPL. Requests are bounded to 200 documents and the reader limits
+syntax-node counts. Host integrations must enforce byte, time and memory limits.
+
+The result's `"version"` is 1. Arrays under `"diagnostics"`, `"definitions"`,
+`"references"`, `"scopes"` and `"expansions"` carry source URIs and scalar ranges;
+`"dependencies"` names the imported sources. Compiler failures are collected at
+the same expansion/error hooks used by normal compilation. A deferred failure
+still has its ordinary runtime behavior under `load` or `compile-file`.
+
+This API requires the compiled compiler; the reference evaluator reports that it
+is unavailable. The extension uses it for both LSP and MCP, rather than parsing
+error text out of the console.
 
 ## Libraries and `require`
 
@@ -180,6 +271,18 @@ are lost.
 Some suite files end with `(run-tests)` themselves. Loading one also halts the
 VM after its report; use a copy in `/home` ending in `(run-tests/report)` for
 interactive work.
+
+For a reusable suite file, register its tests normally and guard the report:
+
+```lisp
+(require 'test)
+(define-test arithmetic (check (+ 1 2) 3))
+(when (main-module?)
+  (run-tests/report))
+```
+
+`require` imports its test definitions without running the suite. `run-file`
+executes the file and prints the report without halting the REPL.
 
 ## Macros in files
 

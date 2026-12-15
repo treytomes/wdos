@@ -516,6 +516,7 @@ session has no connections, since devices are not part of an image.
 | `header <name>: <value>` | one request header; given twice, sent twice | none |
 | `timeout <ms>` | how long the head may take to come | 10000 |
 | `idle <ms>` | how long the body may go quiet between pieces | 300000 |
+| `limit <bytes>` | maximum request and response body size, 1..2147483647 | 4194304 |
 
 - A write is one or more commands separated by newlines; a last newline may be
   left off, and blank lines are skipped. A write is taken whole or not at all:
@@ -537,8 +538,9 @@ status that came opens the body, a 404 or a 500 included, because a program
 that asked for a request is owed the server's answer, whose body often says
 what went wrong; `status` says which it was. This is where the folder parts
 from the shorthand, whose path is a file and so turns 404 into `-2`. `body` may
-be opened once; a second open is `-7`. Reads, idle and the 4 MiB limit are the
-shorthand's. The open under way is not a handle: if the folder's last handle
+be opened once; a second open is `-7`. Reads and idle are the shorthand's;
+the body limit defaults to 4 MiB but `limit` can change it before sending.
+The open under way is not a handle: if the folder's last handle
 closes while the head is awaited, the folder goes and the request is cancelled,
 and the open answers `-2`.
 
@@ -549,6 +551,14 @@ writes and across opens, up to the device's limit (`-5` past it). An open with
 It may not be opened to read or read (`-7`), and opening or
 writing it once `body` has been opened is `-7`. A request whose
 `postbody` was never written sends no body.
+
+**Binary Lisp I/O** uses the same read/write ABI without UTF-8 conversion.
+`open-binary-input-file`, `open-binary-output-file`, `read-u8`,
+`read-bytevector` and `write-bytevector` use live descriptors and bounded
+per-call staging. `(require 'net)` exposes `net-request/binary` and `net-limit`;
+standard `(wget url [destination])` downloads to a new file and returns its
+path. Device response storage remains a retained buffer, bounded by the
+configured finite cap; this is not unbounded streaming or archive extraction.
 
 **`status` and `headers`** can be opened once the head has come, so after
 `body`'s open answered; before that, opening either is `-7`. `status` is the

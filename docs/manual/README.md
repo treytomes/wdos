@@ -2,7 +2,7 @@
 
 wdos is a DOS-style console that runs in your browser. Its command language is
 Lisp. This manual is for people who use it: how to start it, how to work at its
-prompt, where your files live, how to load and compile programs, and how to keep
+prompt, where your files live, how to load, run and compile programs, and how to keep
 a whole working session as an *image*.
 
 The other files in the repository's
@@ -47,7 +47,10 @@ there too.
     complete signatures, drawing/state rules, legacy raw events and
     [general keyboard events](12-console-input-and-layers.md#general-keyboard-events)
     with exact shortcuts and recovery,
-    live terminal ports, frame timing, program text layers and startup recipes.
+     live terminal ports, frame timing, program text layers and startup recipes.
+13. [Network resources](13-network-resources.md): desktop HTTP requests,
+    JSON and streamed model replies, connection folders, cleanup/timeouts,
+    safe text downloads and current unsupported capabilities.
 
 ## Conventions
 
@@ -73,7 +76,7 @@ node tools/manual-glossary.mjs           # rewrite docs/manual/08-glossary.md
 node tools/manual-glossary.mjs --check   # fail if it is out of date
 ```
 
-Chapters 1 to 7 and 9 to 12 are written by hand. `npm run site` converts them to the HTML
+Chapters 1 to 7 and 9 to 13 are written by hand. `npm run site` converts them to the HTML
 pages in `dist/docs/manual/` with `tools/manual-site.mjs`, and the offline shell
 precaches those pages; a link to a chapter's `.md` file becomes a link to its
 page. Each chapter page also links to the chapter before it and the one after,

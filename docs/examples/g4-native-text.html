@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wdos G4 native text capture check</title>
+<style>
+  html,body { margin:0; color:#eee; background:#182438; font:16px sans-serif; }
+  canvas { position:fixed; inset:0; width:100%; height:calc(100% - 160px); }
+  #document { position:fixed; top:16px; left:16px; right:16px; margin:0;
+    white-space:pre-wrap; overflow-wrap:anywhere; font:18px/24px monospace; pointer-events:none; }
+  #document .selection { background:#47658c; }
+  #caret { border-left:1px solid #fff; }
+  #toolbar { position:fixed; bottom:0; left:0; right:0; height:144px; padding:8px;
+    background:#222; overflow:auto; }
+  #toolbar input { width:70px; } #status { white-space:pre-wrap; margin:6px 0; }
+</style>
+<canvas aria-label="Program input surface"></canvas>
+<pre id="document" aria-label="Unicode sample buffer"></pre>
+<section id="toolbar">
+  <button id="start">Start / restart text scope</button>
+  <button id="stop">Stop</button>
+  <label>Scalar start <input id="start-offset" type="number" value="0" min="0"></label>
+  <label>end <input id="end-offset" type="number" value="0" min="0"></label>
+  <button id="selection">Set selection</button>
+  <p id="status" role="status">Click Start, then the surface. Type Unicode, use your IME, or paste using a genuine clipboard event.</p>
+  <small>Native ingress fixture using production ConsoleInput/codec, not a complete editor or a VM.
+    Unicode uses your browser font, not CP437. Left/Right move one scalar; native deletion,
+    selection replacement, composition and paste apply via replacement events. Undo/redo only report.
+    Buffer ≤64KiB UTF8; selection/context ≤750 scalars (≤3000 bytes). Toolbar focus is excluded.
+    Escape stops. Resize/blur should recover without stale insertion.</small>
+</section>
+<script type="module" src="g4-native-text.js"></script>
+</html>

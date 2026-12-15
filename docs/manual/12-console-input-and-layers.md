@@ -3,8 +3,10 @@
 This chapter is the complete reference for the **implemented** console API in
 both evaluators. Start with [the prompt tutorials](02-the-prompt.md#console-position-and-colors)
 if you have not drawn on the screen before. These are low-level procedures,
-not an ANSI terminal or widget toolkit. General keyboard input is implemented;
-pointer, wheel and committed-text input remain future work.
+not an ANSI terminal or widget toolkit. General keyboard, committed Unicode text,
+composition previews and native editing intentions are implemented. Pointer and
+wheel remain future work. Bounded surrounding context and revision-tagged
+replacement/autocorrect are implemented, not guessed document offsets.
 
 ## Finding an operation
 
@@ -15,6 +17,8 @@ pointer, wheel and committed-text input remain future work.
 - [Raw input](#raw-input): modes, events, held keys and finite key-inspector examples.
 - [General keyboard events](#general-keyboard-events): shared subscriptions,
   exact shortcuts and recovery snapshots.
+- [Text, IME and native editing](#text-ime-and-native-editing): opt-in commits,
+  previews, editing intentions and candidate-caret placement.
 - [Live terminal ports](#live-terminal-ports): shared line input and explicit controls.
 - [Program layers](#program-layers): handles, all text methods and presentation.
 - [Startup and prompts](#startup-and-prompts): a persistent shell-style setup.
@@ -332,8 +336,8 @@ Use ordinary list checks for combinations: replace the modifier tests with
 `(and (memq 'ctrl mods) (memq 'alt mods) (memq 'shift mods)
 (not (memq 'meta mods)))` to require Ctrl+Alt+Shift without Meta.
 The [general event interface](#general-keyboard-events) also provides exact
-shortcut matching and observable recovery. Mouse, gamepad, paste and text-commit
-events are **not implemented**.
+shortcut matching and observable recovery. Mouse and gamepad remain unavailable;
+paste/text are available only through explicit general text subscriptions.
 To poll without waiting:
 
 ```lisp
@@ -348,15 +352,15 @@ To poll without waiting:
 
 The general input interface is built in, alongside the unchanged legacy
 `console-*` interface. It uses the **same owner and queue**, not a second
-keyboard listener. Currently its event kinds are `key`, `resize` and `recovery`.
-Mouse, wheel, gamepad and committed-text input are future work.
+keyboard listener. Its kinds are `key`, `resize`, `recovery`, `text`, `composition`
+`edit` and `replacement`. Mouse, wheel and gamepad input are future work.
 
 ### Scopes, reads and shortcuts
 
 | Call | Result or effect |
 | --- | --- |
 | `(with-input-events thunk)` | Select general raw input for the thunk, admitting keys and resize plus mandatory recovery; return the thunk's value and restore prior ownership. |
-| `(with-input-events kinds thunk)` | Select a proper list of unique kinds from `key`, `resize`, `recovery`; recovery is always included. An empty list admits only recovery. |
+| `(with-input-events kinds thunk)` | Select a proper list of unique kinds from `key`, `resize`, `recovery`, `text`, `composition`, `edit`, `replacement`; recovery is always included. Composition/edit/replacement require text. An empty list admits only recovery. |
 | `(input-read-event [timeout-ms])` | Consume one general event, or return `#f` on timeout. Omitted timeout waits indefinitely; exact 0 polls; exact 1–2147483647 bounds milliseconds. |
 | `(input-key-down? key)` | Boolean current held state for a known key symbol, without consuming an event or flushing drawing. |
 | `(input-event-matches? event key modifiers action)` | Boolean exact key, modifier-set and action match; a valid non-key event returns `#f`. |
@@ -372,7 +376,8 @@ For example, `(input-event-matches? event 's '(ctrl) 'down)` matches Ctrl+S
 but **not** Ctrl+Shift+S or auto-repeat. Use `'(ctrl shift)` and `'repeat`
 explicitly if those are wanted. A malformed/non-event value raises a condition.
 Key identity still differs from character: Shift+A is key `'a`, character
-`#\A` and modifier `shift`. Separate physical left/right or numpad identities
+`#\A` and modifier `shift` unless text is selected, when character is `#f`.
+Separate physical left/right or numpad identities
 are not exposed.
 
 `console-input-mode` reports `raw` for either raw subscription. Only
@@ -394,17 +399,17 @@ held-key state stays current.
 | Call | Result |
 | --- | --- |
 | `(input-event? value)` | Boolean canonical general-wrapper predicate; a bare legacy console event is not a general event. |
-| `(input-event-kind event)` | `key`, `resize` or `recovery`. |
+| `(input-event-kind event)` | `key`, `resize`, `recovery`, `text`, `composition`, `edit` or `replacement`. |
 | `(input-event-epoch event)` | Exact nonnegative ownership/loss epoch. |
 | `(input-event-sequence event)` | Exact nonnegative admission ordinal, not a time. |
 | `(input-event-console-event event)` | Contained canonical console record for key/resize, by identity; `#f` for recovery. |
 | `(input-event-key event)` | Stable key symbol for key events, otherwise `#f`. |
 | `(input-event-key-action event)` | `down`, `up`, `repeat` for key events, otherwise `#f`. |
-| `(input-event-key-char event)` | Unicode character or `#f`; always `#f` on non-key events. |
+| `(input-event-key-char event)` | Unicode character or `#f`; always `#f` on non-key events and keys admitted with text selected. |
 | `(input-event-modifiers event)` | Fresh modifier list for key events; `#f` on other kinds. |
 | `(input-event-page-size event)` | Fresh `(width height)` in drawable CSS pixels for resize/recovery; `#f` on keys. |
 | `(input-event-console-size event)` | Fresh `(columns rows)` for resize/recovery; `#f` on keys. |
-| `(input-event-recovery-reason event)` | `overflow`, `blur`, `focus-return`, `scope-return`; `#f` on other kinds. |
+| `(input-event-recovery-reason event)` | `overflow`, `blur`, `focus-return`, `scope-return`, `payload-limit`; `#f` on other kinds. |
 | `(input-event-recovery-dropped event)` | Exact discarded ordinary-event count for recovery; `#f` on other kinds. |
 | `(input-event-recovery-keys event)` | Fresh list of held logical keys at the recovery boundary; `#f` on other kinds. |
 | `(input-event-recovery-buttons event)` | Empty list for recovery in this keyboard-only implementation; `#f` on other kinds. |
@@ -506,6 +511,250 @@ a key. Use the compiled prompt for a continuous version.
             (console-write-at! next 0 "*")
             (wait-frame)
             (loop (- remaining 1) next))))))
+```
+
+## Text, IME and native editing
+
+Explicitly select `'(key text resize)` for committed text, or
+`'(key text composition edit replacement resize)` for previews, editing intentions
+and revision-tagged native replacements.
+The default scope still excludes all text-related kinds. Legacy raw and
+the existing line editor do not receive these events. All use the same ordered
+queue and reader, with no input listeners on program text layers.
+
+| Call | Correct-kind result |
+| --- | --- |
+| `(input-event-text event)` | Fresh copied committed Unicode string chunk for text. |
+| `(input-event-text-source event)` | `typing`, `composition` or `paste` for text. |
+| `(input-event-text-commit event)` | Exact unsigned 64-bit owner-local commit identity for text. |
+| `(input-event-text-part event)` | Zero-based chunk index for text. |
+| `(input-event-text-final? event)` | Boolean last-chunk marker for text. |
+| `(input-event-composition-id event)` | Exact unsigned 64-bit native composition transaction identity. |
+| `(input-event-composition-action event)` | `start`, `update`, `end`, `cancel` for composition. |
+| `(input-event-composition-text event)` | Fresh copied Unicode draft for composition. |
+| `(input-event-edit-id event)` | Exact unsigned 64-bit native intention identity for edit. |
+| `(input-event-edit-action event)` | Native deletion/history action symbol for edit. |
+| `(set-input-text-caret! x y height)` | Unspecified; place the native candidate caret, not document/console caret. |
+| `(set-input-text-context! revision text start end)` | Unspecified; install a bounded editor-owned window/selection snapshot. |
+| `(input-event-replacement-id event)` | Exact unsigned 64-bit replacement transaction identity. |
+| `(input-event-replacement-revision event)` | Exact installed context revision snapshot. |
+| `(input-event-replacement-start event)` | Inclusive scalar offset relative to the supplied window. |
+| `(input-event-replacement-end event)` | Exclusive scalar offset relative to the supplied window. |
+| `(input-event-replacement-source event)` | `typing`, `composition` or `paste`. |
+| `(input-event-replacement-part event)` | Zero-based replacement chunk index. |
+| `(input-event-replacement-final? event)` | Boolean last-chunk marker. |
+| `(input-event-replacement-text event)` | Fresh copied Unicode replacement text chunk, possibly empty for deletion. |
+
+Accessors reject non-events; wrong-kind events return `#f`. Immutable event
+strings and canonical payload identity survive same-runtime images; proxy
+focus, drafts, subscriptions, counters, candidate geometry and pending input do
+not. No procedure reconstructs Unicode text from keyboard characters.
+
+**Insertion:** collect adjacent chunks with matching commit identity and epoch,
+parts 0, 1, …, and insert only after the final marker. Each envelope is at most
+3072 bytes and never splits a Unicode scalar. A complete commit is at most
+**65536 UTF-8 bytes (64 KiB)**. Its queue slots are reserved before any part is
+admitted; insufficient room produces overflow without a partial commit.
+Larger native text produces `payload-limit` with no partial insertion. Discard
+incomplete commits and drafts on every recovery. Combining marks, non-BMP text,
+multiline paste, CR/LF and BOM are preserved exactly; CP437 drawing still cannot
+render all these characters. Files and strings retain their Unicode data.
+
+Text-selected keys have character `#f`, while key names/actions/modifiers and
+held-state queries remain available for shortcuts such as Ctrl+S.
+Composing key edges may be omitted, but text-scoped
+physical modifier tracking still preserves both Shift sides and their releases.
+Text is the only insertion source. Native composition drafts never insert: a successful
+composition produces separate text-source `composition` commits. Native final
+input can precede or follow `end`; actual admission order is retained. Composition
+ids and text commit ids are separate owner-local identities; ordering associates
+the final commit with its preceding native transaction. No preedit coalescing
+is performed. Preview strings are at most **3000 UTF-8 bytes**; larger drafts
+cancel with `payload-limit`. An end for a larger accepted final commit carries
+an empty preview. Recovery cancels a draft even if no explicit cancel event
+survives. Escape cancellation reported by native composition end with empty data
+is a `cancel`, not an empty insertion.
+
+**Native edits:** actions are `delete-backward`, `delete-forward`,
+`delete-word-backward`, `delete-word-forward`, `delete-soft-line-backward`,
+`delete-soft-line-forward`, `delete-hard-line-backward`,
+`delete-hard-line-forward`, `undo`, `redo`. The browser supplies granularity;
+the host does not infer it from keys. In text+edit scopes apply these intentions
+in the editor, **not also from Backspace/Delete or undo/redo key events**.
+Navigation and ordinary application shortcuts remain key-based. With installed
+context, selection/native range deletion produces a replacement instead of edit.
+History intentions remain edit events for editor-owned undo/redo. Text-only
+scopes can handle keyboard deletion themselves, but unsupported native-only
+edit requests produce recovery. Unsupported input types, ambiguous autocorrect,
+invalid/out-of-window ranges and unexpected native selection changes are refused
+with `scope-return` recovery rather than guessed offsets. For native refusal that
+reason means **input invalidation**, not an actual lexical scope return.
+
+**Candidate placement:** `x`/`y` are finite signed real drawable-page CSS pixels;
+`height` is a finite positive real. Active text scope is required. Placement
+clips the internal native proxy to the current page; resize reclips, zero pages
+hide it and cancel composition. No DPR or console-cell conversion occurs, and
+the current console caret is never used as the document cursor. This synchronous
+operation flushes earlier drawing/errors. The editor owns document layout and
+must update candidate geometry when its caret moves.
+
+The owner creates a bounded accessible textarea only during text scopes. Native
+typing, composition and supplied clipboard paste enter there; no clipboard
+polling or permissions bypass is used. Toolbar/dialog/external editable focus
+still belongs to the browser. Blur and changed subscriptions cancel drafts and
+remove stale native transactions; a canvas click returns to the internal proxy.
+Cleanup restores previous focus only when the proxy still owns it, never after
+the user selected a toolbar/dialog. Browser/OS-reserved shortcuts remain outside
+the guarantee. Synthetic tests cover state/transport, not actual IME candidate
+placement or native Chromium/WebKit/Tauri behavior.
+Normalization retains one bounded native trailing-notification token across
+microtasks. A new non-composing `beforeinput` is a new intentional transaction,
+even with equal text; only explicitly composition-sourced trailing notifications
+are suppressed at that boundary. Engines that report a final composition as an
+indistinguishable new generic `insertText` after `compositionend` need native
+platform validation; the host does not globally suppress equal-string typing.
+
+### Surrounding context, selection and replacements
+
+In a text+replacement scope, `(set-input-text-context! revision text start end)`
+installs **at most 3000 UTF-8 bytes** of editor-owned window text. Selection is
+Unicode scalars, `0 <= start <= end <= (string-length text)`. Empty windows and
+empty selections are valid. Revision is an exact unsigned 64-bit token:
+**initial 0 is valid**, changed windows/selections strictly increase, and exactly
+identical revision/text/selection reinstallations are no-ops. Lower revisions or
+the same revision with different data refuse before native/context effects.
+Exhausted revision space requires a fresh input scope, never silent wrap.
+
+The editor maps the window's origin to document coordinates. No global offset is
+sent to the host. Native textarea offsets convert to/from Unicode scalars,
+refusing surrogate interiors or out-of-window ranges. Browser CRLF/CR
+normalization is explicitly mapped back to original window offsets: the known
+installed selection remains authoritative even at collapsed CRLF positions;
+unknown ambiguous native ranges are refused. Clipboard commit CRLF/BOM data is
+not normalized into document text.
+
+With context installed, native typing, selected-range insertion, composition
+completion, paste, known deletion and uniquely proven autocorrect produce
+`replacement`, **not also text or deletion edit events**. Without context,
+even a replacement-selected scope retains the contextless committed-text path.
+The bounded proxy holds only that supplied window and one native mutation.
+Arrows/Home/End/page navigation do not secretly move its selection; the editor
+handles keys and installs a new selection revision. Unsupported unexpected
+native selection drift recovers. Native IME selection within composition remains
+available and uses the known original selection for its final replacement.
+
+Known installed selection and exact native target ranges prove replacements.
+When a browser provides neither, the host may observe one bounded before/after
+mutation. It accepts only a **unique minimum contiguous replacement**: independently
+maximal equal prefix/suffix must not overlap. Repeated-string ambiguity, such as
+`"aaa"` becoming `"aaaa"`, is refused. Native deletion's actual delta and known
+caret/direction can prove its range; no key-derived word/grapheme estimate is
+used. An edit beyond the supplied window is unsupported: supply adequate context
+and handle recovery rather than assume document-wide access.
+
+Every replacement part has the same id, revision, start/end and source.
+`start` is inclusive, `end` exclusive; equal offsets insert and empty text deletes.
+Text is scalar-safe, at most **65536 UTF-8 bytes**, with envelopes at most3072;
+the whole transaction reserves queue slots atomically. Assemble exact parts and
+apply once at final. Discard incomplete work on recovery.
+
+Required editor sequence:
+
+1. Supply window/selection revision and native candidate caret geometry.
+2. Read and assemble one replacement, checking its id/parts and revision.
+3. Reject a stale revision before applying; apply the single window-relative
+   range once to your document.
+4. Supply updated context/selection under a new revision and update the caret.
+
+Installing a new context cancels/replaces **live native capture**, not queued
+historical events or the pending general read. Older queued replacement snapshots
+retain exact revision/range/id/chunks for stale rejection. No context, native
+selection, revision or proxy state survives ownership changes/reboot/restore.
+The editor still owns document storage, grapheme movement, layout and undo.
+
+### Finite text inspector and small buffer example
+
+The [native Unicode buffer fixture](../examples/g4-native-text.html) uses the
+production input owner/codecs with a small DOM-rendered buffer independent of
+CP437. It supports supplied-window replacement, IME and paste, exposes diagnostic
+state for browser testing, and explicitly limits selection/storage/navigation.
+It is not a full editor or a VM transport test. Native platform testing remains
+necessary; headless tests cannot prove actual candidate placement.
+
+This inspector exits on Escape, twenty events or five seconds of inactivity:
+
+```lisp
+(define (inspect-text-input)
+  (with-input-events '(key text composition edit resize)
+    (lambda ()
+      (set-input-text-caret! 16 24 16)
+      (let loop ((remaining 20))
+        (if (> remaining 0)
+            (let ((event (input-read-event 5000)))
+              (if event
+                  (begin
+                    (write (list (input-event-kind event)
+                                 (input-event-text-source event)
+                                 (input-event-text-commit event)
+                                 (input-event-text-part event)
+                                 (input-event-text-final? event)
+                                 (input-event-text event)
+                                 (input-event-composition-action event)
+                                 (input-event-composition-text event)
+                                 (input-event-edit-action event)
+                                 (input-event-recovery-reason event)))
+                    (newline)
+                    (if (not (input-event-matches? event 'escape '() 'down))
+                        (loop (- remaining 1)))))))))))
+```
+
+The following lightweight buffer demonstrates commit assembly, draft handling
+and one native deletion intention. It is **not a full editor**: deletion removes
+one Unicode scalar, not a grapheme; word/line/history actions are reported rather
+than implemented. It leaves document rendering/selection/undo to an editor.
+Buffer and partial commit storage are finite. The function returns its Unicode
+buffer; terminal display may show `?` for unavailable glyphs.
+
+```lisp
+(define (sample-text-buffer)
+  (with-input-events '(key text composition edit)
+    (lambda ()
+      (set-input-text-caret! 16 24 16)
+      (let loop ((remaining 40) (buffer "") (partial "")
+                 (commit #f) (part 0))
+        (if (= remaining 0)
+            buffer
+            (let ((event (input-read-event 5000)))
+              (cond
+                ((not event) buffer)
+                ((input-event-matches? event 'escape '() 'down) buffer)
+                ((eq? (input-event-kind event) 'recovery)
+                 (loop (- remaining 1) buffer "" #f 0))
+                ((eq? (input-event-kind event) 'text)
+                 (let* ((id (input-event-text-commit event))
+                        (index (input-event-text-part event))
+                        (valid (and (= index part)
+                                    (or (= index 0) (equal? id commit))))
+                        (next (if valid
+                                  (string-append partial (input-event-text event))
+                                  "")))
+                   (if (and valid (input-event-text-final? event))
+                       (loop (- remaining 1)
+                             (substring (string-append buffer next) 0
+                                        (min 65536 (+ (string-length buffer)
+                                                      (string-length next))))
+                             "" #f 0)
+                       (loop (- remaining 1) buffer next id (+ index 1)))))
+                ((eq? (input-event-kind event) 'composition)
+                 (write (list 'preedit (input-event-composition-action event)
+                              (input-event-composition-text event)))
+                 (newline)
+                 (loop (- remaining 1) buffer partial commit part))
+                ((eq? (input-event-edit-action event) 'delete-backward)
+                 (loop (- remaining 1)
+                       (substring buffer 0 (max 0 (- (string-length buffer) 1)))
+                       "" #f 0))
+                (else (loop (- remaining 1) buffer partial commit part)))))))))
 ```
 
 ## Live terminal ports

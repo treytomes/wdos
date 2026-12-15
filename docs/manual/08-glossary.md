@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 440, in 21 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 482, in 21 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -46,18 +46,18 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Lists](#lists) — `alist-delete`, `any`, `append`, `append-map`, `assoc`, `assq`, `assv`, `caaaar`, `caaadr`, `caaar`, `caadar`, `caaddr`, `caadr`, `caar`, `cadaar`, `cadadr`, `cadar`, `caddar`, `cadddr`, `caddr`, `cadr`, `car`, `cdaaar`, `cdaadr`, `cdaar`, `cdadar`, `cdaddr`, `cdadr`, `cdar`, `cddaar`, `cddadr`, `cddar`, `cdddar`, `cddddr`, `cdddr`, `cddr`, `cdr`, `cons`, `delete`, `delete-duplicates`, `every`, `filter`, `filter-map`, `find`, `fold`, `for-each`, `iota`, `length`, `list`, `list-ref`, `list-tail`, `list?`, `map`, `member`, `memq`, `memv`, `null?`, `pair?`, `reduce`, `remove`, `reverse`, `set-car!`, `set-cdr!`, `sort`
 - [Characters](#characters) — `char->integer`, `char-alphabetic?`, `char-ci=?`, `char-downcase`, `char-lower-case?`, `char-numeric?`, `char-upcase`, `char-upper-case?`, `char-whitespace?`, `char<=?`, `char<?`, `char=?`, `char>=?`, `char>?`, `digit-value`, `integer->char`
 - [Strings](#strings) — `list->string`, `make-string`, `number->string`, `string`, `string->list`, `string->number`, `string->symbol`, `string-append`, `string-ci=?`, `string-copy`, `string-copy!`, `string-downcase`, `string-fill!`, `string-index`, `string-join`, `string-length`, `string-prefix?`, `string-ref`, `string-search`, `string-set!`, `string-split`, `string-suffix?`, `string-trim`, `string-upcase`, `string<=?`, `string<?`, `string=?`, `string>=?`, `string>?`, `substring`, `symbol->string`
-- [Vectors](#vectors) — `list->array`, `list->vector`, `make-vector`, `subvector`, `vector`, `vector->list`, `vector-append`, `vector-copy`, `vector-fill!`, `vector-for-each`, `vector-length`, `vector-map`, `vector-ref`, `vector-set!`, `vector?`
+- [Vectors](#vectors) — `bytevector`, `bytevector-length`, `bytevector-u8-ref`, `bytevector-u8-set!`, `bytevector?`, `list->array`, `list->vector`, `make-bytevector`, `make-vector`, `subvector`, `vector`, `vector->list`, `vector-append`, `vector-copy`, `vector-fill!`, `vector-for-each`, `vector-length`, `vector-map`, `vector-ref`, `vector-set!`, `vector?`
 - [Hash tables](#hash-tables) — `alist->hash-table`, `hash-table->alist`, `hash-table-clear!`, `hash-table-contains?`, `hash-table-copy`, `hash-table-count`, `hash-table-delete!`, `hash-table-exists?`, `hash-table-keys`, `hash-table-ref`, `hash-table-ref/default`, `hash-table-set!`, `hash-table-size`, `hash-table-update!`, `hash-table-update!/default`, `hash-table-values`, `hash-table-walk`, `hash-table?`, `make-hash-table`
 - [Control](#control) — `apply`, `call-with-values`, `getter-with-setter`, `make-parameter`, `setter`, `values`
 - [Conditions and restarts](#conditions-and-restarts) — `abort`, `compute-restarts`, `condition-report`, `condition?`, `dynamic-wind`, `error`, `error-object-irritants`, `error-object-message`, `error-object?`, `file-error?`, `find-restart`, `invoke-restart`, `raise`, `raise-continuable`, `read-error?`, `restart-name`, `store-value`, `use-value`, `with-exception-handler`
 - [Evaluation and macros](#evaluation-and-macros) — `documentation-categories`, `eval`, `gensym`, `macroexpand`, `macroexpand-1`
 - [Output](#output) — `display`, `format`, `newline`, `write`
-- [Ports](#ports) — `char-ready?`, `eof-object`, `eof-object?`, `get-output-string`, `json-read`, `json-write`, `open-input-string`, `open-output-string`, `peek-char`, `read`, `read-char`, `read-line`, `read-string`, `with-output-to-string`, `write-char`, `write-string`
-- [Files](#files) — `call-with-input-file`, `call-with-input-output-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `file-exists?`, `open-input-file`, `open-input-output-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
-- [The system](#the-system) — `*env*`, `clear`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-read-event`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-scroll!`, `display-size`, `display-write-at!`, `display?`, `exit`, `get-internal-real-time`, `input-event-console-event`, `input-event-console-size`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-sequence`, `input-event?`, `input-key-down?`, `input-read-event`, `internal-time-units-per-second`, `load`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `reset-prompt!`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-prompt!`, `wait-frame`, `with-console-input-mode`, `with-console-state`, `with-input-events`
+- [Ports](#ports) — `binary-port?`, `char-ready?`, `eof-object`, `eof-object?`, `get-output-string`, `json-read`, `json-write`, `open-input-string`, `open-output-string`, `peek-char`, `peek-u8`, `read`, `read-bytevector`, `read-bytevector!`, `read-char`, `read-line`, `read-string`, `read-u8`, `textual-port?`, `with-output-to-string`, `write-bytevector`, `write-char`, `write-string`, `write-u8`
+- [Files](#files) — `call-with-binary-input-file`, `call-with-binary-output-file`, `call-with-input-file`, `call-with-input-output-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `file-exists?`, `open-binary-input-file`, `open-binary-output-file`, `open-input-file`, `open-input-output-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
+- [The system](#the-system) — `*env*`, `clear`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-read-event`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-scroll!`, `display-size`, `display-write-at!`, `display?`, `exit`, `get-internal-real-time`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event?`, `input-key-down?`, `input-read-event`, `internal-time-units-per-second`, `load`, `main-module?`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `reset-prompt!`, `run-file`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-input-text-caret!`, `set-input-text-context!`, `set-prompt!`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-state`, `with-input-events`
 - [The compiler and reader](#the-compiler-and-reader) — `documentation`, `documentation-category`
 - [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `make-directory`
-- [Compiled code](#compiled-code) — `compile-file`, `compile-file-pathname`
+- [Compiled code](#compiled-code) — `compile-file`, `compile-file-pathname`, `compiler-analyze`
 - [Images](#images) — `restore`, `save`
 
 ## Special forms
@@ -1049,6 +1049,26 @@ A new string of the name of symbol.
 
 ## Vectors
 
+**`bytevector`** · *procedure*  
+`(bytevector byte ...)`  
+A mutable bytevector of exact octets (0..255), distinct from an ordinary vector. Construct with this procedure, not a \#u8 reader literal.
+
+**`bytevector-length`** · *procedure*  
+`(bytevector-length bytes)`  
+The number of octets in a bytevector.
+
+**`bytevector-u8-ref`** · *procedure*  
+`(bytevector-u8-ref bytes index)`  
+The octet at a zero-based index.
+
+**`bytevector-u8-set!`** · *procedure*  
+`(bytevector-u8-set! bytes index byte)`  
+Replace an octet, validating the exact integer byte (0..255).
+
+**`bytevector?`** · *procedure*  
+`(bytevector? value)`  
+\#t if value is a bytevector.
+
 **`list->array`** · *procedure*  
 `(list->array list)`  
 A new vector of the elements of list, as list-\>vector answers. cog-lisp's answers a Smalltalk Array; wdos has none.
@@ -1056,6 +1076,10 @@ A new vector of the elements of list, as list-\>vector answers. cog-lisp's answe
 **`list->vector`** · *procedure*  
 `(list->vector list)`  
 A new vector of the elements of list.
+
+**`make-bytevector`** · *procedure*  
+`(make-bytevector length [fill])`  
+A mutable bytevector; fill is an octet and defaults to zero.
 
 **`make-vector`** · *procedure*  
 `(make-vector k [fill])`  
@@ -1341,6 +1365,10 @@ Writes x so that read reads it back: strings in quotes, characters as \#\\x.
 
 ## Ports
 
+**`binary-port?`** · *procedure*  
+`(binary-port? value)`  
+\#t for a binary file port, even after it closes.
+
 **`char-ready?`** · *procedure*  
 `(char-ready? [port])`  
 Whether a character can be read without waiting: false while a file that arrives slowly, such as a /dev/net body, has sent nothing more, and at the prompt until a line has been typed, since reading one opens the editor and waits.
@@ -1377,9 +1405,21 @@ An output port that collects what is written to it.
 `(peek-char [port])`  
 The next character from port, without reading it, or the eof object.
 
+**`peek-u8`** · *procedure*  
+`(peek-u8 port)`  
+Read the next octet without consuming it, or EOF. Repeated peeks preserve even a zero byte.
+
 **`read`** · *procedure*  
 `(read [port])`  
 The next datum from port (the current input by default), or the eof object.
+
+**`read-bytevector`** · *procedure*  
+`(read-bytevector count port)`  
+Read up to count octets into a new bytevector. Reads may be short. Return EOF only when no byte remains; count zero returns an empty bytevector.
+
+**`read-bytevector!`** · *procedure*  
+`(read-bytevector! bytes port [start [end]])`  
+Read into the exclusive-end bytevector range; return the number of octets read, or EOF. A zero-length range returns zero.
 
 **`read-char`** · *procedure*  
 `(read-char [port])`  
@@ -1393,9 +1433,21 @@ The rest of the line from port, without its line break, or the eof object. With 
 `(read-string k [port])`  
 A string of the next k characters from port, or the eof object. Fewer at its end, and fewer when port's file arrives slowly, such as a /dev/net body, and has sent no more yet, so a program shows a reply as it comes.
 
+**`read-u8`** · *procedure*  
+`(read-u8 port)`  
+Read one exact octet from a binary input port, or EOF.
+
+**`textual-port?`** · *procedure*  
+`(textual-port? value)`  
+\#t for a text port; binary ports cannot be used with character or string I/O.
+
 **`with-output-to-string`** · *procedure*  
 `(with-output-to-string thunk)`  
 Calls thunk with its output collected, and answers it as a string.
+
+**`write-bytevector`** · *procedure*  
+`(write-bytevector bytes port [start [end]])`  
+Write the exclusive-end byte range to a binary output port, handling partial writes. Defaults to the whole bytevector.
 
 **`write-char`** · *procedure*  
 `(write-char char [port])`  
@@ -1405,8 +1457,20 @@ Writes char to port.
 `(write-string string [port])`  
 Writes the characters of string to port.
 
+**`write-u8`** · *procedure*  
+`(write-u8 byte port)`  
+Write an exact octet (0..255) to a binary output port.
+
 
 ## Files
+
+**`call-with-binary-input-file`** · *procedure*  
+`(call-with-binary-input-file path procedure)`  
+Call with a binary input port and close on return or unwind; pending reads retain their scope.
+
+**`call-with-binary-output-file`** · *procedure*  
+`(call-with-binary-output-file path procedure)`  
+Call with a binary output port and close on return or unwind. Errors may leave a partial file.
 
 **`call-with-input-file`** · *procedure*  
 `(call-with-input-file path proc)`  
@@ -1459,6 +1523,14 @@ Deletes the file at path.
 **`file-exists?`** · *procedure*  
 `(file-exists? path)`  
 True if there is a file at path.
+
+**`open-binary-input-file`** · *procedure*  
+`(open-binary-input-file path)`  
+Open a live byte-preserving input port. Close it with close-port. Binary ports require an explicit port argument for byte I/O.
+
+**`open-binary-output-file`** · *procedure*  
+`(open-binary-output-file path)`  
+Open a live binary output port, creating or truncating the file immediately. Writes are incremental, not buffered until close.
 
 **`open-input-file`** · *procedure*  
 `(open-input-file path)`  
@@ -1661,6 +1733,18 @@ Ends the program: (exit) and (exit \#t) succeed, (exit \#f) fails, (exit n) exit
 `(get-internal-real-time)`  
 Monotonic whole elapsed milliseconds for this VM, as an exact integer without signed-fixnum or 32-bit wraparound. The worker reads a shared page-sampled clock without a round trip. Resolution follows page sampling; this is elapsed time, not CPU time. Does not deliver queued drawing. A fresh VM starts a fresh clock.
 
+**`input-event-composition-action`** · *procedure*  
+`(input-event-composition-action event)`  
+Return start, update, end or cancel for composition, otherwise \#f. These phases never insert text; a successful composition produces separate committed text. Recovery cancels drafts even without a cancel event.
+
+**`input-event-composition-id`** · *procedure*  
+`(input-event-composition-id event)`  
+Return the exact unsigned 64-bit native composition transaction identity, otherwise \#f. Previews require explicit composition plus text subscription.
+
+**`input-event-composition-text`** · *procedure*  
+`(input-event-composition-text event)`  
+Return a fresh copied Unicode draft for composition, otherwise \#f. Maximum preview is 3000 UTF-8 bytes. End may carry an empty draft for a larger accepted final commit. Drafts are not document text.
+
 **`input-event-console-event`** · *procedure*  
 `(input-event-console-event event)`  
 Return the contained canonical legacy console record by identity for key/resize, otherwise \#f. Does not read another event or copy the record.
@@ -1668,6 +1752,14 @@ Return the contained canonical legacy console record by identity for key/resize,
 **`input-event-console-size`** · *procedure*  
 `(input-event-console-size event)`  
 Return a fresh (columns rows) text-cell boundary snapshot for resize/recovery, otherwise \#f. The contained resize console record reports the same cell dimensions.
+
+**`input-event-edit-action`** · *procedure*  
+`(input-event-edit-action event)`  
+Return delete-backward/forward, delete-word-backward/forward, delete-soft-line-backward/forward, delete-hard-line-backward/forward, undo or redo for edit, otherwise \#f. Apply in the editor, not also from key events. With installed replacement context, known native deletion instead produces replacement; unsupported intentions recover rather than guess offsets.
+
+**`input-event-edit-id`** · *procedure*  
+`(input-event-edit-id event)`  
+Return an exact unsigned 64-bit identity for a native editing intention, otherwise \#f. Independent identical intentions retain separate identities.
 
 **`input-event-epoch`** · *procedure*  
 `(input-event-epoch event)`  
@@ -1683,11 +1775,11 @@ Return down, up or repeat for key events, otherwise \#f. Keyboard edges and repe
 
 **`input-event-key-char`** · *procedure*  
 `(input-event-key-char event)`  
-Return a key event's Unicode character or \#f, otherwise \#f. Key identity is distinct from resulting character; arrows/function keys can have no character. IME committed text is not implemented.
+Return a key event's Unicode character or \#f, otherwise \#f. Always \#f when text was selected at admission; committed text is then the sole insertion source. Legacy console events and general scopes without text keep existing characters.
 
 **`input-event-kind`** · *procedure*  
 `(input-event-kind event)`  
-Return key, resize or recovery. Non-events raise an argument error.
+Return key, resize, recovery, text, composition, edit or replacement. Non-events raise an argument error.
 
 **`input-event-matches?`** · *procedure*  
 `(input-event-matches? event key modifiers action)`  
@@ -1719,11 +1811,63 @@ Return \#f: G2 has no mouse position. Non-events still raise the ordinary access
 
 **`input-event-recovery-reason`** · *procedure*  
 `(input-event-recovery-reason event)`  
-Return overflow, blur, focus-return or scope-return for recovery, otherwise \#f. Payload-limit belongs to future committed text and is not produced today.
+Return overflow, blur, focus-return, scope-return or payload-limit for recovery, otherwise \#f. Discard incomplete commits and composition drafts on every recovery.
+
+**`input-event-replacement-end`** · *procedure*  
+`(input-event-replacement-end event)`  
+Return the exclusive Unicode scalar end relative to the supplied window, otherwise \#f. Equal start/end is insertion; empty replacement text deletes the range.
+
+**`input-event-replacement-final?`** · *procedure*  
+`(input-event-replacement-final? event)`  
+Return whether this is the final replacement chunk, otherwise \#f. Assemble at most 65536 UTF-8 bytes and apply the range once; discard partial work on recovery.
+
+**`input-event-replacement-id`** · *procedure*  
+`(input-event-replacement-id event)`  
+Return the exact unsigned 64-bit replacement transaction identity, otherwise \#f. Chunks share id, revision, range and source; insert only after final.
+
+**`input-event-replacement-part`** · *procedure*  
+`(input-event-replacement-part event)`  
+Return the zero-based replacement chunk index, otherwise \#f. All scalar-safe chunks reserve shared queue space atomically; no partial accepted transaction on overflow.
+
+**`input-event-replacement-revision`** · *procedure*  
+`(input-event-replacement-revision event)`  
+Return the exact installed context revision snapshot for replacement, otherwise \#f. The editor rejects stale revisions before applying and supplies a new context after application.
+
+**`input-event-replacement-source`** · *procedure*  
+`(input-event-replacement-source event)`  
+Return typing, composition or paste for replacement, otherwise \#f. The same native mutation does not also emit text or deletion edit events.
+
+**`input-event-replacement-start`** · *procedure*  
+`(input-event-replacement-start event)`  
+Return the inclusive Unicode scalar start relative to the supplied window, otherwise \#f. Not a document-global or native UTF16 offset.
+
+**`input-event-replacement-text`** · *procedure*  
+`(input-event-replacement-text event)`  
+Return fresh copied Unicode replacement chunk text, otherwise \#f. Native selection/exact ranges or unique minimal before/after edits prove the range. Ambiguous repeated-string autocorrect, invalid/out-of-window ranges and unsupported native selection drift produce recovery, not guessed offsets.
 
 **`input-event-sequence`** · *procedure*  
 `(input-event-sequence event)`  
 Return the exact unsigned 64-bit owner-local admission ordinal, not a timestamp. Recovery, rather than ordinal gaps, indicates loss.
+
+**`input-event-text`** · *procedure*  
+`(input-event-text event)`  
+Return a fresh copied Unicode committed-text chunk, otherwise \#f. Scalar-safe UTF-8 chunks share a commit id, zero-based parts and final marker. Assemble before insertion and discard incomplete text on recovery. Maximum commit is 65536 UTF-8 bytes; larger commits yield payload-limit with no partial insertion. No CP437 conversion.
+
+**`input-event-text-commit`** · *procedure*  
+`(input-event-text-commit event)`  
+Return the exact unsigned 64-bit owner-local commit identity for text, otherwise \#f. Historical data, not a timestamp or composition transaction id.
+
+**`input-event-text-final?`** · *procedure*  
+`(input-event-text-final? event)`  
+Return whether this is the last chunk of a text commit, otherwise \#f. Insert only after the final part, never from key-char as well.
+
+**`input-event-text-part`** · *procedure*  
+`(input-event-text-part event)`  
+Return the zero-based chunk index for text, otherwise \#f. All chunks are admitted atomically and adjacent in the shared queue.
+
+**`input-event-text-source`** · *procedure*  
+`(input-event-text-source event)`  
+Return typing, composition or paste for text, otherwise \#f. Origins are actual native text ingress, not reconstructed keyboard characters.
 
 **`input-event?`** · *procedure*  
 `(input-event? value)`  
@@ -1745,6 +1889,10 @@ Read one canonical general event in a general scope. Omitted timeout waits; 0 po
 `(load path)`  
 Loads the file at path, relative to the file being loaded, and answers the path it loaded: at the prompt, the path as you gave it; in a file, the name you gave, resolved against the file that holds the load. Source is read and evaluated a form at a time, at the top level; a WebAssembly module from compile-file is linked into the session and run, which needs no compiler. Its own relative paths stay relative to its folder while it runs.
 
+**`main-module?`** · *procedure*  
+`(main-module?)`  
+Whether the innermost active file frame was entered by run-file. False at the prompt and in ordinary load/require frames. A dynamic execution-context query, not a procedure's definition-site property: use it in a file's top-level entry guard. A call or eval inherits the active frame; after execution finishes the flag is false. Entry state is not saved in images.
+
 **`procedure-documentation`** · *procedure*  
 `(procedure-documentation proc)`  
 The documentation of proc, or \#f: the call form on its first line, then what it does.
@@ -1764,6 +1912,10 @@ Restarts the machine: the kernel and /etc/init.lisp run again, and /home keeps i
 **`reset-prompt!`** · *procedure*  
 `(reset-prompt!)`  
 Resets prompt configuration to the built-in colored-directory \> prompt, without changing files, history, current directory, console style or the last interactive result. Returns no value.
+
+**`run-file`** · *procedure*  
+`(run-file path)`  
+Loads and executes a source or compiled file like load, but marks its active file frame as the entry module. Relative paths and the returned path follow load. It runs again on every call; nested load/require frames are not entry modules, and a nested run-file gets its own entry frame. Cleanup restores the caller's context on return or unwind.
 
 **`set-console-cell!`** · *procedure*  
 `(set-console-cell! column row glyph [foreground [background]])`  
@@ -1813,6 +1965,14 @@ Select inverse drawing for a program text layer. Requires a boolean. Transparent
 `(set-display-mode! n mode)`  
 Select off, solid-color or text for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Returns no value.
 
+**`set-input-text-caret!`** · *procedure*  
+`(set-input-text-caret! x y height)`  
+Place the native IME capture caret relative to drawable CSS page pixels, excluding toolbar/DPR. Finite signed real x/y and finite positive real height; active text scope required. Proxy placement clips to the current page, with zero pages hidden. Synchronous drawing/error barrier; does not move document or console caret, acquire external focus or persist in images.
+
+**`set-input-text-context!`** · *procedure*  
+`(set-input-text-context! revision text start end)`  
+Install an editor-owned Unicode window of at most 3000 UTF-8 bytes and scalar selection 0\<=start\<=end\<=string-length. Requires text+replacement scope. Revision is an exact unsigned 64-bit snapshot token: initial 0 is valid; changed contexts strictly increase; exact same revision/text/selection is a no-op. Stale or same-revision changed data refuses before context/native effects. Preserves queued historical events and pending reader. A synchronous drawing/error barrier, returning unspecified. Context/selection/revision are transient, not images.
+
 **`set-prompt!`** · *procedure*  
 `(set-prompt! segments [marker])`  
 Installs a copied data-only prompt template in \*env\* under the symbol prompt. Accepts a proper list of at most 16 segments and at most 512 literal characters. The copied marker defaults to "$ " and must contain 1-8 printable ASCII characters. Dynamic home/cwd fields update at each prompt; break prompts prefix the marker with their numeric level. Returns no value.
@@ -1820,6 +1980,10 @@ Installs a copied data-only prompt template in \*env\* under the symbol prompt. 
 **`wait-frame`** · *procedure*  
 `(wait-frame)`  
 Delivers pending drawing and waits for one page frame after the request. Returns no value and does not replace the last printed result. Repeated polls and unrelated I/O do not grant a frame. Ctrl+C interrupts the wait; compiled continue waits for a fresh frame. A host without a frame loop refuses the call rather than busy-looping.
+
+**`wget`** · *procedure*  
+`(wget url [destination])`  
+Desktop HTTP/HTTPS binary download to a new file; returns its path. Loads net on demand. Default name is the literal URL basename without query/fragment, or index.html. Refuses existing files; a failed transfer may leave a partial file. Configure the finite per-request cap with net-limit after requiring net.
 
 **`with-console-input-mode`** · *procedure*  
 `(with-console-input-mode mode thunk)`  
@@ -1831,7 +1995,7 @@ Runs thunk and returns its value, restoring caret, colors, inverse and cursor se
 
 **`with-input-events`** · *procedure*  
 `(with-input-events [kinds] thunk)`  
-Run a zero-argument thunk with the shared general raw owner; default kinds are key and resize, with mandatory recovery. A proper unique list may select key, resize and recovery only; pointer, wheel and text are not implemented. Same selections share the queue; changed selections cancel reads and discard queued events. Cleanup restores selection, not saved events.
+Run a zero-argument thunk with the shared general raw owner; defaults are key, resize and mandatory recovery. A proper unique list may also select text, composition, edit and replacement; composition/edit/replacement require text. Pointer/wheel remain unsupported. Text is explicit opt-in, with no key-character insertion duplicate. Changed selections cancel reads and discard queued events; cleanup restores selection, not events.
 
 
 ## The compiler and reader
@@ -1877,6 +2041,10 @@ Compiles the source file at path to a WebAssembly module, written to output or t
 **`compile-file-pathname`** · *procedure*  
 `(compile-file-pathname path [:output-file output])`  
 The path compile-file would write for path, without compiling it.
+
+**`compiler-analyze`** · *procedure*  
+`(compiler-analyze request)`  
+Compiled evaluator only. Analyze a hash-table source snapshot without running ordinary program forms. The request has string keys entry, mode (source or module), and documents (a vector of uri/source/imports objects). Returns versioned diagnostics, definitions, lexical references/scopes, macro expansions and dependencies with Unicode-scalar ranges. Source mode admits procedure/record declarations and literal data as macro helpers; module mode does not. Macros can execute: callers must isolate untrusted analysis and bound its time and memory. Normal load and compile-file behavior is unchanged. See manual chapter 4.
 
 
 ## Images

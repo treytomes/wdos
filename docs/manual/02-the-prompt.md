@@ -126,6 +126,42 @@ performs file reads, input waits or frame waits.
 
 ## Typing forms
 
+### Editing and completing symbols
+
+- **Ctrl+Left / Ctrl+Right** move to a Lisp token's start/end, skipping spaces.
+  Parentheses and quote prefixes are separate tokens; names such as `string=?`
+  and `color:white` stay whole. Strings, character literals and comments are
+  single lexical spans, even when unfinished.
+- **Ctrl+Space** completes a symbol at an ordinary prompt (or a compiled break
+  prompt). For example, `(get-internal-real-ti` becomes
+  `(get-internal-real-time`. Multiple matches extend only their common prefix;
+  no further common text, no matches or too many matches leave the line alone.
+  There is no candidate popup or cycling.
+- **Tab** always inserts a real tab, using your configured tab width; it is
+  **not** completion. Arrow keys, Home/End, history and Enter keep their usual
+  behavior. Escape cancels the line, as before.
+
+Completion uses the prefix before the caret and replaces that **whole symbol**,
+including its existing suffix, without touching neighboring tokens. Names are
+case-sensitive. It does not complete filenames, numbers, strings, comments,
+character literals, escaped/bar-quoted symbols, or continuation lines of an
+unfinished multiline form. Move to a new prompt to complete again.
+The current line transport is CP437-range text; a completion requiring a
+character outside that range is refused rather than changing the symbol's spelling.
+
+The candidates are copied from the live session before input starts: built-ins,
+global user definitions, macros and loaded library names. Completion never
+evaluates Lisp or calls a user procedure. Snapshots are transient and refreshed
+after commands, loads and image restoration. Private `%` names and names with
+control/format characters are excluded. Work is bounded: at most 8,192 inspected
+entries, 2,048 names of 128 characters within 64 KiB, and 64 matching candidates.
+If a limit or unsupported runtime prevents completion, keep typing normally.
+
+Completion is disabled for application line reads and terminal ports; raw/general
+keyboard scopes still receive Ctrl+Space and Ctrl+arrow events normally.
+Some operating systems or input methods reserve Ctrl+Space, so the shortcut
+cannot be guaranteed on every platform; no alternate OS shortcut is hijacked.
+
 A form runs as soon as it is complete. If you press Enter before the closing
 parenthesis, wdos waits for more without printing a prompt, so you can spread a
 form over several lines:

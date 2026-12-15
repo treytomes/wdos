@@ -160,6 +160,10 @@ ones, are also refused. Close terminal ports and keep layer handles local;
 do not leave a handle in `_`. See [ports](12-console-input-and-layers.md#live-terminal-ports)
 and [layer handles](12-console-input-and-layers.md#handles-modes-and-solid-colors).
 
+Reachable live **binary file ports** are also refused: close them before saving.
+Closed binary ports remain inert after restore; bytevectors retain their values
+and type. See [binary I/O](13-network-resources.md#byte-oriented-file-and-network-ports).
+
 Color records, prompt templates and historical console/general input events
 can be saved, including shared projected records. Input queues, held keys,
 subscriptions, live counters and waits cannot. Successful restore starts line

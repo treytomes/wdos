@@ -16,6 +16,10 @@ its marker: for example, `projects:~1$ ` and `projects:~2$ `. Restart selection,
 `continue`, and `abort` work exactly as below; presentation does not replace
 the debugger or introduce a second input editor.
 
+The compiled break prompt also supports [Ctrl+Space symbol completion](02-the-prompt.md#editing-and-completing-symbols).
+Its snapshot lists global bindings, not the paused procedure's lexical locals or
+restart choices. Completing does not evaluate a form or choose a restart.
+
 The default compiled evaluator has the resumable debugger described here.
 The reference evaluator (`?kernel=cog`) reports errors and available restart
 names, then returns to its ordinary prompt; it does not keep a nested break loop.
