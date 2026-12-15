@@ -850,23 +850,29 @@ and broader formats remain later work.
 
 ### H4. Deterministic bfxr-style synthesis
 
-- [ ] Implement a pure parameter-to-clip generator with explicit duration/rate
+- [x] Implement a pure parameter-to-clip generator with explicit duration/rate
       bounds and a seedable noise source; synthesis itself never opens a device.
-- [ ] Add waveforms, amplitude envelope, frequency/slide, vibrato, noise and
+- [x] Add waveforms, amplitude envelope, frequency/slide, vibrato, noise and
       filters in documented incremental slices with parameter validation.
-- [ ] Add reproducible presets such as pickup, jump, laser, hit and explosion,
+- [x] Add reproducible presets such as pickup, jump, laser, hit and explosion,
       plus bounded randomization/mutation driven by an explicit seed.
-- [ ] Define normalization/clipping and numerical tolerances. Identical inputs
+- [x] Define normalization/clipping and numerical tolerances. Identical inputs
       and seeds must produce equivalent samples in both evaluators.
-- [ ] Keep “bfxr-style” distinct from file-format or bit-exact compatibility;
+- [x] Keep “bfxr-style” distinct from file-format or bit-exact compatibility;
       decide separately whether importing/exporting existing presets is needed.
+      `lib/audio-synth.lisp` is an explicit-require pure library, with frozen
+      version1 SI-unit/PRNG/filter/conversion contracts in docs/audio-synthesis.md
+      and manual14. Import/export is deliberately out of scope, no compatibility
+      promise. `audio-synth` paces exercise both actual evaluators, including
+      cross-VM sample tolerances, maximum240000 samples, image restore and
+      pending terminal replay; no ABI/transport/device changes.
 
 ### H5. Validation, examples and documentation
 
 - [x] Headless checks cover PCM parsing, bounds, malformed clips, capability
       failures, voice limits, stop/cleanup, resource release and atomic refusal.
       A recording backend verifies playback order without requiring speakers.
-- [ ] Compare synthesized samples/presets across evaluators with explicit
+- [x] Compare synthesized samples/presets across evaluators with explicit
       tolerances and deterministic seeds. Test duration, envelope, pitch,
       clipping and invalid parameters independently of audible output.
 - [x] Test worker message bounds, pending replay without duplicate playback,
@@ -877,11 +883,14 @@ and broader formats remain later work.
       Chromium activation, finite lifecycle, overlap and stop are verified.
       Physical listening, background/OS interruptions, latency and other engines
       remain incomplete.
-- [ ] Add finite examples: play a tone, layer two effects, stop a voice and
+- [x] Add finite examples: play a tone, layer two effects, stop a voice and
       generate a seeded preset. Document every shipped audio/synthesis procedure
       in the user manual and authority/glossary, with offline build integration.
       Chapter14 and guarded tone/overlap/status/voice-control/completion examples
-      cover finite playback and tracking; seeded synthesis examples remain.
+      cover finite playback and tracking. Guarded audio-seeded.lisp generates
+      and prints an exact device-free CLI summary; audio-seeded-play.lisp checks
+      readiness and plays one finite laser at gain0.02. All synthesis names are
+      documented; glossary/editor metadata/offline inventory are integrated.
 
 ### H6. Later audio extensions
 

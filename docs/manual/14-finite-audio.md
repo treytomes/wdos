@@ -2,7 +2,7 @@
 
 wdos plays bounded mono PCM clips through its own `/dev/snd/default` device,
 not the computer's ALSA nodes. No microphone, stereo, streaming, looping,
-encoded-file decoder or bfxr presets are implemented. These core names need
+encoded-file decoder or bfxr file compatibility is implemented. These core names need
 no `require`.
 
 ## Enable sound deliberately
@@ -55,6 +55,109 @@ the [finite sine example](../examples/audio-tone.lisp):
 
 It explicitly converts finite sine samples to signed16, produces 0.2 seconds
 and uses gain 0.1. `load`/`require` install definitions without starting sound.
+
+## Deterministic synthesis without a device
+
+Explicitly `(require 'audio-synth)` installs a separate pure library, quietly
+and once. It never opens sound, uses the wall clock or implicit randomness,
+changes input ownership, or plays. Parameters, sample vectors and resulting
+clips are ordinary image-compatible data (compiled images only).
+After require, `(documentation 'audio-synthesize)` reads its shipped docstring;
+like other loaded procedures its `documentation-category` is `#f` (the glossary
+groups it under Audio).
+“bfxr-style” describes small game effects, **not** bit-exact bfxr/sfxr algorithms
+or preset files. Import/export is out of scope.
+
+| Procedure | Result |
+| --- | --- |
+| `(audio-synth-parameters overrides)` | Fresh complete validated alist. |
+| `(audio-synth-samples parameters rate duration seed)` | Fresh floating samples, explicitly clamped to [-1,1]. |
+| `(audio-synthesize parameters rate duration seed)` | Explicitly quantized immutable signed16 mono clip. |
+| `(audio-synth-preset name seed)` | Fresh `pickup`, `jump`, `laser`, `hit` or `explosion` parameters. |
+| `(audio-synth-randomize seed)` | Fresh bounded random numeric parameters, square waveform. |
+| `(audio-synth-mutate parameters seed amount)` | Fresh bounded variation; source and waveform unchanged. |
+| `(audio-float->signed16 sample)` | Explicit lossy exact signed16 conversion. |
+| `(audio-floats->clip samples rate)` | Whole-vector validation then conversion to clip. |
+| `(audio-normalize-samples samples peak)` | Separate explicit scaling of fresh samples to peak 0–1. Silence stays silence. |
+
+Overrides/parameters are proper alists with unique known symbol keys and
+dotted values. Empty overrides select defaults; partial parameters are allowed.
+All numeric values must be finite real numbers.
+
+| Parameter | Default | Allowed range and units |
+| --- | --- | --- |
+| waveform | square | square, saw, sine, triangle |
+| amplitude | 0.5 | 0–1 |
+| attack, release | 0.01, 0.1 | 0–5 seconds each |
+| frequency | 440 | 0–20000 Hz |
+| slide | 0 | −20000–20000 Hz/second |
+| vibrato-depth, vibrato-rate | 0, 0 | 0–2000 Hz, 0–100 Hz |
+| duty | 0.5 | 0.01–0.99 cycle fraction (square only) |
+| noise | 0 | 0–1 wave/noise blend |
+| low-pass | 1 | 0–1 one-pole coefficient; 1 bypass, 0 silence |
+| high-pass | 0 | 0–1 subtraction coefficient; 0 bypass |
+
+Rate is an exact integer **8000–48000 Hz** and duration finite real seconds,
+**0 < duration <= 5**. Count is `floor(rate*duration)`, at least 1, at most
+240000 and at most `5*rate`. Actual clip duration is `count/rate`.
+All bounds/parameters are checked before sample allocation.
+
+Seed is an exact integer **0–2147483646**. Park–Miller state starts
+`1+(seed modulo 2147483646)`; each step is exact
+`(state*48271) modulo 2147483647`. Seeds 0 and 2147483646 intentionally alias.
+The draw is `(state-1)/2147483646`, noise `2*draw-1`; each sample consumes one
+draw even with zero noise. Presets use one draw to vary base frequency by
+`0.9+0.2*draw`. Randomization/mutation use one draw per numeric field in the
+table order (attack before release, depth before rate).
+Mutation's finite amount 0–1 limits each change to amount times field range,
+clamps to bounds and preserves exact values at amount zero.
+
+Phase starts zero; sample `i` uses `t=i/rate`. Pitch is frequency plus slide*t
+plus depth*sin(2*pi*vibrato-rate*t), clamped to 0–rate/2. Evaluate the wave
+before advancing/wrapping phase by pitch/rate. Square is +1 below duty,
+−1 otherwise; saw is `2*phase-1`, sine `sin(2*pi*phase)`, triangle
+`1-4*abs(phase-0.5)`, with pi=3.141592653589793.
+After wave/noise blending, filter states start zero and update
+`L += low-pass*(x-L)`, `H += high-pass*(L-H)`; output is `L-H`.
+Multiply by amplitude and envelope, then clamp [-1,1]; subtraction can overshoot.
+Envelope is the minimum of 1, t/attack and `(count-1-i)/(rate*release)`;
+a zero ramp is disabled. Overlapping ramps use the same minimum.
+Nonzero release makes the last sample zero. No oversampling/anti-aliasing
+or real-time latency promise is made.
+
+Float conversion rejects nonfinite/non-real samples first, clamps [-1,1],
+multiplies by 32768, rounds nearest **ties away from zero**, and saturates to
+[-32768,32767]. This differs deliberately from strict `audio-clip`, which
+never converts floats. Normalization is never implicit; it divides by the
+maximum absolute sample before multiplying by peak, without mutating input.
+Vector helpers require 1–240000 finite samples; conversion also enforces rate
+and five-second bounds.
+
+Identical inputs/seeds repeat within each evaluator. Exact PRNG and exact
+quantization cases match exactly; cross-evaluator floating samples have absolute
+tolerance **1e-9**, converted integers **1 unit** near rounding boundaries.
+These are offline synthesis tolerances, not backend/listening certification.
+
+```lisp
+(require 'audio-synth)
+(define pickup-parameters (audio-synth-preset 'pickup 42))
+(define pickup-clip (audio-synthesize pickup-parameters 8000 0.1 42))
+(audio-clip-sample-count pickup-clip) ; 800
+```
+
+The [headless seeded example](../examples/audio-seeded.lisp) only prints
+`(8000 800 1/10)` when explicitly run:
+
+```sh
+node bin/wdos.mjs docs/examples/audio-seeded.lisp
+```
+
+At the console use `(run-file "/usr/examples/audio-seeded.lisp")`.
+The separate [seeded laser playback](../examples/audio-seeded-play.lisp)
+checks readiness and plays one finite 0.2-second clip at gain 0.02:
+`(run-file "/usr/examples/audio-seeded-play.lisp")`.
+Both files contain reusable definitions and a top-level `main-module?` guard;
+`load`/`require` never prints or plays. Neither enables sound.
 
 ## Playback and cleanup
 

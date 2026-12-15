@@ -55,7 +55,7 @@ there too.
      safe text downloads and current unsupported capabilities.
 14. [Finite audio](14-finite-audio.md): genuine Enable sound activation,
     immutable signed16 clips, tracked voices, bounded overlap, readiness, image
-    restrictions, cleanup and examples.
+    restrictions, deterministic seeded synthesis, cleanup and examples.
 
 ## Conventions
 

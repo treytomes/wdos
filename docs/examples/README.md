@@ -122,6 +122,14 @@ activate **Enable sound**, then explicitly `run-file` one:
 | [audio-status.lisp](audio-status.lisp) | Honest readiness/capabilities and convenience-owner stop-all; no playback | [Finite audio](../manual/14-finite-audio.md) |
 | [audio-voice-control.lisp](audio-voice-control.lisp) | Local tracked voice, snapshot/gain/stop; finite 0.2 seconds at gain 0.02 | [Tracked voices](../manual/14-finite-audio.md#tracked-voices) |
 | [audio-voice-completion.lisp](audio-voice-completion.lisp) | Bounded cooperative polling; audio-clock completion or explicit stop at the poll limit | [Tracked voices](../manual/14-finite-audio.md#tracked-voices) |
+| [audio-seeded.lisp](audio-seeded.lisp) | Device-free deterministic pickup generation; exact headless summary | [Synthesis](../manual/14-finite-audio.md#deterministic-synthesis-without-a-device) |
+| [audio-seeded-play.lisp](audio-seeded-play.lisp) | Explicit seeded finite laser, readiness check and gain 0.02 | [Synthesis](../manual/14-finite-audio.md#deterministic-synthesis-without-a-device) |
+
+`audio-seeded.lisp` works with `node bin/wdos.mjs docs/examples/audio-seeded.lisp`
+without a sound device, printing `(8000 800 1/10)`. The separate playback
+example never enables sound. Both require the pure `audio-synth` library,
+install reusable definitions quietly on load/require, and execute only with
+an explicit `run-file`/CLI entry. All seeds, rates and durations are explicit.
 
 Tracked tokens are transient and **all retained tokens refuse images**, even
 after completion or stop. These examples keep tokens local and return only

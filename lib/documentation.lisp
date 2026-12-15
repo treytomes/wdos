@@ -37,6 +37,24 @@
 
 (audio-clip "Audio" procedure "(audio-clip samples rate [channels])"
   "Constructs a canonical copied finite clip from a nonempty signed16 exact-integer vector. Explicit exact rate 8000..48000, mono channels=1, at most 240000 samples and 5 seconds. Pure; never clips floats, opens audio or activates sound.")
+(audio-synth-parameters "Audio" procedure "(audio-synth-parameters overrides)"
+  "Requires audio-synth. Returns a fresh complete validated parameter alist from unique known dotted overrides. Keys: waveform (square/saw/sine/triangle), amplitude 0..1, attack/release 0..5 seconds, frequency 0..20000 Hz, slide -20000..20000 Hz/s, vibrato-depth 0..2000 Hz, vibrato-rate 0..100 Hz, duty 0.01..0.99, noise/low-pass/high-pass 0..1. Finite real numeric values only; no input mutation.")
+(audio-synth-samples "Audio" procedure "(audio-synth-samples parameters rate duration seed)"
+  "Requires audio-synth. Pure bounded float vector synthesis: explicit exact rate 8000..48000 Hz, finite duration >0..5 seconds, floor(rate*duration) 1..240000 samples and <=5*rate. Exact seed 0..2147483646; Park-Miller multiplier48271 modulus2147483647, initial1+(seed modulo2147483646). Seeds0 and2147483646 alias. Wave/envelope/slide/vibrato/noise/one-pole filters; final clamp [-1,1], no normalization/device/time/random/playback. Chapter14 specifies order and tolerances.")
+(audio-synthesize "Audio" procedure "(audio-synthesize parameters rate duration seed)"
+  "Requires audio-synth. Generates audio-synth-samples, explicitly quantizes with audio-floats->clip and returns an immutable signed16 mono clip. All parameters/bounds validated before allocation. bfxr-style effects, not bit-exact algorithm or preset-file compatibility; import/export unsupported.")
+(audio-synth-preset "Audio" procedure "(audio-synth-preset name seed)"
+  "Requires audio-synth. Fresh reproducible pickup/jump/laser/hit/explosion parameter alist; explicit bounded exact seed as audio-synth-samples. One PRNG draw varies base frequency by factor0.9..1.1. Does not generate/play or change inputs; duration/rate remain explicit at generation.")
+(audio-synth-randomize "Audio" procedure "(audio-synth-randomize seed)"
+  "Requires audio-synth. Fresh square-wave parameters with each numeric field uniformly drawn across its documented bounded range, one explicit seeded PRNG draw per field in parameter-table order. No implicit randomness or playback.")
+(audio-synth-mutate "Audio" procedure "(audio-synth-mutate parameters seed amount)"
+  "Requires audio-synth. Fresh validated parameters; finite amount0..1 bounds each numeric change to amount times its field range, clamped to range. One explicit seeded draw per numeric field; waveform unchanged, amount0 preserves values. Never mutates source or generates/plays sound.")
+(audio-float->signed16 "Audio" procedure "(audio-float->signed16 sample)"
+  "Requires audio-synth. Explicit lossy pure conversion: finite real only, clamp[-1,1], multiply32768, nearest ties away from zero, saturate[-32768,32767]. Exact integer result; audio-clip remains strict integer-only.")
+(audio-floats->clip "Audio" procedure "(audio-floats->clip samples rate)"
+  "Requires audio-synth. Validate whole finite-real vector before allocation; 1..240000 samples, exact rate8000..48000, <=5*rate. Explicitly convert every sample with audio-float->signed16 and return copied immutable mono clip; no implicit normalization/device access.")
+(audio-normalize-samples "Audio" procedure "(audio-normalize-samples samples peak)"
+  "Requires audio-synth. Separate explicit pure normalization: fresh 1..240000 finite-real sample vector scaled by maximum absolute sample to finite peak0..1. Silence stays silence; divide before multiply, no clipping/quantization/device access or source mutation.")
 (audio-clip? "Audio" procedure "(audio-clip? value)" "#t exactly for a canonical immutable audio clip.")
 (audio-clip-samples "Audio" procedure "(audio-clip-samples clip)" "Returns a fresh signed16 sample vector copy; never exposes private storage.")
 (audio-clip-sample "Audio" procedure "(audio-clip-sample clip index)" "Returns an exact sample at an exact zero-based index within the clip.")

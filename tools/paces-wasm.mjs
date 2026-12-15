@@ -895,6 +895,9 @@ group('compiler / documentation');
     libRoot: 'lib',
     extend: (cog) => installSystem(cog, /** @type {any} */ ({})),
   });
+  // The separately required pure synthesis library is documented too, but
+  // must not be added to either evaluator's boot device core.
+  interp.loadFile('lib/audio-synth.lisp', false, false, null);
   /** @type {Set<string>} */
   const referenceNames = new Set(interp.specials.keys());
   for (const [symbol, cell] of interp.globals) if (cell.bound || cell.macro !== null) referenceNames.add(symbol.name);
@@ -906,6 +909,7 @@ group('compiler / documentation');
     ...defined('lib/color.lisp'),
     ...defined('lib/binary.lisp'),
     ...defined('lib/audio.lisp'),
+    ...defined('lib/audio-synth.lisp'),
     ...defined('lib/console-event.lisp'),
     ...defined('lib/input-event.lisp'),
     ...defined('lib/prompt.lisp'),
@@ -958,6 +962,7 @@ group('compiler / documentation');
     }
     const session = startSession(seeded.runtime);
     assert.equal(session.link(seeded.compiler), 0, `the compiler did not link: ${session.output()}`);
+    session.type('(load "lib/audio-synth.lisp")');
     const before = session.output().length;
     session.type(
       `(for-each (lambda (n) (write (list (documentation n) (documentation-category n))) (newline)) '(${quoted}))`,

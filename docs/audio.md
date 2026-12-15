@@ -705,35 +705,43 @@ image parsing. Teardown and independent timers/backend notifications work
 without frame ticks; page freezing may delay JS cleanup itself, so cancelling
 finite native sources on hidden/pagehide before freeze matters.
 
-## 9. Pure bfxr-style synthesis boundary and design skeletons
+## 9. Pure bfxr-style synthesis boundary and implementation
 
-H4 is a **future pure library**, not a host synthesizer or audio device command.
+H4 is implemented as **`lib/audio-synth.lisp`, explicitly required**, not a
+host synthesizer or audio device command.
 Seed + validated parameters + rate + duration produces equivalent samples in
 both evaluators even when sound is unavailable. No implicit time/random source,
 AudioContext, native oscillator, device open, input callback or hidden playback.
 Parameter records/sample data may be saved; synthesis work is ordinary Lisp.
 
-Incremental slices: waveform (square/saw/sine/triangle), amplitude envelope,
-frequency and slide, vibrato, seeded noise, then filters. Future presets:
+Implemented slices: waveform (square/saw/sine/triangle), amplitude envelope,
+frequency and slide, vibrato, seeded noise, then one-pole filters. Presets:
 pickup, jump, laser, hit, explosion; randomization/mutation uses an explicit
 seed and bounded parameter domain. No promise of bfxr/sfxr preset-file import,
-export, numerical algorithm identity or bit-exact compatibility. Define
-parameter units, PRNG arithmetic and numerical tolerances before H4 code.
+export, numerical algorithm identity or bit-exact compatibility. Parameter
+units, PRNG arithmetic and numerical tolerances were frozen before H4 code.
+The frozen version-1 contract is [audio-synthesis.md](audio-synthesis.md);
+the full user API, bounds/order and runnable recipes are in
+[manual chapter14](manual/14-finite-audio.md#deterministic-synthesis-without-a-device).
+No core boot, host transport, syscall or ABI26 changes were needed.
 
 Floating synthesis output crosses an **explicit pure/offline signed16
-conversion helper**, not `audio-clip`'s constructor. Proposed conversion
+conversion helper** (`audio-float->signed16` / `audio-floats->clip`), not
+`audio-clip`'s constructor. Implemented conversion
 policy: reject nonfinite samples first; explicitly clamp to `[-1,1]`, multiply
 by 32768, round to nearest integer with ties away from zero, then saturate to
 `[-32768,32767]`. Normalization, if offered, is a separate explicit operation.
 Make this lossy conversion visible in the helper name/documentation; never
 change the integer clip constructor to accept/clamp floats silently.
-H4 fixes helper names and error/tolerance details, not format-compatibility
-claims. Test equivalent finite samples/converted integers separately from
-backend interpolation and listening.
+`audio-normalize-samples` is separate and explicit. Exact PRNG/quantization
+cases match; actual-VM sample comparisons allow absolute1e-9 floats and
+1 signed16 unit near rounding boundaries, separately from backend/listening.
+Import/export remains deliberately out of scope, with no compatibility promise.
 
-The following playback sketches use implemented names but require previously
-generated signed16 vectors. H4 generators/presets remain **UNIMPLEMENTED**.
-For complete runnable finite programs, use the linked examples above.
+The following playback sketches require previously generated signed16 vectors.
+For complete runnable finite programs, use the linked examples above or
+`audio-seeded.lisp` (headless pure generation) and `audio-seeded-play.lisp`
+(readiness-checked low-gain laser). Both are quiet on load/require.
 
 ```lisp
 ;; Finite tone skeleton: already-generated signed16 data, explicit rate.
@@ -752,17 +760,17 @@ For complete runnable finite programs, use the linked examples above.
 (set! v #f)                        ; also remove any other retained token
 ```
 
-A seeded preset example belongs to H4 only after its pure procedure and
-parameter contract exist. The user manual, authority/glossary, extension metadata
-and offline inventory cover H3's APIs and finite examples; no packet dumps
-belong in the user manual.
+The user manual, authority/glossary, extension metadata and offline inventory
+cover synthesis procedures and seeded examples too; no packet dumps belong
+in the user manual.
 
 ## 10. Acceptance matrix and implementation order
 
 The following is the accepted validation matrix. H2/H3 focused pacing checks
 exercise both actual VMs with a recording backend, including public tracked
 APIs, pending receipts, canonical image graph refusal and silent restore.
-H4 synthesis and the physical/native gates remain future validation.
+H4 synthesis has actual reference/compiled headless validation. Physical/native
+gates remain incomplete and independent.
 
 | Area | Both evaluators / headless recording | Real browser / Tauri WebView |
 | --- | --- | --- |
@@ -807,13 +815,13 @@ semantics and ABI26 are unchanged. Completion is query-only, with no additional
 wait API. Two finite guarded examples, manual chapter14, authority/glossary,
 extension metadata and offline inventory document the delivered behavior.
 
-### H4 priorities and risks
+### H4 implementation and remaining risks
 
-Specify parameter units, bounded PRNG and explicit conversion; implement
-simple wave/envelope first, then pitch/slide/vibrato/noise/filter slices, then
-presets and mutation. Profile pure Lisp vector allocation and per-sample
-arithmetic in both evaluators: five-second numeric vectors/encoding may cost
-more than native buffers, and no performance measurement is claimed here.
+The separate pure library validates all parameters before bounded O(count)
+sample work. `--module audio-synth --timing` profiles actual VMs; the maximum
+240000-sample clip is a headless sanity check, not a real-time guarantee.
+No native oscillator, wall time, device open, callback or implicit random
+source participates. Vectors/parameters/clips are image data, not resources.
 Other risks: transfer/barrier counts, reference replay divergence, decoded
 replacement accounting, Web Audio clipping implementation, late backend
 callbacks during teardown, restore success timing, and WebView activation/
@@ -835,5 +843,5 @@ sections of `docs/audio.md`:
 | Audio clock/replay/halt/reboot/blur/background/restore | 6, 7, 8, 10 |
 
 This historical mapping does not describe current implementation status.
-H2/H3 are implemented; H4 synthesis and outstanding H5 physical/browser/Tauri
-certification remain open. TODO/AGENTS integration is parent-owned.
+H2/H3/H4 are implemented; outstanding H5 physical/browser/Tauri certification
+remains open.

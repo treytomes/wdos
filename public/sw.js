@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '94c696bd0b25';
+const VERSION = 'dfff60f9a680';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -55,6 +55,7 @@ const PRECACHE = [
   './lib/color.lisp',
   './lib/binary.lisp',
   './lib/audio.lisp',
+  './lib/audio-synth.lisp',
   './src/fs/audio-protocol.js',
   './src/fs/providers/audio.js',
   './src/os/audio-backend.js',
@@ -63,6 +64,8 @@ const PRECACHE = [
   './docs/examples/audio-status.lisp',
   './docs/examples/audio-voice-control.lisp',
   './docs/examples/audio-voice-completion.lisp',
+  './docs/examples/audio-seeded.lisp',
+  './docs/examples/audio-seeded-play.lisp',
   './docs/manual/14-finite-audio.html',
   './lib/console-event.lisp',
   './lib/input-event.lisp',

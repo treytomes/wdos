@@ -47,6 +47,7 @@ const MODULES = [
   'paces-extraction.mjs',
   'paces-wget-progress.mjs',
   'paces-audio.mjs',
+  'paces-audio-synth.mjs',
   'paces-db.mjs',
   'paces-disk.mjs',
   'paces-opfs.mjs',

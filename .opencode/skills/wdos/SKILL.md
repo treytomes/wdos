@@ -116,7 +116,8 @@ in explanations of non-obvious behavior.
   APIs. Line/debugger input suppresses program overlays, not their contents.
   General pointer/wheel and opt-in Unicode text/composition/replacement input
   are implemented. Finite audio clips and tracked voices are implemented;
-  synthesis and OS clipboard query/read/write APIs remain pending.
+  pure seeded synthesis requires `(require 'audio-synth)`. OS clipboard
+  query/read/write APIs remain pending.
 - Supported networking requires Tauri and the compiled evaluator, plus
   `(require 'net)`. Use `net-request`, not the currently problematic URL
   shorthand through ordinary Lisp ports. Check HTTP status, bound buffering,
