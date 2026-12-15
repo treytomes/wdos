@@ -11,6 +11,7 @@
 
 import { normalize } from '../path.js';
 import { OPEN, SEEK, STATUS } from '../status.js';
+import { extendBytes } from '../byte-storage.js';
 
 /**
  * A directory node: names children in insertion order, which is the order
@@ -237,9 +238,8 @@ export class MemoryProvider {
     const file = open.node;
     const end = open.offset + bytes.length;
     if (end > file.data.length) {
-      const grown = zeros(end);
-      grown.set(file.data);
-      file.data = grown;
+      try { file.data = extendBytes(file.data, end); }
+      catch { return STATUS.noSpace; }
     }
     file.data.set(bytes, open.offset);
     open.offset = end;

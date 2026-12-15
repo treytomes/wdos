@@ -35,11 +35,13 @@ import { missingLine, probe } from './src/wasm/probe.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
 import { PageAudio } from './src/os/audio-backend.js';
+import { connectAudioSleep } from './src/os/audio-sleep.js';
 import { openHome, writeNote } from './src/os/home.js';
 import { environmentSource, loadUserConfig } from './src/os/user-config.js';
 import { browserFolders, createHomeDisk, desktopFolders, indexedDbKeys } from './src/os/disk.js';
 import { keyName, listenForHostKey, saveHostKey, savedHostKey } from './src/os/host-key.js';
 import { createPromptCommand } from './src/os/prompt-command.js';
+import { createSessionSave } from './src/os/session-save.js';
 import { pageStore } from './src/os/store.js';
 import { OPEN, SEEK } from './src/fs/status.js';
 import { createConsole, isInterruptKey } from './src/os/console.js';
@@ -263,31 +265,76 @@ async function main() {
   // own space, so the display stops above it and no control covers the text.
   const toolbar = document.getElementById('toolbar');
   const pageAudio = new PageAudio(globalThis.AudioContext);
-  if (toolbar !== null) {
+  let soundStatus = null;
+  const updateSound = () => { if (soundStatus !== null) soundStatus.textContent = `Sound: ${pageAudio.state()}`; };
+  const showSoundControls = () => {
+    if (toolbar === null || soundStatus !== null) return;
     const enableSound = document.createElement('button');
     enableSound.type = 'button';
     enableSound.textContent = 'Enable sound';
     enableSound.setAttribute('aria-label', 'Enable sound');
-    const soundStatus = document.createElement('span');
-    soundStatus.setAttribute('role', 'status');
-    soundStatus.setAttribute('aria-live', 'polite');
-    const updateSound = () => { soundStatus.textContent = `Sound: ${pageAudio.state()}`; };
-    pageAudio.listeners.add(updateSound);
-    updateSound();
+    const status = document.createElement('span');
+    soundStatus = status;
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+    const refreshSound = () => {
+      updateSound();
+      if (native.isTauri() && pageAudio.state() === 'ready') {
+        enableSound.remove();
+        status.remove();
+        soundStatus = null;
+        pageAudio.listeners.delete(refreshSound);
+      }
+    };
+    pageAudio.listeners.add(refreshSound);
     enableSound.addEventListener('click', event => {
       if (!event.isTrusted) return;
       // Context creation/resume occurs inside this native activation, before
       // awaiting anything. Enabling never schedules a tone or queued effect.
       const activation = pageAudio.enable();
-      soundStatus.textContent = 'Sound: enabling';
-      activation.then(updateSound, () => { soundStatus.textContent = `Sound: ${pageAudio.state()} (enable refused)`; });
+      status.textContent = 'Sound: enabling';
+      activation.then(refreshSound, () => { status.textContent = `Sound: ${pageAudio.state()} (enable refused)`; });
     });
-    toolbar.append(enableSound, soundStatus);
-  }
+    toolbar.append(enableSound, status);
+    refreshSound();
+  };
+  if (!native.isTauri()) showSoundControls();
   document.addEventListener('visibilitychange', () => pageAudio.setHidden(document.hidden));
   window.addEventListener('pagehide', () => pageAudio.setHidden(true));
   window.addEventListener('pageshow', () => pageAudio.setHidden(document.hidden));
   pageAudio.setHidden(document.hidden);
+  if (native.isTauri()) {
+    const closeAudioSleep = await connectAudioSleep(pageAudio, status => {
+      if (status === 'ready') {
+        document.getElementById('audio-sleep-status')?.remove();
+        return;
+      }
+      console.warn(`Native audio system-sleep coverage: ${status}`);
+      if (toolbar !== null) {
+        let warning = document.getElementById('audio-sleep-status');
+        if (warning === null) {
+          warning = document.createElement('span');
+          warning.id = 'audio-sleep-status';
+          warning.setAttribute('role', 'status');
+          toolbar.append(warning);
+        }
+        warning.textContent = `System-sleep audio: ${status} (not certified)`;
+      }
+    });
+    window.addEventListener('beforeunload', closeAudioSleep, { once: true });
+  }
+  // Tauri's native WebView permits autoplay. Initialize before user init/programs,
+  // without scheduling sound. Browser/PWA startup never creates an AudioContext.
+  if (native.isTauri()) {
+    if (soundStatus !== null) soundStatus.textContent = 'Sound: enabling';
+    try {
+      await pageAudio.enableOnStartup(true);
+      updateSound();
+    } catch {
+      showSoundControls();
+      if (soundStatus !== null) soundStatus.textContent = `Sound: ${pageAudio.state()} (auto-enable refused; use Enable sound)`;
+    }
+  }
   const insetBottom = toolbar === null ? 0 : Math.round(toolbar.getBoundingClientRect().height);
   const screen = createDisplaySystem({ atlas, insetBottom });
   const text = screen.text;
@@ -643,29 +690,12 @@ async function main() {
     return bytes.subarray(0, total);
   };
 
-  let imageSaving = false;
-  const saveImage = async () => {
-    closeMenus();
-    if (imageSaving) {
-      await sayFailure('save', new Error('busy: an image save is still running'));
-      return;
-    }
-    imageSaving = true;
-    try {
-      if (!compiled) throw new Error('session images require the compiled prompt');
-      // The REPL writes /home/session.wdimg and says so: that is the copy the
-      // browser's store gives back next time. The download, the copy a person
-      // carries away, is read back from there once the save has ended at the
-      // top level.
-      if (!(await typeLine('(save "/home/session.wdimg")'))) return;
-      download(await readTreeFile('/home/session.wdimg'));
-      await listImages();
-    } catch (error) {
-      await sayFailure('save', error);
-    } finally {
-      imageSaving = false;
-    }
-  };
+  // Read/download the actual VM-written image only after semantic completion.
+  const saveImage = createSessionSave({
+    closeMenus: () => closeMenus(), supported: () => compiled, command: typeLine,
+    read: () => readTreeFile('/home/session.wdimg'),
+    download, list: listImages, failure: sayFailure,
+  });
   saveButton?.addEventListener('click', () => void saveImage());
 
   restoreButton?.addEventListener('click', () => {

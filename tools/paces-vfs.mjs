@@ -463,7 +463,7 @@ await check('the root lists the folders its mounts hang off', () => {
   vfs.close(home);
 
   const dev = handleOf(vfs.open('/dev', OPEN.read));
-  assert.deepEqual(listNames(vfs, dev), [...DEVICES, 'snd'], 'and /dev lists its devices and finite sound mount');
+  assert.deepEqual(listNames(vfs, dev), [...DEVICES, 'snd', 'hash', 'inflate'], 'and /dev lists its sound and codec mounts');
   vfs.close(dev);
 });
 

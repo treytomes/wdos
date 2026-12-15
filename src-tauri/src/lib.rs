@@ -11,6 +11,8 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Notify;
 
 mod sql;
+mod audio_sleep;
+use audio_sleep::{audio_sleep_ack, audio_sleep_snapshot};
 
 /// Root directory that all `fs_*` commands are confined to.
 struct FsScope {
@@ -1054,7 +1056,14 @@ pub fn run() {
         .manage(FsScope::new())
         .manage(http_client)
         .manage(Streams::default())
+        .manage(audio_sleep::Bridge::new())
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<Arc<audio_sleep::Bridge>>().close();
+            }
+        })
         .setup(|app| {
+            audio_sleep::start(app.handle().clone(), app.state::<Arc<audio_sleep::Bridge>>().inner().clone());
             let remembered = app
                 .path()
                 .app_config_dir()
@@ -1079,6 +1088,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             host_info,
+            audio_sleep_snapshot,
+            audio_sleep_ack,
             fs_get_root,
             fs_set_root,
             fs_stat,

@@ -867,7 +867,7 @@
     "category": "Audio",
     "kind": "procedure",
     "call": "(audio-state)",
-    "description": "Returns unavailable, blocked, suspended or ready without creating/resuming a context. Genuine Enable sound activation is required; readiness is not capacity or audibility."
+    "description": "Returns unavailable, blocked, suspended or ready without creating/resuming a context. Tauri attempts activation at startup; browser/PWA and refused native startup need Enable sound. Readiness is not capacity or audibility."
   },
   "audio-stop!": {
     "category": "Audio",

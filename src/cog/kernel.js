@@ -46,7 +46,7 @@ export const COG_KERNEL = Object.freeze({ name: 'cog-lisp' });
  * The language's own files, which a page serves beside its modules and hands
  * the kernel through `readLib`: the macro expander, the built-in libraries
  * loaded at boot (color and console events included), the built-ins' documentation, and the libraries `(require 'cl)`, `(require 'test)`,
- * `(require 'pretty)`, `(require 'net)` and `(require 'regex)` load.
+ * `(require 'pretty)`, `(require 'net)`, `(require 'regex)` and `(require 'zip)` load.
  */
 export const COG_LIBRARY = Object.freeze([
   'lib/compiler/syntax-rules.lisp',
@@ -65,6 +65,16 @@ export const COG_LIBRARY = Object.freeze([
   'lib/test.lisp',
   'lib/pretty.lisp',
   'lib/net.lisp',
+  'lib/zip.lisp',
+  'lib/zip/reader.lisp',
+  'lib/zip/inventory.lisp',
+  'lib/zip/crc32.lisp',
+  'lib/zip/native.lisp',
+  'lib/zip/inflate.lisp',
+  'lib/zip/payload.lisp',
+  'lib/zip/safe.lisp',
+  'lib/zip/progress.lisp',
+  'lib/zip/zip.lisp',
   'lib/regex.lisp',
   'lib/documentation.lisp',
 ]);
@@ -75,12 +85,15 @@ export const COG_LIBRARY = Object.freeze([
  * prompt. Each ends with what it prints, which the examples paces hold it to.
  */
 export const COG_EXAMPLES = Object.freeze([
+  'docs/examples/zip-local.lisp',
+  'docs/examples/zip-download.lisp',
   'docs/examples/console-drawing.lisp',
   'docs/examples/finite-frames.lisp',
   'docs/examples/program-text.lisp',
   'docs/examples/keyboard-inspectors.lisp',
   'docs/examples/unicode-buffer.lisp',
   'docs/examples/input-mixed-devices.lisp',
+  'docs/examples/host-save-context.lisp',
   'docs/examples/input-secondary-click.lisp',
   'docs/examples/prompt-settings.lisp',
   'docs/examples/binary-octets.lisp',

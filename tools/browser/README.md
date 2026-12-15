@@ -1,6 +1,80 @@
 # Native browser fixtures (developer tools)
 
-These are not Lisp programs, shipped manual examples, or VM transport tests.
+## G5 isolated compiled Host Save (human-ready, physical acceptance OPEN)
+
+Unlike the input-only fixtures below, this needs isolation headers and the
+generated atlas. From the **isolated checkout**, run:
+
+```sh
+npm run atlas
+node tools/browser/serve-host-save.mjs
+```
+
+Open the exact URL it prints, of the form
+`http://127.0.0.1:<fresh-port>/tools/browser/g5-host-save.html`, in a new tab.
+Do **not** open or restore into your running personal console. The server is
+loopback-only with a random port, expires in20 minutes and stops on Ctrl+C.
+The owned fixture disposes after15 minutes or **Dispose fixture**/pagehide;
+closing it terminates its worker and input/display listeners. No server/tab
+is left running by this implementation session.
+
+Isolation is explicit: `createRoot` makes new memory home/tmp; only normal
+system/library sources, one finite example and a harmless home note are seeded.
+No home init/config, disk chooser, OPFS, IndexedDB, localStorage, real folder,
+native bridge, service worker or Restore action is used. Reload loses all
+test state. There is no public startup flag or persistence/security bypass.
+Both actual toolbar and Host+S callbacks use production `createSessionSave`,
+production semantic `createPromptCommand`, direct `TextDisplay.submitHostLine`
+and the actual compiled worker/Host. Downloads use only that VM-written image.
+The fixture list is read-only and cannot restore anything. Filename is deliberately
+`g5-test-session.wdimg`, unlike production's `session.wdimg`.
+
+Follow manual5's [walkthrough](../../docs/manual/05-images.md#isolated-host-save-check).
+**Install finite context** executes `host-save-context.lisp` using run-file;
+load alone is quiet. It installs harmless image-safe data and a colored prompt,
+not a Lisp system-shortcut interceptor. Cleanup restores prompt synchronously.
+Type42 first as `_` sentinel. Snapshot diagnostics are available from
+`window.g5HostSave.snapshot()` (state, host code, download **requests**, draft,
+copied history, colors/inverse, input selection and queued-record count).
+Snapshots do not query/evaluate live VM state or inject keys.
+
+| Physical row (repeat with default and allowed custom Host key) | Expected | Evidence this session |
+| --- | --- | --- |
+| Empty custom top-level prompt; actual toolbar then Host+S | Actual save command/history, `/home/session.wdimg`, list refresh, one harmless download each; `_`42 and colors unchanged | Shared production action + actual memory VM tested headlessly; physical/download UI OPEN |
+| Hold/repeat S; Host-up before S-up and reverse; new chord | One action/new S press; no stray press/release to application or stuck host | Fake-target routing tested; hardware/OS/chrome OPEN |
+| Select Insert/Menu or other allowed non-typing key | Choice visible; no persistence in fixture; old Right Ctrl becomes ordinary input | Headless configurable capture tested; physical learning OPEN |
+| Half-draft; executing/wait; application read; raw/TEXT; debugger; continuation | Busy/half-line refusal, no download, no changed draft/history/style/ownership/last result or forced abort | Headless semantic refusals tested; integrated physical rows OPEN |
+| Ordinary Left Ctrl+S and unmodified s in application/raw/TEXT | Generic application data when delivered; never session-image Save; no Host chord in queue | Headless generic owner tests; platform-reserved Ctrl+S may be intercepted, OPEN |
+| Reference evaluator | Images unsupported; no claim of reference image/replay capability | Headless gate tested; fixture is compiled ONLY |
+| Actual Tauri/WebKit and browser/PWA chrome | Record physical key delivery and download UI, not merely DOM events | NOT RUN; independent native identity/data isolation required |
+
+The application-read button automatically interrupts after10 seconds if still
+waiting; raw/TEXT loops make10 reads with1000ms timeout. Stop the fixture to
+end a debugger/continuation without touching any other window. To test ordinary
+application data, type non-sensitive `s`; in TEXT mode use actual native insertion,
+not duplicate key-character insertion. Save refusal diagnostics live in the
+fixture footer, so checking them cannot alter the VM's caret or style.
+
+Record date, OS, engine/version, keyboard/layout, Host code, exact physical
+down/repeat/up order, observed command/history/list, actual download filename/
+bytes/completion and refusal-state comparisons. Browser automation **press**
+sends page keys, not OpenCode or OS Host shortcuts; `dispatchEvent` is never
+physical evidence. Right Ctrl+S may invoke browser Save Page before DOM delivery;
+Menu/AltGr are layout/container dependent. Denied/reserved shortcuts must be
+recorded, not retried through another mechanism. Toolbar is the safe fallback.
+No attached browser tools were exposed in this session (tool search returned
+none), no browser skill was available, no browser/Tauri window was opened and
+no physical gate is signed off. Tauri must not be launched with the production
+identifier/data directory: single-instance handling could redirect into the
+user's app. No isolated native identity was established, so that row is pending.
+
+A test-image data/prompt round trip ran **headlessly in a separate fresh VM**
+in `paces-examples`; it never restored a real console or a personal image.
+The human fixture intentionally has no Restore button. Native round-trip
+acceptance, if desired, needs another separately created ephemeral VM.
+
+The input-only fixtures below are not Lisp programs, shipped manual examples,
+or VM transport tests.
 Serve the **repository root**, not `dist/`:
 
 ```sh

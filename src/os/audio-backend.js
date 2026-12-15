@@ -65,7 +65,8 @@ export class RecordingAudioBackend {
 }
 
 /**
- * One page owns the context and genuine activation. Each Host gets a separate
+ * One page owns the context and activation (automatic only in Tauri).
+ * Each Host gets a separate
  * mixer; closing a Host cannot close the page context or another Host's chain.
  */
 export class PageAudio {
@@ -75,19 +76,39 @@ export class PageAudio {
   fatal = false;
   enableGeneration = 0;
   hidden = false;
+  systemSleeping = false;
+  desktopStartup = false;
+  startupInFlight = false;
+  startupDeferred = false;
   /** @type {Set<() => void>} */
   listeners = new Set();
   /** @param {typeof AudioContext | undefined} Context injected native constructor */
   constructor(Context) { this.Context = Context; }
   state() {
     if (this.Context === undefined || this.fatal || this.context?.state === 'closed') return 'unavailable';
-    if (this.hidden) return 'suspended';
+    if (this.hidden || this.systemSleeping) return 'suspended';
     if (!this.enabled) return 'blocked';
     return !this.hidden && this.context?.state === 'running' ? 'ready' : 'suspended';
   }
   notify() { for (const fn of this.listeners) fn(); }
-  /** Called directly inside a trusted native button activation; no awaiting first. */
+  /**
+   * Called before VM boot in the native desktop shell only. Browsers stay
+   * blocked until explicit activation; a failed native attempt can be retried.
+   * @param {boolean} desktop trusted page's native.isTauri() result
+   * @returns {Promise<boolean>} whether desktop activation was attempted successfully
+   */
+  async enableOnStartup(desktop) {
+    if (!desktop) return false;
+    this.desktopStartup = true;
+    this.startupInFlight = true;
+    if (this.systemSleeping) this.startupDeferred = true;
+    try { await this.enable(); }
+    finally { this.startupInFlight = false; }
+    return true;
+  }
+  /** Native desktop startup or trusted button activation; no awaiting first. */
   enable() {
+    if (this.systemSleeping) return Promise.reject(new Error('System sleep in progress'));
     if (this.Context === undefined) return Promise.reject(new Error('AudioContext unavailable'));
     if (this.context === null) {
       try { this.context = new this.Context(); }
@@ -105,13 +126,41 @@ export class PageAudio {
       }, 2000);
       pending.then(() => {
         clearTimeout(deadline);
-        if (generation !== this.enableGeneration) { reject(new Error('AudioContext enable superseded')); return; }
+        if (generation !== this.enableGeneration || this.systemSleeping) { reject(new Error('AudioContext enable superseded')); return; }
+        if (this.context?.state !== 'running') {
+          this.notify(); reject(new Error('AudioContext did not start')); return;
+        }
         this.enabled = true; this.notify(); resolve(undefined);
       }, error => { clearTimeout(deadline); reject(error); });
     });
   }
   /** @param {boolean} hidden page policy */
-  setHidden(hidden) { this.hidden = hidden; this.notify(); }
+  setHidden(hidden) {
+    const changed = this.hidden !== hidden;
+    this.hidden = hidden; this.notify();
+    if (changed && !hidden) this.resumeAfterSleep();
+  }
+  /** Independent of visibility. Notifications synchronously cancel every owner.
+   * @param {boolean} sleeping native system sleep state */
+  setSystemSleeping(sleeping) {
+    if (this.systemSleeping === sleeping) return;
+    this.systemSleeping = sleeping;
+    if (sleeping) {
+      this.enableGeneration++;
+      if (this.startupInFlight) this.startupDeferred = true;
+    }
+    this.notify();
+    if (!sleeping) this.resumeAfterSleep();
+  }
+  resumeAfterSleep() {
+    if (!this.systemSleeping && !this.hidden && this.desktopStartup
+      && (this.enabled || this.startupDeferred)) {
+      // Only native startup policy can resume automatically. Never start/rebuild
+      // sources; owners require a fresh START even after successful resumption.
+      this.startupDeferred = false;
+      this.enable().catch(() => this.notify());
+    }
+  }
   /** @returns {AudioBackend} a fresh Host's bounded chain */
   backend() {
     /** @type {GainNode | null} */

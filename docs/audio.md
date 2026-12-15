@@ -21,8 +21,21 @@ Native Chromium now verifies genuine activation with no autoplay, one finite
 clip's completion, eight overlapping voices, owner stop and bounded accounting.
 Human listening of the direct native fixture on Linux Chromium152 passed finite
 tone, eight-voice overlap, Stop and tab hide/return without restarting old sound
-on 2026-12-15. Output route and numerical latency were not recorded; OS-level
-interruptions, end-to-end native Lisp playback and WebKit/Tauri remain open.
+on 2026-12-15. The user also successfully ran `audio-overlap.lisp` in Tauri
+and confirmed automatic startup activation, followed by successful
+`audio-voice-control.lisp` and `audio-voice-completion.lisp` runs.
+The user then passed the native five-second tone minimize/restore check,
+active-voice cleanup query and fresh overlap playback: cancellation and no
+restart on return are verified for that Tauri run.
+The output route was Ubuntu's built-in laptop speakers; no noticeable Stop delay
+was reported, not a numerical latency measurement. The initial system-sleep test
+failed: the old tone resumed on wake. After adding the logind cancellation bridge,
+the user retested and reported silence after wake, successful fresh overlap
+playback and no system-sleep warning. The user confirmed zero active voices after
+wake before fresh playback. H5 acceptance is complete for the tested
+Ubuntu/Tauri and Linux Chromium152 setup. Other platforms/engines remain untested;
+this is scoped human evidence,
+not universal WebKit/Tauri certification.
 
 ### Frozen H2 local encoding
 
@@ -533,7 +546,17 @@ control another voice. No implicit forced wait to preserve completion history.
 
 ## 7. Activation, readiness and background policy
 
-The page adds an explicit **Enable sound** toolbar affordance. Its genuine
+The Tauri desktop app automatically creates/resumes its page-owned context at
+startup, before user init/programs. The native Wry WebView's autoplay policy
+permits this; ordinary browsers/PWAs retain explicit activation. Startup plays
+no test tone, queues no effect and never restarts cancelled sources. The
+two-second activation deadline and actual running-state check apply equally
+to startup and manual activation. Tauri shows no sound button/status in normal
+operation; refusal reveals retry controls, and successful retry removes them.
+Browsers always retain the explicit activation controls.
+This uses no new flags, browser-security changes, Lisp API or audio protocol.
+
+The page retains an explicit **Enable sound** toolbar affordance. Its genuine
 native click or keyboard activation invokes AudioContext creation and/or
 `resume()` **inside that event handler, before awaiting anything**. The button
 must not generate an audible test tone automatically. Update accessible status
@@ -547,15 +570,15 @@ redispatch a program key as an unlock shortcut.
 | State | Meaning |
 | --- | --- |
 | unavailable | No injected audible backend/API, context permanently closed/fatal or unsupported backend configuration. Recording backend is a separately identified test adapter, not proof of speakers. |
-| blocked | Available but never successfully enabled; no running context. Genuine Enable sound action required. |
+| blocked | Available but never successfully enabled; no running context. Browser activation or a refused Tauri startup needs the Enable sound action. |
 | suspended | Previously enabled but not currently allowed/running, or page hidden by policy. No acceptance of new effects. |
 | ready | Enabled, document eligible/visible, backend reports running. A readiness snapshot only, not capacity or audible-output proof. |
 
 Activation rejection/timeout is reported in UI and state; no queued clips await
 it and no raw input is consumed. A later genuine Enable sound action may retry.
 No Lisp `audio-unlock!` is offered. Browser/Tauri WebViews use the same Web Audio
-contract initially; Tauri availability does not waive WebView activation or
-OS mute/output-device restrictions. A native audio backend is future work,
+backend, with Tauri-only startup activation. Native policy refusal and
+OS mute/output-device restrictions still apply. A native audio backend is future work,
 not implicit Linux ALSA forwarding.
 
 Choose explicit conservative background cancellation:
@@ -582,6 +605,58 @@ Ready/start acceptance cannot guarantee sound reaches speakers: user mute,
 volume, disconnected output, WebView policy or subsequent suspension can
 prevent it. Never report a queued-but-unaccepted effect as played. Distinguish
 acceptance, context-running status and audible testing in diagnostics.
+
+### Linux desktop system suspend
+
+Linux Tauri now listens on the **system bus** to logind
+`org.freedesktop.login1.Manager.PrepareForSleep`. It holds its own `sleep`
+**delay** inhibitor FD during normal running; it never requests suspend,
+takes a block inhibitor or changes security/autoplay settings.
+`wdos://audio-sleep` goes only to the main console webview with a monotonic
+safe-integer generation, independent sleeping boolean and bridge status.
+
+The page subscribes before activation/VM boot, then snapshots native state.
+Older snapshots/events cannot overwrite newer generations. Initialization and
+system sleep gate playback independently of `document.hidden`. On sleep it
+synchronously notifies every backend owner, issuing stop/disconnect before the
+console-only `audio_sleep_ack` of that exact generation. Native releases only
+its own FD on the first valid ACK or after **750ms maximum**, also capped to
+**half logind's advertised InhibitDelayMaxUSec**. Missing/unresponsive pages,
+duplicate signals and stale/mismatched/duplicate ACKs cannot indefinitely delay
+sleep or close a later rearmed FD. Logind's own maximum also bounds OS delay.
+
+Wake clears only system-sleep state and rearms the inhibitor; native startup
+policy may resume the existing context, never reconstruct/replay sources,
+voices or clips or play a test tone. Hidden pages remain suspended; new START
+is required. Later Hosts see sleep too; closing one Host leaves others intact.
+Main-window destruction closes the FD and stops the listener.
+
+Bus/logind/property/inhibitor refusal or loss reports `unavailable`;
+each native setup operation has a two-second deadline, and page snapshot waits
+at most three seconds natively. JS bounds each listener/snapshot handshake phase
+to four seconds and removes a late listener after timeout. Zero permitted delay refuses coverage. ACK expiration
+reports `ack-timeout`. Toolbar/console diagnostics do not masquerade as full
+cancellation capability. Bus loss during a known sleep keeps playback
+conservatively suspended until valid wake or a fresh session. Other native OSs
+report `unsupported`; browser/PWA activation and observable background policy
+are unchanged. No gap polling or blur heuristic is used.
+
+ACK establishes **cancellation issuance and bounded sequencing**, not physical
+output silence before the OS freezes Web Audio. The previous Ubuntu failure
+(old tone resumed on wake) remains a failed historical result. The subsequent
+human Ubuntu/built-in-speaker retest passed silent wake, zero active voices,
+fresh overlap and no bridge warning. H5 is complete for the stated tested scope.
+Use this checklist when qualifying another native setup:
+
+1. Start the same five-second tone and suspend while audible.
+2. Wake: old sound must stay silent and active voices must be zero. If using a
+   retained tracked token, it must be cancelled (or stale after owner close),
+   never playing; headless tests cover this token boundary separately.
+3. Fresh overlap playback must work without replaying the old tone.
+4. Repeat hidden/minimized: wake must not override visibility; returning visible
+   permits only new deliberate playback.
+5. Record bridge warnings/timeouts separately. Synthetic signals, context-running
+   snapshots and no noticeable Stop delay are not OS/latency proof.
 
 ## 8. Audio clock, pending replay and lifecycle
 

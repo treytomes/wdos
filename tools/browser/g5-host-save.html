@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>G5 isolated Host Save acceptance</title>
+<style>
+body { margin:0; background:#182030; color:white; font:14px monospace }
+#screen { position:absolute; top:0; left:0 }
+#controls { position:fixed; bottom:0; background:#182030; padding:8px; width:100%; box-sizing:border-box }
+button { margin:2px } #status { white-space:pre-wrap }
+</style>
+<canvas id="screen" role="img" aria-label="Isolated compiled console"></canvas>
+<div id="controls">
+  <strong>Memory home ONLY. No real home, init/config, persistence or Restore.</strong><br>
+  <button id="save">Save test image</button><button id="host">host key: Right Ctrl</button>
+  <button id="context">Install finite context</button>
+  <button id="wait">Executing frame wait (120 frames)</button>
+  <button id="line">Application read (10s)</button>
+  <button id="raw">Raw keys (10s)</button><button id="text">TEXT keys (10s)</button>
+  <button id="debugger">Debugger</button><button id="continuation">Continuation</button>
+  <button id="stop">Dispose fixture</button>
+  <div id="images">Images: none</div><div id="status">Starting…</div>
+</div>
+<script type="module" src="g5-host-save.js"></script>
+</html>

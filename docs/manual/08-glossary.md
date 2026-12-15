@@ -33,6 +33,7 @@ Five libraries ship in `/lib` but are loaded on request, so their names are not 
 - `(require 'test)` — a small test framework: `define-test`, `check`, `check-true`, `check-false`, `check-error`, `run-tests`.
 - `(require 'net)` — requests over `/dev/net`: `net-request`, `net-timeout`, `net-response?`, `net-response-status`, `net-response-headers`, `net-response-body` and `net-header`.
 - `(require 'regex)` — regular expressions: `regexp`, `regexp-match`, `regexp-search`, `regexp-search-all`, `regexp-fold`, `regexp-replace`, `regexp-replace-all`, `regexp-split`, `regexp-quote` and `regexp->string`, with a match's own `rx-match-string`, `rx-match-start`, `rx-match-end` and `rx-match-count`.
+- `(require 'zip)` — safe binary ZIP extraction with `(unzip source [destination])`, fresh destinations, scoped limits and progress; no download or extraction on require. See [Chapter 3](03-files-and-directories.md#extracting-zip-archives).
 
 The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which also defines `pwd`) are not built in either: `/etc/init.lisp` loads them at boot. [Chapter 3](03-files-and-directories.md) describes them.
 
@@ -661,7 +662,7 @@ Accepts one finite voice through the same bounded upload/cache path as audio-pla
 
 **`audio-state`** · *procedure*  
 `(audio-state)`  
-Returns unavailable, blocked, suspended or ready without creating/resuming a context. Genuine Enable sound activation is required; readiness is not capacity or audibility.
+Returns unavailable, blocked, suspended or ready without creating/resuming a context. Tauri attempts activation at startup; browser/PWA and refused native startup need Enable sound. Readiness is not capacity or audibility.
 
 **`audio-stop!`** · *procedure*  
 `(audio-stop! voice)`  

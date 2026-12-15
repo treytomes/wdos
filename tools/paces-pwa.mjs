@@ -194,12 +194,40 @@ await check('G5 page Host+S and toolbar share protected Save without prompt pars
   assert.match(script,/s: \(\) => void saveImage\(\)/u);
   assert.match(script,/saveButton\?\.addEventListener\('click', \(\) => void saveImage\(\)\)/u);
   assert.match(script,/text\.submitHostLine\(line\)/u);
-  assert.match(script,/if \(!compiled\) throw new Error\('session images require the compiled prompt'\)/u);
+  assert.match(script,/const saveImage = createSessionSave\(\{/u);
+  assert.match(script,/supported: \(\) => compiled, command: typeLine/u);
+  const save=await read('src/os/session-save.js');
+  assert.match(save,/if \(!options\.supported\(\)\) throw new Error\('session images require the compiled prompt'\)/u);
+  assert.match(save,/if \(!\(await options\.command\('\(save "\/home\/session\.wdimg"\)'\)\)\) return/u);
+  assert.match(save,/options\.download\(await options\.read\(\)\)/u);
+  assert.match(save,/saving = false/u);
   assert.match(script,/onReplState/u);
   assert.match(helper,/options\.state\(\) !== 'prompt'/u);
   assert.match(helper,/failureVersion/u);
   assert.doesNotMatch(script,/window\.dispatchEvent\(new KeyboardEvent|prompt\.trimEnd\(\) === '>'/u);
   assert.match(await read('public/sw.js'),/\.\/src\/os\/prompt-command\.js/u);
+  assert.match(await read('public/sw.js'),/\.\/src\/os\/session-save\.js/u);
+});
+
+await check('page / Save action initializes before the later menu callback without crashing startup',async()=>{
+  const script=await read('public/app.js');
+  const start=script.indexOf('  const saveImage = createSessionSave({');
+  const end=script.indexOf('  saveButton?.addEventListener',start);
+  assert.ok(start>=0&&end>start,'production Save construction exists');
+  const {createSessionSave}=await import('../src/os/session-save.js');
+  const exercise=new Function('createSessionSave',`return async () => {
+    let closes=0, failures=0;
+    const compiled=true, typeLine=async()=>false;
+    const readTreeFile=async()=>{throw new Error('unexpected image read');};
+    const download=()=>{throw new Error('unexpected download');};
+    const listImages=async()=>{throw new Error('unexpected image list');};
+    const sayFailure=async()=>{failures++;};
+    ${script.slice(start,end)}
+    const closeMenus=()=>{closes++;};
+    await saveImage();
+    return {closes,failures};
+  };`)(createSessionSave);
+  assert.deepEqual(await exercise(),{closes:1,failures:0});
 });
 
 await check('page / persistent user settings load after home is mounted and before either REPL boots', async () => {
@@ -213,6 +241,56 @@ await check('page / persistent user settings load after home is mounted and befo
   assert.match(script, /\/etc\/environment\.lisp/u);
   assert.doesNotMatch(script, /text\.tabWidth = userConfig/u);
   assert.match(script, /userConfig\.warnings\.map/u);
+});
+
+await check('page / automatic sound is Tauri-only, before boot, with explicit fallback',async()=>{
+  const script=await read('public/app.js');
+  assert.match(script,/if \(native\.isTauri\(\)\) \{[\s\S]*?await pageAudio\.enableOnStartup\(true\)/u);
+  assert.ok(script.indexOf('await pageAudio.enableOnStartup(true)')<script.indexOf('const wdos = createConsole'));
+  assert.match(script,/auto-enable refused; use Enable sound/u);
+  assert.match(script,/if \(!event\.isTrusted\) return;[\s\S]*?pageAudio\.enable\(\)/u);
+  assert.doesNotMatch(script,/new AudioContext|\.createBufferSource\(/u);
+});
+
+await check('page / Linux sleep listener precedes startup; restricted commands and offline inventory',async()=>{
+  const script=await read('public/app.js');
+  assert.ok(script.indexOf('await connectAudioSleep(pageAudio')<script.indexOf('await pageAudio.enableOnStartup(true)'));
+  assert.match(script,/if \(native\.isTauri\(\)\) \{\s*const closeAudioSleep = await connectAudioSleep/u);
+  assert.match(script,/beforeunload.*closeAudioSleep/u);
+  assert.match(script,/System-sleep audio:.*not certified/u);
+  const capability=JSON.parse(await read('src-tauri/capabilities/default.json'));
+  assert.deepEqual(capability.windows,['main']);
+  for(const name of ['allow-audio-sleep-snapshot','allow-audio-sleep-ack']) assert.ok(capability.permissions.includes(name));
+  const build=await read('src-tauri/build.rs');
+  for(const name of ['audio_sleep_snapshot','audio_sleep_ack']) assert.ok(build.includes(`"${name}"`));
+  assert.ok((await read('public/sw.js')).includes("'./src/os/audio-sleep.js'"));
+});
+await check('page / Tauri hides sound controls except refusal; browser retains controls',async()=>{
+  const script=await read('public/app.js');
+  const block=script.slice(script.indexOf('  let soundStatus = null;'),script.indexOf("  document.addEventListener('visibilitychange', () => pageAudio"));
+  assert.ok(block.includes('const showSoundControls'), 'sound controls block exists');
+  for (const desktop of [false,true]) {
+    let state='blocked';
+    /** @type {any[]} */
+    const children=[];
+    const toolbar={append(/** @type {any[]} */ ...nodes){children.push(...nodes);}};
+    const document={createElement(){
+      const element={textContent:'',setAttribute(){},addEventListener(){},remove(){
+        const index=children.indexOf(element);if(index>=0) children.splice(index,1);
+      }};
+      return element;
+    }};
+    const pageAudio={state:()=>state,listeners:new Set()};
+    const controls=new Function('document','toolbar','native','pageAudio',
+      `${block}\nreturn {showSoundControls};`)(document,toolbar,{isTauri:()=>desktop},pageAudio);
+    assert.equal(children.length,desktop?0:2,'native startup has no controls');
+    if(desktop) controls.showSoundControls(); // native refusal fallback
+    assert.equal(children.length,2);
+    controls.showSoundControls();assert.equal(children.length,2,'fallback is idempotent');
+    state='ready';
+    for(const listener of pageAudio.listeners) listener();
+    assert.equal(children.length,desktop?0:2,'successful native retry removes both controls');
+  }
 });
 
 await check('page / home initialization queues only changed mounted providers after boot restoration', async () => {

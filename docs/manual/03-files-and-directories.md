@@ -346,6 +346,140 @@ error: change-directory: file not found: /nowhere
 restarts: [0] abort
 ```
 
+## Streaming SHA-256
+
+Hosts provide an ephemeral `/dev/hash/sha256` device for bounded incremental
+binary hashing. It does not install a Lisp digest library or retain input.
+Clients keep a binary `clone` input port open, write exact bytes to the returned
+session's `data` file, then read its 64-character lowercase hexadecimal `digest`.
+Opening `digest` seals the session; further writes fail. Close all session ports
+on return and errors, and do not retain live ports in session images.
+The complete host protocol and limits are described in the project's
+`docs/hash.md`; a portable client may fall back only when the device is absent.
+
+## Extracting ZIP archives
+
+Load the optional standard library once:
+
+```lisp
+(require 'zip)
+(unzip "/home/archive.zip" "/home/archive-files")
+```
+
+`unzip` returns the absolute destination after every member's stream, size and CRC
+checks pass and all ports close. The destination must be fresh, with an existing
+parent under `/home`, `/tmp` or mounted `/mnt/host`; no overwrite or merging.
+Omitting it uses the source basename without its final `.zip` suffix, in the
+current directory. Relative paths also use the current directory.
+
+Support is deliberately limited to ordinary single-volume ZIP, stored/raw
+DEFLATE entries and printable ASCII entry names. Encryption, ZIP64, archive
+links/special files, unsafe paths and aliases are refused. `require` downloads
+nothing and extracts nothing. Obtain archives separately with `wget`.
+
+Failures after reservation retain partial output with
+`.wdos-unzip-incomplete`; directory existence or marker absence is not proof of
+success. No competing writers, automatic cleanup, execution of extracted files,
+transactional commit or power-loss guarantee is implied.
+
+Limits are scoped parameters: `unzip-archive-limit` defaults to 64MiB,
+`unzip-file-limit` to 64MiB, `unzip-total-limit` to 256MiB and `unzip-entry-limit`
+to 4096. Name/path/depth/node/inventory/plan parameters bound metadata too.
+`(parameterize ((unzip-progress #f)) (unzip source destination))` is quiet.
+
+### Try it offline
+
+```lisp
+(run-file "/usr/examples/zip-local.lisp")
+```
+
+This finite example creates a tiny stored ZIP under the fresh directory
+`/tmp/zip-local-example`, extracts `hello.txt`, and prints:
+
+```text
+Extracted: /tmp/zip-local-example/unpacked
+Hello ZIP!
+```
+
+It needs no network or dataset downloads. Running it again refuses the existing
+root without changing its files. To choose another fresh root, load the example
+without executing its guard, then call its procedure:
+
+```lisp
+(load "/usr/examples/zip-local.lisp")
+(zip-local-demo "/home/my-zip-example")
+```
+
+`/tmp` is ephemeral; `/home` persists only when its mounted backend does.
+No files are created merely by loading either ZIP example.
+
+### Download, then extract
+
+The separate download example defines `download-and-unzip`. Loading it is quiet;
+only an explicit procedure call or `run-file` starts network activity:
+
+```lisp
+(load "/usr/examples/zip-download.lisp")
+(download-and-unzip "https://trusted.example/data.zip"
+                   "/home/data.zip" "/home/data-files")
+```
+
+Replace the placeholder URL with a trusted source and choose fresh paths.
+This requires desktop `/dev/net`. Explicitly running the example itself
+downloads the WordNet ZIP to `/home/wordnet-download.zip` and extracts it into
+`/home/wordnet-download`; it does not convert or activate a dataset.
+CRC verifies corruption, **not publisher authenticity**. Neither example loads,
+executes or deserializes any extracted file.
+
+### Defaults, limits and errors
+
+An omitted destination uses the source basename in the current directory:
+`MODEL.ZIP` becomes `MODEL`, `bundle` becomes `bundle-extracted`, and `.zip`
+alone becomes `archive-extracted`. Only the final `.zip` suffix is removed.
+Explicit relative source/destination paths use the current directory, never the
+directory of the currently loaded script. Leading `~`/`~/` expands to `/home`;
+embedded tildes and `~name` are literal.
+
+| Parameter | Default |
+| --- | --- |
+| `unzip-archive-limit` | 64MiB compressed archive |
+| `unzip-file-limit` | 64MiB per expanded entry |
+| `unzip-total-limit` | 256MiB total expanded bytes |
+| `unzip-entry-limit` | 4096 entries |
+| `unzip-inventory-limit` | 8MiB central directory |
+| `unzip-name-limit` | 1024 entry-name bytes; individual components are at most 255 |
+| `unzip-path-limit` | 255 bytes for complete output paths |
+| `unzip-depth-limit` | 32 components |
+| `unzip-node-limit` | 16384 planned files/directories |
+| `unzip-plan-limit` | 8MiB logical tree-plan bytes |
+| `unzip-progress` | `#t`; `#f` disables progress |
+
+Limits must be positive exact integers. Check an error before treating a
+destination as usable:
+
+```lisp
+(guard (e ((error-object? e)
+           (display (error-object-message e)) (newline)))
+  (unzip "/home/archive.zip" "/home/fresh-output"))
+```
+
+Argument, inventory and tree-policy errors create no destination. Later I/O,
+stream, size or CRC failures may leave partial output and the incomplete marker;
+start a new attempt with a new destination rather than merging or deleting
+unknown contents. Compiled debugger `continue` may resume a suspended read;
+`abort` closes ports and retains incomplete output. These are not power-loss,
+filesystem-snapshot or hostile-concurrency guarantees.
+
+## Raw DEFLATE payloads
+
+`/dev/inflate` is a bounded host payload decoder for ZIP clients, not an archive
+extractor. It checks the raw DEFLATE stream, exact compressed/expanded lengths
+and CRC-32. Sessions use binary `clone`, `config`, `data` and `output` ports;
+clients must drain output between input batches and require status `done`.
+An output read returning EOF between batches is **not** final completion.
+Close ports on return and unwind. The project's `docs/inflate.md` describes
+the binary protocol, limits and portable-fallback rules.
+
 ## Entries in `/dev/db`
 
 `/dev/db` holds small values that should survive a reload without being files

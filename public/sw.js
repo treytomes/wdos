@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '77da68d32982';
+const VERSION = 'd41683011138';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -54,11 +54,24 @@ const PRECACHE = [
   './lib/cl.lisp',
   './lib/color.lisp',
   './lib/binary.lisp',
+  './lib/zip.lisp',
+  './lib/zip/reader.lisp',
+  './lib/zip/inventory.lisp',
+  './lib/zip/crc32.lisp',
+  './lib/zip/native.lisp',
+  './lib/zip/inflate.lisp',
+  './lib/zip/payload.lisp',
+  './lib/zip/safe.lisp',
+  './lib/zip/progress.lisp',
+  './lib/zip/zip.lisp',
+  './docs/examples/zip-local.lisp',
+  './docs/examples/zip-download.lisp',
   './lib/audio.lisp',
   './lib/audio-synth.lisp',
   './src/fs/audio-protocol.js',
   './src/fs/providers/audio.js',
   './src/os/audio-backend.js',
+  './src/os/audio-sleep.js',
   './docs/examples/audio-tone.lisp',
   './docs/examples/audio-overlap.lisp',
   './docs/examples/audio-status.lisp',
@@ -130,6 +143,11 @@ const PRECACHE = [
   './src/display/text.js',
   './src/display/tile.js',
   './src/fs/path.js',
+  './src/fs/sha256.js',
+  './src/fs/byte-storage.js',
+  './src/fs/inflate.js',
+  './src/fs/providers/inflate.js',
+  './src/fs/providers/hash.js',
   './src/fs/control.js',
   './src/fs/console-batch.js',
   './src/input/console.js',
@@ -145,6 +163,7 @@ const PRECACHE = [
   './docs/examples/keyboard-inspectors.lisp',
   './docs/examples/unicode-buffer.lisp',
   './docs/examples/input-mixed-devices.lisp',
+  './docs/examples/host-save-context.lisp',
   './docs/examples/input-secondary-click.lisp',
   './docs/examples/prompt-settings.lisp',
   './docs/examples/binary-octets.lisp',
@@ -168,6 +187,7 @@ const PRECACHE = [
   './src/os/home.js',
   './src/os/host-key.js',
   './src/os/prompt-command.js',
+  './src/os/session-save.js',
   './src/os/host.js',
   './src/os/index.js',
   './src/os/kernel.js',

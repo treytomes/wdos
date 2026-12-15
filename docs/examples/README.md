@@ -34,6 +34,29 @@ printf 'hello\n' | node bin/wdos.mjs docs/examples/cli-stdin.lisp > actual.stdou
 cmp actual.stdout tools/fixtures/cli/stdin.stdout
 ```
 
+## ZIP examples
+
+The optional `(require 'zip)` library is owned by wdos and shipped offline.
+
+```lisp
+(run-file "/usr/examples/zip-local.lisp")
+```
+
+[zip-local.lisp](zip-local.lisp) creates a tiny ZIP and extracts `hello.txt` under
+a fresh `/tmp/zip-local-example`, then prints its text. It is finite, offline,
+and refuses repeated runs rather than overwriting existing output. Loading it
+only defines `zip-local-demo`, which accepts a different fresh root.
+
+[zip-download.lisp](zip-download.lisp) defines `download-and-unzip`; loading is
+quiet and performs no network or file operations. Calling it with trusted URL
+and fresh paths starts a binary download then extraction. Explicit `run-file`
+downloads WordNet to `/home/wordnet-download.zip` and extracts to
+`/home/wordnet-download`; it requires desktop `/dev/net` and does not activate
+a dataset. CRC detects corruption, not publisher authenticity.
+
+See [manual chapter 3](../manual/03-files-and-directories.md#extracting-zip-archives)
+for paths, limits, incomplete output and safe retry behavior.
+
 ## Console, input and entry programs
 
 ```lisp
@@ -55,6 +78,7 @@ page/frame loop; continuous animation belongs in the compiled worker.
 | [input-secondary-click.lisp](input-secondary-click.lisp) | Secondary mouse down/up and console-cell drawing; recovery and held buttons | [Chapter 12: mouse](../manual/12-console-input-and-layers.md#mouse-and-wheel-input); Escape/20 events/500ms inactivity |
 | [unicode-buffer.lisp](unicode-buffer.lisp) | Selected `hello[1,4)` replaced by `X` → `hXo`; chunk/revision/epoch checks; contextless Unicode commit assembly; preedit is not insertion | [Chapter 12: text](../manual/12-console-input-and-layers.md#text-ime-and-native-editing); interactive, Escape/40 events/1s inactivity |
 | [input-mixed-devices.lisp](input-mixed-devices.lisp) | One reader for shortcuts/repeats, mouse-to-cell drawing, native wheel units, contextless Unicode commits, preedit/edit reports, resize and recovery | [Chapter 12: mixed devices](../manual/12-console-input-and-layers.md#mixed-device-loop); interactive, Escape/24 events/500ms inactivity |
+| [host-save-context.lisp](host-save-context.lisp) | Harmless image data and a custom prompt; quiet load, finite guarded setup, explicit synchronous prompt cleanup | [Chapter 5: isolated Host Save](../manual/05-images.md#isolated-host-save-check); compiled memory-home test only, no key interception or file writes |
 | [prompt-settings.lisp](prompt-settings.lisp) | Data-only prompt, tab 4 and solid backdrop; original settings restored synchronously without file writes | [Chapter 12: startup](../manual/12-console-input-and-layers.md#startup-and-prompts); finite, solid layer 7 |
 | [binary-octets.lisp](binary-octets.lisp) | Octets 0/128/255 without UTF-8 conversion; scoped ports and `/tmp` cleanup | [Chapter 13: binary I/O](../manual/13-network-resources.md#byte-oriented-file-and-network-ports); finite, no network |
 

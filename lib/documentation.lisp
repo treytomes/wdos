@@ -62,7 +62,7 @@
 (audio-clip-channels "Audio" procedure "(audio-clip-channels clip)" "Returns the channel count, currently 1 (mono).")
 (audio-clip-sample-count "Audio" procedure "(audio-clip-sample-count clip)" "Returns the exact mono sample count.")
 (audio-clip-duration "Audio" procedure "(audio-clip-duration clip)" "Returns exact sample-count/sample-rate seconds.")
-(audio-state "Audio" procedure "(audio-state)" "Returns unavailable, blocked, suspended or ready without creating/resuming a context. Genuine Enable sound activation is required; readiness is not capacity or audibility.")
+(audio-state "Audio" procedure "(audio-state)" "Returns unavailable, blocked, suspended or ready without creating/resuming a context. Tauri attempts activation at startup; browser/PWA and refused native startup need Enable sound. Readiness is not capacity or audibility.")
 (audio-ready? "Audio" procedure "(audio-ready?)" "#t exactly when the state snapshot is ready; never unlocks sound or promises speakers.")
 (audio-capabilities "Audio" procedure "(audio-capabilities)" "Returns a fresh state/format/channels/rate/duration/sample/PCM/voice/handle/media/write/in-flight/context-rate/active-voices alist. Queries never activate. An unwired host reports unavailable, zero limits, empty channels and false format/context rate.")
 (audio-play! "Audio" procedure "(audio-play! clip [gain])" "Flushes earlier drawing errors, uploads bounded binary PCM and immediately accepts one finite voice. Finite real gain 0..1 defaults to 1. Returns unspecified, preserving _. Refusal raises audio reason; no unlock/completion wait, stealing or queued effects. Eight voices per Host; reference replay reserves the complete operation first.")

@@ -72,7 +72,7 @@ export async function runScript(file, args, {
       seed: [...SEED_FILES, ...COG_LIBRARY.map((name) => /** @type {const} */ (['/' + name, readFileSync(resolve(root, name), 'utf8')]))],
     });
     vfs.remount('/tmp', new TemporaryMemory());
-    vfs.remount('/dev', new ConsoleProvider({ names: [...DEVICES, 'stdin', 'stdout', 'stderr'] }));
+    vfs.remount('/dev', new ConsoleProvider({ names: [...DEVICES, 'hash', 'inflate', 'stdin', 'stdout', 'stderr'] }));
     ['/dev/stdin', '/dev/stdout', '/dev/stderr'].forEach((name, i) => vfs.mount(name, /** @type {StreamProvider} */ (providers[i])));
     // No text display, native keys or synthetic geometry. Explicit console output
     // and controls are unsupported, not interpreted as standard output.

@@ -35,6 +35,8 @@ import { NetProvider } from './providers/net.js';
 import { Vfs } from './vfs.js';
 import { AudioProvider } from './providers/audio.js';
 import { unavailableAudioBackend } from '../os/audio-backend.js';
+import { HashProvider } from './providers/hash.js';
+import { InflateProvider } from './providers/inflate.js';
 
 /**
  * @param {object} [options] what the tree is made of
@@ -47,6 +49,8 @@ import { unavailableAudioBackend } from '../os/audio-backend.js';
  * @param {import('./providers/net.js').Request | { stream: import('./providers/net.js').Stream } | null} [options.net=null] the desktop host's `http_request`, or its `http_stream` as `{ stream }`, when the machine may read a URL
  * @param {import('./providers/db.js').Store | null} [options.db=null] the platform's storage, when the machine may keep records
  * @param {() => import('../os/audio-backend.js').AudioBackend} [options.audio] fresh per-Host backend
+ * @param {boolean} [options.hash=true] ephemeral host SHA-256 device; false for portability tests
+ * @param {boolean} [options.inflate=true] bounded raw DEFLATE/CRC device
  * @returns {Vfs} a fresh table with `/`, `/home`, `/tmp` and `/dev` mounted
  */
 export function createRoot({
@@ -58,10 +62,14 @@ export function createRoot({
   net = null,
   db = null,
   audio = () => unavailableAudioBackend,
+  hash = true,
+  inflate = true,
 } = {}) {
   /** @type {string[]} */
   const devices = [...DEVICES];
   devices.push('snd');
+  if (hash) devices.push('hash');
+  if (inflate) devices.push('inflate');
   if (net !== null) devices.push('net');
   if (db !== null) devices.push('db');
 
@@ -80,6 +88,8 @@ export function createRoot({
     .mount('/tmp', new MemoryProvider({ now }))
     .mount('/dev', new ConsoleProvider({ sink, names: devices }));
   vfs.mount('/dev/snd', new AudioProvider(audio, unavailableAudioBackend));
+  if (hash) vfs.mount('/dev/hash', new HashProvider());
+  if (inflate) vfs.mount('/dev/inflate', new InflateProvider());
 
   if (seed === true) seedRoot(vfs);
   else if (seed !== false) seedRoot(vfs, seed);

@@ -661,6 +661,12 @@ pointer/wheel/text APIs remain later work.
       gesture and isolated test-home image/download behavior in supported
       browsers/Tauri. Headless routing and memory-VM save checks pass; they do
       not certify OS/browser shortcut delivery or future editor-document Save.
+      Safe tooling is ready: `node tools/browser/serve-host-save.mjs` prints an
+      isolated random-port compiled memory-home fixture URL; production Save is
+      shared, finite context and manual5 walkthrough are shipped. Headless
+      custom-prompt image round trip passes in a separate VM. No attached browser
+      tool/human physical run or isolated Tauri identity was available here;
+      checkbox stays open. Download requests are not completed-download evidence.
 - [ ] **Native geometry and scaling.** Verify actual resize, browser zoom,
       DPR changes, fractional canvas origins, partial cells and zero-sized
       surfaces. Compare drawable CSS positions with current complete text-cell
@@ -775,11 +781,10 @@ and a pure, seedable **bfxr-style synthesis library**. Linux's `/dev/snd/` holds
 ALSA device nodes; wdos may use `/dev/snd/default`, but does not emulate ALSA.
 H1's contract is accepted in [docs/audio.md](docs/audio.md): signed16 mono
 clips, bounded finite uploads/voices, genuine activation and replay-safe
-acceptance. Procedure names are specified for future implementation, not
-available APIs.
-H2 finite playback and the minimal clip/readiness/play/stop-all API are
-implemented. Tracked public voices, bfxr-style synthesis, continuous streaming
-and broader formats remain later work.
+acceptance. H2 finite playback, H3 clip/readiness/play/stop and tracked voices,
+and H4 pure seeded synthesis are implemented. Remaining native acceptance,
+extended waveforms and the separately designed streaming/broader-format slices
+remain open.
 
 ### H1. Settle the sound boundary
 
@@ -877,14 +882,33 @@ and broader formats remain later work.
       clipping and invalid parameters independently of audible output.
 - [x] Test worker message bounds, pending replay without duplicate playback,
       interruptions, halt/reboot and image data/resource boundaries.
-- [ ] Real-browser/Tauri checks cover user activation, suspension/resume,
+- [x] Real-browser/Tauri checks cover user activation, suspension/resume,
       overlap, latency and audible output; synthetic events/headless recorders
       cannot prove these. Document browser/OS limitations honestly.
       Chromium activation, finite lifecycle, overlap and stop are verified.
       Human listening on Linux Chromium152 also passed the one/eight-voice,
       three-second Stop and tab hide/return tests on 2026-12-15; returning did
-      not restart old sound. OS interruptions, measured latency and other
-      engines/Tauri remain incomplete; this is not full native certification.
+      not restart old sound. The user also successfully ran audio-overlap.lisp
+      in Tauri. Tauri-only automatic startup activation is implemented with
+      bounded refusal/manual fallback; the user confirmed it works on launch.
+      The user also passed audio-voice-control.lisp and
+      audio-voice-completion.lisp in the native wdos window, then the five-second
+      tone minimize/restore test, active-voice cleanup query and fresh overlap
+      playback. Minimize cancellation and no restart on return are user-verified.
+      Ubuntu/built-in-speaker Stop latency was reported as not noticeable,
+      not numerically measured. The initial system-sleep test failed (old sound
+      resumed on wake), but the subsequent fixed-build human retest passed:
+      the old tone stayed silent after sleep/wake, fresh overlap playback worked,
+      and no system-sleep warning appeared. The user also confirmed active-voices0
+      after wake before fresh playback. Acceptance scope is Ubuntu/Tauri and
+      Linux Chromium152; broader engines/platforms and numerical latency are
+      unverified, not implicitly certified.
+      Linux Tauri now has logind PrepareForSleep, a delay inhibitor
+      (<=750ms/half logind maximum), generation-specific page ACK/deadline and
+      independent visibility with silent wake/rearm. Mock sequencing is not
+       physical proof. Human silent-wake and fresh-playback evidence now covers
+       the tested Ubuntu/Tauri run; headless tests cover cancelled/stale tokens
+       and independent visibility. H5 is complete for the stated tested scope.
 - [x] Add finite examples: play a tone, layer two effects, stop a voice and
       generate a seeded preset. Document every shipped audio/synthesis procedure
       in the user manual and authority/glossary, with offline build integration.
@@ -903,6 +927,36 @@ and broader formats remain later work.
 - [ ] Decide separately on encoded audio loading/export, music synthesis and
       preset-file compatibility. Microphone capture is not implied by playback;
       it needs its own permission and privacy design.
+
+### H7. Extended synthesis for the Bfxr-style workbench
+
+The `~/projects/lisp-wdos/games/bfxr/` consumer currently enables square, saw, sine and
+triangle. Breaker, Tan, Whistle, White, Voice, Bitnoise, Rasp and FMSyn are
+visible but disabled. These are pure clip-generation extensions, not reasons
+to require H6 streaming/stereo or a new sound-device protocol.
+
+- [ ] Settle versioned waveform definitions and bounded numerical behavior.
+      Start with White (the existing seeded noise source), then evaluate
+      Breaker/Tan/Whistle before the richer Voice/Bitnoise/Rasp/FMSyn slice.
+      Specify phase, harmonics/modulation, discontinuities, held-noise updates
+      and behavior near tangent singularities; names alone are not compatibility.
+- [ ] Add the agreed oscillator kernels and any required explicit parameters,
+      with units/ranges, cost bounds and complete validation before allocation.
+      Preserve the existing version1 four-wave output, seed consumption,
+      envelope/filter order and quantization, or version incompatible changes.
+      Define how waveform-generated noise interacts with the separate noise mix.
+- [ ] Extend waveform/preset/sample documentation, fresh-session availability
+      checks and golden samples in both evaluators. Check every new type for
+      deterministic seeds, finite bounded output, rates/durations, silence,
+      corners/poles and numerical tolerance; no per-sample page round trips.
+- [ ] Enable workbench buttons only for genuinely implemented generators.
+      Keep UI enablement data-driven, and test selecting/generating every enabled
+      wave without prior Common imports masking missing dependencies. Parameter
+      locks, preset-family variation and output gain must remain explicit.
+- [ ] Add low-gain manual audition examples and human listening comparisons.
+      Use H5 native activation/stop/suspension/latency gates for playback
+      confidence; pure sample tests or workbench UI tests do not certify speakers,
+      OS interruption handling or bfxr algorithm/preset-file compatibility.
 
 ---
 

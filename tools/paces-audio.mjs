@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { AUDIO_CONTROL as C, AUDIO_LIMIT as L, audioEnvelope, audioPacket, decodeAudioPCM } from '../src/fs/audio-protocol.js';
 import { AudioProvider } from '../src/fs/providers/audio.js';
 import { PageAudio, RecordingAudioBackend } from '../src/os/audio-backend.js';
+import { connectAudioSleep, nativeAudioSleep, validSleepSnapshot } from '../src/os/audio-sleep.js';
 import { createRoot } from '../src/fs/root.js';
 import { Host } from '../src/os/host.js';
 import { Memory } from '../src/os/memory.js';
@@ -160,6 +161,51 @@ await check('real 16MiB staging/decoded/scratch/retained bounds refuse replaceme
 });
 
 group('audio trusted transport and replay');
+await check('Tauri startup enables one context without sources; browsers remain blocked',async()=>{
+  let contexts=0,resumes=0;
+  const context={state:'suspended',resume(){resumes++;this.state='running';return Promise.resolve();},addEventListener(){}};
+  function Context(){contexts++;return context;}
+  const page=new PageAudio(/** @type {typeof AudioContext} */ (/** @type {unknown} */ (Context)));
+  assert.equal(await page.enableOnStartup(false),false);
+  assert.equal(contexts,0);assert.equal(resumes,0);assert.equal(page.state(),'blocked');
+  assert.equal(await page.enableOnStartup(true),true);
+  assert.equal(contexts,1);assert.equal(resumes,1);assert.equal(page.state(),'ready');
+  await page.enable();assert.equal(contexts,1,'manual fallback reuses the context');
+});
+await check('Tauri startup refusal is honest and manual activation can recover',async()=>{
+  let allowed=false,resumes=0;
+  const context={state:'suspended',resume(){
+    resumes++;
+    if(!allowed) return Promise.reject(new Error('native refusal'));
+    this.state='running';return Promise.resolve();
+  },addEventListener(){}};
+  function Context(){return context;}
+  const page=new PageAudio(/** @type {typeof AudioContext} */ (/** @type {unknown} */ (Context)));
+  await assert.rejects(page.enableOnStartup(true),/native refusal/u);
+  assert.equal(page.state(),'blocked');assert.equal(page.enabled,false);
+  page.setSystemSleeping(true);page.setSystemSleeping(false);
+  assert.equal(resumes,1,'wake does not silently retry a refused startup');
+  allowed=true;await page.enable();assert.equal(page.state(),'ready');
+  const unavailable=new PageAudio(undefined);
+  await assert.rejects(unavailable.enableOnStartup(true),/unavailable/u);
+  assert.equal(unavailable.state(),'unavailable');
+});
+await check('Tauri startup never claims ready for suspended or late timed-out activation',async()=>{
+  /** @type {()=>void} */
+  let resolve=()=>{};
+  const context={state:'suspended',resume(){return Promise.resolve();},addEventListener(){}};
+  function Context(){return context;}
+  const page=new PageAudio(/** @type {typeof AudioContext} */ (/** @type {unknown} */ (Context)));
+  await assert.rejects(page.enableOnStartup(true),/did not start/u);
+  assert.equal(page.enabled,false);assert.equal(page.state(),'blocked');
+  context.resume=()=>new Promise(done=>{resolve=done;});
+  const pending=page.enableOnStartup(true);
+  await assert.rejects(pending,/timed out/u);
+  context.state='running';resolve();await Promise.resolve();await Promise.resolve();
+  assert.equal(page.enabled,false);assert.equal(page.state(),'blocked','late resume cannot silently authorize playback');
+  context.resume=()=>Promise.resolve();
+  await page.enable();assert.equal(page.state(),'ready');
+});
 await check('native adapter construction/order/buffer sharing/clamp/background cleanup (mock, not speakers)',async()=>{
   /** @type {any[]} */
   const nodes=[];
@@ -206,15 +252,141 @@ await check('native adapter construction/order/buffer sharing/clamp/background c
     const output=clamp.curve[at]*(1-fraction)+clamp.curve[at+1]*fraction;
     assert.ok(Math.abs(output-Math.max(-1,Math.min(1,sum)))<1/4096);
   }
+  const sleepPeer=new AudioProvider(()=>page.backend()),peerFd=sleepPeer.open('/default',3);
+  assert.equal(start(sleepPeer,peerFd,upload(sleepPeer,peerFd)).status,32);
   const callbacks=nodes.filter(n=>n.kind==='source').map(n=>n.onended);
-  page.setHidden(true);assert.equal(p.active(),0);assert.equal(page.state(),'suspended');
+  page.setSystemSleeping(true);assert.equal(p.active(),0);assert.equal(page.state(),'suspended');
+  assert.equal(sleepPeer.active(),0,'all existing Hosts cancel before ACK');
+  sleepPeer.dispose();
+  page.setSystemSleeping(true);
+  assert.ok(nodes.filter(n=>n.kind==='source').every(n=>n.stopped===1),'sleep cancels each source exactly once');
+  const sleepingOwner=new AudioProvider(()=>page.backend()),sleepFd=sleepingOwner.open('/default',3);
+  const sleepGen=upload(sleepingOwner,sleepFd);
+  assert.equal(start(sleepingOwner,sleepFd,sleepGen).status,STATUS.busy,'later Host sees sleep');
+  sleepingOwner.dispose();
+  page.setHidden(true);
+  page.setSystemSleeping(false);assert.equal(page.state(),'suspended','wake cannot override visibility');
   for(const fn of callbacks) fn?.();
   assert.equal(p.active(),0);assert.ok(nodes.every(n=>n.disconnected>0));
-  page.setHidden(false);assert.equal(page.state(),'ready');assert.equal(nodes.filter(n=>n.kind==='source').length,8);
+  page.setHidden(false);assert.equal(page.state(),'ready');assert.equal(nodes.filter(n=>n.kind==='source').length,9);
   const other=new AudioProvider(()=>page.backend()),otherFd=other.open('/default',3);
   const otherGen=upload(other,otherFd);assert.equal(start(other,otherFd,otherGen).status,32);
   assert.equal(start(p,fd,gen).status,32);p.dispose();assert.equal(other.active(),1);
   assert.equal(context.state,'running');other.dispose();assert.equal(page.listeners.size,0);
+});
+await check('system sleep supersedes pending activation and native wake needs a fresh START (mock)',async()=>{
+  /** @type {()=>void} */ let resolve=()=>{};
+  let resumes=0;
+  const context={state:'suspended',addEventListener(){},
+    resume(){resumes++;return new Promise(done=>{resolve=()=>done(undefined);});}};
+  function Context(){return context;}
+  const page=new PageAudio(/** @type {typeof AudioContext} */ (/** @type {unknown} */ (Context)));
+  const enabling=page.enableOnStartup(true);
+  page.setSystemSleeping(true);context.state='running';resolve();
+  await assert.rejects(enabling,/superseded/u);assert.equal(page.enabled,false);
+  await assert.rejects(page.enable(),/sleep/u);assert.equal(resumes,1);
+  page.setHidden(true);page.setSystemSleeping(false);assert.equal(resumes,1);
+  page.setHidden(false);assert.equal(resumes,2);resolve();await Promise.resolve();await Promise.resolve();
+  assert.equal(page.state(),'ready');
+});
+await check('sleep handshake cancels synchronously before exact ACK; stale snapshot and duplicates cannot wake (mock)',async()=>{
+  const page=new PageAudio(undefined);
+  /** @type {(value:unknown)=>void} */ let receive=()=>{};
+  /** @type {(value:unknown)=>void} */ let snapshot=()=>{};
+  /** @type {number[]} */ const acks=[];
+  /** @type {string[]} */ const reports=[];
+  let unlistens=0;
+  const connection=connectAudioSleep(page,s=>reports.push(s),{
+    async listen(fn){receive=fn;return ()=>{unlistens++;};},
+    snapshot:()=>new Promise(done=>{snapshot=done;}),
+    async ack(generation){assert.equal(page.systemSleeping,true);acks.push(generation);return true;},
+  });
+  assert.equal(page.systemSleeping,true);
+  await Promise.resolve();
+  receive({generation:1,sleeping:true,status:'ready'});
+  receive({generation:1,sleeping:true,status:'ready'});
+  snapshot({generation:0,sleeping:false,status:'ready'});
+  const close=await connection;assert.deepEqual(acks,[1]);assert.equal(page.systemSleeping,true);
+  receive({generation:1,sleeping:false,status:'ready'});assert.equal(page.systemSleeping,true);
+  receive({generation:2,sleeping:false,status:'ready'});assert.equal(page.systemSleeping,false);
+  close();close();assert.equal(unlistens,1);assert.equal(page.systemSleeping,true);
+  receive({generation:4,sleeping:false,status:'ready'});assert.equal(page.systemSleeping,true);
+  assert.ok(reports.includes('invalid-continuity'));
+});
+await check('sleep bridge payloads, initialization, unavailable listener and ACK refusal stay honest (mock)',async()=>{
+  for(const value of [null,[],{}, {generation:1.5,sleeping:true,status:'ready'},
+    {generation:0,sleeping:true,status:'ready'}, {generation:1,sleeping:1,status:'ready'},
+    {generation:1,sleeping:true,status:'ready',extra:0}, {generation:Number.MAX_SAFE_INTEGER+1,sleeping:true,status:'ready'}])
+    assert.equal(validSleepSnapshot(value),false);
+  const page=new PageAudio(undefined);
+  /** @type {string[]} */ const reports=[];
+  /** @type {(value:unknown)=>void} */ let receive=()=>{};
+  const close=await connectAudioSleep(page,s=>reports.push(s),{
+    async listen(fn){receive=fn;return ()=>{};},
+    async snapshot(){return {generation:0,sleeping:false,status:'initializing'};},
+    async ack(){return false;},
+  });
+  assert.equal(page.systemSleeping,true,'initializing cannot authorize playback');
+  receive({generation:1,sleeping:true,status:'ready'});await Promise.resolve();
+  assert.ok(reports.includes('ack-refused'));
+  receive({generation:1,sleeping:true,status:'ack-timeout'});assert.equal(page.systemSleeping,true);
+  close();
+  const failed=new PageAudio(undefined);
+  await connectAudioSleep(failed,s=>reports.push(s),{
+    async listen(){throw new Error('missing');},async snapshot(){return null;},async ack(){throw new Error('missing');},
+  });
+  assert.equal(failed.systemSleeping,false);assert.ok(reports.includes('unavailable'));
+});
+await check('native sleep transport registers only fixed event/commands and returns unlisten (mock IPC)',async()=>{
+  const global=/** @type {any} */ (globalThis),old=global.__TAURI__;
+  /** @type {string[]} */ const commands=[];
+  let unlistens=0;
+  try {
+    global.__TAURI__={event:{async listen(/** @type {string} */ event,/** @type {(v:unknown)=>void} */ fn){
+      assert.equal(event,'wdos://audio-sleep');fn({payload:{generation:0,sleeping:false,status:'ready'}});
+      return ()=>{unlistens++;};
+    }},core:{async invoke(/** @type {string} */ command,/** @type {any} */ args){
+      commands.push(command);if(command==='audio_sleep_ack') assert.deepEqual(args,{generation:7});
+      return command==='audio_sleep_ack'?true:{generation:0,sleeping:false,status:'ready'};
+    }}};
+    let received=0;const close=await nativeAudioSleep.listen(()=>{received++;});
+    assert.equal(received,1);await nativeAudioSleep.snapshot();await nativeAudioSleep.ack(7);close();
+    for(const generation of [0,-1,1.5,Number.MAX_SAFE_INTEGER+1]) {
+      await assert.rejects(nativeAudioSleep.ack(generation),/generation/u);
+    }
+    assert.deepEqual(commands,['audio_sleep_snapshot','audio_sleep_ack']);assert.equal(unlistens,1);
+  } finally {if(old===undefined) delete global.__TAURI__;else global.__TAURI__=old;}
+});
+await check('sleep handshake deadline removes late listener; ACK errors and snapshot races do not clear real sleep (mock)',async()=>{
+  const global=/** @type {any} */ (globalThis),set=global.setTimeout,clear=global.clearTimeout;
+  /** @type {()=>void} */ let expire=()=>{};
+  /** @type {(value:()=>void)=>void} */ let registered=()=>{};
+  let unlistens=0;
+  const page=new PageAudio(undefined);
+  /** @type {string[]} */ const reports=[];
+  try {
+    global.setTimeout=(/** @type {()=>void} */ fn,/** @type {number} */ delay)=>{
+      assert.equal(delay,4000);expire=fn;return 1;
+    };
+    global.clearTimeout=()=>{};
+    const connecting=connectAudioSleep(page,s=>reports.push(s),{
+      listen:()=>new Promise(done=>{registered=done;}),
+      async snapshot(){throw new Error('not reached');},async ack(){return true;},
+    });
+    expire();const close=await connecting;
+    registered(()=>{unlistens++;});await Promise.resolve();await Promise.resolve();
+    assert.equal(unlistens,1);assert.equal(page.systemSleeping,false);close();
+    assert.ok(reports.includes('unavailable'));
+  } finally {global.setTimeout=set;global.clearTimeout=clear;}
+  /** @type {(value:unknown)=>void} */ let receive=()=>{};
+  const close=await connectAudioSleep(page,s=>reports.push(s),{
+    async listen(fn){receive=fn;fn({generation:1,sleeping:true,status:'ready'});return ()=>{unlistens++;};},
+    async snapshot(){throw new Error('snapshot unavailable');},
+    async ack(){throw new Error('ACK unavailable');},
+  });
+  await Promise.resolve();assert.equal(page.systemSleeping,true);assert.ok(reports.includes('ack-failed'));
+  receive({generation:2,sleeping:false,status:'ready'});assert.equal(page.systemSleeping,false);
+  close();assert.equal(unlistens,2);
 });
 /** @returns {{host:Host,backend:RecordingAudioBackend,files:HostFiles}} one real ABI Host */
 function setup() {

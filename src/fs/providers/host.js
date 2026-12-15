@@ -24,6 +24,7 @@
  */
 
 import { OPEN, SEEK, STATUS } from '../status.js';
+import { extendBytes } from '../byte-storage.js';
 
 /** @typedef {import('../vfs.js').Provider} Provider */
 
@@ -369,9 +370,8 @@ export class HostProvider {
 
     const end = open.offset + bytes.length;
     if (end > open.data.length) {
-      const grown = new Uint8Array(end);
-      grown.set(open.data);
-      open.data = grown;
+      try { open.data = extendBytes(open.data, end); }
+      catch { return STATUS.noSpace; }
     }
     open.data.set(bytes, open.offset);
     open.offset = end;

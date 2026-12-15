@@ -5,9 +5,17 @@ not the computer's ALSA nodes. No microphone, stereo, streaming, looping,
 encoded-file decoder or bfxr file compatibility is implemented. These core names need
 no `require`.
 
-## Enable sound deliberately
+## Sound activation
 
-Click **Enable sound**, or focus that button and activate it with the keyboard.
+In the **Tauri desktop app**, sound is automatically enabled at startup, before
+user initialization. This creates/resumes the context but plays **no test tone**
+and never queues or restarts old clips. A native refusal or two-second timeout
+shows **Enable sound** and an error status for manual retry. In normal Tauri
+operation, neither the button nor a sound-status label appears; successful
+manual recovery removes both again.
+The platform must actually report a running context before activation succeeds.
+
+In a **browser/PWA**, click **Enable sound**, or focus that button and activate it with the keyboard.
 Context creation/resume happens in that genuine event, with **no test tone**.
 Prompt keys, Lisp calls, synthetic events, settings and loading a file never
 unlock sound. A failed activation is shown in the toolbar; try a new genuine
@@ -301,6 +309,37 @@ The current core has headless playback/resource checks and native Chromium
 checks for activation, finite completion, overlap and stop. A human listening
 run of the direct native fixture on Linux Chromium152 also passed finite tone,
 eight-voice overlap, Stop and tab hide/return without restarting old sound.
-OS interruptions, measured latency, native end-to-end Lisp playback and
-WebKit/Tauri remain unverified. Running-context status alone is not evidence
+The user also successfully ran `audio-overlap.lisp` in Tauri and confirmed
+automatic startup activation. The user also passed `audio-voice-control.lisp`
+and `audio-voice-completion.lisp` in the native wdos window, followed by
+minimize/restore cancellation, no restart on return, active-voice cleanup and
+fresh overlap playback. Numerical latency and broader WebKit/Tauri acceptance
+remain unmeasured/untested.
+On Ubuntu with built-in laptop speakers, a user reported no noticeable Stop
+delay, but system suspend paused the old tone and wake resumed it. This is a
+historical failed cancellation/no-restart check, distinct from successful minimize
+recovery. Linux Tauri now adds systemd-logind notifications with its own `sleep`
+delay inhibitor. The console cancels sources before acknowledging the exact
+sleep generation. The shell releases its own inhibitor on ACK or at most
+750ms (also capped to half logind's delay maximum); unresponsive pages cannot
+indefinitely block sleep. Wake never rebuilds/replays sources and requires a new
+play call. A hidden console stays suspended independently of system-sleep state.
+
+The listener is installed before native startup activation, without changing
+browser/PWA activation, security settings or Lisp APIs. Bus/logind/inhibitor
+failure and ACK timeouts appear in a **System-sleep audio** diagnostic; failure
+is not coverage. Other native OSs report unsupported. Losing native notification
+during known sleep leaves playback conservatively suspended until valid wake
+or a fresh session.
+
+ACK proves stop/disconnect issuance, not physical output silence by itself.
+After the bridge fix, the user retested the five-second tone through real Ubuntu
+system sleep/wake: the old tone stayed silent, fresh overlap playback worked,
+and no system-sleep warning appeared. This is scoped human listening evidence;
+the user also confirmed that `(audio-capabilities)` showed zero active voices
+after wake before fresh playback. H5 acceptance is complete for the tested
+Ubuntu/Tauri and Linux Chromium152 setup. Headless checks separately cover cancelled/stale tracked tokens
+and independent visibility. Other platforms/engines and numerical latency are
+not certified. The original failed result remains historical evidence.
+Running-context status alone is not evidence
 that sound reached speakers.

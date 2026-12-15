@@ -160,6 +160,72 @@ Limits:
   that image, wdos reminds you: `image was saved without 1 file`.
 - Only files the session *wrote* are carried. A file you only read is not.
 
+## Isolated Host Save check
+
+Do not experiment with Restore in your working console: it replaces definitions
+and can rewrite files. A developer fixture provides a separate compiled console
+with a fresh **memory-only home**, no home init/config, folder restoration,
+OPFS, real-home mount or Restore control. It shares production Host routing,
+the semantic prompt gate and the toolbar Save action; it is not a new normal
+startup mode. In a source checkout, run:
+
+```sh
+npm run atlas
+node tools/browser/serve-host-save.mjs
+```
+
+Open the printed `/tools/browser/g5-host-save.html` URL in a **new tab**, not
+your existing console. The server uses a fresh loopback port and isolation
+headers; ordinary `python -m http.server` lacks the headers this compiled
+fixture needs. Stop the fixture with **Dispose**, close its tab, then Ctrl+C
+the server. The fixture expires after 15 minutes, the server after 20.
+
+1. Click **Install finite context**. This runs the quiet-load,
+   `main-module?`-guarded
+   [host-save-context.lisp](../examples/host-save-context.lisp), installing
+   `demo-host-save-value` and a colored `image-test! ` prompt. It does not write
+   files or capture Host+S. Type `42` and Enter as a harmless last-result sentinel.
+2. At an **empty top-level prompt**, click **Save test image**, then physically
+   hold the configured Host key and press S. Each accepted action runs
+   `(save "/home/session.wdimg")`, refreshes the image list and requests a test
+   image download. Only keep these harmless test downloads. Successful Save
+   appears in line history; `_` remains `42`. A download request is not proof
+   the browser allowed or finished it.
+3. Hold S to repeat; release Host before S, then reverse the release order.
+   Expect one Save per new S press, no extra `s` in the prompt, and no stuck
+   chord after release. Click the Host-key button to select an allowed
+   non-typing key such as Insert or Menu and repeat. This fixture does not
+   persist the selection; the normal console keeps it when storage permits.
+4. Half-type `abc` without Enter and try Host+S and the Save button: expect
+   refusal and the same draft, history, last result and colors. Remove the
+   draft yourself. Repeat with the fixture's executing frame wait, application read, raw-key, TEXT,
+   debugger and continuation controls. Save must refuse without interruption,
+   injected text, changed ownership or a new image download. Ordinary `s`
+   and Left Ctrl+S remain application data when the platform delivers them;
+   the Host chord never becomes an application Save. Raw/TEXT checks end
+   after ten reads (each at most one second); the application read has a
+   ten-second interrupt deadline. Use the offered debugger abort/continue
+   commands and finish or cancel a continuation yourself.
+5. At top level, `(demo-host-save-cleanup)` synchronously restores the prior
+   prompt, without changing colors or persistent settings. The harmless data
+   definitions remain until this isolated VM is disposed. No reference replay
+   or physical keyboard certification is implied by this example.
+
+Browser tools that send **page keys** do not prove physical OS/Chrome Host-key
+delivery. Right Ctrl+S may be a browser Save-page chord; Menu, AltGr and other
+keys may be reserved or layout-dependent. If the OS/container intercepts a
+gesture or a download is blocked, record it as a limitation, choose a supported
+Host key where possible, and use the toolbar—do not synthesize an event and
+call it a pass. Tauri/WebKit needs its own physical run in an independently
+isolated app identity and data directory; do not launch a test that can be
+rerouted by single-instance handling into your running app.
+
+Implementation/headless checks are not physical acceptance. Record OS,
+engine/version, keyboard/layout, configured key, actual gestures, download
+outcome and any reserved chords. The developer checklist has the full evidence
+matrix; native browser/PWA and Tauri gates remain open until those observations
+are supplied.
+
 ## What cannot be saved
 
 Nearly every value can be saved. The exceptions are a *restart* (a value from

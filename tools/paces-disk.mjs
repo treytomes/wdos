@@ -26,6 +26,7 @@ import {
 import { browserFolders, createHomeDisk, desktopFolders } from '../src/os/disk.js';
 import { openHome } from '../src/os/home.js';
 import { createPromptCommand } from '../src/os/prompt-command.js';
+import { createSessionSave } from '../src/os/session-save.js';
 
 /** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} one entry per check */
 const results = [];
@@ -176,6 +177,26 @@ await check('G5 configured Host+S owns repeat/release even after host up, and ne
     window.send('blur');
     assert.equal(window.send('keydown',{code:'KeyS',key:'s',ctrlKey:true}).stopped,false);
   }
+});
+
+await check('G5 shared session Save serializes toolbar/host, skips stale downloads and recovers refusals',async()=>{
+  let supported=true,ok=true,reads=0,downloads=0,lists=0;
+  const errors=/** @type {string[]} */([]);
+  let release=()=>{};
+  let hold=true;
+  const save=createSessionSave({closeMenus:()=>{},supported:()=>supported,
+    command:async line=>{
+      assert.equal(line,'(save "/home/session.wdimg")');
+      if(hold)await new Promise(resolve=>{release=()=>resolve(true);});
+      return ok;
+    },read:async()=>{reads++;return new Uint8Array([1,2,3]);},
+    download:bytes=>{assert.deepEqual([...bytes],[1,2,3]);downloads++;},
+    list:async()=>{lists++;},failure:async(_what,error)=>{errors.push(String(error));}});
+  const first=save();await save();assert.match(errors[0]??'',/still running/);
+  release();await first;assert.deepEqual([reads,downloads,lists],[1,1,1]);
+  hold=false;ok=false;await save();assert.deepEqual([reads,downloads,lists],[1,1,1]);
+  supported=false;await save();assert.match(errors.at(-1)??'',/compiled/);
+  supported=true;ok=true;await save();assert.deepEqual([reads,downloads,lists],[2,2,2]);
 });
 
 await check('G5 protected prompt command refuses busy/reference contexts without submitting or changing input',async()=>{

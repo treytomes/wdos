@@ -540,6 +540,10 @@ key/text queues. Save reports busy in programs, raw/text scopes, application rea
 debugger/continuation prompts and half-typed input without clearing resources or
 injecting keys. The generic matcher still accepts ordinary application key data
 (including Ctrl+S); it does not implement system Save.
+Use the [isolated Host Save check](05-images.md#isolated-host-save-check) to
+verify this distinction with a harmless custom prompt and memory home.
+Physical reserved chords and download behavior remain platform-specific;
+headless input parity does not certify them.
 Handle recovery explicitly in applications that maintain their own key-edge
 state. Use held-key queries for continuous movement and `wait-frame` for
 frame-driven updates.

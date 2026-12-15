@@ -22,7 +22,7 @@ there too.
    and how to look up documentation.
 3. [Files and directories](03-files-and-directories.md): the tree under `/`,
    what survives a reload, the programs in `/bin`, and reading and writing
-   files from Lisp.
+   files from Lisp, and safely extracting ZIP archives.
 4. [Source files: loading and compiling](04-source-files.md): getting `.lisp`
     files onto the machine, native `wdos file.lisp` capture tests, `load`, `run-file`, entry guards, `compile-file`, `.wasm` modules, `require`
    and the boot script.

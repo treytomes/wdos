@@ -17,6 +17,8 @@ import { OPEN, STATUS } from './status.js';
 import { ConsoleProvider, DEVICES } from './providers/console.js';
 import { AudioProvider } from './providers/audio.js';
 import { EXTRACTION_SAFE_QUERY } from './extraction.js';
+import { HashProvider } from './providers/hash.js';
+import { InflateProvider } from './providers/inflate.js';
 
 /**
  * What a provider must offer. Buffers are plain `Uint8Array`s: `capacity` is
@@ -74,6 +76,8 @@ export class Vfs {
     this._restricted = restricted;
     /** @type {Mount[]} */
     this._mounts = [];
+    /** @type {WeakMap<HashProvider, HashProvider>} */ this._hashes = new WeakMap();
+    /** @type {WeakMap<InflateProvider, InflateProvider>} */ this._inflaters = new WeakMap();
     /** @type {Map<number, { mount: Mount, handle: number, flags: number, writable: boolean }>} */
     this._handles = new Map();
     this._handleCount = { value: 0 };
@@ -308,6 +312,16 @@ export class Vfs {
         provider = mount.provider.forConsole(this._consoleClear, this._consoleControl, this._consoleRead, this._consoleSink);
         this._consoles.set(mount.provider, provider);
       }
+      mount = { path: mount.path, provider };
+    }
+    if (this._restricted && mount.provider instanceof HashProvider) {
+      let provider = this._hashes.get(mount.provider);
+      if (!provider) { provider = mount.provider.forHost(); this._hashes.set(mount.provider, provider); }
+      mount = { path: mount.path, provider };
+    }
+    if (this._restricted && mount.provider instanceof InflateProvider) {
+      let provider = this._inflaters.get(mount.provider);
+      if (!provider) { provider = mount.provider.forHost(); this._inflaters.set(mount.provider, provider); }
       mount = { path: mount.path, provider };
     }
     if (this._restricted && mount.provider instanceof AudioProvider) {

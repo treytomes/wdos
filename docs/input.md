@@ -186,6 +186,14 @@ The private worker lifecycle marks recovered native traps/delivery failures
 `failed`; the page latches failure/debugger transitions across a fast abort, so
 a returning prompt cannot download an older image as a claimed successful Save.
 Save does not clear opaque handles/live ports or abort a running program.
+`tools/browser/g5-host-save.html` supplies a fresh compiled memory-home console,
+with the production `createSessionSave` action shared by the toolbar and Host+S.
+Its random-port isolated server, finite lifetime, no persistent storage/native
+bridges and no Restore control keep acceptance separate from personal sessions.
+The fixture's download counter records requests, not completed downloads.
+No attached browser tooling was available for this acceptance work; physical
+OS/chrome gestures and Tauri/WebKit remain open. See `tools/browser/README.md`
+and manual chapter 5 for the human procedure, not synthetic certification.
 This is not editor-document Save. Ctrl+Enter is the neutral demo command;
 the generic matcher continues to accept ordinary Ctrl+S data without system effects.
 

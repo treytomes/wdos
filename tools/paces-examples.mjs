@@ -21,12 +21,14 @@ import { fileURLToPath } from 'node:url';
 
 import { COG_EXAMPLES, COG_LIBRARY, createCogKernel, examplePath } from '../src/cog/kernel.js';
 import { SEED_FILES } from '../src/cog/programs.js';
+import { readAll } from '../src/cog/reader.js';
 import { TextDisplay } from '../src/display/text.js';
 import { DisplayManager } from '../src/display/manager.js';
 import { SolidColorDisplay } from '../src/display/solid-color.js';
 import { createRoot } from '../src/fs/root.js';
 import { Machine } from '../src/os/index.js';
 import { createPromptCommand } from '../src/os/prompt-command.js';
+import { createSessionSave } from '../src/os/session-save.js';
 import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
 import { APP_CONFIG } from './app-config.mjs';
 import { ATLAS, check, group, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
@@ -252,6 +254,20 @@ await check('native G4/G5 fixtures are tooling, not shipped Lisp or offline user
   assert.doesNotMatch(mixed,/dispatchEvent|navigator\.clipboard|setInterval/u);
   assert.match(readFileSync(join(ROOT,'tools/browser/g5-native-mixed.html'),'utf8'),
     /src="g5-native-mixed\.js"/u);
+  const save=readFileSync(join(ROOT,'tools/browser/g5-host-save.js'),'utf8');
+  assert.match(save,/createSessionSave/u);
+  assert.match(save,/text\.submitHostLine\(line\)/u);
+  assert.match(save,/createReplWorkerKernel/u);
+  assert.doesNotMatch(save,/dispatchEvent|localStorage|indexedDB|openHome\(|native\.|restore\s*\(/u);
+  for(const match of save.matchAll(/submit\((['"])(.*?)\1\)/gu)) {
+    if(match[2]==='(')assert.throws(()=>readAll('('));
+    else assert.equal(readAll(match[2]??'').length,1,'fixture button submits one readable datum');
+  }
+  assert.doesNotMatch(shell,/g5-host-save/u);
+  const app=readFileSync(join(ROOT,'public/app.js'),'utf8');
+  assert.match(app,/const saveImage = createSessionSave/u);
+  assert.match(app,/s: \(\) => void saveImage\(\)/u);
+  assert.match(app,/saveButton\?\.addEventListener\('click', \(\) => void saveImage\(\)\)/u);
 });
 
 group('examples / each prints what it says');
@@ -271,28 +287,67 @@ await check('G5 protected image Save uses semantic custom prompt, memory home an
       supported:()=>true,submit:line=>p.text.submitHostLine(line),
       wait:async()=>{await Promise.resolve();p.machine.tick();await new Promise(r=>setTimeout(r,5));},
     });
-    assert.equal(await command('(save "/home/session.wdimg")'),true);
+    let downloaded=0,listed=0;
+    const save=createSessionSave({closeMenus:()=>{},supported:()=>true,command,
+      read:async()=>{
+        const fd=await p.vfs.open('/home/session.wdimg',0);assert.ok(fd>=0);
+        try {
+          const size=await p.vfs.seek(fd,0,2);assert.ok(size>0);
+          await p.vfs.seek(fd,0,0);const bytes=new Uint8Array(size);
+          assert.equal(await p.vfs.read(fd,bytes),size);return bytes;
+        } finally {await p.vfs.close(fd);}
+      },download:bytes=>{assert.ok(bytes.length>0);downloaded++;},
+      list:async()=>{listed++;},failure:async(_what,error)=>{throw error;}});
+    await save();assert.equal(downloaded,1);assert.equal(listed,1);
     const fd=await p.vfs.open('/home/session.wdimg',0);
     assert.ok(fd>=0);await p.vfs.close(fd);
     assert.ok(p.text.history.includes('(save "/home/session.wdimg")'));
     await command('_');
-    assert.ok(p.rows().some(row=>row==='42'));
+    assert.equal(p.rows().at(-2),'42',p.rows().join('\n'));
     p.keyboard.key('x');
-    const history=p.text.history;
-    await assert.rejects(command('(save "/home/session.wdimg")'),/half typed/);
+    const history=p.text.history,style=[p.text.color,p.text.backgroundColor,p.text.inverse];
+    await assert.rejects(save(),/half typed/);
     assert.equal(p.text.typing,'x');assert.deepEqual(p.text.history,history);
+    assert.deepEqual([p.text.color,p.text.backgroundColor,p.text.inverse],style);
+    assert.equal(downloaded,1);assert.equal(listed,1);
+    p.keyboard.key('Backspace');p.keyboard.release('Backspace');
+    await command('_');assert.equal(p.rows().at(-2),'42',p.rows().join('\n'));
+  } finally {p.close();}
+});
+await check('G5 finite Host Save context is quiet on load, image-safe and restores a custom prompt synchronously',async()=>{
+  const p=examplesPrompt();
+  try {
+    await p.settle();
+    const command=createPromptCommand({state:()=>p.replState,status:()=>p.machine.status,
+      typing:()=>p.text.typing,supported:()=>true,failureVersion:()=>p.replFailures,
+      submit:line=>p.text.submitHostLine(line),
+      wait:async()=>{p.machine.tick();await new Promise(r=>setTimeout(r,5));}});
+    await command('(set-prompt! (list (prompt-segment "before" color:cyan)) "? ")');
+    await command('(load "/usr/examples/host-save-context.lisp")');
+    assert.ok(!p.rows().some(row=>row.startsWith('Host Save context ready')));
+    await command('(run-file "/usr/examples/host-save-context.lisp")');
+    assert.ok(p.rows().some(row=>row.startsWith('Host Save context ready')));
+    await command('(save "/home/context.wdimg")');
+    await command('(set! demo-host-save-value #f)');
+    await command('(restore "/home/context.wdimg")'); // this fresh test VM ONLY
+    await command('(list demo-host-save-value (cadr (prompt-settings)))');
+    assert.ok(p.rows().includes('((g5-host-save 26 "harmless") "! ")'),p.rows().join('\n'));
+    await command('(demo-host-save-cleanup)');
+    await command('(cadr (prompt-settings))');
+    assert.ok(p.rows().includes('"? "'),p.rows().join('\n'));
+    assert.ok(!p.rows().some(row=>row.includes('error:')),p.rows().join('\n'));
   } finally {p.close();}
 });
 await check('G5 compiled image command refuses application/raw/TEXT/debugger input without synthetic keys or history changes',async()=>{
   for(const source of ['(read-line)',
     "(with-input-events '(key) (lambda () (input-read-event 1000)))",
     "(with-input-events '(key text) (lambda () (input-read-event 1000)))",
-    '(/ 1 0)']) {
+    '(/ 1 0)', '(']) {
     const p=examplesPrompt();
     try {
       await p.settle();
       await p.type(source,false);
-      await until(p,()=>p.replState==='application-input' || p.replState==='debugger-input' ||
+       await until(p,()=>p.replState==='application-input' || p.replState==='debugger-input' || p.replState==='continuation' ||
         (p.text.consoleInput.selection===2 && p.text.consoleInput.pending!==null));
       const input=p.text.typing,history=p.text.history,owner=p.text.consoleInput;
       const proxy=owner.text.proxy,selection=owner.selection,queued=owner.general.length;
@@ -300,10 +355,17 @@ await check('G5 compiled image command refuses application/raw/TEXT/debugger inp
         state:()=>p.replState,status:()=>p.machine.status,typing:()=>p.text.typing,
         supported:()=>true,submit:line=>p.text.submitHostLine(line),
       });
-      await assert.rejects(command('(save "/home/session.wdimg")'),/busy/);
+       const style=[p.text.color,p.text.backgroundColor,p.text.inverse];
+       let refused=0;
+       const save=createSessionSave({closeMenus:()=>{},supported:()=>true,command,
+         read:async()=>{throw new Error('must not read a stale image');},
+         download:()=>{assert.fail('must not download');},list:async()=>{assert.fail('must not list');},
+         failure:async(_what,error)=>{assert.match(String(error),/busy/);refused++;}});
+       await save();assert.equal(refused,1);
       assert.equal(p.text.typing,input);assert.deepEqual(p.text.history,history);
       assert.equal(owner.selection,selection);assert.equal(owner.text.proxy,proxy);
-      assert.equal(owner.general.length,queued);
+       assert.equal(owner.general.length,queued);
+       assert.deepEqual([p.text.color,p.text.backgroundColor,p.text.inverse],style);
       const fd=await p.vfs.open('/home/session.wdimg',0);
       assert.ok(fd<0);
     } finally {p.close();}

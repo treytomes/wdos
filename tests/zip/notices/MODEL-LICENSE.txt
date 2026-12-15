@@ -1,0 +1,28 @@
+The inference implementation is adapted from NLTK 3.9.2's perceptron.py,
+a port of Matthew Honnibal's TextBlob-APTagger.
+Copyright 2013 Matthew Honnibal.
+NLTK modifications Copyright 2015 The NLTK Project.
+
+The imported JSON model is verified to contain identical weights, tag
+dictionary and classes to NLTK's legacy averaged_perceptron_tagger package,
+whose metadata explicitly labels it MIT licensed:
+https://raw.githubusercontent.com/nltk/nltk_data/304a3c5432dd2fe08ae8b436dc6eec54c3593445/packages/taggers/averaged_perceptron_tagger.xml
+Original license: https://github.com/sloria/textblob-aptagger/blob/master/LICENSE
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
