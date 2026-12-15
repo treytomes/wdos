@@ -1,0 +1,185 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "wdos Lisp",
+  "scopeName": "source.wdos",
+  "patterns": [
+    {
+      "include": "#expression"
+    }
+  ],
+  "repository": {
+    "expression": {
+      "patterns": [
+        {
+          "include": "#escaped-symbol"
+        },
+        {
+          "include": "#datum-label"
+        },
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#block-comment"
+        },
+        {
+          "include": "#string"
+        },
+        {
+          "include": "#vector-open"
+        },
+        {
+          "include": "#character"
+        },
+        {
+          "include": "#boolean"
+        },
+        {
+          "include": "#definition"
+        },
+        {
+          "include": "#special-form"
+        },
+        {
+          "include": "#macro"
+        },
+        {
+          "include": "#quote"
+        },
+        {
+          "include": "#paren"
+        },
+        {
+          "include": "#number"
+        },
+        {
+          "include": "#symbol"
+        }
+      ]
+    },
+    "comment": {
+      "name": "comment.line.semicolon.wdos",
+      "match": ";.*$"
+    },
+    "block-comment": {
+      "name": "comment.block.wdos",
+      "begin": "#\\|",
+      "end": "\\|#",
+      "patterns": [
+        {
+          "include": "#block-comment"
+        }
+      ]
+    },
+    "string": {
+      "name": "string.quoted.double.wdos",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.wdos",
+          "match": "\\\\(?:[\"|\\\\abtnr0]|[xX][0-9a-fA-F]+;|[ \\t]*\\r?\\n[ \\t]*)"
+        },
+        {
+          "name": "invalid.illegal.escape.wdos",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "character": {
+      "name": "constant.character.wdos",
+      "match": "#\\\\(?:[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9-]*|.)(?=[\\s()\\[\\]\";]|$)"
+    },
+    "boolean": {
+      "name": "constant.language.boolean.wdos",
+      "match": "#(?:true|false|t|f)(?=[\\s()\\[\\]\";]|$)"
+    },
+    "definition": {
+      "comment": "The name a definition introduces: (define (f ...)), (define x ...), and the macro and CL definers.",
+      "match": "(\\()\\s*(define|define-syntax|define-macro|define-record-type|defun|defmacro|defvar|defparameter)\\s+(\\()?\\s*([^\\s()\\[\\]\";\\']+)",
+      "captures": {
+        "1": {
+          "name": "punctuation.section.parens.begin.wdos"
+        },
+        "2": {
+          "name": "keyword.control.definition.wdos"
+        },
+        "3": {
+          "name": "punctuation.section.parens.begin.wdos"
+        },
+        "4": {
+          "name": "entity.name.function.wdos"
+        }
+      }
+    },
+    "special-form": {
+      "comment": "Generated from wdos lib/documentation.lisp.",
+      "match": "(\\()\\s*()(?=[\\s()]|$)",
+      "captures": {
+        "1": {
+          "name": "punctuation.section.parens.begin.wdos"
+        },
+        "2": {
+          "name": "keyword.control.special-form.wdos"
+        }
+      }
+    },
+    "macro": {
+      "comment": "Generated from wdos lib/documentation.lisp.",
+      "match": "(\\()\\s*(and|case|cond|define-record-type|do|guard|let\\*|let\\*-values|let-values|letrec|letrec\\*|library|or|parameterize|restart-case|unless|when)(?=[\\s()]|$)",
+      "captures": {
+        "1": {
+          "name": "punctuation.section.parens.begin.wdos"
+        },
+        "2": {
+          "name": "keyword.control.macro.wdos"
+        }
+      }
+    },
+    "quote": {
+      "name": "keyword.operator.quote.wdos",
+      "match": ",@|['`,]"
+    },
+    "paren": {
+      "patterns": [
+        {
+          "name": "punctuation.section.parens.begin.wdos",
+          "match": "\\("
+        },
+        {
+          "name": "punctuation.section.parens.end.wdos",
+          "match": "\\)"
+        }
+      ]
+    },
+    "number": {
+      "name": "constant.numeric.wdos",
+      "match": "(?<![^\\s()\\[\\]\\'`,@])(?:#[eEiI])?(?:#[xX](?:#[eEiI])?[+-]?[0-9a-fA-F]+(?:/[0-9a-fA-F]+)?|#[oO](?:#[eEiI])?[+-]?[0-7]+(?:/[0-7]+)?|#[bB](?:#[eEiI])?[+-]?[01]+(?:/[01]+)?|(?:#[dD])?[+-]?(?:\\d+/\\d+|\\d+\\.?\\d*(?:[eE][+-]?\\d+)?|\\.\\d+(?:[eE][+-]?\\d+)?))(?=[\\s()\\[\\]\";]|$)"
+    },
+    "symbol": {
+      "comment": "Any other token: consumed whole, so a digit inside a name is not a number.",
+      "name": "variable.other.wdos",
+      "match": "[^\\s()\\[\\]\";'`,]+"
+    },
+    "vector-open": {
+      "comment": "#( starts a vector (Phase 7.8).",
+      "name": "punctuation.section.vector.begin.wdos",
+      "match": "#\\("
+    },
+    "escaped-symbol": {
+      "name": "variable.other.wdos",
+      "begin": "\\|",
+      "end": "\\|",
+      "patterns": [
+        {
+          "name": "constant.character.escape.wdos",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "datum-label": {
+      "name": "constant.other.label.wdos",
+      "match": "#\\d+[=#]"
+    }
+  }
+}

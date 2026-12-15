@@ -1,0 +1,23 @@
+{
+  "id": "wdos",
+  "version": "0.1",
+  "readonly": true,
+  "name": "wdos",
+  "description": "wdos Lisp names from lib/documentation.lisp",
+  "dictionaryDefinitions": [
+    {
+      "name": "wdos",
+      "path": "./wdos-words.txt"
+    }
+  ],
+  "dictionaries": [],
+  "languageSettings": [
+    {
+      "languageId": "wdos,markdown",
+      "locale": "*",
+      "dictionaries": [
+        "wdos"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "name": "wdos",
+  "displayName": "wdos Lisp",
+  "description": "wdos Lisp editing, compiled WebAssembly REPL, compiler checks and agent tools.",
+  "version": "0.2.0",
+  "publisher": "treytomes",
+  "private": true,
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/treytomes/wdos.git" },
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Programming Languages"],
+  "main": "./dist/extension.js",
+  "activationEvents": ["onLanguage:wdos"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Only highlighting and offline documentation are enabled until the workspace is trusted.",
+      "restrictedConfigurations": ["wdos.nodePath", "wdos.runtimeRoot"]
+    },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "contributes": {
+    "languages": [
+      { "id": "wdos", "aliases": ["wdos Lisp", "wdos"], "extensions": [".lisp"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      { "language": "wdos", "scopeName": "source.wdos", "path": "./syntaxes/wdos.tmLanguage.json" }
+    ],
+    "configurationDefaults": { "[wdos]": { "editor.insertSpaces": true, "editor.tabSize": 2 } },
+    "commands": [
+      { "command": "wdos.runFile", "title": "Run File", "category": "wdos", "icon": "$(play)" },
+      { "command": "wdos.startRepl", "title": "Start REPL", "category": "wdos" },
+      { "command": "wdos.sendToRepl", "title": "Send Selection or Form to REPL", "category": "wdos" },
+      { "command": "wdos.interrupt", "title": "Interrupt REPL", "category": "wdos" },
+      { "command": "wdos.restartRepl", "title": "Restart REPL (Discard Unsaved Definitions)", "category": "wdos" },
+      { "command": "wdos.expandMacro", "title": "Expand Macro", "category": "wdos" },
+      { "command": "wdos.openManual", "title": "Open User Manual", "category": "wdos" },
+      { "command": "wdos.rebuildRuntime", "title": "Rebuild Compiled Runtime", "category": "wdos" }
+    ],
+    "keybindings": [
+      { "command": "wdos.sendToRepl", "key": "ctrl+enter", "when": "editorTextFocus && editorLangId == wdos" }
+    ],
+    "menus": {
+      "editor/title/run": [{ "command": "wdos.runFile", "when": "editorLangId == wdos" }]
+    },
+    "configuration": {
+      "title": "wdos",
+      "properties": {
+        "wdos.nodePath": { "type": "string", "default": "node", "description": "Node.js 24+ executable for the compiled runtime, language server and MCP server." },
+        "wdos.runtimeRoot": { "type": "string", "default": "", "description": "Optional wdos checkout containing src/, lib/ and assets/wasm/. Empty uses the runtime bundled with this extension." },
+        "wdos.languageServer": { "type": "boolean", "default": true, "description": "Enable workspace navigation, formatting, macro expansion and isolated compiled-runtime diagnostics." },
+        "wdos.checkTimeout": { "type": "integer", "default": 10000, "minimum": 1000, "maximum": 60000, "description": "Maximum milliseconds for each isolated compiler check or macro expansion." },
+        "wdos.analysisMode": { "type": "string", "enum": ["source", "module"], "default": "source", "description": "source models sequential source loading with safe compile-time declarations; module models compile-file without running declarations. Neither mode executes ordinary program forms." }
+      }
+    },
+    "terminal": { "profiles": [{ "id": "wdos.repl", "title": "wdos REPL" }] },
+    "mcpServerDefinitionProviders": [{ "id": "wdos.mcp", "label": "wdos Lisp tools" }]
+  },
+  "scripts": {
+    "generate": "node scripts/generate.mjs",
+    "test": "node --test test/unit.test.cjs test/runtime.test.mjs test/server.test.mjs",
+    "test:vscode": "npm run bundle && node test/integration/run.js",
+    "bundle": "npm run generate && node scripts/bundle.js",
+    "vscode:prepublish": "npm run bundle",
+    "package": "vsce package --out wdos.vsix"
+  },
+  "devDependencies": {
+    "@vscode/test-electron": "2.4.1",
+    "@vscode/vsce": "4.0.0",
+    "esbuild": "0.28.2",
+    "vscode-languageclient": "9.0.1"
+  },
+  "overrides": {
+    "@vscode/vsce": { "minimatch": "^11.0.8" }
+  }
+}

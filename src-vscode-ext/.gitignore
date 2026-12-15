@@ -1,0 +1,8 @@
+node_modules/
+dist/
+runtime/
+manual/
+.vscode-test/
+*.vsix
+*.vsix.version
+.wdos-extension-build-*/

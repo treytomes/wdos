@@ -1,0 +1,2894 @@
+{
+  "begin": {
+    "category": "Special forms",
+    "kind": "special-form",
+    "call": "(begin form ...)",
+    "description": "Evaluates the forms in order and answers the last; at top level each is a top-level form."
+  },
+  "define": {
+    "category": "Special forms",
+    "kind": "special-form",
+    "call": "(define name value), (define (name . params) body ...)",
+    "description": "Defines name, globally at top level or locally at the start of a body. A body that starts with a string keeps it as its documentation."
+  },
+  "define-macro": {
+    "category": "Special forms",
+    "kind": "special-form",
+    "call": "(define-macro (name . params) body ...)",
+    "description": "A macro that is not hygienic: its expander gets the operands and answers code, whose names mean what they mean where it is used."
+  },
+  "define-syntax": {
+    "category": "Special forms",
+    "kind": "special-form",
+    "call": "(define-syntax name [documentation] (syntax-rules ...))",
+    "description": "A hygienic macro, at top level or local to a body."
+  },
+  "if": {
+    "category": "Special forms",
+    "kind": "special-form",
+    "call": "(if test then [else])",
+    "description": "Evaluates then if test is true (anything but #f), else else."
+  },
+  "lambda": {
+    "category": "Special forms",
+    "kind": "special-form",
+    "call": "(lambda params body ...)",
+    "description": "A procedure. params is (a b), (a b . rest) or rest; a body may start with internal definitions, and with a documentation string."
+  },
+  "let": {
+    "category": "Special forms",
+    "kind": "special-form",
+    "call": "(let ((name init) ...) body ...), (let loop ((name init) ...) body ...)",
+    "description": "Binds each name to its init, evaluated outside the bindings; the named form also binds loop to the body as a procedure."
+  },
+  "let-syntax": {
+    "category": "Special forms",
+    "kind": "special-form",
+    "call": "(let-syntax ((name (syntax-rules ...)) ...) body ...)",
+    "description": "Local macros, defined in the enclosing scope, for the body."
+  },
+  "letrec-syntax": {
+    "category": "Special forms",
+    "kind": "special-form",
+    "call": "(letrec-syntax ((name (syntax-rules ...)) ...) body ...)",
+    "description": "Local macros that can use each other, for the body."
+  },
+  "quasiquote": {
+    "category": "Special forms",
+    "kind": "special-form",
+    "call": "(quasiquote template), `template",
+    "description": "The template as data, with (unquote x) and (unquote-splicing x), written ,x and ,@x, filled in."
+  },
+  "quote": {
+    "category": "Special forms",
+    "kind": "special-form",
+    "call": "(quote datum), 'datum",
+    "description": "The datum itself, not evaluated."
+  },
+  "set!": {
+    "category": "Special forms",
+    "kind": "special-form",
+    "call": "(set! name value), (set! (proc arg ...) value)",
+    "description": "Assigns value to the variable name, local or global. With a call as its target it assigns through the setter of proc, as SRFI 17 specifies: ((setter proc) arg ... value), so (set! (car x) v) sets the first element of x and (set! (vector-ref v i) x) a slot of v."
+  },
+  "syntax-error": {
+    "category": "Special forms",
+    "kind": "special-form",
+    "call": "(syntax-error message form ...)",
+    "description": "Stops compilation with message and the forms, for a macro to report a misuse."
+  },
+  "syntax-rules": {
+    "category": "Special forms",
+    "kind": "special-form",
+    "call": "(syntax-rules [ellipsis] (literal ...) (pattern template) ...)",
+    "description": "The transformer of a hygienic macro: the first pattern a use matches gives its template, filled in."
+  },
+  "and": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(and e ...)",
+    "description": "The first false value, or the last value; #t for none. Evaluation stops at the first false value."
+  },
+  "case": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(case key ((datum ...) e ...) ... (else e ...))",
+    "description": "The body of the first clause with a datum eqv? to key; a clause may use => proc, called with key."
+  },
+  "cond": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(cond (test e ...) ... (test => proc) ... (else e ...))",
+    "description": "The body of the first clause whose test is true; with =>, proc called with the test value; else matches anything."
+  },
+  "define-record-type": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(define-record-type type (constructor field ...) predicate (field accessor [modifier]) ...)",
+    "description": "Defines a record type, as R7RS's: type itself; constructor, which makes a record from the fields it names, the others #f; predicate, true only of the type's records; and for each field an accessor and, when one is named, a modifier, which sets it. A record is a type of its own, not a vector, and prints as #<type>, without the angle brackets of a name such as <point>. equal? compares two records as eqv? does. A body may hold one, as it holds a define."
+  },
+  "do": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(do ((var init step) ...) (test result ...) body ...)",
+    "description": "A loop: binds each var to its init, then until test is true runs the body and steps each var; answers the results."
+  },
+  "guard": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(guard (var clause ...) body ...)",
+    "description": "Evaluates the body; if it raises, binds var to what was raised and tries the cond clauses, raising again if none matches."
+  },
+  "let*": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(let* ((name init) ...) body ...)",
+    "description": "As let, but each init sees the bindings before it."
+  },
+  "let*-values": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(let*-values ((formals expr) ...) body ...)",
+    "description": "As let-values, but each expr sees the bindings before it."
+  },
+  "let-values": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(let-values ((formals expr) ...) body ...)",
+    "description": "Binds the values of each expr to its formals, as lambda parameters, evaluated outside the bindings."
+  },
+  "letrec": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(letrec ((name init) ...) body ...)",
+    "description": "As letrec*: bindings visible to every init and the body."
+  },
+  "letrec*": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(letrec* ((name init) ...) body ...)",
+    "description": "Bindings visible to every init and the body, assigned in order: for procedures that call each other."
+  },
+  "library": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(library name (export name ...))",
+    "description": "The first form of a library's file: the file's top-level definitions belong to the library name, and only the names exported are brought in by (require 'name). Each definition is also reachable by its full name, name:definition, from anywhere."
+  },
+  "or": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(or e ...)",
+    "description": "The first true value, or #f; evaluation stops there."
+  },
+  "parameterize": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(parameterize ((param value) ...) body ...)",
+    "description": "Evaluates the body with each param giving value (after its converter), and gives the old values back however the body is left: by returning, an error or a restart."
+  },
+  "restart-case": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(restart-case form (name (param ...) body ...) ...)",
+    "description": "Evaluates form with named restarts; invoking one leaves form and evaluates its body with the arguments."
+  },
+  "unless": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(unless test body ...)",
+    "description": "Evaluates the body when test is false."
+  },
+  "when": {
+    "category": "Derived forms",
+    "kind": "macro",
+    "call": "(when test body ...)",
+    "description": "Evaluates the body when test is true."
+  },
+  "boolean=?": {
+    "category": "Equality and types",
+    "kind": "procedure",
+    "call": "(boolean=? boolean1 boolean2 boolean3 ...)",
+    "description": "True if the booleans are all #t or all #f."
+  },
+  "boolean?": {
+    "category": "Equality and types",
+    "kind": "procedure",
+    "call": "(boolean? x)",
+    "description": "True if x is #t or #f."
+  },
+  "char?": {
+    "category": "Equality and types",
+    "kind": "procedure",
+    "call": "(char? x)",
+    "description": "True if x is a character."
+  },
+  "eq?": {
+    "category": "Equality and types",
+    "kind": "procedure",
+    "call": "(eq? a b)",
+    "description": "True if a and b are the same object."
+  },
+  "equal?": {
+    "category": "Equality and types",
+    "kind": "procedure",
+    "call": "(equal? a b)",
+    "description": "True if a and b are eqv?, or pairs, vectors or strings with equal? contents."
+  },
+  "eqv?": {
+    "category": "Equality and types",
+    "kind": "procedure",
+    "call": "(eqv? a b)",
+    "description": "True if a and b are the same object, or numbers of the same exactness and value, or the same character."
+  },
+  "integer?": {
+    "category": "Equality and types",
+    "kind": "procedure",
+    "call": "(integer? x)",
+    "description": "True if x is an integer, exact or not: (integer? 2.0) is true."
+  },
+  "not": {
+    "category": "Equality and types",
+    "kind": "procedure",
+    "call": "(not x)",
+    "description": "True if x is #f, the only false value."
+  },
+  "number?": {
+    "category": "Equality and types",
+    "kind": "procedure",
+    "call": "(number? x)",
+    "description": "True if x is a number."
+  },
+  "procedure?": {
+    "category": "Equality and types",
+    "kind": "procedure",
+    "call": "(procedure? x)",
+    "description": "True if x is a procedure."
+  },
+  "string?": {
+    "category": "Equality and types",
+    "kind": "procedure",
+    "call": "(string? x)",
+    "description": "True if x is a string."
+  },
+  "symbol?": {
+    "category": "Equality and types",
+    "kind": "procedure",
+    "call": "(symbol? x)",
+    "description": "True if x is a symbol."
+  },
+  "*": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(* z ...)",
+    "description": "The product of the numbers; 1 for none."
+  },
+  "+": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(+ z ...)",
+    "description": "The sum of the numbers; 0 for none."
+  },
+  "-": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(- z w ...)",
+    "description": "z minus each w in turn; with one argument, its negation."
+  },
+  "/": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(/ z w ...)",
+    "description": "z divided by each w in turn; with one argument, its reciprocal. Exact division stays exact (1/3); a float divided by zero gives an infinity or NaN."
+  },
+  "<": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(< x1 x2 ...)",
+    "description": "True if the numbers are strictly increasing."
+  },
+  "<=": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(<= x1 x2 ...)",
+    "description": "True if the numbers never decrease."
+  },
+  "=": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(= z1 z2 ...)",
+    "description": "True if the numbers are all equal."
+  },
+  ">": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(> x1 x2 ...)",
+    "description": "True if the numbers are strictly decreasing."
+  },
+  ">=": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(>= x1 x2 ...)",
+    "description": "True if the numbers never increase."
+  },
+  "abs": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(abs x)",
+    "description": "The absolute value of the real number x."
+  },
+  "acos": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(acos z)",
+    "description": "The arccosine of z; +nan.0 outside -1 to 1."
+  },
+  "asin": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(asin z)",
+    "description": "The arcsine of z; +nan.0 outside -1 to 1."
+  },
+  "atan": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(atan y [x])",
+    "description": "The arctangent of y, or of y/x in the right quadrant."
+  },
+  "ceiling": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(ceiling x)",
+    "description": "The smallest integer not less than x; a float stays a float."
+  },
+  "complex?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(complex? x)",
+    "description": "True if x is a number: there are no non-real numbers built in."
+  },
+  "cos": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(cos z)",
+    "description": "The cosine of z, in radians."
+  },
+  "denominator": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(denominator q)",
+    "description": "The denominator of the rational q in lowest terms, always positive."
+  },
+  "even?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(even? n)",
+    "description": "True if the integer n is even."
+  },
+  "exact": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(exact z)",
+    "description": "The exact number equal to z: a float gives the fraction it holds exactly. An error for an infinity or NaN."
+  },
+  "exact->inexact": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(exact->inexact z)",
+    "description": "The old name of inexact."
+  },
+  "exact-integer-sqrt": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(exact-integer-sqrt n)",
+    "description": "Two values: the largest integer s with s*s not above n, and n - s*s."
+  },
+  "exact-integer?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(exact-integer? x)",
+    "description": "True if x is an exact integer."
+  },
+  "exact-rational?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(exact-rational? x)",
+    "description": "True if x is an exact integer or an exact fraction."
+  },
+  "exact?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(exact? z)",
+    "description": "True if the number z is exact."
+  },
+  "exp": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(exp z)",
+    "description": "e raised to the power z."
+  },
+  "expt": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(expt z1 z2)",
+    "description": "z1 raised to the power z2: exact for an exact base and an exact integer power."
+  },
+  "finite?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(finite? z)",
+    "description": "True if the number z is neither infinite nor NaN."
+  },
+  "floor": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(floor x)",
+    "description": "The largest integer not greater than x; a float stays a float."
+  },
+  "floor-quotient": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(floor-quotient n d)",
+    "description": "The quotient of n by d, rounded toward minus infinity."
+  },
+  "floor-remainder": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(floor-remainder n d)",
+    "description": "The remainder of n by d after floor-quotient; it has the sign of d."
+  },
+  "floor/": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(floor/ n d)",
+    "description": "Two values: the quotient of n by d rounded toward minus infinity, and the remainder, which has the sign of d."
+  },
+  "gcd": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(gcd n ...)",
+    "description": "The greatest common divisor of the integers, never negative; 0 for none."
+  },
+  "inexact": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(inexact z)",
+    "description": "The float nearest to z."
+  },
+  "inexact->exact": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(inexact->exact z)",
+    "description": "The old name of exact."
+  },
+  "inexact?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(inexact? z)",
+    "description": "True if the number z is inexact (a float)."
+  },
+  "infinite?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(infinite? z)",
+    "description": "True if the number z is +inf.0 or -inf.0."
+  },
+  "lcm": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(lcm n ...)",
+    "description": "The least common multiple of the integers, never negative; 1 for none."
+  },
+  "log": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(log z [base])",
+    "description": "The natural logarithm of z, or its logarithm in base; -inf.0 at zero, +nan.0 below it."
+  },
+  "magnitude": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(magnitude x)",
+    "description": "The magnitude of x: for a real number, its absolute value."
+  },
+  "max": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(max x y ...)",
+    "description": "The largest of the real numbers; inexact if any of them is."
+  },
+  "min": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(min x y ...)",
+    "description": "The smallest of the real numbers; inexact if any of them is."
+  },
+  "modulo": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(modulo n d)",
+    "description": "The old name of floor-remainder."
+  },
+  "nan?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(nan? z)",
+    "description": "True if the number z is a NaN."
+  },
+  "negative?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(negative? x)",
+    "description": "True if the real number x is less than zero."
+  },
+  "numerator": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(numerator q)",
+    "description": "The numerator of the rational q in lowest terms."
+  },
+  "odd?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(odd? n)",
+    "description": "True if the integer n is odd."
+  },
+  "positive?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(positive? x)",
+    "description": "True if the real number x is greater than zero."
+  },
+  "quotient": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(quotient n d)",
+    "description": "The old name of truncate-quotient."
+  },
+  "rational?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(rational? x)",
+    "description": "True if x is a rational number: an exact rational, or a finite float."
+  },
+  "rationalize": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(rationalize x y)",
+    "description": "The simplest rational number within y of x; inexact if either is."
+  },
+  "real?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(real? x)",
+    "description": "True if x is a real number."
+  },
+  "remainder": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(remainder n d)",
+    "description": "The old name of truncate-remainder."
+  },
+  "round": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(round x)",
+    "description": "The nearest integer to x, a half going to the even one; a float stays a float."
+  },
+  "sin": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(sin z)",
+    "description": "The sine of z, in radians."
+  },
+  "sqrt": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(sqrt x)",
+    "description": "The square root of x: exact for an exact perfect square, else inexact. An error for a negative number (complex numbers are not built in)."
+  },
+  "square": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(square z)",
+    "description": "z times z."
+  },
+  "tan": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(tan z)",
+    "description": "The tangent of z, in radians."
+  },
+  "truncate": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(truncate x)",
+    "description": "x with its fraction dropped, toward zero; a float stays a float."
+  },
+  "truncate-quotient": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(truncate-quotient n d)",
+    "description": "The quotient of n by d, rounded toward zero."
+  },
+  "truncate-remainder": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(truncate-remainder n d)",
+    "description": "The remainder of n by d after truncate-quotient; it has the sign of n."
+  },
+  "truncate/": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(truncate/ n d)",
+    "description": "Two values: the quotient of n by d rounded toward zero, and the remainder, which has the sign of n."
+  },
+  "zero?": {
+    "category": "Numbers",
+    "kind": "procedure",
+    "call": "(zero? z)",
+    "description": "True if z is zero, exact or inexact."
+  },
+  "color": {
+    "category": "Colors",
+    "kind": "procedure",
+    "call": "(color red green blue [alpha])",
+    "description": "An immutable RGBA record. Channels are exact integers from 0 to 255; alpha defaults to 255."
+  },
+  "color-alpha": {
+    "category": "Colors",
+    "kind": "procedure",
+    "call": "(color-alpha color)",
+    "description": "The color's alpha channel, from 0 (transparent) to 255 (opaque)."
+  },
+  "color-blue": {
+    "category": "Colors",
+    "kind": "procedure",
+    "call": "(color-blue color)",
+    "description": "The color's blue channel, an exact integer from 0 to 255."
+  },
+  "color-green": {
+    "category": "Colors",
+    "kind": "procedure",
+    "call": "(color-green color)",
+    "description": "The color's green channel, an exact integer from 0 to 255."
+  },
+  "color-red": {
+    "category": "Colors",
+    "kind": "procedure",
+    "call": "(color-red color)",
+    "description": "The color's red channel, an exact integer from 0 to 255."
+  },
+  "color:black": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:black",
+    "description": "Opaque CGA black: RGBA (0 0 0 255)."
+  },
+  "color:blue": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:blue",
+    "description": "Opaque CGA blue: RGBA (0 0 170 255)."
+  },
+  "color:brown": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:brown",
+    "description": "Opaque CGA brown: RGBA (170 85 0 255)."
+  },
+  "color:cyan": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:cyan",
+    "description": "Opaque CGA cyan: RGBA (0 170 170 255)."
+  },
+  "color:dark-gray": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:dark-gray",
+    "description": "Opaque CGA dark gray: RGBA (85 85 85 255)."
+  },
+  "color:green": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:green",
+    "description": "Opaque CGA green: RGBA (0 170 0 255)."
+  },
+  "color:light-blue": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:light-blue",
+    "description": "Opaque CGA light blue: RGBA (85 85 255 255)."
+  },
+  "color:light-cyan": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:light-cyan",
+    "description": "Opaque CGA light cyan: RGBA (85 255 255 255)."
+  },
+  "color:light-gray": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:light-gray",
+    "description": "Opaque CGA light gray: RGBA (170 170 170 255)."
+  },
+  "color:light-green": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:light-green",
+    "description": "Opaque CGA light green: RGBA (85 255 85 255)."
+  },
+  "color:light-magenta": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:light-magenta",
+    "description": "Opaque CGA light magenta: RGBA (255 85 255 255)."
+  },
+  "color:light-red": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:light-red",
+    "description": "Opaque CGA light red: RGBA (255 85 85 255)."
+  },
+  "color:magenta": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:magenta",
+    "description": "Opaque CGA magenta: RGBA (170 0 170 255)."
+  },
+  "color:red": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:red",
+    "description": "Opaque CGA red: RGBA (170 0 0 255)."
+  },
+  "color:transparent": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:transparent",
+    "description": "Transparent black: RGBA (0 0 0 0)."
+  },
+  "color:white": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:white",
+    "description": "Opaque CGA white: RGBA (255 255 255 255)."
+  },
+  "color:yellow": {
+    "category": "Colors",
+    "kind": "value",
+    "call": "color:yellow",
+    "description": "Opaque CGA yellow: RGBA (255 255 85 255)."
+  },
+  "color=?": {
+    "category": "Colors",
+    "kind": "procedure",
+    "call": "(color=? first second)",
+    "description": "#t if two color records have the same four channels. Ordinary record equality still compares identity."
+  },
+  "color?": {
+    "category": "Colors",
+    "kind": "procedure",
+    "call": "(color? value)",
+    "description": "#t if value is a color record."
+  },
+  "alist-delete": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(alist-delete key alist [=])",
+    "description": "A new alist without the entries whose key is key, compared as (= key entry-key) with = (equal? by default); alist itself is unchanged."
+  },
+  "any": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(any pred list)",
+    "description": "The first true value (pred element) answers, trying the elements in order, or #f if there is none: (any (lambda (n) (and (even? n) (* n n))) (list 1 2 3)) is 4."
+  },
+  "append": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(append list ... x)",
+    "description": "A list of the elements of each list in turn, ending in x, which is shared, not copied."
+  },
+  "append-map": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(append-map f list)",
+    "description": "The lists (f element) answers, appended in order: (apply append (map f list)) in one step."
+  },
+  "assoc": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(assoc key alist)",
+    "description": "The first pair of the association list whose car is equal? to key, or #f."
+  },
+  "assq": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(assq key alist)",
+    "description": "The first pair of the association list whose car is eq? to key, or #f."
+  },
+  "assv": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(assv key alist)",
+    "description": "The first pair of the association list whose car is eqv? to key, or #f."
+  },
+  "caaaar": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(caaaar pair)",
+    "description": "The car of the car of the car of the car of pair."
+  },
+  "caaadr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(caaadr pair)",
+    "description": "The car of the car of the car of the cdr of pair."
+  },
+  "caaar": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(caaar pair)",
+    "description": "The car of the car of the car of pair."
+  },
+  "caadar": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(caadar pair)",
+    "description": "The car of the car of the cdr of the car of pair."
+  },
+  "caaddr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(caaddr pair)",
+    "description": "The car of the car of the cdr of the cdr of pair."
+  },
+  "caadr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(caadr pair)",
+    "description": "The car of the car of the cdr of pair."
+  },
+  "caar": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(caar pair)",
+    "description": "The car of the car of pair."
+  },
+  "cadaar": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cadaar pair)",
+    "description": "The car of the cdr of the car of the car of pair."
+  },
+  "cadadr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cadadr pair)",
+    "description": "The car of the cdr of the car of the cdr of pair."
+  },
+  "cadar": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cadar pair)",
+    "description": "The car of the cdr of the car of pair."
+  },
+  "caddar": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(caddar pair)",
+    "description": "The car of the cdr of the cdr of the car of pair."
+  },
+  "cadddr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cadddr pair)",
+    "description": "The car of the cdr of the cdr of the cdr of pair: the fourth element of a list."
+  },
+  "caddr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(caddr pair)",
+    "description": "The car of the cdr of the cdr of pair: the third element of a list."
+  },
+  "cadr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cadr pair)",
+    "description": "The car of the cdr of pair: the second element of a list."
+  },
+  "car": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(car pair)",
+    "description": "The first element of pair."
+  },
+  "cdaaar": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cdaaar pair)",
+    "description": "The cdr of the car of the car of the car of pair."
+  },
+  "cdaadr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cdaadr pair)",
+    "description": "The cdr of the car of the car of the cdr of pair."
+  },
+  "cdaar": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cdaar pair)",
+    "description": "The cdr of the car of the car of pair."
+  },
+  "cdadar": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cdadar pair)",
+    "description": "The cdr of the car of the cdr of the car of pair."
+  },
+  "cdaddr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cdaddr pair)",
+    "description": "The cdr of the car of the cdr of the cdr of pair."
+  },
+  "cdadr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cdadr pair)",
+    "description": "The cdr of the car of the cdr of pair."
+  },
+  "cdar": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cdar pair)",
+    "description": "The cdr of the car of pair."
+  },
+  "cddaar": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cddaar pair)",
+    "description": "The cdr of the cdr of the car of the car of pair."
+  },
+  "cddadr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cddadr pair)",
+    "description": "The cdr of the cdr of the car of the cdr of pair."
+  },
+  "cddar": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cddar pair)",
+    "description": "The cdr of the cdr of the car of pair."
+  },
+  "cdddar": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cdddar pair)",
+    "description": "The cdr of the cdr of the cdr of the car of pair."
+  },
+  "cddddr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cddddr pair)",
+    "description": "The cdr of the cdr of the cdr of the cdr of pair."
+  },
+  "cdddr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cdddr pair)",
+    "description": "The cdr of the cdr of the cdr of pair."
+  },
+  "cddr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cddr pair)",
+    "description": "The cdr of the cdr of pair: a list without its first two elements."
+  },
+  "cdr": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cdr pair)",
+    "description": "The second element of pair: for a list, the rest of it."
+  },
+  "cons": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(cons a b)",
+    "description": "A new pair whose car is a and whose cdr is b."
+  },
+  "delete": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(delete x list [=])",
+    "description": "The elements of list that are not x, compared with = (equal? by default), in order."
+  },
+  "delete-duplicates": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(delete-duplicates list [=])",
+    "description": "list without its repeated elements, compared with = (equal? by default): the first of each is kept, in order."
+  },
+  "every": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(every pred list)",
+    "description": "#t for an empty list; otherwise #f as soon as (pred element) is false, else the value pred answered for the last element."
+  },
+  "filter": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(filter pred list)",
+    "description": "The elements of list for which (pred element) is true, in order."
+  },
+  "filter-map": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(filter-map f list)",
+    "description": "The true values of (f element), in order: map, keeping only what is not #f."
+  },
+  "find": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(find pred list)",
+    "description": "The first element of list for which (pred element) is true, or #f if there is none."
+  },
+  "fold": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(fold kons knil list)",
+    "description": "Combines the elements of list from the left: (kons element accumulator), starting from knil. (fold + 0 list) sums a list; (fold cons '() list) reverses it."
+  },
+  "for-each": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(for-each proc list)",
+    "description": "Calls proc on each element of list, in order, for its effect."
+  },
+  "iota": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(iota count [start [step]])",
+    "description": "A list of count numbers: start (0 by default), then each step (1 by default) more. (iota 5) is (0 1 2 3 4); (iota 5 1) is (1 2 3 4 5)."
+  },
+  "length": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(length list)",
+    "description": "The number of elements of list; an error for an improper or circular list."
+  },
+  "list": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(list x ...)",
+    "description": "A new list of the arguments."
+  },
+  "list-ref": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(list-ref list k)",
+    "description": "Element k of list, counting from 0."
+  },
+  "list-tail": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(list-tail list k)",
+    "description": "The list after its first k elements, sharing its structure."
+  },
+  "list?": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(list? x)",
+    "description": "True if x is a proper list: finite, and ending in the empty list."
+  },
+  "map": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(map proc list)",
+    "description": "A new list of the results of calling proc on each element of list."
+  },
+  "member": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(member x list)",
+    "description": "The first tail of list whose car is equal? to x, or #f."
+  },
+  "memq": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(memq x list)",
+    "description": "The first tail of list whose car is eq? to x, or #f."
+  },
+  "memv": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(memv x list)",
+    "description": "The first tail of list whose car is eqv? to x, or #f."
+  },
+  "null?": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(null? x)",
+    "description": "True if x is the empty list."
+  },
+  "pair?": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(pair? x)",
+    "description": "True if x is a pair."
+  },
+  "reduce": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(reduce f ridentity list)",
+    "description": "As fold with the first element as the start: (reduce + 0 list) sums a list, and an empty list answers ridentity."
+  },
+  "remove": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(remove pred list)",
+    "description": "The elements of list for which (pred element) is false, in order: filter with the test turned around (SRFI 1)."
+  },
+  "reverse": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(reverse list)",
+    "description": "A new list of the elements of list in reverse order."
+  },
+  "set-car!": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(set-car! pair x)",
+    "description": "Replaces the car of pair with x."
+  },
+  "set-cdr!": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(set-cdr! pair x)",
+    "description": "Replaces the cdr of pair with x."
+  },
+  "sort": {
+    "category": "Lists",
+    "kind": "procedure",
+    "call": "(sort sequence less?)",
+    "description": "A new list (or vector, for a vector) of the elements of sequence in order by less?, stable: equal elements keep their order. (sort (list 3 1 2) <) is (1 2 3)."
+  },
+  "char->integer": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(char->integer char)",
+    "description": "The Unicode code point of char."
+  },
+  "char-alphabetic?": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(char-alphabetic? char)",
+    "description": "True if char is a letter."
+  },
+  "char-ci=?": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(char-ci=? c1 c2 ...)",
+    "description": "True if the characters are the same, ignoring case."
+  },
+  "char-downcase": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(char-downcase char)",
+    "description": "The lower-case form of char."
+  },
+  "char-lower-case?": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(char-lower-case? char)",
+    "description": "True if char is a lower-case letter."
+  },
+  "char-numeric?": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(char-numeric? char)",
+    "description": "True if char is a digit."
+  },
+  "char-upcase": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(char-upcase char)",
+    "description": "The upper-case form of char."
+  },
+  "char-upper-case?": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(char-upper-case? char)",
+    "description": "True if char is an upper-case letter."
+  },
+  "char-whitespace?": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(char-whitespace? char)",
+    "description": "True if char is white space."
+  },
+  "char<=?": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(char<=? c1 c2 ...)",
+    "description": "True if the code points never decrease."
+  },
+  "char<?": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(char<? c1 c2 ...)",
+    "description": "True if the code points are strictly increasing."
+  },
+  "char=?": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(char=? c1 c2 ...)",
+    "description": "True if the characters are all the same."
+  },
+  "char>=?": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(char>=? c1 c2 ...)",
+    "description": "True if the code points never increase."
+  },
+  "char>?": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(char>? c1 c2 ...)",
+    "description": "True if the code points are strictly decreasing."
+  },
+  "digit-value": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(digit-value char)",
+    "description": "The value of the digit char, or #f if it is not a digit."
+  },
+  "integer->char": {
+    "category": "Characters",
+    "kind": "procedure",
+    "call": "(integer->char n)",
+    "description": "The character with the Unicode code point n."
+  },
+  "list->string": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(list->string list)",
+    "description": "A new string of the characters of list."
+  },
+  "make-string": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(make-string k [char])",
+    "description": "A new string of k characters, each char (a space by default)."
+  },
+  "number->string": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(number->string z [radix])",
+    "description": "The text of the number z, as write writes it, in radix."
+  },
+  "string": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string char ...)",
+    "description": "A new string of the characters."
+  },
+  "string->list": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string->list string [start [end]])",
+    "description": "A list of the characters of string."
+  },
+  "string->number": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string->number string [radix])",
+    "description": "The number string reads as, or #f; radix is 2, 8, 10 or 16."
+  },
+  "string->symbol": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string->symbol string)",
+    "description": "The symbol spelled string."
+  },
+  "string-append": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-append string ...)",
+    "description": "A new string of the characters of each string in turn."
+  },
+  "string-ci=?": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-ci=? s1 s2 ...)",
+    "description": "True if the strings are the same, ignoring case."
+  },
+  "string-copy": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-copy string [start [end]])",
+    "description": "A new string of the characters of string from start to end."
+  },
+  "string-copy!": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-copy! to at from [start [end]])",
+    "description": "Copies the characters of from, start to end, into to at index at."
+  },
+  "string-downcase": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-downcase string)",
+    "description": "A new string of string in lower case."
+  },
+  "string-fill!": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-fill! string char)",
+    "description": "Replaces every character of string with char."
+  },
+  "string-index": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-index string char)",
+    "description": "The index of the first char in string, or #f."
+  },
+  "string-join": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-join list [separator])",
+    "description": "A new string of the strings of list, with separator between them."
+  },
+  "string-length": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-length string)",
+    "description": "The number of characters of string."
+  },
+  "string-prefix?": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-prefix? prefix string)",
+    "description": "#t if string begins with prefix."
+  },
+  "string-ref": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-ref string k)",
+    "description": "The character of string at index k, from 0."
+  },
+  "string-search": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-search string pattern)",
+    "description": "The index where pattern first occurs in string, or #f."
+  },
+  "string-set!": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-set! string k char)",
+    "description": "Replaces the character of string at index k with char."
+  },
+  "string-split": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-split string char)",
+    "description": "A list of the parts of string between the occurrences of char."
+  },
+  "string-suffix?": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-suffix? suffix string)",
+    "description": "#t if string ends with suffix."
+  },
+  "string-trim": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-trim string)",
+    "description": "A new string of string without the white space at either end."
+  },
+  "string-upcase": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string-upcase string)",
+    "description": "A new string of string in upper case."
+  },
+  "string<=?": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string<=? s1 s2 ...)",
+    "description": "True if the strings never decrease, by code point."
+  },
+  "string<?": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string<? s1 s2 ...)",
+    "description": "True if the strings are strictly increasing, by code point."
+  },
+  "string=?": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string=? s1 s2 ...)",
+    "description": "True if the strings are all the same."
+  },
+  "string>=?": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string>=? s1 s2 ...)",
+    "description": "True if the strings never increase, by code point."
+  },
+  "string>?": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(string>? s1 s2 ...)",
+    "description": "True if the strings are strictly decreasing, by code point."
+  },
+  "substring": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(substring string start [end])",
+    "description": "A new string of the characters of string from start to end."
+  },
+  "symbol->string": {
+    "category": "Strings",
+    "kind": "procedure",
+    "call": "(symbol->string symbol)",
+    "description": "A new string of the name of symbol."
+  },
+  "bytevector": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(bytevector byte ...)",
+    "description": "A mutable bytevector of exact octets (0..255), distinct from an ordinary vector. Construct with this procedure, not a #u8 reader literal."
+  },
+  "bytevector-length": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(bytevector-length bytes)",
+    "description": "The number of octets in a bytevector."
+  },
+  "bytevector-u8-ref": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(bytevector-u8-ref bytes index)",
+    "description": "The octet at a zero-based index."
+  },
+  "bytevector-u8-set!": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(bytevector-u8-set! bytes index byte)",
+    "description": "Replace an octet, validating the exact integer byte (0..255)."
+  },
+  "bytevector?": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(bytevector? value)",
+    "description": "#t if value is a bytevector."
+  },
+  "list->array": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(list->array list)",
+    "description": "A new vector of the elements of list, as list->vector answers. cog-lisp's answers a Smalltalk Array; wdos has none."
+  },
+  "list->vector": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(list->vector list)",
+    "description": "A new vector of the elements of list."
+  },
+  "make-bytevector": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(make-bytevector length [fill])",
+    "description": "A mutable bytevector; fill is an octet and defaults to zero."
+  },
+  "make-vector": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(make-vector k [fill])",
+    "description": "A new vector of k elements, each fill."
+  },
+  "subvector": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(subvector vector start end)",
+    "description": "A new vector of the elements of vector from start to end."
+  },
+  "vector": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(vector x ...)",
+    "description": "A new vector of the arguments."
+  },
+  "vector->list": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(vector->list vector [start [end]])",
+    "description": "A list of the elements of vector."
+  },
+  "vector-append": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(vector-append vector ...)",
+    "description": "A new vector of the elements of each vector in turn."
+  },
+  "vector-copy": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(vector-copy vector [start [end]])",
+    "description": "A new vector of the elements of vector from start to end."
+  },
+  "vector-fill!": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(vector-fill! vector x)",
+    "description": "Replaces every element of vector with x."
+  },
+  "vector-for-each": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(vector-for-each proc vector)",
+    "description": "Calls proc on each element of vector, in order."
+  },
+  "vector-length": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(vector-length vector)",
+    "description": "The number of elements of vector."
+  },
+  "vector-map": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(vector-map proc vector)",
+    "description": "A new vector of the results of calling proc on each element of vector."
+  },
+  "vector-ref": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(vector-ref vector k)",
+    "description": "The element of vector at index k, from 0."
+  },
+  "vector-set!": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(vector-set! vector k x)",
+    "description": "Replaces the element of vector at index k with x."
+  },
+  "vector?": {
+    "category": "Vectors",
+    "kind": "procedure",
+    "call": "(vector? x)",
+    "description": "True if x is a vector."
+  },
+  "alist->hash-table": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(alist->hash-table alist [equality])",
+    "description": "A new hash table of the pairs of alist; the first of a repeated key wins."
+  },
+  "hash-table->alist": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table->alist table)",
+    "description": "An association list of the keys and values of table."
+  },
+  "hash-table-clear!": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-clear! table)",
+    "description": "Removes every key from table."
+  },
+  "hash-table-contains?": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-contains? table key)",
+    "description": "True if table has a value for key."
+  },
+  "hash-table-copy": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-copy table)",
+    "description": "A new hash table with the keys and values of table."
+  },
+  "hash-table-count": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-count table)",
+    "description": "The number of keys in table."
+  },
+  "hash-table-delete!": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-delete! table key)",
+    "description": "Removes key and its value from table."
+  },
+  "hash-table-exists?": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-exists? table key)",
+    "description": "The old name of hash-table-contains?."
+  },
+  "hash-table-keys": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-keys table)",
+    "description": "A list of the keys of table, in the order they were added."
+  },
+  "hash-table-ref": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-ref table key [missing [found]])",
+    "description": "The value of key in table, given to found if there is one; if there is none, the result of calling missing, or an error."
+  },
+  "hash-table-ref/default": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-ref/default table key default)",
+    "description": "The value of key in table, or default."
+  },
+  "hash-table-set!": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-set! table key value)",
+    "description": "Associates key with value in table."
+  },
+  "hash-table-size": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-size table)",
+    "description": "The old name of hash-table-count."
+  },
+  "hash-table-update!": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-update! table key proc [missing])",
+    "description": "Replaces the value of key with the result of calling proc on it."
+  },
+  "hash-table-update!/default": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-update!/default table key proc default)",
+    "description": "As hash-table-update!, with default as the value of a missing key."
+  },
+  "hash-table-values": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-values table)",
+    "description": "A list of the values of table, in the order of their keys."
+  },
+  "hash-table-walk": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table-walk table proc)",
+    "description": "Calls proc on each key and its value."
+  },
+  "hash-table?": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(hash-table? x)",
+    "description": "True if x is a hash table."
+  },
+  "make-hash-table": {
+    "category": "Hash tables",
+    "kind": "procedure",
+    "call": "(make-hash-table [equality])",
+    "description": "A new hash table comparing keys with equality: eq?, eqv? or equal? (the default)."
+  },
+  "apply": {
+    "category": "Control",
+    "kind": "procedure",
+    "call": "(apply proc list)",
+    "description": "Calls proc with the elements of list as its arguments."
+  },
+  "call-with-values": {
+    "category": "Control",
+    "kind": "procedure",
+    "call": "(call-with-values producer consumer)",
+    "description": "Calls consumer with the values producer answers."
+  },
+  "getter-with-setter": {
+    "category": "Control",
+    "kind": "procedure",
+    "call": "(getter-with-setter get set)",
+    "description": "A procedure that does what get does and whose setter is set, as SRFI 17 specifies: (set! ((getter-with-setter get set) x) v) calls (set x v). get itself is left as it is."
+  },
+  "make-parameter": {
+    "category": "Control",
+    "kind": "procedure",
+    "call": "(make-parameter value [converter])",
+    "description": "A parameter: a procedure that answers its current value when called with no arguments. A converter is applied to value and to each value parameterize gives it."
+  },
+  "setter": {
+    "category": "Control",
+    "kind": "procedure",
+    "call": "(setter proc)",
+    "description": "The procedure (set! (proc arg ...) value) calls, as (s arg ... value): set-car! for car, set-cdr! for cdr, vector-set! for vector-ref, string-set! for string-ref, hash-table-set! for hash-table-ref and for hash-table-ref/default, and any a program adds with (set! (setter proc) s). Signals an error if proc has none. The setters of the built-in getters cannot be changed."
+  },
+  "values": {
+    "category": "Control",
+    "kind": "procedure",
+    "call": "(values x ...)",
+    "description": "Answers its arguments as several values; one value is just itself."
+  },
+  "abort": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(abort)",
+    "description": "Invokes the abort restart."
+  },
+  "compute-restarts": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(compute-restarts)",
+    "description": "A list of the active restarts, innermost first."
+  },
+  "condition-report": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(condition-report c)",
+    "description": "The text that describes the condition c, as the runner shows it."
+  },
+  "condition?": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(condition? x)",
+    "description": "True if x is a condition: anything raised or signalled."
+  },
+  "dynamic-wind": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(dynamic-wind before thunk after)",
+    "description": "Calls before, thunk and after, and calls after however thunk is left."
+  },
+  "error": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(error message irritant ...)",
+    "description": "Signals an error with message, and the irritants for its report."
+  },
+  "error-object-irritants": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(error-object-irritants e)",
+    "description": "The irritants of the error e, as a list."
+  },
+  "error-object-message": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(error-object-message e)",
+    "description": "The message of the error e."
+  },
+  "error-object?": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(error-object? x)",
+    "description": "True if x is an error, as error and the system signal them."
+  },
+  "file-error?": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(file-error? x)",
+    "description": "True if x is an error from opening a file."
+  },
+  "find-restart": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(find-restart name)",
+    "description": "The innermost active restart named name, or #f."
+  },
+  "invoke-restart": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(invoke-restart restart arg ...)",
+    "description": "Transfers to the active restart (or the one with that name), with the arguments."
+  },
+  "raise": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(raise obj)",
+    "description": "Raises obj to the current handlers; a handler that returns is an error."
+  },
+  "raise-continuable": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(raise-continuable obj)",
+    "description": "Raises obj; the value the handler returns is the value of raise-continuable."
+  },
+  "read-error?": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(read-error? x)",
+    "description": "True if x is an error from reading."
+  },
+  "restart-name": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(restart-name restart)",
+    "description": "The name of restart, a symbol."
+  },
+  "store-value": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(store-value x)",
+    "description": "Invokes the store-value restart with x."
+  },
+  "use-value": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(use-value x)",
+    "description": "Invokes the use-value restart with x."
+  },
+  "with-exception-handler": {
+    "category": "Conditions and restarts",
+    "kind": "procedure",
+    "call": "(with-exception-handler handler thunk)",
+    "description": "Calls thunk with handler handling what it raises."
+  },
+  "documentation-categories": {
+    "category": "Evaluation and macros",
+    "kind": "procedure",
+    "call": "(documentation-categories)",
+    "description": "The sections of the reference of the built-ins, in its order: the ones documentation-category answers."
+  },
+  "eval": {
+    "category": "Evaluation and macros",
+    "kind": "procedure",
+    "call": "(eval form)",
+    "description": "Compiles and runs form at top level, and answers its value."
+  },
+  "gensym": {
+    "category": "Evaluation and macros",
+    "kind": "procedure",
+    "call": "(gensym [prefix])",
+    "description": "A new uninterned symbol, unlike any other, for a name a macro makes up."
+  },
+  "macroexpand": {
+    "category": "Evaluation and macros",
+    "kind": "procedure",
+    "call": "(macroexpand form)",
+    "description": "form expanded until it is no longer a macro call."
+  },
+  "macroexpand-1": {
+    "category": "Evaluation and macros",
+    "kind": "procedure",
+    "call": "(macroexpand-1 form)",
+    "description": "form expanded once, if it is a macro call; else form itself."
+  },
+  "display": {
+    "category": "Output",
+    "kind": "procedure",
+    "call": "(display x [port])",
+    "description": "Writes x for a person: strings and characters as they are, to port or the current output."
+  },
+  "format": {
+    "category": "Output",
+    "kind": "procedure",
+    "call": "(format destination control arg ...), (format control arg ...)",
+    "description": "Writes control with its ~ directives filled in from the arguments. destination is #f or () (answer a string; () is what nil is with cl loaded), #t (the current output) or a port; with a control string first, as SRFI 28, the answer is a string. Directives, with Common Lisp parameters and flags: ~A display, ~S write (~mincol,colinc,minpad,padcharA; @ pads on the left); ~D ~B ~O ~X and ~nR integers (~mincol,padchar,commachar,intervalD; : groups digits, @ shows the sign); ~w,dF floats; ~C a character (~@C as #\\c); ~% newline, ~& fresh line, ~~ tilde (each takes a count); ~P plural (~:P the previous argument, ~@P y or ies); ~* skip, ~:* back, ~n@* go to argument n; ~{ ~} iteration (~:{ sublists, ~@{ the arguments left, ~^ leaves); ~[ ~; ~] choice (~:; default, ~:[ false and true, ~@[ when true); ~( ~) case (~:( words, ~@( first word, ~:@( upper); ~? a control string and its arguments. v as a parameter takes it from the arguments, # is the number of arguments left."
+  },
+  "newline": {
+    "category": "Output",
+    "kind": "procedure",
+    "call": "(newline [port])",
+    "description": "Writes a line break."
+  },
+  "write": {
+    "category": "Output",
+    "kind": "procedure",
+    "call": "(write x [port])",
+    "description": "Writes x so that read reads it back: strings in quotes, characters as #\\x."
+  },
+  "binary-port?": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(binary-port? value)",
+    "description": "#t for a binary file port, even after it closes."
+  },
+  "char-ready?": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(char-ready? [port])",
+    "description": "Whether a character can be read without waiting: false while a file that arrives slowly, such as a /dev/net body, has sent nothing more, and at the prompt until a line has been typed, since reading one opens the editor and waits."
+  },
+  "eof-object": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(eof-object)",
+    "description": "The eof object, which reading answers at the end of its input."
+  },
+  "eof-object?": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(eof-object? x)",
+    "description": "True if x is the eof object."
+  },
+  "get-output-string": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(get-output-string port)",
+    "description": "The string of what has been written to the output string port."
+  },
+  "json-read": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(json-read string)",
+    "description": "The value of the JSON text in string: an object is a hash table with string keys, an array a vector, true and false are #t and #f, and null is (), the empty list. Signals an error naming the place for text that is not JSON."
+  },
+  "json-write": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(json-write value [port])",
+    "description": "Writes value as JSON text, to port or the current output: a hash table with string keys as an object (its keys sorted), a vector as an array, a string, a real number, #t and #f, and () as null. Signals an error for anything else, such as a list or a symbol."
+  },
+  "open-input-string": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(open-input-string string)",
+    "description": "An input port that reads the characters of string."
+  },
+  "open-output-string": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(open-output-string)",
+    "description": "An output port that collects what is written to it."
+  },
+  "peek-char": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(peek-char [port])",
+    "description": "The next character from port, without reading it, or the eof object."
+  },
+  "peek-u8": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(peek-u8 port)",
+    "description": "Read the next octet without consuming it, or EOF. Repeated peeks preserve even a zero byte."
+  },
+  "read": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(read [port])",
+    "description": "The next datum from port (the current input by default), or the eof object."
+  },
+  "read-bytevector": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(read-bytevector count port)",
+    "description": "Read up to count octets into a new bytevector. Reads may be short. Return EOF only when no byte remains; count zero returns an empty bytevector."
+  },
+  "read-bytevector!": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(read-bytevector! bytes port [start [end]])",
+    "description": "Read into the exclusive-end bytevector range; return the number of octets read, or EOF. A zero-length range returns zero."
+  },
+  "read-char": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(read-char [port])",
+    "description": "The next character from port, or the eof object; with no port at the prompt, the next character of the line a person types."
+  },
+  "read-line": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(read-line [port])",
+    "description": "The rest of the line from port, without its line break, or the eof object. With no port at the prompt, one line a person types, which it waits for; Enter alone answers \"\"."
+  },
+  "read-string": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(read-string k [port])",
+    "description": "A string of the next k characters from port, or the eof object. Fewer at its end, and fewer when port's file arrives slowly, such as a /dev/net body, and has sent no more yet, so a program shows a reply as it comes."
+  },
+  "read-u8": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(read-u8 port)",
+    "description": "Read one exact octet from a binary input port, or EOF."
+  },
+  "textual-port?": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(textual-port? value)",
+    "description": "#t for a text port; binary ports cannot be used with character or string I/O."
+  },
+  "with-output-to-string": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(with-output-to-string thunk)",
+    "description": "Calls thunk with its output collected, and answers it as a string."
+  },
+  "write-bytevector": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(write-bytevector bytes port [start [end]])",
+    "description": "Write the exclusive-end byte range to a binary output port, handling partial writes. Defaults to the whole bytevector."
+  },
+  "write-char": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(write-char char [port])",
+    "description": "Writes char to port."
+  },
+  "write-string": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(write-string string [port])",
+    "description": "Writes the characters of string to port."
+  },
+  "write-u8": {
+    "category": "Ports",
+    "kind": "procedure",
+    "call": "(write-u8 byte port)",
+    "description": "Write an exact octet (0..255) to a binary output port."
+  },
+  "call-with-binary-input-file": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(call-with-binary-input-file path procedure)",
+    "description": "Call with a binary input port and close on return or unwind; pending reads retain their scope."
+  },
+  "call-with-binary-output-file": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(call-with-binary-output-file path procedure)",
+    "description": "Call with a binary output port and close on return or unwind. Errors may leave a partial file."
+  },
+  "call-with-input-file": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(call-with-input-file path proc)",
+    "description": "Calls proc with an input port on the file, closed afterwards. Console/tty ports read from the existing line editor and close on unwinding."
+  },
+  "call-with-input-output-file": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(call-with-input-output-file path proc)",
+    "description": "Calls proc with a port that reads and writes the file, as open-input-output-file gives, closed afterwards."
+  },
+  "call-with-output-file": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(call-with-output-file path proc)",
+    "description": "Calls proc with an output port on the file, closed afterwards. Console/tty output is live, and its port closes on unwinding without closing the default console."
+  },
+  "close-input-port": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(close-input-port port)",
+    "description": "Closes the input port."
+  },
+  "close-output-port": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(close-output-port port)",
+    "description": "Closes the output port, so what was written is in its file. On a port from open-input-output-file it closes the file."
+  },
+  "close-port": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(close-port port)",
+    "description": "Closes port."
+  },
+  "command-line": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(command-line)",
+    "description": "A list of the program name and its arguments, as strings."
+  },
+  "current-error-port": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(current-error-port)",
+    "description": "The port for error messages."
+  },
+  "current-input-port": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(current-input-port)",
+    "description": "The port read reads from by default."
+  },
+  "current-load-path": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(current-load-path)",
+    "description": "The full path of the file being loaded or run, or #f."
+  },
+  "current-output-port": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(current-output-port)",
+    "description": "The port display and write write to by default."
+  },
+  "delete-file": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(delete-file path)",
+    "description": "Deletes the file at path."
+  },
+  "file-exists?": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(file-exists? path)",
+    "description": "True if there is a file at path."
+  },
+  "open-binary-input-file": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(open-binary-input-file path)",
+    "description": "Open a live byte-preserving input port. Close it with close-port. Binary ports require an explicit port argument for byte I/O."
+  },
+  "open-binary-output-file": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(open-binary-output-file path)",
+    "description": "Open a live binary output port, creating or truncating the file immediately. Writes are incremental, not buffered until close."
+  },
+  "open-input-file": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(open-input-file path)",
+    "description": "An input port reading the file at path. /dev/console and /dev/tty are live terminal ports using the existing line editor."
+  },
+  "open-input-output-file": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(open-input-output-file path)",
+    "description": "A port that reads and writes the file at path, which must exist, for a device such as /dev/net/clone. Each write reaches the file before the call returns. Console/tty ports also support console-control and line-edited input."
+  },
+  "open-output-file": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(open-output-file path)",
+    "description": "An output port writing the file at path, which is replaced. /dev/console and /dev/tty instead open live terminal handles: writes are immediate, with no creation or truncation."
+  },
+  "require": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(require 'name), (require \"file.lisp\")",
+    "description": "Loads a library once: 'name loads name.lisp from /lib, and a string names a file, relative to the file being loaded. A second require of the same file does nothing. The library's names are global, as load makes them: wdos has no exports, prefixes or namespaces. Answers nothing."
+  },
+  "with-input-from-file": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(with-input-from-file path thunk)",
+    "description": "Calls thunk with the current input read from the file."
+  },
+  "with-output-to-file": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(with-output-to-file path thunk)",
+    "description": "Calls thunk with the current output written to the file."
+  },
+  "write-shared": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(write-shared x [port])",
+    "description": "Writes x with a datum label for every part it shares, so the sharing reads back."
+  },
+  "*env*": {
+    "category": "The system",
+    "kind": "value",
+    "call": "*env*",
+    "description": "The VM environment hash table, keyed by symbols. tab-width controls console tab stops; defaults and user settings are loaded at reboot. Interactive changes last for the session."
+  },
+  "clear": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(clear)",
+    "description": "An alias for console-clear!: clears the console without changing the session."
+  },
+  "console-cell": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-cell column row)",
+    "description": "The visible cell as (glyph foreground background), where glyph is a CP437 integer 0 to 255 and colors are standard color records. Returns #f outside the grid. Does not change presentation state."
+  },
+  "console-clear!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-clear!)",
+    "description": "Clears the console and moves its caret to the top-left, through control on its terminal handle. Earlier output is flushed first. Definitions, files, history and the VM environment are unchanged. Returns no value."
+  },
+  "console-clear-region!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-clear-region! column row width height)",
+    "description": "Fills a clipped rectangle with spaces using effective colors after inverse. Coordinates are signed 32-bit exact integers; dimensions are non-negative 32-bit exact integers. Empty rectangles do nothing. Leaves caret and style unchanged. Returns no value."
+  },
+  "console-colors": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-colors)",
+    "description": "The selected foreground and background as two standard color records. A transparent background has alpha zero."
+  },
+  "console-control": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-control terminal-port operation . arguments)",
+    "description": "Controls an open /dev/console or /dev/tty port. Operations: get-size, get-position, set-position, get-colors, set-colors, get-inverse, set-inverse, get-cursor-visible, set-cursor-visible, get-cursor-blink, set-cursor-blink, clear, clear-region, scroll, write-at, get-cell and set-cell. Arguments and results match the default console procedures. Mutations require a writable terminal port; queries accept either mode. Rejects closed, ordinary file and string ports before effects."
+  },
+  "console-cursor-blink?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-cursor-blink?)",
+    "description": "Whether the console cursor is selected to blink."
+  },
+  "console-cursor-visible?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-cursor-visible?)",
+    "description": "The console's selected cursor visibility."
+  },
+  "console-event-action": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-event-action event)",
+    "description": "A key event's action: down, up or repeat; #f for resize."
+  },
+  "console-event-char": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-event-char event)",
+    "description": "The key's Unicode character, or #f for a non-printing key or resize. This is not CP437 output folding."
+  },
+  "console-event-key": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-event-key event)",
+    "description": "A key event's stable key symbol, or #f for a resize. Physical keys use lowercase names independently of the character typed."
+  },
+  "console-event-kind": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-event-kind event)",
+    "description": "The event kind: key or resize."
+  },
+  "console-event-modifiers": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-event-modifiers event)",
+    "description": "A fresh list of shift, ctrl, alt and meta symbols active for the key event, in that order. Empty for resize; changing the returned list does not change the event."
+  },
+  "console-event-size": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-event-size event)",
+    "description": "A resize event's new (columns rows) as a fresh list, or #f for a key event."
+  },
+  "console-event?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-event? value)",
+    "description": "Whether value is an immutable standard console event record."
+  },
+  "console-flush": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-flush)",
+    "description": "Delivers default-console output and queued mutations, reporting the first refused batch as a condition once. Returns no value. Console queries except mirrored held-key reads, input waits, batch-buffer exhaustion and datum completion are implicit barriers. Use before a long computation when drawing must already be visible. Explicit terminal-port controls remain synchronous."
+  },
+  "console-input-mode": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-input-mode)",
+    "description": "The default terminal's current input mode, line or raw."
+  },
+  "console-inverse?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-inverse?)",
+    "description": "Whether future console text swaps the selected foreground and background."
+  },
+  "console-key-down?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-key-down? key)",
+    "description": "Whether a known key symbol is currently held, without consuming an event or forcing a console delivery barrier. The compiled worker reads a shared mirror without a page round trip. Names include left/right/up/down, enter, escape, tab, space, f1 through f12, modifiers and lowercase printable keys."
+  },
+  "console-position": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-position)",
+    "description": "The console caret as (column row), zero-based. A column equal to the width means the next character wraps."
+  },
+  "console-read-event": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-read-event [timeout-ms])",
+    "description": "In raw mode, returns the next immutable console event or #f on timeout. No argument waits; 0 polls; a positive signed 32-bit exact integer bounds the wait in milliseconds. Consumes one event, never line input. Earlier drawing is delivered before waiting."
+  },
+  "console-scroll!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-scroll! lines)",
+    "description": "Scrolls by a signed 32-bit exact integer: positive moves text up, negative down. Fills exposed cells with spaces using effective colors after inverse. Moves and clamps the caret row with the text, preserving its column. An amount at least the height blanks the grid. Returns no value."
+  },
+  "console-size": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-size)",
+    "description": "The visible console grid as (columns rows), in cells."
+  },
+  "console-tab-width": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-tab-width)",
+    "description": "The console's effective tab interval from the VM environment, including its fallback for an invalid or absent setting."
+  },
+  "console-write-at!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-write-at! column row text [foreground [background]])",
+    "description": "Draws a single-row string at signed 32-bit cell coordinates, clipping without wrapping or scrolling. Expands tabs against absolute console stops; rejects newline and carriage return. Optional color records default to selected colors; honors inverse. Does not move the caret or change selected style. Returns no value."
+  },
+  "display-alpha": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-alpha handle)",
+    "description": "The selected whole-layer alpha, from 0 to 1. Refuses stale handles and delivers prior drawing/errors."
+  },
+  "display-cell": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-cell handle column row)",
+    "description": "The visible program text cell as (glyph foreground background), with a literal CP437 byte and immutable standard colors; #f outside the grid. Signed 32-bit exact coordinates. Delivers pending drawing/errors."
+  },
+  "display-clear!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-clear! handle)",
+    "description": "Clear the visible program text layer with spaces and selected colors/inverse, resetting only that layer's caret. Does not change the console, history, input or backdrop. Batched; returns no value."
+  },
+  "display-clear-region!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-clear-region! handle column row width height)",
+    "description": "Fill a clipped program text-layer rectangle with spaces and selected colors/inverse, without moving a caret. Origins are signed 32-bit exact integers; dimensions are non-negative signed 32-bit exact integers. Empty/offscreen regions have no effects. Batched; returns no value."
+  },
+  "display-color": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-color handle)",
+    "description": "The solid-color layer's immutable standard RGBA record. Layer 7 is the default independent console backdrop. Other display modes and stale handles raise conditions."
+  },
+  "display-colors": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-colors handle)",
+    "description": "The program text layer's selected foreground and background as immutable standard color records, preserving transparent RGB. Delivers pending drawing/errors."
+  },
+  "display-dimensions": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-dimensions handle)",
+    "description": "The program text layer's visible (columns rows), in cells, updated on resize. Not the CSS page size: use display-size for that. Text queries deliver pending graphics mutations/errors. Off, solid-color, protected and stale handles raise conditions."
+  },
+  "display-inverse?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-inverse? handle)",
+    "description": "Whether positioned text and clearing on a program text layer swap foreground/background. Literal cell writes ignore inverse. Delivers pending drawing/errors."
+  },
+  "display-layer": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-layer n)",
+    "description": "A borrowed opaque handle for layer n (0 to 7, except protected console layer 3). A mode change invalidates old handles, even when a reserved display is reactivated. Graphics handles cannot be saved in session images. Loaded at boot; require display is harmless but unnecessary. Standard display remains printing."
+  },
+  "display-mode": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-mode n)",
+    "description": "The selected layer mode as a symbol. Console layer 3 may report text, but has no graphics handle."
+  },
+  "display-scroll!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-scroll! handle lines)",
+    "description": "Scroll the visible program text layer by signed 32-bit exact lines: positive up, negative down. Exposed rows are spaces in selected colors/inverse; shifts at least the height clear the grid. Hidden backing cells and the console are untouched. Batched; returns no value."
+  },
+  "display-size": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-size)",
+    "description": "The committed drawable page surface as (width height), rounded to whole CSS pixels. Includes partial-cell space; excludes the reserved toolbar inset and ignores device-pixel ratio. Zero dimensions are valid for a hidden/minimized surface. Delivers earlier console drawing/errors but does not otherwise move the caret or change style. A host without actual page geometry raises a condition, never guesses from text cells."
+  },
+  "display-write-at!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-write-at! handle column row text [foreground [background]])",
+    "description": "Draw a single-row string on a program text layer without wrapping, scrolling or moving any caret. Signed 32-bit exact coordinates clip to visible cells. Tabs expand at absolute stops using the VM's tab-width setting; characters above CP437's 255 become ?. Optional standard colors override selected colors, then inverse applies. The whole source and colors are validated before drawing; CR/LF anywhere are refused. Bounded visible runs are batched; returns no value."
+  },
+  "display?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display? value)",
+    "description": "Whether value is a canonical display handle, including stale handles. Does not query the host."
+  },
+  "exit": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(exit [code])",
+    "description": "Ends the program: (exit) and (exit #t) succeed, (exit #f) fails, (exit n) exits with n."
+  },
+  "get-internal-real-time": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(get-internal-real-time)",
+    "description": "Monotonic whole elapsed milliseconds for this VM, as an exact integer without signed-fixnum or 32-bit wraparound. The worker reads a shared page-sampled clock without a round trip. Resolution follows page sampling; this is elapsed time, not CPU time. Does not deliver queued drawing. A fresh VM starts a fresh clock."
+  },
+  "input-event-composition-action": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-composition-action event)",
+    "description": "Return start, update, end or cancel for composition, otherwise #f. These phases never insert text; a successful composition produces separate committed text. Recovery cancels drafts even without a cancel event."
+  },
+  "input-event-composition-id": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-composition-id event)",
+    "description": "Return the exact unsigned 64-bit native composition transaction identity, otherwise #f. Previews require explicit composition plus text subscription."
+  },
+  "input-event-composition-text": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-composition-text event)",
+    "description": "Return a fresh copied Unicode draft for composition, otherwise #f. Maximum preview is 3000 UTF-8 bytes. End may carry an empty draft for a larger accepted final commit. Drafts are not document text."
+  },
+  "input-event-console-event": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-console-event event)",
+    "description": "Return the contained canonical legacy console record by identity for key/resize, otherwise #f. Does not read another event or copy the record."
+  },
+  "input-event-console-size": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-console-size event)",
+    "description": "Return a fresh (columns rows) text-cell boundary snapshot for resize/recovery, otherwise #f. The contained resize console record reports the same cell dimensions."
+  },
+  "input-event-edit-action": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-edit-action event)",
+    "description": "Return delete-backward/forward, delete-word-backward/forward, delete-soft-line-backward/forward, delete-hard-line-backward/forward, undo or redo for edit, otherwise #f. Apply in the editor, not also from key events. With installed replacement context, known native deletion instead produces replacement; unsupported intentions recover rather than guess offsets."
+  },
+  "input-event-edit-id": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-edit-id event)",
+    "description": "Return an exact unsigned 64-bit identity for a native editing intention, otherwise #f. Independent identical intentions retain separate identities."
+  },
+  "input-event-epoch": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-epoch event)",
+    "description": "Return the exact unsigned 64-bit owner-local loss/ownership epoch captured at admission. Not a clock or a cross-boot identity."
+  },
+  "input-event-key": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-key event)",
+    "description": "Return a key event's unchanged stable logical key symbol, otherwise #f. Existing code-preferred mapping makes Shift+A key a with character A; punctuation/layout and numpad fallback retain legacy semantics. No physical-code/location accessor is implemented."
+  },
+  "input-event-key-action": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-key-action event)",
+    "description": "Return down, up or repeat for key events, otherwise #f. Keyboard edges and repeats are never coalesced."
+  },
+  "input-event-key-char": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-key-char event)",
+    "description": "Return a key event's Unicode character or #f, otherwise #f. Always #f when text was selected at admission; committed text is then the sole insertion source. Legacy console events and general scopes without text keep existing characters."
+  },
+  "input-event-kind": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-kind event)",
+    "description": "Return key, resize, recovery, text, composition, edit or replacement. Non-events raise an argument error."
+  },
+  "input-event-matches?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-matches? event key modifiers action)",
+    "description": "Match a key event's stable key, exact modifier set and explicit down/up/repeat action. Modifier order does not matter; unknown or duplicate modifiers and malformed arguments are errors. Modifiers are shift, ctrl, alt, meta. A valid non-key event returns #f. Ctrl+C and the host key remain system controls; browser/OS-reserved shortcuts are not guaranteed."
+  },
+  "input-event-modifiers": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-modifiers event)",
+    "description": "Return a fresh key modifier list in shift, ctrl, alt, meta order. Resize/recovery return #f, not an empty keyboard snapshot."
+  },
+  "input-event-page-size": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-page-size event)",
+    "description": "Return a fresh (width height) drawable CSS-pixel boundary snapshot for resize/recovery, otherwise #f. Zero dimensions are valid; never inferred from cells or scaled by DPR."
+  },
+  "input-event-recovery-buttons": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-recovery-buttons event)",
+    "description": "Return an empty fresh button list for recovery, otherwise #f. Mouse input is not implemented in G2."
+  },
+  "input-event-recovery-dropped": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-recovery-dropped event)",
+    "description": "Return the exact number of admitted ordinary events discarded since the previous delivered recovery, otherwise #f. Overflow clears all 255 queued events plus the triggering event; repeated loss replaces the priority notice and accumulates counts."
+  },
+  "input-event-recovery-keys": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-recovery-keys event)",
+    "description": "Return a fresh stable-key list held at the recovery boundary, otherwise #f. This immutable snapshot is not sampled later at read time. Blur clears physical and logical held keys."
+  },
+  "input-event-recovery-position": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-recovery-position event)",
+    "description": "Return #f: G2 has no mouse position. Non-events still raise the ordinary accessor argument error."
+  },
+  "input-event-recovery-reason": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-recovery-reason event)",
+    "description": "Return overflow, blur, focus-return, scope-return or payload-limit for recovery, otherwise #f. Discard incomplete commits and composition drafts on every recovery."
+  },
+  "input-event-replacement-end": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-replacement-end event)",
+    "description": "Return the exclusive Unicode scalar end relative to the supplied window, otherwise #f. Equal start/end is insertion; empty replacement text deletes the range."
+  },
+  "input-event-replacement-final?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-replacement-final? event)",
+    "description": "Return whether this is the final replacement chunk, otherwise #f. Assemble at most 65536 UTF-8 bytes and apply the range once; discard partial work on recovery."
+  },
+  "input-event-replacement-id": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-replacement-id event)",
+    "description": "Return the exact unsigned 64-bit replacement transaction identity, otherwise #f. Chunks share id, revision, range and source; insert only after final."
+  },
+  "input-event-replacement-part": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-replacement-part event)",
+    "description": "Return the zero-based replacement chunk index, otherwise #f. All scalar-safe chunks reserve shared queue space atomically; no partial accepted transaction on overflow."
+  },
+  "input-event-replacement-revision": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-replacement-revision event)",
+    "description": "Return the exact installed context revision snapshot for replacement, otherwise #f. The editor rejects stale revisions before applying and supplies a new context after application."
+  },
+  "input-event-replacement-source": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-replacement-source event)",
+    "description": "Return typing, composition or paste for replacement, otherwise #f. The same native mutation does not also emit text or deletion edit events."
+  },
+  "input-event-replacement-start": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-replacement-start event)",
+    "description": "Return the inclusive Unicode scalar start relative to the supplied window, otherwise #f. Not a document-global or native UTF16 offset."
+  },
+  "input-event-replacement-text": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-replacement-text event)",
+    "description": "Return fresh copied Unicode replacement chunk text, otherwise #f. Native selection/exact ranges or unique minimal before/after edits prove the range. Ambiguous repeated-string autocorrect, invalid/out-of-window ranges and unsupported native selection drift produce recovery, not guessed offsets."
+  },
+  "input-event-sequence": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-sequence event)",
+    "description": "Return the exact unsigned 64-bit owner-local admission ordinal, not a timestamp. Recovery, rather than ordinal gaps, indicates loss."
+  },
+  "input-event-text": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-text event)",
+    "description": "Return a fresh copied Unicode committed-text chunk, otherwise #f. Scalar-safe UTF-8 chunks share a commit id, zero-based parts and final marker. Assemble before insertion and discard incomplete text on recovery. Maximum commit is 65536 UTF-8 bytes; larger commits yield payload-limit with no partial insertion. No CP437 conversion."
+  },
+  "input-event-text-commit": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-text-commit event)",
+    "description": "Return the exact unsigned 64-bit owner-local commit identity for text, otherwise #f. Historical data, not a timestamp or composition transaction id."
+  },
+  "input-event-text-final?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-text-final? event)",
+    "description": "Return whether this is the last chunk of a text commit, otherwise #f. Insert only after the final part, never from key-char as well."
+  },
+  "input-event-text-part": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-text-part event)",
+    "description": "Return the zero-based chunk index for text, otherwise #f. All chunks are admitted atomically and adjacent in the shared queue."
+  },
+  "input-event-text-source": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-text-source event)",
+    "description": "Return typing, composition or paste for text, otherwise #f. Origins are actual native text ingress, not reconstructed keyboard characters."
+  },
+  "input-event?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event? value)",
+    "description": "Whether value is a canonical general event wrapper. Bare legacy console events return #f. Events are immutable historical records, not device handles."
+  },
+  "input-key-down?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-key-down? key)",
+    "description": "Query the existing logical held-key mirror without consuming events, a drawing barrier or per-key worker round trips. Physical modifier sides combine until both release. Key must be a known stable symbol. Held state updates even when key events are not subscribed."
+  },
+  "input-read-event": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-read-event [timeout-ms])",
+    "description": "Read one canonical general event in a general scope. Omitted timeout waits; 0 polls; exact integers 1..2147483647 bound the wait. Timeout returns #f. Wrong subscription, cancellation and competing reads are errors, not timeouts. Reads flush preceding drawing and report deferred errors."
+  },
+  "internal-time-units-per-second": {
+    "category": "The system",
+    "kind": "value",
+    "call": "internal-time-units-per-second",
+    "description": "1000: get-internal-real-time is measured in milliseconds. Divide an elapsed difference by this value to obtain seconds."
+  },
+  "load": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(load path)",
+    "description": "Loads the file at path, relative to the file being loaded, and answers the path it loaded: at the prompt, the path as you gave it; in a file, the name you gave, resolved against the file that holds the load. Source is read and evaluated a form at a time, at the top level; a WebAssembly module from compile-file is linked into the session and run, which needs no compiler. Its own relative paths stay relative to its folder while it runs."
+  },
+  "main-module?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(main-module?)",
+    "description": "Whether the innermost active file frame was entered by run-file. False at the prompt and in ordinary load/require frames. A dynamic execution-context query, not a procedure's definition-site property: use it in a file's top-level entry guard. A call or eval inherits the active frame; after execution finishes the flag is false. Entry state is not saved in images."
+  },
+  "procedure-documentation": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(procedure-documentation proc)",
+    "description": "The documentation of proc, or #f: the call form on its first line, then what it does."
+  },
+  "prompt-segment": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(prompt-segment content foreground [background])",
+    "description": "Makes an immutable prompt segment from a copied literal string or the symbol home-source, current-directory or home-relative-directory, and canonical color records. An omitted background inherits the selected console background. Rendering replaces non-printable/non-ASCII characters with ?. No callbacks or terminal command text."
+  },
+  "prompt-settings": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(prompt-settings)",
+    "description": "Returns a fresh (segments marker) inspection list with copied segment strings and marker, or #f for the built-in default or invalid configuration. Mutating this inspection structure cannot change the installed template. Prompt settings survive images; the current mounted-home source cache is transient."
+  },
+  "reboot": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(reboot)",
+    "description": "Restarts the machine: the kernel and /etc/init.lisp run again, and /home keeps its files."
+  },
+  "reset-prompt!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(reset-prompt!)",
+    "description": "Resets prompt configuration to the built-in colored-directory > prompt, without changing files, history, current directory, console style or the last interactive result. Returns no value."
+  },
+  "run-file": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(run-file path)",
+    "description": "Loads and executes a source or compiled file like load, but marks its active file frame as the entry module. Relative paths and the returned path follow load. It runs again on every call; nested load/require frames are not entry modules, and a nested run-file gets its own entry frame. Cleanup restores the caller's context on return or unwind."
+  },
+  "set-console-cell!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-console-cell! column row glyph [foreground [background]])",
+    "description": "Places a raw CP437 integer 0 to 255 at signed 32-bit cell coordinates. Clips outside the grid. Optional colors default to selected colors but are stored literally, without inverse; byte 9 is a glyph, not a tab. Does not move the caret or change style. Returns no value."
+  },
+  "set-console-colors!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-console-colors! foreground background)",
+    "description": "Selects two standard color records for future console output, without recoloring existing text. Returns no value."
+  },
+  "set-console-cursor-blink!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-console-cursor-blink! boolean)",
+    "description": "Enables or disables cursor blinking. Requires a boolean and returns no value."
+  },
+  "set-console-cursor-visible!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-console-cursor-visible! boolean)",
+    "description": "Shows or hides the console cursor. Requires a boolean and returns no value."
+  },
+  "set-console-inverse!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-console-inverse! boolean)",
+    "description": "Enables or disables inverse console output. Requires a boolean and returns no value."
+  },
+  "set-console-position!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-console-position! column row)",
+    "description": "Moves the console caret. Coordinates are signed 32-bit exact integers, clamped to the visible grid. Returns no value."
+  },
+  "set-display-alpha!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-display-alpha! handle alpha)",
+    "description": "Select a real alpha from 0 to 1 without changing layer content. Batched; console-flush, queries and waits deliver it and report errors. Returns no value."
+  },
+  "set-display-cell!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-display-cell! handle column row glyph [foreground [background]])",
+    "description": "Write a literal exact CP437 byte from 0 to 255 on a program text layer. Tabs/control bytes are not interpreted and inverse is ignored. Optional standard colors override selected colors; offscreen cells are ignored. Signed 32-bit exact coordinates. Batched; returns no value."
+  },
+  "set-display-color!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-display-color! handle color)",
+    "description": "Select a standard RGBA color for a solid-color layer. For the console backdrop, first select solid-color mode on layer 7 and use an ephemeral (display-layer 7) handle. Does not clear/recolor console cells or change console style/history. Current solid backdrop color/alpha survive successful restore, not reboot. Batched, without changing whole-layer alpha; other modes and stale handles are refused. Returns no value."
+  },
+  "set-display-colors!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-display-colors! handle foreground background)",
+    "description": "Select two standard colors for future program text-layer drawing and clearing, without recoloring existing cells. Batched; returns no value."
+  },
+  "set-display-inverse!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-display-inverse! handle boolean)",
+    "description": "Select inverse drawing for a program text layer. Requires a boolean. Transparent inverse backgrounds become black foreground ink. Batched; returns no value."
+  },
+  "set-display-mode!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-display-mode! n mode)",
+    "description": "Select off, solid-color or text for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Returns no value."
+  },
+  "set-input-text-caret!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-input-text-caret! x y height)",
+    "description": "Place the native IME capture caret relative to drawable CSS page pixels, excluding toolbar/DPR. Finite signed real x/y and finite positive real height; active text scope required. Proxy placement clips to the current page, with zero pages hidden. Synchronous drawing/error barrier; does not move document or console caret, acquire external focus or persist in images."
+  },
+  "set-input-text-context!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-input-text-context! revision text start end)",
+    "description": "Install an editor-owned Unicode window of at most 3000 UTF-8 bytes and scalar selection 0<=start<=end<=string-length. Requires text+replacement scope. Revision is an exact unsigned 64-bit snapshot token: initial 0 is valid; changed contexts strictly increase; exact same revision/text/selection is a no-op. Stale or same-revision changed data refuses before context/native effects. Preserves queued historical events and pending reader. A synchronous drawing/error barrier, returning unspecified. Context/selection/revision are transient, not images."
+  },
+  "set-prompt!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-prompt! segments [marker])",
+    "description": "Installs a copied data-only prompt template in *env* under the symbol prompt. Accepts a proper list of at most 16 segments and at most 512 literal characters. The copied marker defaults to \"$ \" and must contain 1-8 printable ASCII characters. Dynamic home/cwd fields update at each prompt; break prompts prefix the marker with their numeric level. Returns no value."
+  },
+  "wait-frame": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(wait-frame)",
+    "description": "Delivers pending drawing and waits for one page frame after the request. Returns no value and does not replace the last printed result. Repeated polls and unrelated I/O do not grant a frame. Ctrl+C interrupts the wait; compiled continue waits for a fresh frame. A host without a frame loop refuses the call rather than busy-looping."
+  },
+  "wget": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(wget url [destination])",
+    "description": "Desktop HTTP/HTTPS binary download to a new file; returns its path. Loads net on demand. Default name is the literal URL basename without query/fragment, or index.html. Refuses existing files; a failed transfer may leave a partial file. Configure the finite per-request cap with net-limit after requiring net."
+  },
+  "with-console-input-mode": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(with-console-input-mode mode thunk)",
+    "description": "Selects line or raw for thunk and returns its value, restoring the enclosing mode on return or unwinding. Mode must be a symbol. Raw input and the line editor have one owner; explicitly nest line mode to read a terminal line. Actual mode changes discard old queued events but preserve held keys."
+  },
+  "with-console-state": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(with-console-state thunk)",
+    "description": "Runs thunk and returns its value, restoring caret, colors, inverse and cursor settings when the scope is left. Restores against the current grid after resize. Does not restore text, history, input, files or the VM environment."
+  },
+  "with-input-events": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(with-input-events [kinds] thunk)",
+    "description": "Run a zero-argument thunk with the shared general raw owner; defaults are key, resize and mandatory recovery. A proper unique list may also select text, composition, edit and replacement; composition/edit/replacement require text. Pointer/wheel remain unsupported. Text is explicit opt-in, with no key-character insertion duplicate. Changed selections cancel reads and discard queued events; cleanup restores selection, not events."
+  },
+  "documentation": {
+    "category": "The compiler and reader",
+    "kind": "procedure",
+    "call": "(documentation name [doc-type])",
+    "description": "The documentation of what the symbol name means: a special form, a macro or a procedure; #f if it has none. Its first line is the call form. doc-type is Common Lisp's: function for a special form, a macro or a procedure, variable for a variable, t (the default) for either. A procedure may stand for its name."
+  },
+  "documentation-category": {
+    "category": "The compiler and reader",
+    "kind": "procedure",
+    "call": "(documentation-category name)",
+    "description": "The section of the reference of the built-ins that name belongs in, or #f."
+  },
+  "change-directory": {
+    "category": "Directories",
+    "kind": "procedure",
+    "call": "(change-directory path)",
+    "description": "Makes the directory at path the current one, and answers its full path. Signals a file error, naming the path, if it is not a directory."
+  },
+  "current-directory": {
+    "category": "Directories",
+    "kind": "procedure",
+    "call": "(current-directory)",
+    "description": "The full path of the current directory, which a relative path starts from."
+  },
+  "directory-list": {
+    "category": "Directories",
+    "kind": "procedure",
+    "call": "(directory-list path)",
+    "description": "A list of the names in the directory at path, as strings; the . and .. entries are not among them. Signals a file error, naming the path, if it is not a directory."
+  },
+  "directory?": {
+    "category": "Directories",
+    "kind": "procedure",
+    "call": "(directory? path)",
+    "description": "True if there is a directory at path."
+  },
+  "make-directory": {
+    "category": "Directories",
+    "kind": "procedure",
+    "call": "(make-directory path)",
+    "description": "Makes a directory at path. Signals a file error, naming the path, if it cannot."
+  },
+  "compile-file": {
+    "category": "Compiled code",
+    "kind": "procedure",
+    "call": "(compile-file path [:output-file output])",
+    "description": "Compiles the source file at path to a WebAssembly module, written to output or to path with its type made wasm, and answers that file's full path. load runs the module. Needs the compiler in the session."
+  },
+  "compile-file-pathname": {
+    "category": "Compiled code",
+    "kind": "procedure",
+    "call": "(compile-file-pathname path [:output-file output])",
+    "description": "The path compile-file would write for path, without compiling it."
+  },
+  "compiler-analyze": {
+    "category": "Compiled code",
+    "kind": "procedure",
+    "call": "(compiler-analyze request)",
+    "description": "Compiled evaluator only. Analyze a hash-table source snapshot without running ordinary program forms. The request has string keys entry, mode (source or module), and documents (a vector of uri/source/imports objects). Returns versioned diagnostics, definitions, lexical references/scopes, macro expansions and dependencies with Unicode-scalar ranges. Source mode admits procedure/record declarations and literal data as macro helpers; module mode does not. Macros can execute: callers must isolate untrusted analysis and bound its time and memory. Normal load and compile-file behavior is unchanged. See manual chapter 4."
+  },
+  "restore": {
+    "category": "Images",
+    "kind": "procedure",
+    "call": "(restore path)",
+    "description": "Puts back the session saved in the image at path, in place of this one: every variable this session defined is unbound first, then the image's code, values and files return. Says how many bytes it read."
+  },
+  "save": {
+    "category": "Images",
+    "kind": "procedure",
+    "call": "(save path)",
+    "description": "Writes the session to an image at path: its compiled code, every value its variables hold, its macros and libraries, the current directory and the machine's files. Says how many bytes it wrote."
+  }
+}
