@@ -881,8 +881,10 @@ and broader formats remain later work.
       overlap, latency and audible output; synthetic events/headless recorders
       cannot prove these. Document browser/OS limitations honestly.
       Chromium activation, finite lifecycle, overlap and stop are verified.
-      Physical listening, background/OS interruptions, latency and other engines
-      remain incomplete.
+      Human listening on Linux Chromium152 also passed the one/eight-voice,
+      three-second Stop and tab hide/return tests on 2026-12-15; returning did
+      not restart old sound. OS interruptions, measured latency and other
+      engines/Tauri remain incomplete; this is not full native certification.
 - [x] Add finite examples: play a tone, layer two effects, stop a voice and
       generate a seeded preset. Document every shipped audio/synthesis procedure
       in the user manual and authority/glossary, with offline build integration.

@@ -19,8 +19,10 @@ future H4 synthesis. The remaining implementation milestones are in
 Headless recording checks prove acceptance, not autoplay permission or speakers.
 Native Chromium now verifies genuine activation with no autoplay, one finite
 clip's completion, eight overlapping voices, owner stop and bounded accounting.
-Physical listening, background/native interruptions and WebKit/Tauri validation
-remain incomplete.
+Human listening of the direct native fixture on Linux Chromium152 passed finite
+tone, eight-voice overlap, Stop and tab hide/return without restarting old sound
+on 2026-12-15. Output route and numerical latency were not recorded; OS-level
+interruptions, end-to-end native Lisp playback and WebKit/Tauri remain open.
 
 ### Frozen H2 local encoding
 

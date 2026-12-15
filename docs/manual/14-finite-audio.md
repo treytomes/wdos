@@ -298,6 +298,9 @@ and reader; successful restore invalidates old ownership, with no resource
 restart. Refused save/restore leaves existing sound unchanged.
 
 The current core has headless playback/resource checks and native Chromium
-checks for activation, finite completion, overlap and stop. Physical listening,
-background/OS interruptions and WebKit/Tauri validation remain incomplete;
-running-context status alone is not evidence that sound reached speakers.
+checks for activation, finite completion, overlap and stop. A human listening
+run of the direct native fixture on Linux Chromium152 also passed finite tone,
+eight-voice overlap, Stop and tab hide/return without restarting old sound.
+OS interruptions, measured latency, native end-to-end Lisp playback and
+WebKit/Tauri remain unverified. Running-context status alone is not evidence
+that sound reached speakers.
