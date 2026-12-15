@@ -48,6 +48,26 @@ choose a fresh staging name and validate it before using it. Non-2xx HTTP
 statuses fail without creating the destination. There is no archive extraction,
 checksum verification, automatic retry or resumed download.
 
+`wget` draws a single updating console status line. **Connecting...** is
+flushed before waiting for the response head. With a valid `Content-Length`,
+the line shows a percentage/bar, bytes received, average speed and estimated
+seconds remaining; without it, it shows bytes/speed and **size unknown**.
+Body-progress repaints are throttled to once per 100 ms; connection/head and
+final states repaint immediately. The final **100% ... done** line appears
+only after EOF and both ports close. Failure or abort
+finishes the line as **Failed**, leaving the prompt on a fresh line.
+
+The bar advances as bytes are saved; it is not a background animation while
+the VM waits for a server. Rendering uses live console dimensions, clips to
+narrow windows, and does not change your colors or cursor settings. Headless
+hosts without console drawing controls stay quiet. To disable it explicitly:
+
+```lisp
+(require 'net)
+(parameterize ((net-progress #f))
+  (wget "https://example.com/data.zip" "/home/data.zip"))
+```
+
 ### Configure the byte limit
 
 The default cap is still **4194304 bytes (4 MiB)** for each request and response
@@ -67,6 +87,10 @@ buffer, not the device's retained buffer. The device constructor's `limit`
 option remains the default for low-level and shorthand clients.
 
 ## Byte-oriented file and network ports
+
+The shipped [binary-octets.lisp](../examples/binary-octets.lisp) is a finite
+`run-file` example using a fresh `/tmp` path, scoped ports and cleanup. It makes
+no network request and runs in either evaluator.
 
 The byte API is loaded at boot in both evaluators. Ordinary text ports retain
 their UTF-8 behavior; do not mix text and byte operations on one port.
@@ -277,6 +301,7 @@ you write yourself. There is no built-in SSE client.
 | `(net-request method url [headers [body]])` | Return a response when its head arrives |
 | `(net-request/binary method url [headers [body]])` | Same interface with a byte-preserving response port |
 | `(net-download url [destination])` | Library implementation used by standard `wget` |
+| `(net-progress)` | Enable console download progress; defaults to `#t` |
 | `(net-response? value)` | Test for the library's response record |
 | `(net-response-status response)` | Numeric HTTP status |
 | `(net-response-headers response)` | List of `(name . value)` response-header pairs |

@@ -144,6 +144,7 @@ console-input-mode
 console-inverse?
 console-key-down?
 console-position
+console-presentation-settings
 console-read-event
 console-scroll!
 console-size
@@ -264,6 +265,12 @@ input-event-kind
 input-event-matches?
 input-event-modifiers
 input-event-page-size
+input-event-pointer-action
+input-event-pointer-button
+input-event-pointer-buttons
+input-event-pointer-id
+input-event-pointer-type
+input-event-position
 input-event-recovery-buttons
 input-event-recovery-dropped
 input-event-recovery-keys
@@ -283,8 +290,11 @@ input-event-text-commit
 input-event-text-final?
 input-event-text-part
 input-event-text-source
+input-event-wheel-delta
+input-event-wheel-unit
 input-event?
 input-key-down?
+input-position->console-cell
 input-read-event
 integer->char
 integer?
@@ -378,6 +388,7 @@ reduce
 remainder
 remove
 require
+reset-console-presentation!
 reset-prompt!
 restart-case
 restart-name
@@ -395,6 +406,7 @@ set-console-cursor-blink!
 set-console-cursor-visible!
 set-console-inverse!
 set-console-position!
+set-console-presentation!
 set-display-alpha!
 set-display-cell!
 set-display-color!

@@ -31,6 +31,8 @@ import { STATUS } from '../fs/status.js';
 import { CONSOLE_CONTROL } from '../fs/control.js';
 import { CONSOLE_BATCH_BYTES } from '../fs/console-batch.js';
 import { CONSOLE_KEY_WORDS } from '../input/console.js';
+import { symbolSnapshot } from '../input/editor-tokens.js';
+import { presentationSnapshot } from '../input/presentation.js';
 
 /** Where `read_line` writes a typed line, in the machine's memory. */
 const LINE_AT = 0x1000;
@@ -79,6 +81,8 @@ const PENDING = Symbol('pending');
  * @property {string} [homeSource] cached mounted source, neutral "home" by default
  * @property {import('../config.js').AppConfig} [config] the app's name and version,
  *   which the boot header prints
+ * @property {(state: 'prompt' | 'continuation' | 'application-input' | 'debugger-input' | 'complete') => void} [onReplState] host-only lifecycle notifications
+ * @property {(symbols: readonly string[]) => void} [onPromptSymbols] copied trusted prompt metadata, never application input
  */
 
 /**
@@ -174,6 +178,10 @@ export function createReplWorkerKernel(options) {
   let machine = null;
   /** @type {{ number: number, args: number[], payload?: Uint8Array } | null} */
   let waiting = null;
+  /** @type {readonly string[]} transient VM snapshot; never an image payload */
+  let promptNames = [];
+  /** @type {unknown} acquisition-only Lisp presentation metadata */
+  let promptPresentation;
   // An image's files, which cross the staging room a piece at a time: the
   // section being handed to the worker, or gathered from it, and the tree's
   // answer to one being put back.
@@ -255,7 +263,12 @@ export function createReplWorkerKernel(options) {
           homeInitPending = false;
           return stageHomeSource(); // private worker protocol, not an ABI syscall
         }
-        const count = host.syscall(SYSCALL.read_line, LINE_AT, LINE_CAPACITY, CARET_ORIGIN);
+        const trustedPrompt = args.length === 0 || args[0] === -1 || args[1] === 0;
+        // Recording/minimal hosts may implement only the syscall surface.
+        // They get ordinary line input, never an invented completion owner.
+        const count = trustedPrompt && typeof host.readPromptLine === 'function'
+          ? host.readPromptLine(LINE_AT, LINE_CAPACITY, CARET_ORIGIN, promptNames, promptPresentation)
+          : host.syscall(SYSCALL.read_line, LINE_AT, LINE_CAPACITY, CARET_ORIGIN);
         if (count === READ_LINE.waiting) return PENDING;
         if (count > 0) data.set(host.memory.readBytes(LINE_AT, count));
         return count;
@@ -405,7 +418,15 @@ export function createReplWorkerKernel(options) {
     const host = machine;
     if (host === null || host.halted) return;
     Atomics.store(clock, 0, host.realTime());
-    if (message.type === 'graphics-batch' || message.type === 'graphics-text-batch') {
+    if (message.type === 'prompt-symbols') {
+      promptNames = symbolSnapshot(message.symbols);
+      options.onPromptSymbols?.(promptNames);
+    } else if (message.type === 'prompt-presentation') {
+      promptPresentation = presentationSnapshot(message.presentation) === null ? undefined : message.presentation;
+    } else if (message.type === 'repl-state') {
+      if (['prompt', 'continuation', 'application-input', 'debugger-input', 'complete'].includes(message.state))
+        options.onReplState?.(message.state);
+    } else if (message.type === 'graphics-batch' || message.type === 'graphics-text-batch') {
       /** @type {number} */
       let status = STATUS.invalid;
       try {
@@ -446,7 +467,9 @@ export function createReplWorkerKernel(options) {
     } else if (message.type === 'exit') {
       halt(host, message.status);
     } else if (message.type === 'fault') {
-      print(host, `error: the machine stopped: ${message.message}\n`);
+      if (typeof host.reportWorkerFault === 'function')
+        host.reportWorkerFault('error: ', `the machine stopped: ${message.message}\n`, promptPresentation);
+      else print(host, `error: the machine stopped: ${message.message}\n`);
       halt(host, 1);
     }
   };

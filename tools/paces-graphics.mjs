@@ -129,8 +129,8 @@ await check('text transport: literal cells, style, tabs, clipping, scrolling, re
   assert.equal(host.syscall(31, 10, 0, 0), 0, 'first refused deferred text batch is consumed once');
   host.closeFiles();
 });
-await check('ABI 24, raw console protection, bounds and non-reused attachment IDs', () => {
-  assert.equal(ABI_VERSION, 24);
+await check('ABI 26, raw console protection, bounds and non-reused attachment IDs', () => {
+  assert.equal(ABI_VERSION, 26);
   assert.equal(SYSCALL.graphics, 31);
   const { manager, text } = stack();
   const host = new Host({ memory: new Memory(), terminal: text });

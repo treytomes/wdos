@@ -14,7 +14,10 @@
     "paces": "node tools/paces-run.mjs",
     "typecheck": "tsc --noEmit",
     "tauri:dev": "node tools/tauri.mjs dev",
-    "tauri:build": "node tools/tauri.mjs build"
+    "tauri:build": "node tools/tauri.mjs build",
+    "vscode:test": "npm --prefix src-vscode-ext test",
+    "vscode:build": "npm --prefix src-vscode-ext run bundle",
+    "vscode:package": "npm --prefix src-vscode-ext run package"
   },
   "engines": {
     "node": ">=24"

@@ -32,9 +32,12 @@ export const CONSOLE_CONTROL = Object.freeze({
   getInputSubscription: 28,
   setInputSubscription: 29,
   readInputEvent: 30,
+  positionToConsoleCell: 31,
+  setInputTextCaret: 32,
+  setInputTextContext: 33,
 });
 
 /** @param {number} request operation @returns {boolean} whether it only queries state */
 export function isConsoleQuery(request) {
-  return [1, 2, 4, 6, 8, 10, 12, 14, 18, 23, 25, 26, 27, 28, 30].includes(request);
+  return [1, 2, 4, 6, 8, 10, 12, 14, 18, 23, 25, 26, 27, 28, 30, 31].includes(request);
 }

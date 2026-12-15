@@ -26,6 +26,35 @@ names, then returns to its ordinary prompt; it does not keep a nested break loop
 
 ## Reading an error
 
+System reports now color their existing text: the `error:` prefix is red,
+interrupt warnings yellow/brown, and restart labels/numbers/names cyan/blue.
+The words, numbering, line breaks and partial-output behavior are unchanged.
+Colors supplement the labels; they do not select a restart. Reports target the
+default console even inside redirected application output, restore selected
+colors/inverse without rewinding the caret, and fall back to the same plain
+text when presentation controls fail. Ordinary `display` text—even
+`"error: fake"`—and strings returned by `condition-report` retain your style.
+A handled condition does not become a debugger report.
+
+See [console presentation settings](02-the-prompt.md#input-colors-and-console-presentation)
+to disable colors or override the palette. Extra status text is **off by
+default**. To opt in:
+
+```lisp
+(set-console-presentation! '((restart-status . #t)))
+```
+
+After an actual compiled REPL-owned restart reaches its destination, this can
+print `aborted break 1` or `continued break 1`, naming the level left. Nested
+levels retain their existing prompts and restart order. Internal `(abort)`,
+application restarts, cancelled/invalid choices, normal exit and reboot do not
+claim a successful debugger action. A reporting-capability fallback omits these
+optional notices. The reference evaluator still reports then unwinds; this
+setting does not give it a resumable debugger.
+Setting `diagnostics` to `#f` also suppresses optional status notices.
+Restart-status identity bookkeeping is bounded to 256 active debugger targets;
+deeper/untracked targets omit optional notices rather than guess a level.
+
 ```lisp
 > (car 5)
 error: car: not a pair: 5

@@ -182,6 +182,67 @@ You can also put several forms on one line. Each one runs in turn:
 144
 ```
 
+### Input colors and console presentation
+
+Editable Lisp at the ordinary prompt, compiled break prompt and restart
+`value:` prompt is syntax-highlighted by default. Delimiters/quote prefixes
+are cyan (blue on light backgrounds), numbers green, strings/characters
+magenta and comments gray. Ordinary symbols inherit your selected foreground.
+The `#;` datum-comment marker is gray; its following datum keeps ordinary
+lexical colors rather than being read/evaluated by the highlighter.
+The lexer handles incomplete strings and nested block comments across
+continuation lines. It does not evaluate code, expand macros or discover names.
+Ctrl+Space completion remains disabled on continuation lines.
+
+Highlighting changes cells only: input, history, caret, literal tabs and submitted
+source stay unchanged. It does not recolor previous output, application
+`read-line`, masked input or raw/general text events. G4 composition previews
+are not editable REPL source. The CP437 input/font limits still apply.
+Scans are cached until text changes and bounded to 8,192 scalars each for the
+unread prefix and editable line. Unsupported/oversized context falls back to
+plain input rather than guessing its string/comment state.
+Edits reuse the stable token prefix and rescan from a preceding safe boundary;
+tokens that began in a prior string/comment use the full bounded context.
+Grid-size changes retain the editor's existing cancellation behavior; CSS-only
+resizes that leave the grid unchanged do not cancel input.
+
+These boot-loaded procedures configure the **default console**, not other
+display layers, ANSI strings or explicitly opened terminal controls:
+
+```lisp
+(set-console-presentation! '((syntax . #f) (diagnostics . #f)))
+(reset-console-presentation!)
+(console-presentation-settings)
+```
+
+The setter accepts a proper association list with unique symbol keys:
+`diagnostics` and `syntax` default to `#t`, `restart-status` to `#f`, and
+`palette` to an empty association list. Boolean options require exact booleans.
+Unknown/duplicate keys, improper/circular lists and non-color overrides are
+rejected before installation. A palette accepts unique roles `error`,
+`warning`, `restart`, `abort`, `continue`, `delimiter`, `symbol`, `number`,
+`string`, `character`, `comment` and `quote`, each with a canonical color:
+
+```lisp
+(set-console-presentation!
+  (list (cons 'palette (list (cons 'number color:yellow)))))
+```
+
+Explicit colors remain your choices. Omitted accents adapt to the effective
+background, including inverse and the focused solid backdrop; omitted symbol
+colors inherit your selected foreground. Prompt segments remain untouched.
+No rendering callback is accepted.
+
+Inspection returns fresh normalized
+`((diagnostics . #t) (syntax . #t) (restart-status . #f) (palette))` data by
+default, with only configured palette overrides—not resolved contrast colors.
+The setter copies list structure; inspection cannot mutate the installed lists.
+Valid settings live under `'presentation` in symbol-keyed `*env*` and survive
+images with their canonical colors. Invalid direct table edits use defaults.
+Native snapshots/caches do not survive images. Reset removes only this setting.
+Neither setter changes `_`. Use `/home/init.lisp` for startup choices; these are
+not new `/home/.wdos.json` keys.
+
 ### If a form is left unfinished
 
 A form that is missing its closing parenthesis keeps the prompt away. wdos is

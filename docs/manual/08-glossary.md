@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 482, in 21 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 491, in 21 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -54,7 +54,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Output](#output) — `display`, `format`, `newline`, `write`
 - [Ports](#ports) — `binary-port?`, `char-ready?`, `eof-object`, `eof-object?`, `get-output-string`, `json-read`, `json-write`, `open-input-string`, `open-output-string`, `peek-char`, `peek-u8`, `read`, `read-bytevector`, `read-bytevector!`, `read-char`, `read-line`, `read-string`, `read-u8`, `textual-port?`, `with-output-to-string`, `write-bytevector`, `write-char`, `write-string`, `write-u8`
 - [Files](#files) — `call-with-binary-input-file`, `call-with-binary-output-file`, `call-with-input-file`, `call-with-input-output-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `file-exists?`, `open-binary-input-file`, `open-binary-output-file`, `open-input-file`, `open-input-output-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
-- [The system](#the-system) — `*env*`, `clear`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-read-event`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-scroll!`, `display-size`, `display-write-at!`, `display?`, `exit`, `get-internal-real-time`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event?`, `input-key-down?`, `input-read-event`, `internal-time-units-per-second`, `load`, `main-module?`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `reset-prompt!`, `run-file`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-input-text-caret!`, `set-input-text-context!`, `set-prompt!`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-state`, `with-input-events`
+- [The system](#the-system) — `*env*`, `clear`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-read-event`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-scroll!`, `display-size`, `display-write-at!`, `display?`, `exit`, `get-internal-real-time`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-pointer-action`, `input-event-pointer-button`, `input-event-pointer-buttons`, `input-event-pointer-id`, `input-event-pointer-type`, `input-event-position`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event-wheel-delta`, `input-event-wheel-unit`, `input-event?`, `input-key-down?`, `input-position->console-cell`, `input-read-event`, `internal-time-units-per-second`, `load`, `main-module?`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `reset-prompt!`, `run-file`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-input-text-caret!`, `set-input-text-context!`, `set-prompt!`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-state`, `with-input-events`
 - [The compiler and reader](#the-compiler-and-reader) — `documentation`, `documentation-category`
 - [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `make-directory`
 - [Compiled code](#compiled-code) — `compile-file`, `compile-file-pathname`, `compiler-analyze`
@@ -1779,7 +1779,7 @@ Return a key event's Unicode character or \#f, otherwise \#f. Always \#f when te
 
 **`input-event-kind`** · *procedure*  
 `(input-event-kind event)`  
-Return key, resize, recovery, text, composition, edit or replacement. Non-events raise an argument error.
+Return key, pointer, wheel, resize, recovery, text, composition, edit or replacement. Non-events raise an argument error.
 
 **`input-event-matches?`** · *procedure*  
 `(input-event-matches? event key modifiers action)`  
@@ -1787,15 +1787,39 @@ Match a key event's stable key, exact modifier set and explicit down/up/repeat a
 
 **`input-event-modifiers`** · *procedure*  
 `(input-event-modifiers event)`  
-Return a fresh key modifier list in shift, ctrl, alt, meta order. Resize/recovery return \#f, not an empty keyboard snapshot.
+Return a fresh key/pointer/wheel modifier list in shift, ctrl, alt, meta order. Other kinds return \#f, not an empty keyboard snapshot.
 
 **`input-event-page-size`** · *procedure*  
 `(input-event-page-size event)`  
 Return a fresh (width height) drawable CSS-pixel boundary snapshot for resize/recovery, otherwise \#f. Zero dimensions are valid; never inferred from cells or scaled by DPR.
 
+**`input-event-pointer-action`** · *procedure*  
+`(input-event-pointer-action event)`  
+Return move, down, up or cancel for pointer events, otherwise \#f. Cancel clears buttons without synthetic ups.
+
+**`input-event-pointer-button`** · *procedure*  
+`(input-event-pointer-button event)`  
+Return changed primary, middle, secondary, back or forward button for down/up; \#f for move/cancel and other kinds.
+
+**`input-event-pointer-buttons`** · *procedure*  
+`(input-event-pointer-buttons event)`  
+Return a fresh list of mouse buttons held after this pointer event, in primary middle secondary back forward order; otherwise \#f.
+
+**`input-event-pointer-id`** · *procedure*  
+`(input-event-pointer-id event)`  
+Return mouse id1 within the recorded epoch for pointer events, otherwise \#f. Historical value, not a native handle.
+
+**`input-event-pointer-type`** · *procedure*  
+`(input-event-pointer-type event)`  
+Return mouse for pointer events, otherwise \#f. Touch/pen and simultaneous pointers are deferred.
+
+**`input-event-position`** · *procedure*  
+`(input-event-position event)`  
+Return a fresh (x y) for pointer/wheel in drawable-page CSS pixels, fractions allowed, excluding toolbar. Captured positions may be outside and are not clamped. Other kinds return \#f.
+
 **`input-event-recovery-buttons`** · *procedure*  
 `(input-event-recovery-buttons event)`  
-Return an empty fresh button list for recovery, otherwise \#f. Mouse input is not implemented in G2.
+Return a fresh list of mouse buttons held at this immutable recovery boundary, otherwise \#f. Blur/scope changes clear buttons; overflow preserves actual held state.
 
 **`input-event-recovery-dropped`** · *procedure*  
 `(input-event-recovery-dropped event)`  
@@ -1807,7 +1831,7 @@ Return a fresh stable-key list held at the recovery boundary, otherwise \#f. Thi
 
 **`input-event-recovery-position`** · *procedure*  
 `(input-event-recovery-position event)`  
-Return \#f: G2 has no mouse position. Non-events still raise the ordinary accessor argument error.
+Return a fresh last-known mouse (x y) CSS-position boundary snapshot, or \#f if unknown or wrong kind. Native capture and held state never restore from images.
 
 **`input-event-recovery-reason`** · *procedure*  
 `(input-event-recovery-reason event)`  
@@ -1869,6 +1893,14 @@ Return the zero-based chunk index for text, otherwise \#f. All chunks are admitt
 `(input-event-text-source event)`  
 Return typing, composition or paste for text, otherwise \#f. Origins are actual native text ingress, not reconstructed keyboard characters.
 
+**`input-event-wheel-delta`** · *procedure*  
+`(input-event-wheel-delta event)`  
+Return a fresh finite native (dx dy) for wheel, positive right/down, otherwise \#f. No line/page-to-pixel multiplication.
+
+**`input-event-wheel-unit`** · *procedure*  
+`(input-event-wheel-unit event)`  
+Return native pixel, line or page unit for wheel, otherwise \#f. Wheel neither presses buttons nor begins capture.
+
 **`input-event?`** · *procedure*  
 `(input-event? value)`  
 Whether value is a canonical general event wrapper. Bare legacy console events return \#f. Events are immutable historical records, not device handles.
@@ -1876,6 +1908,10 @@ Whether value is a canonical general event wrapper. Bare legacy console events r
 **`input-key-down?`** · *procedure*  
 `(input-key-down? key)`  
 Query the existing logical held-key mirror without consuming events, a drawing barrier or per-key worker round trips. Physical modifier sides combine until both release. Key must be a known stable symbol. Held state updates even when key events are not subscribed.
+
+**`input-position->console-cell`** · *procedure*  
+`(input-position->console-cell x y)`  
+Convert finite real drawable CSS coordinates to a fresh exact (column row) using current measured cell/page geometry, or \#f outside/partial-cell margins/zero pages. A drawing/error barrier; never scales by DPR or polls DOM. Geometry unavailable and nonfinite/nonreal arguments raise conditions.
 
 **`input-read-event`** · *procedure*  
 `(input-read-event [timeout-ms])`  
@@ -1983,7 +2019,7 @@ Delivers pending drawing and waits for one page frame after the request. Returns
 
 **`wget`** · *procedure*  
 `(wget url [destination])`  
-Desktop HTTP/HTTPS binary download to a new file; returns its path. Loads net on demand. Default name is the literal URL basename without query/fragment, or index.html. Refuses existing files; a failed transfer may leave a partial file. Configure the finite per-request cap with net-limit after requiring net.
+Desktop HTTP/HTTPS binary download to a new file; returns its path. Shows an updating console percentage/bar when size is known, bytes and average speed otherwise, and finishes after port closure. Loads net on demand. Default name is the literal URL basename without query/fragment, or index.html. Refuses existing files; a failed transfer may leave a partial file. After requiring net, configure the finite cap with net-limit or disable progress with (parameterize ((net-progress \#f)) ...).
 
 **`with-console-input-mode`** · *procedure*  
 `(with-console-input-mode mode thunk)`  
@@ -1995,7 +2031,7 @@ Runs thunk and returns its value, restoring caret, colors, inverse and cursor se
 
 **`with-input-events`** · *procedure*  
 `(with-input-events [kinds] thunk)`  
-Run a zero-argument thunk with the shared general raw owner; defaults are key, resize and mandatory recovery. A proper unique list may also select text, composition, edit and replacement; composition/edit/replacement require text. Pointer/wheel remain unsupported. Text is explicit opt-in, with no key-character insertion duplicate. Changed selections cancel reads and discard queued events; cleanup restores selection, not events.
+Run a zero-argument thunk with the shared general raw owner; defaults are key, pointer, wheel, resize and mandatory recovery (mask31). Explicit (key resize) preserves mask19. A proper unique list may also select text, composition, edit and replacement; composition/edit/replacement require text. Text remains explicit opt-in, with no key-character insertion duplicate. Changed selections cancel reads, release capture and discard queued events; cleanup restores selection, not events.
 
 
 ## The compiler and reader
@@ -2040,7 +2076,7 @@ Compiles the source file at path to a WebAssembly module, written to output or t
 
 **`compile-file-pathname`** · *procedure*  
 `(compile-file-pathname path [:output-file output])`  
-The path compile-file would write for path, without compiling it.
+The path compile-file would write for path, without compiling it. Expands exact leading ~ or ~/ to virtual /home in input or output; other relative paths stay relative.
 
 **`compiler-analyze`** · *procedure*  
 `(compiler-analyze request)`  

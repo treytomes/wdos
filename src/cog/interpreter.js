@@ -21,6 +21,7 @@
  */
 
 import { CogError, GuardUnwind, Interrupt, RestartUnwind, Transfer, Uncaught } from './errors.js';
+import { expandHome } from '../fs/path.js';
 import { show } from './printer.js';
 import { read, readAll } from './reader.js';
 import {
@@ -343,6 +344,8 @@ export class Interpreter {
     this.loadDirs = [];
     /** @type {string[]} the paths of the files being loaded, innermost last */
     this.loadPaths = [];
+    /** @type {boolean[]} entry status of each active file frame; never image state */
+    this.loadMain = [];
     /** @type {Sym | null} the library the file being loaded declared */
     this.unit = null;
     /** @type {Set<string>} the libraries `require` has loaded */
@@ -1356,9 +1359,10 @@ export class Interpreter {
    *
    * @param {string} path the file
    * @param {boolean} [relative] whether a relative path is relative to the loading file (else to the host's root, as a library path is)
+   * @param {boolean} [main] whether this file is explicitly being run
    * @returns {Value} the last form's value
    */
-  loadFile(path, relative = true) {
+  loadFile(path, relative = true, main = false) {
     const full = relative ? this.resolvePath(path) : path;
     let text;
     try {
@@ -1370,6 +1374,7 @@ export class Interpreter {
     const dir = full.includes('/') ? full.slice(0, full.lastIndexOf('/')) : '.';
     this.loadDirs.push(dir);
     this.loadPaths.push(full);
+    this.loadMain.push(main);
     const savedUnit = this.unit;
     this.unit = null;
     try {
@@ -1383,6 +1388,7 @@ export class Interpreter {
     } finally {
       this.loadDirs.pop();
       this.loadPaths.pop();
+      this.loadMain.pop();
       this.unit = savedUnit;
     }
   }
@@ -1392,6 +1398,7 @@ export class Interpreter {
    * @returns {string} it, relative to the loading file when it is relative
    */
   resolvePath(path) {
+    path = expandHome(path);
     if (path.startsWith('/') || /^[A-Za-z]:/u.test(path)) return path;
     const dir = this.loadDirs[this.loadDirs.length - 1];
     if (dir === undefined) return path;

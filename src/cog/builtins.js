@@ -342,6 +342,9 @@ export function installBuiltins(interp) {
    * @returns {Primitive} the primitive
    */
   const def = (name, min, max, fn) => interp.primitive(name, min, max, fn);
+  def('compiler-analyze', 1, 1, () => {
+    throw new CogError('compiler-analyze: requires the compiled wdos compiler');
+  });
   /** @param {Value} fn @param {Value[]} args @returns {Value} */
   const call = (fn, args) => interp.apply(fn, args);
 
@@ -1134,6 +1137,20 @@ function installTables(def, call, interp) {
     for (const entry of env.map.values()) if (entry.key === sym('prompt')) return entry.value;
     return false;
   });
+  def('%presentation-current', 0, 0, () => {
+    const env = interp.globals.get(sym('*env*'))?.value;
+    if (env instanceof HashTable)
+      for (const entry of env.map.values()) if (entry.key === sym('presentation')) return entry.value;
+    return false;
+  });
+  def('%presentation-install!', 1, 1, ([settings]) => {
+    const env = interp.globals.get(sym('*env*'))?.value;
+    if (!(env instanceof HashTable)) throw new CogError('set-console-presentation!: *env* is not a hash table');
+    // Use exact identity, not a user-configurable equality callback.
+    for (const [key, entry] of env.map) if (entry.key === sym('presentation')) env.map.delete(key);
+    if (settings !== false) env.map.set(tableKey(env, sym('presentation')), { key: sym('presentation'), value: settings });
+    return UNSPECIFIED;
+  });
   def('%prompt-install-settings!', 1, 1, ([settings]) => {
     const env = interp.globals.get(sym('*env*'))?.value;
     if (!(env instanceof HashTable)) throw new CogError('set-prompt!: *env* is not a hash table');
@@ -1270,10 +1287,16 @@ function installControl(interp, def, call) {
   });
   def('dynamic-wind', 3, 3, ([before, thunk, after]) => {
     call(before, []);
+    let pending = false;
     try {
       return call(thunk, []);
+    } catch (error) {
+      pending = error instanceof Pending;
+      throw error;
     } finally {
-      call(after, []);
+      // A pending host call suspends this scope for datum replay; it is not
+      // an unwind. Closing live handles here destroys the pending request.
+      if (!pending) call(after, []);
     }
   });
 
@@ -1390,6 +1413,13 @@ function installControl(interp, def, call) {
     interp.loadFile(name);
     return new MString(full);
   });
+  def('run-file', 1, 1, ([path]) => {
+    const name = str('run-file', path).text;
+    const full = interp.resolvePath(name);
+    interp.loadFile(name, true, true);
+    return new MString(full);
+  });
+  def('main-module?', 0, 0, () => interp.loadMain[interp.loadMain.length - 1] ?? false);
   def('require', 1, Infinity, ([name]) => {
     // A symbol names a library in lib/; a string names a file beside this one.
     const path = name instanceof Sym ? `${interp.libRoot}/${name.name}.lisp` : interp.resolvePath(str('require', name).text);
@@ -1461,6 +1491,7 @@ function installPorts(interp, def, call) {
     if (p === undefined) p = interp.output;
     interp.checkTerminal?.(p, 2);
     if (!(p instanceof OutputPort || p instanceof TerminalPort)) throw new CogError(`${who}: not an output port: ${show(p)}`);
+    if (p.binary) throw new CogError(`${who}: not a textual output port`);
     return p;
   };
   /** @param {string} who @param {Value} p @returns {InputPort} */
@@ -1468,6 +1499,7 @@ function installPorts(interp, def, call) {
     if (p === undefined) p = interp.input;
     interp.checkTerminal?.(p, 1);
     if (!(p instanceof InputPort)) throw new CogError(`${who}: not an input port: ${show(p)}`);
+    if (p.binary) throw new CogError(`${who}: not a textual input port`);
     return p;
   };
   /**

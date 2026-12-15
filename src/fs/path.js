@@ -64,6 +64,21 @@ export function isAbsolute(path) {
 }
 
 /**
+ * Expand the exact leading home shorthand in a virtual filesystem path.
+ * This precedes cwd/file-context resolution, not provider-local normalization:
+ * `/tmp/~` and `~name` remain literal. Home is always the VM's `/home`, never
+ * a native folder name or the host process's home directory.
+ *
+ * @param {string} path the user-facing virtual path
+ * @returns {string} the path with only leading `~` or `~/` expanded
+ * @throws {TypeError} when path is not a string
+ */
+export function expandHome(path) {
+  requireString('path', path);
+  return path === '~' || path.startsWith('~/') ? `/home${path.slice(1)}` : path;
+}
+
+/**
  * Normalize a path against a current directory.
  *
  * Absolute paths start at `root`; relative paths start at `cwd`. Empty

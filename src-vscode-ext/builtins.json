@@ -2297,6 +2297,12 @@
     "call": "(console-position)",
     "description": "The console caret as (column row), zero-based. A column equal to the width means the next character wraps."
   },
+  "console-presentation-settings": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(console-presentation-settings)",
+    "description": "Return fresh normalized ((diagnostics . boolean) (syntax . boolean) (restart-status . boolean) (palette . overrides)) data. Absent or malformed direct environment data yields defaults. Palette inspection returns only configured overrides, not background-dependent resolved colors. Valid data/canonical colors survive images; native input snapshots do not."
+  },
   "console-read-event": {
     "category": "The system",
     "kind": "procedure",
@@ -2493,7 +2499,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(input-event-kind event)",
-    "description": "Return key, resize, recovery, text, composition, edit or replacement. Non-events raise an argument error."
+    "description": "Return key, pointer, wheel, resize, recovery, text, composition, edit or replacement. Non-events raise an argument error."
   },
   "input-event-matches?": {
     "category": "The system",
@@ -2505,7 +2511,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(input-event-modifiers event)",
-    "description": "Return a fresh key modifier list in shift, ctrl, alt, meta order. Resize/recovery return #f, not an empty keyboard snapshot."
+    "description": "Return a fresh key/pointer/wheel modifier list in shift, ctrl, alt, meta order. Other kinds return #f, not an empty keyboard snapshot."
   },
   "input-event-page-size": {
     "category": "The system",
@@ -2513,11 +2519,47 @@
     "call": "(input-event-page-size event)",
     "description": "Return a fresh (width height) drawable CSS-pixel boundary snapshot for resize/recovery, otherwise #f. Zero dimensions are valid; never inferred from cells or scaled by DPR."
   },
+  "input-event-pointer-action": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-pointer-action event)",
+    "description": "Return move, down, up or cancel for pointer events, otherwise #f. Cancel clears buttons without synthetic ups."
+  },
+  "input-event-pointer-button": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-pointer-button event)",
+    "description": "Return changed primary, middle, secondary, back or forward button for down/up; #f for move/cancel and other kinds."
+  },
+  "input-event-pointer-buttons": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-pointer-buttons event)",
+    "description": "Return a fresh list of mouse buttons held after this pointer event, in primary middle secondary back forward order; otherwise #f."
+  },
+  "input-event-pointer-id": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-pointer-id event)",
+    "description": "Return mouse id1 within the recorded epoch for pointer events, otherwise #f. Historical value, not a native handle."
+  },
+  "input-event-pointer-type": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-pointer-type event)",
+    "description": "Return mouse for pointer events, otherwise #f. Touch/pen and simultaneous pointers are deferred."
+  },
+  "input-event-position": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-position event)",
+    "description": "Return a fresh (x y) for pointer/wheel in drawable-page CSS pixels, fractions allowed, excluding toolbar. Captured positions may be outside and are not clamped. Other kinds return #f."
+  },
   "input-event-recovery-buttons": {
     "category": "The system",
     "kind": "procedure",
     "call": "(input-event-recovery-buttons event)",
-    "description": "Return an empty fresh button list for recovery, otherwise #f. Mouse input is not implemented in G2."
+    "description": "Return a fresh list of mouse buttons held at this immutable recovery boundary, otherwise #f. Blur/scope changes clear buttons; overflow preserves actual held state."
   },
   "input-event-recovery-dropped": {
     "category": "The system",
@@ -2535,7 +2577,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(input-event-recovery-position event)",
-    "description": "Return #f: G2 has no mouse position. Non-events still raise the ordinary accessor argument error."
+    "description": "Return a fresh last-known mouse (x y) CSS-position boundary snapshot, or #f if unknown or wrong kind. Native capture and held state never restore from images."
   },
   "input-event-recovery-reason": {
     "category": "The system",
@@ -2627,6 +2669,18 @@
     "call": "(input-event-text-source event)",
     "description": "Return typing, composition or paste for text, otherwise #f. Origins are actual native text ingress, not reconstructed keyboard characters."
   },
+  "input-event-wheel-delta": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-wheel-delta event)",
+    "description": "Return a fresh finite native (dx dy) for wheel, positive right/down, otherwise #f. No line/page-to-pixel multiplication."
+  },
+  "input-event-wheel-unit": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-event-wheel-unit event)",
+    "description": "Return native pixel, line or page unit for wheel, otherwise #f. Wheel neither presses buttons nor begins capture."
+  },
   "input-event?": {
     "category": "The system",
     "kind": "procedure",
@@ -2638,6 +2692,12 @@
     "kind": "procedure",
     "call": "(input-key-down? key)",
     "description": "Query the existing logical held-key mirror without consuming events, a drawing barrier or per-key worker round trips. Physical modifier sides combine until both release. Key must be a known stable symbol. Held state updates even when key events are not subscribed."
+  },
+  "input-position->console-cell": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(input-position->console-cell x y)",
+    "description": "Convert finite real drawable CSS coordinates to a fresh exact (column row) using current measured cell/page geometry, or #f outside/partial-cell margins/zero pages. A drawing/error barrier; never scales by DPR or polls DOM. Geometry unavailable and nonfinite/nonreal arguments raise conditions."
   },
   "input-read-event": {
     "category": "The system",
@@ -2687,6 +2747,12 @@
     "call": "(reboot)",
     "description": "Restarts the machine: the kernel and /etc/init.lisp run again, and /home keeps its files."
   },
+  "reset-console-presentation!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(reset-console-presentation!)",
+    "description": "Remove only the presentation setting from *env*, restoring default diagnostic/syntax colors and disabling extra restart status. Does not change prompt templates, console selections, input/history, files or _. Returns no value."
+  },
   "reset-prompt!": {
     "category": "The system",
     "kind": "procedure",
@@ -2734,6 +2800,12 @@
     "kind": "procedure",
     "call": "(set-console-position! column row)",
     "description": "Moves the console caret. Coordinates are signed 32-bit exact integers, clamped to the visible grid. Returns no value."
+  },
+  "set-console-presentation!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-console-presentation! settings)",
+    "description": "Configure default-console system reports and trusted Lisp prompt input, not ordinary output or other layers. A bounded proper association list accepts unique diagnostics, syntax and restart-status boolean keys and palette, a proper association list of unique error, warning, restart, abort, continue, delimiter, symbol, number, string, character, comment and quote roles with immutable color records. Defaults: diagnostics #t, syntax #t, restart-status #f, empty palette. Validate and copy before installation under the symbol presentation in *env*. Returns no value; does not change _. No callbacks or ANSI."
   },
   "set-display-alpha!": {
     "category": "The system",
@@ -2799,7 +2871,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(wget url [destination])",
-    "description": "Desktop HTTP/HTTPS binary download to a new file; returns its path. Loads net on demand. Default name is the literal URL basename without query/fragment, or index.html. Refuses existing files; a failed transfer may leave a partial file. Configure the finite per-request cap with net-limit after requiring net."
+    "description": "Desktop HTTP/HTTPS binary download to a new file; returns its path. Shows an updating console percentage/bar when size is known, bytes and average speed otherwise, and finishes after port closure. Loads net on demand. Default name is the literal URL basename without query/fragment, or index.html. Refuses existing files; a failed transfer may leave a partial file. After requiring net, configure the finite cap with net-limit or disable progress with (parameterize ((net-progress #f)) ...)."
   },
   "with-console-input-mode": {
     "category": "The system",
@@ -2817,7 +2889,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(with-input-events [kinds] thunk)",
-    "description": "Run a zero-argument thunk with the shared general raw owner; defaults are key, resize and mandatory recovery. A proper unique list may also select text, composition, edit and replacement; composition/edit/replacement require text. Pointer/wheel remain unsupported. Text is explicit opt-in, with no key-character insertion duplicate. Changed selections cancel reads and discard queued events; cleanup restores selection, not events."
+    "description": "Run a zero-argument thunk with the shared general raw owner; defaults are key, pointer, wheel, resize and mandatory recovery (mask31). Explicit (key resize) preserves mask19. A proper unique list may also select text, composition, edit and replacement; composition/edit/replacement require text. Text remains explicit opt-in, with no key-character insertion duplicate. Changed selections cancel reads, release capture and discard queued events; cleanup restores selection, not events."
   },
   "documentation": {
     "category": "The compiler and reader",
@@ -2871,7 +2943,7 @@
     "category": "Compiled code",
     "kind": "procedure",
     "call": "(compile-file-pathname path [:output-file output])",
-    "description": "The path compile-file would write for path, without compiling it."
+    "description": "The path compile-file would write for path, without compiling it. Expands exact leading ~ or ~/ to virtual /home in input or output; other relative paths stay relative."
   },
   "compiler-analyze": {
     "category": "Compiled code",

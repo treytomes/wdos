@@ -4,9 +4,23 @@ This chapter is the complete reference for the **implemented** console API in
 both evaluators. Start with [the prompt tutorials](02-the-prompt.md#console-position-and-colors)
 if you have not drawn on the screen before. These are low-level procedures,
 not an ANSI terminal or widget toolkit. General keyboard, committed Unicode text,
-composition previews and native editing intentions are implemented. Pointer and
-wheel remain future work. Bounded surrounding context and revision-tagged
+composition previews, native editing intentions, mouse pointer and wheel input
+are implemented. Bounded surrounding context and revision-tagged
 replacement/autocorrect are implemented, not guessed document offsets.
+
+Complete runnable Lisp files are shipped under `/usr/examples`; use `run-file`
+to start their guarded demos. `load` only installs their definitions:
+[console drawing](../examples/console-drawing.lisp),
+[finite frames](../examples/finite-frames.lisp),
+[program text](../examples/program-text.lisp),
+[keyboard inspectors](../examples/keyboard-inspectors.lisp),
+[Unicode buffer](../examples/unicode-buffer.lisp) and
+[temporary prompt settings](../examples/prompt-settings.lisp).
+Drawing examples change visible cells, not just print a transcript. Interactive
+examples stop on Escape, event budget or inactivity; each file states its limits.
+
+These contracts describe the integrated working source. A published site or
+older runtime can lag it: consult `(documentation 'name)` in that machine.
 
 ## Finding an operation
 
@@ -20,8 +34,36 @@ replacement/autocorrect are implemented, not guessed document offsets.
 - [Text, IME and native editing](#text-ime-and-native-editing): opt-in commits,
   previews, editing intentions and candidate-caret placement.
 - [Live terminal ports](#live-terminal-ports): shared line input and explicit controls.
+- [Mouse and wheel input](#mouse-and-wheel-input): CSS coordinates, capture,
+  native wheel units and explicit console-cell conversion.
 - [Program layers](#program-layers): handles, all text methods and presentation.
 - [Startup and prompts](#startup-and-prompts): a persistent shell-style setup.
+
+## System reports and editable Lisp
+
+The default console's presentation procedures are
+`(set-console-presentation! settings)`, `(reset-console-presentation!)` and
+`(console-presentation-settings)`. Their bounded data-only options, palette,
+copying/image rules and plain fallback are specified in
+[Chapter 2](02-the-prompt.md#input-colors-and-console-presentation).
+They do not change generic `display`, program text layers or explicit
+`console-control` operations.
+
+Only source-classified system reports receive diagnostic spans. Their styling
+flushes earlier drawing in order, saves/restores colors and inverse only, and
+never restores the report caret. Failed styling is not another condition or
+a reason to repeat a prefix. Deferred refusals remain one-shot. Runtime read
+errors, unhandled conditions, interrupt warnings, native traps and worker
+faults keep distinct reporting paths; handled conditions and application
+restarts are not automatically debugger events. The compiled debugger's
+numeric context, suspended scopes and restart selection are unchanged.
+
+Trusted Lisp line metadata is copied before input begins, separately from
+completion names; no per-key VM calls, macros or user callbacks are involved.
+Syntax spans map scalar input through existing tab/wrap cells without selecting
+new stream colors. Application/masked input and raw/general G4 captures are
+excluded, including uncommitted composition previews. This is neither a full
+editor nor Unicode console/font support.
 
 ## Common contracts
 
@@ -336,7 +378,7 @@ Use ordinary list checks for combinations: replace the modifier tests with
 `(and (memq 'ctrl mods) (memq 'alt mods) (memq 'shift mods)
 (not (memq 'meta mods)))` to require Ctrl+Alt+Shift without Meta.
 The [general event interface](#general-keyboard-events) also provides exact
-shortcut matching and observable recovery. Mouse and gamepad remain unavailable;
+shortcut matching and observable recovery. Legacy raw has no mouse input; gamepads remain unavailable;
 paste/text are available only through explicit general text subscriptions.
 To poll without waiting:
 
@@ -352,15 +394,15 @@ To poll without waiting:
 
 The general input interface is built in, alongside the unchanged legacy
 `console-*` interface. It uses the **same owner and queue**, not a second
-keyboard listener. Its kinds are `key`, `resize`, `recovery`, `text`, `composition`
-`edit` and `replacement`. Mouse, wheel and gamepad input are future work.
+keyboard listener. Its kinds are `key`, `pointer`, `wheel`, `resize`, `recovery`,
+`text`, `composition`, `edit` and `replacement`. Touch, pen and gamepads are deferred.
 
 ### Scopes, reads and shortcuts
 
 | Call | Result or effect |
 | --- | --- |
-| `(with-input-events thunk)` | Select general raw input for the thunk, admitting keys and resize plus mandatory recovery; return the thunk's value and restore prior ownership. |
-| `(with-input-events kinds thunk)` | Select a proper list of unique kinds from `key`, `resize`, `recovery`, `text`, `composition`, `edit`, `replacement`; recovery is always included. Composition/edit/replacement require text. An empty list admits only recovery. |
+| `(with-input-events thunk)` | Select general raw input for the thunk, admitting key/pointer/wheel/resize plus mandatory recovery; return the thunk's value and restore prior ownership. Text is never selected implicitly. |
+| `(with-input-events kinds thunk)` | Select a proper list of unique kinds from `key`, `pointer`, `wheel`, `resize`, `recovery`, `text`, `composition`, `edit`, `replacement`; recovery is always included. Composition/edit/replacement require text. An empty list admits only recovery. |
 | `(input-read-event [timeout-ms])` | Consume one general event, or return `#f` on timeout. Omitted timeout waits indefinitely; exact 0 polls; exact 1–2147483647 bounds milliseconds. |
 | `(input-key-down? key)` | Boolean current held state for a known key symbol, without consuming an event or flushing drawing. |
 | `(input-event-matches? event key modifiers action)` | Boolean exact key, modifier-set and action match; a valid non-key event returns `#f`. |
@@ -399,21 +441,21 @@ held-key state stays current.
 | Call | Result |
 | --- | --- |
 | `(input-event? value)` | Boolean canonical general-wrapper predicate; a bare legacy console event is not a general event. |
-| `(input-event-kind event)` | `key`, `resize`, `recovery`, `text`, `composition`, `edit` or `replacement`. |
+| `(input-event-kind event)` | `key`, `pointer`, `wheel`, `resize`, `recovery`, `text`, `composition`, `edit` or `replacement`. |
 | `(input-event-epoch event)` | Exact nonnegative ownership/loss epoch. |
 | `(input-event-sequence event)` | Exact nonnegative admission ordinal, not a time. |
 | `(input-event-console-event event)` | Contained canonical console record for key/resize, by identity; `#f` for recovery. |
 | `(input-event-key event)` | Stable key symbol for key events, otherwise `#f`. |
 | `(input-event-key-action event)` | `down`, `up`, `repeat` for key events, otherwise `#f`. |
 | `(input-event-key-char event)` | Unicode character or `#f`; always `#f` on non-key events and keys admitted with text selected. |
-| `(input-event-modifiers event)` | Fresh modifier list for key events; `#f` on other kinds. |
+| `(input-event-modifiers event)` | Fresh modifier list for key/pointer/wheel events; `#f` on other kinds. |
 | `(input-event-page-size event)` | Fresh `(width height)` in drawable CSS pixels for resize/recovery; `#f` on keys. |
 | `(input-event-console-size event)` | Fresh `(columns rows)` for resize/recovery; `#f` on keys. |
 | `(input-event-recovery-reason event)` | `overflow`, `blur`, `focus-return`, `scope-return`, `payload-limit`; `#f` on other kinds. |
 | `(input-event-recovery-dropped event)` | Exact discarded ordinary-event count for recovery; `#f` on other kinds. |
 | `(input-event-recovery-keys event)` | Fresh list of held logical keys at the recovery boundary; `#f` on other kinds. |
-| `(input-event-recovery-buttons event)` | Empty list for recovery in this keyboard-only implementation; `#f` on other kinds. |
-| `(input-event-recovery-position event)` | `#f`; no pointer state is implemented. |
+| `(input-event-recovery-buttons event)` | Fresh list of mouse buttons held at the recovery boundary; `#f` on other kinds. |
+| `(input-event-recovery-position event)` | Fresh last-known mouse `(x y)` at recovery, or `#f` if unknown/wrong kind. |
 
 Accessors reject non-events; valid wrong-kind events return `#f`.
 Values are immutable ordinary records with identity equality, not device
@@ -433,7 +475,7 @@ timestamps and cannot identify the same input stream across boots/restores.
 
 General input reserves **255 ordinary events plus one priority recovery**.
 Overflow discards the queued ordinary events and triggering event, advances the
-epoch and records held keys and geometry **at that boundary**. The recovery
+epoch and records held keys, mouse buttons, last mouse position and geometry **at that boundary**. The recovery
 cannot be displaced by ordinary input. Repeated loss replaces it with a newer
 snapshot and accumulates discarded counts; subsequent events follow it.
 Legacy console raw input retains its existing 256-event/drop-oldest behavior.
@@ -512,6 +554,87 @@ a key. Use the compiled prompt for a continuous version.
             (wait-frame)
             (loop (- remaining 1) next))))))
 ```
+
+## Mouse and wheel input
+
+The single general input owner supports **one mouse**, id `1` within each
+epoch. Touch, pen, pressure and simultaneous pointers are deferred. Mouse
+buttons are not keyboard keys. Listeners bind only the actual drawable canvas,
+never individual program layers, the toolbar or arbitrary page targets.
+
+| Call | Correct-kind result |
+| --- | --- |
+| `(input-event-pointer-id event)` | Exact mouse id `1` for pointer events. |
+| `(input-event-pointer-type event)` | Symbol `mouse`. |
+| `(input-event-pointer-action event)` | `move`, `down`, `up` or `cancel`. |
+| `(input-event-pointer-button event)` | Changed `primary`, `middle`, `secondary`, `back`, `forward` button for down/up; `#f` for move/cancel. |
+| `(input-event-pointer-buttons event)` | Fresh list of buttons held **after** the event, in the above order. |
+| `(input-event-position event)` | Fresh `(x y)` for pointer/wheel, in drawable-page CSS pixels. |
+| `(input-event-wheel-delta event)` | Fresh native `(dx dy)` for wheel, positive right/down. |
+| `(input-event-wheel-unit event)` | Native `pixel`, `line` or `page` unit for wheel. |
+| `(input-position->console-cell x y)` | Fresh exact `(column row)` using current measured cell geometry; `#f` for outside, partial-cell margins or zero pages. |
+
+Accessors reject non-events and return `#f` for wrong kinds.
+`input-event-modifiers` also returns fresh `shift ctrl alt meta` snapshots on
+pointer/wheel events. No public held-button query was added: use event/recovery
+snapshots, not private native capture handles.
+
+Coordinates are finite CSS numbers, fractions allowed, from the drawable
+page's top-left origin. The reserved toolbar inset is excluded. Do **not**
+multiply by DPR, use canvas backing pixels, or guess cells from an 8×12 font.
+Conversion is an explicit drawing/error barrier against **current** page/cell
+measurements, not the event's earlier geometry. Nonreal/nonfinite inputs and
+hosts without measured cell geometry raise conditions. A partial-cell margin
+is valid pointer space but has no complete cell to draw into.
+
+Default `with-input-events` now selects key/pointer/wheel/resize/recovery
+(mask **31**), rather than the former key/resize/recovery mask19. Use explicit
+`'(key resize)` to retain that delivery set. Supported mask is **511**, protocol
+version1, ABI26; text remains explicit opt-in and never silently appears in the
+default scope. Legacy line/raw input never queues mouse/wheel or captures it.
+
+Only an accepted mouse down starts program capture. During capture, motion/up
+may be negative or outside the page and are not clamped; an outside first down
+never starts capture. Capture lasts through all held buttons. Native cancel or
+capture loss clears buttons and emits pointer `cancel` with the last known
+position, not fake button ups. Blur clears keys/buttons and emits whole-owner
+recovery instead. Scope changes release capture and clear buttons; identical
+nested masks are no-ops. Zero-sized pages admit nothing new and cancel capture.
+A text scope's hidden native proxy is not a pointer surface; the actual canvas
+remains the mouse source while that proxy owns keyboard focus.
+General scopes track buttons even when pointer delivery is excluded: accepted
+canvas downs still capture so outside releases cannot leave state stuck, but
+excluded events neither queue nor suppress native defaults.
+
+Only adjacent queued moves with identical id/type/buttons/modifiers/epoch may
+coalesce, keeping the latest position/sequence. Keys, buttons, wheel, resize,
+text and recovery are barriers. Wheel is never coalesced and never starts
+capture. Native wheel units are preserved without guessed line/page-to-pixel
+multiplication. Only accepted subscribed cancelable interactions suppress
+native defaults; toolbar/editable interaction remains browser-owned.
+
+On every recovery or cancel, discard separately latched gesture state.
+Recovery contains boundary-held buttons and last-known position, frozen at
+loss time; overflow retains held state, blur/scope change clears it.
+Images preserve historical canonical events, not capture, mouse held state,
+subscriptions, queues or counters.
+
+Finite runnable examples (definitions install silently on `load`/`require`):
+
+```lisp
+(run-file "/usr/examples/pointer-inspector.lisp")
+(run-file "/usr/examples/pointer-console-draw.lisp")
+(run-file "/usr/examples/pointer-wheel-units.lisp")
+```
+
+Each uses at most twenty 100ms polls and stops early on unmodified Escape.
+[Inspector](../examples/pointer-inspector.lisp) reports mixed snapshots;
+[console drawing](../examples/pointer-console-draw.lisp) marks complete cells
+while primary is held using existing positioned text, not an unshipped pixel API;
+[wheel units](../examples/pointer-wheel-units.lisp) reports horizontal/vertical
+deltas without pretending every unit means pixels. Synthetic owner/VM checks
+cover transport/state; actual capture, wheel hardware, browser zoom and
+WebKit/Tauri behavior still require native validation.
 
 ## Text, IME and native editing
 
@@ -674,12 +797,20 @@ The editor still owns document storage, grapheme movement, layout and undo.
 
 ### Finite text inspector and small buffer example
 
-The [native Unicode buffer fixture](../examples/g4-native-text.html) uses the
-production input owner/codecs with a small DOM-rendered buffer independent of
-CP437. It supports supplied-window replacement, IME and paste, exposes diagnostic
-state for browser testing, and explicitly limits selection/storage/navigation.
-It is not a full editor or a VM transport test. Native platform testing remains
-necessary; headless tests cannot prove actual candidate placement.
+The runnable [Lisp Unicode buffer](../examples/unicode-buffer.lisp) demonstrates
+revision-tagged selected-range replacement through the VM. Its initial `hello`
+selection `[1,4)` becomes `hXo` when replaced by `X`. It assembles matching
+id/revision/range/source/epoch/part snapshots, rejects stale revisions, discards
+partial work on recovery and installs fresh context after applying once. Its
+600-scalar document bound fits the native context byte limit even for non-BMP
+text. Preedit never inserts; native history intentions are reported, not executed.
+
+A separate developer fixture at `tools/browser/g4-native-text.html` renders
+Unicode in the DOM using production owner/codecs but **no Lisp VM**. It is not
+shipped as a user example. Basic typing, newline/deletion, selected replacement
+`hello` → `hXo`, Ctrl+S and Escape cleanup have native Chromium evidence.
+Actual OS IME/clipboard behavior and WebKit/Tauri remain unverified; synthetic
+VM tests cannot prove candidate placement or every platform's native behavior.
 
 This inspector exits on Escape, twenty events or five seconds of inactivity:
 
@@ -708,54 +839,15 @@ This inspector exits on Escape, twenty events or five seconds of inactivity:
                         (loop (- remaining 1)))))))))))
 ```
 
-The following lightweight buffer demonstrates commit assembly, draft handling
-and one native deletion intention. It is **not a full editor**: deletion removes
-one Unicode scalar, not a grapheme; word/line/history actions are reported rather
-than implemented. It leaves document rendering/selection/undo to an editor.
-Buffer and partial commit storage are finite. The function returns its Unicode
-buffer; terminal display may show `?` for unavailable glyphs.
-
-```lisp
-(define (sample-text-buffer)
-  (with-input-events '(key text composition edit)
-    (lambda ()
-      (set-input-text-caret! 16 24 16)
-      (let loop ((remaining 40) (buffer "") (partial "")
-                 (commit #f) (part 0))
-        (if (= remaining 0)
-            buffer
-            (let ((event (input-read-event 5000)))
-              (cond
-                ((not event) buffer)
-                ((input-event-matches? event 'escape '() 'down) buffer)
-                ((eq? (input-event-kind event) 'recovery)
-                 (loop (- remaining 1) buffer "" #f 0))
-                ((eq? (input-event-kind event) 'text)
-                 (let* ((id (input-event-text-commit event))
-                        (index (input-event-text-part event))
-                        (valid (and (= index part)
-                                    (or (= index 0) (equal? id commit))))
-                        (next (if valid
-                                  (string-append partial (input-event-text event))
-                                  "")))
-                   (if (and valid (input-event-text-final? event))
-                       (loop (- remaining 1)
-                             (substring (string-append buffer next) 0
-                                        (min 65536 (+ (string-length buffer)
-                                                      (string-length next))))
-                             "" #f 0)
-                       (loop (- remaining 1) buffer next id (+ index 1)))))
-                ((eq? (input-event-kind event) 'composition)
-                 (write (list 'preedit (input-event-composition-action event)
-                              (input-event-composition-text event)))
-                 (newline)
-                 (loop (- remaining 1) buffer partial commit part))
-                ((eq? (input-event-edit-action event) 'delete-backward)
-                 (loop (- remaining 1)
-                       (substring buffer 0 (max 0 (- (string-length buffer) 1)))
-                       "" #f 0))
-                (else (loop (- remaining 1) buffer partial commit part)))))))))
-```
+For contextless commit assembly, load the same
+[Unicode example](../examples/unicode-buffer.lisp) and call
+`(demo-text-commits 40 1000)`. It appends complete matching
+commit/epoch/source/part sequences, discards partial work on recovery, never
+inserts composition previews and reports unsupported edit intentions. Partial
+storage is conservatively capped at 16384 scalars (at most 64 KiB UTF-8), and
+the append-only buffer at 6000 scalars. It rejects over-limit transactions rather
+than inserting a silently truncated prefix. This is not grapheme editing or undo.
+The function returns its Unicode buffer; terminal drawing can still show `?`.
 
 ## Live terminal ports
 
@@ -983,3 +1075,22 @@ and white editing text on the dark backdrop. Substitute `'home-source` for
 retained globally. Existing opaque cells are not cleared automatically.
 The tab override is session initialization; use `"tab-width":4` in
 `/home/.wdos.json` for the pre-boot persistent setting.
+
+For a non-persistent, synchronous settings round-trip that restores your original
+prompt, tab width, colors and solid backdrop, run
+[prompt-settings.lisp](../examples/prompt-settings.lisp). It never writes your init
+or JSON files. The example keeps arbitrary environment changes outside suspended
+reference-evaluator replay; `with-console-state` alone does not restore `*env*`.
+
+## What remains future work
+
+The implemented F1/F2 console, borrowed layers and program text do not expose
+Lisp pixels, image resources, sprites, tile maps or off-screen displays (F3–F8).
+Pointer/wheel are G3 proposals, not available subscriptions in this source.
+G4 is an input foundation, not a Unicode font or full editor.
+
+Sound has an accepted
+[H1 design contract](https://github.com/treytomes/wdos/blob/main/docs/audio.md),
+but H2–H6 are not implemented here. `/dev/snd/default`, clip/playback/synthesis
+procedures and activation controls in that design are **proposed and unavailable**.
+No runnable example assumes an audio backend or ALSA emulation.

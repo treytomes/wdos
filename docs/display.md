@@ -40,7 +40,7 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
 
 ## Modes
 
-### Lisp layers (first F2 milestone)
+### Lisp layers (implemented F2 core)
 
 The layer library is loaded at boot in both evaluators.
 `(require 'display)` is harmless but unnecessary.
@@ -219,6 +219,11 @@ specified in [console.md](console.md). Track F protects console layer 3 and uses
 | `pixel` | 3 | `PixelDisplay` | RGBA buffer, one buffer pixel per CSS pixel | immediate-mode primitives, presented through an offscreen canvas |
 | `tile` | 4 | `TileDisplay` | cells keyed by coordinate | tiles sampled from a tile set, with optional odd-row/odd-column offsets |
 | `sprite` | 5 | `SpriteDisplay` | list of world-space sprites | centred, scaled, rotated, tinted images |
+
+This table and the JavaScript methods below describe **host compositor types**,
+not Lisp capabilities. Only off/solid-color/text and the F2 methods above are
+available to Lisp. The finite [program-text.lisp](examples/program-text.lisp)
+example uses those methods, local borrowed handles and fresh frame waits.
 
 - **Solid color.** `.color` is a color object; `.clear` resets it. One
   `fillRect` covers the page, and a translucent color or the layer's own `alpha`

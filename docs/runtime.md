@@ -9,6 +9,27 @@ The reference for every behavior is cog-lisp itself, through the reference
 evaluator in `src/cog/` and the transcripts in `tests/cog/transcripts/`. This
 document only says how the compiled form keeps that behavior.
 
+## Current console, input and graphics boundary
+
+The integrated source uses ABI 25. F1 console state/drawing/batching, terminal
+ports, frame/time and CSS page-size queries and F2 borrowed off/solid-color/text
+layers work in both evaluators. G2 general keyboard/resize/recovery and G4
+explicit Unicode commits/composition/edit/replacement share the terminal input
+owner, with candidate/context controls 32/33 under syscall 27. Graphics remains
+syscall 31. No new value-type layout is required by these additions.
+
+Compiler-owned prompt-symbol snapshots are transient trusted-read metadata,
+not live per-key Lisp callbacks or an application editor API. Program layers
+never become input owners. Images preserve ordinary color/prompt/event values,
+not input queues, native proxy/context state, waits or opaque graphics handles.
+Image save/restore remains compiled-only.
+
+See [console.md](console.md), [input.md](input.md), [display.md](display.md) and
+[os.md](os.md#the-syscall-abi-version-25) for exact packets and lifecycle rules.
+Pixels/sprites/tiles/off-screen resource APIs, G3 pointer/wheel and H2–H6 audio
+remain unimplemented in this source; [audio.md](audio.md) is an accepted H1
+design, not a runtime API.
+
 ## The engine it needs
 
 The runtime uses six features newer than WebAssembly's first version. Each one

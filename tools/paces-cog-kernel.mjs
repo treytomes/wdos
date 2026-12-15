@@ -1114,7 +1114,145 @@ function workerPrompt({ home = null, init = null, environment, lib = false, obse
   };
 }
 
+await check('compiled: symbol completion refreshes restored cells and keeps snapshots out of images', async () => {
+  const root = store();
+  const home = new OpfsProvider({ root });
+  const p = workerPrompt({ home });
+  const fill = (/** @type {string} */ line) => {
+    for (const c of line) { p.press(c); p.release(c); }
+    p.press(' ', { ctrlKey: true }); p.release(' ', { ctrlKey: true });
+  };
+  try {
+    await p.settle();
+    await p.type('(define restored-completion-name 23)');
+    await p.type('(save "/home/symbols.wdimg")');
+    await p.type('(define removed-completion-name 29)');
+    fill('removed-completion-n');
+    assert.equal(p.text.typing, 'removed-completion-name');
+    p.press('Escape'); p.release('Escape'); await p.settle();
+    await p.type('(restore "/home/symbols.wdimg")');
+    fill('removed-completion-n');
+    assert.equal(p.text.typing, 'removed-completion-n', 'unbound cells are not stale candidates');
+    p.press('Escape'); p.release('Escape'); await p.settle();
+    fill('restored-completion-n');
+    assert.equal(p.text.typing, 'restored-completion-name');
+    await p.type('');
+    assert.ok(p.rows().includes('23'));
+  } finally { p.close(); }
+});
+
+await check('compiled: symbol completion in debugger preserves suspended frames, prompt marker and scoped colors', async () => {
+  const p = workerPrompt();
+  try {
+    await p.settle();
+    await p.type('(set-console-colors! color:light-green color:blue)');
+    await p.type('(define debugger-completion-name 31)');
+    await p.type('(define (paused-completion n) (+ n (restart-case (error "completion pause") (resume-completion (x) x)) debugger-completion-name))');
+    await p.type('(paused-completion 7)');
+    assert.ok(p.promptRows().some(row => row.includes('1>')));
+    const style = p.text.getCellColor(p.text.column, p.text.row);
+    for (const c of 'debugger-completion-n') { p.press(c); p.release(c); }
+    p.press(' ', { ctrlKey: true }); p.release(' ', { ctrlKey: true });
+    assert.equal(p.text.typing, 'debugger-completion-name');
+    assert.deepEqual(p.text.getCellColor(p.text.column, p.text.row), style);
+    await p.type('');
+    assert.ok(p.rows().includes('31'));
+    await p.type("(invoke-restart 'resume-completion 4)");
+    assert.ok(p.rows().includes('42'), p.rows().join('\n'));
+    assert.ok(p.promptRows().at(-1)?.endsWith('>'));
+  } finally { p.close(); }
+});
+
 for (const compiled of [false, true]) {
+  await check(`${compiled ? 'compiled' : 'reference'}: symbol completion snapshots real bindings without executing user callbacks`, async () => {
+    /** @type {any[]} */ const metadata = [];
+    const p = compiled ? workerPrompt({ observe: m => { if (m.type === 'prompt-symbols') metadata.push(m); } }) : prompt({ init: null });
+    const press = (/** @type {string} */ key, /** @type {Partial<KeyboardEvent>} */ options = {}) => {
+      if ('press' in p) p.press(key, options); else p.key(key, options);
+      p.release(key, options);
+    };
+    const fill = (/** @type {string} */ value) => { for (const c of value) press(c); };
+    try {
+      if ('settle' in p) await p.settle();
+      fill('(get-internal-real-ti'); press(' ', { ctrlKey: true });
+      assert.equal(p.text.typing, '(get-internal-real-time');
+      assert.ok(p.promptRows().some(row => row.endsWith('(get-internal-real-time')));
+      press('Escape'); await Promise.resolve(); if ('settle' in p) await p.settle(); else p.machine.tick();
+      await p.type('(define completion-user-value 41)');
+      await p.type('(define-macro (completion-user-macro x) x)');
+      await p.type('(define completion-called 0)');
+      await p.type('(define (hash-table-keys . x) (set! completion-called 1) (error "bad completion callback"))');
+      await p.type('(define (symbol->string . x) (set! completion-called 2) (error "bad symbol callback"))');
+      fill('completion-user-v'); press(' ', { ctrlKey: true });
+      assert.equal(p.text.typing, 'completion-user-value');
+      const before = metadata.length;
+      press(' ', { ctrlKey: true }); press('ArrowLeft', { ctrlKey: true }); press('End');
+      assert.equal(metadata.length, before, 'keys require no worker request or refresh');
+      assert.ok(!p.text.history.includes('completion-user-value'));
+      await p.type('');
+      assert.ok(p.rows().includes('41'));
+      fill('(completion-user-m'); press(' ', { ctrlKey: true });
+      assert.equal(p.text.typing, '(completion-user-macro');
+      await p.type(' 9)');
+      assert.ok(p.rows().includes('9'));
+      await p.type('completion-called');
+      assert.ok(p.rows().includes('0'));
+      if (compiled) {
+        assert.ok(metadata.some(m => m.symbols.includes('completion-user-value')));
+        assert.ok(metadata.some(m => m.symbols.includes('completion-user-macro')));
+        for (const m of metadata) assert.ok(m.symbols.length <= 2048);
+      }
+    } finally { if ('close' in p) p.close(); }
+  });
+  await check(`${compiled ? 'compiled' : 'reference'}: symbol completion refreshes after load run-file and library additions`, async () => {
+    const root = store();
+    addFile(root, 'symbols.lisp').data = new TextEncoder().encode('(define loaded-completion-name 17)');
+    addFile(root, 'entry.lisp').data = new TextEncoder().encode('(define entry-completion-name 19)');
+    const home = new OpfsProvider({ root });
+    const p = compiled ? workerPrompt({ home, lib: true }) : prompt({ home });
+    const press = (/** @type {string} */ key, /** @type {Partial<KeyboardEvent>} */ options = {}) => {
+      if ('press' in p) p.press(key, options); else p.key(key, options);
+      p.release(key, options);
+    };
+    try {
+      if ('settle' in p) await p.settle();
+      else assert.equal(await waitFor(p.machine, () => p.text.inputActive), true);
+      for (const [command, prefix, expected] of [
+        ['(load "/home/symbols.lisp")', 'loaded-completion-n', 'loaded-completion-name'],
+        ['(run-file "/home/entry.lisp")', 'entry-completion-n', 'entry-completion-name'],
+        ["(require 'cl)", 'defu', 'defun'],
+      ]) {
+        await p.type(/** @type {string} */ (command));
+        assert.equal(await waitFor(p.machine, () => p.text.inputActive), true);
+        for (const c of /** @type {string} */ (prefix)) press(c);
+        press(' ', { ctrlKey: true });
+        assert.equal(p.text.typing, expected);
+        press('Escape'); await Promise.resolve(); if ('settle' in p) await p.settle(); else p.machine.tick();
+      }
+    } finally { if ('close' in p) p.close(); }
+  });
+  await check(`${compiled ? 'compiled' : 'reference'}: symbol completion is disabled for application reads and unfinished multiline datums`, async () => {
+    const p = compiled ? workerPrompt() : prompt({ init: null });
+    const press = (/** @type {string} */ key, /** @type {Partial<KeyboardEvent>} */ options = {}) => {
+      if ('press' in p) p.press(key, options); else p.key(key, options);
+      p.release(key, options);
+    };
+    try {
+      if ('settle' in p) await p.settle();
+      await p.type('(list "unfinished');
+      for (const c of 'get-internal-real-ti') press(c);
+      press(' ', { ctrlKey: true });
+      assert.equal(p.text.typing, 'get-internal-real-ti');
+      await p.type('")');
+      if ('settle' in p) await p.type('(read-line)', false);
+      else await p.type('(read-line)');
+      for (const c of 'get-internal-real-ti') press(c);
+      press(' ', { ctrlKey: true });
+      assert.equal(p.text.typing, 'get-internal-real-ti');
+      await p.type('');
+      assert.ok(p.rows().includes('"get-internal-real-ti"'));
+    } finally { if ('close' in p) p.close(); }
+  });
   /** @param {ReturnType<typeof prompt> | ReturnType<typeof workerPrompt>} p session */
   const settleHome = async (p) => {
     if ('settle' in p) await p.settle();
@@ -1780,6 +1918,330 @@ for (const compiled of [false, true]) {
     } finally { release(); if ('close' in p) p.close(); }
   });
 
+  await check(`${compiled ? 'compiled' : 'reference'}: G4 context public setter validates revisions windows scalars masks and unspecified result`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p)await p.settle();
+      await p.type('(with-input-events \'(text replacement) (lambda () (let ((text (string #\\a (integer->char 128512) #\\z))) (set-input-text-context! 0 text 1 2) (set-input-text-context! 0 text 1 2) (list (guard (e (#t \'same-refused)) (set-input-text-context! 0 "changed" 0 0)) (guard (e (#t \'range-refused)) (set-input-text-context! 1 text 0 4)) (begin (set-input-text-context! 18446744073709551615 "" 0 0) (guard (e (#t \'stale-refused)) (set-input-text-context! 1 "" 0 0)))))))');
+      assert.deepEqual(p.rows().slice(-2),['(same-refused range-refused stale-refused)','>'],p.rows().join('\n'));
+      for(const form of [
+        '(with-input-events \'(replacement) (lambda () 1))',
+        '(with-input-events \'(text) (lambda () (set-input-text-context! 0 "" 0 0)))',
+        '(set-input-text-context! 0 "" 0 0)',
+        '(with-input-events \'(text replacement) (lambda () (set-input-text-context! -1 "" 0 0)))',
+        '(with-input-events \'(text replacement) (lambda () (set-input-text-context! 18446744073709551616 "" 0 0)))',
+        '(with-input-events \'(text replacement) (lambda () (set-input-text-context! 0.0 "" 0 0)))',
+        '(with-input-events \'(text replacement) (lambda () (set-input-text-context! 0 (make-string 751 (integer->char 128512)) 0 0)))',
+        '(with-input-events \'(text replacement) (lambda () (set-input-text-context! 0 "a" 0.0 1)))',
+        '(input-event-replacement-text 1)',
+      ]) {
+        await p.type(`(guard (e (#t 'rejected)) ${form})`);
+        assert.deepEqual(p.rows().slice(-2),['rejected','>'],form);assert.equal(p.text.consoleInput.selection,0);
+      }
+      await p.type('73');
+      await p.type('(with-input-events \'(text replacement) (lambda () (set-input-text-context! 0 (make-string 750 (integer->char 128512)) 0 750)))');
+      await p.type('_');assert.deepEqual(p.rows().slice(-2),['73','>']);
+    } finally {if('close' in p)p.close();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G4 native-like selected IME paste and autocorrect reach public replacement APIs through the actual VM`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p)await p.settle();
+      const owner=p.text.consoleInput,target=owner.target;assert.ok(target);
+      const app={closest:()=>null,isConnected:true,focus(){doc.activeElement=/** @type {EventTarget} */ (/** @type {unknown} */ (app));}};
+      const doc={activeElement:/** @type {EventTarget} */ (/** @type {unknown} */ (app)),hasFocus:()=>true,
+        body:{appendChild(){}},createElement(){
+          const proxy=new EventTarget();
+          return Object.assign(proxy,{value:'',selectionStart:0,selectionEnd:0,style:{},ownerDocument:doc,isConnected:true,
+            closest:()=>proxy,setAttribute(){},setSelectionRange(/** @type {number} */ start,/** @type {number} */ end){
+              Object.assign(proxy,{selectionStart:start,selectionEnd:end});
+            },focus(){doc.activeElement=proxy;},remove(){if(doc.activeElement===proxy)doc.activeElement=/** @type {EventTarget} */ (/** @type {unknown} */ (app));}});
+        }};
+      Object.defineProperty(target,'document',{value:doc});
+      const fire=(/** @type {string} */ type,/** @type {Record<string,unknown>} */ fields)=>{
+        const proxy=owner.text.proxy;assert.ok(proxy);
+        const e=new Event(type,{cancelable:true});
+        Object.entries(fields).forEach(([key,value])=>Object.defineProperty(e,key,{value}));proxy.dispatchEvent(e);
+      };
+      const program=(/** @type {string} */ window,/** @type {number} */ start,/** @type {number} */ end)=>
+        `(with-input-events '(text replacement composition edit) (lambda () (set-input-text-context! 0 ${window} ${start} ${end}) (let loop () (let ((e (input-read-event))) (if (eq? (input-event-kind e) 'replacement) (list (input-event-replacement-revision e) (input-event-replacement-start e) (input-event-replacement-end e) (input-event-replacement-source e) (map char->integer (string->list (input-event-replacement-text e)))) (loop))))))`;
+      let source=program('(string #\\a (integer->char 128512) #\\z)',1,2);
+      if('press' in p)await p.type(source,false);else await p.type(source);
+      assert.equal(await waitFor(p.machine,()=>owner.pending!==null),true,p.rows().join('\n'));
+      fire('compositionstart',{data:''});fire('compositionupdate',{data:'漢'});
+      fire('compositionend',{data:'漢字'});
+      fire('beforeinput',{inputType:'insertFromComposition',data:'漢字'});fire('input',{inputType:'insertFromComposition',data:'漢字'});
+      assert.equal(await waitFor(p.machine,()=>owner.selection===0&&p.text.inputActive),true,p.rows().join('\n'));
+      assert.deepEqual(p.rows().slice(-2),['(0 1 2 composition (28450 23383))','>']);
+      source=program('"abc"',1,2);
+      if('press' in p)await p.type(source,false);else await p.type(source);
+      assert.equal(await waitFor(p.machine,()=>owner.pending!==null),true);
+      fire('paste',{clipboardData:{getData:()=>'\uFEFFx\r\n😀e\u0301'}});
+      fire('beforeinput',{inputType:'insertFromPaste',data:null});fire('input',{inputType:'insertFromPaste',data:null});
+      assert.equal(await waitFor(p.machine,()=>owner.selection===0&&p.text.inputActive),true,p.rows().join('\n'));
+      assert.deepEqual(p.rows().slice(-2),['(0 1 2 paste (65279 120 13 10 128512 101 769))','>']);
+      source=program('"teh"',3,3);
+      if('press' in p)await p.type(source,false);else await p.type(source);
+      assert.equal(await waitFor(p.machine,()=>owner.pending!==null),true);
+      fire('beforeinput',{inputType:'insertReplacementText',data:'the'});
+      const proxy=owner.text.proxy;assert.ok(proxy);proxy.value='the';
+      fire('input',{inputType:'insertReplacementText',data:'the'});
+      assert.equal(await waitFor(p.machine,()=>owner.selection===0&&p.text.inputActive),true,p.rows().join('\n'));
+      assert.deepEqual(p.rows().slice(-2),['(0 1 3 typing (104 101))','>']);
+    } finally {if('close' in p)p.close();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G4 queued replacement snapshots survive context change and immutable public accessor copies`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p)await p.settle();
+      const source='(with-input-events \'(text replacement) (lambda () (set-input-text-context! 1 "abc" 1 2) (let ((first (input-read-event))) (set-input-text-context! 2 "aXc" 2 2) (let ((second (input-read-event))) (string-set! (input-event-replacement-text first) 0 #\\x) (list (input-event-replacement-revision first) (input-event-replacement-revision second) (input-event-replacement-start first) (input-event-replacement-end first) (char->integer (string-ref (input-event-replacement-text first) 0)) (input-event-replacement-source first) (input-event-replacement-part first) (input-event-replacement-final? first) (input-event-text first) (input-event-edit-action first) (< (input-event-replacement-id first) (input-event-replacement-id second)))))))';
+      if('press' in p)await p.type(source,false);else await p.type(source);
+      assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.pending!==null),true,p.rows().join('\n'));
+      const owner=p.text.consoleInput, context=owner.text.context;assert.ok(context);
+      owner.replaceText(context,1,2,'😀',1);owner.replaceText(context,0,0,'Y',3);
+      assert.equal(await waitFor(p.machine,()=>owner.selection===0&&p.text.inputActive),true,p.rows().join('\n'));
+      assert.deepEqual(p.rows().slice(-2),['(1 1 1 2 128512 typing 0 #t #f #f #t)','>']);
+      assert.equal(owner.text.context,null);
+    } finally {if('close' in p)p.close();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G4 replacement strict codec retains u64 snapshots and rejects invalid native ranges and UTF8`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p)await p.settle();
+      const packet=encodeInputEvent({kind:'replacement',id:18446744073709551615n,revision:18446744073709551614n,
+        start:1,end:2,source:3,part:0,final:true,text:'😀',epoch:1n,sequence:2n,width:0,height:0,cols:0,rows:0});
+      await p.type(`(let ((e (%input-decode #(${[...packet].join(' ')})))) (list (input-event? e) (input-event-replacement-id e) (input-event-replacement-revision e) (input-event-replacement-end e)))`);
+      assert.deepEqual(p.rows().slice(-2),['(#t 18446744073709551615 18446744073709551614 2)','>'],p.rows().join('\n'));
+      for(const offset of [0,2,4,8,12,48,56,64,68,72,73]) {
+        const bad=packet.slice();bad[offset]=255;
+        await p.type(`(guard (e (#t 'rejected)) (%input-decode #(${[...bad].join(' ')})))`);
+        assert.deepEqual(p.rows().slice(-2),['rejected','>'],String(offset));
+      }
+      const bad=packet.slice();new DataView(bad.buffer).setUint32(52,3001,true);
+      await p.type(`(guard (e (#t 'rejected)) (%input-decode #(${[...bad].join(' ')})))`);
+      assert.deepEqual(p.rows().slice(-2),['rejected','>']);
+    } finally {if('close' in p)p.close();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G4 replacement64KiB stream and pending file frame replay preserve exact range once`, async () => {
+    const root=store(), file=addFile(root,'answer');file.data=new TextEncoder().encode('ok\n');
+    let started=false,release=()=>{};
+    const waiting=new Promise(resolve=>{release=()=>resolve(undefined);}),snapshot=file.getFile.bind(file);
+    file.getFile=async()=>{started=true;await waiting;return snapshot();};
+    const options={home:new OpfsProvider({root}),init:null},p=compiled?workerPrompt(options):prompt(options);
+    try {
+      if('settle' in p)await p.settle();
+      const source='(with-input-events \'(text replacement) (lambda () (set-input-text-context! 18446744073709551615 "" 0 0) (let loop ((part 0) (count 0) (id #f)) (let ((e (input-read-event))) (if (or (not (= part (input-event-replacement-part e))) (and id (not (= id (input-event-replacement-id e))))) (error "parts")) (let ((next (+ count (string-length (input-event-replacement-text e))))) (if (input-event-replacement-final? e) (let ((answer (call-with-input-file "/home/answer" read-line))) (wait-frame) (list next part (input-event-replacement-revision e) (input-event-replacement-start e) (input-event-replacement-end e) answer)) (loop (+ part 1) next (input-event-replacement-id e))))))))';
+      if('press' in p)await p.type(source,false);else await p.type(source);
+      assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.pending!==null),true,p.rows().join('\n'));
+      const owner=p.text.consoleInput, context=owner.text.context;assert.ok(context);
+      owner.replaceText(context,0,0,'😀'.repeat(16384),3);
+      assert.equal(await waitFor(p.machine,()=>started),true,p.rows().join('\n'));release();
+      assert.equal(await waitFor(p.machine,()=>owner.selection===0&&p.text.inputActive),true,p.rows().join('\n'));
+      assert.deepEqual(p.rows().slice(-2),['(16384 21 18446744073709551615 0 0 "ok")','>']);
+      Object.defineProperty(p.text,'setConsoleCell',{value:undefined,configurable:true});
+      await p.type('(guard (e (#t \'rejected)) (with-input-events \'(text replacement) (lambda () (set-console-cell! 0 15 88) (set-input-text-context! 0 "" 0 0))))');
+      assert.deepEqual(p.rows().slice(-2),['rejected','>']);assert.equal(owner.selection,0);
+    } finally {release();Reflect.deleteProperty(p.text,'setConsoleCell');if('close' in p)p.close();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G4 public text composition edit scopes and caret validate without changing legacy defaults`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p) await p.settle();
+      await p.type('(with-input-events \'(text composition edit) (lambda () (set-input-text-caret! -1/2 2.5 16) (list (console-input-mode) (input-read-event 0))))');
+      assert.deepEqual(p.rows().slice(-2),['(raw #f)','>'],p.rows().join('\n'));
+      assert.deepEqual(p.text.consoleInput.text.caret,{x:-0.5,y:2.5,height:16});
+      for(const form of [
+        '(with-input-events \'(composition) (lambda () 1))',
+        '(with-input-events \'(edit) (lambda () 1))',
+        '(with-input-events \'(text text) (lambda () 1))',
+        '(set-input-text-caret! 0 0 16)',
+        '(with-input-events \'(text) (lambda () (set-input-text-caret! 0 0 0)))',
+        '(with-input-events \'(text) (lambda () (set-input-text-caret! +inf.0 0 16)))',
+        '(with-input-events \'(text) (lambda () (set-input-text-caret! "x" 0 16)))',
+        '(input-event-text 1)', '(input-event-composition-text 1)', '(input-event-edit-action 1)',
+      ]) {
+        await p.type(`(guard (e (#t 'rejected)) ${form})`);
+        assert.deepEqual(p.rows().slice(-2),['rejected','>'],form);
+        assert.equal(p.text.consoleInput.selection,0);
+      }
+    } finally {if('close' in p)p.close();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G4 Unicode text and immutable canonical previews edits pass real pending read and worker transport`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p) await p.settle();
+      const source='(with-input-events \'(key text composition edit) (lambda () (let* ((key (input-read-event)) (text (input-read-event)) (draft (input-read-event)) (edit (input-read-event))) (string-set! (input-event-text text) 0 #\\x) (string-set! (input-event-composition-text draft) 0 #\\x) (list (input-event-key-char key) (input-event-matches? key \'s \'(ctrl shift) \'down) (map char->integer (string->list (input-event-text text))) (input-event-text-source text) (input-event-text-part text) (input-event-text-final? text) (input-event-composition-action draft) (char->integer (string-ref (input-event-composition-text draft) 0)) (input-event-edit-action edit) (input-event-text edit) (input-event-console-event text)))))';
+      if('press' in p) await p.type(source,false); else await p.type(source);
+      assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.pending!==null),true,p.rows().join('\n'));
+      if('press' in p) p.press('S',{code:'KeyS',ctrlKey:true,shiftKey:true}); else p.key('S',{code:'KeyS',ctrlKey:true,shiftKey:true});
+      p.text.consoleInput.commitText('😀e\u0301\r\n',3);
+      p.text.consoleInput.preview(9007199254740997n,2,'漢');
+      p.text.consoleInput.edit(9007199254740998n,3);
+      assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.selection===0&&p.text.inputActive),true,p.rows().join('\n'));
+      // Cell rendering may wrap the printed result; join only the result rows.
+      assert.equal(p.rows().slice(-3,-1).join('').trim().includes('(#f #t (128512 101 769 13 10) paste 0 #t update 28450 delete-word-backward #f #f)'),true,p.rows().join('\n'));
+    } finally {if('close' in p)p.close();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G4 full 64KiB commit streams bounded scalar chunks and over-limit recovery inserts nothing`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p) await p.settle();
+      const source='(with-input-events \'(text) (lambda () (let loop ((id #f) (part 0) (count 0)) (let ((e (input-read-event))) (if (or (not (= (input-event-text-part e) part)) (and id (not (= id (input-event-text-commit e))))) (error "chunk order")) (let ((next (+ count (string-length (input-event-text e))))) (if (input-event-text-final? e) (list next part (input-event-text-source e)) (loop (input-event-text-commit e) (+ part 1) next)))))))';
+      if('press' in p) await p.type(source,false); else await p.type(source);
+      assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.pending!==null),true,p.rows().join('\n'));
+      p.text.consoleInput.commitText('😀'.repeat(16384),3);
+      assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.selection===0&&p.text.inputActive),true,p.rows().join('\n'));
+      assert.deepEqual(p.rows().slice(-2),['(16384 21 paste)','>']);
+      const over='(with-input-events \'(text) (lambda () (let loop () (let ((e (input-read-event))) (if (eq? (input-event-recovery-reason e) \'scope-return) (loop) (list (input-event-recovery-reason e) (input-read-event 0)))))))';
+      if('press' in p) await p.type(over,false); else await p.type(over);
+      assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.pending!==null),true,p.rows().join('\n'));
+      p.text.consoleInput.commitText('a'.repeat(65537),3);
+      assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.selection===0&&p.text.inputActive),true,p.rows().join('\n'));
+      assert.deepEqual(p.rows().slice(-2),['(payload-limit #f)','>']);
+    } finally {if('close' in p)p.close();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G4 strict text payload decoder rejects invalid Unicode and preserves full u64 ids`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p) await p.settle();
+      const text=encodeInputEvent({kind:'text',epoch:18446744073709551615n,sequence:1n,id:18446744073709551614n,
+        text:'😀',source:2,part:0,final:true,width:0,height:0,cols:0,rows:0});
+      await p.type(`(let ((e (%input-decode #(${[...text].join(' ')})))) (list (input-event-text-commit e) (char->integer (string-ref (input-event-text e) 0)) (input-event-text-source e)))`);
+      assert.deepEqual(p.rows().slice(-2),['(18446744073709551614 128512 composition)','>']);
+      for(const offset of [0,2,4,8,12,44,48,52,56,57]) {
+        const bad=text.slice(); bad[offset]=255;
+        await p.type(`(guard (e (#t 'rejected)) (%input-decode #(${[...bad].join(' ')})))`);
+        assert.deepEqual(p.rows().slice(-2),['rejected','>'],String(offset));
+      }
+      for(const fields of [
+        {kind:/** @type {const} */ ('composition'),text:'漢',action:2,id:18446744073709551615n},
+        {kind:/** @type {const} */ ('edit'),action:10,id:18446744073709551615n},
+      ]) {
+        const bytes=encodeInputEvent({...fields,epoch:1n,sequence:2n,width:0,height:0,cols:0,rows:0});
+        await p.type(`(let ((e (%input-decode #(${[...bytes].join(' ')})))) (list (input-event? e) (input-event-kind e) (input-event-text e)))`);
+        assert.deepEqual(p.rows().slice(-2),[`(#t ${fields.kind} #f)`,'>']);
+        const bad=bytes.slice(); bad[40]=255;
+        await p.type(`(guard (e (#t 'rejected)) (%input-decode #(${[...bad].join(' ')})))`);
+        assert.deepEqual(p.rows().slice(-2),['rejected','>']);
+      }
+    } finally {if('close' in p)p.close();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G4 text replay after pending file and frame consumes once, reports drawing barriers`, async () => {
+    const root=store(), file=addFile(root,'answer'); file.data=new TextEncoder().encode('ok\n');
+    let started=false, release=()=>{};
+    const waiting=new Promise(resolve=>{release=()=>resolve(undefined);}), snapshot=file.getFile.bind(file);
+    file.getFile=async()=>{started=true;await waiting;return snapshot();};
+    const p=compiled?workerPrompt({home:new OpfsProvider({root}),init:null}):prompt({home:new OpfsProvider({root}),init:null});
+    try {
+      if('settle' in p) await p.settle();
+      const source='(with-input-events \'(text) (lambda () (display "P") (let* ((first (input-read-event)) (answer (call-with-input-file "/home/answer" read-line))) (wait-frame) (let ((second (input-read-event))) (list (string-length (input-event-text first)) (input-event-text-source second) answer)))))';
+      if('press' in p) await p.type(source,false); else await p.type(source);
+      assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.pending!==null),true);
+      p.text.consoleInput.commitText('😀e\u0301',1);
+      assert.equal(await waitFor(p.machine,()=>started),true);
+      p.text.consoleInput.commitText('paste\r\n',3); release();
+      assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.selection===0&&p.text.inputActive),true,p.rows().join('\n'));
+      assert.deepEqual(p.rows().slice(-2),['P(3 paste "ok")','>']);
+      Object.defineProperty(p.text,'setConsoleCell',{value:undefined,configurable:true});
+      await p.type('(guard (e (#t \'rejected)) (with-input-events \'(text) (lambda () (set-console-cell! 0 15 88) (set-input-text-caret! 0 0 16))))');
+      assert.deepEqual(p.rows().slice(-2),['rejected','>']); assert.equal(p.text.consoleInput.selection,0);
+    } finally {release();Reflect.deleteProperty(p.text,'setConsoleCell');if('close' in p)p.close();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G3 public geometry default nontext scope and pointer wheel pending worker transport`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p) await p.settle();
+      await p.type('(list (input-position->console-cell 8.5 12.5) (input-position->console-cell -1 0) (guard (e (#t \'bad)) (input-position->console-cell +inf.0 0)))');
+      assert.deepEqual(p.rows().slice(-2),['((1 1) #f bad)','>'],p.rows().join('\n'));
+      const source='(with-input-events (lambda () (let* ((p (input-read-event)) (w (input-read-event))) (set-car! (input-event-position p) 999) (set-car! (input-event-pointer-buttons p) \'changed) (list (input-event-kind p) (input-event-pointer-id p) (input-event-pointer-type p) (input-event-pointer-action p) (input-event-pointer-button p) (input-event-pointer-buttons p) (input-event-position p) (input-event-modifiers p) (input-event-wheel-delta w) (input-event-wheel-unit w) (input-event-key p) (input-event-console-event w)))))';
+      if('press' in p) await p.type(source,false); else await p.type(source);
+      assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.pending!==null),true,p.rows().join('\n'));
+      assert.equal(p.text.consoleInput.mask,31);
+      p.text.consoleInput.admitDevice({kind:'pointer',x:8.5,y:-0.5,id:1,pointerType:1,action:2,button:1,buttons:5,modifiers:3});
+      p.text.consoleInput.admitDevice({kind:'wheel',x:1,y:2,dx:-2.5,dy:3.25,unit:2,modifiers:0});
+      assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.selection===0&&p.text.inputActive),true,p.rows().join('\n'));
+      assert.ok(p.rows().join(' ').includes('(pointer 1 mouse down primary (primary secondary) (8.5 -0.5) (shift ctrl) (-2.5 3.25) line #f #f)'),p.rows().join('\n'));
+      for (const name of ['input-event-position','input-event-pointer-buttons','input-event-pointer-id','input-event-wheel-unit'])
+        await p.type(`(guard (e (#t 'bad)) (${name} 1))`);
+      assert.deepEqual(p.rows().slice(-2),['bad','>']);
+    } finally {if('close' in p)p.close();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G3 strict codecs canonical recovery and copied device snapshots`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p) await p.settle();
+      const base={epoch:18446744073709551615n,sequence:9007199254740999n,width:647,height:247,cols:80,rows:20};
+      const pointer=encodeInputEvent({...base,kind:'pointer',x:-0.5,y:1.25,id:1,pointerType:1,action:2,button:2,buttons:2,modifiers:8});
+      await p.type(`(define g3-p (%input-decode #(${[...pointer].join(' ')})))`);
+      await p.type('(list (input-event-pointer-button g3-p) (input-event-pointer-buttons g3-p) (input-event-modifiers g3-p) (input-event-epoch g3-p) (input-event-wheel-delta g3-p) (input-event-recovery-position g3-p))');
+      assert.deepEqual(p.rows().slice(-2),['(middle (middle) (meta) 18446744073709551615 #f #f)','>']);
+      for (const [at,value] of [[48,2],[52,2],[56,5],[60,0],[64,32],[68,16],[12,1]]) {
+        const bad=pointer.slice();new DataView(bad.buffer).setUint32(at ?? 0,value ?? 0,true);
+        await p.type(`(guard (e (#t 'bad)) (%input-decode #(${[...bad].join(' ')})))`);
+        assert.deepEqual(p.rows().slice(-2),['bad','>']);
+      }
+      const nonfinite=pointer.slice();new DataView(nonfinite.buffer).setFloat64(32,Infinity,true);
+      await p.type(`(guard (e (#t 'bad)) (%input-decode #(${[...nonfinite].join(' ')})))`);
+      assert.deepEqual(p.rows().slice(-2),['bad','>']);
+      const recovery=encodeInputEvent({...base,kind:'recovery',reason:1,dropped:256n,keys:[97],buttons:5,position:{x:-0.5,y:1.25}});
+      await p.type(`(define g3-r (%input-decode #(${[...recovery].join(' ')})))`);
+      await p.type('(begin (set-car! (input-event-recovery-buttons g3-r) \'x) (set-car! (input-event-recovery-position g3-r) 9) (list (input-event-recovery-buttons g3-r) (input-event-recovery-position g3-r) (input-event-recovery-keys g3-r)))');
+      assert.deepEqual(p.rows().slice(-2),['((primary secondary) (-0.5 1.25) (a))','>']);
+      const extremes=encodeInputEvent({...base,kind:'wheel',x:Number.MIN_VALUE,y:Number.MAX_VALUE,dx:-Number.MIN_VALUE,dy:-Number.MAX_VALUE,unit:3,modifiers:0});
+      await p.type(`(let ((e (%input-decode #(${[...extremes].join(' ')})))) (list (> (car (input-event-position e)) 0) (finite? (cadr (input-event-position e))) (< (car (input-event-wheel-delta e)) 0) (finite? (cadr (input-event-wheel-delta e)))))`);
+      assert.deepEqual(p.rows().slice(-2),['(#t #t #t #t)','>'],p.rows().join('\n'));
+    } finally {if('close' in p)p.close();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G3 geometry query reports drawing errors before results and preserves last result`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p) await p.settle();
+      await p.type('17');
+      Object.defineProperty(p.text,'setConsoleCell',{value:undefined,configurable:true});
+      await p.type('(guard (e (#t \'refused)) (set-console-cell! 0 0 88) (input-position->console-cell 0 0))');
+      assert.deepEqual(p.rows().slice(-2),['refused','>'],p.rows().join('\n'));
+      Reflect.deleteProperty(p.text,'setConsoleCell');
+      p.text.layout(pageOf(647,247,3));
+      await p.type('(list (input-position->console-cell 644 240) (input-position->console-cell 639.9 239.9))');
+      assert.deepEqual(p.rows().slice(-2),['(#f (79 19))','>']);
+    } finally {Reflect.deleteProperty(p.text,'setConsoleCell');if('close' in p)p.close();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G3 finite Lisp examples load require quietly and run-file starts guarded mouse programs`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p) await p.settle();
+      for (const name of ['pointer-inspector','pointer-console-draw','pointer-wheel-units']) {
+        seedRoot(p.vfs,[[`/home/${name}.lisp`,readFileSync(join(ROOT,`docs/examples/${name}.lisp`),'utf8')]]);
+        await p.type(`(load "/home/${name}.lisp")`);
+        assert.equal(p.text.consoleInput.selection,0);
+        await p.type(`(require "/home/${name}.lisp")`);
+        assert.equal(p.text.consoleInput.selection,0);
+        const source=`(run-file "/home/${name}.lisp")`;
+        if('press' in p) await p.type(source,false); else await p.type(source);
+        assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.pending!==null),true,p.rows().join('\n'));
+        if(name==='pointer-wheel-units') p.text.consoleInput.admitDevice({kind:'wheel',x:8.5,y:12.5,dx:-2,dy:3,unit:2,modifiers:0});
+        else p.text.consoleInput.admitDevice({kind:'pointer',x:8.5,y:12.5,id:1,pointerType:1,action:2,button:1,buttons:1,modifiers:0});
+        if('press' in p) p.press('Escape');else p.key('Escape');
+        assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.selection===0&&p.text.inputActive),true,p.rows().join('\n'));
+        assert.ok(!p.rows().some(row=>row.startsWith('error:')),p.rows().join('\n'));
+        if(name==='pointer-console-draw') assert.equal(p.text.cell(1,1),'*');
+      }
+    } finally {if('close' in p)p.close();}
+  });
+
   await check(`${compiled ? 'compiled' : 'reference'}: G2 general scopes negotiate, validate, nest masks and restore selection`, async () => {
     const p = compiled ? workerPrompt() : prompt({init:null});
     try {
@@ -1787,8 +2249,8 @@ for (const compiled of [false, true]) {
       await p.type('(with-input-events (lambda () (list (console-input-mode) (input-read-event 0) (with-input-events (lambda () (input-read-event 0))) (guard (e (#t \'legacy-refused)) (console-read-event 0)) (with-console-input-mode \'raw (lambda () (guard (e (#t \'general-refused)) (input-read-event 0)))) (input-event-recovery-reason (input-read-event 0)))))');
       assert.deepEqual(p.rows().slice(-2),['(raw #f #f legacy-refused general-refused scope-return)','>']);
       for(const form of [
-        '(with-input-events \'(pointer) (lambda () 1))','(with-input-events \'(wheel) (lambda () 1))',
-        '(with-input-events \'(text) (lambda () 1))','(with-input-events \'(key key) (lambda () 1))',
+        '(with-input-events \'(gamepad) (lambda () 1))','(with-input-events \'(pointer pointer) (lambda () 1))',
+        '(with-input-events \'(composition) (lambda () 1))','(with-input-events \'(key key) (lambda () 1))',
         '(with-input-events \'(key . resize) (lambda () 1))','(with-input-events 1)',
         '(with-input-events \'() (lambda () (error "stop")))','(input-read-event 0)',
         '(input-read-event -1)','(input-read-event 1.0)','(input-read-event 2147483648)','(input-read-event 0 1)',
@@ -1842,6 +2304,27 @@ for (const compiled of [false, true]) {
       await p.type('(list (input-event-modifiers general-recovery) (input-event-key general-recovery) (input-event-recovery-dropped general-recovery))');
       assert.deepEqual(p.rows().slice(-2),['(#f #f 0)','>']);
     } finally {if('close' in p) p.close();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G3 pointer wheel geometry survive pending file and frame replay without second dequeue`, async () => {
+    const root=store(),file=addFile(root,'answer');file.data=new TextEncoder().encode('ok\n');
+    let started=false,release=()=>{};
+    const waiting=new Promise(resolve=>{release=()=>resolve(undefined);}),snapshot=file.getFile.bind(file);
+    file.getFile=async()=>{started=true;await waiting;return snapshot();};
+    const options={home:new OpfsProvider({root}),init:null},p=compiled?workerPrompt(options):prompt(options);
+    try {
+      if('settle' in p) await p.settle();
+      const source='(with-input-events (lambda () (display "P") (let* ((first (input-read-event)) (answer (call-with-input-file "/home/answer" read-line))) (wait-frame) (let ((second (input-read-event))) (list (input-event-position first) (input-event-wheel-unit second) (input-position->console-cell 8.5 12.5) answer)))))';
+      if('press' in p) await p.type(source,false);else await p.type(source);
+      assert.equal(await waitFor(p.machine,()=>p.text.consoleInput.pending!==null),true);
+      const owner=p.text.consoleInput;
+      owner.admitDevice({kind:'pointer',x:8.5,y:12.5,id:1,pointerType:1,action:1,button:0,buttons:0,modifiers:0});
+      assert.equal(await waitFor(p.machine,()=>started),true);
+      owner.admitDevice({kind:'wheel',x:8.5,y:12.5,dx:1,dy:2,unit:3,modifiers:0});
+      release();
+      assert.equal(await waitFor(p.machine,()=>owner.selection===0&&p.text.inputActive),true,p.rows().join('\n'));
+      assert.deepEqual(p.rows().slice(-2),['P((8.5 12.5) page (1 1) "ok")','>']);
+    } finally {release();if('close' in p)p.close();}
   });
 
   await check(`${compiled ? 'compiled' : 'reference'}: G2 general event and owned snapshot survive pending file and frame replay once`, async () => {
@@ -2567,6 +3050,76 @@ await check('compiled: G2 images preserve canonical wrappers payloads and legacy
     assert.equal(next.text.consoleInput.epoch,0n); assert.equal(next.text.consoleInput.sequence,0n);
     await next.type('(begin (set-car! (input-event-page-size image-resize) 9) (input-event-page-size image-resize))');
     assert.deepEqual(next.rows().slice(-2),['(641 241)','>']);
+  } finally {next.close();}
+});
+
+await check('compiled: G3 images preserve canonical pointer wheel recovery sharing without live mouse ownership', async () => {
+  const home=new MemoryProvider(),first=workerPrompt({home});
+  try {
+    await first.settle();
+    const base={epoch:1n,sequence:2n,width:640,height:240,cols:80,rows:20};
+    const pointer=encodeInputEvent({...base,kind:'pointer',x:-0.5,y:1.25,id:1,pointerType:1,action:2,button:1,buttons:1,modifiers:1});
+    const wheel=encodeInputEvent({...base,kind:'wheel',x:2,y:3,dx:-4,dy:5,unit:3,modifiers:0});
+    const recovery=encodeInputEvent({...base,kind:'recovery',reason:1,dropped:256n,buttons:1,position:{x:-0.5,y:1.25}});
+    await first.type(`(begin (define saved-pointer (%input-decode #(${[...pointer].join(' ')}))) (define saved-wheel (%input-decode #(${[...wheel].join(' ')}))) (define saved-recovery (%input-decode #(${[...recovery].join(' ')}))) (define saved-pointer-sharing (vector saved-pointer saved-pointer (%input-payload saved-pointer))) (save "/home/g3.wdimg"))`);
+  } finally {first.close();}
+  const next=workerPrompt({home});
+  try {
+    await next.settle();await next.type('(restore "/home/g3.wdimg")');
+    await next.type('(list (input-event? saved-pointer) (input-event-position saved-pointer) (input-event-pointer-buttons saved-pointer) (input-event-wheel-unit saved-wheel) (input-event-recovery-buttons saved-recovery) (eq? (vector-ref saved-pointer-sharing 0) (vector-ref saved-pointer-sharing 1)) (eq? (vector-ref saved-pointer-sharing 2) (%input-payload saved-pointer)))');
+    assert.ok(next.rows().join(' ').includes('(#t (-0.5 1.25) (primary) page (primary) #t #t)'),next.rows().join('\n'));
+    const owner=next.text.consoleInput;
+    assert.equal(owner.pointer.capture,null);assert.equal(owner.pointer.buttons,0);assert.equal(owner.pointer.position,null);
+    assert.equal(owner.selection,0);assert.equal(owner.general.length,0);assert.equal(owner.sequence,0n);
+  } finally {next.close();}
+});
+
+await check('compiled: G4 replacement images retain canonical payload sharing and u64 revision, not native context', async () => {
+  const home=new MemoryProvider(), first=workerPrompt({home});
+  try {
+    await first.settle();
+    await first.type('(begin (define saved-replacement #f) (define saved-replacement-sharing #f))');
+    await first.type('(with-input-events \'(text replacement) (lambda () (set-input-text-context! 18446744073709551615 "abc" 1 2) (set! saved-replacement (input-read-event)) (set! saved-replacement-sharing (vector saved-replacement saved-replacement (%input-payload saved-replacement))) (save "/home/g4-replacement.wdimg")))',false);
+    assert.equal(await waitFor(first.machine,()=>first.text.consoleInput.pending!==null),true,first.rows().join('\n'));
+    const owner=first.text.consoleInput, context=owner.text.context;assert.ok(context);
+    owner.replaceText(context,1,2,'😀e\u0301',2);
+    assert.equal(await waitFor(first.machine,()=>owner.selection===0&&first.text.inputActive),true,first.rows().join('\n'));
+  } finally {first.close();}
+  const next=workerPrompt({home});
+  try {
+    await next.settle();await next.type('(restore "/home/g4-replacement.wdimg")');
+    await next.type('(list (input-event? saved-replacement) (input-event-replacement-revision saved-replacement) (input-event-replacement-start saved-replacement) (input-event-replacement-end saved-replacement) (eq? (vector-ref saved-replacement-sharing 0) (vector-ref saved-replacement-sharing 1)) (eq? (vector-ref saved-replacement-sharing 2) (%input-payload saved-replacement)))');
+    assert.deepEqual(next.rows().slice(-2),['(#t 18446744073709551615 1 2 #t #t)','>'],next.rows().join('\n'));
+    const owner=next.text.consoleInput;
+    assert.equal(owner.selection,0);assert.equal(owner.text.context,null);assert.equal(owner.text.proxy,null);
+    assert.equal(owner.general.length,0);assert.equal(owner.textSequence,0n);
+    await next.type('(begin (string-set! (input-event-replacement-text saved-replacement) 0 #\\x) (map char->integer (string->list (input-event-replacement-text saved-replacement))))');
+    assert.deepEqual(next.rows().slice(-2),['(128512 101 769)','>']);
+  } finally {next.close();}
+});
+
+await check('compiled: G4 images retain canonical text preview edit and sharing but no live input state', async () => {
+  const home=new MemoryProvider(), first=workerPrompt({home});
+  try {
+    await first.settle();
+    await first.type('(begin (define saved-text #f) (define saved-draft #f) (define saved-edit #f) (define saved-input-sharing #f))');
+    await first.type('(with-input-events \'(text composition edit) (lambda () (set! saved-text (input-read-event)) (set! saved-draft (input-read-event)) (set! saved-edit (input-read-event)) (set! saved-input-sharing (vector saved-text saved-text (%input-payload saved-text))) (save "/home/g4.wdimg")))',false);
+    assert.equal(await waitFor(first.machine,()=>first.text.consoleInput.pending!==null),true);
+    first.text.consoleInput.commitText('😀e\u0301',3);
+    first.text.consoleInput.preview(9007199254740997n,2,'漢');
+    first.text.consoleInput.edit(9007199254740998n,9);
+    assert.equal(await waitFor(first.machine,()=>first.text.consoleInput.selection===0&&first.text.inputActive),true,first.rows().join('\n'));
+  } finally {first.close();}
+  const next=workerPrompt({home});
+  try {
+    await next.settle(); await next.type('(restore "/home/g4.wdimg")');
+    await next.type('(list (input-event? saved-text) (map char->integer (string->list (input-event-text saved-text))) (input-event-text-source saved-text) (input-event-composition-id saved-draft) (input-event-edit-action saved-edit) (eq? (vector-ref saved-input-sharing 0) (vector-ref saved-input-sharing 1)) (eq? (vector-ref saved-input-sharing 2) (%input-payload saved-text)))');
+    assert.deepEqual(next.rows().slice(-2),['(#t (128512 101 769) paste 9007199254740997 undo #t #t)','>'],next.rows().join('\n'));
+    const owner=next.text.consoleInput;
+    assert.equal(owner.selection,0); assert.equal(owner.textSequence,0n); assert.equal(owner.text.composing,false);
+    assert.equal(owner.general.length,0); assert.equal(owner.text.proxy,null);
+    await next.type('(begin (string-set! (input-event-text saved-text) 0 #\\x) (char->integer (string-ref (input-event-text saved-text) 0)))');
+    assert.deepEqual(next.rows().slice(-2),['128512','>']);
   } finally {next.close();}
 });
 
@@ -3684,6 +4237,78 @@ await check('in a worker, past the mark a million deep answers, and a recursion 
   } finally {
     p.close();
   }
+});
+
+for (const compiled of [false, true]) {
+  await check(`${compiled ? 'compiled' : 'reference'}: main-module entry context survives frame waits and returns cleanly`, async () => {
+    const p = compiled ? workerPrompt() : prompt({ init: null });
+    try {
+      if ('settle' in p) await p.settle();
+      seedRoot(p.vfs, [['/home/main-wait.lisp',
+        '(display (main-module?)) (wait-frame) (display (main-module?)) (wait-frame)']]);
+      if ('press' in p) await p.type('(begin (clear) (run-file "/home/main-wait.lisp"))', false);
+      else await p.type('(begin (clear) (run-file "/home/main-wait.lisp"))');
+      assert.equal(await withoutFrame(() => p.machine.host.waitingForFrame), true);
+      assert.ok(p.rows().join('\n').includes('#t'));
+      p.machine.tick();
+      assert.equal(await withoutFrame(() => p.machine.host.waitingForFrame && p.rows().join('\n').includes('#t#t')), true);
+      p.machine.tick();
+      assert.equal(await withoutFrame(() => p.text.inputActive && p.text.typing === ''), true);
+      await p.type('(main-module?)');
+      assert.deepEqual(p.rows().slice(-2), ['#f', '>']);
+    } finally { if ('close' in p) p.close(); }
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: main-module interruption/abort unwinds the entry frame`, async () => {
+    const p = compiled ? workerPrompt() : prompt({ init: null });
+    try {
+      if ('settle' in p) await p.settle();
+      seedRoot(p.vfs, [['/home/main-abort.lisp', '(wait-frame) (wait-frame)']]);
+      if ('press' in p) await p.type('(run-file "/home/main-abort.lisp")', false);
+      else await p.type('(run-file "/home/main-abort.lisp")');
+      assert.equal(await withoutFrame(() => p.machine.host.waitingForFrame), true);
+      assert.equal(p.machine.interrupt(), true);
+      if ('settle' in p) {
+        await p.settle();
+        await p.type('abort');
+      } else assert.equal(await waitFor(p.machine, () => p.text.inputActive && p.text.typing === ''), true);
+      await p.type('(main-module?)');
+      assert.deepEqual(p.rows().slice(-2), ['#f', '>']);
+    } finally { if ('close' in p) p.close(); }
+  });
+}
+
+await check('compiled: main-module native trap clears file context before the next prompt', async () => {
+  const p = workerPrompt();
+  try {
+    await p.settle();
+    seedRoot(p.vfs, [['/home/main-trap.lisp', '(define (deep n) (+ 1 (deep n))) (deep 0)']]);
+    await p.type('(%runtime.%stack-mark 1073741823)');
+    await p.type('(run-file "/home/main-trap.lisp")');
+    assert.ok(p.rows().some((row) => row === 'error: stack overflow'));
+    await p.type('(list (main-module?) (current-load-path))');
+    assert.deepEqual(p.rows().slice(-2), ['(#f #f)', '>']);
+  } finally { p.close(); }
+});
+
+await check('compiled: main-module images preserve data but not active entry context', async () => {
+  const home = new MemoryProvider();
+  const p = workerPrompt({ home });
+  try {
+    await p.settle();
+    seedRoot(p.vfs, [['/home/main-save.lisp',
+      '(define captured-entry (main-module?)) (define (entry-query) (main-module?)) (save "/home/main.img")']]);
+    await p.type('(run-file "/home/main-save.lisp")');
+    await p.type('(main-module?)');
+    assert.deepEqual(p.rows().slice(-2), ['#f', '>']);
+  } finally { p.close(); }
+  const q = workerPrompt({ home });
+  try {
+    await q.settle();
+    await q.type('(restore "/home/main.img")');
+    await q.type('(list captured-entry (main-module?) (entry-query))');
+    assert.deepEqual(q.rows().slice(-2), ['(#t #f #f)', '>']);
+  } finally { q.close(); }
 });
 
 report();

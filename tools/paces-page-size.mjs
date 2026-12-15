@@ -18,8 +18,8 @@ function size(host) {
 }
 group('display size');
 
-await check('ABI 24 preserves CSS page size separately from console cells', () => {
-  assert.equal(ABI_VERSION, 24);
+await check('ABI 26 preserves CSS page size separately from console cells', () => {
+  assert.equal(ABI_VERSION, 26);
   assert.equal(SYSCALL.display_size, 30);
   assert.equal(SYSCALL.consoleSize, 4);
   assert.equal(SYSCALL.real_time, 29);

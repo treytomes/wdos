@@ -49,6 +49,23 @@ session, and the user manual in `docs/manual/`.
 
 - Node.js 24 or newer (for development tooling; `.nvmrc` names it)
 
+## VS Code extension
+
+[`src-vscode-ext/`](src-vscode-ext/README.md) contains the wdos Lisp extension:
+documentation and completion, workspace navigation, compiler diagnostics, macro
+expansion, a persistent compiled WebAssembly REPL, Run File and MCP editor tools.
+It bundles wdos's runtime and manual and needs Node.js 24+, not Pharo.
+
+```sh
+npm ci --prefix src-vscode-ext
+npm run vscode:test
+npm run vscode:package
+code --install-extension src-vscode-ext/wdos.vsix
+```
+
+Its terminal mounts the selected workspace as writable `/home`; only run code
+you trust. Browser rendering and native Tauri devices are separate hosts.
+
 ## Getting started
 
 ```bash

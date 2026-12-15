@@ -8,14 +8,55 @@ time it starts, so you can run any of them at the prompt:
 (load "/usr/examples/lists.lisp")
 ```
 
-Each file ends with an `It prints:` comment holding the exact output, and the
-paces (`tools/paces-examples.mjs`) load every example at the compiled prompt and
-hold it to that output. If you change an example, change its comment too.
+The original printing examples end with an `It prints:` comment holding exact
+output. The paces (`tools/paces-examples.mjs`) preserve those compiled load/output
+checks. The guarded interactive/drawing programs below instead **load quietly**;
+`run-file` starts them. Separate tests exercise their real source in both the
+reference evaluator and compiled worker, with explicit machine frames and
+synthetic input. Those tests are not OS IME or native clipboard validation.
 
 To change one on the machine, copy it somewhere it will be kept, such as
 `(cp "/usr/examples/lists.lisp" "/home/lists.lisp")`, and load that copy.
-`/usr/examples` is in memory and is written again at each start, so edits made
-there are lost.
+`/usr/examples` is read-only and rebuilt at each start; edit your `/home` copy.
+
+## Console, input and entry programs
+
+```lisp
+(load "/usr/examples/console-drawing.lisp")     ; definitions only
+(run-file "/usr/examples/console-drawing.lisp") ; execute guarded demo
+```
+
+No procedure named `main` runs automatically. These files use the dynamic
+`main-module?` guard; ordinary `load` and cached `require` do not start them.
+Use a standard booted console in either evaluator. Frame examples need a real
+page/frame loop; continuous animation belongs in the compiled worker.
+
+| Example | What to observe | Manual / mode |
+| --- | --- | --- |
+| [console-drawing.lisp](console-drawing.lisp) | Clipped text, absolute tabs, literal raw glyph 9, regions and signed scroll; caret/style restore, cells remain | [Chapter 12: drawing](../manual/12-console-input-and-layers.md#drawing); finite, grid >=4×4 |
+| [finite-frames.lisp](finite-frames.lisp) | Five fresh frames; CSS page pixels distinct from cells; elapsed monotonic milliseconds | [Chapter 12: delivery](../manual/12-console-input-and-layers.md#delivery-frames-and-page-size); finite, frame host |
+| [program-text.lisp](program-text.lisp) | Borrowed local layer-0 handle, positioned text and raw cells, five frames, mode cleanup; no handle in `_` | [Chapter 12: layers](../manual/12-console-input-and-layers.md#program-layers); finite, unused/off layer 0 |
+| [keyboard-inspectors.lisp](keyboard-inspectors.lisp) | Legacy raw versus general ownership; exact Ctrl+S rejects Shift/repeat; recovery resynchronizes | [Chapter 12: keyboard](../manual/12-console-input-and-layers.md#general-keyboard-events); interactive, Escape/20 events/1s inactivity |
+| [unicode-buffer.lisp](unicode-buffer.lisp) | Selected `hello[1,4)` replaced by `X` → `hXo`; chunk/revision/epoch checks; contextless Unicode commit assembly; preedit is not insertion | [Chapter 12: text](../manual/12-console-input-and-layers.md#text-ime-and-native-editing); interactive, Escape/40 events/1s inactivity |
+| [prompt-settings.lisp](prompt-settings.lisp) | Data-only prompt, tab 4 and solid backdrop; original settings restored synchronously without file writes | [Chapter 12: startup](../manual/12-console-input-and-layers.md#startup-and-prompts); finite, solid layer 7 |
+| [binary-octets.lisp](binary-octets.lisp) | Octets 0/128/255 without UTF-8 conversion; scoped ports and `/tmp` cleanup | [Chapter 13: binary I/O](../manual/13-network-resources.md#byte-oriented-file-and-network-ports); finite, no network |
+
+Keyboard/text demos do not save files on Ctrl+S. They stop even unattended;
+timeout 0 is available when calling inspector procedures for polling. The
+Unicode sample is a bounded scalar-buffer model, not a complete editor:
+preedit is separate, native history intentions are reported, and CP437 display
+cannot render all stored Unicode. Native OS IME/clipboard and WebKit/Tauri
+behavior remain unverified.
+
+`console-backdrop-init.lisp` is intentionally a different kind of recipe:
+loading it installs a lasting backdrop/style choice. Review it before copying
+forms into an existing init script. Never overwrite your init file to install a demo.
+
+There are no runnable audio, pixel, sprite, tile or pointer/wheel Lisp demos
+here: those public devices/APIs are not implemented in this snapshot.
+The G4 **non-Lisp developer fixture** is outside this collection at
+`tools/browser/g4-native-text.html`; serve the repository root and follow
+`tools/browser/README.md`. It is not copied into the VM or offline shell.
 
 ## The language
 
@@ -35,6 +76,19 @@ there are lost.
 | [regex.lisp](regex.lisp) | `(require 'regex)`: a search, its groups, replacing, splitting and a bad pattern | [Regular expressions](../manual/11-regular-expressions.md) |
 
 ## Files, libraries and the machine
+
+### Finite mouse programs
+
+These install definitions silently on `load`/`require`; use `run-file` to start.
+Each runs at most twenty 100ms polls, or stops on unmodified Escape.
+
+| Example | What it shows |
+| --- | --- |
+| [pointer-inspector.lisp](pointer-inspector.lisp) | Mixed key/pointer/wheel/recovery snapshots |
+| [pointer-console-draw.lisp](pointer-console-draw.lisp) | Explicit CSS→complete-console-cell conversion and existing text drawing |
+| [pointer-wheel-units.lisp](pointer-wheel-units.lisp) | Native horizontal/vertical deltas and pixel/line/page units |
+
+See [mouse and wheel input](../manual/12-console-input-and-layers.md#mouse-and-wheel-input).
 
 | Example | What it shows | More in the manual |
 | --- | --- | --- |

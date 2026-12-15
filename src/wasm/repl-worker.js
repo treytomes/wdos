@@ -106,6 +106,32 @@ function run(start) {
   let memory = null;
   /** @type {WebAssembly.Exports | null} */
   let exports = null;
+  /** @type {string[] | null} local metadata capture, never sent as terminal output */
+  let symbolCapture = null;
+  let symbolBytes = 0;
+  let symbolFailed = false;
+  /** @type {string[]} separate bounded worker-local presentation capture */
+  let presentationCapture = [];
+  let presentationBytes = 0;
+  let capturingPresentation = false;
+  const promptPresentation = () => {
+    const getter = exports?.prompt_presentation;
+    if (typeof getter !== 'function') return undefined;
+    capturingPresentation = true; presentationCapture = []; presentationBytes = 0;
+    try { getter(0, 0); return JSON.parse(presentationCapture.join('')); }
+    catch { return undefined; }
+    finally { capturingPresentation = false; presentationCapture = []; presentationBytes = 0; }
+  };
+  const promptSymbols = () => {
+    const getter = exports?.prompt_symbols;
+    if (typeof getter !== 'function') return [];
+    symbolCapture = []; symbolBytes = 0; symbolFailed = false;
+    try {
+      getter(0, 0);
+      return symbolFailed ? [] : symbolCapture;
+    } catch { return []; }
+    finally { symbolCapture = null; }
+  };
   const bytes = (/** @type {number} */ address, /** @type {number} */ length) =>
     new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length);
   /** Protected VM export supplied by the prompt agent. Older runtimes omit it.
@@ -389,12 +415,32 @@ function run(start) {
       case SYSCALL.math:
         return mathCall(/** @type {WebAssembly.Memory} */ (memory), a, b);
       case SYSCALL.read_line: {
+        if (c === -6 && capturingPresentation) {
+          if (b <= 0 || b > 1024 || presentationCapture.length >= 256 || presentationBytes + b > 60000)
+            throw new Error('invalid presentation snapshot');
+          presentationCapture.push(new TextDecoder('utf-8', { fatal: true }).decode(bytes(a, b)));
+          presentationBytes += b;
+          return 0;
+        }
+        if (c === -5 && symbolCapture !== null) {
+          if (b < 0 || b > 512 || symbolCapture.length >= 2048 || symbolBytes + b + 1 > 65536) {
+            symbolFailed = true;
+            return INVALID;
+          }
+          symbolCapture.push(new TextDecoder('utf-8', { fatal: true }).decode(bytes(a, b)));
+          symbolBytes += b + 1;
+          return 0;
+        }
         // read_line(address, capacity, stop): a line for compiled code, for the
         // break loop or for a program's read. `stop` says a program's read may
         // be left by Ctrl+C, which the page needs to tell it from the prompt's
         // own read: that one is made by the loop below, with no arguments.
         if (start.interactive === false) return READ_LINE.unavailable;
         if (b === 0) return 0;
+        const symbols = c === 0 ? promptSymbols() : null;
+        globalThis.postMessage({ type: 'repl-state', state: c === 0 ? 'debugger-input' : 'application-input' });
+        if (symbols !== null) globalThis.postMessage({ type: 'prompt-symbols', symbols });
+        if (c === 0) globalThis.postMessage({ type: 'prompt-presentation', presentation: promptPresentation() });
         const count = call(SYSCALL.read_line, [b, c]);
         if (count <= 0) return count;
         const length = Math.min(count, b);
@@ -402,7 +448,9 @@ function run(start) {
         return length;
       }
       case SYSCALL.interrupted:
-        return booted && Atomics.exchange(control, 2, 0) !== 0 ? 1 : 0;
+        // Snapshot work is bounded and cannot enter a debugger or consume an
+        // interrupt intended for the suspended computation.
+        return symbolCapture === null && !capturingPresentation && booted && Atomics.exchange(control, 2, 0) !== 0 ? 1 : 0;
       case SYSCALL.reboot:
         // The page halts this machine and boots another; this worker goes with
         // the one it was running.
@@ -460,6 +508,7 @@ function run(start) {
       }
     }
     open = answer === 1;
+    globalThis.postMessage({ type: 'repl-state', state: open ? 'continuation' : 'complete' });
     if (answer < 256) return true;
     globalThis.postMessage({ type: 'exit', status: answer - 256 });
     return false;
@@ -488,6 +537,9 @@ function run(start) {
   while (going) {
     bootHomeSourcePending = false;
     // Only an empty top-level read may receive the private home-init signal.
+    globalThis.postMessage({ type: 'prompt-symbols', symbols: promptSymbols() });
+    globalThis.postMessage({ type: 'prompt-presentation', presentation: promptPresentation() });
+    globalThis.postMessage({ type: 'repl-state', state: open ? 'continuation' : 'prompt' });
     const count = call(SYSCALL.read_line, open ? [-1] : []);
     if (count === READ_LINE.unavailable) return;
     if (count === -1048576) {

@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>G3 native mouse/capture fixture</title>
+<style>
+  body { margin:0; background:#182438; color:white }
+  canvas { position:absolute; left:10.25px; top:20.5px; width:647px; height:247px; background:#123; }
+  #toolbar { position:absolute; top:290px }
+  pre { position:absolute; top:340px; max-height:350px; overflow:auto }
+</style>
+<canvas width="1294" height="494"></canvas>
+<div id="toolbar"><button id="raw">Mouse scope</button><button id="text">Mouse+text scope</button>
+<button id="line">Line scope</button><button id="zero">Zero page</button><input placeholder="Excluded editable"></div>
+<pre id="log">Serve the repository root, then open /tools/browser/g3-native-pointer.html.
+Press on the canvas, drag outside and release; try multiple buttons, wheel,
+toolbar focus, tab/window blur and Zero page. Canvas uses fractional CSS origin
+and a 2× backing store. This fixture is not a VM or OS-IME test.
+</pre>
+<script type="module">
+import {ConsoleInput} from '../../src/input/console.js';
+import {encodeInputEvent,decodeInputEvent} from '../../src/input/events.js';
+const owner=new ConsoleInput(window),canvas=document.querySelector('canvas'),log=document.querySelector('#log');
+owner.pointer.bind(canvas);owner.cell={width:8,height:12};owner.resize(80,20,647,247);
+window.g3={owner,events:[],cell:(x,y)=>owner.positionToCell(x,y)};
+function scope(mask) {
+  document.activeElement.blur();
+  owner.syncFocus();owner.resize(80,20,647,247);owner.setSubscription(mask?2:0,mask);
+}
+document.querySelector('#raw').onclick=()=>scope(31);
+document.querySelector('#text').onclick=()=>scope(511);
+document.querySelector('#line').onclick=()=>scope(0);
+document.querySelector('#zero').onclick=()=>owner.resize(1,1,0,0);
+setInterval(()=>{
+  if(owner.selection!==2)return;
+  for(let n=0;n<256;n++){
+    const value=owner.readGeneral(0,3072);if(!value)break;
+    const e=decodeInputEvent(encodeInputEvent(value));
+    window.g3.events.push(e);if(window.g3.events.length>256)window.g3.events.shift();
+    log.textContent+=JSON.stringify(e,(_,v)=>typeof v==='bigint'?String(v):v)+'\n';
+    if(log.textContent.length>16000)log.textContent=log.textContent.slice(-12000);
+  }
+},25);
+</script>

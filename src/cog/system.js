@@ -16,14 +16,14 @@
  * prints the same.
  */
 
-import { normalize } from '../fs/path.js';
+import { expandHome, normalize } from '../fs/path.js';
 import { ERRNO, OPEN, STATUS } from '../fs/status.js';
 import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
 import { CONSOLE_CONTROL, isConsoleQuery } from '../fs/control.js';
 import { CogError, Interrupt, Pending, Transfer } from './errors.js';
 import { CONSOLE_EVENT_BYTES, consoleKeyIndex, consoleKeyName } from '../input/console.js';
-import { HashTable, InputPort, OutputPort, TerminalPort, MString, Procedure, Record as LispRecord, Sym, UNSPECIFIED, char, list, sym } from './values.js';
-import { toFloat } from './numbers.js';
+import { EOF, HashTable, InputPort, OutputPort, TerminalPort, MString, Procedure, Record as LispRecord, Sym, UNSPECIFIED, char, list, sym } from './values.js';
+import { isNumber, toFloat } from './numbers.js';
 
 /** Where paths and byte runs are staged in the machine's memory. */
 export const ARENA_BASE = 0x2000;
@@ -232,7 +232,7 @@ export class HostFiles {
    */
   resolve(path) {
     try {
-      return normalize(path, this.#cwd);
+      return normalize(expandHome(path), this.#cwd);
     } catch {
       throw new FileFailure(path, STATUS.invalid);
     }
@@ -616,6 +616,32 @@ export class HostFiles {
     return new TextDecoder().decode(this.#host.memory.readBytes(this.#dataAt, status));
   }
 
+  /** @param {number} fd descriptor @param {number} count requested bytes @param {string} path error path @returns {Uint8Array} raw bytes */
+  readBytes(fd, count, path) {
+    this.flushConsole();
+    const args = [fd, this.#dataAt, Math.min(count, this.#capacity), 0];
+    const entry = this.#log[this.#cursor];
+    this.#beforeControl(!this.#stuck && entry?.number === SYSCALL.read && entry.args.every((v, i) => v === args[i]));
+    const size = this.#call(SYSCALL.read, ...args);
+    if (size < 0) throw new FileFailure(path, size);
+    return this.#host.memory.readBytes(this.#dataAt, size).slice();
+  }
+
+  /** @param {number} fd descriptor @param {Uint8Array} bytes octets @param {string} path error path */
+  writeBytes(fd, bytes, path) {
+    this.flushConsole();
+    for (let at = 0; at < bytes.length;) {
+      const part = bytes.subarray(at, at + this.#capacity);
+      const args = [fd, this.#dataAt, part.length, 0];
+      const entry = this.#log[this.#cursor];
+      this.#beforeControl(!this.#stuck && entry?.number === SYSCALL.write_file && entry.args.every((v, i) => v === args[i]));
+      this.#host.memory.writeBytes(this.#dataAt, part);
+      const size = this.#call(SYSCALL.write_file, ...args);
+      if (size <= 0) throw new FileFailure(path, size < 0 ? size : STATUS.invalid);
+      at += size;
+    }
+  }
+
   /**
    * Whether anything, a file or a directory, is at a path.
    *
@@ -763,9 +789,10 @@ export function installSystem(interp, files) {
     const closed = state.closed;
     const chars = port instanceof InputPort ? port.chars.slice() : [];
     const pos = port instanceof InputPort ? port.pos : 0;
+    const peek = port instanceof InputPort ? port.bytePeek : null;
     files.rememberPort(port, () => {
       state.closed = closed;
-      if (port instanceof InputPort) { port.chars = chars.slice(); port.pos = pos; }
+      if (port instanceof InputPort) { port.chars = chars.slice(); port.pos = pos; port.bytePeek = peek; }
     });
     if (state.closed || (state.flags & flags) !== flags) throw new CogError('terminal port: closed or wrong mode', 'LispFileError');
   };
@@ -827,6 +854,59 @@ export function installSystem(interp, files) {
       throw error;
     }
   };
+  interp.primitive('binary-port?', 1, 1, ([port]) =>
+    (port instanceof InputPort || port instanceof OutputPort) && port.binary);
+  interp.primitive('textual-port?', 1, 1, ([port]) =>
+    (port instanceof InputPort || port instanceof OutputPort) && !port.binary);
+  interp.primitive('%binary-open', 2, 2, ([name, flags]) => {
+    if (flags !== 1n && flags !== 14n) throw new CogError('binary port: invalid mode');
+    const full = files.resolve(path('open-binary-file', name));
+    const fd = guarded('open-binary-file', () => files.openTerminal(full, Number(flags)));
+    const port = flags === 1n ? new InputPort('') : new OutputPort();
+    port.binary = true;
+    interp.terminalPorts.set(port, { fd, path: full, flags: flags === 1n ? 1 : 2, closed: false });
+    return port;
+  });
+  /** @param {import('./values.js').Value} port value @param {number} mode required access */
+  const binaryState = (port, mode) => {
+    if (!(port instanceof InputPort || port instanceof OutputPort) || !port.binary)
+      throw new CogError('binary port: expected a binary port');
+    checkTerminal(port, mode);
+    const state = interp.terminalPorts.get(port);
+    if (state === undefined) throw new CogError('binary port: no live descriptor');
+    return state;
+  };
+  /** @param {import('./values.js').Value} port input @param {import('./values.js').Value} count bytes @returns {import('./values.js').Value} octet vector or EOF */
+  const binaryRead = (port, count) => {
+    const state = binaryState(port, 1);
+    if (typeof count !== 'bigint' || count < 0n || count > 2147483647n) throw new CogError('read-bytevector: invalid count');
+    if (count === 0n) return [];
+    if (port.bytePeek !== null) {
+      const byte = port.bytePeek;
+      port.bytePeek = null;
+      return [BigInt(byte)];
+    }
+    const bytes = guarded('read-bytevector', () => files.readBytes(state.fd, Number(count), state.path));
+    return bytes.length === 0 ? EOF : Array.from(bytes, BigInt);
+  };
+  interp.primitive('%binary-read', 2, 2, ([port, count]) => binaryRead(port, count));
+  interp.primitive('%binary-peek', 1, 1, ([port]) => {
+    binaryState(port, 1);
+    if (port.bytePeek !== null) return BigInt(port.bytePeek);
+    const bytes = binaryRead(port, 1n);
+    if (bytes === EOF) return EOF;
+    port.bytePeek = Number(bytes[0]);
+    return bytes[0];
+  });
+  interp.primitive('%binary-write', 4, 4, ([port, data, start, end]) => {
+    const state = binaryState(port, 2);
+    if (!Array.isArray(data) || typeof start !== 'bigint' || typeof end !== 'bigint' ||
+        start < 0n || end < start || end > BigInt(data.length) ||
+        !data.slice(Number(start), Number(end)).every(v => typeof v === 'bigint' && v >= 0n && v <= 255n))
+      throw new CogError('write-bytevector: invalid bytes or range');
+    guarded('write-bytevector', () => files.writeBytes(state.fd, Uint8Array.from(data.slice(Number(start), Number(end)), Number), state.path));
+    return UNSPECIFIED;
+  });
   interp.consoleFlush = () => guarded('console-flush', () => files.flushConsole());
   interp.primitive('current-directory', 0, 0, () => new MString(files.cwd));
   for (const name of ['clear', 'console-clear!']) {
@@ -954,7 +1034,9 @@ export function installSystem(interp, files) {
     if (!(thunk instanceof Procedure) || typeof mask !== 'bigint') throw new CogError('with-input-events: invalid selection');
     const caps = files.consoleControl(CONSOLE_CONTROL.inputCapabilities, new Uint8Array(16));
     if (view(caps).getUint32(0,true) !== 1 || view(caps).getUint32(4,true) !== 3072 ||
-        view(caps).getUint32(8,true) !== 19 || view(caps).getUint32(12,true) !== 0) throw new CogError('with-input-events: unsupported capability');
+        (view(caps).getUint32(8,true) & Number(mask)) !== Number(mask) ||
+        (view(caps).getUint32(8,true) & 19) !== 19 ||
+        view(caps).getUint32(12,true) !== 0) throw new CogError('with-input-events: unsupported capability');
     const saved = subscription(), packet = new Uint8Array(16);
     view(packet).setUint32(0,1,true); view(packet).setUint32(4,2,true); view(packet).setUint32(8,Number(mask),true);
     select(packet);
@@ -962,6 +1044,45 @@ export function installSystem(interp, files) {
     try { return interp.apply(thunk, []); }
     catch (error) { pending = error instanceof Pending; throw error; }
     finally { if (!pending) restoreSelection(saved); }
+  }));
+  interp.primitive('set-input-text-caret!', 3, 3, ([x,y,height]) => guarded('set-input-text-caret!', () => {
+    const values = [x,y,height].map(n => {
+      if (!isNumber(n)) throw new CogError('set-input-text-caret!: expected finite real coordinates');
+      const value = toFloat(n);
+      if (!Number.isFinite(value)) throw new CogError('set-input-text-caret!: expected finite real coordinates');
+      return value;
+    });
+    if ((values[2] ?? 0) <= 0) throw new CogError('set-input-text-caret!: height must be positive');
+    const packet = new Uint8Array(32);
+    values.forEach((n,i) => view(packet).setFloat64(i*8,n,true));
+    files.consoleControl(CONSOLE_CONTROL.setInputTextCaret,packet);
+    return UNSPECIFIED;
+  }));
+  interp.primitive('input-position->console-cell', 2, 2, ([x,y]) => guarded('input-position->console-cell', () => {
+    const values=[x,y].map(n=>{
+      if (!isNumber(n) || !Number.isFinite(toFloat(n))) throw new CogError('input-position->console-cell: expected finite real coordinates');
+      return toFloat(n);
+    });
+    const packet=new Uint8Array(24);
+    values.forEach((n,i)=>view(packet).setFloat64(i*8,n,true));
+    const reply=files.consoleControl(CONSOLE_CONTROL.positionToConsoleCell,packet),v=view(reply);
+    if (v.getUint32(0,true)>1 || reply.subarray(12).some(n=>n!==0) ||
+        (v.getUint32(0,true)===0 && reply.subarray(4,12).some(n=>n!==0)))
+      throw new CogError('input-position->console-cell: invalid reply');
+    return v.getUint32(0,true)===0 ? false : list([BigInt(v.getUint32(4,true)),BigInt(v.getUint32(8,true))]);
+  }));
+  interp.primitive('set-input-text-context!', 4, 4, ([revision,text,start,end]) => guarded('set-input-text-context!', () => {
+    if(typeof revision!=='bigint'||revision<0n||revision>18446744073709551615n||!(text instanceof MString)||
+        typeof start!=='bigint'||typeof end!=='bigint'||start<0n||end<start||end>BigInt(Array.from(text.text).length)||
+        text.text.length>3000) throw new CogError('set-input-text-context!: invalid revision, Unicode window or scalar selection');
+    const data=new TextEncoder().encode(text.text);
+    if(data.length>3000 || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(text.text))
+      throw new CogError('set-input-text-context!: window exceeds 3000 UTF-8 bytes or contains invalid Unicode');
+    const packet=new Uint8Array(24+data.length);
+    view(packet).setBigUint64(0,revision,true);view(packet).setUint32(8,Number(start),true);
+    view(packet).setUint32(12,Number(end),true);view(packet).setUint32(16,data.length,true);packet.set(data,24);
+    files.consoleControl(CONSOLE_CONTROL.setInputTextContext,packet);
+    return UNSPECIFIED;
   }));
   interp.primitive('console-input-mode', 0, 0, () => guarded('console-input-mode', inputMode));
   interp.primitive('with-console-input-mode', 2, 2, ([mode, thunk]) => {

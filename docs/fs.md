@@ -576,7 +576,11 @@ listed, since a host is a URL a program already knows.
 **The shorthand stays.** `/dev/net/<host>/<path>` is a connection the device
 makes for itself: `url` from the path, `GET`, and the body opened, with today's
 statuses (404 and 410 `-2`, every other failure `-7`). So every program and
-manual example that reads a URL now goes on working. `clone` and a name of
+low-level client that reads a URL retains that device protocol. This is not a
+promise that every Lisp textual-port shorthand works: use `net-request` or
+`net-request/binary`, and see the evaluator/desktop limits in
+[the network manual](manual/13-network-resources.md#what-you-need).
+`clone` and a name of
 digits alone are the device's own and never hosts; neither is a host anyone
 can name.
 
@@ -595,11 +599,11 @@ forgets to close from holding the computer's connections open.
 5. Read `/dev/net/7/status` if the answer matters: `200 OK`.
 6. Close `body`, then the `clone` handle; the folder goes.
 
-**What the rest needs.** The bridge's `http_stream` takes a body as bytes
+**Current bridge and Lisp library.** The bridge's `http_stream` takes a body as bytes
 rather than text, and answers the headers as a list rather than a map, so a
-header that came twice survives. The runtime needs a port that both reads and
-writes one open file, for `ctl`: its output files write only when they close.
-The Lisp library, `(require 'net)`, then makes these steps one call, made of
+header that came twice survives. The compiled runtime provides a live duplex
+port for `ctl`; ordinary buffered file-output semantics are not the network
+connection's lifetime contract. The Lisp library, `(require 'net)`, makes these steps one call, made of
 nothing a program could not do by hand.
 
 ## The record device: `/dev/db`

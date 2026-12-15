@@ -74,6 +74,11 @@ project can load its own parts by name:
 
 While a file loads, `(current-load-path)` answers its full path.
 
+Leading `~` or `~/` always starts at virtual `/home`, even inside a file in
+another folder: `(load "~/hello.lisp")` loads `/home/hello.lisp`, and
+`(run-file "~/proj/main.lisp")` runs `/home/proj/main.lisp`. String paths to
+`require` follow the same rule; symbolic library names still refer to `/lib`.
+
 ### A convention for programs
 
 A file that *defines* things is a library. A file that *does* something is a
@@ -82,6 +87,10 @@ end of the file, as `main.lisp` does above. Start the program with `run-file`;
 you can also call `(main)` again without reloading the file.
 
 ### Entry guards: `run-file` and `main-module?`
+
+The shipped [console-drawing.lisp](../examples/console-drawing.lisp) and
+[binary-octets.lisp](../examples/binary-octets.lisp) are complete guarded programs:
+`load` defines them quietly, while `run-file` executes their finite demonstrations.
 
 A file can define reusable procedures without automatically starting its
 program whenever another file imports it:
@@ -150,7 +159,10 @@ be read and compiled again each time:
   of `.lisp`. To write it somewhere else, give `:output-file`:
   `(compile-file "main.lisp" :output-file "/home/build/main.wasm")`.
 - `(compile-file-pathname path)` answers the path `compile-file` would write,
-  without compiling anything.
+  without compiling anything. It expands leading `~`/`~/` in the source or
+  explicit output path: `(compile-file-pathname "~/hello.lisp")` answers
+  `"/home/hello.wasm"`. Other relative paths stay relative in this pure helper;
+  file operations resolve their directory when used.
 - **`load` runs a module.** It recognises a module by its contents, not by its
   name, and links the module into the session and runs it as it would run the
   source. Loading a module doesn't need the compiler.

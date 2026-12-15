@@ -235,6 +235,35 @@ export function createTerminalControl(terminal) {
   };
   /** @param {number} request operation @param {Uint8Array} buffer payload @returns {number | Promise<number>} status */
   const control = (request, buffer) => {
+    if (request === OP.positionToConsoleCell) {
+      submit();
+      if (buffer.length!==24 || buffer.subarray(16).some(n=>n!==0) || terminal.consoleInput===undefined) return STATUS.invalid;
+      const v=new DataView(buffer.buffer,buffer.byteOffset,buffer.byteLength);
+      try {
+        const cell=terminal.consoleInput.positionToCell(v.getFloat64(0,true),v.getFloat64(8,true));
+        buffer.fill(0);
+        if (cell!==null) {v.setUint32(0,1,true);v.setUint32(4,cell[0] ?? 0,true);v.setUint32(8,cell[1] ?? 0,true);}
+        return 24;
+      } catch {return STATUS.invalid;}
+    }
+    if (request === OP.setInputTextContext) {
+      submit();
+      if (buffer.length<24 || buffer.length>3024 || terminal.consoleInput===undefined) return STATUS.invalid;
+      const v=new DataView(buffer.buffer,buffer.byteOffset,buffer.byteLength);
+      if(v.getUint32(20,true)!==0 || buffer.length!==24+v.getUint32(16,true)) return STATUS.invalid;
+      try {
+        const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(buffer.subarray(24));
+        terminal.consoleInput.text.setContext(v.getBigUint64(0,true),text,v.getUint32(8,true),v.getUint32(12,true));
+        return 0;
+      } catch(error) {return error instanceof TypeError || error instanceof RangeError ? STATUS.invalid : STATUS.busy;}
+    }
+    if (request === OP.setInputTextCaret) {
+      submit();
+      if (buffer.length !== 32 || buffer.subarray(24).some(n => n !== 0) || terminal.consoleInput === undefined) return STATUS.invalid;
+      const v = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+      try { terminal.consoleInput.text.setCaret(v.getFloat64(0,true), v.getFloat64(8,true), v.getFloat64(16,true)); return 0; }
+      catch (error) { return error instanceof TypeError ? STATUS.invalid : STATUS.busy; }
+    }
     if (request >= OP.inputCapabilities && request <= OP.readInputEvent) {
       submit();
       const owner = terminal.consoleInput;

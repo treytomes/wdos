@@ -24,7 +24,7 @@ there too.
    what survives a reload, the programs in `/bin`, and reading and writing
    files from Lisp.
 4. [Source files: loading and compiling](04-source-files.md): getting `.lisp`
-   files onto the machine, `load`, `compile-file`, `.wasm` modules, `require`
+    files onto the machine, `load`, `run-file`, entry guards, `compile-file`, `.wasm` modules, `require`
    and the boot script.
 5. [Images](05-images.md): what an image is, `save` and `restore`, the buttons
    on the page, and what an image does and does not carry.
@@ -46,7 +46,8 @@ there too.
 12. [Console, input and program text layers](12-console-input-and-layers.md):
     complete signatures, drawing/state rules, legacy raw events and
     [general keyboard events](12-console-input-and-layers.md#general-keyboard-events)
-    with exact shortcuts and recovery,
+     with exact shortcuts and recovery, opt-in Unicode text/composition/native
+     replacement, bounded context and selection,
      live terminal ports, frame timing, program text layers and startup recipes.
 13. [Network resources](13-network-resources.md): desktop HTTP requests,
     JSON and streamed model replies, connection folders, cleanup/timeouts,

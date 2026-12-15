@@ -150,6 +150,7 @@ const TIMED_OUT = Symbol('timed out');
  * @property {Header[]} headers the request's headers, in order
  * @property {number} timeout how long the head may take
  * @property {number} idle how long a read waits for the next chunk
+ * @property {number} limit maximum bytes in either body
  * @property {boolean} idleSaid whether `ctl` said `idle`, so the bridge is told
  * @property {Uint8Array} post the request's body so far, in a buffer that grows
  * @property {number} postLength how many of `post`'s bytes are the body
@@ -428,6 +429,7 @@ export class NetProvider {
    */
   constructor({ stream, request, scheme = 'https', limit = 4 * 1024 * 1024, timeout = 10_000, idle = 300_000, connections = 16 }) {
     if (stream === undefined && request === undefined) throw new TypeError('NetProvider needs a stream or a request');
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 2147483647) throw new TypeError('invalid network body limit');
     this.#stream = stream ?? streamOf(/** @type {Request} */ (request));
     this.#scheme = scheme;
     this.#limit = limit;
@@ -558,6 +560,7 @@ export class NetProvider {
       method: 'GET',
       headers: [],
       timeout: this.#timeout,
+      limit: this.#limit,
       idle: this.#idle,
       idleSaid: false,
       post: EMPTY,
@@ -599,6 +602,7 @@ export class NetProvider {
    */
   async #send(connection) {
     connection.sent = true;
+    if (connection.postLength > connection.limit) return STATUS.noSpace;
     /** @type {BodyStream} */
     let stream;
     /** @type {Head | typeof TIMED_OUT} */
@@ -637,12 +641,15 @@ export class NetProvider {
     const body = { data: EMPTY, length: 0, stream, done: false, stopped: false, failed: null, changed: null, moved: null };
     if (head.body !== undefined) {
       // The whole body came with the head: there is nothing to wait for.
-      if (head.body.length > this.#limit) return STATUS.noSpace;
+      if (head.body.length > connection.limit) {
+        stream.cancel();
+        return STATUS.noSpace;
+      }
       body.data = head.body;
       body.length = head.body.length;
       body.done = true;
     } else {
-      this.#pump(body);
+      this.#pump(body, connection.limit);
     }
     connection.head = { status: Number(head.status ?? 0), headers: headerList(head.headers) };
     connection.body = body;
@@ -655,8 +662,9 @@ export class NetProvider {
    * come, at once, however many chunks that was.
    *
    * @param {Body} body the body
+   * @param {number} limit configured byte cap
    */
-  #pump(body) {
+  #pump(body, limit) {
     const stream = /** @type {BodyStream} */ (body.stream);
     const moved = () => {
       const settle = body.moved;
@@ -668,7 +676,7 @@ export class NetProvider {
       stream.next().then(
         (chunk) => {
           if (chunk === null) body.done = true;
-          else if (body.length + chunk.length > this.#limit) {
+          else if (body.length + chunk.length > limit) {
             body.failed = STATUS.noSpace;
             this.#stop(body);
           } else {
@@ -894,7 +902,7 @@ export class NetProvider {
 
     if (open.kind === 'ctl') return this.#command(connection, bytes);
     if (open.kind !== 'postbody') return STATUS.invalid;
-    if (connection.postLength + bytes.length > this.#limit) return STATUS.noSpace;
+    if (connection.postLength + bytes.length > connection.limit) return STATUS.noSpace;
     connection.post = grown(connection.post, connection.postLength, bytes);
     connection.postLength += bytes.length;
     return bytes.length;
@@ -940,6 +948,12 @@ export class NetProvider {
    * @returns {((connection: Connection) => void) | null} the change it makes
    */
   #change(command, argument) {
+    if (command === 'limit') {
+      if (!/^\d+$/u.test(argument)) return null;
+      const limit = Number(argument);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 2147483647) return null;
+      return connection => { connection.limit = limit; };
+    }
     if (command === 'url') {
       /** @type {URL} */
       let url;

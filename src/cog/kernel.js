@@ -26,6 +26,9 @@
  */
 
 import { bannerLine } from '../config.js';
+import { SYMBOL_SCAN, symbolSnapshot } from '../input/editor-tokens.js';
+import { presentationSnapshot, presentationColor } from '../input/presentation.js';
+import { rgba } from '../display/color.js';
 import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
 import { CONSOLE_CONTROL as CONTROL } from '../fs/control.js';
 import { createCog, describe } from './index.js';
@@ -51,6 +54,7 @@ export const COG_LIBRARY = Object.freeze([
   'lib/format.lisp',
   'lib/json.lisp',
   'lib/color.lisp',
+  'lib/binary.lisp',
   'lib/console-event.lisp',
   'lib/input-event.lisp',
   'lib/display.lisp',
@@ -69,7 +73,17 @@ export const COG_LIBRARY = Object.freeze([
  * prompt. Each ends with what it prints, which the examples paces hold it to.
  */
 export const COG_EXAMPLES = Object.freeze([
+  'docs/examples/console-drawing.lisp',
+  'docs/examples/finite-frames.lisp',
+  'docs/examples/program-text.lisp',
+  'docs/examples/keyboard-inspectors.lisp',
+  'docs/examples/unicode-buffer.lisp',
+  'docs/examples/prompt-settings.lisp',
+  'docs/examples/binary-octets.lisp',
   'docs/examples/console-backdrop-init.lisp',
+  'docs/examples/pointer-inspector.lisp',
+  'docs/examples/pointer-console-draw.lisp',
+  'docs/examples/pointer-wheel-units.lisp',
   'docs/examples/lists.lisp',
   'docs/examples/strings.lisp',
   'docs/examples/vectors.lisp',
@@ -146,12 +160,15 @@ const TIME_BUDGET_MS = 5000;
  * @property {string[]} printed what the running datum has printed so far
  * @property {boolean} headless whether the console has no line editor
  * @property {boolean} prompted whether the prompt for the next line is printed
+ * @property {readonly string[]} symbols transient trusted completion snapshot
  * @property {number} envWidth last width delivered to the host
  * @property {Procedure} promptPlan trusted bounded built-in template planner
  * @property {Procedure} promptSettings trusted current-environment accessor
  * @property {Procedure} promptHomeSource trusted transient home-source accessor
  * @property {Procedure} promptBackgroundLight trusted pure contrast calculation
  * @property {Procedure | null} promptBackdrop trusted host getter captured before user init
+ * @property {Procedure} presentationWire protected data-only presentation snapshot
+ * @property {unknown} presentationMetadata acquisition snapshot, never per-key VM work
  */
 
 /**
@@ -241,7 +258,66 @@ export function createCogKernel(options = {}) {
    * @param {PromptState} s the prompt
    * @returns {void}
    */
+  /** @param {PromptState} s session @returns {unknown} bounded trusted metadata */
+  const presentation = (s) => {
+    let backdrop = false;
+    try { if (s.promptBackdrop !== null) backdrop = s.interp.apply(s.promptBackdrop, []); } catch { /* plain fallback */ }
+    try {
+      const value = s.interp.apply(s.presentationWire, [new MString(s.buffer.length <= 16384 ? s.buffer : ' '.repeat(8193)), backdrop]);
+      return value instanceof MString ? JSON.parse(value.text) : undefined;
+    } catch { return undefined; }
+  };
+  /** Final semantic reporting only, never ordinary display/string inspection.
+   * @param {import('../os/host.js').Host} host target @param {PromptState} s session
+   * @param {string} role semantic role @param {string} text exact existing span */
+  const reportSpan = (host, s, role, text) => {
+    s.files.beginLine(); // Outside the now-finished datum's replay journal.
+    const deadline = s.interp.deadline;
+    // The original condition is already caught. Protected bounded acquisition
+    // must not inherit an exhausted application time budget.
+    s.interp.deadline = null;
+    let settings;
+    try { settings = presentationSnapshot(presentation(s)); }
+    finally { s.interp.deadline = deadline; }
+    /** @type {Uint8Array | undefined} */ let saved;
+    const restore = () => {
+      if (!saved) return;
+      try { s.files.consoleControl(CONTROL.setColors, saved.slice(8, 16)); s.files.flushConsole(); } catch { /* independent restoration */ }
+      try { s.files.consoleControl(CONTROL.setInverse, saved.slice(16, 20)); s.files.flushConsole(); } catch { /* no recursive report */ }
+    };
+    try {
+      try { s.files.flushConsole(); } catch { /* first deferred refusal is consumed once */ }
+      if (settings?.diagnostics) {
+        try {
+          saved = s.files.consoleControl(CONTROL.getState, new Uint8Array(32));
+          const inverse = new DataView(saved.buffer, saved.byteOffset, saved.byteLength).getUint32(16, true);
+          const colors = saved.slice(8, 16);
+          const background = inverse === 0 ? colors.slice(4, 8) : colors.slice(0, 4);
+          const accent = presentationColor(settings, role, rgba(background[0] ?? 0, background[1] ?? 0, background[2] ?? 0, background[3] ?? 255));
+          if (accent) {
+            s.files.consoleControl(CONTROL.setInverse, new Uint8Array(4));
+            s.files.consoleControl(CONTROL.setColors, Uint8Array.of(accent.r, accent.g, accent.b, accent.a, ...background));
+            s.files.flushConsole();
+          }
+        } catch {
+          restore();
+        }
+      }
+      say(host, s, text);
+    } finally {
+      restore();
+    }
+  };
+  /** @param {import('../os/host.js').Host} host terminal @param {PromptState} s session */
   const prompt = (host, s) => {
+    s.presentationMetadata = presentation(s);
+    const names = [];
+    let scanned = 0;
+    for (const [name, cell] of s.interp.globals) {
+      if (scanned++ === SYMBOL_SCAN) break;
+      if (cell.bound || cell.macro !== null) names.push(name.name);
+    }
+    s.symbols = s.buffer.trim() === '' && scanned <= SYMBOL_SCAN ? symbolSnapshot(names) : [];
     if (s.buffer.trim() === '') {
       // Prompt controls are outside the datum's replay log. A recorder without
       // presentation state keeps the plain marker, as piped transcripts do.
@@ -336,7 +412,8 @@ export function createCogKernel(options = {}) {
       } catch (error) {
         if (error instanceof CogError && error.incomplete) return;
         if (!(error instanceof CogError)) throw error;
-        say(host, s, `error: ${error.message}\n`);
+        reportSpan(host, s, 'error', 'error: ');
+        say(host, s, `${error.message}\n`);
         s.buffer = '';
         return;
       }
@@ -374,7 +451,7 @@ export function createCogKernel(options = {}) {
           return;
         }
         try { s.files.flushConsole(); }
-        catch (error) { say(host, s, `error: ${failure(error)}\n`); }
+        catch (error) { reportSpan(host, s, 'error', 'error: '); say(host, s, `${failure(error)}\n`); }
         s.waiting = false;
         const printed = s.printed.join('');
         s.printed = [];
@@ -387,12 +464,13 @@ export function createCogKernel(options = {}) {
           host.syscall(SYSCALL.reboot);
           return;
         }
-        say(host, s, `error: ${failure(thrown)}\n`);
+        reportSpan(host, s, thrown instanceof Interrupt ? 'warning' : 'error', 'error: ');
+        say(host, s, `${failure(thrown)}\n`);
         // As cog-lisp's REPL does at a console, before its break loop opens: the
         // restarts that were on offer where the error was raised. The break loop
         // waits on how the prompt reads a line without returning (TODO.md).
         if (thrown instanceof Uncaught && thrown.restarts.length > 0) {
-          say(host, s, `restarts: ${thrown.restarts.join(' ')}\n`);
+          reportSpan(host, s, 'restart', `restarts: ${thrown.restarts.join(' ')}\n`);
         }
       } finally {
         s.interp.deadline = null;
@@ -444,12 +522,15 @@ export function createCogKernel(options = {}) {
         printed: [],
         headless: false,
         prompted: false,
+        symbols: [],
         envWidth: 0,
         promptPlan: /** @type {any} */ (null),
         promptSettings: /** @type {any} */ (null),
         promptHomeSource: /** @type {any} */ (null),
         promptBackgroundLight: /** @type {any} */ (null),
         promptBackdrop: null,
+        presentationWire: /** @type {any} */ (null),
+        presentationMetadata: undefined,
       };
       // `lib/` is the language's own, served with the page; every other path
       // is the machine's.
@@ -485,6 +566,7 @@ export function createCogKernel(options = {}) {
       s.promptSettings = trusted('%prompt-current-settings');
       s.promptHomeSource = trusted('%prompt-home-source');
       s.promptBackgroundLight = trusted('%prompt-background-light?');
+      s.presentationWire = trusted('%presentation-wire');
       const backdrop = s.interp.globals.get(sym('%console-backdrop-color'))?.value;
       s.promptBackdrop = backdrop instanceof Procedure ? backdrop : null;
       setHomeSource = trusted('%set-prompt-home-source!');
@@ -522,7 +604,7 @@ export function createCogKernel(options = {}) {
         serviceHomeInit(host, s);
         if (s.waiting || host.halted) break;
         if (!s.prompted) prompt(host, s);
-        const count = host.syscall(SYSCALL.read_line, LINE_AT, LINE_CAPACITY, CARET_ORIGIN);
+        const count = host.readPromptLine(LINE_AT, LINE_CAPACITY, CARET_ORIGIN, s.symbols, s.presentationMetadata);
         if (count === READ_LINE.waiting) break;
         if (count === READ_LINE.unavailable) {
           s.headless = true;

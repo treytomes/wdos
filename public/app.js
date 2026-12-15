@@ -393,6 +393,7 @@ async function main() {
   });
 
   const kernel = compiled ? await loadCompiledKernel(config, disk.source) : loadCogKernel(library, config, disk.source);
+  text.consoleInput.pointer.bind(screen.page.canvas);
   const wdos = createConsole({
     text,
     page: screen.page,

@@ -126,12 +126,20 @@ restarts: [0] continue [1] abort
 1>
 ```
 
-- Type `abort` (or `0`) and wdos gives up on the computation and returns to
+- Type `abort` (or `1` in this displayed list) and wdos gives up on the computation and returns to
   `>`.
 - Type `continue` and the computation runs on from where it stopped.
 
 This is the break loop ([Chapter 6](06-errors-and-the-break-loop.md)). At its
 `1>` prompt you can also look at your variables before you choose.
+Interrupt warnings and restart choices have contrasting colors, but the labels
+and actual offered numbers—not colors—identify the actions. If colors are
+unreadable, use `(set-console-presentation! '((diagnostics . #f) (syntax . #f)))`
+at a usable prompt to select plain reports and editable input. This does not reset your
+definitions, files, custom prompt or selected console style. Native engine
+traps return to the top prompt rather than preserving the suspended computation;
+worker faults can stop the machine entirely. Presentation cannot recover a
+failed worker or promise OS input-method/clipboard behavior.
 
 A form that waits for a line keeps the prompt away too. Press **Ctrl+C** in the
 same way, and `continue` reads a line again.

@@ -141,6 +141,10 @@ await check('read-only terminal handles may query but may not mutate presentatio
   assert.equal(host.syscall(SYSCALL.control, fd, OP.getSize, 0x200, 8), 8);
   assert.equal(memory.readU32(0x200), 80);
   assert.equal(host.syscall(SYSCALL.control, fd, OP.setPosition, 0x200, 8), STATUS.invalid);
+  host.memory.writeBytes(0x200,new Uint8Array(24));
+  assert.equal(host.syscall(SYSCALL.control,fd,OP.setInputTextContext,0x200,24),STATUS.invalid);
+  host.memory.writeBytes(0x200,new Uint8Array(32));
+  assert.equal(host.syscall(SYSCALL.control,fd,OP.setInputTextCaret,0x200,32),STATUS.invalid);
   memory.writeBytes(0x200, run(0, 0, [88]));
   assert.equal(host.syscall(SYSCALL.control, fd, OP.writeAt, 0x200, 21), STATUS.invalid);
   memory.writeBytes(0x200, new Uint8Array(16));
@@ -599,14 +603,14 @@ function generalPacket(timeout = 0, capacity = 3072) {
   return bytes;
 }
 
-await check('subscriptions negotiate only KEY/RESIZE/recovery and reject masks without effects', () => {
+await check('subscriptions negotiate additive text capabilities and reject masks without effects', () => {
   const keyboard = makeKeyboard(), text = new TextDisplay({atlas:ATLAS, window:keyboard.window});
   const owner = text.consoleInput, control = createTerminalControl(text), caps = new Uint8Array(16);
   assert.equal(control(OP.inputCapabilities,caps),16);
-  assert.deepEqual(words(caps),[1,3072,19,0]);
+  assert.deepEqual(words(caps),[1,3072,511,0]);
   assert.equal(control(OP.setInputSubscription,selectionPacket(2,19)),0);
   keyboard.key('a');
-  for (const packet of [selectionPacket(2,23),selectionPacket(2,51),selectionPacket(2,3),selectionPacket(1,19),selectionPacket(0,1)]) {
+  for (const packet of [selectionPacket(2,1024),selectionPacket(2,83),selectionPacket(2,3),selectionPacket(1,19),selectionPacket(0,1)]) {
     assert.equal(control(OP.setInputSubscription,packet),STATUS.invalid);
     assert.equal(owner.general.length,1);
   }

@@ -88,6 +88,39 @@ export function readAll(text) {
 }
 
 /**
+ * Read source with occurrence ranges in Unicode scalars. Interned symbols have
+ * separate occurrences; returned metadata never becomes part of Lisp values.
+ * @param {string} text source
+ */
+export function readSource(text) {
+  const port = new InputPort(text);
+  /** @type {Array<{value: Value, start: number, end: number, children: any[]}>} */
+  const stack = [];
+  /** @type {Array<{value: Value, start: number, end: number, children: any[]}>} */
+  const roots = [];
+  let count = 0;
+  port.sourceCapture = (value, start, end) => {
+    if (++count > 131072) throw new Error('source analysis: too many syntax nodes');
+    const children = [];
+    while (stack.length && /** @type {any} */ (stack.at(-1)).start >= start && /** @type {any} */ (stack.at(-1)).end <= end)
+      children.unshift(stack.pop());
+    stack.push({ value, start, end, children });
+  };
+  try {
+    for (;;) {
+      const value = read(port);
+      if (value === EOF) return { nodes: roots, error: null };
+      const node = stack.at(-1);
+      if (node) roots.push(node);
+      stack.length = 0;
+    }
+  } catch (error) {
+    return { nodes: roots, error: { message: error instanceof Error ? error.message : String(error),
+      start: Math.max(0, port.pos - 1), end: port.pos } };
+  } finally { port.sourceCapture = null; }
+}
+
+/**
  * @param {InputPort} port the input
  * @returns {string | undefined} the next character, without taking it
  */
@@ -135,8 +168,12 @@ function skipAtmosphere(port, labels) {
       }
     } else if (c === '#' && port.chars[port.pos + 1] === ';') {
       port.pos += 2;
-      const skipped = readItem(port, labels);
-      if (skipped === EOF) throw readError('unexpected end of input after #;');
+      const capture = port.sourceCapture;
+      port.sourceCapture = null;
+      try {
+        const skipped = readItem(port, labels);
+        if (skipped === EOF) throw readError('unexpected end of input after #;');
+      } finally { port.sourceCapture = capture; }
     } else {
       return;
     }
@@ -152,6 +189,14 @@ function skipAtmosphere(port, labels) {
  */
 function readItem(port, labels) {
   skipAtmosphere(port, labels);
+  const start = port.pos;
+  const value = readItemBody(port, labels);
+  if (value !== EOF && value !== CLOSE && value !== DOT) port.sourceCapture?.(value, start, port.pos);
+  return value;
+}
+
+/** @param {InputPort} port input @param {Map<number, {value: Value}>} labels labels @returns {Value | typeof CLOSE | typeof DOT} datum */
+function readItemBody(port, labels) {
   const c = next(port);
   if (c === undefined) return EOF;
   switch (c) {

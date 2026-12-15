@@ -394,7 +394,7 @@ await check('manual / console reference covers every documented public console a
   const reference = await read('docs/manual/12-console-input-and-layers.md');
   const entries = parseDocumentation(await read('lib/documentation.lisp'))
     .flatMap((section) => section.entries)
-    .filter((entry) => /^(?:console-|set-console-|with-console-|input-|with-input-|display-|set-display-|prompt-|set-prompt!$|reset-prompt!$|color(?:$|[?:=-])|clear$|wait-frame$|get-internal-real-time$|internal-time-units-per-second$|display\?$)/u.test(entry.name));
+    .filter((entry) => /^(?:console-|set-console-|with-console-|input-|set-input-|with-input-|display-|set-display-|prompt-|set-prompt!$|reset-prompt!$|color(?:$|[?:=-])|clear$|wait-frame$|get-internal-real-time$|internal-time-units-per-second$|display\?$)/u.test(entry.name));
   assert.ok(entries.length >= 70, 'coverage includes console, events, colors, prompt and all program-text methods');
   for (const entry of entries) {
     const escaped = entry.name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
@@ -430,7 +430,7 @@ await check('manual / shipped general input is discoverable and distinct from le
   }
   const glossary = renderGlossary(parseDocumentation(await read('lib/documentation.lisp')));
   assert.ok(glossary.includes('[General keyboard events](12-console-input-and-layers.md#general-keyboard-events)'));
-  const general = reference.split('## General keyboard events\n')[1]?.split('## Live terminal ports\n')[0] ?? '';
+  const general = reference.split('## General keyboard events\n')[1]?.split('## Mouse and wheel input\n')[0] ?? '';
   for (const match of reference.matchAll(/```lisp\n([\s\S]*?)\n```/gu)) {
     assert.ok(readAll(match[1] ?? '').length > 0, 'each standalone console example parses completely');
   }
@@ -443,8 +443,22 @@ await check('manual / shipped general input is discoverable and distinct from le
     'the inspector demonstrates recovery snapshots, not just the event name');
   assert.match(general, /input-key-down\? 'right[\s\S]*input-key-down\? 'left[\s\S]*wait-frame/u,
     'a finite held-arrow example uses mirrored state and frame pacing');
-  assert.doesNotMatch(general, /^\| `\((?:input-event-(?:pointer|wheel|text)|input-position->)/mu,
-    'proposed device procedures are not shipped reference entries');
+  const mouse=reference.split('## Mouse and wheel input\n')[1]?.split('## Text, IME and native editing\n')[0] ?? '';
+  for(const name of ['input-event-pointer-id','input-event-pointer-type','input-event-pointer-action',
+    'input-event-pointer-button','input-event-pointer-buttons','input-event-position',
+    'input-event-wheel-delta','input-event-wheel-unit','input-position->console-cell']) {
+    assert.ok(mouse.includes(`(${name} `),`${name} has a shipped reference entry`);
+    assert.ok(glossary.includes(`(${name} `),`${name} has authoritative glossary documentation`);
+  }
+  assert.match(mouse,/mask \*\*31\*\*[\s\S]*mask19[\s\S]*511[\s\S]*explicit opt-in/u);
+  assert.match(mouse,/negative or outside[\s\S]*not clamped/u);
+  assert.match(mouse,/partial-cell[\s\S]*DPR[\s\S]*current/u);
+  assert.match(mouse,/native defaults[\s\S]*toolbar\/editable/u);
+  for(const name of ['pointer-inspector','pointer-console-draw','pointer-wheel-units']) {
+    assert.ok(mouse.includes(`/usr/examples/${name}.lisp`));
+    assert.ok((await read('public/sw.js')).includes(`./docs/examples/${name}.lisp`));
+    assert.match(await read(`docs/examples/${name}.lisp`),/\(when \(main-module\?\)/u);
+  }
   const images = await read('docs/manual/05-images.md');
   assert.match(images, /live terminal ports[\s\S]*graphics handles[\s\S]*even stale/u);
   assert.match(images, /not the reference/u);

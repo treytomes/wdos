@@ -3,18 +3,22 @@ import { ConsoleInput } from '../../src/input/console.js';
 import { decodeInputEvent, encodeInputEvent } from '../../src/input/events.js';
 
 const owner=new ConsoleInput(window);
-const documentView=document.getElementById('document');
-const status=document.getElementById('status');
-const startField=document.getElementById('start-offset');
-const endField=document.getElementById('end-offset');
-let buffer='', start=0, end=0, revision=0n, snapshot=null, partial=null, generation=0;
+const documentView=/** @type {HTMLElement} */ (document.getElementById('document'));
+const status=/** @type {HTMLElement} */ (document.getElementById('status'));
+const startField=/** @type {HTMLInputElement} */ (document.getElementById('start-offset'));
+const endField=/** @type {HTMLInputElement} */ (document.getElementById('end-offset'));
+let buffer='', start=0, end=0, revision=0n, generation=0;
+/** @type {{revision:bigint,origin:number,text:string}|null} */
+let snapshot=null;
+/** @type {{id:bigint,revision:bigint,start:number,end:number,epoch:bigint,text:string,part:number}|null} */
+let partial=null;
 // Toolbar drafts are not the installed selection. Focus recovery may repaint
 // the model while the user is still editing either field or clicking Apply.
 let selectionDraftDirty=false;
 for(const field of [startField,endField]) field.addEventListener('input',()=>{
   selectionDraftDirty=true;
 });
-const say=text=>{status.textContent=text;};
+const say=(/** @type {string} */ text)=>{status.textContent=text;};
 const size=()=>owner.resize(Math.floor(innerWidth/8),Math.floor(Math.max(0,innerHeight-160)/12),
   innerWidth,Math.max(0,innerHeight-160));
 
@@ -48,7 +52,7 @@ function stop() {
   generation++;partial=null;
   owner.setMode('line');snapshot=null;revision=0n;say('Stopped. No native proxy or pending reader remains.');
 }
-async function loop(token) {
+async function loop(/** @type {number} */ token) {
   while(token===generation && owner.selection===2) {
     let event;
     try {
@@ -62,6 +66,7 @@ async function loop(token) {
     }
     if(event.kind==='key') {
       const key=event.console;
+      if(!key)throw new Error('Key event without console payload');
       if(key.action===1 && key.key===27) {stop();return;}
       if((key.action===1 || key.action===3) && (key.key===256 || key.key===257)) {
         const next=Math.max(0,Math.min(Array.from(buffer).length,start+(key.key===256?-1:1)));
@@ -78,7 +83,8 @@ async function loop(token) {
     if(snapshot===null || event.revision!==snapshot.revision) {
       partial=null;say(`Reject stale revision ${event.revision}; current ${snapshot?.revision}`);continue;
     }
-    if(event.part===0)partial={id:event.id,revision:event.revision,start:event.start,end:event.end,
+    if(event.part===0)partial={id:/** @type {bigint} */ (event.id),revision:event.revision,
+      start:/** @type {number} */ (event.start),end:/** @type {number} */ (event.end),
       epoch:event.epoch,text:'',part:0};
     if(partial===null || partial.id!==event.id || partial.revision!==event.revision ||
         partial.epoch!==event.epoch || partial.part!==event.part || partial.start!==event.start || partial.end!==event.end) {
@@ -98,15 +104,15 @@ async function loop(token) {
     partial=null;refresh();
   }
 }
-document.getElementById('start').addEventListener('click',event=>{
+/** @type {HTMLElement} */ (document.getElementById('start')).addEventListener('click',event=>{
   if(owner.selection!==0)stop();
-  event.currentTarget.blur();owner.syncFocus();size();
+  /** @type {HTMLElement} */ (event.currentTarget).blur();owner.syncFocus();size();
   owner.setSubscription(2,499);snapshot=null;revision=0n;partial=null;
   refresh();say('Armed. Click the surface; select a range using the scalar fields, then return to the surface.');
   const token=++generation;void loop(token);
 });
-document.getElementById('stop').addEventListener('click',stop);
-document.getElementById('selection').addEventListener('click',()=>{
+/** @type {HTMLElement} */ (document.getElementById('stop')).addEventListener('click',stop);
+/** @type {HTMLElement} */ (document.getElementById('selection')).addEventListener('click',()=>{
   const a=Number(startField.value),b=Number(endField.value), count=Array.from(buffer).length;
   if(!Number.isInteger(a)||!Number.isInteger(b)||a<0||b<a||b>count||b-a>750) {
     say('Invalid sample selection; previous context remains installed.');return;
@@ -119,7 +125,7 @@ window.addEventListener('resize',()=>{size();if(owner.selection===2)render();});
 size();render();
 // A read-only diagnostic handle for parent browser validation. No global
 // clipboard access, injected keystrokes, producer queue or hidden document model.
-window.g4TextDemo={
+Object.assign(window,{g4TextDemo:{
   get buffer(){return buffer;},get selection(){return [start,end];},
   get revision(){return snapshot?.revision;},get owner(){return owner;},
-};
+}});

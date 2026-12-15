@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import { beginCheck } from './paces-control.mjs';
 
-import { isAbsolute, MAX_COMPONENT_BYTES, normalize } from '../src/fs/path.js';
+import { expandHome, isAbsolute, MAX_COMPONENT_BYTES, normalize } from '../src/fs/path.js';
 
 /** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} one entry per check */
 const results = [];
@@ -107,6 +107,21 @@ await check('normalization tables collapse separators, dots and .. at /', () => 
 await check('isAbsolute distinguishes rooted paths from relative ones', () => {
   for (const path of ['/', '/a', '//a']) assert.equal(isAbsolute(path), true, path);
   for (const path of ['', '.', '..', 'a', 'a/b', './a']) assert.equal(isAbsolute(path), false, path);
+});
+
+await check('tilde home expansion precedes normalization and preserves literal components', () => {
+  for (const [path, expected] of /** @type {Array<[string, string]>} */ ([
+    ['~', '/home'], ['~/file', '/home/file'], ['~/sub/../file', '/home/file'],
+    ['~//x', '/home/x'], ['~/..', '/'], ['~/../etc/system', '/etc/system'],
+    ['~name', '/tmp/~name'], ['/tmp/~', '/tmp/~'], ['x/~/y', '/tmp/x/~/y'],
+    ['~/Case/é\t', '/home/Case/é\t'],
+  ])) assert.equal(normalize(expandHome(path), '/tmp'), expected);
+  assert.equal(expandHome('https://example.com/~'), 'https://example.com/~');
+  assert.equal(normalize('~', '/tmp'), '/tmp/~', 'provider-local normalization stays literal');
+  assert.throws(() => normalize(expandHome('~/a\0b')), RangeError);
+  assert.throws(() => normalize(expandHome(`~/${'a'.repeat(256)}`)), RangeError);
+  // @ts-expect-error deliberate invalid argument
+  assert.throws(() => expandHome(7), TypeError);
 });
 
 /* ------------------------------------------------------------- table: errors */

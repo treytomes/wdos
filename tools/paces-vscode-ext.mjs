@@ -1,0 +1,16 @@
+/** The editor bridge is tested without VS Code, npm dependencies or Pharo. */
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { check, group, report } from './paces-fixtures.mjs';
+
+group('wdos VS Code extension');
+await check('editor metadata, compiled runtime, LSP and MCP integration', () => {
+  const result = spawnSync(process.execPath, [
+    '--test', 'test/unit.test.cjs', 'test/runtime.test.mjs', 'test/server.test.mjs',
+  ], { cwd: fileURLToPath(new URL('../src-vscode-ext/', import.meta.url)), encoding: 'utf8', timeout: 90000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /(?:pass|passed)/);
+});
+report();

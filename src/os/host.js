@@ -9,6 +9,7 @@
  */
 
 import { OPEN, STATUS } from '../fs/status.js';
+import { expandHome, normalize } from '../fs/path.js';
 import { READ_LINE, SYSCALL } from './abi.js';
 import { FILE_KIND, IMAGE_FILES_ROOM, applyFiles, collectFiles, decodeFiles, filesMutationStatus } from './image-files.js';
 import { createTerminalControl } from './terminal-control.js';
@@ -16,6 +17,8 @@ import { CONSOLE_CONTROL } from '../fs/control.js';
 import { CONSOLE_KEY_WORDS } from '../input/console.js';
 import { Display } from '../display/display.js';
 import { Graphics } from './graphics.js';
+import { presentationSnapshot, presentationColor } from '../input/presentation.js';
+import { rgba } from '../display/color.js';
 
 /**
  * The most bytes `open` will read out of memory looking for a path's NUL. A
@@ -52,7 +55,7 @@ const MAX_IN_FLIGHT = 32;
  * @property {number} row caret row; setting it places the editor
  * @property {number} [cols] columns in the grid, when the console reports them
  * @property {number} [rows] rows in the grid, when the console reports them
- * @property {(options?: { prompt?: string }) => Promise<string | null>} input read one line at the caret
+ * @property {(options?: { prompt?: string, symbols?: readonly string[], presentation?: unknown }) => Promise<string | null>} input read one line at the caret
  * @property {() => boolean} [cancelInput] leave the line being typed where it
  *   stands, as Escape does, so a read can be stopped
  */
@@ -121,6 +124,10 @@ export class Host {
     this._terminalInput = null;
     this._terminalBytes = new Uint8Array(0);
     this._terminalGeneration = 0;
+    /** @type {readonly string[]} private metadata scoped to a trusted prompt read */
+    this._promptSymbols = [];
+    /** @type {unknown} private trusted input metadata, scoped to acquisition */
+    this._promptPresentation = undefined;
     /**
      * The machine's file handles: a kernel integer mapped to the VFS handle it
      * really means. The table belongs to one machine, so two machines on one VFS
@@ -398,7 +405,7 @@ export class Host {
       /** @type {{ buffer: number, capacity: number, line: string | null | undefined }} */
       const read = { buffer, capacity: size, line: undefined };
       this._read = read;
-      console.input().then((line) => {
+      console.input({ symbols: this._promptSymbols, presentation: this._promptPresentation }).then((line) => {
         read.line = line;
       });
       return READ_LINE.waiting;
@@ -415,6 +422,49 @@ export class Host {
       this._memory.writeU8(read.buffer + index, read.line.charCodeAt(index) & 0xff);
     }
     return count;
+  }
+
+  /** Private kernel entry; ordinary syscalls and terminal ports never inherit completion.
+   * @param {number} buffer output @param {number} capacity size @param {number} origin caret
+   * @param {readonly string[]} symbols trusted snapshot @param {unknown} [presentation] Lisp styling snapshot @returns {number} normal read_line reply */
+  readPromptLine(buffer, capacity, origin, symbols, presentation) {
+    this._promptSymbols = symbols;
+    this._promptPresentation = presentation;
+    try { return this.syscall(SYSCALL.read_line, buffer, capacity, origin); }
+    finally { this._promptSymbols = []; this._promptPresentation = undefined; }
+  }
+
+  /** Last-resort worker fault presentation, no VM/user callback or live handle.
+   * @param {string} prefix exact system prefix @param {string} body exact report
+   * @param {unknown} metadata latest trusted presentation snapshot */
+  reportWorkerFault(prefix, body, metadata) {
+    const settings = presentationSnapshot(metadata);
+    const saved = new Uint8Array(32);
+    let haveState = false;
+    const restore = () => {
+      if (!haveState) return;
+      try { this._terminalControl(CONSOLE_CONTROL.setColors, saved.slice(8, 16)); } catch { /* independent restoration */ }
+      try { this._terminalControl(CONSOLE_CONTROL.setInverse, saved.slice(16, 20)); } catch { /* never recurse */ }
+    };
+    try {
+      this.cancelTerminalRead();
+      this._terminalControl(CONSOLE_CONTROL.flush, new Uint8Array());
+      this._terminalControl(CONSOLE_CONTROL.setInputMode, new Uint8Array(4));
+      if (settings?.diagnostics && this._terminalControl(CONSOLE_CONTROL.getState, saved) === 32) {
+        haveState = true;
+        const colors = saved.slice(8, 16);
+        const inverse = new DataView(saved.buffer).getUint32(16, true);
+        const bg = inverse === 0 ? colors.slice(4, 8) : colors.slice(0, 4);
+        const accent = presentationColor(settings, 'error', rgba(bg[0] ?? 0, bg[1] ?? 0, bg[2] ?? 0, bg[3] ?? 255));
+        if (accent) {
+          this._terminalControl(CONSOLE_CONTROL.setInverse, new Uint8Array(4));
+          this._terminalControl(CONSOLE_CONTROL.setColors, Uint8Array.of(accent.r, accent.g, accent.b, accent.a, ...bg));
+        }
+      }
+    } catch { restore(); }
+    try { this._terminal.print(prefix); }
+    finally { restore(); }
+    this._terminal.print(body);
   }
 
   /**
@@ -1132,7 +1182,13 @@ export class Host {
       }
       if (byte === 0) {
         if (bytes.length === 0) return { status: STATUS.invalid };
-        return { path: new TextDecoder().decode(new Uint8Array(bytes)) };
+        try {
+          // Lookup, permission checks, replay keys and image write logs must
+          // agree on the expanded virtual path, including raw syscall callers.
+          return { path: normalize(expandHome(new TextDecoder().decode(new Uint8Array(bytes)))) };
+        } catch {
+          return { status: STATUS.invalid };
+        }
       }
       bytes.push(byte);
     }

@@ -13,6 +13,15 @@ queries. Program-layer handles and text drawing are documented in
 [display.md](display.md); other graphics families and later devices remain
 separate Track F/Track G work.
 
+General input also supports explicitly selected G4 Unicode text, composition,
+native editing intentions and revision-tagged replacements. These are separate
+from legacy raw events and the CP437 line editor, not a new console font or
+automatic REPL paste. See [input.md](input.md) and
+[manual chapter 12](manual/12-console-input-and-layers.md#text-ime-and-native-editing).
+The finite [console-drawing.lisp](examples/console-drawing.lisp) and
+[keyboard-inspectors.lisp](examples/keyboard-inspectors.lisp) examples use the
+implemented drawing and legacy/general keyboard surfaces.
+
 This is the low-level console core, not a rich-output or widget library.
 cog-lisp's `specs/29-console.md` and `specs/32-tui.md` supply the separation:
 terminal operations below renderables and TUIs. wdos uses its native CP437
@@ -474,3 +483,24 @@ recording terminal and inspect actual cells/caret at a live compiled prompt:
 - raw/line input ownership, timeout, repeat, focus loss and debugger restarts;
 - no device deletion or image-based terminal commands;
 - preservation of standard `display` semantics.
+## Default-console system presentation
+
+The boot prompt library implements `set-console-presentation!`,
+`reset-console-presentation!` and copied `console-presentation-settings`.
+The symbol-keyed `*env*` entry `'presentation` contains validated bounded data;
+diagnostics and syntax default on, optional accepted-restart status off.
+See manual chapter 2 for the exact association-list contract.
+
+Reporting hooks classify system spans at the reader, final REPL handler,
+compiled debugger, interrupt and reset/fault paths. Ordinary output is never
+parsed for diagnostic words. Style setup/restoration changes only colors and
+inverse, never caret/cursor/tab/input state, and targets the default console.
+Setup failures emit the existing plain text once; optional success notices are
+omitted on fallback. Continue/abort notices require a REPL-selected restart
+object to reach its actual unwind target; application restarts do not install
+that transient identity marker.
+
+Trusted input snapshots carry bounded unread lexical context separately from
+symbol completion. Cached pure scalar spans map through the existing cell/tab
+layout. No compiler tooling runs during keys or painting. Application/masked
+reads and raw/general G4 text streams receive no syntax metadata.

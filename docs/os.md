@@ -88,7 +88,7 @@ worker calls them for `image_files` (18) and `image_apply` (19), in pieces
 (docs/runtime.md, "The files a session wrote"). A kernel that stages a section
 in its own memory makes the same two calls through `syscall`.
 
-## The syscall ABI, version 23
+## The syscall ABI, version 25
 
 `host.syscall(number, first, second, third, fourth)` — integers in, integers out.
 Compiled cog-lisp imports this one function for every effect, with its fourth
@@ -123,7 +123,15 @@ argument carrying the capacity for `scan` or the buffer length for `control`.
 | 28 | `wait_frame` | — | `-1` pending until a future page frame, then `0` |
 | 29 | `real_time` | `address`, `length` (exactly 8) | `8`, with unsigned little-endian elapsed milliseconds in the buffer |
 | 30 | `display_size` | `address`, `length` (exactly 8) | `8`, with unsigned little-endian CSS width/height in the buffer |
-| 31 | `graphics` | `request`, `address`, `length` | `0` for mutations/barriers, reply length for queries, or a negative status; [layer packets](display.md#lisp-layers-first-f2-milestone) |
+| 31 | `graphics` | `request`, `address`, `length` | `0` for mutations/barriers, reply length for queries, or a negative status; [layer packets](display.md#lisp-layers-implemented-f2-core) |
+
+ABI 24 added general keyboard/resize/recovery operations as terminal requests
+27–30 **inside syscall 27**, not new syscalls. ABI 25 adds explicitly selected
+text/composition/edit/replacement events (supported kind mask 499; default 19),
+candidate caret request 32 and revision-tagged context request 33. Terminal
+request 31 remains reserved for the proposed G3 geometry operation; it is
+unrelated to graphics syscall 31. See [input.md](input.md).
+There is no implemented sound device or audio syscall in this ABI.
 
 The file calls use a restricted filesystem view: only `/home`, `/tmp` and
 mounted `/mnt/host` contents are editable, device I/O remains available, and

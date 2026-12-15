@@ -36,7 +36,7 @@
 (categories "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Lists" "Characters" "Strings" "Vectors" "Hash tables" "Control" "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files" "The system" "The compiler and reader")
 
 (with-input-events "The system" procedure "(with-input-events [kinds] thunk)"
-  "Run a zero-argument thunk with the shared general raw owner; default kinds are key and resize, with mandatory recovery. A proper unique list may select key, resize and recovery only; pointer, wheel and text are not implemented. Same selections share the queue; changed selections cancel reads and discard queued events. Cleanup restores selection, not saved events.")
+  "Run a zero-argument thunk with the shared general raw owner; defaults are key, pointer, wheel, resize and mandatory recovery (mask31). Explicit (key resize) preserves mask19. A proper unique list may also select text, composition, edit and replacement; composition/edit/replacement require text. Text remains explicit opt-in, with no key-character insertion duplicate. Changed selections cancel reads, release capture and discard queued events; cleanup restores selection, not events.")
 (input-read-event "The system" procedure "(input-read-event [timeout-ms])"
   "Read one canonical general event in a general scope. Omitted timeout waits; 0 polls; exact integers 1..2147483647 bound the wait. Timeout returns #f. Wrong subscription, cancellation and competing reads are errors, not timeouts. Reads flush preceding drawing and report deferred errors.")
 (input-key-down? "The system" procedure "(input-key-down? key)"
@@ -46,7 +46,7 @@
 (input-event? "The system" procedure "(input-event? value)"
   "Whether value is a canonical general event wrapper. Bare legacy console events return #f. Events are immutable historical records, not device handles.")
 (input-event-kind "The system" procedure "(input-event-kind event)"
-  "Return key, resize or recovery. Non-events raise an argument error.")
+  "Return key, pointer, wheel, resize, recovery, text, composition, edit or replacement. Non-events raise an argument error.")
 (input-event-epoch "The system" procedure "(input-event-epoch event)"
   "Return the exact unsigned 64-bit owner-local loss/ownership epoch captured at admission. Not a clock or a cross-boot identity.")
 (input-event-sequence "The system" procedure "(input-event-sequence event)"
@@ -58,23 +58,81 @@
 (input-event-key-action "The system" procedure "(input-event-key-action event)"
   "Return down, up or repeat for key events, otherwise #f. Keyboard edges and repeats are never coalesced.")
 (input-event-key-char "The system" procedure "(input-event-key-char event)"
-  "Return a key event's Unicode character or #f, otherwise #f. Key identity is distinct from resulting character; arrows/function keys can have no character. IME committed text is not implemented.")
+  "Return a key event's Unicode character or #f, otherwise #f. Always #f when text was selected at admission; committed text is then the sole insertion source. Legacy console events and general scopes without text keep existing characters.")
 (input-event-modifiers "The system" procedure "(input-event-modifiers event)"
-  "Return a fresh key modifier list in shift, ctrl, alt, meta order. Resize/recovery return #f, not an empty keyboard snapshot.")
+  "Return a fresh key/pointer/wheel modifier list in shift, ctrl, alt, meta order. Other kinds return #f, not an empty keyboard snapshot.")
+(input-event-pointer-id "The system" procedure "(input-event-pointer-id event)"
+  "Return mouse id1 within the recorded epoch for pointer events, otherwise #f. Historical value, not a native handle.")
+(input-event-pointer-type "The system" procedure "(input-event-pointer-type event)"
+  "Return mouse for pointer events, otherwise #f. Touch/pen and simultaneous pointers are deferred.")
+(input-event-pointer-action "The system" procedure "(input-event-pointer-action event)"
+  "Return move, down, up or cancel for pointer events, otherwise #f. Cancel clears buttons without synthetic ups.")
+(input-event-pointer-button "The system" procedure "(input-event-pointer-button event)"
+  "Return changed primary, middle, secondary, back or forward button for down/up; #f for move/cancel and other kinds.")
+(input-event-pointer-buttons "The system" procedure "(input-event-pointer-buttons event)"
+  "Return a fresh list of mouse buttons held after this pointer event, in primary middle secondary back forward order; otherwise #f.")
+(input-event-position "The system" procedure "(input-event-position event)"
+  "Return a fresh (x y) for pointer/wheel in drawable-page CSS pixels, fractions allowed, excluding toolbar. Captured positions may be outside and are not clamped. Other kinds return #f.")
+(input-event-wheel-delta "The system" procedure "(input-event-wheel-delta event)"
+  "Return a fresh finite native (dx dy) for wheel, positive right/down, otherwise #f. No line/page-to-pixel multiplication.")
+(input-event-wheel-unit "The system" procedure "(input-event-wheel-unit event)"
+  "Return native pixel, line or page unit for wheel, otherwise #f. Wheel neither presses buttons nor begins capture.")
+(input-position->console-cell "The system" procedure "(input-position->console-cell x y)"
+  "Convert finite real drawable CSS coordinates to a fresh exact (column row) using current measured cell/page geometry, or #f outside/partial-cell margins/zero pages. A drawing/error barrier; never scales by DPR or polls DOM. Geometry unavailable and nonfinite/nonreal arguments raise conditions.")
 (input-event-page-size "The system" procedure "(input-event-page-size event)"
   "Return a fresh (width height) drawable CSS-pixel boundary snapshot for resize/recovery, otherwise #f. Zero dimensions are valid; never inferred from cells or scaled by DPR.")
 (input-event-console-size "The system" procedure "(input-event-console-size event)"
   "Return a fresh (columns rows) text-cell boundary snapshot for resize/recovery, otherwise #f. The contained resize console record reports the same cell dimensions.")
 (input-event-recovery-reason "The system" procedure "(input-event-recovery-reason event)"
-  "Return overflow, blur, focus-return or scope-return for recovery, otherwise #f. Payload-limit belongs to future committed text and is not produced today.")
+  "Return overflow, blur, focus-return, scope-return or payload-limit for recovery, otherwise #f. Discard incomplete commits and composition drafts on every recovery.")
 (input-event-recovery-dropped "The system" procedure "(input-event-recovery-dropped event)"
   "Return the exact number of admitted ordinary events discarded since the previous delivered recovery, otherwise #f. Overflow clears all 255 queued events plus the triggering event; repeated loss replaces the priority notice and accumulates counts.")
 (input-event-recovery-keys "The system" procedure "(input-event-recovery-keys event)"
   "Return a fresh stable-key list held at the recovery boundary, otherwise #f. This immutable snapshot is not sampled later at read time. Blur clears physical and logical held keys.")
 (input-event-recovery-buttons "The system" procedure "(input-event-recovery-buttons event)"
-  "Return an empty fresh button list for recovery, otherwise #f. Mouse input is not implemented in G2.")
+  "Return a fresh list of mouse buttons held at this immutable recovery boundary, otherwise #f. Blur/scope changes clear buttons; overflow preserves actual held state.")
 (input-event-recovery-position "The system" procedure "(input-event-recovery-position event)"
-  "Return #f: G2 has no mouse position. Non-events still raise the ordinary accessor argument error.")
+  "Return a fresh last-known mouse (x y) CSS-position boundary snapshot, or #f if unknown or wrong kind. Native capture and held state never restore from images.")
+(input-event-text "The system" procedure "(input-event-text event)"
+  "Return a fresh copied Unicode committed-text chunk, otherwise #f. Scalar-safe UTF-8 chunks share a commit id, zero-based parts and final marker. Assemble before insertion and discard incomplete text on recovery. Maximum commit is 65536 UTF-8 bytes; larger commits yield payload-limit with no partial insertion. No CP437 conversion.")
+(input-event-text-source "The system" procedure "(input-event-text-source event)"
+  "Return typing, composition or paste for text, otherwise #f. Origins are actual native text ingress, not reconstructed keyboard characters.")
+(input-event-text-commit "The system" procedure "(input-event-text-commit event)"
+  "Return the exact unsigned 64-bit owner-local commit identity for text, otherwise #f. Historical data, not a timestamp or composition transaction id.")
+(input-event-text-part "The system" procedure "(input-event-text-part event)"
+  "Return the zero-based chunk index for text, otherwise #f. All chunks are admitted atomically and adjacent in the shared queue.")
+(input-event-text-final? "The system" procedure "(input-event-text-final? event)"
+  "Return whether this is the last chunk of a text commit, otherwise #f. Insert only after the final part, never from key-char as well.")
+(input-event-composition-id "The system" procedure "(input-event-composition-id event)"
+  "Return the exact unsigned 64-bit native composition transaction identity, otherwise #f. Previews require explicit composition plus text subscription.")
+(input-event-composition-action "The system" procedure "(input-event-composition-action event)"
+  "Return start, update, end or cancel for composition, otherwise #f. These phases never insert text; a successful composition produces separate committed text. Recovery cancels drafts even without a cancel event.")
+(input-event-composition-text "The system" procedure "(input-event-composition-text event)"
+  "Return a fresh copied Unicode draft for composition, otherwise #f. Maximum preview is 3000 UTF-8 bytes. End may carry an empty draft for a larger accepted final commit. Drafts are not document text.")
+(input-event-edit-id "The system" procedure "(input-event-edit-id event)"
+  "Return an exact unsigned 64-bit identity for a native editing intention, otherwise #f. Independent identical intentions retain separate identities.")
+(input-event-edit-action "The system" procedure "(input-event-edit-action event)"
+  "Return delete-backward/forward, delete-word-backward/forward, delete-soft-line-backward/forward, delete-hard-line-backward/forward, undo or redo for edit, otherwise #f. Apply in the editor, not also from key events. With installed replacement context, known native deletion instead produces replacement; unsupported intentions recover rather than guess offsets.")
+(set-input-text-caret! "The system" procedure "(set-input-text-caret! x y height)"
+  "Place the native IME capture caret relative to drawable CSS page pixels, excluding toolbar/DPR. Finite signed real x/y and finite positive real height; active text scope required. Proxy placement clips to the current page, with zero pages hidden. Synchronous drawing/error barrier; does not move document or console caret, acquire external focus or persist in images.")
+(set-input-text-context! "The system" procedure "(set-input-text-context! revision text start end)"
+  "Install an editor-owned Unicode window of at most 3000 UTF-8 bytes and scalar selection 0<=start<=end<=string-length. Requires text+replacement scope. Revision is an exact unsigned 64-bit snapshot token: initial 0 is valid; changed contexts strictly increase; exact same revision/text/selection is a no-op. Stale or same-revision changed data refuses before context/native effects. Preserves queued historical events and pending reader. A synchronous drawing/error barrier, returning unspecified. Context/selection/revision are transient, not images.")
+(input-event-replacement-id "The system" procedure "(input-event-replacement-id event)"
+  "Return the exact unsigned 64-bit replacement transaction identity, otherwise #f. Chunks share id, revision, range and source; insert only after final.")
+(input-event-replacement-revision "The system" procedure "(input-event-replacement-revision event)"
+  "Return the exact installed context revision snapshot for replacement, otherwise #f. The editor rejects stale revisions before applying and supplies a new context after application.")
+(input-event-replacement-start "The system" procedure "(input-event-replacement-start event)"
+  "Return the inclusive Unicode scalar start relative to the supplied window, otherwise #f. Not a document-global or native UTF16 offset.")
+(input-event-replacement-end "The system" procedure "(input-event-replacement-end event)"
+  "Return the exclusive Unicode scalar end relative to the supplied window, otherwise #f. Equal start/end is insertion; empty replacement text deletes the range.")
+(input-event-replacement-source "The system" procedure "(input-event-replacement-source event)"
+  "Return typing, composition or paste for replacement, otherwise #f. The same native mutation does not also emit text or deletion edit events.")
+(input-event-replacement-part "The system" procedure "(input-event-replacement-part event)"
+  "Return the zero-based replacement chunk index, otherwise #f. All scalar-safe chunks reserve shared queue space atomically; no partial accepted transaction on overflow.")
+(input-event-replacement-final? "The system" procedure "(input-event-replacement-final? event)"
+  "Return whether this is the final replacement chunk, otherwise #f. Assemble at most 65536 UTF-8 bytes and apply the range once; discard partial work on recovery.")
+(input-event-replacement-text "The system" procedure "(input-event-replacement-text event)"
+  "Return fresh copied Unicode replacement chunk text, otherwise #f. Native selection/exact ranges or unique minimal before/after edits prove the range. Ambiguous repeated-string autocorrect, invalid/out-of-window ranges and unsupported native selection drift produce recovery, not guessed offsets.")
 
 (prompt-segment "The system" procedure "(prompt-segment content foreground [background])"
   "Makes an immutable prompt segment from a copied literal string or the symbol home-source, current-directory or home-relative-directory, and canonical color records. An omitted background inherits the selected console background. Rendering replaces non-printable/non-ASCII characters with ?. No callbacks or terminal command text.")
@@ -84,6 +142,12 @@
   "Resets prompt configuration to the built-in colored-directory > prompt, without changing files, history, current directory, console style or the last interactive result. Returns no value.")
 (prompt-settings "The system" procedure "(prompt-settings)"
   "Returns a fresh (segments marker) inspection list with copied segment strings and marker, or #f for the built-in default or invalid configuration. Mutating this inspection structure cannot change the installed template. Prompt settings survive images; the current mounted-home source cache is transient.")
+(set-console-presentation! "The system" procedure "(set-console-presentation! settings)"
+  "Configure default-console system reports and trusted Lisp prompt input, not ordinary output or other layers. A bounded proper association list accepts unique diagnostics, syntax and restart-status boolean keys and palette, a proper association list of unique error, warning, restart, abort, continue, delimiter, symbol, number, string, character, comment and quote roles with immutable color records. Defaults: diagnostics #t, syntax #t, restart-status #f, empty palette. Validate and copy before installation under the symbol presentation in *env*. Returns no value; does not change _. No callbacks or ANSI.")
+(reset-console-presentation! "The system" procedure "(reset-console-presentation!)"
+  "Remove only the presentation setting from *env*, restoring default diagnostic/syntax colors and disabling extra restart status. Does not change prompt templates, console selections, input/history, files or _. Returns no value.")
+(console-presentation-settings "The system" procedure "(console-presentation-settings)"
+  "Return fresh normalized ((diagnostics . boolean) (syntax . boolean) (restart-status . boolean) (palette . overrides)) data. Absent or malformed direct environment data yields defaults. Palette inspection returns only configured overrides, not background-dependent resolved colors. Valid data/canonical colors survive images; native input snapshots do not.")
 
 ;; The standard color record and the DOS/CGA palette, loaded at boot.
 (color "Colors" procedure "(color red green blue [alpha])"
@@ -1146,6 +1210,26 @@
   "(write-string string [port])"
   "Writes the characters of string to port.")
 ;; Files
+(bytevector "Vectors" procedure "(bytevector byte ...)"
+  "A mutable bytevector of exact octets (0..255), distinct from an ordinary vector. Construct with this procedure, not a #u8 reader literal.")
+(bytevector? "Vectors" procedure "(bytevector? value)" "#t if value is a bytevector.")
+(make-bytevector "Vectors" procedure "(make-bytevector length [fill])" "A mutable bytevector; fill is an octet and defaults to zero.")
+(bytevector-length "Vectors" procedure "(bytevector-length bytes)" "The number of octets in a bytevector.")
+(bytevector-u8-ref "Vectors" procedure "(bytevector-u8-ref bytes index)" "The octet at a zero-based index.")
+(bytevector-u8-set! "Vectors" procedure "(bytevector-u8-set! bytes index byte)" "Replace an octet, validating the exact integer byte (0..255).")
+(binary-port? "Ports" procedure "(binary-port? value)" "#t for a binary file port, even after it closes.")
+(textual-port? "Ports" procedure "(textual-port? value)" "#t for a text port; binary ports cannot be used with character or string I/O.")
+(open-binary-input-file "Files" procedure "(open-binary-input-file path)" "Open a live byte-preserving input port. Close it with close-port. Binary ports require an explicit port argument for byte I/O.")
+(open-binary-output-file "Files" procedure "(open-binary-output-file path)" "Open a live binary output port, creating or truncating the file immediately. Writes are incremental, not buffered until close.")
+(call-with-binary-input-file "Files" procedure "(call-with-binary-input-file path procedure)" "Call with a binary input port and close on return or unwind; pending reads retain their scope.")
+(call-with-binary-output-file "Files" procedure "(call-with-binary-output-file path procedure)" "Call with a binary output port and close on return or unwind. Errors may leave a partial file.")
+(read-u8 "Ports" procedure "(read-u8 port)" "Read one exact octet from a binary input port, or EOF.")
+(peek-u8 "Ports" procedure "(peek-u8 port)" "Read the next octet without consuming it, or EOF. Repeated peeks preserve even a zero byte.")
+(read-bytevector "Ports" procedure "(read-bytevector count port)" "Read up to count octets into a new bytevector. Reads may be short. Return EOF only when no byte remains; count zero returns an empty bytevector.")
+(read-bytevector! "Ports" procedure "(read-bytevector! bytes port [start [end]])" "Read into the exclusive-end bytevector range; return the number of octets read, or EOF. A zero-length range returns zero.")
+(write-u8 "Ports" procedure "(write-u8 byte port)" "Write an exact octet (0..255) to a binary output port.")
+(write-bytevector "Ports" procedure "(write-bytevector bytes port [start [end]])" "Write the exclusive-end byte range to a binary output port, handling partial writes. Defaults to the whole bytevector.")
+(wget "The system" procedure "(wget url [destination])" "Desktop HTTP/HTTPS binary download to a new file; returns its path. Shows an updating console percentage/bar when size is known, bytes and average speed otherwise, and finishes after port closure. Loads net on demand. Default name is the literal URL basename without query/fragment, or index.html. Refuses existing files; a failed transfer may leave a partial file. After requiring net, configure the finite cap with net-limit or disable progress with (parameterize ((net-progress #f)) ...).")
 (call-with-input-file "Files" procedure
   "(call-with-input-file path proc)"
    "Calls proc with an input port on the file, closed afterwards. Console/tty ports read from the existing line editor and close on unwinding.")
@@ -1216,6 +1300,12 @@
 (load "The system" procedure
   "(load path)"
   "Reads and evaluates every form of the file at path, relative to the file being loaded, and answers the full path of that file. A library file brings in every name it exports, unqualified.")
+(run-file "The system" procedure
+  "(run-file path)"
+  "Loads and executes a source or compiled file like load, but marks its active file frame as the entry module. Relative paths and the returned path follow load. It runs again on every call; nested load/require frames are not entry modules, and a nested run-file gets its own entry frame. Cleanup restores the caller's context on return or unwind.")
+(main-module? "The system" procedure
+  "(main-module?)"
+  "Whether the innermost active file frame was entered by run-file. False at the prompt and in ordinary load/require frames. A dynamic execution-context query, not a procedure's definition-site property: use it in a file's top-level entry guard. A call or eval inherits the active frame; after execution finishes the flag is false. Entry state is not saved in images.")
 (procedure-documentation "The system" procedure
   "(procedure-documentation proc)"
   "The documentation of proc, or #f: the call form on its first line, then what it does.")
@@ -1287,7 +1377,10 @@
   "Compiles the source file at path to a WebAssembly module, written to output or to path with its type made wasm, and answers that file's full path. load runs the module. Needs the compiler in the session.")
 (compile-file-pathname "Compiled code" procedure
   "(compile-file-pathname path [:output-file output])"
-  "The path compile-file would write for path, without compiling it.")
+  "The path compile-file would write for path, without compiling it. Expands exact leading ~ or ~/ to virtual /home in input or output; other relative paths stay relative.")
+(compiler-analyze "Compiled code" procedure
+  "(compiler-analyze request)"
+  "Compiled evaluator only. Analyze a hash-table source snapshot without running ordinary program forms. The request has string keys entry, mode (source or module), and documents (a vector of uri/source/imports objects). Returns versioned diagnostics, definitions, lexical references/scopes, macro expansions and dependencies with Unicode-scalar ranges. Source mode admits procedure/record declarations and literal data as macro helpers; module mode does not. Macros can execute: callers must isolate untrusted analysis and bound its time and memory. Normal load and compile-file behavior is unchanged. See manual chapter 4.")
 
 ;; Images
 (save "Images" procedure

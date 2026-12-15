@@ -10,7 +10,8 @@ positioned text, raw CP437 cells or foreground/background colors.
 
 ## Boundary
 
-- Graphics uses syscall **31**, ABI **23**, not a file device or a reused slot.
+- Graphics uses syscall **31**, introduced in ABI **23** and unchanged in the
+  current ABI **25**, not a file device or a reused slot.
 - Keep graphics messages separate from terminal-handle controls, but use the
   same ordered worker/page delivery discipline: bounded asynchronous mutation
   batches, synchronous queries and explicit error barriers.
@@ -230,7 +231,7 @@ recording compiled-only save/restore. Compiled image checks are not claims of a
 reference save/restore implementation.
 
 The implemented packet format and public contracts are in
-[display.md](display.md#lisp-layers-first-f2-milestone). Other
+[display.md](display.md#lisp-layers-implemented-f2-core). Other
 graphics families remain later milestones and must add their own implementation,
 resource-limit/lifecycle/dependency and evaluator parity paces. These headless
 checks do not establish native-browser raster or later F8 demo acceptance.

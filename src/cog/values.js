@@ -310,6 +310,11 @@ export class InputPort {
     /** @type {string[]} one entry per code point */
     this.chars = Array.from(text);
     this.pos = 0;
+    this.binary = false;
+    /** @type {number | null} */
+    this.bytePeek = null;
+    /** @type {((value: Value, start: number, end: number) => void) | null} explicit transient provenance sink */
+    this.sourceCapture = null;
   }
 }
 
@@ -330,6 +335,7 @@ export class TerminalPort extends InputPort {
 export class OutputPort {
   /** @param {((text: string) => void) | null} sink where text goes, or `null` to keep it */
   constructor(sink = null) {
+    this.binary = false;
     this.sink = sink;
     /** @type {string[]} */
     this.chunks = [];

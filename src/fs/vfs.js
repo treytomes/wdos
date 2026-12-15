@@ -12,7 +12,7 @@
  * without colliding.
  */
 
-import { normalize } from './path.js';
+import { expandHome, normalize } from './path.js';
 import { OPEN, STATUS } from './status.js';
 import { ConsoleProvider, DEVICES } from './providers/console.js';
 
@@ -239,7 +239,7 @@ export class Vfs {
    * @returns {Resolution | null} the chosen mount, or null when nothing matches
    */
   resolve(path, cwd = '/') {
-    const absolute = normalize(path, cwd);
+    const absolute = normalize(expandHome(path), cwd);
     /** @type {Mount | null} */
     let best = null;
     for (const entry of this._mounts) {

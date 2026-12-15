@@ -34,7 +34,7 @@ export { readAll } from './reader.js';
  * is written with them, and `core`'s replace them once it is loaded, as
  * cog-lisp's seed compiler's forms are replaced.
  */
-export const BUILT_IN_LIBRARIES = Object.freeze(['core', 'format', 'json', 'color', 'console-event', 'input-event', 'display', 'prompt']);
+export const BUILT_IN_LIBRARIES = Object.freeze(['core', 'format', 'json', 'color', 'binary', 'console-event', 'input-event', 'display', 'prompt']);
 
 /**
  * The built-ins' documentation, in `lib/`: cog-lisp's, vendored by
@@ -149,5 +149,5 @@ export function evaluate(interp, source) {
  * @returns {Outcome} how it ended
  */
 export function runFile(interp, path) {
-  return topLevel(() => interp.loadFile(path));
+  return topLevel(() => interp.loadFile(path, true, true));
 }

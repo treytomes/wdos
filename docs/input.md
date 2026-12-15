@@ -1,10 +1,10 @@
 # Unified input — Track G1 design contract
 
-**Accepted G1 design; G2 keyboard integrated; G4 text amendment, 2026-12-14.**
+**Accepted G1 design; G2/G3 integrated; G4 text amendment, 2026-12-15.**
 The general `key`, `resize` and `recovery` interface, scopes, held-key queries
 and exact shortcut matcher are implemented in both evaluators under ABI 24.
 See the [user reference](manual/12-console-input-and-layers.md#general-keyboard-events).
-Pointer/wheel input and position conversion remain G3 designs. G4 adds committed
+Pointer/wheel input and position conversion are implemented under ABI26. G4 adds committed
 text, explicitly selected composition previews/edit intentions/replacements and native
 candidate-caret placement under ABI 25. The amendment below supersedes original
 G1's “no preedit” restriction. Bounded revision-tagged surrounding context and
@@ -19,12 +19,12 @@ a device registry, or an input system attached to individual display layers.
 ### Accepted G4 amendment and implementation boundary
 
 G4 supports version-one tags **6 text / 7 composition / 8 edit / 9 replacement**, bits
-**32 / 64 / 128 / 256**. Host capability mask is **499**; default general mask remains
-**19**. Composition/edit/replacement selection requires explicit text selection. Pointer
-and wheel bits are still refused. Native text-only compositions commit normally
+**32 / 64 / 128 / 256**. With G3, host capability mask is **511**; default general mask is
+**31** (all supported non-text kinds). Explicit `(key resize)` retains mask19.
+Composition/edit/replacement selection requires explicit text selection. Native text-only compositions commit normally
 without preview delivery. Existing requests 27–30 remain unchanged; terminal
 request **32** sets candidate geometry, **33** installs surrounding context,
-leaving proposed G3 request 31 free.
+G3 terminal request **31** converts drawable CSS positions to current console cells.
 No syscall or WasmGC type layout changes occur.
 
 Canonical text payloads retain original G1's layout and five accessors.
@@ -79,6 +79,27 @@ claim of every platform's mobile behavior. Native selection replacement and
 uniquely proven autocorrect use the approved context contract below.
 Native candidate UX and IME behavior still require actual Chromium/WebKit/Tauri
 validation; synthetic events only prove owner state and transport behavior.
+
+### G3 implemented boundary
+
+The single owner binds mouse/wheel listeners only to the drawable canvas,
+with one mouse id1/type1, exact version-one pointer/wheel payloads below, native
+capture and adjacent-tail compatible move sampling. Mouse button/modifier
+snapshots and wheel units are canonical immutable values. Recovery's existing
+button/position fields carry actual boundary state, not reserved zeros.
+Terminal31 is the documented 24-byte conversion query; G4 terminal32/33 and
+graphics syscall31 are unchanged. No new syscall or Wasm type index is added.
+General raw state tracking captures accepted canvas downs even when pointer
+delivery is excluded, ensuring outside releases clear held state; excluded
+events do not queue or suppress native defaults. Legacy/line never captures.
+
+Default subscription changes deliberately from19 to31; code requiring only
+keyboard/resize should specify those kinds. Text remains opt-in. No new public
+held-button helper or worker mouse mirror is needed: event/recovery snapshots
+carry bounded state through the existing single-reader transport. Captured
+outside motion/up is not clamped; touch/pen are explicitly deferred.
+`tools/browser/g3-native-pointer.html` is a native fixture served from the
+repository root, not a Lisp example or proof of native engine coverage.
 
 ### Accepted surrounding-context/replacement extension
 
@@ -141,8 +162,13 @@ queue, autonomous callbacks, extra consumer or clipboard polling is introduced.
 canonical scalar fields and copied text, wrong-kind #f and ordinary non-event
 conditions. Same-runtime images preserve canonical payload sharing and historical
 revision/ranges, never context/native selection/counters. The native fixture is
-`docs/examples/g4-native-text.html`: Unicode DOM rendering, production owner/codec,
+`tools/browser/g4-native-text.html`: Unicode DOM rendering, production owner/codec,
 small controlled buffer, not CP437 or a full editor/VM.
+Serve the repository root, not `dist/`; see
+[browser fixture instructions](../tools/browser/README.md). Basic Chromium
+typing, newline/deletion, scalar selection `[1,4)` in `hello` replaced by `X`
+(`hXo`), Ctrl+S and Escape cleanup have been validated natively. OS IME,
+clipboard integration and WebKit/Tauri still require native validation.
 
 Today both evaluators implement `console-input-mode`,
 `with-console-input-mode`, `console-read-event`, `console-key-down?`, and the
@@ -183,11 +209,11 @@ The observable recovery contract below belongs to general subscriptions.
 
 | Implemented procedure | Contract |
 | --- | --- |
-| `(with-input-events thunk)` | Acquire general raw input for the dynamic extent of a zero-argument procedure; default admitted kinds today are `key`, `resize`, and mandatory `recovery`. It never implicitly selects later `text`. |
-| `(with-input-events kinds thunk)` | Same, with unique symbols from `key`, `resize`, `recovery`, `text`, `composition`, `edit`, `replacement`; `recovery` is implicit. Composition/edit/replacement require text. Pointer/wheel are refused. |
+| `(with-input-events thunk)` | Acquire general raw input for the dynamic extent of a zero-argument procedure; defaults are `key`, `pointer`, `wheel`, `resize`, and mandatory `recovery`. It never implicitly selects `text`. |
+| `(with-input-events kinds thunk)` | Same, with unique symbols from `key`, `pointer`, `wheel`, `resize`, `recovery`, `text`, `composition`, `edit`, `replacement`; `recovery` is implicit. Composition/edit/replacement require text. |
 | `(input-read-event [timeout-ms])` | In a general scope, consume the next event, or return `#f` on timeout. No argument waits indefinitely; 0 polls; an exact integer from 1 through 2147483647 bounds the wait in milliseconds. Explicit negative values, fractions and additional arguments are errors. |
 | `(input-event? value)` | True only for a canonical general event wrapper; false for other values, including a bare legacy console record. |
-| `(input-event-kind event)` | A kind symbol: `key`, `resize`, `recovery`, `text`, `composition`, `edit`, `replacement`; pointer/wheel remain proposals. |
+| `(input-event-kind event)` | A kind symbol: `key`, `pointer`, `wheel`, `resize`, `recovery`, `text`, `composition`, `edit`, `replacement`. |
 | `(input-event-epoch event)` | Exact nonnegative loss/ownership epoch recorded when this event was admitted. |
 | `(input-event-sequence event)` | Exact nonnegative owner-local admission ordinal; not a timestamp. |
 | `(input-event-console-event event)` | The contained canonical console record for `key`/`resize`, otherwise `#f`; no extra event read or new record copy. |
@@ -202,8 +228,7 @@ VM clock; ignored native events do not restart its deadline.
 
 ### Device-specific accessors
 
-Key/resize/recovery/text/composition/edit accessors are implemented;
-pointer/wheel accessors remain proposed. A non-event argument raises a normal
+All listed device accessors are implemented. A non-event argument raises a normal
 Lisp argument condition naming the accessor. A valid event of the wrong kind
 returns `#f`, including accessors whose correct-kind result is a list.
 Predicates return booleans. Lists and strings returned from accessors are fresh
@@ -223,8 +248,8 @@ or setters; ordinary record identity equality applies.
 | `replacement` (G4 extension) | `input-event-replacement-id/revision/start/end/source/part/final?/text`: immutable snapshot/range/chunks with copied text. |
 
 Recovery reasons are `overflow`, `blur`, `focus-return`, `scope-return` and
-G4's `payload-limit`. Recovery buttons are empty and position is `#f`.
-Pointer/wheel rows describe later milestones, not installed accessors.
+G4's `payload-limit`. Recovery buttons are boundary-held state; position is
+the last-known mouse position or `#f` if unknown.
 
 `input-event-modifiers` is `#f` on resize/recovery/text, not a misleading empty
 keyboard snapshot. A key event can legitimately have no character. Key identity
@@ -392,7 +417,7 @@ may have negative/outside coordinates and is not clamped. Zero-sized pages
 admit no new pointer/wheel interaction; shrinking to zero cancels capture.
 A partial console cell can be a valid CSS location without being a valid cell.
 
-G3 proposes `(input-position->console-cell x y)` as a separate drawing/error
+G3 implements `(input-position->console-cell x y)` as a separate drawing/error
 barrier query: return `(floor(x/cell-width) floor(y/cell-height))` only if the
 point is finite, on the current drawable page, and inside a complete current
 console cell; otherwise `#f`. Use actual current cell geometry, not hard-coded
@@ -471,11 +496,11 @@ G2 allocates terminal request IDs **27** (`inputCapabilities`), **28**
 (`readInputEvent`), under syscall `control` (27). Its original capability mask is 19
 (key, resize, recovery), protocol version 1 and maximum envelope 3072 bytes.
 Legacy terminal requests 23–26 and their packets are unchanged. No new syscall
-or WasmGC type index is allocated. G3 position conversion remains unallocated.
+or WasmGC type index is allocated. G3 allocates terminal31 for position conversion.
 
 Retain syscall `control` (27) on an existing console/tty I/O descriptor.
 The four G2 private operations above are allocated in `src/fs/control.js`.
-The proposed G3 `positionToConsoleCell` request remains unallocated.
+G3 `positionToConsoleCell` is terminal request31.
 These are terminal-control request ids, not syscall slots.
 Syscalls frame 28, time 29, page-size 30 and graphics 31 remain untouched.
 No `/dev/input` competitor, writable event command stream or new syscall is
@@ -503,8 +528,7 @@ complete actual envelope length, never greater than capacity. A too-small
 buffer fails without removing an event; the normal Lisp wrapper always supplies
 3072. G2 includes variable-length query validation in the reference path.
 
-Version-1 envelope header, little endian (key/resize/recovery and G4's
-text/composition/edit are implemented; pointer/wheel remain proposals):
+Version-1 envelope header, little endian (all listed kinds are implemented):
 
 | Offset | Field |
 | ---: | --- |
@@ -534,6 +558,8 @@ no trailing bytes.
 Pointer type 1 is mouse. Pointer action tags are move 1, down 2, up 3,
 cancel 4; changed button tags are none 0, primary 1, middle 2, secondary 3,
 back 4, forward 5. Held button bits follow those five nonzero tags.
+Down requires its changed-button bit set; up requires it clear. Move/cancel
+use changed-button0; cancel has held mask0. Mouse id/type must both be1.
 Modifier bits retain shift 1, ctrl 2, alt 4, meta 8.
 Wheel unit tags are pixel 1, line 2, page 3. Recovery reasons are overflow 1,
 blur 2, focus-return 3, scope-return 4, payload-limit 5.
@@ -573,12 +599,12 @@ must preserve the same ownership cancellation generation so late answers cannot
 escape their scope. G2 implements these obligations for key/resize/recovery;
 later-device implementations must preserve them.
 
-## 7. Current keyboard and proposed mixed-device examples
+## 7. Current keyboard and mixed-device examples
 
 Mixed stream with an explicit legacy projection:
 
 ```scheme
-;; PROPOSED G3 skeleton — pointer/wheel accessors are not installed today.
+;; Mixed-device skeleton. Prefer the bounded runnable examples in manual12.
 (with-input-events
   (lambda ()
     (let loop ()
@@ -657,5 +683,6 @@ priority recovery, native wheel units and additive terminal controls. G2
 implements general-only recovery and strict cross-subscription read errors.
 Native Chromium keyboard/focus checks supplement headless parity checks;
 OS-reserved shortcuts, other browser engines and Tauri still need native
-coverage. G3 is unimplemented; G4 has headless parity and surrounding-context/
+coverage. G3 has headless owner and both-VM/worker checks, not native browser
+acceptance established by synthetic tests. G4 has headless parity and surrounding-context/
 replacement support, not a claim of native IME UX validation in every engine.

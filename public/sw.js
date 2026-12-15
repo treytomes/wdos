@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '618d599f23fb';
+const VERSION = '1e4a38cc3529';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -53,10 +53,14 @@ const PRECACHE = [
   './assets/wasm/wdos-compiler.wasm',
   './lib/cl.lisp',
   './lib/color.lisp',
+  './lib/binary.lisp',
   './lib/console-event.lisp',
   './lib/input-event.lisp',
   './lib/display.lisp',
   './docs/examples/console-backdrop-init.lisp',
+  './docs/examples/pointer-inspector.lisp',
+  './docs/examples/pointer-console-draw.lisp',
+  './docs/examples/pointer-wheel-units.lisp',
   './src/os/graphics.js',
   './lib/compiler/syntax-rules.lisp',
   './lib/core.lisp',
@@ -116,7 +120,19 @@ const PRECACHE = [
   './src/fs/control.js',
   './src/fs/console-batch.js',
   './src/input/console.js',
+  './src/input/editor-tokens.js',
+  './src/input/presentation.js',
   './src/input/events.js',
+  './src/input/text.js',
+  './src/input/pointer.js',
+  './src/input/context.js',
+  './docs/examples/console-drawing.lisp',
+  './docs/examples/finite-frames.lisp',
+  './docs/examples/program-text.lisp',
+  './docs/examples/keyboard-inspectors.lisp',
+  './docs/examples/unicode-buffer.lisp',
+  './docs/examples/prompt-settings.lisp',
+  './docs/examples/binary-octets.lisp',
   './src/fs/providers/console.js',
   './src/fs/providers/db.js',
   './src/fs/providers/host.js',
@@ -160,6 +176,7 @@ const PRECACHE = [
   './docs/manual/10-hash-tables.html',
   './docs/manual/11-regular-expressions.html',
   './docs/manual/12-console-input-and-layers.html',
+  './docs/manual/13-network-resources.html',
 ];
 
 self.addEventListener('install', (event) => {

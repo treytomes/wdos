@@ -14,6 +14,8 @@ import { color as palette, isColor, toCss } from './color.js';
 import { Display, displayMode } from './display.js';
 import { DEFAULT_USER_CONFIG, isTabWidth } from '../config.js';
 import { ConsoleInput } from '../input/console.js';
+import { completeSymbol, symbolSnapshot, tokenCursor } from '../input/editor-tokens.js';
+import { presentationSnapshot, presentationColor, updateSyntaxTokens } from '../input/presentation.js';
 
 /** Cell size in CSS pixels: one CP437 glyph, and the layout unit of the grid. */
 const CELL_WIDTH = 8;
@@ -149,6 +151,10 @@ function glyphCode(char) {
  * @property {number} history which accepted line is recalled, or -1 for the one
  *   being typed; 0 is the newest
  * @property {string} draft the line being typed, kept while history is recalled
+ * @property {readonly string[]} symbols trusted prompt-only completion snapshot
+ * @property {import('../input/presentation.js').Presentation | null} presentation trusted Lisp input metadata
+ * @property {string | null} syntaxText last scanned editable text
+ * @property {import('../input/editor-tokens.js').Token[]} syntaxTokens cached scalar spans
  */
 
 /**
@@ -159,6 +165,8 @@ function glyphCode(char) {
  * @property {string} [value=''] initial contents of the line
  * @property {string|null} [mask=null] CP437 character drawn instead of typed text
  * @property {Window} [window] window to listen on; defaults to the display's own
+ * @property {readonly string[]} [symbols] private trusted REPL snapshot; absent for application reads
+ * @property {unknown} [presentation] private trusted Lisp snapshot; absent for application reads
  */
 
 /**
@@ -566,7 +574,7 @@ export class TextDisplay extends Display {
    *   column on the top row and the bottom-right cell
    * @throws {TypeError} when the mask is neither one CP437 character nor null
    */
-  input({ prompt = '', value = '', mask = null, window: win } = {}) {
+  input({ prompt = '', value = '', mask = null, window: win, symbols = [], presentation } = {}) {
     if (this._input) throw new Error('text input is already in progress');
     if (this.consoleInput.mode !== 'line') throw new Error('line input needs line mode');
 
@@ -607,6 +615,10 @@ export class TextDisplay extends Display {
       resolve: null,
       history: -1,
       draft: '',
+      symbols: symbolSnapshot(symbols),
+      presentation: mask === null ? presentationSnapshot(presentation) : null,
+      syntaxText: null,
+      syntaxTokens: [],
     };
     state.text = this._fitInput(state, initial);
     state.cursor = state.text.length;
@@ -686,6 +698,7 @@ export class TextDisplay extends Display {
     this._pageSize = { width: page.width, height: page.height };
     const cellWidth = this._atlas?.cellWidth ?? CELL_WIDTH;
     const cellHeight = this._atlas?.cellHeight ?? CELL_HEIGHT;
+    this.consoleInput.cell = {width:cellWidth,height:cellHeight};
     const cols = Math.max(1, Math.floor(page.width / cellWidth));
     const rows = Math.max(1, Math.floor(page.height / cellHeight));
 
@@ -1110,7 +1123,7 @@ export class TextDisplay extends Display {
    * @returns {void}
    */
   _drawInput(state) {
-    const { cells: chars } = this._inputLayout(state);
+    const { cells: chars, offsets } = this._inputLayout(state);
     // The cell after the last character, where the cursor rests, must be on
     // screen too, unless the line fills the screen.
     this._scrollForInput(state, Math.min(chars.length, state.capacity - 1));
@@ -1124,13 +1137,30 @@ export class TextDisplay extends Display {
     }
 
     const total = Math.max(state.drawn, chars.length);
+    const settings = state.presentation;
+    if (settings?.syntax && settings.prefix !== null) {
+      const text = state.text.join('');
+      if (text !== state.syntaxText) {
+        state.syntaxTokens = updateSyntaxTokens(state.text, settings.prefix, state.syntaxText, state.syntaxTokens);
+        state.syntaxText = text;
+      }
+    }
+    // Map scalar spans through the existing tab/wrap layout. Never select a
+    // stream color or alter the raw glyphs (including literal tab padding).
+    let tokenIndex = 0;
+    const spans = settings?.syntax && settings.prefix !== null ? state.syntaxTokens : [];
     for (let index = 0; index < total; index += 1) {
       const cell = this._inputCell(state, index);
       if (!cell) break;
       const at = cell.row * this._backingCols + cell.column;
       const char = chars[index];
       this._cells[at] = char === undefined ? SPACE : glyphCode(char);
-      this._fg[at] = foreground;
+      while (tokenIndex < spans.length &&
+          (offsets[state.prompt.length + /** @type {import('../input/editor-tokens.js').Token} */ (spans[tokenIndex]).end] ?? 0) <= index) tokenIndex++;
+      const token = spans[tokenIndex];
+      const styled = token && index < chars.length &&
+        index >= (offsets[state.prompt.length + token.start] ?? Infinity);
+      this._fg[at] = styled && settings ? presentationColor(settings, token.kind, background) ?? foreground : foreground;
       this._bg[at] = background;
     }
     state.drawn = chars.length;
@@ -1231,6 +1261,22 @@ export class TextDisplay extends Display {
    */
   _inputKey(state, event) {
     if (this._input !== state || event.isComposing) return;
+    if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        state.cursor = tokenCursor(state.text, state.cursor, event.key === 'ArrowLeft' ? -1 : 1);
+      } else if (event.key === ' ' && state.symbols.length !== 0 && state.mask === null) {
+        const result = completeSymbol(state.text, state.cursor, state.symbols);
+        // Completion is atomic: it must not truncate the rest of the input.
+        if (result && result.text.every(char => char === TAB || isInputChar(char)) &&
+            this._fitInput(state, result.text).length === result.text.length) {
+          state.text = result.text;
+          state.cursor = result.cursor;
+        }
+      } else return;
+      event.preventDefault?.();
+      this._drawInput(state);
+      return;
+    }
     if (event.ctrlKey || event.metaKey) return;
 
     const { key } = event;

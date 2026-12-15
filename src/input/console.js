@@ -1,5 +1,7 @@
-/** One keyboard owner for line input, raw events and mirrored held keys. */
-import { INPUT_MASK, INPUT_ORDINARY_LIMIT, INPUT_U64_MAX, encodeInputEvent } from './events.js';
+/** One device owner for line input, ordered raw events and mirrored held keys. */
+import { INPUT_MASK, INPUT_MAX_BYTES, INPUT_TEXT_LIMIT, INPUT_ORDINARY_LIMIT, INPUT_U64_MAX, encodeInputEvent, scalarText } from './events.js';
+import { TextCapture } from './text.js';
+import { PointerInput } from './pointer.js';
 export const CONSOLE_KEY_WORDS = 10;
 export const CONSOLE_EVENT_BYTES = 32;
 export const CONSOLE_EVENT_LIMIT = 256;
@@ -78,6 +80,11 @@ export class ConsoleInput {
     this.mask = 0;
     this.epoch = 0n;
     this.sequence = 0n;
+    this.textSequence = 0n;
+    this.text = new TextCapture(this);
+    this.pointer = new PointerInput(this);
+    /** @type {{width:number,height:number}|null} actual measured glyph geometry */
+    this.cell = null;
     this.width = 0;
     this.height = 0;
     this.cols = 0;
@@ -123,6 +130,8 @@ export class ConsoleInput {
       this.target.removeEventListener('focusin', this.focusIn);
       this.target.removeEventListener('focusout', this.focusOut);
     }
+    this.text.close();
+    this.pointer.clear(false);
     this.target = target;
     this.focusCheck = null;
     this.blur();
@@ -137,10 +146,13 @@ export class ConsoleInput {
   }
   /** @param {EventTarget | null} target native focus target @returns {boolean} browser UI */
   excluded(target) {
+    if (target !== null && target === this.text.proxy) return false;
     return Boolean(/** @type {Element | null} */ (target)?.closest?.(
       'input, textarea, select, button, a, [contenteditable], [role="dialog"], dialog, #toolbar, .toolbar'));
   }
   loseFocus() {
+    this.text.cancel();
+    this.pointer.clear(false);
     this.appFocused = false;
     this.pressed.clear();
     this.held.clear();
@@ -158,11 +170,12 @@ export class ConsoleInput {
     else {
       this.appFocused = true;
       if (this.selection === 2) this.recover(3);
+      this.text.focus();
     }
   }
   /** @param {KeyboardEvent} event browser event @param {boolean} release keyup */
   key(event, release) {
-    if (event.defaultPrevented || event.isComposing) return;
+    if (event.defaultPrevented || (event.isComposing && !this.text.active())) return;
     // Window listeners are shared with the editor, never with browser UI.
     // Keyboard ingress is also a settled focus observation, covering a missing
     // focusin or a key arriving before the deferred focusout check.
@@ -179,12 +192,28 @@ export class ConsoleInput {
     this.held.clear();
     for (const value of this.pressed.values()) this.held.add(value);
     this.changed();
+    // Text capture may omit composing key edges, but the genuine physical
+    // modifier mirror must still reflect presses/releases during IME ownership.
+    if(event.isComposing) return;
     if (this.mode === 'line') { if (!release) this.line?.(event); return; }
     if (release && !wasDown) return;
     const chars = Array.from(event.key);
-    const char = chars.length === 1 ? event.key.codePointAt(0) ?? null : null;
+    const char = this.selection === 2 && (this.mask & 32) !== 0 ? null :
+      chars.length === 1 ? event.key.codePointAt(0) ?? null : null;
     if (char !== null && char >= 0xd800 && char <= 0xdfff) return;
-    if (this.selection === 1 || (this.mask & 1) !== 0) event.preventDefault?.();
+    if (!release) this.text.key();
+    // Printable/editing native defaults must reach the internal proxy to produce
+    // beforeinput. Shortcuts remain key events; legacy suppression is unchanged.
+    const nativeText = this.text.active() && event.target === this.text.proxy &&
+      ((!event.ctrlKey && !event.metaKey) || (event.altKey && event.ctrlKey));
+    const nativeEdit = this.text.active() && event.target === this.text.proxy &&
+      ((this.mask & 128) !== 0 || this.text.context !== null);
+    const textKey = (nativeText && (chars.length === 1 || ['Enter','Dead','Process','Unidentified'].includes(event.key))) ||
+      (nativeEdit && (event.key === 'Backspace' || event.key === 'Delete'));
+    const history = this.text.active() && (this.mask & 128) !== 0 &&
+      event.target === this.text.proxy && (event.ctrlKey || event.metaKey) && ['z','y'].includes(event.key.toLowerCase());
+    if(this.text.context !== null && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(event.key)) event.preventDefault?.();
+    if ((this.selection === 1 || (this.mask & 1) !== 0) && !textKey && !history) event.preventDefault?.();
     this.push({ kind: 'key', key, action: release ? 2 : event.repeat ? 3 : 1, char,
       modifiers: (event.shiftKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.altKey ? 4 : 0) | (event.metaKey ? 8 : 0),
       cols: 0, rows: 0 });
@@ -199,10 +228,13 @@ export class ConsoleInput {
     if (!Number.isInteger(selection) || selection < 0 || selection > 2 ||
         !Number.isInteger(mask) || mask < 0 || mask > INPUT_MASK || (mask & ~INPUT_MASK) !== 0 ||
         (selection === 0 && mask !== 0) || (selection === 1 && mask !== 3) ||
-        (selection === 2 && (mask & 16) === 0)) throw new TypeError('invalid input subscription');
+        (selection === 2 && ((mask & 16) === 0 || ((mask & 448) !== 0 && (mask & 32) === 0)))) throw new TypeError('invalid input subscription');
     if (selection === this.selection && mask === this.mask) return;
     if (selection !== 0 && (this.target === null || this.line !== null)) throw new Error('raw input is unavailable or a line is active');
     this.cancel();
+    this.pointer.clear(false);
+    this.text.close();
+    this.text.context = null;
     if (this.selection === 2) this.carriedDropped += (this.recovery?.dropped ?? 0n) + BigInt(this.general.length);
     if (this.carriedDropped > INPUT_U64_MAX) { this.reset(); throw new Error('input dropped count exhausted'); }
     this.events = [];
@@ -214,6 +246,7 @@ export class ConsoleInput {
       if (this.seenGeneral) this.recover(4);
       this.seenGeneral = true;
     }
+    if (this.text.active()) this.text.open();
   }
   advanceEpoch() {
     if (this.epoch === INPUT_U64_MAX) { this.reset(); throw new Error('input epoch exhausted'); }
@@ -223,16 +256,90 @@ export class ConsoleInput {
     if (this.sequence === INPUT_U64_MAX) { this.reset(); throw new Error('input sequence exhausted'); }
     return ++this.sequence;
   }
+  textOrdinal() {
+    if (this.textSequence === INPUT_U64_MAX) { this.reset(); throw new Error('input text identity exhausted'); }
+    return ++this.textSequence;
+  }
+  /** Reserve an entire native transaction before waking a reader.
+   * @param {Array<Omit<import('./events.js').InputEvent, 'epoch'|'sequence'|'width'|'height'|'cols'|'rows'>>} events transaction */
+  admitText(events) {
+    if (!this.text.active() || events.length === 0) return;
+    if (this.general.length + events.length > INPUT_ORDINARY_LIMIT) {
+      this.text.cancel(); this.recover(1, BigInt(events.length)); return;
+    }
+    if (BigInt(events.length) > INPUT_U64_MAX - this.sequence) { this.reset(); throw new Error('input sequence exhausted'); }
+    for (const event of events) this.general.push(Object.freeze({...event, epoch:this.epoch, sequence:this.ordinal(),
+      width:this.width, height:this.height, cols:this.cols, rows:this.rows}));
+    this.deliverGeneral();
+  }
+  /** @param {string} text scalar Unicode @param {number} source native origin */
+  commitText(text, source) {
+    if (!this.text.active() || !this.appFocused) return;
+    if (typeof text !== 'string' || text.length > INPUT_TEXT_LIMIT || !scalarText(text) ||
+        ![1,2,3].includes(source)) { this.text.refuse(); return; }
+    const data = new TextEncoder().encode(text);
+    if (data.length > INPUT_TEXT_LIMIT) { this.text.refuse(); return; }
+    if (data.length === 0) return;
+    const id = this.textOrdinal(), decoder = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true});
+    /** @type {Array<Omit<import('./events.js').InputEvent, 'epoch'|'sequence'|'width'|'height'|'cols'|'rows'>>} */
+    const events = [];
+    for (let at = 0; at < data.length;) {
+      let end = Math.min(data.length, at + INPUT_MAX_BYTES - 56);
+      while (end < data.length && ((data[end] ?? 0) & 0xc0) === 0x80) end--;
+      events.push({kind:'text', id, source, part:events.length, final:end === data.length,
+        text:decoder.decode(data.subarray(at,end))});
+      at = end;
+    }
+    this.admitText(events);
+  }
+  /** Revision-tagged window-relative replacement, never a second text/edit event.
+   * @param {import('./context.js').TextContext} context owned snapshot
+   * @param {number} start scalar index @param {number} end scalar index
+   * @param {string} text committed Unicode @param {number} source native source */
+  replaceText(context,start,end,text,source) {
+    if(!this.text.active() || !this.appFocused || (this.mask & 256)===0) return;
+    if(!Number.isInteger(start) || !Number.isInteger(end) || start<0 || end<start ||
+        end>Array.from(context.text).length || ![1,2,3].includes(source) ||
+        text.length>INPUT_TEXT_LIMIT || !scalarText(text)) {this.text.refuse();return;}
+    const data=new TextEncoder().encode(text);
+    if(data.length>INPUT_TEXT_LIMIT) {this.text.refuse();return;}
+    const id=this.textOrdinal(), decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+    /** @type {Array<Omit<import('./events.js').InputEvent,'epoch'|'sequence'|'width'|'height'|'cols'|'rows'>>} */
+    const events=[];
+    let at=0;
+    do {
+      let endByte=Math.min(data.length,at+INPUT_MAX_BYTES-72);
+      while(endByte<data.length && ((data[endByte] ?? 0)&0xc0)===0x80) endByte--;
+      events.push({kind:'replacement',id,revision:context.revision,start,end,source,part:events.length,
+        final:endByte===data.length,text:decoder.decode(data.subarray(at,endByte))});
+      at=endByte;
+    } while(at<data.length);
+    this.admitText(events);
+  }
+  /** @param {bigint} id native composition @param {number} action phase @param {string} text bounded draft */
+  preview(id, action, text) {
+    if ((this.mask & 64) !== 0) this.admitText([{kind:'composition', id, action, text}]);
+  }
+  /** @param {bigint} id native operation @param {number} action native intention */
+  edit(id, action) {
+    if ((this.mask & 128) !== 0) this.admitText([{kind:'edit', id, action}]);
+  }
   /** @param {number} reason supported recovery reason @param {bigint} [extra] triggering loss */
   recover(reason, extra = 0n) {
+    // Replace the native target as well as clearing drafts. Late browser input
+    // from a cancelled transaction must not become a fresh insertText commit.
+    this.text.close();
     const dropped = this.carriedDropped + (this.recovery?.dropped ?? 0n) + BigInt(this.general.length) + extra;
     if (dropped > INPUT_U64_MAX) { this.reset(); throw new Error('input dropped count exhausted'); }
     this.general = [];
     this.carriedDropped = 0n;
     this.advanceEpoch();
     this.recovery = Object.freeze({kind:'recovery', epoch:this.epoch, sequence:this.ordinal(), reason, dropped,
-      keys:Object.freeze([...this.held]), width:this.width, height:this.height, cols:this.cols, rows:this.rows});
+      keys:Object.freeze([...this.held]), buttons:this.pointer.buttons,
+      position:this.pointer.position === null ? null : Object.freeze({...this.pointer.position}),
+      width:this.width, height:this.height, cols:this.cols, rows:this.rows});
     this.deliverGeneral();
+    if (this.text.active() && this.appFocused) this.text.open();
   }
   deliverGeneral() {
     if (this.pending?.kind !== 'general' || this.selection !== 2) return;
@@ -243,6 +350,28 @@ export class ConsoleInput {
     if (encodeInputEvent(event).length > pending.capacity) { pending.reject(new RangeError('input reply capacity')); return; }
     if (this.recovery !== null) this.recovery = null; else this.general.shift();
     pending.resolve(event);
+  }
+  /** @param {Omit<import('./events.js').InputEvent,'epoch'|'sequence'|'width'|'height'|'cols'|'rows'>} data owned device sample */
+  admitDevice(data) {
+    if (this.selection !== 2 || (this.mask & (data.kind==='pointer'?4:8))===0) return;
+    const tail = this.general[this.general.length-1];
+    const merge = data.kind==='pointer' && data.action===1 && tail?.kind==='pointer' &&
+      tail.action===1 && tail.epoch===this.epoch && tail.id===data.id && tail.pointerType===data.pointerType &&
+      tail.buttons===data.buttons && tail.modifiers===data.modifiers;
+    if (!merge && this.general.length===INPUT_ORDINARY_LIMIT) {this.recover(1,1n);return;}
+    const event=Object.freeze({...data,epoch:this.epoch,sequence:this.ordinal(),
+      width:this.width,height:this.height,cols:this.cols,rows:this.rows});
+    if (merge) this.general[this.general.length-1]=event; else this.general.push(event);
+    this.deliverGeneral();
+  }
+  /** @param {number} x CSS coordinate @param {number} y CSS coordinate @returns {number[]|null} complete current cell */
+  positionToCell(x,y) {
+    if (![x,y].every(Number.isFinite)) throw new TypeError('finite coordinates required');
+    if (this.cell===null) throw new Error('console cell geometry unavailable');
+    const {width,height}=this.cell, column=Math.floor(x/width), row=Math.floor(y/height);
+    return x>=0 && y>=0 && x<this.width && y<this.height &&
+      (column+1)*width<=this.width && (row+1)*height<=this.height &&
+      column<this.cols && row<this.rows ? [column,row] : null;
   }
   /** @param {ConsoleEvent} event queued immutable data */
   push(event) {
@@ -269,6 +398,12 @@ export class ConsoleInput {
     if (![cols, rows].every(n => Number.isInteger(n) && n >= 0 && n <= 0xffffffff) ||
         ![width, height].every(n => Number.isFinite(n) && n >= 0 && Math.round(n) <= 0xffffffff)) return;
     this.cols = cols; this.rows = rows; this.width = Math.round(width); this.height = Math.round(height);
+    if (this.width===0 || this.height===0) this.pointer.clear(true);
+    this.text.place();
+    if (this.text.active()) {
+      if (this.width === 0 || this.height === 0) this.text.close();
+      else if (this.appFocused) this.text.open();
+    }
     if (this.mode === 'raw') this.push({ kind: 'resize', key: 0, action: 0, char: null, modifiers: 0, cols, rows });
   }
   /** @param {number} timeout -1 waits, 0 polls, positive bounds wait @returns {ConsoleEvent | null | Promise<ConsoleEvent | null>} event */
@@ -322,6 +457,12 @@ export class ConsoleInput {
   observe(observer) { this.observers.add(observer); observer(); return () => { this.observers.delete(observer); }; }
   reset() {
     this.cancel();
+    this.pointer.clear(false);
+    this.pointer.position = null;
+    this.text.close();
+    this.text.context = null;
+    this.text.transaction = 0n;
+    this.text.caret = {x:0,y:0,height:16};
     this.focusCheck = null;
     this.mode = 'line';
     this.selection = 0;
@@ -333,11 +474,12 @@ export class ConsoleInput {
     this.recovery = null;
     this.epoch = 0n;
     this.sequence = 0n;
+    this.textSequence = 0n;
     this.pressed.clear();
     this.held.clear();
     this.changed();
   }
-  dispose() { this.reset(); this.line = null; this.attach(null); }
+  dispose() { this.reset(); this.pointer.bind(null); this.line = null; this.attach(null); }
 }
 
 /** @param {ConsoleEvent} event data @param {Uint8Array} buffer fixed reply */

@@ -19,7 +19,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { COG_EXAMPLES, COG_LIBRARY, examplePath } from '../src/cog/kernel.js';
+import { COG_EXAMPLES, COG_LIBRARY, createCogKernel, examplePath } from '../src/cog/kernel.js';
 import { SEED_FILES } from '../src/cog/programs.js';
 import { TextDisplay } from '../src/display/text.js';
 import { DisplayManager } from '../src/display/manager.js';
@@ -88,9 +88,9 @@ const SEED = /** @type {ReadonlyArray<readonly [string, string]>} */ ([
  * The compiled prompt in a worker, on a console wide and tall enough that no
  * example's output wraps or scrolls.
  *
- * @returns {{ type: (line: string) => Promise<void>, settle: () => Promise<void>, rows: () => string[], close: () => void }} the prompt
+ * @param {boolean} [compiled] use the worker rather than reference evaluator
  */
-function examplesPrompt() {
+function examplesPrompt(compiled = true) {
   const keyboard = makeKeyboard();
   const manager = new DisplayManager();
   manager.registerType(1, (options) => new SolidColorDisplay(options));
@@ -108,7 +108,7 @@ function examplesPrompt() {
   });
   /** @type {import('../src/wasm/repl-worker-kernel.js').WorkerPort[]} */
   const ports = [];
-  const kernel = createReplWorkerKernel({
+  const kernel = compiled ? createReplWorkerKernel({
     runtime: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm'))),
     compiler: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm'))),
     config: APP_CONFIG,
@@ -117,6 +117,9 @@ function examplesPrompt() {
       ports.push(port);
       return port;
     },
+  }) : createCogKernel({
+    config: APP_CONFIG,
+    readLib: (path) => readFileSync(join(ROOT, path), 'utf8'),
   });
   const machine = new Machine({ terminal: text, kernel, vfs });
   held = machine;
@@ -144,14 +147,21 @@ function examplesPrompt() {
     }
   };
   return {
+    machine, text, keyboard, manager,
     rows,
     settle,
-    async type(line) {
-      for (const key of line) keyboard.key(key);
+    /** @param {string} line source @param {boolean} [wait] wait for completion */
+    async type(line, wait = true) {
+      for (const key of line) { keyboard.key(key); keyboard.release(key); }
       keyboard.key('Enter');
-      await settle();
+      keyboard.release('Enter');
+      await Promise.resolve();
+      machine.tick();
+      if (wait) await settle();
     },
     close() {
+      machine.host.closeFiles();
+      text.consoleInput.dispose();
       for (const port of ports) port.terminate();
     },
   };
@@ -218,6 +228,18 @@ await check('every program in docs/examples is listed, and nothing else', () => 
   assert.deepEqual([...COG_EXAMPLES].sort(), files);
 });
 
+await check('native G4 fixture is tooling, not shipped Lisp or offline user content', () => {
+  const names = readdirSync(join(ROOT, 'docs/examples'));
+  assert.ok(names.every(name => name.endsWith('.lisp') || name === 'README.md'));
+  const shell = readFileSync(join(ROOT, 'public/sw.js'), 'utf8');
+  assert.doesNotMatch(shell, /g4-native-text/u);
+  const fixture = readFileSync(join(ROOT, 'tools/browser/g4-native-text.js'), 'utf8');
+  assert.match(fixture, /from '\.\.\/\.\.\/src\/input\/console\.js'/u);
+  assert.match(fixture, /selectionDraftDirty/u, 'preserves scalar-field draft fix');
+  assert.match(readFileSync(join(ROOT, 'tools/browser/g4-native-text.html'), 'utf8'),
+    /src="g4-native-text\.js"/u);
+});
+
 group('examples / each prints what it says');
 
 for (const path of COG_EXAMPLES) {
@@ -236,6 +258,133 @@ for (const path of COG_EXAMPLES) {
   }
   await check(expected === null ? `${where} is a library, and loads printing nothing` : `${where} prints what it says`, async () => {
     assert.deepEqual(await run(where), expected ?? []);
+  });
+}
+
+/** Drive actual machine frames while waiting for a bounded integration condition.
+ * @param {ReturnType<typeof examplesPrompt>} p prompt
+ * @param {() => boolean} ready condition
+ */
+async function until(p, ready) {
+  for (const start = Date.now(); Date.now() - start < 10000; ) {
+    if (ready()) return;
+    p.machine.tick();
+    await new Promise(resolve => setTimeout(resolve, 2));
+  }
+  assert.fail(`example did not finish:\n${p.rows().join('\n')}`);
+}
+
+group('examples / guarded F G programs');
+for (const compiled of [false, true]) {
+  const evaluator = compiled ? 'compiled' : 'reference';
+  for (const [name, expected] of [
+    ['console-drawing', '(9 #t #t #f)'],
+    ['finite-frames', '(frames 5 css (1600 2400) cells (200 200) elapsed-ms '],
+    ['program-text', '(219 #f (200 200))'],
+    ['prompt-settings', '(4 "$ " #t)'],
+    ['binary-octets', '(0 0 128 255 #t)'],
+  ]) {
+    await check(`${evaluator}: guarded ${name} runs finite source and restores owned state`, async () => {
+      const p = examplesPrompt(compiled);
+      try {
+        await p.settle();
+        await p.type("(define example-style (console-colors)) (define example-tab (console-tab-width))");
+        await p.type(`(load "/usr/examples/${name}.lisp")`);
+        assert.ok(!p.rows().some(row => row.startsWith(expected ?? 'impossible')), 'load does not start the guard');
+        await p.type(`(run-file "/usr/examples/${name}.lisp")`);
+        assert.ok(p.rows().some(row => row.startsWith(expected ?? 'impossible')), p.rows().join('\n'));
+        await p.type("(list (main-module?) (eq? (display-mode 0) 'off) (= example-tab (console-tab-width)) (color=? (car example-style) (car (console-colors))) (color=? (cadr example-style) (cadr (console-colors))) (file-exists? \"/tmp/example-octets.bin\"))");
+        assert.ok(p.rows().includes('(#f #t #t #t #t #f)'), p.rows().join('\n'));
+        assert.ok(!p.rows().some(row => row.includes('error:')), p.rows().join('\n'));
+        if (name === 'prompt-settings') {
+          await p.type("(hash-table-delete! *env* 'tab-width)");
+          await p.type('(demo-prompt-settings)');
+          await p.type("(list (hash-table-contains? *env* 'tab-width) (prompt-settings) (color=? (display-color (display-layer 7)) color:black) (= (display-alpha (display-layer 7)) 1))");
+          assert.ok(p.rows().includes('(#f #f #t #t)'), p.rows().join('\n'));
+          assert.ok(!p.rows().some(row => row.includes('error:')), p.rows().join('\n'));
+        }
+        if (name === 'program-text' && compiled) {
+          await p.type('(save "/home/example-text.wdimg")');
+          assert.ok(p.rows().some(row => row.includes('saved /home/example-text.wdimg')), p.rows().join('\n'));
+        }
+      } finally { p.close(); }
+    });
+  }
+  await check(`${evaluator}: keyboard example exact Ctrl+S rejects Shift/repeat and handles recovery`, async () => {
+    const p = examplesPrompt(compiled);
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/keyboard-inspectors.lisp")');
+      await p.type('(demo-legacy-keys 2 0)');
+      await p.type('(demo-general-keys 2 0)');
+      assert.equal(p.text.consoleInput.mode, 'line');
+      await p.type('(run-file "/usr/examples/keyboard-inspectors.lisp")', false);
+      const owner = p.text.consoleInput;
+      await until(p, () => owner.selection === 2 && owner.pending !== null);
+      p.keyboard.key('s', { ctrlKey: true });
+      p.keyboard.release('s', { ctrlKey: true });
+      p.keyboard.key('S', { ctrlKey: true, shiftKey: true });
+      p.keyboard.release('S', { ctrlKey: true, shiftKey: true });
+      p.keyboard.key('s', { ctrlKey: true, repeat: true });
+      p.keyboard.release('s', { ctrlKey: true });
+      await until(p, () => p.rows().some(row => row.includes('Ctrl+S matched (no save)')));
+      owner.recover(2); // test input: real owner blur boundary, not a Lisp stub
+      await until(p, () => p.rows().some(row => row.includes('(resync blur ')));
+      p.keyboard.key('Escape'); p.keyboard.release('Escape');
+      await until(p, () => owner.selection === 0 && p.text.inputActive);
+      assert.ok(p.rows().includes('(1 ())'), p.rows().join('\n'));
+      assert.equal(p.rows().filter(row => row === 'Ctrl+S matched (no save)').length, 1);
+      await p.type('(run-file "/usr/examples/keyboard-inspectors.lisp")');
+      assert.equal(owner.selection, 0, 'unattended guarded run times out');
+    } finally { p.close(); }
+  });
+  await check(`${evaluator}: Unicode example applies selected replacement once, ignores preedit and stale revisions`, async () => {
+    const p = examplesPrompt(compiled);
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/unicode-buffer.lisp")');
+      await p.type('(run-file "/usr/examples/unicode-buffer.lisp")', false);
+      const owner = p.text.consoleInput;
+      await until(p, () => owner.text.context !== null && owner.pending !== null);
+      const first = owner.text.context;
+      assert.ok(first);
+      owner.preview(1n, 2, 'draft');
+      owner.replaceText(first, 1, 4, 'X', 1);
+      await until(p, () => owner.text.context?.text === 'hXo' && owner.pending !== null);
+      owner.replaceText(first, 1, 4, 'stale', 1);
+      p.keyboard.key('s', { ctrlKey: true }); p.keyboard.release('s', { ctrlKey: true });
+      await until(p, () => p.rows().some(row => row === 'Ctrl+S matched (no save)'));
+      const current = owner.text.context;
+      assert.ok(current);
+      owner.replaceText(current, 2, 2, '😀e\u0301\r\n', 3);
+      await until(p, () => owner.text.context?.text === 'hX😀e\u0301\r\no' && owner.pending !== null);
+      owner.recover(2);
+      await until(p, () => (owner.text.context?.revision ?? 0n) > current.revision + 1n && owner.pending !== null);
+      p.keyboard.key('Escape'); p.keyboard.release('Escape');
+      await until(p, () => owner.selection === 0 && p.text.inputActive);
+      assert.ok(!p.rows().some(row => row.includes('error:')), p.rows().join('\n'));
+      // CP437 rendering is not the assertion: native-owned context held Unicode.
+      assert.equal(owner.text.context, null, 'context removed on scope exit');
+      await p.type('(run-file "/usr/examples/unicode-buffer.lisp")');
+      assert.equal(owner.selection, 0, 'unattended guarded run times out');
+    } finally { p.close(); }
+  });
+  await check(`${evaluator}: Unicode example contextless commits assemble scalar chunks without inserting previews`, async () => {
+    const p = examplesPrompt(compiled);
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/unicode-buffer.lisp")');
+      await p.type('(let ((value (demo-text-commits 40 1000))) (list (string-length value) (char->integer (string-ref value 0)) (char->integer (string-ref value 750))))', false);
+      const owner = p.text.consoleInput;
+      await until(p, () => owner.selection === 2 && owner.pending !== null);
+      owner.preview(1n, 2, 'DO NOT INSERT');
+      owner.commitText(`${'😀'.repeat(750)}e`, 3);
+      await until(p, () => owner.pending !== null && owner.general.length === 0);
+      p.keyboard.key('Escape'); p.keyboard.release('Escape');
+      await until(p, () => owner.selection === 0 && p.text.inputActive);
+      assert.ok(p.rows().includes('(751 128512 101)'), p.rows().join('\n'));
+      assert.ok(!p.rows().some(row => row.includes('error:')), p.rows().join('\n'));
+    } finally { p.close(); }
   });
 }
 

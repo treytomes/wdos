@@ -44,6 +44,33 @@ async function read(fs, path) {
 
 group('filesystem permissions');
 
+await check('tilde home lookup uses the mounted virtual home and enforces normalized permissions', async () => {
+  const system = createRoot();
+  system.remount('/home', new MemoryProvider());
+  const user = system.userView();
+  assert.equal(system.resolve('~', '/tmp')?.mount.path, '/home');
+  assert.equal(system.resolve('~/sub/../File', '/tmp/nested')?.path, '/File');
+  await write(user, '~/File', 'mounted home');
+  assert.equal(await read(user, '/home/File'), 'mounted home');
+  assert.equal(await read(user, '~//File'), 'mounted home');
+  assert.equal(await user.mkdir('~/dir'), STATUS.ok);
+  assert.equal(await user.remove('~/File'), STATUS.ok);
+  assert.equal(await user.remove('~/dir'), STATUS.ok);
+  for (const path of ['~', '~/..', '~/../etc/init.lisp']) {
+    assert.equal(await user.open(path, OPEN.write | OPEN.create | OPEN.truncate), STATUS.readOnly);
+    assert.equal(await user.mkdir(path), STATUS.readOnly);
+    assert.equal(await user.remove(path), STATUS.readOnly);
+  }
+  await write(user, '/tmp/~', 'literal');
+  assert.equal(await read(user, '/tmp/~'), 'literal');
+  assert.equal(await user.open('/home/~', OPEN.read), STATUS.notFound);
+  for (const path of ['~/bad\0name', `~/${'x'.repeat(256)}`]) {
+    assert.equal(await user.open(path, OPEN.write | OPEN.create), STATUS.invalid);
+    assert.equal(await user.mkdir(path), STATUS.invalid);
+  }
+  assert.equal(system.openHandles, 0);
+});
+
 await check('system files can be read, but user writes, creates, truncates and deletes are refused', async () => {
   const system = createRoot();
   await write(system, '/root-file', 'root');
@@ -169,12 +196,28 @@ await check('denied host calls do not pollute the saved-image write log', async 
   const text = new TextDisplay({ atlas: ATLAS });
   text.layout(pageOf(640, 240));
   const host = new Host({ memory, terminal: text, vfs: system });
-  memory.writeBytes(0x100, [...bytes('/etc/init.lisp'), 0]);
-  assert.equal(host.syscall(SYSCALL.open, 0x100, OPEN.write | OPEN.truncate), STATUS.readOnly);
-  assert.equal(host.syscall(SYSCALL.unlink, 0x100), STATUS.readOnly);
-  assert.equal(host.syscall(SYSCALL.mkdir, 0x100), STATUS.readOnly);
+  for (const path of ['/etc/init.lisp', '~/../etc/init.lisp', '~', '~/..']) {
+    memory.writeBytes(0x100, [...bytes(path), 0]);
+    assert.equal(host.syscall(SYSCALL.open, 0x100, OPEN.write | OPEN.truncate), STATUS.readOnly);
+    assert.equal(host.syscall(SYSCALL.unlink, 0x100), STATUS.readOnly);
+    assert.equal(host.syscall(SYSCALL.mkdir, 0x100), STATUS.readOnly);
+  }
   const section = await host.imageFiles();
   assert.equal(section.length, 0);
+});
+
+await check('tilde raw syscall paths are recorded canonically for images', async () => {
+  const system = createRoot();
+  const memory = new Memory();
+  const host = new Host({ memory, terminal: new TextDisplay({ atlas: ATLAS }), vfs: system });
+  memory.writeBytes(0x100, [...bytes('~//recorded'), 0]);
+  const fd = host.syscall(SYSCALL.open, 0x100, OPEN.write | OPEN.create);
+  assert.ok(fd >= 0);
+  memory.writeBytes(0x200, bytes('data'));
+  assert.equal(host.syscall(SYSCALL.write_file, fd, 0x200, 4), 4);
+  assert.equal(host.syscall(SYSCALL.close, fd), STATUS.ok);
+  assert.deepEqual([...host._written.keys()], ['/home/recorded']);
+  assert.equal(await read(system, '/home/recorded'), 'data');
 });
 
 await check('images cannot overwrite system files or devices, even after allowed entries', async () => {

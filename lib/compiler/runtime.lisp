@@ -124,7 +124,7 @@
 
 (define (%report-error payload)
   ;; What the top level prints for a raise no handler took.
-  (display "error: ")
+  (%system-span 'error "error: ")
   (display (condition-report payload))
   (newline))
 
@@ -143,7 +143,9 @@
                                (lambda ()
                                  (for-each (lambda (r) (%restart-deactivate! r)) restarts)
                                  (set! %restarts saved))))
-                   (lambda (invoked) (apply (%restart-procedure (%car invoked)) (%cdr invoked))))))
+                    (lambda (invoked)
+                      (%accepted-restart (%car invoked))
+                      (apply (%restart-procedure (%car invoked)) (%cdr invoked))))))
 
 (define (%find-restart name)
   (let loop ((rs %restarts))
@@ -4219,7 +4221,7 @@
   (%check-port-open who p)
   (let ((terminal (%terminal-state p)))
     (if terminal (%check-terminal who terminal 2))
-    (if (or terminal (if (%port? p) (not (%eq? (%port-kind p) 2)) #f)) p (%type-error who "not an output port" p))))
+    (if (or terminal (if (%port? p) (%fx< (%port-kind p) 2) #f)) p (%type-error who "not a textual output port" p))))
 
 (define (%with-port who port thunk)
   ;; Output to the optional port argument, or to the current output. To an
@@ -4430,7 +4432,7 @@
          (%put-string "#<condition ") (%put-string (%condition-message x)) (%put-code 62))
         ((%restart? x)
          (%put-string "#<restart ") (%put-string (%symbol->string (%restart-name x))) (%put-code 62))
-        ((%port? x) (%put-string (if (%eq? (%port-kind x) 2) "#<input-port>" "#<output-port>")))
+        ((%port? x) (%put-string (if (or (%eq? (%port-kind x) 2) (%eq? (%port-kind x) 3)) "#<input-port>" "#<output-port>")))
         ((%eq? x (%eof)) (%put-string "#<eof>"))
         ((%table? x)
          (%put-string "#<hash-table ") (%put-string (number->string (%vector-ref (%table-data x) 0))) (%put-code 62))
@@ -4579,6 +4581,34 @@
 (define %read-close (%cons 'close '()))   ; a ) for the list reading it
 (define %read-dot (%cons 'dot '()))       ; a lone . inside a list
 
+;; Optional source provenance. It belongs to one explicit analysis string port,
+;; not to ordinary reads, persistent values, terminal input or images.
+(define %source-read-port #f)
+(define %source-read-capture #f)
+
+(define (%read-source source)
+  (let ((port (open-input-string source)) (forms '()) (spans '()) (count 0)
+        (saved-port %source-read-port) (saved-capture %source-read-capture))
+    (%protect
+     (lambda ()
+       (set! %source-read-port port)
+       (set! %source-read-capture
+             (lambda (value start end)
+               (set! count (+ count 1))
+               (if (> count 131072) (error "source analysis: too many syntax nodes"))
+               (set! spans (cons (list value start end) spans))))
+       (guard (e (#t (list (reverse forms) (reverse spans)
+                           (if (condition? e) (condition-report e) "source read failed")
+                           (cdr (%port-data port)))))
+         (let loop ()
+           (let ((form (read port)))
+             (if (eof-object? form)
+                 (list (reverse forms) (reverse spans) #f (cdr (%port-data port)))
+                 (begin (set! forms (cons form forms)) (loop)))))))
+     (lambda ()
+       (set! %source-read-port saved-port)
+       (set! %source-read-capture saved-capture)))))
+
 (define (%read-error message) (%raise-error 'LispReadError message '()))
 
 (define (read . p)
@@ -4604,9 +4634,14 @@
            (%skip-block-comment port 1)
            (%skip-atmosphere port labels))
           ((if (%eq? c 35) (%eq? (%peek-at port 1) 59) #f)
-           (%next port) (%next port)
-           (if (%eq? (%read-item port labels) (%eof)) (%read-error "unexpected end of input after #;"))
-           (%skip-atmosphere port labels))
+            (%next port) (%next port)
+            (let ((saved %source-read-capture))
+              (%protect
+               (lambda ()
+                 (set! %source-read-capture #f)
+                 (if (%eq? (%read-item port labels) (%eof)) (%read-error "unexpected end of input after #;")))
+               (lambda () (set! %source-read-capture saved))))
+            (%skip-atmosphere port labels))
           (else #f))))
 
 (define (%skip-block-comment port depth)
@@ -4620,6 +4655,15 @@
 (define (%read-item port labels)
   ;; A datum, or %read-close or %read-dot for the list reading it.
   (%skip-atmosphere port labels)
+  (if (and %source-read-capture (eq? port %source-read-port))
+      (let* ((start (cdr (%port-data port))) (value (%read-item-body port labels))
+             (end (cdr (%port-data port))))
+        (if (not (or (eq? value %read-close) (eq? value %read-dot) (eof-object? value)))
+            (%source-read-capture value start end))
+        value)
+      (%read-item-body port labels)))
+
+(define (%read-item-body port labels)
   (let ((c (%next port)))
     (cond ((not c) (%eof))
           ((%eq? c 40) (%read-list port labels))
@@ -5230,6 +5274,7 @@
 (define %read-room 16384)
 (define %load-dirs '())       ; the folders of the files being loaded, innermost first
 (define %load-paths '())      ; and their paths, #f for a whole program's start
+(define %load-main '())       ; entry flags for active file frames, never image state
 
 (define %file-reasons
   '((-1 . "no answer yet") (-2 . "file not found") (-3 . "not a directory") (-4 . "is a directory")
@@ -5245,6 +5290,18 @@
                   '())))
 
 (define (%code-at s i) (%char->integer (%string-ref s i)))
+
+(define (%expand-home path)
+  ;; Only the leading exact ~ component denotes virtual /home. Do this before
+  ;; joining a relative path to cwd or the active file, never on ordinary text.
+  (let ((n (%string-length path)))
+    (if (if (%fx< 0 n)
+            (if (%eq? (%code-at path 0) 126)
+                (if (%eq? n 1) #t (%eq? (%code-at path 1) 47))
+                #f)
+            #f)
+        (string-append "/home" (%substring path 1 n))
+        path)))
 
 (define (%absolute-path? p)
   ;; /..., or a drive letter's C:...
@@ -5265,9 +5322,26 @@
 (define (%resolve-path name)
   ;; A relative path is relative to the folder of the file being loaded, its
   ;; . and .. segments resolved, as the reference evaluator's resolvePath.
-  (if (if (%absolute-path? name) #t (%eq? %load-dirs '()))
-      name
-      (%normal-path (string-append (%car %load-dirs) "/" name))))
+  (let ((path (%expand-home name)))
+    (%validate-path path)
+    (if (if (%absolute-path? path) #t (%eq? %load-dirs '()))
+        path
+        (%normal-path (string-append (%car %load-dirs) "/" path)))))
+
+(define (%validate-path path)
+  ;; Validate before normalization can discard a component, and before the
+  ;; NUL-terminated syscall transport can truncate the supplied pathname.
+  (let ((n (%string-length path)))
+    (let loop ((i 0) (bytes 0))
+      (if (%fx< i n)
+          (let ((code (%code-at path i)))
+            (if (%eq? code 0) (%file-failed #f -7 path))
+            (if (%eq? code 47)
+                (loop (%fx+ i 1) 0)
+                (let ((next (%fx+ bytes (cond ((%fx< code 128) 1) ((%fx< code 2048) 2)
+                                               ((%fx< code 65536) 3) (else 4)))))
+                  (if (%fx< 255 next) (%file-failed #f -7 path))
+                  (loop (%fx+ i 1) next))))))))
 
 (define (%normal-path path)
   ;; path with its . and .. segments resolved, and no doubled slash; one that
@@ -5300,11 +5374,16 @@
   ;; The compiler calls this around a load it put in place, with the file's
   ;; path, and at the start of a whole program, with the program's folder.
   (set! %load-dirs (%cons dir %load-dirs))
-  (set! %load-paths (%cons (if (%pair? path) (%car path) #f) %load-paths)))
+  (set! %load-paths (%cons (if (%pair? path) (%car path) #f) %load-paths))
+  (set! %load-main (%cons #f %load-main)))
 
 (define (%leave-load)
   (set! %load-dirs (%cdr %load-dirs))
-  (set! %load-paths (%cdr %load-paths)))
+  (set! %load-paths (%cdr %load-paths))
+  (set! %load-main (%cdr %load-main)))
+
+(define (main-module?)
+  (if (%pair? %load-main) (%car %load-main) #f))
 
 (define (current-load-path)
   ;; The path of the file being loaded, as the reference evaluator answers
@@ -5432,12 +5511,13 @@
 (define (%close-input port)
   ;; Close a file input port's file, if it is still open; a port of a string
   ;; has none.
+  (if (binary-port? port) (%binary-close port)
   (if (%terminal-state port) (%close-terminal port)
   (let ((state (%input-of port)))
     (if state
         (begin (set! %file-inputs (%remove-port port %file-inputs))
                (%syscall 9 (%vector-ref state 0) 0 0 0)))
-     (if #f #f))))
+     (if #f #f)))))
 
 (define (%more-ready? port)
   ;; Whether another read of the port's file would answer at once: its last
@@ -5608,6 +5688,7 @@
 (define (open-output-file path) (%open-output-file "open-output-file" path))
 
 (define (%close-port p)
+  (if (binary-port? p) (%binary-close p))
   (if (%terminal-state p) (%close-terminal p))
   ;; An output file port writes its file, once.
   (let ((entry (assq p %file-ports)))
@@ -5650,6 +5731,72 @@
 (define %console-fd -1)       ; private; never saved as user session data
 (define %console-target -1)   ; explicit console-control's temporary descriptor
 (define %terminal-ports '())  ; private live handles; never image session data
+
+;;; Binary ports use the existing port type, kinds 3/4. Live descriptors are
+;;; transient roots; closed ports retain their kind but cannot be reused.
+(define %binary-ports '())
+(define (binary-port? p)
+  (if (%port? p) (or (= (%port-kind p) 3) (= (%port-kind p) 4)) #f))
+(define (textual-port? p) (if (%port? p) (not (binary-port? p)) #f))
+(define (%binary-state port mode)
+  (let ((entry (assq port %binary-ports)))
+    (unless (and entry (= (%port-kind port) mode))
+      (%fail "binary port: closed or wrong mode"))
+    (cdr entry)))
+(define (%binary-open path flags)
+  (%string "open-binary-file" path)
+  (let ((fd (%open-or-interrupt (%machine-path path) flags)))
+    (if (< fd 0) (%file-failed "open-binary-file" fd path))
+    (let ((port (%make-port (if (= flags 1) 3 4) (cons "" 0))))
+      (set! %binary-ports (cons (cons port (vector fd path #f)) %binary-ports))
+      port)))
+(define (%binary-close port)
+  (let ((entry (assq port %binary-ports)))
+    (when entry
+      (set! %binary-ports (%remove-port port %binary-ports))
+      (%set-cdr! (%port-data port) -1)
+      (let ((status (%syscall 9 (vector-ref (cdr entry) 0) 0 0 0)))
+        (if (< status 0) (%file-failed "close-port" status (vector-ref (cdr entry) 1))))))
+  (if #f #f))
+(define (%binary-read port count)
+  (let ((state (%binary-state port 3)))
+    (cond ((= count 0) (vector))
+          ((vector-ref state 2)
+           (let ((byte (vector-ref state 2)))
+             (vector-set! state 2 #f)
+             (vector byte)))
+          (else
+           (console-flush)
+           (%memory-room (+ %read-at %read-room))
+           (let ((size (%syscall 10 (vector-ref state 0) %read-at (min count %read-room) 0)))
+             (cond ((< size 0)
+                    (if (= (%syscall 24 0 0 0 0) 1)
+                        (begin (%interrupt) (%binary-read port count))
+                        (begin (%binary-close port)
+                               (%file-failed "read-bytevector" size (vector-ref state 1)))))
+                   ((= size 0) (%eof))
+                   (else (list->vector (%bytes-at %read-at size)))))))))
+(define (%binary-peek port)
+  (let ((state (%binary-state port 3)))
+    (if (vector-ref state 2) (vector-ref state 2)
+        (let ((bytes (%binary-read port 1)))
+          (if (eof-object? bytes) bytes
+              (let ((byte (vector-ref bytes 0))) (vector-set! state 2 byte) byte))))))
+(define (%binary-write port data start end)
+  (let ((state (%binary-state port 4)))
+    (let loop ((at start))
+      (when (< at end)
+        (let ((count (min (- end at) %read-room)))
+          (%memory-room (+ %read-at count))
+          (let stage ((i 0))
+            (when (< i count)
+              (%store-byte (+ %read-at i) (vector-ref data (+ at i)))
+              (stage (+ i 1))))
+          (console-flush)
+          (let ((size (%syscall 11 (vector-ref state 0) %read-at count 0)))
+            (if (<= size 0) (%file-failed "write-bytevector" (if (= size 0) -7 size) (vector-ref state 1)))
+            (loop (+ at size)))))))
+  (if #f #f))
 
 (define (%terminal-path? path)
   (or (string=? path "/dev/console") (string=? path "/dev/tty")))
@@ -5726,7 +5873,7 @@
   (%flush)
   (if (and (%fx< %console-target 0) (%fx< %console-fd 0))
       (set! %console-fd (%syscall 8 (%stage-path "/dev/console") 3 0 0)))
-   (let* ((query (memv request '(1 2 4 6 8 10 12 14 18 23 25 26 27 28 30)))
+   (let* ((query (memv request '(1 2 4 6 8 10 12 14 18 23 25 26 27 28 30 31)))
          (deferred (and (%fx< %console-target 0) (< request 20) (not query)))
          (fd (if (%fx< %console-target 0) %console-fd %console-target))
          (packet (if deferred (vector-append (%console-i32 request) bytes) bytes))
@@ -5858,15 +6005,65 @@
 (define (%input-read-bytes wait)
   (%console-call "input-read-event" 30
     (vector-append (%console-i32 1) (%console-i32 wait) (%console-i32 3072) (make-vector 3060 0))))
+(define (%input-mask-supported? caps mask)
+  (or (= mask 0)
+      (and (or (= (modulo mask 2) 0) (= (modulo caps 2) 1))
+           (%input-mask-supported? (quotient caps 2) (quotient mask 2)))))
 (define (%input-scope mask thunk)
   (let ((caps (%console-call "with-input-events" 27 (make-vector 16 0))))
     (if (not (and (= (%console-u32 caps 0) 1) (= (%console-u32 caps 4) 3072)
-                  (= (%console-u32 caps 8) 19) (= (%console-u32 caps 12) 0)))
+                  (%input-mask-supported? (%console-u32 caps 8) 19)
+                  (%input-mask-supported? (%console-u32 caps 8) mask) (= (%console-u32 caps 12) 0)))
         (%fail "with-input-events: unsupported capability")))
   (let ((saved (%console-call "with-input-events" 28 (make-vector 16 0))))
     (%console-call "with-input-events" 29
       (vector-append (%console-i32 1) (%console-i32 2) (%console-i32 mask) (%console-i32 0)))
     (%protect thunk (lambda () (%restore-input-subscription "with-input-events" saved)))))
+
+(define (set-input-text-caret! x y height)
+  (let ((x (inexact (%real "set-input-text-caret!" x)))
+        (y (inexact (%real "set-input-text-caret!" y)))
+        (height (inexact (%real "set-input-text-caret!" height))))
+    (if (not (and (finite? x) (finite? y) (finite? height) (> height 0)))
+        (%fail "set-input-text-caret!: expected finite coordinates and positive height"))
+    (%store-f64 %console-at x) (%store-f64 (+ %console-at 8) y) (%store-f64 (+ %console-at 16) height)
+    (%console-call "set-input-text-caret!" 32
+      (vector-append (list->vector (%bytes-at %console-at 24)) (make-vector 8 0)))
+    (if #f #f)))
+
+(define (input-position->console-cell x y)
+  (let ((x (inexact (%real "input-position->console-cell" x)))
+        (y (inexact (%real "input-position->console-cell" y))))
+    (if (not (and (finite? x) (finite? y))) (%fail "input-position->console-cell: expected finite real coordinates"))
+    (%store-f64 %console-at x) (%store-f64 (+ %console-at 8) y)
+    (let* ((bytes (%console-call "input-position->console-cell" 31
+                    (vector-append (list->vector (%bytes-at %console-at 16)) (make-vector 8 0))))
+           (present (%console-u32 bytes 0)) (column (%console-u32 bytes 4)) (row (%console-u32 bytes 8)))
+      (if (not (and (<= present 1) (%input-zero? bytes 12 24)
+                    (or (= present 1) (and (= column 0) (= row 0)))))
+          (%fail "input-position->console-cell: invalid reply"))
+      (if (= present 1) (list column row) #f))))
+
+(define (set-input-text-context! revision text start end)
+  (if (not (and (integer? revision) (exact? revision) (<= 0 revision 18446744073709551615)))
+      (%fail "set-input-text-context!: expected unsigned 64-bit revision"))
+  (if (not (string? text)) (%fail "set-input-text-context!: expected Unicode string"))
+  (if (not (and (integer? start) (exact? start) (integer? end) (exact? end)
+                (<= 0 start end (string-length text)) (<= (string-length text) 3000)))
+      (%fail "set-input-text-context!: invalid scalar selection or window"))
+  (let ((count
+    (let loop ((at 0) (bytes 0))
+      (if (= at (string-length text)) bytes
+          (let ((code (char->integer (string-ref text at))))
+            (if (<= 55296 code 57343) (%fail "set-input-text-context!: invalid Unicode"))
+            (loop (+ at 1) (+ bytes (cond ((< code 128) 1) ((< code 2048) 2) ((< code 65536) 3) (else 4)))))))))
+    (if (> count 3000) (%fail "set-input-text-context!: window exceeds 3000 UTF-8 bytes"))
+    (%stage-utf8 text %read-at)
+    (%console-call "set-input-text-context!" 33
+      (vector-append (%console-i32 (modulo revision 4294967296)) (%console-i32 (quotient revision 4294967296))
+        (%console-i32 start) (%console-i32 end) (%console-i32 count) (%console-i32 0)
+        (list->vector (%bytes-at %read-at count)))))
+  (if #f #f))
 
 (define (console-read-event . timeout)
   (%optional "console-read-event" timeout 0 1)
@@ -6124,7 +6321,7 @@
     (if (%fx< status 0) (%file-failed "make-directory" status full))
     (if #f #f)))
 
-(define (load path)
+(define (%load-file path main? who)
   ;; A file of source or of compiled code, told apart by what it holds, as the
   ;; standard's load does; answers the path, as cog-lisp's load does: relative
   ;; to the file being loaded, not to the current directory.
@@ -6134,15 +6331,17 @@
   ;;   session and run. It needs no compiler.
   ;; Either way its relative paths are relative to its folder, in full, so a
   ;; change of directory while it runs does not move them.
-  (let* ((name (%string "load" path))
+  (let* ((name (%string who path))
          (full (%machine-path name))
          (count (%read-raw #f name))
          (compiled? (%module-at? %read-at count))
          (port (if compiled? #f (%input-port (%memory-utf8 %read-at count))))
          (saved %load-dirs)
-         (saved-paths %load-paths))
+         (saved-paths %load-paths)
+         (saved-main %load-main))
     (set! %load-dirs (%cons (%path-folder full) %load-dirs))
     (set! %load-paths (%cons (%resolve-path name) %load-paths))
+    (set! %load-main (%cons main? %load-main))
     (%protect
      (lambda ()
        (if compiled?
@@ -6151,8 +6350,24 @@
              (let ((form (read port)))
                (if (not (eof-object? form))
                    (begin (%eval-top form) (loop)))))))
-     (lambda () (set! %load-dirs saved) (set! %load-paths saved-paths)))
+     (lambda ()
+       (set! %load-dirs saved)
+       (set! %load-paths saved-paths)
+       (set! %load-main saved-main)))
     (%resolve-path name)))
+
+(define (load path) (%load-file path #f "load"))
+
+(define (run-file path) (%load-file path #t "run-file"))
+
+;; A compiler-owned, data-only tooling entry. The compiler installs the hook;
+;; ordinary read/load/compile-file never enable source analysis implicitly.
+(define %source-tools #f)
+(define (%install-source-tools! analyze) (set! %source-tools analyze))
+(define (compiler-analyze request)
+  (if (not %source-tools) (%no-compiler "compiler-analyze"))
+  (if (not (hash-table? request)) (error "compiler-analyze: expected a request object"))
+  (%with-source-session (lambda () (%source-tools request))))
 
 ;; require, as cog-lisp's (specs/18-library-path.md) and the reference
 ;; evaluator's: a symbol names a library in /lib, a string a file relative to
@@ -6223,10 +6438,10 @@
   (%compile-file-output "compile-file-pathname" (%string "compile-file-pathname" input) options))
 
 (define (%compile-file-output who input options)
-  (cond ((%eq? options '()) (%with-type input "wasm"))
+  (cond ((%eq? options '()) (%with-type (%expand-home input) "wasm"))
         ((if (%eq? (%car options) ':output-file) (%pair? (%cdr options)) #f)
          (if (%eq? (%cdr (%cdr options)) '())
-             (%string who (%car (%cdr options)))
+              (%expand-home (%string who (%car (%cdr options))))
              (%fail (string-append who ": :output-file is the only option"))))
         (else (%fail (string-append who ": the only option is :output-file and a path")))))
 
@@ -6491,7 +6706,22 @@
       (if (%fx< i n)
           (let ((cell (%table-cell i)))
             (hash-table-set! %cells (%symbol->string (%cell-name cell)) cell)
-            (loop (%fx+ i 1)))))))
+             (loop (%fx+ i 1)))))))
+
+(define (%with-source-session thunk)
+  ;; Tooling declarations get private public cells. Runtime/compiler cells stay
+  ;; canonical; metadata never installs helpers into the caller's namespace.
+  ;; Values are not deep-copied: arbitrary macros still require an isolated VM.
+  (if (not %cells) (%index-cells!))
+  (let ((saved %cells) (cells (make-hash-table equal?)))
+    (hash-table-walk
+     saved
+     (lambda (name cell)
+       (hash-table-set! cells name
+                        (if (and (>= (string-length name) 9) (string=? (substring name 0 9) "%runtime."))
+                            cell (%make-cell (%cell-value cell) (%cell-name cell))))))
+    (%protect (lambda () (set! %cells cells) (thunk))
+              (lambda () (set! %cells saved)))))
 
 (define *env* (make-hash-table eq?))
 (hash-table-set! *env* 'tab-width 8)
@@ -6542,6 +6772,100 @@
 (define %repl-buffer "")          ; typed text not yet run: a datum left open
 (define %repl-abort #f)           ; the REPL's own abort restart, while a datum runs
 (define %level 0)                 ; the break level the REPL reads at; 0 at the top
+(define %presentation-choice #f) ; transient REPL-owned accepted transfer only
+(define %presentation-levels '()) ; restart identities and their originating break
+(define %presentation-owned '()) ; only debugger-owned abort/interrupt continue
+(define %report-styles '())       ; bounded transient native-trap recovery, not image state
+(define %report-recovering? #f)
+(define (%with-debug-restart role thunk)
+  (let ((saved %presentation-owned))
+    (%protect
+     (lambda ()
+       (if (< (length saved) 256)
+           (set! %presentation-owned (cons (cons (%find-restart role) role) saved)))
+       (thunk))
+     (lambda () (set! %presentation-owned saved)))))
+(define (%presentation-current)
+  (let ((env (%cell-value (%session-cell "*env*"))))
+    (if (%table? env)
+        (let* ((data (%table-data env)) (entries (%vector-ref data 2)) (n (%vector-ref data 3)))
+          (let loop ((i 0))
+            (if (< i n)
+                (let ((entry (%vector-ref entries i)))
+                  (if (and entry (%eq? (%vector-ref entry 0) 'presentation))
+                      (%vector-ref entry 1) (loop (+ i 1))))
+                #f))) #f)))
+(define (%presentation-install! settings)
+  (let ((env (%table "set-console-presentation!" (%cell-value (%session-cell "*env*")))))
+    (if settings (%table-put! env 'presentation settings) (%table-delete! env 'presentation)))
+  (if #f #f))
+(define (%restore-report-style saved)
+  ;; Each restoration is independent: a refused color setter must not prevent
+  ;; inverse restoration. No full state packet can rewind the caret.
+  (guard (e (#t #f))
+    (%console-call "report" 5 (vector-copy saved 8 16)) (console-flush))
+  (guard (e (#t #f))
+    (%console-call "report" 7 (vector-copy saved 16 20)) (console-flush)))
+(define (%recover-report-style)
+  (let loop ((xs %report-styles) (saved #f))
+    (if (pair? xs) (loop (cdr xs) (car xs))
+        (if saved
+            (%protect
+             (lambda () (set! %report-recovering? #t) (%restore-report-style saved))
+             (lambda () (set! %report-recovering? #f)))))))
+(define (%with-system-style role emit)
+  ;; Styling failures never re-enter the debugger or repeat the report. Emit
+  ;; once, after setup, restoring only colors/inverse, never the stream caret.
+  (let ((output %output) (target %console-target) (saved #f) (styled? #f) (styles %report-styles))
+    (%protect
+     (lambda ()
+       (set! %output %console) (set! %console-target -1)
+       (guard (e (#t #f)) (console-flush))
+       (let ((settings (%presentation-normalize (%presentation-current))))
+         (if (cdr (assq 'diagnostics settings))
+             (begin
+               (set! saved (guard (e (#t #f)) (%console-call "report" 12 (make-vector 32 0))))
+               (if (>= (length styles) 32) (set! saved #f))
+               (if saved
+                   (begin
+                     (set! %report-styles (cons saved styles))
+                     (guard (e (#t (%restore-report-style saved) #f))
+                       (let* ((colors (vector-copy saved 8 16))
+                              (inverse (%console-u32 saved 16))
+                              (effective (if (= inverse 0) colors
+                                             (vector-append (vector-copy colors 4 8) (vector-copy colors 0 4))))
+                              (backdrop (if %prompt-backdrop-getter
+                                            (guard (e (#t #f)) (%prompt-backdrop-getter)) #f))
+                              (accent (%presentation-color role (%prompt-background-light? effective backdrop) settings)))
+                         (if accent
+                             (begin
+                               (%console-call "report" 7 #(0 0 0 0))
+                               (%console-call "report" 5
+                                              (vector-append (%console-color-bytes "report" accent)
+                                                             (vector-copy effective 4 8)))
+                               (console-flush)
+                               (set! styled? #t))))))))))
+       ;; Optional success notices are omitted on a reporting fallback.
+       (if (or styled? (not (memq role '(abort continue)))) (emit)))
+     (lambda ()
+       (if saved (%restore-report-style saved))
+       (set! %report-styles styles)
+       (set! %output output) (set! %console-target target)))))
+(define (%system-span role text)
+  (%with-system-style role (lambda () (display text))))
+(define (%accepted-restart restart)
+  ;; Called only at a restart target, after cleanup/transfer actually reached
+  ;; it. An application's invoke-restart never installs this identity marker.
+  (let ((choice %presentation-choice))
+    (set! %presentation-choice #f)
+    (if (and choice (%eq? restart (vector-ref choice 0)))
+        (let ((role (vector-ref choice 1)))
+          (if (and (memq role '(abort continue))
+                   (cdr (assq 'restart-status (%presentation-normalize (%presentation-current)))))
+              (guard (e (#t #f))
+                (%system-span role
+                              (string-append (if (eq? role 'abort) "aborted break " "continued break ")
+                                             (number->string (vector-ref choice 2)) "\n"))))))))
 
 ;; Host metadata is private runtime state, never part of the serialized public
 ;; environment. Restore leaves it alone; a new VM starts with an honest label.
@@ -6559,6 +6883,71 @@
 (define (%prompt-home-source-entry address length)
   ;; A reentrant host bridge, not a REPL reset or a session-cell lookup.
   (%set-prompt-home-source! (%memory-utf8 address length))
+  0)
+(define (%prompt-symbols-entry address length)
+  ;; Protected host acquisition: inspect private storage, never call a session
+  ;; procedure, macro, hash equality or discovery hook. Stream small UTF-8
+  ;; pieces into the worker locally; this private read_line signal never reaches
+  ;; the terminal host and never arms an editor. No snapshot is image state.
+  (let ((scanned 0) (sent 0) (budget 65536))
+    (define (send name)
+      (if (and (string? name) (> (string-length name) 0))
+          (let* ((name (if (and (>= (string-length name) 9)
+                                (string=? (substring name 0 9) "%runtime."))
+                           (substring name 9 (string-length name)) name))
+                 (n (string-length name)))
+            (if (and (> n 0) (<= n 128) (< sent 2048)
+                     (not (char=? (string-ref name 0) #\%)))
+                (let* ((bytes (%stage-utf8 name %line-at)) (room (+ bytes 1)))
+                  (if (<= room budget)
+                      (begin
+                        (set! sent (+ sent 1)) (set! budget (- budget room))
+                        (%syscall 6 %line-at bytes -5 0))
+                      (%syscall 6 %line-at -1 -5 0)))))))
+    (define (names entries associations?)
+      (let loop ((entries entries))
+        (if (and (%pair? entries) (< scanned 8192) (< sent 2048))
+            (begin
+              (set! scanned (+ scanned 1))
+              (let ((entry (%car entries)))
+                (if associations? (if (%pair? entry) (set! entry (%car entry))))
+                (if (%symbol? entry) (send (%symbol->string entry))))
+              (loop (%cdr entries))))))
+    (if (and %cells (not (%repl-open?)))
+        (let* ((data (%table-data %cells)) (entries (%vector-ref data 2)) (n (%vector-ref data 3)))
+          (let loop ((i 0))
+            (if (and (< i n) (< scanned 8192) (< sent 2048))
+                (begin
+                  (set! scanned (+ scanned 1))
+                  (let ((entry (%vector-ref entries i)))
+                    (if entry
+                        (let ((name (%vector-ref entry 0)) (cell (%vector-ref entry 1)))
+                          (if (not (%eq? (%cell-value cell) (%unbound))) (send name))
+                          (cond ((or (string=? name "%runtime.%live-macros")
+                                     (string=? name "%runtime.%special-forms"))
+                                 (names (%cell-value cell) #t))
+                                ((string=? name "%runtime.%derived-forms")
+                                 (names (%cell-value cell) #f))))))
+                  (loop (+ i 1)))))))
+    (if (or (>= scanned 8192) (>= sent 2048)) (%syscall 6 %line-at -1 -5 0))
+    0))
+(define (%prompt-presentation-entry address length)
+  ;; Separate worker-local capture; preserve reentrant VM frames as the symbols
+  ;; bridge does. The unread prefix is bounded before JSON allocation.
+  (let* ((prefix (if (<= (string-length %repl-buffer) 8192) %repl-buffer
+                     (make-string 8193 #\space)))
+         (backdrop (if %prompt-backdrop-getter (guard (e (#t #f)) (%prompt-backdrop-getter)) #f))
+         (wire (%presentation-wire prefix backdrop))
+         (n (string-length wire)))
+    ;; Keep every UTF-8 piece inside the existing line scratch area. A long
+    ;; continuation must not overwrite a suspended file/binary operation's
+    ;; staging memory. These calls are captured locally, never Host reads.
+    (let loop ((at 0))
+      (if (< at n)
+          (let* ((end (min n (+ at 256)))
+                 (size (%stage-utf8 (substring wire at end) %line-at)))
+            (%syscall 6 %line-at size -6 0)
+            (loop end)))))
   0)
 (define (%prompt-current-settings)
   (let ((env (%cell-value (%session-cell "*env*"))))
@@ -6733,7 +7122,9 @@
   (if (restart-case
           (begin
             (set! %repl-abort (find-restart 'abort))
-            (with-exception-handler %repl-failed (lambda () (%link-line text) (console-flush) #t)))
+             (with-exception-handler %repl-failed
+               (lambda ()
+                 (%with-debug-restart 'abort (lambda () (%link-line text) (console-flush) #t)))))
         (abort () #f))
       (%repl-result %line-value)))
 
@@ -6749,19 +7140,23 @@
 (define (%repl-failed c)
   ;; The REPL's handler, the outermost: the error, then the break loop where
   ;; it was raised.
+  (set! %presentation-choice #f)
   (%break (lambda () (%report-error c))))
 
 (define (%show-restarts restarts numbered?)
   ;; The restarts on offer on a line of their own, numbered at a break.
   (if (%pair? restarts)
-      (begin (display "restarts:")
-             (let loop ((rs restarts) (i 0))
-               (if (%pair? rs)
-                   (begin (display " ")
-                          (if numbered? (begin (display "[") (display i) (display "] ")))
-                          (display (restart-name (%car rs)))
-                          (loop (%cdr rs) (%fx+ i 1)))))
-             (newline))))
+      (%with-system-style
+       'restart
+       (lambda ()
+          (display "restarts:")
+          (let loop ((rs restarts) (i 0))
+            (if (%pair? rs)
+                (begin (display " ")
+                       (if numbered? (begin (display "[") (display i) (display "] ")))
+                       (display (restart-name (%car rs)))
+                       (loop (%cdr rs) (%fx+ i 1)))))
+          (newline)))))
 
 ;;; ---------------------------------------------------------- the break loop
 ;;;
@@ -6783,12 +7178,19 @@
 (define (%break report)
   ;; Report, then the break loop here, until a restart leaves it. What it
   ;; changes is put back however it is left.
-  (let ((output %output) (level %level) (buffer %repl-buffer))
+  (let ((output %output) (level %level) (buffer %repl-buffer) (levels %presentation-levels))
     (%protect
      (lambda ()
        (set! %output %console)
        (report)
-       (let ((offered (compute-restarts)))
+        (let ((offered (compute-restarts)))
+          (for-each
+           (lambda (restart)
+             (if (and (assq restart %presentation-owned)
+                      (< (length %presentation-levels) 256)
+                      (not (assq restart %presentation-levels)))
+                 (set! %presentation-levels (cons (cons restart (+ level 1)) %presentation-levels))))
+           offered)
          (if (%eq? (%syscall 6 %line-at 0 0 0) 0)
               (with-console-input-mode 'line
                 (lambda ()
@@ -6800,7 +7202,8 @@
                (%show-restarts offered #f)
                (%to-top)))))
      (lambda ()
-       (set! %output output) (set! %level level) (set! %repl-buffer buffer)))))
+        (set! %output output) (set! %level level) (set! %repl-buffer buffer)
+        (set! %presentation-levels levels)))))
 
 (define (%to-top)
   ;; Back to the top level's prompt.
@@ -6841,11 +7244,22 @@
          (chosen (%chosen datum offered)))
     (if chosen
         (let ((args (%restart-arguments chosen)))
-          (if args (apply invoke-restart (%cons chosen args))))
+          (if args
+              (begin
+                (set! %presentation-choice
+                      (vector chosen
+                              (let ((entry (assq chosen %presentation-owned)))
+                                (if (and entry (assq chosen %presentation-levels)) (cdr entry) #f))
+                              (let ((entry (assq chosen %presentation-levels)))
+                                (if entry (cdr entry) %level))))
+                (apply invoke-restart (%cons chosen args)))))
         (begin
           (set! %line-value (if #f #f))
           (if (restart-case
-                  (with-exception-handler %repl-failed (lambda () (set! %line-value (eval datum)) (console-flush) #t))
+                  (with-exception-handler %repl-failed
+                    (lambda ()
+                      (%with-debug-restart 'abort
+                        (lambda () (set! %line-value (eval datum)) (console-flush) #t))))
                 (abort () #f))
               (%repl-result %line-value))))))
 
@@ -6867,7 +7281,7 @@
   ;; and the rest take none. #f when no value came.
   (if (memq (restart-name r) '(use-value store-value))
       (begin
-        (display "value: ")
+        (%system-span 'restart "value: ")
         (let ((line (%read-console-line #f)))
           (if line
               (guard (e (#t (%report-error e) #f))
@@ -6889,9 +7303,13 @@
   ;; restart that returns here so the computation goes on, as SBCL's
   ;; interactive interrupt offers. With no abort to return to there is no
   ;; top level to enter, and the computation goes on.
-  (if (%find-restart 'abort)
-      (restart-case (%break (lambda () (display "error: interrupted") (newline)))
-        (continue () (if #f #f)))))
+  (if (and (not %report-recovering?) (%find-restart 'abort))
+      (begin
+        (%recover-report-style)
+      (restart-case
+          (%with-debug-restart 'continue
+            (lambda () (%break (lambda () (%system-span 'warning "error: interrupted") (newline)))))
+        (continue () (if #f #f))))))
 
 (define (%repl-reset address length)
   ;; The reset export: a trap ended the last call into the runtime, and the
@@ -6907,6 +7325,13 @@
   (set! %restarts '())
   (set! %output %console)
   (set! %console-target -1)
+  ;; Native traps skip dynamic-wind cleanup, too. Do not retain dead download
+  ;; descriptors or response buffers behind the private binary roots.
+  (for-each (lambda (entry)
+              (%syscall 9 (vector-ref (cdr entry) 0) 0 0 0)
+              (%set-cdr! (%port-data (car entry)) -1))
+            %binary-ports)
+  (set! %binary-ports '())
   ;; An engine trap skipped scoped cleanup. Return the input owner to line
   ;; mode directly, before the ordinary error barrier can report a refusal.
   (if (not (%fx< %console-fd 0))
@@ -6915,15 +7340,23 @@
         (%store-byte (+ %console-at 2) 0) (%store-byte (+ %console-at 3) 0)
         (%syscall 27 %console-fd 24 %console-at 4)))
   (set! %load-dirs '())
+  (set! %load-paths '())
+  (set! %load-main '())
   (set! %equal-assumed #f)
   (set! %print-labels '())
   (set! %print-assigned '())
   (set! %repl-buffer "")
   (set! %repl-abort #f)
+  (set! %presentation-choice #f)
+  (set! %presentation-levels '())
+  (set! %presentation-owned '())
   (set! %level 0)
   (set! %line-value (if #f #f))
   (guard (e (#t (%report-error e))) (console-flush))
-  (display "error: ") (display (%memory-utf8 address length)) (newline)
+  (%recover-report-style)
+  (set! %report-styles '())
+  (set! %report-recovering? #f)
+  (%system-span 'error "error: ") (display (%memory-utf8 address length)) (newline)
   (%prompt 0)
   0)
 
@@ -7156,6 +7589,7 @@
              (%image-value (%condition-kind x)) (%image-value (%condition-message x))
              (%image-value (%condition-irritants x)))))
         ((%port? x)
+          (if (assq x %binary-ports) (%fail "save: cannot save a live binary port; close it first"))
           (if (%terminal-state x) (%fail "save: cannot save a live terminal port; close it first"))
           (%image-made-after x
            (lambda () (%image-uint %img-port) (%image-uint (%port-kind x)) (%image-value (%port-data x)))))))
@@ -7564,6 +7998,7 @@
 (require 'format)
 (require 'json)
 (require 'color)
+(require 'binary)
 (require 'console-event)
 (require 'input-event)
 (require 'display)

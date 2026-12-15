@@ -7,10 +7,20 @@ path starts at `/` and uses forward slashes, such as `/home/notes.txt`.
 
 - **Names are case-sensitive.** `/home/Notes.txt` and `/home/notes.txt` are two
   different files.
-- **A path that doesn't start with `/` is relative to the current directory.**
+- **Leading `~` means `/home`.** `(cd "~")` enters your virtual home, and
+  `"~/notes.txt"` names `/home/notes.txt`, regardless of the current directory
+  or the native folder mounted there. Only exact `~` and leading `~/` expand:
+  `~name`, `/tmp/~` and `a/~/b` are literal names.
+- **Other paths that don't start with `/` are relative to the current directory.**
   `.` means the current directory and `..` its parent. `..` at `/` stays at
   `/`.
 - A name can be up to 255 bytes long.
+
+Home expansion happens before resolving separators, `.` and `..`: `"~//notes.txt"`
+names `/home/notes.txt`, while `"~/../etc/init.lisp"` names the read-only system
+file `/etc/init.lisp`. It changes no permissions. This shorthand applies to
+filesystem path arguments, not ordinary strings passed to `display` or string
+procedures, and not URLs.
 
 ## The map
 
@@ -19,7 +29,7 @@ path starts at `/` and uses forward slashes, such as `/home/notes.txt`.
 | `/etc` | Read-only system settings. `/etc/init.lisp` is the boot script | No: rebuilt each start |
 | `/bin` | Read-only programs: `ls`, `cat`, `cp` and the rest | No: rebuilt each start |
 | `/lib` | Read-only Lisp libraries and built-in documentation | No: rebuilt each start |
-| `/usr/examples` | Read-only example programs to `load`, one topic each | No: rebuilt each start |
+| `/usr/examples` | Read-only example programs, one topic each; `load` definitions or `run-file` guarded demos | No: rebuilt each start |
 | `/home` | **Your files**: the browser's storage for this site, or a folder on your computer that you chose ([below](#mounting-a-folder-from-your-computer)) | **Yes**, unless the boot line says `memory only` |
 | `/home/.wdos.json` | [User settings](02-the-prompt.md#user-settings-homewdosjson), including the tab-stop interval | Yes, on a persistent `/home` disk |
 | `/home/init.lisp` | Optional Lisp session initialization ([below](#session-initialization)) | Yes, on a persistent `/home` disk |
