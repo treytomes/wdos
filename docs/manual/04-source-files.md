@@ -144,16 +144,40 @@ A symbol names a library in `/lib`. Five are supplied (see the
 | Library | What it adds |
 | --- | --- |
 | `(require 'cl)` | Common Lisp names: `defun`, `setf`, `dolist`, `handler-case`, `unwind-protect` and more |
-| `(require 'test)` | A test framework: `define-test`, `check`, `run-tests` |
+| `(require 'test)` | A test framework: `define-test`, `check`, `run-tests/report` |
 | `(require 'pretty)` | `pretty-string` |
 | `(require 'net)` | `net-request` and the response procedures, which reach a URL through `/dev/net` ([Chapter 3](03-files-and-directories.md#sending-a-request)); the desktop app only |
 | `(require 'regex)` | Regular expressions, from `regexp` to the match's own procedures ([Chapter 11](11-regular-expressions.md)) |
 
-`format` and the JSON procedures are already built in, so you don't need to
+`format`, the JSON procedures and the standard color records are already built in, so you don't need to
 require them.
 
 wdos has no namespaces. Everything a library defines becomes a global name,
 just as `load` would make it.
+
+### Running tests at the prompt
+
+Use **`run-tests/report`** when you want to keep working after the tests:
+
+```lisp
+> (require 'test)
+> (define-test arithmetic (check (+ 1 2) 3))
+> (run-tests/report)
+```
+
+It prints the PASS/FAIL lines and the `== RESULT: ... ==` summary, returns
+`(passed total)`, and gives you the next prompt. This also applies to regex tests.
+
+**`run-tests` is the batch runner.** It prints the same report, then calls
+`exit`: status 0 when all checks pass and at least one ran, otherwise status 1.
+In wdos, Lisp is the machine, so this halts the VM. The missing prompt after its
+summary is deliberate, not a computation still running. Use the **reboot** menu
+or reload the page to start again; `/home` files remain, but unsaved definitions
+are lost.
+
+Some suite files end with `(run-tests)` themselves. Loading one also halts the
+VM after its report; use a copy in `/home` ending in `(run-tests/report)` for
+interactive work.
 
 ## Macros in files
 
@@ -188,10 +212,10 @@ each program in `/bin` and prints the `home:` line:
 (if (file-exists? "/etc/store.txt") (begin (cat "/etc/store.txt") (newline)))
 ```
 
-You can edit it, or the programs in `/bin`, during a session. Run `(load
-"/etc/init.lisp")` to apply your changes. **These files are rebuilt every time
-the page loads**, so your changes last only until the next reload. To start
-with your own setup every time, do one of these:
+The boot script and the programs in `/bin` are **read-only** from the prompt.
+They are rebuilt every time the page loads. To customize a program, copy it to
+`/home`, edit your copy and load that file. To start with your own setup every
+time, do one of these:
 
 - keep your setup in a file in `/home`, and load it after the page starts:
   `(load "/home/setup.lisp")`;

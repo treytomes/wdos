@@ -133,6 +133,11 @@ ${PROGRAM_FILES.map((file) => `(load "/bin/${file}")`).join('\n')}
 ;; with no store keeps no such file, and then this prints nothing. The line has
 ;; no newline of its own, and the prompt starts no row, so this ends it.
 (if (file-exists? "/etc/store.txt") (begin (cat "/etc/store.txt") (newline)))
+;; Start in the mounted home, even when it has no initialization script.
+;; User initialization may deliberately choose another working directory.
+(if (directory? "/home") (change-directory "/home"))
+;; The user's optional session setup runs last, in the live session.
+(if (file-exists? "/home/init.lisp") (load "/home/init.lisp"))
 `;
 
 /**

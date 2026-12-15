@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict';
 import { beginCheck } from './paces-control.mjs';
 
-import { ConsoleProvider } from '../src/fs/providers/console.js';
+import { ConsoleProvider, DEVICES } from '../src/fs/providers/console.js';
 import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { createRoot } from '../src/fs/root.js';
 import { Vfs } from '../src/fs/vfs.js';
@@ -405,7 +405,7 @@ await check('a /dev directory lists its devices and will not take entries', () =
   const vfs = deviceTree();
   const dev = handleOf(vfs.open('/dev', OPEN.read));
   assert.ok(dev >= 0, 'the directory opens');
-  assert.deepEqual(listNames(vfs, dev), ['console', 'tty', 'null'], 'three devices');
+  assert.deepEqual(listNames(vfs, dev), [...DEVICES], 'console, null and control devices');
   assert.equal(listNames(vfs, dev).includes('random'), false, 'a name is reserved for later, not served');
   assert.equal(vfs.read(dev, new Uint8Array(4)), STATUS.isDirectory, 'reading the directory answers -4');
   assert.equal(vfs.scan(dev, 99, new Uint8Array(8)), 0, 'past the last name is the end of the listing');
@@ -463,7 +463,7 @@ await check('the root lists the folders its mounts hang off', () => {
   vfs.close(home);
 
   const dev = handleOf(vfs.open('/dev', OPEN.read));
-  assert.deepEqual(listNames(vfs, dev), ['console', 'tty', 'null'], 'and /dev still answers with its devices');
+  assert.deepEqual(listNames(vfs, dev), [...DEVICES], 'and /dev still answers with its devices');
   vfs.close(dev);
 });
 

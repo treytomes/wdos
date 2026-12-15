@@ -7,6 +7,8 @@
  */
 
 import { Display, displayMode, displayModeName, isDisplayMode } from './display.js';
+import { SolidColorDisplay } from './solid-color.js';
+import { color as palette, isColor, rgba } from './color.js';
 
 /** How many layers a display stack has: 0 (frontmost) to 7 (backmost). @type {number} */
 const LAYER_COUNT = 8;
@@ -19,6 +21,7 @@ const LAYER_COUNT = 8;
  * @typedef {object} Slot
  * @property {number} index the layer number, 0 (frontmost) to 7
  * @property {number} mode the mode currently installed
+ * @property {number} generation monotonic attachment revision, including reserved-object reactivation
  * @property {Display} display the display currently installed
  * @property {Map<number, Display>} reserve the display for each mode, built on first use
  */
@@ -49,12 +52,17 @@ export class DisplayManager {
     this._page = null;
     /** @type {(() => void) | null} the render loop's wake-up, if one is attached */
     this._wake = null;
+    /** @type {import('./color.js').Color | null} cached immutable backdrop source */
+    this._backdropSource = null;
+    this._backdropAlpha = -1;
+    this._backdropColor = palette.black;
     /** @type {Slot[]} one entry per layer */
     this._slots = Array.from({ length: layerCount }, (_, index) => {
       const display = new Display({ manager: this, index });
       return {
         index,
         mode: displayMode.off,
+        generation: 1,
         display,
         reserve: new Map([[displayMode.off, display]]),
       };
@@ -198,6 +206,42 @@ export class DisplayManager {
     return this._slot(index).display;
   }
 
+  /** @param {number} index slot @returns {number} attachment revision */
+  generation(index) { return this._slot(index).generation; }
+
+  /** Effective line/debugger backing, independent of generic graphics handles.
+   * @returns {import('./color.js').Color} solid layer 7 over opaque black, or black */
+  focusedBackdropColor() {
+    const display = this._slots[7]?.display;
+    if (!(display instanceof SolidColorDisplay)) return palette.black;
+    const source = display.color;
+    const alpha = display.alpha;
+    if (!isColor(source) || !Number.isFinite(alpha) || alpha < 0 || alpha > 1) throw new Error('invalid backdrop');
+    if (source !== this._backdropSource || alpha !== this._backdropAlpha) {
+      const scale = source.a / 255 * alpha;
+      this._backdropColor = rgba(Math.round(source.r * scale), Math.round(source.g * scale), Math.round(source.b * scale));
+      this._backdropSource = source;
+      this._backdropAlpha = alpha;
+    }
+    return this._backdropColor;
+  }
+
+  /** Trusted VM cleanup: discard a program slot's reserves, never called for console 3.
+   * @param {number} index slot @param {number} [mode=0] default mode */
+  resetLayer(index, mode = displayMode.off) {
+    const slot = this._slot(index);
+    const next = this.create(mode);
+    if (this._page) next.layout(this._page);
+    for (const display of slot.reserve.values()) display._detach();
+    slot.reserve = new Map([[mode, next]]);
+    slot.mode = mode;
+    slot.display = next;
+    slot.generation += 1;
+    next._attach(this, index);
+    this._dirty = true;
+    this._noteDirty();
+  }
+
   /**
    * Switch a slot to a mode, swapping in the display of that type. The display
    * that was there is detached; the new one is laid out for the current page.
@@ -218,6 +262,7 @@ export class DisplayManager {
     if (this._page) next.layout(this._page);
     slot.mode = mode;
     slot.display = next;
+    slot.generation += 1;
     next._attach(this, slot.index);
     if (previous && previous !== next) previous._detach();
 
@@ -255,6 +300,7 @@ export class DisplayManager {
     if (this._page) display.layout(this._page);
     slot.mode = mode;
     slot.display = display;
+    slot.generation += 1;
     display._attach(this, index);
     if (previous && previous !== display) previous._detach();
 
@@ -320,10 +366,26 @@ export class DisplayManager {
   render(ctx, page) {
     const dpr = page && Number.isFinite(page.dpr) ? page.dpr : 1;
     let drew = false;
+    // Only an active line editor takes presentation ownership. Selected alpha
+    // and program content are untouched; raw/program execution draws normally.
+    const console = /** @type {import('./text.js').TextDisplay | undefined} */ (this._slots[3]?.display);
+    const readingLine = console?.consoleInput?.line !== null && console?.consoleInput?.line !== undefined;
+    if (readingLine) {
+      // A standalone manager render must not expose the previous program frame
+      // through transparent cells or a translucent managed backdrop.
+      if (typeof ctx.setTransform === 'function') ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, page.width, page.height);
+      drew = true;
+    }
 
     for (let index = this._slots.length - 1; index >= 0; index -= 1) {
       const slot = this._slots[index];
       if (!slot || slot.mode === displayMode.off) continue;
+      if (readingLine && index !== 3 &&
+          !(index === 7 && slot.display instanceof SolidColorDisplay)) continue;
 
       const display = slot.display;
       if (display.alpha <= 0) continue;
@@ -381,7 +443,9 @@ export class DisplayManager {
   _reserveFor(slot, mode) {
     const existing = slot.reserve.get(mode);
     if (existing) return existing;
-    const created = this.create(mode);
+    const factory = this._types.get(mode);
+    const created = mode === displayMode.off ? new Display({ manager: this, index: slot.index }) :
+      factory ? factory({ manager: this, index: slot.index }) : this.create(mode);
     slot.reserve.set(mode, created);
     return created;
   }

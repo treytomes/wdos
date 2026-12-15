@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 336, in 20 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 420, in 21 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -42,6 +42,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Derived forms](#derived-forms) — `and`, `case`, `cond`, `define-record-type`, `do`, `guard`, `let*`, `let*-values`, `let-values`, `letrec`, `letrec*`, `library`, `or`, `parameterize`, `restart-case`, `unless`, `when`
 - [Equality and types](#equality-and-types) — `boolean=?`, `boolean?`, `char?`, `eq?`, `equal?`, `eqv?`, `integer?`, `not`, `number?`, `procedure?`, `string?`, `symbol?`
 - [Numbers](#numbers) — `*`, `+`, `-`, `/`, `<`, `<=`, `=`, `>`, `>=`, `abs`, `acos`, `asin`, `atan`, `ceiling`, `complex?`, `cos`, `denominator`, `even?`, `exact`, `exact->inexact`, `exact-integer-sqrt`, `exact-integer?`, `exact-rational?`, `exact?`, `exp`, `expt`, `finite?`, `floor`, `floor-quotient`, `floor-remainder`, `floor/`, `gcd`, `inexact`, `inexact->exact`, `inexact?`, `infinite?`, `lcm`, `log`, `magnitude`, `max`, `min`, `modulo`, `nan?`, `negative?`, `numerator`, `odd?`, `positive?`, `quotient`, `rational?`, `rationalize`, `real?`, `remainder`, `round`, `sin`, `sqrt`, `square`, `tan`, `truncate`, `truncate-quotient`, `truncate-remainder`, `truncate/`, `zero?`
+- [Colors](#colors) — `color`, `color-alpha`, `color-blue`, `color-green`, `color-red`, `color:black`, `color:blue`, `color:brown`, `color:cyan`, `color:dark-gray`, `color:green`, `color:light-blue`, `color:light-cyan`, `color:light-gray`, `color:light-green`, `color:light-magenta`, `color:light-red`, `color:magenta`, `color:red`, `color:transparent`, `color:white`, `color:yellow`, `color=?`, `color?`
 - [Lists](#lists) — `alist-delete`, `any`, `append`, `append-map`, `assoc`, `assq`, `assv`, `caaaar`, `caaadr`, `caaar`, `caadar`, `caaddr`, `caadr`, `caar`, `cadaar`, `cadadr`, `cadar`, `caddar`, `cadddr`, `caddr`, `cadr`, `car`, `cdaaar`, `cdaadr`, `cdaar`, `cdadar`, `cdaddr`, `cdadr`, `cdar`, `cddaar`, `cddadr`, `cddar`, `cdddar`, `cddddr`, `cdddr`, `cddr`, `cdr`, `cons`, `delete`, `delete-duplicates`, `every`, `filter`, `filter-map`, `find`, `fold`, `for-each`, `iota`, `length`, `list`, `list-ref`, `list-tail`, `list?`, `map`, `member`, `memq`, `memv`, `null?`, `pair?`, `reduce`, `remove`, `reverse`, `set-car!`, `set-cdr!`, `sort`
 - [Characters](#characters) — `char->integer`, `char-alphabetic?`, `char-ci=?`, `char-downcase`, `char-lower-case?`, `char-numeric?`, `char-upcase`, `char-upper-case?`, `char-whitespace?`, `char<=?`, `char<?`, `char=?`, `char>=?`, `char>?`, `digit-value`, `integer->char`
 - [Strings](#strings) — `list->string`, `make-string`, `number->string`, `string`, `string->list`, `string->number`, `string->symbol`, `string-append`, `string-ci=?`, `string-copy`, `string-copy!`, `string-downcase`, `string-fill!`, `string-index`, `string-join`, `string-length`, `string-prefix?`, `string-ref`, `string-search`, `string-set!`, `string-split`, `string-suffix?`, `string-trim`, `string-upcase`, `string<=?`, `string<?`, `string=?`, `string>=?`, `string>?`, `substring`, `symbol->string`
@@ -53,7 +54,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Output](#output) — `display`, `format`, `newline`, `write`
 - [Ports](#ports) — `char-ready?`, `eof-object`, `eof-object?`, `get-output-string`, `json-read`, `json-write`, `open-input-string`, `open-output-string`, `peek-char`, `read`, `read-char`, `read-line`, `read-string`, `with-output-to-string`, `write-char`, `write-string`
 - [Files](#files) — `call-with-input-file`, `call-with-input-output-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `file-exists?`, `open-input-file`, `open-input-output-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
-- [The system](#the-system) — `*env*`, `exit`, `load`, `procedure-documentation`, `reboot`
+- [The system](#the-system) — `*env*`, `clear`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-read-event`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-scroll!`, `display-size`, `display-write-at!`, `display?`, `exit`, `get-internal-real-time`, `internal-time-units-per-second`, `load`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `reset-prompt!`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-prompt!`, `wait-frame`, `with-console-input-mode`, `with-console-state`
 - [The compiler and reader](#the-compiler-and-reader) — `documentation`, `documentation-category`
 - [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `make-directory`
 - [Compiled code](#compiled-code) — `compile-file`, `compile-file-pathname`
@@ -490,6 +491,105 @@ Two values: the quotient of n by d rounded toward zero, and the remainder, which
 **`zero?`** · *procedure*  
 `(zero? z)`  
 True if z is zero, exact or inexact.
+
+
+## Colors
+
+**`color`** · *procedure*  
+`(color red green blue [alpha])`  
+An immutable RGBA record. Channels are exact integers from 0 to 255; alpha defaults to 255.
+
+**`color-alpha`** · *procedure*  
+`(color-alpha color)`  
+The color's alpha channel, from 0 (transparent) to 255 (opaque).
+
+**`color-blue`** · *procedure*  
+`(color-blue color)`  
+The color's blue channel, an exact integer from 0 to 255.
+
+**`color-green`** · *procedure*  
+`(color-green color)`  
+The color's green channel, an exact integer from 0 to 255.
+
+**`color-red`** · *procedure*  
+`(color-red color)`  
+The color's red channel, an exact integer from 0 to 255.
+
+**`color:black`** · *value*  
+`color:black`  
+Opaque CGA black: RGBA (0 0 0 255).
+
+**`color:blue`** · *value*  
+`color:blue`  
+Opaque CGA blue: RGBA (0 0 170 255).
+
+**`color:brown`** · *value*  
+`color:brown`  
+Opaque CGA brown: RGBA (170 85 0 255).
+
+**`color:cyan`** · *value*  
+`color:cyan`  
+Opaque CGA cyan: RGBA (0 170 170 255).
+
+**`color:dark-gray`** · *value*  
+`color:dark-gray`  
+Opaque CGA dark gray: RGBA (85 85 85 255).
+
+**`color:green`** · *value*  
+`color:green`  
+Opaque CGA green: RGBA (0 170 0 255).
+
+**`color:light-blue`** · *value*  
+`color:light-blue`  
+Opaque CGA light blue: RGBA (85 85 255 255).
+
+**`color:light-cyan`** · *value*  
+`color:light-cyan`  
+Opaque CGA light cyan: RGBA (85 255 255 255).
+
+**`color:light-gray`** · *value*  
+`color:light-gray`  
+Opaque CGA light gray: RGBA (170 170 170 255).
+
+**`color:light-green`** · *value*  
+`color:light-green`  
+Opaque CGA light green: RGBA (85 255 85 255).
+
+**`color:light-magenta`** · *value*  
+`color:light-magenta`  
+Opaque CGA light magenta: RGBA (255 85 255 255).
+
+**`color:light-red`** · *value*  
+`color:light-red`  
+Opaque CGA light red: RGBA (255 85 85 255).
+
+**`color:magenta`** · *value*  
+`color:magenta`  
+Opaque CGA magenta: RGBA (170 0 170 255).
+
+**`color:red`** · *value*  
+`color:red`  
+Opaque CGA red: RGBA (170 0 0 255).
+
+**`color:transparent`** · *value*  
+`color:transparent`  
+Transparent black: RGBA (0 0 0 0).
+
+**`color:white`** · *value*  
+`color:white`  
+Opaque CGA white: RGBA (255 255 255 255).
+
+**`color:yellow`** · *value*  
+`color:yellow`  
+Opaque CGA yellow: RGBA (255 255 85 255).
+
+**`color=?`** · *procedure*  
+`(color=? first second)`  
+\#t if two color records have the same four channels. Ordinary record equality still compares identity.
+
+**`color?`** · *procedure*  
+`(color? value)`  
+\#t if value is a color record.
 
 
 ## Lists
@@ -1308,7 +1408,7 @@ Writes the characters of string to port.
 
 **`call-with-input-file`** · *procedure*  
 `(call-with-input-file path proc)`  
-Calls proc with an input port on the file, closed afterwards.
+Calls proc with an input port on the file, closed afterwards. Console/tty ports read from the existing line editor and close on unwinding.
 
 **`call-with-input-output-file`** · *procedure*  
 `(call-with-input-output-file path proc)`  
@@ -1316,7 +1416,7 @@ Calls proc with a port that reads and writes the file, as open-input-output-file
 
 **`call-with-output-file`** · *procedure*  
 `(call-with-output-file path proc)`  
-Calls proc with an output port on the file, closed afterwards.
+Calls proc with an output port on the file, closed afterwards. Console/tty output is live, and its port closes on unwinding without closing the default console.
 
 **`close-input-port`** · *procedure*  
 `(close-input-port port)`  
@@ -1360,15 +1460,15 @@ True if there is a file at path.
 
 **`open-input-file`** · *procedure*  
 `(open-input-file path)`  
-An input port reading the file at path.
+An input port reading the file at path. /dev/console and /dev/tty are live terminal ports using the existing line editor.
 
 **`open-input-output-file`** · *procedure*  
 `(open-input-output-file path)`  
-A port that reads and writes the file at path, which must exist, for a device such as /dev/net/clone. Each write to it, such as one write-string, reaches the file before the call returns.
+A port that reads and writes the file at path, which must exist, for a device such as /dev/net/clone. Each write reaches the file before the call returns. Console/tty ports also support console-control and line-edited input.
 
 **`open-output-file`** · *procedure*  
 `(open-output-file path)`  
-An output port writing the file at path, which is replaced.
+An output port writing the file at path, which is replaced. /dev/console and /dev/tty instead open live terminal handles: writes are immediate, with no creation or truncation.
 
 **`require`** · *procedure*  
 `(require 'name), (require "file.lisp")`  
@@ -1393,9 +1493,173 @@ Writes x with a datum label for every part it shares, so the sharing reads back.
 `*env*`  
 The VM environment hash table, keyed by symbols. tab-width controls console tab stops; defaults and user settings are loaded at reboot. Interactive changes last for the session.
 
+**`clear`** · *procedure*  
+`(clear)`  
+An alias for console-clear!: clears the console without changing the session.
+
+**`console-cell`** · *procedure*  
+`(console-cell column row)`  
+The visible cell as (glyph foreground background), where glyph is a CP437 integer 0 to 255 and colors are standard color records. Returns \#f outside the grid. Does not change presentation state.
+
+**`console-clear!`** · *procedure*  
+`(console-clear!)`  
+Clears the console and moves its caret to the top-left, through control on its terminal handle. Earlier output is flushed first. Definitions, files, history and the VM environment are unchanged. Returns no value.
+
+**`console-clear-region!`** · *procedure*  
+`(console-clear-region! column row width height)`  
+Fills a clipped rectangle with spaces using effective colors after inverse. Coordinates are signed 32-bit exact integers; dimensions are non-negative 32-bit exact integers. Empty rectangles do nothing. Leaves caret and style unchanged. Returns no value.
+
+**`console-colors`** · *procedure*  
+`(console-colors)`  
+The selected foreground and background as two standard color records. A transparent background has alpha zero.
+
+**`console-control`** · *procedure*  
+`(console-control terminal-port operation . arguments)`  
+Controls an open /dev/console or /dev/tty port. Operations: get-size, get-position, set-position, get-colors, set-colors, get-inverse, set-inverse, get-cursor-visible, set-cursor-visible, get-cursor-blink, set-cursor-blink, clear, clear-region, scroll, write-at, get-cell and set-cell. Arguments and results match the default console procedures. Mutations require a writable terminal port; queries accept either mode. Rejects closed, ordinary file and string ports before effects.
+
+**`console-cursor-blink?`** · *procedure*  
+`(console-cursor-blink?)`  
+Whether the console cursor is selected to blink.
+
+**`console-cursor-visible?`** · *procedure*  
+`(console-cursor-visible?)`  
+The console's selected cursor visibility.
+
+**`console-event-action`** · *procedure*  
+`(console-event-action event)`  
+A key event's action: down, up or repeat; \#f for resize.
+
+**`console-event-char`** · *procedure*  
+`(console-event-char event)`  
+The key's Unicode character, or \#f for a non-printing key or resize. This is not CP437 output folding.
+
+**`console-event-key`** · *procedure*  
+`(console-event-key event)`  
+A key event's stable key symbol, or \#f for a resize. Physical keys use lowercase names independently of the character typed.
+
+**`console-event-kind`** · *procedure*  
+`(console-event-kind event)`  
+The event kind: key or resize.
+
+**`console-event-modifiers`** · *procedure*  
+`(console-event-modifiers event)`  
+A fresh list of shift, ctrl, alt and meta symbols active for the key event, in that order. Empty for resize; changing the returned list does not change the event.
+
+**`console-event-size`** · *procedure*  
+`(console-event-size event)`  
+A resize event's new (columns rows) as a fresh list, or \#f for a key event.
+
+**`console-event?`** · *procedure*  
+`(console-event? value)`  
+Whether value is an immutable standard console event record.
+
+**`console-flush`** · *procedure*  
+`(console-flush)`  
+Delivers default-console output and queued mutations, reporting the first refused batch as a condition once. Returns no value. Console queries except mirrored held-key reads, input waits, batch-buffer exhaustion and datum completion are implicit barriers. Use before a long computation when drawing must already be visible. Explicit terminal-port controls remain synchronous.
+
+**`console-input-mode`** · *procedure*  
+`(console-input-mode)`  
+The default terminal's current input mode, line or raw.
+
+**`console-inverse?`** · *procedure*  
+`(console-inverse?)`  
+Whether future console text swaps the selected foreground and background.
+
+**`console-key-down?`** · *procedure*  
+`(console-key-down? key)`  
+Whether a known key symbol is currently held, without consuming an event or forcing a console delivery barrier. The compiled worker reads a shared mirror without a page round trip. Names include left/right/up/down, enter, escape, tab, space, f1 through f12, modifiers and lowercase printable keys.
+
+**`console-position`** · *procedure*  
+`(console-position)`  
+The console caret as (column row), zero-based. A column equal to the width means the next character wraps.
+
+**`console-read-event`** · *procedure*  
+`(console-read-event [timeout-ms])`  
+In raw mode, returns the next immutable console event or \#f on timeout. No argument waits; 0 polls; a positive signed 32-bit exact integer bounds the wait in milliseconds. Consumes one event, never line input. Earlier drawing is delivered before waiting.
+
+**`console-scroll!`** · *procedure*  
+`(console-scroll! lines)`  
+Scrolls by a signed 32-bit exact integer: positive moves text up, negative down. Fills exposed cells with spaces using effective colors after inverse. Moves and clamps the caret row with the text, preserving its column. An amount at least the height blanks the grid. Returns no value.
+
+**`console-size`** · *procedure*  
+`(console-size)`  
+The visible console grid as (columns rows), in cells.
+
+**`console-tab-width`** · *procedure*  
+`(console-tab-width)`  
+The console's effective tab interval from the VM environment, including its fallback for an invalid or absent setting.
+
+**`console-write-at!`** · *procedure*  
+`(console-write-at! column row text [foreground [background]])`  
+Draws a single-row string at signed 32-bit cell coordinates, clipping without wrapping or scrolling. Expands tabs against absolute console stops; rejects newline and carriage return. Optional color records default to selected colors; honors inverse. Does not move the caret or change selected style. Returns no value.
+
+**`display-alpha`** · *procedure*  
+`(display-alpha handle)`  
+The selected whole-layer alpha, from 0 to 1. Refuses stale handles and delivers prior drawing/errors.
+
+**`display-cell`** · *procedure*  
+`(display-cell handle column row)`  
+The visible program text cell as (glyph foreground background), with a literal CP437 byte and immutable standard colors; \#f outside the grid. Signed 32-bit exact coordinates. Delivers pending drawing/errors.
+
+**`display-clear!`** · *procedure*  
+`(display-clear! handle)`  
+Clear the visible program text layer with spaces and selected colors/inverse, resetting only that layer's caret. Does not change the console, history, input or backdrop. Batched; returns no value.
+
+**`display-clear-region!`** · *procedure*  
+`(display-clear-region! handle column row width height)`  
+Fill a clipped program text-layer rectangle with spaces and selected colors/inverse, without moving a caret. Origins are signed 32-bit exact integers; dimensions are non-negative signed 32-bit exact integers. Empty/offscreen regions have no effects. Batched; returns no value.
+
+**`display-color`** · *procedure*  
+`(display-color handle)`  
+The solid-color layer's immutable standard RGBA record. Layer 7 is the default independent console backdrop. Other display modes and stale handles raise conditions.
+
+**`display-colors`** · *procedure*  
+`(display-colors handle)`  
+The program text layer's selected foreground and background as immutable standard color records, preserving transparent RGB. Delivers pending drawing/errors.
+
+**`display-dimensions`** · *procedure*  
+`(display-dimensions handle)`  
+The program text layer's visible (columns rows), in cells, updated on resize. Not the CSS page size: use display-size for that. Text queries deliver pending graphics mutations/errors. Off, solid-color, protected and stale handles raise conditions.
+
+**`display-inverse?`** · *procedure*  
+`(display-inverse? handle)`  
+Whether positioned text and clearing on a program text layer swap foreground/background. Literal cell writes ignore inverse. Delivers pending drawing/errors.
+
+**`display-layer`** · *procedure*  
+`(display-layer n)`  
+A borrowed opaque handle for layer n (0 to 7, except protected console layer 3). A mode change invalidates old handles, even when a reserved display is reactivated. Graphics handles cannot be saved in session images. Available through require display; standard display remains printing.
+
+**`display-mode`** · *procedure*  
+`(display-mode n)`  
+The selected layer mode as a symbol. Console layer 3 may report text, but has no graphics handle.
+
+**`display-scroll!`** · *procedure*  
+`(display-scroll! handle lines)`  
+Scroll the visible program text layer by signed 32-bit exact lines: positive up, negative down. Exposed rows are spaces in selected colors/inverse; shifts at least the height clear the grid. Hidden backing cells and the console are untouched. Batched; returns no value.
+
+**`display-size`** · *procedure*  
+`(display-size)`  
+The committed drawable page surface as (width height), rounded to whole CSS pixels. Includes partial-cell space; excludes the reserved toolbar inset and ignores device-pixel ratio. Zero dimensions are valid for a hidden/minimized surface. Delivers earlier console drawing/errors but does not otherwise move the caret or change style. A host without actual page geometry raises a condition, never guesses from text cells.
+
+**`display-write-at!`** · *procedure*  
+`(display-write-at! handle column row text [foreground [background]])`  
+Draw a single-row string on a program text layer without wrapping, scrolling or moving any caret. Signed 32-bit exact coordinates clip to visible cells. Tabs expand at absolute stops using the VM's tab-width setting; characters above CP437's 255 become ?. Optional standard colors override selected colors, then inverse applies. The whole source and colors are validated before drawing; CR/LF anywhere are refused. Bounded visible runs are batched; returns no value.
+
+**`display?`** · *procedure*  
+`(display? value)`  
+Whether value is a canonical display handle, including stale handles. Does not query the host.
+
 **`exit`** · *procedure*  
 `(exit [code])`  
 Ends the program: (exit) and (exit \#t) succeed, (exit \#f) fails, (exit n) exits with n.
+
+**`get-internal-real-time`** · *procedure*  
+`(get-internal-real-time)`  
+Monotonic whole elapsed milliseconds for this VM, as an exact integer without signed-fixnum or 32-bit wraparound. The worker reads a shared page-sampled clock without a round trip. Resolution follows page sampling; this is elapsed time, not CPU time. Does not deliver queued drawing. A fresh VM starts a fresh clock.
+
+**`internal-time-units-per-second`** · *value*  
+`internal-time-units-per-second`  
+1000: get-internal-real-time is measured in milliseconds. Divide an elapsed difference by this value to obtain seconds.
 
 **`load`** · *procedure*  
 `(load path)`  
@@ -1405,9 +1669,85 @@ Loads the file at path, relative to the file being loaded, and answers the path 
 `(procedure-documentation proc)`  
 The documentation of proc, or \#f: the call form on its first line, then what it does.
 
+**`prompt-segment`** · *procedure*  
+`(prompt-segment content foreground [background])`  
+Makes an immutable prompt segment from a copied literal string or the symbol home-source, current-directory or home-relative-directory, and canonical color records. An omitted background inherits the selected console background. Rendering replaces non-printable/non-ASCII characters with ?. No callbacks or terminal command text.
+
+**`prompt-settings`** · *procedure*  
+`(prompt-settings)`  
+Returns a fresh (segments marker) inspection list with copied segment strings and marker, or \#f for the built-in default or invalid configuration. Mutating this inspection structure cannot change the installed template. Prompt settings survive images; the current mounted-home source cache is transient.
+
 **`reboot`** · *procedure*  
 `(reboot)`  
 Restarts the machine: the kernel and /etc/init.lisp run again, and /home keeps its files.
+
+**`reset-prompt!`** · *procedure*  
+`(reset-prompt!)`  
+Resets prompt configuration to the built-in colored-directory \> prompt, without changing files, history, current directory, console style or the last interactive result. Returns no value.
+
+**`set-console-cell!`** · *procedure*  
+`(set-console-cell! column row glyph [foreground [background]])`  
+Places a raw CP437 integer 0 to 255 at signed 32-bit cell coordinates. Clips outside the grid. Optional colors default to selected colors but are stored literally, without inverse; byte 9 is a glyph, not a tab. Does not move the caret or change style. Returns no value.
+
+**`set-console-colors!`** · *procedure*  
+`(set-console-colors! foreground background)`  
+Selects two standard color records for future console output, without recoloring existing text. Returns no value.
+
+**`set-console-cursor-blink!`** · *procedure*  
+`(set-console-cursor-blink! boolean)`  
+Enables or disables cursor blinking. Requires a boolean and returns no value.
+
+**`set-console-cursor-visible!`** · *procedure*  
+`(set-console-cursor-visible! boolean)`  
+Shows or hides the console cursor. Requires a boolean and returns no value.
+
+**`set-console-inverse!`** · *procedure*  
+`(set-console-inverse! boolean)`  
+Enables or disables inverse console output. Requires a boolean and returns no value.
+
+**`set-console-position!`** · *procedure*  
+`(set-console-position! column row)`  
+Moves the console caret. Coordinates are signed 32-bit exact integers, clamped to the visible grid. Returns no value.
+
+**`set-display-alpha!`** · *procedure*  
+`(set-display-alpha! handle alpha)`  
+Select a real alpha from 0 to 1 without changing layer content. Batched; console-flush, queries and waits deliver it and report errors. Returns no value.
+
+**`set-display-cell!`** · *procedure*  
+`(set-display-cell! handle column row glyph [foreground [background]])`  
+Write a literal exact CP437 byte from 0 to 255 on a program text layer. Tabs/control bytes are not interpreted and inverse is ignored. Optional standard colors override selected colors; offscreen cells are ignored. Signed 32-bit exact coordinates. Batched; returns no value.
+
+**`set-display-color!`** · *procedure*  
+`(set-display-color! handle color)`  
+Select a standard RGBA color for a solid-color layer. For the console backdrop, first select solid-color mode on layer 7 and use an ephemeral (display-layer 7) handle. Does not clear/recolor console cells or change console style/history. Current solid backdrop color/alpha survive successful restore, not reboot. Batched, without changing whole-layer alpha; other modes and stale handles are refused. Returns no value.
+
+**`set-display-colors!`** · *procedure*  
+`(set-display-colors! handle foreground background)`  
+Select two standard colors for future program text-layer drawing and clearing, without recoloring existing cells. Batched; returns no value.
+
+**`set-display-inverse!`** · *procedure*  
+`(set-display-inverse! handle boolean)`  
+Select inverse drawing for a program text layer. Requires a boolean. Transparent inverse backgrounds become black foreground ink. Batched; returns no value.
+
+**`set-display-mode!`** · *procedure*  
+`(set-display-mode! n mode)`  
+Select off, solid-color or text for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Returns no value.
+
+**`set-prompt!`** · *procedure*  
+`(set-prompt! segments [marker])`  
+Installs a copied data-only prompt template in \*env\* under the symbol prompt. Accepts a proper list of at most 16 segments and at most 512 literal characters. The copied marker defaults to "$ " and must contain 1-8 printable ASCII characters. Dynamic home/cwd fields update at each prompt; break prompts prefix the marker with their numeric level. Returns no value.
+
+**`wait-frame`** · *procedure*  
+`(wait-frame)`  
+Delivers pending drawing and waits for one page frame after the request. Returns no value and does not replace the last printed result. Repeated polls and unrelated I/O do not grant a frame. Ctrl+C interrupts the wait; compiled continue waits for a fresh frame. A host without a frame loop refuses the call rather than busy-looping.
+
+**`with-console-input-mode`** · *procedure*  
+`(with-console-input-mode mode thunk)`  
+Selects line or raw for thunk and returns its value, restoring the enclosing mode on return or unwinding. Mode must be a symbol. Raw input and the line editor have one owner; explicitly nest line mode to read a terminal line. Actual mode changes discard old queued events but preserve held keys.
+
+**`with-console-state`** · *procedure*  
+`(with-console-state thunk)`  
+Runs thunk and returns its value, restoring caret, colors, inverse and cursor settings when the scope is left. Restores against the current grid after resize. Does not restore text, history, input, files or the VM environment.
 
 
 ## The compiler and reader

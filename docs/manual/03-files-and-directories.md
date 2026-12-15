@@ -16,25 +16,48 @@ path starts at `/` and uses forward slashes, such as `/home/notes.txt`.
 
 | Path | What it is | Survives a reload? |
 | --- | --- | --- |
-| `/etc` | System settings. `/etc/init.lisp` is the boot script | No: rebuilt each start |
-| `/bin` | The programs: `ls`, `cat`, `cp` and the rest | No: rebuilt each start |
-| `/lib` | Lisp libraries for `require`, and the built-in documentation | No: rebuilt each start |
-| `/usr/examples` | Example programs to `load`, one topic each | No: rebuilt each start |
+| `/etc` | Read-only system settings. `/etc/init.lisp` is the boot script | No: rebuilt each start |
+| `/bin` | Read-only programs: `ls`, `cat`, `cp` and the rest | No: rebuilt each start |
+| `/lib` | Read-only Lisp libraries and built-in documentation | No: rebuilt each start |
+| `/usr/examples` | Read-only example programs to `load`, one topic each | No: rebuilt each start |
 | `/home` | **Your files**: the browser's storage for this site, or a folder on your computer that you chose ([below](#mounting-a-folder-from-your-computer)) | **Yes**, unless the boot line says `memory only` |
 | `/home/.wdos.json` | [User settings](02-the-prompt.md#user-settings-homewdosjson), including the tab-stop interval | Yes, on a persistent `/home` disk |
-| `/tmp` | Scratch space, in memory | No |
-| `/dev/console`, `/dev/tty` | The screen. Writing to either prints at the prompt | — |
+| `/home/init.lisp` | Optional Lisp session initialization ([below](#session-initialization)) | Yes, on a persistent `/home` disk |
+| `/tmp` | Writable scratch space, in memory; empty after reboot | No |
+| `/dev/console`, `/dev/tty` | The terminal: live output, line-edited input and handle controls | — |
 | `/dev/null` | Discards whatever is written to it. Reading it gives end of file | — |
 | `/dev/db/<key>` | A small value kept under a name, in the browser's local storage | Yes |
 | `/mnt/host` | Desktop app only: a folder on your computer's disk | Yes: they are on your disk |
 | `/dev/net/<host>/<path>` | Desktop app only: reads a URL as a file | — |
 
+## What you can change
+
+Ordinary files and directories are editable only **inside `/home`, `/tmp`, and
+the mounted `/mnt/host` folder**. Everything else is read-only. You can read,
+copy and load system files, but writing, truncating, creating or deleting them
+raises a file error saying `read-only filesystem`. Copy a system program into
+`/home` before editing your own version.
+
+Mount points themselves are protected: you cannot delete `/home`, `/tmp`,
+`/mnt/host`, `/dev`, or `/`. Paths are checked after resolving `.` and `..`, so
+`/home/../etc/init.lisp` is still a protected system file.
+
+Devices are different from ordinary files. Writes to `/dev/console`,
+`/dev/tty`, `/dev/null` and the network or records devices still perform their
+normal I/O operations. You cannot create or delete device entries—not even
+`/dev/console`. Deleting a record under `/dev/db` removes that record, not the
+device.
+
+`/tmp` is the session's ephemeral storage. Use it for scratch files and temporary
+compiled modules; reboot discards its contents. Use `/home` for anything you
+want to keep. Unlike a multi-user Linux `/tmp`, it needs no sticky bit: there is
+one user's session, with no other users' temporary files to protect.
+
 So:
 
 - **Keep work you care about in `/home`, or in a folder you have mounted.**
-- **Changes to `/etc`, `/bin`, `/lib` and `/usr` last until the next reload.**
-  To keep a changed system, save an image ([Chapter 5](05-images.md)), which
-  carries the files your session wrote.
+- **`/etc`, `/bin`, `/lib` and `/usr` are read-only.** Keep customized copies
+  under `/home`; an image cannot override the system's files.
 - `/home` belongs to the site you loaded wdos from. A copy served from
   `localhost` has a different `/home` from the one on `treytomes.github.io`.
 
@@ -45,7 +68,79 @@ is mounted there, not what the folder holds. `/mnt` is made the same way, so it
 appears in `/` as soon as a folder is mounted at `/mnt/host`. In the desktop app
 it is there from the start.
 
+## Session initialization
+
+Put your own forms in `/home/init.lisp` to define helpers, change `*env*`, or
+customize the terminal. wdos loads this file once at boot (including reboot),
+after its standard libraries, user settings and system programs, before the
+fresh prompt. It does not create the file; a missing file is skipped quietly.
+This is separate from the read-only system boot script `/etc/init.lisp`.
+
+Boot and reboot start in `/home` when it is available, even without an
+`init.lisp`. This happens before your script loads, so the script can choose
+another current directory. Changing the mounted home disk in a live session
+does not automatically move you out of your current directory.
+
+Choosing a different home disk also loads that disk's `init.lisp` in the
+**existing session**, without rebooting or clearing definitions. If a program
+is running or input is partly typed, initialization waits for a safe, empty
+top-level prompt. Several pending disk changes load only the current disk;
+cancelled or failed choices do not initialize anything.
+
+The forms run through ordinary `load`, with normal filesystem permissions.
+For example:
+
+```lisp
+(load "helpers.lisp") ; a sibling of init.lisp
+(define (hello) (display "Hello!\n"))
+(hash-table-set! *env* 'tab-width 4)
+```
+
+Definitions and settings remain in the session. Relative loads resolve from
+the loading file, and an explicit `change-directory` is not undone. Errors
+use the normal Lisp error reporting (and the compiled debugger); correct the
+file and load it again, or reboot. There is no extra call to an `init` procedure.
+
+Prompts with a dynamic `home-source` segment use the mounted disk's cached source
+label, updated before initialization even when `init.lisp` is absent. A desktop
+folder shows its actual native path when available; a browser-chosen folder can
+show only its name, not an absolute computer path. The built-in store is labeled
+`OPFS` (with its origin when known), or `memory` when persistence is unavailable.
+This is transient mount information, not a setting saved in an image. Rendering
+the prompt does not read the disk.
+
 ## Writing to the screen
+
+Use **`(clear)`**, or its canonical form **`(console-clear!)`**, to clear the
+console and move its caret to the top-left:
+
+```lisp
+> (clear)
+>
+```
+
+The next prompt is at the top of the cleared screen. Definitions, files, the
+current directory, command history, `_` and `*env*` are unchanged. This clears
+the console's text, not other graphics layers.
+
+`clear` flushes earlier output before clearing, so output buffered in the same
+form does not reappear afterwards:
+
+```lisp
+> (display "old") (clear) (display "new") (newline)
+new
+>
+```
+
+It uses a control operation on a private `/dev/console` terminal handle.
+`/dev/tty` is the same terminal under the conventional Unix name. The old
+`/dev/console-ctl` and `/dev/tty-ctl` devices have been removed: writing the
+string `clear` to the console now simply prints that text.
+
+No ANSI escape sequences or CP437 glyphs are repurposed. Public
+`console-control` on a live terminal port provides dimensions, caret/style,
+clearing, positioned drawing, cells and scrolling. See
+[Chapter 2](02-the-prompt.md#explicit-terminal-ports).
 
 `/dev/console` and `/dev/tty` are the screen. They are one device with two
 names: `console` is wdos's own, and `tty` is the name a Unix program looks for.
@@ -71,13 +166,21 @@ Add `\n`, or call `(newline)`, to end a line.
 The two names need no setup. They are there in the browser and in the desktop
 app, and a missing one cannot happen.
 
-You cannot read the two names. `/dev/console` and `/dev/tty` give no text, so
-reading either is an invalid path:
+You can read either name through a live input port. It uses the prompt's line
+editor and waits for a line:
 
 ```lisp
-> (cat "/dev/console")
-error: call-with-input-file: invalid path or name: /dev/console
+> (call-with-input-file "/dev/tty" read-line)
+hello
+"hello"
 ```
+
+Output ports write immediately. Closing a user terminal port does not close
+the default console; `call-with-*` closes its port on return or unwinding.
+Do not use `cat` to ask for one line: it reads until end of file, whereas a
+terminal remains available for more input.
+Inside a raw-input scope, explicitly nest line mode before reading a terminal
+port; see [Chapter 2](02-the-prompt.md#raw-keys-and-resize-events).
 
 The keyboard belongs to the prompt. To ask a person for a line, read with no
 port: the line editor opens where the program printed, and the line typed there

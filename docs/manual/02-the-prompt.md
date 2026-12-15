@@ -1,8 +1,113 @@
 # 2. The prompt
 
-The `>` prompt is a Lisp REPL: it **r**eads a form, **e**valuates it,
+The `[/]>` prompt is a Lisp REPL: it **r**eads a form, **e**valuates it,
 **p**rints the value and **l**oops back for the next one. It's the only shell
 wdos has, so you do all your work through it.
+
+The brackets show the current directory: `(cd "/home")` changes the next
+prompt to `[/home]>`. The prompt uses a cyan accent on dark backgrounds and a
+blue accent on light ones, then restores your colors and inverse setting
+before you type. It does not move output to a new line or change your history.
+Accent contrast uses the effective background: a transparent cell exposes the
+focused solid backdrop, and a partially transparent cell blends over it.
+Long paths keep their tail with `...`; the prompt uses at most 32 cells and
+shortens further on narrow screens to leave typing room. Control characters,
+brackets inside a path, and characters outside printable ASCII appear as `?`
+in this label only; the real path is unchanged.
+
+Examples below abbreviate the directory prompt to `>` for readability.
+Terminals without presentation controls keep that plain marker too.
+
+### Customizing the prompt from a script
+
+`set-prompt!` installs **data**, not a callback. Any Lisp script can call it.
+If your startup loads `/home/init.lisp`, that file can contain the same calls.
+The home-init loader and mounted-home metadata integration are separate from
+this API; without metadata, the source label is honestly `"home"`.
+
+For a shell-style prompt with a green mounted-home source, a white colon,
+blue current directory and a white `$ ` marker and editing text:
+
+```lisp
+(set-console-colors! color:white color:transparent)
+(set-prompt!
+  (list
+    (prompt-segment 'home-source color:light-green)
+    (prompt-segment ":" color:white)
+    (prompt-segment 'home-relative-directory color:light-blue))
+  "$ ")
+```
+
+With the display library installed, the same init script can select a solid
+backdrop before setting console style and prompt segments:
+
+```lisp
+(require 'display)
+(set-display-mode! 7 'solid-color)
+(set-display-color! (display-layer 7) (color 24 24 24))
+(set-console-colors! color:white color:transparent)
+(set-prompt!
+  (list
+    (prompt-segment 'home-source color:light-green)
+    (prompt-segment ":" color:white)
+    (prompt-segment 'home-relative-directory color:light-blue)))
+```
+
+This acquires a layer handle only for the setter call; do not keep it in a
+global just for setup, because saved images refuse opaque graphics handles.
+During line/debugger input, a solid layer 7 remains visible; program layers
+are suppressed, and a non-solid/missing backdrop is treated as black.
+The default prompt adjusts its accent for the effective backdrop, including
+layer alpha over black. Explicit segment foregrounds remain your choices,
+and the configured marker still inherits the selected foreground.
+
+For example, a mounted folder labelled `projects` gives `projects:~$ ` in
+`/home`, or `projects:~/work$ ` in `/home/work`. The source is a genuine native
+folder path if the desktop backend supplies one, otherwise an honest backend
+label. A browser normally knows the chosen folder's **name**, not its absolute
+OS path. The prompt never invents a username, hostname or physical path.
+
+Each segment takes a literal string or a dynamic selector:
+
+- `'home-source`: the current cached mounted-home source.
+- `'current-directory`: the absolute logical VM directory.
+- `'home-relative-directory`: `/home` becomes `~`, and `/home/work` becomes
+  `~/work`. `/home2` is not inside `/home` and stays unchanged.
+
+The foreground must be a color record. An optional background color applies
+to that segment only; otherwise it inherits your selected background.
+The marker inherits your selected foreground and background. Colors/inverse
+are restored before the editor starts; the caret stays after the prompt.
+
+Selectors resolve again **at every prompt**, so `cd` and source-cache updates
+take effect without rerunning the script. `format #f` can build a segment's
+literal text, but formatting `(current-directory)` once makes a static string,
+not a dynamic selector. Formatting does not add color or interpret ANSI codes.
+
+`set-prompt!` accepts a proper list of at most **16 segments**, with at most
+**512 literal characters** in total. Its marker defaults to `"$ "` and must
+contain **1–8 printable ASCII characters**. Literal text and dynamic labels
+replace non-printable/non-ASCII characters with `?`. Rendering is bounded to
+80 cells and the available row space, reserving the marker and typing room;
+long segments keep an abbreviated tail, with room reserved for later segments.
+Unsupported/headless terminals print only the configured marker. If a narrow
+screen cannot fit it, a short plain `>` marker (`!` at a break) is used instead;
+if no cell can be spared, no marker is drawn. The break loop
+prefixes a configured marker with its level, such as `1$ ` or `2$ `.
+
+`(reset-prompt!)` returns to the built-in colored directory prompt.
+`(prompt-settings)` returns a fresh `(segments marker)` inspection list, or
+`#f` for the default/invalid configuration. Constructors, installation and
+inspection copy strings and list structure, so mutating your originals or
+inspection result does not unexpectedly change the installed template.
+Neither setter changes `_`; both return no value.
+
+Configuration lives under the symbol `'prompt` in `*env*` and survives saved
+images. The mounted-home source cache does **not**: restoring an image keeps
+the current backend's source rather than restoring an old folder label.
+Malformed direct table edits fall back to the built-in prompt, including
+circular segment lists. Rendering never evaluates a supplied procedure or
+performs file reads, input waits or frame waits.
 
 ## Words this manual uses
 
@@ -79,7 +184,7 @@ mind about.
 
   ```lisp
   > (display "hi")
-  hi>
+  hi[/]>
   ```
 
   Add `(newline)` when you want the line ended, or use `echo` from `/bin`,
@@ -164,6 +269,257 @@ rewriting the table. Other symbols can hold your own VM environment values.
 Interactive overrides last for the session; reboot reads the configuration
 file again. The JSON spelling is `"tab-width"` only.
 
+### Console position and colors
+
+Console operations are available without `require`. They target the screen
+even when ordinary output is redirected to a file or string port:
+
+```lisp
+(console-size)                  ; (columns rows)
+(console-position)              ; (column row), zero-based
+(set-console-position! 5 3)      ; clamps to the visible grid
+(set-console-colors! color:white color:blue)
+(display "hello")
+(newline)
+```
+
+Colors affect future output, not existing text. `console-colors` returns the
+selected foreground and background as two color records. Use `color=?` to
+compare them; `color:transparent` selects a transparent background.
+`set-console-inverse!`, `set-console-cursor-visible!` and
+`set-console-cursor-blink!` require `#t` or `#f`; their queries are
+`console-inverse?`, `console-cursor-visible?` and `console-cursor-blink?`.
+`console-tab-width` reports the effective interval from `*env*`.
+
+Use a scope for temporary presentation changes:
+
+```lisp
+(with-console-state
+  (lambda ()
+    (set-console-colors! color:yellow color:blue)
+    (display "temporary style")
+    42))
+```
+
+The scope returns `42` and restores the caret, colors, inverse and cursor
+settings, including when it unwinds after an error or interrupt. It does not
+erase text or undo environment changes. A resumable break remains inside the
+scope until you continue or abort it. Restoration clamps to the new grid after
+a resize. A caret column equal to the width denotes a pending wrap.
+
+### Page pixels and text cells
+
+`display-size` reports the drawable page in **whole CSS pixels**; `console-size`
+reports its text grid in **cells**:
+
+```lisp
+(list (display-size) (console-size))
+; for example: ((647 247) (80 20))
+```
+
+The extra seven pixels along the edges are not another text cell. The page
+excludes the reserved toolbar inset, and its size is not multiplied by device
+pixel ratio. Queries return committed measurements rather than forcing a
+browser resize or layout. A hidden/minimized surface may report `(0 0)` even
+though the console keeps a minimum internal `(1 1)` grid.
+
+`display-size` delivers earlier drawing/errors without otherwise changing
+caret, colors or output-port behavior. It takes no arguments. A headless host
+without an actual page or text layout raises a condition rather than guessing.
+
+In raw mode, CSS-only resizes also issue `resize` events. Their
+`console-event-size` remains in cells; call `display-size` for the new pixels.
+For example, `(646 246)` and `(647 247)` can have the same `(80 20)` text grid.
+DPR-only changes do not change CSS coordinates.
+
+### Drawing without moving the caret
+
+`console-write-at!` draws a single row, clipping at the screen edges rather
+than wrapping or scrolling. It expands tabs at the console's absolute stops
+and rejects newline and carriage return:
+
+```lisp
+(console-write-at! 5 3 "status: ready" color:yellow color:blue)
+(console-write-at! -2 4 "ABCD")   ; shows CD at columns 0 and 1
+(console-clear-region! 5 3 13 1)
+```
+
+These operations leave the stream caret and selected style unchanged.
+Omitted colors use the selected colors, and text honors inverse output.
+
+Raw cells use CP437 glyph numbers and literal colors, without inverse:
+
+```lisp
+(set-console-cell! 0 5 9 color:white color:blue) ; byte 9's glyph, not a tab
+(car (console-cell 0 5))                       ; 9
+(console-cell -1 5)                           ; #f outside the grid
+```
+
+`console-cell` returns `(glyph foreground background)`, with two standard
+color records. Use their channel accessors or `color=?` to inspect them.
+Cell writes outside the grid do nothing, but arguments must still be valid.
+
+`console-scroll!` takes a signed number of rows: positive moves text up,
+negative down. It moves the caret's row with the text, clamps it to the grid
+and preserves its column. Exposed cells use the selected colors after inverse;
+scrolling by at least the height blanks the grid. Region dimensions must be
+integers from 0 to 2147483647; zero width or height does nothing.
+
+### Explicit terminal ports
+
+Open `/dev/tty` or `/dev/console` with the normal port procedures. Output is
+delivered immediately, rather than waiting for the port to close:
+
+```lisp
+(call-with-output-file "/dev/tty"
+  (lambda (terminal)
+    (console-control terminal 'set-position 0 5)
+    (write-string "live output" terminal)
+    (console-control terminal 'get-position)))
+```
+
+`console-control` takes an operation symbol: `get-size`, `get-position`,
+`set-position`, `get-colors`, `set-colors`, `get-inverse`, `set-inverse`,
+`get-cursor-visible`, `set-cursor-visible`, `get-cursor-blink`,
+`set-cursor-blink`, `clear`, `clear-region`, `scroll`, `write-at`, `get-cell`
+or `set-cell`. Arguments and results match the corresponding console procedures.
+Queries accept either input or output terminal ports; mutations require output
+access. Ordinary file ports, string ports and closed ports are rejected.
+
+Terminal input uses the same line editor as the prompt:
+
+```lisp
+(call-with-input-file "/dev/tty" read-line)
+```
+
+Type a line and press Enter; the call returns that string. `read-char` and
+`peek-char` use the accepted line's characters, including its newline.
+`open-input-output-file` opens one terminal handle for both directions.
+Closing any of these user ports leaves the default console alive. The
+`call-with-*` and redirection scopes close terminal ports even on an error.
+At a compiled Ctrl+C break, continue resumes a waiting read; abort closes
+the enclosing scope. Close live terminal ports before saving an image.
+
+### Delivering queued drawing
+
+Default-console mutations are batched. Queries, input waits, batch-buffer
+exhaustion and completion of a prompt datum deliver earlier work automatically.
+Use `console-flush` to make drawing visible before a long computation:
+
+```lisp
+(begin
+  (console-write-at! 0 5 "working...")
+  (console-flush)
+  (let loop ((n 100000) (sum 0))
+    (if (= n 0) sum (loop (- n 1) (+ sum n)))))
+```
+
+`console-flush` returns no value. A refused batch raises a condition at its
+next barrier, once; no valid prefix of that batch is applied. A failed datum
+delivery does not print its result or replace `_`. Output, colors, position
+and tab changes keep their order. Controls on an explicitly opened terminal
+port remain synchronous.
+
+### Frames and elapsed time
+
+Use `wait-frame` rather than a busy loop when updating an animation. It delivers
+pending drawing, reports any refused batch, and waits for a page frame **after**
+the request. It returns no value, so it does not replace `_`.
+
+```lisp
+(with-console-state
+  (lambda ()
+    (let loop ((n 0))
+      (if (< n 5)
+          (begin
+            (console-write-at! 0 5 (number->string n))
+            (wait-frame)
+            (loop (+ n 1)))))))
+```
+
+A frame is not a fixed 16-millisecond sleep; it follows the page's frame loop.
+Ctrl+C can interrupt a frame wait. In the compiled debugger, continue waits
+for a fresh frame and abort restores the enclosing scopes. The reference
+prompt unwinds a suspended wait on interruption and retains its bounded
+datum-replay budget; use the default compiled prompt for continuous animation.
+
+The elapsed-time clock uses exact integers and does not wrap at a signed-fixnum
+or 32-bit boundary. `internal-time-units-per-second` is 1000:
+
+```lisp
+(let ((start (get-internal-real-time)))
+  (wait-frame)
+  (/ (- (get-internal-real-time) start)
+     internal-time-units-per-second))
+```
+
+This returns elapsed seconds as an exact number. It measures elapsed time, not
+CPU time. Values never go backwards within a VM. The compiled worker reads a
+shared page-sampled clock without round trips, so resolution follows page
+sampling even though units are milliseconds. A fresh VM starts a fresh clock;
+do not compare timestamps across reboots. Clock reads do not flush drawing.
+
+### Raw keys and resize events
+
+Use a scope to read individual keyboard events without line editing or echo:
+
+```lisp
+(with-console-input-mode 'raw
+  (lambda ()
+    (let ((event (console-read-event)))
+      (list (console-event-kind event)
+            (console-event-key event)
+            (console-event-action event)
+            (console-event-char event)
+            (console-event-modifiers event)
+            (console-event-size event)))))
+```
+
+The scope restores line mode when it returns or unwinds. `console-input-mode`
+reports `line` or `raw`; scopes nest, and changing modes discards old queued
+events. A resize event has kind `resize` and size `(columns rows)`. A key event
+has kind `key`, action `down`, `up` or `repeat`, a stable key symbol and a
+Unicode character or `#f`. Events include releases, so the first event may be
+the release of Enter after submitting your form.
+
+Key names include `left`, `right`, `up`, `down`, `enter`, `escape`, `tab`,
+`space`, `f1` through `f12`, and modifier keys. Printable physical keys use
+lowercase names: Shift+A is key `a` with character `#\A`. To construct a
+digit or punctuation key symbol, use `string->symbol`, for example
+`(console-key-down? (string->symbol "1"))`.
+
+`console-read-event` without an argument waits. An argument of 0 polls;
+a positive exact integer up to 2147483647 bounds the wait in milliseconds.
+It returns `#f` on timeout and requires raw mode. `console-key-down?` reads
+current held-key state without consuming an event; the compiled worker uses a
+shared mirror, not a round trip. It is not a drawing-delivery barrier.
+
+Modifiers are a list of `shift`, `ctrl`, `alt` and `meta`, in that order.
+Events have no field setters; modifier and size accessors return fresh lists,
+so changing a returned list does not change the event. Characters remain
+Unicode even when screen output folds a glyph to `?`.
+
+There is one input owner. To ask for a line inside a raw scope, nest:
+
+```lisp
+(with-console-input-mode 'line read-line)
+```
+
+The enclosing raw mode resumes afterwards. Reading a terminal line directly
+in raw mode raises a condition; ordinary file and string ports are unaffected.
+The queue holds at most 256 events, dropping the oldest on overflow. Changing
+modes clears the queue; losing window focus clears queued events and held keys.
+
+The host key and Ctrl+C remain system controls, not raw events. In the compiled
+debugger, line input temporarily replaces raw input: continue restores raw mode,
+and abort or an engine trap restores line ownership. The reference prompt
+unwinds a pending raw scope on interruption rather than offering that debugger.
+Images preserve event records, never live keyboard state, queued events or input
+mode; a restored VM starts with normal line input.
+
+Mouse, gamepad and paste support remain later work.
+Ordinary `display`, `write` and port operations keep their existing meanings.
+
 ### Reusing the last result
 
 `_` holds the last value printed by the REPL:
@@ -198,6 +554,35 @@ first result, `_` is unbound.
 | `'(1 2 3)`, `'()` | `(1 2 3)`, `()` | list, and the empty list |
 | `(vector 1 2)` | `#(1 2)` | vector |
 | `car` | `#<procedure car>` | procedure |
+
+### Color records
+
+Colors are standard-library records, already available at the prompt:
+
+```lisp
+> (define red (color 255 0 0))
+> red
+#<color>
+> (list (color-red red) (color-green red) (color-blue red) (color-alpha red))
+(255 0 0 255)
+> (color=? red (color 255 0 0))
+#t
+```
+
+The optional fourth argument is alpha, from 0 (transparent) to 255 (opaque).
+All four channels must be exact integers from 0 to 255. Records have no field
+setters; create a new color to change one. Ordinary record equality compares
+identity, so use `color=?` to compare channel values.
+
+The CGA palette is available as `color:black`, `color:blue`, `color:green`,
+`color:cyan`, `color:red`, `color:magenta`, `color:brown`, `color:light-gray`,
+`color:dark-gray`, `color:light-blue`, `color:light-green`, `color:light-cyan`,
+`color:light-red`, `color:light-magenta`, `color:yellow` and `color:white`.
+`color:transparent` is transparent black. `(require 'color)` is harmless but
+unnecessary: it does not reload the library or create a different record type.
+
+Color records survive saved images. Constructing a color does not itself change
+the screen; the console's color-setting API is still being implemented.
 
 ## Keys
 

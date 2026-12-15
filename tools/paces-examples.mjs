@@ -22,6 +22,8 @@ import { fileURLToPath } from 'node:url';
 import { COG_EXAMPLES, COG_LIBRARY, examplePath } from '../src/cog/kernel.js';
 import { SEED_FILES } from '../src/cog/programs.js';
 import { TextDisplay } from '../src/display/text.js';
+import { DisplayManager } from '../src/display/manager.js';
+import { SolidColorDisplay } from '../src/display/solid-color.js';
 import { createRoot } from '../src/fs/root.js';
 import { Machine } from '../src/os/index.js';
 import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
@@ -90,8 +92,12 @@ const SEED = /** @type {ReadonlyArray<readonly [string, string]>} */ ([
  */
 function examplesPrompt() {
   const keyboard = makeKeyboard();
-  const text = new TextDisplay({ atlas: ATLAS, window: keyboard.window });
-  text.layout(pageOf(1600, 2400));
+  const manager = new DisplayManager();
+  manager.registerType(1, (options) => new SolidColorDisplay(options));
+  manager.registerType(2, (options) => new TextDisplay({ ...options, atlas: ATLAS, window: keyboard.window }));
+  manager.reset({ 3: 2, 7: 1 });
+  manager.layout(pageOf(1600, 2400));
+  const text = /** @type {TextDisplay} */ (manager.display(3));
   /** @type {Machine | null} */
   let held = null;
   const vfs = createRoot({
@@ -188,11 +194,11 @@ async function run(path) {
     const typed = `(load "${path}")`;
     await p.type(typed);
     const rows = p.rows();
-    const at = rows.lastIndexOf(`> ${typed}`);
+    const at = rows.lastIndexOf(`[/home]> ${typed}`);
     assert.ok(at >= 0, `the line was typed:\n${rows.join('\n')}`);
     const printed = rows.slice(at + 1);
     assert.match(printed.at(-1) ?? '', />$/u, `the prompt came back:\n${printed.join('\n')}`);
-    printed[printed.length - 1] = (printed.at(-1) ?? '').replace(/\d*>$/u, '');
+    printed[printed.length - 1] = (printed.at(-1) ?? '').replace(/\[\/home\]>$/u, '');
     if (printed.at(-1) === '') printed.pop();
     assert.equal(printed.at(-1), `"${path}"`, `load gave back the path:\n${printed.join('\n')}`);
     printed.pop();

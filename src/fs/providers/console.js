@@ -1,16 +1,17 @@
 /**
  * The `/dev` provider: the devices that have no storage behind them.
  *
- * Three entries, and nothing else. `console` is the machine's console — a byte
+ * Fixed entries. `console` is the machine's console — a byte
  * written to it is a cell printed at the caret, which is what makes Lisp output
  * and a file's bytes the same thing: a program writes to one fd or another and
  * nothing parses anything in between. `null` takes bytes and forgets them, so a
- * script can send output nowhere without a special case.
+ * script can send output nowhere without a special case. Terminal operations
+ * use control on the same console/tty handle; output bytes are never commands.
  *
  * The provider knows nothing about a console: it takes a sink, and the wiring
  * that mounts it hands it the one the machine actually prints through.
  *
- * A caller can name more entries than these three. `net` is the case that
+ * A caller can name more than these fixed entries. `net` is the case that
  * matters: the network is mounted at `/dev/net` by something else, and `dir /dev`
  * still has to show it, so the wiring that mounts that device asks this tree to
  * list its name. This provider answers `not-found` for a name it did not list —
@@ -19,6 +20,7 @@
  */
 
 import { OPEN, STATUS } from '../status.js';
+import { CONSOLE_CONTROL, isConsoleQuery } from '../control.js';
 
 /** @typedef {import('../vfs.js').Provider} Provider */
 
@@ -40,6 +42,12 @@ const ROOT = '';
 export class ConsoleProvider {
   /** Where the console's bytes go; answers how many it took. */
   #sink;
+  /** @type {(() => void) | null} */
+  #clear;
+  /** @type {((request: number, buffer: Uint8Array) => number | Promise<number>) | null} */
+  #control;
+  /** @type {((buffer: Uint8Array) => number | Promise<number>) | null} */
+  #read;
 
   /** The names this tree lists, in `scan` order, `.` and `..` aside. */
   /** @type {readonly string[]} */
@@ -56,12 +64,30 @@ export class ConsoleProvider {
   /**
    * @param {object} [options] what the devices are wired to and which names it holds
    * @param {((bytes: Uint8Array) => number) | null} [options.sink] where the console's bytes go
-   * @param {readonly string[]} [options.names=DEVICES] the entries, mounts included
+    * @param {readonly string[]} [options.names=DEVICES] the entries, mounts included
+   * @param {(() => void) | null} [options.clear=null] the owning console's clear action
+   * @param {((request: number, buffer: Uint8Array) => number | Promise<number>) | null} [options.control=null] the owning terminal's state controls
+   * @param {((buffer: Uint8Array) => number | Promise<number>) | null} [options.read=null] line input from the owning terminal
    */
-  constructor({ sink = null, names = DEVICES } = {}) {
+  constructor({ sink = null, names = DEVICES, clear = null, control = null, read = null } = {}) {
     this.#sink = sink ?? (() => 0);
+    this.#clear = clear;
+    this.#control = control;
+    this.#read = read;
     this.#names = Object.freeze([...names]);
     this.#set = new Set(this.#names);
+  }
+
+  /**
+   * Bind controls to one host without changing another host sharing the mount.
+   * @param {() => void} clear that host's clear action
+   * @param {((request: number, buffer: Uint8Array) => number | Promise<number>) | null} [control] state dispatcher
+   * @param {((buffer: Uint8Array) => number | Promise<number>) | null} [read] line reader
+   * @param {((bytes: Uint8Array) => number) | null} [sink] owning terminal's UTF-8 output
+   * @returns {ConsoleProvider} a provider with its own handles, same device names and output sink
+   */
+  forConsole(clear, control = null, read = null, sink = null) {
+    return new ConsoleProvider({ sink: sink ?? this.#sink, names: this.#names, clear, control, read });
   }
 
   /** @returns {number} how many handles are open */
@@ -105,18 +131,18 @@ export class ConsoleProvider {
   }
 
   /**
-   * Read from a device. The console is written to, never read from, and `null`
-   * is always empty: zero bytes is the end of it.
+   * Read from a device. A bound terminal reads accepted lines through its
+   * owning Host; an unbound terminal refuses input. `null` is always empty.
    *
    * @param {number} handle the handle to read
    * @param {Uint8Array} buffer destination, whose length is the capacity
-   * @returns {number} bytes read, or a negative {@link STATUS}
+   * @returns {number | Promise<number>} bytes read, or a negative {@link STATUS}
    */
   read(handle, buffer) {
     const open = this.#handles.get(handle);
     if (!open) return STATUS.badHandle;
     if (open.name === ROOT) return STATUS.isDirectory;
-    if (CONSOLE.has(open.name)) return STATUS.invalid;
+    if (CONSOLE.has(open.name)) return (open.flags & OPEN.read) === 0 || this.#read === null ? STATUS.invalid : this.#read(buffer);
     if (buffer.length > 0) buffer.set(new Uint8Array(buffer.length));
     return 0;
   }
@@ -132,8 +158,27 @@ export class ConsoleProvider {
     const open = this.#handles.get(handle);
     if (!open) return STATUS.badHandle;
     if (open.name === ROOT) return STATUS.isDirectory;
-    if (CONSOLE.has(open.name)) return this.#sink(bytes) >= 0 ? bytes.length : STATUS.busy;
+    if (CONSOLE.has(open.name)) return (open.flags & OPEN.write) === 0 ? STATUS.invalid : this.#sink(bytes) >= 0 ? bytes.length : STATUS.busy;
     return bytes.length;
+  }
+
+  /**
+   * @param {number} handle the same descriptor used for terminal I/O
+   * @param {number} request a CONSOLE_CONTROL operation
+   * @param {Uint8Array} buffer input payload and space for the reply
+   * @returns {number | Promise<number>} 0 for mutation, reply length for queries, or a negative status
+   */
+  control(handle, request, buffer) {
+    const open = this.#handles.get(handle);
+    if (!open) return STATUS.badHandle;
+    if (!CONSOLE.has(open.name)) return STATUS.invalid;
+    if (request === CONSOLE_CONTROL.readEvent && (open.flags & OPEN.read) === 0) return STATUS.invalid;
+    if (!isConsoleQuery(request) && (open.flags & OPEN.write) === 0) return STATUS.invalid;
+    if (this.#control !== null) return this.#control(request, buffer);
+    if (request !== CONSOLE_CONTROL.clear || buffer.length !== 0) return STATUS.invalid;
+    if ((open.flags & OPEN.write) === 0 || this.#clear === null) return STATUS.invalid;
+    this.#clear();
+    return STATUS.ok;
   }
 
   /**

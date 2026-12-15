@@ -28,6 +28,9 @@ import { ARENA_BASE, ARENA_SIZE } from '../cog/system.js';
 import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
 import { IMAGE_FILES_ROOM } from '../os/image-files.js';
 import { STATUS } from '../fs/status.js';
+import { CONSOLE_CONTROL } from '../fs/control.js';
+import { CONSOLE_BATCH_BYTES } from '../fs/console-batch.js';
+import { CONSOLE_KEY_WORDS } from '../input/console.js';
 
 /** Where `read_line` writes a typed line, in the machine's memory. */
 const LINE_AT = 0x1000;
@@ -73,6 +76,7 @@ const PENDING = Symbol('pending');
  * @property {boolean} [interactive] whether a person types the lines, so an
  *   error opens the break loop: true by default, false for typed transcripts,
  *   which then print what a piped session does
+ * @property {string} [homeSource] cached mounted source, neutral "home" by default
  * @property {import('../config.js').AppConfig} [config] the app's name and version,
  *   which the boot header prints
  */
@@ -158,7 +162,12 @@ export function createReplWorkerKernel(options) {
   // 0: an answer is ready; 1: the answer; 2: Ctrl+C was pressed.
   const control = new Int32Array(new SharedArrayBuffer(12));
   const data = new Uint8Array(new SharedArrayBuffer(Math.max(LINE_CAPACITY, DATA_ROOM)));
+  const keys = new Int32Array(new SharedArrayBuffer(CONSOLE_KEY_WORDS * 4));
+  const clock = new BigInt64Array(new SharedArrayBuffer(8));
+  let releaseKeys = () => {};
   const output = new TextDecoder();
+  let consoleFailure = 0;
+  let graphicsFailure = 0;
   /** @type {WorkerPort | null} */
   let worker = null;
   /** @type {import('../os/host.js').Host | null} */
@@ -177,6 +186,17 @@ export function createReplWorkerKernel(options) {
   /** @type {{ status: number | null } | null} */
   let applied = null;
 
+  let homeInitPending = false;
+  let homeSource = options.homeSource ?? 'home';
+  /** One immutable UTF-8 delivery snapshot; later mount requests cannot replace its pieces. */
+  let homeSourceBytes = new Uint8Array(0);
+  const stageHomeSource = () => {
+    homeSourceBytes = new TextEncoder().encode(homeSource);
+    new DataView(data.buffer, data.byteOffset, data.byteLength).setUint32(0, homeSourceBytes.length, true);
+    data.set(homeSourceBytes.subarray(0, DATA_ROOM - 4), 4);
+    return -1048576;
+  };
+
   /**
    * Make a call the worker asked for, once.
    *
@@ -194,7 +214,47 @@ export function createReplWorkerKernel(options) {
       return count;
     };
     switch (number) {
+      case SYSCALL.graphics: {
+        const length = args[1] ?? 0;
+        if (length < 0 || length > 3000 || payload === undefined || payload.length !== length) return STATUS.invalid;
+        host.memory.writeBytes(DATA_AT, payload);
+        const result = host.syscall(number, args[0] ?? 0, DATA_AT, length);
+        if (args[0] === 10) {
+          const failure = graphicsFailure;
+          graphicsFailure = 0;
+          if (failure !== 0) return failure;
+        }
+        return result > length ? STATUS.invalid : deliver(result);
+      }
+      case SYSCALL.wait_frame:
+        return unlessPending(host.syscall(SYSCALL.wait_frame));
+      case SYSCALL.display_size: {
+        if (args[0] !== 8) return STATUS.invalid;
+        const result = host.syscall(SYSCALL.display_size, DATA_AT, 8);
+        return result > 8 ? STATUS.invalid : deliver(result);
+      }
       case SYSCALL.read_line: {
+        // Private metadata reads never arm an editor or consume a typed line.
+        if (args[0] === -2) {
+          homeInitPending = false;
+          return stageHomeSource();
+        }
+        if (args[0] === -3) {
+          const offset = args[1] ?? 0;
+          if (offset < 0 || offset > homeSourceBytes.length) return STATUS.invalid;
+          const piece = homeSourceBytes.subarray(offset, offset + DATA_ROOM);
+          data.set(piece);
+          return piece.length;
+        }
+        if (args[0] === -4) {
+          if (!homeInitPending) return 0;
+          homeInitPending = false;
+          return stageHomeSource();
+        }
+        if (homeInitPending && args.length === 0 && host.suspendEmptyPrompt()) {
+          homeInitPending = false;
+          return stageHomeSource(); // private worker protocol, not an ABI syscall
+        }
         const count = host.syscall(SYSCALL.read_line, LINE_AT, LINE_CAPACITY, CARET_ORIGIN);
         if (count === READ_LINE.waiting) return PENDING;
         if (count > 0) data.set(host.memory.readBytes(LINE_AT, count));
@@ -215,6 +275,18 @@ export function createReplWorkerKernel(options) {
         const piece = /** @type {Uint8Array} */ (payload).subarray(0, DATA_ROOM);
         host.memory.writeBytes(DATA_AT, piece);
         return unlessPending(host.syscall(number, args[0] ?? 0, DATA_AT, piece.length));
+      }
+      case SYSCALL.control: {
+        const length = args[2] ?? 0;
+        if (length < 0 || length > DATA_ROOM || payload === undefined || payload.length !== length) return STATUS.invalid;
+        host.memory.writeBytes(DATA_AT, payload);
+        const result = unlessPending(host.syscall(number, args[0] ?? 0, args[1] ?? 0, DATA_AT, length));
+        if (args[1] === CONSOLE_CONTROL.flush && result !== PENDING) {
+          const failure = consoleFailure;
+          consoleFailure = 0;
+          return failure !== 0 ? failure : result;
+        }
+        return result === PENDING ? result : result > length ? STATUS.invalid : deliver(result);
       }
       case SYSCALL.scan: {
         const answer = unlessPending(
@@ -317,6 +389,7 @@ export function createReplWorkerKernel(options) {
    * @returns {void}
    */
   const halt = (host, status) => {
+    releaseKeys();
     worker?.terminate();
     worker = null;
     if (!host.halted) host.syscall(SYSCALL.exit, status);
@@ -331,7 +404,29 @@ export function createReplWorkerKernel(options) {
   const receive = (message) => {
     const host = machine;
     if (host === null || host.halted) return;
-    if (message.type === 'environment') {
+    Atomics.store(clock, 0, host.realTime());
+    if (message.type === 'graphics-batch' || message.type === 'graphics-text-batch') {
+      /** @type {number} */
+      let status = STATUS.invalid;
+      try {
+        if (message.bytes instanceof Uint8Array && message.bytes.length <= 3000) {
+          host.memory.writeBytes(DATA_AT, message.bytes);
+          status = host.syscall(SYSCALL.graphics, message.type === 'graphics-batch' ? 9 : 14, DATA_AT, message.bytes.length);
+        }
+      } catch { status = STATUS.invalid; }
+      if (status !== 0 && graphicsFailure === 0) graphicsFailure = status;
+    } else if (message.type === 'console-batch') {
+      /** @type {number} */
+      let status = STATUS.invalid;
+      try {
+        if (message.bytes instanceof Uint8Array && message.bytes.length <= CONSOLE_BATCH_BYTES) {
+          host.memory.writeBytes(DATA_AT, message.bytes);
+          status = host.syscall(SYSCALL.control, message.fd, CONSOLE_CONTROL.batch, DATA_AT, message.bytes.length);
+          if (status === 0) status = host.syscall(SYSCALL.control, message.fd, CONSOLE_CONTROL.flush, DATA_AT, 0);
+        }
+      } catch { status = STATUS.invalid; }
+      if (status !== 0 && consoleFailure === 0) consoleFailure = status === STATUS.pending ? STATUS.invalid : status;
+    } else if (message.type === 'environment') {
       host.syscall(SYSCALL.console_env, message.tabWidth);
     } else if (message.type === 'write') {
       // Streamed, as the runtime flushes where its buffer fills, which can be
@@ -345,6 +440,7 @@ export function createReplWorkerKernel(options) {
       // `(reboot)`: this machine stops for the page to boot a fresh one, and the
       // worker running it goes with it.
       worker?.terminate();
+      releaseKeys();
       worker = null;
       host.syscall(SYSCALL.reboot);
     } else if (message.type === 'exit') {
@@ -357,8 +453,14 @@ export function createReplWorkerKernel(options) {
 
   return {
     name: 'cog-lisp (compiled, in a worker)',
+    requestHomeInit(source) {
+      if (source !== undefined) homeSource = source;
+      homeInitPending = true;
+    },
     boot(host) {
       machine = host;
+      Atomics.store(clock, 0, host.realTime());
+      releaseKeys = host.mirrorConsoleKeys(keys);
       host.syscall(SYSCALL.clear);
       // The app's header, from its config: the runtime names no app.
       print(host, `${header}\n`);
@@ -369,7 +471,10 @@ export function createReplWorkerKernel(options) {
         runtime: options.runtime,
         compiler: options.compiler,
         init: options.init === undefined ? '/etc/init.lisp' : options.init,
+        homeSource,
         control,
+        keys,
+        clock,
         data,
         room: DATA_ROOM,
         interactive: options.interactive ?? true,
@@ -381,6 +486,7 @@ export function createReplWorkerKernel(options) {
         worker = null;
         return 0;
       }
+      Atomics.store(clock, 0, host.realTime());
       return settle(host) ? 1 : 0;
     },
     interrupt(host) {
@@ -402,7 +508,20 @@ export function createReplWorkerKernel(options) {
       // it answers, and the host still has the open in flight, so the
       // `continue` joins it rather than opening twice.
       if (waiting?.number === SYSCALL.read || waiting?.number === SYSCALL.open) {
+        if (waiting.number === SYSCALL.read) host.cancelTerminalRead();
         waiting = null;
+        Atomics.store(control, 1, STATUS.busy);
+        Atomics.store(control, 0, 1);
+        Atomics.notify(control, 0);
+      } else if (waiting?.number === SYSCALL.wait_frame) {
+        waiting = null;
+        host.cancelFrameWait();
+        Atomics.store(control, 1, STATUS.busy);
+        Atomics.store(control, 0, 1);
+        Atomics.notify(control, 0);
+      } else if (waiting?.number === SYSCALL.control && waiting.args[1] === CONSOLE_CONTROL.readEvent) {
+        waiting = null;
+        host.cancelConsoleEventRead();
         Atomics.store(control, 1, STATUS.busy);
         Atomics.store(control, 0, 1);
         Atomics.notify(control, 0);

@@ -12,7 +12,7 @@ everything the session has built up, not the text you typed:
 - the macros you defined and the libraries you loaded;
 - the current directory;
 - **the files your session wrote**: files it created or changed, directories
-  it made and files it deleted, anywhere except `/dev`.
+  it made and files it deleted inside `/home`, `/tmp`, or the mounted `/mnt/host`.
 
 When you restore an image, the session continues where it left off. A counter
 that had reached 2 counts on from 2. A hash table still holds its keys.
@@ -67,6 +67,10 @@ order, `restore`:
 3. starts the session over, which removes every name you have defined
    (built-in names return to their original values);
 4. brings back the image's code and values.
+
+Images obey the same [filesystem permissions](03-files-and-directories.md#what-you-can-change)
+as programs. An image that tries to change a system file, remove a mount point
+or touch a device is refused before its file section changes anything.
 
 Anything you defined after the save is gone once the restore finishes:
 

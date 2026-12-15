@@ -19,8 +19,11 @@
 import { normalize } from '../fs/path.js';
 import { ERRNO, OPEN, STATUS } from '../fs/status.js';
 import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
-import { CogError, Pending, Transfer } from './errors.js';
-import { HashTable, MString, UNSPECIFIED, list, sym } from './values.js';
+import { CONSOLE_CONTROL, isConsoleQuery } from '../fs/control.js';
+import { CogError, Interrupt, Pending, Transfer } from './errors.js';
+import { CONSOLE_EVENT_BYTES, consoleKeyIndex, consoleKeyName } from '../input/console.js';
+import { HashTable, InputPort, OutputPort, TerminalPort, MString, Procedure, Record as LispRecord, Sym, UNSPECIFIED, char, list, sym } from './values.js';
+import { toFloat } from './numbers.js';
 
 /** Where paths and byte runs are staged in the machine's memory. */
 export const ARENA_BASE = 0x2000;
@@ -65,6 +68,7 @@ export const REASONS = Object.freeze({
   [STATUS.badHandle]: 'bad handle',
   [STATUS.invalid]: 'invalid path or name',
   [STATUS.busy]: 'busy',
+  [STATUS.readOnly]: 'read-only filesystem',
 });
 
 /** A file call that failed: the path, and the status the host answered. */
@@ -118,6 +122,17 @@ export class HostFiles {
   #lineAt;
 
   #lineCapacity;
+  /** @type {(replayed: boolean) => void} */
+  #beforeControl;
+  #consoleFd = -1;
+  #targetFd = -1;
+  #eventInterrupted = false;
+  #frameInterrupted = false;
+  /** @type {boolean[]} whether each datum barrier had acquired its private fd */
+  #flushes = [];
+  #flushCursor = 0;
+  /** @type {Map<object, () => void>} logical port state to restore on datum replay */
+  #portUndo = new Map();
 
   /** @type {(string | null | typeof WAITING)[]} the lines this form read, in order */
   #lines = [];
@@ -131,14 +146,16 @@ export class HostFiles {
    * @param {number} [options.size] how many bytes it has
    * @param {number} [options.lineAt] where `read_line` stages a typed line
    * @param {number} [options.lineCapacity] the longest line `read_line` takes
+   * @param {(replayed: boolean) => void} [options.beforeControl] flush output, or discard an already-delivered prefix on a retry
    */
-  constructor({ host, base = ARENA_BASE, size = ARENA_SIZE, lineAt = 0, lineCapacity = 0 }) {
+  constructor({ host, base = ARENA_BASE, size = ARENA_SIZE, lineAt = 0, lineCapacity = 0, beforeControl = () => {} }) {
     this.#host = host;
     this.#pathAt = base;
     this.#dataAt = base + PATH_ROOM;
     this.#capacity = size - PATH_ROOM;
     this.#lineAt = lineAt;
     this.#lineCapacity = lineCapacity;
+    this.#beforeControl = beforeControl;
   }
 
   /** @returns {string} the current directory, absolute */
@@ -148,6 +165,11 @@ export class HostFiles {
 
   /** Start a new line: the log belongs to one line. */
   beginLine() {
+    this.#flushes = [];
+    this.#flushCursor = 0;
+    this.#eventInterrupted = false;
+    this.#frameInterrupted = false;
+    this.#portUndo.clear();
     this.#log = [];
     this.#lines = [];
     this.#lineCursor = 0;
@@ -159,6 +181,8 @@ export class HostFiles {
 
   /** Run the same line again: keep what it was answered, from the top. */
   retryLine() {
+    this.#flushCursor = 0;
+    for (const undo of this.#portUndo.values()) undo();
     this.#cursor = 0;
     this.#lineCursor = 0;
     this.#cwd = this.#lineCwd;
@@ -175,6 +199,10 @@ export class HostFiles {
    * @throws {Pending} when no line is complete yet
    */
   consoleLine() {
+    this.flushConsole();
+    if (this.#consoleFd >= 0 && new DataView(this.consoleControl(CONSOLE_CONTROL.getInputMode, new Uint8Array(4)).buffer).getUint32(0, true) === 1) {
+      throw new CogError('read-line: terminal line input requires line mode');
+    }
     if (this.#lines.length <= this.#lineCursor) this.#lines.push(WAITING);
     const logged = this.#lines[this.#lineCursor];
     if (logged !== undefined && logged !== WAITING) {
@@ -267,7 +295,9 @@ export class HostFiles {
    * @returns {number} the address
    */
   #target(number, args) {
-    return /** @type {number} */ (number === SYSCALL.scan ? args[2] : args[1]);
+    if (number === SYSCALL.real_time || number === SYSCALL.display_size) return /** @type {number} */ (args[0]);
+    if (number === SYSCALL.graphics) return /** @type {number} */ (args[1]);
+    return /** @type {number} */ (number === SYSCALL.scan || number === SYSCALL.control ? args[2] : args[1]);
   }
 
   /**
@@ -279,7 +309,8 @@ export class HostFiles {
    * @returns {Uint8Array | null} the bytes, or null for any other call
    */
   #delivered(number, args, answer) {
-    if ((number !== SYSCALL.read && number !== SYSCALL.scan) || answer <= 0) return null;
+    if ((number !== SYSCALL.read && number !== SYSCALL.scan && number !== SYSCALL.control &&
+          number !== SYSCALL.real_time && number !== SYSCALL.display_size && number !== SYSCALL.graphics) || answer <= 0) return null;
     return this.#host.memory.readBytes(this.#target(number, args), answer).slice();
   }
 
@@ -332,6 +363,7 @@ export class HostFiles {
    * @throws {FileFailure} when it cannot be read
    */
   readFile(path) {
+    this.flushConsole();
     const full = this.resolve(path);
     const fd = this.#open(full, OPEN.read);
     let text = '';
@@ -357,6 +389,7 @@ export class HostFiles {
    * @throws {FileFailure} when it cannot be written
    */
   writeFile(path, text) {
+    this.flushConsole();
     const full = this.resolve(path);
     const fd = this.#open(full, OPEN.write | OPEN.create | OPEN.truncate);
     for (let at = 0; at < text.length; at += this.#capacity) {
@@ -375,6 +408,213 @@ export class HostFiles {
     if (status < 0) throw new FileFailure(full, status);
   }
 
+  /** Clear the console through a private terminal handle, not a data write. */
+  clearConsole() {
+    this.consoleControl(CONSOLE_CONTROL.clear, new Uint8Array(0));
+  }
+
+  /**
+   * @param {number} request operation
+   * @param {Uint8Array} buffer payload and reply space
+   * @returns {Uint8Array} a query reply, or an empty mutation result
+   */
+  consoleControl(request, buffer) {
+    if (request === CONSOLE_CONTROL.readEvent && this.#eventInterrupted) {
+      this.#eventInterrupted = false;
+      this.#beforeControl(true);
+      throw new Interrupt('interrupted');
+    }
+    if (request !== CONSOLE_CONTROL.flush && request !== CONSOLE_CONTROL.keyDown &&
+        (this.#targetFd >= 0 || isConsoleQuery(request))) this.flushConsole();
+    if (this.#targetFd < 0 && request < CONSOLE_CONTROL.batch && !isConsoleQuery(request)) {
+      const packet = new Uint8Array(4 + buffer.length);
+      new DataView(packet.buffer).setUint32(0, request, true);
+      packet.set(buffer, 4);
+      request = CONSOLE_CONTROL.defer;
+      buffer = packet;
+    }
+    if (buffer.length > this.#capacity) throw new FileFailure('/dev/console', STATUS.invalid);
+    if (this.#targetFd < 0 && this.#consoleFd < 0) {
+      // Private acquisition is outside the datum replay log; the cached handle
+      // must not change the sequence of logged operations on a pending retry.
+      const fd = this.#host.syscall(SYSCALL.open, this.#stagePath('/dev/console'), OPEN.read | OPEN.write);
+      if (fd === STATUS.pending) throw new Pending();
+      if (fd < 0) throw new FileFailure('/dev/console', fd);
+      this.#consoleFd = fd;
+    }
+    const fd = this.#targetFd < 0 ? this.#consoleFd : this.#targetFd;
+    const entry = this.#log[this.#cursor];
+    const address = buffer.length === 0 ? 0 : this.#dataAt;
+    const replayed = !this.#stuck && entry?.number === SYSCALL.control &&
+      entry.args[0] === fd && entry.args[1] === request &&
+      entry.args[2] === address && entry.args[3] === buffer.length;
+    this.#beforeControl(replayed);
+    this.#host.memory.writeBytes(address, buffer);
+    const status = this.#call(SYSCALL.control, fd, request, address, buffer.length);
+    if (status < 0) throw new FileFailure('/dev/console', status);
+    if (status !== (isConsoleQuery(request) ? buffer.length : 0) &&
+        !(request === CONSOLE_CONTROL.readEvent && status === 0)) throw new FileFailure('/dev/console', STATUS.invalid);
+    return this.#host.memory.readBytes(address, status).slice();
+  }
+  interruptEvent() { this.#eventInterrupted = true; }
+  interruptFrame() { this.#frameInterrupted = true; }
+
+  /** Flush drawing, then suspend until one frame after this request. */
+  waitFrame() {
+    if (this.#frameInterrupted) {
+      this.#frameInterrupted = false;
+      this.#beforeControl(true);
+      throw new Interrupt('interrupted');
+    }
+    if (this.#stuck) throw new CogError('wait-frame: reference datum replay budget exhausted');
+    this.flushConsole();
+    const status = this.#call(SYSCALL.wait_frame);
+    if (status === STATUS.pending) {
+      if (this.#stuck) { this.#host.cancelFrameWait(); throw new CogError('wait-frame: reference datum replay budget exhausted'); }
+      throw new Pending();
+    }
+    if (status !== 0) throw new CogError(`wait-frame: refused (${status})`);
+  }
+
+  /** @returns {bigint} exact elapsed milliseconds; journaled across a pending datum */
+  realTime() {
+    const status = this.#call(SYSCALL.real_time, this.#dataAt, 8);
+    if (status !== 8) throw new CogError(`get-internal-real-time: refused (${status})`);
+    const bytes = this.#host.memory.readBytes(this.#dataAt, 8);
+    return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(0, true);
+  }
+
+  /** @returns {import('./values.js').Value} committed CSS-pixel surface, not a grid estimate */
+  displaySize() {
+    this.flushConsole();
+    const status = this.#call(SYSCALL.display_size, this.#dataAt, 8);
+    if (status !== 8) throw new CogError('display-size: page geometry is unavailable');
+    const bytes = this.#host.memory.readBytes(this.#dataAt, 8);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return list([BigInt(view.getUint32(0, true)), BigInt(view.getUint32(4, true))]);
+  }
+
+  /** @param {number} request operation @param {number} target slot/ID @param {import('./values.js').Value} value scalar or RGBA @returns {import('./values.js').Value} result */
+  graphicsCall(request, target, value) {
+    const mutation = request === 4 || request === 6;
+    if (!mutation) this.flushConsole();
+    let packet = new Uint8Array(16);
+    let view = new DataView(packet.buffer);
+    view.setUint32(0, target, true);
+    if (request === 2) view.setUint32(4, Number(value), true);
+    if (request === 4) view.setFloat64(8, toFloat(/** @type {import('./numbers.js').Num} */ (value)), true);
+    if (request === 6) {
+      if (!Array.isArray(value) || value.length !== 4 || value.some((v) => typeof v !== 'bigint' || v < 0n || v > 255n)) throw new CogError('graphics: invalid RGBA');
+      packet.set(value.map(Number), 8);
+    }
+    if (mutation) {
+      const deferred = new Uint8Array(20);
+      new DataView(deferred.buffer).setUint32(0, request, true);
+      deferred.set(packet, 4);
+      packet = deferred;
+    }
+    const op = mutation ? 8 : request;
+    const entry = this.#log[this.#cursor];
+    this.#beforeControl(!this.#stuck && entry?.number === SYSCALL.graphics && entry.args[0] === op);
+    this.#host.memory.writeBytes(this.#dataAt, packet);
+    const status = this.#call(SYSCALL.graphics, op, this.#dataAt, packet.length);
+    if (status < 0) throw new CogError('graphics: protected, stale or invalid display request');
+    if (mutation || request === 2) return UNSPECIFIED;
+    packet = this.#host.memory.readBytes(this.#dataAt, 16).slice();
+    view = new DataView(packet.buffer);
+    if (request === 5 || request === 7) {
+      if (status !== 16 || (request === 7 && packet[11] !== 255)) throw new CogError('graphics: invalid color reply');
+      return [...packet.subarray(8, 12)].map(BigInt);
+    }
+    return request === 3 ? view.getFloat64(8, true) : BigInt(view.getUint32(4, true));
+  }
+
+  /** @param {number} target borrowed ID @param {number} operation text operation
+   * @param {import('./values.js').Value} value byte vector @returns {import('./values.js').Value} byte reply */
+  graphicsTextCall(target, operation, value) {
+    if (!Array.isArray(value) || value.some((v) => typeof v !== 'bigint' || v < 0n || v > 255n) || value.length > 1100) throw new CogError('graphics: invalid text packet');
+    const mutation = [0, 5, 7, 15, 16, 17, 19].includes(operation);
+    if (!mutation) this.flushConsole();
+    const packet = new Uint8Array(8 + value.length);
+    const view = new DataView(packet.buffer);
+    view.setUint32(0, target, true);
+    view.setUint32(4, operation, true);
+    packet.set(value.map(Number), 8);
+    const op = mutation ? 13 : 12;
+    const entry = this.#log[this.#cursor];
+    this.#beforeControl(!this.#stuck && entry?.number === SYSCALL.graphics && entry.args[0] === op);
+    this.#host.memory.writeBytes(this.#dataAt, packet);
+    const status = this.#call(SYSCALL.graphics, op, this.#dataAt, packet.length);
+    if (status < 0) throw new CogError('graphics: protected, stale or invalid text display request');
+    if (status !== (mutation ? 0 : packet.length)) throw new CogError('graphics: invalid text display reply');
+    return mutation ? UNSPECIFIED : [...this.#host.memory.readBytes(this.#dataAt + 8, value.length)].map(BigInt);
+  }
+
+  /** Deliver default-console output/mutations and consume the first refusal. */
+  flushConsole() {
+    const graphics = this.#log[this.#cursor];
+    this.#beforeControl(!this.#stuck && graphics?.number === SYSCALL.graphics && graphics.args[0] === 10);
+    if (this.#call(SYSCALL.graphics, 10, 0, 0) < 0) throw new CogError('graphics: protected, stale or invalid display request');
+    const index = this.#flushCursor++;
+    const recorded = this.#flushes[index];
+    const hasHandle = recorded ?? this.#consoleFd >= 0;
+    if (recorded === undefined) this.#flushes.push(hasHandle);
+    // Private acquisition can occur later in a pending datum. Replaying an
+    // earlier no-fd barrier must not insert a new syscall or repeat its output.
+    if (!hasHandle) { this.#beforeControl(recorded !== undefined); return; }
+    const saved = this.#targetFd;
+    this.#targetFd = -1;
+    try { this.consoleControl(CONSOLE_CONTROL.flush, new Uint8Array(0)); }
+    catch (error) {
+      if (error instanceof FileFailure) throw new CogError(`console-flush: ${error.reason}: ${error.path}`, 'LispFileError');
+      throw error;
+    }
+    finally { this.#targetFd = saved; }
+  }
+
+  /** @param {object} port identity @param {() => void} undo logical state snapshot */
+  rememberPort(port, undo) { if (!this.#portUndo.has(port)) this.#portUndo.set(port, undo); }
+  /** @param {string} path normalized terminal path @param {number} flags mode @returns {number} live descriptor */
+  openTerminal(path, flags) { this.flushConsole(); return this.#open(path, flags); }
+  /** @param {number} fd descriptor */
+  closeTerminal(fd) {
+    this.flushConsole();
+    const entry = this.#log[this.#cursor];
+    this.#beforeControl(!this.#stuck && entry?.number === SYSCALL.close && entry.args[0] === fd);
+    const status = this.#call(SYSCALL.close, fd);
+    if (status < 0) throw new FileFailure('/dev/console', status);
+  }
+  /** @param {number} fd descriptor @param {() => import('./values.js').Value} body builtin dispatch @returns {import('./values.js').Value} result */
+  withTerminal(fd, body) {
+    const saved = this.#targetFd;
+    this.#targetFd = fd;
+    try { return body(); } finally { this.#targetFd = saved; }
+  }
+  /** @param {number} fd descriptor @param {string} text live UTF-8 output */
+  writeTerminal(fd, text) {
+    this.flushConsole();
+    const chars = Array.from(text);
+    for (let at = 0; at < chars.length; at += 768) {
+      const bytes = new TextEncoder().encode(chars.slice(at, at + 768).join(''));
+      const args = [fd, this.#dataAt, bytes.length, 0];
+      const entry = this.#log[this.#cursor];
+      this.#beforeControl(!this.#stuck && entry?.number === SYSCALL.write_file && entry.args.every((v, i) => v === args[i]));
+      this.#host.memory.writeBytes(this.#dataAt, bytes);
+      const status = this.#call(SYSCALL.write_file, ...args);
+      if (status !== bytes.length) throw new FileFailure('/dev/console', status < 0 ? status : STATUS.invalid);
+    }
+  }
+  /** @param {number} fd descriptor @returns {string} one accepted line/piece, decoded as UTF-8 */
+  readTerminal(fd) {
+    this.flushConsole();
+    const args = [fd, this.#dataAt, this.#capacity, 0];
+    const entry = this.#log[this.#cursor];
+    this.#beforeControl(!this.#stuck && entry?.number === SYSCALL.read && entry.args.every((v, i) => v === args[i]));
+    const status = this.#call(SYSCALL.read, ...args);
+    if (status < 0) throw new FileFailure('/dev/console', status);
+    return new TextDecoder().decode(this.#host.memory.readBytes(this.#dataAt, status));
+  }
+
   /**
    * Whether anything, a file or a directory, is at a path.
    *
@@ -382,6 +622,7 @@ export class HostFiles {
    * @returns {boolean} whether it opens
    */
   exists(path) {
+    this.flushConsole();
     let full;
     try {
       full = this.resolve(path);
@@ -402,6 +643,7 @@ export class HostFiles {
    * @throws {FileFailure} when it cannot be removed
    */
   remove(path) {
+    this.flushConsole();
     const full = this.resolve(path);
     const status = this.#call(SYSCALL.unlink, this.#stagePath(full));
     if (status < 0) throw new FileFailure(full, status);
@@ -415,6 +657,7 @@ export class HostFiles {
    * @throws {FileFailure} when it cannot be made
    */
   makeDirectory(path) {
+    this.flushConsole();
     const full = this.resolve(path);
     const status = this.#call(SYSCALL.mkdir, this.#stagePath(full));
     if (status < 0) throw new FileFailure(full, status);
@@ -429,6 +672,7 @@ export class HostFiles {
    * @throws {FileFailure} when it is not a directory that opens
    */
   list(path) {
+    this.flushConsole();
     const full = this.resolve(path);
     const fd = this.#open(full, OPEN.read);
     /** @type {string[]} */
@@ -453,6 +697,7 @@ export class HostFiles {
    * @returns {boolean} whether it is a directory
    */
   isDirectory(path) {
+    this.flushConsole();
     let full;
     try {
       full = this.resolve(path);
@@ -474,6 +719,7 @@ export class HostFiles {
    * @throws {FileFailure} when it is not a directory
    */
   changeDirectory(path) {
+    this.flushConsole();
     const full = this.resolve(path);
     const fd = this.#open(full, OPEN.read);
     const entry = this.#call(SYSCALL.scan, fd, 0, this.#dataAt, this.#capacity);
@@ -495,12 +741,61 @@ export class HostFiles {
  * - `(directory-list path)`: the names in a directory, without `.` and `..`.
  * - `(directory? path)`: whether a directory is there.
  * - `(make-directory path)`: make one below a directory that is there.
+ * - `(clear)` / `(console-clear!)`: flush output and control the console handle.
  *
  * @param {import('./interpreter.js').Interpreter} interp the session
  * @param {HostFiles} files the machine's files
  * @returns {void}
  */
 export function installSystem(interp, files) {
+  interp.primitive('%graphics-call', 3, 3, ([request, target, value]) => files.graphicsCall(Number(request), Number(target), /** @type {import('./values.js').Value} */ (value)));
+  interp.primitive('%graphics-text-call', 3, 3, ([target, operation, value]) => files.graphicsTextCall(Number(target), Number(operation), /** @type {import('./values.js').Value} */ (value)));
+  interp.defineGlobal(sym('internal-time-units-per-second'), 1000n);
+  interp.primitive('get-internal-real-time', 0, 0, () => files.realTime());
+  interp.primitive('display-size', 0, 0, () => files.displaySize());
+  interp.primitive('wait-frame', 0, 0, () => { files.waitFrame(); return UNSPECIFIED; });
+  /** @param {import('./values.js').Value} port port @param {number} flags requested mode */
+  const checkTerminal = (port, flags) => {
+    if (!(port instanceof InputPort || port instanceof OutputPort)) return;
+    const state = interp.terminalPorts.get(port);
+    if (state === undefined) return;
+    const closed = state.closed;
+    const chars = port instanceof InputPort ? port.chars.slice() : [];
+    const pos = port instanceof InputPort ? port.pos : 0;
+    files.rememberPort(port, () => {
+      state.closed = closed;
+      if (port instanceof InputPort) { port.chars = chars.slice(); port.pos = pos; }
+    });
+    if (state.closed || (state.flags & flags) !== flags) throw new CogError('terminal port: closed or wrong mode', 'LispFileError');
+  };
+  interp.checkTerminal = checkTerminal;
+  interp.openTerminal = (name, flags) => {
+    const path = files.resolve(name);
+    if (flags !== 3 && path !== '/dev/console' && path !== '/dev/tty') return null;
+    const fd = guarded('open-terminal', () => files.openTerminal(path, flags));
+    const sink = (/** @type {string} */ text) => guarded('write-terminal', () => files.writeTerminal(fd, text));
+    const port = flags === OPEN.read ? new InputPort('') : flags === OPEN.write ? new OutputPort(sink) : new TerminalPort(sink);
+    interp.terminalPorts.set(port, { fd, path, flags, closed: false });
+    return port;
+  };
+  interp.closeTerminal = (port) => {
+    if (!(port instanceof InputPort || port instanceof OutputPort)) return false;
+    const state = interp.terminalPorts.get(port);
+    if (state === undefined) return false;
+    if (!state.closed) {
+      checkTerminal(port, 0);
+      guarded('close-port', () => files.closeTerminal(state.fd));
+      state.closed = true;
+    }
+    return true;
+  };
+  interp.refillTerminal = (port) => {
+    const state = interp.terminalPorts.get(port);
+    if (state === undefined) return false;
+    checkTerminal(port, OPEN.read);
+    if (port.pos >= port.chars.length) port.chars.push(...Array.from(guarded('read-terminal', () => files.readTerminal(state.fd))));
+    return true;
+  };
   const env = new HashTable('eq');
   const key = sym('tab-width');
   env.map.set(key, { key, value: 8n });
@@ -531,7 +826,298 @@ export function installSystem(interp, files) {
       throw error;
     }
   };
+  interp.consoleFlush = () => guarded('console-flush', () => files.flushConsole());
   interp.primitive('current-directory', 0, 0, () => new MString(files.cwd));
+  for (const name of ['clear', 'console-clear!']) {
+    interp.primitive(name, 0, 0, () =>
+      guarded(name, () => {
+        files.clearConsole();
+        return UNSPECIFIED;
+      }),
+    );
+  }
+  /**
+   * @param {number} request operation
+   * @param {number} size packet size
+   * @returns {Uint8Array} a query buffer
+   */
+  const query = (request, size) => files.consoleControl(request, new Uint8Array(size));
+  /** @param {Uint8Array} bytes reply @returns {DataView} decoded reply */
+  const view = (bytes) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  /** @param {string} who caller @param {unknown} value coordinate @returns {number} signed 32-bit coordinate */
+  const coordinate = (who, value) => {
+    if (typeof value !== 'bigint' || value < -2147483648n || value > 2147483647n) {
+      throw new CogError(`${who}: coordinate must be a signed 32-bit exact integer`);
+    }
+    return Number(value);
+  };
+  /** @param {string} who caller @param {unknown} value flag @returns {boolean} strict flag */
+  const boolean = (who, value) => {
+    if (typeof value !== 'boolean') throw new CogError(`${who}: expected a boolean`);
+    return value;
+  };
+  /** @param {string} who caller @param {unknown} value color @returns {number[]} validated RGBA */
+  const channels = (who, value) => {
+    if (!(value instanceof LispRecord) || interp.standardColorType === null || value.type !== interp.standardColorType) {
+      throw new CogError(`${who}: not a color`);
+    }
+    if (value.fields.length !== 4 || !value.fields.every((v) => typeof v === 'bigint' && v >= 0n && v <= 255n)) {
+      throw new CogError(`${who}: invalid color channels`);
+    }
+    return value.fields.map(Number);
+  };
+  /** @param {number[]} rgba channels @returns {LispRecord} canonical library record */
+  const colorRecord = (rgba) => {
+    if (interp.standardColorType === null) throw new CogError('console-colors: standard color library unavailable');
+    return new LispRecord(interp.standardColorType, rgba.map(BigInt));
+  };
+  interp.primitive('console-size', 0, 0, () => guarded('console-size', () => {
+    const data = view(query(CONSOLE_CONTROL.getSize, 8));
+    return list([BigInt(data.getUint32(0, true)), BigInt(data.getUint32(4, true))]);
+  }));
+  interp.primitive('console-position', 0, 0, () => guarded('console-position', () => {
+    const data = view(query(CONSOLE_CONTROL.getPosition, 8));
+    return list([BigInt(data.getInt32(0, true)), BigInt(data.getInt32(4, true))]);
+  }));
+  interp.primitive('set-console-position!', 2, 2, ([column, row]) => {
+    const packet = new Uint8Array(8);
+    const data = view(packet);
+    data.setInt32(0, coordinate('set-console-position!', column), true);
+    data.setInt32(4, coordinate('set-console-position!', row), true);
+    return guarded('set-console-position!', () => {
+      files.consoleControl(CONSOLE_CONTROL.setPosition, packet);
+      return UNSPECIFIED;
+    });
+  });
+  interp.primitive('console-colors', 0, 0, () => guarded('console-colors', () => {
+    const packet = query(CONSOLE_CONTROL.getColors, 8);
+    return list([colorRecord([...packet.subarray(0, 4)]), colorRecord([...packet.subarray(4, 8)])]);
+  }));
+  interp.primitive('set-console-colors!', 2, 2, ([foreground, background]) => {
+    const packet = Uint8Array.from([...channels('set-console-colors!', foreground), ...channels('set-console-colors!', background)]);
+    return guarded('set-console-colors!', () => {
+      files.consoleControl(CONSOLE_CONTROL.setColors, packet);
+      return UNSPECIFIED;
+    });
+  });
+  for (const [name, get, set] of /** @type {[string, number, number][]} */ ([
+    ['inverse', CONSOLE_CONTROL.getInverse, CONSOLE_CONTROL.setInverse],
+    ['cursor-visible', CONSOLE_CONTROL.getCursorVisible, CONSOLE_CONTROL.setCursorVisible],
+    ['cursor-blink', CONSOLE_CONTROL.getCursorBlink, CONSOLE_CONTROL.setCursorBlink],
+  ])) {
+    interp.primitive(`console-${name}?`, 0, 0, () => guarded(`console-${name}?`, () =>
+      view(query(get, 4)).getUint32(0, true) === 1));
+    interp.primitive(`set-console-${name}!`, 1, 1, ([value]) => {
+      const packet = new Uint8Array(4);
+      view(packet).setUint32(0, boolean(`set-console-${name}!`, value) ? 1 : 0, true);
+      return guarded(`set-console-${name}!`, () => {
+        files.consoleControl(set, packet);
+        return UNSPECIFIED;
+      });
+    });
+  }
+  interp.primitive('console-tab-width', 0, 0, () => guarded('console-tab-width', () =>
+    view(query(CONSOLE_CONTROL.getTabWidth, 8)).getBigUint64(0, true)));
+  interp.primitive('console-flush', 0, 0, () => guarded('console-flush', () => {
+    files.flushConsole();
+    return UNSPECIFIED;
+  }));
+  const inputMode = () => {
+    const mode = view(query(CONSOLE_CONTROL.getInputMode, 4)).getUint32(0, true);
+    if (mode > 1) throw new CogError('console-input-mode: invalid mode reply');
+    return sym(mode === 1 ? 'raw' : 'line');
+  };
+  /** @param {import('./values.js').Value} mode validated mode */
+  const setInputMode = (mode) => {
+    const packet = new Uint8Array(4);
+    view(packet).setUint32(0, mode === sym('raw') ? 1 : 0, true);
+    files.consoleControl(CONSOLE_CONTROL.setInputMode, packet);
+  };
+  interp.primitive('console-input-mode', 0, 0, () => guarded('console-input-mode', inputMode));
+  interp.primitive('with-console-input-mode', 2, 2, ([mode, thunk]) => {
+    if (mode !== sym('raw') && mode !== sym('line')) throw new CogError('with-console-input-mode: expected line or raw');
+    if (!(thunk instanceof Procedure)) throw new CogError('with-console-input-mode: not a procedure');
+    return guarded('with-console-input-mode', () => {
+      const saved = inputMode();
+      setInputMode(mode);
+      let pending = false;
+      try { return interp.apply(thunk, []); }
+      catch (error) { pending = error instanceof Pending; throw error; }
+      finally { if (!pending) setInputMode(saved); }
+    });
+  });
+  interp.primitive('console-key-down?', 1, 1, ([key]) => {
+    const index = key instanceof Sym ? consoleKeyIndex(key.name) : null;
+    if (index === null) throw new CogError('console-key-down?: expected a known key symbol');
+    const packet = new Uint8Array(4);
+    view(packet).setUint32(0, index, true);
+    return guarded('console-key-down?', () => view(files.consoleControl(CONSOLE_CONTROL.keyDown, packet)).getUint32(0, true) === 1);
+  });
+  interp.primitive('console-read-event', 0, 1, ([timeout]) => {
+    if (timeout !== undefined && (typeof timeout !== 'bigint' || timeout < 0n || timeout > 2147483647n)) {
+      throw new CogError('console-read-event: timeout must be a non-negative signed 32-bit exact integer');
+    }
+    const packet = new Uint8Array(CONSOLE_EVENT_BYTES);
+    view(packet).setInt32(0, timeout === undefined ? -1 : Number(timeout), true);
+    return guarded('console-read-event', () => {
+      const bytes = files.consoleControl(CONSOLE_CONTROL.readEvent, packet);
+      if (bytes.length === 0) return false;
+      const data = view(bytes);
+      const kind = data.getUint32(0, true), key = data.getUint32(4, true), action = data.getUint32(8, true);
+      const character = data.getUint32(12, true), modifiers = data.getUint32(16, true);
+      const cols = data.getUint32(20, true), rows = data.getUint32(24, true);
+      if (interp.standardConsoleEventType === null || (kind !== 1 && kind !== 2) || modifiers > 15 ||
+          (character !== 0xffffffff && (character > 0x10ffff || (character >= 0xd800 && character <= 0xdfff)))) {
+        throw new CogError('console-read-event: invalid event reply');
+      }
+      const name = consoleKeyName(key);
+      if (kind === 1 && (name === null || action < 1 || action > 3)) throw new CogError('console-read-event: invalid key action');
+      if (kind === 2 && (cols < 1 || rows < 1)) throw new CogError('console-read-event: invalid resize');
+      return new LispRecord(interp.standardConsoleEventType, [
+        sym(kind === 1 ? 'key' : 'resize'), kind === 1 ? sym(/** @type {string} */ (name)) : false,
+        kind === 1 ? sym(/** @type {string} */ (['down', 'up', 'repeat'][action - 1])) : false,
+        kind === 1 && character !== 0xffffffff ? char(character) : false,
+        BigInt(kind === 1 ? modifiers : 0), BigInt(kind === 2 ? cols : 0), BigInt(kind === 2 ? rows : 0),
+      ]);
+    });
+  });
+  /** @param {string} who caller @param {unknown} value dimension @returns {number} non-negative signed 32-bit dimension */
+  const dimension = (who, value) => {
+    const n = coordinate(who, value);
+    if (n < 0) throw new CogError(`${who}: dimension must be non-negative`);
+    return n;
+  };
+  /** @param {string} who caller @param {unknown[]} args optional colors @returns {Uint8Array} flags and RGBA */
+  const drawingColors = (who, args) => {
+    const packet = new Uint8Array(12);
+    view(packet).setUint32(0, args.length === 0 ? 0 : args.length === 1 ? 1 : 3, true);
+    if (args.length > 0) packet.set(channels(who, args[0]), 4);
+    if (args.length > 1) packet.set(channels(who, args[1]), 8);
+    return packet;
+  };
+  interp.primitive('console-clear-region!', 4, 4, ([column, row, width, height]) => {
+    const packet = new Uint8Array(16);
+    const data = view(packet);
+    data.setInt32(0, coordinate('console-clear-region!', column), true);
+    data.setInt32(4, coordinate('console-clear-region!', row), true);
+    data.setUint32(8, dimension('console-clear-region!', width), true);
+    data.setUint32(12, dimension('console-clear-region!', height), true);
+    return guarded('console-clear-region!', () => {
+      files.consoleControl(CONSOLE_CONTROL.clearRegion, packet);
+      return UNSPECIFIED;
+    });
+  });
+  interp.primitive('console-scroll!', 1, 1, ([lines]) => {
+    const packet = new Uint8Array(4);
+    view(packet).setInt32(0, coordinate('console-scroll!', lines), true);
+    return guarded('console-scroll!', () => {
+      files.consoleControl(CONSOLE_CONTROL.scroll, packet);
+      return UNSPECIFIED;
+    });
+  });
+  interp.primitive('console-cell', 2, 2, ([column, row]) => {
+    const packet = new Uint8Array(16);
+    view(packet).setInt32(0, coordinate('console-cell', column), true);
+    view(packet).setInt32(4, coordinate('console-cell', row), true);
+    return guarded('console-cell', () => {
+      const reply = files.consoleControl(CONSOLE_CONTROL.getCell, packet);
+      return view(reply).getUint32(0, true) === 0 ? false :
+        list([BigInt(view(reply).getUint32(4, true)), colorRecord([...reply.subarray(8, 12)]), colorRecord([...reply.subarray(12, 16)])]);
+    });
+  });
+  interp.primitive('set-console-cell!', 3, 5, ([column, row, glyph, ...colors]) => {
+    const packet = new Uint8Array(24);
+    const data = view(packet);
+    data.setInt32(0, coordinate('set-console-cell!', column), true);
+    data.setInt32(4, coordinate('set-console-cell!', row), true);
+    const code = dimension('set-console-cell!', glyph);
+    if (code > 255) throw new CogError('set-console-cell!: glyph must be an integer from 0 to 255');
+    data.setUint32(8, code, true);
+    packet.set(drawingColors('set-console-cell!', colors), 12);
+    return guarded('set-console-cell!', () => {
+      files.consoleControl(CONSOLE_CONTROL.setCell, packet);
+      return UNSPECIFIED;
+    });
+  });
+  interp.primitive('console-write-at!', 3, 5, ([column, row, text, ...colors]) => {
+    const x = coordinate('console-write-at!', column);
+    const y = coordinate('console-write-at!', row);
+    if (!(text instanceof MString) || /[\r\n]/u.test(text.text)) throw new CogError('console-write-at!: expected a single-row string');
+    const selected = drawingColors('console-write-at!', colors);
+    return guarded('console-write-at!', () => {
+      const size = view(query(CONSOLE_CONTROL.getSize, 8));
+      const width = size.getUint32(0, true);
+      const tab = Number(view(query(CONSOLE_CONTROL.getTabWidth, 8)).getBigUint64(0, true));
+      // Expand and clip before splitting into bounded packets. Large tabs and
+      // far-negative origins never allocate their off-screen padding.
+      const glyphs = [];
+      let at = x;
+      if (y >= 0 && y < size.getUint32(4, true)) {
+        for (const char of text.text) {
+          if (at >= width) break;
+          const code = char.codePointAt(0) ?? 0;
+          const remainder = at % tab;
+          const end = at + (code === 9 ? tab - (remainder < 0 ? remainder + tab : remainder) : 1);
+          for (let i = Math.max(0, at); i < Math.min(width, end); i += 1) glyphs.push(code === 9 ? 32 : code > 255 ? 63 : code);
+          at = end;
+        }
+      }
+      for (let offset = 0; offset < glyphs.length; offset += 1024) {
+        const packet = new Uint8Array(20 + Math.min(1024, glyphs.length - offset));
+        view(packet).setInt32(0, Math.max(0, x) + offset, true);
+        view(packet).setInt32(4, y, true);
+        packet.set(selected, 8);
+        packet.set(glyphs.slice(offset, offset + 1024), 20);
+        files.consoleControl(CONSOLE_CONTROL.writeAt, packet);
+      }
+      return UNSPECIFIED;
+    });
+  });
+  interp.primitive('with-console-state', 1, 1, ([thunk]) => {
+    if (!(thunk instanceof Procedure)) throw new CogError('with-console-state: not a procedure');
+    return guarded('with-console-state', () => {
+      const saved = query(CONSOLE_CONTROL.getState, 32);
+      let pending = false;
+      try {
+        return interp.apply(thunk, []);
+      } catch (error) {
+        pending = error instanceof Pending;
+        throw error;
+      } finally {
+        if (!pending) files.consoleControl(CONSOLE_CONTROL.setState, saved);
+      }
+    });
+  });
+  const operations = new Map([
+    ['get-size', 'console-size'], ['get-position', 'console-position'], ['set-position', 'set-console-position!'],
+    ['get-colors', 'console-colors'], ['set-colors', 'set-console-colors!'],
+    ['get-inverse', 'console-inverse?'], ['set-inverse', 'set-console-inverse!'],
+    ['get-cursor-visible', 'console-cursor-visible?'], ['set-cursor-visible', 'set-console-cursor-visible!'],
+    ['get-cursor-blink', 'console-cursor-blink?'], ['set-cursor-blink', 'set-console-cursor-blink!'],
+    ['clear', 'console-clear!'], ['clear-region', 'console-clear-region!'], ['scroll', 'console-scroll!'],
+    ['write-at', 'console-write-at!'], ['get-cell', 'console-cell'], ['set-cell', 'set-console-cell!'],
+  ].map(([operation, name]) => [operation, interp.globals.get(sym(/** @type {string} */ (name)))?.value]));
+  interp.primitive('console-control', 2, Infinity, ([port, operation, ...args]) => {
+    const procedure = operation instanceof Sym ? operations.get(operation.name) : undefined;
+    if (!(procedure instanceof Procedure)) throw new CogError('console-control: unknown operation');
+    if (!(port instanceof InputPort || port instanceof OutputPort)) throw new CogError('console-control: not a terminal port');
+    const state = interp.terminalPorts.get(port);
+    if (state === undefined || (state.path !== '/dev/console' && state.path !== '/dev/tty')) throw new CogError('console-control: not a terminal port');
+    checkTerminal(port, operation instanceof Sym && operation.name.startsWith('get-') ? 0 : OPEN.write);
+    return files.withTerminal(state.fd, () => interp.apply(procedure, args));
+  });
+  interp.primitive('open-input-output-file', 1, 1, ([path]) => {
+    if (!(path instanceof MString)) throw new CogError('open-input-output-file: not a string');
+    return /** @type {InputPort} */ (interp.openTerminal?.(interp.resolvePath(path.text), 3));
+  });
+  interp.primitive('call-with-input-output-file', 2, 2, ([path, thunk]) => {
+    if (!(path instanceof MString) || !(thunk instanceof Procedure)) throw new CogError('call-with-input-output-file: invalid arguments');
+    const port = /** @type {InputPort} */ (interp.openTerminal?.(interp.resolvePath(path.text), 3));
+    let pending = false;
+    try { return interp.apply(thunk, [port]); }
+    catch (error) { pending = error instanceof Pending; throw error; }
+    finally { if (!pending) interp.closeTerminal?.(port); }
+  });
   interp.primitive('change-directory', 1, 1, ([p]) =>
     guarded('change-directory', () => new MString(files.changeDirectory(path('change-directory', p)))),
   );

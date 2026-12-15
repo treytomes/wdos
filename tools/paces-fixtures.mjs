@@ -521,11 +521,11 @@ export function report() {
  * A window stub with a keyboard, so the console's line editor can attach without
  * a browser.
  *
- * @returns {{ window: Window, key: (key: string) => void }} the stub and the keyboard on it
+ * @returns {{ window: Window, key: (key: string, options?: Partial<KeyboardEvent>) => KeyboardEvent, release: (key: string, options?: Partial<KeyboardEvent>) => KeyboardEvent, blur: () => void }} the stub and keyboard
  */
 export function makeKeyboard() {
-  /** @type {Set<(event: KeyboardEvent) => void>} */
-  const listeners = new Set();
+  /** @type {Map<string, Set<(event: KeyboardEvent) => void>>} */
+  const listeners = new Map();
 
   const target = {
     /**
@@ -534,7 +534,8 @@ export function makeKeyboard() {
      * @returns {void}
      */
     addEventListener(type, listener) {
-      if (type === 'keydown') listeners.add(listener);
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      /** @type {Set<(event: KeyboardEvent) => void>} */ (listeners.get(type)).add(listener);
     },
     /**
      * @param {string} type the event type
@@ -542,23 +543,26 @@ export function makeKeyboard() {
      * @returns {void}
      */
     removeEventListener(type, listener) {
-      if (type === 'keydown') listeners.delete(listener);
+      listeners.get(type)?.delete(listener);
     },
   };
 
+  /** @param {string} type event @param {string} key key @param {Partial<KeyboardEvent>} [options] browser flags @returns {KeyboardEvent} event */
+  const send = (type, key, options = {}) => {
+    let prevented = options.defaultPrevented ?? false;
+    const event = /** @type {KeyboardEvent} */ (/** @type {unknown} */ ({
+      key, code: '', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
+      repeat: false, isComposing: false, ...options,
+      get defaultPrevented() { return prevented; },
+      preventDefault() { prevented = true; },
+    }));
+    for (const listener of [...(listeners.get(type) ?? [])]) listener(event);
+    return event;
+  };
   return {
     window: /** @type {Window} */ (/** @type {unknown} */ (target)),
-    key(key) {
-      const event = /** @type {KeyboardEvent} */ (
-        /** @type {unknown} */ ({
-          key,
-          ctrlKey: false,
-          metaKey: false,
-          isComposing: false,
-          preventDefault() {},
-        })
-      );
-      for (const listener of [...listeners]) listener(event);
-    },
+    key: (key, options) => send('keydown', key, options),
+    release: (key, options) => send('keyup', key, options),
+    blur: () => { send('blur', ''); },
   };
 }

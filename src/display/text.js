@@ -13,6 +13,7 @@
 import { color as palette, isColor, toCss } from './color.js';
 import { Display, displayMode } from './display.js';
 import { DEFAULT_USER_CONFIG, isTabWidth } from '../config.js';
+import { ConsoleInput } from '../input/console.js';
 
 /** Cell size in CSS pixels: one CP437 glyph, and the layout unit of the grid. */
 const CELL_WIDTH = 8;
@@ -185,6 +186,8 @@ export class TextDisplay extends Display {
 
   /**
    * @param {object} [options] text options below, plus any `Display` option
+   * @param {import('./manager.js').DisplayManager|null} [options.manager=null] owning display manager
+   * @param {number} [options.index=-1] managed slot, or -1 when offscreen
    * @param {GlyphAtlas|null} [options.atlas=null] glyph atlas to render from
    * @param {(width: number, height: number) => (HTMLCanvasElement|OffscreenCanvas|null)} [options.createCanvas]
    *   canvas factory for the tinted atlas copies
@@ -212,6 +215,11 @@ export class TextDisplay extends Display {
     this._createCanvas = createCanvas;
     this._now = now;
     this._window = win;
+    /** @type {{ width: number, height: number } | null} actual layout size, including partial cells and zero surfaces */
+    this._pageSize = null;
+    // Managed program layers never borrow the console's keyboard listeners,
+    // even briefly while a factory constructs its reserved display.
+    this.consoleInput = new ConsoleInput(options.manager && options.index !== 3 ? null : win);
     this._input = null;
     /** @type {string[]} */
     this._history = [];
@@ -227,6 +235,7 @@ export class TextDisplay extends Display {
     this._bg = [];
     this._color = palette.lightGray;
     this._backgroundColor = null;
+    this._selectedBackgroundColor = palette.clear;
     this._column = 0;
     this._row = 0;
     this._cursorVisible = false;
@@ -321,6 +330,11 @@ export class TextDisplay extends Display {
     return this._backgroundColor;
   }
 
+  /** @returns {import('./color.js').Color} selected background RGBA, even when rendering treats it as transparent */
+  get selectedBackgroundColor() {
+    return this._selectedBackgroundColor;
+  }
+
   /**
    * A fully transparent color is stored as null, so `isTransparent()` agrees
    * with the getter.
@@ -331,8 +345,10 @@ export class TextDisplay extends Display {
   set backgroundColor(value) {
     if (isTransparent(value)) {
       this._backgroundColor = null;
+      this._selectedBackgroundColor = isColor(value) ? value : palette.clear;
     } else if (isColor(value)) {
       this._backgroundColor = value;
+      this._selectedBackgroundColor = value;
     } else {
       throw new TypeError('backgroundColor must be a color object or null');
     }
@@ -412,6 +428,21 @@ export class TextDisplay extends Display {
     const next = Math.max(0, Math.min(this._rows - 1, Math.trunc(Number(value)) || 0));
     if (next !== this._row) {
       this._row = next;
+      this.markDirty();
+    }
+  }
+
+  /**
+   * Scoped restoration preserves a pending wrap at the unchanged row width.
+   * @param {number} column saved column
+   * @param {number} row saved row
+   * @param {boolean} pendingWrap saved one-past-right caret
+   */
+  restoreConsolePosition(column, row, pendingWrap) {
+    this.column = column;
+    this.row = row;
+    if (pendingWrap) {
+      this._column = this._cols;
       this.markDirty();
     }
   }
@@ -537,6 +568,7 @@ export class TextDisplay extends Display {
    */
   input({ prompt = '', value = '', mask = null, window: win } = {}) {
     if (this._input) throw new Error('text input is already in progress');
+    if (this.consoleInput.mode !== 'line') throw new Error('line input needs line mode');
 
     const target = win ?? this._window;
     if (!target || typeof target.addEventListener !== 'function') {
@@ -584,7 +616,8 @@ export class TextDisplay extends Display {
       state.resolve = resolve;
     });
     state.listener = (event) => this._inputKey(state, event);
-    target.addEventListener('keydown', state.listener);
+    this.consoleInput.attach(target);
+    this.consoleInput.line = state.listener;
 
     this._cursorVisible = true;
     this._drawInput(state);
@@ -648,12 +681,18 @@ export class TextDisplay extends Display {
    * @returns {void}
    */
   layout(page) {
+    const pageChanged = this._pageSize === null ||
+      this._pageSize.width !== page.width || this._pageSize.height !== page.height;
+    this._pageSize = { width: page.width, height: page.height };
     const cellWidth = this._atlas?.cellWidth ?? CELL_WIDTH;
     const cellHeight = this._atlas?.cellHeight ?? CELL_HEIGHT;
     const cols = Math.max(1, Math.floor(page.width / cellWidth));
     const rows = Math.max(1, Math.floor(page.height / cellHeight));
 
-    if (cols === this._cols && rows === this._rows) return;
+    if (cols === this._cols && rows === this._rows) {
+      if (pageChanged) this.consoleInput.resize(cols, rows);
+      return;
+    }
 
     // The edit is anchored to cells that are about to move, so end it instead
     // of redrawing a stale line at the old geometry.
@@ -664,7 +703,13 @@ export class TextDisplay extends Display {
     this._allocate(Math.max(cols, this._backingCols), Math.max(rows, this._backingRows));
     this._column = Math.min(this._column, cols - 1);
     this._row = Math.min(this._row, rows - 1);
+    this.consoleInput.resize(cols, rows);
     this.markDirty();
+  }
+
+  /** @returns {{ width: number, height: number } | null} the last CSS-pixel layout, not a grid-derived estimate */
+  get pageSize() {
+    return this._pageSize === null ? null : { ...this._pageSize };
   }
 
   /**
@@ -868,14 +913,56 @@ export class TextDisplay extends Display {
   }
 
   /**
+   * Literal console cell colors, including the RGB of an alpha-zero background.
+   * @param {number} column visible column
+   * @param {number} row visible row
+   * @param {number} glyph CP437 byte
+   * @param {import('./color.js').Color} foreground literal foreground
+   * @param {import('./color.js').Color} background literal background
+   */
+  setConsoleCell(column, row, glyph, foreground, background) {
+    const at = this._indexFor(column, row);
+    this._cells[at] = glyph;
+    this._fg[at] = foreground;
+    this._bg[at] = background;
+    this.markDirty();
+  }
+
+  /**
+   * Signed scrolling of visible cells only, with overlap-safe copying.
+   * @param {number} lines positive moves up, negative down
+   */
+  consoleScroll(lines) {
+    const count = Math.min(this._rows, Math.abs(lines));
+    if (count === 0) return;
+    const offset = lines > 0 ? -count : count;
+    const fg = this._inverse ? this._backgroundColor ?? palette.black : this._color;
+    const bg = this._inverse ? this._color : this._selectedBackgroundColor;
+    for (let i = 0; i < this._rows; i += 1) {
+      const y = offset < 0 ? i : this._rows - 1 - i;
+      const source = y - offset;
+      for (let x = 0; x < this._cols; x += 1) {
+        const to = y * this._backingCols + x;
+        const from = source * this._backingCols + x;
+        const kept = source >= 0 && source < this._rows;
+        this._cells[to] = kept ? this._cells[from] ?? SPACE : SPACE;
+        this._fg[to] = kept ? this._fg[from] ?? fg : fg;
+        this._bg[to] = kept ? this._bg[from] ?? null : bg;
+      }
+    }
+    this._row = Math.max(0, Math.min(this._rows - 1, this._row + offset));
+    this.markDirty();
+  }
+
+  /**
    * Blank the visible grid with the current colors and move the cursor home.
    *
    * @returns {this} the display, for chaining
    */
   clear() {
     this._cells.fill(SPACE);
-    this._fg.fill(this._color);
-    this._bg.fill(this._backgroundColor);
+    this._fg.fill(this._inverse ? this._backgroundColor ?? palette.black : this._color);
+    this._bg.fill(this._inverse ? this._color : this._backgroundColor);
     this._column = 0;
     this._row = 0;
     this.markDirty();
@@ -1264,7 +1351,7 @@ export class TextDisplay extends Display {
   _finishInput(state, result, { newline = true } = {}) {
     if (this._input !== state) return;
     this._input = null;
-    if (state.listener) state.target.removeEventListener?.('keydown', state.listener);
+    if (this.consoleInput.line === state.listener) this.consoleInput.line = null;
     this._cursorVisible = state.wasVisible;
 
     if (newline) {
@@ -1291,6 +1378,7 @@ export class TextDisplay extends Display {
    */
   _detach() {
     if (this._input) this._finishInput(this._input, null, { newline: false });
+    this.consoleInput.dispose();
     super._detach();
   }
 

@@ -18,6 +18,7 @@
 
 import { createReplWorkerKernel } from '../../src/wasm/repl-worker-kernel.js';
 import { READ_LINE, SYSCALL } from '../../src/os/abi.js';
+import { STATUS } from '../../src/fs/status.js';
 
 /** What each shape does first: note how deep it is, and the depth counted. */
 const NOTE = '(set! depth n) (set! units (%runtime.%stack-depth))';
@@ -139,10 +140,16 @@ export async function measure({ runtime, compiler, config, spawn, timeout = 1200
   const memory = new Uint8Array(1 << 16);
   let printed = '';
   let halted = false;
+  const bootTime = performance.now();
   /** @type {import('../../src/os/host.js').Host} */
   const host = /** @type {any} */ ({
     get halted() {
       return halted;
+    },
+    realTime: () => BigInt(Math.floor(performance.now() - bootTime)),
+    mirrorConsoleKeys: (/** @type {Int32Array} */ keys) => {
+      keys.fill(0); // This non-interactive measurement has no physical keyboard.
+      return () => {};
     },
     memory: {
       writeU8: (/** @type {number} */ at, /** @type {number} */ value) => {
@@ -155,6 +162,9 @@ export async function measure({ runtime, compiler, config, spawn, timeout = 1200
       switch (number) {
         case SYSCALL.clear:
           return 0;
+        case SYSCALL.graphics:
+          // No manager or mutations here; empty flush/reset barriers succeed.
+          return args[0] === 10 || args[0] === 11 ? 0 : STATUS.invalid;
         case SYSCALL.write_cells: {
           const [at = 0, count = 0] = args;
           printed += String.fromCharCode(...memory.subarray(at, at + count));
@@ -171,7 +181,9 @@ export async function measure({ runtime, compiler, config, spawn, timeout = 1200
           halted = true;
           return 0;
         default:
-          return -1;
+          // -1 means pending in the worker bridge. Unsupported file/console
+          // capabilities must refuse so the headless prompt can fall back.
+          return STATUS.invalid;
       }
     },
   });

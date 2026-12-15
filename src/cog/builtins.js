@@ -11,7 +11,7 @@
  * upstream, given to them directly here (see `lib/README.md`).
  */
 
-import { CogError, Exit, Reboot, Transfer } from './errors.js';
+import { CogError, Exit, Pending, Reboot, Transfer } from './errors.js';
 import { Closure, isIdentifier, strip } from './interpreter.js';
 import {
   add,
@@ -49,6 +49,7 @@ import {
   MString,
   NIL,
   OutputPort,
+  TerminalPort,
   Pair,
   Primitive,
   Procedure,
@@ -378,6 +379,8 @@ function installRecords(def) {
     throw new CogError(`${who.name}: not a record of type ${recordTypeName(type)}: ${show(r)}`);
   };
   def('%make-record-type', 2, 2, ([name, fields]) => new Record(null, [name, fields]));
+  // Read-only inspection by Lisp libraries, with the compiled runtime's layout.
+  def('%record-inspect', 1, 1, ([x]) => x instanceof Record ? [x.type ?? false, ...x.fields] : false);
   def('%record', 1, Infinity, ([type, ...fields]) => new Record(type, fields));
   def('%record-is?', 2, 2, ([type, x]) => is(type, x));
   def('%record-ref', 4, 4, ([type, r, i, who]) => (is(type, r) ? r.fields[Number(i)] : refused(type, r, who)));
@@ -1116,6 +1119,27 @@ function installVectors(def, call) {
  * @param {Interpreter} interp the optional host's table observer
  */
 function installTables(def, call, interp) {
+  // Not a global cell or image value: restoring a session must not rewind the
+  // current backend's metadata. The home scheduler owns calls to the setter.
+  let homeSource = 'home';
+  def('%prompt-home-source', 0, 0, () => new MString(homeSource));
+  def('%set-prompt-home-source!', 1, 1, ([source]) => {
+    if (!(source instanceof MString)) throw new CogError('%set-prompt-home-source!: expected a string');
+    homeSource = source.text;
+    return UNSPECIFIED;
+  });
+  def('%prompt-current-settings', 0, 0, () => {
+    const env = interp.globals.get(sym('*env*'))?.value;
+    if (!(env instanceof HashTable)) return false;
+    for (const entry of env.map.values()) if (entry.key === sym('prompt')) return entry.value;
+    return false;
+  });
+  def('%prompt-install-settings!', 1, 1, ([settings]) => {
+    const env = interp.globals.get(sym('*env*'))?.value;
+    if (!(env instanceof HashTable)) throw new CogError('set-prompt!: *env* is not a hash table');
+    env.map.set(tableKey(env, sym('prompt')), { key: sym('prompt'), value: settings });
+    return UNSPECIFIED;
+  });
   /** @param {Value} p @returns {'eq' | 'eqv' | 'equal'} */
   const kindOf = (p) => {
     if (p === undefined) return 'equal';
@@ -1349,9 +1373,11 @@ function installControl(interp, def, call) {
     return interp.invokeRestart(r, []);
   });
   def('exit', 0, 1, ([code]) => {
+    interp.consoleFlush?.();
     throw new Exit(code === undefined || code === true ? 0 : code === false ? 1 : typeof code === 'bigint' ? Number(code) : 1);
   });
   def('reboot', 0, 0, () => {
+    interp.consoleFlush?.();
     // The machine cannot restart itself: the page that booted it boots another.
     throw new Reboot();
   });
@@ -1430,15 +1456,17 @@ export function report(c) {
  * @param {Call} call
  */
 function installPorts(interp, def, call) {
-  /** @param {string} who @param {Value} p @returns {OutputPort} */
+  /** @param {string} who @param {Value} p @returns {OutputPort | TerminalPort} */
   const outPort = (who, p) => {
-    if (p === undefined) return interp.output;
-    if (!(p instanceof OutputPort)) throw new CogError(`${who}: not an output port: ${show(p)}`);
+    if (p === undefined) p = interp.output;
+    interp.checkTerminal?.(p, 2);
+    if (!(p instanceof OutputPort || p instanceof TerminalPort)) throw new CogError(`${who}: not an output port: ${show(p)}`);
     return p;
   };
   /** @param {string} who @param {Value} p @returns {InputPort} */
   const inPort = (who, p) => {
-    if (p === undefined) return interp.input;
+    if (p === undefined) p = interp.input;
+    interp.checkTerminal?.(p, 1);
     if (!(p instanceof InputPort)) throw new CogError(`${who}: not an input port: ${show(p)}`);
     return p;
   };
@@ -1452,6 +1480,7 @@ function installPorts(interp, def, call) {
    * @returns {void}
    */
   const refillConsole = (port) => {
+    if (interp.refillTerminal?.(port)) return;
     if (port !== interp.consoleInput || interp.readLine === null) return;
     if (port.pos < port.chars.length) return;
     const line = interp.readLine();
@@ -1502,7 +1531,18 @@ function installPorts(interp, def, call) {
   def('read', 0, 1, ([p]) => {
     const port = inPort('read', p);
     refillConsole(port);
-    return read(port);
+    for (;;) {
+      const start = port.pos;
+      try { return read(port); }
+      catch (error) {
+        if (!(error instanceof CogError) || !error.incomplete || !interp.terminalPorts.has(port)) throw error;
+        const before = port.chars.length;
+        port.pos = before;
+        try { interp.refillTerminal?.(port); }
+        finally { port.pos = start; }
+        if (port.chars.length === before) throw error;
+      }
+    }
   });
   def('read-char', 0, 1, ([p]) => {
     const port = inPort('read-char', p);
@@ -1543,7 +1583,7 @@ function installPorts(interp, def, call) {
     const port = inPort('char-ready?', p);
     // The console has nothing to read until a line has been typed, and asking
     // for one would open the editor and wait.
-    return port.pos < port.chars.length || port !== interp.consoleInput;
+    return port.pos < port.chars.length || (port !== interp.consoleInput && !interp.terminalPorts.has(port));
   });
   def('eof-object', 0, 0, () => EOF);
   def('eof-object?', 1, 1, ([x]) => x === EOF);
@@ -1569,17 +1609,21 @@ function installPorts(interp, def, call) {
       return interp.readFile(interp.resolvePath(name));
     } catch (error) {
       if (error instanceof Transfer) throw error;
+      if (error instanceof CogError) throw error;
       throw new CogError(`${who}: ${reasonOf(error, 'file not found')}: ${name}`, 'LispFileError');
     }
   };
   /** @param {string} who @param {Value} path @returns {OutputPort} a port that writes the file when closed */
   const openOut = (who, path) => {
+    const live = interp.openTerminal?.(interp.resolvePath(str(who, path).text), 2);
+    if (live instanceof OutputPort) return live;
     const port = new OutputPort(null);
     filePorts.set(port, interp.resolvePath(str(who, path).text));
     return port;
   };
   /** @param {Value} p the port to close: an output file port writes its file */
   const close = (p) => {
+    if (interp.closeTerminal?.(p)) return UNSPECIFIED;
     if (!(p instanceof OutputPort)) return UNSPECIFIED;
     const path = filePorts.get(p);
     if (path === undefined) return UNSPECIFIED;
@@ -1593,24 +1637,40 @@ function installPorts(interp, def, call) {
     return UNSPECIFIED;
   };
   def('close-port', 1, 1, ([p]) => close(p));
-  def('close-input-port', 1, 1, () => UNSPECIFIED);
+  def('close-input-port', 1, 1, ([p]) => { interp.closeTerminal?.(p); return UNSPECIFIED; });
   def('close-output-port', 1, 1, ([p]) => close(p));
-  def('open-input-file', 1, 1, ([path]) => new InputPort(readText('open-input-file', path)));
+  /** @param {string} who caller @param {Value} path file @returns {InputPort} input port */
+  const openIn = (who, path) => {
+    const live = interp.openTerminal?.(interp.resolvePath(str(who, path).text), 1);
+    return live instanceof InputPort ? live : new InputPort(readText(who, path));
+  };
+  def('open-input-file', 1, 1, ([path]) => openIn('open-input-file', path));
   def('open-output-file', 1, 1, ([path]) => openOut('open-output-file', path));
-  def('call-with-input-file', 2, 2, ([path, f]) => call(f, [new InputPort(readText('call-with-input-file', path))]));
+  def('call-with-input-file', 2, 2, ([path, f]) => {
+    const port = openIn('call-with-input-file', path);
+    let pending = false;
+    try { return call(f, [port]); }
+    catch (error) { pending = error instanceof Pending; throw error; }
+    finally { if (!pending) interp.closeTerminal?.(port); }
+  });
   def('call-with-output-file', 2, 2, ([path, f]) => {
     const port = openOut('call-with-output-file', path);
-    const value = call(f, [port]);
-    close(port);
-    return value;
+    try { const value = call(f, [port]); close(port); return value; }
+    catch (error) { if (!(error instanceof Pending)) interp.closeTerminal?.(port); throw error; }
   });
   def('with-input-from-file', 2, 2, ([path, thunk]) => {
     const saved = interp.input;
-    interp.input = new InputPort(readText('with-input-from-file', path));
+    const port = openIn('with-input-from-file', path);
+    interp.input = port;
+    let pending = false;
     try {
       return call(thunk, []);
+    } catch (error) {
+      pending = error instanceof Pending;
+      throw error;
     } finally {
       interp.input = saved;
+      if (!pending) interp.closeTerminal?.(port);
     }
   });
   def('with-output-to-file', 2, 2, ([path, thunk]) => {
@@ -1620,6 +1680,9 @@ function installPorts(interp, def, call) {
     let value;
     try {
       value = call(thunk, []);
+    } catch (error) {
+      if (!(error instanceof Pending)) interp.closeTerminal?.(port);
+      throw error;
     } finally {
       interp.output = saved;
     }

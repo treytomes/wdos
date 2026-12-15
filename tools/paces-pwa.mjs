@@ -100,6 +100,7 @@ await check('page / the console boots the compiled REPL', async () => {
   assert.doesNotMatch(script, /core\/repl\.js/, 'and not the JavaScript reference');
   assert.doesNotMatch(script, /wdos-kernel\.wasm|src\/os\/wasm\.js|src\/os\/image\.js|'rust'/, 'and not the Rust prompt E9 retired');
   assert.match(script, /createConsole\(\{/, 'into the console');
+  assert.match(script, /createConsole\(\{[\s\S]*?page:\s*screen\.page/, 'the VM receives the real CSS-pixel surface, not backing pixels');
   assert.match(script, /createRoot\(/, 'the page builds its own root filesystem');
   assert.doesNotMatch(script, /installPrograms/, 'and lets the root seed itself');
   assert.match(script, /wdos\.tick\(\)/, 'a frame loop ticks the machine');
@@ -113,7 +114,7 @@ await check("page / the console boots the compiled REPL, isolated; ?kernel=cog E
   assert.match(script, /const compiled = choice !== 'cog'/, "the query chooses E3's prompt");
   assert.match(
     script,
-    /compiled \? await loadCompiledKernel\(config\) : loadCogKernel\(library, config\)/,
+    /compiled \? await loadCompiledKernel\(config, disk\.source\) : loadCogKernel\(library, config, disk\.source\)/,
     'and the compiled REPL is the default',
   );
   assert.match(script, /const config = await fetchAppConfig\(\)/, 'with the app config its boot header prints');
@@ -173,7 +174,7 @@ await check('page / host+O chooses the folder /home shows, and says so through t
   assert.doesNotMatch(script, /picker\.js|isPickKey/, "Ctrl+O is retired: the chord is the programs' again");
   assert.match(script, /native\.onOpened\(openFiles\)/, 'a second launch hands its files to the window');
   assert.match(script, /await native\.openNext\(\)/, 'and the page takes each opened file from Rust');
-  assert.match(script, /disk\.adopt\(next\.folder\.name\)/, 'whose folder /home then shows');
+  assert.match(script, /disk\.adopt\(next\.folder\.name, next\.folder\.path\)/, 'whose folder /home then shows, with honest native path metadata');
   const page = await read('public/index.html');
   for (const id of ['disk-state', 'disk-choose', 'disk-reconnect', 'disk-store', 'host-key']) {
     assert.match(page, new RegExp(`id="${id}"`, 'u'), `the page has #${id}`);
@@ -198,6 +199,17 @@ await check('page / persistent user settings load after home is mounted and befo
   assert.match(script, /\/etc\/environment\.lisp/u);
   assert.doesNotMatch(script, /text\.tabWidth = userConfig/u);
   assert.match(script, /userConfig\.warnings\.map/u);
+});
+
+await check('page / home initialization queues only changed mounted providers after boot restoration', async () => {
+  const script = await read('public/app.js');
+  assert.ok(script.indexOf('await disk.start()') < script.indexOf('const wdos = createConsole'));
+  const listener = script.slice(script.indexOf('let initializedHome'), script.indexOf('// The image menu'));
+  assert.match(listener, /disk\.onChange/u);
+  assert.match(listener, /files\.resolve\('\/home'\)\?\.mount\.provider/u);
+  assert.match(listener, /if \(provider === initializedHome\) return/u);
+  assert.match(listener, /wdos\.machine\.kernel\.requestHomeInit\?\.\(disk\.source\)/u);
+  assert.doesNotMatch(listener, /typeLine|reboot|loadUserConfig/u);
 });
 
 await check('page / every module the page imports is precached', async () => {

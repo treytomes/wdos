@@ -10,7 +10,12 @@
 
 import { OPEN, STATUS } from '../fs/status.js';
 import { READ_LINE, SYSCALL } from './abi.js';
-import { FILE_KIND, IMAGE_FILES_ROOM, applyFiles, collectFiles, decodeFiles } from './image-files.js';
+import { FILE_KIND, IMAGE_FILES_ROOM, applyFiles, collectFiles, decodeFiles, filesMutationStatus } from './image-files.js';
+import { createTerminalControl } from './terminal-control.js';
+import { CONSOLE_CONTROL } from '../fs/control.js';
+import { CONSOLE_KEY_WORDS } from '../input/console.js';
+import { Display } from '../display/display.js';
+import { Graphics } from './graphics.js';
 
 /**
  * The most bytes `open` will read out of memory looking for a path's NUL. A
@@ -33,6 +38,7 @@ const MAX_IN_FLIGHT = 32;
  * @typedef {object} Terminal
  * @property {(text: string) => void} print append text, honouring newlines and scrolling
  * @property {() => void} clear blank the console
+ * @property {{ width: number, height: number } | null} [pageSize] optional actual CSS-pixel layout for a headless display host
  */
 
 /**
@@ -87,19 +93,34 @@ export class Host {
    * @param {import('./memory.js').Memory} options.memory the machine's linear memory
    * @param {Terminal} options.terminal where `write` and `clear` go
    * @param {Screen | null} [options.screen] the grid the kernel presents through
+   * @param {Pick<import('../display/page.js').PageLike, 'width' | 'height'> | null} [options.page] live committed CSS-pixel surface; otherwise use the terminal's actual layout
    * @param {() => number} [options.now] clock in milliseconds, used by `timeMs`
    * @param {import('../fs/vfs.js').Vfs | null} [options.vfs] the filesystem this machine's handles belong to
    * @throws {TypeError} when the terminal cannot print
    */
-  constructor({ memory, terminal, screen = null, now = () => performance.now(), vfs = null }) {
+  constructor({ memory, terminal, screen = null, page = null, now = () => performance.now(), vfs = null }) {
     if (!terminal || typeof terminal.print !== 'function') {
       throw new TypeError('a host needs a terminal with print(text)');
     }
     this._memory = memory;
     this._terminal = terminal;
     this._screen = screen;
+    this._page = page;
+    this._graphics = new Graphics(terminal instanceof Display ? terminal._manager : null, terminal instanceof Display ? terminal : null);
     this._now = now;
-    this._vfs = vfs;
+    const terminalDecoder = new TextDecoder();
+    this._terminalControl = createTerminalControl(terminal);
+    /** @type {Set<() => void>} held-key mirrors owned by this VM */
+    this._consoleMirrors = new Set();
+    this._vfs = vfs?.userView({
+      clear: () => this._terminal.clear(), control: this._terminalControl,
+      read: (buffer) => this._readTerminal(buffer),
+      sink: (bytes) => { this._terminal.print(terminalDecoder.decode(bytes, { stream: true })); return bytes.length; },
+    }) ?? null;
+    /** @type {Promise<string | null> | null} */
+    this._terminalInput = null;
+    this._terminalBytes = new Uint8Array(0);
+    this._terminalGeneration = 0;
     /**
      * The machine's file handles: a kernel integer mapped to the VFS handle it
      * really means. The table belongs to one machine, so two machines on one VFS
@@ -128,6 +149,10 @@ export class Host {
      */
     this._inFlight = new Map();
     this._bootedAt = now();
+    this._realTime = 0;
+    this._frame = 0;
+    /** @type {number | null} next frame needed by the current wait */
+    this._frameWait = null;
     this._halted = false;
     /** @type {number | null} */
     this._exitCode = null;
@@ -201,8 +226,24 @@ export class Host {
     if (this._halted) {
       throw new Error(`syscall ${number} after the machine halted with ${String(this._exitCode)}`);
     }
+    if (number !== SYSCALL.graphics && number !== SYSCALL.real_time && number !== SYSCALL.timeMs &&
+        !(number === SYSCALL.write && second === 0)) this._graphics.submit();
 
+    if ((/** @type {number[]} */ ([SYSCALL.write, SYSCALL.clear, SYSCALL.write_cells, SYSCALL.console_env, SYSCALL.read_line,
+      SYSCALL.open, SYSCALL.close, SYSCALL.read, SYSCALL.write_file, SYSCALL.scan,
+      SYSCALL.unlink, SYSCALL.mkdir, SYSCALL.image_files, SYSCALL.image_apply])).includes(number) &&
+      !(number === SYSCALL.write && second === 0)) {
+      this._terminalControl.submit();
+    }
     switch (number) {
+      case SYSCALL.graphics: {
+        if (!Number.isSafeInteger(second) || !Number.isSafeInteger(third) || second < 0 || third < 0 ||
+            third > 3000 || second + third > this._memory.byteLength) return STATUS.invalid;
+        const packet = this._memory.readBytes(second, third).slice();
+        const status = this._graphics.call(first, packet);
+        if (status > 0) this._memory.writeBytes(second, packet);
+        return status;
+      }
       case SYSCALL.exit:
         this._halted = true;
         this._exitCode = Math.trunc(first);
@@ -225,6 +266,33 @@ export class Host {
         return 0;
       case SYSCALL.timeMs:
         return Math.round(this._now() - this._bootedAt);
+      case SYSCALL.real_time: {
+        if (second !== 8 || !this._hasRoom(first, 8)) return STATUS.invalid;
+        const bytes = new Uint8Array(8);
+        new DataView(bytes.buffer).setBigUint64(0, this.realTime(), true);
+        this._memory.writeBytes(first, bytes);
+        return 8;
+      }
+      case SYSCALL.display_size: {
+        if (second !== 8 || !Number.isSafeInteger(first) || first < 0 || !this._hasRoom(first, 8)) return STATUS.invalid;
+        const page = this._page ?? this._terminal.pageSize;
+        const width = page?.width, height = page?.height;
+        if (typeof width !== 'number' || typeof height !== 'number' ||
+            !Number.isFinite(width) || !Number.isFinite(height) ||
+            width < 0 || height < 0 || width > 0xffffffff || height > 0xffffffff) return STATUS.invalid;
+        const bytes = new Uint8Array(8);
+        const view = new DataView(bytes.buffer);
+        view.setUint32(0, Math.round(width), true);
+        view.setUint32(4, Math.round(height), true);
+        this._memory.writeBytes(first, bytes);
+        return 8;
+      }
+      case SYSCALL.wait_frame:
+        this._terminalControl.submit();
+        if (this._frameWait === null) this._frameWait = this._frame + 1;
+        if (this._frame < this._frameWait) return STATUS.pending;
+        this._frameWait = null;
+        return 0;
       case SYSCALL.clear:
         this._terminal.clear();
         return 0;
@@ -249,6 +317,8 @@ export class Host {
         return this._readFile(first, second, third);
       case SYSCALL.write_file:
         return this._writeFile(first, second, third);
+      case SYSCALL.control:
+        return this._control(first, second, third, fourth);
       case SYSCALL.seek:
         return this._seek(first, second, third);
       case SYSCALL.scan:
@@ -308,6 +378,7 @@ export class Host {
 
     const console = this._lineEditor();
     if (!console) return READ_LINE.unavailable;
+    if (this._terminalInput !== null) return READ_LINE.waiting;
 
     if (this._read === null) {
       this._memory.readU8(buffer);
@@ -354,11 +425,125 @@ export class Host {
    * @returns {boolean} whether a read was in progress
    */
   cancelRead() {
-    if (this._read === null) return false;
+    if (this._read === null && this._terminalInput === null) return false;
     this._read = null;
+    this._terminalGeneration += 1;
+    this._terminalInput = null;
     const console = /** @type {Terminal & Partial<LineConsole>} */ (this._terminal);
     if (typeof console.cancelInput === 'function') console.cancelInput();
     return true;
+  }
+
+  /** Suspend only an empty top-level editor; never discard accepted or partial input.
+   * @returns {boolean} whether initialization may run now
+   */
+  suspendEmptyPrompt() {
+    if (this._terminalInput !== null) return false;
+    if (this._read === null) return true;
+    const console = /** @type {Terminal & { typing?: string | null }} */ (this._terminal);
+    if (this._read.line !== undefined || console.typing !== '') return false;
+    this.cancelRead();
+    return true;
+  }
+
+  /** Cancel a handle read for a debugger break, discarding its orphaned reply. */
+  cancelTerminalRead() {
+    if (this._terminalInput === null) return false;
+    this.cancelRead();
+    for (const [fd, open] of this._fds) {
+      if (open.path !== '/dev/console' && open.path !== '/dev/tty') continue;
+      const prefix = `${SYSCALL.read}:${fd}:`;
+      for (const key of this._inFlight.keys()) if (key.startsWith(prefix)) this._inFlight.delete(key);
+    }
+    return true;
+  }
+
+  /** Cancel an event wait for the compiled debugger, without changing its enclosing input mode. */
+  cancelConsoleEventRead() {
+    const owner = /** @type {import('./terminal-control.js').StateTerminal} */ (this._terminal).consoleInput;
+    if (owner?.pending == null) return false;
+    owner.cancel();
+    const prefix = `${SYSCALL.control}:`;
+    for (const key of this._inFlight.keys()) {
+      if (key.startsWith(prefix) && key.split(':')[2] === String(CONSOLE_CONTROL.readEvent)) this._inFlight.delete(key);
+    }
+    return true;
+  }
+
+  /** A machine tick is a page frame; unrelated I/O callbacks cannot advance it. */
+  advanceFrame() { if (!this._halted) this._frame += 1; }
+  /** @returns {boolean} whether the current frame request is pending */
+  get waitingForFrame() { return this._frameWait !== null; }
+
+  /** @returns {boolean} whether a pending frame wait was cancelled */
+  cancelFrameWait() {
+    const pending = this._frameWait !== null;
+    this._frameWait = null;
+    return pending;
+  }
+
+  /** @returns {bigint} monotonic whole milliseconds since this VM was created */
+  realTime() {
+    const elapsed = this._now() - this._bootedAt;
+    if (Number.isFinite(elapsed)) this._realTime = Math.max(this._realTime, Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.round(elapsed))));
+    return BigInt(this._realTime);
+  }
+
+  /** @param {Int32Array} keys shared held-key bitset @returns {() => void} release its subscription */
+  mirrorConsoleKeys(keys) {
+    if (keys.length !== CONSOLE_KEY_WORDS) throw new RangeError('wrong held-key mirror size');
+    const owner = /** @type {import('./terminal-control.js').StateTerminal} */ (this._terminal).consoleInput;
+    const mirror = () => {
+      for (let word = 0; word < keys.length; word += 1) {
+        let value = 0;
+        for (const key of owner?.held ?? []) if ((key >>> 5) === word) value |= 1 << (key & 31);
+        Atomics.store(keys, word, value);
+      }
+    };
+    if (owner !== undefined) {
+      const unobserve = owner.observe(mirror);
+      const release = () => {
+        unobserve();
+        this._consoleMirrors.delete(release);
+        for (let i = 0; i < keys.length; i += 1) Atomics.store(keys, i, 0);
+      };
+      this._consoleMirrors.add(release);
+      return release;
+    }
+    mirror();
+    return () => {};
+  }
+
+  /**
+   * The same editor as read_line, returning accepted UTF-8 with its newline.
+   * Unread bytes belong to the terminal, not a particular alias/descriptor.
+   * @param {Uint8Array} buffer destination
+   * @returns {number | Promise<number>} bytes read or a failure
+   */
+  _readTerminal(buffer) {
+    if (buffer.length === 0) return 0;
+    const take = () => {
+      const count = Math.min(buffer.length, this._terminalBytes.length);
+      buffer.set(this._terminalBytes.subarray(0, count));
+      this._terminalBytes = this._terminalBytes.slice(count);
+      return count;
+    };
+    if (this._terminalBytes.length > 0) return take();
+    const console = this._lineEditor();
+    if (!console) return STATUS.invalid;
+    if (this._read !== null || this._terminalInput !== null || !hasRoomAtCaret(console)) return STATUS.busy;
+    const generation = this._terminalGeneration;
+    const input = console.input();
+    this._terminalInput = input;
+    return input.then((line) => {
+      if (generation !== this._terminalGeneration) return STATUS.busy;
+      this._terminalInput = null;
+      this._terminalBytes = new TextEncoder().encode(`${line ?? ''}\n`);
+      return take();
+    }, () => {
+      if (this._terminalInput === input) this._terminalInput = null;
+      return STATUS.busy;
+    });
   }
 
   /**
@@ -368,6 +553,7 @@ export class Host {
    */
   _lineEditor() {
     const candidate = /** @type {Terminal & Partial<LineConsole>} */ (this._terminal);
+    if (/** @type {import('./terminal-control.js').StateTerminal} */ (this._terminal).consoleInput?.mode === 'raw') return null;
     if (candidate.canInput !== true) return null;
     if (typeof candidate.input !== 'function') return null;
     if (typeof candidate.column !== 'number' || typeof candidate.row !== 'number') return null;
@@ -454,6 +640,8 @@ export class Host {
 
     // An open that may write is a file the session owns now, so an image carries it.
     if ((requested & (OPEN.write | OPEN.create | OPEN.truncate)) !== 0) {
+      const permission = this._requireVfs('open').mutationStatus(found.path, 'write');
+      if (permission !== STATUS.ok) return permission;
       this._noteWrite(found.path, FILE_KIND.file);
     }
 
@@ -595,6 +783,8 @@ export class Host {
   _unlink(address) {
     const found = this._pathAt(address);
     if ('status' in found) return found.status;
+    const permission = this._requireVfs('unlink').mutationStatus(found.path, 'remove');
+    if (permission !== STATUS.ok) return permission;
     // A name the session removed is one a restored session must not still have.
     this._noteWrite(found.path, FILE_KIND.gone);
     return this._join(`${String(SYSCALL.unlink)}:${found.path}`, () =>
@@ -615,6 +805,8 @@ export class Host {
   _mkdir(address) {
     const found = this._pathAt(address);
     if ('status' in found) return found.status;
+    const permission = this._requireVfs('mkdir').mutationStatus(found.path, 'mkdir');
+    if (permission !== STATUS.ok) return permission;
     this._noteWrite(found.path, FILE_KIND.dir);
     return this._join(`${String(SYSCALL.mkdir)}:${found.path}`, () =>
       this._requireVfs('mkdir').mkdir(found.path),
@@ -660,13 +852,18 @@ export class Host {
    */
   async imageApply(bytes) {
     const vfs = this._requireVfs('image_apply');
-    const paths = new Set(decodeFiles(bytes).map((entry) => entry.path));
+    const entries = decodeFiles(bytes);
+    const permission = filesMutationStatus(vfs, entries);
+    if (permission !== STATUS.ok) return permission;
+    const paths = new Set(entries.map((entry) => entry.path));
     for (const [fd, open] of this._fds) {
       if (!paths.has(open.path)) continue;
       this._fds.delete(fd);
       await vfs.close(open.handle);
     }
-    return applyFiles(vfs, bytes);
+    const status = await applyFiles(vfs, bytes);
+    if (status === STATUS.ok) this._graphics.reset(true);
+    return status;
   }
 
   /**
@@ -807,6 +1004,37 @@ export class Host {
   }
 
   /**
+   * @param {number} handle the host fd
+   * @param {number} request terminal control operation
+   * @param {number} address payload/reply address
+   * @param {number} length buffer size
+   * @returns {number} mutation status, reply length, or a negative status
+   */
+  _control(handle, request, address, length) {
+    const fd = Math.trunc(handle);
+    const open = this._fds.get(fd);
+    if (!open) return STATUS.badHandle;
+    if (!Number.isSafeInteger(request) || request < 0 || !Number.isSafeInteger(length) || length < 0 ||
+      !Number.isSafeInteger(address) || address < 0 || address + length > this._memory.byteLength) return STATUS.invalid;
+    const key = `${SYSCALL.control}:${fd}:${request}:${address}:${length}`;
+    return this._join(key, (entry) => {
+      const buffer = this._memory.readBytes(address, length).slice();
+      entry.deliver = (count) => {
+        if (count > 0) this._memory.writeBytes(address, buffer.subarray(0, count));
+      };
+      const validate = (/** @type {number} */ count) => {
+        if (!Number.isInteger(count) || count > length) return STATUS.invalid;
+        return count;
+      };
+      const result = this._requireVfs('control').control(open.handle, request, buffer);
+      if (result instanceof Promise) return result.then(validate);
+      const count = validate(result);
+      entry.deliver(count);
+      return count;
+    });
+  }
+
+  /**
    * `seek`: move a handle's offset.
    *
    * @param {number} handle the fd to move
@@ -926,6 +1154,12 @@ export class Host {
 
   /** CLOSE every file this machine opened: a halted machine holds nothing open. */
   closeFiles() {
+    this._graphics.reset();
+    this.cancelFrameWait();
+    for (const release of this._consoleMirrors) release();
+    this.cancelRead();
+    /** @type {import('./terminal-control.js').StateTerminal} */ (this._terminal).consoleInput?.reset();
+    this._terminalBytes = new Uint8Array(0);
     for (const [, open] of this._fds) {
       this._vfs?.close(open.handle);
     }

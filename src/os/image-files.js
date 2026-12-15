@@ -391,6 +391,8 @@ export function leftOutFiles(bytes) {
 export async function applyFiles(vfs, bytes) {
   const entries = decodeFiles(bytes);
   if (entries.length === 0 && bytes.length > SECTION_HEAD) return STATUS.invalid;
+  const permission = filesMutationStatus(vfs, entries);
+  if (permission !== STATUS.ok) return permission;
 
   for (const entry of entries) {
     if (entry.kind === FILE_KIND.gone) {
@@ -406,6 +408,22 @@ export async function applyFiles(vfs, bytes) {
     }
     const status = await writeWhole(vfs, entry.path, entry.data ?? new Uint8Array(0));
     if (status < 0) return status;
+  }
+  return STATUS.ok;
+}
+
+/**
+ * Preflight the entire image before changing any file or closing live handles.
+ * Restoring an image is not permission to edit system files or talk to devices.
+ * @param {Vfs} vfs the view receiving the image
+ * @param {FileEntry[]} entries decoded entries
+ * @returns {number} ok, or the first refused mutation
+ */
+export function filesMutationStatus(vfs, entries) {
+  for (const entry of entries) {
+    const operation = entry.kind === FILE_KIND.gone ? 'remove' : entry.kind === FILE_KIND.dir ? 'mkdir' : 'write';
+    const status = vfs.mutationStatus(entry.path, operation, false);
+    if (status !== STATUS.ok) return status;
   }
   return STATUS.ok;
 }

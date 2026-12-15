@@ -903,6 +903,10 @@ group('compiler / documentation');
     ...defined('lib/compiler/runtime.lisp'),
     ...defined('lib/format.lisp'),
     ...defined('lib/json.lisp'),
+    ...defined('lib/color.lisp'),
+    ...defined('lib/console-event.lisp'),
+    ...defined('lib/prompt.lisp'),
+    ...defined('lib/display.lisp'),
     ...[...source('lib/compiler/compile.lisp').matchAll(/^\(%special '([^\s()]+)/gmu)].map((m) => /** @type {string} */ (m[1])),
   ]);
   const reference = new Set([...referenceNames].filter(isPublic));
@@ -920,10 +924,6 @@ group('compiler / documentation');
     'compile-file-pathname': 'compiled',
     save: 'compiled',
     restore: 'compiled',
-    // A file read and written through one open fd, for /dev/net's ctl: the
-    // reference reads a file whole and has no fd to hold.
-    'open-input-output-file': 'compiled',
-    'call-with-input-output-file': 'compiled',
   });
 
   await check('every public name either evaluator binds has an entry in lib/documentation.lisp', () => {

@@ -14,6 +14,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { DEVICES } from '../src/fs/providers/console.js';
 import { beginCheck } from './paces-control.mjs';
 
 import { DbProvider } from '../src/fs/providers/db.js';
@@ -124,7 +125,7 @@ await check('records are a device at /dev/db, and /dev lists it', async () => {
   assert.ok(vfs.mounts.includes('/dev/db'), 'the store is a mount');
   assert.deepEqual(
     await list(vfs, '/dev'),
-    ['console', 'tty', 'null', 'net', 'db'],
+    [...DEVICES, 'net', 'db'],
     'and `dir /dev` shows it after the devices it was given',
   );
 
@@ -133,7 +134,7 @@ await check('records are a device at /dev/db, and /dev lists it', async () => {
   assert.equal(await vfs.scan(/** @type {number} */ (root), 2, new Uint8Array(4)), STATUS.ok, 'with no records yet');
 
   const bare = createRoot();
-  assert.deepEqual(await list(bare, '/dev'), ['console', 'tty', 'null'], 'a machine with no store lists only its devices');
+  assert.deepEqual(await list(bare, '/dev'), [...DEVICES], 'a machine with no store lists only its devices');
   assert.equal(await bare.open('/dev/db/anything', OPEN.read), STATUS.notFound, 'and has no /dev/db at all');
 });
 

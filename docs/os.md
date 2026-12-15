@@ -88,11 +88,11 @@ worker calls them for `image_files` (18) and `image_apply` (19), in pieces
 (docs/runtime.md, "The files a session wrote"). A kernel that stages a section
 in its own memory makes the same two calls through `syscall`.
 
-## The syscall ABI, version 19
+## The syscall ABI, version 23
 
 `host.syscall(number, first, second, third, fourth)` — integers in, integers out.
 Compiled cog-lisp imports this one function for every effect, with its fourth
-argument the capacity `scan` needs and 0 everywhere else.
+argument carrying the capacity for `scan` or the buffer length for `control`.
 
 | Number | Name | Arguments | Returns |
 | ---: | --- | --- | --- |
@@ -119,6 +119,17 @@ argument the capacity `scan` needs and 0 everywhere else.
 | 24 | `interrupted` | — | `1` once after Ctrl+C, else `0` |
 | 25 | `reboot` | — | `0`, and the page restarts the machine |
 | 26 | `console_env` | `tab-width` | `0`, or `invalid` for a non-positive interval |
+| 27 | `control` | `fd`, `request`, `address`, `length` | `0` for mutation, reply length for query, or a negative status |
+| 28 | `wait_frame` | — | `-1` pending until a future page frame, then `0` |
+| 29 | `real_time` | `address`, `length` (exactly 8) | `8`, with unsigned little-endian elapsed milliseconds in the buffer |
+| 30 | `display_size` | `address`, `length` (exactly 8) | `8`, with unsigned little-endian CSS width/height in the buffer |
+| 31 | `graphics` | `request`, `address`, `length` | `0` for mutations/barriers, reply length for queries, or a negative status; [layer packets](display.md#lisp-layers-first-f2-milestone) |
+
+The file calls use a restricted filesystem view: only `/home`, `/tmp` and
+mounted `/mnt/host` contents are editable, device I/O remains available, and
+mount points/device entries cannot be deleted. Refused mutations return
+`readOnly` (`-9`). Startup code retains its own privileged view; see
+[the filesystem policy](fs.md#user-and-trusted-filesystem-views).
 
 - `write` reads `length` UTF-8 bytes from `address` and appends them to the
   console. The text layer folds anything outside its CP437 code page to `?` on its
@@ -148,6 +159,23 @@ argument the capacity `scan` needs and 0 everywhere else.
   and a host with no page behind it treats it as `exit`.
 - `timeMs` comes from an injected clock, so the pacing checks drive time instead
   of waiting for it.
+- `real_time` uses that VM-local clock but clamps backward movement and returns
+  a full-width exact millisecond count, not a signed fixnum. Clock reads do not
+  deliver drawing. The worker reads a shared 64-bit sample updated by page ticks
+  and message handling, without round trips; units are milliseconds, resolution
+  follows sampling. Clock state is not saved in images.
+- `wait_frame` waits for a frame after its request. `Machine.tick()` advances the
+  host frame before ticking the kernel; the browser calls it from its animation
+  frame loop, while checks drive it explicitly. Polling and unrelated callbacks
+  cannot release a wait. Lisp `wait-frame` calls `console-flush` first and returns
+  no value. Ctrl+C cancels the pending wait; compiled continue requests a fresh
+  frame, and abort restores enclosing scopes. Halt/reboot discard pending waits.
+- `display_size` reads the live committed page surface, falling back only to an
+  actual terminal layout supplied by a headless host. It returns whole CSS
+  dimensions, not cells or backing-store pixels; zeros are valid. Missing or
+  invalid geometry and invalid buffers return `invalid` without writes or
+  drawing effects. Lisp `display-size` is a delivery/error barrier and returns
+  `(width height)`. Native queries do not measure the DOM or grant a page frame.
 - `console_env` synchronizes the VM's `*env*` table with the console's effective
   tab stops. Mutating the symbol key `tab-width` flushes earlier output before
   applying a new interval; invalid or missing values use eight columns without
@@ -155,6 +183,14 @@ argument the capacity `scan` needs and 0 everywhere else.
   and returns without waiting. A terminal without tab stops ignores the setting.
   At reboot the table starts from defaults and `/etc/environment.lisp` merges
   the validated `/home/.wdos.json` settings before the normal boot script runs.
+- `control` operates on an existing terminal descriptor, not command text in
+  its output. Request 0 clears the console and needs an empty buffer; other
+  requests are described in [the console API](console.md). Each Host binds controls to its own terminal,
+  even when VMs share a filesystem. The compiled worker forwards one atomic
+  input/reply buffer, and pending replies are re-delivered on retry.
+- `(console-clear!)` and `(clear)` flush earlier output and use `control` on a
+  private, cached `/dev/console` descriptor. This fd is not user session data;
+  a new VM acquires its own. The old sibling control devices are removed.
 - `consoleSize` and `present` are the core's first pair: the kernel asks how many
   cells it has, paints a characters plane and an attributes plane in its own
   memory, and hands over the two addresses. `src/core/screen.js` copies the grid

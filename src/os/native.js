@@ -273,9 +273,10 @@ export function fsBridge(disk = 'host') {
 /**
  * The desktop's folders for `/home`, as `desktopFolders` in `src/os/disk.js`
  * takes them: Rust opens the native dialog and keeps the path, so the page
- * only ever sees the folder's name.
+ * sees the folder's label and optional actual native path (display metadata,
+ * never authority for file access).
  *
- * @returns {{ choose: () => Promise<{ name: string } | null>, current: () => Promise<{ name: string } | null>, release: () => Promise<void>, bridge: import('../fs/providers/host.js').HostBridge }} the calls
+ * @returns {{ choose: () => Promise<{ name: string, path?: string } | null>, current: () => Promise<{ name: string, path?: string } | null>, release: () => Promise<void>, bridge: import('../fs/providers/host.js').HostBridge }} the calls
  */
 export function homeFolders() {
   return {
@@ -302,7 +303,7 @@ export function openManual() {
  * is `/home/<file>`. `source` is loaded and `image` restored.
  *
  * @typedef {object} OpenedFile
- * @property {{ name: string }} folder the folder `/home` shows now
+ * @property {{ name: string, path?: string }} folder the folder `/home` shows now
  * @property {string} file the file's name in it
  * @property {'source' | 'image'} kind what to do with it
  */

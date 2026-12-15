@@ -24,6 +24,7 @@ import {
   savedHostKey,
 } from '../src/os/host-key.js';
 import { browserFolders, createHomeDisk, desktopFolders } from '../src/os/disk.js';
+import { openHome } from '../src/os/home.js';
 
 /** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} one entry per check */
 const results = [];
@@ -386,6 +387,61 @@ await check('a folder that was not chosen leaves /home as it was, and says why',
     assert.equal(readAll(vfs, '/home/note.txt'), 'on the store');
     assert.deepEqual(said, [words]);
   }
+});
+
+await check('home initialization notifications skip failed mounts and obsolete pending choices', async () => {
+  const { vfs } = treeWithHome('store');
+  /** @type {((chosen: import('../src/os/disk.js').Chosen) => void)[]} */
+  const resolve = [];
+  const backend = fakeBackend();
+  backend.choose = () => new Promise((done) => resolve.push(done));
+  const disk = createHomeDisk({ vfs, backend, storeLine: 'store\n' });
+  let provider = vfs.resolve('/home')?.mount.provider;
+  let requests = 0;
+  disk.onChange(() => {
+    const next = vfs.resolve('/home')?.mount.provider;
+    if (next !== provider) { provider = next; requests += 1; }
+  });
+  const stale = disk.choose();
+  const current = disk.choose();
+  const latest = folderSaying('latest');
+  resolve[1]?.({ provider: latest, name: 'latest' });
+  await current;
+  resolve[0]?.({ provider: folderSaying('obsolete'), name: 'obsolete' });
+  await stale;
+  assert.equal(readAll(vfs, '/home/note.txt'), 'latest');
+  assert.equal(requests, 1);
+  const refused = disk.choose();
+  resolve[2]?.({ refused: 'cancelled' });
+  await refused;
+  assert.equal(requests, 1);
+  await disk.useStore();
+  assert.equal(requests, 2);
+  await disk.useStore();
+  assert.equal(requests, 2, 'same provider never queues another initialization');
+});
+
+await check('home metadata uses real native paths, browser names and honest store labels without I/O', async () => {
+  assert.equal((await openHome({ storage: null })).source, 'memory');
+  assert.equal((await openHome({ storage: { getDirectory: async () => ({ name: 'opaque-origin-root' }) }, handles: null, where: 'example.test' })).source,
+    'OPFS (example.test)');
+  const { vfs } = treeWithHome('store');
+  const backend = fakeBackend({ chosen: { provider: folderSaying('folder'), name: 'browser-folder' } });
+  const disk = createHomeDisk({ vfs, backend, storeLine: 'store\n', storeSource: 'OPFS (example.test)' });
+  assert.equal(disk.source, 'OPFS (example.test)');
+  await disk.choose();
+  assert.equal(disk.source, 'browser-folder', 'never invent a browser absolute path');
+  backend.choose = async () => ({ provider: folderSaying('native'), name: 'project', path: '/home/trey/项目' });
+  await disk.choose();
+  assert.equal(disk.source, '/home/trey/项目');
+  await disk.useStore();
+  assert.equal(disk.source, 'OPFS (example.test)');
+  backend.recall = async () => ({ waiting: 'not-mounted' });
+  await disk.start();
+  assert.equal(disk.source, 'OPFS (example.test)', 'a remembered but unmounted folder is not the source');
+  backend.choose = async () => ({ refused: 'cancelled' });
+  await disk.choose();
+  assert.equal(disk.source, 'OPFS (example.test)');
 });
 
 await check('a folder remembered from last time is mounted at start, without a word', async () => {

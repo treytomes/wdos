@@ -200,7 +200,8 @@ await check('input echoes a prompt and the typed line, then resolves on Enter', 
   assert.equal(text.cursorVisible, false, 'the previous cursor visibility is restored');
   assert.equal(text.column, 0);
   assert.equal(text.row, 3, 'Enter moves to the next row');
-  assert.equal(keyboard.keydownCount(), 0, 'the key listener is removed');
+  assert.equal(keyboard.keydownCount(), 1, 'one owner remains to track held keys');
+  assert.equal(text.consoleInput.line, null, 'the editor no longer consumes keys');
   assert.equal(text.cell(3, 2), '>', 'the submitted line stays on screen');
   assert.equal(text.cell(4, 2), ' ');
   assert.equal(text.cell(5, 2), 'h');
@@ -499,7 +500,8 @@ await check('typing past the bottom row scrolls the page up, and stops when the 
   keyboard.key('Escape');
   assert.equal(await pending, null, 'Escape cancels');
   assert.equal(text.inputActive, false);
-  assert.equal(keyboard.keydownCount(), 0);
+  assert.equal(keyboard.keydownCount(), 1);
+  assert.equal(text.consoleInput.line, null);
 });
 
 await check('a line typed on the bottom row keeps every character, and Enter moves past it', async () => {
@@ -601,7 +603,8 @@ await check('input validates its options and ends on resize or detach', async ()
   text.layout(pageOf(80, 36));
   assert.equal(await first, null, 'a resize cancels the pending line');
   assert.equal(text.inputActive, false);
-  assert.equal(keyboard.keydownCount(), 0);
+  assert.equal(keyboard.keydownCount(), 1);
+  text.consoleInput.dispose();
   assert.equal(text.cursorVisible, false, 'cursor visibility is restored');
 
   const manager = new DisplayManager();

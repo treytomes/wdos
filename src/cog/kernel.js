@@ -27,13 +27,14 @@
 
 import { bannerLine } from '../config.js';
 import { CARET_ORIGIN, READ_LINE, SYSCALL } from '../os/abi.js';
+import { CONSOLE_CONTROL as CONTROL } from '../fs/control.js';
 import { createCog, describe } from './index.js';
 import { CogError, Exit, Interrupt, Pending, Reboot, Uncaught } from './errors.js';
 import { writeString } from './printer.js';
 import { read } from './reader.js';
 import { INIT_PATH } from './programs.js';
 import { FileFailure, HostFiles, installSystem } from './system.js';
-import { EOF, HashTable, InputPort, UNSPECIFIED, sym } from './values.js';
+import { EOF, HashTable, InputPort, MString, Pair, Procedure, UNSPECIFIED, sym } from './values.js';
 
 /** What the prompt answers `command-line`: the language's name, as cog-lisp's does. */
 export const COG_KERNEL = Object.freeze({ name: 'cog-lisp' });
@@ -41,7 +42,7 @@ export const COG_KERNEL = Object.freeze({ name: 'cog-lisp' });
 /**
  * The language's own files, which a page serves beside its modules and hands
  * the kernel through `readLib`: the macro expander, the built-in libraries
- * loaded at boot, the built-ins' documentation, and the libraries `(require 'cl)`, `(require 'test)`,
+ * loaded at boot (color and console events included), the built-ins' documentation, and the libraries `(require 'cl)`, `(require 'test)`,
  * `(require 'pretty)`, `(require 'net)` and `(require 'regex)` load.
  */
 export const COG_LIBRARY = Object.freeze([
@@ -49,6 +50,10 @@ export const COG_LIBRARY = Object.freeze([
   'lib/core.lisp',
   'lib/format.lisp',
   'lib/json.lisp',
+  'lib/color.lisp',
+  'lib/console-event.lisp',
+  'lib/display.lisp',
+  'lib/prompt.lisp',
   'lib/cl.lisp',
   'lib/test.lisp',
   'lib/pretty.lisp',
@@ -63,6 +68,7 @@ export const COG_LIBRARY = Object.freeze([
  * prompt. Each ends with what it prints, which the examples paces hold it to.
  */
 export const COG_EXAMPLES = Object.freeze([
+  'docs/examples/console-backdrop-init.lisp',
   'docs/examples/lists.lisp',
   'docs/examples/strings.lisp',
   'docs/examples/vectors.lisp',
@@ -118,6 +124,7 @@ const TIME_BUDGET_MS = 5000;
  * @property {string | null} [init] a file to load at boot, when it is there:
  *   `/etc/init.lisp` unless a caller says otherwise; null loads nothing
  * @property {number} [timeBudgetMs] how long one datum may run
+ * @property {string} [homeSource] cached mounted source; defaults to neutral "home"
  * @property {string} [libRoot] where `lib/` is, for `require` and the macro expander
  * @property {(path: string) => string} [readLib] reads a file under `libRoot`, which
  *   lives with the page rather than on the machine's disk
@@ -139,6 +146,11 @@ const TIME_BUDGET_MS = 5000;
  * @property {boolean} headless whether the console has no line editor
  * @property {boolean} prompted whether the prompt for the next line is printed
  * @property {number} envWidth last width delivered to the host
+ * @property {Procedure} promptPlan trusted bounded built-in template planner
+ * @property {Procedure} promptSettings trusted current-environment accessor
+ * @property {Procedure} promptHomeSource trusted transient home-source accessor
+ * @property {Procedure} promptBackgroundLight trusted pure contrast calculation
+ * @property {Procedure | null} promptBackdrop trusted host getter captured before user init
  */
 
 /**
@@ -175,6 +187,19 @@ export function createCogKernel(options = {}) {
   const libRoot = options.libRoot ?? 'lib';
   /** @type {PromptState | null} */
   let state = null;
+  let homeInitPending = false;
+  let booting = true;
+  let homeSource = options.homeSource ?? 'home';
+  /** Captured before user code, never resolved through a redefined binding.
+   * @type {import('./values.js').Value | undefined}
+   */
+  let setHomeSource;
+  /** @param {PromptState} s session */
+  const syncHomeSource = (s) => {
+    // The prompt agent supplies this internal hook. Older/minimal kernels keep
+    // working without it; no public Lisp source is evaluated to deliver metadata.
+    if (setHomeSource !== undefined) s.interp.apply(setHomeSource, [new MString(homeSource)]);
+  };
 
   /**
    * Print. As cog-lisp's REPL does, nothing is added to start a row: output a
@@ -216,7 +241,79 @@ export function createCogKernel(options = {}) {
    * @returns {void}
    */
   const prompt = (host, s) => {
-    if (s.buffer.trim() === '') say(host, s, '> ');
+    if (s.buffer.trim() === '') {
+      // Prompt controls are outside the datum's replay log. A recorder without
+      // presentation state keeps the plain marker, as piped transcripts do.
+      s.files.beginLine();
+      let saved;
+      try { saved = s.files.consoleControl(CONTROL.getState, new Uint8Array(32)); }
+      catch (error) {
+        if (!(error instanceof FileFailure || error instanceof CogError)) throw error;
+      }
+      const settings = s.interp.apply(s.promptSettings, []);
+      const geometry = saved === undefined ? undefined : new DataView(saved.buffer, saved.byteOffset, saved.byteLength);
+      const width = geometry?.getUint32(28, true) ?? 0;
+      const budget = geometry === undefined ? false : BigInt(width === 0 ? 0 : Math.max(0, Math.min(80,
+        width - geometry.getUint32(0, true) % width - 1)));
+      const plan = settings === false ? false : s.interp.apply(s.promptPlan, [
+        settings, new MString(s.files.cwd), s.interp.apply(s.promptHomeSource, []),
+        budget, 0n,
+      ]);
+      if (plan instanceof Pair) {
+        const colors = saved?.slice(8, 16);
+        try {
+          if (saved !== undefined) s.files.consoleControl(CONTROL.setInverse, new Uint8Array(4));
+          for (let xs = plan; xs instanceof Pair; xs = xs.cdr) {
+            const [text, foreground, background] = /** @type {any[]} */ (xs.car);
+            if (!(text instanceof MString) || text.text === '') continue;
+            if (colors !== undefined) {
+              const packet = colors.slice();
+              if (foreground !== false) packet.set(foreground.fields.map(Number), 0);
+              if (background !== false) packet.set(background.fields.map(Number), 4);
+              s.files.consoleControl(CONTROL.setColors, packet);
+            }
+            say(host, s, text.text);
+          }
+        } finally {
+          if (saved !== undefined && colors !== undefined) {
+            s.files.consoleControl(CONTROL.setColors, colors);
+            s.files.consoleControl(CONTROL.setInverse, saved.slice(16, 20));
+            s.files.flushConsole();
+          }
+        }
+      } else if (saved === undefined) say(host, s, '> ');
+      else {
+        const view = new DataView(saved.buffer, saved.byteOffset, saved.byteLength);
+        const width = view.getUint32(28, true);
+        const column = view.getUint32(0, true);
+        const room = width === 0 ? 0 : Math.min(32, width - column % width - 1);
+        const capacity = room - 4; // brackets, marker and trailing space
+        let path = [...s.files.cwd].map((ch) => /^[ -~]$/u.test(ch) && ch !== '[' && ch !== ']' ? ch : '?').join('');
+        if (path.length > capacity) path = capacity >= 4 ? `...${path.slice(-(capacity - 3))}` : '';
+        const label = capacity >= 1 && path !== '' ? `[${path}]> ` : '> ';
+        const colors = saved.slice(8, 16);
+        // Only the default accent consults the host-backed private getter.
+        // Capture it before user init, so redefining public drawing procedures
+        // cannot install a callback in prompt rendering. F2 owns this getter.
+        let backdrop = false;
+        if (colors[7] !== 255 && s.promptBackdrop !== null) {
+          try { backdrop = s.interp.apply(s.promptBackdrop, []); }
+          catch { /* Capability fallback while F2 is absent: opaque black. */ }
+        }
+        const light = s.interp.apply(s.promptBackgroundLight, [Array.from(colors, BigInt), backdrop]) === true;
+        const accent = colors.slice();
+        accent.set(light ? [0, 0, 170, 255] : [85, 255, 255, 255]);
+        try {
+          s.files.consoleControl(CONTROL.setInverse, new Uint8Array(4));
+          s.files.consoleControl(CONTROL.setColors, accent);
+          say(host, s, label);
+        } finally {
+          s.files.consoleControl(CONTROL.setColors, colors);
+          s.files.consoleControl(CONTROL.setInverse, saved.slice(16, 20));
+          s.files.flushConsole();
+        }
+      }
+    }
     s.prompted = true;
   };
 
@@ -253,7 +350,15 @@ export function createCogKernel(options = {}) {
       s.interp.deadline = s.interp.now() + budget;
       s.interp.calls = 0;
       try {
-        const { value } = s.interp.withAbort(() => s.interp.evalTop(datum));
+        const { value } = s.interp.withAbort(() => {
+          const result = s.interp.evalTop(datum);
+          try { s.files.flushConsole(); }
+          catch (error) {
+            if (error instanceof FileFailure) throw new CogError(`console-flush: ${error.reason}: ${error.path}`, 'LispFileError');
+            throw error;
+          }
+          return result;
+        });
         s.waiting = false;
         const printed = s.printed.join('');
         s.printed = [];
@@ -267,6 +372,8 @@ export function createCogKernel(options = {}) {
           s.waiting = true;
           return;
         }
+        try { s.files.flushConsole(); }
+        catch (error) { say(host, s, `error: ${failure(error)}\n`); }
         s.waiting = false;
         const printed = s.printed.join('');
         s.printed = [];
@@ -293,10 +400,40 @@ export function createCogKernel(options = {}) {
     }
   };
 
+  /** Service queued mounts before arming a new editor, including after a line
+   * completes in this tick. Never steal accepted/partial input or a pending datum.
+   * @param {import('../os/host.js').Host} host @param {PromptState} s
+   */
+  const serviceHomeInit = (host, s) => {
+    if (!homeInitPending || s.waiting || s.buffer.trim() !== '' || !host.suspendEmptyPrompt()) return;
+    homeInitPending = false;
+    syncHomeSource(s);
+    s.prompted = false;
+    s.buffer = '(if (file-exists? "/home/init.lisp") (begin (load "/home/init.lisp") (if #f #f)))';
+    process(host, s);
+  };
+
   return {
     name: COG_KERNEL.name,
+    requestHomeInit(source) {
+      if (source !== undefined) homeSource = source;
+      homeInitPending = true;
+    },
     boot(host) {
-      const files = new HostFiles({ host, lineAt: LINE_AT, lineCapacity: LINE_CAPACITY });
+      const files = new HostFiles({
+        host, lineAt: LINE_AT, lineCapacity: LINE_CAPACITY,
+        beforeControl: (replayed) => {
+          if (replayed) {
+            s.printed = []; // this prefix was flushed before the original control
+            return;
+          }
+          syncEnvironment(host, s);
+          if (s.printed.length > 0) {
+            print(host, s.printed.join(''));
+            s.printed = [];
+          }
+        },
+      });
       /** @type {PromptState} */
       const s = {
         interp: /** @type {any} */ (null),
@@ -307,6 +444,11 @@ export function createCogKernel(options = {}) {
         headless: false,
         prompted: false,
         envWidth: 0,
+        promptPlan: /** @type {any} */ (null),
+        promptSettings: /** @type {any} */ (null),
+        promptHomeSource: /** @type {any} */ (null),
+        promptBackgroundLight: /** @type {any} */ (null),
+        promptBackdrop: null,
       };
       // `lib/` is the language's own, served with the page; every other path
       // is the machine's.
@@ -314,7 +456,15 @@ export function createCogKernel(options = {}) {
       s.interp = createCog({
         readFile: (path) => (isLib(path) && options.readLib ? options.readLib(path) : files.readFile(path)),
         writeFile: (path, text) => files.writeFile(path, text),
-        fileExists: (path) => files.exists(path),
+        fileExists: (path) => {
+          // Boot's final home load consumes a mount queued while system setup
+          // was still running. A later mount remains a separate request.
+          if (booting && path === '/home/init.lisp') {
+            homeInitPending = false;
+            syncHomeSource(s);
+          }
+          return files.exists(path);
+        },
         deleteFile: (path) => files.remove(path),
         write: (text) => s.printed.push(text),
         onHashTableChange: (table) => {
@@ -325,6 +475,19 @@ export function createCogKernel(options = {}) {
         libRoot,
         extend: (interp) => installSystem(interp, files),
       });
+      const trusted = (/** @type {string} */ name) => {
+        const value = s.interp.globals.get(sym(name))?.value;
+        if (!(value instanceof Procedure)) throw new Error(`missing built-in prompt procedure: ${name}`);
+        return value;
+      };
+      s.promptPlan = trusted('%prompt-plan');
+      s.promptSettings = trusted('%prompt-current-settings');
+      s.promptHomeSource = trusted('%prompt-home-source');
+      s.promptBackgroundLight = trusted('%prompt-background-light?');
+      const backdrop = s.interp.globals.get(sym('%console-backdrop-color'))?.value;
+      s.promptBackdrop = backdrop instanceof Procedure ? backdrop : null;
+      setHomeSource = trusted('%set-prompt-home-source!');
+      syncHomeSource(s);
       state = s;
       syncEnvironment(host, s);
       host.syscall(SYSCALL.clear);
@@ -335,6 +498,7 @@ export function createCogKernel(options = {}) {
         process(host, s);
         if (s.waiting) return;
       }
+      booting = false;
       prompt(host, s);
     },
     tick(host) {
@@ -343,12 +507,19 @@ export function createCogKernel(options = {}) {
       if (s.waiting) {
         process(host, s);
         if (s.waiting || host.halted) return 0;
+        booting = false;
+        serviceHomeInit(host, s);
+        if (s.waiting || host.halted) return 0;
         prompt(host, s);
       }
+      serviceHomeInit(host, s);
+      if (s.waiting || host.halted) return 0;
       let lines = 0;
       // A line that is handled is followed at once by another poll, which arms
       // the editor for the next line: keys typed before the next tick are kept.
       while (!s.headless && !s.waiting && !host.halted) {
+        serviceHomeInit(host, s);
+        if (s.waiting || host.halted) break;
         if (!s.prompted) prompt(host, s);
         const count = host.syscall(SYSCALL.read_line, LINE_AT, LINE_CAPACITY, CARET_ORIGIN);
         if (count === READ_LINE.waiting) break;
@@ -369,6 +540,12 @@ export function createCogKernel(options = {}) {
       }
       return lines;
     },
+    interrupt(host) {
+      if (state === null || !state.waiting) return false;
+      if (host.cancelFrameWait()) { state.files.interruptFrame(); return true; }
+      if (host.cancelConsoleEventRead()) { state.files.interruptEvent(); return true; }
+      return false;
+    },
   };
 }
 
@@ -382,7 +559,7 @@ function failure(thrown) {
   if (thrown instanceof Uncaught) return describe(thrown.payload);
   if (thrown instanceof CogError) return thrown.message;
   if (thrown instanceof FileFailure) return thrown.message;
-  if (thrown instanceof Interrupt) return 'interrupted: the form ran past its time budget';
+  if (thrown instanceof Interrupt) return thrown.reason;
   if (thrown instanceof RangeError) return 'stack overflow';
   if (thrown instanceof Error) return thrown.message;
   return String(thrown);

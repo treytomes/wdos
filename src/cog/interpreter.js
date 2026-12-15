@@ -305,6 +305,10 @@ export class Interpreter {
     this.calls = 0;
     /** @type {Map<Sym, Cell>} */
     this.globals = new Map();
+    /** @type {import('./values.js').Record | null} protected identity of the boot-loaded color record type */
+    this.standardColorType = null;
+    /** @type {import('./values.js').Record | null} canonical boot-loaded console event type */
+    this.standardConsoleEventType = null;
     this.top = new Scope(null, false);
     /** @type {({kind: 'proc', proc: Value} | {kind: 'guard', fn: (c: Value) => Value})[]} */
     this.handlers = [];
@@ -323,6 +327,18 @@ export class Interpreter {
     this.input = this.consoleInput;
     /** @type {(() => string | null) | null} */
     this.readLine = options.readLine ?? null;
+    /** @type {WeakMap<import('./values.js').InputPort | import('./values.js').OutputPort, { fd: number, path: string, flags: number, closed: boolean }>} */
+    this.terminalPorts = new WeakMap();
+    /** @type {((path: string, flags: number) => import('./values.js').InputPort | import('./values.js').OutputPort | null) | null} */
+    this.openTerminal = null;
+    /** @type {((port: Value) => boolean) | null} */
+    this.closeTerminal = null;
+    /** @type {((port: Value, flags: number) => void) | null} */
+    this.checkTerminal = null;
+    /** @type {((port: import('./values.js').InputPort) => boolean) | null} */
+    this.refillTerminal = null;
+    /** @type {(() => void) | null} delivery/error barrier before leaving the VM */
+    this.consoleFlush = null;
     /** @type {string[]} the folders of the files being loaded, innermost last */
     this.loadDirs = [];
     /** @type {string[]} the paths of the files being loaded, innermost last */

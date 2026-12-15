@@ -104,4 +104,7 @@ export class Pending extends Transfer {}
  * (`Interpreter#deadline`). Like `exit`, no Lisp handler can catch it, so a
  * loop that guards every error still stops; `dynamic-wind`'s afters still run.
  */
-export class Interrupt extends Transfer {}
+export class Interrupt extends Transfer {
+  /** @param {string} [reason] why the computation stopped */
+  constructor(reason = 'interrupted: the form ran past its time budget') { super(); this.reason = reason; }
+}

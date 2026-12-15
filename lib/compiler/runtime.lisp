@@ -192,6 +192,7 @@
   (let ((r (%find-restart 'abort))) (if r (invoke-restart r) (%exit 1))))
 
 (define (exit . code)
+  (console-flush)
   (%exit (cond ((%eq? code '()) 0)
                ((%eq? (%car code) #t) 0)
                ((%fixnum? (%car code)) (%car code))
@@ -201,6 +202,7 @@
   ;; The whole machine again: the host stops this one (reboot, 25), and the page
   ;; that booted it boots a fresh one, so /etc/init.lisp runs from the top.
   ;; /home is a disk and keeps its files; everything else starts over.
+  (console-flush)
   (%syscall 25 0 0 0 0))
 
 ;;; ---------------------------------------------- values, parameters, setters
@@ -4214,19 +4216,29 @@
     (%protect thunk (lambda () (set! %output saved)))))
 
 (define (%output-port who p)
-  (if (if (%port? p) (not (%eq? (%port-kind p) 2)) #f) p (%type-error who "not an output port" p)))
+  (%check-port-open who p)
+  (let ((terminal (%terminal-state p)))
+    (if terminal (%check-terminal who terminal 2))
+    (if (or terminal (if (%port? p) (not (%eq? (%port-kind p) 2)) #f)) p (%type-error who "not an output port" p))))
 
 (define (%with-port who port thunk)
   ;; Output to the optional port argument, or to the current output. To an
   ;; input/output file port, the call's text is one write to its file, sent
   ;; before the call returns.
   (%optional who port (if (%string-same? who "newline") 0 1) (if (%string-same? who "newline") 1 2))
+  (let* ((active (if (%pair? port) (%car port) %output))
+         (terminal (%terminal-state active)))
+    (%check-port-open who active)
+    (if terminal
+        (begin (%check-terminal who terminal 2)
+               (%to-port (%vector-ref terminal 4) thunk)
+               (%send-terminal who terminal))
   (if (%pair? port)
       (let ((writer (%writer-of (%car port))))
         (if writer
             (begin (%to-port writer thunk) (%send-written who (%input-of (%car port))))
             (%to-port (%output-port who (%car port)) thunk)))
-      (thunk)))
+      (thunk)))))
 
 (define (newline . port) (%with-port "newline" port (lambda () (%put-code 10))))
 (define (display x . port) (%with-port "display" port (lambda () (%print-top x #f))))
@@ -4471,9 +4483,11 @@
 
 (define (%in-port who rest)
   ;; The optional port argument, or the current input.
-  (cond ((not (%pair? rest)) %stdin)
-        ((%input-port? (%car rest)) (%car rest))
-        (else (%type-error who "not an input port" (%car rest)))))
+  (let* ((port (if (%pair? rest) (%car rest) %stdin))
+         (terminal (%terminal-state port)))
+    (%check-port-open who port)
+    (if terminal (%check-terminal who terminal 1))
+    (if (%input-port? port) port (%type-error who "not an input port" port))))
 
 (define (%peek port)
   ;; The code of the next character, or #f at the end.
@@ -4972,6 +4986,9 @@
 
 (define (%record-is? type x) (if (%record? x) (%eq? (%vector-ref (%record-slots x) 0) type) #f))
 
+;; A snapshot for record-aware library printers; non-records answer #f.
+(define (%record-inspect x) (if (%record? x) (vector-copy (%record-slots x)) #f))
+
 (define (%record-ref type r i who)
   (if (%record-is? type r)
       (%vector-ref (%record-slots r) (%fx+ i 1))
@@ -5216,7 +5233,8 @@
 
 (define %file-reasons
   '((-1 . "no answer yet") (-2 . "file not found") (-3 . "not a directory") (-4 . "is a directory")
-    (-5 . "no space left") (-6 . "bad handle") (-7 . "invalid path or name") (-8 . "busy")))
+    (-5 . "no space left") (-6 . "bad handle") (-7 . "invalid path or name") (-8 . "busy")
+    (-9 . "read-only filesystem")))
 
 (define (%file-failed who status name)
   (let ((reason (assv status %file-reasons)))
@@ -5302,7 +5320,7 @@
 (define (documentation-categories)
   ;; The sections of lib/documentation.lisp, in its order, as lib/core.lisp's
   ;; answers them in the reference evaluator (TODO.md, E10).
-  (list "Special forms" "Derived forms" "Equality and types" "Numbers" "Lists"
+  (list "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Lists"
         "Characters" "Strings" "Vectors" "Hash tables" "Control"
         "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files"
         "The system" "The compiler and reader" "Directories" "Compiled code" "Images"))
@@ -5396,26 +5414,30 @@
   ;; open still waiting, such as a /dev/net body whose server is loading a
   ;; model, when Ctrl+C is pressed) enters the break loop, whose continue asks
   ;; again; the host joins that to the open still in flight.
+  (console-flush)
   (let ((fd (%syscall 8 (%stage-path path) flags 0 0)))
     (if (if (%fx< fd 0) (%eq? (%syscall 24 0 0 0 0) 1) #f)
         (begin (%interrupt) (%open-or-interrupt path flags))
         fd)))
 
 (define (%open-input who name)
+  (if (%terminal-path? (%machine-path name))
+      (%open-terminal who name 1)
   (let ((fd (%open-or-interrupt (%machine-path name) 1)))
     (if (%fx< fd 0) (%file-failed who fd name))
     (let ((port (%input-port "")))
       (set! %file-inputs (%cons (%cons port (vector fd who name '() #t)) %file-inputs))
-      port)))
+      port))))
 
 (define (%close-input port)
   ;; Close a file input port's file, if it is still open; a port of a string
   ;; has none.
+  (if (%terminal-state port) (%close-terminal port)
   (let ((state (%input-of port)))
     (if state
         (begin (set! %file-inputs (%remove-port port %file-inputs))
                (%syscall 9 (%vector-ref state 0) 0 0 0)))
-    (if #f #f)))
+     (if #f #f))))
 
 (define (%more-ready? port)
   ;; Whether another read of the port's file would answer at once: its last
@@ -5482,7 +5504,7 @@
                   (kept (%stage-bytes (%vector-ref state 3) %read-at))
                   (room (%fx- %read-room kept))
                   (count (begin (%memory-room (%fx+ %read-at %read-room))
-                                (if (%vector-ref state 4) #f (%flush))
+                                 (console-flush)
                                 (%syscall 10 fd (%fx+ %read-at kept) room 0))))
              (cond ((%fx< count 0)
                     (if (%eq? (%syscall 24 0 0 0 0) 1)
@@ -5530,12 +5552,14 @@
 ;;; for a file that is there; a disk file's reads and writes share one offset.
 
 (define (%open-input-output who name)
+  (if (%terminal-path? (%machine-path name))
+      (%open-terminal who name 3)
   (let ((fd (%open-or-interrupt (%machine-path name) 3)))   ; read, write
     (if (%fx< fd 0) (%file-failed who fd name))
     (let ((port (%input-port "")))
       (set! %file-inputs
             (%cons (%cons port (vector fd who name '() #t (%string-port))) %file-inputs))
-      port)))
+      port))))
 
 (define (%writer-of port)
   ;; The string port an input/output file port's output gathers in, or #f for
@@ -5549,7 +5573,7 @@
     (%set-cdr! (%port-data writer) 0)
     (if (%fx< 0 (%string-length text))
         (let* ((count (%stage-utf8 text %read-at))
-               (written (%syscall 11 (%vector-ref state 0) %read-at count 0)))
+            (written (begin (console-flush) (%syscall 11 (%vector-ref state 0) %read-at count 0))))
           (cond ((%eq? written -7)
                  ;; The file was there, so -7 is not the path: the device
                  ;; refused what was written, as ctl refuses a command.
@@ -5574,13 +5598,17 @@
 (define %file-ports '())      ; (port . path) for each output file port not yet closed
 
 (define (%open-output-file who path)
+  (%string who path)
+  (if (%terminal-path? (%machine-path path))
+      (%open-terminal who path 2)
   (let ((port (%string-port)))
     (set! %file-ports (%cons (%cons port (%machine-path (%string who path))) %file-ports))
-    port))
+    port)))
 
 (define (open-output-file path) (%open-output-file "open-output-file" path))
 
 (define (%close-port p)
+  (if (%terminal-state p) (%close-terminal p))
   ;; An output file port writes its file, once.
   (let ((entry (assq p %file-ports)))
     (if entry
@@ -5596,6 +5624,8 @@
 
 (define (%write-file path text)
   ;; The file at path made or replaced, holding text.
+  ;; A file can be a console control endpoint; preserve output order.
+  (console-flush)
   (let ((fd (%syscall 8 (%stage-path path) 14 0 0)))   ; write, create, truncate
     (if (%fx< fd 0) (%file-failed "close-port" fd path))
     (let* ((count (%stage-utf8 text %read-at))
@@ -5611,14 +5641,416 @@
   (%close-port p))
 
 (define (call-with-output-file path f)
-  (let* ((port (%open-output-file "call-with-output-file" path)) (value (f port)))
+  (let* ((port (%open-output-file "call-with-output-file" path))
+         (value (%protect (lambda () (f port))
+                         (lambda () (if (%terminal-state port) (%close-terminal port))))))
     (%close-port port)
     value))
+
+(define %console-fd -1)       ; private; never saved as user session data
+(define %console-target -1)   ; explicit console-control's temporary descriptor
+(define %terminal-ports '())  ; private live handles; never image session data
+
+(define (%terminal-path? path)
+  (or (string=? path "/dev/console") (string=? path "/dev/tty")))
+
+(define (%terminal-state port)
+  (let ((entry (assq port %terminal-ports))) (if entry (cdr entry) #f)))
+
+(define (%check-port-open who port)
+  ;; A closed live terminal retains no fd or global root. Its private position
+  ;; sentinel still makes every ordinary read/write reject the closed port.
+  (if (and (%port? port) (not (= (%port-kind port) 0)) (< (%cdr (%port-data port)) 0))
+      (%fail (string-append who ": closed terminal port"))))
+
+(define (%check-terminal who state flags)
+  (if (or (vector-ref state 2)
+          (and (= flags 1) (= (modulo (vector-ref state 1) 2) 0))
+          (and (= flags 2) (< (vector-ref state 1) 2)))
+      (%fail (string-append who ": closed terminal port or wrong mode"))))
+
+(define (%open-terminal who name flags)
+  (let* ((path (%machine-path name)) (fd (%open-or-interrupt path flags)))
+    (if (< fd 0) (%file-failed who fd path))
+    (let* ((port (if (= flags 2) (%string-port) (%input-port "")))
+           (state (vector fd flags #f path (%string-port))))
+      (set! %terminal-ports (cons (cons port state) %terminal-ports))
+      (if (not (= flags 2))
+          (set! %file-inputs (cons (cons port (vector fd who path '() #f)) %file-inputs)))
+      port)))
+
+(define (%close-terminal port)
+  (let ((state (%terminal-state port)))
+    (if (and state (not (vector-ref state 2)))
+        (begin
+          (console-flush)
+          (let ((status (%syscall 9 (vector-ref state 0) 0 0 0)))
+            (if (< status 0) (%file-failed "close-port" status (vector-ref state 3))))
+          (vector-set! state 2 #t)
+          (set! %file-inputs (%remove-port port %file-inputs))
+          (%set-cdr! (%port-data port) -1)
+          (set! %terminal-ports (%remove-port port %terminal-ports)))))
+  (if #f #f))
+
+(define (%send-terminal who state)
+  (let* ((writer (vector-ref state 4)) (text (%port-string writer)))
+    (%set-cdr! (%port-data writer) 0)
+    (%sync-environment)
+    (console-flush)
+    (let loop ((at 0))
+      (if (< at (string-length text))
+          (let* ((end (min (string-length text) (+ at 768)))
+                 (count (%stage-utf8 (substring text at end) %read-at))
+                 (status (%syscall 11 (vector-ref state 0) %read-at count 0)))
+            (if (not (= count status)) (%file-failed who (if (< status 0) status -7) (vector-ref state 3)))
+            (loop end)))))
+  (if #f #f))
+
+(define %console-at 32768)    ; control scratch, after the normal read area
+
+(define (console-flush)
+  ;; Output and queued mutations share the worker's message order. The page
+  ;; retains the first refusal until this explicit delivery/error barrier.
+  (%sync-environment)
+  (%flush)
+  (if (< (%syscall 31 10 0 0 0) 0) (%fail "graphics: protected, stale or invalid display request"))
+  (if (not (%fx< %console-fd 0))
+      (let ((status (%syscall 27 %console-fd 21 0 0)))
+        (if (< status 0) (%file-failed "console-flush" status "/dev/console"))))
+  (if #f #f))
+
+(define (%console-call who request bytes)
+  ;; One ordered control stream. Queries copy their replies out of the scratch
+  ;; area so nested/scoped calls cannot overwrite a saved state packet.
+  (%sync-environment)
+  (%flush)
+  (if (and (%fx< %console-target 0) (%fx< %console-fd 0))
+      (set! %console-fd (%syscall 8 (%stage-path "/dev/console") 3 0 0)))
+  (let* ((query (memv request '(1 2 4 6 8 10 12 14 18 23 25 26)))
+         (deferred (and (%fx< %console-target 0) (< request 20) (not query)))
+         (fd (if (%fx< %console-target 0) %console-fd %console-target))
+         (packet (if deferred (vector-append (%console-i32 request) bytes) bytes))
+         (size (vector-length packet))
+         (at (if (= size 0) 0 %console-at)))
+    (if (%fx< fd 0) (%file-failed who fd "/dev/console"))
+    (if (and (not deferred) (not (= request 26))) (console-flush))
+    (%memory-room (+ %console-at size))
+    (let loop ((i 0))
+      (if (< i size) (begin (%store-byte (+ at i) (vector-ref packet i)) (loop (+ i 1)))))
+    (let ((status (%syscall 27 fd (if deferred 22 request) at size)))
+      (cond ((< status 0)
+             (if (and (= request 25) (= (%syscall 24 0 0 0 0) 1))
+                 (begin (%interrupt) (%console-call who request bytes))
+                 (%file-failed who status "/dev/console")))
+            (else
+             (if (not (or (= status (if query size 0)) (and (= request 25) (= status 0))))
+                 (%file-failed who -7 "/dev/console"))
+             (list->vector (%bytes-at at status)))))))
+
+(define (%console-u32 bytes offset)
+  (+ (vector-ref bytes offset)
+     (* 256 (vector-ref bytes (+ offset 1)))
+     (* 65536 (vector-ref bytes (+ offset 2)))
+     (* 16777216 (vector-ref bytes (+ offset 3)))))
+
+(define (%console-coordinate who value)
+  (if (not (and (integer? value) (exact? value) (<= -2147483648 value 2147483647)))
+      (%fail (string-append who ": coordinate must be a signed 32-bit exact integer")))
+  value)
+
+(define (%console-i32 value)
+  (let ((v (modulo value 4294967296)))
+    (vector (modulo v 256) (modulo (quotient v 256) 256)
+            (modulo (quotient v 65536) 256) (quotient v 16777216))))
+
+(define (%console-boolean who value)
+  (if (not (boolean? value)) (%fail (string-append who ": expected a boolean")))
+  value)
+
+(define (%console-get-boolean who request)
+  (let ((value (%console-u32 (%console-call who request (make-vector 4 0)) 0)))
+    (if (> value 1) (%file-failed who -7 "/dev/console"))
+    (= value 1)))
+
+(define (%console-set-boolean who request value)
+  (%console-boolean who value)
+  (%console-call who request (vector (if value 1 0) 0 0 0))
+  (if #f #f))
+
+(define (console-clear!)
+  (%console-call "console-clear!" 0 (vector))
+  (if #f #f))
+
+(define (clear) (console-clear!))
+
+(define (console-size)
+  (let ((bytes (%console-call "console-size" 1 (make-vector 8 0))))
+    (list (%console-u32 bytes 0) (%console-u32 bytes 4))))
+
+(define (console-position)
+  (let ((bytes (%console-call "console-position" 2 (make-vector 8 0))))
+    (list (%console-u32 bytes 0) (%console-u32 bytes 4))))
+
+(define (set-console-position! column row)
+  (%console-coordinate "set-console-position!" column)
+  (%console-coordinate "set-console-position!" row)
+  (%console-call "set-console-position!" 3 (vector-append (%console-i32 column) (%console-i32 row)))
+  (if #f #f))
+
+(define (%console-color-bytes who value)
+  (if (not (color? value)) (%fail (string-append who ": not a color")))
+  (let ((bytes (vector (color-red value) (color-green value) (color-blue value) (color-alpha value))))
+    (let loop ((i 0))
+      (if (< i 4)
+          (let ((n (vector-ref bytes i)))
+            (if (not (and (integer? n) (exact? n) (<= 0 n 255)))
+                (%fail (string-append who ": invalid color channels")))
+            (loop (+ i 1)))))
+    bytes))
+
+(define (console-colors)
+  (let ((bytes (%console-call "console-colors" 4 (make-vector 8 0))))
+    (list (color (vector-ref bytes 0) (vector-ref bytes 1) (vector-ref bytes 2) (vector-ref bytes 3))
+          (color (vector-ref bytes 4) (vector-ref bytes 5) (vector-ref bytes 6) (vector-ref bytes 7)))))
+
+(define (set-console-colors! foreground background)
+  (let ((fg (%console-color-bytes "set-console-colors!" foreground))
+        (bg (%console-color-bytes "set-console-colors!" background)))
+    (%console-call "set-console-colors!" 5 (vector-append fg bg)))
+  (if #f #f))
+
+(define (console-inverse?) (%console-get-boolean "console-inverse?" 6))
+(define (set-console-inverse! value) (%console-set-boolean "set-console-inverse!" 7 value))
+(define (console-cursor-visible?) (%console-get-boolean "console-cursor-visible?" 8))
+(define (set-console-cursor-visible! value) (%console-set-boolean "set-console-cursor-visible!" 9 value))
+(define (console-cursor-blink?) (%console-get-boolean "console-cursor-blink?" 10))
+(define (set-console-cursor-blink! value) (%console-set-boolean "set-console-cursor-blink!" 11 value))
+(define (console-tab-width)
+  (let ((bytes (%console-call "console-tab-width" 14 (make-vector 8 0))))
+    (+ (%console-u32 bytes 0) (* 4294967296 (%console-u32 bytes 4)))))
+
+(define (with-console-state thunk)
+  (if (not (procedure? thunk)) (%type-error "with-console-state" "not a procedure" thunk))
+  (let ((saved (%console-call "with-console-state" 12 (make-vector 32 0))))
+    (%protect (lambda () (thunk)) (lambda () (%console-call "with-console-state" 13 saved)))))
+
+(define (console-input-mode)
+  (let ((mode (%console-u32 (%console-call "console-input-mode" 23 (make-vector 4 0)) 0)))
+    (if (> mode 1) (%file-failed "console-input-mode" -7 "/dev/console"))
+    (if (= mode 1) 'raw 'line)))
+
+(define (%set-console-input-mode mode)
+  (%console-call "with-console-input-mode" 24 (vector (if (eq? mode 'raw) 1 0) 0 0 0)))
+
+(define (with-console-input-mode mode thunk)
+  (if (not (memq mode '(line raw))) (%fail "with-console-input-mode: expected line or raw"))
+  (if (not (procedure? thunk)) (%type-error "with-console-input-mode" "not a procedure" thunk))
+  (let ((saved (console-input-mode)))
+    (%set-console-input-mode mode)
+    (%protect thunk (lambda () (%set-console-input-mode saved)))))
+
+(define (console-read-event . timeout)
+  (%optional "console-read-event" timeout 0 1)
+  (let ((wait (if (null? timeout) -1 (car timeout))))
+    (if (not (and (integer? wait) (exact? wait) (<= (if (null? timeout) -1 0) wait 2147483647)))
+        (%fail "console-read-event: timeout must be a non-negative signed 32-bit exact integer"))
+    (let ((bytes (%console-call "console-read-event" 25 (vector-append (%console-i32 wait) (make-vector 28 0)))))
+      (if (= (vector-length bytes) 0) #f
+          (let* ((kind (%console-u32 bytes 0)) (key (%console-u32 bytes 4))
+                 (action (%console-u32 bytes 8)) (character (%console-u32 bytes 12))
+                 (mask (%console-u32 bytes 16)) (cols (%console-u32 bytes 20)) (rows (%console-u32 bytes 24)))
+            (if (not (and (memv kind '(1 2)) (<= mask 15)
+                          (or (= character 4294967295)
+                              (and (<= character 1114111) (not (<= 55296 character 57343))))))
+                (%fail "console-read-event: invalid event reply"))
+            (if (= kind 1)
+                (begin
+                  (if (not (memv action '(1 2 3))) (%fail "console-read-event: invalid key action"))
+                  (%make-console-event 'key (%console-key-name key)
+                    (list-ref '(down up repeat) (- action 1))
+                    (if (= character 4294967295) #f (integer->char character)) mask 0 0))
+                (begin
+                  (if (not (and (> cols 0) (> rows 0))) (%fail "console-read-event: invalid resize"))
+                  (%make-console-event 'resize #f #f #f 0 cols rows))))))))
+
+(define (console-key-down? key)
+  (let ((index (%console-key-index key)))
+    (= (%console-u32 (%console-call "console-key-down?" 26 (%console-i32 index)) 0) 1)))
+
+(define internal-time-units-per-second 1000)
+
+(define (get-internal-real-time)
+  ;; A full unsigned millisecond value, not a signed-fixnum syscall result.
+  ;; Clock reads do not force console delivery or a worker/page round trip.
+  (%memory-room (+ %console-at 8))
+  (let ((status (%syscall 29 %console-at 8 0 0)))
+    (if (not (= status 8)) (%fail "get-internal-real-time: the host refused its clock"))
+    (let ((bytes (list->vector (%bytes-at %console-at 8))))
+      (+ (%console-u32 bytes 0) (* 4294967296 (%console-u32 bytes 4))))))
+
+(define (display-size)
+  ;; Geometry is the committed page surface in CSS pixels. Never infer it
+  ;; from console cells or device-pixel canvas dimensions.
+  (console-flush)
+  (%memory-room (+ %console-at 8))
+  (let ((status (%syscall 30 %console-at 8 0 0)))
+    (if (= status 8)
+        (let ((bytes (list->vector (%bytes-at %console-at 8))))
+          (list (%console-u32 bytes 0) (%console-u32 bytes 4)))
+        (%fail "display-size: page geometry is unavailable"))))
+
+(define (%graphics-call request target value)
+  (let ((mutation (memv request '(4 6))))
+    (if (not mutation) (console-flush) (%flush))
+    (%memory-room (+ %console-at 20))
+    (let ((bytes (vector-append (%console-i32 target) (%console-i32 (if (= request 2) value 0)) (make-vector 8 0))))
+      (if (= request 6)
+          (begin
+            (if (not (and (vector? value) (= (vector-length value) 4))) (%fail "graphics: invalid RGBA"))
+            (let loop ((i 0))
+              (if (< i 4)
+                  (let ((v (vector-ref value i)))
+                    (if (not (and (integer? v) (exact? v) (<= 0 v 255))) (%fail "graphics: invalid RGBA"))
+                    (vector-set! bytes (+ i 8) v)
+                    (loop (+ i 1)))))))
+      (if mutation (set! bytes (vector-append (%console-i32 request) bytes)))
+      (%stage-bytes (vector->list bytes) %console-at)
+      (if (= request 4) (%store-f64 (+ %console-at 12) (inexact value)))
+      (let ((status (%syscall 31 (if mutation 8 request) %console-at (vector-length bytes) 0)))
+        (if (< status 0) (%fail "graphics: protected, stale or invalid display request"))
+        (cond ((or mutation (= request 2)) (if #f #f))
+              ((= request 3) (%load-f64 (+ %console-at 8)))
+              ((memv request '(5 7))
+               (if (or (not (= status 16)) (and (= request 7) (not (= (%load-byte (+ %console-at 11)) 255))))
+                   (%fail "graphics: invalid color reply"))
+               (list->vector (%bytes-at (+ %console-at 8) 4)))
+              (else (%console-u32 (list->vector (%bytes-at %console-at 16)) 4)))))))
+
+(define (%graphics-text-call target operation bytes)
+  (let ((mutation (memv operation '(0 5 7 15 16 17 19))))
+    (if mutation (%flush) (console-flush))
+    (let ((packet (vector-append (%console-i32 target) (%console-i32 operation) bytes)))
+      (%memory-room (+ %console-at (vector-length packet)))
+      (%stage-bytes (vector->list packet) %console-at)
+      (let ((status (%syscall 31 (if mutation 13 12) %console-at (vector-length packet) 0)))
+        (if (< status 0) (%fail "graphics: protected, stale or invalid text display request"))
+        (if (not (= status (if mutation 0 (vector-length packet)))) (%fail "graphics: invalid text display reply"))
+        (if mutation (if #f #f)
+            (list->vector (%bytes-at (+ %console-at 8) (vector-length bytes))))))))
+
+(define (wait-frame)
+  (console-flush)
+  (let ((status (%syscall 28 0 0 0 0)))
+    (cond ((= status 0) (if #f #f))
+          ((= (%syscall 24 0 0 0 0) 1) (%interrupt) (wait-frame))
+          (else (%fail "wait-frame: the host refused a frame wait")))))
+
+(define (%console-dimension who value)
+  (%console-coordinate who value)
+  (if (< value 0) (%fail (string-append who ": dimension must be non-negative")))
+  value)
+
+(define (%console-drawing-colors who colors)
+  (if (> (length colors) 2) (%fail (string-append who ": too many arguments")))
+  (vector-append (%console-i32 (if (null? colors) 0 (if (null? (cdr colors)) 1 3)))
+                 (if (null? colors) (make-vector 4 0) (%console-color-bytes who (car colors)))
+                 (if (or (null? colors) (null? (cdr colors))) (make-vector 4 0)
+                     (%console-color-bytes who (cadr colors)))))
+
+(define (console-clear-region! column row width height)
+  (%console-coordinate "console-clear-region!" column)
+  (%console-coordinate "console-clear-region!" row)
+  (%console-dimension "console-clear-region!" width)
+  (%console-dimension "console-clear-region!" height)
+  (%console-call "console-clear-region!" 15
+    (vector-append (%console-i32 column) (%console-i32 row) (%console-i32 width) (%console-i32 height)))
+  (if #f #f))
+
+(define (console-scroll! lines)
+  (%console-coordinate "console-scroll!" lines)
+  (%console-call "console-scroll!" 16 (%console-i32 lines))
+  (if #f #f))
+
+(define (console-cell column row)
+  (%console-coordinate "console-cell" column)
+  (%console-coordinate "console-cell" row)
+  (let ((bytes (%console-call "console-cell" 18
+                 (vector-append (%console-i32 column) (%console-i32 row) (make-vector 8 0)))))
+    (if (= (%console-u32 bytes 0) 0) #f
+        (list (%console-u32 bytes 4)
+              (color (vector-ref bytes 8) (vector-ref bytes 9) (vector-ref bytes 10) (vector-ref bytes 11))
+              (color (vector-ref bytes 12) (vector-ref bytes 13) (vector-ref bytes 14) (vector-ref bytes 15))))))
+
+(define (set-console-cell! column row glyph . colors)
+  (%console-coordinate "set-console-cell!" column)
+  (%console-coordinate "set-console-cell!" row)
+  (%console-dimension "set-console-cell!" glyph)
+  (if (> glyph 255) (%fail "set-console-cell!: glyph must be an integer from 0 to 255"))
+  (let ((selected (%console-drawing-colors "set-console-cell!" colors)))
+    (%console-call "set-console-cell!" 19
+      (vector-append (%console-i32 column) (%console-i32 row) (%console-i32 glyph) selected)))
+  (if #f #f))
+
+(define (console-write-at! column row text . colors)
+  (%console-coordinate "console-write-at!" column)
+  (%console-coordinate "console-write-at!" row)
+  (%string "console-write-at!" text)
+  ;; Validate the whole string and optional colors before any query or drawing.
+  (let* ((codes (map char->integer (string->list text)))
+         (selected (%console-drawing-colors "console-write-at!" colors)))
+    (if (or (memv 10 codes) (memv 13 codes)) (%fail "console-write-at!: expected a single-row string"))
+    (let* ((size (console-size)) (width (car size)) (tab (console-tab-width))
+           (glyphs
+             (if (or (< row 0) (>= row (cadr size))) '()
+                 (let loop ((codes codes) (at column) (out '()))
+                   (if (or (null? codes) (>= at width)) (reverse out)
+                       (let* ((code (car codes))
+                              (end (+ at (if (= code 9) (- tab (modulo at tab)) 1)))
+                              (glyph (if (= code 9) 32 (if (> code 255) 63 code)))
+                              (out (let pad ((i (max 0 at)) (out out))
+                                     (if (>= i (min width end)) out
+                                         (pad (+ i 1) (cons glyph out))))))
+                         (loop (cdr codes) end out)))))))
+      ;; Only visible cells are materialized; each packet stays below the
+      ;; worker bridge's room, regardless of the source string's length.
+      (let loop ((remaining glyphs) (at (max 0 column)))
+        (if (not (null? remaining))
+            (let* ((chunk (let take ((xs remaining) (n 0) (out '()))
+                            (if (or (null? xs) (= n 1024)) (reverse out)
+                                (take (cdr xs) (+ n 1) (cons (car xs) out)))))
+                   (count (length chunk)))
+              (%console-call "console-write-at!" 17
+                (vector-append (%console-i32 at) (%console-i32 row) selected (list->vector chunk)))
+              (loop (list-tail remaining count) (+ at count)))))))
+  (if #f #f))
+
+(define (console-control port operation . arguments)
+  (let* ((state (%terminal-state port))
+         (operations (list
+           (cons 'get-size console-size) (cons 'get-position console-position)
+           (cons 'set-position set-console-position!)
+           (cons 'get-colors console-colors) (cons 'set-colors set-console-colors!)
+           (cons 'get-inverse console-inverse?) (cons 'set-inverse set-console-inverse!)
+           (cons 'get-cursor-visible console-cursor-visible?) (cons 'set-cursor-visible set-console-cursor-visible!)
+           (cons 'get-cursor-blink console-cursor-blink?) (cons 'set-cursor-blink set-console-cursor-blink!)
+           (cons 'clear console-clear!) (cons 'clear-region console-clear-region!)
+           (cons 'scroll console-scroll!) (cons 'write-at console-write-at!)
+           (cons 'get-cell console-cell) (cons 'set-cell set-console-cell!)))
+         (entry (if (symbol? operation) (assq operation operations) #f)))
+    (if (not entry) (%fail "console-control: unknown operation"))
+    (if (not state) (%fail "console-control: not a terminal port"))
+    (%check-terminal "console-control" state
+      (if (memq operation '(get-size get-position get-colors get-inverse get-cursor-visible get-cursor-blink get-cell)) 0 2))
+    (let ((saved %console-target))
+      (set! %console-target (vector-ref state 0))
+      (%protect (lambda () (apply (cdr entry) arguments))
+                (lambda () (set! %console-target saved))))))
 
 (define (with-output-to-file path thunk)
   (let ((port (%open-output-file "with-output-to-file" path)) (saved %output))
     (set! %output port)
-    (let ((value (%protect thunk (lambda () (set! %output saved)))))
+    (let ((value (%protect thunk (lambda () (set! %output saved)
+                                   (if (%terminal-state port) (%close-terminal port))))))
       (%close-port port)
       value)))
 
@@ -6046,12 +6478,24 @@
 (hash-table-set! *env* 'tab-width 8)
 (set! %env-table *env*)
 
+(define (%env-symbol-ref/default env key fallback)
+  ;; Host settings have exact symbol keys. Rendering must not invoke a caller's
+  ;; hash-table equality procedure (even through console getState/flush).
+  (if (%table? env)
+      (let* ((data (%table-data env)) (entries (%vector-ref data 2)) (n (%vector-ref data 3)))
+        (let loop ((i 0))
+          (if (%fx< i n)
+              (let ((entry (%vector-ref entries i)))
+                (if (and entry (%eq? (%vector-ref entry 0) key))
+                    (%vector-ref entry 1) (loop (%fx+ i 1))))
+              fallback)))
+      fallback))
 (define (%sync-environment)
   ;; A public *env* is a session value, not the runtime's private binding.
   ;; Invalid or missing tab-width falls back to eight, leaving the table alone.
   (let* ((cell (if %cells (hash-table-ref/default %cells "*env*" #f) #f))
          (env (if cell (%cell-value cell) *env*))
-         (value (if (%table? env) (hash-table-ref/default env 'tab-width 8) 8))
+         (value (%env-symbol-ref/default env 'tab-width 8))
          (width (if (and (integer? value) (exact? value) (> value 0)) (min value 1073741823) 8)))
     (set! %env-table env)
     (if (not (= width %env-width))
@@ -6080,6 +6524,124 @@
 (define %repl-abort #f)           ; the REPL's own abort restart, while a datum runs
 (define %level 0)                 ; the break level the REPL reads at; 0 at the top
 
+;; Host metadata is private runtime state, never part of the serialized public
+;; environment. Restore leaves it alone; a new VM starts with an honest label.
+(define %prompt-home-cache "home")
+;; F2 owns %console-backdrop-color. Capture its protected boot binding once,
+;; before user init; missing capability stays false even if a user later defines
+;; a similarly named session procedure. Neither this cache nor home metadata is
+;; restored from an image.
+(define %prompt-backdrop-getter #f)
+(define (%prompt-home-source) (string-copy %prompt-home-cache))
+(define (%set-prompt-home-source! source)
+  (if (not (string? source)) (%type-error "%set-prompt-home-source!" "not a string" source))
+  (set! %prompt-home-cache (string-copy source))
+  (if #f #f))
+(define (%prompt-home-source-entry address length)
+  ;; A reentrant host bridge, not a REPL reset or a session-cell lookup.
+  (%set-prompt-home-source! (%memory-utf8 address length))
+  0)
+(define (%prompt-current-settings)
+  (let ((env (%cell-value (%session-cell "*env*"))))
+    ;; Read symbol identity directly, never apply a table's equality procedure
+    ;; while rendering. The table's entry array has no user-controlled spine.
+    (if (%table? env)
+        (let* ((data (%table-data env)) (entries (%vector-ref data 2)) (n (%vector-ref data 3)))
+          (let loop ((i 0))
+            (if (%fx< i n)
+                (let ((entry (%vector-ref entries i)))
+                  (if (and entry (%eq? (%vector-ref entry 0) 'prompt)) (%vector-ref entry 1) (loop (%fx+ i 1))))
+                #f)))
+        #f)))
+(define (%prompt-install-settings! settings)
+  (hash-table-set! (%cell-value (%session-cell "*env*")) 'prompt settings)
+  (if #f #f))
+
+(define (%prompt-path capacity)
+  ;; A bounded, unambiguous cell spelling, never terminal control text. Keep the
+  ;; end of long paths so the current folder remains useful.
+  (let* ((n (string-length %cwd))
+         (short? (> n capacity))
+         (start (if short? (- n (- capacity 3)) 0))
+         (out (make-string (if short? capacity n) #\?)))
+    (if short? (begin (string-set! out 0 #\.) (string-set! out 1 #\.) (string-set! out 2 #\.)))
+    (let loop ((i start) (j (if short? 3 0)))
+      (if (< i n)
+          (let* ((ch (string-ref %cwd i)) (code (char->integer ch)))
+            (string-set! out j (if (and (<= 32 code 126) (not (or (= code 91) (= code 93)))) ch #\?))
+            (loop (+ i 1) (+ j 1)))))
+    out))
+
+(define (%prompt-write-plan plan saved)
+  (if saved
+      (let ((colors (vector-copy saved 8 16)) (inverse (vector-copy saved 16 20)))
+        (%protect
+         (lambda ()
+           (%console-call "prompt" 7 #(0 0 0 0))
+           (for-each
+            (lambda (segment)
+              (if (> (string-length (vector-ref segment 0)) 0)
+                  (begin
+                    (%console-call "prompt" 5
+                                   (vector-append
+                                    (if (vector-ref segment 1) (%console-color-bytes "prompt" (vector-ref segment 1))
+                                        (vector-copy colors 0 4))
+                                    (if (vector-ref segment 2) (%console-color-bytes "prompt" (vector-ref segment 2))
+                                        (vector-copy colors 4 8))))
+                    (display (vector-ref segment 0)))))
+            plan))
+         (lambda ()
+           (%console-call "prompt" 5 colors) (%console-call "prompt" 7 inverse) (console-flush))))
+      (for-each (lambda (segment) (display (vector-ref segment 0))) plan)))
+
+(define (%prompt level)
+  ;; Always the default console, even at a break inside redirected output.
+  ;; Save only presentation: restoring a full console scope would rewind the
+  ;; caret over the prompt. Failed capability queries keep headless REPLs plain.
+  (let ((output %output) (target %console-target))
+    (%protect
+     (lambda ()
+       (set! %output %console) (set! %console-target -1)
+       (let* ((marker (if (= level 0) "> " (string-append (number->string level) "> ")))
+               (saved (guard (e (#t #f)) (%console-call "prompt" 12 (make-vector 32 0))))
+               (settings (%prompt-current-settings))
+               (plan (if settings
+                         (%prompt-plan settings %cwd (%prompt-home-source)
+                                        (if saved
+                                            (let ((width (%console-u32 saved 28)))
+                                              (if (> width 0) (max 0 (min 80 (- width (modulo (%console-u32 saved 0) width) 1))) 0))
+                                            #f)
+                                       level) #f)))
+         (cond (plan (%prompt-write-plan plan saved))
+               (saved
+             (let* ((width (%console-u32 saved 28))
+                    (column (%console-u32 saved 0))
+                     (room (if (> width 0) (min 32 (- width (modulo column width) 1)) 0))
+                    (capacity (- room (+ 2 (string-length marker))))
+                    (path (if (or (>= capacity 4) (>= capacity (string-length %cwd)))
+                              (%prompt-path capacity) ""))
+                    (label (if (> (string-length path) 0) (string-append "[" path "]" marker) marker))
+                    (colors (vector-copy saved 8 16))
+                    (inverse (vector-copy saved 16 20))
+                    (backdrop (if (and (not (= (vector-ref colors 7) 255)) %prompt-backdrop-getter)
+                                  (guard (e (#t #f)) (%prompt-backdrop-getter)) #f))
+                    (light? (%prompt-background-light? colors backdrop))
+                    (accent (vector-append
+                             (if light? (if (= level 0) #(0 0 170 255) #(170 0 0 255))
+                                 (if (= level 0) #(85 255 255 255) #(255 255 85 255)))
+                             (vector-copy colors 4 8))))
+               (%protect
+                (lambda ()
+                  (%console-call "prompt" 7 #(0 0 0 0))
+                  (%console-call "prompt" 5 accent)
+                  (display label))
+                (lambda ()
+                  (%console-call "prompt" 5 colors)
+                  (%console-call "prompt" 7 inverse)
+                   (console-flush)))))
+               (else (display marker)))))
+     (lambda () (set! %output output) (set! %console-target target)))))
+
 (define (%repl-line address length)
   ;; The repl export: a typed line, staged at address, added to the datum
   ;; left open and every complete datum run; a negative length starts the
@@ -6088,17 +6650,21 @@
   ;; /etc/init.lisp. Answers 1 when a datum is left open, and 0 after
   ;; printing the prompt. The header above it all is the host's, from the
   ;; app's own config: the runtime names no app.
-  (if (%fx< length 0)
-      (begin (%note-boot-objects!)
+  (cond ((%eq? length -1048576) (%repl-boot "/home/init.lisp"))
+        ((%fx< length 0)
+             (set! %prompt-backdrop-getter
+                   (guard (e (#t #f))
+                     (if (procedure? %console-backdrop-color) %console-backdrop-color #f)))
+             (%note-boot-objects!)
              ;; A fresh public table must not serialize as a mutable boot object.
              (%cell-set! (%session-cell "*env*") (make-hash-table eq?))
              (%sync-environment)
              (hash-table-set! (%cell-value (%session-cell "*env*")) 'tab-width 8)
              (if (%fx< length -1) (%repl-boot (%memory-utf8 address (%fx- -1 length)))))
-      (begin
-        (set! %repl-buffer (string-append %repl-buffer (%memory-string address length) (string #\newline)))
-        (%repl-run %repl-eval)))
-  (if (%repl-open?) 1 (begin (display "> ") 0)))
+        (else
+         (set! %repl-buffer (string-append %repl-buffer (%memory-string address length) (string #\newline)))
+         (%repl-run %repl-eval)))
+  (if (%repl-open?) 1 (begin (%prompt 0) 0)))
 
 ;; The boot file loads as a line would, so what it prints and what it raises
 ;; is reported as a typed line's, and the prompt comes after.
@@ -6148,7 +6714,7 @@
   (if (restart-case
           (begin
             (set! %repl-abort (find-restart 'abort))
-            (with-exception-handler %repl-failed (lambda () (%link-line text) #t)))
+            (with-exception-handler %repl-failed (lambda () (%link-line text) (console-flush) #t)))
         (abort () #f))
       (%repl-result %line-value)))
 
@@ -6205,11 +6771,12 @@
        (report)
        (let ((offered (compute-restarts)))
          (if (%eq? (%syscall 6 %line-at 0 0 0) 0)
-             (begin
-               (%show-restarts offered #t)
-               (set! %level (%fx+ level 1))
-               (set! %repl-buffer "")
-               (%break-loop (%fx+ level 1) offered))
+              (with-console-input-mode 'line
+                (lambda ()
+                  (%show-restarts offered #t)
+                  (set! %level (%fx+ level 1))
+                  (set! %repl-buffer "")
+                  (%break-loop (%fx+ level 1) offered)))
              (begin
                (%show-restarts offered #f)
                (%to-top)))))
@@ -6224,7 +6791,7 @@
   ;; Lines read and run at this level, until a restart unwinds out of it. The
   ;; end of the console's lines returns to the top.
   (let loop ()
-    (if (not (%repl-open?)) (begin (display level) (display "> ")))
+    (if (not (%repl-open?)) (%prompt level))
     (let ((line (%read-console-line #f)))
       (if line
           (begin
@@ -6238,7 +6805,9 @@
   ;; handed one; "" for one emptied with Escape; 'interrupted when Ctrl+C stopped
   ;; the wait, which only a program's read says it may by passing let-stop; #f
   ;; when the console gives none.
-  (%flush)
+  (console-flush)
+  (if (and let-stop (not (%fx< %console-fd 0)) (eq? (console-input-mode) 'raw))
+      (%fail "read-line: terminal line input requires line mode"))
   (let ((count (%syscall 6 %line-at 4096 (if let-stop 1 0) 0)))
     (cond ((%fx< 0 count) (%memory-string %line-at count))
           ((%eq? count -2) "")
@@ -6257,7 +6826,7 @@
         (begin
           (set! %line-value (if #f #f))
           (if (restart-case
-                  (with-exception-handler %repl-failed (lambda () (set! %line-value (eval datum)) #t))
+                  (with-exception-handler %repl-failed (lambda () (set! %line-value (eval datum)) (console-flush) #t))
                 (abort () #f))
               (%repl-result %line-value))))))
 
@@ -6318,6 +6887,14 @@
   (set! %handlers '())
   (set! %restarts '())
   (set! %output %console)
+  (set! %console-target -1)
+  ;; An engine trap skipped scoped cleanup. Return the input owner to line
+  ;; mode directly, before the ordinary error barrier can report a refusal.
+  (if (not (%fx< %console-fd 0))
+      (begin
+        (%store-byte %console-at 0) (%store-byte (+ %console-at 1) 0)
+        (%store-byte (+ %console-at 2) 0) (%store-byte (+ %console-at 3) 0)
+        (%syscall 27 %console-fd 24 %console-at 4)))
   (set! %load-dirs '())
   (set! %equal-assumed #f)
   (set! %print-labels '())
@@ -6326,8 +6903,9 @@
   (set! %repl-abort #f)
   (set! %level 0)
   (set! %line-value (if #f #f))
+  (guard (e (#t (%report-error e))) (console-flush))
   (display "error: ") (display (%memory-utf8 address length)) (newline)
-  (display "> ")
+  (%prompt 0)
   0)
 
 (define (%link-line text)
@@ -6547,6 +7125,7 @@
            (%image-uint %img-values) (%image-uint n)
            (let loop ((i 0)) (if (%fx< i n) (begin (%image-value (%vector-ref items i)) (loop (%fx+ i 1)))))))
         ((%record? x)
+          (if (%graphics-handle? x) (%fail "save: cannot save a graphics handle"))
          ;; Made before its type and fields, which may hold it.
          (let* ((slots (%record-slots x)) (n (%vector-length slots)))
            (%image-uint %img-record) (%image-uint n)
@@ -6558,7 +7137,8 @@
              (%image-value (%condition-kind x)) (%image-value (%condition-message x))
              (%image-value (%condition-irritants x)))))
         ((%port? x)
-         (%image-made-after x
+          (if (%terminal-state x) (%fail "save: cannot save a live terminal port; close it first"))
+          (%image-made-after x
            (lambda () (%image-uint %img-port) (%image-uint (%port-kind x)) (%image-value (%port-data x)))))))
 
 (define (%image-made-after x write)
@@ -6931,7 +7511,8 @@
             (let ((status (%syscall 19 files-at (%fx- %image-limit files-at) 0 0)))
               (if (%fx< status 0)
                   (%fail (string-append "restore: the image's files could not be put back: status "
-                                        (number->string status)))))))
+                                        (number->string status)))))
+            (if (< (%syscall 31 11 0 0 0) 0) (%fail "restore: graphics cleanup refused"))))
       (set! dropped (%vector-ref read 5))
       (%start-over!)
       (display "session started over") (newline)
@@ -6958,10 +7539,15 @@
 
 ;; cog-lisp's built-in libraries, which its image loads after its core: the
 ;; compiler puts each in place here, so their names are the runtime's, as
-;; car's is, and a later (require 'format) does nothing. The reference
+;; car's is, and later require calls do nothing. The color record is shared by
+;; every console/graphics library. The reference
 ;; evaluator loads the same files when it starts (src/cog/index.js).
 (require 'format)
 (require 'json)
+(require 'color)
+(require 'console-event)
+(require 'display)
+(require 'prompt)
 
 ;; The runtime is the session's first module. It says so last of all its
 ;; forms, when %module-linked is defined.

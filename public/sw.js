@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'a6c452ae067a';
+const VERSION = '8941b81964ba';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -52,6 +52,11 @@ const PRECACHE = [
   './assets/wasm/wdos-runtime.wasm',
   './assets/wasm/wdos-compiler.wasm',
   './lib/cl.lisp',
+  './lib/color.lisp',
+  './lib/console-event.lisp',
+  './lib/display.lisp',
+  './docs/examples/console-backdrop-init.lisp',
+  './src/os/graphics.js',
   './lib/compiler/syntax-rules.lisp',
   './lib/core.lisp',
   './lib/documentation.lisp',
@@ -59,6 +64,7 @@ const PRECACHE = [
   './lib/json.lisp',
   './lib/net.lisp',
   './lib/pretty.lisp',
+  './lib/prompt.lisp',
   './lib/regex.lisp',
   './lib/test.lisp',
   './docs/examples/common-lisp.lisp',
@@ -106,6 +112,9 @@ const PRECACHE = [
   './src/display/text.js',
   './src/display/tile.js',
   './src/fs/path.js',
+  './src/fs/control.js',
+  './src/fs/console-batch.js',
+  './src/input/console.js',
   './src/fs/providers/console.js',
   './src/fs/providers/db.js',
   './src/fs/providers/host.js',
@@ -129,6 +138,7 @@ const PRECACHE = [
   './src/os/native.js',
   './src/os/requests.js',
   './src/os/store.js',
+  './src/os/terminal-control.js',
   './src/os/user-config.js',
   './src/wasm/identity.js',
   './src/wasm/math.js',

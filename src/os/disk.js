@@ -51,7 +51,7 @@ export const HOME = '/home';
 /**
  * A folder a backend answered: its disk and its name, or why there is none.
  *
- * @typedef {{ provider: Provider, name: string } | { refused: Refusal }} Chosen
+ * @typedef {{ provider: Provider, name: string, path?: string } | { refused: Refusal }} Chosen
  */
 
 /**
@@ -60,10 +60,10 @@ export const HOME = '/home';
  * @typedef {object} FolderBackend
  * @property {boolean} canChoose whether a folder can be chosen here at all
  * @property {() => Promise<Chosen>} choose ask for a folder; in the browser, only inside a click or a key press
- * @property {() => Promise<{ provider: Provider, name: string } | { waiting: string } | null>} recall the folder remembered from last time, at boot
+ * @property {() => Promise<{ provider: Provider, name: string, path?: string } | { waiting: string } | null>} recall the folder remembered from last time, at boot
  * @property {() => Promise<Chosen>} reconnect ask again for the remembered folder's permission, inside a click
  * @property {() => Promise<void>} forget stop remembering a folder
- * @property {(name: string) => { provider: Provider, name: string }} [adopt] the folder the shell already pointed `/home` at, by its name: the desktop's, when a person opens a file with wdos
+ * @property {(name: string, path?: string) => { provider: Provider, name: string, path?: string }} [adopt] the folder the shell already pointed `/home` at
  */
 
 /**
@@ -96,12 +96,13 @@ export function refusalLine(refusal) {
  * @param {object} options the tree, the store and where a folder comes from
  * @param {Vfs} options.vfs the tree; `/home` must be mounted on it, with the store
  * @param {string} options.storeLine the store's own line (`src/os/home.js`), what `/etc/store.txt` says while `/home` is the store
+ * @param {string} [options.storeSource] the honest OPFS/memory label, never inferred from the boot prose
  * @param {FolderBackend} options.backend this shell's folders
  * @param {(line: string) => void | Promise<void>} [options.say] one line at the console
  * @param {(line: string) => void} [options.note] the line for `/etc/store.txt`
  * @returns {HomeDisk} the slot
  */
-export function createHomeDisk({ vfs, storeLine, backend, say = () => {}, note = () => {} }) {
+export function createHomeDisk({ vfs, storeLine, storeSource = 'home', backend, say = () => {}, note = () => {} }) {
   const resolved = vfs.resolve(HOME);
   if (resolved === null || resolved.mount.path !== HOME) throw new RangeError(`${HOME} is not mounted`);
   /** The store, which the slot goes back to. */
@@ -111,6 +112,8 @@ export function createHomeDisk({ vfs, storeLine, backend, say = () => {}, note =
   let state = { kind: 'store' };
   /** @type {((state: HomeState) => void)[]} */
   const listeners = [];
+  let generation = 0;
+  let source = storeSource;
 
   /** @param {HomeState} next @param {boolean} [quiet] whether to leave the console alone */
   const become = async (next, quiet = false) => {
@@ -124,9 +127,10 @@ export function createHomeDisk({ vfs, storeLine, backend, say = () => {}, note =
     if (!quiet) await say(homeLine(state));
   };
 
-  /** @param {{ provider: Provider, name: string }} folder @param {boolean} [quiet] */
+  /** @param {{ provider: Provider, name: string, path?: string }} folder @param {boolean} [quiet] */
   const mount = async (folder, quiet = false) => {
     vfs.remount(HOME, folder.provider);
+    source = folder.path || folder.name;
     await become({ kind: 'folder', name: folder.name }, quiet);
   };
 
@@ -144,6 +148,7 @@ export function createHomeDisk({ vfs, storeLine, backend, say = () => {}, note =
     get state() {
       return state;
     },
+    get source() { return source; },
     get canChoose() {
       return backend.canChoose;
     },
@@ -152,7 +157,9 @@ export function createHomeDisk({ vfs, storeLine, backend, say = () => {}, note =
       listener(state);
     },
     async start() {
+      const own = ++generation;
       const recalled = await backend.recall();
+      if (own !== generation) return state;
       if (recalled === null) return state;
       if ('waiting' in recalled) {
         await become({ kind: 'reconnect', name: recalled.waiting }, true);
@@ -162,20 +169,28 @@ export function createHomeDisk({ vfs, storeLine, backend, say = () => {}, note =
       return state;
     },
     async choose() {
-      return settle(await backend.choose());
+      const own = ++generation;
+      const chosen = await backend.choose();
+      return own === generation ? settle(chosen) : state;
     },
     async reconnect() {
       if (state.kind !== 'reconnect') return state;
-      return settle(await backend.reconnect());
+      const own = ++generation;
+      const chosen = await backend.reconnect();
+      return own === generation ? settle(chosen) : state;
     },
-    async adopt(name) {
+    async adopt(name, path) {
       if (typeof backend.adopt !== 'function') throw new Error('this shell does not open files');
-      await mount(backend.adopt(name));
+      generation += 1;
+      await mount(backend.adopt(name, path));
       return state;
     },
     async useStore() {
-      if (state.kind === 'folder') vfs.remount(HOME, store);
+      const own = ++generation;
       await backend.forget();
+      if (own !== generation) return state;
+      if (state.kind === 'folder') vfs.remount(HOME, store);
+      source = storeSource;
       await become({ kind: 'store' });
       return state;
     },
@@ -185,13 +200,14 @@ export function createHomeDisk({ vfs, storeLine, backend, say = () => {}, note =
 /**
  * @typedef {object} HomeDisk
  * @property {HomeState} state what `/home` shows now
+ * @property {string} source cached mounted source for prompt initialization; no I/O
  * @property {boolean} canChoose whether a folder can be chosen in this shell
  * @property {(listener: (state: HomeState) => void) => void} onChange call a listener now and on every change
  * @property {() => Promise<HomeState>} start mount the folder remembered from last time, if any
  * @property {() => Promise<HomeState>} choose ask for a folder and mount it
  * @property {() => Promise<HomeState>} reconnect mount the remembered folder once its permission is given again
  * @property {() => Promise<HomeState>} useStore show the app's store again, and forget the folder
- * @property {(name: string) => Promise<HomeState>} adopt mount the folder the shell already chose, and say so
+ * @property {(name: string, path?: string) => Promise<HomeState>} adopt mount the folder the shell already chose, and say so
  */
 
 /* ----------------------------------------------------------------- browser */
@@ -361,19 +377,19 @@ export function indexedDbKeys(indexedDB, name = 'wdos-disks') {
  * names a path, so it never needs `fs_set_root` (TODO-TAURI.md, section 2).
  *
  * @param {object} calls the desktop's commands, from `src/os/native.js`
- * @param {() => Promise<{ name: string } | null>} calls.choose open the dialog; null when it was closed
- * @param {() => Promise<{ name: string } | null>} calls.current the folder Rust remembers, if any
+ * @param {() => Promise<{ name: string, path?: string } | null>} calls.choose open the dialog; null when it was closed
+ * @param {() => Promise<{ name: string, path?: string } | null>} calls.current the folder Rust remembers, if any
  * @param {() => Promise<void>} calls.release forget the folder
  * @param {import('../fs/providers/host.js').HostBridge} calls.bridge the `fs_*` calls on `/home`'s root
  * @returns {FolderBackend} the backend
  */
 export function desktopFolders({ choose, current, release, bridge }) {
-  /** @param {{ name: string }} folder */
-  const disk = (folder) => ({ provider: new HostProvider(bridge), name: folder.name });
+  /** @param {{ name: string, path?: string }} folder */
+  const disk = (folder) => ({ provider: new HostProvider(bridge), name: folder.name, path: folder.path });
   return {
     canChoose: true,
     async choose() {
-      /** @type {{ name: string } | null} */
+      /** @type {{ name: string, path?: string } | null} */
       let folder;
       try {
         folder = await choose();
@@ -393,6 +409,6 @@ export function desktopFolders({ choose, current, release, bridge }) {
     async forget() {
       await release();
     },
-    adopt: (name) => disk({ name }),
+    adopt: (name, path) => disk({ name, path }),
   };
 }

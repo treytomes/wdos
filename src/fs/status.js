@@ -24,6 +24,8 @@ export const STATUS = Object.freeze({
    * something it is still waiting on — a URL that has not answered in time.
    */
   busy: -8,
+  /** The VM may read this path, but may not change it. */
+  readOnly: -9,
 });
 
 /**
@@ -40,6 +42,7 @@ export const ERRNO = Object.freeze({
   [STATUS.badHandle]: 'bad-handle',
   [STATUS.invalid]: 'invalid',
   [STATUS.busy]: 'busy',
+  [STATUS.readOnly]: 'read-only-filesystem',
 });
 
 /** Bits for the `flags` argument of `open`. */

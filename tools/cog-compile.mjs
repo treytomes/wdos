@@ -151,6 +151,7 @@ export function runCompiled(bytes) {
   /** @type {WebAssembly.Memory | null} */
   let memory = null;
   const decoder = new TextDecoder();
+  const startedAt = performance.now();
   const files = diskFiles(() => /** @type {WebAssembly.Memory} */ (memory));
   const identity = createIdentity();
   const syscall = (/** @type {number} */ number, /** @type {number} */ address, /** @type {number} */ length, /** @type {number} */ c) => {
@@ -162,6 +163,15 @@ export function runCompiled(bytes) {
     // at or to read a line from, so no break loop.
     if (number === 24) return 0;
     if (number === 26) return 0; // console environment: this host records raw output
+    if (number === 27) return -7; // no terminal controls on this recording host
+    if (number === 28) return -7; // no page frames on this recording host
+    if (number === 30) return -7; // no page geometry; do not invent a CSS size
+    if (number === 31) return address === 10 || address === 11 ? 0 : -7; // barrier/reset only; no renderer
+    if (number === 29) {
+      if (length !== 8 || address < 0 || address + 8 > /** @type {WebAssembly.Memory} */ (memory).buffer.byteLength) return -7;
+      new DataView(/** @type {WebAssembly.Memory} */ (memory).buffer).setBigUint64(address, BigInt(Math.max(0, Math.round(performance.now() - startedAt))), true);
+      return 8;
+    }
     if (number === 6) return -1;
     // image_files and image_apply: this host records no writes, so an image
     // carries no files and puts none back.
@@ -246,6 +256,7 @@ export function startSession(bytes, wrap = (disk) => disk) {
   /** @type {WebAssembly.Memory | null} */
   let memory = null;
   const decoder = new TextDecoder();
+  const startedAt = performance.now();
   const files = wrap(
     diskFiles(() => /** @type {WebAssembly.Memory} */ (memory)),
     () => /** @type {WebAssembly.Memory} */ (memory),
@@ -268,6 +279,15 @@ export function startSession(bytes, wrap = (disk) => disk) {
     // at or to read a line from, so no break loop.
     if (number === 24) return 0;
     if (number === 26) return 0;
+    if (number === 27) return -7;
+    if (number === 28) return -7;
+    if (number === 30) return -7;
+    if (number === 31) return address === 10 || address === 11 ? 0 : -7;
+    if (number === 29) {
+      if (length !== 8 || address < 0 || address + 8 > /** @type {WebAssembly.Memory} */ (memory).buffer.byteLength) return -7;
+      new DataView(/** @type {WebAssembly.Memory} */ (memory).buffer).setBigUint64(address, BigInt(Math.max(0, Math.round(performance.now() - startedAt))), true);
+      return 8;
+    }
     if (number === 6) return -1;
     // image_files and image_apply: this host records no writes, so an image
     // carries no files and puts none back.

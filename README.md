@@ -151,6 +151,28 @@ Without an atlas the system starts with only the background layer lit.
 | `tools/`         | Build scripts (font atlas, icons, shell version, site assembly) |
 | `tests/`         | cog-lisp's suites and transcripts, and the compiler's sessions and programs |
 
+## Filesystem permissions
+
+System files are read-only from the VM. Ordinary files are editable only inside
+`/home`, `/tmp` (memory-only scratch space, cleared on reboot), and the mounted
+`/mnt/host` folder. Device I/O remains available, but device entries and mount
+points cannot be deleted. Image restoration obeys the same restrictions.
+
+## Color records
+
+The standard library provides immutable RGBA color records at boot:
+`(color 255 0 0)`, `color?`, the channel accessors and `color=?`.
+Alpha defaults to 255; `color:red` and the other CGA palette constants are
+shared by the planned console/graphics APIs. See the
+[color-record examples](docs/manual/02-the-prompt.md#color-records).
+
+## Console controls
+
+`(clear)` clears the console and moves its caret home without losing the session.
+`(console-clear!)` is the canonical form. Both flush earlier output and control
+the same terminal handle used for `/dev/console` and `/dev/tty` I/O; there are
+no sibling `*-ctl` devices.
+
 ## User settings
 
 `/home/.wdos.json` holds persistent user preferences. To use four-column tab

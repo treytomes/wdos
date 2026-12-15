@@ -52,8 +52,10 @@ runtime Track E builds, [docs/runtime.md](docs/runtime.md).
   a modern display; revisit only if a program depends on it as a signal.
 - **A page shrink clips, it does not reflow.** Text keeps its backing buffer, so a
   program's own layout survives a transient resize.
-- **The console owns the caret.** A program prints through `write_cells` at the
-  caret the console keeps; it does not paint the screen itself.
+- **The console owns the caret and rendering.** Stream output uses `write_cells`
+  at its caret. Track F's console API can request positioned text and cells
+  without moving that caret; programs do not write a console framebuffer or
+  replace its display layer.
 - **One ABI, portable outlets.** The kernel and programs speak only linear memory
   and numbered syscalls, so the same `.wasm` binary runs in the browser PWA and
   the Tauri desktop shell.
@@ -133,6 +135,7 @@ Settled on 2026-12-10, for Track E:
 | 2 | The display API, settled and written down | F1 | Every later F step depends on its boundary |
 | 3 | Layers, pixels, images, sprites, tiles, off-screen displays | F2–F7 | One display type at a time, each with paces |
 | 4 | The demo, in Lisp, and live testing | F8 | The acceptance test: `public/demo.js` rewritten at the prompt |
+| 5 | Unified keyboard, pointer and text input | G | Extend the working console event core without competing device queues |
 
 Tracks A to D (Lisp at the prompt, one root, the kernel's own memory, and
 persistence) are finished, and so is Track E but for one decision. Their
@@ -214,20 +217,28 @@ REPL on 2026-12-11, while E11 was in progress.
 
 The display system (`src/display/`, [docs/display.md](docs/display.md)) has
 eight layers of six modes: solid color, CP437 text, a page-sized RGBA pixel
-buffer, a tile map over a tile set, and sprites. A Lisp program reaches none of
-it yet: the console prints at its caret through `write_cells`, and that is all.
-Track F gives a program the rest, so a person can plot pixels, move sprites,
-load images, set tile maps, build tile sets and make off-screen displays from
-the prompt, and test the machine live. It starts when Track E closes (E10).
+buffer, a tile map over a tile set, and sprites. Lisp currently has stream
+console output, clearing and configurable tab stops, not the general display API.
+The console core is now specified in [docs/console.md](docs/console.md); its
+clear and tab-stop operations already exist, but positioning, colors and the
+rest of that API remain to implement. Track F gives a program the rest, so a
+person can plot pixels, move sprites, load images, set tile maps, build tile
+sets and make off-screen displays from the prompt, and test the machine live.
+It starts when Track E closes (E10).
 
 cog-lisp has a console and a TUI library in its specs (`specs/29-console.md`,
-`specs/32-tui.md`) but no pixel graphics, so there is no API to copy. Mini
-Micro's display, which the layer model already follows in spirit, is the guide
-for what a program can do; cog-lisp's conventions are the guide for how it is
+`specs/32-tui.md`); their layering guides the console core, adapted to wdos's
+native CP437 terminal without Pharo or ANSI. There is no pixel graphics API to
+copy. Mini Micro's display, which the layer model already follows in spirit, is
+the guide for what a program can do; cog-lisp's conventions are the guide for how it is
 spelled: a library loaded with `(require 'display)`, `!` on what mutates, `?`
 on predicates, errors in cog-lisp's words as conditions a program can guard.
 
 ### F1. The boundary, settled and written down
+
+The remaining graphics boundary's first layer milestone is drafted in
+[docs/graphics-boundary.md](docs/graphics-boundary.md). It is a proposal, not
+implemented API; the console procedure core is complete below.
 
 The machine runs in a worker and the display lives on the page's thread, so
 every display call crosses the same boundary the console does. That boundary is
@@ -239,10 +250,13 @@ the design, and it is settled in [docs/display.md](docs/display.md) and
       staged into a command buffer in the runtime's linear memory and posted
       without waiting, as console output is, and flushed when the buffer
       fills, when the program waits for a frame, and before any call that
-      answers. A query (a pixel's color, an image's size, the page's size,
+      answers. The console uses the terminal-handle control design in
+      [docs/console.md](docs/console.md), with one ordered writer and a batched
+      mutation path. A query (a pixel's color, an image's size, the page's size,
       whether two sprites overlap) flushes and blocks. Settle whether this is
-      one new numbered call carrying the buffer (ABI 18, `display`), or a
-      device, `/dev/display`, written as `/dev/net` and `/dev/db` are; the
+      one new numbered call carrying the buffer (a fresh ABI slot, not 18,
+      which is `image_files`), or a device, `/dev/display`, written as
+      `/dev/net` and `/dev/db` are; the
       lean is the numbered call, since the console's own path is numbered and
       a device's bytes would need a format of their own anyway.
 - [ ] **What a program holds.** A display, an image, a sprite and a tile set
@@ -256,59 +270,131 @@ the design, and it is settled in [docs/display.md](docs/display.md) and
       whether `save` refuses a session that holds one, writes the page's
       state (pixels, tile cells, sprite fields) into the image, or carries how
       each was made (an image's file path) and remakes it on `restore`.
-- [ ] **The console's own layer.** The console is the text display on layer 3,
-      over a solid color on layer 7. Settle what a program may do there: the
-      lean is that layer 3 stays the console's, a program takes the other
-      layers, and `(console-display)` answers the console's handle for reading
-      its size and colors but not for replacing it. Layer order puts a program's
-      layer 0 to 2 in front of the console.
-- [ ] **Colors as Lisp values.** The settled decision is `{ r, g, b, a }`
-      objects, never hex strings. In Lisp that is a color value made by
-      `(color r g b [a])`, read back with `color-red` and the rest, printed as
-      `#<color 255 0 0 255>`, with the CGA palette as named constants
-      (`color:black` to `color:white`). Settle the spelling with cog-lisp's
-      namespaces (`specs/27-namespaces.md`).
-- [ ] **Time and the frame.** A program that animates needs the frame, not a
-      busy loop: `(wait-frame)` blocks the worker until the page's next frame
-      and flushes what was drawn, and `(get-internal-real-time)` with
-      `internal-time-units-per-second` gives the clock, as Common Lisp does.
-      Ctrl+C still breaks into an animation loop (E7).
-- [ ] **The page's size.** Every display is page-sized and re-lays itself out on
-      a resize (docs/display.md, "Resizing"). A program reads the size
-      (`(display-size)`, in CSS pixels, and the text grid in cells) and can
-      notice a change.
-- [ ] **Input past a line.** Moving a sprite by hand needs keys as they are
-      pressed and released, which `read_line` does not give; mouse and gamepad
-      are out of scope. The page already hears both events (its `keydown` and
-      `keyup` listeners, and the line editor keeps the held host key), so the
-      events are there to hand over. Settle the calls (`(key-pressed? 'left)`, a
-      name for each key, and a queue of press, release and repeat events with
-      their modifiers), how a program waits for one without a busy loop, and
-      whether this is part of F or a track of its own. Chapter 3, "Writing to
-      the screen", says this is missing until it lands.
-- [ ] **The console's text where and how a program says.** Chapter 3 says the
-      console writes at the caret, in one colour. A program should be able to
-      put text at a column and row, and set the foreground and background for
-      what it writes next, as a text layer already can (`TextDisplay.setCell`,
-      `setColor`, `setBackgroundColor`, and "Color objects, not hex strings"
-      above). Settle whether these are the console's own calls, the text layer
-      of F2, or a write through `/dev/console` carrying an attribute, and how
-      they sit beside "The console's own layer" above.
-- [ ] **Both evaluators.** The reference evaluator gets the same builtins over
+- [x] **The console's public API and ownership are settled.**
+      [docs/console.md](docs/console.md) specifies colors, caret, clearing,
+      dimensions, cursor state, positioned text, raw cells, regions, scrolling,
+      input ownership and the terminal-handle control boundary. Layer 3 stays
+      the console's: the display API cannot replace or directly edit it.
+      `console-*` procedures operate on it; no generic `console-display` handle
+      is needed. Layers 0 to 2 are in front, and 4 to 7 behind.
+- [x] **Terminal-handle control replaces the sibling devices.** ABI 20 adds
+      `control` (27), with clear request 0 on the console/tty I/O handle and an
+      atomic payload/reply buffer. Both evaluators use a private cached terminal
+      descriptor for `(console-clear!)` / `(clear)`. The old `*-ctl` devices are
+      gone. Invalid handles, modes, payloads and requests have no effects;
+      pending replies and reference retries preserve output ordering.
+- [x] **Console dimensions, caret and presentation state.** Both evaluators
+      implement size/position queries, clamped movement, RGBA colors, inverse,
+      cursor visibility/blinking, effective tab width and `with-console-state`.
+      Handle controls validate whole packets before effects; scoped restoration
+      handles nesting, errors, interrupts, pending input and resize without
+      restoring screen contents or `*env*`.
+- [x] **Live terminal ports and public handle control.** Both evaluators open
+      `/dev/console` and `/dev/tty` as live input/output/duplex ports. Writes are
+      immediate UTF-8, reads use the existing line editor, and `console-control`
+      exposes the same validated operations and results on an explicit handle.
+      Closing a user port leaves the default console alive. Scoped ports close
+      on unwind, pending retries preserve logical port state, and compiled
+      interrupt/continue/abort and live-port image refusal are checked.
+- [x] **Batched console mutations and a delivery/error barrier.** Default-console
+      controls use bounded 3072-byte batches, with no per-cell worker round trip.
+      Both evaluators implement `console-flush`; queries, input waits, batch
+      exhaustion and datum completion deliver earlier work and report refusals.
+      The host validates every packet before any batch effect and retains the
+      first error until its barrier. Output/environment order, pending replay,
+      scoped state, debugger/trap recovery and last-result preservation are checked.
+      Explicit terminal-port controls keep their synchronous handle path.
+- [x] **Complete that console core in both evaluators.** The specified console
+      procedures, live ports, batching, scoped state/input and event records
+      are implemented and checked in both evaluators. Standard `display` and
+      ordinary ports retain their Lisp meanings. Frame/time APIs are implemented
+      below; graphics/layer integration and later input devices remain separate items.
+- [x] **The standard library's color record comes first.** Implemented
+      `lib/color.lisp` with an immutable `<color>` record, a validated
+      `(color r g b [a])` constructor (alpha defaults to 255), `color?`, the four
+      channel accessors and `color=?`. Use ordinary record printing (`#<color>`)
+      and identity equality; `color=?` compares RGBA values. One canonical
+      type and the CGA palette (`color:black` to `color:white`, plus
+      `color:transparent`) load at boot for both evaluators. The host still uses
+      frozen `{ r, g, b, a }` objects, never hex strings; the console/graphics
+      transport will carry the four bytes. The libraries share this representation.
+- [x] **Time and the frame.** Both evaluators implement `(wait-frame)`,
+      `(get-internal-real-time)` and `internal-time-units-per-second` (1000).
+      ABI 21 adds a future-frame wait (28) and unsigned 64-bit elapsed
+      milliseconds (29). Drawing/errors flush before waiting; unrelated I/O
+      cannot release it. The worker reads a shared page clock without round
+      trips. Monotonic/full-width values, pending replay, unspecified results,
+      cancellation and compiled continue/abort are checked. The reference
+      retains its bounded datum-replay model; continuous animation uses the worker.
+- [x] **The page's size.** Both evaluators implement `(display-size)` in whole
+      CSS pixels, separately from `(console-size)` in cells. ABI 22 adds query
+      30 over the actual committed page, including partial cells and zero sizes,
+      independent of DPR/font metrics and excluding the reserved toolbar inset.
+      The page stays live; raw resize events also notify CSS-only changes while
+      reporting cell dimensions. Invalid buffers, absent geometry, output
+      redirection and snapshots across pending frames are checked.
+- [x] **Input past a line.** Both evaluators implement scoped raw/line mode,
+      `console-read-event`, held-key queries and immutable event records:
+      press, release, repeat, Unicode characters, modifiers and resize.
+      One keyboard owner routes raw input or line editing, clears held keys
+      on blur and bounds queued events. The worker reads a shared held-key
+      mirror without round trips. Compiled debugger continue/abort and native
+      traps restore input ownership; reference interruption unwinds a pending
+      scope. Pending file retries and canonical event image identity are checked.
+      Mouse/gamepad/paste remain later work.
+- [x] **The console's text where and how a program says.** Both evaluators
+      implement caret/color setters, `console-write-at!`, `console-cell`,
+      `set-console-cell!`, clear-region and signed scroll through the console
+      boundary, not generic F2 layer methods. Positioned drawing preserves
+      caret/style and clips rather than wrapping or scrolling. Text expands
+      absolute tabs and honors inverse; raw glyphs/colors are literal.
+      Long strings use bounded visible-run packets, and pending input cannot
+      replay drawing or scrolling. Scoped state restores after errors and resize.
+- [ ] **Both evaluators.** Console parity is implemented and checked. Finish
+      graphics/layer parity as those handles are introduced. The reference evaluator gets the same builtins over
       the same calls, so it stays the oracle compiled code is compared with,
       and the paces drive both with the display system's recording stubs
       (`tools/paces-fixtures.mjs`), headless, as the layer paces do.
 
 ### F2. Layers
 
-- [ ] `(display n)` answers the handle in slot `n`, `(display-mode n)` its
-      mode, and `(set-display-mode! n 'pixel)` swaps in that slot's display of
-      the mode, as `manager.setMode` does; the old handle is detached, as
-      docs/display.md says, and using it is an error that says so.
-- [ ] A display's `alpha`, read and set, with the layer's range errors.
-- [ ] A solid-color layer's color.
-- [ ] A text layer other than the console's: `print`, cells and their colors,
-      and `inverse`, at a program's own layer.
+- [x] `(display-layer n)` answers the handle in a program's slot `n`,
+       `(display-mode n)` its
+       mode, and `(set-display-mode! n mode)` swaps in that slot's display of
+       the mode. `off`, `solid-color` and `text` are implemented in both
+       evaluators; pixel/tile/sprite selection waits for their later APIs.
+       The old handle is detached, as
+      docs/display.md says, and using it is an error that says so. Console layer
+      3 cannot be replaced or directly edited; selecting its handle is an error,
+      while `(display-mode 3)` can still answer `text`. Use the console core.
+- [x] A display's `alpha`, read and set, with the layer's range errors.
+- [x] A solid-color layer's color. Layer 7 is the default console backdrop;
+       scripts configure it with ephemeral handles without blocking image save.
+       Successful restore preserves the current solid backdrop color/alpha,
+       while non-solid layer 7 resets to black. Focus suppression is presentation
+       only, and opaque console cells retain their own backgrounds.
+- [x] A text layer other than the console's: handle-first positioned text,
+       raw cells, dimensions, colors/inverse, clipped clearing and signed
+       scrolling in both evaluators. Public `display-*` operations validate
+       whole sources, preserve the console and use bounded atomic batches.
+       No generic stream/cursor API is introduced; standard `display` keeps
+       its printing behavior. Detached handles are stale and refuse image saves.
+
+### Prompt and home initialization
+
+- [x] Styled directory prompts, bounded data-only `prompt-segment` templates,
+      `set-prompt!`, `reset-prompt!` and copied `prompt-settings` in both evaluators.
+      Dynamic home-source/current-directory segments preserve style, history,
+      results and debugger markers; built-in accents account for the backdrop.
+- [x] Optional `/home/init.lisp` runs after system setup on boot/reboot and at
+      safe boundaries after successful home mounts. Pending changes coalesce;
+      partial input, active programs and raw input are not interrupted.
+      Boot/reboot enters available `/home` before user initialization, including
+      homes without a script; warm mounts do not force a directory change.
+      Transient source metadata uses real native paths or honest browser labels,
+      delivered before initialization without serializing stale mount details.
+- [ ] Token-aware editing and symbol completion.
+- [ ] Further errors/break-loop presentation improvements.
 
 ### F3. Pixels
 
@@ -373,6 +459,92 @@ the design, and it is settled in [docs/display.md](docs/display.md) and
       break in with Ctrl+C.
 - [ ] Documented: docs/display.md gains "From Lisp", docs/os.md the new call,
       and the library's procedures carry documentation strings.
+
+---
+
+## Track G — Unified input events
+
+A separate phase from display drawing. Use an SDL-style **single ordered event
+stream with device-specific accessors**, not a full SDL clone or a second
+keyboard owner. The existing raw console API already implements key
+down/up/repeat, characters, modifier snapshots, held-key queries and resize
+events in both evaluators; those are the foundation, not unfinished features.
+Names below are proposals until G1 settles their contracts.
+
+**G1 design accepted:** [docs/input.md](docs/input.md) settles the event,
+ownership, compatibility, recovery and transport boundary. Its `input-*`
+procedures are not implemented yet; G2–G5 remain open.
+
+### G1. Settle the event boundary
+
+- [x] Specify `input-read-event [timeout-ms]` and `input-event-kind`, with
+      immutable events distinguished by kind: `key`, `pointer`, `wheel`,
+      `resize`, and later `text`. Define kind-specific accessors and their
+      behavior on the wrong event kind; do not encode mouse buttons as keys.
+- [x] Keep one input owner and queue across devices, preserving delivery order.
+      Define scoped ownership alongside the line editor, timeout/poll behavior,
+      cancellation, focus loss, debugger acquisition and return to line mode.
+- [x] Preserve existing `console-*` input procedures as compatible views over
+      the same event stream and canonical records, not independent consumers.
+      Settle filtering so legacy keyboard applications can handle new kinds
+      without silently stealing another consumer's events.
+- [x] Specify bounded queues and observable overflow/recovery. Decide whether
+      pointer motion may coalesce without changing button/key ordering.
+      Keep held state current even when events are dropped.
+- [x] Specify the transport/versioning and image boundary: event values may
+      survive images, but live queues, ownership and held state must not.
+
+### G2. Keyboard conveniences and combinations
+
+- [ ] Implement G1's general event wrappers, scoped subscription/capability
+      negotiation, reads and recovery notices alongside the unchanged legacy
+      console interface. Add transport/replay and image-identity checks before
+      extending the stream to new devices.
+- [ ] Add general `input-key-down?` over existing mirrored held state; keep
+      queries separate from event consumption and free of per-key round trips.
+- [ ] Settle and implement `input-event-matches? event key modifiers action`:
+      exact modifier-set matching independent of list order, non-key events
+      return `#f`, and `down`, `up`, `repeat` remain explicit.
+- [ ] Document stable key identity versus resulting character, including
+      Shift+A, arrows, function keys, punctuation and keyboard layouts.
+      Decide whether left/right modifiers and physical-key identity need
+      separate optional fields rather than changing existing logical key names.
+- [ ] Preserve Ctrl+C and the configured host key as system controls.
+      Document browser/OS-reserved shortcuts that cannot reliably reach the VM.
+
+### G3. Pointer and wheel input
+
+- [ ] Add pointer move/down/up events with position, button identity, button
+      state and modifier snapshots through the existing input owner.
+- [ ] Use drawable-page CSS pixels, excluding toolbar chrome, independent of
+      DPR/backing pixels. Provide explicit conversion to console cells; settle
+      bounds, partial cells, zero surfaces and events outside the page.
+- [ ] Add horizontal/vertical wheel deltas with explicit units and position.
+      Define browser-default suppression only while the application owns input.
+- [ ] Specify capture, release outside the page, blur and cancellation so held
+      buttons cannot remain stuck. Decide whether touch/pen pointer identities
+      fit this milestone or remain later work.
+
+### G4. Text input and later devices
+
+- [ ] Separate committed text from key transitions for composition, keyboard
+      layouts and pasted text. Specify how raw consumers opt in without double
+      delivery or breaking the line editor's existing text handling.
+- [ ] Reserve an extensible event-kind boundary for gamepads and other devices;
+      their fields and implementation remain a later milestone, not fake keys.
+
+### G5. Parity, examples and documentation
+
+- [ ] Test both evaluators and worker transport: cross-device ordering,
+      modifiers, repeats, shortcut matching, held state, overflow, focus loss,
+      nested line/raw scopes, interruption/debugger recovery and image identity.
+- [ ] Add pointer-coordinate, wheel-unit and composition/paste checks, including
+      resize, browser zoom, DPR and zero-sized pages. Include real-browser checks
+      where synthetic events cannot validate native delivery.
+- [ ] Document every public input procedure and ownership rule in the user
+      manual, with a key-event inspector, Ctrl+S shortcut, held-arrow movement,
+      pointer drawing and a mixed-device loop. Distinguish implemented APIs from
+      proposed ones; update authoritative documentation and the generated glossary.
 
 ---
 

@@ -10,6 +10,9 @@
  * store while every other path is unchanged. The root is seeded before it is
  * handed over — `/etc/init.lisp` and the programs in `/bin` — so a machine starts
  * on a system, not on an empty disk.
+ * This is the trusted startup view. Host gives the VM a separate userView():
+ * only /home, /tmp and mounted /mnt/host contents can be edited; devices retain
+ * I/O but their entries and mount roots cannot be removed.
  *
  * More mounts exist only where the shell can answer them: the desktop's own disk
  * at `/mnt/host`, its network at `/dev/net`, and the platform's storage at

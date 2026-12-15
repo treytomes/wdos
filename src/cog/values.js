@@ -313,6 +313,19 @@ export class InputPort {
   }
 }
 
+/** A live bidirectional terminal port; its output is never a deferred file. */
+export class TerminalPort extends InputPort {
+  /** @param {(text: string) => void} sink live terminal output */
+  constructor(sink) {
+    super('');
+    this.sink = sink;
+    /** @type {string[]} */
+    this.chunks = [];
+  }
+  /** @param {string} text output */
+  write(text) { this.sink(text); }
+}
+
 /** A port collecting what is written to it, or passing it to a sink. */
 export class OutputPort {
   /** @param {((text: string) => void) | null} sink where text goes, or `null` to keep it */

@@ -149,7 +149,7 @@ async function within(promise, ms = WAIT_MS) {
  * @param {LockManager | null} [options.locks] `navigator.locks`
  * @param {FileHandleClass | null} [options.handles] `FileSystemFileHandle`
  * @param {string | null} [options.where] the origin's host
- * @returns {Promise<{ provider: OpfsProvider | null, line: string }>} the provider `/home` mounts, and the line about it
+ * @returns {Promise<{ provider: OpfsProvider | null, line: string, source: string }>} the provider, boot line and honest prompt label
  */
 export async function openHome({
   storage = globalThis.navigator?.storage ?? null,
@@ -158,7 +158,7 @@ export async function openHome({
   where = globalThis.location?.host ?? null,
 } = {}) {
   if (storage === null || typeof storage.getDirectory !== 'function') {
-    return { provider: null, line: storeLine({ problem: 'this browser gives the origin no store' }) };
+    return { provider: null, source: 'memory', line: storeLine({ problem: 'this browser gives the origin no store' }) };
   }
 
   // A class that is not there at all cannot be asked, so only a class that is
@@ -167,6 +167,7 @@ export async function openHome({
   if (handles !== null && typeof handles.prototype?.createWritable !== 'function') {
     return {
       provider: null,
+      source: 'memory',
       line: storeLine({ problem: 'this browser cannot write its store' }),
     };
   }
@@ -176,10 +177,10 @@ export async function openHome({
   try {
     root = await within(storage.getDirectory());
   } catch {
-    return { provider: null, line: storeLine({ problem: 'this browser refused the origin its store' }) };
+    return { provider: null, source: 'memory', line: storeLine({ problem: 'this browser refused the origin its store' }) };
   }
   if (root === LATE) {
-    return { provider: null, line: storeLine({ problem: 'this browser did not answer about its store' }) };
+    return { provider: null, source: 'memory', line: storeLine({ problem: 'this browser did not answer about its store' }) };
   }
 
   const provider = new OpfsProvider({
@@ -213,7 +214,7 @@ export async function openHome({
     }
   }
 
-  return { provider, line: storeLine({ where, ...room, persisted }) };
+  return { provider, source: where ? `OPFS (${where})` : 'OPFS', line: storeLine({ where, ...room, persisted }) };
 }
 
 /**

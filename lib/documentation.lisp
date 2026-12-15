@@ -33,11 +33,171 @@
 ;;;   reader-next reader-position reader-range-of reader-source-for
 ;;;   special-form-names
 
-(categories "Special forms" "Derived forms" "Equality and types" "Numbers" "Lists" "Characters" "Strings" "Vectors" "Hash tables" "Control" "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files" "The system" "The compiler and reader")
+(categories "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Lists" "Characters" "Strings" "Vectors" "Hash tables" "Control" "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files" "The system" "The compiler and reader")
+
+(prompt-segment "The system" procedure "(prompt-segment content foreground [background])"
+  "Makes an immutable prompt segment from a copied literal string or the symbol home-source, current-directory or home-relative-directory, and canonical color records. An omitted background inherits the selected console background. Rendering replaces non-printable/non-ASCII characters with ?. No callbacks or terminal command text.")
+(set-prompt! "The system" procedure "(set-prompt! segments [marker])"
+  "Installs a copied data-only prompt template in *env* under the symbol prompt. Accepts a proper list of at most 16 segments and at most 512 literal characters. The copied marker defaults to \"$ \" and must contain 1-8 printable ASCII characters. Dynamic home/cwd fields update at each prompt; break prompts prefix the marker with their numeric level. Returns no value.")
+(reset-prompt! "The system" procedure "(reset-prompt!)"
+  "Resets prompt configuration to the built-in colored-directory > prompt, without changing files, history, current directory, console style or the last interactive result. Returns no value.")
+(prompt-settings "The system" procedure "(prompt-settings)"
+  "Returns a fresh (segments marker) inspection list with copied segment strings and marker, or #f for the built-in default or invalid configuration. Mutating this inspection structure cannot change the installed template. Prompt settings survive images; the current mounted-home source cache is transient.")
+
+;; The standard color record and the DOS/CGA palette, loaded at boot.
+(color "Colors" procedure "(color red green blue [alpha])"
+  "An immutable RGBA record. Channels are exact integers from 0 to 255; alpha defaults to 255.")
+(color? "Colors" procedure "(color? value)"
+  "#t if value is a color record.")
+(color-red "Colors" procedure "(color-red color)"
+  "The color's red channel, an exact integer from 0 to 255.")
+(color-green "Colors" procedure "(color-green color)"
+  "The color's green channel, an exact integer from 0 to 255.")
+(color-blue "Colors" procedure "(color-blue color)"
+  "The color's blue channel, an exact integer from 0 to 255.")
+(color-alpha "Colors" procedure "(color-alpha color)"
+  "The color's alpha channel, from 0 (transparent) to 255 (opaque).")
+(color=? "Colors" procedure "(color=? first second)"
+  "#t if two color records have the same four channels. Ordinary record equality still compares identity.")
+(color:black "Colors" value "color:black" "Opaque CGA black: RGBA (0 0 0 255).")
+(color:blue "Colors" value "color:blue" "Opaque CGA blue: RGBA (0 0 170 255).")
+(color:green "Colors" value "color:green" "Opaque CGA green: RGBA (0 170 0 255).")
+(color:cyan "Colors" value "color:cyan" "Opaque CGA cyan: RGBA (0 170 170 255).")
+(color:red "Colors" value "color:red" "Opaque CGA red: RGBA (170 0 0 255).")
+(color:magenta "Colors" value "color:magenta" "Opaque CGA magenta: RGBA (170 0 170 255).")
+(color:brown "Colors" value "color:brown" "Opaque CGA brown: RGBA (170 85 0 255).")
+(color:light-gray "Colors" value "color:light-gray" "Opaque CGA light gray: RGBA (170 170 170 255).")
+(color:dark-gray "Colors" value "color:dark-gray" "Opaque CGA dark gray: RGBA (85 85 85 255).")
+(color:light-blue "Colors" value "color:light-blue" "Opaque CGA light blue: RGBA (85 85 255 255).")
+(color:light-green "Colors" value "color:light-green" "Opaque CGA light green: RGBA (85 255 85 255).")
+(color:light-cyan "Colors" value "color:light-cyan" "Opaque CGA light cyan: RGBA (85 255 255 255).")
+(color:light-red "Colors" value "color:light-red" "Opaque CGA light red: RGBA (255 85 85 255).")
+(color:light-magenta "Colors" value "color:light-magenta" "Opaque CGA light magenta: RGBA (255 85 255 255).")
+(color:yellow "Colors" value "color:yellow" "Opaque CGA yellow: RGBA (255 255 85 255).")
+(color:white "Colors" value "color:white" "Opaque CGA white: RGBA (255 255 255 255).")
+(color:transparent "Colors" value "color:transparent" "Transparent black: RGBA (0 0 0 0).")
 
 (*env* "The system" value
   "*env*"
   "The VM environment hash table, keyed by symbols. tab-width controls console tab stops; defaults and user settings are loaded at reboot. Interactive changes last for the session.")
+
+(clear "The system" procedure
+  "(clear)"
+  "An alias for console-clear!: clears the console without changing the session.")
+
+(console-clear! "The system" procedure
+  "(console-clear!)"
+  "Clears the console and moves its caret to the top-left, through control on its terminal handle. Earlier output is flushed first. Definitions, files, history and the VM environment are unchanged. Returns no value.")
+
+(console-size "The system" procedure "(console-size)"
+  "The visible console grid as (columns rows), in cells.")
+(display-size "The system" procedure "(display-size)"
+  "The committed drawable page surface as (width height), rounded to whole CSS pixels. Includes partial-cell space; excludes the reserved toolbar inset and ignores device-pixel ratio. Zero dimensions are valid for a hidden/minimized surface. Delivers earlier console drawing/errors but does not otherwise move the caret or change style. A host without actual page geometry raises a condition, never guesses from text cells.")
+(display-layer "The system" procedure "(display-layer n)"
+  "A borrowed opaque handle for layer n (0 to 7, except protected console layer 3). A mode change invalidates old handles, even when a reserved display is reactivated. Graphics handles cannot be saved in session images. Available through require display; standard display remains printing.")
+(display-mode "The system" procedure "(display-mode n)"
+  "The selected layer mode as a symbol. Console layer 3 may report text, but has no graphics handle.")
+(set-display-mode! "The system" procedure "(set-display-mode! n mode)"
+  "Select off, solid-color or text for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Returns no value.")
+(display? "The system" procedure "(display? value)"
+  "Whether value is a canonical display handle, including stale handles. Does not query the host.")
+(display-alpha "The system" procedure "(display-alpha handle)"
+  "The selected whole-layer alpha, from 0 to 1. Refuses stale handles and delivers prior drawing/errors.")
+(set-display-alpha! "The system" procedure "(set-display-alpha! handle alpha)"
+  "Select a real alpha from 0 to 1 without changing layer content. Batched; console-flush, queries and waits deliver it and report errors. Returns no value.")
+(display-color "The system" procedure "(display-color handle)"
+  "The solid-color layer's immutable standard RGBA record. Layer 7 is the default independent console backdrop. Other display modes and stale handles raise conditions.")
+(set-display-color! "The system" procedure "(set-display-color! handle color)"
+  "Select a standard RGBA color for a solid-color layer. For the console backdrop, first select solid-color mode on layer 7 and use an ephemeral (display-layer 7) handle. Does not clear/recolor console cells or change console style/history. Current solid backdrop color/alpha survive successful restore, not reboot. Batched, without changing whole-layer alpha; other modes and stale handles are refused. Returns no value.")
+(display-dimensions "The system" procedure "(display-dimensions handle)"
+  "The program text layer's visible (columns rows), in cells, updated on resize. Not the CSS page size: use display-size for that. Text queries deliver pending graphics mutations/errors. Off, solid-color, protected and stale handles raise conditions.")
+(display-colors "The system" procedure "(display-colors handle)"
+  "The program text layer's selected foreground and background as immutable standard color records, preserving transparent RGB. Delivers pending drawing/errors.")
+(set-display-colors! "The system" procedure "(set-display-colors! handle foreground background)"
+  "Select two standard colors for future program text-layer drawing and clearing, without recoloring existing cells. Batched; returns no value.")
+(display-inverse? "The system" procedure "(display-inverse? handle)"
+  "Whether positioned text and clearing on a program text layer swap foreground/background. Literal cell writes ignore inverse. Delivers pending drawing/errors.")
+(set-display-inverse! "The system" procedure "(set-display-inverse! handle boolean)"
+  "Select inverse drawing for a program text layer. Requires a boolean. Transparent inverse backgrounds become black foreground ink. Batched; returns no value.")
+(display-write-at! "The system" procedure "(display-write-at! handle column row text [foreground [background]])"
+  "Draw a single-row string on a program text layer without wrapping, scrolling or moving any caret. Signed 32-bit exact coordinates clip to visible cells. Tabs expand at absolute stops using the VM's tab-width setting; characters above CP437's 255 become ?. Optional standard colors override selected colors, then inverse applies. The whole source and colors are validated before drawing; CR/LF anywhere are refused. Bounded visible runs are batched; returns no value.")
+(display-cell "The system" procedure "(display-cell handle column row)"
+  "The visible program text cell as (glyph foreground background), with a literal CP437 byte and immutable standard colors; #f outside the grid. Signed 32-bit exact coordinates. Delivers pending drawing/errors.")
+(set-display-cell! "The system" procedure "(set-display-cell! handle column row glyph [foreground [background]])"
+  "Write a literal exact CP437 byte from 0 to 255 on a program text layer. Tabs/control bytes are not interpreted and inverse is ignored. Optional standard colors override selected colors; offscreen cells are ignored. Signed 32-bit exact coordinates. Batched; returns no value.")
+(display-clear! "The system" procedure "(display-clear! handle)"
+  "Clear the visible program text layer with spaces and selected colors/inverse, resetting only that layer's caret. Does not change the console, history, input or backdrop. Batched; returns no value.")
+(display-clear-region! "The system" procedure "(display-clear-region! handle column row width height)"
+  "Fill a clipped program text-layer rectangle with spaces and selected colors/inverse, without moving a caret. Origins are signed 32-bit exact integers; dimensions are non-negative signed 32-bit exact integers. Empty/offscreen regions have no effects. Batched; returns no value.")
+(display-scroll! "The system" procedure "(display-scroll! handle lines)"
+  "Scroll the visible program text layer by signed 32-bit exact lines: positive up, negative down. Exposed rows are spaces in selected colors/inverse; shifts at least the height clear the grid. Hidden backing cells and the console are untouched. Batched; returns no value.")
+(console-position "The system" procedure "(console-position)"
+  "The console caret as (column row), zero-based. A column equal to the width means the next character wraps.")
+(set-console-position! "The system" procedure "(set-console-position! column row)"
+  "Moves the console caret. Coordinates are signed 32-bit exact integers, clamped to the visible grid. Returns no value.")
+(console-colors "The system" procedure "(console-colors)"
+  "The selected foreground and background as two standard color records. A transparent background has alpha zero.")
+(set-console-colors! "The system" procedure "(set-console-colors! foreground background)"
+  "Selects two standard color records for future console output, without recoloring existing text. Returns no value.")
+(console-inverse? "The system" procedure "(console-inverse?)"
+  "Whether future console text swaps the selected foreground and background.")
+(set-console-inverse! "The system" procedure "(set-console-inverse! boolean)"
+  "Enables or disables inverse console output. Requires a boolean and returns no value.")
+(console-cursor-visible? "The system" procedure "(console-cursor-visible?)"
+  "The console's selected cursor visibility.")
+(set-console-cursor-visible! "The system" procedure "(set-console-cursor-visible! boolean)"
+  "Shows or hides the console cursor. Requires a boolean and returns no value.")
+(console-cursor-blink? "The system" procedure "(console-cursor-blink?)"
+  "Whether the console cursor is selected to blink.")
+(set-console-cursor-blink! "The system" procedure "(set-console-cursor-blink! boolean)"
+  "Enables or disables cursor blinking. Requires a boolean and returns no value.")
+(console-tab-width "The system" procedure "(console-tab-width)"
+  "The console's effective tab interval from the VM environment, including its fallback for an invalid or absent setting.")
+(with-console-state "The system" procedure "(with-console-state thunk)"
+  "Runs thunk and returns its value, restoring caret, colors, inverse and cursor settings when the scope is left. Restores against the current grid after resize. Does not restore text, history, input, files or the VM environment.")
+(console-write-at! "The system" procedure "(console-write-at! column row text [foreground [background]])"
+  "Draws a single-row string at signed 32-bit cell coordinates, clipping without wrapping or scrolling. Expands tabs against absolute console stops; rejects newline and carriage return. Optional color records default to selected colors; honors inverse. Does not move the caret or change selected style. Returns no value.")
+(console-cell "The system" procedure "(console-cell column row)"
+  "The visible cell as (glyph foreground background), where glyph is a CP437 integer 0 to 255 and colors are standard color records. Returns #f outside the grid. Does not change presentation state.")
+(set-console-cell! "The system" procedure "(set-console-cell! column row glyph [foreground [background]])"
+  "Places a raw CP437 integer 0 to 255 at signed 32-bit cell coordinates. Clips outside the grid. Optional colors default to selected colors but are stored literally, without inverse; byte 9 is a glyph, not a tab. Does not move the caret or change style. Returns no value.")
+(console-clear-region! "The system" procedure "(console-clear-region! column row width height)"
+  "Fills a clipped rectangle with spaces using effective colors after inverse. Coordinates are signed 32-bit exact integers; dimensions are non-negative 32-bit exact integers. Empty rectangles do nothing. Leaves caret and style unchanged. Returns no value.")
+(console-scroll! "The system" procedure "(console-scroll! lines)"
+  "Scrolls by a signed 32-bit exact integer: positive moves text up, negative down. Fills exposed cells with spaces using effective colors after inverse. Moves and clamps the caret row with the text, preserving its column. An amount at least the height blanks the grid. Returns no value.")
+
+(console-control "The system" procedure "(console-control terminal-port operation . arguments)"
+  "Controls an open /dev/console or /dev/tty port. Operations: get-size, get-position, set-position, get-colors, set-colors, get-inverse, set-inverse, get-cursor-visible, set-cursor-visible, get-cursor-blink, set-cursor-blink, clear, clear-region, scroll, write-at, get-cell and set-cell. Arguments and results match the default console procedures. Mutations require a writable terminal port; queries accept either mode. Rejects closed, ordinary file and string ports before effects.")
+(console-flush "The system" procedure "(console-flush)"
+  "Delivers default-console output and queued mutations, reporting the first refused batch as a condition once. Returns no value. Console queries except mirrored held-key reads, input waits, batch-buffer exhaustion and datum completion are implicit barriers. Use before a long computation when drawing must already be visible. Explicit terminal-port controls remain synchronous.")
+(wait-frame "The system" procedure "(wait-frame)"
+  "Delivers pending drawing and waits for one page frame after the request. Returns no value and does not replace the last printed result. Repeated polls and unrelated I/O do not grant a frame. Ctrl+C interrupts the wait; compiled continue waits for a fresh frame. A host without a frame loop refuses the call rather than busy-looping.")
+(get-internal-real-time "The system" procedure "(get-internal-real-time)"
+  "Monotonic whole elapsed milliseconds for this VM, as an exact integer without signed-fixnum or 32-bit wraparound. The worker reads a shared page-sampled clock without a round trip. Resolution follows page sampling; this is elapsed time, not CPU time. Does not deliver queued drawing. A fresh VM starts a fresh clock.")
+(internal-time-units-per-second "The system" value "internal-time-units-per-second"
+  "1000: get-internal-real-time is measured in milliseconds. Divide an elapsed difference by this value to obtain seconds.")
+(console-input-mode "The system" procedure "(console-input-mode)"
+  "The default terminal's current input mode, line or raw.")
+(with-console-input-mode "The system" procedure "(with-console-input-mode mode thunk)"
+  "Selects line or raw for thunk and returns its value, restoring the enclosing mode on return or unwinding. Mode must be a symbol. Raw input and the line editor have one owner; explicitly nest line mode to read a terminal line. Actual mode changes discard old queued events but preserve held keys.")
+(console-read-event "The system" procedure "(console-read-event [timeout-ms])"
+  "In raw mode, returns the next immutable console event or #f on timeout. No argument waits; 0 polls; a positive signed 32-bit exact integer bounds the wait in milliseconds. Consumes one event, never line input. Earlier drawing is delivered before waiting.")
+(console-key-down? "The system" procedure "(console-key-down? key)"
+  "Whether a known key symbol is currently held, without consuming an event or forcing a console delivery barrier. The compiled worker reads a shared mirror without a page round trip. Names include left/right/up/down, enter, escape, tab, space, f1 through f12, modifiers and lowercase printable keys.")
+(console-event? "The system" procedure "(console-event? value)"
+  "Whether value is an immutable standard console event record.")
+(console-event-kind "The system" procedure "(console-event-kind event)"
+  "The event kind: key or resize.")
+(console-event-key "The system" procedure "(console-event-key event)"
+  "A key event's stable key symbol, or #f for a resize. Physical keys use lowercase names independently of the character typed.")
+(console-event-action "The system" procedure "(console-event-action event)"
+  "A key event's action: down, up or repeat; #f for resize.")
+(console-event-char "The system" procedure "(console-event-char event)"
+  "The key's Unicode character, or #f for a non-printing key or resize. This is not CP437 output folding.")
+(console-event-modifiers "The system" procedure "(console-event-modifiers event)"
+  "A fresh list of shift, ctrl, alt and meta symbols active for the key event, in that order. Empty for resize; changing the returned list does not change the event.")
+(console-event-size "The system" procedure "(console-event-size event)"
+  "A resize event's new (columns rows) as a fresh list, or #f for a key event.")
 
 ;; Special forms
 (begin "Special forms" special-form
@@ -947,13 +1107,13 @@
 ;; Files
 (call-with-input-file "Files" procedure
   "(call-with-input-file path proc)"
-  "Calls proc with an input port on the file, closed afterwards.")
+   "Calls proc with an input port on the file, closed afterwards. Console/tty ports read from the existing line editor and close on unwinding.")
 (call-with-input-output-file "Files" procedure
   "(call-with-input-output-file path proc)"
   "Calls proc with a port that reads and writes the file, as open-input-output-file gives, closed afterwards.")
 (call-with-output-file "Files" procedure
   "(call-with-output-file path proc)"
-  "Calls proc with an output port on the file, closed afterwards.")
+   "Calls proc with an output port on the file, closed afterwards. Console/tty output is live, and its port closes on unwinding without closing the default console.")
 (close-input-port "Files" procedure
   "(close-input-port port)"
   "Closes the input port.")
@@ -986,13 +1146,13 @@
   "True if there is a file at path.")
 (open-input-file "Files" procedure
   "(open-input-file path)"
-  "An input port reading the file at path.")
+   "An input port reading the file at path. /dev/console and /dev/tty are live terminal ports using the existing line editor.")
 (open-input-output-file "Files" procedure
   "(open-input-output-file path)"
-  "A port that reads and writes the file at path, which must exist, for a device such as /dev/net/clone. Each write to it, such as one write-string, reaches the file before the call returns.")
+   "A port that reads and writes the file at path, which must exist, for a device such as /dev/net/clone. Each write reaches the file before the call returns. Console/tty ports also support console-control and line-edited input.")
 (open-output-file "Files" procedure
   "(open-output-file path)"
-  "An output port writing the file at path, which is replaced.")
+   "An output port writing the file at path, which is replaced. /dev/console and /dev/tty instead open live terminal handles: writes are immediate, with no creation or truncation.")
 (require "Files" procedure
   "(require 'name [option value] ...), (require \"file.lisp\" [option value] ...)"
   "Loads a library once and brings its exported names into this file (or this REPL session): name.lisp from the first folder of (hash-table-ref *env* 'library-path) that has it, or a file named by a string, beside this file. Answers the file's full path. With no options every export comes in unqualified; 'prefix p brings them in as p followed by the name ((require 'console 'prefix 'con:) gives con:rule), 'only, 'except and 'rename '((old new) ...) choose. A library's full names (console:rule) work whether or not they are imported. (require 'cl) loads the Common Lisp names, (require 'test) the test library.")

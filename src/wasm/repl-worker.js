@@ -22,6 +22,12 @@
  *   bytes for the page to stage (a path, or a piece of a file being written).
  *   The page writes the answer at `control[1]` and any bytes it delivers at the
  *   start of `data`, then sets `control[0]` and wakes the worker.
+ *   Terminal `control` uses one atomic input/reply buffer, not split file writes.
+ * - `{ type: 'console-batch', fd, bytes }`: bounded default-console mutations,
+ *   posted without waiting per cell. Non-empty output and other messages submit
+ *   preceding mutations; control 21 acknowledges delivery and the first refusal.
+ * - `wait_frame` is a blocking call answered only on a later page tick. Time
+ *   reads use the page's shared monotonic millisecond sample, without a call.
  * - `{ type: 'exit', status }`: the REPL called `exit`, or the session did not
  *   start; the machine halts.
  * - `{ type: 'reboot' }`: the REPL called `reboot`; the page halts this machine
@@ -48,6 +54,9 @@
 import { createIdentity } from './identity.js';
 import { mathCall } from './math.js';
 import { READ_LINE, SYSCALL } from '../os/abi.js';
+import { CONSOLE_CONTROL } from '../fs/control.js';
+import { CONSOLE_BATCH_BYTES, decodeConsoleDeferred, encodeConsoleBatch } from '../fs/console-batch.js';
+import { consoleKeyName } from '../input/console.js';
 
 /** Where the runtime takes a typed line, in its own memory. */
 const RUNTIME_LINE_AT = 8192;
@@ -66,10 +75,13 @@ const INVALID = -7;
  * @property {Uint8Array<ArrayBuffer>} runtime the runtime's module
  * @property {Uint8Array<ArrayBuffer>} compiler lib/compiler/, as a line of the runtime's own code
  * @property {string | null} init the file to load at boot, or null
+ * @property {string} [homeSource] cached mounted source (UTF-8, not a typed line)
  * @property {Int32Array<SharedArrayBuffer>} control 0: set when an answer is ready; 1: the answer;
  *   2: set by the page when Ctrl+C is pressed
  * @property {Uint8Array<SharedArrayBuffer>} data bytes the page delivers with an answer
  * @property {number} room the most file bytes one call carries either way
+ * @property {Int32Array<SharedArrayBuffer>} [keys] held-key bitset mirrored by the page
+ * @property {BigInt64Array<SharedArrayBuffer>} [clock] monotonic elapsed milliseconds sampled by the page
  * @property {boolean} [interactive] whether a person types the lines, so an
  *   error opens the break loop; true unless said
  */
@@ -84,15 +96,61 @@ const INVALID = -7;
 function run(start) {
   const { control, data } = start;
   const { room } = start;
+  const clockStartedAt = performance.now();
+  const terminalFds = new Set();
   // Whether the compiler has joined the session, so an interrupt has a top
   // level to enter.
   let booted = false;
+  let bootHomeSourcePending = true;
   /** @type {WebAssembly.Memory | null} */
   let memory = null;
   /** @type {WebAssembly.Exports | null} */
   let exports = null;
   const bytes = (/** @type {number} */ address, /** @type {number} */ length) =>
     new Uint8Array(/** @type {WebAssembly.Memory} */ (memory).buffer, address, length);
+  /** Protected VM export supplied by the prompt agent. Older runtimes omit it.
+   * @param {Uint8Array} source UTF-8 bytes
+   */
+  const deliverHomeSource = (source) => {
+    const setter = exports?.prompt_home_source;
+    if (typeof setter !== 'function') return;
+    bytes(RUNTIME_LINE_AT, source.length).set(source);
+    setter(RUNTIME_LINE_AT, source.length);
+  };
+  /** @type {import('../fs/console-batch.js').ConsoleCommand[]} */
+  let consoleCommands = [];
+  let consoleBytes = 0;
+  let consoleFd = -1;
+  let consoleDirty = false;
+  /** @type {Uint8Array[]} */ let graphicsCommands = [];
+  /** @type {Uint8Array[]} */ let graphicsText = [];
+  let graphicsTextBytes = 0;
+  const submitGraphics = () => {
+    if (graphicsText.length !== 0) {
+      const packet = new Uint8Array(graphicsTextBytes);
+      const view = new DataView(packet.buffer);
+      let at = 0;
+      for (const command of graphicsText) {
+        view.setUint32(at, command.length, true);
+        packet.set(command, at + 4);
+        at += command.length + 4;
+      }
+      globalThis.postMessage({ type: 'graphics-text-batch', bytes: packet });
+      graphicsText = [];
+      graphicsTextBytes = 0;
+    }
+    if (graphicsCommands.length === 0) return;
+    const packet = new Uint8Array(graphicsCommands.length * 20);
+    graphicsCommands.forEach((command, index) => packet.set(command, index * 20));
+    globalThis.postMessage({ type: 'graphics-batch', bytes: packet });
+    graphicsCommands = [];
+  };
+  const submitConsole = () => {
+    if (consoleCommands.length === 0) return;
+    globalThis.postMessage({ type: 'console-batch', fd: consoleFd, bytes: encodeConsoleBatch(consoleCommands) });
+    consoleCommands = [];
+    consoleBytes = 0;
+  };
 
   /**
    * Ask the page to make a call, and wait for its answer.
@@ -103,10 +161,35 @@ function run(start) {
    * @returns {number} the answer
    */
   const call = (number, args, payload) => {
+    submitConsole();
+    submitGraphics();
     Atomics.store(control, 0, 0);
     globalThis.postMessage({ type: 'call', number, args, payload });
     Atomics.wait(control, 0, 0);
+    if (number === SYSCALL.control && args[1] === CONSOLE_CONTROL.flush) consoleDirty = false;
     return Atomics.load(control, 1);
+  };
+  /** Gather a private metadata packet across the existing staging room. */
+  const receiveHomeSource = () => {
+    for (;;) {
+      const length = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(0, true);
+      const source = new Uint8Array(length);
+      let done = Math.min(length, room - 4);
+      source.set(data.subarray(4, 4 + done));
+      while (done < length) {
+        const count = call(SYSCALL.read_line, [-3, done]);
+        if (count <= 0 || count > Math.min(room, length - done)) throw new Error('invalid home metadata packet');
+        source.set(data.subarray(0, count), done);
+        done += count;
+      }
+      // A mount that overtook a multi-piece transfer must replace it BEFORE
+      // updating the VM cache/loading the script, not cause a second stale load.
+      const fresh = call(SYSCALL.read_line, [-4]);
+      if (fresh === -1048576) continue;
+      if (fresh !== 0) throw new Error('invalid home metadata confirmation');
+      deliverHomeSource(source);
+      return;
+    }
   };
 
   /**
@@ -133,16 +216,79 @@ function run(start) {
     /** @type {number} */ d,
   ) => {
     switch (number) {
+      case SYSCALL.graphics: {
+        if (!Number.isSafeInteger(b) || !Number.isSafeInteger(c) || b < 0 || c < 0 || c > 3000 ||
+            b + c > /** @type {WebAssembly.Memory} */ (memory).buffer.byteLength) return INVALID;
+        const packet = bytes(b, c).slice();
+        if (a === 13) {
+          if (c < 8 || c + 4 > 3000 || ![0, 5, 7, 15, 16, 17, 19].includes(new DataView(packet.buffer).getUint32(4, true))) return INVALID;
+          submitConsole();
+          if (graphicsCommands.length !== 0) submitGraphics();
+          if (graphicsTextBytes + c + 4 > 3000) {
+            const status = call(number, [10, 0], new Uint8Array(0));
+            if (status < 0) return status;
+          }
+          graphicsText.push(packet);
+          graphicsTextBytes += c + 4;
+          return 0;
+        }
+        if (a === 8) {
+          if (c !== 20 || ![4, 6].includes(new DataView(packet.buffer).getUint32(0, true))) return INVALID;
+          submitConsole();
+          if (graphicsText.length !== 0) submitGraphics();
+          if ((graphicsCommands.length + 1) * 20 > 3000) {
+            const status = call(number, [10, 0], new Uint8Array(0));
+            if (status < 0) return status;
+          }
+          graphicsCommands.push(packet);
+          return 0;
+        }
+        const count = call(number, [a, c], packet);
+        if (count > c) return INVALID;
+        if (count > 0) bytes(b, count).set(data.subarray(0, count));
+        return count;
+      }
+      case SYSCALL.wait_frame:
+        return call(number, []);
+      case SYSCALL.real_time: {
+        if (b !== 8 || a < 0 || a + 8 > /** @type {WebAssembly.Memory} */ (memory).buffer.byteLength) return INVALID;
+        const elapsed = start.clock === undefined ? BigInt(Math.max(0, Math.round(performance.now() - clockStartedAt))) : Atomics.load(start.clock, 0);
+        new DataView(/** @type {WebAssembly.Memory} */ (memory).buffer).setBigUint64(a, elapsed, true);
+        return 8;
+      }
+      case SYSCALL.display_size: {
+        if (b !== 8 || !Number.isSafeInteger(a) || a < 0 || a + 8 > /** @type {WebAssembly.Memory} */ (memory).buffer.byteLength) return INVALID;
+        const count = call(number, [8]);
+        if (count > 8) return INVALID;
+        if (count > 0) bytes(a, count).set(data.subarray(0, count));
+        return count;
+      }
       case 1:
+        if (b === 0) return 0; // the runtime's empty buffer flush is not an ordering boundary
+        submitConsole();
+        submitGraphics();
         globalThis.postMessage({ type: 'write', bytes: bytes(a, b).slice() });
         return b;
       case SYSCALL.console_env:
         // Ordered with output, but not a blocking page call.
+        submitConsole();
+        submitGraphics();
         globalThis.postMessage({ type: 'environment', tabWidth: a });
         return 0;
       case SYSCALL.open: {
         const staged = path(a);
-        return staged === null ? INVALID : call(number, [b], staged);
+        if (staged === null) return INVALID;
+        const name = new TextDecoder().decode(staged.subarray(0, staged.length - 1));
+        if (booted && bootHomeSourcePending && name === '/home/init.lisp') {
+          // System boot's final optional load is a service boundary too. Fetch
+          // the current snapshot, not a possibly obsolete start-message label.
+          bootHomeSourcePending = false;
+          if (call(SYSCALL.read_line, [-2]) !== -1048576) throw new Error('invalid home metadata reply');
+          receiveHomeSource();
+        }
+        const fd = call(number, [b], staged);
+        if (fd >= 0 && (name === '/dev/console' || name === '/dev/tty')) terminalFds.add(fd);
+        return fd;
       }
       case SYSCALL.unlink:
       case SYSCALL.mkdir: {
@@ -165,6 +311,40 @@ function run(start) {
         }
         return c;
       }
+      case SYSCALL.control: {
+        // Atomic payload/reply, never fragmented like file writes.
+        if (d < 0 || d > room || c < 0 ||
+          c + d > /** @type {WebAssembly.Memory} */ (memory).buffer.byteLength) return INVALID;
+        const packet = bytes(c, d).slice();
+        if (b === CONSOLE_CONTROL.keyDown && start.keys !== undefined && terminalFds.has(a)) {
+          if (d !== 4) return INVALID;
+          const index = new DataView(packet.buffer).getUint32(0, true);
+          if (consoleKeyName(index) === null) return INVALID;
+          const down = (Atomics.load(start.keys, index >>> 5) & (1 << (index & 31))) !== 0;
+          new DataView(/** @type {WebAssembly.Memory} */ (memory).buffer).setUint32(c, down ? 1 : 0, true);
+          return 4;
+        }
+        if (b === CONSOLE_CONTROL.defer) {
+          submitGraphics();
+          const command = decodeConsoleDeferred(packet);
+          if (command === null) return INVALID;
+          const size = 8 + command.bytes.length;
+          if ((consoleFd !== a && consoleCommands.length > 0) || consoleBytes + size > CONSOLE_BATCH_BYTES) {
+            submitConsole();
+            const status = call(SYSCALL.control, [consoleFd, CONSOLE_CONTROL.flush, 0], new Uint8Array(0));
+            if (status < 0) return status;
+          }
+          consoleFd = a;
+          consoleCommands.push(command);
+          consoleBytes += size;
+          consoleDirty = true;
+          return 0;
+        }
+        const count = call(number, [a, b, d], packet);
+        if (count > d) return INVALID;
+        if (count > 0) bytes(c, count).set(data.subarray(0, count));
+        return count;
+      }
       case SYSCALL.scan: {
         // scan(handle, index, address, capacity): one entry's name.
         const count = call(number, [a, b, Math.min(d, room)]);
@@ -172,6 +352,7 @@ function run(start) {
         return count;
       }
       case SYSCALL.close:
+        terminalFds.delete(a);
         return call(number, [a]);
       case SYSCALL.image_files: {
         // image_files(stage, capacity, path): the files the session wrote, as
@@ -225,6 +406,7 @@ function run(start) {
       case SYSCALL.reboot:
         // The page halts this machine and boots another; this worker goes with
         // the one it was running.
+        submitConsole();
         globalThis.postMessage({ type: 'reboot' });
         return 0;
       default:
@@ -263,10 +445,21 @@ function run(start) {
     try {
       answer = entries.repl(RUNTIME_LINE_AT, length);
     } catch (error) {
+      submitConsole();
       const words = new TextEncoder().encode(trapWords(error));
       bytes(RUNTIME_LINE_AT, words.length).set(words);
       answer = entries.reset(RUNTIME_LINE_AT, words.length);
     }
+    submitConsole();
+    if (consoleDirty && consoleFd >= 0) {
+      const status = call(SYSCALL.control, [consoleFd, CONSOLE_CONTROL.flush, 0], new Uint8Array(0));
+      if (status < 0) {
+        const words = new TextEncoder().encode(`console-flush: terminal batch refused (${status})`);
+        bytes(RUNTIME_LINE_AT, words.length).set(words);
+        answer = entries.reset(RUNTIME_LINE_AT, words.length);
+      }
+    }
+    open = answer === 1;
     if (answer < 256) return true;
     globalThis.postMessage({ type: 'exit', status: answer - 256 });
     return false;
@@ -282,6 +475,8 @@ function run(start) {
     return;
   }
   booted = true;
+  deliverHomeSource(new TextEncoder().encode(start.homeSource ?? 'home'));
+  let open = false;
   let going;
   if (start.init) {
     const staged = new TextEncoder().encode(start.init);
@@ -291,8 +486,15 @@ function run(start) {
     going = repl(-1);
   }
   while (going) {
-    const count = call(SYSCALL.read_line, []);
+    bootHomeSourcePending = false;
+    // Only an empty top-level read may receive the private home-init signal.
+    const count = call(SYSCALL.read_line, open ? [-1] : []);
     if (count === READ_LINE.unavailable) return;
+    if (count === -1048576) {
+      receiveHomeSource();
+      going = repl(count);
+      continue;
+    }
     // A Ctrl+C the last line finished before seeing is not this line's.
     Atomics.store(control, 2, 0);
     // An emptied line (Escape) runs as an empty one.

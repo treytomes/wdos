@@ -13,7 +13,8 @@
  */
 
 import { normalize } from './path.js';
-import { STATUS } from './status.js';
+import { OPEN, STATUS } from './status.js';
+import { ConsoleProvider, DEVICES } from './providers/console.js';
 
 /**
  * What a provider must offer. Buffers are plain `Uint8Array`s: `capacity` is
@@ -32,6 +33,7 @@ import { STATUS } from './status.js';
  * @property {(handle: number, index: number, buffer: Uint8Array) => number | Promise<number>} scan
  * @property {(path: string) => number | Promise<number>} mkdir
  * @property {(path: string) => number | Promise<number>} remove
+ * @property {(handle: number, request: number, buffer: Uint8Array) => number | Promise<number>} [control] optional terminal controls
  */
 
 /** @typedef {{ path: string, provider: Provider }} Mount */
@@ -64,11 +66,24 @@ function covers(path, mount) {
  * A table of mounts that speaks the same call surface as a single provider.
  */
 export class Vfs {
-  constructor() {
+  /** @param {{ restricted?: boolean }} [options] trusted by default; VM views are restricted */
+  constructor({ restricted = false } = {}) {
+    this._restricted = restricted;
     /** @type {Mount[]} */
     this._mounts = [];
-    /** @type {Map<number, { mount: Mount, handle: number }>} */
+    /** @type {Map<number, { mount: Mount, handle: number, flags: number, writable: boolean }>} */
     this._handles = new Map();
+    this._handleCount = { value: 0 };
+    /** @type {(() => void) | null} */
+    this._consoleClear = null;
+    /** @type {((request: number, buffer: Uint8Array) => number | Promise<number>) | null} */
+    this._consoleControl = null;
+    /** @type {((buffer: Uint8Array) => number | Promise<number>) | null} */
+    this._consoleRead = null;
+    /** @type {((bytes: Uint8Array) => number) | null} */
+    this._consoleSink = null;
+    /** @type {WeakMap<ConsoleProvider, ConsoleProvider>} */
+    this._consoles = new WeakMap();
     this._next = 1;
   }
 
@@ -103,6 +118,7 @@ export class Vfs {
    * @throws {TypeError} when the provider is missing a call
    */
   mount(path, provider) {
+    if (this._restricted) throw new Error('a user filesystem cannot change mounts');
     const normalized = normalize(path);
     if (!normalized.startsWith('/')) throw new RangeError('a mount point must be absolute');
     if (this._mounts.some((entry) => entry.path === normalized)) {
@@ -135,6 +151,7 @@ export class Vfs {
    * @throws {TypeError} when the provider is missing a call
    */
   remount(path, provider) {
+    if (this._restricted) throw new Error('a user filesystem cannot change mounts');
     const normalized = normalize(path);
     const at = this._mounts.findIndex((entry) => entry.path === normalized);
     if (at < 0) throw new RangeError(`${normalized} is not mounted`);
@@ -159,9 +176,57 @@ export class Vfs {
     return this._mounts.map((entry) => entry.path);
   }
 
-  /** @returns {number} how many handles are open across every mount */
+  /** @returns {number} how many handles are open across the shared filesystem's views */
   get openHandles() {
-    return this._handles.size;
+    return this._handleCount.value;
+  }
+
+  /**
+   * A VM's view shares the live mount table, never the trusted handle table.
+   * Startup can still seed files and remount /home through the original view.
+   * @param {{ clear?: () => void, control?: (request: number, buffer: Uint8Array) => number | Promise<number>, read?: (buffer: Uint8Array) => number | Promise<number>, sink?: (bytes: Uint8Array) => number }} [options] the owning console's I/O and controls
+   * @returns {Vfs} a fresh restricted view, with its own handles
+   */
+  userView({ clear, control, read, sink } = {}) {
+    const view = new Vfs({ restricted: true });
+    view._mounts = this._mounts;
+    view._handleCount = this._handleCount;
+    view._consoleClear = clear ?? null;
+    view._consoleControl = control ?? null;
+    view._consoleRead = read ?? null;
+    view._consoleSink = sink ?? null;
+    return view;
+  }
+
+  /**
+   * Check after normalization, matching whole path components. Mount roots and
+   * their ancestors cannot be removed. Device writes are I/O, not file edits;
+   * db records may be removed, but the db device itself may not.
+   * @param {string} path absolute or relative path
+   * @param {'write' | 'mkdir' | 'remove'} operation mutation requested
+   * @param {boolean} [deviceIO=true] false for image restoration
+   * @returns {number} ok, readOnly, or invalid path status
+   */
+  mutationStatus(path, operation, deviceIO = true) {
+    const found = this.locate(path);
+    if ('status' in found) return found.status;
+    if (!this._restricted) return STATUS.ok;
+    const { mount, path: local } = found.resolution;
+    const full = mount.path === '/' ? local : `${mount.path}${local === '/' ? '' : local}`;
+    // Opening an existing device for output is I/O even at its mount root.
+    // Providers decide which control/record paths exist; the VM cannot mount
+    // new devices or create entries in /dev's fixed directory.
+    if (deviceIO && operation === 'write' && full.startsWith('/dev/') &&
+      (mount.path.startsWith('/dev/') ||
+        (mount.path === '/dev' && DEVICES.includes(full.slice('/dev/'.length))))) return STATUS.ok;
+    if (this._mounts.some((entry) => full === entry.path ||
+      (operation === 'remove' && covers(entry.path, full)))) return STATUS.readOnly;
+    if (['/home', '/tmp', '/mnt/host'].some((root) => full.startsWith(`${root}/`) &&
+      (root !== '/mnt/host' || this.mounted(root)))) return STATUS.ok;
+    if (deviceIO && full.startsWith('/dev/')) {
+      if (operation === 'remove' && mount.path === '/dev/db' && full.startsWith('/dev/db/')) return STATUS.ok;
+    }
+    return STATUS.readOnly;
   }
 
   /**
@@ -224,10 +289,21 @@ export class Vfs {
     const found = this.locate(path);
     if ('status' in found) return found.status;
 
-    const { mount, path: providerPath } = found.resolution;
+    let { mount } = found.resolution;
+    const { path: providerPath } = found.resolution;
+    const permission = this.mutationStatus(path, 'write');
+    if ((flags & (OPEN.write | OPEN.create | OPEN.truncate)) !== 0 && permission !== STATUS.ok) return permission;
+    if (this._consoleClear !== null && mount.provider instanceof ConsoleProvider) {
+      let provider = this._consoles.get(mount.provider);
+      if (provider === undefined) {
+        provider = mount.provider.forConsole(this._consoleClear, this._consoleControl, this._consoleRead, this._consoleSink);
+        this._consoles.set(mount.provider, provider);
+      }
+      mount = { path: mount.path, provider };
+    }
     const handle = mount.provider.open(providerPath, flags);
-    if (typeof handle !== 'number') return handle.then((settled) => this._adopt(mount, settled));
-    return this._adopt(mount, handle);
+    if (typeof handle !== 'number') return handle.then((settled) => this._adopt(mount, settled, flags, permission === STATUS.ok));
+    return this._adopt(mount, handle, flags, permission === STATUS.ok);
   }
 
   /**
@@ -235,12 +311,15 @@ export class Vfs {
    *
    * @param {Mount} mount the mount that answered
    * @param {number} handle the provider's handle, or a negative status
+   * @param {number} flags the open mode
+   * @param {boolean} writable the path's mutation permission at open time
    * @returns {number} the VFS handle, or the status
    */
-  _adopt(mount, handle) {
+  _adopt(mount, handle, flags, writable) {
     if (handle < 0) return handle;
     const vfsHandle = this._next++;
-    this._handles.set(vfsHandle, { mount, handle });
+    this._handles.set(vfsHandle, { mount, handle, flags, writable });
+    this._handleCount.value += 1;
     return vfsHandle;
   }
 
@@ -257,11 +336,13 @@ export class Vfs {
       return status.then((settled) => {
         if (settled < 0) return settled;
         this._handles.delete(handle);
+        this._handleCount.value -= 1;
         return STATUS.ok;
       });
     }
     if (status < 0) return status;
     this._handles.delete(handle);
+    this._handleCount.value -= 1;
     return STATUS.ok;
   }
 
@@ -284,7 +365,25 @@ export class Vfs {
   write(handle, bytes) {
     const open = this._handles.get(handle);
     if (!open) return STATUS.badHandle;
+    if (this._restricted && !open.writable) return STATUS.readOnly;
+    if (this._restricted && (open.flags & OPEN.write) === 0) return STATUS.invalid;
     return open.mount.provider.write(open.handle, bytes);
+  }
+
+  /**
+   * @param {number} handle a VFS descriptor
+   * @param {number} request terminal operation
+   * @param {Uint8Array} buffer input and output storage
+   * @returns {number | Promise<number>} mutation status or query length
+   */
+  control(handle, request, buffer) {
+    const open = this._handles.get(handle);
+    if (!open) return STATUS.badHandle;
+    const provider = open.mount.provider;
+    // Controls are not a back door into ordinary read-only files or devices.
+    if (this._restricted && !(provider instanceof ConsoleProvider)) return STATUS.invalid;
+    if (provider.control === undefined) return STATUS.invalid;
+    return provider.control(open.handle, request, buffer);
   }
 
   /**
@@ -318,6 +417,8 @@ export class Vfs {
   mkdir(path) {
     const found = this.locate(path);
     if ('status' in found) return found.status;
+    const permission = this.mutationStatus(path, 'mkdir');
+    if (permission !== STATUS.ok) return permission;
     return found.resolution.mount.provider.mkdir(found.resolution.path);
   }
 
@@ -328,12 +429,15 @@ export class Vfs {
   remove(path) {
     const found = this.locate(path);
     if ('status' in found) return found.status;
+    const permission = this.mutationStatus(path, 'remove');
+    if (permission !== STATUS.ok) return permission;
     return found.resolution.mount.provider.remove(found.resolution.path);
   }
 
-  /** Close every handle, so a halted machine leaves nothing open. */
+  /** Close this view's handles, without closing another view's descriptors. */
   closeAll() {
     for (const [, open] of this._handles) open.mount.provider.close(open.handle);
+    this._handleCount.value -= this._handles.size;
     this._handles.clear();
   }
 }

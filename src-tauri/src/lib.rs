@@ -55,10 +55,11 @@ struct Disks {
     home: Option<PathBuf>,
 }
 
-/// The folder as the page sees it: a name to show, never a path.
+/// Display metadata only: the name and actual native path do not grant access.
 #[derive(Serialize)]
 struct Folder {
     name: String,
+    path: String,
 }
 
 impl HomeDisk {
@@ -175,7 +176,10 @@ fn folder_of(path: &Path) -> Folder {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string_lossy().into_owned());
-    Folder { name }
+    Folder {
+        name,
+        path: path.to_string_lossy().into_owned(),
+    }
 }
 
 /// The root a filesystem command works under: `/home`'s folder for the disk
@@ -1104,13 +1108,21 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        header_list, is_console_url, opened_kind, opened_paths, request_of, resolve_scoped_path,
-        root_of, web_url, FsError, FsScope, HomeDisk, HttpRequest,
+        folder_of, header_list, is_console_url, opened_kind, opened_paths, request_of,
+        resolve_scoped_path, root_of, web_url, FsError, FsScope, HomeDisk, HttpRequest,
     };
     use std::fs;
     use std::io;
     use std::path::Path;
     use std::path::PathBuf;
+
+    #[test]
+    fn home_metadata_preserves_native_path_and_compatible_name() {
+        let path = std::env::temp_dir().join("wdos-東京");
+        let folder = serde_json::to_value(folder_of(&path)).unwrap();
+        assert_eq!(folder["name"], "wdos-東京");
+        assert_eq!(folder["path"], path.to_string_lossy().as_ref());
+    }
 
     /// What `request_of` builds from a request as the page sends it.
     fn built(json: &str) -> reqwest::Request {

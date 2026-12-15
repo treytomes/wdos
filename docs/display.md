@@ -40,6 +40,166 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
 
 ## Modes
 
+### Lisp layers (first F2 milestone)
+
+`(require 'display)` makes the layer library available in both evaluators.
+Standard `display`, `write` and port output keep their printing behavior.
+
+| Procedure | Result |
+| --- | --- |
+| `(display-layer n)` | Borrowed opaque `#<display>` record for slot 0–7, except 3 |
+| `(display-mode n)` | Selected mode symbol; layer 3 may report `text` |
+| `(set-display-mode! n mode)` | Select `off`, `solid-color` or `text`; no value |
+| `(display? value)` | Canonical wrapper predicate, true even for stale handles |
+| `(display-alpha handle)` | Selected real whole-layer alpha, 0–1 |
+| `(set-display-alpha! handle alpha)` | Select alpha without modifying contents; no value |
+| `(display-color handle)` | Standard RGBA record, for solid-color layers only |
+| `(set-display-color! handle color)` | Select solid color without modifying layer alpha; no value |
+| `(display-dimensions handle)` | Text-layer `(columns rows)` in cells, not CSS page pixels |
+| `(display-colors handle)` / `(set-display-colors! handle foreground background)` | Query/select immutable standard drawing colors |
+| `(display-inverse? handle)` / `(set-display-inverse! handle boolean)` | Query/select inverse for positioned text and clearing |
+| `(display-write-at! handle column row text [foreground [background]])` | Clipped single-row positioned text; no value |
+| `(display-cell handle column row)` | Literal `(glyph foreground background)`, or `#f` offscreen |
+| `(set-display-cell! handle column row glyph [foreground [background]])` | Literal CP437 byte and colors; no value |
+| `(display-clear! handle)` | Clear the visible text grid; no value |
+| `(display-clear-region! handle column row width height)` | Clipped rectangle of spaces; no value |
+| `(display-scroll! handle lines)` | Signed visible-row scroll; no value |
+
+Layer 3 cannot be obtained, replaced or modified through graphics, including
+raw requests. Use `console-*` instead. Changed modes invalidate old handles;
+same-mode selection does not. Repeated layer queries identify the same attachment,
+but need not return `eq?` wrappers. An old handle remains stale after switching
+away and back to the same reserved JS display. Selected alpha and contents are
+retained by ordinary mode swaps.
+
+Alpha/color setters use bounded asynchronous batches; queries, `console-flush`,
+frame waits, input and datum completion deliver earlier commands and raise the
+first refused batch's condition. A stale setter can therefore fail at its next
+barrier. Mode selection is synchronous. All packets are validated before effects.
+While a line editor (including the debugger) owns input, layers 0–2 and 4–6 are
+suppressed for readability. Solid-color layer 7 remains visible; a non-solid
+layer 7 is suppressed over black. A fresh opaque black backing prevents stale
+program imagery from showing through, even in a standalone manager render.
+Selected alpha, contents, console styles and history are unchanged. Program/raw
+execution restores normal presentation. Intentionally low-contrast user colors
+remain the user's choice.
+
+ABI **23** adds syscall **31**, `graphics(request, address, length)`. Requests
+0/1/2 query layer/query mode/select mode; 3/4 query/select alpha; 5/6 query/select
+solid color; private 7 queries the effective focused backdrop without a handle.
+Their 16-byte packet has a u32 target (slot or ID), a u32 result/mode
+at offset 4, and float64 alpha or four RGBA bytes at offset 8, little-endian.
+Private request 8 defers a 20-byte operation-plus-packet; 9 submits at most 3000
+bytes of those mutation packets, preflighted as a whole; 10 is an empty error
+barrier; 11 is an empty session-reset request used after a validated restore
+without a file section. Requests 12–14 add text operations, deferred text
+mutations and length-prefixed text batches (see graphics-boundary.md).
+IDs are per-VM, monotonic,
+never reused, and validated against manager attachment generations.
+
+Session images refuse reachable graphics wrappers, stale or live. Successful
+restoration discards program-layer reserves and invalidates IDs, without replacing
+the console. The **current** color and alpha of a solid layer 7 are preserved,
+not restored from the image. A non-solid layer 7 becomes solid black with alpha 1.
+Refused restoration leaves all of this intact. Shutdown/reboot discard program
+layers and install the normal solid-black backdrop; normal user initialization
+can customize it again. Restore does not run user initialization again.
+Pixels, images, sprites, tiles, offscreen displays and
+graphics persistence are **not** implemented by this milestone.
+
+### Program-owned text drawing
+
+All text procedures require an attached program text handle; solid-color,
+off, stale and protected console resources are refused. Mutations are
+asynchronously batched; queries drain earlier drawing and report the first
+refused batch. An entire batch is preflighted before any mutation is applied.
+No operation routes output through ports or takes keyboard/input ownership.
+
+Coordinates are signed 32-bit exact integers; region dimensions are
+non-negative signed 32-bit exact integers. A positioned string is single-row:
+CR/LF anywhere, even beyond clipping, are rejected before drawing. Tabs use
+absolute column stops and the VM's positive exact `tab-width` setting (default
+8); characters above code 255 become `?`. Only visible cells are materialized,
+in runs of at most 1024 cells. Text never wraps, scrolls or moves a caret.
+Optional colors override the selected foreground/background, then inverse
+swaps them; a transparent inverse background supplies black foreground ink.
+
+Raw cells instead accept exact literal CP437 bytes 0–255, including control
+bytes. They do not expand tabs or apply inverse. Returned colors are immutable
+standard records and retain transparent RGB. Offscreen writes do nothing;
+offscreen cell queries return `#f`.
+
+Clear/region-clear and scrolling use selected colors/inverse. Clear resets
+only the program layer's caret; regions preserve it. Positive scrolling moves
+up and negative scrolling moves down, blanking exposed rows; a shift at least
+the height clears the visible grid. These operations never touch clipped
+backing cells. Dimensions follow resize, retaining a minimum internal 1×1 grid
+on zero-sized pages. Console caret/style/history, input, prompts and the
+managed backdrop are unaffected. Focus suppression changes presentation only.
+
+```lisp
+(require 'display)
+(set-display-mode! 0 'text)
+(let ((d (display-layer 0)))
+  (set-display-colors! d color:yellow color:transparent)
+  (display-write-at! d 2 1 "Program layer")
+  (set-display-cell! d 2 2 219 color:green)
+  (console-flush))
+```
+
+The example keeps the borrowed handle local, so a later session save is not
+blocked by a reachable global graphics wrapper. Images do not persist the
+program layer: successful restore resets it and invalidates old handles.
+
+### Configure the console backdrop from an init file or script
+
+The default stack has a solid-color layer **7 below console layer 3**. It is
+independent of each console cell's background and of the console's selected
+foreground/background for future text. The same generic layer API configures it:
+
+```lisp
+(require 'display)
+(set-display-mode! 7 'solid-color)
+(set-display-color! (display-layer 7) (color 24 36 56))
+(set-display-alpha! (display-layer 7) 1)
+;; Explicit user style choices; backdrop setters do not make these changes.
+(set-console-colors! color:white color:transparent)
+(console-flush)
+```
+
+These forms can go in `/home/init.lisp`, or any script. The complete example is
+[`console-backdrop-init.lisp`](examples/console-backdrop-init.lisp), also seeded as
+`/usr/examples/console-backdrop-init.lisp`. This recipe does not retain an opaque
+handle in a global or return one as the last interactive result, so it does not
+prevent image saving. Query the selected backdrop with
+`(display-color (display-layer 7))`; the result is a normal color record.
+
+Backdrop setters neither clear/recolor existing cells nor change selected console
+colors, inverse state, caret or history. Transparent cells reveal the backdrop;
+pre-existing opaque backgrounds still hide it. An **optional** `(console-clear!)`
+after explicitly selecting a transparent background repaints those cells, but
+also erases their text. No automatic clear or style change is performed.
+
+Selecting a different layer-7 mode is allowed, but then `display-color` and
+`set-display-color!` refuse it. Ordinary mode-away/mode-back swaps retain the
+reserved solid display's color and alpha. Restore and reboot follow the policy
+above. The home-init loader's scheduling is separate from this graphics API.
+
+For internal default prompt-accent contrast, both evaluators provide
+`(%console-backdrop-color)`. It returns a canonical opaque color record for the
+**focused** base: each solid layer-7 RGB channel multiplied by its color alpha
+and selected layer alpha, composited over black and rounded to a byte. Missing
+or non-solid layer 7 means opaque black. It does not allocate a generic handle,
+inspect console cells or change public `display-color`; selected cell background
+alpha must be composed over this base by the caller. A missing graphics bridge
+raises a condition rather than inventing a capability. Private operation 7
+uses target 0 and returns RGBA at packet offset 8; other targets are refused.
+The manager caches this immutable effective color until color/alpha changes.
+
+The console's dedicated API and its separation from generic text layers are
+specified in [console.md](console.md). Track F protects console layer 3 and uses
+`display-layer`, not Lisp's existing `display`, for the layer accessor.
+
 | Mode | Value | Display | Surface | What it draws |
 | --- | ---: | --- | --- | --- |
 | `off` | 0 | `Display` | none | nothing |
@@ -69,7 +229,11 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
   already accepted — a ring of `historyLimit` (64 by default), newest first —
   and the half-typed line is kept as a draft while one is recalled and put back
   when the walk returns past the newest. Accepting a line remembers it unless it
-  is empty or repeats the last one; `history` reads the ring out.
+   is empty or repeats the last one; `history` reads the ring out.
+  `consoleInput`, from `src/input/console.js`, is the one persistent keyboard
+  owner: it tracks physical held keys and routes either to this line editor or
+  to bounded raw key/resize events, never both. Line completion removes the
+  editor callback, not the held-key listener; detach releases the owner.
 - **Pixel.** A page-sized RGBA buffer with `setPixel`, `pixel`, `drawLine`,
   `drawRect`, `fillRect`, `drawPoly`, `fillPoly`, `drawEllipse`, `fillEllipse`,
   `drawImage`, `clear(w, h)` and `scrollX`/`scrollY`. Primitives clip to the
@@ -99,6 +263,10 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
   The canvas backing store is scaled by the device pixel ratio once, and the
   manager sets that transform before each layer draws. A sprite at `(120, 90)`
   stays at `(120, 90)` when the page or the DPR changes.
+  Built-in `(display-size)` returns the drawable page's `(width height)` in whole
+  CSS pixels in both evaluators; `(console-size)` returns text-cell dimensions.
+  Partial-cell margins belong to the page, not the text grid. Neither query
+  uses `canvas.width`/`height` to infer CSS geometry.
 - **Text cells.** Cell `(column, row)` covers
   `x = column * 8 … +8`, `y = row * 12 … +12`, at 1× in CSS pixels, so glyphs are
   never resampled by the renderer.
@@ -136,6 +304,14 @@ the backing store becomes 0×0, and the loop clears its dirty flags and paints
 nothing rather than drawing a 1×1 canvas nobody can see. The next non-zero size
 lays every layer out again and repaints.
 
+The VM receives the live page descriptor through `createConsole`/`Machine`/
+`Host`. Headless text hosts may instead provide the actual last `layout(page)`
+size; an unlaid-out recorder has no page and refuses `display-size`, rather than
+guessing from an 80×25 default grid. The query reads committed measurements and
+never polls the DOM or causes layout. Fractional injected measurements round
+to whole CSS pixels. Zero dimensions are returned as zero even though the text
+layer retains a minimum internal 1×1 grid.
+
 ## Resizing
 
 Every size change runs one `layout(page)` pass over every display in every slot's
@@ -145,6 +321,10 @@ way:
 - **Text** recomputes its columns and rows. Its backing buffer only grows, so a
   narrower or shorter page clips the visible grid without losing cells, and
   growing the page reveals them again. Nothing is re-wrapped.
+  It also remembers CSS dimensions before an unchanged-grid early return.
+  Raw resize events notify CSS-only changes too: their size remains in cells;
+  a program uses `display-size` for the new pixel dimensions. DPR-only changes
+  do not change CSS coordinates or produce these input events.
 - **Pixel** resizes its buffer to the page and keeps the overlapping top-left
   corner.
 - **Tile** keeps its cells and recomputes the visible columns and rows.

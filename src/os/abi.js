@@ -8,7 +8,7 @@
  */
 
 /** Version of the ABI described in `docs/os.md`. A kernel checks this at boot. */
-export const ABI_VERSION = 19;
+export const ABI_VERSION = 23;
 
 /** One page of linear memory. A kernel sizes its heap in pages, as WASM does. */
 export const PAGE_SIZE = 4096;
@@ -89,6 +89,19 @@ export const INITIAL_PAGES = 16;
  * effective tab-stop interval. The compiled worker posts it in order with
  * output without waiting; a terminal with no tab-width setting ignores it.
  *
+ * Version 20 adds `control(fd, request, address, length)` (27): an operation on
+ * a terminal descriptor with an atomic input/reply buffer. Clear is request 0
+ * with no payload. Ordinary file providers do not accept terminal controls.
+ * Scoped input and raw events also use this handle bridge, requests 23–26;
+ * the worker mirrors held-key bits without adding a keyboard syscall stream.
+ *
+ * Version 21 adds wait_frame (28), pending until the next machine/page frame,
+ * and real_time (29), eight little-endian bytes of monotonic elapsed milliseconds.
+ *
+ * Version 22 adds display_size (30): the committed page surface in whole CSS
+ * pixels, as two unsigned little-endian 32-bit dimensions, never text cells.
+ * Version 23 adds graphics (31): borrowed program-layer handles and bounded mutations.
+ *
  * `write` is 1 for the console and 11 for a handle, so the constant here is
  * `write_file`: the two calls mean different things and a kernel that mixed them
  * up would print a file's bytes at the prompt. The file calls answer the status
@@ -120,6 +133,16 @@ export const SYSCALL = Object.freeze({
   reboot: 25,
   /** Apply the VM environment's effective tab width; output remains ordered. */
   console_env: 26,
+  /** control(fd, request, address, length): terminal operation, not output text. */
+  control: 27,
+  /** wait_frame(): 0 at the next frame, pending until then. */
+  wait_frame: 28,
+  /** real_time(address, length=8): unsigned 64-bit elapsed milliseconds. */
+  real_time: 29,
+  /** display_size(address, length=8): CSS-pixel width/height of the page surface. */
+  display_size: 30,
+  /** graphics(request, address, length): borrowed layer operations and bounded batches. */
+  graphics: 31,
 });
 
 /**

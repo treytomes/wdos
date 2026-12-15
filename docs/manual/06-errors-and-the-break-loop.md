@@ -5,6 +5,21 @@ to the prompt and discard what was happening. It **pauses** the computation and
 opens a prompt *inside* it, where you can look around, then decide how to
 continue.
 
+On screen, a break prompt includes the directory and level, such as
+`[/home]1>` or `[/home]2>`. Its accent is yellow on dark backgrounds and red on
+light ones, distinct from the ordinary prompt. Colors and inverse are restored
+before editing or continuing the paused computation. Examples below omit the
+directory label.
+
+A script-selected prompt keeps its configured segments and adds the level to
+its marker: for example, `projects:~1$ ` and `projects:~2$ `. Restart selection,
+`continue`, and `abort` work exactly as below; presentation does not replace
+the debugger or introduce a second input editor.
+
+The default compiled evaluator has the resumable debugger described here.
+The reference evaluator (`?kernel=cog`) reports errors and available restart
+names, then returns to its ordinary prompt; it does not keep a nested break loop.
+
 ## Reading an error
 
 ```lisp

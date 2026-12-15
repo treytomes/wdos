@@ -18,17 +18,103 @@ Every path resolves to a node of exactly one kind:
 | Kind | What it is | Can it be opened? |
 | --- | --- | --- |
 | directory | names children; may be a mount point | yes, as a handle to scan |
-| file | a byte string with a length | yes, read and written |
+| file | a byte string with a length | yes, read; written only when permitted |
 | device | no storage; the provider supplies the bytes | yes, read and written |
 
-There are no symlinks, no hard links and no permissions beyond DOS's read-only
-bit. Those are all answerable when a program asks for them and none of them are
-needed to run the first program, so none of them are invented now.
+There are no symlinks or hard links in the virtual tree. Providers retain their
+per-node read-only bits, and the VM's filesystem view enforces the system-wide
+mutation policy below.
 
 A node is never addressed by identity, only by path. A handle from `open` is an
 index into a host-owned table, so a program holds a small integer that means
 nothing outside the machine it came from, and the host can close every handle
 when a machine halts.
+
+## User and trusted filesystem views
+
+`createRoot` returns the trusted startup view. `Host` takes a fresh
+`Vfs.userView()` before exposing any file calls to a VM. Both views share the
+live mount table and providers, so a host-side `/home` remount is immediately
+visible to the VM. They **do not share handles**: a VM cannot guess the number
+of a privileged startup handle and write through it.
+
+The user view allows ordinary file changes only below `/home`, `/tmp`, and a
+mounted `/mnt/host`. Other paths are read-only. This applies to write/create/
+truncate opens, writes through open descriptors, `mkdir` and `remove`, after
+normalization and whole-component matching. Mount roots and ancestors of mounts
+cannot be removed, even inside a writable tree. Users cannot mount or remount
+providers themselves.
+
+Writes to the console, tty, null, network and records devices remain device
+I/O. Device entries cannot be created or deleted; removing a record under
+`/dev/db` is an operation on the records device, not removal of the device.
+`/tmp` is a private, session-owned memory tree, empty after reboot; it requires
+no multi-user sticky-bit scheme.
+
+Policy-denied mutations answer `STATUS.readOnly` (`-9`), printed by both evaluators as
+`read-only filesystem`. They never reach the provider and never enter the
+session's saved-image write log. Image application preflights every entry with
+device I/O disabled before changing any file or closing live descriptors, so
+restoration cannot overwrite or delete system files or devices.
+
+Trusted startup still seeds `/etc`, `/bin`, `/lib`, and examples, writes the
+environment startup file and updates the home-store boot note. That authority
+is not a Lisp environment setting and cannot be granted by changing `*env*`.
+
+## Console controls
+
+`/dev/console` and `/dev/tty` are aliases for one terminal. Their write operation
+is plain output; their optional `control(handle, request, buffer)` operation
+changes the terminal, not its file contents. The sibling `*-ctl` devices have
+been removed.
+
+The Lisp `(console-clear!)` procedure, also available as `(clear)`, flushes prior
+output and sends control request 0 through a private terminal handle. It returns
+no value. The buffer must be empty, the handle must name console/tty and be
+writable, and the provider must be bound to a console. Invalid requests,
+payload sizes, handle kinds or modes have no effects.
+
+ABI 20's `control` (27) carries fd, request, address and length. The worker sends
+an atomic payload and blocks for the response, ordered after earlier output;
+it does not split a control into independent writes. Query replies are copied
+back to the worker. A pending answer retains its reply bytes and re-delivers
+them on the retry, even if the page restaged the original input buffer.
+
+Each Host binds its user view's console provider to its own terminal's output,
+line input and controls. Handles, callbacks and UTF-8 decoder state are per-Host:
+sharing a mount table does not let one VM write to or clear another console.
+The trusted view's provider can also
+be explicitly constructed with a clear callback for headless use.
+
+The existing `clear` syscall (3) still clears the terminal directly. Device
+entries retain their ordinary protections: no creation/deletion, and image
+restoration cannot invoke a control. Ordinary file providers cannot be used
+as terminal controls through the VM's restricted filesystem view.
+
+Default-console mutations use private control requests 20 (bounded batch),
+21 (delivery/error barrier) and 22 (defer), described in `docs/console.md`.
+The worker posts batches without waiting per cell; the reference Host owns
+queued copies. The terminal dispatcher validates every envelope, payload and
+capability before applying any batch operation. Refusals are retained until
+`console-flush` or an implicit barrier reports the first failure once. Ordinary
+output and environment changes submit earlier mutations in order; explicit
+terminal-port controls retain the synchronous handle path.
+
+Private controls 23–26 implement scoped input mode, raw event reads and held-key
+queries. Event reads require read access; mode changes require write access.
+The owner in `src/input/console.js` routes raw events or the existing line editor,
+never two consumers. Pending event replies use the same `_join` delivery path
+as other controls, so restaging the input timeout cannot overwrite the event.
+The worker mirrors held-key bits in shared memory and validates terminal handles
+before reading them locally. Raw input does not turn file contents into events.
+
+Lisp terminal ports hold live descriptors, not deferred output files. Their
+reads use the same line editor as `read_line`, returning accepted UTF-8 and a
+newline. Partial byte reads leave remaining bytes on the shared terminal;
+another alias can consume them, but cannot open a competing editor. Compiled
+interrupts cancel an active terminal-handle read and discard its orphaned
+pending reply so the debugger can take input; continue starts a fresh read.
+Ordinary pending network/file reads retain their existing join behavior.
 
 ## The mount table
 
@@ -103,7 +189,7 @@ itself what they mean:
 
 | Path | Read | Write | Notes |
 | --- | --- | --- | --- |
-| `/dev/console` | never produces bytes | appends CP437 cells at the caret | the console `write` already reaches |
+| `/dev/console` | accepted line as UTF-8 plus newline | UTF-8 text folded to CP437 at the caret | the same editor as `read_line` |
 | `/dev/tty` | as console | as console | the same device under its Unix name |
 | `/dev/null` | end of file | discarded, reports success | always exists |
 | `/dev/random` | random bytes | discarded | later; needs no ABI change |
@@ -115,10 +201,10 @@ VFS with `/dev/console` already gives the shell something real to `cd` into and
 `src/fs/providers/console.js` is the rows above that the ABI can already serve:
 `/dev/console`, the same device as `/dev/tty`, `/dev/null`, and the directory
 itself. It stores nothing — a handle names a device and nothing else does
-anything with it. Writing to the console calls the sink the machine was built
-with, `(bytes) => host.printCells(bytes)`, so the bytes reach the caret by the
-same path `write` uses and no provider ever knows what a screen is. Reading the
-console is `-7`, `/dev/null` reads as end of file, `seek` succeeds and does
+anything with it. Writing to the console calls its owning Host's UTF-8 sink,
+so bytes reach the caret and no provider needs to know what a screen is.
+Reading uses a bound line-input callback; an unbound headless provider still
+answers `-7`. `/dev/null` reads as end of file, `seek` succeeds and does
 nothing, and the device tree cannot grow: `mkdir` and `remove` answer `-7`.
 `src/fs/root.js` is the tree a machine boots on when nobody hands it one: a
 memory filesystem mounted at `/` and this provider at `/dev`.
@@ -370,7 +456,7 @@ No host is listed, because a host is a URL a program already knows rather than
 a name the device could hand back: `dir /dev/net` lists `clone` and the
 connections that are open (below), never a tree of sites. `/dev`'s provider
 does list `net` — the wiring that mounts the device asks it to — so a `dir /dev`
-shows the mount beside the console it also cannot read.
+shows the network mount beside the terminal devices.
 
 ### Any request: connection folders
 
@@ -757,7 +843,7 @@ prompt and the typed line again below it — with the kernel's own `> ` in front
 because those cells are kept and moved with it. So the answer is a line of its own
 above the prompt, and the line the user was typing is unchanged and still editable.
 
-## The ABI: version 17, polled
+## The ABI: version 22, polled
 
 OPFS is asynchronous and the ABI is integers in, integers out, on a kernel that
 is synchronous. The machine already solved this for input: `read_line` returns
@@ -768,7 +854,8 @@ with a single status convention:
 - `-1` is pending: the host is still working, so call again with the same
   arguments and the same handle; the retry is the poll;
 - `-2` not found, `-3` not a directory, `-4` is a directory, `-5` no space,
-  `-6` bad handle, `-7` invalid argument, `-8` busy or locked elsewhere.
+  `-6` bad handle, `-7` invalid argument, `-8` busy or locked elsewhere,
+  `-9` read-only filesystem.
 
 | Number | Name | Arguments | Returns |
 | ---: | --- | --- | --- |
@@ -780,6 +867,12 @@ with a single status convention:
 | 13 | `scan` | `handle`, `index`, `buffer`, `capacity` | name bytes written (`0` at the end), or pending |
 | 14 | `unlink` | `path` | `0`, or a negative status |
 | 15 | `mkdir` | `path` | `0`, or a negative status |
+| 27 | `control` | `handle`, `request`, `address`, `length` | `0` for mutation, query reply length, or a negative status |
+
+ABI 21 also adds `wait_frame` (28) and `real_time` (29); they are not filesystem
+operations. A frame wait uses the page/machine tick, not an asynchronous file
+reply or a timer. ABI 22 adds `display_size` (30), also independent of files and
+device handles. See [the syscall ABI](os.md#the-syscall-abi-version-22).
 
 - `path` is UTF-8 bytes in the kernel's own memory, NUL-terminated. The host
   copies them out before it does anything asynchronous, so the kernel may reuse

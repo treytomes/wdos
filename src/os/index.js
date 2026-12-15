@@ -30,6 +30,7 @@ export { Memory } from './memory.js';
  * @property {(host: Host) => void} boot bring the machine up
  * @property {(host: Host) => number} tick advance one unit of machine time
  * @property {(host: Host) => boolean} [interrupt] Ctrl+C: stop what is running
+ * @property {(source?: string) => void} [requestHomeInit] queue the current home's optional initialization and cached source at a safe top level
  *   where it stands; whether anything was running to stop
  * @property {{ need: () => number, save: () => number, load: (length: number) => number, resume?: (length: number) => number, session?: (length: number) => number } | null} [image] the calls that
  *   carry its session as an image, when the kernel has them. `resume` is the one
@@ -56,20 +57,21 @@ export class Machine {
    * @param {object} options how the machine is wired up
    * @param {import('./host.js').Terminal} options.terminal where the kernel prints
    * @param {import('./host.js').Screen | null} [options.screen] the grid a painting kernel presents through
+   * @param {Pick<import('../display/page.js').PageLike, 'width' | 'height'> | null} [options.page] live CSS-pixel surface
    * @param {Memory} [options.memory] linear memory to use; a fresh 64 KiB image by default
    * @param {KernelImage} [options.kernel] the kernel to boot; the stage-1 kernel by default
    * @param {() => number} [options.now] clock in milliseconds, for `timeMs`
    * @param {import('../fs/vfs.js').Vfs | null} [options.vfs] the filesystem this machine's file handles belong to; a fresh root tree by default
    * @throws {TypeError} when no terminal is supplied
    */
-  constructor({ terminal, memory = new Memory(), kernel = DEFAULT_KERNEL, screen = null, now, vfs = null }) {
+  constructor({ terminal, memory = new Memory(), kernel = DEFAULT_KERNEL, screen = null, page = null, now, vfs = null }) {
     this._memory = memory;
     this._kernel = kernel;
     // A machine without a filesystem handed to it gets its own: a memory tree at
     // `/` and its console at `/dev`, so a kernel that wants files has them and
     // printing to the console is a write to a descriptor like any other.
     const filesystem = vfs ?? createRoot({ sink: (bytes) => this._host.printCells(bytes) });
-    this._host = new Host({ memory, terminal, screen, now, vfs: filesystem });
+    this._host = new Host({ memory, terminal, screen, page, now, vfs: filesystem });
     /** @type {MachineStatus} */
     this._status = 'off';
     this._ticks = 0;
@@ -123,7 +125,7 @@ export class Machine {
   }
 
   /**
-   * Advance the machine by one unit of time. A halted machine refuses, so a
+   * Advance the machine by one page frame and kernel tick. A halted machine refuses, so a
    * loop cannot keep asking a dead kernel to do work.
    *
    * @returns {this} the machine, for chaining
@@ -134,6 +136,7 @@ export class Machine {
       throw new Error(`machine is not running (${this._status})`);
     }
     this._ticks += 1;
+    this._host.advanceFrame();
     this._kernel.tick(this._host);
     if (this._host.halted) this._status = 'halted';
     return this;
@@ -157,12 +160,13 @@ export class Machine {
  * @param {object} options how the machine is wired up, as `Machine` takes them
  * @param {import('./host.js').Terminal} options.terminal where the kernel prints
  * @param {import('./host.js').Screen | null} [options.screen] the grid a painting kernel presents through
+ * @param {Pick<import('../display/page.js').PageLike, 'width' | 'height'> | null} [options.page] live CSS-pixel surface
  * @param {Memory} [options.memory] linear memory to use
  * @param {KernelImage} [options.kernel] the kernel to boot
  * @param {() => number} [options.now] clock in milliseconds
  * @param {import('../fs/vfs.js').Vfs | null} [options.vfs] the filesystem this machine's file handles belong to; a fresh root tree by default
  * @returns {Machine} the machine, still `off`
  */
-export function createMachine({ terminal, screen, memory, kernel, now, vfs }) {
-  return new Machine({ terminal, screen, memory, kernel, now, vfs });
+export function createMachine({ terminal, screen, page, memory, kernel, now, vfs }) {
+  return new Machine({ terminal, screen, page, memory, kernel, now, vfs });
 }

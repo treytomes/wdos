@@ -15,7 +15,7 @@ import { installBuiltins, report } from './builtins.js';
 import { CogError, Exit, Interrupt, Reboot, Uncaught } from './errors.js';
 import { Interpreter } from './interpreter.js';
 import { show } from './printer.js';
-import { Condition } from './values.js';
+import { Condition, Record, sym } from './values.js';
 
 export { Interpreter } from './interpreter.js';
 export { displayString, writeString } from './printer.js';
@@ -26,14 +26,15 @@ export { readAll } from './reader.js';
 
 /**
  * The libraries cog-lisp builds into its image, in its order: `core`, the
- * derived forms and the procedures written in Lisp, then `format` and `json`,
+ * derived forms and the procedures written in Lisp, then `format`, `json` and
+ * wdos's shared color and console event records,
  * so a program has them all without a `require`. Each is `lib/name.lisp`,
  * loaded as `(require 'name)` would load it. The derived forms written in
  * JavaScript (interpreter.js) are the seed that loads them: `syntax-rules`
  * is written with them, and `core`'s replace them once it is loaded, as
  * cog-lisp's seed compiler's forms are replaced.
  */
-export const BUILT_IN_LIBRARIES = Object.freeze(['core', 'format', 'json']);
+export const BUILT_IN_LIBRARIES = Object.freeze(['core', 'format', 'json', 'color', 'console-event', 'display', 'prompt']);
 
 /**
  * The built-ins' documentation, in `lib/`: cog-lisp's, vendored by
@@ -72,6 +73,10 @@ export function createCog(options = {}) {
         }
       }
     });
+    const colorType = interp.globals.get(sym('%color-type'))?.value;
+    interp.standardColorType = colorType instanceof Record ? colorType : null;
+    const eventType = interp.globals.get(sym('%console-event-type'))?.value;
+    interp.standardConsoleEventType = eventType instanceof Record ? eventType : null;
     // The built-ins' documentation, once they are all in place (TODO.md, E10).
     const path = `${interp.libRoot}/${DOCUMENTATION}`;
     try {

@@ -156,10 +156,11 @@ async function isolate() {
  * store answers late is simply waited for.
  *
  * @param {import('./src/config.js').AppConfig} config the app's name and version, which the boot header prints
+ * @param {string} homeSource pure mounted-home label for the private prompt cache
  * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }>} the kernel; it brings no memory of its own
  * @throws {Error} when a module cannot be fetched
  */
-async function loadCompiledKernel(config) {
+async function loadCompiledKernel(config, homeSource) {
   const [runtime, compiler] = await Promise.all(
     ['assets/wasm/wdos-runtime.wasm', 'assets/wasm/wdos-compiler.wasm'].map(async (path) => {
       const response = await fetch(path);
@@ -167,7 +168,7 @@ async function loadCompiledKernel(config) {
       return new Uint8Array(await response.arrayBuffer());
     }),
   );
-  return { kernel: createReplWorkerKernel({ runtime, compiler, config }), memory: undefined };
+  return { kernel: createReplWorkerKernel({ runtime, compiler, config, homeSource }), memory: undefined };
 }
 
 /**
@@ -207,15 +208,16 @@ async function fetchLibrary() {
  *
  * @param {Map<string, string>} library the `lib/` files, by path
  * @param {import('./src/config.js').AppConfig} config the app's name and version, which the boot header prints
+ * @param {string} homeSource pure mounted-home label for the private prompt cache
  * @returns {{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }} the kernel; it brings no memory of its own
  */
-function loadCogKernel(library, config) {
+function loadCogKernel(library, config, homeSource) {
   const readLib = (/** @type {string} */ path) => {
     const text = library.get(path);
     if (text === undefined) throw new Error(`not in lib/: ${path}`);
     return text;
   };
-  return { kernel: createCogKernel({ readLib, config }), memory: undefined };
+  return { kernel: createCogKernel({ readLib, config, homeSource }), memory: undefined };
 }
 
 /**
@@ -330,6 +332,7 @@ async function main() {
   const disk = createHomeDisk({
     vfs: files,
     storeLine: home.line,
+    storeSource: home.source,
     backend: native.isTauri()
       ? desktopFolders(native.homeFolders())
       : browserFolders({
@@ -389,12 +392,22 @@ async function main() {
     },
   });
 
-  const kernel = compiled ? await loadCompiledKernel(config) : loadCogKernel(library, config);
+  const kernel = compiled ? await loadCompiledKernel(config, disk.source) : loadCogKernel(library, config, disk.source);
   const wdos = createConsole({
     text,
+    page: screen.page,
     memory: kernel.memory,
     kernel: kernel.kernel,
     vfs: files,
+  });
+  // start() already restored this disk before boot. Only a successful change
+  // of provider queues a warm initialization, never the listener's first call.
+  let initializedHome = files.resolve('/home')?.mount.provider;
+  disk.onChange(() => {
+    const provider = files.resolve('/home')?.mount.provider;
+    if (provider === initializedHome) return;
+    initializedHome = provider;
+    wdos.machine.kernel.requestHomeInit?.(disk.source);
   });
 
   // The image menu in the toolbar: one item writes the session to a file the
@@ -857,7 +870,7 @@ async function main() {
           // The prompt first, so the boot banner has said what /home was and
           // the switch is said once, above the line that loads the file.
           await promptReady();
-          await disk.adopt(next.folder.name);
+          await disk.adopt(next.folder.name, next.folder.path);
           const path = lispString(`/home/${next.file}`);
           await typeLine(next.kind === 'image' ? `(restore ${path})` : `(load ${path})`);
           if (next.kind === 'image') await listImages();

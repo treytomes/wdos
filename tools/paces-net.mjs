@@ -16,6 +16,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { DEVICES } from '../src/fs/providers/console.js';
 import { beginCheck } from './paces-control.mjs';
 
 import { MemoryProvider } from '../src/fs/providers/memory.js';
@@ -133,12 +134,12 @@ await check('the network is at /dev/net, and /dev lists it', async () => {
   assert.ok(vfs.mounts.includes('/dev/net'), 'the device is a mount');
 
   const devices = await list(vfs, '/dev');
-  assert.deepEqual(devices, ['console', 'tty', 'null', 'net'], 'and `dir /dev` shows it beside the devices');
+  assert.deepEqual(devices, [...DEVICES, 'net'], 'and `dir /dev` shows it beside the devices');
 
   assert.deepEqual(await list(vfs, '/dev/net'), ['clone'], 'the root lists clone and no host: a host is a URL, not a name');
 
   const bare = createRoot();
-  assert.deepEqual(await list(bare, '/dev'), ['console', 'tty', 'null'], 'a machine without a bridge lists only its devices');
+  assert.deepEqual(await list(bare, '/dev'), [...DEVICES], 'a machine without a bridge lists only its devices');
   assert.equal(await bare.open('/dev/net/example.com', OPEN.read), STATUS.notFound, 'and has no network at all');
 });
 
