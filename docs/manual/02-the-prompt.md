@@ -21,9 +21,10 @@ Terminals without presentation controls keep that plain marker too.
 ### Customizing the prompt from a script
 
 `set-prompt!` installs **data**, not a callback. Any Lisp script can call it.
-If your startup loads `/home/init.lisp`, that file can contain the same calls.
-The home-init loader and mounted-home metadata integration are separate from
-this API; without metadata, the source label is honestly `"home"`.
+The standard startup loads optional `/home/init.lisp` after system initialization;
+that file can contain the same calls. See
+[session initialization](03-files-and-directories.md#session-initialization).
+Without mounted-home metadata, the source label is honestly `"home"`.
 
 For a shell-style prompt with a green mounted-home source, a white colon,
 blue current directory and a white `$ ` marker and editing text:
@@ -270,6 +271,10 @@ Interactive overrides last for the session; reboot reads the configuration
 file again. The JSON spelling is `"tab-width"` only.
 
 ### Console position and colors
+
+For every signature, argument range and result, including program text layers,
+see [Chapter 12: Console, input and program text layers](12-console-input-and-layers.md).
+The examples here introduce the same implemented API.
 
 Console operations are available without `require`. They target the screen
 even when ordinary output is redirected to a file or string port:
@@ -582,7 +587,8 @@ The CGA palette is available as `color:black`, `color:blue`, `color:green`,
 unnecessary: it does not reload the library or create a different record type.
 
 Color records survive saved images. Constructing a color does not itself change
-the screen; the console's color-setting API is still being implemented.
+the screen; use `set-console-colors!` for future output, or the
+[layer setters](12-console-input-and-layers.md#program-layers) for program layers.
 
 ## Keys
 

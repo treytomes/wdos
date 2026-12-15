@@ -495,6 +495,8 @@ True if z is zero, exact or inexact.
 
 ## Colors
 
+Chapter 12 of the manual, [Colors and transparency](12-console-input-and-layers.md#colors-and-transparency), explains RGBA records, palette and console backgrounds.
+
 **`color`** · *procedure*  
 `(color red green blue [alpha])`  
 An immutable RGBA record. Channels are exact integers from 0 to 255; alpha defaults to 255.
@@ -1488,6 +1490,8 @@ Writes x with a datum label for every part it shares, so the sharing reads back.
 
 
 ## The system
+
+Chapter 12 of the manual, [Console, input and program text layers](12-console-input-and-layers.md), gives the full console, raw-input, layer, timing and prompt reference with examples.
 
 **`*env*`** · *value*  
 `*env*`  

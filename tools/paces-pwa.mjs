@@ -389,6 +389,22 @@ await check('manual / the glossary is what lib/documentation.lisp says', async (
   );
 });
 
+await check('manual / console reference covers every documented public console and layer operation', async () => {
+  const reference = await read('docs/manual/12-console-input-and-layers.md');
+  const entries = parseDocumentation(await read('lib/documentation.lisp'))
+    .flatMap((section) => section.entries)
+    .filter((entry) => /^(?:console-|set-console-|with-console-|display-|set-display-|prompt-|set-prompt!$|reset-prompt!$|color(?:$|[?:=-])|clear$|wait-frame$|get-internal-real-time$|internal-time-units-per-second$|display\?$)/u.test(entry.name));
+  assert.ok(entries.length >= 70, 'coverage includes console, events, colors, prompt and all program-text methods');
+  for (const entry of entries) {
+    const escaped = entry.name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    assert.match(reference, new RegExp(`(?:\\(|\`)${escaped}(?=[\\s)\`])`, 'u'), `${entry.name} has a reference entry`);
+  }
+  const index = await read('docs/manual/README.md');
+  const prompt = await read('docs/manual/02-the-prompt.md');
+  assert.ok(index.includes('(12-console-input-and-layers.md)'), 'index links the complete console reference');
+  assert.ok(prompt.includes('(12-console-input-and-layers.md)'), 'prompt tutorial links the reference');
+});
+
 /**
  * The spaces before a line's first character.
  *
