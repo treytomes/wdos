@@ -393,7 +393,7 @@ await check('manual / console reference covers every documented public console a
   const reference = await read('docs/manual/12-console-input-and-layers.md');
   const entries = parseDocumentation(await read('lib/documentation.lisp'))
     .flatMap((section) => section.entries)
-    .filter((entry) => /^(?:console-|set-console-|with-console-|display-|set-display-|prompt-|set-prompt!$|reset-prompt!$|color(?:$|[?:=-])|clear$|wait-frame$|get-internal-real-time$|internal-time-units-per-second$|display\?$)/u.test(entry.name));
+    .filter((entry) => /^(?:console-|set-console-|with-console-|input-|with-input-|display-|set-display-|prompt-|set-prompt!$|reset-prompt!$|color(?:$|[?:=-])|clear$|wait-frame$|get-internal-real-time$|internal-time-units-per-second$|display\?$)/u.test(entry.name));
   assert.ok(entries.length >= 70, 'coverage includes console, events, colors, prompt and all program-text methods');
   for (const entry of entries) {
     const escaped = entry.name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');

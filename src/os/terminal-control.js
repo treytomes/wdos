@@ -4,6 +4,7 @@ import { CONSOLE_CONTROL as OP } from '../fs/control.js';
 import { STATUS } from '../fs/status.js';
 import { CONSOLE_BATCH_BYTES, decodeConsoleBatch, decodeConsoleDeferred } from '../fs/console-batch.js';
 import { CONSOLE_EVENT_BYTES, consoleKeyName, encodeConsoleEvent } from '../input/console.js';
+import { INPUT_MASK, INPUT_MAX_BYTES, encodeInputEvent } from '../input/events.js';
 
 /**
  * @typedef {import('./host.js').Terminal & {
@@ -234,6 +235,35 @@ export function createTerminalControl(terminal) {
   };
   /** @param {number} request operation @param {Uint8Array} buffer payload @returns {number | Promise<number>} status */
   const control = (request, buffer) => {
+    if (request >= OP.inputCapabilities && request <= OP.readInputEvent) {
+      submit();
+      const owner = terminal.consoleInput;
+      if (owner === undefined) return STATUS.invalid;
+      const v = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+      if (request === OP.readInputEvent) {
+        if (buffer.length < 32 || buffer.length > INPUT_MAX_BYTES || v.getUint32(0,true) !== 1 ||
+            v.getUint32(8,true) !== buffer.length || buffer.subarray(12,32).some(n => n !== 0)) return STATUS.invalid;
+        const timeout = v.getInt32(4,true);
+        const deliver = (/** @type {import('../input/events.js').InputEvent | null} */ event) => {
+          if (event === null) return 0;
+          const bytes = encodeInputEvent(event); buffer.set(bytes); return bytes.length;
+        };
+        try {
+          const result = owner.readGeneral(timeout, buffer.length);
+          return result instanceof Promise ? result.then(deliver, () => STATUS.busy) : deliver(result);
+        } catch (error) { return error instanceof RangeError ? STATUS.invalid : STATUS.busy; }
+      }
+      if (buffer.length !== 16) return STATUS.invalid;
+      if (request === OP.setInputSubscription) {
+        if (v.getUint32(0,true) !== 1 || v.getUint32(12,true) !== 0) return STATUS.invalid;
+        try { owner.setSubscription(v.getUint32(4,true),v.getUint32(8,true)); return 0; }
+        catch (error) { return error instanceof TypeError ? STATUS.invalid : STATUS.busy; }
+      }
+      buffer.fill(0); v.setUint32(0,1,true);
+      v.setUint32(4, request === OP.inputCapabilities ? INPUT_MAX_BYTES : owner.selection,true);
+      v.setUint32(8, request === OP.inputCapabilities ? INPUT_MASK : owner.mask,true);
+      return 16;
+    }
     if (request >= OP.getInputMode && request <= OP.keyDown) {
       if (buffer.length !== (request === OP.readEvent ? CONSOLE_EVENT_BYTES : 4)) return STATUS.invalid;
       submit();

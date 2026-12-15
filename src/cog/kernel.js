@@ -52,6 +52,7 @@ export const COG_LIBRARY = Object.freeze([
   'lib/json.lisp',
   'lib/color.lisp',
   'lib/console-event.lisp',
+  'lib/input-event.lisp',
   'lib/display.lisp',
   'lib/prompt.lisp',
   'lib/cl.lisp',

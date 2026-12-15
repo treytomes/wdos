@@ -12,6 +12,8 @@ not an ANSI terminal, widget toolkit or proposed unified input library.
 - [Colors and transparency](#colors-and-transparency): RGBA records and palette.
 - [Delivery, frames and page size](#delivery-frames-and-page-size): flushing and timing.
 - [Raw input](#raw-input): modes, events, held keys and finite key-inspector examples.
+- [General keyboard events](#general-keyboard-events): shared subscriptions,
+  exact shortcuts and recovery snapshots.
 - [Live terminal ports](#live-terminal-ports): shared line input and explicit controls.
 - [Program layers](#program-layers): handles, all text methods and presentation.
 - [Startup and prompts](#startup-and-prompts): a persistent shell-style setup.
@@ -328,8 +330,9 @@ forever unattended. Ctrl+S here reports a match; it does **not** save files.
 Use ordinary list checks for combinations: replace the modifier tests with
 `(and (memq 'ctrl mods) (memq 'alt mods) (memq 'shift mods)
 (not (memq 'meta mods)))` to require Ctrl+Alt+Shift without Meta.
-There is no implemented `input-event-matches?` or `input-*` unified API.
-Mouse, gamepad, paste and text-commit events are **not implemented**.
+The [general event interface](#general-keyboard-events) also provides exact
+shortcut matching and observable recovery. Mouse, gamepad, paste and text-commit
+events are **not implemented**.
 To poll without waiting:
 
 ```lisp
@@ -339,6 +342,140 @@ To poll without waiting:
       (list (if event (console-event-kind event) #f)
             (console-key-down? 'left)))))
 ```
+
+## General keyboard events
+
+The general input interface is built in, alongside the unchanged legacy
+`console-*` interface. It uses the **same owner and queue**, not a second
+keyboard listener. Currently its event kinds are `key`, `resize` and `recovery`.
+Mouse, wheel, gamepad and committed-text input are future work.
+
+### Scopes, reads and shortcuts
+
+| Call | Result or effect |
+| --- | --- |
+| `(with-input-events thunk)` | Select general raw input for the thunk, admitting keys and resize plus mandatory recovery; return the thunk's value and restore prior ownership. |
+| `(with-input-events kinds thunk)` | Select a proper list of unique kinds from `key`, `resize`, `recovery`; recovery is always included. An empty list admits only recovery. |
+| `(input-read-event [timeout-ms])` | Consume one general event, or return `#f` on timeout. Omitted timeout waits indefinitely; exact 0 polls; exact 1–2147483647 bounds milliseconds. |
+| `(input-key-down? key)` | Boolean current held state for a known key symbol, without consuming an event or flushing drawing. |
+| `(input-event-matches? event key modifiers action)` | Boolean exact key, modifier-set and action match; a valid non-key event returns `#f`. |
+
+Unknown/unsupported kinds, duplicate kinds, non-procedure thunks, negative or
+inexact timeouts and extra arguments raise conditions. Shortcut keys use the
+[existing key names](#event-records-and-key-names). Modifiers must be a proper
+unique list drawn from `shift`, `ctrl`, `alt`, `meta`; order does not matter.
+Actions are explicitly `down`, `up`, `repeat`. These arguments are validated
+even when the event is not a key.
+
+For example, `(input-event-matches? event 's '(ctrl) 'down)` matches Ctrl+S
+but **not** Ctrl+Shift+S or auto-repeat. Use `'(ctrl shift)` and `'repeat`
+explicitly if those are wanted. A malformed/non-event value raises a condition.
+Key identity still differs from character: Shift+A is key `'a`, character
+`#\A` and modifier `shift`. Separate physical left/right or numpad identities
+are not exposed.
+
+`console-input-mode` reports `raw` for either raw subscription. Only
+`input-read-event` may read in general scopes; only `console-read-event` may
+read in legacy raw scopes. Calling the other reader raises an ownership
+condition **without consuming an event**. To call old code, explicitly nest
+`with-console-input-mode 'raw`; to ask for a line, nest a line scope.
+All terminal aliases share one pending reader.
+
+Same-kind-mask nesting shares the current queue. Changing mode or subscription
+discards queued events and cancels a pending read. Returning to general input
+produces a `scope-return` recovery snapshot; a later fresh general scope may
+also start with that snapshot. First acquisition can start with no event.
+Excluded key/resize events do not fill the queue or restart a timeout, but
+held-key state stays current.
+
+### General event values
+
+| Call | Result |
+| --- | --- |
+| `(input-event? value)` | Boolean canonical general-wrapper predicate; a bare legacy console event is not a general event. |
+| `(input-event-kind event)` | `key`, `resize` or `recovery`. |
+| `(input-event-epoch event)` | Exact nonnegative ownership/loss epoch. |
+| `(input-event-sequence event)` | Exact nonnegative admission ordinal, not a time. |
+| `(input-event-console-event event)` | Contained canonical console record for key/resize, by identity; `#f` for recovery. |
+| `(input-event-key event)` | Stable key symbol for key events, otherwise `#f`. |
+| `(input-event-key-action event)` | `down`, `up`, `repeat` for key events, otherwise `#f`. |
+| `(input-event-key-char event)` | Unicode character or `#f`; always `#f` on non-key events. |
+| `(input-event-modifiers event)` | Fresh modifier list for key events; `#f` on other kinds. |
+| `(input-event-page-size event)` | Fresh `(width height)` in drawable CSS pixels for resize/recovery; `#f` on keys. |
+| `(input-event-console-size event)` | Fresh `(columns rows)` for resize/recovery; `#f` on keys. |
+| `(input-event-recovery-reason event)` | `overflow`, `blur`, `focus-return`, `scope-return`; `#f` on other kinds. |
+| `(input-event-recovery-dropped event)` | Exact discarded ordinary-event count for recovery; `#f` on other kinds. |
+| `(input-event-recovery-keys event)` | Fresh list of held logical keys at the recovery boundary; `#f` on other kinds. |
+| `(input-event-recovery-buttons event)` | Empty list for recovery in this keyboard-only implementation; `#f` on other kinds. |
+| `(input-event-recovery-position event)` | `#f`; no pointer state is implemented. |
+
+Accessors reject non-events; valid wrong-kind events return `#f`.
+Values are immutable ordinary records with identity equality, not device
+handles. Returned lists are fresh. A projected key/resize record can be passed
+to the existing `console-event-*` accessors without another read.
+Same-runtime images retain wrappers and shared record identity, not live
+subscriptions, queues, counters, held keys or pending reads.
+
+Epochs and sequences are unsigned 64-bit exact integers; exhausted counters
+fail rather than wrap. Sequence gaps are not a reliable loss detector.
+Use recovery events to reset edge-derived state; the counters are not clock
+timestamps and cannot identify the same input stream across boots/restores.
+
+### Recovery, focus and interruption
+
+General input reserves **255 ordinary events plus one priority recovery**.
+Overflow discards the queued ordinary events and triggering event, advances the
+epoch and records held keys and geometry **at that boundary**. The recovery
+cannot be displaced by ordinary input. Repeated loss replaces it with a newer
+snapshot and accumulates discarded counts; subsequent events follow it.
+Legacy console raw input retains its existing 256-event/drop-oldest behavior.
+
+On recovery, discard gesture/edge-derived state and resynchronize from the
+snapshot before applying later events. Current `input-key-down?` queries are
+not historical snapshots and can differ from a queued recovery.
+Focus loss clears held state and stale queues; general readers receive a
+`blur` recovery. Focus return produces `focus-return`, without invented key
+presses. Toolbar, dialog and editable-control keys do not enter application
+input; click the drawable page to return keyboard ownership.
+
+Reads, including polls, and ownership changes deliver earlier drawing/errors.
+Held-key queries remain non-barriers. Errors/unwinding restore scopes; a
+cancelled read is an error, not a timeout. Compiled debugger continue restores
+the saved general subscription with recovery; abort/native traps restore line
+ownership. Reference interruption unwinds its scope. Ctrl+C and the host key
+remain reserved; browser/OS shortcuts may never reach the VM.
+
+This finite inspector distinguishes Ctrl+S from Ctrl+Shift+S and exits on
+Escape, timeout or twenty events:
+
+```lisp
+(define (inspect-input)
+  (with-input-events
+    (lambda ()
+      (let loop ((remaining 20))
+        (if (> remaining 0)
+            (let ((event (input-read-event 5000)))
+              (if event
+                  (begin
+                    (write (list (input-event-kind event)
+                                 (input-event-key event)
+                                 (input-event-key-action event)
+                                 (input-event-modifiers event)
+                                 (input-event-recovery-reason event)))
+                    (newline)
+                    (cond
+                      ((input-event-matches? event 's '(ctrl) 'down)
+                       (display "Ctrl+S matched") (newline))
+                      ((input-event-matches? event 's '(ctrl shift) 'down)
+                       (display "Ctrl+Shift+S matched") (newline)))
+                    (if (not (input-event-matches? event 'escape '() 'down))
+                        (loop (- remaining 1)))))))))))
+```
+
+Like the legacy inspector, this reports matches; it does not save files.
+Handle recovery explicitly in applications that maintain their own key-edge
+state. Use held-key queries for continuous movement and `wait-frame` for
+frame-driven updates.
 
 ## Live terminal ports
 

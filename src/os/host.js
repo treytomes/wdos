@@ -465,7 +465,7 @@ export class Host {
     owner.cancel();
     const prefix = `${SYSCALL.control}:`;
     for (const key of this._inFlight.keys()) {
-      if (key.startsWith(prefix) && key.split(':')[2] === String(CONSOLE_CONTROL.readEvent)) this._inFlight.delete(key);
+      if (key.startsWith(prefix) && [CONSOLE_CONTROL.readEvent, CONSOLE_CONTROL.readInputEvent].some(request => key.split(':')[2] === String(request))) this._inFlight.delete(key);
     }
     return true;
   }

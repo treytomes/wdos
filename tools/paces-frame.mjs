@@ -10,8 +10,8 @@ import { seed } from './build-compiler.mjs';
 import { startSession } from './cog-compile.mjs';
 
 group('frame and time');
-await check('ABI 23 preserves frame/time calls and the separate page-size query', () => {
-  assert.equal(ABI_VERSION, 23);
+await check('ABI 24 preserves frame/time calls and the separate page-size query', () => {
+  assert.equal(ABI_VERSION, 24);
   assert.equal(SYSCALL.wait_frame, 28);
   assert.equal(SYSCALL.real_time, 29);
   assert.equal(SYSCALL.timeMs, 2);

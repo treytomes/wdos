@@ -35,6 +35,47 @@
 
 (categories "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Lists" "Characters" "Strings" "Vectors" "Hash tables" "Control" "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files" "The system" "The compiler and reader")
 
+(with-input-events "The system" procedure "(with-input-events [kinds] thunk)"
+  "Run a zero-argument thunk with the shared general raw owner; default kinds are key and resize, with mandatory recovery. A proper unique list may select key, resize and recovery only; pointer, wheel and text are not implemented. Same selections share the queue; changed selections cancel reads and discard queued events. Cleanup restores selection, not saved events.")
+(input-read-event "The system" procedure "(input-read-event [timeout-ms])"
+  "Read one canonical general event in a general scope. Omitted timeout waits; 0 polls; exact integers 1..2147483647 bound the wait. Timeout returns #f. Wrong subscription, cancellation and competing reads are errors, not timeouts. Reads flush preceding drawing and report deferred errors.")
+(input-key-down? "The system" procedure "(input-key-down? key)"
+  "Query the existing logical held-key mirror without consuming events, a drawing barrier or per-key worker round trips. Physical modifier sides combine until both release. Key must be a known stable symbol. Held state updates even when key events are not subscribed.")
+(input-event-matches? "The system" procedure "(input-event-matches? event key modifiers action)"
+  "Match a key event's stable key, exact modifier set and explicit down/up/repeat action. Modifier order does not matter; unknown or duplicate modifiers and malformed arguments are errors. Modifiers are shift, ctrl, alt, meta. A valid non-key event returns #f. Ctrl+C and the host key remain system controls; browser/OS-reserved shortcuts are not guaranteed.")
+(input-event? "The system" procedure "(input-event? value)"
+  "Whether value is a canonical general event wrapper. Bare legacy console events return #f. Events are immutable historical records, not device handles.")
+(input-event-kind "The system" procedure "(input-event-kind event)"
+  "Return key, resize or recovery. Non-events raise an argument error.")
+(input-event-epoch "The system" procedure "(input-event-epoch event)"
+  "Return the exact unsigned 64-bit owner-local loss/ownership epoch captured at admission. Not a clock or a cross-boot identity.")
+(input-event-sequence "The system" procedure "(input-event-sequence event)"
+  "Return the exact unsigned 64-bit owner-local admission ordinal, not a timestamp. Recovery, rather than ordinal gaps, indicates loss.")
+(input-event-console-event "The system" procedure "(input-event-console-event event)"
+  "Return the contained canonical legacy console record by identity for key/resize, otherwise #f. Does not read another event or copy the record.")
+(input-event-key "The system" procedure "(input-event-key event)"
+  "Return a key event's unchanged stable logical key symbol, otherwise #f. Existing code-preferred mapping makes Shift+A key a with character A; punctuation/layout and numpad fallback retain legacy semantics. No physical-code/location accessor is implemented.")
+(input-event-key-action "The system" procedure "(input-event-key-action event)"
+  "Return down, up or repeat for key events, otherwise #f. Keyboard edges and repeats are never coalesced.")
+(input-event-key-char "The system" procedure "(input-event-key-char event)"
+  "Return a key event's Unicode character or #f, otherwise #f. Key identity is distinct from resulting character; arrows/function keys can have no character. IME committed text is not implemented.")
+(input-event-modifiers "The system" procedure "(input-event-modifiers event)"
+  "Return a fresh key modifier list in shift, ctrl, alt, meta order. Resize/recovery return #f, not an empty keyboard snapshot.")
+(input-event-page-size "The system" procedure "(input-event-page-size event)"
+  "Return a fresh (width height) drawable CSS-pixel boundary snapshot for resize/recovery, otherwise #f. Zero dimensions are valid; never inferred from cells or scaled by DPR.")
+(input-event-console-size "The system" procedure "(input-event-console-size event)"
+  "Return a fresh (columns rows) text-cell boundary snapshot for resize/recovery, otherwise #f. The contained resize console record reports the same cell dimensions.")
+(input-event-recovery-reason "The system" procedure "(input-event-recovery-reason event)"
+  "Return overflow, blur, focus-return or scope-return for recovery, otherwise #f. Payload-limit belongs to future committed text and is not produced today.")
+(input-event-recovery-dropped "The system" procedure "(input-event-recovery-dropped event)"
+  "Return the exact number of admitted ordinary events discarded since the previous delivered recovery, otherwise #f. Overflow clears all 255 queued events plus the triggering event; repeated loss replaces the priority notice and accumulates counts.")
+(input-event-recovery-keys "The system" procedure "(input-event-recovery-keys event)"
+  "Return a fresh stable-key list held at the recovery boundary, otherwise #f. This immutable snapshot is not sampled later at read time. Blur clears physical and logical held keys.")
+(input-event-recovery-buttons "The system" procedure "(input-event-recovery-buttons event)"
+  "Return an empty fresh button list for recovery, otherwise #f. Mouse input is not implemented in G2.")
+(input-event-recovery-position "The system" procedure "(input-event-recovery-position event)"
+  "Return #f: G2 has no mouse position. Non-events still raise the ordinary accessor argument error.")
+
 (prompt-segment "The system" procedure "(prompt-segment content foreground [background])"
   "Makes an immutable prompt segment from a copied literal string or the symbol home-source, current-directory or home-relative-directory, and canonical color records. An omitted background inherits the selected console background. Rendering replaces non-printable/non-ASCII characters with ?. No callbacks or terminal command text.")
 (set-prompt! "The system" procedure "(set-prompt! segments [marker])"

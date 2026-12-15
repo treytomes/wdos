@@ -519,7 +519,7 @@ export function createReplWorkerKernel(options) {
         Atomics.store(control, 1, STATUS.busy);
         Atomics.store(control, 0, 1);
         Atomics.notify(control, 0);
-      } else if (waiting?.number === SYSCALL.control && waiting.args[1] === CONSOLE_CONTROL.readEvent) {
+      } else if (waiting?.number === SYSCALL.control && (waiting.args[1] === CONSOLE_CONTROL.readEvent || waiting.args[1] === CONSOLE_CONTROL.readInputEvent)) {
         waiting = null;
         host.cancelConsoleEventRead();
         Atomics.store(control, 1, STATUS.busy);

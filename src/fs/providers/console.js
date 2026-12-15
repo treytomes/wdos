@@ -172,7 +172,7 @@ export class ConsoleProvider {
     const open = this.#handles.get(handle);
     if (!open) return STATUS.badHandle;
     if (!CONSOLE.has(open.name)) return STATUS.invalid;
-    if (request === CONSOLE_CONTROL.readEvent && (open.flags & OPEN.read) === 0) return STATUS.invalid;
+    if ((request === CONSOLE_CONTROL.readEvent || request === CONSOLE_CONTROL.readInputEvent) && (open.flags & OPEN.read) === 0) return STATUS.invalid;
     if (!isConsoleQuery(request) && (open.flags & OPEN.write) === 0) return STATUS.invalid;
     if (this.#control !== null) return this.#control(request, buffer);
     if (request !== CONSOLE_CONTROL.clear || buffer.length !== 0) return STATUS.invalid;

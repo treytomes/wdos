@@ -5726,7 +5726,7 @@
   (%flush)
   (if (and (%fx< %console-target 0) (%fx< %console-fd 0))
       (set! %console-fd (%syscall 8 (%stage-path "/dev/console") 3 0 0)))
-  (let* ((query (memv request '(1 2 4 6 8 10 12 14 18 23 25 26)))
+   (let* ((query (memv request '(1 2 4 6 8 10 12 14 18 23 25 26 27 28 30)))
          (deferred (and (%fx< %console-target 0) (< request 20) (not query)))
          (fd (if (%fx< %console-target 0) %console-fd %console-target))
          (packet (if deferred (vector-append (%console-i32 request) bytes) bytes))
@@ -5739,11 +5739,12 @@
       (if (< i size) (begin (%store-byte (+ at i) (vector-ref packet i)) (loop (+ i 1)))))
     (let ((status (%syscall 27 fd (if deferred 22 request) at size)))
       (cond ((< status 0)
-             (if (and (= request 25) (= (%syscall 24 0 0 0 0) 1))
+              (if (and (memv request '(25 30)) (= (%syscall 24 0 0 0 0) 1))
                  (begin (%interrupt) (%console-call who request bytes))
                  (%file-failed who status "/dev/console")))
             (else
-             (if (not (or (= status (if query size 0)) (and (= request 25) (= status 0))))
+              (if (not (if (= request 30) (or (= status 0) (<= 32 status size))
+                           (or (= status (if query size 0)) (and (= request 25) (= status 0)))))
                  (%file-failed who -7 "/dev/console"))
              (list->vector (%bytes-at at status)))))))
 
@@ -5842,12 +5843,30 @@
 (define (%set-console-input-mode mode)
   (%console-call "with-console-input-mode" 24 (vector (if (eq? mode 'raw) 1 0) 0 0 0)))
 
+(define (%restore-input-subscription who saved)
+  ;; A delivery refusal is consumed once; it must not skip ownership cleanup.
+  (guard (e (#t (%console-call who 29 saved) (raise e)))
+    (%console-call who 29 saved)))
+
 (define (with-console-input-mode mode thunk)
   (if (not (memq mode '(line raw))) (%fail "with-console-input-mode: expected line or raw"))
   (if (not (procedure? thunk)) (%type-error "with-console-input-mode" "not a procedure" thunk))
-  (let ((saved (console-input-mode)))
+  (let ((saved (%console-call "with-console-input-mode" 28 (make-vector 16 0))))
     (%set-console-input-mode mode)
-    (%protect thunk (lambda () (%set-console-input-mode saved)))))
+    (%protect thunk (lambda () (%restore-input-subscription "with-console-input-mode" saved)))))
+
+(define (%input-read-bytes wait)
+  (%console-call "input-read-event" 30
+    (vector-append (%console-i32 1) (%console-i32 wait) (%console-i32 3072) (make-vector 3060 0))))
+(define (%input-scope mask thunk)
+  (let ((caps (%console-call "with-input-events" 27 (make-vector 16 0))))
+    (if (not (and (= (%console-u32 caps 0) 1) (= (%console-u32 caps 4) 3072)
+                  (= (%console-u32 caps 8) 19) (= (%console-u32 caps 12) 0)))
+        (%fail "with-input-events: unsupported capability")))
+  (let ((saved (%console-call "with-input-events" 28 (make-vector 16 0))))
+    (%console-call "with-input-events" 29
+      (vector-append (%console-i32 1) (%console-i32 2) (%console-i32 mask) (%console-i32 0)))
+    (%protect thunk (lambda () (%restore-input-subscription "with-input-events" saved)))))
 
 (define (console-read-event . timeout)
   (%optional "console-read-event" timeout 0 1)
@@ -7546,6 +7565,7 @@
 (require 'json)
 (require 'color)
 (require 'console-event)
+(require 'input-event)
 (require 'display)
 (require 'prompt)
 

@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 420, in 21 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 440, in 21 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -54,7 +54,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Output](#output) — `display`, `format`, `newline`, `write`
 - [Ports](#ports) — `char-ready?`, `eof-object`, `eof-object?`, `get-output-string`, `json-read`, `json-write`, `open-input-string`, `open-output-string`, `peek-char`, `read`, `read-char`, `read-line`, `read-string`, `with-output-to-string`, `write-char`, `write-string`
 - [Files](#files) — `call-with-input-file`, `call-with-input-output-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `file-exists?`, `open-input-file`, `open-input-output-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
-- [The system](#the-system) — `*env*`, `clear`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-read-event`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-scroll!`, `display-size`, `display-write-at!`, `display?`, `exit`, `get-internal-real-time`, `internal-time-units-per-second`, `load`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `reset-prompt!`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-prompt!`, `wait-frame`, `with-console-input-mode`, `with-console-state`
+- [The system](#the-system) — `*env*`, `clear`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-read-event`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-scroll!`, `display-size`, `display-write-at!`, `display?`, `exit`, `get-internal-real-time`, `input-event-console-event`, `input-event-console-size`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-sequence`, `input-event?`, `input-key-down?`, `input-read-event`, `internal-time-units-per-second`, `load`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `reset-prompt!`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-prompt!`, `wait-frame`, `with-console-input-mode`, `with-console-state`, `with-input-events`
 - [The compiler and reader](#the-compiler-and-reader) — `documentation`, `documentation-category`
 - [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `make-directory`
 - [Compiled code](#compiled-code) — `compile-file`, `compile-file-pathname`
@@ -1661,6 +1661,82 @@ Ends the program: (exit) and (exit \#t) succeed, (exit \#f) fails, (exit n) exit
 `(get-internal-real-time)`  
 Monotonic whole elapsed milliseconds for this VM, as an exact integer without signed-fixnum or 32-bit wraparound. The worker reads a shared page-sampled clock without a round trip. Resolution follows page sampling; this is elapsed time, not CPU time. Does not deliver queued drawing. A fresh VM starts a fresh clock.
 
+**`input-event-console-event`** · *procedure*  
+`(input-event-console-event event)`  
+Return the contained canonical legacy console record by identity for key/resize, otherwise \#f. Does not read another event or copy the record.
+
+**`input-event-console-size`** · *procedure*  
+`(input-event-console-size event)`  
+Return a fresh (columns rows) text-cell boundary snapshot for resize/recovery, otherwise \#f. The contained resize console record reports the same cell dimensions.
+
+**`input-event-epoch`** · *procedure*  
+`(input-event-epoch event)`  
+Return the exact unsigned 64-bit owner-local loss/ownership epoch captured at admission. Not a clock or a cross-boot identity.
+
+**`input-event-key`** · *procedure*  
+`(input-event-key event)`  
+Return a key event's unchanged stable logical key symbol, otherwise \#f. Existing code-preferred mapping makes Shift+A key a with character A; punctuation/layout and numpad fallback retain legacy semantics. No physical-code/location accessor is implemented.
+
+**`input-event-key-action`** · *procedure*  
+`(input-event-key-action event)`  
+Return down, up or repeat for key events, otherwise \#f. Keyboard edges and repeats are never coalesced.
+
+**`input-event-key-char`** · *procedure*  
+`(input-event-key-char event)`  
+Return a key event's Unicode character or \#f, otherwise \#f. Key identity is distinct from resulting character; arrows/function keys can have no character. IME committed text is not implemented.
+
+**`input-event-kind`** · *procedure*  
+`(input-event-kind event)`  
+Return key, resize or recovery. Non-events raise an argument error.
+
+**`input-event-matches?`** · *procedure*  
+`(input-event-matches? event key modifiers action)`  
+Match a key event's stable key, exact modifier set and explicit down/up/repeat action. Modifier order does not matter; unknown or duplicate modifiers and malformed arguments are errors. Modifiers are shift, ctrl, alt, meta. A valid non-key event returns \#f. Ctrl+C and the host key remain system controls; browser/OS-reserved shortcuts are not guaranteed.
+
+**`input-event-modifiers`** · *procedure*  
+`(input-event-modifiers event)`  
+Return a fresh key modifier list in shift, ctrl, alt, meta order. Resize/recovery return \#f, not an empty keyboard snapshot.
+
+**`input-event-page-size`** · *procedure*  
+`(input-event-page-size event)`  
+Return a fresh (width height) drawable CSS-pixel boundary snapshot for resize/recovery, otherwise \#f. Zero dimensions are valid; never inferred from cells or scaled by DPR.
+
+**`input-event-recovery-buttons`** · *procedure*  
+`(input-event-recovery-buttons event)`  
+Return an empty fresh button list for recovery, otherwise \#f. Mouse input is not implemented in G2.
+
+**`input-event-recovery-dropped`** · *procedure*  
+`(input-event-recovery-dropped event)`  
+Return the exact number of admitted ordinary events discarded since the previous delivered recovery, otherwise \#f. Overflow clears all 255 queued events plus the triggering event; repeated loss replaces the priority notice and accumulates counts.
+
+**`input-event-recovery-keys`** · *procedure*  
+`(input-event-recovery-keys event)`  
+Return a fresh stable-key list held at the recovery boundary, otherwise \#f. This immutable snapshot is not sampled later at read time. Blur clears physical and logical held keys.
+
+**`input-event-recovery-position`** · *procedure*  
+`(input-event-recovery-position event)`  
+Return \#f: G2 has no mouse position. Non-events still raise the ordinary accessor argument error.
+
+**`input-event-recovery-reason`** · *procedure*  
+`(input-event-recovery-reason event)`  
+Return overflow, blur, focus-return or scope-return for recovery, otherwise \#f. Payload-limit belongs to future committed text and is not produced today.
+
+**`input-event-sequence`** · *procedure*  
+`(input-event-sequence event)`  
+Return the exact unsigned 64-bit owner-local admission ordinal, not a timestamp. Recovery, rather than ordinal gaps, indicates loss.
+
+**`input-event?`** · *procedure*  
+`(input-event? value)`  
+Whether value is a canonical general event wrapper. Bare legacy console events return \#f. Events are immutable historical records, not device handles.
+
+**`input-key-down?`** · *procedure*  
+`(input-key-down? key)`  
+Query the existing logical held-key mirror without consuming events, a drawing barrier or per-key worker round trips. Physical modifier sides combine until both release. Key must be a known stable symbol. Held state updates even when key events are not subscribed.
+
+**`input-read-event`** · *procedure*  
+`(input-read-event [timeout-ms])`  
+Read one canonical general event in a general scope. Omitted timeout waits; 0 polls; exact integers 1..2147483647 bound the wait. Timeout returns \#f. Wrong subscription, cancellation and competing reads are errors, not timeouts. Reads flush preceding drawing and report deferred errors.
+
 **`internal-time-units-per-second`** · *value*  
 `internal-time-units-per-second`  
 1000: get-internal-real-time is measured in milliseconds. Divide an elapsed difference by this value to obtain seconds.
@@ -1752,6 +1828,10 @@ Selects line or raw for thunk and returns its value, restoring the enclosing mod
 **`with-console-state`** · *procedure*  
 `(with-console-state thunk)`  
 Runs thunk and returns its value, restoring caret, colors, inverse and cursor settings when the scope is left. Restores against the current grid after resize. Does not restore text, history, input, files or the VM environment.
+
+**`with-input-events`** · *procedure*  
+`(with-input-events [kinds] thunk)`  
+Run a zero-argument thunk with the shared general raw owner; default kinds are key and resize, with mandatory recovery. A proper unique list may select key, resize and recovery only; pointer, wheel and text are not implemented. Same selections share the queue; changed selections cancel reads and discard queued events. Cleanup restores selection, not saved events.
 
 
 ## The compiler and reader

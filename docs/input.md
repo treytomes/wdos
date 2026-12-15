@@ -1,10 +1,11 @@
 # Unified input — Track G1 design contract
 
-**Design milestone, 2026-12-14. Not an implementation announcement.**
-This document settles the five G1 boundary tasks in `TODO.md`. Acceptance of
-this design completes G1 only; G2–G5 still require code, parity checks and user
-documentation. All `input-*` names below are **PROPOSED**, unavailable today.
-Examples containing them are design skeletons, not executable current programs.
+**Accepted G1 design; G2 keyboard implementation integrated, 2026-12-14.**
+The general `key`, `resize` and `recovery` interface, scopes, held-key queries
+and exact shortcut matcher are implemented in both evaluators under ABI 24.
+See the [user reference](manual/12-console-input-and-layers.md#general-keyboard-events).
+Pointer/wheel input, position conversion and committed text remain G3/G4
+designs, not available APIs. Mixed-device examples below remain design skeletons.
 
 The direction is SDL-style: one ordered stream, immutable event values and
 device-specific accessors. This is not an SDL clone, a callback framework,
@@ -45,7 +46,7 @@ the queue without creating a new public console kind. Those limitations are
 documented existing behavior, not a promise of lossless keyboard edges.
 The observable recovery contract below belongs to general subscriptions.
 
-## 2. Proposed public boundary
+## 2. Public boundary and later-device proposals
 
 ### Ownership and reads
 
@@ -70,7 +71,8 @@ VM clock; ignored native events do not restart its deadline.
 
 ### Device-specific accessors
 
-All names in this table are proposed. A non-event argument raises a normal
+Key/resize/recovery accessors are implemented; pointer/wheel/text accessors
+remain proposed. A non-event argument raises a normal
 Lisp argument condition naming the accessor. A valid event of the wrong kind
 returns `#f`, including accessors whose correct-kind result is a list.
 Predicates return booleans. Lists and strings returned from accessors are fresh
@@ -326,6 +328,13 @@ and new runtime stamps at implementation time.
 
 ### Additive terminal controls, not a new syscall
 
+G2 allocates terminal request IDs **27** (`inputCapabilities`), **28**
+(`getInputSubscription`), **29** (`setInputSubscription`) and **30**
+(`readInputEvent`), under syscall `control` (27). Its capability mask is 19
+(key, resize, recovery), protocol version 1 and maximum envelope 3072 bytes.
+Legacy terminal requests 23–26 and their packets are unchanged. No new syscall
+or WasmGC type index is allocated. G3 position conversion remains unallocated.
+
 Retain syscall `control` (27) on an existing console/tty I/O descriptor.
 Propose named new private operations `inputCapabilities`,
 `getInputSubscription`, `setInputSubscription`, `readInputEvent` and
@@ -424,12 +433,12 @@ must preserve the same ownership cancellation generation so late answers cannot
 escape their scope. These are implementation obligations, not features already
 provided by today's fixed-query decoder.
 
-## 7. Proposed examples (not executable today)
+## 7. Current keyboard and proposed mixed-device examples
 
 Mixed stream with an explicit legacy projection:
 
 ```scheme
-;; PROPOSED G2/G3 skeleton — input-* is not installed today.
+;; PROPOSED G3 skeleton — pointer/wheel accessors are not installed today.
 (with-input-events
   (lambda ()
     (let loop ()
@@ -449,7 +458,7 @@ Mixed stream with an explicit legacy projection:
 Selective delivery and a proposed exact shortcut helper:
 
 ```scheme
-;; PROPOSED G2 skeleton — explicitly keep key character delivery.
+;; G2 keyboard example — explicitly keep key character delivery.
 (with-input-events '(key resize)
   (lambda ()
     (let ((event (input-read-event 0)))
@@ -489,7 +498,7 @@ Staging:
 
 1. **G1 design only:** accept this boundary and the five checkbox mappings.
    No production code, ABI allocation, compiler rebuild or manual rewrite.
-2. **G2:** add general wrapper/ownership/negotiated read plumbing and keyboard
+2. **G2 implemented:** general wrapper/ownership/negotiated read plumbing and keyboard
    conveniences, recovery, replay and image checks needed for that plumbing.
    Preserve all legacy fixtures. Document helper validation and physical-key
    optional fields without changing logical identity.
@@ -502,10 +511,9 @@ Staging:
    and text examples; authoritative procedure documentation, generated glossary
    and manual; full parity/browser validation.
 
-No user choice blocks this design: single-owner ingress filtering, preserved
-legacy records, priority recovery, native wheel units and additive terminal
-controls are the practical defaults. Parent review must explicitly accept the
-new general-only recovery kind and strict cross-subscription read errors before
-marking G1 complete. Numeric new control ids are implementation allocations,
-not permission to alter these contracts or claim
-G2–G4 have shipped.
+G1 acceptance includes single-owner ingress filtering, preserved legacy records,
+priority recovery, native wheel units and additive terminal controls. G2
+implements general-only recovery and strict cross-subscription read errors.
+Native Chromium keyboard/focus checks supplement headless parity checks;
+OS-reserved shortcuts, other browser engines and Tauri still need native
+coverage. G3/G4 have not shipped.

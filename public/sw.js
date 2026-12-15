@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'f5f78d6859b4';
+const VERSION = 'b169f8e4c3c2';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -54,6 +54,7 @@ const PRECACHE = [
   './lib/cl.lisp',
   './lib/color.lisp',
   './lib/console-event.lisp',
+  './lib/input-event.lisp',
   './lib/display.lisp',
   './docs/examples/console-backdrop-init.lisp',
   './src/os/graphics.js',
@@ -115,6 +116,7 @@ const PRECACHE = [
   './src/fs/control.js',
   './src/fs/console-batch.js',
   './src/input/console.js',
+  './src/input/events.js',
   './src/fs/providers/console.js',
   './src/fs/providers/db.js',
   './src/fs/providers/host.js',

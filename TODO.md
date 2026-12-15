@@ -136,6 +136,7 @@ Settled on 2026-12-10, for Track E:
 | 3 | Layers, pixels, images, sprites, tiles, off-screen displays | F2–F7 | One display type at a time, each with paces |
 | 4 | The demo, in Lisp, and live testing | F8 | The acceptance test: `public/demo.js` rewritten at the prompt |
 | 5 | Unified keyboard, pointer and text input | G | Extend the working console event core without competing device queues |
+| 6 | Audio device, playback and procedural sound effects | H | A small PCM device underneath a deterministic bfxr-style Lisp library |
 
 Tracks A to D (Lisp at the prompt, one root, the kernel's own memory, and
 persistence) are finished, and so is Track E but for one decision. Their
@@ -469,11 +470,13 @@ stream with device-specific accessors**, not a full SDL clone or a second
 keyboard owner. The existing raw console API already implements key
 down/up/repeat, characters, modifier snapshots, held-key queries and resize
 events in both evaluators; those are the foundation, not unfinished features.
-Names below are proposals until G1 settles their contracts.
+Later-device names remain proposals until their implementation milestones.
 
 **G1 design accepted:** [docs/input.md](docs/input.md) settles the event,
-ownership, compatibility, recovery and transport boundary. Its `input-*`
-procedures are not implemented yet; G2–G5 remain open.
+ownership, compatibility, recovery and transport boundary. G2's keyboard,
+resize and recovery APIs are implemented and covered in
+[manual chapter 12](docs/manual/12-console-input-and-layers.md#general-keyboard-events);
+pointer/wheel/text APIs remain later work.
 
 ### G1. Settle the event boundary
 
@@ -496,21 +499,25 @@ procedures are not implemented yet; G2–G5 remain open.
 
 ### G2. Keyboard conveniences and combinations
 
-- [ ] Implement G1's general event wrappers, scoped subscription/capability
+- [x] Implement G1's general event wrappers, scoped subscription/capability
       negotiation, reads and recovery notices alongside the unchanged legacy
       console interface. Add transport/replay and image-identity checks before
       extending the stream to new devices.
-- [ ] Add general `input-key-down?` over existing mirrored held state; keep
+- [x] Add general `input-key-down?` over existing mirrored held state; keep
       queries separate from event consumption and free of per-key round trips.
-- [ ] Settle and implement `input-event-matches? event key modifiers action`:
+- [x] Settle and implement `input-event-matches? event key modifiers action`:
       exact modifier-set matching independent of list order, non-key events
       return `#f`, and `down`, `up`, `repeat` remain explicit.
-- [ ] Document stable key identity versus resulting character, including
+- [x] Document stable key identity versus resulting character, including
       Shift+A, arrows, function keys, punctuation and keyboard layouts.
       Decide whether left/right modifiers and physical-key identity need
       separate optional fields rather than changing existing logical key names.
-- [ ] Preserve Ctrl+C and the configured host key as system controls.
+      Optional physical identities are deferred; the legacy key packet and
+      logical modifier semantics remain unchanged.
+- [x] Preserve Ctrl+C and the configured host key as system controls.
       Document browser/OS-reserved shortcuts that cannot reliably reach the VM.
+      Native Chromium focus-cycle, Ctrl+S and Shift+A checks pass; other engines
+      and Tauri still require native validation.
 
 ### G3. Pointer and wheel input
 
@@ -545,6 +552,109 @@ procedures are not implemented yet; G2–G5 remain open.
       manual, with a key-event inspector, Ctrl+S shortcut, held-arrow movement,
       pointer drawing and a mixed-device loop. Distinguish implemented APIs from
       proposed ones; update authoritative documentation and the generated glossary.
+
+---
+
+## Track H — Sound device and Lisp audio API
+
+Build three layers: a bounded audio device, convenient Lisp playback operations,
+and a pure, seedable **bfxr-style synthesis library**. Linux's `/dev/snd/` holds
+ALSA device nodes; wdos may use `/dev/snd/default`, but does not emulate ALSA.
+All paths and procedure names below are proposals until H1 settles them.
+No sound API is implemented yet. Start with finite mono clips; continuous
+streaming and broader formats are later work.
+
+### H1. Settle the sound boundary
+
+- [ ] Specify the `/dev/snd/default` device, open/read/write/control behavior,
+      capabilities and permissions. Keep its protocol separate from terminal
+      controls, display layers and printable command strings.
+- [ ] Specify PCM sample representation, endianness, sample-rate/channel fields,
+      finite clip limits and complete validation before playback. Choose the
+      initial mono format and define unsupported-rate/format behavior; reserve
+      stereo without silently assuming the browser's native sample rate.
+- [ ] Separate immutable clip/sample data from transient playback voices and
+      device resources. Decide ownership, copying, close semantics, cancellation,
+      stale handles and image-save/restore behavior.
+- [ ] Define overlapping effects, maximum voices, volume ranges, mixing/clipping
+      and deterministic overload/backpressure rules. Do not permit unbounded
+      queued samples, native nodes or worker messages.
+- [ ] Define readiness and failure reporting for missing/suspended audio.
+      Browser activation requires a real user gesture; no Lisp procedure may
+      pretend to manufacture one or silently discard an accepted effect.
+- [ ] Specify audio-clock scheduling and completion independently of frames,
+      VM elapsed time and filesystem replay. Decide what halt, reboot, blur,
+      backgrounding and successful/refused image restoration do to playback.
+
+### H2. Finite-clip device and host backend
+
+- [ ] Implement the device provider and bounded host/worker transport using
+      unused ABI allocations agreed in H1; preserve existing syscall numbers.
+      Validate the entire clip/envelope before creating playback effects.
+- [ ] Implement a Web Audio backend for one finite mono PCM clip, explicit
+      sample rate and bounded duration. Resample through the defined backend
+      behavior rather than changing the clip's declared rate.
+- [ ] Integrate genuine user-gesture activation, capability/readiness queries
+      and clear unavailable/suspended/refused statuses in browser and Tauri.
+- [ ] Add bounded concurrent voices, stop/cancel and volume control. Release
+      completed native resources and reject stale control operations.
+- [ ] Halt/reboot/cleanup must stop orphan playback and release resources.
+      Restored images retain data, not an active AudioContext, voice or pending
+      completion. A refused restore must not disturb live playback.
+
+### H3. Lisp clips and playback
+
+- [ ] Implement validated clip construction and inspection with explicit
+      sample rate, channels and duration, using the shared immutable-value
+      patterns. Decide whether sample access returns copies or read-only data.
+- [ ] Settle and implement `audio-ready?`, `audio-play!`, `audio-stop!` and
+      volume/capability operations in both evaluators; document exact results,
+      voice selection, error conditions and whether calls yield.
+- [ ] Keep playback free of per-sample worker round trips. Define completion
+      queries/waits and interruption only where required by the finite-clip API.
+- [ ] Preserve ordinary ports, `_`, console/input ownership, frame waits and
+      graphics batching. Pending reference evaluation must not replay an
+      already-delivered sound or create duplicate voices.
+
+### H4. Deterministic bfxr-style synthesis
+
+- [ ] Implement a pure parameter-to-clip generator with explicit duration/rate
+      bounds and a seedable noise source; synthesis itself never opens a device.
+- [ ] Add waveforms, amplitude envelope, frequency/slide, vibrato, noise and
+      filters in documented incremental slices with parameter validation.
+- [ ] Add reproducible presets such as pickup, jump, laser, hit and explosion,
+      plus bounded randomization/mutation driven by an explicit seed.
+- [ ] Define normalization/clipping and numerical tolerances. Identical inputs
+      and seeds must produce equivalent samples in both evaluators.
+- [ ] Keep “bfxr-style” distinct from file-format or bit-exact compatibility;
+      decide separately whether importing/exporting existing presets is needed.
+
+### H5. Validation, examples and documentation
+
+- [ ] Headless checks cover PCM parsing, bounds, malformed clips, capability
+      failures, voice limits, stop/cleanup, resource release and atomic refusal.
+      A recording backend verifies playback order without requiring speakers.
+- [ ] Compare synthesized samples/presets across evaluators with explicit
+      tolerances and deterministic seeds. Test duration, envelope, pitch,
+      clipping and invalid parameters independently of audible output.
+- [ ] Test worker message bounds, pending replay without duplicate playback,
+      interruptions, halt/reboot and image data/resource boundaries.
+- [ ] Real-browser/Tauri checks cover user activation, suspension/resume,
+      overlap, latency and audible output; synthetic events/headless recorders
+      cannot prove these. Document browser/OS limitations honestly.
+- [ ] Add finite examples: play a tone, layer two effects, stop a voice and
+      generate a seeded preset. Document every shipped audio/synthesis procedure
+      in the user manual and authority/glossary, with offline build integration.
+
+### H6. Later audio extensions
+
+- [ ] Continuous PCM streaming with bounded buffering, underrun/backpressure
+      policy and an audio-clock-driven producer; no per-frame/per-sample
+      assumption. Add only after finite playback and lifecycle contracts hold.
+- [ ] Stereo clips, looping and richer scheduling/mixing, with explicit limits.
+- [ ] Decide separately on encoded audio loading/export, music synthesis and
+      preset-file compatibility. Microphone capture is not implied by playback;
+      it needs its own permission and privacy design.
 
 ---
 

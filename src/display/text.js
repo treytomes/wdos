@@ -690,7 +690,7 @@ export class TextDisplay extends Display {
     const rows = Math.max(1, Math.floor(page.height / cellHeight));
 
     if (cols === this._cols && rows === this._rows) {
-      if (pageChanged) this.consoleInput.resize(cols, rows);
+      if (pageChanged) this.consoleInput.resize(cols, rows, page.width, page.height);
       return;
     }
 
@@ -703,7 +703,7 @@ export class TextDisplay extends Display {
     this._allocate(Math.max(cols, this._backingCols), Math.max(rows, this._backingRows));
     this._column = Math.min(this._column, cols - 1);
     this._row = Math.min(this._row, rows - 1);
-    this.consoleInput.resize(cols, rows);
+    this.consoleInput.resize(cols, rows, page.width, page.height);
     this.markDirty();
   }
 

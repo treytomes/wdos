@@ -905,6 +905,7 @@ group('compiler / documentation');
     ...defined('lib/json.lisp'),
     ...defined('lib/color.lisp'),
     ...defined('lib/console-event.lisp'),
+    ...defined('lib/input-event.lisp'),
     ...defined('lib/prompt.lisp'),
     ...defined('lib/display.lisp'),
     ...[...source('lib/compiler/compile.lisp').matchAll(/^\(%special '([^\s()]+)/gmu)].map((m) => /** @type {string} */ (m[1])),

@@ -10,6 +10,7 @@ import { Host, Memory, SYSCALL, READ_LINE, CARET_ORIGIN } from '../src/os/index.
 import { createTerminalControl } from '../src/os/terminal-control.js';
 import { ATLAS, check, group, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
 import { CONSOLE_EVENT_LIMIT, CONSOLE_KEY_WORDS } from '../src/input/console.js';
+import { decodeInputEvent, encodeInputEvent, INPUT_U64_MAX } from '../src/input/events.js';
 
 /** @param {number} [cols] columns @param {number} [rows] rows @returns {TextDisplay} a real cell grid */
 function grid(cols = 80, rows = 20) {
@@ -582,6 +583,314 @@ await check('raw input mode and event waits respect handle modes and release wai
   for (let i = 0; i < 8; i += 1) await Promise.resolve();
   assert.equal(text.consoleInput.pending, null);
   assert.equal(text.consoleInput.mode, 'line');
+});
+
+group('G2 general input');
+/** @param {number} selection selection @param {number} mask kinds */
+function selectionPacket(selection, mask) {
+  const bytes = new Uint8Array(16), v = new DataView(bytes.buffer);
+  v.setUint32(0,1,true); v.setUint32(4,selection,true); v.setUint32(8,mask,true);
+  return bytes;
+}
+/** @param {number} [timeout] timeout @param {number} [capacity] capacity */
+function generalPacket(timeout = 0, capacity = 3072) {
+  const bytes = new Uint8Array(capacity), v = new DataView(bytes.buffer);
+  v.setUint32(0,1,true); v.setInt32(4,timeout,true); v.setUint32(8,capacity,true);
+  return bytes;
+}
+
+await check('subscriptions negotiate only KEY/RESIZE/recovery and reject masks without effects', () => {
+  const keyboard = makeKeyboard(), text = new TextDisplay({atlas:ATLAS, window:keyboard.window});
+  const owner = text.consoleInput, control = createTerminalControl(text), caps = new Uint8Array(16);
+  assert.equal(control(OP.inputCapabilities,caps),16);
+  assert.deepEqual(words(caps),[1,3072,19,0]);
+  assert.equal(control(OP.setInputSubscription,selectionPacket(2,19)),0);
+  keyboard.key('a');
+  for (const packet of [selectionPacket(2,23),selectionPacket(2,51),selectionPacket(2,3),selectionPacket(1,19),selectionPacket(0,1)]) {
+    assert.equal(control(OP.setInputSubscription,packet),STATUS.invalid);
+    assert.equal(owner.general.length,1);
+  }
+  const selected = new Uint8Array(16);
+  assert.equal(control(OP.getInputSubscription,selected),16);
+  assert.deepEqual(words(selected),[1,2,19,0]);
+  const epoch = owner.epoch;
+  assert.equal(control(OP.setInputSubscription,selected),0);
+  assert.equal(owner.epoch,epoch); assert.equal(owner.general.length,1);
+  assert.throws(() => owner.read(0),/legacy/);
+  assert.equal(owner.general.length,1);
+  owner.setMode('raw');
+  assert.throws(() => owner.readGeneral(0,3072),/general/);
+  assert.equal(owner.general.length,0);
+  owner.dispose();
+});
+
+await check('capacity refusal never dequeues and strict variable envelope packets own their bytes', async () => {
+  const keyboard = makeKeyboard(), text = new TextDisplay({atlas:ATLAS, window:keyboard.window});
+  const owner = text.consoleInput, control = createTerminalControl(text);
+  owner.setSubscription(2,19);
+  keyboard.key('A',{code:'KeyA',shiftKey:true});
+  assert.equal(control(OP.readInputEvent,generalPacket(0,32)),STATUS.invalid);
+  assert.equal(owner.general.length,1);
+  const packet = generalPacket();
+  assert.equal(control(OP.readInputEvent,packet),64);
+  const event = decodeInputEvent(packet.slice(0,64));
+  assert.deepEqual([event.kind,event.console?.key,event.console?.char,event.console?.modifiers],['key',97,65,1]);
+  assert.equal(Object.isFrozen(event),true); assert.equal(Object.isFrozen(event.console),true);
+  packet.fill(99); assert.equal(event.console?.char,65);
+  for (const offset of [0,2,4,8,12,32,40,48,52,60]) {
+    const corrupt = encodeInputEvent(event); corrupt[offset] = 255;
+    assert.throws(() => decodeInputEvent(corrupt),/invalid/);
+  }
+  for (const offset of [0,8,12,31]) {
+    const invalid = generalPacket(); invalid[offset] = 99;
+    assert.equal(control(OP.readInputEvent,invalid),STATUS.invalid);
+  }
+  const pending = control(OP.readInputEvent,generalPacket(-1,32));
+  keyboard.key('b');
+  assert.equal(await pending,STATUS.busy);
+  assert.equal(owner.general.length,1);
+  assert.equal(control(OP.readInputEvent,generalPacket()),64);
+  owner.dispose();
+});
+
+await check('255 ordinary plus reserved recovery drops triggering event and replaces loss with boundary snapshots', () => {
+  const keyboard = makeKeyboard(), text = new TextDisplay({atlas:ATLAS, window:keyboard.window});
+  text.layout(pageOf(641,241));
+  const owner = text.consoleInput;
+  owner.setSubscription(2,19);
+  for (let i=0;i<256;i++) keyboard.key('a',{code:'KeyA',repeat:i>0});
+  assert.equal(owner.general.length,0); assert.equal(owner.recovery?.dropped,256n);
+  const first = owner.recovery;
+  keyboard.release('a',{code:'KeyA'});
+  assert.equal(owner.held.size,0);
+  assert.deepEqual(first?.keys,[97], 'snapshot is post-trigger state, not current held state');
+  for (let i=0;i<255;i++) keyboard.key('b',{code:'KeyB',repeat:i>0});
+  assert.equal(owner.general.length,0); assert.equal(owner.recovery?.dropped,512n);
+  assert.ok((owner.recovery?.epoch ?? 0n) > (first?.epoch ?? 0n));
+  assert.deepEqual(first?.keys,[97], 'replaced snapshot stays immutable');
+  keyboard.release('b',{code:'KeyB'});
+  const recovery = owner.readGeneral(0,3072);
+  assert.ok(recovery && !(recovery instanceof Promise));
+  assert.equal(recovery.kind,'recovery'); assert.deepEqual(recovery.keys,[98]);
+  assert.deepEqual([recovery.width,recovery.height,recovery.cols,recovery.rows],[641,241,80,20]);
+  const suffix = owner.readGeneral(0,3072);
+  assert.ok(suffix && !(suffix instanceof Promise));
+  assert.equal(suffix.epoch,recovery.epoch); assert.ok(suffix.sequence > recovery.sequence);
+  assert.equal(suffix.console?.action,2);
+  owner.dispose();
+});
+
+await check('blur wakes general read, clears keys and suffix; focus and scope return recover before new edges', async () => {
+  const keyboard = makeKeyboard(), text = new TextDisplay({atlas:ATLAS, window:keyboard.window}), owner = text.consoleInput;
+  owner.setSubscription(2,19);
+  keyboard.key('Shift',{code:'ShiftLeft',shiftKey:true}); keyboard.key('Shift',{code:'ShiftRight',shiftKey:true});
+  keyboard.release('Shift',{code:'ShiftLeft',shiftKey:true});
+  assert.equal(owner.held.has(266),true);
+  while(owner.readGeneral(0,3072)) {}
+  const pending = owner.readGeneral(-1,3072); keyboard.blur();
+  const recovery = await pending;
+  assert.equal(recovery?.reason,2); assert.deepEqual(recovery?.keys,[]);
+  owner.focus(); keyboard.key('c',{ctrlKey:true}); keyboard.key('o',{defaultPrevented:true});
+  assert.equal(owner.general.length,0);
+  const focus = owner.readGeneral(0,3072);
+  assert.ok(focus && !(focus instanceof Promise)); assert.equal(focus.reason,3);
+  owner.setMode('line'); owner.setSubscription(2,19);
+  const restored = owner.readGeneral(0,3072);
+  assert.ok(restored && !(restored instanceof Promise)); assert.equal(restored.reason,4);
+  owner.dispose();
+});
+
+await check('excluded keys still mirror physical sides and never restart deadline or consume slots', async () => {
+  const keyboard = makeKeyboard(), text = new TextDisplay({atlas:ATLAS, window:keyboard.window}), owner = text.consoleInput;
+  owner.setSubscription(2,18);
+  const pending = owner.readGeneral(5,3072), identity = owner.pending;
+  for (let i=0;i<300;i++) keyboard.key('a',{repeat:true});
+  keyboard.key('Shift',{code:'ShiftLeft'}); keyboard.key('Shift',{code:'ShiftRight'});
+  keyboard.release('Shift',{code:'ShiftLeft'});
+  assert.equal(owner.held.has(266),true); assert.equal(owner.pending,identity);
+  assert.equal(owner.general.length,0); assert.equal(owner.recovery,null);
+  assert.equal(await pending,null);
+  const cancelled = owner.readGeneral(-1,3072);
+  assert.throws(() => owner.readGeneral(0,3072),/already owned/);
+  owner.setMode('line');
+  await assert.rejects(Promise.resolve(cancelled),/cancelled/);
+  owner.setSubscription(2,19);
+  assert.equal(owner.pending,null);
+  owner.dispose();
+});
+
+await check('CSS resize snapshots include tiny and zero geometry, legacy projection retains cell dimensions', () => {
+  const keyboard = makeKeyboard(), text = new TextDisplay({atlas:ATLAS, window:keyboard.window}), owner = text.consoleInput;
+  text.layout(pageOf(641,241)); owner.setSubscription(2,19);
+  text.layout(pageOf(642,242));
+  const first = owner.readGeneral(0,3072);
+  assert.ok(first && !(first instanceof Promise));
+  assert.deepEqual([first.width,first.height,first.console?.cols,first.console?.rows],[642,242,80,20]);
+  text.layout(pageOf(0,0));
+  assert.deepEqual([first.width,first.height],[642,242]);
+  const zero = owner.readGeneral(0,3072);
+  assert.ok(zero && !(zero instanceof Promise));
+  assert.deepEqual([zero.width,zero.height],[0,0]);
+  assert.deepEqual(decodeInputEvent(encodeInputEvent(zero)),zero);
+  owner.dispose();
+});
+
+await check('focus gating excludes toolbar editable dialog targets and returns with no phantom held edges', async () => {
+  const keyboard=makeKeyboard();
+  const ui=/** @type {Element} */ (/** @type {unknown} */ ({closest:()=>({})}));
+  const app=/** @type {Element} */ (/** @type {unknown} */ ({closest:()=>null}));
+  const doc={activeElement:app,hasFocus:()=>true};
+  Object.defineProperty(keyboard.window,'document',{value:doc});
+  const text=new TextDisplay({atlas:ATLAS,window:keyboard.window}), owner=text.consoleInput;
+  owner.setSubscription(2,19);
+  doc.activeElement=ui;
+  keyboard.key('s',{code:'KeyS',ctrlKey:true,target:ui});
+  assert.equal(owner.general.length,0); assert.equal(owner.held.size,0);
+  doc.activeElement=app;
+  owner.focusIn(/** @type {FocusEvent} */ (/** @type {unknown} */ ({target:app})));
+  owner.readGeneral(0,3072);
+  keyboard.key('a',{code:'KeyA',target:app});
+  assert.equal(owner.held.has(97),true); owner.readGeneral(0,3072);
+  const pending=owner.readGeneral(-1,3072);
+  doc.activeElement=ui;
+  owner.focusIn(/** @type {FocusEvent} */ (/** @type {unknown} */ ({target:ui})));
+  assert.equal((await pending)?.reason,2);
+  keyboard.key('b',{target:app}); assert.equal(owner.general.length,0);
+  doc.activeElement=app;
+  owner.focusIn(/** @type {FocusEvent} */ (/** @type {unknown} */ ({target:app})));
+  const returned=owner.readGeneral(0,3072);
+  assert.ok(returned && !(returned instanceof Promise));
+  assert.equal(returned.reason,3); assert.deepEqual(returned.keys,[]);
+  assert.equal(owner.general.length,0);
+  owner.dispose();
+});
+
+await check('non-focusable canvas return uses settled focusout without focusin and resets before the next key', async () => {
+  const keyboard=makeKeyboard();
+  const body=/** @type {Element} */ (/** @type {unknown} */ ({closest:()=>null}));
+  const button=/** @type {Element} */ (/** @type {unknown} */ ({closest:()=>({})}));
+  const doc={activeElement:body,hasFocus:()=>true};
+  Object.defineProperty(keyboard.window,'document',{value:doc});
+  const text=new TextDisplay({atlas:ATLAS,window:keyboard.window}), owner=text.consoleInput;
+  owner.setSubscription(2,19);
+  keyboard.key('Shift',{code:'ShiftLeft',shiftKey:true,target:body});
+  keyboard.key('Shift',{code:'ShiftRight',shiftKey:true,target:body});
+  while(owner.readGeneral(0,3072)) {}
+  const waiting=owner.readGeneral(-1,3072);
+  doc.activeElement=button;
+  owner.focusIn(/** @type {FocusEvent} */ (/** @type {unknown} */ ({target:button})));
+  const blur=await waiting;
+  assert.equal(blur?.reason,2); assert.deepEqual(blur?.keys,[]);
+  assert.equal(owner.pressed.size,0); assert.equal(owner.held.size,0);
+  keyboard.key('x',{target:button});
+  assert.equal(owner.general.length,0);
+  // Clicking a non-focusable canvas blurs the button to body: no focusin.
+  doc.activeElement=body; owner.focusOut();
+  await Promise.resolve();
+  const returned=owner.readGeneral(0,3072);
+  assert.ok(returned && !(returned instanceof Promise));
+  assert.equal(returned.reason,3); assert.deepEqual(returned.keys,[]);
+  keyboard.key('a',{code:'KeyA',target:body});
+  const key=owner.readGeneral(0,3072);
+  assert.ok(key && !(key instanceof Promise));
+  assert.equal(key.console?.key,97); assert.equal(key.epoch,returned.epoch);
+  assert.ok(key.sequence>returned.sequence);
+  assert.deepEqual(blur?.keys,[],'delivered blur snapshot stays immutable');
+  owner.dispose();
+});
+
+await check('focusout avoids transient body recovery and keyboard ingress rechecks settled focus before deferred delivery', async () => {
+  const keyboard=makeKeyboard();
+  const body=/** @type {Element} */ (/** @type {unknown} */ ({closest:()=>null}));
+  const button=/** @type {Element} */ (/** @type {unknown} */ ({closest:()=>({})}));
+  const editable=/** @type {Element} */ (/** @type {unknown} */ ({closest:()=>({})}));
+  let focused=true;
+  const doc={activeElement:body,hasFocus:()=>focused};
+  Object.defineProperty(keyboard.window,'document',{value:doc});
+  const text=new TextDisplay({atlas:ATLAS,window:keyboard.window}), owner=text.consoleInput;
+  owner.setSubscription(2,19);
+  doc.activeElement=button;
+  owner.focusIn(/** @type {FocusEvent} */ (/** @type {unknown} */ ({target:button})));
+  owner.readGeneral(0,3072);
+  // A button -> editable transfer temporarily exposes body during focusout.
+  doc.activeElement=body; owner.focusOut(); owner.focusOut();
+  const token=owner.focusCheck;
+  doc.activeElement=editable;
+  owner.focusIn(/** @type {FocusEvent} */ (/** @type {unknown} */ ({target:editable})));
+  await Promise.resolve();
+  assert.ok(token); assert.equal(owner.readGeneral(0,3072),null);
+  keyboard.key('b',{target:editable}); assert.equal(owner.held.size,0);
+  // A key can arrive after the canvas click but before the deferred check.
+  doc.activeElement=body; owner.focusOut();
+  keyboard.key('c',{code:'KeyC',target:body});
+  const recovery=owner.readGeneral(0,3072);
+  assert.ok(recovery && !(recovery instanceof Promise));
+  assert.equal(recovery.reason,3); assert.deepEqual(recovery.keys,[]);
+  const key=owner.readGeneral(0,3072);
+  assert.ok(key && !(key instanceof Promise)); assert.equal(key.console?.key,99);
+  await Promise.resolve();
+  assert.equal(owner.readGeneral(0,3072),null,'no duplicate focus-return');
+  // Background focusout and window refocus while UI remains active never return.
+  focused=false; owner.blur(); owner.readGeneral(0,3072);
+  assert.equal(owner.appFocused,false);
+  owner.focusOut(); await Promise.resolve();
+  keyboard.key('d',{target:body}); assert.equal(owner.held.size,0);
+  focused=true; doc.activeElement=button; owner.focus();
+  assert.equal(owner.appFocused,false); assert.equal(owner.readGeneral(0,3072),null);
+  doc.activeElement=body; owner.focusOut(); await Promise.resolve();
+  const actualReturn=owner.readGeneral(0,3072);
+  assert.ok(actualReturn && !(actualReturn instanceof Promise)); assert.equal(actualReturn.reason,3);
+  owner.dispose();
+});
+
+await check('changed masks cancel reads and scope return accumulates discarded ordinary counts without stale suffix', async () => {
+  const keyboard=makeKeyboard(), text=new TextDisplay({atlas:ATLAS,window:keyboard.window}), owner=text.consoleInput;
+  owner.setSubscription(2,19); keyboard.key('a'); keyboard.key('b');
+  const epoch=owner.epoch;
+  owner.setSubscription(2,18);
+  assert.ok(owner.epoch>epoch);
+  const recovery=owner.readGeneral(0,3072);
+  assert.ok(recovery && !(recovery instanceof Promise)); assert.equal(recovery.dropped,2n);
+  const pending=owner.readGeneral(-1,3072); owner.setMode('raw');
+  await assert.rejects(Promise.resolve(pending),/cancelled/);
+  assert.equal(owner.read(0),null);
+  owner.setSubscription(2,19);
+  const restored=owner.readGeneral(0,3072);
+  assert.ok(restored && !(restored instanceof Promise)); assert.equal(restored.dropped,0n);
+  assert.deepEqual(restored.keys,[97,98]);
+  owner.dispose();
+});
+
+await check('u64 counters exhaust fail closed rather than wrap', () => {
+  const keyboard = makeKeyboard(), text = new TextDisplay({atlas:ATLAS, window:keyboard.window}), owner = text.consoleInput;
+  owner.setSubscription(2,19); owner.sequence = INPUT_U64_MAX;
+  assert.throws(() => owner.push({kind:'key',key:97,action:1,char:97,modifiers:0,cols:0,rows:0}),/exhausted/);
+  assert.equal(owner.selection,0); assert.equal(owner.general.length,0);
+  owner.setSubscription(2,19); owner.epoch = INPUT_U64_MAX;
+  assert.throws(() => owner.setMode('line'),/exhausted/); assert.equal(owner.selection,0);
+  owner.dispose();
+});
+
+await check('general handle reads enforce authority, one pending alias and halt cleanup', async () => {
+  const keyboard = makeKeyboard(), text = new TextDisplay({atlas:ATLAS, window:keyboard.window});
+  const host = new Host({memory:new Memory(),terminal:text,vfs:createRoot()});
+  host.memory.writeBytes(0x100,[...new TextEncoder().encode('/dev/tty'),0]);
+  const read = host.syscall(SYSCALL.open,0x100,OPEN.read), write = host.syscall(SYSCALL.open,0x100,OPEN.write);
+  const both = host.syscall(SYSCALL.open,0x100,OPEN.read|OPEN.write);
+  host.memory.writeBytes(0x200,selectionPacket(2,19));
+  assert.equal(host.syscall(SYSCALL.control,read,OP.setInputSubscription,0x200,16),STATUS.invalid);
+  assert.equal(host.syscall(SYSCALL.control,both,OP.setInputSubscription,0x200,16),0);
+  host.memory.writeBytes(0x400,generalPacket(-1));
+  assert.equal(host.syscall(SYSCALL.control,write,OP.readInputEvent,0x400,3072),STATUS.invalid);
+  assert.equal(host.syscall(SYSCALL.control,read,OP.readInputEvent,0x400,3072),STATUS.pending);
+  host.memory.writeBytes(0x1400,generalPacket(-1));
+  assert.equal(host.syscall(SYSCALL.control,both,OP.readInputEvent,0x1400,3072),STATUS.busy);
+  keyboard.blur();
+  for(let i=0;i<8;i++) await Promise.resolve();
+  host.memory.writeBytes(0x400,generalPacket(-1));
+  assert.equal(host.syscall(SYSCALL.control,read,OP.readInputEvent,0x400,3072),128);
+  assert.equal(decodeInputEvent(host.memory.readBytes(0x400,128)).reason,2);
+  host.syscall(SYSCALL.exit,0); assert.equal(text.consoleInput.selection,0);
 });
 
 report();

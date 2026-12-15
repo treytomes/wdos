@@ -419,13 +419,13 @@ export class HostFiles {
    * @returns {Uint8Array} a query reply, or an empty mutation result
    */
   consoleControl(request, buffer) {
-    if (request === CONSOLE_CONTROL.readEvent && this.#eventInterrupted) {
+    if ((request === CONSOLE_CONTROL.readEvent || request === CONSOLE_CONTROL.readInputEvent) && this.#eventInterrupted) {
       this.#eventInterrupted = false;
       this.#beforeControl(true);
       throw new Interrupt('interrupted');
     }
     if (request !== CONSOLE_CONTROL.flush && request !== CONSOLE_CONTROL.keyDown &&
-        (this.#targetFd >= 0 || isConsoleQuery(request))) this.flushConsole();
+         (this.#targetFd >= 0 || isConsoleQuery(request) || request === CONSOLE_CONTROL.setInputSubscription)) this.flushConsole();
     if (this.#targetFd < 0 && request < CONSOLE_CONTROL.batch && !isConsoleQuery(request)) {
       const packet = new Uint8Array(4 + buffer.length);
       new DataView(packet.buffer).setUint32(0, request, true);
@@ -452,8 +452,9 @@ export class HostFiles {
     this.#host.memory.writeBytes(address, buffer);
     const status = this.#call(SYSCALL.control, fd, request, address, buffer.length);
     if (status < 0) throw new FileFailure('/dev/console', status);
-    if (status !== (isConsoleQuery(request) ? buffer.length : 0) &&
-        !(request === CONSOLE_CONTROL.readEvent && status === 0)) throw new FileFailure('/dev/console', STATUS.invalid);
+    if (request === CONSOLE_CONTROL.readInputEvent ? status !== 0 && (status < 32 || status > buffer.length) :
+        status !== (isConsoleQuery(request) ? buffer.length : 0) &&
+         !(request === CONSOLE_CONTROL.readEvent && status === 0)) throw new FileFailure('/dev/console', STATUS.invalid);
     return this.#host.memory.readBytes(address, status).slice();
   }
   interruptEvent() { this.#eventInterrupted = true; }
@@ -933,17 +934,46 @@ export function installSystem(interp, files) {
     view(packet).setUint32(0, mode === sym('raw') ? 1 : 0, true);
     files.consoleControl(CONSOLE_CONTROL.setInputMode, packet);
   };
+  const subscription = () => files.consoleControl(CONSOLE_CONTROL.getInputSubscription, new Uint8Array(16));
+  /** @param {Uint8Array} packet selection */
+  const select = (packet) => files.consoleControl(CONSOLE_CONTROL.setInputSubscription, packet);
+  /** Restore ownership even when the first delivery barrier refuses drawing.
+   * @param {Uint8Array} packet saved selection */
+  const restoreSelection = (packet) => {
+    try { select(packet); }
+    catch (error) { select(packet); throw error; }
+  };
+  interp.primitive('%input-read-bytes', 1, 1, ([timeout]) => guarded('input-read-event', () => {
+    const packet = new Uint8Array(3072);
+    view(packet).setUint32(0, 1, true);
+    view(packet).setInt32(4, Number(timeout), true);
+    view(packet).setUint32(8, packet.length, true);
+    return [...files.consoleControl(CONSOLE_CONTROL.readInputEvent, packet)].map(BigInt);
+  }));
+  interp.primitive('%input-scope', 2, 2, ([mask, thunk]) => guarded('with-input-events', () => {
+    if (!(thunk instanceof Procedure) || typeof mask !== 'bigint') throw new CogError('with-input-events: invalid selection');
+    const caps = files.consoleControl(CONSOLE_CONTROL.inputCapabilities, new Uint8Array(16));
+    if (view(caps).getUint32(0,true) !== 1 || view(caps).getUint32(4,true) !== 3072 ||
+        view(caps).getUint32(8,true) !== 19 || view(caps).getUint32(12,true) !== 0) throw new CogError('with-input-events: unsupported capability');
+    const saved = subscription(), packet = new Uint8Array(16);
+    view(packet).setUint32(0,1,true); view(packet).setUint32(4,2,true); view(packet).setUint32(8,Number(mask),true);
+    select(packet);
+    let pending = false;
+    try { return interp.apply(thunk, []); }
+    catch (error) { pending = error instanceof Pending; throw error; }
+    finally { if (!pending) restoreSelection(saved); }
+  }));
   interp.primitive('console-input-mode', 0, 0, () => guarded('console-input-mode', inputMode));
   interp.primitive('with-console-input-mode', 2, 2, ([mode, thunk]) => {
     if (mode !== sym('raw') && mode !== sym('line')) throw new CogError('with-console-input-mode: expected line or raw');
     if (!(thunk instanceof Procedure)) throw new CogError('with-console-input-mode: not a procedure');
     return guarded('with-console-input-mode', () => {
-      const saved = inputMode();
+      const saved = subscription();
       setInputMode(mode);
       let pending = false;
       try { return interp.apply(thunk, []); }
       catch (error) { pending = error instanceof Pending; throw error; }
-      finally { if (!pending) setInputMode(saved); }
+      finally { if (!pending) restoreSelection(saved); }
     });
   });
   interp.primitive('console-key-down?', 1, 1, ([key]) => {
