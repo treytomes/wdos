@@ -108,6 +108,16 @@ can customize it again. Restore does not run user initialization again.
 Pixels, images, sprites, tiles, offscreen displays and
 graphics persistence are **not** implemented by this milestone.
 
+Borrowed wrappers do not own or free their backing displays: ordinary mode
+swaps retain manager reserves independently of Lisp reachability. There is no
+public graphics release operation. F1's
+[owned-resource lifetime design](graphics-boundary.md#settled-future-design-owned-resources-and-release)
+requires explicit release plus VM teardown for later owned resources, with
+separate attachment/dependency references; it does not add F3–F7 APIs.
+The [common image default](graphics-boundary.md#settled-future-design-common-session-image-default)
+refuses reachable opaque resources and permits ordinary data/specifications
+without automatic resource reconstruction.
+
 ### Program-owned text drawing
 
 All text procedures require an attached program text handle; solid-color,

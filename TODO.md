@@ -253,22 +253,25 @@ the design, and it is settled in [docs/display.md](docs/display.md) and
       terminal-handle control path and ordered writer. Implemented for F2;
       later drawing families extend this boundary rather than inventing
       `/dev/display` or repurposing `image_files`.
-- [ ] **What a program holds.** A display, an image, a sprite and a tile set
-      live on the page; a program holds a handle to each, a Lisp value that
-      prints as `#<sprite 12>` and answers its own predicate. Settle when the
-      page's object is freed: explicitly (`free!`), when the session starts
-      over, or when the handle is collected (WasmGC gives no finalizer; the
-      worker's host could register the handle with a `FinalizationRegistry`).
-      F2's borrowed display wrappers and stale attachment generations are
-      implemented; allocation/freeing for later owned resources remains open.
-- [ ] **What an image of the session does with them.** A handle cannot travel
-      in a saved image as it is (E8 refuses what it cannot write). Settle
-      whether `save` refuses a session that holds one, writes the page's
-      state (pixels, tile cells, sprite fields) into the image, or carries how
-      each was made (an image's file path) and remakes it on `restore`.
-      Reachable F2 handles already refuse save; successful restore invalidates
-      them and resets program reserves, preserving the current solid backdrop.
-      Later image/sprite/tile resource persistence still needs its own decision.
+- [x] **What a program holds — design settled, borrowed F2 implemented.**
+       [The lifetime contract](docs/graphics-boundary.md#settled-future-design-owned-resources-and-release)
+       keeps layers manager-owned and requires explicit release plus VM teardown
+       for future owned resources, without relying on finalizers. Release
+       invalidates handle aliases; separate attachments/reserves/dependencies
+       retain backing until their last reference is removed. Finite quotas,
+       non-reused IDs, acyclic shared dependencies and failure cleanup are
+       required. F4–F7 must implement named release APIs and lifecycle/parity
+       paces before shipping; no owned-resource release API is available yet.
+- [x] **What an image of the session does with them — common default settled.**
+       [The image contract](docs/graphics-boundary.md#settled-future-design-common-session-image-default)
+       refuses all reachable opaque graphics wrappers, live or stale, including
+       `_`, containers and closures. Ordinary data/specs may serialize without
+       automatic reconstruction or page buffers. Compiled F2 save/restore is
+       checked; successful restore invalidates handles and resets program
+       reserves, preserving the current solid backdrop; refused restore does
+       not clean up resources. Reference save/restore is unsupported. F4–F7
+       inherit this default; any persistence exception needs an explicit tested
+       family contract before implementation.
 - [x] **The console's public API and ownership are settled.**
       [docs/console.md](docs/console.md) specifies colors, caret, clearing,
       dimensions, cursor state, positioned text, raw cells, regions, scrolling,
@@ -349,11 +352,15 @@ the design, and it is settled in [docs/display.md](docs/display.md) and
       absolute tabs and honors inverse; raw glyphs/colors are literal.
       Long strings use bounded visible-run packets, and pending input cannot
       replay drawing or scrolling. Scoped state restores after errors and resize.
-- [ ] **Both evaluators.** Console parity is implemented and checked. Finish
-      graphics/layer parity as those handles are introduced. The reference evaluator gets the same builtins over
-      the same calls, so it stays the oracle compiled code is compared with,
-      and the paces drive both with the display system's recording stubs
-      (`tools/paces-fixtures.mjs`), headless, as the layer paces do.
+- [x] **Both evaluators — shipped console/F2 boundary.** Shared canonical
+       handle/color wrappers and actual layer/text behavior are checked in
+       reference and compiled prompts: validation/protected/stale handles,
+       focus presentation, ordered queries/frame barriers, atomic batching and
+       counted worker posts. [Focused evidence](docs/graphics-boundary.md#focused-acceptance-shipped-consolef2-boundary)
+       names graphics/console/kernel and metadata parity paces; image graph
+       refusal/restore checks are compiled-only. F3–F7 must add implementation
+       and evaluator parity for each later family; this does not claim their
+       APIs, native-browser rasters or F8 demo acceptance are complete.
 
 ### F2. Layers
 

@@ -9,7 +9,7 @@ import { TextDisplay } from '../src/display/text.js';
 import { rgba, color as palette } from '../src/display/color.js';
 import { createDisplaySystem, DEFAULT_STACK } from '../src/display/index.js';
 import { Host, Machine, Memory, SYSCALL, ABI_VERSION } from '../src/os/index.js';
-import { STATUS } from '../src/fs/status.js';
+import { OPEN, STATUS } from '../src/fs/status.js';
 import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { environmentSource } from '../src/os/user-config.js';
 import { createRoot } from '../src/fs/root.js';
@@ -851,4 +851,46 @@ for (const compiled of [false, true]) {
     } finally { p.stop(); }
   });
 }
+await check('compiled: image graph refuses borrowed handles through last results and closures, live or stale', async () => {
+  const p = await prompt(true);
+  try {
+    await p.type("(set-display-mode! 0 'solid-color)");
+    await p.type('(let ((d (display-layer 0))) (set-display-alpha! d 1/4) (set-display-color! d (color 12 34 56)) (console-flush))');
+    await p.type('(save "/home/ephemeral-graph.image")');
+    assert.match(output(p.text), /saved \/home\/ephemeral-graph\.image/u);
+    const layer = p.manager.display(0);
+    const console = p.manager.display(3);
+    const state = [layer.alpha, /** @type {SolidColorDisplay} */ (layer).color, p.text.color, p.text.selectedBackgroundColor, p.text.inverse];
+    let refusal = 0;
+    const refuse = async () => {
+      const marker = `graph-refused-${++refusal}`;
+      await p.type(`(guard (e (#t (list '${marker} (error-object-message e)))) (save "/home/refused-graph.image"))`);
+      assert.ok(output(p.text).includes(`(${marker} "save: cannot save a graphics handle")`));
+      assert.equal(p.manager.display(0), layer);
+      assert.equal(p.manager.display(3), console);
+      assert.deepEqual([layer.alpha, /** @type {SolidColorDisplay} */ (layer).color, p.text.color, p.text.selectedBackgroundColor, p.text.inverse], state);
+      assert.equal(await p.vfs.open('/home/refused-graph.image', OPEN.read), STATUS.notFound);
+    };
+    // No named handle: the last interactive result is the sole public root.
+    await p.type('(display-layer 0)');
+    await refuse();
+    await p.type('(display-layer 0)');
+    await p.type("(set-display-mode! 0 'off)");
+    await p.type("(set-display-mode! 0 'solid-color)");
+    await refuse();
+    // The guarded refusal replaced _, so only this closure retains a handle.
+    await p.type('(define held-display (let ((d (display-layer 0))) (lambda () d)))');
+    await p.type("'no-handle-result");
+    await refuse();
+    await p.type("(set-display-mode! 0 'off)");
+    await p.type("(set-display-mode! 0 'solid-color)");
+    await refuse();
+    await p.type('(set! held-display #f)');
+    await p.type("'no-handle-result");
+    await p.type('(save "/home/released-roots.image")');
+    assert.match(output(p.text), /saved \/home\/released-roots\.image/u);
+    assert.equal(p.manager.display(0), layer, 'saving does not discard page reserves');
+    assert.equal(p.manager.display(3), console);
+  } finally { p.stop(); }
+});
 report();

@@ -1,6 +1,9 @@
-# Track F graphics boundary — first layer milestone
+# Track F graphics boundary
 
-**F2 layers and program-owned text drawing implemented locally for review.**
+**Implemented:** the console core and F2 borrowed layers, solid colors/alpha
+and program text drawing, in both evaluators.
+**Settled future design:** owned-resource lifetime and session-image defaults
+below; F3–F7 resource APIs are not implemented.
 The console API in [console.md](console.md), frame/time APIs and CSS page-size
 query are already available. None of the work below blocks prompt styling,
 positioned text, raw CP437 cells or foreground/background colors.
@@ -12,7 +15,7 @@ positioned text, raw CP437 cells or foreground/background colors.
   same ordered worker/page delivery discipline: bounded asynchronous mutation
   batches, synchronous queries and explicit error barriers.
 - Flush before a query, input wait, frame wait and datum completion. `wait-frame`
-  must drain graphics as well as console work once graphics batches exist.
+  drains graphics as well as console work.
 - Copy payloads before returning to the VM. Colors cross as validated RGBA
   bytes from the existing standard color record, never JS objects or CSS strings.
 - Validate complete envelopes, operations, handle kinds and protected-slot rules
@@ -20,7 +23,8 @@ positioned text, raw CP437 cells or foreground/background colors.
 
 ## First public milestone: layers
 
-Expose the initial layer operations through `(require 'display)`:
+The boot-loaded display library exposes the initial layer operations;
+`(require 'display)` is harmless:
 
 - `display-layer`, `display-mode`, `set-display-mode!`;
 - a display predicate and selected alpha query/setter;
@@ -44,36 +48,110 @@ the CSS page query. Pixels, images, sprites and tiles follow later.
   selected alpha or an erasure of program-layer contents. Raw mode/program
   execution restores normal presentation; debugger line input uses the override.
 
-## Handle model
+## Implemented: borrowed layer handles
 
 - One registry per VM/renderer binding; no JS objects travel into Lisp.
-- Typed opaque wrappers with private IDs and no public field setters. Prefer
-  canonical library records initially, avoiding a new Wasm value type.
-  Handle-specific printing must recognize actual registered types, not merely
-  record names, and must leave ordinary record printing unchanged.
+- Typed opaque wrappers with private IDs and no public field setters use
+  canonical library records, avoiding a new Wasm value type. A record's
+  name alone does not establish handle identity; ordinary record printing is
+  unchanged.
 - IDs increase monotonically and are not reused within the VM's lifetime.
   Every request validates the registry entry and its kind.
-- A layer handle also identifies its attachment generation. Add a monotonic
-  slot revision at the manager boundary so an old handle remains invalid even
+- A layer handle also identifies its attachment generation. A monotonic
+  slot revision at the manager boundary keeps an old handle invalid even
   when the manager later reactivates the same reserved JS display object.
 - Repeated queries within the same attachment generation refer to the same
   resource. Mode changes invalidate the old generation before subsequent use.
   Wrappers use ordinary canonical record printing (`#<display>`), without
   changing the printer for other record types.
-- Layer-owned displays are borrowed, bounded resources. Off-screen displays
-  and other owned resources need explicit release/session cleanup; their
-  dependency/free rules must be settled before those families are exposed.
+- Layer-owned displays are borrowed, bounded resources. Dropping a wrapper
+  does not release the display. There is no public graphics release procedure.
+  The registry keeps at most one entry per program slot, removing obsolete
+  entries when a new attachment is queried; IDs never rewind on reset and
+  exhaustion of the unsigned 32-bit ID range refuses acquisition.
+- A mode swap detaches an attachment, not its reserved backing object.
+  The manager retains one display per registered mode per slot, including its
+  contents and alpha, for reactivation. Reacquiring a handle cannot revive an
+  earlier attachment generation. Reset discards program reserves; console
+  layer 3 and its input owner are not generic graphics resources.
 
-## Conservative first image policy
+## Settled future design: owned resources and release
+
+Images, sprites, tile sets and off-screen displays exposed by F4–F7 will have
+typed opaque handles, not page objects. Those families must adopt explicit
+release operations and the following rules before shipping. This section
+specifies semantics, **not new public procedure names or an implemented API**.
+
+1. **Ownership is separate from attachment.** An owned handle grants one
+   explicit ownership reference. Copies of that Lisp value are aliases, not
+   new ownership references. An attachment, a manager reserve and a resource
+   dependency each retain their own backing reference. Becoming off-screen,
+   removing a sprite from a display or changing a layer mode does not, by
+   itself, release an owned handle.
+2. **Release invalidates authority immediately.** A successful release consumes
+   that ownership reference once and makes every alias of that handle stale.
+   Later operations, including a second release, refuse it without effects.
+   Backing storage remains usable by existing attachments/dependencies until
+   their references are removed; it is disposed exactly once when its last
+   reference is gone. A new acquisition, if a family permits one, gets a fresh
+   ID/generation and cannot be affected by an old alias. Borrowed layer handles
+   cannot be passed to owned release operations, especially not to free the
+   console or a manager's reserved display.
+3. **Dependencies retain sources.** A sprite retains its image; a tile set
+   retains its source image and a tile display retains its tile set. A display
+   retains installed sprites. Replacing/removing a dependency releases the old
+   reference only after the new reference is validated and retained. Shared
+   images are not freed when just one dependent is removed. A dependency on an
+   off-screen source follows the same rule. Families must explicitly distinguish
+   a copied sample/snapshot from a retained live source. Reject dependency cycles
+   before effects; use a directed acyclic backing graph, not a cycle collector.
+4. **Reserves are real references, not leaks hidden by detachment.** Ordinary
+   layer mode swaps retain their existing bounded reserves. Future installation
+   replaces the relevant reserve reference, dropping the displaced one, and
+   validates the destination (including protected 3), source and layout before
+   changing either attachment. F7 must specify its detach/replacement operations
+   consistently: only those operations, reserve replacement/reset and teardown
+   remove attachment/reserve references. Explicit owned release alone does not.
+5. **Bound allocation before effects.** Each future family must publish finite
+   per-VM entry, backing-byte, dimension and pending-payload limits, including
+   resources retained only by attachments/dependencies. Count shared backing
+   once, but count every retained reference correctly. Reserve quota before
+   allocation/decode; exhaustion refuses rather than evicting a live resource
+   or wrapping/reusing an ID. IDs/generations must never wrap into old authority.
+   Retire released entries without keeping an unbounded tombstone registry.
+6. **Failure is not teardown.** Validate a whole request/batch and reserve its
+   required capacity before effects. A refused allocation, release, dependency
+   change or installation leaves existing handles, references and attachments
+   intact; discard provisional storage/reservations. An asynchronous decode or
+   upload abandoned on error/interruption must release provisional resources,
+   and a late reply from an old VM generation must never publish a handle.
+   Ordinary guarded errors do not destroy already committed graphics state.
+7. **Teardown is the backstop.** Successful restore, shutdown/reboot or loss of
+   the VM/renderer binding invalidates all its handles, cancels provisional work,
+   drops owned and attachment/reserve references and disposes the orphaned graph,
+   without destroying the console/view's separately owned native resources.
+   Dropping the last Lisp alias without explicit release may retain its owned
+   reference until teardown: quota exhaustion is an honest refusal, not a reason
+   to guess Lisp reachability.
+
+WasmGC supplies no resource finalizer, and JavaScript `FinalizationRegistry`
+cannot provide timely or guaranteed collection across the worker/page boundary.
+Finalizers may be optional best-effort housekeeping only; no correctness,
+capacity guarantee or dependency lifetime may rely on them. A finite registry,
+explicit release and deterministic VM teardown make this policy usable without
+inventing automatic GC ownership.
+
+## Implemented: F2 session-image behavior
 
 Refuse saving reachable opaque graphics wrappers, including stale wrappers,
-until a reconstruction/persistence contract exists. Do not serialize an ID that
-could accidentally refer to a different resource after restore.
+through globals, `_`, containers or captured closure state. Do not serialize an
+ID that could accidentally refer to a different resource after restore.
 
 Successful session restoration/reboot must invalidate the old graphics registry
 and clean up program-layer resources without replacing the console. A refused
-restore must leave resources intact. Detailed image/sprite/tile dependency rules
-and GPU disposal remain decisions for their implementation milestones.
+restore must leave resources intact. Session save/restore is supported by the
+compiled evaluator only; reference graphics calls use the same host boundary,
+but the reference evaluator has no session-image API.
 
 The managed-backdrop exception is explicit: successful restore preserves the
 **current** solid layer-7 color and alpha while invalidating its old handles.
@@ -83,7 +161,39 @@ Scripts use the generic setters with ephemeral handles, not a new public setter.
 The internal `%console-backdrop-color` contrast getter uses operation 7 under
 graphics 31 and allocates no handles; see the recipe and contract in display.md.
 
-## Focused acceptance
+## Settled future design: common session-image default
+
+The default for **all future page-owned graphics resources** is the same
+refusal: every opaque wrapper reachable from the saved Lisp graph, live,
+released or stale, prevents saving. Follow containers, records, closures and
+shared/cyclic Lisp structure; do not limit the check to named globals or consult
+host liveness to decide whether a wrapper is serializable. A dependent handle
+also refuses save even when the source image handle is no longer Lisp-reachable.
+
+Ordinary immutable data/specifications containing no opaque handles may travel
+through the existing serializer. Pure image samples represented as ordinary
+data are different from a decoded page/device image handle. Saving a path or
+sample data does not load, decode, install or reconstruct a graphics resource
+on restore; programs may explicitly recreate resources later under the relevant
+family's APIs. Do not capture canvas/GPU buffers, native objects, renderer focus,
+console screen/history/input ownership, held keys, queues or pending work.
+
+Saving without reachable handles is allowed even if the page still retains
+resources. Successful restore discards those resources under the teardown rules,
+with the implemented current-solid-backdrop exception above. Validate the
+session and file permissions before destructive cleanup: a refused restore
+must not release resources, invalidate IDs, detach layers or alter the console.
+The existing ordered delivery/error barriers still apply; this is not rollback
+of unrelated drawing already delivered before the restore request.
+
+A family that needs persistence/reconstruction beyond this default must state
+and test an explicit F4–F7 contract before implementation, including dependencies,
+bounds, versioning, failure atomicity and evaluator support. It cannot silently
+reinterpret saved IDs or assume that a PNG path reconstructs a resource. Audio's
+separate ownership/image design in [audio.md](audio.md) is not governed by this
+graphics policy.
+
+## Focused acceptance: shipped console/F2 boundary
 
 - Slot bounds/mode/alpha/color validation and guarded errors in both evaluators.
 - Layer-3 refusal on the Lisp surface **and** raw host request path.
@@ -92,13 +202,38 @@ graphics 31 and allocates no handles; see the recipe and contract in display.md.
 - Line/debugger readability without changing selected program alpha/content.
 - Save/restore refusal and cleanup without damaging the console or user files.
 
-The prompt agent works on terminal presentation independently. Its changes must
-not depend on these proposed graphics procedures.
+The common public wrappers and canonical handle/color records load in both
+evaluators. Acceptance requires actual manager/layer state, not just matching
+procedure names. `tools/paces-graphics.mjs` drives reference and compiled prompts
+against `DisplayManager`, `TextDisplay` and recording rendering contexts:
+
+- `public text wrappers draw literal cells and clipped positioned text without
+  console state changes` checks cells, RGBA, canonical returned colors, tabs,
+  input non-ownership and line/raw presentation in each evaluator.
+- `public text wrappers reject arities, types, malformed invisible suffixes and
+  invalid handles` checks fake types, protected/wrong-kind/stale handles and
+  refusal without drawing a prefix.
+- `public text query barriers, atomic failures, bounded batching and images`
+  and `require, layers, colors, alpha, guard errors and standard display` check
+  delivered state, first-error consumption, frame replay and counted worker posts.
+- Raw-host protection, malformed-envelope, attachment-ID and backdrop checks
+  exercise the shared host/manager boundary independently of the Lisp wrappers.
+- `compiled: image graph refuses borrowed handles through last results and
+  closures, live or stale` checks graph roots and save refusal without layer or
+  console damage, plus successful ephemeral-handle saving.
+
+`tools/paces-console.mjs` covers terminal state/drawing/input and batch validation;
+the `console batching` checks in `tools/paces-cog-kernel.mjs` prove evaluator
+ordering and last-result parity. The five `documentation` checks in
+`tools/paces-wasm.mjs` verify binding/category/documentation parity, explicitly
+recording compiled-only save/restore. Compiled image checks are not claims of a
+reference save/restore implementation.
 
 The implemented packet format and public contracts are in
 [display.md](display.md#lisp-layers-first-f2-milestone). Other
-graphics families remain later milestones; owned-resource dependencies and
-full persistence have deliberately not been invented here.
+graphics families remain later milestones and must add their own implementation,
+resource-limit/lifecycle/dependency and evaluator parity paces. These headless
+checks do not establish native-browser raster or later F8 demo acceptance.
 
 ## Additive text transport
 
