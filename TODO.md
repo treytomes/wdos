@@ -558,36 +558,41 @@ pointer/wheel/text APIs remain later work.
 Build three layers: a bounded audio device, convenient Lisp playback operations,
 and a pure, seedable **bfxr-style synthesis library**. Linux's `/dev/snd/` holds
 ALSA device nodes; wdos may use `/dev/snd/default`, but does not emulate ALSA.
-All paths and procedure names below are proposals until H1 settles them.
+H1's contract is accepted in [docs/audio.md](docs/audio.md): signed16 mono
+clips, bounded finite uploads/voices, genuine activation and replay-safe
+acceptance. Procedure names are specified for future implementation, not
+available APIs.
 No sound API is implemented yet. Start with finite mono clips; continuous
 streaming and broader formats are later work.
 
 ### H1. Settle the sound boundary
 
-- [ ] Specify the `/dev/snd/default` device, open/read/write/control behavior,
+- [x] Specify the `/dev/snd/default` device, open/read/write/control behavior,
       capabilities and permissions. Keep its protocol separate from terminal
       controls, display layers and printable command strings.
-- [ ] Specify PCM sample representation, endianness, sample-rate/channel fields,
+- [x] Specify PCM sample representation, endianness, sample-rate/channel fields,
       finite clip limits and complete validation before playback. Choose the
       initial mono format and define unsupported-rate/format behavior; reserve
       stereo without silently assuming the browser's native sample rate.
-- [ ] Separate immutable clip/sample data from transient playback voices and
+- [x] Separate immutable clip/sample data from transient playback voices and
       device resources. Decide ownership, copying, close semantics, cancellation,
       stale handles and image-save/restore behavior.
-- [ ] Define overlapping effects, maximum voices, volume ranges, mixing/clipping
+- [x] Define overlapping effects, maximum voices, volume ranges, mixing/clipping
       and deterministic overload/backpressure rules. Do not permit unbounded
       queued samples, native nodes or worker messages.
-- [ ] Define readiness and failure reporting for missing/suspended audio.
+- [x] Define readiness and failure reporting for missing/suspended audio.
       Browser activation requires a real user gesture; no Lisp procedure may
       pretend to manufacture one or silently discard an accepted effect.
-- [ ] Specify audio-clock scheduling and completion independently of frames,
+- [x] Specify audio-clock scheduling and completion independently of frames,
       VM elapsed time and filesystem replay. Decide what halt, reboot, blur,
       backgrounding and successful/refused image restoration do to playback.
 
 ### H2. Finite-clip device and host backend
 
 - [ ] Implement the device provider and bounded host/worker transport using
-      unused ABI allocations agreed in H1; preserve existing syscall numbers.
+      existing file calls and CONTROL 27 with a device-local request namespace;
+      preserve existing syscall numbers. Fix handle/provider-aware worker control
+      dispatch and reserve reference replay capacity before irreversible effects.
       Validate the entire clip/envelope before creating playback effects.
 - [ ] Implement a Web Audio backend for one finite mono PCM clip, explicit
       sample rate and bounded duration. Resample through the defined backend
