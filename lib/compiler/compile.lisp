@@ -965,14 +965,21 @@
 (%special 'do
   (lambda (x)
     (let ((loop (gensym)) (specs (cadr x)) (test (caddr x)) (body (cdddr x)))
+      ;; Keep the recursive binding fresh, but the generated procedure anonymous.
+      ;; Naming it after the gensym leaks process history into module bytes/stamps.
       (%expand
-       (list (%k 'let) loop (map (lambda (s) (list (car s) (cadr s))) specs)
-             (list (%k 'if) (car test)
-                   (cons (%k 'begin) (if (null? (cdr test)) (list (%unspecified-source)) (cdr test)))
-                   (cons (%k 'begin)
-                         (append body
-                                 (list (cons loop (map (lambda (s) (if (pair? (cddr s)) (caddr s) (car s)))
-                                                       specs)))))))))))
+       (cons
+        (list (%k 'letrec)
+          (list (list loop
+            (list (%k '%named-lambda) #f (map car specs)
+              (list (%k 'if) (car test)
+                    (cons (%k 'begin) (if (null? (cdr test)) (list (%unspecified-source)) (cdr test)))
+                    (cons (%k 'begin)
+                          (append body
+                                  (list (cons loop (map (lambda (s) (if (pair? (cddr s)) (caddr s) (car s)))
+                                                        specs)))))))))
+          loop)
+        (map cadr specs))))))
 
 (define (%quasi x depth)
   ;; Source that builds a quasiquoted template.

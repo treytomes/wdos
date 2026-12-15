@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'dfff60f9a680';
+const VERSION = '88538cd6ad36';
 const CACHE = `wdos-${VERSION}`;
 
 /**

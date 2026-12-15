@@ -356,6 +356,20 @@ group('compiler / the compiler in the session');
 
 group('compiler / the compiler compiles itself');
 
+await check('generated do loops preserve semantics without leaking gensym history into module bytes', () => {
+  const interp = compiler();
+  const source = `(display
+    (let ((loop 99))
+      (do ((i 0 (+ i 1)) (sum 0 (+ sum i)) (hold 7))
+          ((= i 5) (list loop sum hold)))))
+    (do () (#t (display "|empty")))`;
+  const first = compile(interp, source);
+  assert.equal(evaluate(interp, '(gensym)').error, null);
+  const second = compile(interp, source);
+  assert.deepEqual(second, first);
+  assert.equal(runCompiled(first).output, '(99 10 7)|empty');
+});
+
 // The committed seed, assets/wasm/wdos-runtime.wasm and wdos-compiler.wasm, is
 // what lib/compiler/ builds (TODO.md, E6): the reference evaluator running it
 // writes the seed, and the seed, run in a session, writes itself again. A
