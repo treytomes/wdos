@@ -1,0 +1,96 @@
+name: VS Code extension
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src-vscode-ext/**'
+      - 'src/**'
+      - 'lib/**'
+      - 'assets/wasm/**'
+      - 'docs/manual/**'
+      - 'docs/examples/**'
+      - 'tools/cog-compile.mjs'
+      - 'tools/build-compiler.mjs'
+      - 'tools/paces-vscode-ext.mjs'
+      - 'LICENSES/**'
+      - 'package*.json'
+      - '.nvmrc'
+      - '.github/workflows/vscode.yml'
+    tags: ['vscode-v*']
+  pull_request:
+    paths:
+      - 'src-vscode-ext/**'
+      - 'src/**'
+      - 'lib/**'
+      - 'assets/wasm/**'
+      - 'docs/**'
+      - 'tools/**'
+      - 'LICENSES/**'
+      - 'package*.json'
+      - '.nvmrc'
+      - '.github/workflows/vscode.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vscode-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            src-vscode-ext/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: src-vscode-ext
+      - run: npm run compiler -- --check
+      - run: npm run typecheck
+      - run: npm test
+        working-directory: src-vscode-ext
+      - run: xvfb-run -a npm run test:vscode
+        working-directory: src-vscode-ext
+      - run: npm run package
+        working-directory: src-vscode-ext
+      - run: npm run test:package
+        working-directory: src-vscode-ext
+      - name: Verify release version
+        if: startsWith(github.ref, 'refs/tags/vscode-v')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node -e 'const p=require("./src-vscode-ext/package.json");if(process.env.RELEASE_TAG!=="vscode-v"+p.version)throw Error("Tag and extension version differ")'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wdos-vsix-${{ github.sha }}
+          path: src-vscode-ext/wdos.vsix
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/vscode-v')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: wdos-vsix-${{ github.sha }}
+      - name: Publish tagged VSIX
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --title "wdos VS Code ${RELEASE_TAG#vscode-v}" --generate-notes
+          fi
+          gh release upload "$RELEASE_TAG" wdos.vsix --clobber

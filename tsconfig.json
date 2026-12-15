@@ -18,6 +18,9 @@
   },
   "include": [
     "src/**/*.js",
+    "src/node/**/*.mjs",
+    "src-vscode-ext/src/tool-watchers.js",
+    "bin/**/*.mjs",
     "tools/**/*.mjs",
     "tools/**/*.js"
   ]

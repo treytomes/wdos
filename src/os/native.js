@@ -261,6 +261,7 @@ export function fsRemove(path) {
  */
 export function fsBridge(disk = 'host') {
   return {
+    safeExtraction: true,
     stat: (path) => invokeNative('fs_stat', { disk, path }),
     list: (path = '') => invokeNative('fs_list', { disk, path }),
     read: async (path) => new Uint8Array(/** @type {number[]} */ (await invokeNative('fs_read_bytes', { disk, path }))),

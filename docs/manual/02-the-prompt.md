@@ -620,31 +620,47 @@ unwinds a pending raw scope on interruption rather than offering that debugger.
 Images preserve event records, never live keyboard state, queued events or input
 mode; a restored VM starts with normal line input.
 
-Mouse, gamepad and paste support remain later work.
+Legacy raw has no mouse or paste events. General input supports mouse/wheel
+and explicitly selected committed text; gamepads, touch and pen remain later work.
 Ordinary `display`, `write` and port operations keep their existing meanings.
 
 ### General keyboard events and exact shortcuts
 
 For new keyboard programs, `with-input-events` selects the general view of the
-same input owner. It admits `key`, `resize` and mandatory `recovery` events;
-it does not implement mouse, wheel or committed text. A finite poll is:
+same input owner. Its default admits `key`, `pointer`, `wheel`, `resize` and
+mandatory `recovery`; committed text/composition/native edits require explicit
+text opt-in. Select just keyboard/resize when that is what your program wants.
+A finite poll is:
 
 ```lisp
 (with-input-events '(key resize)
   (lambda ()
     (let ((event (input-read-event 0)))
       (list (if event (input-event-kind event) #f)
-            (if event (input-event-matches? event 's '(ctrl) 'down) #f)
+            (if event (input-event-matches? event 'enter '(ctrl) 'down) #f)
             (input-key-down? 'left)))))
 ```
 
-The matcher requires exactly Ctrl+S, not Ctrl+Shift+S or auto-repeat. In this
+The matcher requires exactly Ctrl+Enter, not Ctrl+Shift+Enter or auto-repeat. In this
 scope use `input-read-event`, not `console-read-event`; project an already-read
 key/resize with `input-event-console-event` to use legacy accessors.
 Recovery reports focus, scope changes or lost events so programs can reset
 edge-derived state. See [General keyboard events](12-console-input-and-layers.md#general-keyboard-events)
 for both scope signatures, recovery snapshots and a finite interactive inspector.
 Browser/OS-reserved shortcuts are not guaranteed to reach the program.
+For mouse coordinates/native wheel units and a single mixed keyboard/text/mouse
+reader, see the [mixed-device loop](12-console-input-and-layers.md#mixed-device-loop).
+These program captures do not change prompt editing or trusted syntax/completion.
+
+**Host+S** invokes the page's **save image** action only at an empty compiled
+top-level prompt (custom or colored prompts work too). The configured physical
+Host key defaults to Right Ctrl; **Host+O** chooses/reconnects home and
+**Host+C** interrupts. Host chords are captured before program input and never
+become key/text events. Busy programs, application reads, debugger/continuation
+prompts and half-typed lines are not interrupted or injected into by Save.
+This saves a session image, not an editor document; no editor Save API exists.
+Ordinary application shortcuts remain generic data, subject to browser/OS
+reservations. See [Images](05-images.md#the-buttons-on-the-page).
 
 ### Reusing the last result
 
@@ -722,11 +738,14 @@ the screen; use `set-console-colors!` for future output, or the
 | **Tab** | Insert a tab and advance to the next configured stop (eight columns by default). The console keeps the focus, so Tab never moves to the buttons on the page |
 | **↑**, **↓** | Go back and forward through the last 64 lines you typed |
 | **Ctrl+C** | Interrupt the form that is running, or leave a read that waits for a line ([Chapter 6](06-errors-and-the-break-loop.md#interrupting-with-ctrlc)) |
-| **Right Ctrl+O** | Choose a folder on your computer for `/home` ([Chapter 3](03-files-and-directories.md#mounting-a-folder-from-your-computer)) |
+| **Host+O** | Choose/reconnect a folder on your computer for `/home` ([Chapter 3](03-files-and-directories.md#mounting-a-folder-from-your-computer)) |
+| **Host+C** | Interrupt, as Ctrl+C does |
+| **Host+S** | Save the compiled session image and download a copy at an empty top-level prompt; busy input is untouched ([Chapter 5](05-images.md#the-buttons-on-the-page)) |
 
 **Right Ctrl** is the *host key*. While you hold it, the key you press goes to
 the page, not to the program that is running, so every other Ctrl key stays
-free for programs. **Right Ctrl+C** interrupts, as **Ctrl+C** does.
+free for programs. **Host+C** interrupts, as **Ctrl+C** does. Host is configurable;
+these commands use your chosen physical key, not always Right Ctrl.
 
 If your keyboard has no Right Ctrl, choose another host key. Click **host
 key** at the bottom left of the page, then press the key you want, such as

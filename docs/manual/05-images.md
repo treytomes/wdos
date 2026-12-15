@@ -104,13 +104,25 @@ the same work with the mouse:
 | the images under **restore image:** | Lists the `.wdimg` files in `/home`. Choosing one types `(restore "/home/…")` |
 | **from a file…** | Lets you choose an image on your computer. It is copied to `/tmp/restore.wdimg` and restored from there |
 
-The buttons type real Lisp at the prompt, so you see exactly what ran and what
-it answered. They only work at an empty `>` prompt. If a line is half typed or
+**Host+S** uses the same **save image** action, including the `/home/session.wdimg`
+copy and download. Host is your configured physical key (Right Ctrl by default);
+Host+O chooses/reconnects home and Host+C interrupts. Save is a session image,
+not future editor-document Save, and never an application key/text event.
+The reference evaluator does not support images and reports that limitation.
+
+The buttons submit real Lisp directly to the empty line editor, so you see what
+ran and what it answered; no synthetic keyboard events are injected. They only
+work at an empty **top-level compiled prompt**, regardless of its text/colors.
+Programs, application reads, raw/text scopes, debugger and continuation prompts
+are busy: Save neither aborts them nor replaces their input. If a line is half typed or
 still running, the console tells you instead:
 
 ```
 error: cannot save: a line is half typed
 ```
+
+Image refusals (for example reachable live ports or graphics handles) retain
+the normal runtime error/debugger behavior. Save never force-closes resources.
 
 The download from **save image** is your copy outside the browser. Keep it if
 you might clear the browser's site data, or if you want to move a session to

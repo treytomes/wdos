@@ -24,6 +24,8 @@ import { CogError, Interrupt, Pending, Transfer } from './errors.js';
 import { CONSOLE_EVENT_BYTES, consoleKeyIndex, consoleKeyName } from '../input/console.js';
 import { EOF, HashTable, InputPort, OutputPort, TerminalPort, MString, Procedure, Record as LispRecord, Sym, UNSPECIFIED, char, list, sym } from './values.js';
 import { isNumber, toFloat } from './numbers.js';
+import { AUDIO_CONTROL, parseAudioEnvelope } from '../fs/audio-protocol.js';
+import { EXTRACTION_SAFE_QUERY } from '../fs/extraction.js';
 
 /** Where paths and byte runs are staged in the machine's memory. */
 export const ARENA_BASE = 0x2000;
@@ -51,6 +53,8 @@ const PATH_ROOM = 256;
  * @property {number[]} args its four arguments, which a replay must repeat
  * @property {number} answer what it answered
  * @property {Uint8Array | null} bytes what a `read` or `scan` delivered
+ * @property {Uint8Array | readonly bigint[] | null} input immutable request identity; raw PCM octets are private VM-value roots, not retained native PCM buffers
+ * @property {{clip:LispRecord,offset:number,length:number}|null} pcm immutable clip-derived write receipt
  */
 
 /**
@@ -117,6 +121,28 @@ export class HostFiles {
    * line that could not be run again.
    */
   #stuck = false;
+  #audioLocked = false;
+  #audioRemaining = 0;
+  #audioFd = -1;
+  #audioQueryFd = -1;
+  /** @type {Set<number>} uploads touched by this datum, not earlier owners */
+  #audioUploads = new Set();
+  /** One transient committed cache; never part of a session/image. @type {LispRecord|null} */
+  #audioCacheClip = null;
+  #audioCacheGeneration = 0;
+  /** First immutable clip roots and exact operation plans, bounded by the datum log.
+   * @type {{clip:LispRecord,gain:number,generation:number,published:boolean,voice:LispRecord|null,reservation:{calls:number,accepted:boolean}|null}[]} */
+  #audioPlans = [];
+  #audioPlanCursor = 0;
+  #audioOperation = false;
+  #audioExtraCalls = 0;
+  /** Failed private acquisition is a frozen query snapshot too.
+    * @type {{request:number,writer:boolean,input:Uint8Array,failure:number|null,error:string|null,flushed:boolean,noOwner:boolean}[]} */
+  #audioControls = [];
+  #audioControlCursor = 0;
+  #audioDiverged = false;
+  #audioTransfer = false;
+  #audioTransferOffset = 0;
 
   /** Where `read_line` stages a typed line, and how long a line it takes. */
   #lineAt;
@@ -176,11 +202,22 @@ export class HostFiles {
     this.#cursor = 0;
     this.#logged = 0;
     this.#stuck = false;
+    this.#audioLocked = false;
+    this.#audioRemaining = 0;
+    this.#audioUploads.clear();
+    this.#audioPlans = []; this.#audioPlanCursor = 0;
+    this.#audioOperation = false; this.#audioExtraCalls = 0;
+    this.#audioControls = []; this.#audioControlCursor = 0;
+    this.#audioDiverged = false;
+    this.#audioTransfer = false; this.#audioTransferOffset = 0;
     this.#lineCwd = this.#cwd;
   }
 
   /** Run the same line again: keep what it was answered, from the top. */
   retryLine() {
+    this.#audioPlanCursor = 0;
+    this.#audioControlCursor = 0;
+    this.#audioOperation = false;
     this.#flushCursor = 0;
     for (const undo of this.#portUndo.values()) undo();
     this.#cursor = 0;
@@ -251,6 +288,52 @@ export class HostFiles {
    */
   #call(number, first = 0, second = 0, third = 0, fourth = 0) {
     const args = [first, second, third, fourth];
+    const audio = this.#host.fdDeviceIdentity(first) === 'audio' &&
+      (/** @type {number[]} */ ([SYSCALL.control, SYSCALL.write_file, SYSCALL.close, SYSCALL.read, SYSCALL.seek])).includes(number);
+    const pcm = audio && number === SYSCALL.write_file && first === this.#audioFd && this.#audioTransfer
+      ? this.audioPCMIdentity(this.#host.memory.readBytes(second,third)) : null;
+    const input = number === SYSCALL.control ? this.#host.memory.readBytes(third, fourth).slice() :
+      number === SYSCALL.write_file ? pcm !== null ? null :
+        audio ? Object.freeze(Array.from(this.#host.memory.readBytes(second,third),BigInt)) :
+          this.#host.memory.readBytes(second, third).slice() :
+      number === SYSCALL.open ? (() => {
+        const path = this.#host.memory.readBytes(first, PATH_ROOM);
+        const end = path.indexOf(0);
+        return path.slice(0,end < 0 ? path.length : end + 1);
+      })() : null;
+    const old = this.#log[this.#cursor];
+    if (old && (this.#audioLocked || this.#audioDiverged) && (old.number !== number || !old.args.every((v,i) => v === args[i]) ||
+        (old.input !== null && (input === null || old.input.length !== input.length || old.input.some((v,i) => Number(v) !== Number(input[i])))) ||
+        (old.pcm !== null && (pcm === null || old.pcm.clip !== pcm.clip || old.pcm.offset !== pcm.offset || old.pcm.length !== pcm.length))))
+      this.audioDivergence('audio: reference replay diverged');
+    if (audio && !old && number === SYSCALL.control && second === AUDIO_CONTROL.begin) {
+      const meta = input instanceof Uint8Array && parseAudioEnvelope(input);
+      if (meta) {
+        const plan = this.#audioPlans[this.#audioPlanCursor-1];
+        const bounded = first === this.#audioFd && plan?.generation === 0 && Array.isArray(plan.clip.fields[0]) &&
+          plan.clip.fields[0].length === meta.count && plan.clip.fields[1] === BigInt(meta.rate) && plan.clip.fields[2] === 1n;
+        // A generic fd caller has not proved the encoder's chunk plan. Reserve
+        // the worst-case one-sample writes, or refuse BEFORE BEGIN. This is not
+        // an unsafe raw escape around the finite public encoder.
+        this.reserveAudio(bounded ? Math.ceil(meta.bytes / 3840) + 12 : meta.count + 20);
+      }
+    }
+    if (audio && !old && number === SYSCALL.control &&
+        (/** @type {number[]} */ ([AUDIO_CONTROL.start,AUDIO_CONTROL.stop,AUDIO_CONTROL.setGain])).includes(second))
+      this.reserveAudio(8);
+    if ((audio || this.#audioLocked || this.#audioOperation) && !old) {
+      const reply = number === SYSCALL.control ? fourth : number === SYSCALL.read ? third : number === SYSCALL.scan ? fourth : 0;
+      if (this.#stuck || this.#log.length + this.#audioExtraCalls >= LINE_CALLS ||
+          this.#logged + reply > LINE_BYTES ||
+          (!audio && !this.#audioOperation && this.#log.length + this.#audioExtraCalls + this.#audioRemaining >= LINE_CALLS))
+        throw new CogError('audio: reference replay capacity exhausted');
+    }
+    if (audio) {
+      this.#audioLocked = true;
+      if (number === SYSCALL.control && (/** @type {number[]} */ ([AUDIO_CONTROL.start,AUDIO_CONTROL.abort,AUDIO_CONTROL.stopAll,AUDIO_CONTROL.stop,AUDIO_CONTROL.setGain])).includes(second))
+        this.#audioRemaining = 0;
+    }
+    if ((audio || this.#audioOperation) && this.#audioRemaining > 0) this.#audioRemaining--;
     if (this.#stuck) return this.#host.syscall(number, first, second, third, fourth);
 
     const entry = this.#log[this.#cursor];
@@ -259,6 +342,7 @@ export class HostFiles {
         this.#cursor += 1;
         if (entry.answer !== STATUS.pending) {
           if (entry.bytes !== null) this.#host.memory.writeBytes(this.#target(number, args), entry.bytes);
+          if (pcm !== null && entry.answer > 0) this.#audioTransferOffset += entry.answer;
           return entry.answer;
         }
         const settled = this.#host.syscall(number, first, second, third, fourth);
@@ -266,6 +350,7 @@ export class HostFiles {
         entry.answer = settled;
         entry.bytes = this.#delivered(number, args, settled);
         if (entry.bytes !== null) this.#logged += entry.bytes.length;
+        if (pcm !== null && settled > 0) this.#audioTransferOffset += settled;
         return settled;
       }
       // The line did not make the same call this time: what the log holds from
@@ -275,15 +360,217 @@ export class HostFiles {
     }
 
     const answer = this.#host.syscall(number, first, second, third, fourth);
+    if (pcm !== null && answer > 0) this.#audioTransferOffset += answer;
+    if (audio && number === SYSCALL.control) {
+      if (second === AUDIO_CONTROL.begin && answer === 0) this.#audioUploads.add(first);
+      if ((second === AUDIO_CONTROL.commit && answer === 16) || (second === AUDIO_CONTROL.abort && answer === 0))
+        this.#audioUploads.delete(first);
+    }
+    if (audio && number === SYSCALL.write_file && answer > 0) this.#audioUploads.add(first);
     const bytes = this.#delivered(number, args, answer);
     if (this.#log.length >= LINE_CALLS || (bytes !== null && this.#logged + bytes.length > LINE_BYTES)) {
       this.#stuck = true;
     }
-    this.#log.push({ number, args, answer, bytes });
+    this.#log.push({ number, args, answer, bytes, input, pcm });
     this.#cursor += 1;
     if (bytes !== null) this.#logged += bytes.length;
     if (answer === STATUS.pending && !this.#stuck) throw new Pending();
     return answer;
+  }
+
+  /** Reserve a measured finite operation before its first delivery barrier.
+   * @param {number} calls plan including writes, queries, errors and cleanup */
+  reserveAudio(calls) {
+    if (!Number.isSafeInteger(calls) || calls < 0 || this.#stuck ||
+        this.#cursor + this.#audioExtraCalls + calls > LINE_CALLS || this.#logged + 2048 > LINE_BYTES)
+      throw new CogError('audio-play!: audio transport-busy');
+    this.#audioRemaining = Math.max(this.#audioRemaining, calls);
+  }
+
+  /** The public encoder's initial capacity decision is itself immutable on retry.
+   * @param {number} calls complete measured plan */
+  reserveAudioPlan(calls) {
+    const plan = this.#audioPlans[this.#audioPlanCursor-1];
+    if (plan?.reservation) {
+      if (plan.reservation.calls !== calls) this.audioDivergence('audio-play!: audio reference replay diverged');
+      if (!plan.reservation.accepted) throw new CogError('audio-play!: audio transport-busy');
+      this.#audioRemaining = Math.max(this.#audioRemaining,calls);
+      return;
+    }
+    try { this.reserveAudio(calls); }
+    catch (error) { if (plan) plan.reservation = {calls,accepted:false}; throw error; }
+    if (plan) plan.reservation = {calls,accepted:true};
+  }
+
+  /** @param {LispRecord} clip canonical immutable clip @param {number} gain wire-equivalent gain @returns {number} frozen cached generation or zero */
+  audioPlan(clip,gain) {
+    this.#audioOperation = true;
+    this.#audioTransfer = false; this.#audioTransferOffset = 0;
+    const at = this.#audioPlanCursor++;
+    const old = this.#audioPlans[at];
+    if (old) {
+      const a = old.clip.fields, b = clip.fields;
+      if (old.gain !== gain || a[1] !== b[1] || a[2] !== b[2] || !Array.isArray(a[0]) || !Array.isArray(b[0]) ||
+          a[0].length !== b[0].length || a[0].some((v,i) => v !== b[0][i]))
+        this.audioDivergence('audio-play!: audio reference replay diverged');
+      return old.generation;
+    }
+    if (at >= LINE_CALLS) throw new CogError('audio-play!: audio transport-busy');
+    const generation = this.#audioCacheClip === clip ? this.#audioCacheGeneration : 0;
+    this.#audioPlans.push({clip,gain,generation,published:false,voice:null,reservation:null});
+    return generation;
+  }
+
+  /** Publishing an acknowledged commit is first-execution-only: replay must
+   * neither upload again nor rewind a cache changed by a later operation.
+   * @param {LispRecord} clip clip @param {number} generation acknowledged generation */
+  audioCache(clip,generation) {
+    const plan = this.#audioPlans[this.#audioPlanCursor-1];
+    if (!plan || plan.published) return;
+    plan.published = true;
+    this.#audioCacheClip = clip; this.#audioCacheGeneration = generation;
+  }
+
+  /** Retain exactly the original returned wrapper until datum completion.
+   * @param {LispRecord} voice candidate token @returns {LispRecord} original token */
+  audioVoiceReceipt(voice) {
+    const plan = this.#audioPlans[this.#audioPlanCursor-1];
+    if (!plan) throw new CogError('audio: missing voice acceptance receipt');
+    if (plan.voice) {
+      if (plan.voice.type !== voice.type || plan.voice.fields.some((v,i)=>v!==voice.fields[i]))
+        this.audioDivergence('audio: voice acceptance receipt diverged');
+      return plan.voice;
+    }
+    plan.voice = voice;
+    return voice;
+  }
+
+  /** Release bounded datum receipts/roots only after completion or actual abort.
+   * A pending suspension deliberately retains them and the one private cache. */
+  finishAudioDatum() {
+    if (this.#audioDiverged) this.abortAudioOperation();
+    if (this.#audioLocked || this.#audioPlans.length !== 0 || this.#audioControls.length !== 0) this.beginLine();
+  }
+
+  /** A caught divergence cannot reopen an accepted ordinal in this datum.
+   * @param {string} message diagnostic @returns {never} always refuses */
+  audioDivergence(message) { this.#audioDiverged = true; throw new CogError(message); }
+
+  /** Actual datum abort only; Pending replay must not call physical cleanup. */
+  abortAudioOperation() {
+    for (const fd of this.#audioUploads) if (this.#host.fdDeviceIdentity(fd) === 'audio') {
+      const bytes = new Uint8Array([1,0,8,0,0,0,0,0]);
+      this.#host.memory.writeBytes(this.#dataAt,bytes);
+      this.#host.syscall(SYSCALL.control,fd,AUDIO_CONTROL.abort,this.#dataAt,bytes.length);
+    }
+    this.#audioUploads.clear(); this.#audioRemaining = 0;
+    this.#audioOperation = false; this.#audioTransfer = false;
+  }
+
+  /** @param {number} request device-local request @param {Uint8Array} bytes packet
+   * @param {boolean} [writer] query the actual writer @returns {Uint8Array|number} reply/refusal */
+  audioControl(request, bytes, writer = false) {
+    if (this.#audioDiverged) {
+      if (request === AUDIO_CONTROL.abort) { this.abortAudioOperation(); return new Uint8Array(0); }
+      throw new CogError('audio: reference datum replay diverged');
+    }
+    const at = this.#audioControlCursor++;
+    let receipt = this.#audioControls[at];
+    if (receipt) {
+      if (receipt.request !== request || receipt.writer !== writer || receipt.input.length !== bytes.length || receipt.input.some((v,i)=>v!==bytes[i]))
+        this.audioDivergence('audio: reference control ordinal diverged');
+    } else {
+      if (at >= LINE_CALLS) throw new CogError('audio: reference control capacity exhausted');
+      receipt = {request,writer,input:bytes.slice(),failure:null,error:null,flushed:false,
+        noOwner:request === AUDIO_CONTROL.stopAll && this.#audioFd < 0}; this.#audioControls.push(receipt);
+    }
+    try {
+    if (receipt.error !== null && !receipt.flushed) throw new CogError(receipt.error);
+    if (!receipt.flushed && !this.#audioOperation && !receipt.noOwner) this.reserveAudio(8);
+    receipt.flushed = true;
+    this.flushConsole();
+    if (receipt.error !== null) throw new CogError(receipt.error);
+    if (receipt.failure !== null) return receipt.failure;
+    if (receipt.noOwner || (request === AUDIO_CONTROL.stopAll && this.#audioFd < 0)) {
+      this.#audioOperation = false; this.#audioRemaining = 0; return new Uint8Array(0);
+    }
+    if (request >= AUDIO_CONTROL.voiceState && request <= AUDIO_CONTROL.setGain && this.#audioFd < 0) {
+      receipt.failure = STATUS.badHandle; return receipt.failure;
+    }
+    const query = !writer && (request === AUDIO_CONTROL.state || request === AUDIO_CONTROL.capabilities);
+    if (query && this.#audioQueryFd < 0) {
+      let fd = this.openAudio(OPEN.read);
+      // Readiness is independent of writable-owner capacity. Conversely, a
+      // full read-only table can use an available private writable owner.
+      if (fd === STATUS.noSpace) {
+        fd = this.#audioFd >= 0 ? this.#audioFd :
+          this.openAudio(OPEN.read|OPEN.write);
+        if (fd >= 0) this.#audioFd = fd;
+      }
+      if (fd === STATUS.pending) throw new Pending();
+      if (fd < 0) { receipt.failure = fd; return fd; }
+      this.#audioQueryFd = fd;
+    }
+    if (!query && this.#audioFd < 0) {
+      const fd = this.openAudio(OPEN.read | OPEN.write);
+      if (fd === STATUS.pending) throw new Pending();
+      if (fd < 0) { receipt.failure = fd; return fd; }
+      this.#audioFd = fd;
+    }
+    const old = this.#log[this.#cursor];
+    this.#beforeControl(old?.number === SYSCALL.control);
+    this.#host.memory.writeBytes(this.#dataAt, bytes);
+    const fd = query ? this.#audioQueryFd : this.#audioFd;
+    const status = this.#call(SYSCALL.control,fd,request,this.#dataAt,bytes.length);
+    if (request === AUDIO_CONTROL.begin && status === 0) {
+      const plan = this.#audioPlans[this.#audioPlanCursor-1], meta = parseAudioEnvelope(bytes);
+      this.#audioTransfer = !!(plan && plan.generation === 0 && meta && Array.isArray(plan.clip.fields[0]) &&
+        meta.count === plan.clip.fields[0].length && meta.rate === Number(plan.clip.fields[1]) && plan.clip.fields[2] === 1n);
+      this.#audioTransferOffset = 0;
+    }
+    if (request === AUDIO_CONTROL.commit || request === AUDIO_CONTROL.abort || request === AUDIO_CONTROL.start) this.#audioTransfer = false;
+    if (request === AUDIO_CONTROL.abort || request === AUDIO_CONTROL.stopAll) { this.#audioOperation = false; this.#audioRemaining = 0; }
+    return status < 0 ? status : this.#host.memory.readBytes(this.#dataAt,status).slice();
+    } catch (error) {
+      if (error instanceof CogError && !this.#audioDiverged && receipt.error === null) receipt.error = error.message;
+      throw error;
+    }
+  }
+
+  /** Private acquisition belongs to the original datum's existing call budget,
+   * without inserting different syscall-log entries when a retry finds a cache.
+   * @param {number} flags access mode @returns {number} fd or refusal */
+  openAudio(flags) {
+    if (this.#stuck || this.#log.length + this.#audioExtraCalls >= LINE_CALLS) return STATUS.busy;
+    this.#audioExtraCalls++;
+    if (this.#audioOperation && this.#audioRemaining > 0) this.#audioRemaining--;
+    return this.#host.syscall(SYSCALL.open,this.#stagePath('/dev/snd/default'),flags);
+  }
+
+  /** @param {Uint8Array} bytes one safe PCM chunk @returns {number} exact accepted length or refusal */
+  audioWrite(bytes) {
+    if (this.#audioFd < 0 || bytes.length > this.#capacity) return STATUS.invalid;
+    const old = this.#log[this.#cursor];
+    this.#beforeControl(old?.number === SYSCALL.write_file);
+    this.#host.memory.writeBytes(this.#dataAt,bytes);
+    return this.#call(SYSCALL.write_file,this.#audioFd,this.#dataAt,bytes.length);
+  }
+
+  /** Validate every clip-derived payload (including low-level writes on that
+   * fd), keeping the first immutable VM clip rather than native PCM copies.
+   * @param {Uint8Array} bytes staged request @returns {{clip:LispRecord,offset:number,length:number}} receipt identity */
+  audioPCMIdentity(bytes) {
+    const plan = this.#audioPlans[this.#audioPlanCursor-1];
+    const samples = plan?.clip.fields[0], offset = this.#audioTransferOffset;
+    if (!plan || !Array.isArray(samples) || bytes.length !== Math.min(3840,samples.length*2-offset))
+      this.audioDivergence('audio: invalid bounded PCM chunk plan');
+    for (let i=0;i<bytes.length;i++) {
+      const index = offset+i, sample = samples[index>>>1];
+      if (typeof sample !== 'bigint' || sample < -32768n || sample > 32767n) this.audioDivergence('audio: invalid PCM plan');
+      const encoded = Number(BigInt.asUintN(16,sample));
+      if (bytes[i] !== (index%2 === 0 ? encoded&255 : encoded>>>8)) this.audioDivergence('audio: PCM payload diverged');
+    }
+    return Object.freeze({clip:plan.clip,offset,length:bytes.length});
   }
 
   /**
@@ -626,6 +913,31 @@ export class HostFiles {
     if (size < 0) throw new FileFailure(path, size);
     return this.#host.memory.readBytes(this.#dataAt, size).slice();
   }
+  /** @param {string} path prospective fresh root @returns {boolean} host-attested, submount-free tree */
+  safeExtraction(path) {
+    let fd = -1;
+    try {
+      const full = this.resolve(path);
+      const parent = full.slice(0, full.lastIndexOf('/')) || '/';
+      const name = new TextEncoder().encode(full);
+      if (4 + name.length > this.#capacity) return false;
+      const buffer = new Uint8Array(4 + name.length);
+      buffer.set(name, 4);
+      this.flushConsole();
+      fd = this.#open(parent, OPEN.read);
+      const args = [fd, EXTRACTION_SAFE_QUERY, this.#dataAt, buffer.length];
+      const entry = this.#log[this.#cursor];
+      this.#beforeControl(!this.#stuck && entry?.number === SYSCALL.control && entry.args.every((v, i) => v === args[i]));
+      this.#host.memory.writeBytes(this.#dataAt, buffer);
+      const count = this.#call(SYSCALL.control, ...args);
+      return count === 1 && this.#host.memory.readU8(this.#dataAt) === 1;
+    } catch (error) {
+      if (error instanceof FileFailure) return false;
+      throw error;
+    } finally {
+      if (fd >= 0) this.#call(SYSCALL.close, fd);
+    }
+  }
 
   /** @param {number} fd descriptor @param {Uint8Array} bytes octets @param {string} path error path */
   writeBytes(fd, bytes, path) {
@@ -775,6 +1087,44 @@ export class HostFiles {
  * @returns {void}
  */
 export function installSystem(interp, files) {
+  interp.isDirectory = (name) => files.isDirectory(name);
+  interp.absoluteFilePath = (name) => files.resolve(name);
+  interp.primitive('%audio-plan', 2, 2, ([clip,gain]) => {
+    if (!(clip instanceof LispRecord) || !isNumber(gain)) throw new CogError('audio: invalid operation plan');
+    return BigInt(files.audioPlan(clip,toFloat(gain)));
+  });
+  interp.primitive('%audio-cache!', 2, 2, ([clip,generation]) => {
+    if (!(clip instanceof LispRecord) || typeof generation !== 'bigint' || generation < 1n || generation > 4294967295n)
+      throw new CogError('audio: invalid cache receipt');
+    files.audioCache(clip,Number(generation)); return UNSPECIFIED;
+  });
+  interp.primitive('%audio-voice-receipt', 1, 1, ([voice]) => {
+    if (!(voice instanceof LispRecord)) throw new CogError('audio: invalid voice receipt');
+    return files.audioVoiceReceipt(voice);
+  });
+  interp.primitive('%audio-f64', 1, 1, ([gain]) => {
+    if (!isNumber(gain)) throw new CogError('audio-play!: invalid gain');
+    const bytes = new Uint8Array(8);
+    new DataView(bytes.buffer).setFloat64(0,toFloat(gain),true);
+    return Array.from(bytes,BigInt);
+  });
+  interp.primitive('%audio-reserve', 1, 1, ([calls]) => { files.reserveAudioPlan(Number(calls)); return UNSPECIFIED; });
+  interp.primitive('%audio-control', 2, 2, ([request,data]) => {
+    if (typeof request !== 'bigint' || !Array.isArray(data) || data.length > 128 ||
+        data.some(v => typeof v !== 'bigint' || v < 0n || v > 255n)) throw new CogError('audio: invalid packet');
+    const result = files.audioControl(Number(request), Uint8Array.from(data,Number));
+    return typeof result === 'number' ? BigInt(result) : Array.from(result,BigInt);
+  });
+  interp.primitive('%audio-writer-control', 2, 2, ([request,data]) => {
+    if (typeof request !== 'bigint' || !Array.isArray(data) || data.length > 128 ||
+        data.some(v => typeof v !== 'bigint' || v < 0n || v > 255n)) throw new CogError('audio: invalid packet');
+    const result = files.audioControl(Number(request), Uint8Array.from(data,Number), true);
+    return typeof result === 'number' ? BigInt(result) : Array.from(result,BigInt);
+  });
+  interp.primitive('%audio-write', 1, 1, ([data]) => {
+    if (!Array.isArray(data) || data.length > 3840 || data.some(v => typeof v !== 'bigint' || v < 0n || v > 255n)) throw new CogError('audio: invalid PCM bytes');
+    return BigInt(files.audioWrite(Uint8Array.from(data,Number)));
+  });
   interp.primitive('%graphics-call', 3, 3, ([request, target, value]) => files.graphicsCall(Number(request), Number(target), /** @type {import('./values.js').Value} */ (value)));
   interp.primitive('%graphics-text-call', 3, 3, ([target, operation, value]) => files.graphicsTextCall(Number(target), Number(operation), /** @type {import('./values.js').Value} */ (value)));
   interp.defineGlobal(sym('internal-time-units-per-second'), 1000n);
@@ -908,6 +1258,8 @@ export function installSystem(interp, files) {
     return UNSPECIFIED;
   });
   interp.consoleFlush = () => guarded('console-flush', () => files.flushConsole());
+  interp.primitive('filesystem-safe-extraction?', 1, 1, ([name]) =>
+    files.safeExtraction(interp.resolvePath(path('filesystem-safe-extraction?', name))));
   interp.primitive('current-directory', 0, 0, () => new MString(files.cwd));
   for (const name of ['clear', 'console-clear!']) {
     interp.primitive(name, 0, 0, () =>

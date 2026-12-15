@@ -212,8 +212,14 @@ export class ConsoleInput {
       (nativeEdit && (event.key === 'Backspace' || event.key === 'Delete'));
     const history = this.text.active() && (this.mask & 128) !== 0 &&
       event.target === this.text.proxy && (event.ctrlKey || event.metaKey) && ['z','y'].includes(event.key.toLowerCase());
+    // Paste remains ClipboardEvent-owned; the key is data, not insertion.
+    // Host chords have already been captured before this listener.
+    const nativePaste = this.text.active() && event.target === this.text.proxy &&
+      ((!event.altKey && !event.shiftKey && event.key.toLowerCase() === 'v' &&
+        (Boolean(event.ctrlKey) !== Boolean(event.metaKey))) ||
+       (event.key === 'Insert' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey));
     if(this.text.context !== null && ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(event.key)) event.preventDefault?.();
-    if ((this.selection === 1 || (this.mask & 1) !== 0) && !textKey && !history) event.preventDefault?.();
+    if ((this.selection === 1 || (this.mask & 1) !== 0) && !textKey && !history && !nativePaste) event.preventDefault?.();
     this.push({ kind: 'key', key, action: release ? 2 : event.repeat ? 3 : 1, char,
       modifiers: (event.shiftKey ? 1 : 0) | (event.ctrlKey ? 2 : 0) | (event.altKey ? 4 : 0) | (event.metaKey ? 8 : 0),
       cols: 0, rows: 0 });

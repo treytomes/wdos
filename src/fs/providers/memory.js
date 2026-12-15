@@ -137,6 +137,8 @@ export class MemoryProvider {
   get openHandles() {
     return this._handles.size;
   }
+  /** Plain entries, no symlink operations; callers must reserve a fresh tree. */
+  get safeExtraction() { return true; }
 
   /**
    * Open a path, optionally creating or truncating a file.

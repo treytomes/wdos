@@ -399,8 +399,89 @@ the design, and it is settled in [docs/display.md](docs/display.md) and
       homes without a script; warm mounts do not force a directory change.
       Transient source metadata uses real native paths or honest browser labels,
       delivered before initialization without serializing stale mount details.
-- [ ] Token-aware editing and symbol completion.
-- [ ] Further errors/break-loop presentation improvements.
+- [x] Token-aware line editing and prompt-only symbol completion.
+      Ctrl+Left/Right traverse Lisp lexical spans; Ctrl+Space completes unique
+      symbols or extends a common prefix from bounded trusted VM snapshots.
+      Both evaluators and the compiled debugger are covered; Tab remains literal
+      and configurable. No per-key VM calls or user callbacks during painting.
+      Completion excludes application reads, continuation lines and unrepresentable
+      CP437 symbols; candidate popup/cycling and Unicode line transport are later
+      improvements, not supplied by the current completion interface.
+- [x] Further errors/break-loop presentation improvements.
+      Implemented diagnostic roles, opt-in accepted-restart notices and trusted
+      syntax highlighting in both evaluators; 27 presentation and 58 existing
+      prompt checks pass. Native-browser presentation/OS input guarantees are
+      not claimed; permanently broken host styling remains best-effort.
+  - [x] **Classify system reports at their source.** Distinguish read/runtime
+        errors, native engine traps, Ctrl+C/program interruption, entry to a
+        compiled break level, restart listings, accepted continue and accepted
+        abort. Use REPL/runtime/worker reporting paths, never string matching on
+        arbitrary output or a user procedure's name. A handled condition and an
+        application's internal restart are not automatically debugger reports.
+  - [x] **Color existing diagnostic text without changing its meaning.**
+        Proposed roles: error prefix red; interruption/break warning yellow;
+        restart labels/numbers/names cyan; optional abort status subdued; optional
+        continue status green. Keep report words, restart order/numbering,
+        prompts and partial-output/newline behavior unchanged by default.
+        Ordinary `display`, ports, `condition-report` strings and user text
+        resembling diagnostics must retain the user's selected style.
+  - [x] **Safe, bounded diagnostic styling.** Target the system's default
+        console even inside redirected application output. Save/restore only
+        colors and inverse around emitted spans, never restore the caret over
+        the report. Preserve cursor/input mode, pending wrap, tabs, history, `_`
+        and earlier drawing/output order. Restore style after failures,
+        interruptions and nested breaks; no ANSI escape sequences or
+        per-character worker round trips.
+  - [x] **Readability and configuration.** Select contrasting default accents
+        against effective cell background plus the managed backdrop, including
+        transparent backgrounds, inverse and light themes. Settle a small
+        validated data-only diagnostic palette/settings contract under `*env*`;
+        no user callbacks during reporting. Keep explicit custom prompt segments
+        intact and provide an off/plain fallback for unsupported/headless hosts.
+        Color must supplement textual labels, not be the only state indication.
+  - [x] **Break-loop context and restart guidance.** Clearly identify the
+        active numeric level and offered restart choices, including nested
+        errors and interactive restart argument prompts. Preserve current
+        restart selection semantics, completion and suspended scope state.
+        Reference execution reports then unwinds; do not imply it acquired the
+        compiled evaluator's resumable debugger.
+  - [x] **Syntax-highlight editable Lisp input.** Add bounded, incremental
+        token styling for ordinary REPL and compiled break prompts: delimiters,
+        symbols, numbers, strings, characters, comments and quote prefixes.
+        Reuse the token-aware editor's lexical rules and handle incomplete forms
+        without evaluating input, expanding macros or calling user procedures.
+        Highlight only trusted Lisp prompt input, not arbitrary application
+        `read-line`, passwords/masked input or raw/general text streams.
+        Keep highlighting presentation-only: exact input, caret, completion,
+        tabs, wrapping, history and submitted source remain unchanged.
+        Support data-only theme colors, effective-background contrast and
+        off/plain fallback. Test edits, cursor movement, recalled history,
+        continuation lines, resize, partial strings/comments, nested breaks
+        and completion with actual cell-color assertions. Coordinate with G4's
+        text/IME ownership; composition previews must not become committed input.
+  - [x] **Continue/abort status policy.** Decide whether extra status text is
+        useful as explicit opt-in. Emit it only after an actual REPL-owned
+        restart choice is accepted, naming the affected break level where
+        relevant; cancelled/invalid choices must not claim success. Do not
+        report every internal abort/nonlocal return or invent an abort message
+        for normal exit/reboot. Default transcripts remain unchanged.
+  - [x] **Reporting must survive reporting failures.** Flush preceding
+        mutations/errors in order, consume deferred refusals once, and fall
+        back to a plain report if style/capability queries fail. Avoid recursive
+        diagnostic failures, repeated prefixes on pending replay, lost original
+        conditions or stale state after native traps/worker faults.
+  - [x] **Actual-screen and lifecycle regression checks.** Test reference and
+        compiled reporting, errors after unfinished user output, fake
+        `error:`/`restarts:` strings, light/dark/transparent/inverse styles,
+        nested breaks, read errors, native traps, raw/G4 input restoration,
+        continue/abort, redirection and pending file/frame replay. Assert cells
+        and colors independently of transcript normalization; prove unchanged
+        last results/history/caret and bounded transport.
+  - [x] **Document the implemented presentation policy.** Update manual
+        chapters 6, 7 and 12 with readable error/interrupt/restart examples,
+        color roles, configuration/plain fallback and the compiled/reference
+        distinction. The palette/status settings are implemented and tested;
+        native validation limits remain explicit.
 
 ### F3. Pixels
 
@@ -526,37 +607,164 @@ pointer/wheel/text APIs remain later work.
 
 ### G3. Pointer and wheel input
 
-- [ ] Add pointer move/down/up events with position, button identity, button
+- [x] Add pointer move/down/up events with position, button identity, button
       state and modifier snapshots through the existing input owner.
-- [ ] Use drawable-page CSS pixels, excluding toolbar chrome, independent of
+- [x] Use drawable-page CSS pixels, excluding toolbar chrome, independent of
       DPR/backing pixels. Provide explicit conversion to console cells; settle
       bounds, partial cells, zero surfaces and events outside the page.
-- [ ] Add horizontal/vertical wheel deltas with explicit units and position.
+- [x] Add horizontal/vertical wheel deltas with explicit units and position.
       Define browser-default suppression only while the application owns input.
-- [ ] Specify capture, release outside the page, blur and cancellation so held
+- [x] Specify capture, release outside the page, blur and cancellation so held
       buttons cannot remain stuck. Decide whether touch/pen pointer identities
       fit this milestone or remain later work.
+      Implemented for mouse only in both evaluators under ABI 26, with bounded
+      motion sampling, immutable recovery snapshots and terminal31 conversion.
+      Default general kinds now include pointer/wheel, but not text. Native
+      Chromium outside-drag release and pixel-unit wheel checks pass; broader
+      hardware/chord/zoom/WebKit/Tauri acceptance remains G5 work.
 
 ### G4. Text input and later devices
 
-- [ ] Separate committed text from key transitions for composition, keyboard
+- [x] Separate committed text from key transitions for composition, keyboard
       layouts and pasted text. Specify how raw consumers opt in without double
       delivery or breaking the line editor's existing text handling.
-- [ ] Reserve an extensible event-kind boundary for gamepads and other devices;
+      ABI 25 implements text, preedit, native edit intentions and revision-tagged
+      selection replacement, with bounded Unicode commits and context/caret
+      setters in both evaluators. Legacy line/key input remains unchanged.
+      Native Chromium typing, deletion, newline, selection replacement and Escape
+      cleanup pass; real IME/clipboard and other-engine acceptance remain in G5.
+- [x] Reserve an extensible event-kind boundary for gamepads and other devices;
       their fields and implementation remain a later milestone, not fake keys.
+      Negotiated kinds and canonical payloads remain extensible; G3 adds
+      pointer/wheel separately, and gamepad capability remains unadvertised.
 
 ### G5. Parity, examples and documentation
 
-- [ ] Test both evaluators and worker transport: cross-device ordering,
+- [x] Test both evaluators and worker transport: cross-device ordering,
       modifiers, repeats, shortcut matching, held state, overflow, focus loss,
       nested line/raw scopes, interruption/debugger recovery and image identity.
-- [ ] Add pointer-coordinate, wheel-unit and composition/paste checks, including
-      resize, browser zoom, DPR and zero-sized pages. Include real-browser checks
-      where synthetic events cannot validate native delivery.
-- [ ] Document every public input procedure and ownership rule in the user
-      manual, with a key-event inspector, Ctrl+S shortcut, held-arrow movement,
+      Four new owner-integration and eight mixed VM/worker checks pass alongside
+      existing G2/G3/G4 and presentation regressions. This is headless parity,
+      not native-platform certification.
+- [x] **System shortcut implementation.** Wire and verify configured Host key + S
+      as the system Save command; the host chord must never enter a program's
+      key/text queue. Reuse an explicitly defined save action rather than
+      assuming session-image save and editor-document save are interchangeable.
+      Do not inject REPL input while a program/editor owns input. Replace
+      Ctrl+S-as-save guidance and shortcut demos with a neutral command such
+      as Ctrl+Enter; keep the generic key matcher capable of matching ordinary
+      application combinations. Test custom host keys, repeats, releases, blur,
+      raw/text scopes and toolbar focus. Host+S now shares the compiled toolbar
+      session-image Save action at a semantic empty top-level prompt. Busy
+      application/raw/text/debugger contexts are preserved, not interrupted.
+- [ ] **Physical Host+S acceptance.** Verify the actual configured host-key
+      gesture and isolated test-home image/download behavior in supported
+      browsers/Tauri. Headless routing and memory-VM save checks pass; they do
+      not certify OS/browser shortcut delivery or future editor-document Save.
+- [ ] **Native geometry and scaling.** Verify actual resize, browser zoom,
+      DPR changes, fractional canvas origins, partial cells and zero-sized
+      surfaces. Compare drawable CSS positions with current complete text-cell
+      conversion; no backing-pixel multiplication. DPR-only changes must not
+      manufacture input resize events. Record browser/version, OS and scale.
+- [ ] **Native pointer and wheel lifecycle.** Exercise outside drag/release,
+      multiple physical buttons, native capture loss, focus loss during a drag,
+      horizontal/vertical hardware wheels and units the engine actually emits.
+      No stuck buttons, invented releases or excluded toolbar input. Basic
+      Chromium outside-release and pixel-wheel checks pass; unsupported native
+      unit variants must be recorded, not fabricated as hardware evidence.
+- [x] **Secondary-click implementation.** Suppress the
+      browser context menu on the drawable canvas while an active general
+      subscription admits pointer input, and deliver secondary-button down/up
+      through the existing pointer event stream. Handle the separate
+      `contextmenu` event; preventing pointerdown alone is not sufficient.
+      Preserve held-button/capture/recovery state and multi-button chords.
+      Leave toolbar, dialogs, external editables and non-program input modes
+      with their normal context-menu behavior. Do not suppress the host
+      application's chrome globally or invent a keyboard event for right-click.
+      Separate canvas contextmenu handling and bounded secondary-gesture ownership
+      are implemented. Native Linux Chromium152 delivered secondary down/up and
+      changed DOM contextmenu from unprevented to prevented only in pointer mode.
+- [ ] **Physical secondary/chrome acceptance.** Test physical secondary
+      clicks, outside release, native context-menu ordering, capture loss, blur
+      and mode changes in Chromium and Tauri/WebKit. Native DOM prevention is
+      verified, not a guarantee about containers intercepting before DOM.
+- [ ] **Native text/layout and IME.** Use a real installed input method to
+      test composition start/update/end/cancel, candidate positioning, dead keys,
+      alternate layouts, selected-range commits and focus loss during preedit.
+      Preview must never insert; final text/replacement applies once. Basic
+      Chromium typing and revision-tagged replacement pass, not real OS-IME UX.
+- [x] **Native paste-key routing.** Ctrl+V, Meta+V and Shift+Insert preserve
+      their native default only on the owned active TEXT proxy. The key remains
+      data with no character; the supplied ClipboardEvent is the sole insertion
+      source. Host commands/Ctrl+C retain priority; legacy/application input is
+      unchanged. Owner tests verify once-only text/replacement and failure.
+- [ ] **Native paste and replacement.** A human supplies non-sensitive
+      multiline/non-BMP/combining clipboard text, with and without an installed
+      context/selection. Verify clipboard data is retained as one bounded commit,
+      native paste keys are not swallowed by the text proxy, and replacement
+      carries the correct scalar range/revision. Test native autocorrect,
+      selection drift, stale/ambiguous/out-of-window refusal and cleanup; never
+      guess document offsets or count synthetic paste as native acceptance.
+- [ ] **Integrated native ownership and recovery.** Repeat mixed
+      key/pointer/wheel/text/replacement input, toolbar-to-canvas focus return,
+      window blur/refocus, zero-page capture/preedit cancellation and Escape.
+      Confirm one ordered reader, no duplicate insertion and no stale proxy or
+      captured buttons. The Linux Chromium152 mixed run is partial evidence;
+      its earlier Ctrl+S key demo does not verify the new Host+S save policy.
+- [ ] **Supported-engine acceptance matrix.** Repeat applicable gates in
+      actual Tauri/WebKit as well as Chromium; define required supported targets
+      explicitly and list untested engines. Record genuine gestures, hardware,
+      layouts/IME, version, scale and observations. Reserved OS/browser chords
+      or native wheel units not emitted by an engine are limitations, not
+      permission to fake a pass. Track G remains partially native-certified.
+- [x] Document every public input procedure and ownership rule in the user
+      manual, with a key-event inspector, exact shortcut matching, held-arrow movement,
       pointer drawing and a mixed-device loop. Distinguish implemented APIs from
       proposed ones; update authoritative documentation and the generated glossary.
+      Chapter12 covers all60 input procedures (61 scope call forms); the new
+      guarded input-mixed-devices Lisp example demonstrates one ordered reader.
+      Signature checks cover both setters and every public input-event binding.
+
+### G6. OS clipboard text
+
+New capability work, separate from G5's native paste acceptance. Clipboard
+contents are persistent shared OS state, not a queue: reading does not consume
+or clear them. The initial API is text-only; images/files and rich formats are
+not implied. Names below are proposed, not available procedures.
+
+- [ ] Settle `(clipboard-available?)` as a backend-capability query, distinct
+      from permission and content. Define browser/Tauri/headless behavior and
+      structured unavailable/permission-required/refused states.
+- [ ] Settle and implement `(clipboard-has-text?)`: an authorized snapshot
+      query for nonempty text, not unprompted clipboard polling. Empty/no text
+      may return `#f`; access refusal must raise/report a condition, never look
+      like an empty clipboard. Explain the race between checking and reading.
+- [ ] Settle and implement `(clipboard-read-text)`: copied Unicode string,
+      including empty text, without clearing the OS clipboard or CP437 folding.
+      Validate bounds and preserve multiline/non-BMP/combining content.
+- [ ] Settle and implement `(clipboard-write-text! text)`: complete validated
+      Unicode text, unspecified result, unchanged `_`; failed writes must not
+      claim success. Define explicit clearing via an empty string.
+- [ ] Define permission and genuine-user-gesture routing. Browser clipboard
+      APIs may require secure context, permission and transient activation;
+      a later worker/Lisp call cannot manufacture that activation. A native
+      Tauri backend requires explicit trusted dispatch and permission policy.
+      No background clipboard scraping, global tool polling or silent cache
+      substitution. Decide host-command/manual UI integration without stealing
+      application keys or repurposing Host+C interruption.
+- [ ] Implement bounded asynchronous Host/worker/provider transport in both
+      evaluators, with exact owned reply bytes, cancellation and replay-safe
+      read snapshots/write acceptance. Clipboard data/permissions/native handles
+      must not become image state. Keep clipboard access separate from
+      text-scope paste event ingestion and editor document ownership.
+- [ ] Add injected-backend tests for availability versus permission versus
+      empty/nonempty content, Unicode, limits, failure, cancellation/replay and
+      unchanged output/results. Perform real OS read/write/paste checks with
+      explicit human consent; synthetic events do not prove clipboard access.
+- [ ] Document signatures, permissions, content races, native limitations and
+      finite Lisp examples. Prefer reading once and testing the returned string
+      when a stable snapshot matters; never imply a capability query grants
+      access or that arbitrary clipboard data is safe to execute as Lisp.
 
 ---
 
@@ -569,8 +777,9 @@ H1's contract is accepted in [docs/audio.md](docs/audio.md): signed16 mono
 clips, bounded finite uploads/voices, genuine activation and replay-safe
 acceptance. Procedure names are specified for future implementation, not
 available APIs.
-No sound API is implemented yet. Start with finite mono clips; continuous
-streaming and broader formats are later work.
+H2 finite playback and the minimal clip/readiness/play/stop-all API are
+implemented. Tracked public voices, bfxr-style synthesis, continuous streaming
+and broader formats remain later work.
 
 ### H1. Settle the sound boundary
 
@@ -596,35 +805,48 @@ streaming and broader formats are later work.
 
 ### H2. Finite-clip device and host backend
 
-- [ ] Implement the device provider and bounded host/worker transport using
+- [x] Implement the device provider and bounded host/worker transport using
       existing file calls and CONTROL 27 with a device-local request namespace;
       preserve existing syscall numbers. Fix handle/provider-aware worker control
       dispatch and reserve reference replay capacity before irreversible effects.
       Validate the entire clip/envelope before creating playback effects.
-- [ ] Implement a Web Audio backend for one finite mono PCM clip, explicit
+- [x] Implement a Web Audio backend for one finite mono PCM clip, explicit
       sample rate and bounded duration. Resample through the defined backend
       behavior rather than changing the clip's declared rate.
-- [ ] Integrate genuine user-gesture activation, capability/readiness queries
+- [x] Integrate genuine user-gesture activation, capability/readiness queries
       and clear unavailable/suspended/refused statuses in browser and Tauri.
-- [ ] Add bounded concurrent voices, stop/cancel and volume control. Release
+- [x] Add bounded concurrent voices, stop/cancel and volume control. Release
       completed native resources and reject stale control operations.
-- [ ] Halt/reboot/cleanup must stop orphan playback and release resources.
+- [x] Halt/reboot/cleanup must stop orphan playback and release resources.
       Restored images retain data, not an active AudioContext, voice or pending
       completion. A refused restore must not disturb live playback.
+      All 36 audio checks pass. Native Chromium verifies blocked-before-enable,
+      genuine activation without autoplay, finite completion, eight voices and
+      stop/resource accounting; listening and WebKit/Tauri remain H5 work.
 
 ### H3. Lisp clips and playback
 
-- [ ] Implement validated clip construction and inspection with explicit
+- [x] Implement validated clip construction and inspection with explicit
       sample rate, channels and duration, using the shared immutable-value
       patterns. Decide whether sample access returns copies or read-only data.
-- [ ] Settle and implement `audio-ready?`, `audio-play!`, `audio-stop!` and
+- [x] Settle and implement `audio-ready?`, `audio-play!`, `audio-stop!` and
       volume/capability operations in both evaluators; document exact results,
       voice selection, error conditions and whether calls yield.
-- [ ] Keep playback free of per-sample worker round trips. Define completion
-      queries/waits and interruption only where required by the finite-clip API.
-- [ ] Preserve ordinary ports, `_`, console/input ownership, frame waits and
+      Tracked `audio-play-voice!` returns a canonical transient token;
+      `audio-voice?`, `audio-voice-state`, `audio-stop!` and
+      `set-audio-voice-gain!` are implemented in both evaluators. All canonical
+      tokens in the saved user graph refuse images, including terminal/stale
+      tokens; the reader rejects forged canonical graphs before effects.
+- [x] Keep playback free of per-sample worker round trips. Completion is a
+      backend-clock state snapshot, with at most64 terminal descriptors; no
+      wait/callback/pause/resume/scheduling API is required. Eviction/owner close
+      or accepted restore makes tokens stale without incidental writer acquisition.
+- [x] Preserve ordinary ports, `_`, console/input ownership, frame waits and
       graphics batching. Pending reference evaluation must not replay an
       already-delivered sound or create duplicate voices.
+      START/owner receipts, returned token identity and state/stop/gain snapshots
+      replay once. Finite voice-control/completion examples and chapter14 cover
+      the completed H3 API; all55 audio checks and CLI regressions pass.
 
 ### H4. Deterministic bfxr-style synthesis
 
@@ -641,20 +863,25 @@ streaming and broader formats are later work.
 
 ### H5. Validation, examples and documentation
 
-- [ ] Headless checks cover PCM parsing, bounds, malformed clips, capability
+- [x] Headless checks cover PCM parsing, bounds, malformed clips, capability
       failures, voice limits, stop/cleanup, resource release and atomic refusal.
       A recording backend verifies playback order without requiring speakers.
 - [ ] Compare synthesized samples/presets across evaluators with explicit
       tolerances and deterministic seeds. Test duration, envelope, pitch,
       clipping and invalid parameters independently of audible output.
-- [ ] Test worker message bounds, pending replay without duplicate playback,
+- [x] Test worker message bounds, pending replay without duplicate playback,
       interruptions, halt/reboot and image data/resource boundaries.
 - [ ] Real-browser/Tauri checks cover user activation, suspension/resume,
       overlap, latency and audible output; synthetic events/headless recorders
       cannot prove these. Document browser/OS limitations honestly.
+      Chromium activation, finite lifecycle, overlap and stop are verified.
+      Physical listening, background/OS interruptions, latency and other engines
+      remain incomplete.
 - [ ] Add finite examples: play a tone, layer two effects, stop a voice and
       generate a seeded preset. Document every shipped audio/synthesis procedure
       in the user manual and authority/glossary, with offline build integration.
+      Chapter14 and guarded tone/overlap/status/voice-control/completion examples
+      cover finite playback and tracking; seeded synthesis examples remain.
 
 ### H6. Later audio extensions
 
@@ -667,6 +894,17 @@ streaming and broader formats are later work.
       it needs its own permission and privacy design.
 
 ---
+
+## Reference evaluator replay follow-up
+
+- [ ] Preserve original settings snapshots across pending-datum replay. A
+      dynamically scoped procedure that snapshots `*env*`/prompt settings,
+      changes them and then waits for a frame can re-evaluate its snapshot
+      bindings after those side effects persist; cleanup then restores the
+      modified settings instead of the originals. Add a focused reproduction
+      with both evaluators and decide a bounded replay-safe restoration policy.
+      Keep `docs/examples/prompt-settings.lisp` synchronous until resolved;
+      do not imply arbitrary environment scopes are transactional.
 
 ## Deferred from Track E
 

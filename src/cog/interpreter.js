@@ -21,7 +21,7 @@
  */
 
 import { CogError, GuardUnwind, Interrupt, RestartUnwind, Transfer, Uncaught } from './errors.js';
-import { expandHome } from '../fs/path.js';
+import { expandHome, normalize } from '../fs/path.js';
 import { show } from './printer.js';
 import { read, readAll } from './reader.js';
 import {
@@ -264,6 +264,8 @@ function badSyntax(name, form) {
  * @property {(path: string) => string} [readFile] reads a file's text; throws when it cannot
  * @property {(path: string, text: string) => void} [writeFile] replaces a file's text; throws when it cannot
  * @property {(path: string) => boolean} [fileExists] whether a file is there
+ * @property {(path: string) => boolean} [isDirectory] protected host directory query
+ * @property {(path: string) => string} [absoluteFilePath] canonical host path (for directory entries)
  * @property {(path: string) => void} [deleteFile] removes a file; throws when it cannot
  * @property {string[]} [commandLine] what `command-line` answers: the program, then its arguments
  * @property {(text: string) => void} [write] where the console's output goes
@@ -290,6 +292,8 @@ export class Interpreter {
         throw new CogError(`cannot open file: ${path}`, 'LispFileError');
       });
     this.fileExists = options.fileExists ?? (() => false);
+    this.isDirectory = options.isDirectory ?? (() => false);
+    this.absoluteFilePath = options.absoluteFilePath ?? ((path) => path);
     this.deleteFile =
       options.deleteFile ??
       ((/** @type {string} */ path) => {
@@ -822,7 +826,7 @@ export class Interpreter {
     const savedUnit = this.unit;
     this.unit = null;
     try {
-      this.loadFile(`${this.libRoot}/compiler/syntax-rules.lisp`, false);
+      this.loadFile(`${this.libRoot}/compiler/syntax-rules.lisp`, false, false, null);
     } finally {
       this.unit = savedUnit;
     }
@@ -1360,15 +1364,26 @@ export class Interpreter {
    * @param {string} path the file
    * @param {boolean} [relative] whether a relative path is relative to the loading file (else to the host's root, as a library path is)
    * @param {boolean} [main] whether this file is explicitly being run
+   * @param {string | null} [who] explicit loader; null keeps require's file-only contract
    * @returns {Value} the last form's value
    */
-  loadFile(path, relative = true, main = false) {
-    const full = relative ? this.resolvePath(path) : path;
+  loadFile(path, relative = true, main = false, who = main ? 'run-file' : 'load') {
+    const supplied = relative ? this.resolvePath(path) : path;
+    const full = who === null ? supplied : this.resolveLoadPath(supplied, who);
     let text;
     try {
       text = this.readFile(full);
     } catch (error) {
-      if (error instanceof CogError || error instanceof Transfer) throw error;
+      if (error instanceof Transfer) throw error;
+      if (full !== supplied) {
+        if (error instanceof CogError) {
+          if (error.kind !== 'LispFileError') throw error;
+          throw new CogError(`${who}: ${error.message}`, error.kind, error.irritants);
+        }
+        const reason = /** @type {{reason?: unknown}} */ (error)?.reason;
+        throw new CogError(`${who}: ${typeof reason === 'string' ? reason : 'file not found'}: ${full}`, 'LispFileError');
+      }
+      if (error instanceof CogError) throw error;
       throw new CogError(`file not found: ${path}`, 'LispFileError');
     }
     const dir = full.includes('/') ? full.slice(0, full.lastIndexOf('/')) : '.';
@@ -1394,11 +1409,37 @@ export class Interpreter {
   }
 
   /**
+   * Resolve an explicit loader's directory entry, never a require or a public
+   * Lisp directory predicate. Query/read finish before any execution frame.
+   * @param {string} path caller-resolved pathname
+   * @param {string} who loader name
+   * @returns {string} the actual source filename
+   */
+  resolveLoadPath(path, who) {
+    try {
+      normalize(path); // Validate every original component, including discarded ones.
+    } catch {
+      throw new CogError(`${who}: invalid path or name: ${path}`, 'LispFileError');
+    }
+    if (path === '' || path.includes('://')) return path;
+    if (!this.isDirectory(path)) return path;
+    const dir = this.absoluteFilePath(path).replace(/\/+$/u, '');
+    const full = `${dir}/init.lisp`;
+    if (this.isDirectory(full)) throw new CogError(`${who}: is a directory: ${full}`, 'LispFileError');
+    return full;
+  }
+
+  /**
    * @param {string} path a path a program gave
    * @returns {string} it, relative to the loading file when it is relative
    */
   resolvePath(path) {
     path = expandHome(path);
+    try {
+      normalize(path);
+    } catch {
+      throw new CogError(`invalid path or name: ${path}`, 'LispFileError');
+    }
     if (path.startsWith('/') || /^[A-Za-z]:/u.test(path)) return path;
     const dir = this.loadDirs[this.loadDirs.length - 1];
     if (dir === undefined) return path;

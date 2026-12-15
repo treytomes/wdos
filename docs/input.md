@@ -167,8 +167,45 @@ small controlled buffer, not CP437 or a full editor/VM.
 Serve the repository root, not `dist/`; see
 [browser fixture instructions](../tools/browser/README.md). Basic Chromium
 typing, newline/deletion, scalar selection `[1,4)` in `hello` replaced by `X`
-(`hXo`), Ctrl+S and Escape cleanup have been validated natively. OS IME,
+(`hXo`) and Escape cleanup have been validated natively. Historical Ctrl+S
+application-key evidence is not verification of the new Host+S system Save. OS IME,
 clipboard integration and WebKit/Tauri still require native validation.
+
+### G5 host commands, secondary menus and native paste keys
+
+The configured physical Host key (default Right Ctrl) captures all chords before
+ConsoleInput, including repeats and releases after Host is released. Host+O
+chooses/reconnects home, Host+C interrupts, and Host+S shares the toolbar's actual
+compiled session-image Save: `/home/session.wdimg`, download and image-list refresh.
+A private page helper gates on semantic worker `prompt` lifecycle, empty line and
+running status, never prompt spelling or user output. It submits directly to the
+existing empty line editor; no synthetic keyboard input, new Lisp binding, ABI,
+control or syscall is introduced. Application/continuation/debugger input,
+raw/TEXT scopes and half-lines are busy; reference images are unsupported.
+The private worker lifecycle marks recovered native traps/delivery failures
+`failed`; the page latches failure/debugger transitions across a fast abort, so
+a returning prompt cannot download an older image as a claimed successful Save.
+Save does not clear opaque handles/live ports or abort a running program.
+This is not editor-document Save. Ctrl+Enter is the neutral demo command;
+the generic matcher continues to accept ordinary Ctrl+S data without system effects.
+
+PointerInput binds a separate `contextmenu` handler only on the actual drawable
+canvas. A selected secondary down (including a native chord edge) arms one bounded
+1500ms gesture token; a matching secondary menu consumes it, even after up/outside
+capture release. Blur/cancel/mode/surface changes clear it, and a different down
+invalidates it. Only focused general POINTER ownership suppresses cancelable
+menus. Keyboard Menu/Shift+F10, omitted-pointer/legacy/line scopes, toolbar/dialog/
+external editables and container chrome remain untouched. Secondary down/up and
+held mask4 retain the existing pointer transport and recovery; no fake key is added.
+DOM prevention cannot establish that an intercepting container's chrome is bypassed.
+
+With owned TEXT proxy focus, exact Ctrl+V, Meta+V or Shift+Insert preserves native
+paste defaults even when KEY is selected. Keys remain ordinary data with no char;
+the existing supplied ClipboardEvent text/replacement ingress alone inserts.
+Host capture runs first, Ctrl+C retains interruption, and no clipboard polling,
+permission bypass, OS clipboard API or G6 editor model is added.
+The source policy tests are synthetic, not physical clipboard/context-menu proof.
+See the finite [native acceptance matrix](../tools/browser/README.md).
 
 Today both evaluators implement `console-input-mode`,
 `with-console-input-mode`, `console-read-event`, `console-key-down?`, and the
@@ -674,7 +711,7 @@ Staging:
 4. **G4 implemented:** committed text, chunks, opt-in native capture,
    composition/edit/replacement kinds, candidate geometry and bounded revision-tagged
    surrounding context. Native platform validation remains required.
-5. **G5:** finish the mixed inspector, exact Ctrl+S, held-arrow, pointer-drawing
+5. **G5:** finish the mixed inspector, exact Ctrl+Enter, held-arrow, pointer-drawing
    and text examples; authoritative procedure documentation, generated glossary
    and manual; full parity/browser validation.
 

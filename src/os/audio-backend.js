@@ -1,0 +1,168 @@
+import { decodeAudioPCM } from '../fs/audio-protocol.js';
+
+/**
+ * Backends never call Lisp. Completion is an internal resource notification.
+ * @typedef {object} AudioBackend
+ * @property {() => 'unavailable'|'blocked'|'suspended'|'ready'} state
+ * @property {() => number} sampleRate
+ * @property {(bytes: Uint8Array, rate: number) => unknown} decode immutable native buffer
+ * @property {(buffer: unknown, gain: number, ended: () => void) => {stop:()=>void,gain:(value:number)=>void}} start
+ * @property {(changed: () => void) => () => void} observe state changes
+ * @property {() => void} close disconnect this Host, not other Hosts
+ */
+
+/** No backend is not a successful silent sink. @type {AudioBackend} */
+export const unavailableAudioBackend = {
+  state: () => 'unavailable', sampleRate: () => 0,
+  decode: () => { throw new Error('unavailable'); },
+  start: () => { throw new Error('unavailable'); },
+  observe: () => () => {}, close: () => {},
+};
+
+/** Deterministic adapter: completion follows its explicit audio clock, never VM frames. */
+export class RecordingAudioBackend {
+  /** @type {'unavailable'|'blocked'|'suspended'|'ready'} */
+  status = 'ready';
+  time = 0;
+  /** @type {Set<() => void>} */
+  listeners = new Set();
+  /** @type {{kind:string,time:number,gain?:number}[]} */
+  events = [];
+  /** @type {Set<{buffer:Float32Array,rate:number,gain:number,end:number,ended:()=>void}>} */
+  voices = new Set();
+  state() { return this.status; }
+  sampleRate() { return 48000; }
+  /** @param {Uint8Array} bytes PCM @param {number} rate rate */
+  decode(bytes, rate) { return { samples: decodeAudioPCM(bytes), rate }; }
+  /** @param {unknown} value decoded @param {number} gain gain @param {() => void} ended completion */
+  start(value, gain, ended) {
+    const data = /** @type {{samples:Float32Array,rate:number}} */ (value);
+    const voice = { buffer: data.samples, rate: data.rate, gain, end: this.time + data.samples.length / data.rate, ended };
+    this.voices.add(voice); this.events.push({ kind: 'start', time: this.time, gain });
+    return {
+      stop: () => { if (this.voices.delete(voice)) this.events.push({ kind: 'stop', time: this.time }); },
+      gain: (/** @type {number} */ g) => { voice.gain = g; this.events.push({ kind: 'gain', time: this.time, gain: g }); },
+    };
+  }
+  /** @param {number} seconds advance the backend's processing clock */
+  advance(seconds) {
+    this.time += seconds;
+    for (const voice of [...this.voices]) if (voice.end <= this.time) {
+      this.voices.delete(voice); voice.ended();
+    }
+  }
+  /** @param {number} index sample offset @returns {number} ideal mixer sample */
+  mix(index) {
+    let sum = 0;
+    for (const voice of this.voices) sum += (voice.buffer[index] ?? 0) * voice.gain;
+    return Math.max(-1, Math.min(1, sum));
+  }
+  /** @param {'unavailable'|'blocked'|'suspended'|'ready'} state state */
+  setState(state) { this.status = state; for (const listener of this.listeners) listener(); }
+  /** @param {() => void} listener resource notification */
+  observe(listener) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
+  close() { this.voices.clear(); }
+}
+
+/**
+ * One page owns the context and genuine activation. Each Host gets a separate
+ * mixer; closing a Host cannot close the page context or another Host's chain.
+ */
+export class PageAudio {
+  /** @type {AudioContext | null} */
+  context = null;
+  enabled = false;
+  fatal = false;
+  enableGeneration = 0;
+  hidden = false;
+  /** @type {Set<() => void>} */
+  listeners = new Set();
+  /** @param {typeof AudioContext | undefined} Context injected native constructor */
+  constructor(Context) { this.Context = Context; }
+  state() {
+    if (this.Context === undefined || this.fatal || this.context?.state === 'closed') return 'unavailable';
+    if (this.hidden) return 'suspended';
+    if (!this.enabled) return 'blocked';
+    return !this.hidden && this.context?.state === 'running' ? 'ready' : 'suspended';
+  }
+  notify() { for (const fn of this.listeners) fn(); }
+  /** Called directly inside a trusted native button activation; no awaiting first. */
+  enable() {
+    if (this.Context === undefined) return Promise.reject(new Error('AudioContext unavailable'));
+    if (this.context === null) {
+      try { this.context = new this.Context(); }
+      catch (error) { this.fatal = true; this.notify(); return Promise.reject(error); }
+      this.context.addEventListener('statechange', () => this.notify());
+    }
+    let pending;
+    try { pending = this.context.resume(); }
+    catch (error) { return Promise.reject(error); }
+    const generation = ++this.enableGeneration;
+    return new Promise((resolve, reject) => {
+      const deadline = setTimeout(() => {
+        if (generation === this.enableGeneration) { this.enableGeneration++; this.notify(); }
+        reject(new Error('AudioContext enable timed out'));
+      }, 2000);
+      pending.then(() => {
+        clearTimeout(deadline);
+        if (generation !== this.enableGeneration) { reject(new Error('AudioContext enable superseded')); return; }
+        this.enabled = true; this.notify(); resolve(undefined);
+      }, error => { clearTimeout(deadline); reject(error); });
+    });
+  }
+  /** @param {boolean} hidden page policy */
+  setHidden(hidden) { this.hidden = hidden; this.notify(); }
+  /** @returns {AudioBackend} a fresh Host's bounded chain */
+  backend() {
+    /** @type {GainNode | null} */
+    let mixer = null;
+    /** @type {WaveShaperNode | null} */
+    let clamp = null;
+    const page = this;
+    return {
+      state: () => /** @type {ReturnType<AudioBackend['state']>} */ (page.state()),
+      sampleRate: () => page.context?.sampleRate ?? 0,
+      decode(bytes, rate) {
+        // Staging before activation is supported: allocate decoded float data;
+        // the native AudioBuffer is created only at start and reserved by provider.
+        return { samples: decodeAudioPCM(bytes), rate, native: null };
+      },
+      start(value, gain, ended) {
+        const ctx = page.context;
+        if (page.state() !== 'ready' || ctx === null) throw new Error('not ready');
+        if (mixer === null) {
+          mixer = ctx.createGain(); clamp = ctx.createWaveShaper();
+          // Input domain [-8,8] is mapped to [-1,1] by the sum pre-scale.
+          // Linear interpolation is exact except within 1/4096 of clamp knees.
+          const curve = new Float32Array(65537);
+          for (let i = 0; i < curve.length; i++) curve[i] = Math.max(-1, Math.min(1, (i / 32768 - 1) * 8));
+          mixer.gain.value = 1 / 8;
+          clamp.curve = curve; clamp.oversample = 'none';
+          mixer.connect(clamp); clamp.connect(ctx.destination);
+        }
+        const data = /** @type {{samples:Float32Array,rate:number,native:AudioBuffer|null}} */ (value);
+        if (data.native === null) {
+          const native = ctx.createBuffer(1, data.samples.length, data.rate);
+          native.copyToChannel(new Float32Array(/** @type {ArrayBuffer} */ (data.samples.buffer)), 0);
+          data.native = native;
+        }
+        const source = ctx.createBufferSource();
+        let volume;
+        try { volume = ctx.createGain(); }
+        catch (error) { source.disconnect(); throw error; }
+        source.buffer = data.native; volume.gain.value = gain;
+        let live = true;
+        const disconnect = () => { if (!live) return; live = false; source.onended = null; source.disconnect(); volume.disconnect(); };
+        source.onended = () => { if (live) { disconnect(); ended(); } };
+        try { source.connect(volume); volume.connect(mixer); source.start(); }
+        catch (error) { disconnect(); throw error; }
+        return {
+          stop: () => { if (live) { try { source.stop(); } finally { disconnect(); } } },
+          gain: g => { if (live) volume.gain.setValueAtTime(g, ctx.currentTime); },
+        };
+      },
+      observe(fn) { page.listeners.add(fn); return () => { page.listeners.delete(fn); }; },
+      close() { mixer?.disconnect(); clamp?.disconnect(); mixer = null; clamp = null; },
+    };
+  }
+}

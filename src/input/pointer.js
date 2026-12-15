@@ -8,6 +8,16 @@ export class PointerInput {
     this.buttons = 0;
     this.lastModifiers = 0;
     /** @type {{x:number,y:number}|null} */ this.position = null;
+    /** @type {{at:number}|null} One secondary gesture across up/menu ordering. */
+    this.secondaryMenu = null;
+    this.menu = (/** @type {MouseEvent} */ e) => {
+      const token = this.secondaryMenu;
+      if (token === null || e.button !== 2 || e.timeStamp < token.at ||
+          e.timeStamp - token.at > 1500 || (this.owner.mask & 4) === 0 ||
+          this.accept(e, true) === null) return;
+      this.secondaryMenu = null;
+      if (e.cancelable) e.preventDefault();
+    };
     this.motion = (/** @type {PointerEvent} */ e) => this.pointer(e, 1);
     this.down = (/** @type {PointerEvent} */ e) => this.pointer(e, 2);
     this.up = (/** @type {PointerEvent} */ e) => this.pointer(e, 3);
@@ -35,6 +45,7 @@ export class PointerInput {
       ['pointerup', /** @type {EventListener} */ (this.up)],
       ['pointercancel', /** @type {EventListener} */ (this.cancel)],
       ['lostpointercapture', /** @type {EventListener} */ (this.lost)],
+      ['contextmenu', /** @type {EventListener} */ (this.menu)],
       ['wheel', /** @type {EventListener} */ (this.wheel)]];
   }
   /** @param {HTMLCanvasElement|null} surface actual drawable canvas */
@@ -84,6 +95,11 @@ export class PointerInput {
     this.position = point;
     this.buttons = next;
     const selected = (this.owner.mask&4)!==0;
+    // Arm from a secondary edge, never keyboard Menu/Shift+F10. A different
+    // down invalidates a completed gesture's after-up token.
+    if (action === 2) this.secondaryMenu = selected && button === 3 ? {at:e.timeStamp} : null;
+    if (action === 1 && selected && (previous & 4) === 0 && (next & 4) !== 0)
+      this.secondaryMenu = {at:e.timeStamp};
     // A general scope owns state even if pointer delivery was omitted.
     // Capture makes omitted outside releases update that state too; omission
     // still never queues an event or suppresses its native default.
@@ -120,6 +136,7 @@ export class PointerInput {
   /** @param {boolean} notify pointer cancel, not synthetic button ups @param {number} [modifiers] boundary modifiers */
   clear(notify,modifiers=this.lastModifiers) {
     const active = this.capture !== null || this.buttons !== 0;
+    this.secondaryMenu = null;
     this.release(); this.buttons=0;
     if (notify && active && this.position !== null && this.owner.selection===2 && (this.owner.mask&4)!==0)
       this.owner.admitDevice({kind:'pointer',...this.position,id:1,pointerType:1,action:4,button:0,buttons:0,modifiers});

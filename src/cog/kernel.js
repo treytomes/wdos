@@ -55,6 +55,7 @@ export const COG_LIBRARY = Object.freeze([
   'lib/json.lisp',
   'lib/color.lisp',
   'lib/binary.lisp',
+  'lib/audio.lisp',
   'lib/console-event.lisp',
   'lib/input-event.lisp',
   'lib/display.lisp',
@@ -78,8 +79,17 @@ export const COG_EXAMPLES = Object.freeze([
   'docs/examples/program-text.lisp',
   'docs/examples/keyboard-inspectors.lisp',
   'docs/examples/unicode-buffer.lisp',
+  'docs/examples/input-mixed-devices.lisp',
+  'docs/examples/input-secondary-click.lisp',
   'docs/examples/prompt-settings.lisp',
   'docs/examples/binary-octets.lisp',
+  'docs/examples/cli-arguments.lisp',
+  'docs/examples/cli-stdin.lisp',
+  'docs/examples/audio-tone.lisp',
+  'docs/examples/audio-overlap.lisp',
+  'docs/examples/audio-status.lisp',
+  'docs/examples/audio-voice-control.lisp',
+  'docs/examples/audio-voice-completion.lisp',
   'docs/examples/console-backdrop-init.lisp',
   'docs/examples/pointer-inspector.lisp',
   'docs/examples/pointer-console-draw.lisp',
@@ -140,6 +150,7 @@ const TIME_BUDGET_MS = 5000;
  *   `/etc/init.lisp` unless a caller says otherwise; null loads nothing
  * @property {number} [timeBudgetMs] how long one datum may run
  * @property {string} [homeSource] cached mounted source; defaults to neutral "home"
+ * @property {(state:'prompt'|'continuation'|'executing')=>void} [onReplState] private page lifecycle (not image support)
  * @property {string} [libRoot] where `lib/` is, for `require` and the macro expander
  * @property {(path: string) => string} [readLib] reads a file under `libRoot`, which
  *   lives with the page rather than on the machine's disk
@@ -310,6 +321,7 @@ export function createCogKernel(options = {}) {
   };
   /** @param {import('../os/host.js').Host} host terminal @param {PromptState} s session */
   const prompt = (host, s) => {
+    options.onReplState?.(s.buffer.trim() === '' ? 'prompt' : 'continuation');
     s.presentationMetadata = presentation(s);
     const names = [];
     let scanned = 0;
@@ -404,6 +416,7 @@ export function createCogKernel(options = {}) {
    * @returns {void}
    */
   const process = (host, s) => {
+    options.onReplState?.('executing');
     while (!host.halted) {
       const port = new InputPort(s.buffer);
       let datum;
@@ -450,6 +463,7 @@ export function createCogKernel(options = {}) {
           s.waiting = true;
           return;
         }
+        s.files.abortAudioOperation();
         try { s.files.flushConsole(); }
         catch (error) { reportSpan(host, s, 'error', 'error: '); say(host, s, `${failure(error)}\n`); }
         s.waiting = false;
@@ -475,6 +489,7 @@ export function createCogKernel(options = {}) {
       } finally {
         s.interp.deadline = null;
       }
+      s.files.finishAudioDatum();
       s.buffer = s.buffer.slice(port.pos);
     }
   };

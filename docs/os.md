@@ -11,6 +11,23 @@ and calls a number; the host turns that number into an effect. A kernel written
 in JavaScript and cog-lisp compiled to WebAssembly make the same calls, so the
 host does not care what a kernel is written in.
 
+## Compiled Node batch host
+
+`bin/wdos.mjs` and `src/node/` run a fresh compiled worker with the same
+`Machine`/`Host` and existing file syscalls. A private `run_script` entry reads
+bounded path/argv data and calls `run-file`; it never enters the REPL or changes
+interactive/editor lifecycle protocols. Standard byte-stream providers are
+mounted separately at `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, before entry.
+Their awaited writes preserve raw octets and backpressure, avoiding the page's
+UTF-8-to-CP437 display conversion. No new syscall or control numbers are added.
+
+The selected disk root is scoped/read-only by default, system seed immutable
+to the VM, temporary memory bounded, and home init/config disabled. There is no
+canvas, keyboard owner, native networking or audio activation. Deadline/output
+limits and native signals stop the worker and release host timers/listeners;
+hard cancellation does not promise Lisp dynamic-wind cleanup. See manual
+chapter 4 for the public flags, stream semantics and exit statuses.
+
 ## Lifecycle
 
 A machine moves through three states and never goes back:

@@ -14,7 +14,8 @@ to start their guarded demos. `load` only installs their definitions:
 [finite frames](../examples/finite-frames.lisp),
 [program text](../examples/program-text.lisp),
 [keyboard inspectors](../examples/keyboard-inspectors.lisp),
-[Unicode buffer](../examples/unicode-buffer.lisp) and
+[Unicode buffer](../examples/unicode-buffer.lisp),
+[mixed devices](../examples/input-mixed-devices.lisp) and
 [temporary prompt settings](../examples/prompt-settings.lisp).
 Drawing examples change visible cells, not just print a transcript. Interactive
 examples stop on Escape, event budget or inactivity; each file states its limits.
@@ -33,6 +34,7 @@ older runtime can lag it: consult `(documentation 'name)` in that machine.
   exact shortcuts and recovery snapshots.
 - [Text, IME and native editing](#text-ime-and-native-editing): opt-in commits,
   previews, editing intentions and candidate-caret placement.
+- [Mixed-device loop](#mixed-device-loop): one reader, finite bounds and recovery.
 - [Live terminal ports](#live-terminal-ports): shared line input and explicit controls.
 - [Mouse and wheel input](#mouse-and-wheel-input): CSS coordinates, capture,
   native wheel units and explicit console-cell conversion.
@@ -341,11 +343,11 @@ For names awkward to quote, use `(string->symbol "1")`.
 `(console-key-down? 'left)` is a current-state query, useful for held-arrow
 movement; reading a queued `down` event instead tells you about a past press.
 
-### A finite key inspector and Ctrl+S
+### A finite key inspector and Ctrl+Enter
 
 Load this definition from a source file. `(inspect-console-keys)` stops on
 Escape, after 20 events or after five seconds without an event. It never waits
-forever unattended. Ctrl+S here reports a match; it does **not** save files.
+forever unattended. Ctrl+Enter here reports a neutral application command.
 
 ```lisp
 (define (inspect-console-keys)
@@ -363,13 +365,13 @@ forever unattended. Ctrl+S here reports a match; it does **not** save files.
                                  mods (console-event-size event)))
                     (newline)
                     (if (and (eq? (console-event-kind event) 'key)
-                             (eq? (console-event-key event) 's)
+                             (eq? (console-event-key event) 'enter)
                              (eq? (console-event-action event) 'down)
                              (memq 'ctrl mods)
                              (not (memq 'shift mods))
                              (not (memq 'alt mods))
                              (not (memq 'meta mods)))
-                        (begin (display "Ctrl+S matched") (newline)))
+                        (begin (display "Ctrl+Enter command matched") (newline)))
                     (if (not (eq? (console-event-key event) 'escape))
                         (loop (- remaining 1)))))))))))
 ```
@@ -414,8 +416,8 @@ unique list drawn from `shift`, `ctrl`, `alt`, `meta`; order does not matter.
 Actions are explicitly `down`, `up`, `repeat`. These arguments are validated
 even when the event is not a key.
 
-For example, `(input-event-matches? event 's '(ctrl) 'down)` matches Ctrl+S
-but **not** Ctrl+Shift+S or auto-repeat. Use `'(ctrl shift)` and `'repeat`
+For example, `(input-event-matches? event 'enter '(ctrl) 'down)` matches Ctrl+Enter
+but **not** Ctrl+Shift+Enter or auto-repeat. Use `'(ctrl shift)` and `'repeat`
 explicitly if those are wanted. A malformed/non-event value raises a condition.
 Key identity still differs from character: Shift+A is key `'a`, character
 `#\A` and modifier `shift` unless text is selected, when character is `#f`.
@@ -444,13 +446,13 @@ held-key state stays current.
 | `(input-event-kind event)` | `key`, `pointer`, `wheel`, `resize`, `recovery`, `text`, `composition`, `edit` or `replacement`. |
 | `(input-event-epoch event)` | Exact nonnegative ownership/loss epoch. |
 | `(input-event-sequence event)` | Exact nonnegative admission ordinal, not a time. |
-| `(input-event-console-event event)` | Contained canonical console record for key/resize, by identity; `#f` for recovery. |
+| `(input-event-console-event event)` | Contained canonical console record for key/resize, by identity; `#f` for every other kind. |
 | `(input-event-key event)` | Stable key symbol for key events, otherwise `#f`. |
 | `(input-event-key-action event)` | `down`, `up`, `repeat` for key events, otherwise `#f`. |
 | `(input-event-key-char event)` | Unicode character or `#f`; always `#f` on non-key events and keys admitted with text selected. |
 | `(input-event-modifiers event)` | Fresh modifier list for key/pointer/wheel events; `#f` on other kinds. |
-| `(input-event-page-size event)` | Fresh `(width height)` in drawable CSS pixels for resize/recovery; `#f` on keys. |
-| `(input-event-console-size event)` | Fresh `(columns rows)` for resize/recovery; `#f` on keys. |
+| `(input-event-page-size event)` | Fresh `(width height)` in drawable CSS pixels for resize/recovery; `#f` on other kinds. |
+| `(input-event-console-size event)` | Fresh `(columns rows)` for resize/recovery; `#f` on other kinds. |
 | `(input-event-recovery-reason event)` | `overflow`, `blur`, `focus-return`, `scope-return`, `payload-limit`; `#f` on other kinds. |
 | `(input-event-recovery-dropped event)` | Exact discarded ordinary-event count for recovery; `#f` on other kinds. |
 | `(input-event-recovery-keys event)` | Fresh list of held logical keys at the recovery boundary; `#f` on other kinds. |
@@ -495,7 +497,7 @@ the saved general subscription with recovery; abort/native traps restore line
 ownership. Reference interruption unwinds its scope. Ctrl+C and the host key
 remain reserved; browser/OS shortcuts may never reach the VM.
 
-This finite inspector distinguishes Ctrl+S from Ctrl+Shift+S and exits on
+This finite inspector distinguishes Ctrl+Enter from Ctrl+Shift+Enter and exits on
 Escape, timeout or twenty events:
 
 ```lisp
@@ -521,15 +523,23 @@ Escape, timeout or twenty events:
                                     (input-event-page-size event)
                                     (input-event-console-size event)))
                        (newline))
-                      ((input-event-matches? event 's '(ctrl) 'down)
-                       (display "Ctrl+S matched") (newline))
-                      ((input-event-matches? event 's '(ctrl shift) 'down)
-                       (display "Ctrl+Shift+S matched") (newline)))
+                      ((input-event-matches? event 'enter '(ctrl) 'down)
+                       (display "Ctrl+Enter command matched") (newline))
+                      ((input-event-matches? event 'enter '(ctrl shift) 'down)
+                       (display "Ctrl+Shift+Enter command matched") (newline)))
                     (if (not (input-event-matches? event 'escape '() 'down))
                         (loop (- remaining 1)))))))))))
 ```
 
 Like the legacy inspector, this reports matches; it does not save files.
+**Host+S** is the system **save image** action at an empty compiled top-level
+prompt, not editor-document Save. Host defaults to Right Ctrl and is configurable;
+Host+O chooses/reconnects home and Host+C interrupts. Every Host chord is captured
+before input ownership, including its repeat/release, and never reaches program
+key/text queues. Save reports busy in programs, raw/text scopes, application reads,
+debugger/continuation prompts and half-typed input without clearing resources or
+injecting keys. The generic matcher still accepts ordinary application key data
+(including Ctrl+S); it does not implement system Save.
 Handle recovery explicitly in applications that maintain their own key-edge
 state. Use held-key queries for continuous movement and `wait-frame` for
 frame-driven updates.
@@ -561,6 +571,26 @@ The single general input owner supports **one mouse**, id `1` within each
 epoch. Touch, pen, pressure and simultaneous pointers are deferred. Mouse
 buttons are not keyboard keys. Listeners bind only the actual drawable canvas,
 never individual program layers, the toolbar or arbitrary page targets.
+
+Secondary/right-button down/up are normal mouse events. While an active general
+scope admits pointer input, the drawable canvas also suppresses the separate
+native context menu for that secondary gesture, including bounded after-up
+delivery on the captured surface. Pointerdown prevention alone is insufficient.
+Keyboard Menu/Shift+F10, toolbar/dialog/external editable menus, line input,
+legacy raw and pointer-omitting scopes keep normal menu behavior. Blur, capture
+cancel, scope changes and detached surfaces clear gesture ownership; right-click
+does not invent keyboard events. A container that intercepts before DOM delivery
+is a native limitation, not something a Lisp handler can override.
+
+The guarded [secondary-click example](../examples/input-secondary-click.lisp)
+prints changed/held buttons and CSS/cell position, draws `D`/`U` with console
+text, and stops on Escape, twenty events or 500ms inactivity:
+
+```lisp
+(load "/usr/examples/input-secondary-click.lisp") ; quiet definitions
+(demo-secondary-click 0 0)
+(run-file "/usr/examples/input-secondary-click.lisp")
+```
 
 | Call | Correct-kind result |
 | --- | --- |
@@ -684,7 +714,7 @@ multiline paste, CR/LF and BOM are preserved exactly; CP437 drawing still cannot
 render all these characters. Files and strings retain their Unicode data.
 
 Text-selected keys have character `#f`, while key names/actions/modifiers and
-held-state queries remain available for shortcuts such as Ctrl+S.
+held-state queries remain available for commands such as Ctrl+Enter.
 Composing key edges may be omitted, but text-scoped
 physical modifier tracking still preserves both Shift sides and their releases.
 Text is the only insertion source. Native composition drafts never insert: a successful
@@ -724,6 +754,14 @@ must update candidate geometry when its caret moves.
 The owner creates a bounded accessible textarea only during text scopes. Native
 typing, composition and supplied clipboard paste enter there; no clipboard
 polling or permissions bypass is used. Toolbar/dialog/external editable focus
+is never stolen. On the owned TEXT proxy, Ctrl+V, Meta+V and Shift+Insert retain
+their native paste default even when key events are selected. Their key records
+have character `#f`; the supplied paste event is the sole insertion path, not a
+second application key handler. The configured Host gate runs first (even if
+Host is Insert). Ctrl+C remains reserved for interruption; this adds no OS
+clipboard read/write API or editor clipboard model. Human non-sensitive
+multiline/non-BMP/combining paste and actual IME/autocorrect remain native gates.
+External editable focus
 still belongs to the browser. Blur and changed subscriptions cancel drafts and
 remove stale native transactions; a canvas click returns to the internal proxy.
 Cleanup restores previous focus only when the proxy still owns it, never after
@@ -808,7 +846,8 @@ text. Preedit never inserts; native history intentions are reported, not execute
 A separate developer fixture at `tools/browser/g4-native-text.html` renders
 Unicode in the DOM using production owner/codecs but **no Lisp VM**. It is not
 shipped as a user example. Basic typing, newline/deletion, selected replacement
-`hello` → `hXo`, Ctrl+S and Escape cleanup have native Chromium evidence.
+`hello` → `hXo` and Escape cleanup have native Chromium evidence. An older
+Ctrl+S application-key check was not evidence for the new Host+S Save action.
 Actual OS IME/clipboard behavior and WebKit/Tauri remain unverified; synthetic
 VM tests cannot prove candidate placement or every platform's native behavior.
 
@@ -848,6 +887,56 @@ storage is conservatively capped at 16384 scalars (at most 64 KiB UTF-8), and
 the append-only buffer at 6000 scalars. It rejects over-limit transactions rather
 than inserting a silently truncated prefix. This is not grapheme editing or undo.
 The function returns its Unicode buffer; terminal drawing can still show `?`.
+
+## Mixed-device loop
+
+The runnable [mixed-device example](../examples/input-mixed-devices.lisp) uses
+one explicit subscription and **one `input-read-event`**, not competing keyboard,
+mouse and text readers:
+
+```lisp
+(load "/usr/examples/input-mixed-devices.lisp") ; quiet definitions
+(demo-mixed-input 0 0)                        ; finite poll-free state query
+(run-file "/usr/examples/input-mixed-devices.lisp")
+```
+
+The guarded run stops on unmodified Escape, 24 events or 500ms inactivity.
+It returns `(buffer shortcut-count repeat-count buttons left-held?)`. Ctrl+Enter
+matches exactly `'(ctrl)`/`'down`, reports a neutral command, and repeats are counted
+separately. Mouse events report CSS position and current complete console cell;
+primary-held motion draws `*` using existing text operations. Wheel reports
+native `(dx dy)` with its unit, without converting line/page to pixels. Resize
+reports both pixel and cell geometry and refreshes native candidate placement.
+It needs a browser/PWA or desktop console; CLI/native-input-unavailable hosts
+raise a capability condition. Loading definitions never acquires input.
+
+This is a **contextless** text-commit model: no surrounding window is installed.
+Only final, ordered commit/epoch/source/part assemblies append to the buffer,
+once. Partial storage is capped conservatively at 16384 scalars (at most64KiB
+UTF-8); the buffer is at most6000 scalars. An over-limit assembly is discarded,
+not truncated. Composition drafts and native edit intentions are reported
+separately and never inserted or also applied from key events. For actual
+revision-tagged replacement, use the [Unicode buffer](#finite-text-inspector-and-small-buffer-example):
+validate the installed revision and all range/id/source/epoch/parts, apply the
+range once on final, then publish a newer context. Do not combine contextless
+append with a context-selected replacement for the same native transaction.
+
+Recovery clears partial text and preview/gesture state, resynchronizing buttons
+from its historical boundary snapshot. The final held-arrow query instead reads
+**current** state without dequeuing history. Same-mask nesting shares ownership;
+changed subscriptions, line/raw calls and debugger scopes invalidate native
+transactions as described above. No layer listeners, opaque device handles,
+per-keystroke VM queries, file changes or prompt-setting changes are introduced.
+The sample is not a full editor, grapheme navigator, layout engine or undo model;
+Unicode strings remain independent of CP437 rendering. Syntax coloring and
+symbol completion remain trusted Lisp-line features, not generic text capture.
+
+Headless mixed-device checks prove one-owner ordering, immutable transport,
+atomic transaction reservation and recovery in both evaluators. They do **not**
+prove physical capture, native IME/clipboard, browser zoom or another engine's
+input behavior. Existing native Chromium evidence covers basic keys, selected
+replacement and outside mouse release/pixel wheel; OS IME, clipboard, hardware
+line/page wheels, zoom and WebKit/Tauri remain explicit native acceptance work.
 
 ## Live terminal ports
 

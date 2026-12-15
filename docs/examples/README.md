@@ -19,6 +19,21 @@ To change one on the machine, copy it somewhere it will be kept, such as
 `(cp "/usr/examples/lists.lisp" "/home/lists.lisp")`, and load that copy.
 `/usr/examples` is read-only and rebuilt at each start; edit your `/home` copy.
 
+## Command-line capture examples
+
+[cli-arguments.lisp](cli-arguments.lisp) prints each argument after the program
+path; [cli-stdin.lisp](cli-stdin.lisp) reads one line and prints it, or reports
+EOF on stderr. Both load quietly. In a browser, running the second waits for
+console input; use the Node CLI for unattended capture tests. See
+[Chapter 4](../manual/04-source-files.md#running-from-a-native-terminal).
+
+```sh
+node bin/wdos.mjs docs/examples/cli-arguments.lisp Ada λ > actual.stdout
+cmp actual.stdout tools/fixtures/cli/arguments.stdout
+printf 'hello\n' | node bin/wdos.mjs docs/examples/cli-stdin.lisp > actual.stdout
+cmp actual.stdout tools/fixtures/cli/stdin.stdout
+```
+
 ## Console, input and entry programs
 
 ```lisp
@@ -36,12 +51,16 @@ page/frame loop; continuous animation belongs in the compiled worker.
 | [console-drawing.lisp](console-drawing.lisp) | Clipped text, absolute tabs, literal raw glyph 9, regions and signed scroll; caret/style restore, cells remain | [Chapter 12: drawing](../manual/12-console-input-and-layers.md#drawing); finite, grid >=4×4 |
 | [finite-frames.lisp](finite-frames.lisp) | Five fresh frames; CSS page pixels distinct from cells; elapsed monotonic milliseconds | [Chapter 12: delivery](../manual/12-console-input-and-layers.md#delivery-frames-and-page-size); finite, frame host |
 | [program-text.lisp](program-text.lisp) | Borrowed local layer-0 handle, positioned text and raw cells, five frames, mode cleanup; no handle in `_` | [Chapter 12: layers](../manual/12-console-input-and-layers.md#program-layers); finite, unused/off layer 0 |
-| [keyboard-inspectors.lisp](keyboard-inspectors.lisp) | Legacy raw versus general ownership; exact Ctrl+S rejects Shift/repeat; recovery resynchronizes | [Chapter 12: keyboard](../manual/12-console-input-and-layers.md#general-keyboard-events); interactive, Escape/20 events/1s inactivity |
+| [keyboard-inspectors.lisp](keyboard-inspectors.lisp) | Legacy raw versus general ownership; exact Ctrl+Enter rejects Shift/repeat; recovery resynchronizes | [Chapter 12: keyboard](../manual/12-console-input-and-layers.md#general-keyboard-events); interactive, Escape/20 events/1s inactivity |
+| [input-secondary-click.lisp](input-secondary-click.lisp) | Secondary mouse down/up and console-cell drawing; recovery and held buttons | [Chapter 12: mouse](../manual/12-console-input-and-layers.md#mouse-and-wheel-input); Escape/20 events/500ms inactivity |
 | [unicode-buffer.lisp](unicode-buffer.lisp) | Selected `hello[1,4)` replaced by `X` → `hXo`; chunk/revision/epoch checks; contextless Unicode commit assembly; preedit is not insertion | [Chapter 12: text](../manual/12-console-input-and-layers.md#text-ime-and-native-editing); interactive, Escape/40 events/1s inactivity |
+| [input-mixed-devices.lisp](input-mixed-devices.lisp) | One reader for shortcuts/repeats, mouse-to-cell drawing, native wheel units, contextless Unicode commits, preedit/edit reports, resize and recovery | [Chapter 12: mixed devices](../manual/12-console-input-and-layers.md#mixed-device-loop); interactive, Escape/24 events/500ms inactivity |
 | [prompt-settings.lisp](prompt-settings.lisp) | Data-only prompt, tab 4 and solid backdrop; original settings restored synchronously without file writes | [Chapter 12: startup](../manual/12-console-input-and-layers.md#startup-and-prompts); finite, solid layer 7 |
 | [binary-octets.lisp](binary-octets.lisp) | Octets 0/128/255 without UTF-8 conversion; scoped ports and `/tmp` cleanup | [Chapter 13: binary I/O](../manual/13-network-resources.md#byte-oriented-file-and-network-ports); finite, no network |
 
-Keyboard/text demos do not save files on Ctrl+S. They stop even unattended;
+Keyboard/text demos use Ctrl+Enter as a neutral command. Host+S is the page's
+compiled session-image Save at an empty top-level prompt, not editor file Save
+and never an application event. The demos stop even unattended;
 timeout 0 is available when calling inspector procedures for polling. The
 Unicode sample is a bounded scalar-buffer model, not a complete editor:
 preedit is separate, native history intentions are reported, and CP437 display
@@ -52,8 +71,10 @@ behavior remain unverified.
 loading it installs a lasting backdrop/style choice. Review it before copying
 forms into an existing init script. Never overwrite your init file to install a demo.
 
-There are no runnable audio, pixel, sprite, tile or pointer/wheel Lisp demos
-here: those public devices/APIs are not implemented in this snapshot.
+Pixel, sprite and tile Lisp drawing APIs remain unimplemented. Mouse/wheel and
+finite audio examples are listed below; text interaction needs a browser/PWA or
+desktop console, not the headless CLI. Unavailable input capabilities raise
+conditions rather than starting an unattended reader.
 The G4 **non-Lisp developer fixture** is outside this collection at
 `tools/browser/g4-native-text.html`; serve the repository root and follow
 `tools/browser/README.md`. It is not copied into the VM or offline shell.
@@ -89,6 +110,23 @@ Each runs at most twenty 100ms polls, or stops on unmodified Escape.
 | [pointer-wheel-units.lisp](pointer-wheel-units.lisp) | Native horizontal/vertical deltas and pixel/line/page units |
 
 See [mouse and wheel input](../manual/12-console-input-and-layers.md#mouse-and-wheel-input).
+### Finite audio programs
+
+The finite audio examples only install definitions on `load`. First genuinely
+activate **Enable sound**, then explicitly `run-file` one:
+
+| Example | What it shows | More in the manual |
+| --- | --- | --- |
+| [audio-tone.lisp](audio-tone.lisp) | Explicit sine-to-signed16 conversion; finite 0.2-second tone, gain 0.1 | [Finite audio](../manual/14-finite-audio.md) |
+| [audio-overlap.lisp](audio-overlap.lisp) | Two finite square clips; bounded overlap, no looping | [Finite audio](../manual/14-finite-audio.md) |
+| [audio-status.lisp](audio-status.lisp) | Honest readiness/capabilities and convenience-owner stop-all; no playback | [Finite audio](../manual/14-finite-audio.md) |
+| [audio-voice-control.lisp](audio-voice-control.lisp) | Local tracked voice, snapshot/gain/stop; finite 0.2 seconds at gain 0.02 | [Tracked voices](../manual/14-finite-audio.md#tracked-voices) |
+| [audio-voice-completion.lisp](audio-voice-completion.lisp) | Bounded cooperative polling; audio-clock completion or explicit stop at the poll limit | [Tracked voices](../manual/14-finite-audio.md#tracked-voices) |
+
+Tracked tokens are transient and **all retained tokens refuse images**, even
+after completion or stop. These examples keep tokens local and return only
+ordinary summaries. Polling frames never prove audio completion, and neither
+example unlocks sound, waits indefinitely or promises physical audibility.
 
 | Example | What it shows | More in the manual |
 | --- | --- | --- |

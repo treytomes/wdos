@@ -115,7 +115,7 @@ await check("page / the console boots the compiled REPL, isolated; ?kernel=cog E
   assert.match(script, /const compiled = choice !== 'cog'/, "the query chooses E3's prompt");
   assert.match(
     script,
-    /compiled \? await loadCompiledKernel\(config, disk\.source\) : loadCogKernel\(library, config, disk\.source\)/,
+    /compiled \? await loadCompiledKernel\(config, disk\.source, \(state\) =>[\s\S]*?loadCogKernel\(library, config, disk\.source, \(state\) =>/,
     'and the compiled REPL is the default',
   );
   assert.match(script, /const config = await fetchAppConfig\(\)/, 'with the app config its boot header prints');
@@ -187,6 +187,19 @@ await check('page / the console registers the offline shell', async () => {
   assert.match(script, /navigator\.serviceWorker\.register\('sw\.js'/, 'sw.js is registered');
   assert.match(script, /isSecureContext/, 'registration is limited to secure origins');
   assert.match(script, /\.catch\(/, 'a failed registration does not crash the console');
+});
+
+await check('G5 page Host+S and toolbar share protected Save without prompt parsing or keyboard injection',async()=>{
+  const script=await read('public/app.js'),helper=await read('src/os/prompt-command.js');
+  assert.match(script,/s: \(\) => void saveImage\(\)/u);
+  assert.match(script,/saveButton\?\.addEventListener\('click', \(\) => void saveImage\(\)\)/u);
+  assert.match(script,/text\.submitHostLine\(line\)/u);
+  assert.match(script,/if \(!compiled\) throw new Error\('session images require the compiled prompt'\)/u);
+  assert.match(script,/onReplState/u);
+  assert.match(helper,/options\.state\(\) !== 'prompt'/u);
+  assert.match(helper,/failureVersion/u);
+  assert.doesNotMatch(script,/window\.dispatchEvent\(new KeyboardEvent|prompt\.trimEnd\(\) === '>'/u);
+  assert.match(await read('public/sw.js'),/\.\/src\/os\/prompt-command\.js/u);
 });
 
 await check('page / persistent user settings load after home is mounted and before either REPL boots', async () => {
@@ -396,6 +409,17 @@ await check('manual / console reference covers every documented public console a
     .flatMap((section) => section.entries)
     .filter((entry) => /^(?:console-|set-console-|with-console-|input-|set-input-|with-input-|display-|set-display-|prompt-|set-prompt!$|reset-prompt!$|color(?:$|[?:=-])|clear$|wait-frame$|get-internal-real-time$|internal-time-units-per-second$|display\?$)/u.test(entry.name));
   assert.ok(entries.length >= 70, 'coverage includes console, events, colors, prompt and all program-text methods');
+  for (const name of ['set-input-text-caret!', 'set-input-text-context!']) {
+    assert.ok(entries.some(entry => entry.name === name && entry.kind === 'procedure'),
+      `${name} must enter signature coverage, not merely appear in prose`);
+  }
+  const inputLibrary = await read('lib/input-event.lisp');
+  const publicAccessors = [...inputLibrary.matchAll(/\(define \((input-[^\s()]+)/gu)]
+    .map(match => match[1]);
+  for (const name of publicAccessors) {
+    assert.ok(entries.some(entry => entry.name === name),
+      `${name} has authoritative documentation and a manual signature`);
+  }
   for (const entry of entries) {
     const escaped = entry.name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
     assert.match(reference, new RegExp(`(?:\\(|\`)${escaped}(?=[\\s)\`])`, 'u'), `${entry.name} has a reference entry`);
@@ -472,6 +496,39 @@ await check('manual / shipped general input is discoverable and distinct from le
   const files = await read('docs/manual/03-files-and-directories.md');
   assert.doesNotMatch(files, /Keys as they are pressed and released are not there yet|no call yet to put text/u);
   assert.ok(files.includes('(12-console-input-and-layers.md#general-keyboard-events)'));
+  for(const path of ['docs/manual/02-the-prompt.md','docs/manual/03-files-and-directories.md']) {
+    const intro=await read(path);
+    assert.ok(intro.includes('(12-console-input-and-layers.md#mixed-device-loop)'));
+    assert.doesNotMatch(intro,/Mouse, gamepad and paste support remain later work|does not implement mouse, wheel or committed text/u);
+  }
+  const mixed = reference.split('## Mixed-device loop\n')[1]?.split('## Live terminal ports\n')[0] ?? '';
+  assert.ok(mixed.includes('../examples/input-mixed-devices.lisp'));
+  assert.match(mixed,/one `input-read-event`/u);
+  assert.match(mixed,/contextless[\s\S]*revision-tagged replacement/u);
+  assert.match(mixed,/Recovery clears partial text[\s\S]*current/u);
+  assert.ok((await read('public/sw.js')).includes('./docs/examples/input-mixed-devices.lisp'));
+});
+
+await check('manual / finite audio reference covers every shipped audio operation and example', async () => {
+  const reference = await read('docs/manual/14-finite-audio.md');
+  const entries = parseDocumentation(await read('lib/documentation.lisp'))
+    .flatMap(section => section.entries).filter(entry => entry.category === 'Audio');
+  assert.ok(entries.length >= 18, 'all five tracked APIs and the H2 core are covered');
+  for (const entry of entries) {
+    const escaped = entry.name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    assert.match(reference, new RegExp(`(?:\\(|\`)${escaped}(?=[\\s)\`])`, 'u'), `${entry.name} has a reference entry`);
+  }
+  const index = await read('docs/manual/README.md');
+  assert.ok(index.includes('(14-finite-audio.md)'), 'manual index links finite audio');
+  for (const file of ['audio-tone.lisp', 'audio-overlap.lisp', 'audio-status.lisp',
+    'audio-voice-control.lisp', 'audio-voice-completion.lisp']) {
+    assert.ok(reference.includes(`../examples/${file}`), `manual links ${file}`);
+    await read(`docs/examples/${file}`);
+  }
+  assert.match(reference, /not.*audibility promise/u);
+  assert.match(reference, /Every reachable tracked token refuses images/u);
+  assert.match(reference, /64 terminal descriptors per Host/u);
+  assert.match(reference, /There is no completion-wait/u);
 });
 
 /**

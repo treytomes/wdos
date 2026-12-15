@@ -195,10 +195,11 @@
 
 (define (exit . code)
   (console-flush)
-  (%exit (cond ((%eq? code '()) 0)
-               ((%eq? (%car code) #t) 0)
-               ((%fixnum? (%car code)) (%car code))
-               (else 1))))
+  (let ((status (cond ((%eq? code '()) 0)
+                      ((%eq? (%car code) #t) 0)
+                      ((%fixnum? (%car code)) (%car code))
+                      (else 1))))
+    (%exit (if (and %script-arguments (or (< status 0) (> status 255))) 1 status))))
 
 (define (reboot)
   ;; The whole machine again: the host stops this one (reboot, 25), and the page
@@ -4174,6 +4175,7 @@
 ;; (buffer . length): a string that doubles when it fills.
 (define %console (%make-port 0 #f))
 (define %output %console)
+(define %standard-error #f) ; batch-only live port; interactive behavior unchanged
 
 (define (%string-port) (%make-port 1 (%cons (%make-string 32 #\space) 0)))
 
@@ -4256,7 +4258,7 @@
   (%with-port "write-string" port (lambda () (%put-string s))))
 
 (define (current-output-port) %output)
-(define (current-error-port) %output)
+(define (current-error-port) (if %standard-error %standard-error %output))
 (define (open-output-string) (%string-port))
 
 (define (get-output-string p)
@@ -4587,7 +4589,7 @@
 (define %source-read-capture #f)
 
 (define (%read-source source)
-  (let ((port (open-input-string source)) (forms '()) (spans '()) (count 0)
+  (let ((port (open-input-string source)) (forms '()) (spans '()) (completed-spans '()) (count 0)
         (saved-port %source-read-port) (saved-capture %source-read-capture))
     (%protect
      (lambda ()
@@ -4597,14 +4599,14 @@
                (set! count (+ count 1))
                (if (> count 131072) (error "source analysis: too many syntax nodes"))
                (set! spans (cons (list value start end) spans))))
-       (guard (e (#t (list (reverse forms) (reverse spans)
+       (guard (e (#t (list (reverse forms) (reverse completed-spans)
                            (if (condition? e) (condition-report e) "source read failed")
                            (cdr (%port-data port)))))
          (let loop ()
            (let ((form (read port)))
              (if (eof-object? form)
                  (list (reverse forms) (reverse spans) #f (cdr (%port-data port)))
-                 (begin (set! forms (cons form forms)) (loop)))))))
+                 (begin (set! forms (cons form forms)) (set! completed-spans spans) (loop)))))))
      (lambda ()
        (set! %source-read-port saved-port)
        (set! %source-read-capture saved-capture)))))
@@ -5390,16 +5392,17 @@
   ;; it, or #f when none is.
   (if (%pair? %load-paths) (%car %load-paths) #f))
 
+(define %script-arguments #f)
 (define (command-line)
   ;; R7RS's: the program, then its arguments. The compiled REPL is the
   ;; machine's cog-lisp, as the reference prompt names itself
   ;; (src/cog/kernel.js), and is given none.
-  (list "cog-lisp"))
+  (if %script-arguments (append %script-arguments '()) (list "cog-lisp")))
 
 (define (documentation-categories)
   ;; The sections of lib/documentation.lisp, in its order, as lib/core.lisp's
   ;; answers them in the reference evaluator (TODO.md, E10).
-  (list "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Lists"
+  (list "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Audio" "Lists"
         "Characters" "Strings" "Vectors" "Hash tables" "Control"
         "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files"
         "The system" "The compiler and reader" "Directories" "Compiled code" "Images"))
@@ -5606,6 +5609,21 @@
                           (begin (%append-text port (%memory-utf8 %read-at whole)) #t)
                           (%refill port))))))))))
 
+(define (filesystem-safe-extraction? path)
+  (let* ((full (%machine-path (%string "filesystem-safe-extraction?" path)))
+         (parts (reverse (cdr (string-split full #\/))))
+         (parent (string-append "/" (string-join (reverse (if (null? parts) '() (cdr parts))) "/")))
+         (fd (%open-or-interrupt parent 1)))
+    (if (< fd 0) #f
+        (%protect
+          (lambda ()
+            (%memory-room (+ %read-at 4100))
+            (do ((i 0 (+ i 1))) ((= i 4)) (%store-byte (+ %read-at i) 0))
+            (let* ((size (%stage-utf8 full (+ %read-at 4)))
+                   (count (%syscall 27 fd #x7a10 %read-at (+ size 4))))
+              (and (= count 1) (= (%load-byte %read-at) 1))))
+          (lambda () (%syscall 9 fd 0 0 0))))))
+
 (define (open-input-file path)
   (%open-input "open-input-file" (%string "open-input-file" path)))
 
@@ -5798,8 +5816,63 @@
             (loop (+ at size)))))))
   (if #f #f))
 
+;; Sound uses the existing fd/control ABI and an independent private owner.
+;; These roots are not image session cells.
+(define %audio-fd -1)
+(define %audio-query-fd -1)
+(define %audio-cache-clip #f)
+(define %audio-cache-generation 0)
+(define (%audio-plan clip gain)
+  (if (eq? clip %audio-cache-clip) %audio-cache-generation 0))
+(define (%audio-cache! clip generation)
+  (set! %audio-cache-clip clip) (set! %audio-cache-generation generation))
+(define (%audio-reserve calls) (if #f #f))
+(define (%audio-voice-receipt value) value)
+(define (%audio-f64 value)
+  (%memory-room (+ %read-at 8))
+  (%store-f64 %read-at (inexact value))
+  (list->vector (%bytes-at %read-at 8)))
+(define (%audio-control request data)
+  (%audio-control-on request data #f))
+(define (%audio-writer-control request data)
+  (%audio-control-on request data #t))
+(define (%audio-control-on request data writer)
+  (console-flush)
+  (if (and (= request 30) (< %audio-fd 0)) (vector)
+  (if (and (<= 27 request 29) (< %audio-fd 0)) -6
+  (let ((query (and (not writer) (or (= request 20) (= request 21)))))
+  (if (and query (< %audio-query-fd 0))
+      (begin
+        (set! %audio-query-fd (%syscall 8 (%stage-path "/dev/snd/default") 1 0 0))
+        (if (= %audio-query-fd -5)
+            (begin
+              (if (< %audio-fd 0) (set! %audio-fd (%syscall 8 (%stage-path "/dev/snd/default") 3 0 0)))
+              (set! %audio-query-fd %audio-fd)))))
+  (if (and (not query) (< %audio-fd 0))
+      (set! %audio-fd (%syscall 8 (%stage-path "/dev/snd/default") 3 0 0)))
+  (let ((fd (if query %audio-query-fd %audio-fd)))
+  (if (< fd 0) fd
+      (let ((count (vector-length data)))
+        (%memory-room (+ %read-at count))
+        (let loop ((i 0))
+          (when (< i count)
+            (%store-byte (+ %read-at i) (vector-ref data i))
+            (loop (+ i 1))))
+        (let ((status (%syscall 27 fd request %read-at count)))
+          (if (< status 0) status (list->vector (%bytes-at %read-at status)))))))))))
+(define (%audio-write data)
+  (let ((count (vector-length data)))
+    (if (> count 3840) (%fail "audio: invalid PCM chunk"))
+    (%memory-room (+ %read-at count))
+    (let loop ((i 0))
+      (when (< i count)
+        (%store-byte (+ %read-at i) (vector-ref data i))
+        (loop (+ i 1))))
+    (%syscall 11 %audio-fd %read-at count 0)))
+
 (define (%terminal-path? path)
-  (or (string=? path "/dev/console") (string=? path "/dev/tty")))
+  (or (string=? path "/dev/console") (string=? path "/dev/tty")
+      (string=? path "/dev/stdin") (string=? path "/dev/stdout") (string=? path "/dev/stderr")))
 
 (define (%terminal-state port)
   (let ((entry (assq port %terminal-ports))) (if entry (cdr entry) #f)))
@@ -6321,7 +6394,23 @@
     (if (%fx< status 0) (%file-failed "make-directory" status full))
     (if #f #f)))
 
-(define (%load-file path main? who)
+(define (%resolve-load-path path who)
+  ;; Private host query, not the redefinable public directory? procedure.
+  ;; Only an actual directory selects the exact initializer, once.
+  (let ((full (%machine-path path))
+        (url? (let loop ((i 0))
+                (cond ((%fx< (%string-length path) (%fx+ i 3)) #f)
+                      ((string=? (%substring path i (%fx+ i 3)) "://") #t)
+                      (else (loop (%fx+ i 1)))))))
+    (if (if (string=? path "") #t url?)
+        path
+        (if (%fx< (%directory-entry full) 0)
+            path
+            (let ((entry (string-append (if (string=? full "/") "" full) "/init.lisp")))
+              (if (not (%fx< (%directory-entry entry) 0)) (%file-failed who -4 entry))
+              entry)))))
+
+(define (%load-file path main? who . directory-entry?)
   ;; A file of source or of compiled code, told apart by what it holds, as the
   ;; standard's load does; answers the path, as cog-lisp's load does: relative
   ;; to the file being loaded, not to the current directory.
@@ -6332,15 +6421,18 @@
   ;; Either way its relative paths are relative to its folder, in full, so a
   ;; change of directory while it runs does not move them.
   (let* ((name (%string who path))
-         (full (%machine-path name))
-         (count (%read-raw #f name))
+         (result (%resolve-path name))
+         (source (if (if (%pair? directory-entry?) (%car directory-entry?) #t)
+                     (%resolve-load-path name who) name))
+         (full (%machine-path source))
+         (count (%read-raw (if (string=? source name) #f who) source))
          (compiled? (%module-at? %read-at count))
          (port (if compiled? #f (%input-port (%memory-utf8 %read-at count))))
          (saved %load-dirs)
          (saved-paths %load-paths)
          (saved-main %load-main))
     (set! %load-dirs (%cons (%path-folder full) %load-dirs))
-    (set! %load-paths (%cons (%resolve-path name) %load-paths))
+    (set! %load-paths (%cons (if (string=? source name) result full) %load-paths))
     (set! %load-main (%cons main? %load-main))
     (%protect
      (lambda ()
@@ -6354,7 +6446,7 @@
        (set! %load-dirs saved)
        (set! %load-paths saved-paths)
        (set! %load-main saved-main)))
-    (%resolve-path name)))
+    result))
 
 (define (load path) (%load-file path #f "load"))
 
@@ -6382,7 +6474,7 @@
                   (string-append "/lib/" (symbol->string name) ".lisp")
                   (%machine-path (%string "require" name)))))
     (if (not (member path %required))
-        (begin (%required! path) (load path)))
+        (begin (%required! path) (%load-file path #f "load" #f)))
     (if #f #f)))
 
 (define (%module-at? at count)
@@ -6961,6 +7053,112 @@
                   (if (and entry (%eq? (%vector-ref entry 0) 'prompt)) (%vector-ref entry 1) (loop (%fx+ i 1))))
                 #f)))
         #f)))
+
+;; A protected, shallow debugger snapshot. It never evaluates a session
+;; procedure, invokes an equality callback, recursively prints a user graph,
+;; resets the VM or changes terminal/input ownership. Only the worker's private
+;; capture consumes stop=-7. These values are transient, never image state.
+(define (%debug-prefix text limit)
+  (if (> (string-length text) limit) (string-append (substring text 0 limit) "...") text))
+(define (%debug-json text)
+  (with-output-to-string
+    (lambda ()
+      (%put-code 34)
+      (let loop ((i 0))
+        (if (< i (string-length text))
+            (let ((code (char->integer (string-ref text i))))
+              (cond ((= code 34) (%put-string "\\\""))
+                    ((= code 92) (%put-string "\\\\"))
+                    ((< code 32)
+                     (%put-string "\\u00")
+                     (%put-code (char->integer (string-ref %hex-digits (quotient code 16))))
+                     (%put-code (char->integer (string-ref %hex-digits (modulo code 16)))))
+                    (else (%put-code code)))
+              (loop (+ i 1)))))
+      (%put-code 34))))
+(define (%debug-kind value)
+  (cond ((%eq? value (if #f #f)) "unspecified")
+        ((%fixnum? value) "integer") ((%float? value) "float")
+        ((%bignum? value) "integer") ((%ratio? value) "ratio")
+        ((%string? value) "string") ((%symbol? value) "symbol")
+        ((%char? value) "character") ((boolean? value) "boolean")
+        ((null? value) "list") ((%pair? value) "pair")
+        ((%vector? value) "vector") ((%record? value) "record") ((%table? value) "hash-table")
+        ((procedure? value) "procedure") ((%port? value) "port") (else "value")))
+(define (%debug-value value)
+  (cond ((%eq? value (if #f #f)) "#<unspecified>")
+        ((or (%fixnum? value) (%float? value)) (number->string value))
+        ((%string? value) (with-output-to-string (lambda () (%write-string (%debug-prefix value 160)))))
+        ((%symbol? value) (%debug-prefix (%symbol->string value) 160))
+        ((%char? value) (string-append "#\\x" (number->string (%char->integer value) 16)))
+        ((%eq? value #f) "#f") ((%eq? value #t) "#t") ((null? value) "()")
+        ((%vector? value) (string-append "#<vector " (number->string (vector-length value)) ">"))
+        (else (string-append "#<" (%debug-kind value) ">"))))
+(define (%debug-find-cell name)
+  (and (%table? %cells)
+       (let* ((data (%table-data %cells)) (entries (%vector-ref data 2))
+              (n (min (%vector-ref data 3) 8192)))
+         (let loop ((i 0))
+           (and (< i n)
+                (let ((entry (%vector-ref entries i)))
+                  (if (and entry (%string-same? (%vector-ref entry 0) name))
+                      (%vector-ref entry 1) (loop (+ i 1)))))))))
+(define (%debugger-snapshot-entry address length)
+  (let ((variables '()) (frames '()) (restarts '()) (count 0)
+        (level (if (and (%fixnum? %level) (<= 0 %level 256)) %level 0)))
+    (if (%table? %cells)
+        (let* ((data (%table-data %cells)) (entries (%vector-ref data 2))
+               (n (min (%vector-ref data 3) 8192)))
+          (let loop ((i 0))
+            (if (and (< i n) (< count 64))
+                (begin
+                  (let ((entry (%vector-ref entries i)))
+                    (if entry
+                        (let* ((name (%vector-ref entry 0)) (cell (%vector-ref entry 1))
+                               (value (%cell-value cell)))
+                          (if (and (string? name) (<= 1 (string-length name) 128)
+                                   (not (char=? (string-ref name 0) #\%))
+                                   (not (%eq? value (%unbound))))
+                              (let ((original (%debug-find-cell (string-append "%runtime." name))))
+                                (if (or (not original) (not (%eq? value (%cell-value original))))
+                                    (begin
+                                      (set! count (+ count 1))
+                                      (set! variables
+                                            (cons (string-append "{\"name\":" (%debug-json name)
+                                                                 ",\"type\":" (%debug-json (%debug-kind value))
+                                                                 ",\"value\":" (%debug-json (%debug-value value)) "}")
+                                                  variables)))))))))
+                  (loop (+ i 1)))))))
+    (let loop ((paths %load-paths) (n 0))
+      (if (and (pair? paths) (< n 32))
+          (begin (if (string? (car paths)) (set! frames (cons (%debug-json (%debug-prefix (car paths) 256)) frames)))
+                 (loop (cdr paths) (+ n 1)))))
+    (let loop ((items %restarts) (n 0))
+      (if (and (pair? items) (< n 64))
+          (begin
+            (let ((item (car items)))
+              (if (and (%restart? item) (%restart-active? item))
+                  (set! restarts (cons (%debug-json (%debug-prefix (%symbol->string (%restart-name item)) 128)) restarts))))
+            (loop (cdr items) (+ n 1)))))
+    (let* ((wire (string-append "{\"version\":1,\"level\":" (number->string level)
+                               ",\"frames\":[" (string-join (reverse frames) ",")
+                               "],\"restarts\":[" (string-join (reverse restarts) ",")
+                               "],\"variables\":[" (string-join (reverse variables) ",")
+                               "],\"truncated\":" (if (= count 64) "true" "false")
+                               ",\"condition\":" (if (%condition? %debugger-condition)
+                                                     (string-append "{\"kind\":" (%debug-json (%debug-prefix (%symbol->string (%condition-kind %debugger-condition)) 128))
+                                                                    ",\"message\":" (%debug-json (if (%string? (%condition-message %debugger-condition))
+                                                                                                  (%debug-prefix (%condition-message %debugger-condition) 256) "<condition>")) "}")
+                                                     "null")
+                               ",\"result\":{\"type\":" (%debug-json (%debug-kind %line-value))
+                               ",\"value\":" (%debug-json (%debug-value %line-value)) "}}"))
+           (n (string-length wire)))
+      (let loop ((at 0))
+        (if (< at n)
+            (let* ((end (min n (+ at 256))) (size (%stage-utf8 (substring wire at end) %line-at)))
+              (%syscall 6 %line-at size -7 0)
+              (loop end)))))
+    0))
 (define (%prompt-install-settings! settings)
   (hash-table-set! (%cell-value (%session-cell "*env*")) 'prompt settings)
   (if #f #f))
@@ -7049,6 +7247,23 @@
                    (console-flush)))))
                (else (display marker)))))
      (lambda () (set! %output output) (set! %console-target target)))))
+
+(define (%run-script address length)
+  ;; Fresh VM entry only. The host supplies one *data* list, never source to eval.
+  ;; Existing run-file owns directory selection, compilation and main frames.
+  (set! %script-arguments (read (%input-port (%memory-utf8 address length))))
+  (set! %stdin (%open-terminal "stdin" "/dev/stdin" 1))
+  (set! %output (%open-terminal "stdout" "/dev/stdout" 2))
+  (set! %standard-error (%open-terminal "stderr" "/dev/stderr" 2))
+  (%note-boot-objects!)
+  (%cell-set! (%session-cell "*env*") (make-hash-table eq?))
+  (guard (e (#t (display (condition-report e) %standard-error)
+                (newline %standard-error) 1))
+    (change-directory "/home")
+    (for-each (lambda (name) (load (string-append "/bin/" name))) (directory-list "/bin"))
+    (run-file (car %script-arguments))
+    (console-flush)
+    0))
 
 (define (%repl-line address length)
   ;; The repl export: a typed line, staged at address, added to the datum
@@ -7141,7 +7356,11 @@
   ;; The REPL's handler, the outermost: the error, then the break loop where
   ;; it was raised.
   (set! %presentation-choice #f)
-  (%break (lambda () (%report-error c))))
+  (let ((saved %debugger-condition))
+    (%protect (lambda () (set! %debugger-condition c) (%break (lambda () (%report-error c))))
+              (lambda () (set! %debugger-condition saved)))))
+
+(define %debugger-condition #f)
 
 (define (%show-restarts restarts numbered?)
   ;; The restarts on offer on a line of their own, numbered at a break.
@@ -7577,7 +7796,8 @@
            (%image-uint %img-values) (%image-uint n)
            (let loop ((i 0)) (if (%fx< i n) (begin (%image-value (%vector-ref items i)) (loop (%fx+ i 1)))))))
         ((%record? x)
-          (if (%graphics-handle? x) (%fail "save: cannot save a graphics handle"))
+           (if (%graphics-handle? x) (%fail "save: cannot save a graphics handle"))
+           (if (%audio-voice-record? x) (%fail "save: cannot save an audio voice"))
          ;; Made before its type and fields, which may hold it.
          (let* ((slots (%record-slots x)) (n (%vector-length slots)))
            (%image-uint %img-record) (%image-uint n)
@@ -7721,8 +7941,12 @@
           ((%eq? kind %img-record)
            (let* ((n (%image-read-uint)) (slots (%make-vector n #f))
                   (r (%image-number! (%make-record slots))))
-             (%image-fill! slots n)
-             r))
+              (%image-fill! slots n)
+              ;; Canonical identity, not its printable name or valid schema:
+              ;; forged incoming tokens refuse before any image file effects.
+              (if (and (> n 0) (%eq? (%vector-ref slots 0) %audio-voice-type))
+                  (%image-bad "it holds an audio voice"))
+              r))
           ((%eq? kind %img-condition)
            (let* ((at (%image-reserve!)) (kind (%image-read-value)) (message (%image-read-value))
                   (irritants (%image-read-value)))
@@ -7980,6 +8204,14 @@
                (display (if (= dropped 1) " file" " files")) (newline)))))
 
 (define (%start-over!)
+  ;; Full restore has passed file application before resetting native resources.
+  (if (>= %audio-fd 0) (%syscall 9 %audio-fd 0 0 0))
+  (if (and (>= %audio-query-fd 0) (not (= %audio-query-fd %audio-fd))) (%syscall 9 %audio-query-fd 0 0 0))
+  (set! %audio-fd -1)
+  (set! %audio-query-fd -1)
+  (set! %audio-cache-clip #f)
+  (set! %audio-cache-generation 0)
+  (set! %audio-session (vector #f))
   ;; Every public variable as a fresh session has it: the runtime's own value
   ;; for a name the runtime defines, and unbound for any other.
   (if (not %cells) (%index-cells!))
@@ -7999,6 +8231,7 @@
 (require 'json)
 (require 'color)
 (require 'binary)
+(require 'audio)
 (require 'console-event)
 (require 'input-event)
 (require 'display)

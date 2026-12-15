@@ -25,6 +25,7 @@ import {
 } from '../src/os/host-key.js';
 import { browserFolders, createHomeDisk, desktopFolders } from '../src/os/disk.js';
 import { openHome } from '../src/os/home.js';
+import { createPromptCommand } from '../src/os/prompt-command.js';
 
 /** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} one entry per check */
 const results = [];
@@ -152,6 +153,63 @@ await check('a held chord runs once, not once per repeat', () => {
   const repeat = window.send('keydown', { code: 'KeyO', key: 'O', repeat: true });
   assert.deepEqual(ran, ['o'], 'case does not matter, and a repeat does not run it again');
   assert.equal(repeat.stopped, true, 'though the repeat is the page\'s too');
+});
+
+await check('G5 configured Host+S owns repeat/release even after host up, and new press runs once',()=>{
+  for(const code of [HOST_KEY,'Insert','ContextMenu']) {
+    const window=fakeWindow();let saves=0;
+    listenForHostKey({target:window,code,actions:{s:()=>{saves++;}}});
+    const events=/** @type {string[]} */([]);
+    window.addEventListener('keydown',e=>events.push(e.code));
+    window.addEventListener('keyup',e=>events.push(e.code));
+    window.send('keydown',{code});
+    window.send('keydown',{code:'KeyS',key:'s'});
+    window.send('keydown',{code:'KeyS',key:'s'});
+    window.send('keyup',{code});
+    assert.equal(window.send('keydown',{code:'KeyS',key:'s',repeat:true}).stopped,true);
+    assert.equal(window.send('keyup',{code:'KeyS',key:'s'}).stopped,true);
+    assert.equal(saves,1);assert.deepEqual(events,[]);
+    window.send('keydown',{code});
+    window.send('keydown',{code:'KeyS',key:'s'});
+    window.send('keyup',{code:'KeyS',key:'s'});
+    assert.equal(saves,2);
+    window.send('blur');
+    assert.equal(window.send('keydown',{code:'KeyS',key:'s',ctrlKey:true}).stopped,false);
+  }
+});
+
+await check('G5 protected prompt command refuses busy/reference contexts without submitting or changing input',async()=>{
+  let state='prompt',typing=/** @type {string|null} */(''),status='running',supported=true,submitted=0;
+  const command=createPromptCommand({state:()=>state,typing:()=>typing,status:()=>status,
+    supported:()=>supported,submit:()=>{submitted++;}});
+  for(const next of ['application-input','debugger-input','continuation','executing','starting']) {
+    state=next;await assert.rejects(command('(save "/home/session.wdimg")'),/busy/);
+  }
+  state='prompt';typing='(user draft';
+  await assert.rejects(command('save'),/half typed/);assert.equal(typing,'(user draft');
+  typing=null;await assert.rejects(command('save'),/busy/);
+  typing='';status='halted';await assert.rejects(command('save'),/busy/);
+  status='running';supported=false;await assert.rejects(command('save'),/compiled/);
+  assert.equal(submitted,0);
+});
+await check('G5 protected prompt command serializes effects and never reports debugger/abort/fault as success',async()=>{
+  let state='prompt',typing=/** @type {string|null} */(''),failures=0,mode='success',status='running';
+  let count=0;
+  const command=createPromptCommand({state:()=>state,typing:()=>typing,status:()=>status,
+    supported:()=>true,failureVersion:()=>failures,submit:()=>{count++;state='executing';typing=null;},
+    wait:async()=>{
+      await assert.rejects(command('second'),/busy/);
+      if(mode==='fault'){status='halted';return;}
+      if(mode==='debugger'){state='debugger-input';return;}
+      if(mode==='abort')failures++;
+      state='prompt';typing='';
+    }});
+  assert.equal(await command('save'),true);
+  mode='abort';assert.equal(await command('save'),false);
+  mode='debugger';assert.equal(await command('save'),false);
+  state='prompt';typing='';mode='fault';
+  await assert.rejects(command('save'),/stopped/);
+  assert.equal(count,4);
 });
 
 await check('another key can be the host key, and Right Ctrl is then the programs\'', () => {

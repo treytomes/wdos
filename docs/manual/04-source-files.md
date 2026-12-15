@@ -5,6 +5,101 @@ A source file is a text file of Lisp forms, usually with a name ending in
 prompt. `require` imports a file once. `run-file` explicitly executes a program,
 letting the file distinguish that execution from loading or importing.
 
+## Running from a native terminal
+
+The Node.js 24+ CLI runs the **compiled** evaluator once, without opening a REPL:
+
+```sh
+wdos [--timeout MS] [--max-output BYTES] [--writable-home] [--] file-or-directory [args...]
+node bin/wdos.mjs docs/examples/cli-arguments.lisp Ada λ > actual.stdout
+printf 'hello\n' | node bin/wdos.mjs docs/examples/cli-stdin.lisp > actual.stdout 2> actual.stderr
+```
+
+`wdos` is the executable supplied by the installed npm package. In a checkout,
+use `node bin/wdos.mjs` or `npm run cli -- file.lisp`; npm's own status lines are
+not script output, so use the direct Node command for exact captures.
+
+The target is a native absolute or relative path, with no extension guessing.
+A directory runs its exact `init.lisp`, through the same `run-file` rules below;
+supported `.wasm` targets use the existing compiled-file loader. The file's
+folder (or the selected directory itself) becomes virtual `/home`, and the VM
+starts in `/home`. Relative sibling loads, `~/`, directory entry, cached
+`require` and `main-module?` retain their ordinary meanings. No procedure named
+`main` is called implicitly.
+
+`(command-line)` returns a fresh list: the virtual entry path, then the exact
+arguments in order. Options are recognized only before the target; use `--`
+before a target whose name begins with `-`. Paths and arguments are data, never
+evaluated as Lisp.
+
+Ordinary `display`, `write`, `newline` and the current output port write UTF-8
+to stdout. There is no banner, prompt, filename echo, implicit result or ANSI
+decoration. Literal prompts, ANSI bytes, tabs, CR/LF and missing final newlines
+are preserved. `(current-error-port)` writes to stderr. The devices
+`/dev/stdin`, `/dev/stdout` and `/dev/stderr` support textual ports and existing
+binary file-port operations: binary octets are not decoded as text. Input reads
+consume a single shared stream, do not echo, and recognize pipe EOF.
+Textual `read-line` removes its LF delimiter, retaining a preceding CR as in
+ordinary file input; the CLI does not normalize line endings.
+Closing a VM device handle does not close Node's global stream. Explicit string/file
+redirection retains its normal behavior.
+
+The source folder is read-only unless `--writable-home` is supplied; `/tmp`
+is bounded, ephemeral storage, and system files remain read-only. Symlink
+components are refused, even links inside the selected folder. This is a
+scoped testing host, not a security boundary against hostile compiler/VM bugs
+or concurrent native filesystem changes. User `/home/init.lisp` and
+`.wdos.json` are **not** loaded automatically. Console drawing, raw/native
+input, page geometry, audible audio and native networking are unavailable; explicit
+console output is not silently turned into stdout.
+
+Native file snapshots and temporary files each have an 8 MiB aggregate host
+buffer budget, a 4 MiB per-file budget and at most 128 open handles; temporary
+storage also limits its tree to 4096 entries. Quotas bound owned buffer sizes:
+rewriting existing bytes does not consume another copy of the buffer. A new
+file whose quota-refused write never accepted a user write is discarded on
+close; normal empty creation, existing-file truncation and earlier accepted
+data are preserved. The worker's JavaScript heap limit is 256 MiB; this is not a precise
+whole-process RSS or Wasm-GC memory guarantee.
+
+Normal completion returns 0. Unhandled load/read/runtime errors and native
+worker traps report plain stderr and return 1, without entering a debugger;
+caught conditions retain their normal semantics. `(exit n)` uses statuses
+0–255; an out-of-range status becomes 1. CLI usage errors return 2.
+Ctrl+C cancels the worker with 130 and SIGTERM with 143; cancellation/traps
+terminate the isolated VM, so Lisp cleanup is not guaranteed on those paths.
+Ordinary condition unwinding still performs dynamic cleanup.
+
+The default deadline is 30000 milliseconds and the default combined
+stdout/stderr budget is 4194304 bytes. `--timeout` accepts 1–2147483647 ms;
+`--max-output` accepts 1–67108864 bytes. Neither limit can be disabled.
+Deadline expiry returns 124; output overflow returns 125. Already-delivered
+output remains visible; capture is not a whole-program transaction. Limit and
+host diagnostics are additional stderr, outside the script-output budget.
+Writes await stream completion, preserving byte order and backpressure; a
+broken pipe reports failure (1), not an uncaught Node exception. Input waits,
+including terminal input, remain subject to the deadline.
+
+After worker cleanup on a host failure, cancellation, limit or native trap, the
+CLI allows **at most 250 additional milliseconds** to flush accepted stdout and
+its stderr diagnostic, then terminates even if either pipe remains unread.
+Pending bytes and even the diagnostic may be lost on these failure paths;
+already-delivered bytes cannot be rolled back. Normal completion (including an
+explicit program exit status) still waits for ordinary stream backpressure,
+without forced early termination. The library host does not destroy its
+caller's streams: disposal releases VM waits/handles/listeners, with one shared
+late-error guard per stream only while accepted Node writes remain outstanding,
+removed when they finish or the stream closes.
+
+For repeatable tests, compare both streams and the process status:
+
+```sh
+node bin/wdos.mjs docs/examples/cli-arguments.lisp Ada λ > actual.stdout 2> actual.stderr
+cmp actual.stdout tools/fixtures/cli/arguments.stdout
+test ! -s actual.stderr
+npm run paces -- --module cli
+```
+
 ## Getting files onto the machine
 
 wdos doesn't have a built-in text editor yet. There are three ways to put a
@@ -48,6 +143,36 @@ To copy a file from a mounted folder into `/home`, use
   loop opens, the definitions made before that form remain, and the forms
   after it never run. Fix the file and load it again. Loading again simply
   redefines everything.
+
+### Loading or running a directory
+
+`load` and `run-file` also accept an **existing directory**. They execute its
+exact, case-sensitive `init.lisp` file:
+
+```lisp
+> (load "/home/proj")        ; evaluates /home/proj/init.lisp
+"/home/proj"
+> (run-file "~/proj/")       ; the initializer's entry guard sees #t
+"/home/proj/"
+```
+
+The initializer is required. A missing one raises a file error naming the
+loader and the resolved initializer, for example
+`run-file: file not found: /home/proj/init.lisp`. An `init.lisp` that is itself
+a directory is refused; there is no recursive lookup, extension guessing or
+fallback to `init.wasm`. A regular file without an extension is still loaded
+as a file. A nonexistent path is still a missing-file error, not a guessed
+directory.
+
+Relative directory paths, `.`, `..`, trailing or repeated slashes and leading
+`~`/`~/` follow the usual virtual path rules. This does **not** change the
+current directory. Inside the initializer, sibling loads start from its real
+folder, and `current-load-path` names the executed `init.lisp`. The returned
+value follows the existing argument-path contract above, not the appended
+initializer filename. Directory source executes again on every call; only
+`run-file` makes that initializer's innermost frame main, and neither operation
+automatically calls `main`. `require` remains a cached file/library import,
+not a directory-entry API.
 
 ### Relative paths inside a file
 

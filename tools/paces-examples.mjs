@@ -26,6 +26,7 @@ import { DisplayManager } from '../src/display/manager.js';
 import { SolidColorDisplay } from '../src/display/solid-color.js';
 import { createRoot } from '../src/fs/root.js';
 import { Machine } from '../src/os/index.js';
+import { createPromptCommand } from '../src/os/prompt-command.js';
 import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
 import { APP_CONFIG } from './app-config.mjs';
 import { ATLAS, check, group, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
@@ -108,10 +109,13 @@ function examplesPrompt(compiled = true) {
   });
   /** @type {import('../src/wasm/repl-worker-kernel.js').WorkerPort[]} */
   const ports = [];
+  let replState='starting';
+  let replFailures=0;
   const kernel = compiled ? createReplWorkerKernel({
     runtime: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-runtime.wasm'))),
     compiler: new Uint8Array(readFileSync(join(ROOT, 'assets/wasm/wdos-compiler.wasm'))),
     config: APP_CONFIG,
+    onReplState:state=>{replState=state;if(state==='debugger-input'||state==='failed')replFailures++;},
     spawn: () => {
       const port = spawnNodeWorker();
       ports.push(port);
@@ -147,7 +151,9 @@ function examplesPrompt(compiled = true) {
     }
   };
   return {
-    machine, text, keyboard, manager,
+    machine, text, keyboard, manager, vfs,
+    get replState(){return replState;},
+    get replFailures(){return replFailures;},
     rows,
     settle,
     /** @param {string} line source @param {boolean} [wait] wait for completion */
@@ -228,7 +234,7 @@ await check('every program in docs/examples is listed, and nothing else', () => 
   assert.deepEqual([...COG_EXAMPLES].sort(), files);
 });
 
-await check('native G4 fixture is tooling, not shipped Lisp or offline user content', () => {
+await check('native G4/G5 fixtures are tooling, not shipped Lisp or offline user content', () => {
   const names = readdirSync(join(ROOT, 'docs/examples'));
   assert.ok(names.every(name => name.endsWith('.lisp') || name === 'README.md'));
   const shell = readFileSync(join(ROOT, 'public/sw.js'), 'utf8');
@@ -238,9 +244,87 @@ await check('native G4 fixture is tooling, not shipped Lisp or offline user cont
   assert.match(fixture, /selectionDraftDirty/u, 'preserves scalar-field draft fix');
   assert.match(readFileSync(join(ROOT, 'tools/browser/g4-native-text.html'), 'utf8'),
     /src="g4-native-text\.js"/u);
+  assert.doesNotMatch(shell,/g5-native-mixed/u);
+  const mixed=readFileSync(join(ROOT,'tools/browser/g5-native-mixed.js'),'utf8');
+  assert.match(mixed,/from '\.\.\/\.\.\/src\/input\/console\.js'/u);
+  assert.match(mixed,/owner\.pointer\.bind\(canvas\)/u);
+  assert.match(mixed,/owner\.readGeneral\(1000,3072\)/u);
+  assert.doesNotMatch(mixed,/dispatchEvent|navigator\.clipboard|setInterval/u);
+  assert.match(readFileSync(join(ROOT,'tools/browser/g5-native-mixed.html'),'utf8'),
+    /src="g5-native-mixed\.js"/u);
 });
 
 group('examples / each prints what it says');
+
+await check('G5 protected image Save uses semantic custom prompt, memory home and preserves last result',async()=>{
+  const p=examplesPrompt();
+  try {
+    await p.settle();
+    await p.type('42');
+    await p.type('(set-prompt! (list (prompt-segment "lisp-wdos~$ " color:cyan)))',false);
+    // settle() deliberately uses the historical > observation; this assertion
+    // instead waits on actual worker lifecycle and editor readiness.
+    await until(p,()=>p.replState==='prompt' && p.text.typing==='');
+    const command=createPromptCommand({
+      state:()=>p.replState,status:()=>p.machine.status,typing:()=>p.text.typing,
+      failureVersion:()=>p.replFailures,
+      supported:()=>true,submit:line=>p.text.submitHostLine(line),
+      wait:async()=>{await Promise.resolve();p.machine.tick();await new Promise(r=>setTimeout(r,5));},
+    });
+    assert.equal(await command('(save "/home/session.wdimg")'),true);
+    const fd=await p.vfs.open('/home/session.wdimg',0);
+    assert.ok(fd>=0);await p.vfs.close(fd);
+    assert.ok(p.text.history.includes('(save "/home/session.wdimg")'));
+    await command('_');
+    assert.ok(p.rows().some(row=>row==='42'));
+    p.keyboard.key('x');
+    const history=p.text.history;
+    await assert.rejects(command('(save "/home/session.wdimg")'),/half typed/);
+    assert.equal(p.text.typing,'x');assert.deepEqual(p.text.history,history);
+  } finally {p.close();}
+});
+await check('G5 compiled image command refuses application/raw/TEXT/debugger input without synthetic keys or history changes',async()=>{
+  for(const source of ['(read-line)',
+    "(with-input-events '(key) (lambda () (input-read-event 1000)))",
+    "(with-input-events '(key text) (lambda () (input-read-event 1000)))",
+    '(/ 1 0)']) {
+    const p=examplesPrompt();
+    try {
+      await p.settle();
+      await p.type(source,false);
+      await until(p,()=>p.replState==='application-input' || p.replState==='debugger-input' ||
+        (p.text.consoleInput.selection===2 && p.text.consoleInput.pending!==null));
+      const input=p.text.typing,history=p.text.history,owner=p.text.consoleInput;
+      const proxy=owner.text.proxy,selection=owner.selection,queued=owner.general.length;
+      const command=createPromptCommand({
+        state:()=>p.replState,status:()=>p.machine.status,typing:()=>p.text.typing,
+        supported:()=>true,submit:line=>p.text.submitHostLine(line),
+      });
+      await assert.rejects(command('(save "/home/session.wdimg")'),/busy/);
+      assert.equal(p.text.typing,input);assert.deepEqual(p.text.history,history);
+      assert.equal(owner.selection,selection);assert.equal(owner.text.proxy,proxy);
+      assert.equal(owner.general.length,queued);
+      const fd=await p.vfs.open('/home/session.wdimg',0);
+      assert.ok(fd<0);
+    } finally {p.close();}
+  }
+});
+await check('G5 compiled image refusal retains opaque handles and never reports a successful command',async()=>{
+  const p=examplesPrompt();
+  try {
+    await p.settle();
+    await p.type('(define image-blocker (display-layer 6))');
+    const command=createPromptCommand({
+      state:()=>p.replState,status:()=>p.machine.status,typing:()=>p.text.typing,
+      supported:()=>true,failureVersion:()=>p.replFailures,
+      submit:line=>p.text.submitHostLine(line),
+      wait:async()=>{p.machine.tick();await new Promise(r=>setTimeout(r,5));},
+    });
+    assert.equal(await command('(save "/home/session.wdimg")'),false);
+    assert.equal(p.replState,'debugger-input');
+    assert.ok(p.rows().some(row=>/graphics handle|opaque/u.test(row)),p.rows().join('\n'));
+  } finally {p.close();}
+});
 
 for (const path of COG_EXAMPLES) {
   const source = readFileSync(join(ROOT, path), 'utf8');
@@ -277,6 +361,32 @@ async function until(p, ready) {
 group('examples / guarded F G programs');
 for (const compiled of [false, true]) {
   const evaluator = compiled ? 'compiled' : 'reference';
+  await check(`${evaluator}: G5 secondary-click example quiet load, exact secondary edges, recovery and finite exit`,async()=>{
+    const p=examplesPrompt(compiled);
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/input-secondary-click.lisp")');
+      await p.type('(require "/usr/examples/input-secondary-click.lisp")');
+      await p.type('(demo-secondary-click 0 0)');
+      assert.ok(p.rows().includes('(0 ())'),p.rows().join('\n'));
+      await p.type('(run-file "/usr/examples/input-secondary-click.lisp")',false);
+      const owner=p.text.consoleInput;
+      await until(p,()=>owner.selection===2 && owner.pending!==null);
+      for(const [action,buttons] of [[2,4],[3,0]])
+        owner.admitDevice({kind:'pointer',x:8.5,y:12.5,id:1,pointerType:1,
+          action,button:3,buttons,modifiers:0});
+      await until(p,()=>owner.general.length===0 && owner.pending!==null);
+      owner.recover(2);
+      p.keyboard.key('Escape');p.keyboard.release('Escape');
+      await until(p,()=>owner.selection===0 && p.text.inputActive);
+      assert.ok(p.rows().includes('(2 ())'),p.rows().join('\n'));
+      assert.equal(p.text.cell(1,1),'U');
+      assert.equal(owner.pointer.buttons,0);
+      assert.ok(!p.rows().some(row=>row.includes('error:')),p.rows().join('\n'));
+      await p.type('(run-file "/usr/examples/input-secondary-click.lisp")');
+      assert.equal(owner.selection,0);
+    } finally {p.close();}
+  });
   for (const [name, expected] of [
     ['console-drawing', '(9 #t #t #f)'],
     ['finite-frames', '(frames 5 css (1600 2400) cells (200 200) elapsed-ms '],
@@ -310,7 +420,62 @@ for (const compiled of [false, true]) {
       } finally { p.close(); }
     });
   }
-  await check(`${evaluator}: keyboard example exact Ctrl+S rejects Shift/repeat and handles recovery`, async () => {
+  await check(`${evaluator}: G5 mixed example runs guarded source, applies text once and resets gesture state`, async () => {
+    const p = examplesPrompt(compiled);
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/input-mixed-devices.lisp")');
+      await p.type('(require "/usr/examples/input-mixed-devices.lisp")');
+      assert.equal(p.text.consoleInput.selection,0,'load and require never steal input');
+      await p.type('(demo-mixed-input 0 0)');
+      assert.ok(p.rows().includes('("" 0 0 () #f)'),p.rows().join('\n'));
+      await p.type('(run-file "/usr/examples/input-mixed-devices.lisp")',false);
+      const owner=p.text.consoleInput;
+      await until(p,()=>owner.selection===2 && owner.pending!==null);
+      assert.equal(owner.mask,255,'mixed scope opts into text but not context replacement');
+      p.keyboard.key('Enter',{ctrlKey:true}); p.keyboard.release('Enter',{ctrlKey:true});
+      p.keyboard.key('Enter',{ctrlKey:true,shiftKey:true}); p.keyboard.release('Enter');
+      p.keyboard.key('Enter',{ctrlKey:true,repeat:true}); p.keyboard.release('Enter');
+      owner.admitDevice({kind:'pointer',x:8.5,y:12.5,id:1,pointerType:1,action:2,button:1,buttons:1,modifiers:0});
+      owner.admitDevice({kind:'wheel',x:8.5,y:12.5,dx:1.25,dy:-2.5,unit:2,modifiers:0});
+      owner.preview(1n,2,'NOT INSERTED'); owner.edit(2n,3);
+      owner.commitText('λ😀',3);
+      await until(p,()=>owner.general.length===0 && owner.pending!==null);
+      owner.recover(2);
+      await until(p,()=>p.rows().some(row=>row.includes('(resync blur ')) && owner.pending!==null);
+      owner.resize(200,200,1600,2400);
+      p.keyboard.key('Escape'); p.keyboard.release('Escape');
+      await until(p,()=>owner.selection===0 && p.text.inputActive);
+      assert.equal(p.text.cell(1,1),'*');
+      assert.equal(p.rows().filter(row=>row==='Ctrl+Enter command matched').length,1);
+      assert.ok(p.rows().includes('(wheel (1.25 -2.5) line)'),p.rows().join('\n'));
+      assert.ok(p.rows().some(row=>/^\("\?+" 1 1 \(\) #f\)$/u.test(row)),p.rows().join('\n')); // Unicode is asserted separately below.
+      assert.equal(owner.text.context,null);
+      assert.ok(!p.rows().some(row=>row.includes('error:')),p.rows().join('\n'));
+      await p.type('(run-file "/usr/examples/input-mixed-devices.lisp")');
+      assert.equal(owner.selection,0,'unattended run ends on inactivity');
+    } finally {p.close();}
+  });
+  await check(`${evaluator}: G5 mixed example discards interrupted chunk assembly but preserves later complete Unicode`, async () => {
+    const p=examplesPrompt(compiled);
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/input-mixed-devices.lisp")');
+      await p.type('(let ((v (demo-mixed-input 24 1000))) (list (string-length (car v)) (map char->integer (string->list (car v)))))',false);
+      const owner=p.text.consoleInput;
+      await until(p,()=>owner.pending!==null && owner.selection===2);
+      owner.commitText('😀'.repeat(1600),3);
+      owner.recover(1); // first part may already have awakened reader; queued suffix is invalidated
+      await until(p,()=>owner.general.length===0 && owner.pending!==null);
+      owner.commitText('λ😀',1);
+      await until(p,()=>owner.general.length===0 && owner.pending!==null);
+      p.keyboard.key('Escape'); p.keyboard.release('Escape');
+      await until(p,()=>owner.selection===0 && p.text.inputActive);
+      assert.ok(p.rows().includes('(2 (955 128512))'),p.rows().join('\n'));
+      assert.ok(!p.rows().some(row=>row.includes('error:')),p.rows().join('\n'));
+    } finally {p.close();}
+  });
+  await check(`${evaluator}: keyboard example exact Ctrl+Enter rejects Shift/repeat and handles recovery`, async () => {
     const p = examplesPrompt(compiled);
     try {
       await p.settle();
@@ -321,19 +486,19 @@ for (const compiled of [false, true]) {
       await p.type('(run-file "/usr/examples/keyboard-inspectors.lisp")', false);
       const owner = p.text.consoleInput;
       await until(p, () => owner.selection === 2 && owner.pending !== null);
-      p.keyboard.key('s', { ctrlKey: true });
-      p.keyboard.release('s', { ctrlKey: true });
-      p.keyboard.key('S', { ctrlKey: true, shiftKey: true });
-      p.keyboard.release('S', { ctrlKey: true, shiftKey: true });
-      p.keyboard.key('s', { ctrlKey: true, repeat: true });
-      p.keyboard.release('s', { ctrlKey: true });
-      await until(p, () => p.rows().some(row => row.includes('Ctrl+S matched (no save)')));
+      p.keyboard.key('Enter', { ctrlKey: true });
+      p.keyboard.release('Enter', { ctrlKey: true });
+      p.keyboard.key('Enter', { ctrlKey: true, shiftKey: true });
+      p.keyboard.release('Enter', { ctrlKey: true, shiftKey: true });
+      p.keyboard.key('Enter', { ctrlKey: true, repeat: true });
+      p.keyboard.release('Enter', { ctrlKey: true });
+      await until(p, () => p.rows().some(row => row.includes('Ctrl+Enter command matched')));
       owner.recover(2); // test input: real owner blur boundary, not a Lisp stub
       await until(p, () => p.rows().some(row => row.includes('(resync blur ')));
       p.keyboard.key('Escape'); p.keyboard.release('Escape');
       await until(p, () => owner.selection === 0 && p.text.inputActive);
       assert.ok(p.rows().includes('(1 ())'), p.rows().join('\n'));
-      assert.equal(p.rows().filter(row => row === 'Ctrl+S matched (no save)').length, 1);
+      assert.equal(p.rows().filter(row => row === 'Ctrl+Enter command matched').length, 1);
       await p.type('(run-file "/usr/examples/keyboard-inspectors.lisp")');
       assert.equal(owner.selection, 0, 'unattended guarded run times out');
     } finally { p.close(); }
@@ -352,8 +517,8 @@ for (const compiled of [false, true]) {
       owner.replaceText(first, 1, 4, 'X', 1);
       await until(p, () => owner.text.context?.text === 'hXo' && owner.pending !== null);
       owner.replaceText(first, 1, 4, 'stale', 1);
-      p.keyboard.key('s', { ctrlKey: true }); p.keyboard.release('s', { ctrlKey: true });
-      await until(p, () => p.rows().some(row => row === 'Ctrl+S matched (no save)'));
+      p.keyboard.key('Enter', { ctrlKey: true }); p.keyboard.release('Enter', { ctrlKey: true });
+      await until(p, () => p.rows().some(row => row === 'Ctrl+Enter command matched'));
       const current = owner.text.context;
       assert.ok(current);
       owner.replaceText(current, 2, 2, '😀e\u0301\r\n', 3);

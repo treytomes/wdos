@@ -1013,21 +1013,29 @@
 (define (%path-join dir path)
   ;; dir and a relative path as one path, its . and .. segments resolved,
   ;; so both dialects that run the compiler answer the same text.
-  (let loop ((parts (%split-path
-                     (if (and (> (string-length path) 0)
-                              (char=? (string-ref path 0) #\~)
-                              (or (= (string-length path) 1) (char=? (string-ref path 1) #\/)))
-                         (string-append "/home" (substring path 1 (string-length path)))
-                         (string-append dir path)))) (out '()))
-    (cond ((null? parts)
-           (let join ((out (reverse out)) (text ""))
-             (cond ((null? out) text)
-                   ((string=? text "") (join (cdr out) (car out)))
-                   (else (join (cdr out) (string-append text "/" (car out)))))))
-          ((string=? (car parts) ".") (loop (cdr parts) out))
-          ((and (string=? (car parts) "..") (pair? out) (not (string=? (car out) "..")))
-           (loop (cdr parts) (cdr out)))
-          (else (loop (cdr parts) (cons (car parts) out))))))
+  (let* ((raw (%path-input dir path))
+         (lead (if (and (> (string-length raw) 0) (char=? (string-ref raw 0) #\/)) "/" "")))
+    (let loop ((parts (%split-path raw)) (out '()))
+      (cond ((null? parts)
+             (let join ((out (reverse out)) (text lead))
+               (cond ((null? out) text)
+                     ((or (string=? text "") (string=? text "/"))
+                      (join (cdr out) (string-append text (car out))))
+                     (else (join (cdr out) (string-append text "/" (car out)))))))
+            ((or (string=? (car parts) ".") (string=? (car parts) "")) (loop (cdr parts) out))
+            ((and (string=? (car parts) "..") (pair? out) (not (string=? (car out) "..")))
+             (loop (cdr parts) (cdr out)))
+            ((and (string=? (car parts) "..") (string=? lead "/")) (loop (cdr parts) out))
+            (else (loop (cdr parts) (cons (car parts) out)))))))
+
+(define (%path-input dir path)
+  ;; Join before normalization, so the protected loader can validate even
+  ;; components that . or .. would discard. Absolute paths never use dir.
+  (cond ((and (> (string-length path) 0) (char=? (string-ref path 0) #\~)
+              (or (= (string-length path) 1) (char=? (string-ref path 1) #\/)))
+         (string-append "/home" (substring path 1 (string-length path))))
+        ((and (> (string-length path) 0) (char=? (string-ref path 0) #\/)) path)
+        (else (string-append dir path))))
 
 (define (%split-path s)
   (let loop ((i 0) (start 0) (parts '()))
@@ -1045,12 +1053,18 @@
   ;; a file that is not there, which fails then in the reference evaluator's
   ;; words, and every load at the prompt, which reads the machine's files.
   (lambda (x)
-    (if (and (not %repl-line?) (null? %env) (pair? (cdr x)) (string? (cadr x)) (null? (cddr x))
-             (file-exists? (%path-join %source-dir (cadr x))))
-        (%load-in-place (%path-join %source-dir (cadr x)))
+    (if (and (not %repl-line?) (null? %env) (pair? (cdr x)) (string? (cadr x))
+             (not (string=? (cadr x) "")) (null? (cddr x)))
+        (let* ((raw (%path-input %source-dir (cadr x)))
+               (resolved (%resolve-load-path raw "load"))
+               (given (%path-join "" raw))
+               (path (%path-join "" resolved)))
+          (if (file-exists? path)
+              (%load-in-place path given)
+              (%runtime-call x)))
         (%runtime-call x))))
 
-(define (%load-in-place path)
+(define (%load-in-place path . result)
   ;; The forms of the file at path, expanded where the load of it stood.
   (let* ((forms (call-with-input-file path %read-all))
          (saved %source-dir))
@@ -1062,7 +1076,8 @@
       (cons '%begin
             (append (list (%load-dir-call '%enter-load (list (list '%const (%path-dir path)) (list '%const path))))
                     code
-                    (list (%load-dir-call '%leave-load '()) (list '%const path)))))))
+                    (list (%load-dir-call '%leave-load '())
+                          (list '%const (if (pair? result) (car result) path))))))))
 
 ;; cog-lisp's require (specs/18-library-path.md): (require 'name) loads
 ;; name.lisp from the library folder, once. Common Lisp's require, deprecated
@@ -2562,7 +2577,9 @@
                                                  (list "reset" 'func (+ %repl-function 1))
                                                   (list "prompt_home_source" 'func (+ %repl-function 2))
                                                    (list "prompt_symbols" 'func (+ %repl-function 3))
-                                                   (list "prompt_presentation" 'func (+ %repl-function 4)))
+                                                   (list "prompt_presentation" 'func (+ %repl-function 4))
+                                                    (list "debugger_snapshot" 'func (+ %repl-function 5))
+                                                    (list "run_script" 'func (+ %repl-function 6)))
                                           (map (lambda (k) (list (%shared-name "g" k) 'global k)) '(0 1 2 3 4 5 6 7 8 9 10 11 12))
                                           (map (lambda (k) (list (%shared-name "tag" k) 'tag k)) '(0 1 2)))
                                   '())))
@@ -2625,11 +2642,14 @@
           (reset (and repl (%alloc-function)))
            (home-source (and repl (%alloc-function)))
             (prompt-symbols (and repl (%alloc-function)))
-            (prompt-presentation (and repl (%alloc-function))))
+             (prompt-presentation (and repl (%alloc-function)))
+              (debugger-snapshot (and repl (%alloc-function)))
+              (run-script (and repl (%alloc-function))))
     (%weigh! weight fn)
     (%emit-support!)
     (if repl (%add-function repl 30 '((1 eqref) (1 i32)) (%repl-entry-code '%repl-line)))
     (if reset (%add-function reset 30 '((1 eqref) (1 i32)) (%repl-entry-code '%repl-reset)))
+    (if run-script (%add-function run-script 30 '((1 eqref) (1 i32)) (%repl-entry-code '%run-script)))
     (if home-source
         (%add-function home-source 30 '((1 i32))
                        (list (%call-runtime '%prompt-home-source-entry
@@ -2644,7 +2664,12 @@
         (%add-function prompt-presentation 30 '((1 i32))
                        (list (%call-runtime '%prompt-presentation-entry
                                             '(((local.get 0) (ref.i31)) ((local.get 1) (ref.i31))) 2)
-                             '(drop) '(i32.const 0))))
+                              '(drop) '(i32.const 0))))
+    (if debugger-snapshot
+        (%add-function debugger-snapshot 30 '((1 i32))
+                       (list (%call-runtime '%debugger-snapshot-entry
+                                            '(((local.get 0) (ref.i31)) ((local.get 1) (ref.i31))) 2)
+                              '(drop) '(i32.const 0))))
     (if (not (eq? %mode 'line)) (%fill-codes-and-stamp!))
     (%add-function run 18 (reverse (vector-ref fn 2))
                    (if (eq? %mode 'line)
@@ -3332,9 +3357,14 @@
                     (if (pair? (%tool-value (cadr kids)))
                         (let ((declaration (%tool-children (cadr kids))))
                           (%tool-function node (car declaration) (cdr declaration) (cddr kids) top?))
-                        (begin
-                          (if top? (%tool-definition (cadr kids) "variable" (%tool-global-id (%tool-value (cadr kids))) node "" ""))
-                          (for-each (lambda (n) (%tool-walk n #f)) (cddr kids)))))
+                        (if (and (pair? (cddr kids)) (%form-is? (%tool-value (caddr kids)) 'lambda))
+                            (let* ((lambda-node (caddr kids)) (lambda-kids (%tool-children lambda-node)) (parameter-node (cadr lambda-kids))
+                                   (parameters (if (pair? (%tool-value parameter-node)) (%tool-children parameter-node)
+                                                   (if (%identifier? (%tool-value parameter-node)) (list parameter-node) '()))))
+                              (%tool-function node (cadr kids) parameters (cddr lambda-kids) top?))
+                            (begin
+                              (if top? (%tool-definition (cadr kids) "variable" (%tool-global-id (%tool-value (cadr kids))) node "" ""))
+                              (for-each (lambda (n) (%tool-walk n #f)) (cddr kids))))))
                    ((%form-is? value 'lambda)
                     (let* ((parameter-node (cadr kids))
                            (parameters (if (pair? (%tool-value parameter-node)) (%tool-children parameter-node)

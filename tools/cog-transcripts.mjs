@@ -119,7 +119,7 @@ export function wdosTranscript(name, options = {}) {
  * some files.
  *
  * @param {string[]} typed the lines
- * @param {{ compiled?: boolean, files?: Record<string, string>, boot?: boolean, lib?: boolean }} [options] whether
+ * @param {{ compiled?: boolean, files?: Record<string, string>, boot?: boolean, lib?: boolean, audio?: () => import('../src/os/audio-backend.js').AudioBackend, vfs?: import('../src/fs/vfs.js').Vfs }} [options] whether
  *   to type them into the compiled REPL rather than E3's prompt, files to
  *   write into the machine first, by absolute path, whether the prompt
  *   loads the seeded `/etc/init.lisp` first, as the page's does, and whether
@@ -153,7 +153,8 @@ export async function typeLines(typed, options = {}) {
   };
   /** @type {Machine | null} */
   let held = null;
-  const vfs = createRoot({
+  const vfs = options.vfs ?? createRoot({
+    ...(options.audio === undefined ? {} : { audio: options.audio }),
     sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes),
     ...(options.lib
       ? { seed: [...SEED_FILES, ...COG_LIBRARY.map((path) => /** @type {const} */ ([`/${path}`, readFileSync(join(ROOT, path), 'utf8')]))] }
@@ -186,6 +187,7 @@ export async function typeLines(typed, options = {}) {
       }
     } finally {
       for (const port of ports) port.terminate();
+      machine.host.closeFiles();
     }
   } else {
     // A line is handed over a tick after it is asked for; run until every line
@@ -196,6 +198,7 @@ export async function typeLines(typed, options = {}) {
       await Promise.resolve();
     }
   }
+  machine.host.closeFiles();
   return stripHeader(printed);
 }
 

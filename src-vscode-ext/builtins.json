@@ -833,6 +833,12 @@
     "call": "(audio-play! clip [gain])",
     "description": "Flushes earlier drawing errors, uploads bounded binary PCM and immediately accepts one finite voice. Finite real gain 0..1 defaults to 1. Returns unspecified, preserving _. Refusal raises audio reason; no unlock/completion wait, stealing or queued effects. Eight voices per Host; reference replay reserves the complete operation first."
   },
+  "audio-play-voice!": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-play-voice! clip [gain])",
+    "description": "Accepts one finite voice through the same bounded upload/cache path as audio-play!, returning a canonical transient audio-voice record. Finite real gain 0..1 defaults to 1. No activation/completion wait. The token can replace _: every reachable tracked token refuses images, even completed/stopped/cancelled/stale. Keep tokens local and return ordinary summaries."
+  },
   "audio-ready?": {
     "category": "Audio",
     "kind": "procedure",
@@ -845,11 +851,35 @@
     "call": "(audio-state)",
     "description": "Returns unavailable, blocked, suspended or ready without creating/resuming a context. Genuine Enable sound activation is required; readiness is not capacity or audibility."
   },
+  "audio-stop!": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-stop! voice)",
+    "description": "Stops this token's known active voice; known completed/stopped/cancelled voices are no-ops. Unknown/stale tokens raise an audio stale error. Returns unspecified, preserving _. Other voices/owners are unchanged. Stop may click and cannot erase buffered output; completion/stopping does not make the token image-safe."
+  },
   "audio-stop-all!": {
     "category": "Audio",
     "kind": "procedure",
     "call": "(audio-stop-all!)",
     "description": "Stops only the private convenience owner's voices, idempotently; unspecified. Other owners/Hosts are unchanged. Closing/halt/reboot releases resources; successful restore is silent, refused restore preserves sound."
+  },
+  "audio-voice-state": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-voice-state voice)",
+    "description": "Returns a playing, completed, stopped, cancelled or stale snapshot. Natural completion follows the backend audio clock, not VM frames/time. Up to 64 terminal descriptors per Host are retained; eviction, owner close or accepted restore makes old tokens stale. No new owner is acquired for stale tokens; pending reference replay returns the original snapshot."
+  },
+  "audio-voice?": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-voice? value)",
+    "description": "Whether value is a canonical tracked voice token with valid private fields, including completed and stale tokens. Pure predicate; no device access. User records merely named audio-voice are not tokens."
+  },
+  "set-audio-voice-gain!": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(set-audio-voice-gain! voice gain)",
+    "description": "Sets finite real gain 0..1 on this known active voice, returning unspecified and preserving _. Wrong types/ranges refuse before effects; completed/stopped/cancelled/stale tokens raise an audio stale error. Zero gain still occupies a voice. No recreation, master volume, pause/resume or scheduling; changes may click."
   },
   "alist-delete": {
     "category": "Lists",
@@ -3004,6 +3034,12 @@
     "kind": "procedure",
     "call": "(directory? path)",
     "description": "True if there is a directory at path."
+  },
+  "filesystem-safe-extraction?": {
+    "category": "Directories",
+    "kind": "procedure",
+    "call": "(filesystem-safe-extraction? path)",
+    "description": "Read-only host attestation for a prospective fresh extraction tree. True only for a known confined-path provider, VFS-writable namespace and no nested mounts. Unknown providers/bridges return false. This does not promise write permission, an atomic filesystem snapshot or safety against concurrent external tree mutation; callers must reserve a new directory, reject archive links and use only validated relative names."
   },
   "make-directory": {
     "category": "Directories",

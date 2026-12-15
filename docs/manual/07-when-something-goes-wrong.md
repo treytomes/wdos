@@ -172,7 +172,8 @@ for a fault.
 | Saving refuses a display handle or live terminal port | Close ports and keep handles local, not in globals or `_`; stale handles are refused too ([Chapter 5](05-images.md#what-cannot-be-saved)) |
 | A program text overlay disappears at the prompt | Line/debugger input suppresses program layers for readability, without erasing them; solid layer 7 remains visible ([Chapter 12](12-console-input-and-layers.md#program-layers)) |
 | `console-read-event` fails inside `with-input-events` | General and legacy readers cannot cross subscriptions. Use `input-read-event` and project the event if you need legacy accessors ([Chapter 12](12-console-input-and-layers.md#general-keyboard-events)) |
-| Ctrl+S is not delivered | Return focus from toolbar/editable controls to the drawable page; browser/OS-reserved shortcuts still are not guaranteed ([Chapter 12](12-console-input-and-layers.md#recovery-focus-and-interruption)) |
+| Host+S does not save | Use the configured Host key (default Right Ctrl) at an empty compiled top-level prompt; active programs, debugger/continuation or half-typed input are busy. It saves a session image, not an editor document ([Chapter 5](05-images.md#the-buttons-on-the-page)) |
+| An application command such as Ctrl+Enter is not delivered | Return focus from toolbar/editable controls to the drawable page; browser/OS-reserved shortcuts still are not guaranteed ([Chapter 12](12-console-input-and-layers.md#recovery-focus-and-interruption)) |
 | `error: stack overflow` | A recursion went too deep. Write the loop with tail calls ([Chapter 6](06-errors-and-the-break-loop.md#deep-recursion-and-stack-overflow)) |
 
 Most of all, remember that this manual describes one version of wdos. If the

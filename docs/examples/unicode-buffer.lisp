@@ -109,8 +109,8 @@
                                          (set! end start))
                                        (invalidate)))))))))
                     ((key)
-                     (when (input-event-matches? event 's '(ctrl) 'down)
-                       (display "Ctrl+S matched (no save)") (newline)))
+                     (when (input-event-matches? event 'enter '(ctrl) 'down)
+                       (display "Ctrl+Enter command matched") (newline)))
                     ((resize) (refresh))
                     ; Installed context emits replacements, not duplicate text.
                     ((text) (invalidate)))

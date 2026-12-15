@@ -186,6 +186,8 @@ function actionOf(event) {
 export function listenForHostKey({ target, actions, code = HOST_KEY }) {
   let host = code;
   let held = false;
+  /** @type {Set<string>} Chords stay private through release, even after host up. */
+  const consumed = new Set();
   /** @type {((learned: Learned) => void) | null} */
   let learning = null;
 
@@ -212,18 +214,26 @@ export function listenForHostKey({ target, actions, code = HOST_KEY }) {
       stop(event);
       return;
     }
+    if (consumed.has(event.code ?? event.key ?? '')) {
+      stop(event);
+      return;
+    }
     if (!held) return;
     stop(event);
-    if (event.repeat === true) return;
+    const physical = event.code ?? event.key ?? '';
+    if (event.repeat === true || consumed.has(physical)) return;
+    consumed.add(physical);
     actions[actionOf(event)]?.();
   };
   const up = (/** @type {KeyEventLike} */ event) => {
+    if (consumed.delete(event.code ?? event.key ?? '')) stop(event);
     if (event.code !== host) return;
     held = false;
     stop(event);
   };
   const blur = () => {
     held = false;
+    consumed.clear();
   };
 
   target.addEventListener('keydown', down, true);
@@ -240,6 +250,7 @@ export function listenForHostKey({ target, actions, code = HOST_KEY }) {
     set(next) {
       host = next;
       held = false;
+      consumed.clear();
     },
     learn() {
       learning?.(null);

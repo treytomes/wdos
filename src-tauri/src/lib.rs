@@ -390,7 +390,9 @@ fn resolve_scoped_path(root: &Path, rel: &str) -> Result<PathBuf, FsError> {
         }
     }
 
-    if joined.exists() {
+    // exists() follows links and returns false for a dangling link. It must
+    // not turn such a link into an apparently fresh, writable path.
+    if fs::symlink_metadata(&joined).is_ok() {
         let canonical = fs::canonicalize(&joined).map_err(|e| FsError::io(rel, &e))?;
         if !canonical.starts_with(&canonical_root) {
             return Err(FsError::outside(format!(
@@ -403,7 +405,7 @@ fn resolve_scoped_path(root: &Path, rel: &str) -> Result<PathBuf, FsError> {
     // For paths that do not exist yet (writes / mkdir), verify the nearest
     // existing ancestor stays inside `canonical_root`.
     let mut ancestor = joined.as_path();
-    while !ancestor.exists() {
+    while fs::symlink_metadata(ancestor).is_err() {
         ancestor = ancestor
             .parent()
             .ok_or_else(|| FsError::outside(format!("path has no existing ancestor: {rel}")))?;
@@ -1227,6 +1229,28 @@ mod tests {
         let resolved = resolve_scoped_path(&root, "sub/new.txt").unwrap();
         assert_eq!(resolved, root.join("sub/new.txt"));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scoped_paths_reject_existing_and_dangling_outside_symlinks() {
+        use std::os::unix::fs::symlink;
+        let root = make_temp_root("symlink-root");
+        let outside = make_temp_root("symlink-outside");
+        symlink(outside.join("sub/hello.txt"), root.join("existing")).unwrap();
+        symlink(outside.join("new.txt"), root.join("dangling")).unwrap();
+        symlink(outside.join("missing-dir"), root.join("dangling-dir")).unwrap();
+        assert!(resolve_scoped_path(&root, "existing").is_err());
+        assert!(resolve_scoped_path(&root, "dangling").is_err());
+        assert!(resolve_scoped_path(&root, "dangling-dir/new.txt").is_err());
+        assert!(!outside.join("new.txt").exists());
+        symlink(root.join("sub"), root.join("inside")).unwrap();
+        assert_eq!(
+            resolve_scoped_path(&root, "inside/hello.txt").unwrap(),
+            root.join("sub/hello.txt")
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
     }
 
     /// `/home` is its own disk: no folder is `not-found`, a chosen folder is

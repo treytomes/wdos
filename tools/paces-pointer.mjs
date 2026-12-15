@@ -202,4 +202,57 @@ await check('text proxy keyboard focus is accepted only for the actual canvas; t
   assert.equal(fire('wheel',{deltaY:1}).defaultPrevented,true);
   owner.dispose();
 });
+await check('G5 secondary contextmenu is gesture-scoped, after-up bounded and never a keyboard menu',()=>{
+  const {owner,fire}=fixture();
+  assert.equal(fire('contextmenu',{button:2}).defaultPrevented,false);
+  fire('pointerdown',{buttons:2,button:2});
+  assert.equal(fire('contextmenu',{button:0}).defaultPrevented,false,'keyboard menu not swallowed');
+  assert.equal(fire('contextmenu',{button:2}).defaultPrevented,true);
+  assert.equal(fire('contextmenu',{button:2}).defaultPrevented,false,'one bounded token');
+  fire('pointerup',{button:2});
+  assert.deepEqual(drain(owner).map(e=>[e.button,e.buttons]),[[3,4],[3,0]]);
+  fire('pointerdown',{buttons:2,button:2});
+  fire('pointerup',{button:2,clientX:900});
+  assert.equal(fire('contextmenu',{button:2,clientX:900}).defaultPrevented,true,'after outside up on captured surface');
+  assert.equal(owner.pointer.buttons,0);
+  fire('pointerdown',{buttons:2,button:2});
+  fire('pointerup',{button:2});
+  fire('pointerdown',{buttons:1,button:0});
+  assert.equal(fire('contextmenu',{button:2}).defaultPrevented,false,'new gesture invalidates token');
+  owner.pointer.clear(false);
+  fire('pointerdown',{buttons:2,button:2});
+  assert.equal(fire('contextmenu',{button:2,timeStamp:performance.now()+10000}).defaultPrevented,false,'stale token');
+  owner.pointer.clear(false);
+  fire('pointerdown',{buttons:1,button:0});
+  fire('pointermove',{buttons:3,button:2});
+  assert.equal(fire('contextmenu',{button:2}).defaultPrevented,true,'secondary native chord edge');
+  fire('pointermove',{buttons:1,button:2});
+  fire('pointerup',{button:0});
+  assert.equal(owner.pointer.buttons,0);
+  fire('pointerdown',{buttons:2,button:2});
+  assert.equal(fire('contextmenu',{button:2,cancelable:false}).defaultPrevented,false,'noncancelable native menu is not falsely prevented');
+  fire('pointerup',{button:2});
+  owner.dispose();
+});
+await check('G5 secondary menus respect mask/line/legacy/focus/cancel/scope/detach boundaries',()=>{
+  for (const boundary of ['blur','cancel','mask','legacy','line','detach']) {
+    const {owner,fire}=fixture();
+    fire('pointerdown',{buttons:2,button:2});
+    if(boundary==='blur')owner.blur();
+    if(boundary==='cancel')fire('pointercancel');
+    if(boundary==='mask')owner.setSubscription(2,19);
+    if(boundary==='legacy')owner.setMode('raw');
+    if(boundary==='line')owner.setMode('line');
+    if(boundary==='detach')owner.pointer.bind(null);
+    assert.equal(fire('contextmenu',{button:2}).defaultPrevented,false,boundary);
+    assert.equal(owner.pointer.buttons,0,boundary);
+    owner.dispose();
+  }
+  const {owner,fire}=fixture(19);
+  fire('pointerdown',{buttons:2,button:2});
+  assert.equal(fire('contextmenu',{button:2}).defaultPrevented,false);
+  fire('pointerup',{button:2});
+  assert.deepEqual(drain(owner),[]);
+  owner.dispose();
+});
 report();

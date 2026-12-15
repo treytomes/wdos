@@ -33,9 +33,13 @@ audio-clip-sample-rate
 audio-clip-samples
 audio-clip?
 audio-play!
+audio-play-voice!
 audio-ready?
 audio-state
+audio-stop!
 audio-stop-all!
+audio-voice-state
+audio-voice?
 begin
 binary-port?
 boolean=?
@@ -223,6 +227,7 @@ exp
 expt
 file-error?
 file-exists?
+filesystem-safe-extraction?
 filter
 filter-map
 find
@@ -411,6 +416,7 @@ round
 run-file
 save
 set!
+set-audio-voice-gain!
 set-car!
 set-cdr!
 set-console-cell!

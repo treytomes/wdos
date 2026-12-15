@@ -81,8 +81,11 @@ const PENDING = Symbol('pending');
  * @property {string} [homeSource] cached mounted source, neutral "home" by default
  * @property {import('../config.js').AppConfig} [config] the app's name and version,
  *   which the boot header prints
- * @property {(state: 'prompt' | 'continuation' | 'application-input' | 'debugger-input' | 'complete') => void} [onReplState] host-only lifecycle notifications
+ * @property {(state: 'prompt' | 'continuation' | 'application-input' | 'debugger-input' | 'complete' | 'failed') => void} [onReplState] host-only lifecycle notifications
  * @property {(symbols: readonly string[]) => void} [onPromptSymbols] copied trusted prompt metadata, never application input
+ * @property {(snapshot: unknown) => void} [onDebuggerSnapshot] bounded protected runtime metadata, never session evaluation
+ * @property {Uint8Array} [script] fresh batch-entry data; no banner or REPL
+ * @property {(message: string) => void} [onFault] batch host diagnostic sink
  */
 
 /**
@@ -164,7 +167,7 @@ export function createReplWorkerKernel(options) {
   }
   const header = bannerLine(options.config);
   // 0: an answer is ready; 1: the answer; 2: Ctrl+C was pressed.
-  const control = new Int32Array(new SharedArrayBuffer(12));
+  const control = new Int32Array(new SharedArrayBuffer(16));
   const data = new Uint8Array(new SharedArrayBuffer(Math.max(LINE_CAPACITY, DATA_ROOM)));
   const keys = new Int32Array(new SharedArrayBuffer(CONSOLE_KEY_WORDS * 4));
   const clock = new BigInt64Array(new SharedArrayBuffer(8));
@@ -285,7 +288,8 @@ export function createReplWorkerKernel(options) {
         return answer === PENDING ? answer : deliver(answer);
       }
       case SYSCALL.write_file: {
-        const piece = /** @type {Uint8Array} */ (payload).subarray(0, DATA_ROOM);
+        if (payload === undefined || payload.length > DATA_ROOM) return STATUS.invalid;
+        const piece = payload;
         host.memory.writeBytes(DATA_AT, piece);
         return unlessPending(host.syscall(number, args[0] ?? 0, DATA_AT, piece.length));
       }
@@ -294,7 +298,7 @@ export function createReplWorkerKernel(options) {
         if (length < 0 || length > DATA_ROOM || payload === undefined || payload.length !== length) return STATUS.invalid;
         host.memory.writeBytes(DATA_AT, payload);
         const result = unlessPending(host.syscall(number, args[0] ?? 0, args[1] ?? 0, DATA_AT, length));
-        if (args[1] === CONSOLE_CONTROL.flush && result !== PENDING) {
+        if (host.fdDeviceIdentity(args[0] ?? -1) === 'terminal' && args[1] === CONSOLE_CONTROL.flush && result !== PENDING) {
           const failure = consoleFailure;
           consoleFailure = 0;
           return failure !== 0 ? failure : result;
@@ -387,6 +391,8 @@ export function createReplWorkerKernel(options) {
     if (waiting === null || host.halted) return false;
     const answer = attempt(host, waiting);
     if (answer === PENDING) return false;
+    const identity = waiting.number === SYSCALL.open && answer >= 0 ? host.fdDeviceIdentity(answer) : null;
+    Atomics.store(control, 3, identity === 'terminal' ? 1 : identity === 'audio' ? 2 : 0);
     waiting = null;
     Atomics.store(control, 1, answer);
     Atomics.store(control, 0, 1);
@@ -423,8 +429,10 @@ export function createReplWorkerKernel(options) {
       options.onPromptSymbols?.(promptNames);
     } else if (message.type === 'prompt-presentation') {
       promptPresentation = presentationSnapshot(message.presentation) === null ? undefined : message.presentation;
+    } else if (message.type === 'debugger-snapshot') {
+      options.onDebuggerSnapshot?.(message.snapshot);
     } else if (message.type === 'repl-state') {
-      if (['prompt', 'continuation', 'application-input', 'debugger-input', 'complete'].includes(message.state))
+      if (['prompt', 'continuation', 'application-input', 'debugger-input', 'complete', 'failed'].includes(message.state))
         options.onReplState?.(message.state);
     } else if (message.type === 'graphics-batch' || message.type === 'graphics-text-batch') {
       /** @type {number} */
@@ -440,7 +448,7 @@ export function createReplWorkerKernel(options) {
       /** @type {number} */
       let status = STATUS.invalid;
       try {
-        if (message.bytes instanceof Uint8Array && message.bytes.length <= CONSOLE_BATCH_BYTES) {
+        if (host.fdDeviceIdentity(message.fd) === 'terminal' && message.bytes instanceof Uint8Array && message.bytes.length <= CONSOLE_BATCH_BYTES) {
           host.memory.writeBytes(DATA_AT, message.bytes);
           status = host.syscall(SYSCALL.control, message.fd, CONSOLE_CONTROL.batch, DATA_AT, message.bytes.length);
           if (status === 0) status = host.syscall(SYSCALL.control, message.fd, CONSOLE_CONTROL.flush, DATA_AT, 0);
@@ -467,7 +475,8 @@ export function createReplWorkerKernel(options) {
     } else if (message.type === 'exit') {
       halt(host, message.status);
     } else if (message.type === 'fault') {
-      if (typeof host.reportWorkerFault === 'function')
+      if (options.onFault) options.onFault(message.message);
+      else if (typeof host.reportWorkerFault === 'function')
         host.reportWorkerFault('error: ', `the machine stopped: ${message.message}\n`, promptPresentation);
       else print(host, `error: the machine stopped: ${message.message}\n`);
       halt(host, 1);
@@ -486,7 +495,7 @@ export function createReplWorkerKernel(options) {
       releaseKeys = host.mirrorConsoleKeys(keys);
       host.syscall(SYSCALL.clear);
       // The app's header, from its config: the runtime names no app.
-      print(host, `${header}\n`);
+      if (options.script === undefined) print(host, `${header}\n`);
       worker = (options.spawn ?? spawnPageWorker)();
       worker.listen(receive);
       worker.post({
@@ -501,6 +510,7 @@ export function createReplWorkerKernel(options) {
         data,
         room: DATA_ROOM,
         interactive: options.interactive ?? true,
+        script: options.script,
       });
     },
     tick(host) {
@@ -542,7 +552,8 @@ export function createReplWorkerKernel(options) {
         Atomics.store(control, 1, STATUS.busy);
         Atomics.store(control, 0, 1);
         Atomics.notify(control, 0);
-      } else if (waiting?.number === SYSCALL.control && (waiting.args[1] === CONSOLE_CONTROL.readEvent || waiting.args[1] === CONSOLE_CONTROL.readInputEvent)) {
+      } else if (waiting?.number === SYSCALL.control && host.fdDeviceIdentity(waiting.args[0] ?? -1) === 'terminal' &&
+          (waiting.args[1] === CONSOLE_CONTROL.readEvent || waiting.args[1] === CONSOLE_CONTROL.readInputEvent)) {
         waiting = null;
         host.cancelConsoleEventRead();
         Atomics.store(control, 1, STATUS.busy);

@@ -95,6 +95,12 @@ export class ConsoleProvider {
     return this.#handles.size;
   }
 
+  /** @param {number} handle provider handle @returns {'terminal' | null} trusted device identity */
+  deviceIdentity(handle) {
+    const open = this.#handles.get(handle);
+    return open !== undefined && CONSOLE.has(open.name) ? 'terminal' : null;
+  }
+
   /**
    * @param {string} name an entry's name, or `ROOT` for the directory
    * @param {number} [flags=OPEN.read] bits from {@link OPEN}

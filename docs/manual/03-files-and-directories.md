@@ -213,6 +213,9 @@ For individual key presses/releases/repeats and held keys, select a scoped raw
 view: [legacy console input](12-console-input-and-layers.md#raw-input) or
 [general keyboard events](12-console-input-and-layers.md#general-keyboard-events).
 The general view also reports recovery; neither view competes with the editor.
+Mouse/wheel and opt-in text/composition/native replacement use that same general
+reader, not additional ports or a separate input owner. See the finite
+[mixed-device loop](12-console-input-and-layers.md#mixed-device-loop).
 
 Ordinary output uses the caret and selected console colors. Lisp can also
 select colors and draw positioned text or raw cells without moving the caret;

@@ -49,11 +49,29 @@ session, and the user manual in `docs/manual/`.
 
 - Node.js 24 or newer (for development tooling; `.nvmrc` names it)
 
+## Command-line scripts
+
+With Node.js 24+, run a script once and capture its actual standard streams:
+
+```sh
+node bin/wdos.mjs docs/examples/cli-arguments.lisp Ada λ > actual.stdout
+# Equivalent in an installed npm package: wdos file.lisp [args...]
+# Checkout convenience: npm run cli -- file.lisp [args...]
+```
+
+No banner, prompt, returned filename or implicit value is printed. Standard
+output is UTF-8, not the screen's CP437 glyphs; stderr is separate. The source
+folder is mounted read-only at `/home`; `--writable-home` opts into writes.
+No home init/config runs. Defaults are a 30-second deadline and 4 MiB combined
+output; `--timeout MS` and `--max-output BYTES` set positive finite limits.
+See [CLI semantics and capture tests](docs/manual/04-source-files.md#running-from-a-native-terminal).
+
 ## VS Code extension
 
 [`src-vscode-ext/`](src-vscode-ext/README.md) contains the wdos Lisp extension:
-documentation and completion, workspace navigation, compiler diagnostics, macro
-expansion, a persistent compiled WebAssembly REPL, Run File and MCP editor tools.
+documentation and completion, signatures, references, conservative rename,
+compiler diagnostics, macro expansion, a persistent compiled WebAssembly REPL,
+Run File, condition/restart debugging and portable MCP editor tools.
 It bundles wdos's runtime and manual and needs Node.js 24+, not Pharo.
 
 ```sh

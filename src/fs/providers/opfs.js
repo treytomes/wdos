@@ -195,6 +195,8 @@ export class OpfsProvider {
   get openHandles() {
     return this.#handles.size;
   }
+  /** File System Access handles do not expose symlink/special-file creation. */
+  get safeExtraction() { return true; }
 
   /** @returns {LockManager | null} the lock manager writes hold a name in */
   get locks() {

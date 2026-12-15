@@ -33,7 +33,27 @@
 ;;;   reader-next reader-position reader-range-of reader-source-for
 ;;;   special-form-names
 
-(categories "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Lists" "Characters" "Strings" "Vectors" "Hash tables" "Control" "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files" "The system" "The compiler and reader")
+(categories "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Audio" "Lists" "Characters" "Strings" "Vectors" "Hash tables" "Control" "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files" "The system" "The compiler and reader")
+
+(audio-clip "Audio" procedure "(audio-clip samples rate [channels])"
+  "Constructs a canonical copied finite clip from a nonempty signed16 exact-integer vector. Explicit exact rate 8000..48000, mono channels=1, at most 240000 samples and 5 seconds. Pure; never clips floats, opens audio or activates sound.")
+(audio-clip? "Audio" procedure "(audio-clip? value)" "#t exactly for a canonical immutable audio clip.")
+(audio-clip-samples "Audio" procedure "(audio-clip-samples clip)" "Returns a fresh signed16 sample vector copy; never exposes private storage.")
+(audio-clip-sample "Audio" procedure "(audio-clip-sample clip index)" "Returns an exact sample at an exact zero-based index within the clip.")
+(audio-clip-sample-rate "Audio" procedure "(audio-clip-sample-rate clip)" "Returns the clip's explicit exact sample rate.")
+(audio-clip-channels "Audio" procedure "(audio-clip-channels clip)" "Returns the channel count, currently 1 (mono).")
+(audio-clip-sample-count "Audio" procedure "(audio-clip-sample-count clip)" "Returns the exact mono sample count.")
+(audio-clip-duration "Audio" procedure "(audio-clip-duration clip)" "Returns exact sample-count/sample-rate seconds.")
+(audio-state "Audio" procedure "(audio-state)" "Returns unavailable, blocked, suspended or ready without creating/resuming a context. Genuine Enable sound activation is required; readiness is not capacity or audibility.")
+(audio-ready? "Audio" procedure "(audio-ready?)" "#t exactly when the state snapshot is ready; never unlocks sound or promises speakers.")
+(audio-capabilities "Audio" procedure "(audio-capabilities)" "Returns a fresh state/format/channels/rate/duration/sample/PCM/voice/handle/media/write/in-flight/context-rate/active-voices alist. Queries never activate. An unwired host reports unavailable, zero limits, empty channels and false format/context rate.")
+(audio-play! "Audio" procedure "(audio-play! clip [gain])" "Flushes earlier drawing errors, uploads bounded binary PCM and immediately accepts one finite voice. Finite real gain 0..1 defaults to 1. Returns unspecified, preserving _. Refusal raises audio reason; no unlock/completion wait, stealing or queued effects. Eight voices per Host; reference replay reserves the complete operation first.")
+(audio-stop-all! "Audio" procedure "(audio-stop-all!)" "Stops only the private convenience owner's voices, idempotently; unspecified. Other owners/Hosts are unchanged. Closing/halt/reboot releases resources; successful restore is silent, refused restore preserves sound.")
+(audio-play-voice! "Audio" procedure "(audio-play-voice! clip [gain])" "Accepts one finite voice through the same bounded upload/cache path as audio-play!, returning a canonical transient audio-voice record. Finite real gain 0..1 defaults to 1. No activation/completion wait. The token can replace _: every reachable tracked token refuses images, even completed/stopped/cancelled/stale. Keep tokens local and return ordinary summaries.")
+(audio-voice? "Audio" procedure "(audio-voice? value)" "Whether value is a canonical tracked voice token with valid private fields, including completed and stale tokens. Pure predicate; no device access. User records merely named audio-voice are not tokens.")
+(audio-voice-state "Audio" procedure "(audio-voice-state voice)" "Returns a playing, completed, stopped, cancelled or stale snapshot. Natural completion follows the backend audio clock, not VM frames/time. Up to 64 terminal descriptors per Host are retained; eviction, owner close or accepted restore makes old tokens stale. No new owner is acquired for stale tokens; pending reference replay returns the original snapshot.")
+(audio-stop! "Audio" procedure "(audio-stop! voice)" "Stops this token's known active voice; known completed/stopped/cancelled voices are no-ops. Unknown/stale tokens raise an audio stale error. Returns unspecified, preserving _. Other voices/owners are unchanged. Stop may click and cannot erase buffered output; completion/stopping does not make the token image-safe.")
+(set-audio-voice-gain! "Audio" procedure "(set-audio-voice-gain! voice gain)" "Sets finite real gain 0..1 on this known active voice, returning unspecified and preserving _. Wrong types/ranges refuse before effects; completed/stopped/cancelled/stale tokens raise an audio stale error. Zero gain still occupies a voice. No recreation, master volume, pause/resume or scheduling; changes may click.")
 
 (with-input-events "The system" procedure "(with-input-events [kinds] thunk)"
   "Run a zero-argument thunk with the shared general raw owner; defaults are key, pointer, wheel, resize and mandatory recovery (mask31). Explicit (key resize) preserves mask19. A proper unique list may also select text, composition, edit and replacement; composition/edit/replacement require text. Text remains explicit opt-in, with no key-character insertion duplicate. Changed selections cancel reads, release capture and discard queued events; cleanup restores selection, not events.")
@@ -1299,10 +1319,10 @@
   "Restarts the machine: the kernel and /etc/init.lisp run again, and /home keeps its files.")
 (load "The system" procedure
   "(load path)"
-  "Reads and evaluates every form of the file at path, relative to the file being loaded, and answers the full path of that file. A library file brings in every name it exports, unqualified.")
+  "Reads and evaluates every form of the file at path, relative to the file being loaded, and answers the full path of that file. An existing directory selects its required exact init.lisp, without changing cwd; the returned argument path does not append init.lisp. A library file brings in every name it exports, unqualified.")
 (run-file "The system" procedure
   "(run-file path)"
-  "Loads and executes a source or compiled file like load, but marks its active file frame as the entry module. Relative paths and the returned path follow load. It runs again on every call; nested load/require frames are not entry modules, and a nested run-file gets its own entry frame. Cleanup restores the caller's context on return or unwind.")
+  "Loads and executes a source or compiled file like load, but marks its active file frame as the entry module. An existing directory selects its required exact init.lisp; current-load-path names that file, while the returned argument path follows load. It runs again on every call, without automatically calling main or changing cwd; nested load/require frames are not entry modules, and a nested run-file gets its own entry frame. Cleanup restores the caller's context on return or unwind.")
 (main-module? "The system" procedure
   "(main-module?)"
   "Whether the innermost active file frame was entered by run-file. False at the prompt and in ordinary load/require frames. A dynamic execution-context query, not a procedure's definition-site property: use it in a file's top-level entry guard. A call or eval inherits the active frame; after execution finishes the flag is false. Entry state is not saved in images.")
@@ -1347,7 +1367,7 @@
 ;; The system
 (load "The system" procedure
   "(load path)"
-  "Loads the file at path, relative to the file being loaded, and answers the path it loaded: at the prompt, the path as you gave it; in a file, the name you gave, resolved against the file that holds the load. Source is read and evaluated a form at a time, at the top level; a WebAssembly module from compile-file is linked into the session and run, which needs no compiler. Its own relative paths stay relative to its folder while it runs.")
+  "Loads the file at path, relative to the file being loaded, and answers the path it loaded: at the prompt, the path as you gave it; in a file, the name you gave, resolved against the file that holds the load. An existing directory selects its required exact init.lisp, without changing cwd or appending init.lisp to the returned argument path; current-load-path and sibling loads use the actual initializer. A missing or directory initializer raises a file error, without recursive lookup or extension fallback. Source is read and evaluated a form at a time, at the top level; a WebAssembly module from compile-file is linked into the session and run, which needs no compiler. Its own relative paths stay relative to its folder while it runs.")
 
 ;; The compiler and reader
 (documentation "The compiler and reader" procedure
@@ -1355,6 +1375,8 @@
   "The documentation of what the symbol name means: a special form, a macro or a procedure; #f if it has none. Its first line is the call form. doc-type is Common Lisp's: function for a special form, a macro or a procedure, variable for a variable, t (the default) for either. A procedure may stand for its name.")
 
 ;; Directories
+(filesystem-safe-extraction? "Directories" procedure "(filesystem-safe-extraction? path)"
+  "Read-only host attestation for a prospective fresh extraction tree. True only for a known confined-path provider, VFS-writable namespace and no nested mounts. Unknown providers/bridges return false. This does not promise write permission, an atomic filesystem snapshot or safety against concurrent external tree mutation; callers must reserve a new directory, reject archive links and use only validated relative names.")
 (current-directory "Directories" procedure
   "(current-directory)"
   "The full path of the current directory, which a relative path starts from.")

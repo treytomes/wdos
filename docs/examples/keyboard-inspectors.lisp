@@ -1,5 +1,6 @@
 ;;; (run-file "/usr/examples/keyboard-inspectors.lisp") starts general input.
-;;; Escape, 20 events or 1000ms inactivity stops. No files are saved by Ctrl+S.
+;;; Escape, 20 events or 1000ms inactivity stops. Ctrl+Enter is a neutral command.
+;;; Host+S is the page's session-image Save, never a program event.
 ;;; After loading, (demo-legacy-keys 20 1000) demonstrates the old raw reader.
 ;;; Tests can pass timeout 0: polls never wait and must guard #f.
 (define (demo-legacy-keys budget timeout)
@@ -21,22 +22,22 @@
 (define (demo-general-keys budget timeout)
   (with-input-events
     (lambda ()
-      (let loop ((left budget) (held '()) (saves 0))
-        (if (= left 0) (list saves held)
+      (let loop ((left budget) (held '()) (commands 0))
+        (if (= left 0) (list commands held)
             (let ((event (input-read-event timeout)))
               (cond
-                ((not event) (list saves held))
-                ((input-event-matches? event 'escape '() 'down) (list saves held))
+                ((not event) (list commands held))
+                ((input-event-matches? event 'escape '() 'down) (list commands held))
                 ((eq? (input-event-kind event) 'recovery)
                  ; Discard edge-derived state; use the historical boundary snapshot.
                  (write (list 'resync (input-event-recovery-reason event)
                               (input-event-recovery-dropped event)))
                  (newline)
-                 (loop (- left 1) (input-event-recovery-keys event) saves))
-                ((input-event-matches? event 's '(ctrl) 'down)
-                 (display "Ctrl+S matched (no save)") (newline)
-                 (loop (- left 1) held (+ saves 1)))
-                (else (loop (- left 1) held saves)))))))))
+                  (loop (- left 1) (input-event-recovery-keys event) commands))
+                ((input-event-matches? event 'enter '(ctrl) 'down)
+                  (display "Ctrl+Enter command matched") (newline)
+                  (loop (- left 1) held (+ commands 1)))
+                (else (loop (- left 1) held commands)))))))))
 (when (main-module?)
   (write (demo-general-keys 20 1000))
   (newline))

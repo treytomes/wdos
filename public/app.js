@@ -34,10 +34,12 @@ import { canRunInWorker, createReplWorkerKernel } from './src/wasm/repl-worker-k
 import { missingLine, probe } from './src/wasm/probe.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
+import { PageAudio } from './src/os/audio-backend.js';
 import { openHome, writeNote } from './src/os/home.js';
 import { environmentSource, loadUserConfig } from './src/os/user-config.js';
 import { browserFolders, createHomeDisk, desktopFolders, indexedDbKeys } from './src/os/disk.js';
 import { keyName, listenForHostKey, saveHostKey, savedHostKey } from './src/os/host-key.js';
+import { createPromptCommand } from './src/os/prompt-command.js';
 import { pageStore } from './src/os/store.js';
 import { OPEN, SEEK } from './src/fs/status.js';
 import { createConsole, isInterruptKey } from './src/os/console.js';
@@ -157,10 +159,11 @@ async function isolate() {
  *
  * @param {import('./src/config.js').AppConfig} config the app's name and version, which the boot header prints
  * @param {string} homeSource pure mounted-home label for the private prompt cache
+ * @param {NonNullable<import('./src/wasm/repl-worker-kernel.js').ReplWorkerKernelOptions['onReplState']>} onReplState private lifecycle
  * @returns {Promise<{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }>} the kernel; it brings no memory of its own
  * @throws {Error} when a module cannot be fetched
  */
-async function loadCompiledKernel(config, homeSource) {
+async function loadCompiledKernel(config, homeSource, onReplState) {
   const [runtime, compiler] = await Promise.all(
     ['assets/wasm/wdos-runtime.wasm', 'assets/wasm/wdos-compiler.wasm'].map(async (path) => {
       const response = await fetch(path);
@@ -168,7 +171,7 @@ async function loadCompiledKernel(config, homeSource) {
       return new Uint8Array(await response.arrayBuffer());
     }),
   );
-  return { kernel: createReplWorkerKernel({ runtime, compiler, config, homeSource }), memory: undefined };
+  return { kernel: createReplWorkerKernel({ runtime, compiler, config, homeSource, onReplState }), memory: undefined };
 }
 
 /**
@@ -209,15 +212,16 @@ async function fetchLibrary() {
  * @param {Map<string, string>} library the `lib/` files, by path
  * @param {import('./src/config.js').AppConfig} config the app's name and version, which the boot header prints
  * @param {string} homeSource pure mounted-home label for the private prompt cache
+ * @param {NonNullable<import('./src/cog/kernel.js').CogKernelOptions['onReplState']>} onReplState private lifecycle
  * @returns {{ kernel: import('./src/os/index.js').KernelImage, memory: undefined }} the kernel; it brings no memory of its own
  */
-function loadCogKernel(library, config, homeSource) {
+function loadCogKernel(library, config, homeSource, onReplState) {
   const readLib = (/** @type {string} */ path) => {
     const text = library.get(path);
     if (text === undefined) throw new Error(`not in lib/: ${path}`);
     return text;
   };
-  return { kernel: createCogKernel({ readLib, config, homeSource }), memory: undefined };
+  return { kernel: createCogKernel({ readLib, config, homeSource, onReplState }), memory: undefined };
 }
 
 /**
@@ -258,6 +262,32 @@ async function main() {
   // machine: what /home is, the host key, and the session images. It takes its
   // own space, so the display stops above it and no control covers the text.
   const toolbar = document.getElementById('toolbar');
+  const pageAudio = new PageAudio(globalThis.AudioContext);
+  if (toolbar !== null) {
+    const enableSound = document.createElement('button');
+    enableSound.type = 'button';
+    enableSound.textContent = 'Enable sound';
+    enableSound.setAttribute('aria-label', 'Enable sound');
+    const soundStatus = document.createElement('span');
+    soundStatus.setAttribute('role', 'status');
+    soundStatus.setAttribute('aria-live', 'polite');
+    const updateSound = () => { soundStatus.textContent = `Sound: ${pageAudio.state()}`; };
+    pageAudio.listeners.add(updateSound);
+    updateSound();
+    enableSound.addEventListener('click', event => {
+      if (!event.isTrusted) return;
+      // Context creation/resume occurs inside this native activation, before
+      // awaiting anything. Enabling never schedules a tone or queued effect.
+      const activation = pageAudio.enable();
+      soundStatus.textContent = 'Sound: enabling';
+      activation.then(updateSound, () => { soundStatus.textContent = `Sound: ${pageAudio.state()} (enable refused)`; });
+    });
+    toolbar.append(enableSound, soundStatus);
+  }
+  document.addEventListener('visibilitychange', () => pageAudio.setHidden(document.hidden));
+  window.addEventListener('pagehide', () => pageAudio.setHidden(true));
+  window.addEventListener('pageshow', () => pageAudio.setHidden(document.hidden));
+  pageAudio.setHidden(document.hidden);
   const insetBottom = toolbar === null ? 0 : Math.round(toolbar.getBoundingClientRect().height);
   const screen = createDisplaySystem({ atlas, insetBottom });
   const text = screen.text;
@@ -274,6 +304,7 @@ async function main() {
    * memory tree when it does not.
    */
   const files = createRoot({
+    audio: () => pageAudio.backend(),
     sink: (bytes) => wdos.machine.host.printCells(bytes),
     // The system's files, then the language's own at /lib and the examples
     // at /usr/examples. The root is a memory tree, so each boot writes them
@@ -374,7 +405,9 @@ async function main() {
   // another with the control's button, which the page's storage keeps.
   // Host+O chooses the folder for `/home`, or reconnects the one waiting for a
   // click; host+C interrupts, as Ctrl+C does, since the host key keeps every
-  // chord from the console. Registered before the console boots, so its
+  // chord from the console. Host+S shares toolbar session-image Save at an
+  // empty compiled top-level prompt, never editor-document Save.
+  // Registered before the console boots, so its
   // listener is first on the window.
   /** @type {Storage | null} */
   let storage = null;
@@ -383,16 +416,24 @@ async function main() {
   } catch {
     // A browser that refuses site data keeps the default key.
   }
+  // Finish fetching before installing actions: no chord can encounter
+  // partially initialized page helpers during an awaited module download.
+  let replState = 'starting';
+  let replFailures = 0;
+  const kernel = compiled ? await loadCompiledKernel(config, disk.source, (state) => {
+    replState = state;
+    if (state === 'debugger-input' || state === 'failed') replFailures++;
+  }) : loadCogKernel(library, config, disk.source, (state) => { replState = state; });
   const hostKey = listenForHostKey({
     target: window,
     code: savedHostKey(storage),
     actions: {
       o: () => void (disk.state.kind === 'reconnect' ? disk.reconnect() : disk.choose()),
       c: () => void wdos.machine.interrupt(),
+      s: () => void saveImage(),
     },
   });
 
-  const kernel = compiled ? await loadCompiledKernel(config, disk.source) : loadCogKernel(library, config, disk.source);
   text.consoleInput.pointer.bind(screen.page.canvas);
   const wdos = createConsole({
     text,
@@ -443,24 +484,21 @@ async function main() {
    * typed, is the person's.
    *
    * @param {string} line the Lisp to type
-   * @returns {Promise<boolean>} whether the line ended at the top level, not in a
-   *   break, whose prompt is `1>`
+   * @returns {Promise<boolean>} whether the line ended at a semantic top-level
+   *   prompt without debugger suspension or recovered native failure
    * @throws {Error} when the prompt is not empty, or the machine stops
    */
-  const typeLine = async (line) => {
-    if (text.typing !== '') {
-      throw new Error(text.typing === null ? 'a line is still running' : 'a line is half typed');
-    }
-    for (const key of [...line, 'Enter']) window.dispatchEvent(new KeyboardEvent('keydown', { key }));
-    for (const started = Date.now(); text.typing !== ''; ) {
-      if (wdos.machine.status !== 'running') throw new Error('the machine stopped');
-      if (Date.now() - started > 120000) throw new Error('the line did not finish');
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    let prompt = '';
-    for (let column = 0; column < text.column; column += 1) prompt += text.cell(column, text.row);
-    return prompt.trimEnd() === '>';
-  };
+  const typeLine = createPromptCommand({
+    state: () => replState,
+    status: () => wdos.machine.status,
+    typing: () => text.typing,
+    supported: () => true,
+    failureVersion: () => replFailures,
+    submit: (line) => {
+      text.submitHostLine(line);
+      replState = 'executing';
+    },
+  });
 
   /**
    * A path as a Lisp string.
@@ -605,9 +643,16 @@ async function main() {
     return bytes.subarray(0, total);
   };
 
-  saveButton?.addEventListener('click', async () => {
+  let imageSaving = false;
+  const saveImage = async () => {
     closeMenus();
+    if (imageSaving) {
+      await sayFailure('save', new Error('busy: an image save is still running'));
+      return;
+    }
+    imageSaving = true;
     try {
+      if (!compiled) throw new Error('session images require the compiled prompt');
       // The REPL writes /home/session.wdimg and says so: that is the copy the
       // browser's store gives back next time. The download, the copy a person
       // carries away, is read back from there once the save has ended at the
@@ -617,8 +662,11 @@ async function main() {
       await listImages();
     } catch (error) {
       await sayFailure('save', error);
+    } finally {
+      imageSaving = false;
     }
-  });
+  };
+  saveButton?.addEventListener('click', () => void saveImage());
 
   restoreButton?.addEventListener('click', () => {
     closeMenus();
@@ -637,6 +685,7 @@ async function main() {
   const showHostKey = () => {
     const name = keyName(hostKey.code);
     diskChoose?.setAttribute('title', `choose a folder on this computer for /home (${name}+O)`);
+    saveButton?.setAttribute('title', `save the compiled session image at an empty top-level prompt (${name}+S)`);
     if (hostKeyButton !== null) {
       hostKeyButton.textContent = `host key: ${name}`;
       hostKeyButton.title = `hold ${name} and press a key to give that key to the page, never to a program; click to choose another host key`;

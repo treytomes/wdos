@@ -15,6 +15,8 @@
 import { expandHome, normalize } from './path.js';
 import { OPEN, STATUS } from './status.js';
 import { ConsoleProvider, DEVICES } from './providers/console.js';
+import { AudioProvider } from './providers/audio.js';
+import { EXTRACTION_SAFE_QUERY } from './extraction.js';
 
 /**
  * What a provider must offer. Buffers are plain `Uint8Array`s: `capacity` is
@@ -34,6 +36,7 @@ import { ConsoleProvider, DEVICES } from './providers/console.js';
  * @property {(path: string) => number | Promise<number>} mkdir
  * @property {(path: string) => number | Promise<number>} remove
  * @property {(handle: number, request: number, buffer: Uint8Array) => number | Promise<number>} [control] optional terminal controls
+ * @property {boolean} [safeExtraction] host attests ordinary fresh-tree creation and confined paths, absent concurrent tree mutation
  */
 
 /** @typedef {{ path: string, provider: Provider }} Mount */
@@ -84,6 +87,12 @@ export class Vfs {
     this._consoleSink = null;
     /** @type {WeakMap<ConsoleProvider, ConsoleProvider>} */
     this._consoles = new WeakMap();
+    /** @type {WeakMap<AudioProvider, AudioProvider>} */
+    this._audio = new WeakMap();
+    /** Counters survive this Host view's successful restore; numeric authority
+     * is never reused, and trusted startup views do not share these counters.
+     * @type {WeakMap<AudioProvider,{owner:number,clip:number,voice:number}>} */
+    this._audioNext = new WeakMap();
     this._next = 1;
   }
 
@@ -301,6 +310,16 @@ export class Vfs {
       }
       mount = { path: mount.path, provider };
     }
+    if (this._restricted && mount.provider instanceof AudioProvider) {
+      let provider = this._audio.get(mount.provider);
+      if (provider === undefined) {
+        provider = mount.provider.forHost();
+        const next = this._audioNext.get(mount.provider);
+        if (next) { provider.nextOwner = next.owner; provider.nextClip = next.clip; provider.nextVoice = next.voice; }
+        this._audio.set(mount.provider, provider);
+      }
+      mount = { path: mount.path, provider };
+    }
     const handle = mount.provider.open(providerPath, flags);
     if (typeof handle !== 'number') return handle.then((settled) => this._adopt(mount, settled, flags, permission === STATUS.ok));
     return this._adopt(mount, handle, flags, permission === STATUS.ok);
@@ -380,10 +399,52 @@ export class Vfs {
     const open = this._handles.get(handle);
     if (!open) return STATUS.badHandle;
     const provider = open.mount.provider;
+    if (request === EXTRACTION_SAFE_QUERY) {
+      if ((open.flags & OPEN.read) === 0 || provider instanceof ConsoleProvider || provider instanceof AudioProvider ||
+          buffer.length < 5 || buffer.length > 4100 || buffer.subarray(0, 4).some(byte => byte !== 0)) return STATUS.invalid;
+      let path;
+      try {
+        path = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(4));
+        if (!path.startsWith('/') || path.includes('\0') || normalize(path) !== path) return STATUS.invalid;
+      } catch { return STATUS.invalid; }
+      const found = this.locate(path);
+      const safe = !('status' in found) && found.resolution.mount === open.mount &&
+        provider.safeExtraction === true && this.mutationStatus(path, 'write') === STATUS.ok &&
+        !this._mounts.some(mount => mount !== open.mount && covers(mount.path, path));
+      buffer[0] = safe ? 1 : 0;
+      return 1;
+    }
     // Controls are not a back door into ordinary read-only files or devices.
-    if (this._restricted && !(provider instanceof ConsoleProvider)) return STATUS.invalid;
+    if (this._restricted && !(provider instanceof ConsoleProvider) && !(provider instanceof AudioProvider)) return STATUS.invalid;
     if (provider.control === undefined) return STATUS.invalid;
     return provider.control(open.handle, request, buffer);
+  }
+
+  /** Provider identity is trusted, never inferred from path/request/fd number.
+   * @param {number} handle VFS handle @returns {'terminal'|'audio'|null} device */
+  deviceIdentity(handle) {
+    const open = this._handles.get(handle);
+    if (!open) return null;
+    const provider = open.mount.provider;
+    if (!(provider instanceof ConsoleProvider) && !(provider instanceof AudioProvider)) return null;
+    return provider.deviceIdentity(open.handle);
+  }
+
+  /** Reset only this view's audio at a successful restore/teardown boundary. */
+  resetAudio() {
+    /** @type {Set<AudioProvider>} */
+    const providers = new Set();
+    for (const [handle,open] of [...this._handles]) if (open.mount.provider instanceof AudioProvider) {
+      providers.add(open.mount.provider); this.close(handle);
+    }
+    for (const mount of this._mounts) if (mount.provider instanceof AudioProvider) {
+      const bound = this._audio.get(mount.provider);
+      if (bound) {
+        this._audioNext.set(mount.provider,{owner:bound.nextOwner,clip:bound.nextClip,voice:bound.nextVoice});
+        providers.add(bound); this._audio.delete(mount.provider);
+      }
+    }
+    for (const provider of providers) provider.dispose();
   }
 
   /**

@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 491, in 21 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 513, in 22 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -43,6 +43,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Equality and types](#equality-and-types) — `boolean=?`, `boolean?`, `char?`, `eq?`, `equal?`, `eqv?`, `integer?`, `not`, `number?`, `procedure?`, `string?`, `symbol?`
 - [Numbers](#numbers) — `*`, `+`, `-`, `/`, `<`, `<=`, `=`, `>`, `>=`, `abs`, `acos`, `asin`, `atan`, `ceiling`, `complex?`, `cos`, `denominator`, `even?`, `exact`, `exact->inexact`, `exact-integer-sqrt`, `exact-integer?`, `exact-rational?`, `exact?`, `exp`, `expt`, `finite?`, `floor`, `floor-quotient`, `floor-remainder`, `floor/`, `gcd`, `inexact`, `inexact->exact`, `inexact?`, `infinite?`, `lcm`, `log`, `magnitude`, `max`, `min`, `modulo`, `nan?`, `negative?`, `numerator`, `odd?`, `positive?`, `quotient`, `rational?`, `rationalize`, `real?`, `remainder`, `round`, `sin`, `sqrt`, `square`, `tan`, `truncate`, `truncate-quotient`, `truncate-remainder`, `truncate/`, `zero?`
 - [Colors](#colors) — `color`, `color-alpha`, `color-blue`, `color-green`, `color-red`, `color:black`, `color:blue`, `color:brown`, `color:cyan`, `color:dark-gray`, `color:green`, `color:light-blue`, `color:light-cyan`, `color:light-gray`, `color:light-green`, `color:light-magenta`, `color:light-red`, `color:magenta`, `color:red`, `color:transparent`, `color:white`, `color:yellow`, `color=?`, `color?`
+- [Audio](#audio) — `audio-capabilities`, `audio-clip`, `audio-clip-channels`, `audio-clip-duration`, `audio-clip-sample`, `audio-clip-sample-count`, `audio-clip-sample-rate`, `audio-clip-samples`, `audio-clip?`, `audio-play!`, `audio-play-voice!`, `audio-ready?`, `audio-state`, `audio-stop!`, `audio-stop-all!`, `audio-voice-state`, `audio-voice?`, `set-audio-voice-gain!`
 - [Lists](#lists) — `alist-delete`, `any`, `append`, `append-map`, `assoc`, `assq`, `assv`, `caaaar`, `caaadr`, `caaar`, `caadar`, `caaddr`, `caadr`, `caar`, `cadaar`, `cadadr`, `cadar`, `caddar`, `cadddr`, `caddr`, `cadr`, `car`, `cdaaar`, `cdaadr`, `cdaar`, `cdadar`, `cdaddr`, `cdadr`, `cdar`, `cddaar`, `cddadr`, `cddar`, `cdddar`, `cddddr`, `cdddr`, `cddr`, `cdr`, `cons`, `delete`, `delete-duplicates`, `every`, `filter`, `filter-map`, `find`, `fold`, `for-each`, `iota`, `length`, `list`, `list-ref`, `list-tail`, `list?`, `map`, `member`, `memq`, `memv`, `null?`, `pair?`, `reduce`, `remove`, `reverse`, `set-car!`, `set-cdr!`, `sort`
 - [Characters](#characters) — `char->integer`, `char-alphabetic?`, `char-ci=?`, `char-downcase`, `char-lower-case?`, `char-numeric?`, `char-upcase`, `char-upper-case?`, `char-whitespace?`, `char<=?`, `char<?`, `char=?`, `char>=?`, `char>?`, `digit-value`, `integer->char`
 - [Strings](#strings) — `list->string`, `make-string`, `number->string`, `string`, `string->list`, `string->number`, `string->symbol`, `string-append`, `string-ci=?`, `string-copy`, `string-copy!`, `string-downcase`, `string-fill!`, `string-index`, `string-join`, `string-length`, `string-prefix?`, `string-ref`, `string-search`, `string-set!`, `string-split`, `string-suffix?`, `string-trim`, `string-upcase`, `string<=?`, `string<?`, `string=?`, `string>=?`, `string>?`, `substring`, `symbol->string`
@@ -54,9 +55,9 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Output](#output) — `display`, `format`, `newline`, `write`
 - [Ports](#ports) — `binary-port?`, `char-ready?`, `eof-object`, `eof-object?`, `get-output-string`, `json-read`, `json-write`, `open-input-string`, `open-output-string`, `peek-char`, `peek-u8`, `read`, `read-bytevector`, `read-bytevector!`, `read-char`, `read-line`, `read-string`, `read-u8`, `textual-port?`, `with-output-to-string`, `write-bytevector`, `write-char`, `write-string`, `write-u8`
 - [Files](#files) — `call-with-binary-input-file`, `call-with-binary-output-file`, `call-with-input-file`, `call-with-input-output-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `file-exists?`, `open-binary-input-file`, `open-binary-output-file`, `open-input-file`, `open-input-output-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
-- [The system](#the-system) — `*env*`, `clear`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-read-event`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-scroll!`, `display-size`, `display-write-at!`, `display?`, `exit`, `get-internal-real-time`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-pointer-action`, `input-event-pointer-button`, `input-event-pointer-buttons`, `input-event-pointer-id`, `input-event-pointer-type`, `input-event-position`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event-wheel-delta`, `input-event-wheel-unit`, `input-event?`, `input-key-down?`, `input-position->console-cell`, `input-read-event`, `internal-time-units-per-second`, `load`, `main-module?`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `reset-prompt!`, `run-file`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-input-text-caret!`, `set-input-text-context!`, `set-prompt!`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-state`, `with-input-events`
+- [The system](#the-system) — `*env*`, `clear`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-presentation-settings`, `console-read-event`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-scroll!`, `display-size`, `display-write-at!`, `display?`, `exit`, `get-internal-real-time`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-pointer-action`, `input-event-pointer-button`, `input-event-pointer-buttons`, `input-event-pointer-id`, `input-event-pointer-type`, `input-event-position`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event-wheel-delta`, `input-event-wheel-unit`, `input-event?`, `input-key-down?`, `input-position->console-cell`, `input-read-event`, `internal-time-units-per-second`, `load`, `main-module?`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `reset-console-presentation!`, `reset-prompt!`, `run-file`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-console-presentation!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-input-text-caret!`, `set-input-text-context!`, `set-prompt!`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-state`, `with-input-events`
 - [The compiler and reader](#the-compiler-and-reader) — `documentation`, `documentation-category`
-- [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `make-directory`
+- [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `filesystem-safe-extraction?`, `make-directory`
 - [Compiled code](#compiled-code) — `compile-file`, `compile-file-pathname`, `compiler-analyze`
 - [Images](#images) — `restore`, `save`
 
@@ -592,6 +593,83 @@ Opaque CGA yellow: RGBA (255 255 85 255).
 **`color?`** · *procedure*  
 `(color? value)`  
 \#t if value is a color record.
+
+
+## Audio
+
+Chapter 14 of the manual, [Finite audio](14-finite-audio.md), covers genuine activation, immutable clips, bounded playback, readiness, cleanup and examples.
+
+**`audio-capabilities`** · *procedure*  
+`(audio-capabilities)`  
+Returns a fresh state/format/channels/rate/duration/sample/PCM/voice/handle/media/write/in-flight/context-rate/active-voices alist. Queries never activate. An unwired host reports unavailable, zero limits, empty channels and false format/context rate.
+
+**`audio-clip`** · *procedure*  
+`(audio-clip samples rate [channels])`  
+Constructs a canonical copied finite clip from a nonempty signed16 exact-integer vector. Explicit exact rate 8000..48000, mono channels=1, at most 240000 samples and 5 seconds. Pure; never clips floats, opens audio or activates sound.
+
+**`audio-clip-channels`** · *procedure*  
+`(audio-clip-channels clip)`  
+Returns the channel count, currently 1 (mono).
+
+**`audio-clip-duration`** · *procedure*  
+`(audio-clip-duration clip)`  
+Returns exact sample-count/sample-rate seconds.
+
+**`audio-clip-sample`** · *procedure*  
+`(audio-clip-sample clip index)`  
+Returns an exact sample at an exact zero-based index within the clip.
+
+**`audio-clip-sample-count`** · *procedure*  
+`(audio-clip-sample-count clip)`  
+Returns the exact mono sample count.
+
+**`audio-clip-sample-rate`** · *procedure*  
+`(audio-clip-sample-rate clip)`  
+Returns the clip's explicit exact sample rate.
+
+**`audio-clip-samples`** · *procedure*  
+`(audio-clip-samples clip)`  
+Returns a fresh signed16 sample vector copy; never exposes private storage.
+
+**`audio-clip?`** · *procedure*  
+`(audio-clip? value)`  
+\#t exactly for a canonical immutable audio clip.
+
+**`audio-play!`** · *procedure*  
+`(audio-play! clip [gain])`  
+Flushes earlier drawing errors, uploads bounded binary PCM and immediately accepts one finite voice. Finite real gain 0..1 defaults to 1. Returns unspecified, preserving \_. Refusal raises audio reason; no unlock/completion wait, stealing or queued effects. Eight voices per Host; reference replay reserves the complete operation first.
+
+**`audio-play-voice!`** · *procedure*  
+`(audio-play-voice! clip [gain])`  
+Accepts one finite voice through the same bounded upload/cache path as audio-play!, returning a canonical transient audio-voice record. Finite real gain 0..1 defaults to 1. No activation/completion wait. The token can replace \_: every reachable tracked token refuses images, even completed/stopped/cancelled/stale. Keep tokens local and return ordinary summaries.
+
+**`audio-ready?`** · *procedure*  
+`(audio-ready?)`  
+\#t exactly when the state snapshot is ready; never unlocks sound or promises speakers.
+
+**`audio-state`** · *procedure*  
+`(audio-state)`  
+Returns unavailable, blocked, suspended or ready without creating/resuming a context. Genuine Enable sound activation is required; readiness is not capacity or audibility.
+
+**`audio-stop!`** · *procedure*  
+`(audio-stop! voice)`  
+Stops this token's known active voice; known completed/stopped/cancelled voices are no-ops. Unknown/stale tokens raise an audio stale error. Returns unspecified, preserving \_. Other voices/owners are unchanged. Stop may click and cannot erase buffered output; completion/stopping does not make the token image-safe.
+
+**`audio-stop-all!`** · *procedure*  
+`(audio-stop-all!)`  
+Stops only the private convenience owner's voices, idempotently; unspecified. Other owners/Hosts are unchanged. Closing/halt/reboot releases resources; successful restore is silent, refused restore preserves sound.
+
+**`audio-voice-state`** · *procedure*  
+`(audio-voice-state voice)`  
+Returns a playing, completed, stopped, cancelled or stale snapshot. Natural completion follows the backend audio clock, not VM frames/time. Up to 64 terminal descriptors per Host are retained; eviction, owner close or accepted restore makes old tokens stale. No new owner is acquired for stale tokens; pending reference replay returns the original snapshot.
+
+**`audio-voice?`** · *procedure*  
+`(audio-voice? value)`  
+Whether value is a canonical tracked voice token with valid private fields, including completed and stale tokens. Pure predicate; no device access. User records merely named audio-voice are not tokens.
+
+**`set-audio-voice-gain!`** · *procedure*  
+`(set-audio-voice-gain! voice gain)`  
+Sets finite real gain 0..1 on this known active voice, returning unspecified and preserving \_. Wrong types/ranges refuse before effects; completed/stopped/cancelled/stale tokens raise an audio stale error. Zero gain still occupies a voice. No recreation, master volume, pause/resume or scheduling; changes may click.
 
 
 ## Lists
@@ -1649,6 +1727,10 @@ Whether a known key symbol is currently held, without consuming an event or forc
 `(console-position)`  
 The console caret as (column row), zero-based. A column equal to the width means the next character wraps.
 
+**`console-presentation-settings`** · *procedure*  
+`(console-presentation-settings)`  
+Return fresh normalized ((diagnostics . boolean) (syntax . boolean) (restart-status . boolean) (palette . overrides)) data. Absent or malformed direct environment data yields defaults. Palette inspection returns only configured overrides, not background-dependent resolved colors. Valid data/canonical colors survive images; native input snapshots do not.
+
 **`console-read-event`** · *procedure*  
 `(console-read-event [timeout-ms])`  
 In raw mode, returns the next immutable console event or \#f on timeout. No argument waits; 0 polls; a positive signed 32-bit exact integer bounds the wait in milliseconds. Consumes one event, never line input. Earlier drawing is delivered before waiting.
@@ -1923,7 +2005,7 @@ Read one canonical general event in a general scope. Omitted timeout waits; 0 po
 
 **`load`** · *procedure*  
 `(load path)`  
-Loads the file at path, relative to the file being loaded, and answers the path it loaded: at the prompt, the path as you gave it; in a file, the name you gave, resolved against the file that holds the load. Source is read and evaluated a form at a time, at the top level; a WebAssembly module from compile-file is linked into the session and run, which needs no compiler. Its own relative paths stay relative to its folder while it runs.
+Loads the file at path, relative to the file being loaded, and answers the path it loaded: at the prompt, the path as you gave it; in a file, the name you gave, resolved against the file that holds the load. An existing directory selects its required exact init.lisp, without changing cwd or appending init.lisp to the returned argument path; current-load-path and sibling loads use the actual initializer. A missing or directory initializer raises a file error, without recursive lookup or extension fallback. Source is read and evaluated a form at a time, at the top level; a WebAssembly module from compile-file is linked into the session and run, which needs no compiler. Its own relative paths stay relative to its folder while it runs.
 
 **`main-module?`** · *procedure*  
 `(main-module?)`  
@@ -1945,13 +2027,17 @@ Returns a fresh (segments marker) inspection list with copied segment strings an
 `(reboot)`  
 Restarts the machine: the kernel and /etc/init.lisp run again, and /home keeps its files.
 
+**`reset-console-presentation!`** · *procedure*  
+`(reset-console-presentation!)`  
+Remove only the presentation setting from \*env\*, restoring default diagnostic/syntax colors and disabling extra restart status. Does not change prompt templates, console selections, input/history, files or \_. Returns no value.
+
 **`reset-prompt!`** · *procedure*  
 `(reset-prompt!)`  
 Resets prompt configuration to the built-in colored-directory \> prompt, without changing files, history, current directory, console style or the last interactive result. Returns no value.
 
 **`run-file`** · *procedure*  
 `(run-file path)`  
-Loads and executes a source or compiled file like load, but marks its active file frame as the entry module. Relative paths and the returned path follow load. It runs again on every call; nested load/require frames are not entry modules, and a nested run-file gets its own entry frame. Cleanup restores the caller's context on return or unwind.
+Loads and executes a source or compiled file like load, but marks its active file frame as the entry module. An existing directory selects its required exact init.lisp; current-load-path names that file, while the returned argument path follows load. It runs again on every call, without automatically calling main or changing cwd; nested load/require frames are not entry modules, and a nested run-file gets its own entry frame. Cleanup restores the caller's context on return or unwind.
 
 **`set-console-cell!`** · *procedure*  
 `(set-console-cell! column row glyph [foreground [background]])`  
@@ -1976,6 +2062,10 @@ Enables or disables inverse console output. Requires a boolean and returns no va
 **`set-console-position!`** · *procedure*  
 `(set-console-position! column row)`  
 Moves the console caret. Coordinates are signed 32-bit exact integers, clamped to the visible grid. Returns no value.
+
+**`set-console-presentation!`** · *procedure*  
+`(set-console-presentation! settings)`  
+Configure default-console system reports and trusted Lisp prompt input, not ordinary output or other layers. A bounded proper association list accepts unique diagnostics, syntax and restart-status boolean keys and palette, a proper association list of unique error, warning, restart, abort, continue, delimiter, symbol, number, string, character, comment and quote roles with immutable color records. Defaults: diagnostics \#t, syntax \#t, restart-status \#f, empty palette. Validate and copy before installation under the symbol presentation in \*env\*. Returns no value; does not change \_. No callbacks or ANSI.
 
 **`set-display-alpha!`** · *procedure*  
 `(set-display-alpha! handle alpha)`  
@@ -2062,6 +2152,10 @@ A list of the names in the directory at path, as strings; the . and .. entries a
 **`directory?`** · *procedure*  
 `(directory? path)`  
 True if there is a directory at path.
+
+**`filesystem-safe-extraction?`** · *procedure*  
+`(filesystem-safe-extraction? path)`  
+Read-only host attestation for a prospective fresh extraction tree. True only for a known confined-path provider, VFS-writable namespace and no nested mounts. Unknown providers/bridges return false. This does not promise write permission, an atomic filesystem snapshot or safety against concurrent external tree mutation; callers must reserve a new directory, reject archive links and use only validated relative names.
 
 **`make-directory`** · *procedure*  
 `(make-directory path)`  

@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '1e4a38cc3529';
+const VERSION = '94c696bd0b25';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -54,6 +54,16 @@ const PRECACHE = [
   './lib/cl.lisp',
   './lib/color.lisp',
   './lib/binary.lisp',
+  './lib/audio.lisp',
+  './src/fs/audio-protocol.js',
+  './src/fs/providers/audio.js',
+  './src/os/audio-backend.js',
+  './docs/examples/audio-tone.lisp',
+  './docs/examples/audio-overlap.lisp',
+  './docs/examples/audio-status.lisp',
+  './docs/examples/audio-voice-control.lisp',
+  './docs/examples/audio-voice-completion.lisp',
+  './docs/manual/14-finite-audio.html',
   './lib/console-event.lisp',
   './lib/input-event.lisp',
   './lib/display.lisp',
@@ -131,8 +141,12 @@ const PRECACHE = [
   './docs/examples/program-text.lisp',
   './docs/examples/keyboard-inspectors.lisp',
   './docs/examples/unicode-buffer.lisp',
+  './docs/examples/input-mixed-devices.lisp',
+  './docs/examples/input-secondary-click.lisp',
   './docs/examples/prompt-settings.lisp',
   './docs/examples/binary-octets.lisp',
+  './docs/examples/cli-arguments.lisp',
+  './docs/examples/cli-stdin.lisp',
   './src/fs/providers/console.js',
   './src/fs/providers/db.js',
   './src/fs/providers/host.js',
@@ -143,12 +157,14 @@ const PRECACHE = [
   './src/fs/seed.js',
   './src/fs/status.js',
   './src/fs/vfs.js',
+  './src/fs/extraction.js',
   './src/os/abi.js',
   './src/os/console.js',
   './src/os/disk.js',
   './src/os/image-files.js',
   './src/os/home.js',
   './src/os/host-key.js',
+  './src/os/prompt-command.js',
   './src/os/host.js',
   './src/os/index.js',
   './src/os/kernel.js',

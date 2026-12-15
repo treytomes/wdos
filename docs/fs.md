@@ -116,6 +116,33 @@ interrupts cancel an active terminal-handle read and discard its orphaned
 pending reply so the debugger can take input; continue starts a fresh read.
 Ordinary pending network/file reads retain their existing join behavior.
 
+## Fresh extraction-tree attestation
+
+`(filesystem-safe-extraction? path)` is a **read-only host capability query** for
+tools that reserve a new output directory. It does not inspect ZIP data, create
+paths or grant permission. It returns true only when the selected provider
+attests confined ordinary fresh-tree operations, the VFS namespace permits
+writes, and no other mount exists at/below the proposed tree. Unknown providers
+and unmarked host bridges return false.
+
+Memory and OPFS/File System Access providers attest their plain entry model.
+The Tauri bridge attests scoped canonical paths, including rejection of dangling
+symlink escapes; the Node disk bridge rejects symlink traversal. Host output
+create/truncate commits on close even when no bytes are written, so empty binary
+files are not silently omitted.
+
+The query uses existing syscall 27 with VFS-owned request `0x7a10`, not a new ABI
+number or terminal operation. Its read-authorized handle selects the provider;
+the input buffer is four zero bytes followed by the canonical absolute UTF-8
+target, with no NUL. A successful query returns one byte (`0`/`1`) at buffer zero.
+Noncanonical inputs, wrong/missing handles and device controls are refused.
+Other ordinary-file controls remain unavailable to the restricted VM.
+
+Attestation is not a promise of OS write permission, an atomic snapshot or safety
+against concurrent external tree changes. Callers must reserve a **fresh** root,
+reject archive links/special files, validate all relative names, and refuse
+unexpected existing descendants. No hostile-host/provider sandbox is claimed.
+
 ## The mount table
 
 The VFS is a table of mounts, each a normalized absolute path and a provider:

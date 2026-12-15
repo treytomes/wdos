@@ -1417,6 +1417,24 @@ export class TextDisplay extends Display {
     state.resolve?.(result);
   }
 
+  /** Private host submission after a semantic top-level lifecycle gate.
+   * No synthetic key reaches the owner and no partial line is replaced.
+   * @param {string} line complete command */
+  submitHostLine(line) {
+    const state = this._input;
+    const chars = Array.from(line);
+    if (state === null || this.consoleInput.selection !== 0 || state.text.length !== 0)
+      throw new Error('busy: return to an empty top-level prompt');
+    if (chars.length > state.limit || !chars.every(char => char === TAB || isInputChar(char)) ||
+        this._fitInput(state, chars).length !== chars.length)
+      throw new Error('the command does not fit the prompt');
+    state.text = chars;
+    state.cursor = chars.length;
+    this._drawInput(state);
+    this._remember(line);
+    this._finishInput(state, line);
+  }
+
   /**
    * Detaching cancels an open line editor, so its promise never hangs.
    *

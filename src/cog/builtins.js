@@ -1410,22 +1410,24 @@ function installControl(interp, def, call) {
   def('load', 1, 1, ([path]) => {
     const name = str('load', path).text;
     const full = interp.resolvePath(name);
-    interp.loadFile(name);
+    interp.loadFile(name, true, false, 'load');
     return new MString(full);
   });
   def('run-file', 1, 1, ([path]) => {
     const name = str('run-file', path).text;
     const full = interp.resolvePath(name);
-    interp.loadFile(name, true, true);
+    interp.loadFile(name, true, true, 'run-file');
     return new MString(full);
   });
   def('main-module?', 0, 0, () => interp.loadMain[interp.loadMain.length - 1] ?? false);
+  def('%resolve-load-path', 2, 2, ([path, who]) =>
+    new MString(interp.resolveLoadPath(str('load', path).text, str('load', who).text)));
   def('require', 1, Infinity, ([name]) => {
     // A symbol names a library in lib/; a string names a file beside this one.
     const path = name instanceof Sym ? `${interp.libRoot}/${name.name}.lisp` : interp.resolvePath(str('require', name).text);
     if (!interp.required.has(path)) {
       interp.required.add(path);
-      interp.loadFile(path, false);
+      interp.loadFile(path, false, false, null);
     }
     return UNSPECIFIED;
   });

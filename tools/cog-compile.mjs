@@ -36,6 +36,7 @@ export function compiler() {
   const interp = createCog({
     readFile: (path) => readFileSync(join(ROOT, path), 'utf8'),
     fileExists: (path) => existsSync(join(ROOT, path)),
+    isDirectory: (path) => existsSync(join(ROOT, path)) && statSync(join(ROOT, path)).isDirectory(),
     write: () => {},
     libRoot: 'lib',
   });
@@ -116,6 +117,16 @@ function diskFiles(memory) {
       new Uint8Array(memory().buffer, b, chunk.length).set(chunk);
       file.at += chunk.length;
       return chunk.length;
+    }
+    if (number === 13) {
+      // The compiler's private directory-kind probe asks only for ".".
+      // Use the same already-opened source mapping, never a new host root.
+      const file = open.get(a);
+      if (file === undefined) return -6;
+      if (file.bytes !== null || file.written !== null) return -3;
+      if (b !== 0) return -7;
+      new Uint8Array(memory().buffer, c, 1)[0] = 46;
+      return 1;
     }
     if (number === 11) {
       const file = open.get(a);

@@ -4,8 +4,10 @@
   "description": "A browser-hosted DOS environment compiled to WebAssembly.",
   "type": "module",
   "main": "src/index.js",
+  "bin": { "wdos": "bin/wdos.mjs" },
   "scripts": {
     "start": "node src/index.js",
+    "cli": "node bin/wdos.mjs",
     "atlas": "node tools/make-font-atlas.mjs",
     "icons": "node tools/make-icons.mjs",
     "shell": "node tools/shell-version.mjs",

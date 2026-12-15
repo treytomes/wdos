@@ -72,7 +72,7 @@ async function loop(/** @type {number} */ token) {
         const next=Math.max(0,Math.min(Array.from(buffer).length,start+(key.key===256?-1:1)));
         start=end=next;refresh();
       }
-      if(key.action===1 && key.key===115 && key.modifiers===2)say('Ctrl+S shortcut (no file save in this fixture).');
+      if(key.action===1 && key.key===13 && key.modifiers===2)say('Ctrl+Enter application command (no file save in this fixture).');
       continue;
     }
     if(event.kind==='composition') {

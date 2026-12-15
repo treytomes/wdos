@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>G5 native mixed-input acceptance fixture</title>
+<style>
+  body { margin:0; background:#182438; color:white; font:14px monospace }
+  canvas { position:absolute; left:10.25px; top:20.5px; width:647px; height:247px; max-width:calc(100vw - 21px); max-height:calc(100vh - 200px); background:#123 }
+  #toolbar { position:absolute; top:290px }
+  pre { position:absolute; top:350px; max-width:95vw; max-height:45vh; overflow:auto; white-space:pre-wrap }
+</style>
+<canvas width="1294" height="494" aria-label="Native input surface"></canvas>
+<div id="toolbar">
+  <button id="all">All devices, no context</button>
+  <button id="keys">Keys only</button>
+  <button id="context">Install hello[1,4), revision++</button>
+  <button id="zero">Zero / restore page</button>
+  <button id="stop">Stop</button>
+  <input placeholder="Excluded editable">
+</div>
+<pre id="log">Serve the repository root. Native gestures only: click a scope, return to
+the canvas, type, Ctrl+Enter, secondary-click, drag outside/release, wheel; install context then Shift+X.
+The fixture logs events, NOT a document editor or Lisp VM. Escape, 120 events or
+30 seconds stops. See README.md for IME/clipboard/zoom/engine acceptance gates.</pre>
+<script type="module" src="g5-native-mixed.js"></script>

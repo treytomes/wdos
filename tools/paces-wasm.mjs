@@ -905,6 +905,7 @@ group('compiler / documentation');
     ...defined('lib/json.lisp'),
     ...defined('lib/color.lisp'),
     ...defined('lib/binary.lisp'),
+    ...defined('lib/audio.lisp'),
     ...defined('lib/console-event.lisp'),
     ...defined('lib/input-event.lisp'),
     ...defined('lib/prompt.lisp'),

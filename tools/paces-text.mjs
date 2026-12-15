@@ -53,6 +53,62 @@ function drain(owner) {
 }
 group('G4 text');
 
+await check('G5 native paste keys retain proxy defaults and key data, only supplied paste inserts',()=>{
+  for(const fields of [{key:'v',code:'KeyV',ctrlKey:true},
+    {key:'v',code:'KeyV',metaKey:true},{key:'Insert',code:'Insert',shiftKey:true}]) {
+    const {owner,fire,proxy}=native();
+    const event=Object.assign({target:proxy,prevented:false,
+      preventDefault(){this.prevented=true;}},fields);
+    owner.key(/** @type {KeyboardEvent} */ (/** @type {unknown} */ (event)),false);
+    assert.equal(event.prevented,false);
+    const keys=drain(owner);
+    assert.equal(keys.length,1);assert.equal(keys[0]?.kind,'key');assert.equal(keys[0]?.console?.char,null);
+    const text='A😀e\u0301\r\nB';
+    fire('paste',{clipboardData:{getData:()=>text}});
+    fire('beforeinput',{inputType:'insertFromPaste',data:text});
+    fire('input',{inputType:'insertFromPaste',data:text});
+    const commits=drain(owner);
+    assert.equal(commits.length,1);assert.equal(commits[0]?.text,text);assert.equal(commits[0]?.source,3);
+    owner.dispose();
+  }
+  const {owner,proxy}=native();
+  for(const fields of [{key:'v',ctrlKey:true,shiftKey:true},{key:'v',ctrlKey:true,altKey:true},
+    {key:'s',ctrlKey:true},{key:'Enter',ctrlKey:true}]) {
+    const event=Object.assign({target:proxy,prevented:false,preventDefault(){this.prevented=true;}},fields);
+    owner.key(/** @type {KeyboardEvent} */ (/** @type {unknown} */ (event)),false);
+    // AltGr printable native text is an existing, distinct policy.
+    assert.equal(event.prevented,!('altKey' in fields));
+  }
+  owner.dispose();
+});
+await check('G5 paste default is TEXT-proxy-owned; text-only and context replacement insert once, external/raw remain unchanged',()=>{
+  const {owner,proxy,fire,doc}=native();
+  owner.setSubscription(2,48);drain(owner);
+  let current=owner.text.proxy;assert.ok(current);
+  const event={key:'v',ctrlKey:true,target:current,prevented:false,preventDefault(){this.prevented=true;}};
+  owner.key(/** @type {KeyboardEvent} */ (/** @type {unknown} */ (event)),false);
+  assert.equal(event.prevented,false);assert.deepEqual(drain(owner),[]);
+  fire('paste',{clipboardData:{getData:()=>'😀\r\n'}});
+  assert.equal(drain(owner)[0]?.text,'😀\r\n');
+  owner.setSubscription(2,305);drain(owner);
+  owner.text.setContext(7n,'a😀bc',1,3);current=owner.text.proxy;assert.ok(current);
+  fire('paste',{clipboardData:{getData:()=>'X😀\r\n'}});
+  const replacements=drain(owner);
+  assert.equal(replacements.length,1);
+  assert.deepEqual([replacements[0]?.kind,replacements[0]?.revision,replacements[0]?.start,
+    replacements[0]?.end,replacements[0]?.text],['replacement',7n,1,3,'X😀\r\n']);
+  const external=Object.assign(new EventTarget(),{closest(){return this;}});
+  doc.activeElement=external;
+  const other={key:'v',ctrlKey:true,target:external,prevented:false,preventDefault(){this.prevented=true;}};
+  owner.key(/** @type {KeyboardEvent} */ (/** @type {unknown} */ (other)),false);
+  assert.equal(other.prevented,false);assert.equal(drain(owner)[0]?.kind,'recovery');
+  owner.dispose();
+  const keyboard=makeKeyboard(),legacy=new ConsoleInput(keyboard.window);
+  legacy.setMode('raw');
+  assert.equal(keyboard.key('v',{ctrlKey:true}).defaultPrevented,true);
+  legacy.dispose();
+});
+
 await check('capability and opt-in preserve legacy and default key characters; richer kinds require text', () => {
   const keyboard=makeKeyboard(), owner=new ConsoleInput(keyboard.window);
   owner.setSubscription(2,19); keyboard.key('A',{code:'KeyA',shiftKey:true});

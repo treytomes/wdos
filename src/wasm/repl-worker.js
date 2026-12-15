@@ -55,6 +55,7 @@ import { createIdentity } from './identity.js';
 import { mathCall } from './math.js';
 import { READ_LINE, SYSCALL } from '../os/abi.js';
 import { CONSOLE_CONTROL } from '../fs/control.js';
+import { AUDIO_CONTROL, audioPacket } from '../fs/audio-protocol.js';
 import { CONSOLE_BATCH_BYTES, decodeConsoleDeferred, encodeConsoleBatch } from '../fs/console-batch.js';
 import { consoleKeyName } from '../input/console.js';
 
@@ -76,7 +77,7 @@ const INVALID = -7;
  * @property {Uint8Array<ArrayBuffer>} compiler lib/compiler/, as a line of the runtime's own code
  * @property {string | null} init the file to load at boot, or null
  * @property {string} [homeSource] cached mounted source (UTF-8, not a typed line)
- * @property {Int32Array<SharedArrayBuffer>} control 0: set when an answer is ready; 1: the answer;
+ * @property {Int32Array<SharedArrayBuffer>} control 0: answer ready; 1: answer; 3: page-attested open identity (1 terminal, 2 sound, 0 other);
  *   2: set by the page when Ctrl+C is pressed
  * @property {Uint8Array<SharedArrayBuffer>} data bytes the page delivers with an answer
  * @property {number} room the most file bytes one call carries either way
@@ -84,6 +85,7 @@ const INVALID = -7;
  * @property {BigInt64Array<SharedArrayBuffer>} [clock] monotonic elapsed milliseconds sampled by the page
  * @property {boolean} [interactive] whether a person types the lines, so an
  *   error opens the break loop; true unless said
+ * @property {Uint8Array} [script] bounded batch-entry data for a fresh VM
  */
 
 /**
@@ -98,6 +100,10 @@ function run(start) {
   const { room } = start;
   const clockStartedAt = performance.now();
   const terminalFds = new Set();
+  /** @type {Set<number>} page-attested sound descriptors, never path guesses */
+  const audioFds = new Set();
+  /** @type {Set<number>} unfinished uploads in the current compiled datum */
+  const audioUploads = new Set();
   // Whether the compiler has joined the session, so an interrupt has a top
   // level to enter.
   let booted = false;
@@ -114,6 +120,17 @@ function run(start) {
   let presentationCapture = [];
   let presentationBytes = 0;
   let capturingPresentation = false;
+  /** @type {string[] | null} bounded private debugger capture */
+  let debugCapture = null;
+  let debugBytes = 0;
+  const debuggerSnapshot = () => {
+    const getter = exports?.debugger_snapshot;
+    if (typeof getter !== 'function') return undefined;
+    debugCapture = []; debugBytes = 0;
+    try { getter(0, 0); return JSON.parse(debugCapture.join('')); }
+    catch { return undefined; }
+    finally { debugCapture = null; debugBytes = 0; }
+  };
   const promptPresentation = () => {
     const getter = exports?.prompt_presentation;
     if (typeof getter !== 'function') return undefined;
@@ -192,7 +209,7 @@ function run(start) {
     Atomics.store(control, 0, 0);
     globalThis.postMessage({ type: 'call', number, args, payload });
     Atomics.wait(control, 0, 0);
-    if (number === SYSCALL.control && args[1] === CONSOLE_CONTROL.flush) consoleDirty = false;
+    if (number === SYSCALL.control && terminalFds.has(args[0] ?? -1) && args[1] === CONSOLE_CONTROL.flush) consoleDirty = false;
     return Atomics.load(control, 1);
   };
   /** Gather a private metadata packet across the existing staging room. */
@@ -313,7 +330,13 @@ function run(start) {
           receiveHomeSource();
         }
         const fd = call(number, [b], staged);
-        if (fd >= 0 && (name === '/dev/console' || name === '/dev/tty')) terminalFds.add(fd);
+        // The page attests actual provider/handle identity in the shared reply.
+        // A path spelling (including a forged provider at /dev/console) is not authority.
+        if (fd >= 0 && control.length > 3) {
+          const device = Atomics.load(control,3);
+          if (device === 1) terminalFds.add(fd);
+          if (device === 2) audioFds.add(fd);
+        }
         return fd;
       }
       case SYSCALL.unlink:
@@ -332,7 +355,8 @@ function run(start) {
         // staging room at a time; it answers the count, or the first failure.
         for (let done = 0; done < c; ) {
           const wrote = call(number, [a], bytes(b + done, Math.min(c - done, room)).slice());
-          if (wrote < 0) return wrote;
+           if (wrote <= 0 || wrote > Math.min(c - done,room)) return wrote < 0 ? wrote : INVALID;
+           if (audioFds.has(a)) audioUploads.add(a);
           done += wrote;
         }
         return c;
@@ -350,7 +374,7 @@ function run(start) {
           new DataView(/** @type {WebAssembly.Memory} */ (memory).buffer).setUint32(c, down ? 1 : 0, true);
           return 4;
         }
-        if (b === CONSOLE_CONTROL.defer) {
+        if (b === CONSOLE_CONTROL.defer && terminalFds.has(a)) {
           submitGraphics();
           const command = decodeConsoleDeferred(packet);
           if (command === null) return INVALID;
@@ -367,6 +391,11 @@ function run(start) {
           return 0;
         }
         const count = call(number, [a, b, d], packet);
+        if (audioFds.has(a)) {
+          if (b === AUDIO_CONTROL.begin && count === 0) audioUploads.add(a);
+          if ((b === AUDIO_CONTROL.commit && count === 16) || (b === AUDIO_CONTROL.abort && count === 0))
+            audioUploads.delete(a);
+        }
         if (count > d) return INVALID;
         if (count > 0) bytes(c, count).set(data.subarray(0, count));
         return count;
@@ -379,6 +408,7 @@ function run(start) {
       }
       case SYSCALL.close:
         terminalFds.delete(a);
+        audioFds.delete(a); audioUploads.delete(a);
         return call(number, [a]);
       case SYSCALL.image_files: {
         // image_files(stage, capacity, path): the files the session wrote, as
@@ -415,6 +445,12 @@ function run(start) {
       case SYSCALL.math:
         return mathCall(/** @type {WebAssembly.Memory} */ (memory), a, b);
       case SYSCALL.read_line: {
+        if (c === -7 && debugCapture !== null) {
+          if (b < 0 || b > 1024 || debugBytes + b > 65536) throw new Error('invalid debugger snapshot');
+          debugCapture.push(new TextDecoder('utf-8', { fatal: true }).decode(bytes(a, b)));
+          debugBytes += b;
+          return 0;
+        }
         if (c === -6 && capturingPresentation) {
           if (b <= 0 || b > 1024 || presentationCapture.length >= 256 || presentationBytes + b > 60000)
             throw new Error('invalid presentation snapshot');
@@ -438,6 +474,7 @@ function run(start) {
         if (start.interactive === false) return READ_LINE.unavailable;
         if (b === 0) return 0;
         const symbols = c === 0 ? promptSymbols() : null;
+        if (c === 0) globalThis.postMessage({ type: 'debugger-snapshot', snapshot: debuggerSnapshot() });
         globalThis.postMessage({ type: 'repl-state', state: c === 0 ? 'debugger-input' : 'application-input' });
         if (symbols !== null) globalThis.postMessage({ type: 'prompt-symbols', symbols });
         if (c === 0) globalThis.postMessage({ type: 'prompt-presentation', presentation: promptPresentation() });
@@ -450,7 +487,7 @@ function run(start) {
       case SYSCALL.interrupted:
         // Snapshot work is bounded and cannot enter a debugger or consume an
         // interrupt intended for the suspended computation.
-        return symbolCapture === null && !capturingPresentation && booted && Atomics.exchange(control, 2, 0) !== 0 ? 1 : 0;
+        return symbolCapture === null && !capturingPresentation && debugCapture === null && booted && Atomics.exchange(control, 2, 0) !== 0 ? 1 : 0;
       case SYSCALL.reboot:
         // The page halts this machine and boots another; this worker goes with
         // the one it was running.
@@ -486,6 +523,7 @@ function run(start) {
    * @returns {boolean} false once the line called `exit`
    */
   const repl = (length) => {
+    if (!open) audioUploads.clear();
     const entries = /** @type {{ repl: (a: number, n: number) => number, reset: (a: number, n: number) => number }} */ (
       /** @type {unknown} */ (exports)
     );
@@ -493,7 +531,13 @@ function run(start) {
     try {
       answer = entries.repl(RUNTIME_LINE_AT, length);
     } catch (error) {
+      // Private lifecycle: a recovered native trap is not successful completion
+      // of a page-owned image command, even when reset returns a fresh prompt.
+      globalThis.postMessage({ type: 'repl-state', state: 'failed' });
       submitConsole();
+      for (const fd of audioUploads) if (audioFds.has(fd))
+        call(SYSCALL.control,[fd,AUDIO_CONTROL.abort,8],audioPacket(8));
+      audioUploads.clear();
       const words = new TextEncoder().encode(trapWords(error));
       bytes(RUNTIME_LINE_AT, words.length).set(words);
       answer = entries.reset(RUNTIME_LINE_AT, words.length);
@@ -502,6 +546,7 @@ function run(start) {
     if (consoleDirty && consoleFd >= 0) {
       const status = call(SYSCALL.control, [consoleFd, CONSOLE_CONTROL.flush, 0], new Uint8Array(0));
       if (status < 0) {
+        globalThis.postMessage({ type: 'repl-state', state: 'failed' });
         const words = new TextEncoder().encode(`console-flush: terminal batch refused (${status})`);
         bytes(RUNTIME_LINE_AT, words.length).set(words);
         answer = entries.reset(RUNTIME_LINE_AT, words.length);
@@ -524,6 +569,17 @@ function run(start) {
     return;
   }
   booted = true;
+  if (start.script !== undefined) {
+    if (start.script.length > 65536) throw new Error('script arguments exceed 64 KiB');
+    bytes(RUNTIME_LINE_AT, start.script.length).set(start.script);
+    const entry = exports.run_script;
+    if (typeof entry !== 'function') throw new Error('rebuild compiler: missing run_script entry');
+    const answer = entry(RUNTIME_LINE_AT, start.script.length);
+    submitConsole();
+    submitGraphics();
+    globalThis.postMessage({ type: 'exit', status: answer >= 256 ? answer - 256 : answer });
+    return;
+  }
   deliverHomeSource(new TextEncoder().encode(start.homeSource ?? 'home'));
   let open = false;
   let going;

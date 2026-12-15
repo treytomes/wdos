@@ -1,10 +1,97 @@
-# Sound — Track H1 design contract
+# Sound — finite playback and tracked voices
 
-**H1 design choices accepted, 2026-12-14; H2–H6 are not implemented.**
-Every audio procedure and protocol operation in this document is **PROPOSED
-and unavailable**. This is an implementation contract, not evidence that wdos
-can already play sound. Design acceptance does not mark implementation tasks
-complete. The parent owns the TODO checkboxes and integration decision.
+**H1 design choices accepted, 2026-12-14. H2/H3 implemented, 2026-12-15.**
+`src/fs/providers/audio.js`, `src/fs/audio-protocol.js` and
+`src/os/audio-backend.js` implement the finite device/recording/native backend.
+`lib/audio.lisp` provides immutable clips/getters, state/capabilities/readiness,
+unspecified play/stop-all and tracked finite voice play/predicate/state/stop/gain.
+H4 synthesis remains unimplemented. See
+[manual chapter 14](manual/14-finite-audio.md) and the new
+[finite tone](examples/audio-tone.lisp), [overlap](examples/audio-overlap.lisp)
+and [status](examples/audio-status.lisp) examples, plus
+[tracked control](examples/audio-voice-control.lisp) and
+[bounded completion polling](examples/audio-voice-completion.lisp).
+
+The remainder retains the accepted design contract; H2/H3 device and token
+policies below are implemented. PROPOSED/UNIMPLEMENTED labels apply only to
+future H4 synthesis. The remaining implementation milestones are in
+[Track H](../TODO.md#track-h--sound-device-and-lisp-audio-api).
+Headless recording checks prove acceptance, not autoplay permission or speakers.
+Native Chromium now verifies genuine activation with no autoplay, one finite
+clip's completion, eight overlapping voices, owner stop and bounded accounting.
+Physical listening, background/native interruptions and WebKit/Tauri validation
+remain incomplete.
+
+### Frozen H2 local encoding
+
+Sound controls are CAPABILITIES20, STATE21, LAST-RESULT22, BEGIN23,
+ABORT-UPLOAD24, COMMIT25, START26, VOICE-STATE27, STOP28, SET-GAIN29 and
+STOP-ALL30, under existing CONTROL syscall27. They deliberately collide with
+terminal request numbers; trusted bound provider/handle identity selects
+dispatch. State tags are unavailable0/blocked1/suspended2/ready3. Reasons are
+ok0/unavailable1/blocked2/suspended3/full4/media-limit5/handle-limit6/
+malformed7/unsupported8/stale9/transport-busy10. Operation tags are the local
+control number (PCM write uses existing write_file11). Voice states are
+playing1/completed2/stopped3/cancelled4; completion reasons natural-or-stop0
+and cancellation1. Numeric voice controls remain low-level, not public tokens.
+
+This adapter conservatively reserves eight bytes/sample for decoded plus
+possible native planes, four/sample commit scratch, and 262148 bytes for the
+65537-point fixed clamp curve. It may refuse replacement earlier than a
+sharing backend, never exceed the media ledger. Its clamp pre-scales the
+eight-voice sum by 1/8 and restores/clamps through the curve, with knee
+interpolation tolerance below 1/4096. No browser RSS measurement is claimed.
+
+The convenience API uses one transient immutable-clip/generation cache.
+Reference ordinals freeze cold/cached choice plus complete clip/gain value;
+byte-owned receipts live until datum completion/actual abort. Replay never
+rewinds a cache changed by later effects. Cold plans conservatively reserve
+`writes + 20` (145 at maximum), including private acquisitions, real drawing
+barriers, LAST-RESULT and scoped ABORT cleanup; cached starts reserve 20.
+A stable read-only query handle avoids conflating writable quota with readiness.
+Both private handles/cache are excluded from images. Successful restore carries
+counters forward so owner/clip/voice IDs are not reused.
+
+Tracked and untracked play share one START path. The returned voice ID is read
+directly from that exact START reply. A private writer-bound CAPABILITIES query
+captures its owner at existing offset 72, never from the independent readiness
+reader; this adds one call within the unchanged `writes + 20` reserve.
+There is no global last-voice lookup, additional START, new request or ABI bump.
+Reference plans retain the original canonical returned wrapper until datum
+completion/actual abort, validating its session/owner/voice fields on replay.
+Queries/mutations retain their original request and reply snapshots even after
+audio progress, cancellation or cache replacement.
+
+Canonical tokens contain only a private VM-session marker and exact nonzero
+u32 owner/voice IDs. The marker changes only on accepted restore or fresh boot,
+not refused parsing/application. Voice queries/stop/gain never acquire a missing
+writer; provider owner validation prevents numeric fd reuse from redirecting
+old tokens. Terminal descriptors retain completed/stopped/cancelled state until
+the 64-entry history evicts them or their owner closes. A token holds no native
+resources or clip, and dropping it does not stop a source.
+
+The compiled image writer rejects canonical tokens in the actual saved user
+graph (including `_`, containers and closures), not unrelated temporary stack
+locals or records merely named audio-voice. Its reader independently rejects
+incoming canonical-token records, even malformed ones, immediately after
+reading their fields and before file application/resource reset/public roots.
+Private canonical type, transport/cache and receipt roots are not saved user
+cells. Pure clips and untracked sound remain image-compatible; accepted restore
+resets resources/session identity and never restarts audio.
+
+Private acquisitions count against the same 256-call datum budget, without
+inserting different fd-open log entries on retry. Failed acquisition/capacity
+queries retain immutable ordinal snapshots too. Generic reference BEGIN
+reserves worst-case one-sample writes; a maximum raw upload without a proved
+encoder plan refuses before BEGIN. The public encoder pins its first immutable
+VM clip and validates complete value/gain plus every exact chunk on replay;
+it does not retain a second native PCM copy in the journal. Raw tiny uploads
+use frozen ordinary VM-octet roots (bounded by 256 calls × 3840 octets), separate
+from the unchanged 1-MiB reply journal and native media planes. Caught divergence
+poisons that datum's sound operations; safe unfinished-upload abort remains
+available and never stops unrelated accepted voices.
+An original no-owner STOP-ALL barrier remains its recorded no-op on replay,
+even if a later operation has since acquired the private owner and played.
 
 ## 1. Boundary and current-source anchors
 
@@ -51,10 +138,9 @@ Related contracts: [filesystem](fs.md), [Host/ABI](os.md),
 Older version labels in those documents do not allocate sound ABI space.
 The current calls are CONTROL syscall 27, frame 28, time 29, page size 30,
 graphics 31. G2's terminal requests 27–30 are **within CONTROL**, not new
-syscalls. Audio uses existing file calls and CONTROL 27. This document assigns
-**no new syscall numbers and no numerical audio CONTROL request IDs**.
-The symbolic sound requests below have a separate per-provider namespace;
-their local numeric encoding must be frozen and tested in H2.
+syscalls. Audio uses existing file calls and CONTROL 27. No new syscall numbers
+are assigned. H2's numerical audio CONTROL request IDs are frozen above and
+use a separate per-provider namespace.
 
 Sound bytes never become console commands, display layers or input events.
 No audio operation acquires a terminal input owner or installs Lisp callbacks
@@ -70,7 +156,7 @@ provider exists even with an unavailable backend, allowing honest capability
 queries. An older/unwired host may return not-found; the Lisp query layer maps
 that to unavailable, not to a fake ready backend.
 
-| Operation | PROPOSED contract |
+| Operation | Implemented contract |
 | --- | --- |
 | Open `/dev/snd` | Read-only directory, normal scan; write open refuses. Directory byte read/write and controls other than CAPABILITIES return is-directory. |
 | Open `default` | `read`, `write`, or `read|write`, including existing flags 0 meaning read. No create/truncate. Open does not create/resume an AudioContext, start sound or wait for activation. |
@@ -264,7 +350,7 @@ with a reply returns its **whole exact packet length**; mutators without reply
 return 0. Replies keep the prefix. Input/output aliases use Host-owned copies
 and `_join` delivery, never borrowed caller memory after acceptance.
 
-| Symbolic request (PROPOSED) | Exact bytes and fields after prefix | Result/effect |
+| Symbolic request | Exact bytes and fields after prefix | Result/effect |
 | --- | --- | --- |
 | CAPABILITIES | 128; fixed u32 fields described below, remaining bytes zero | 128-byte snapshot; no activation. |
 | STATE | 16; state code, active voice count (u32 each) | 16; state independent of capacity. |
@@ -307,14 +393,16 @@ completion wait. Pending retries join the same request and retain the same
 owned input/reply; a late completion after cancellation cannot publish a voice.
 This deadline is an engineering fail-safe, not a browser latency promise.
 
-## 5. PROPOSED Lisp interface and value/image boundary
+## 5. Lisp interface and value/image boundary
 
-**Every procedure in this section is unavailable until H3 implements it in both
-evaluators.** Built-in core names, no `require` needed; future pure synthesis
-is a separate library. All sample getters validate canonical clip arguments.
+The clip constructor/getters, capabilities/state/readiness, untracked and
+tracked play, voice predicate/state/stop/gain and stop-all are implemented in both
+evaluators. These are built-in core names, no
+`require` needed; future pure synthesis is a separate library.
+All sample getters validate canonical clip arguments.
 Predicates accept any value and return booleans.
 
-| PROPOSED procedure | Exact contract |
+| Procedure | Exact contract |
 | --- | --- |
 | `(audio-clip samples rate [channels])` | Return canonical immutable clip; vector of signed16 exact integers, explicit rate, channels default 1. Complete validation/copy; no device access. |
 | `(audio-clip? value)` | Whether canonical clip. |
@@ -362,8 +450,7 @@ authorize a different owner/session after numeric fd reuse. **All reachable
 tracked tokens refuse image serialization, even completed/stopped/stale
 tokens.** Add explicit canonical-type checks in the image graph writer and
 reader; reject forged incoming voice records before image application. This
-is a required H3 implementation change, not something generic record support
-already guarantees.
+is explicitly enforced by H3, not something generic record support guarantees.
 
 Consequently `(audio-play-voice! clip)` at a prompt may leave a token in `_`
 and make `save` refuse until it is replaced and every other token reference
@@ -576,15 +663,15 @@ chunks require `W = ceil((2*N)/3840)` writes: **125** at the maximum; 3,840 is
 even, so no sample straddles requests. BEGIN header is a separate 32-byte
 CONTROL; no per-chunk header reduces this capacity.
 
-For an uncached convenience playback, reserve **W + 8 call slots**:
-one possible open, one readiness/capability preflight, BEGIN, W writes, COMMIT,
-START, two potential diagnostic/abort calls and one cleanup/extra barrier slot.
-At maximum this is **133 slots**, not a promise that every datum has them.
-The reservation must include actual console-flush/private-fd acquisition calls
-in its measured plan if they exceed the one extra slot; calculate before I/O
-and refuse rather than silently exceed it. Cached starts reserve their actual
-smaller plan with the same failure/cleanup discipline. Unused reservations
-return capacity; consumed receipts remain journaled.
+For an uncached convenience playback, reserve **W + 20 call slots**:
+possible reader/writer acquisitions, readiness and writer-owner capability
+snapshots, BEGIN, W writes, COMMIT, START, diagnostic/abort calls and real
+console delivery barriers. At maximum this is **145 slots**, not a promise
+that every datum has them. Cached starts reserve **20** with the same
+failure/cleanup discipline. The measured headroom covers H3's writer capability
+snapshot; no budget expansion is required. Calculate before I/O and refuse
+rather than silently exceed it. Unused reservations return capacity; consumed
+receipts remain journaled.
 
 Two maximum uncached plays in one reference datum can exceed 256 and must
 refuse the second before upload/effects; place them in separate datums or
@@ -644,9 +731,9 @@ H4 fixes helper names and error/tolerance details, not format-compatibility
 claims. Test equivalent finite samples/converted integers separately from
 backend interpolation and listening.
 
-**PROPOSED / UNIMPLEMENTED examples below are design skeletons, not commands
-that work today.** They use only proposed clip/playback names, not an invented
-available preset procedure.
+The following playback sketches use implemented names but require previously
+generated signed16 vectors. H4 generators/presets remain **UNIMPLEMENTED**.
+For complete runnable finite programs, use the linked examples above.
 
 ```lisp
 ;; Finite tone skeleton: already-generated signed16 data, explicit rate.
@@ -666,14 +753,16 @@ available preset procedure.
 ```
 
 A seeded preset example belongs to H4 only after its pure procedure and
-parameter contract exist. User manual/authority/glossary/offline changes are
-owned by the separate documentation track; no packet dumps belong in the
-user manual. This H1 delivery changes none of those files.
+parameter contract exist. The user manual, authority/glossary, extension metadata
+and offline inventory cover H3's APIs and finite examples; no packet dumps
+belong in the user manual.
 
 ## 10. Acceptance matrix and implementation order
 
-The following are **required future acceptance checks**, not tests claimed
-to have run or passed by this design delivery.
+The following is the accepted validation matrix. H2/H3 focused pacing checks
+exercise both actual VMs with a recording backend, including public tracked
+APIs, pending receipts, canonical image graph refusal and silent restore.
+H4 synthesis and the physical/native gates remain future validation.
 
 | Area | Both evaluators / headless recording | Real browser / Tauri WebView |
 | --- | --- | --- |
@@ -708,14 +797,15 @@ No native audible testing was performed for H1.
    syscall numbers stay fixed; TODO H2's “unused ABI allocations” does not
    authorize a new audio syscall under this contract.
 
-### H3 priorities
+### H3 completion
 
-Implement canonical immutable clip library and explicit pure getters first;
-then default unspecified play, optional tracked tokens, state/capabilities,
-stop/gain in both evaluators. Add image graph voice refusal and clip canonical
-identity tests before exposing tracked play. Keep private fds/cache out of
-images and output/console/input/frame semantics unchanged. Compiler/runtime
-changes later require the repository's compiler rebuild, not in H1.
+Canonical immutable clips, pure getters, unspecified play, tracked tokens,
+state/capabilities and stop/gain now run in both evaluators. Compiled image
+writer/reader voice refusal and canonical clip identity have actual-VM checks.
+Private fds/cache/receipts remain outside images; output/console/input/frame
+semantics and ABI26 are unchanged. Completion is query-only, with no additional
+wait API. Two finite guarded examples, manual chapter14, authority/glossary,
+extension metadata and offline inventory document the delivered behavior.
 
 ### H4 priorities and risks
 
@@ -730,10 +820,10 @@ callbacks during teardown, restore success timing, and WebView activation/
 suspension differences. Latency/audibility tests must not be replaced by
 deterministic sample tests, or vice versa.
 
-### H1 checkbox mapping (parent-only proposed TODO update)
+### Historical H1 checkbox mapping
 
-After accepting this complete document, mark **only** the six H1 design
-checkboxes complete, each citing `docs/audio.md`:
+The original H1 design acceptance mapped its six design checkboxes to these
+sections of `docs/audio.md`:
 
 | H1 task in TODO | Settled sections |
 | --- | --- |
@@ -744,5 +834,6 @@ checkboxes complete, each citing `docs/audio.md`:
 | Readiness/missing/suspended/genuine activation/refusal | 2, 5, 7, 10 |
 | Audio clock/replay/halt/reboot/blur/background/restore | 6, 7, 8, 10 |
 
-Leave every H2–H6 implementation/validation checkbox unchecked. This contract
-does not edit TODO, AGENTS, production source, authority or user manual.
+This historical mapping does not describe current implementation status.
+H2/H3 are implemented; H4 synthesis and outstanding H5 physical/browser/Tauri
+certification remain open. TODO/AGENTS integration is parent-owned.

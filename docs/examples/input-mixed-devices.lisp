@@ -1,0 +1,85 @@
+;;; Browser/PWA or desktop console only; the CLI has no native input capability.
+;;; (run-file "/usr/examples/input-mixed-devices.lisp") starts this finite demo.
+;;; Escape, 24 events or 500ms inactivity stops. Ctrl+Enter reports a command.
+;;; Host+S is the page's session-image Save; this active loop is busy, not saved.
+;;; No document context is installed: TEXT is the sole insertion path.
+;;; For revision-tagged selected replacement use unicode-buffer.lisp instead.
+(define (demo-mixed-input budget timeout)
+  (with-input-events '(key pointer wheel text composition edit resize)
+    (lambda ()
+      (set-input-text-caret! 16 24 16)
+      (let ((buffer "") (partial #f) (draft "") (buttons '())
+            (shortcuts 0) (repeats 0))
+        (let loop ((left budget))
+          (when (> left 0)
+            (let ((event (input-read-event timeout)))
+              (when (and event
+                         (not (input-event-matches? event 'escape '() 'down)))
+                (case (input-event-kind event)
+                  ((recovery)
+                   ; Reset partial insertion and preview/gesture state at loss.
+                   (set! partial #f) (set! draft "")
+                   (set! buttons (input-event-recovery-buttons event))
+                   (write (list 'resync (input-event-recovery-reason event)
+                                (input-event-recovery-dropped event)
+                                (input-event-recovery-keys event) buttons))
+                   (newline))
+                  ((key)
+                    (when (input-event-matches? event 'enter '(ctrl) 'down)
+                     (set! shortcuts (+ shortcuts 1))
+                      (display "Ctrl+Enter command matched") (newline))
+                   (when (eq? (input-event-key-action event) 'repeat)
+                     (set! repeats (+ repeats 1))))
+                  ((pointer)
+                   (set! buttons (input-event-pointer-buttons event))
+                   (let* ((position (input-event-position event))
+                          (cell (input-position->console-cell
+                                  (car position) (cadr position))))
+                     (when (and cell (memq 'primary buttons))
+                       (console-write-at! (car cell) (cadr cell) "*"))
+                     (write (list 'mouse position cell buttons)) (newline)))
+                  ((wheel)
+                   (write (list 'wheel (input-event-wheel-delta event)
+                                (input-event-wheel-unit event))) (newline))
+                  ((resize)
+                   (write (list 'resize (input-event-page-size event)
+                                (input-event-console-size event))) (newline)
+                   (set-input-text-caret! 16 24 16))
+                  ((composition)
+                   ; Preedit is displayed separately, NEVER appended to buffer.
+                   (set! draft
+                     (if (memq (input-event-composition-action event) '(start update))
+                         (input-event-composition-text event) ""))
+                   (write (list 'preedit draft)) (newline))
+                  ((edit)
+                   ; Do not ALSO delete on Backspace/Delete key events.
+                   (write (list 'unimplemented-edit (input-event-edit-action event)))
+                   (newline))
+                  ((text)
+                   (let* ((part (input-event-text-part event))
+                          (stamp (list (input-event-text-commit event)
+                                       (input-event-epoch event)
+                                       (input-event-text-source event))))
+                     (when (= part 0) (set! partial (vector stamp 0 "")))
+                     (if (not (and partial
+                                   (equal? stamp (vector-ref partial 0))
+                                   (= part (vector-ref partial 1))))
+                         (set! partial #f)
+                         (let ((next (string-append (vector-ref partial 2)
+                                                   (input-event-text event))))
+                           ; Conservative scalar bound guarantees <=64KiB UTF8.
+                           (if (> (string-length next) 16384) (set! partial #f)
+                               (begin
+                                 (vector-set! partial 1 (+ part 1))
+                                 (vector-set! partial 2 next)
+                                 (when (input-event-text-final? event)
+                                   (when (<= (+ (string-length buffer)
+                                                (string-length next)) 6000)
+                                     (set! buffer (string-append buffer next)))
+                                   (set! partial #f)))))))))
+                (loop (- left 1))))))
+        ; Current held state is not dequeued key history. No per-key VM callback.
+        (list buffer shortcuts repeats buttons (input-key-down? 'left))))))
+(when (main-module?)
+  (write (demo-mixed-input 24 500))
+  (newline))

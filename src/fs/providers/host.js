@@ -43,6 +43,7 @@ import { OPEN, SEEK, STATUS } from '../status.js';
  * @property {(path: string, bytes: Uint8Array) => Promise<void>} write
  * @property {(path: string) => Promise<void>} mkdir
  * @property {(path: string) => Promise<void>} remove
+ * @property {boolean} [safeExtraction] trusted bridge confines existing and missing paths, including dangling links
  */
 
 /**
@@ -174,6 +175,8 @@ export class HostProvider {
   get openHandles() {
     return this.#handles.size;
   }
+  /** Unknown/custom bridges are not attested automatically. */
+  get safeExtraction() { return this.#bridge.safeExtraction === true; }
 
   /**
    * Remember one open handle.
@@ -210,7 +213,7 @@ export class HostProvider {
    * The whole file is read here, because the bridge has no offset to read from;
    * a write handle keeps the bytes and commits them on `close`, so a write that
    * is never closed never reaches the disk. `create` makes nothing yet: the entry
-   * appears when the handle closes with a write in it.
+   * appears on close, including an empty create/truncate with no writes.
    *
    * @param {string} path absolute path in the provider's namespace
    * @param {number} [flags=OPEN.read] bits from {@link OPEN}
@@ -254,7 +257,7 @@ export class HostProvider {
         flags,
         data: EMPTY,
         offset: 0,
-        dirty: false,
+        dirty: true,
         names: null,
       });
     }
@@ -294,7 +297,7 @@ export class HostProvider {
       flags,
       data,
       offset: 0,
-      dirty: false,
+      dirty: writing && (flags & OPEN.truncate) !== 0,
       names: null,
     });
   }
@@ -319,6 +322,16 @@ export class HostProvider {
       return hostStatus(error);
     }
     return STATUS.ok;
+  }
+
+  /**
+   * Internal host lifecycle: release one buffered handle without committing it.
+   * No filesystem operation, path-global flag, or VM/file syscall is involved.
+   * @param {number} handle the handle to discard
+   * @returns {number} {@link STATUS.ok} or {@link STATUS.badHandle}
+   */
+  discard(handle) {
+    return this.#handles.delete(handle) ? STATUS.ok : STATUS.badHandle;
   }
 
   /**

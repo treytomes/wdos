@@ -1918,6 +1918,148 @@ for (const compiled of [false, true]) {
     } finally { release(); if ('close' in p) p.close(); }
   });
 
+  await check(`${compiled ? 'compiled' : 'reference'}: G5 mixed transaction orders all devices through pending reads and context transition`, async () => {
+    const p = compiled ? workerPrompt() : prompt({init:null});
+    try {
+      if ('settle' in p) await p.settle();
+      const source = `(with-input-events '(key pointer wheel text composition edit replacement resize)
+        (lambda ()
+          (let ((events (let loop ((left 9) (out '()))
+                          (if (= left 0) (reverse out)
+                              (loop (- left 1) (cons (input-read-event) out))))))
+            (set-input-text-context! 0 "hello" 1 4)
+            (let* ((replacement (input-read-event)) (size (input-read-event))
+                   (loss (input-read-event)))
+              (list (map input-event-kind events)
+                    (apply < (map input-event-sequence events))
+                    (input-event-matches? (car events) 's '(ctrl) 'down)
+                    (input-event-matches? (cadr events) 's '(ctrl) 'down)
+                    (input-event-key-char (car events))
+                    (input-event-key-action (cadr events))
+                    (string-length (string-append (input-event-text (list-ref events 5))
+                                                  (input-event-text (list-ref events 6))))
+                    (input-event-composition-action (list-ref events 7))
+                    (input-event-edit-action (list-ref events 8))
+                    (input-event-replacement-revision replacement)
+                    (input-event-replacement-start replacement)
+                    (input-event-replacement-end replacement)
+                    (input-event-replacement-text replacement)
+                    (input-event-kind size) (input-event-page-size size)
+                    (input-event-recovery-reason loss)
+                    (input-event-recovery-keys loss)
+                    (input-event-recovery-buttons loss)
+                    (input-key-down? 's))))))`;
+      if ('press' in p) await p.type(source.replace(/\s+/gu, ' '), false);
+      else await p.type(source.replace(/\s+/gu, ' '));
+      const owner = p.text.consoleInput;
+      assert.equal(await waitFor(p.machine, () => owner.pending !== null), true);
+      if ('press' in p) { p.press('s',{ctrlKey:true}); p.press('s',{ctrlKey:true,repeat:true}); p.release('s'); }
+      else { p.key('s',{ctrlKey:true}); p.key('s',{ctrlKey:true,repeat:true}); p.release('s'); }
+      owner.admitDevice({kind:'pointer',x:8.5,y:12.5,id:1,pointerType:1,action:1,buttons:0,modifiers:0});
+      owner.admitDevice({kind:'pointer',x:9.5,y:12.5,id:1,pointerType:1,action:1,buttons:0,modifiers:0});
+      owner.admitDevice({kind:'wheel',x:9.5,y:12.5,dx:40,dy:120,unit:1,modifiers:2});
+      owner.commitText('a'.repeat(4000),3);
+      owner.preview(1n,2,'DO NOT INSERT');
+      owner.edit(2n,3);
+      assert.equal(await waitFor(p.machine, () => owner.text.context !== null && owner.pending !== null), true,p.rows().join('\n'));
+      assert.ok(owner.text.context);
+      owner.replaceText(owner.text.context,1,4,'X',1);
+      owner.resize(80,20,647,247);
+      assert.equal(await waitFor(p.machine, () => owner.general.length === 0 && owner.pending !== null),true);
+      p.blur();
+      assert.equal(await waitFor(p.machine, () => owner.selection === 0 && p.text.inputActive),true,p.rows().join('\n'));
+      assert.ok(p.rows().join(' ').includes('((key key key pointer wheel text text composition edit) #t #t #f #f repeat 4000 update delete-word-backward 0 1 4 "X" resize (647 247) blur () () #f)'),p.rows().join('\n'));
+      assert.equal(owner.text.context,null);
+    } finally { if ('close' in p) p.close(); else p.text.consoleInput.dispose(); }
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G5 mixed overflow refuses an entire replacement and transports priority recovery`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p) await p.settle();
+      const source=`(with-input-events '(key pointer wheel text composition edit replacement resize)
+        (lambda () (set-input-text-context! 0 "hello" 1 4)
+          (let* ((first (input-read-event)) (loss (input-read-event)))
+            (list (input-event-key first) (input-event-recovery-reason loss)
+                  (input-event-recovery-dropped loss) (input-read-event 0)))))`.replace(/\s+/gu,' ');
+      if('press' in p) await p.type(source,false); else await p.type(source);
+      const owner=p.text.consoleInput;
+      assert.equal(await waitFor(p.machine,()=>owner.pending!==null && owner.text.context!==null),true);
+      if('press' in p) p.press('a'); else p.key('a');
+      for(let i=0;i<254;i++) {
+        if(i%2===0) owner.admitDevice({kind:'wheel',x:8.5,y:12.5,dx:1,dy:-1,unit:2,modifiers:0});
+        else owner.preview(BigInt(i+1),2,'draft');
+      }
+      assert.ok(owner.text.context);
+      owner.replaceText(owner.text.context,1,4,'😀'.repeat(1000),3);
+      assert.equal(await waitFor(p.machine,()=>owner.selection===0 && p.text.inputActive),true,p.rows().join('\n'));
+      assert.deepEqual(p.rows().slice(-2),['(a overflow 256 #f)','>'],p.rows().join('\n'));
+      assert.equal(owner.text.context,null);
+    } finally {if('close' in p)p.close();else p.text.consoleInput.dispose();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G5 mixed scoped line and legacy ownership cancels native context without stealing text or output`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p)await p.settle();
+      const source=`(with-input-events '(key pointer wheel text composition edit replacement resize)
+        (lambda ()
+          (let ((text (input-read-event)))
+            (set-input-text-context! 0 "hello" 1 4)
+            (display "G5-once:")
+            (let* ((line (with-console-input-mode 'line console-input-mode))
+                   (legacy (with-console-input-mode 'raw
+                             (lambda () (guard (e (#t 'general-refused)) (input-read-event 0)))))
+                   (loss (input-read-event)))
+              (list (input-event-text text) line legacy (input-event-recovery-reason loss)
+                    (guard (e (#t 'legacy-refused)) (console-read-event 0))
+                    (input-read-event 0))))))`.replace(/\s+/gu,' ');
+      if('press' in p)await p.type(source,false);else await p.type(source);
+      const owner=p.text.consoleInput;
+      assert.equal(await waitFor(p.machine,()=>owner.pending!==null),true);
+      owner.commitText('kept',1);
+      assert.equal(await waitFor(p.machine,()=>owner.selection===0 && p.text.inputActive),true,p.rows().join('\n'));
+      assert.deepEqual(p.rows().slice(-2),['G5-once:("kept" line general-refused scope-return legacy-refused #f)','>'],p.rows().join('\n'));
+      assert.equal(owner.text.context,null);
+      assert.equal(p.rows().filter(row=>row.startsWith('G5-once:')).length,1);
+    } finally {if('close' in p)p.close();else p.text.consoleInput.dispose();}
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: G5 mixed file and frame replay preserves event bytes and output exactly once`, async () => {
+    const root=store(),file=addFile(root,'answer');file.data=new TextEncoder().encode('ok\n');
+    let started=false,release=()=>{},opens=0;
+    const waiting=new Promise(resolve=>{release=()=>resolve(undefined);}),snapshot=file.getFile.bind(file);
+    file.getFile=async()=>{started=true;opens++;await waiting;return snapshot();};
+    const options={home:new OpfsProvider({root}),init:null},p=compiled?workerPrompt(options):prompt(options);
+    try {
+      if('settle' in p)await p.settle();
+      const source=`(with-input-events '(key pointer wheel text composition resize)
+        (lambda () (display "G5P")
+          (let* ((pointer (input-read-event)) (answer (call-with-input-file "/home/answer" read-line)))
+            (wait-frame)
+            (let* ((text (input-read-event)) (draft (input-read-event)) (wheel (input-read-event)))
+              (list (input-event-position pointer)
+                    (map char->integer (string->list (input-event-text text)))
+                    (input-event-composition-text draft) (input-event-wheel-delta wheel)
+                    (input-event-wheel-unit wheel) answer
+                    (< (input-event-sequence pointer) (input-event-sequence text)
+                       (input-event-sequence draft) (input-event-sequence wheel)))))))`.replace(/\s+/gu,' ');
+      if('press' in p)await p.type(source,false);else await p.type(source);
+      const owner=p.text.consoleInput;
+      assert.equal(await waitFor(p.machine,()=>owner.pending!==null),true);
+      owner.admitDevice({kind:'pointer',id:1,pointerType:1,action:1,x:-0.5,y:1.25,buttons:0,modifiers:0});
+      assert.equal(await waitFor(p.machine,()=>started),true);
+      owner.commitText('λ😀\r\n',3);owner.preview(2n,2,'draft');
+      owner.admitDevice({kind:'wheel',x:1,y:2,dx:-2.5,dy:3.25,unit:3,modifiers:0});
+      release();
+      assert.equal(await waitFor(p.machine,()=>owner.selection===0 && p.text.inputActive),true,p.rows().join('\n'));
+      assert.deepEqual(p.rows().slice(-2),['G5P((-0.5 1.25) (955 128512 13 10) "draft" (-2.5 3.25) page "ok" #t)','>'],p.rows().join('\n'));
+      assert.equal(p.rows().filter(row=>row.startsWith('G5P')).length,1);
+      assert.equal(opens,1,'pending file snapshot joined without another read');
+      assert.equal(owner.general.length,0);
+    } finally {release();if('close' in p)p.close();else p.text.consoleInput.dispose();}
+  });
+
   await check(`${compiled ? 'compiled' : 'reference'}: G4 context public setter validates revisions windows scalars masks and unspecified result`, async () => {
     const p=compiled?workerPrompt():prompt({init:null});
     try {

@@ -248,6 +248,7 @@ export class Host {
             third > 3000 || second + third > this._memory.byteLength) return STATUS.invalid;
         const packet = this._memory.readBytes(second, third).slice();
         const status = this._graphics.call(first, packet);
+        if (first === 11 && status === 0) this.resetAudio();
         if (status > 0) this._memory.writeBytes(second, packet);
         return status;
       }
@@ -501,7 +502,7 @@ export class Host {
     if (this._terminalInput === null) return false;
     this.cancelRead();
     for (const [fd, open] of this._fds) {
-      if (open.path !== '/dev/console' && open.path !== '/dev/tty') continue;
+      if (this.fdDeviceIdentity(fd) !== 'terminal') continue;
       const prefix = `${SYSCALL.read}:${fd}:`;
       for (const key of this._inFlight.keys()) if (key.startsWith(prefix)) this._inFlight.delete(key);
     }
@@ -515,7 +516,8 @@ export class Host {
     owner.cancel();
     const prefix = `${SYSCALL.control}:`;
     for (const key of this._inFlight.keys()) {
-      if (key.startsWith(prefix) && [CONSOLE_CONTROL.readEvent, CONSOLE_CONTROL.readInputEvent].some(request => key.split(':')[2] === String(request))) this._inFlight.delete(key);
+      if (key.startsWith(prefix) && this.fdDeviceIdentity(Number(key.split(':')[1])) === 'terminal' &&
+          [CONSOLE_CONTROL.readEvent, CONSOLE_CONTROL.readInputEvent].some(request => key.split(':')[2] === String(request))) this._inFlight.delete(key);
     }
     return true;
   }
@@ -738,6 +740,12 @@ export class Host {
     return fd;
   }
 
+  /** @param {number} fd VM fd @returns {'terminal'|'audio'|null} actual provider identity */
+  fdDeviceIdentity(fd) {
+    const open = this._fds.get(fd);
+    return open ? this._vfs?.deviceIdentity(open.handle) ?? null : null;
+  }
+
   /**
    * Answer a call that may not settle at once, joining work already in flight.
    *
@@ -912,7 +920,7 @@ export class Host {
       await vfs.close(open.handle);
     }
     const status = await applyFiles(vfs, bytes);
-    if (status === STATUS.ok) this._graphics.reset(true);
+    if (status === STATUS.ok) { this._graphics.reset(true); this.resetAudio(); }
     return status;
   }
 
@@ -1066,6 +1074,8 @@ export class Host {
     if (!open) return STATUS.badHandle;
     if (!Number.isSafeInteger(request) || request < 0 || !Number.isSafeInteger(length) || length < 0 ||
       !Number.isSafeInteger(address) || address < 0 || address + length > this._memory.byteLength) return STATUS.invalid;
+    // Sound is an ordered device boundary, never terminal deferral by number.
+    if (this.fdDeviceIdentity(fd) === 'audio') this._terminalControl.submit();
     const key = `${SYSCALL.control}:${fd}:${request}:${address}:${length}`;
     return this._join(key, (entry) => {
       const buffer = this._memory.readBytes(address, length).slice();
@@ -1220,8 +1230,17 @@ export class Host {
       this._vfs?.close(open.handle);
     }
     this._fds.clear();
+    this._vfs?.resetAudio();
     // Calls still out answer into a table nobody reads, and `_takeHandle` closes
     // a handle that arrives after this point, so a halt leaves nothing open.
     this._inFlight.clear();
+  }
+
+  /** Accepted restore only; refused parsing/file application never calls this. */
+  resetAudio() {
+    for (const [fd,open] of this._fds) if (this.fdDeviceIdentity(fd) === 'audio') {
+      this._vfs?.close(open.handle); this._fds.delete(fd);
+    }
+    this._vfs?.resetAudio();
   }
 }
