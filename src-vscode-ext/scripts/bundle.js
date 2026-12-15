@@ -47,8 +47,13 @@ async function main() {
     fs.cpSync(path.join(repository, 'docs/manual'), path.join(stage, 'manual'), { recursive: true });
     const checkedMetadata = cp.spawnSync(process.execPath, [path.join(root, 'scripts/generate.mjs'), '--check'], { cwd: root, encoding: 'utf8' });
     if (checkedMetadata.error || checkedMetadata.status !== 0) throw new Error('Documentation changed while packaging; retry the build.');
-    for (const name of ['runtime.mjs', 'node-worker.mjs', 'language.mjs', 'server.mjs', 'source-worker.mjs', 'source-pool.mjs', 'analysis-queue.mjs', 'toolchain.mjs', 'memory-quota.mjs', 'builtins.js'])
+    for (const name of ['runtime.mjs', 'node-worker.mjs', 'language.mjs', 'semantics.mjs', 'server.mjs', 'debug-session.mjs', 'debug-server.mjs', 'source-worker.mjs', 'source-pool.mjs', 'analysis-queue.mjs', 'toolchain.mjs', 'memory-quota.mjs', 'builtins.js'])
       fs.copyFileSync(path.join(root, 'src', name), path.join(dist, name));
+    // Shared Node helpers live in the verified runtime tree in a package.
+    const hostFile = path.join(dist, 'runtime.mjs');
+    fs.writeFileSync(hostFile, fs.readFileSync(hostFile, 'utf8')
+      .replace('../../src/node/disk.mjs', '../runtime/src/node/disk.mjs')
+      .replace('../../src/fs/path.js', '../runtime/src/fs/path.js'));
     await esbuild.build({ absWorkingDir: root, entryPoints: ['src/forms.js'], outfile: path.join(dist, 'forms.js'),
       bundle: true, platform: 'node', format: 'cjs', target: 'node24' });
     const result = await esbuild.build({ absWorkingDir: root, entryPoints: ['src/extension.js'],

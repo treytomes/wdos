@@ -24,6 +24,12 @@ async function run() {
   });
   const hovers = await vscode.commands.executeCommand('vscode.executeHoverProvider', doc.uri, new vscode.Position(3, 3));
   assert.match(hovers.map((hover) => hover.contents.map((value) => value.value || value).join('\n')).join('\n'), /Square a number/);
+  const references = await vscode.commands.executeCommand('vscode.executeReferenceProvider', doc.uri, new vscode.Position(0, 16));
+  assert.ok(references.length >= 3, 'compiler-backed lexical references');
+  const rename = await vscode.commands.executeCommand('vscode.executeDocumentRenameProvider', doc.uri, new vscode.Position(0, 16), 'input');
+  assert.ok(rename.get(doc.uri).length >= 3, 'safe rename returns edits without applying them');
+  const signature = await vscode.commands.executeCommand('vscode.executeSignatureHelpProvider', doc.uri, new vscode.Position(3, 9), ' ');
+  assert.match(signature.signatures[0].label, /square.*x/);
   await vscode.commands.executeCommand('wdos.runFile');
   assert.ok(vscode.window.terminals.some((terminal) => terminal.name === 'wdos REPL'));
   assert.equal(fs.readFileSync(path.join(folder, 'result.txt'), 'utf8'), '144', 'Run File executes the entry guard in compiled wdos');
@@ -42,6 +48,19 @@ async function run() {
   repl.sendText('\x05', false);
   repl.sendText('', true);
   await until(async () => fs.readFileSync(path.join(folder, 'value.txt'), 'utf8') === '81');
+  const debugPath = path.join(folder, 'debug.lisp');
+  fs.writeFileSync(debugPath, '(define answer 42)\n(error "integration break")');
+  assert.ok(await vscode.debug.startDebugging(vscode.workspace.workspaceFolders[0], {
+    type: 'wdos', request: 'launch', name: 'wdos integration', program: debugPath,
+  }));
+  await until(async () => {
+    try { return (await vscode.debug.activeDebugSession?.customRequest('stackTrace', { threadId: 1 }))?.stackFrames.length > 0; }
+    catch { return false; }
+  });
+  const session = vscode.debug.activeDebugSession;
+  assert.equal((await session.customRequest('evaluate', { expression: '(+ answer 1)', context: 'repl' })).result, '43');
+  await session.customRequest('wdos/invokeRestart', { name: 'abort' });
+  await until(async () => !vscode.debug.activeDebugSession);
   const macroPath = path.join(folder, 'macro.lisp');
   fs.writeFileSync(macroPath, '(define-syntax twice (syntax-rules () ((_ e) (+ e e))))\n(twice 3)\n');
   const macro = await vscode.workspace.openTextDocument(macroPath);
@@ -58,6 +77,6 @@ async function run() {
     item.source === 'wdos compiler' && item.range.start.character === 0 && /cadr|pair/.test(item.message)));
   await vscode.commands.executeCommand('wdos.openManual');
   for (const terminal of vscode.window.terminals) if (terminal.name === 'wdos REPL') terminal.dispose();
-  console.log('wdos VS Code language, navigation, diagnostics, macro expansion, compiled runtime, prompt completion/token movement and manual checks passed.');
+  console.log('wdos VS Code language, references, rename, signatures, debugging, diagnostics, macro expansion, runtime and manual checks passed.');
 }
 module.exports = { run };

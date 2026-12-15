@@ -1,7 +1,7 @@
 // Structural editing only. wdos's own reader validates the source.
 // Adapted from cog-lisp/vscode (MIT, Trey Tomes); no Smalltalk bracket sends.
 'use strict';
-const { editorTokens } = require('../../src/input/editor-tokens.js');
+const { editorTokens, selectableSymbol } = require('../../src/input/editor-tokens.js');
 const { readSource } = require('../../src/cog/reader.js');
 const { Pair } = require('../../src/cog/values.js');
 function tokens(text) {
@@ -64,4 +64,4 @@ function format(text, { tabSize = 2, insertSpaces = true } = {}) {
     return result;
   }).join('\n');
 }
-module.exports = { tokens, topLevelForms, topLevelFormAt, innerFormAt, format };
+module.exports = { tokens, topLevelForms, topLevelFormAt, innerFormAt, format, selectableSymbol };

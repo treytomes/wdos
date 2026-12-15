@@ -5,9 +5,10 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { resolve, dirname, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
-import { analyzeSnapshot, defaultRoot, diskBridge, inside, MAX_BYTES } from './runtime.mjs';
+import { analyzeSnapshot, defaultRoot, diskBridge, inside, MAX_BYTES, expandHome, normalize } from './runtime.mjs';
 import { SourcePool } from './source-pool.mjs';
 import { AnalysisQueue } from './analysis-queue.mjs';
+import * as semantics from './semantics.mjs';
 const require = createRequire(import.meta.url);
 const { format } = require('./forms.js');
 const { hoverMarkdown } = require('./builtins.js');
@@ -84,13 +85,18 @@ export class Language {
     const digest = hash(text);
     if (old?.hash === digest) { old.version = version; old.open = open; return old; }
     if (Buffer.byteLength(text) > MAX_BYTES) throw new Error('source exceeds 4 MiB');
-    if (collection === this.documents) {
-      const size = [...this.documents.values()].reduce((total, doc) => total + Buffer.byteLength(doc.text), 0) - (old ? Buffer.byteLength(old.text) : 0);
-      if ((!old && this.documents.size >= 200) || size + Buffer.byteLength(text) > MAX_BYTES)
-        throw new Error('workspace source index exceeds 200 files or 4 MiB');
-    }
+    const checkQuota = () => {
+      const current = collection.get(uri);
+      const size = [...collection.values()].reduce((total, doc) => total + Buffer.byteLength(doc.text), 0)
+        - (current ? Buffer.byteLength(current.text) : 0);
+      if ((!current && collection.size >= 200) || size + Buffer.byteLength(text) > MAX_BYTES)
+        throw new Error('source index exceeds 200 files or 4 MiB');
+    };
+    checkQuota();
     const parsed = await this.reader.parse(text, { signal });
     if (!open && collection.get(uri)?.open) return collection.get(uri);
+    // Parsing yields: other requests may have filled the index meanwhile.
+    checkQuota();
     const doc = { text, version, open, hash: digest, parsed, revision: ++this.revision };
     collection.set(uri, doc);
     this.invalidate(uri);
@@ -116,7 +122,7 @@ export class Language {
         if (signal?.aborted) throw cancelled();
         if (depth > 8) { complete = false; return; }
         let entries;
-        try { entries = await bridge.list(folder); } catch { return; }
+        try { entries = await bridge.list(folder); } catch { complete = false; return; }
         for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
           if (count >= 200 || bytes >= MAX_BYTES) { complete = false; break; }
           if (entry.name.startsWith('.') || ['node_modules', 'dist', 'build', 'out', 'target', 'runtime'].includes(entry.name)) continue;
@@ -131,20 +137,21 @@ export class Language {
               if (bytes > MAX_BYTES) { complete = false; break; }
               await this.store(uri, source, -1, false, this.documents, signal);
               seen.add(uri); count++;
-            } catch (error) { if (error.name === 'AbortError') throw error; }
+            } catch (error) { if (error.name === 'AbortError') throw error; complete = false; }
           }
         }
       };
       await visit('', 0);
     }
     if (complete) for (const [uri, doc] of this.documents) if (!doc.open && !seen.has(uri)) this.forget(uri);
+    this.scanComplete = complete;
   }
   document(uri) {
     const doc = this.documents.get(uri) ?? this.libraries.get(uri);
     if (!doc) throw new Error('document is not open or indexed');
     return doc;
   }
-  async dependency(from, target, signal) {
+  async dependency(from, target, signal, homeRoot) {
     let file, root, collection = this.documents;
     if (target.kind === 'library') {
       if (!/^[a-zA-Z0-9_-]+$/.test(target.name)) throw new Error('invalid library name');
@@ -152,17 +159,36 @@ export class Language {
     } else {
       const parent = from.startsWith('untitled:') && this.workspaces.length
         ? resolve(this.workspaces[0], 'untitled.lisp') : fileURLToPath(from);
-      root = this.workspaces.find((value) => inside(value, parent)) ?? (inside(resolve(this.root, 'lib'), parent) ? resolve(this.root, 'lib') : null);
-      if (!root) throw new Error('dependency has no source workspace');
-      if (target.name.startsWith('/home/')) file = resolve(root, target.name.slice(6));
-      else file = resolve(dirname(parent), target.name);
+      const library = resolve(this.root, 'lib');
+      const sourceRoot = this.workspaces.find((value) => inside(value, parent)) ?? (inside(library, parent) ? library : null);
+      if (!sourceRoot) throw new Error('dependency has no source workspace');
+      if (!target.name || target.name.includes('://')) throw new Error('dependency needs a non-empty virtual file path');
+      const prefix = sourceRoot === library ? '/lib' : '/home';
+      const cwd = prefix + '/' + relative(sourceRoot, dirname(parent)).split(sep).join('/');
+      const virtual = normalize(expandHome(target.name), cwd);
+      if (virtual === '/home' || virtual.startsWith('/home/')) {
+        root = homeRoot ?? (sourceRoot !== library ? sourceRoot : null);
+        if (!root) throw new Error('dependency has no source home');
+        file = resolve(root, virtual.slice(6));
+      } else if (virtual === '/lib' || virtual.startsWith('/lib/')) {
+        root = library; file = resolve(root, virtual.slice(5)); collection = this.libraries;
+      } else throw new Error('dependency escapes indexed /home and /lib source roots');
       if (!inside(root, file)) throw new Error('dependency escapes its source root');
-      if (root === resolve(this.root, 'lib')) collection = this.libraries;
     }
-    const uri = pathToFileURL(file).href;
+    let uri = pathToFileURL(file).href;
     const old = collection.get(uri);
     if (old?.open) return uri;
-    const source = (await diskBridge(root).read(relative(root, file).split(sep).join('/'), { signal })).toString('utf8');
+    const bridge = diskBridge(root);
+    let name = relative(root, file).split(sep).join('/');
+    const info = await bridge.stat(name);
+    if (info.kind === 'dir' && target.operation === 'load') {
+      file = resolve(file, 'init.lisp');
+      name = relative(root, file).split(sep).join('/');
+      uri = pathToFileURL(file).href;
+      if ((await bridge.stat(name)).kind !== 'file') throw new Error('directory entry init.lisp must be a file');
+      if (collection.get(uri)?.open) return uri;
+    } else if (info.kind !== 'file') throw new Error('dependency must be a file; only load selects a directory initializer');
+    const source = (await bridge.read(name, { signal })).toString('utf8');
     await this.store(uri, source, -1, false, collection, signal);
     return uri;
   }
@@ -171,6 +197,8 @@ export class Language {
     const dependencies = new Set();
     const errors = [];
     let bytes = 0;
+    const homeRoot = uri.startsWith('untitled:') ? this.workspaces[0]
+      : this.workspaces.find((root) => inside(root, fileURLToPath(uri)));
     const visit = async (key) => {
       if (dependencies.has(key)) return;
       if (signal?.aborted) throw cancelled();
@@ -182,7 +210,7 @@ export class Language {
       documents.push({ uri: key, source: doc.text, imports });
       for (const node of flatten(doc.parsed.nodes)) if (node.import) {
         try {
-          const target = await this.dependency(key, node.import, signal);
+          const target = await this.dependency(key, node.import, signal, homeRoot);
           imports[node.import.form] = target;
           await visit(target);
         } catch (error) {
@@ -200,7 +228,7 @@ export class Language {
       readFileSync(resolve(this.root, 'assets/wasm/wdos-runtime.wasm')), readFileSync(resolve(this.root, 'assets/wasm/wdos-compiler.wasm')),
     ]));
     return { request: { entry: uri, mode: this.mode, documents }, dependencies, errors,
-      key: hash(JSON.stringify(documents) + this.mode + fingerprint) };
+      key: hash(JSON.stringify({ documents, errors }) + this.mode + fingerprint) };
   }
   normalize(result) {
     const offsets = new Map();
@@ -319,6 +347,10 @@ export class Language {
     const changed = format(doc.text, options);
     return changed === doc.text ? [] : [{ range: rangeAt(doc.text, 0, doc.text.length), newText: changed }];
   }
+  references(uri, position, options) { return semantics.references(this, uri, position, options); }
+  prepareRename(uri, position, options) { return semantics.prepareRename(this, uri, position, options); }
+  rename(uri, position, newName, options) { return semantics.rename(this, uri, position, newName, options); }
+  signatureHelp(uri, position, options) { return semantics.signatureHelp(this, uri, position, options); }
   close() {
     for (const job of this.pending.values()) job.controller.abort();
     this.jobs.close(); this.reader.close();

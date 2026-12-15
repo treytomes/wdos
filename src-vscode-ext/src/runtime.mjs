@@ -1,5 +1,4 @@
 // A bounded Node host for wdos's real compiled REPL. No Pharo process or image.
-import fs from 'node:fs/promises';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, relative, dirname, sep, isAbsolute, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,68 +10,11 @@ export const bundledRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../
 export const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const defaultRoot = basename(dirname(fileURLToPath(import.meta.url))) === 'src' ? sourceRoot
   : existsSync(resolve(bundledRoot, 'src/os/index.js')) ? bundledRoot : sourceRoot;
-export const MAX_BYTES = 4 * 1024 * 1024;
+import { diskBridge, inside, MAX_BYTES, ScopedHostProvider } from '../../src/node/disk.mjs';
+export { expandHome, normalize } from '../../src/fs/path.js';
+export { diskBridge, inside, MAX_BYTES };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 export const lispString = (value) => JSON.stringify(value);
-export function inside(root, file) {
-  const rel = relative(root, file);
-  return rel === '' || (!rel.startsWith('..' + sep) && rel !== '..' && !isAbsolute(rel));
-}
-
-// Reject symlink components, including links inside the workspace. The VM can
-// never acquire the extension host's unrestricted filesystem.
-export function diskBridge(root, { writable = false } = {}) {
-  root = resolve(root);
-  const checked = async (name, writing = false) => {
-    if (writing && !writable) throw new Error('read-only filesystem');
-    if (name.includes('\0')) throw new Error('invalid path');
-    const file = resolve(root, name);
-    if (!inside(root, file)) throw new Error('path escapes root');
-    const parts = relative(root, file).split(sep).filter(Boolean);
-    let current = root;
-    for (const part of ['', ...parts]) {
-      if (part) current = resolve(current, part);
-      try {
-        if ((await fs.lstat(current)).isSymbolicLink()) throw new Error('path escapes root: symlinks are not mounted');
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-      }
-    }
-    return file;
-  };
-  return {
-    async stat(name) {
-      const value = await fs.stat(await checked(name));
-      return { kind: value.isDirectory() ? 'dir' : value.isFile() ? 'file' : 'other', size: value.size, readonly: !writable };
-    },
-    async list(name) {
-      const entries = await fs.readdir(await checked(name), { withFileTypes: true });
-      return entries.filter((entry) => !entry.isSymbolicLink()).map((entry) => ({
-        name: entry.name, kind: entry.isDirectory() ? 'dir' : entry.isFile() ? 'file' : 'other',
-      }));
-    },
-    async read(name, { signal } = {}) {
-      const file = await checked(name);
-      if (signal?.aborted) throw Object.assign(new Error('source read cancelled'), { name: 'AbortError' });
-      if ((await fs.stat(file)).size > MAX_BYTES) throw new Error('file exceeds 4 MiB host limit');
-      const bytes = await fs.readFile(file, { signal });
-      if (bytes.length > MAX_BYTES) throw new Error('file exceeds 4 MiB host limit');
-      return bytes;
-    },
-    async write(name, bytes) {
-      if (bytes.length > MAX_BYTES) throw new Error('file exceeds 4 MiB host limit');
-      await fs.writeFile(await checked(name, true), bytes);
-    },
-    async mkdir(name) { await fs.mkdir(await checked(name, true)); },
-    async remove(name) {
-      const file = await checked(name, true);
-      if (file === root) throw new Error('cannot remove mount root');
-      const stat = await fs.lstat(file);
-      if (stat.isDirectory()) await fs.rmdir(file); else await fs.unlink(file);
-    },
-  };
-}
-
 export class Runtime {
   constructor({ root = defaultRoot, workspace = null, writable = false, interactive = false, onEvent = () => {} } = {}) {
     this.root = resolve(root);
@@ -89,6 +31,7 @@ export class Runtime {
     this.reservation = null;
     this.state = 'booting';
     this.symbols = [];
+    this.debuggerSnapshot = null;
   }
 
   async boot(timeout = 10000) {
@@ -96,8 +39,8 @@ export class Runtime {
     this.toolchain = readToolchain(this.root);
     this.onEvent({ type: 'toolchain', toolchain: this.toolchain });
     const load = (name) => import(pathToFileURL(resolve(this.root, name)).href);
-    const [{ createRoot }, { HostProvider }, { Machine }, { createReplWorkerKernel }, { TextDisplay }, { DisplayManager }, { SolidColorDisplay }, { SEED_FILES }, configModule] =
-      await Promise.all(['src/fs/root.js', 'src/fs/providers/host.js', 'src/os/index.js', 'src/wasm/repl-worker-kernel.js', 'src/display/text.js',
+    const [{ createRoot }, { Machine }, { createReplWorkerKernel }, { TextDisplay }, { DisplayManager }, { SolidColorDisplay }, { SEED_FILES }, configModule] =
+      await Promise.all(['src/fs/root.js', 'src/os/index.js', 'src/wasm/repl-worker-kernel.js', 'src/display/text.js',
         'src/display/manager.js', 'src/display/solid-color.js', 'src/cog/programs.js', 'src/config.js'].map(load));
     const { COG_LIBRARY: library, COG_EXAMPLES: examples } = await load('src/cog/kernel.js');
     if (this.closed) throw new Error('wdos boot cancelled');
@@ -143,7 +86,7 @@ export class Runtime {
     const { MemoryProvider } = await load('src/fs/providers/memory.js');
     const { STATUS } = await load('src/fs/status.js');
     const budget = { bytes: MAX_BYTES * 2, providers: [] };
-    const home = this.workspace ? new HostProvider(diskBridge(this.workspace, { writable: this.writable }))
+    const home = this.workspace ? new ScopedHostProvider(diskBridge(this.workspace, { writable: this.writable }))
       : quotaMemory(MemoryProvider, budget, STATUS.noSpace, MAX_BYTES);
     this.vfs = createRoot({
       home,
@@ -165,6 +108,14 @@ export class Runtime {
       config, interactive: this.interactive, homeSource: this.workspace ?? 'memory',
       onReplState: (state) => { this.state = state; this.onEvent({ type: 'state', state }); },
       onPromptSymbols: (symbols) => { this.symbols = symbols; },
+      onDebuggerSnapshot: (snapshot) => {
+        if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.variables) || snapshot.variables.length > 64
+          || !Array.isArray(snapshot.frames) || snapshot.frames.length > 32 || !Array.isArray(snapshot.restarts) || snapshot.restarts.length > 64) {
+          this.debuggerSnapshot = null; return;
+        }
+        this.debuggerSnapshot = snapshot;
+        this.onEvent({ type: 'debugger', snapshot });
+      },
       // Normal boot for trusted run/REPL sessions; never execute user init in checks.
       init: this.interactive ? '/etc/init.lisp' : null,
       spawn: () => {
@@ -185,7 +136,12 @@ export class Runtime {
     this.timer = setInterval(() => {
       if (this.closed) return;
       if (this.machine.status === 'running') {
-        try { this.machine.tick(); }
+        try {
+          this.machine.tick();
+          if (this.pendingInterrupt) {
+            if (this.accept || this.machine.interrupt()) this.pendingInterrupt = false;
+          }
+        }
         catch (error) { this.onEvent({ type: 'fault', text: error.message }); this.close(); }
       } else {
         if (this.current) {
@@ -295,7 +251,13 @@ export class Runtime {
     this.drawText(text + '\n');
     accept(text);
   }
-  interrupt() { return this.machine?.interrupt() ?? false; }
+  interrupt() {
+    if (this.machine?.interrupt()) return true;
+    // An accepted launch/restart line may still await the next host tick.
+    // Latch Pause across that transition, never interrupt an idle prompt.
+    if (!this.closed && this.current && !this.accept) { this.pendingInterrupt = true; return true; }
+    return false;
+  }
   key(key, { ctrl = false, alt = false, shift = false, meta = false, action = 'down' } = {}) {
     const event = new Event(action === 'up' ? 'keyup' : 'keydown', { cancelable: true });
     Object.assign(event, { key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, ctrlKey: ctrl, altKey: alt, shiftKey: shift, metaKey: meta, repeat: action === 'repeat' });
@@ -314,6 +276,7 @@ export class Runtime {
     this.current = null;
     this.reservation = null;
     this.accept = null;
+    this.pendingInterrupt = false;
     this.text?.consoleInput.attach(null);
     await Promise.all(this.workers.splice(0).map((worker) => worker.terminate()));
   }

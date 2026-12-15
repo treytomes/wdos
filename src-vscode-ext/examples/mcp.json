@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "wdos": {
+      "command": "node",
+      "args": ["/absolute/path/to/wdos-extension/bin/wdos-mcp.mjs", "--workspace", "/absolute/path/to/project"]
+    }
+  }
+}

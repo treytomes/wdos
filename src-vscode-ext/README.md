@@ -10,6 +10,11 @@ start Pharo, use a cog-lisp image, or depend on the cog-lisp checkout.
   `lib/documentation.lisp`, the same source as manual chapter 8.
 - Compiler-owned definitions, documentation strings, lexical-scope completion
   and Go to Definition, including dependencies and generated definitions.
+- Signature help, Find References and conservative Rename using compiler binding
+  IDs. Rename refuses generated/read-only bindings, incomplete indexing,
+  ambiguous globals, macro/reflection uncertainty and capture/collisions.
+  Syntax-keyword/literal capture is conservatively refused until the compiler
+  can prove those edits safe.
 - Live read diagnostics and **compiled WebAssembly compiler analysis**. Checks
   compile source without executing ordinary top-level forms. Macro definitions
   can run during compilation: checks have their own VM, memory filesystem,
@@ -24,9 +29,10 @@ start Pharo, use a cog-lisp image, or depend on the cog-lisp checkout.
 - Conservative document formatting: reindent without rewriting tokens, moving
   comments or changing string contents. This is an editor formatter, not the
   Pharo-only `format-source` procedure.
-- Bundled **user manual**, optional Code Spell Checker dictionary, and six MCP
+- Bundled **user manual**, optional Code Spell Checker dictionary, and nine MCP
   editor tools for VS Code's agent: `lisp_check`, `lisp_hover`, `lisp_definition`,
-  `lisp_completion`, `lisp_expand_macro`, `lisp_format`.
+  `lisp_completion`, `lisp_expand_macro`, `lisp_format`, `lisp_references`,
+  `lisp_rename`, `lisp_signature`.
 - **Rebuild Compiled Runtime** when `wdos.runtimeRoot` points to a wdos checkout.
 
 ## Requirements and setup
@@ -53,6 +59,9 @@ and keep backups. `/tmp` is memory-only; system files remain protected by wdos's
 normal user-view permissions. Symlinks are not mounted, and host file reads and
 writes are limited to 4 MiB per file. Additional workspace folders have separate
 identities: restart before changing the folder used by a REPL.
+Workspace handles share an 8 MiB owned-buffer budget and a 128-handle limit.
+Writes, including sparse writes after seeking, are refused before growing
+buffers beyond those limits, rather than failing only on close.
 Writable memory mounts share an 8 MiB quota, with 4 MiB per file and bounded
 node/handle counts, so an analysis macro cannot exhaust the host by growing `/tmp`.
 
@@ -97,6 +106,61 @@ This is a **text terminal host**, not the browser canvas or Tauri desktop:
   be resolved statically. Navigation does not guess unknown local identities.
   Formatting remains a conservative, token-preserving editor operation.
 
+## Debugging
+
+Choose **wdos condition/restart debugger** in Run and Debug (or use the supplied
+launch configuration). The saved file executes in a fresh compiled VM, with the
+trusted workspace writable as `/home`, including normal user init.
+
+Errors and Pause open the real resumable break loop. The Debug Console evaluates
+explicit expressions there; **Continue** invokes only an offered `continue`
+restart. **wdos: Abort Paused Computation** selects an offered `abort`.
+**wdos: Send Debug Input** answers an application input line. Stop/disconnect
+terminates the VM and loses unsaved definitions.
+
+Inspection is a bounded, shallow protected snapshot: up to 64 globals, 32 active
+file contexts and 64 restart names. It does not automatically evaluate or
+recursively print user values. File contexts are **not a call stack**; there are
+no line locations, lexical locals, source breakpoints or stepping. Breakpoints
+are explicitly unverified and stepping requests fail rather than pretend.
+Debug Console expressions can have effects, including file writes.
+Automatic Watch/hover evaluation is snapshot-only: a global name may return its
+captured value, but arbitrary expressions are rejected without executing Lisp.
+Invalid application input leaves the input boundary available for a retry.
+
+## MCP in other agents/editors
+
+The VSIX includes `bin/wdos-mcp.mjs`. Locate the installed extension directory,
+or build this source folder, then configure a classic MCP stdio client to run:
+
+```sh
+node /absolute/path/to/wdos-extension/bin/wdos-mcp.mjs --workspace /absolute/path/to/project
+```
+
+Use Node.js 24+ on the client's machine; no VS Code process is required. The
+launcher finds its bundled server/runtime relative to itself, independent of
+the client's working directory. `examples/mcp.json` uses the common
+`mcpServers` configuration shape; adapt it to your client's documented schema.
+`examples/opencode.jsonc` is for OpenCode V2's `mcp.servers`, with
+`protocol: "legacy"` to skip its newer protocol probe. Merge only the `wdos`
+entry into existing configuration; preserve other servers/settings. Check
+`opencode mcp list` after configuring it. No global configuration is changed by
+building/installing this extension.
+
+All nine tools use source text and file URIs; positions are zero-based UTF-16.
+Checks and macros run in isolated VMs without a writable workspace mount.
+`lisp_rename` returns edits, never applies them: the client should review and
+apply them against the unchanged source snapshot. Treat macro code as trusted
+code even though execution is bounded. This MCP interface is editor tooling,
+not remote access to a live REPL or debugger.
+
+The source reader and RPC dispatcher bound pending requests and retained UTF-8
+input bytes. Cancellation releases reservations; overflowing document
+notifications stop the server instead of silently losing buffer updates.
+Editor dependency snapshots honor leading `~`/`~/` and explicit directory
+`load` entry points, with unsaved initializer overlays and initializer-relative
+siblings. `require` remains file-only.
+
 ## Build, test and install
 
 From `src-vscode-ext/`:
@@ -106,6 +170,7 @@ npm ci
 npm test
 npm run bundle
 npm run package
+npm run test:package
 code --install-extension wdos.vsix
 ```
 
@@ -122,6 +187,12 @@ the extension's npm dependencies.
 `npm run test:vscode` additionally downloads/runs VS Code for extension-host
 checks (a display or Xvfb is needed). Generated `dist/`, `runtime/`, `manual/`,
 dependencies and the VSIX are not committed.
+
+`.github/workflows/vscode.yml` builds/tests/packages a clean checkout separately
+from Pages, uploading a downloadable `wdos.vsix` artifact. A `vscode-v<version>`
+tag matching this package's version additionally publishes a GitHub release
+asset; it does not publish to the VS Code Marketplace. No release is created
+by local builds.
 
 After installing an updated VSIX, reload the VS Code window. The extension ID
 is `treytomes.wdos`; uninstall with `code --uninstall-extension treytomes.wdos`.

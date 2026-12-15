@@ -25,11 +25,11 @@ parentPort.on('message', ({ id, source }) => {
       if (parts?.[0] instanceof Sym) result.head = parts[0].name;
       if (parts?.length === 2 && ['require', 'load'].includes(result.head)) {
         const target = parts[1];
-        if (target instanceof MString) result.import = { kind: 'file', name: target.text, form: writeString(value) };
-        else {
+        if (target instanceof MString) result.import = { kind: 'file', name: target.text, operation: result.head, form: writeString(value) };
+        else if (result.head === 'require') {
           const quoted = target instanceof Pair && listItems(target);
           if (quoted?.length === 2 && quoted[0] instanceof Sym && quoted[0].name === 'quote' && quoted[1] instanceof Sym)
-            result.import = { kind: 'library', name: quoted[1].name, form: writeString(value) };
+            result.import = { kind: 'library', name: quoted[1].name, operation: 'require', form: writeString(value) };
         }
       }
       return result;

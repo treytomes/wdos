@@ -32,6 +32,8 @@ let shutdown = false;
 const timers = new Map();
 let checkQueue = Promise.resolve();
 let writeBlocked = false;
+let pendingCount = 0;
+let pendingBytes = 0;
 function send(message) {
   if (writeBlocked) return;
   const text = JSON.stringify(message);
@@ -79,7 +81,8 @@ function schedule(uri) {
     }).catch((error) => console.error(error.message));
   }, 250));
 }
-const tools = ['lisp_check', 'lisp_hover', 'lisp_definition', 'lisp_completion', 'lisp_expand_macro', 'lisp_format'];
+const tools = ['lisp_check', 'lisp_hover', 'lisp_definition', 'lisp_completion', 'lisp_expand_macro', 'lisp_format',
+  'lisp_references', 'lisp_rename', 'lisp_signature'];
 async function tool(name, params, signal) {
   if (!tools.includes(name)) throw new Error('unknown tool');
   if (typeof params.uri !== 'string' || typeof params.text !== 'string') throw new Error('uri and text are required');
@@ -92,6 +95,9 @@ async function tool(name, params, signal) {
     case 'lisp_completion': return language.completion(params.uri, position, { signal });
     case 'lisp_expand_macro': return language.expandMacro(params.uri, position, { signal });
     case 'lisp_format': return language.formatting(params.uri, params.options ?? { tabSize: 2, insertSpaces: true });
+    case 'lisp_references': return language.references(params.uri, position, { signal, includeDeclaration: true });
+    case 'lisp_rename': return language.rename(params.uri, position, params.newName, { signal });
+    case 'lisp_signature': return language.signatureHelp(params.uri, position, { signal });
   }
 }
 async function handle(message, signal) {
@@ -103,6 +109,7 @@ async function handle(message, signal) {
       if (mode === 'bridge') return { runtime: 'compiled WebAssembly', toolchain: readToolchain(root) };
       language.workspaces = (params.workspaceFolders ?? (params.rootUri ? [{ uri: params.rootUri }] : [])).map((folder) => fileURLToPath(folder.uri));
       return { capabilities: { textDocumentSync: 1, hoverProvider: true, completionProvider: {}, definitionProvider: true, documentFormattingProvider: true,
+        referencesProvider: true, renameProvider: { prepareProvider: true }, signatureHelpProvider: { triggerCharacters: ['(', ' '] },
         experimental: { wdos: readToolchain(root) } }, serverInfo: { name: 'wdos', version: readToolchain(root).version } };
     case 'initialized': language.scan().catch((error) => console.error(error.message)); return null;
     case 'notifications/initialized': return null;
@@ -133,6 +140,10 @@ async function handle(message, signal) {
     case 'textDocument/completion': return language.completion(params.textDocument.uri, params.position, { signal });
     case 'textDocument/definition': return language.definition(params.textDocument.uri, params.position, { signal });
     case 'textDocument/formatting': return language.formatting(params.textDocument.uri, params.options);
+    case 'textDocument/references': return language.references(params.textDocument.uri, params.position, { signal, includeDeclaration: params.context?.includeDeclaration });
+    case 'textDocument/prepareRename': return language.prepareRename(params.textDocument.uri, params.position, { signal });
+    case 'textDocument/rename': return language.rename(params.textDocument.uri, params.position, params.newName, { signal });
+    case 'textDocument/signatureHelp': return language.signatureHelp(params.textDocument.uri, params.position, { signal });
     case 'wdos/expand': return language.expandMacro(params.textDocument.uri, params.position, { signal });
     case 'wdos/start': await ensureRuntime(); return true;
     case 'wdos/eval': return (await ensureRuntime()).evaluate(params.source, 0);
@@ -146,7 +157,8 @@ async function handle(message, signal) {
       name, description: `${name}: wdos Lisp editor tool. Compilation and expansion run macros in an isolated, bounded VM; no program execution or host writes.`,
       inputSchema: { type: 'object', properties: { uri: { type: 'string' }, text: { type: 'string' },
         position: { type: 'object', properties: { line: { type: 'integer', minimum: 0 }, character: { type: 'integer', minimum: 0 } }, required: ['line', 'character'] },
-        options: { type: 'object', properties: { tabSize: { type: 'integer' }, insertSpaces: { type: 'boolean' } } } }, required: ['uri', 'text'], additionalProperties: false },
+        newName: { type: 'string' },
+        options: { type: 'object', properties: { tabSize: { type: 'integer' }, insertSpaces: { type: 'boolean' } } } }, required: ['uri', 'text', ...(name === 'lisp_rename' ? ['newName'] : [])], additionalProperties: false },
     })) };
     case 'tools/call':
       try { return { content: [{ type: 'text', text: JSON.stringify(await tool(params.name, params.arguments ?? {}, signal)) }] }; }
@@ -158,13 +170,28 @@ async function handle(message, signal) {
 // Serialize LSP/MCP operations (especially didOpen/didChange before hover).
 // Bridge requests must be concurrent so input/interrupt can service a running eval.
 let mutations = Promise.resolve();
-function dispatch(message) {
+function dispatch(message, bytes) {
   if (!message || typeof message !== 'object' || typeof message.method !== 'string') {
     send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } });
     return;
   }
   if (message.method === '$/cancelRequest') { requests.get(message.params?.id)?.abort(); return; }
   if (message.method === 'notifications/cancelled') { requests.get(message.params?.requestId)?.abort(); return; }
+  if (message.id !== undefined && requests.has(message.id)) {
+    send({ jsonrpc: '2.0', id: message.id, error: { code: -32600, message: 'Duplicate pending request ID' } });
+    return;
+  }
+  const control = mode === 'bridge' && ['wdos/line', 'wdos/interrupt', 'wdos/key'].includes(message.method);
+  if (pendingCount >= (control ? 40 : 32) || pendingBytes + bytes > MAX_BYTES * 2) {
+    if (message.id !== undefined) send({ jsonrpc: '2.0', id: message.id, error: { code: -32000, message: 'Editor request queue exceeds its request/byte limit' } });
+    else {
+      // Dropping a document mutation silently would corrupt future analysis.
+      console.error('Editor notification queue exceeded its limit');
+      close().then(() => process.exit(1));
+    }
+    return;
+  }
+  pendingCount++; pendingBytes += bytes;
   const controller = new AbortController();
   if (message.id !== undefined) requests.set(message.id, controller);
   const execute = async () => {
@@ -175,7 +202,10 @@ function dispatch(message) {
     } catch (error) {
       if (message.id !== undefined) send({ jsonrpc: '2.0', id: message.id, error: { code: error.name === 'AbortError' ? -32800 : error.code ?? -32603, message: error.message } });
       else console.error(error.message);
-    } finally { if (requests.get(message.id) === controller) requests.delete(message.id); }
+    } finally {
+      pendingCount--; pendingBytes -= bytes;
+      if (requests.get(message.id) === controller) requests.delete(message.id);
+    }
   };
   if (mode === 'bridge') execute();
   else if (['initialize', 'initialized', 'textDocument/didOpen', 'textDocument/didChange', 'textDocument/didClose', 'workspace/didChangeWatchedFiles'].includes(message.method))
@@ -197,7 +227,7 @@ if (mode === 'lsp') {
       if (buffer.length < end + 4 + length) break;
       const body = buffer.subarray(end + 4, end + 4 + length);
       buffer = buffer.subarray(end + 4 + length);
-      try { dispatch(JSON.parse(body.toString('utf8'))); }
+      try { dispatch(JSON.parse(body.toString('utf8')), length); }
       catch { send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
     }
   });
@@ -211,7 +241,7 @@ if (mode === 'lsp') {
     while ((end = buffer.indexOf('\n')) >= 0) {
       const line = buffer.slice(0, end); buffer = buffer.slice(end + 1);
       if (!line.trim()) continue;
-      try { dispatch(JSON.parse(line)); }
+      try { dispatch(JSON.parse(line), Buffer.byteLength(line)); }
       catch { send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
     }
   });

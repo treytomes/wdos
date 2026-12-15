@@ -78,20 +78,26 @@ test('LSP framing and workspace features work over stdio', async () => {
   const uri = pathToFileURL(resolve(folder, 'main.lisp')).href;
   const host = server('--lsp', folder);
   try {
-    assert.equal((await host.request('initialize', { rootUri: pathToFileURL(folder).href })).capabilities.textDocumentSync, 1);
+    const initialized = await host.request('initialize', { rootUri: pathToFileURL(folder).href });
+    assert.equal(initialized.capabilities.textDocumentSync, 1);
+    assert.equal(initialized.capabilities.renameProvider.prepareProvider, true);
+    assert.equal(initialized.capabilities.referencesProvider, true);
     await host.request('textDocument/didOpen', { textDocument: { uri, version: 1, text: '(define (square x) (* x x))\n(square 5)' } });
     assert.equal((await host.request('textDocument/definition', { textDocument: { uri }, position: { line: 1, character: 3 } })).uri, uri);
     assert.match((await host.request('textDocument/hover', { textDocument: { uri }, position: { line: 1, character: 3 } })).contents.value, /define/);
+    assert.equal((await host.request('textDocument/references', { textDocument: { uri }, position: { line: 0, character: 16 }, context: { includeDeclaration: true } })).length, 3);
+    assert.equal((await host.request('textDocument/rename', { textDocument: { uri }, position: { line: 0, character: 16 }, newName: 'input' })).changes[uri].length, 3);
+    assert.match((await host.request('textDocument/signatureHelp', { textDocument: { uri }, position: { line: 1, character: 9 } })).signatures[0].label, /square.*x/);
     await host.request('shutdown');
   } finally { await host.close(); await fs.rm(folder, { recursive: true }); }
 });
-test('MCP advertises six tools and checks Lisp without a Pharo server', async () => {
+test('MCP advertises nine tools and checks Lisp without a Pharo server', async () => {
   const folder = await temporaryDirectory('wdos-ext-mcp-');
   const host = server('--mcp', folder);
   try {
     const initialized = await host.request('initialize', { protocolVersion: '2025-03-26' });
     assert.equal(initialized.serverInfo.name, 'wdos');
-    assert.equal((await host.request('tools/list')).tools.length, 6);
+    assert.equal((await host.request('tools/list')).tools.length, 9);
     const result = await host.request('tools/call', { name: 'lisp_check', arguments: {
       uri: pathToFileURL(resolve(folder, 'main.lisp')).href, text: '(if)',
     } });

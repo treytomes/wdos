@@ -1,0 +1,13 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "wdos": {
+        "type": "local",
+        "command": ["node", "/absolute/path/to/wdos-extension/bin/wdos-mcp.mjs", "--workspace", "/absolute/path/to/project"],
+        "cwd": "/absolute/path/to/project",
+        "protocol": "legacy"
+      }
+    }
+  }
+}

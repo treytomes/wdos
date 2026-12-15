@@ -10,7 +10,7 @@
   "engines": { "vscode": "^1.90.0" },
   "categories": ["Programming Languages"],
   "main": "./dist/extension.js",
-  "activationEvents": ["onLanguage:wdos"],
+  "activationEvents": ["onLanguage:wdos", "onDebug:wdos"],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
@@ -20,6 +20,20 @@
     "virtualWorkspaces": { "supported": false }
   },
   "contributes": {
+    "debuggers": [{
+      "type": "wdos", "label": "wdos condition/restart debugger", "languages": ["wdos"],
+      "configurationAttributes": { "launch": {
+        "required": ["program"],
+        "properties": {
+          "program": { "type": "string", "description": "Saved local Lisp file to run." },
+          "workspace": { "type": "string", "description": "Trusted folder mounted as writable /home." }
+        }
+      }},
+      "initialConfigurations": [{ "type": "wdos", "request": "launch", "name": "Debug wdos File", "program": "${file}" }],
+      "configurationSnippets": [{
+        "label": "wdos: Debug File", "body": { "type": "wdos", "request": "launch", "name": "Debug wdos File", "program": "${file}" }
+      }]
+    }],
     "languages": [
       { "id": "wdos", "aliases": ["wdos Lisp", "wdos"], "extensions": [".lisp"], "configuration": "./language-configuration.json" }
     ],
@@ -35,7 +49,9 @@
       { "command": "wdos.restartRepl", "title": "Restart REPL (Discard Unsaved Definitions)", "category": "wdos" },
       { "command": "wdos.expandMacro", "title": "Expand Macro", "category": "wdos" },
       { "command": "wdos.openManual", "title": "Open User Manual", "category": "wdos" },
-      { "command": "wdos.rebuildRuntime", "title": "Rebuild Compiled Runtime", "category": "wdos" }
+      { "command": "wdos.rebuildRuntime", "title": "Rebuild Compiled Runtime", "category": "wdos" },
+      { "command": "wdos.debugAbort", "title": "Abort Paused Computation", "category": "wdos" },
+      { "command": "wdos.debugInput", "title": "Send Debug Input", "category": "wdos" }
     ],
     "keybindings": [
       { "command": "wdos.sendToRepl", "key": "ctrl+enter", "when": "editorTextFocus && editorLangId == wdos" }
@@ -58,8 +74,9 @@
   },
   "scripts": {
     "generate": "node scripts/generate.mjs",
-    "test": "node --test test/unit.test.cjs test/runtime.test.mjs test/server.test.mjs",
+    "test": "node --test test/unit.test.cjs test/runtime.test.mjs test/server.test.mjs test/features.test.mjs test/hardening.test.mjs",
     "test:vscode": "npm run bundle && node test/integration/run.js",
+    "test:package": "node --test test/package.test.mjs",
     "bundle": "npm run generate && node scripts/bundle.js",
     "vscode:prepublish": "npm run bundle",
     "package": "vsce package --out wdos.vsix"

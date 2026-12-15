@@ -31,3 +31,26 @@
 - Builds check the compiler fixpoint, use clean staging, fingerprint all runtime
   files, and atomically replace generated trees. Tests of source use the current
   checkout; packaged integration tests validate the bundled manifest.
+- References and rename use compiler binding IDs; rename refuses ambiguous,
+  generated, reflective or macro-opaque bindings, capture and source drift.
+  Do not replace these decisions with text matching.
+- DAP bridges the real condition/restart break loop through external Node 24+.
+  Protected `debugger_snapshot` uses worker-local read_line stop=-7; it never
+  resets suspended frames or evaluates user printers. File contexts are not a
+  call stack. Do not advertise source stepping/breakpoints or lexical locals.
+- `npm run test:package` checks the bundled MCP launcher and debugger after a
+  bundle/package build. `vscode-v<version>` tags publish a VSIX release asset;
+  ordinary builds only upload artifacts, never publish to the Marketplace.
+- Automatic DAP evaluation is snapshot-only; arbitrary Lisp requires explicit
+  Debug Console evaluation. Reserve restart input before emitting continued,
+  select protected restart ordinals and preserve input state on refusals.
+- Runtime workspaces use the shared `ScopedHostProvider`, whose buffer accounting
+  follows reads/seeks as well as writes. Keep per-file, aggregate and pending
+  handle bounds before buffer growth, including sparse writes.
+- Source imports use the shared virtual path normalizer and home expander.
+  Only actual directory `load` selects one `init.lisp`; require stays file-only.
+  Validate before normalization, preserve source overlays and include dependency
+  failures in cache keys. Never resolve `/etc` or `/tmp` to native files.
+- `ToolWatchers` owns language/runtime watchers per activation, releases obsolete
+  roots and ignores work after disposal. This JSDoc-typed module is included in
+  the root typecheck; the remaining extension modules still need typed coverage.

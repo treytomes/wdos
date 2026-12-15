@@ -773,6 +773,84 @@
     "call": "(color? value)",
     "description": "#t if value is a color record."
   },
+  "audio-capabilities": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-capabilities)",
+    "description": "Returns a fresh state/format/channels/rate/duration/sample/PCM/voice/handle/media/write/in-flight/context-rate/active-voices alist. Queries never activate. An unwired host reports unavailable, zero limits, empty channels and false format/context rate."
+  },
+  "audio-clip": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-clip samples rate [channels])",
+    "description": "Constructs a canonical copied finite clip from a nonempty signed16 exact-integer vector. Explicit exact rate 8000..48000, mono channels=1, at most 240000 samples and 5 seconds. Pure; never clips floats, opens audio or activates sound."
+  },
+  "audio-clip-channels": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-clip-channels clip)",
+    "description": "Returns the channel count, currently 1 (mono)."
+  },
+  "audio-clip-duration": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-clip-duration clip)",
+    "description": "Returns exact sample-count/sample-rate seconds."
+  },
+  "audio-clip-sample": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-clip-sample clip index)",
+    "description": "Returns an exact sample at an exact zero-based index within the clip."
+  },
+  "audio-clip-sample-count": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-clip-sample-count clip)",
+    "description": "Returns the exact mono sample count."
+  },
+  "audio-clip-sample-rate": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-clip-sample-rate clip)",
+    "description": "Returns the clip's explicit exact sample rate."
+  },
+  "audio-clip-samples": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-clip-samples clip)",
+    "description": "Returns a fresh signed16 sample vector copy; never exposes private storage."
+  },
+  "audio-clip?": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-clip? value)",
+    "description": "#t exactly for a canonical immutable audio clip."
+  },
+  "audio-play!": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-play! clip [gain])",
+    "description": "Flushes earlier drawing errors, uploads bounded binary PCM and immediately accepts one finite voice. Finite real gain 0..1 defaults to 1. Returns unspecified, preserving _. Refusal raises audio reason; no unlock/completion wait, stealing or queued effects. Eight voices per Host; reference replay reserves the complete operation first."
+  },
+  "audio-ready?": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-ready?)",
+    "description": "#t exactly when the state snapshot is ready; never unlocks sound or promises speakers."
+  },
+  "audio-state": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-state)",
+    "description": "Returns unavailable, blocked, suspended or ready without creating/resuming a context. Genuine Enable sound activation is required; readiness is not capacity or audibility."
+  },
+  "audio-stop-all!": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-stop-all!)",
+    "description": "Stops only the private convenience owner's voices, idempotently; unspecified. Other owners/Hosts are unchanged. Closing/halt/reboot releases resources; successful restore is silent, refused restore preserves sound."
+  },
   "alist-delete": {
     "category": "Lists",
     "kind": "procedure",
@@ -2715,7 +2793,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(load path)",
-    "description": "Loads the file at path, relative to the file being loaded, and answers the path it loaded: at the prompt, the path as you gave it; in a file, the name you gave, resolved against the file that holds the load. Source is read and evaluated a form at a time, at the top level; a WebAssembly module from compile-file is linked into the session and run, which needs no compiler. Its own relative paths stay relative to its folder while it runs."
+    "description": "Loads the file at path, relative to the file being loaded, and answers the path it loaded: at the prompt, the path as you gave it; in a file, the name you gave, resolved against the file that holds the load. An existing directory selects its required exact init.lisp, without changing cwd or appending init.lisp to the returned argument path; current-load-path and sibling loads use the actual initializer. A missing or directory initializer raises a file error, without recursive lookup or extension fallback. Source is read and evaluated a form at a time, at the top level; a WebAssembly module from compile-file is linked into the session and run, which needs no compiler. Its own relative paths stay relative to its folder while it runs."
   },
   "main-module?": {
     "category": "The system",
@@ -2763,7 +2841,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(run-file path)",
-    "description": "Loads and executes a source or compiled file like load, but marks its active file frame as the entry module. Relative paths and the returned path follow load. It runs again on every call; nested load/require frames are not entry modules, and a nested run-file gets its own entry frame. Cleanup restores the caller's context on return or unwind."
+    "description": "Loads and executes a source or compiled file like load, but marks its active file frame as the entry module. An existing directory selects its required exact init.lisp; current-load-path names that file, while the returned argument path follows load. It runs again on every call, without automatically calling main or changing cwd; nested load/require frames are not entry modules, and a nested run-file gets its own entry frame. Cleanup restores the caller's context on return or unwind."
   },
   "set-console-cell!": {
     "category": "The system",

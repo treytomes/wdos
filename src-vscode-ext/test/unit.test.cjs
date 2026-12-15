@@ -96,3 +96,41 @@ test('host memory mounts enforce per-file and shared byte quotas', async () => {
   assert.equal(second.write(b, new Uint8Array(3)), -5);
   assert.equal(second.write(b, new Uint8Array(2)), 2);
 });
+test('tool watchers own server lifetimes, replace runtime roots and debounce rebuilds', async () => {
+  const { ToolWatchers } = require('../src/tool-watchers');
+  const created = [];
+  const make = (root) => {
+    const listeners = [];
+    const watcher = { root, disposed: false, onDidChange: (f) => listeners.push(f),
+      onDidCreate: (f) => listeners.push(f), onDidDelete: (f) => listeners.push(f),
+      dispose() { this.disposed = true; listeners.length = 0; },
+      emit() { for (const f of listeners) f(); } };
+    created.push(watcher); return watcher;
+  };
+  let refreshed, count = 0;
+  const waiting = new Promise((done) => { refreshed = done; });
+  const owner = new ToolWatchers({ createLanguage: () => make('language'), createRuntime: make,
+    refresh: async () => { count++; refreshed(); }, onError: (error) => { throw error; }, delay: 0 });
+  const old = owner.startLanguage(), current = owner.startLanguage();
+  assert.ok(old.disposed);
+  owner.clearLanguage(old);
+  assert.ok(!current.disposed);
+  owner.watchRuntime('/first');
+  const first = created.at(-1);
+  first.emit();
+  owner.watchRuntime('/second');
+  assert.ok(first.disposed);
+  const second = created.at(-1);
+  second.emit(); second.emit();
+  await waiting;
+  assert.equal(count, 1);
+  owner.watchRuntime('/second');
+  assert.equal(created.at(-1), second);
+  owner.dispose();
+  assert.ok(current.disposed); assert.ok(second.disposed);
+  assert.equal(owner.timer, null);
+  assert.throws(() => owner.startLanguage(), /closed/);
+  const total = created.length;
+  owner.watchRuntime('/third');
+  assert.equal(created.length, total);
+});

@@ -70,8 +70,16 @@ test('general keyboard input is routed through the real wdos queue', async () =>
   const runtime = new Runtime();
   try {
     await runtime.boot();
+    const owner = runtime.text.consoleInput;
+    let subscribed;
+    const ready = new Promise((done) => { subscribed = done; });
+    const select = owner.setSubscription.bind(owner);
+    owner.setSubscription = (selection, mask) => {
+      select(selection, mask);
+      if (selection === 2) subscribed();
+    };
     const pending = runtime.evaluate('(with-input-events (lambda () (let ((event (input-read-event 1000))) (and event (input-event-matches? event \'s \'(ctrl) \'down)))))');
-    await new Promise((done) => setTimeout(done, 100));
+    await Promise.race([ready, pending.then(() => { throw new Error('program ended before selecting general input'); })]);
     runtime.key('s', { ctrl: true });
     runtime.key('s', { ctrl: true, action: 'up' });
     assert.match((await pending).output, /#t/);
