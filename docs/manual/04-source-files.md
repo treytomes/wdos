@@ -149,8 +149,10 @@ A symbol names a library in `/lib`. Five are supplied (see the
 | `(require 'net)` | `net-request` and the response procedures, which reach a URL through `/dev/net` ([Chapter 3](03-files-and-directories.md#sending-a-request)); the desktop app only |
 | `(require 'regex)` | Regular expressions, from `regexp` to the match's own procedures ([Chapter 11](11-regular-expressions.md)) |
 
-`format`, the JSON procedures and the standard color records are already built in, so you don't need to
-require them.
+`format`, the JSON procedures, standard color records, console/input procedures,
+prompts and the display-layer library are already loaded at boot, so you don't
+need to require them. `(require 'display)` is harmless but redundant; the
+available layer methods are listed in [Chapter 12](12-console-input-and-layers.md#program-layers).
 
 wdos has no namespaces. Everything a library defines becomes a global name,
 just as `load` would make it.

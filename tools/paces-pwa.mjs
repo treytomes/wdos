@@ -21,6 +21,7 @@ import { basename, dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { COG_EXAMPLES, COG_LIBRARY } from '../src/cog/kernel.js';
+import { readAll } from '../src/cog/reader.js';
 import { startDevServer } from './dev-server.mjs';
 import { iconFiles } from './make-icons.mjs';
 import { parseDocumentation, renderGlossary } from './manual-glossary.mjs';
@@ -399,10 +400,64 @@ await check('manual / console reference covers every documented public console a
     const escaped = entry.name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
     assert.match(reference, new RegExp(`(?:\\(|\`)${escaped}(?=[\\s)\`])`, 'u'), `${entry.name} has a reference entry`);
   }
+  // Names alone also pass when an API is merely mentioned in future-work prose.
+  // Require actual reference signatures with the documented argument structure.
+  const signatures = [...reference.matchAll(/`\(([^`]+)\)`/gu)].map((match) => `(${match[1]})`);
+  const shape = (/** @type {string} */ call) => call.replace(
+    /^(\([^\s)]+)([\s\S]*)$/u,
+    (_, name, args) => name + args.replace(/[^\s()[\].]+/gu, 'arg'),
+  );
+  for (const entry of entries.filter((entry) => entry.kind === 'procedure')) {
+    const calls = entry.name === 'with-input-events'
+      ? ['(with-input-events thunk)', '(with-input-events kinds thunk)']
+      : [entry.call];
+    for (const call of calls) {
+      assert.ok(signatures.some((signature) => shape(signature) === shape(call)),
+        `${entry.name} has a signature with the documented required/optional arguments: ${call}`);
+    }
+  }
   const index = await read('docs/manual/README.md');
   const prompt = await read('docs/manual/02-the-prompt.md');
   assert.ok(index.includes('(12-console-input-and-layers.md)'), 'index links the complete console reference');
   assert.ok(prompt.includes('(12-console-input-and-layers.md)'), 'prompt tutorial links the reference');
+});
+
+await check('manual / shipped general input is discoverable and distinct from legacy and future devices', async () => {
+  const reference = await read('docs/manual/12-console-input-and-layers.md');
+  for (const path of ['docs/manual/README.md', 'docs/manual/02-the-prompt.md']) {
+    assert.ok((await read(path)).includes('(12-console-input-and-layers.md#general-keyboard-events)'),
+      `${path} links directly to general input`);
+  }
+  const glossary = renderGlossary(parseDocumentation(await read('lib/documentation.lisp')));
+  assert.ok(glossary.includes('[General keyboard events](12-console-input-and-layers.md#general-keyboard-events)'));
+  const general = reference.split('## General keyboard events\n')[1]?.split('## Live terminal ports\n')[0] ?? '';
+  for (const match of reference.matchAll(/```lisp\n([\s\S]*?)\n```/gu)) {
+    assert.ok(readAll(match[1] ?? '').length > 0, 'each standalone console example parses completely');
+  }
+  assert.match(general, /255 ordinary events plus one priority recovery/u);
+  assert.match(general, /256-event\/drop-oldest/u, 'legacy loss semantics remain distinct');
+  assert.match(general, /without consuming an event/u, 'cross-reader refusal is documented');
+  assert.match(general, /proper[\s\S]*unique list[\s\S]*shift[\s\S]*ctrl[\s\S]*alt[\s\S]*meta/u);
+  assert.match(general, /validated[\s\S]*not a key/u, 'matcher validation is not skipped for other kinds');
+  assert.match(general, /input-event-recovery-keys event[\s\S]*input-event-recovery-dropped event/u,
+    'the inspector demonstrates recovery snapshots, not just the event name');
+  assert.match(general, /input-key-down\? 'right[\s\S]*input-key-down\? 'left[\s\S]*wait-frame/u,
+    'a finite held-arrow example uses mirrored state and frame pacing');
+  assert.doesNotMatch(general, /^\| `\((?:input-event-(?:pointer|wheel|text)|input-position->)/mu,
+    'proposed device procedures are not shipped reference entries');
+  const images = await read('docs/manual/05-images.md');
+  assert.match(images, /live terminal ports[\s\S]*graphics handles[\s\S]*even stale/u);
+  assert.match(images, /not the reference/u);
+  const layers = reference.split('## Program layers\n')[1]?.split('## Startup and prompts\n')[0] ?? '';
+  assert.match(layers, /3 is protected[\s\S]*off[\s\S]*solid-color[\s\S]*text/u);
+  assert.match(layers, /eleven methods/u);
+  assert.match(layers, /display-dimensions d[\s\S]*cells[\s\S]*not CSS/u);
+  assert.match(layers, /live \*\*or stale\*\*[\s\S]*image/u);
+  assert.match(layers, /current[\s\S]*layer-7 color\/alpha[\s\S]*not an image's backdrop/u);
+  assert.match(layers, /layers 0–2 and 4–6[\s\S]*Solid-color 7[\s\S]*non-solid 7/u);
+  const files = await read('docs/manual/03-files-and-directories.md');
+  assert.doesNotMatch(files, /Keys as they are pressed and released are not there yet|no call yet to put text/u);
+  assert.ok(files.includes('(12-console-input-and-layers.md#general-keyboard-events)'));
 });
 
 /**

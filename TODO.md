@@ -218,11 +218,11 @@ REPL on 2026-12-11, while E11 was in progress.
 
 The display system (`src/display/`, [docs/display.md](docs/display.md)) has
 eight layers of six modes: solid color, CP437 text, a page-sized RGBA pixel
-buffer, a tile map over a tile set, and sprites. Lisp currently has stream
-console output, clearing and configurable tab stops, not the general display API.
-The console core is now specified in [docs/console.md](docs/console.md); its
-clear and tab-stop operations already exist, but positioning, colors and the
-rest of that API remain to implement. Track F gives a program the rest, so a
+buffer, a tile map over a tile set, and sprites. Lisp implements the complete
+console core and F2's borrowed layers, solid colors/alpha and program-owned text
+drawing in both evaluators. [docs/console.md](docs/console.md) and
+[manual chapter 12](docs/manual/12-console-input-and-layers.md) document the
+shipped operations. Later F3–F8 work gives a program the rest, so a
 person can plot pixels, move sprites, load images, set tile maps, build tile
 sets and make off-screen displays from the prompt, and test the machine live.
 It starts when Track E closes (E10).
@@ -232,45 +232,43 @@ cog-lisp has a console and a TUI library in its specs (`specs/29-console.md`,
 native CP437 terminal without Pharo or ANSI. There is no pixel graphics API to
 copy. Mini Micro's display, which the layer model already follows in spirit, is
 the guide for what a program can do; cog-lisp's conventions are the guide for how it is
-spelled: a library loaded with `(require 'display)`, `!` on what mutates, `?`
+spelled: the boot-loaded display library (`require 'display` is harmless), `!` on what mutates, `?`
 on predicates, errors in cog-lisp's words as conditions a program can guard.
 
 ### F1. The boundary, settled and written down
 
-The remaining graphics boundary's first layer milestone is drafted in
-[docs/graphics-boundary.md](docs/graphics-boundary.md). It is a proposal, not
-implemented API; the console procedure core is complete below.
+The implemented layer/text boundary is recorded in
+[docs/graphics-boundary.md](docs/graphics-boundary.md). Later graphics families
+remain separate milestones; the console and F2 procedure cores are complete.
 
 The machine runs in a worker and the display lives on the page's thread, so
 every display call crosses the same boundary the console does. That boundary is
 the design, and it is settled in [docs/display.md](docs/display.md) and
 [docs/os.md](docs/os.md) before code depends on it, as E4 settled the runtime.
 
-- [ ] **How calls cross.** A drawing call answers nothing a program needs, so
-      it should not cost a round trip through `Atomics.wait`: draws are
-      staged into a command buffer in the runtime's linear memory and posted
-      without waiting, as console output is, and flushed when the buffer
-      fills, when the program waits for a frame, and before any call that
-      answers. The console uses the terminal-handle control design in
-      [docs/console.md](docs/console.md), with one ordered writer and a batched
-      mutation path. A query (a pixel's color, an image's size, the page's size,
-      whether two sprites overlap) flushes and blocks. Settle whether this is
-      one new numbered call carrying the buffer (a fresh ABI slot, not 18,
-      which is `image_files`), or a device, `/dev/display`, written as
-      `/dev/net` and `/dev/db` are; the
-      lean is the numbered call, since the console's own path is numbered and
-      a device's bytes would need a format of their own anyway.
+- [x] **How calls cross.** Graphics syscall 31 carries owned, bounded drawing
+      batches without a per-cell worker round trip; queries, frame waits and
+      delivery barriers flush and report deferred failures. Whole batches
+      validate before effects. Console operations retain their separate
+      terminal-handle control path and ordered writer. Implemented for F2;
+      later drawing families extend this boundary rather than inventing
+      `/dev/display` or repurposing `image_files`.
 - [ ] **What a program holds.** A display, an image, a sprite and a tile set
       live on the page; a program holds a handle to each, a Lisp value that
       prints as `#<sprite 12>` and answers its own predicate. Settle when the
       page's object is freed: explicitly (`free!`), when the session starts
       over, or when the handle is collected (WasmGC gives no finalizer; the
       worker's host could register the handle with a `FinalizationRegistry`).
+      F2's borrowed display wrappers and stale attachment generations are
+      implemented; allocation/freeing for later owned resources remains open.
 - [ ] **What an image of the session does with them.** A handle cannot travel
       in a saved image as it is (E8 refuses what it cannot write). Settle
       whether `save` refuses a session that holds one, writes the page's
       state (pixels, tile cells, sprite fields) into the image, or carries how
       each was made (an image's file path) and remakes it on `restore`.
+      Reachable F2 handles already refuse save; successful restore invalidates
+      them and resets program reserves, preserving the current solid backdrop.
+      Later image/sprite/tile resource persistence still needs its own decision.
 - [x] **The console's public API and ownership are settled.**
       [docs/console.md](docs/console.md) specifies colors, caret, clearing,
       dimensions, cursor state, positioned text, raw cells, regions, scrolling,

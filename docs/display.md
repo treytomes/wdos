@@ -42,7 +42,8 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
 
 ### Lisp layers (first F2 milestone)
 
-`(require 'display)` makes the layer library available in both evaluators.
+The layer library is loaded at boot in both evaluators.
+`(require 'display)` is harmless but unnecessary.
 Standard `display`, `write` and port output keep their printing behavior.
 
 | Procedure | Result |

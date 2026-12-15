@@ -160,7 +160,7 @@ function anchor(heading) {
 const SECTION_CHAPTER = {
   'Colors': 'Chapter 12 of the manual, [Colors and transparency](12-console-input-and-layers.md#colors-and-transparency), explains RGBA records, palette and console backgrounds.',
   'Hash tables': 'Chapter 10 of the manual, [Hash tables](10-hash-tables.md), explains them and follows an example.',
-  'The system': 'Chapter 12 of the manual, [Console, input and program text layers](12-console-input-and-layers.md), gives the full console, raw-input, layer, timing and prompt reference with examples.',
+  'The system': 'Chapter 12 of the manual, [Console, input and program text layers](12-console-input-and-layers.md), gives the full console, layer, timing and prompt reference. [General keyboard events](12-console-input-and-layers.md#general-keyboard-events) covers input-* procedures, exact shortcuts and recovery alongside legacy raw input.',
 };
 
 /**

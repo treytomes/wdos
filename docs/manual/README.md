@@ -44,7 +44,9 @@ there too.
     data, the words of a pattern, a match and its groups, replacing and
     splitting, and what a pattern cannot do.
 12. [Console, input and program text layers](12-console-input-and-layers.md):
-    complete signatures, drawing/state rules, raw events and key combinations,
+    complete signatures, drawing/state rules, legacy raw events and
+    [general keyboard events](12-console-input-and-layers.md#general-keyboard-events)
+    with exact shortcuts and recovery,
     live terminal ports, frame timing, program text layers and startup recipes.
 
 ## Conventions

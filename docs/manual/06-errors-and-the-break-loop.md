@@ -134,6 +134,14 @@ restarts: [0] continue [1] abort
 Ctrl+C also stops a form that waits for a line. The break loop opens where the
 read stands, and `continue` reads a line again ([Chapter 3](03-files-and-directories.md#writing-to-the-screen)).
 
+It also interrupts raw event and frame waits. The compiled debugger temporarily
+owns line input; continue restores the saved raw subscription, with a
+`scope-return` recovery for general input, or requests a fresh future frame.
+Abort unwinds scopes; a native engine trap restores line ownership. The reference
+evaluator instead unwinds a pending input scope without a resumable debugger.
+See [input recovery](12-console-input-and-layers.md#recovery-focus-and-interruption)
+and [frame waits](12-console-input-and-layers.md#delivery-frames-and-page-size).
+
 Ctrl+C does nothing at an idle prompt, and it doesn't interfere with copying
 text you have selected. Your own error handlers never see an interrupt, so a
 `guard` can't swallow it.

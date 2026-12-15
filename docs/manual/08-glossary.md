@@ -1491,7 +1491,7 @@ Writes x with a datum label for every part it shares, so the sharing reads back.
 
 ## The system
 
-Chapter 12 of the manual, [Console, input and program text layers](12-console-input-and-layers.md), gives the full console, raw-input, layer, timing and prompt reference with examples.
+Chapter 12 of the manual, [Console, input and program text layers](12-console-input-and-layers.md), gives the full console, layer, timing and prompt reference. [General keyboard events](12-console-input-and-layers.md#general-keyboard-events) covers input-* procedures, exact shortcuts and recovery alongside legacy raw input.
 
 **`*env*`** · *value*  
 `*env*`  
@@ -1631,7 +1631,7 @@ Whether positioned text and clearing on a program text layer swap foreground/bac
 
 **`display-layer`** · *procedure*  
 `(display-layer n)`  
-A borrowed opaque handle for layer n (0 to 7, except protected console layer 3). A mode change invalidates old handles, even when a reserved display is reactivated. Graphics handles cannot be saved in session images. Available through require display; standard display remains printing.
+A borrowed opaque handle for layer n (0 to 7, except protected console layer 3). A mode change invalidates old handles, even when a reserved display is reactivated. Graphics handles cannot be saved in session images. Loaded at boot; require display is harmless but unnecessary. Standard display remains printing.
 
 **`display-mode`** · *procedure*  
 `(display-mode n)`  

@@ -3,7 +3,8 @@
 This chapter is the complete reference for the **implemented** console API in
 both evaluators. Start with [the prompt tutorials](02-the-prompt.md#console-position-and-colors)
 if you have not drawn on the screen before. These are low-level procedures,
-not an ANSI terminal, widget toolkit or proposed unified input library.
+not an ANSI terminal or widget toolkit. General keyboard input is implemented;
+pointer, wheel and committed-text input remain future work.
 
 ## Finding an operation
 
@@ -415,6 +416,8 @@ handles. Returned lists are fresh. A projected key/resize record can be passed
 to the existing `console-event-*` accessors without another read.
 Same-runtime images retain wrappers and shared record identity, not live
 subscriptions, queues, counters, held keys or pending reads.
+Image save/restore is supported by the compiled prompt, not the reference
+evaluator; the event procedures themselves work in both.
 
 Epochs and sequences are unsigned 64-bit exact integers; exhausted counters
 fail rather than wrap. Sequence gaps are not a reliable loss detector.
@@ -464,6 +467,13 @@ Escape, timeout or twenty events:
                                  (input-event-recovery-reason event)))
                     (newline)
                     (cond
+                      ((eq? (input-event-kind event) 'recovery)
+                       (write (list 'resync
+                                    (input-event-recovery-keys event)
+                                    (input-event-recovery-dropped event)
+                                    (input-event-page-size event)
+                                    (input-event-console-size event)))
+                       (newline))
                       ((input-event-matches? event 's '(ctrl) 'down)
                        (display "Ctrl+S matched") (newline))
                       ((input-event-matches? event 's '(ctrl shift) 'down)
@@ -476,6 +486,27 @@ Like the legacy inspector, this reports matches; it does not save files.
 Handle recovery explicitly in applications that maintain their own key-edge
 state. Use held-key queries for continuous movement and `wait-frame` for
 frame-driven updates.
+
+This five-frame held-arrow example keeps no edge-derived state: each update
+uses current held keys, so it cannot retain a missed release. It returns the
+final column, leaves the console caret/style unchanged and does not wait for
+a key. Use the compiled prompt for a continuous version.
+
+```lisp
+(with-input-events '(key)
+  (lambda ()
+    (let loop ((remaining 5) (column 0))
+      (if (= remaining 0)
+          column
+          (let ((next (max 0 (min (- (car (console-size)) 1)
+                                 (+ column
+                                    (if (input-key-down? 'right) 1 0)
+                                    (if (input-key-down? 'left) -1 0))))))
+            (console-write-at! column 0 " ")
+            (console-write-at! next 0 "*")
+            (wait-frame)
+            (loop (- remaining 1) next))))))
+```
 
 ## Live terminal ports
 

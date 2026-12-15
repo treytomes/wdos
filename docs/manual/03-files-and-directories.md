@@ -199,19 +199,22 @@ time, and `(char-ready?)` is false at the prompt until a line is typed.
 Press **Ctrl+C** to stop waiting for a line: the break loop opens where the read
 stands, and `continue` reads a line again.
 
-Keys as they are pressed and released are not there yet. A program reads a
-whole line, so it cannot see one key at a time, or a key that is held down.
+For individual key presses/releases/repeats and held keys, select a scoped raw
+view: [legacy console input](12-console-input-and-layers.md#raw-input) or
+[general keyboard events](12-console-input-and-layers.md#general-keyboard-events).
+The general view also reports recovery; neither view competes with the editor.
 
-Text goes where the caret is, in the console's colour and background. wdos has
-no call yet to put text at a given column and row, or to set a foreground or
-background colour from Lisp. `demo.html` shows what the display layers can do
-with colour and cells; the console keeps to plain text.
+Ordinary output uses the caret and selected console colors. Lisp can also
+select colors and draw positioned text or raw cells without moving the caret;
+see [drawing](12-console-input-and-layers.md#drawing). Program-owned text layers
+are available too. `demo.html` demonstrates host graphics modes, not a promise
+that pixel, sprite or tile APIs are available from Lisp.
 
 ## The current directory
 
 ```lisp
 > (pwd)
-/
+/home
 > (cd "/home")
 "/home"
 > (cd "..")

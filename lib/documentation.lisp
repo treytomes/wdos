@@ -135,7 +135,7 @@
 (display-size "The system" procedure "(display-size)"
   "The committed drawable page surface as (width height), rounded to whole CSS pixels. Includes partial-cell space; excludes the reserved toolbar inset and ignores device-pixel ratio. Zero dimensions are valid for a hidden/minimized surface. Delivers earlier console drawing/errors but does not otherwise move the caret or change style. A host without actual page geometry raises a condition, never guesses from text cells.")
 (display-layer "The system" procedure "(display-layer n)"
-  "A borrowed opaque handle for layer n (0 to 7, except protected console layer 3). A mode change invalidates old handles, even when a reserved display is reactivated. Graphics handles cannot be saved in session images. Available through require display; standard display remains printing.")
+  "A borrowed opaque handle for layer n (0 to 7, except protected console layer 3). A mode change invalidates old handles, even when a reserved display is reactivated. Graphics handles cannot be saved in session images. Loaded at boot; require display is harmless but unnecessary. Standard display remains printing.")
 (display-mode "The system" procedure "(display-mode n)"
   "The selected layer mode as a symbol. Console layer 3 may report text, but has no graphics handle.")
 (set-display-mode! "The system" procedure "(set-display-mode! n mode)"

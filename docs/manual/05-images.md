@@ -30,6 +30,8 @@ already built. You need both:
 
 An image doesn't hold the screen's contents, your command history, or a
 computation that is still in progress.
+The image procedures described here are supported by the compiled prompt,
+not the reference (`?kernel=cog`) evaluator.
 
 ## Saving
 
@@ -84,7 +86,9 @@ error: unbound variable: later
 ```
 
 You can restore in a new session, after a reload, in another browser, or on
-another computer. The only requirement is the same version of wdos. To restore
+another computer with a compatible compiled runtime and compiler. The version
+label alone is not sufficient: a rebuilt runtime may refuse an older image.
+To restore
 on another computer, copy the `.wdimg` file there — the one you downloaded with
 **save image** — then use **from a file…** in the **session image** menu
 ([the buttons on the page](#the-buttons-on-the-page)).
@@ -150,6 +154,19 @@ Nearly every value can be saved. The exceptions are a *restart* (a value from
 the condition system, [Chapter 6](06-errors-and-the-break-loop.md)) and a
 condition or port that contains itself. If a variable holds one of these,
 `save` reports an error instead of saving.
+
+Reachable **live terminal ports** and opaque **graphics handles**, even stale
+ones, are also refused. Close terminal ports and keep layer handles local;
+do not leave a handle in `_`. See [ports](12-console-input-and-layers.md#live-terminal-ports)
+and [layer handles](12-console-input-and-layers.md#handles-modes-and-solid-colors).
+
+Color records, prompt templates and historical console/general input events
+can be saved, including shared projected records. Input queues, held keys,
+subscriptions, live counters and waits cannot. Successful restore starts line
+input, invalidates graphics handles and discards program layers. It preserves
+the **current** solid layer-7 color/alpha, not a backdrop from the image;
+non-solid layer 7 resets to solid black. Restore does not rerun `/home/init.lisp`.
+See [startup and prompts](12-console-input-and-layers.md#startup-and-prompts).
 
 ## Good habits
 

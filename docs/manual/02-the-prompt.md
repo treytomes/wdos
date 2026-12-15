@@ -1,6 +1,6 @@
 # 2. The prompt
 
-The `[/]>` prompt is a Lisp REPL: it **r**eads a form, **e**valuates it,
+The `[/home]>` prompt is a Lisp REPL: it **r**eads a form, **e**valuates it,
 **p**rints the value and **l**oops back for the next one. It's the only shell
 wdos has, so you do all your work through it.
 
@@ -39,7 +39,8 @@ blue current directory and a white `$ ` marker and editing text:
   "$ ")
 ```
 
-With the display library installed, the same init script can select a solid
+The display library is already loaded at boot; `require` below is harmless,
+not mandatory. The same init script can select a solid
 backdrop before setting console style and prompt segments:
 
 ```lisp
@@ -525,6 +526,29 @@ mode; a restored VM starts with normal line input.
 Mouse, gamepad and paste support remain later work.
 Ordinary `display`, `write` and port operations keep their existing meanings.
 
+### General keyboard events and exact shortcuts
+
+For new keyboard programs, `with-input-events` selects the general view of the
+same input owner. It admits `key`, `resize` and mandatory `recovery` events;
+it does not implement mouse, wheel or committed text. A finite poll is:
+
+```lisp
+(with-input-events '(key resize)
+  (lambda ()
+    (let ((event (input-read-event 0)))
+      (list (if event (input-event-kind event) #f)
+            (if event (input-event-matches? event 's '(ctrl) 'down) #f)
+            (input-key-down? 'left)))))
+```
+
+The matcher requires exactly Ctrl+S, not Ctrl+Shift+S or auto-repeat. In this
+scope use `input-read-event`, not `console-read-event`; project an already-read
+key/resize with `input-event-console-event` to use legacy accessors.
+Recovery reports focus, scope changes or lost events so programs can reset
+edge-derived state. See [General keyboard events](12-console-input-and-layers.md#general-keyboard-events)
+for both scope signatures, recovery snapshots and a finite interactive inspector.
+Browser/OS-reserved shortcuts are not guaranteed to reach the program.
+
 ### Reusing the last result
 
 `_` holds the last value printed by the REPL:
@@ -647,7 +671,7 @@ A new list of the results of calling proc on each element of list.
 > (documentation-category 'map)
 "Lists"
 > (documentation-categories)
-("Special forms" "Derived forms" "Equality and types" "Numbers" "Lists" ...)
+("Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Lists" ...)
 ```
 
 Wrap `documentation` in `display` to read the text without the quotes and the

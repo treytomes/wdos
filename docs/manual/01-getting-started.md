@@ -167,7 +167,7 @@ is built into the system.
 
 ```lisp
 > (pwd)
-/
+/home
 > (ls "/bin")
 echo.lisp
 ls.lisp
@@ -281,6 +281,8 @@ what `(exit)` does.
 
 - To find out what a built-in name does, type `(documentation 'name)` at the
   prompt, or look it up in the [glossary](08-glossary.md).
+- To draw console or program-layer text, or read keyboard events and exact
+  shortcuts, see [Chapter 12](12-console-input-and-layers.md).
 - If you already know some Lisp, skim [Chapter 2](02-the-prompt.md) for what
   is specific to wdos, then read [Chapters 3](03-files-and-directories.md) and
   [4](04-source-files.md).

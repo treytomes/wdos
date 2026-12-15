@@ -50,18 +50,18 @@ The observable recovery contract below belongs to general subscriptions.
 
 ### Ownership and reads
 
-| Proposed procedure | Contract |
+| Implemented G2 procedure | Contract |
 | --- | --- |
-| `(with-input-events thunk)` | Acquire general raw input for the dynamic extent of a zero-argument procedure; default admitted kinds are the currently supported subset of `key`, `pointer`, `wheel`, `resize`, and mandatory `recovery`. It never implicitly selects later `text`. |
-| `(with-input-events kinds thunk)` | Same, with a proper list of unique supported device-kind symbols; `recovery` is always included implicitly. `text` is selectable only once G4 implements it. |
+| `(with-input-events thunk)` | Acquire general raw input for the dynamic extent of a zero-argument procedure; default admitted kinds today are `key`, `resize`, and mandatory `recovery`. It never implicitly selects later `text`. |
+| `(with-input-events kinds thunk)` | Same, with a proper list of unique symbols from `key`, `resize`, `recovery` today; `recovery` is always included implicitly. Pointer/wheel/text selections are refused until their implementation milestones. |
 | `(input-read-event [timeout-ms])` | In a general scope, consume the next event, or return `#f` on timeout. No argument waits indefinitely; 0 polls; an exact integer from 1 through 2147483647 bounds the wait in milliseconds. Explicit negative values, fractions and additional arguments are errors. |
 | `(input-event? value)` | True only for a canonical general event wrapper; false for other values, including a bare legacy console record. |
-| `(input-event-kind event)` | A kind symbol: `key`, `pointer`, `wheel`, `resize`, `recovery`, or later `text`. |
+| `(input-event-kind event)` | A kind symbol: `key`, `resize` or `recovery` today; `pointer`, `wheel` and `text` remain later-device proposals. |
 | `(input-event-epoch event)` | Exact nonnegative loss/ownership epoch recorded when this event was admitted. |
 | `(input-event-sequence event)` | Exact nonnegative owner-local admission ordinal; not a timestamp. |
 | `(input-event-console-event event)` | The contained canonical console record for `key`/`resize`, otherwise `#f`; no extra event read or new record copy. |
 | `(input-key-down? key)` | G2: the same logical-key held query as `console-key-down?`, separate from consuming events and without per-key worker round trips. |
-| `(input-event-matches? event key modifiers action)` | G2: exact modifier-set matching, independent of order; non-key events return `#f`; `down`, `up`, `repeat` are distinct. Not implemented by G1. |
+| `(input-event-matches? event key modifiers action)` | G2: exact modifier-set matching, independent of order; non-key events return `#f`; `down`, `up`, `repeat` are distinct. |
 
 Unknown/unimplemented subscriptions fail at acquisition, without changing the
 owner or queue. A list excluding `key` affects delivery, not held-key tracking.
@@ -87,6 +87,11 @@ or setters; ordinary record identity equality applies.
 | `resize` | `input-event-page-size`: `(width height)` in whole drawable CSS pixels; `input-event-console-size`: `(columns rows)`; contained legacy record reports the same cell size. |
 | `recovery` | `input-event-recovery-reason`: `overflow`/`blur`/`focus-return`/`scope-return`/`payload-limit`; `input-event-recovery-dropped`: exact count of admitted ordinary events discarded since the last delivered recovery; `input-event-recovery-keys`: held logical key symbols; `input-event-recovery-buttons`: mouse buttons held; `input-event-recovery-position`: last known mouse `(x y)` or `#f`; `input-event-page-size` and `input-event-console-size`: current size snapshot. |
 | `text` (G4) | `input-event-text`: copied committed Unicode string; `input-event-text-source`: `typing`/`composition`/`paste`; `input-event-text-commit`: owner-local commit ordinal; `input-event-text-part`: zero-based chunk index; `input-event-text-final?`: last chunk of that commit. No preedit/composition-update events in this contract. |
+
+In shipped G2, recovery reasons are `overflow`, `blur`, `focus-return` and
+`scope-return` only; `payload-limit` belongs to future committed text.
+Recovery buttons are empty and position is `#f`. Pointer/wheel/text rows
+above describe later milestones, not installed accessors.
 
 `input-event-modifiers` is `#f` on resize/recovery/text, not a misleading empty
 keyboard snapshot. A key event can legitimately have no character. Key identity
@@ -336,12 +341,9 @@ Legacy terminal requests 23–26 and their packets are unchanged. No new syscall
 or WasmGC type index is allocated. G3 position conversion remains unallocated.
 
 Retain syscall `control` (27) on an existing console/tty I/O descriptor.
-Propose named new private operations `inputCapabilities`,
-`getInputSubscription`, `setInputSubscription`, `readInputEvent` and
-`positionToConsoleCell`; **do not allocate their request numbers in this design**.
-They are terminal-control request ids, not syscall slots. Implementation must
-allocate unused control ids in `src/fs/control.js`, review other accepted
-contracts, and bump the advertised ABI version for the new capability.
+The four G2 private operations above are allocated in `src/fs/control.js`.
+The proposed G3 `positionToConsoleCell` request remains unallocated.
+These are terminal-control request ids, not syscall slots.
 Syscalls frame 28, time 29, page-size 30 and graphics 31 remain untouched.
 No `/dev/input` competitor, writable event command stream or new syscall is
 needed to extend the current atomic control path.
@@ -366,10 +368,10 @@ reserved zero bytes at 12; capacity must equal the actual buffer length.
 Reply 0 means timeout; negative status means failure; a positive status is the
 complete actual envelope length, never greater than capacity. A too-small
 buffer fails without removing an event; the normal Lisp wrapper always supplies
-3072. This needs a new variable-length query validator in the reference path,
-which today expects full fixed query buffers except the legacy timeout.
+3072. G2 includes variable-length query validation in the reference path.
 
-Proposed version-1 envelope header, little endian:
+Version-1 envelope header, little endian (G2 implements key/resize/recovery;
+the other payloads below remain proposals):
 
 | Offset | Field |
 | ---: | --- |
@@ -430,8 +432,8 @@ snapshot, redelivering them after the input buffer is restaged: no second
 dequeue, regenerated snapshot, repeated draw or fresh timeout. Private cached
 terminal acquisition remains outside the datum log. Worker/page reply delivery
 must preserve the same ownership cancellation generation so late answers cannot
-escape their scope. These are implementation obligations, not features already
-provided by today's fixed-query decoder.
+escape their scope. G2 implements these obligations for key/resize/recovery;
+later-device implementations must preserve them.
 
 ## 7. Current keyboard and proposed mixed-device examples
 
@@ -455,7 +457,7 @@ Mixed stream with an explicit legacy projection:
         (loop)))))
 ```
 
-Selective delivery and a proposed exact shortcut helper:
+Selective delivery and the implemented exact shortcut helper:
 
 ```scheme
 ;; G2 keyboard example — explicitly keep key character delivery.
