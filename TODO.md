@@ -137,7 +137,7 @@ Settled on 2026-12-10, for Track E:
 | 4 | The demo, in Lisp, and live testing | F8 | The acceptance test: `public/demo.js` rewritten at the prompt |
 | 5 | Unified keyboard, pointer and text input | G | Extend the working console event core without competing device queues |
 | 6 | Audio device, playback and procedural sound effects | H | A small PCM device underneath a deterministic bfxr-style Lisp library |
-| 7 | XML, and SVG files rendered to images | I | Graphics' `.sfx`: standard SVG rendered by pure Lisp into F4 images, for game tiles and entities |
+| 7 | XML, raster drawing, and SVG files rendered to images | I | Graphics' `.sfx`: curves on pixel displays, a pure Lisp raster engine, and standard SVG drawn with it into F4 images, for game tiles and entities |
 
 Tracks A to D (Lisp at the prompt, one root, the kernel's own memory, and
 persistence) are finished, and so is Track E but for one decision. Their
@@ -1148,18 +1148,21 @@ streaming/stereo or a new sound-device protocol.
 
 ---
 
-## Track I — XML, and SVG graphics
+## Track I — XML, raster drawing and SVG graphics
 
 Proposed 2026-12-17. What `.sfx` is to sound, SVG becomes to pictures: a
 standard SVG file, drawn in Inkscape or any editor, is read by a general XML
-library, validated into plain list data, and rendered by a pure Lisp
-rasterizer into RGBA pixels that become an F4 image. The first use is tiles and
-entities for a small JRPG-style game. The designs are
-[docs/xml.md](docs/xml.md) and [docs/svg.md](docs/svg.md); both are proposals
-until I1 accepts them.
+library, validated into plain list data, and drawn by a pure Lisp raster
+engine into pixels that become an F4 image. The raster engine is a library in
+its own right, so a program draws paths, curves and strokes with the same
+engine an SVG file uses, and pixel displays gain curves and circles drawn
+natively. The first use is tiles and entities for a small JRPG-style game.
+The designs are [docs/xml.md](docs/xml.md), [docs/raster.md](docs/raster.md)
+and [docs/svg.md](docs/svg.md); all three are proposals until I1 accepts them.
 
-Decided with the owner: standard SVG files rather than a wdos-only format, and
-a general XML reader rather than an SVG-only one.
+Decided with the owner: standard SVG files rather than a wdos-only format, a
+general XML reader rather than an SVG-only one, and a general raster library
+under SVG rather than a renderer only SVG can use.
 
 **Each step ships its own documentation.** A step's last box is ticked only
 when what it added is usable from the manual alone, in the same commit:
@@ -1173,18 +1176,37 @@ when what it added is usable from the manual alone, in the same commit:
   drawing ones load quietly and start with `run-file`);
 - new `lib/` files in `COG_LIBRARY` and the offline cache, as `zip`'s are.
 
-XML is manual chapter 17 and SVG chapter 18, after chapter 16, databases.
+XML is manual chapter 17, raster drawing chapter 18 and SVG chapter 19, after
+chapter 16, databases. The pixel-display helpers and `rgba->image` extend
+chapter 12.
 
 ### I1. Settle the designs
 
 - [ ] Accept docs/xml.md: SXML data, namespaces, refusals, bounds, writer.
-- [ ] Accept docs/svg.md: the normalized form, the version 1 subset, the
-      rendering rules (coverage, compositing, tolerance) and its bounds.
-- [ ] Answer docs/svg.md's open questions: hidden layers selected by id, large
-      uploads in the reference evaluator, join/cap staging, a viewer, and
-      reference renders.
+- [ ] Accept docs/raster.md: the pixel-display helpers, `rgba->image`, the
+      raster API, the rendering rules (coverage, compositing, tolerance) and
+      its bounds.
+- [ ] Accept docs/svg.md: the normalized form, the version 1 subset, its
+      mapping onto the raster library, and its bounds.
+- [ ] Answer the open questions in raster.md (join/cap staging, translucent
+      helper curves, option spelling, large uploads in the reference
+      evaluator) and svg.md (hidden layers selected by id, a viewer,
+      reference renders).
 
-### I2. `(require 'xml)`: reading
+### I2. Curves and circles on pixel displays
+
+Independent of the rest; it can ship before any other step.
+
+- [ ] `draw-circle`, `fill-circle`, `draw-arc`, `draw-bezier` and
+      `draw-thick-line` in the boot-loaded display library, over the existing
+      native operations, in both evaluators. Paces: flattening within half a
+      pixel, the 1024-segment bound, argument refusals before effects, and one
+      batched post for a 100-segment curve.
+- [ ] **Documented:** chapter 12's "Pixel drawing" gains the helpers;
+      `pixel-curves.lisp` draws circles, arcs and curves on a fresh layer,
+      quiet when loaded.
+
+### I3. `(require 'xml)`: reading
 
 - [ ] `xml-read` to SXML in both evaluators: UTF-8, the five entities and
       character references, DOCTYPE skipped or refused, comments and
@@ -1197,7 +1219,7 @@ XML is manual chapter 17 and SVG chapter 18, after chapter 16, databases.
       namespaces and what is refused; `xml-read.lisp` reads a small document
       and prints its SXML.
 
-### I3. `(require 'xml)`: writing
+### I4. `(require 'xml)`: writing
 
 - [ ] `xml-write` from SXML, deterministic, escaping, namespace declarations;
       round trips of real Inkscape, Illustrator and Tiled files, in both
@@ -1205,7 +1227,7 @@ XML is manual chapter 17 and SVG chapter 18, after chapter 16, databases.
 - [ ] **Documented:** chapter 17 gains writing and round trips;
       `xml-roundtrip.lisp` reads a document, changes an attribute and writes it.
 
-### I4. `rgba->image`
+### I5. `rgba->image`
 
 - [ ] A staged pixel upload (begin, chunks, commit/cancel) in the display
       library, with F4's limits and quotas, unwind cancellation and the
@@ -1216,7 +1238,28 @@ XML is manual chapter 17 and SVG chapter 18, after chapter 16, databases.
       `rgba-image.lisp` draws a procedural tile on a fresh layer, quiet when
       loaded.
 
-### I5. `(require 'svg)`: reading and validation
+### I6. `(require 'raster)`: paths and fills
+
+- [ ] Rasters (`make-raster`, `raster-pixel`, `raster-clear!`,
+      `raster-rgba`, `raster->image`, `raster-draw!`), path builders and
+      transforms, in both evaluators.
+- [ ] `raster-fill!`: flattening, nonzero and even-odd rules, 4×4 coverage and
+      `'crisp`, `'opacity`, `'transform`, source-over compositing.
+- [ ] Paces in both evaluators: exact crisp drawing, the one-unit anti-aliased
+      tolerance, every bound, rasters in session images and handle refusal.
+- [ ] **Documented:** new chapter 18, "Raster drawing": rasters, paths,
+      transforms, fills and the rendering rules; `raster-tile.lisp` draws a
+      grass tile in code and shows it as a tile map.
+
+### I7. `(require 'raster)`: strokes
+
+- [ ] `raster-stroke!`: outlines from the flattened path, with miter, round
+      and bevel joins, the miter limit, and butt, round and square caps, as I1
+      stages them; paces in both evaluators.
+- [ ] **Documented:** chapter 18 gains strokes, joins and caps;
+      `raster-strokes.lisp` draws each join and cap side by side.
+
+### I8. `(require 'svg)`: reading and validation
 
 - [ ] `svg-load`, `string->svg`, `svg-validate` to the normalized form:
       viewBox, path data made absolute, styles merged, colors and transforms
@@ -1224,43 +1267,35 @@ XML is manual chapter 17 and SVG chapter 18, after chapter 16, databases.
       Paces in both evaluators, with real Inkscape files.
 - [ ] Read-only `/usr/images` seeded at every start, as `/usr/sounds` is, with
       its first sample: a JRPG tile sheet.
-- [ ] **Documented:** new chapter 18, "SVG graphics": loading, the subset,
+- [ ] **Documented:** new chapter 19, "SVG graphics": loading, the subset,
       the normalized form and refusals; `svg-validate.lisp` prints a normalized
       document and a caught refusal.
 
-### I6. Rendering fills
+### I9. `(require 'svg)`: rendering
 
-- [ ] `svg-render` to an RGBA bytevector: flattening, nonzero and even-odd
-      fills, 4×4 coverage and `crispEdges`, compositing, group opacity,
-      `preserveAspectRatio`, and the `'id` and `'view-box` options.
-- [ ] `svg->image` over `rgba->image`.
-- [ ] Paces in both evaluators: exact crisp renders, the one-unit anti-aliased
-      tolerance, bounds, render data in session images and handle refusal.
-- [ ] **Documented:** chapter 18 gains rendering, `crispEdges`, `'id` and
-      `'view-box`, and the tile-seam advice; `svg-tiles.lisp` renders the
-      `/usr/images` sheet into a tile set and shows it as a map.
-
-### I7. Rendering strokes
-
-- [ ] Stroke outlines with miter, round and bevel joins and butt, round and
-      square caps, as I1 stages them; paces in both evaluators.
+- [ ] `svg-render` to a raster over the raster library: the viewBox and
+      `preserveAspectRatio` transform, inherited style, group opacity,
+      `crispEdges`, and the `'id` and `'view-box` options; `svg->image`.
+      Paces in both evaluators against rasters drawn directly.
 - [ ] A second `/usr/images` sample: an entity with walk frames as layers.
-- [ ] **Documented:** chapter 18 gains strokes, joins and caps;
-      `svg-sprites.lisp` renders the entity's frames by id into sprites and
-      animates them for a few frames.
+- [ ] **Documented:** chapter 19 gains rendering, `'id` and `'view-box`, and
+      the tile-seam advice; `svg-tiles.lisp` renders the sheet into a tile set
+      and shows it as a map, and `svg-sprites.lisp` renders the entity's frames
+      by id into sprites and animates them for a few frames.
 
-### I8. The track checked as a whole
+### I10. The track checked as a whole
 
-- [ ] Chapters 17 and 18 typed into the compiled REPL and the reference
-      evaluator side by side, every answer the same, as the documentation
-      refresh did for chapters 9 to 11.
+- [ ] Chapters 17 to 19 and chapter 12's additions typed into the compiled REPL
+      and the reference evaluator side by side, every answer the same, as the
+      documentation refresh did for chapters 9 to 11.
 - [ ] `node tools/manual-glossary.mjs --check` and every Track I example
       check pass in one `npm run paces` run.
-- [ ] No open box left in I1–I7; anything deferred moved to I9 by name.
+- [ ] No open box left in I1–I9; anything deferred moved to I11 by name.
 
-### I9. Later
+### I11. Later
 
-- [ ] Gradients, `use`/`symbol` and clip paths, the likely next SVG slice.
+- [ ] Gradients and clipping in the raster library, then SVG's gradients,
+      `use`/`symbol` and clip paths over them.
 - [ ] `svg->sxml`, writing a normalized document back out.
 - [ ] A Tiled `.tmx`/`.tsx` loader into F6 tile maps, on top of `xml`.
 

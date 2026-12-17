@@ -5,10 +5,10 @@ settles and builds it.
 
 `.sfx` made sound effects into small validated data that a pure library renders
 into an immutable clip. This does the same for pictures: a **standard SVG
-file** is read, validated into ordinary list data, and rasterized by a pure Lisp
-renderer into RGBA pixels, which become an F4 image for sprites, tile sets and
-`draw-image`. Files come from Inkscape or any SVG editor; wdos reads a stated
-subset and refuses the rest loudly.
+file** is read, validated into ordinary list data, and drawn by the pure Lisp
+engine in [raster.md](raster.md) into a raster, which becomes an F4 image for
+sprites, tile sets and `draw-image`. Files come from Inkscape or any SVG
+editor; wdos reads a stated subset and refuses the rest loudly.
 
 The first use is tiles and entities for a small JRPG-style game, and the
 choices below are made with 16–64 pixel art in mind.
@@ -16,70 +16,47 @@ choices below are made with 16–64 pixel art in mind.
 ## The pipeline
 
 ```
-.svg text --xml-read--> SXML --svg-validate--> normalized svg --svg-render--> RGBA --> image
-          (require 'xml)                    (require 'svg)
+.svg text --xml-read--> SXML --svg-validate--> normalized svg --svg-render--> raster --> image
+          (require 'xml)                    (require 'svg)                (require 'raster)
 ```
 
 | Audio | Graphics |
 | --- | --- |
 | `sfx-load`, `string->sfx` | `svg-load path`, `string->svg text`: read with [xml.md](xml.md), then validate |
 | `sfx-validate` | `svg-validate sxml`: a fresh normalized document, or a condition saying what was refused |
-| `sfx->clip` (pure) | `svg-render doc width height [option ...]`: a fresh RGBA bytevector, pure |
-| `audio-play!` | `svg->image doc width height [option ...]`: render, then `rgba->image`; an owned image, released with `release-image!` |
+| `sfx->clip` (pure) | `svg-render doc width height [option ...]`: a fresh raster, pure |
+| `audio-play!` | `svg->image doc width height [option ...]`: `raster->image` of the render; an owned image, released with `release-image!` |
 | `/usr/sounds/*.sfx` | `/usr/images/*.svg` |
 
 Requiring the library, reading, validating and rendering touch no device and no
-graphics handle. Only `svg->image` (through `rgba->image`) acquires one.
+graphics handle. Only `svg->image` acquires one.
 
 Render once and keep the image, as the audio chapter says of clips: rendering is
-load-time work, not per-frame work.
-
-## A new primitive: `rgba->image`
-
-`make-image` (operation 200) takes only a fill color, and a graphics packet's
-private payload is at most 1100 bytes (2992 for operations 421 and 429 only,
-`src/cog/system.js`), so pixels cannot reach an image today except by drawing
-calls. The renderer needs:
-
-```lisp
-(rgba->image width height bytes)   ; bytes: bytevector of width*height*4, straight alpha
-```
-
-It goes in the boot-loaded display library, not `svg`, because it is useful on
-its own (procedural textures, noise, generated tiles). Its transport is a
-staged upload like the tile map's 420–423: begin with the size and a provisional
-ID, bounded chunks, then commit or cancel; only commit publishes the image, and
-unwind cancels. Proposed operations 209–212, after F4's 200–208. Same F4 limits
-(4096 per axis, 4194304 pixels, the 64-image/32 MiB quota) and the same
-session-image refusal.
-
-The chunk operation joins 421 and 429 in the larger payload bound, so a
-chunk carries up to about 2976 bytes: a 128×128 sheet is 23 packets and a
-512×512 one 353. **The reference evaluator's 256-call/1 MiB replay journal
-cannot hold the larger uploads;** whether it gets a smaller documented limit or
-a different reservation is open (see below).
+load-time work, not per-frame work. A program can also render into a raster of
+its own and keep drawing on it with the raster library before converting it.
 
 ## What validation produces
 
-A normalized document is plain list data, versioned like `wdos-sfx`:
+A normalized document is plain list data, versioned like `wdos-sfx`. Colors are
+wdos color records, shown here as the calls that make them:
 
 ```lisp
 (wdos-svg (format . 1)
   (view-box 0 0 16 16)
   (preserve-aspect-ratio x-mid y-mid meet)
   (g ((id . "slime")
-      (style (fill . #(51 204 136 255)) (stroke . #(17 102 51 255))))
+      (style (fill . (color 51 204 136)) (stroke . (color 17 102 51))))
     (path ((d (M 2 14) (C 2 6 14 6 14 14) (Z))))
     (circle ((cx . 6) (cy . 10) (r . 1)
-             (style (fill . #(0 0 0 255)))))))
+             (style (fill . (color 0 0 0)))))))
 ```
 
 - Each node is `(kind fields child ...)`; `fields` is an alist of known keys.
 - **The tree is kept.** Groups, ids and shapes stay as written (a `circle` stays
   a circle), so a program can find a frame by id or change a radius.
-- **Values are parsed.** Lengths are numbers, colors are RGBA vectors (opacity
-  stays separate), `transform` is a six-number matrix, path data is a list of
-  commands.
+- **Values are parsed.** Lengths are numbers, colors are color records (opacity
+  stays separate), `transform` is the raster library's six-number matrix, and
+  path data is the raster library's path list.
 - **Path data is made absolute and explicit:** `H`/`V` become `L`, `S`/`T`
   become `C`/`Q` with the reflected control point, every command is absolute and
   carries its own letter. Arcs stay `A` with their seven numbers.
@@ -130,10 +107,9 @@ is refused.
 | `fill-opacity`, `stroke-opacity`, `opacity` | 0–1. Group `opacity` composites the group on its own, then blends it, as SVG says |
 | `fill-rule` | `nonzero`, `evenodd` |
 | `stroke-width`, `stroke-miterlimit` | user units, miter limit ≥ 1 |
-| `stroke-linejoin` | `miter`, `round`, `bevel` (I7 may ship miter first, refusing the others until done) |
-| `stroke-linecap` | `butt`, `round`, `square` (likewise) |
+| `stroke-linejoin`, `stroke-linecap` | the joins and caps the raster library supports, as it stages them |
 | `display`, `visibility` | `none`/`hidden` skip the element |
-| `shape-rendering` | `crispEdges` turns anti-aliasing off (below); other values are anti-aliased |
+| `shape-rendering` | `crispEdges` turns anti-aliasing off; other values are anti-aliased |
 | `transform` | `matrix`, `translate`, `scale`, `rotate` (with centre), `skewX`, `skewY` |
 
 Colors: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`/`rgba()`, the CSS
@@ -147,36 +123,22 @@ property is refused. Properties that only affect unsupported features
 
 ## Rendering
 
-### Geometry
+`svg-render` walks the normalized tree and draws with the raster library; the
+pixel grid, coverage, compositing and the one-unit tolerance are
+[raster.md](raster.md)'s "Rendering rules", not restated here.
 
-- Shapes become paths; Béziers and arcs are flattened to line segments
-  **after** the full transform, to within 1/8 of an output pixel, so a shape
-  scaled up stays smooth.
-- Strokes are outlined from the flattened path: each segment offset by half the
-  width, joins and caps added, the result filled with nonzero winding.
-- The pixel grid follows the canvas: pixel (x, y) covers the square from x to
-  x+1, its centre at x+½. A one-unit stroke on an integer coordinate straddles
-  two pixels, as in every browser.
+| SVG | Raster library |
+| --- | --- |
+| `viewBox` and `preserveAspectRatio` onto the requested size | the starting transform |
+| `transform` on an element | `transform-multiply` onto its parent's |
+| `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon` | `rect-path`, `circle-path`, `ellipse-path`, `polyline-path`, `polygon-path` |
+| `fill` with `fill-rule`, `fill-opacity` | `raster-fill!` with `'rule` and `'opacity` |
+| `stroke` and its properties | `raster-stroke!` with `'join`, `'cap`, `'miter-limit`, `'opacity` |
+| `shape-rendering="crispEdges"` | `'crisp #t` |
+| group `opacity` | the group drawn into its own raster, then `raster-draw!` with that opacity |
 
-### Coverage
-
-- **Anti-aliased (default):** each pixel takes 16 samples on a 4×4 grid at
-  ((i+½)/4, (j+½)/4). Coverage is the exact fraction k/16.
-- **`crispEdges`:** one sample at the pixel centre; coverage is 0 or 1. Edges
-  are hard and colors stay exactly the file's, which is what pixel art wants.
-
-### Compositing
-
-- Source-over, premultiplied internally, blended in sRGB values as browsers
-  do, so a file looks in wdos as it did in the editor.
-- Output is straight-alpha RGBA bytes: each channel is the value times 255,
-  rounded to nearest with ties away from zero.
-
-### Same pixels everywhere
-
-Coverage is exact, so crisp renders are exactly equal in both evaluators. Where
-floating point enters (arcs, rotations, opacity), channels may differ by **one
-unit** across evaluators, the same tolerance audio's quantized samples have.
+Painting order is SVG's: document order, fill before stroke. Drawing is clipped
+exactly at the frame.
 
 ## Options for the JRPG use
 
@@ -197,8 +159,7 @@ unit** across evaluators, the same tolerance audio's quantized samples have.
 **Tile seams.** An anti-aliased edge on a tile's border leaves a part-covered
 pixel, and tiled ground then shows faint lines. The manual should say: render
 at an integer multiple of the viewBox (16 → 16, 32, 48), give ground tiles a
-background that fills the tile, or use `crispEdges`. Rendering clips exactly at
-the frame.
+background that fills the tile, or use `crispEdges`.
 
 ## Bounds
 
@@ -206,27 +167,26 @@ the frame.
 | --- | --- |
 | File | the XML library's 1 MiB and its other limits |
 | Path commands in a document | 65536 |
-| Flattened vertices in one render | 262144 |
-| Group nesting with `opacity` (each needs a buffer) | 8 |
-| Output | F4's: 4096 per axis, 4194304 pixels |
+| Group nesting with `opacity` (each needs its own raster) | 8 |
+| Each fill and stroke, and the output | the raster library's |
 
-Every bound is checked before allocation; the output buffer is allocated after
-the size is checked.
+Every bound is checked before allocation.
 
 ## Session images
 
-A normalized document is ordinary data and saves in an image like any list. An
-RGBA bytevector does too. An image handle from `svg->image` refuses saving as
-every graphics handle does; after a restore, a program renders again from the
-saved document.
+A normalized document is ordinary data and saves in an image like any list, and
+so does a raster from `svg-render`. An image from `svg->image` is a handle and
+refuses saving, as every graphics handle does; after a restore, a program
+renders again from the saved document.
 
 ## Out of scope for version 1
 
 Text (convert text to paths in the editor before saving), gradients, `use` and
 `symbol`, clipping and masks, patterns, markers, dashes, filters, embedded
 images, CSS stylesheets and selectors, animation and scripts. Gradients,
-`use`/`symbol` and clip paths are the likely next slice. Text could later draw
-with the CP437 atlas, which would not match what an editor shows.
+`use`/`symbol` and clip paths are the likely next slice, gradients and clipping
+added to the raster library first. Text could later draw with the CP437 atlas,
+which would not match what an editor shows.
 
 ## Open questions
 
@@ -234,16 +194,15 @@ with the CP437 atlas, which would not match what an editor shows.
    `display:none`. Should `'id` override `display` on the selected element and
    its ancestors, so hidden frames still render? Proposed: yes, for those
    elements only; their descendants keep their own `display`.
-2. **Large uploads in the reference evaluator.** Give `rgba->image` a smaller
-   documented limit there, or reserve its upload outside the replay journal.
-3. **Join and cap staging.** Ship all three joins and caps in version 1, or
-   miter/butt first with the others refused until I7 completes.
-4. **A viewer.** A small `/usr/util` program that renders a file at several
+2. **A viewer.** A small `/usr/util` program that renders a file at several
    sizes and shows what was refused, in the role `/usr/util/bfxr` plays for
    sound. It doubles as the manual acceptance check.
-5. **Reference renders.** An existing SVG renderer's test suite (resvg's, for
+3. **Reference renders.** An existing SVG renderer's test suite (resvg's, for
    example, once its licence is checked) could supply reference pictures to
-   compare against within the tolerance above.
+   compare against within the raster library's tolerance.
+
+The raster questions (join and cap staging, large uploads in the reference
+evaluator) are in [raster.md](raster.md).
 
 ## Later, enabled by the same libraries
 
