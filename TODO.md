@@ -1161,6 +1161,20 @@ until I1 accepts them.
 Decided with the owner: standard SVG files rather than a wdos-only format, and
 a general XML reader rather than an SVG-only one.
 
+**Each step ships its own documentation.** A step's last box is ticked only
+when what it added is usable from the manual alone, in the same commit:
+
+- documentation strings on every new public procedure, and chapter 8
+  regenerated with `node tools/manual-glossary.mjs` (its `--check` runs in CI);
+- the step's manual section, its examples typed into the compiled REPL;
+- its example in `docs/examples/`, listed in that folder's README and in
+  `public/sw.js`'s offline list so it is seeded at `/usr/examples`, with a
+  check in `tools/paces-examples.mjs` (printing examples end with `It prints:`;
+  drawing ones load quietly and start with `run-file`);
+- new `lib/` files in `COG_LIBRARY` and the offline cache, as `zip`'s are.
+
+XML is manual chapter 17 and SVG chapter 18, after chapter 16, databases.
+
 ### I1. Settle the designs
 
 - [ ] Accept docs/xml.md: SXML data, namespaces, refusals, bounds, writer.
@@ -1177,24 +1191,42 @@ a general XML reader rather than an SVG-only one.
       whitespace options, every bound, errors with line and column.
 - [ ] Namespace resolution with a caller's prefix mapping; unmapped URIs kept.
 - [ ] Node helpers (`xml-root`, `xml-name`, `xml-attribute`, `xml-children`).
+- [ ] Paces in both evaluators: well-formed and malformed documents, each
+      refusal, every bound at its limit and one past it, namespaces.
+- [ ] **Documented:** new chapter 17, "XML": reading, the SXML shape,
+      namespaces and what is refused; `xml-read.lisp` reads a small document
+      and prints its SXML.
 
 ### I3. `(require 'xml)`: writing
 
 - [ ] `xml-write` from SXML, deterministic, escaping, namespace declarations;
-      round trips of real Inkscape, Illustrator and Tiled files.
+      round trips of real Inkscape, Illustrator and Tiled files, in both
+      evaluators.
+- [ ] **Documented:** chapter 17 gains writing and round trips;
+      `xml-roundtrip.lisp` reads a document, changes an attribute and writes it.
 
 ### I4. `rgba->image`
 
 - [ ] A staged pixel upload (begin, chunks, commit/cancel) in the display
       library, with F4's limits and quotas, unwind cancellation and the
       session-image refusal; replay behavior settled for the reference
-      evaluator.
+      evaluator. Paces in both evaluators, and graphics-boundary.md's
+      transport table extended.
+- [ ] **Documented:** chapter 12 gains building an image from pixels;
+      `rgba-image.lisp` draws a procedural tile on a fresh layer, quiet when
+      loaded.
 
 ### I5. `(require 'svg)`: reading and validation
 
 - [ ] `svg-load`, `string->svg`, `svg-validate` to the normalized form:
       viewBox, path data made absolute, styles merged, colors and transforms
       parsed; every refusal in the subset, including referenced definitions.
+      Paces in both evaluators, with real Inkscape files.
+- [ ] Read-only `/usr/images` seeded at every start, as `/usr/sounds` is, with
+      its first sample: a JRPG tile sheet.
+- [ ] **Documented:** new chapter 18, "SVG graphics": loading, the subset,
+      the normalized form and refusals; `svg-validate.lisp` prints a normalized
+      document and a caught refusal.
 
 ### I6. Rendering fills
 
@@ -1202,21 +1234,29 @@ a general XML reader rather than an SVG-only one.
       fills, 4×4 coverage and `crispEdges`, compositing, group opacity,
       `preserveAspectRatio`, and the `'id` and `'view-box` options.
 - [ ] `svg->image` over `rgba->image`.
+- [ ] Paces in both evaluators: exact crisp renders, the one-unit anti-aliased
+      tolerance, bounds, render data in session images and handle refusal.
+- [ ] **Documented:** chapter 18 gains rendering, `crispEdges`, `'id` and
+      `'view-box`, and the tile-seam advice; `svg-tiles.lisp` renders the
+      `/usr/images` sheet into a tile set and shows it as a map.
 
 ### I7. Rendering strokes
 
 - [ ] Stroke outlines with miter, round and bevel joins and butt, round and
-      square caps, as I1 stages them.
+      square caps, as I1 stages them; paces in both evaluators.
+- [ ] A second `/usr/images` sample: an entity with walk frames as layers.
+- [ ] **Documented:** chapter 18 gains strokes, joins and caps;
+      `svg-sprites.lisp` renders the entity's frames by id into sprites and
+      animates them for a few frames.
 
-### I8. Examples, documentation and checks
+### I8. The track checked as a whole
 
-- [ ] Paces in both evaluators: refusals, bounds, exact crisp renders and
-      one-unit anti-aliased tolerance, image/data boundaries.
-- [ ] A manual chapter, glossary entries and documentation strings; the tile
-      seam advice; bundled `/usr/images` samples (a tile sheet and an entity
-      with frames).
-- [ ] An example that renders a sheet into a tile set and an entity's frames
-      into sprites.
+- [ ] Chapters 17 and 18 typed into the compiled REPL and the reference
+      evaluator side by side, every answer the same, as the documentation
+      refresh did for chapters 9 to 11.
+- [ ] `node tools/manual-glossary.mjs --check` and every Track I example
+      check pass in one `npm run paces` run.
+- [ ] No open box left in I1–I7; anything deferred moved to I9 by name.
 
 ### I9. Later
 
