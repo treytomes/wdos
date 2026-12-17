@@ -137,6 +137,7 @@ Settled on 2026-12-10, for Track E:
 | 4 | The demo, in Lisp, and live testing | F8 | The acceptance test: `public/demo.js` rewritten at the prompt |
 | 5 | Unified keyboard, pointer and text input | G | Extend the working console event core without competing device queues |
 | 6 | Audio device, playback and procedural sound effects | H | A small PCM device underneath a deterministic bfxr-style Lisp library |
+| 7 | XML, and SVG files rendered to images | I | Graphics' `.sfx`: standard SVG rendered by pure Lisp into F4 images, for game tiles and entities |
 
 Tracks A to D (Lisp at the prompt, one root, the kernel's own memory, and
 persistence) are finished, and so is Track E but for one decision. Their
@@ -1144,6 +1145,84 @@ streaming/stereo or a new sound-device protocol.
       CLI and gain0.02 single-wave audition examples are implemented.
       This last checkbox remains open until human comparisons for all eight
       new labels and native workbench rendering/listening are recorded.
+
+---
+
+## Track I — XML, and SVG graphics
+
+Proposed 2026-12-17. What `.sfx` is to sound, SVG becomes to pictures: a
+standard SVG file, drawn in Inkscape or any editor, is read by a general XML
+library, validated into plain list data, and rendered by a pure Lisp
+rasterizer into RGBA pixels that become an F4 image. The first use is tiles and
+entities for a small JRPG-style game. The designs are
+[docs/xml.md](docs/xml.md) and [docs/svg.md](docs/svg.md); both are proposals
+until I1 accepts them.
+
+Decided with the owner: standard SVG files rather than a wdos-only format, and
+a general XML reader rather than an SVG-only one.
+
+### I1. Settle the designs
+
+- [ ] Accept docs/xml.md: SXML data, namespaces, refusals, bounds, writer.
+- [ ] Accept docs/svg.md: the normalized form, the version 1 subset, the
+      rendering rules (coverage, compositing, tolerance) and its bounds.
+- [ ] Answer docs/svg.md's open questions: hidden layers selected by id, large
+      uploads in the reference evaluator, join/cap staging, a viewer, and
+      reference renders.
+
+### I2. `(require 'xml)`: reading
+
+- [ ] `xml-read` to SXML in both evaluators: UTF-8, the five entities and
+      character references, DOCTYPE skipped or refused, comments and
+      whitespace options, every bound, errors with line and column.
+- [ ] Namespace resolution with a caller's prefix mapping; unmapped URIs kept.
+- [ ] Node helpers (`xml-root`, `xml-name`, `xml-attribute`, `xml-children`).
+
+### I3. `(require 'xml)`: writing
+
+- [ ] `xml-write` from SXML, deterministic, escaping, namespace declarations;
+      round trips of real Inkscape, Illustrator and Tiled files.
+
+### I4. `rgba->image`
+
+- [ ] A staged pixel upload (begin, chunks, commit/cancel) in the display
+      library, with F4's limits and quotas, unwind cancellation and the
+      session-image refusal; replay behavior settled for the reference
+      evaluator.
+
+### I5. `(require 'svg)`: reading and validation
+
+- [ ] `svg-load`, `string->svg`, `svg-validate` to the normalized form:
+      viewBox, path data made absolute, styles merged, colors and transforms
+      parsed; every refusal in the subset, including referenced definitions.
+
+### I6. Rendering fills
+
+- [ ] `svg-render` to an RGBA bytevector: flattening, nonzero and even-odd
+      fills, 4×4 coverage and `crispEdges`, compositing, group opacity,
+      `preserveAspectRatio`, and the `'id` and `'view-box` options.
+- [ ] `svg->image` over `rgba->image`.
+
+### I7. Rendering strokes
+
+- [ ] Stroke outlines with miter, round and bevel joins and butt, round and
+      square caps, as I1 stages them.
+
+### I8. Examples, documentation and checks
+
+- [ ] Paces in both evaluators: refusals, bounds, exact crisp renders and
+      one-unit anti-aliased tolerance, image/data boundaries.
+- [ ] A manual chapter, glossary entries and documentation strings; the tile
+      seam advice; bundled `/usr/images` samples (a tile sheet and an entity
+      with frames).
+- [ ] An example that renders a sheet into a tile set and an entity's frames
+      into sprites.
+
+### I9. Later
+
+- [ ] Gradients, `use`/`symbol` and clip paths, the likely next SVG slice.
+- [ ] `svg->sxml`, writing a normalized document back out.
+- [ ] A Tiled `.tmx`/`.tsx` loader into F6 tile maps, on top of `xml`.
 
 ---
 
