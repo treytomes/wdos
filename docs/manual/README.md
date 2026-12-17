@@ -61,6 +61,9 @@ there too.
 15. [Standalone application pages](15-standalone-applications.md): package one
     app with explicit dependencies, direct startup, an offline static shell and
     no personal home or general REPL.
+16. [Databases](16-databases.md): desktop SQLite by name, statements with
+    bound parameters, rows as vectors, errors, transactions, locks and the
+    `/dev/sql` files underneath.
 
 ## Conventions
 

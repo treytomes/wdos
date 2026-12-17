@@ -3048,6 +3048,25 @@ Each ends with the output it prints, and `tools/paces-examples.mjs` loads
 every one at the compiled prompt, with `/dev/db` on a store in memory and
 `/dev/net` answered by a stand-in model server, and holds it to that output.
 
+SQLite, 2026-12-17, as `/dev/sql` in the desktop app (docs/fs.md, "The
+database device"), shaped like `/dev/net`'s connection folders so the ABI
+needed nothing new. Opening `clone` makes a connection, a `database` line
+names a database in the app's own data folder, `query` and `params` take a
+statement and its parameters as Lisp data, and opening `data` runs it and
+reads its rows, one Lisp vector a line; `columns` and `status` say what it
+did. Rust's `src-tauri/src/sql.rs` keeps each connection on a thread of its
+own with `rusqlite`'s built-in SQLite and answers in batches;
+`src/fs/providers/sql.js` is the device, which reads and writes the values
+with the reference evaluator's own reader and printer. `(require 'sql)` makes
+the files a few calls: `sql-open`, `sql-run` with bound parameters, answering
+a result record of rows beside columns, `sql-transaction`, which rolls back
+whatever way its procedure leaves, and `sql-timeout` for locks. Chapter 16 of
+the manual builds a table of notes with it. `tools/paces-sql.mjs` drives the
+device and the library, and `tools/paces-manual-sql.mjs` the chapter's
+examples, against Node's own SQLite (`tools/sql-transport.mjs`), and
+`tools/tauri-check.mjs` runs statements through the window's real SQLite, from
+the page and from the prompt.
+
 TODO-TAURI.md holds what is open for both shells: checking the window against
 today's runtime, a build workflow, hardening, and the native features still to
 come.

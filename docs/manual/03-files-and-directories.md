@@ -39,6 +39,7 @@ procedures, and not URLs.
 | `/dev/db/<key>` | A small value kept under a name, in the browser's local storage | Yes |
 | `/mnt/host` | Desktop app only: a folder on your computer's disk | Yes: they are on your disk |
 | `/dev/net/<host>/<path>` | Desktop app only: reads a URL as a file | — |
+| `/dev/sql` | Desktop app only: SQLite databases, kept in the app's data folder | Yes |
 
 ## What you can change
 
@@ -484,7 +485,9 @@ the binary protocol, limits and portable-fallback rules.
 
 `/dev/db` holds small values that should survive a reload without being files
 in a folder. Each entry is a file named by its key. Keys can't contain `/`, and
-there are no subfolders:
+there are no subfolders. (For tables, queries and transactions, the desktop
+app has SQLite; [Chapter 16](16-databases.md) covers it.) An entry is written
+and listed like any file:
 
 ```lisp
 > (call-with-output-file "/dev/db/high-score" (lambda (out) (write 1200 out)))

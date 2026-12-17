@@ -664,10 +664,13 @@ places it can be told to wait.
 ## The database device: `/dev/sql`
 
 SQLite, in the desktop app only, as a device of its own beside `/dev/db`. This
-is its design, settled on 2026-12-12 before any code and built in the order
-TODO-TAURI.md section 4 gives. The device serves it (`src/fs/providers/sql.js`,
-held by `tools/paces-sql.mjs`), and the page mounts it at `/dev/sql` over the
-desktop's bridge. `/dev/db` stays what it is in both shells, a
+is its design, settled on 2026-12-12 before any code, and built by 2026-12-17
+in the order TODO-TAURI.md section 4 gives: the bridge, the device
+(`src/fs/providers/sql.js`, held by `tools/paces-sql.mjs`), which the page
+mounts at `/dev/sql`, the library `(require 'sql)`, and chapter 16 of the
+manual, whose examples `tools/paces-manual-sql.mjs` runs. `tools/tauri-check.mjs`
+drives the device from the page and the library from the prompt in the real
+window. `/dev/db` stays what it is in both shells, a
 file a key: SQL is a conversation with a connection, not a file, and giving
 `/dev/db` that second meaning in one shell would break the programs that use
 its records. The browser has no `/dev/sql`, as it has no `/dev/net`.

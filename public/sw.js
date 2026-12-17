@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '1d56bba560c8';
+const VERSION = '532898883bc0';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -99,6 +99,7 @@ const PRECACHE = [
   './docs/examples/audio-extended-play.lisp',
   './docs/manual/14-finite-audio.html',
   './docs/manual/15-standalone-applications.html',
+  './docs/manual/16-databases.html',
   './docs/applications/eliza.app.json',
   './lib/console-event.lisp',
   './lib/input-event.lisp',

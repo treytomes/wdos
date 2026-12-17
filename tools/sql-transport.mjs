@@ -130,6 +130,10 @@ export function nodeSql(folder) {
         rows.push(step.value.map(tagged));
       }
     } catch (error) {
+      // Reset the failed statement, as Rust's bridge drops (finalizes) it: a
+      // statement left mid-step keeps its read snapshot, and the connection
+      // would not see another's later commits.
+      connection.rows?.return?.();
       connection.rows = null;
       throw failureOf(error);
     }

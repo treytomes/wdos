@@ -464,9 +464,18 @@ plan to copy `/home` into the app's data directory.
       error`); a bytevector parameter is sent as the vector of its bytes.
       Compiled only, as `net` is. Two checks in `tools/paces-sql.mjs` drive it
       at the compiled REPL against real SQLite (17 checks).
-- [ ] **Checked and told:** `tools/tauri-check.mjs` makes a table, inserts
+- [x] **Checked and told:** `tools/tauri-check.mjs` makes a table, inserts
       with parameters, and reads the rows back from the prompt; the manual
-      shows a database; docs/fs.md and DONE.md say what was built.
+      shows a database; docs/fs.md and DONE.md say what was built. Done
+      2026-12-17: the window check types `(require 'sql)` and a session at the
+      prompt against the window's SQLite (25 checks, all passing). Chapter 16
+      of the manual, "Databases", builds a table of notes and covers values,
+      errors, transactions, locks and the files underneath;
+      `tools/paces-manual-sql.mjs` runs its examples in order and holds each
+      to the output the chapter prints. Chapter 3 lists `/dev/sql` and points
+      to it. Found on the way: the Node transport left a statement that failed
+      mid-step un-reset, so its connection kept an old read snapshot and missed
+      another's commit; it now resets it, as the Rust bridge's drop does.
 
 ## 5. Host processes
 

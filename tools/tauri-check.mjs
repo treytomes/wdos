@@ -630,6 +630,35 @@ try {
     return true;
   });
 
+  // The same, typed at the prompt through (require 'sql): what a person does.
+  // Its own database, so the device check's table is not in the way.
+  await check("(require 'sql) at the prompt: a table, rows put in with parameters, read back", async () => {
+    const lines = [
+      "(require 'sql)",
+      '(define db (sql-open "prompt"))',
+      '(sql-run db "create table notes (id integer primary key, body text, stars integer)")',
+      '(sql-run db "insert into notes (body, stars) values (?, ?)" "first light" 3)',
+      '(define put (sql-run db "insert into notes (body, stars) values (?, ?)" "two\\nlines" 5))',
+      '(display (list "PUT" (sql-result-changes put) (sql-result-rowid put)))',
+      '(define r (sql-run db "select id, body, stars from notes where stars > ? order by id" 2))',
+      '(write (list "ROWS" (sql-result-columns r) (sql-result-rows r)))',
+      '(display (guard (e (#t (list "WHY" (error-object-message e)))) (sql-run db "selec 1")))',
+      '(sql-close db)',
+      '(display (list "LEFT" (directory-list "/dev/sql")))',
+    ];
+    for (const line of lines) {
+      await type(line);
+      await until((t) => promptOf(t) === '>', 10000);
+    }
+    const shown = await screen();
+    if (!existsSync(join(sqlRoot, 'prompt.db'))) return 'no prompt.db in the folder WDOS_SQL_DIR named';
+    if (!shown.includes('(PUT 1 2)')) return `the insert's counts did not show: ${tail(shown)}`;
+    if (!shown.includes('("ROWS" ("id" "body" "stars") (#(1 "first light" 3) #(2 "two\\nlines" 5)))')) return `the rows did not show: ${tail(shown)}`;
+    if (!shown.includes('(WHY sql-run: near "selec": syntax error)')) return `the syntax error did not show: ${tail(shown)}`;
+    if (!shown.includes('(LEFT (clone))')) return `the connection outlived sql-close: ${tail(shown)}`;
+    return true;
+  });
+
   await check('a connection folder POSTs with headers and a body of bytes, and reads status and headers', async () => {
     const result = await call('Runtime.evaluate', {
       awaitPromise: true,
