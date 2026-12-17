@@ -871,6 +871,162 @@ digits, so a 64-bit integer arrives exact where a JavaScript number would round
 it. The device writes and reads the Lisp notation itself, so the bridge knows
 nothing of Lisp.
 
+## The program device: `/dev/proc`
+
+Native programs, in the desktop app only, as a device of its own. Its design
+was settled on 2026-12-17 before any code, and it was built the same day in
+the order TODO-TAURI.md section 5 gives. It is shaped like `/dev/net`'s and `/dev/sql`'s
+connection folders, so the three devices read alike and the ABI needs nothing
+new: a run is a folder, `ctl` takes lines, and its standard streams are files.
+The browser has no `/dev/proc`, as it has no `/dev/net`.
+
+**Only programs a person has allowed run.** A program is named, never given as
+a path: `program git` asks for `git`. The first time a name is asked for, Rust
+finds it on the app's `PATH` and asks in a native dialog, which the page cannot
+answer for the person: *Allow wdos to run git (C:\Program Files\Git\cmd\git.exe)?*
+The answer, either one, is kept in `programs.json` in the app's config folder,
+beside `disks.json`, with the path that was shown, so the dialog is asked once
+for each name and a later change to `PATH` cannot swap the program a person
+allowed. A person may edit the file by hand, to allow a program ahead of time,
+to take one back, or to point a name at another path; the page never writes it
+and no command lets it. A name is 1 to 64 letters, digits, `.`, `-` and `_`,
+so it cannot climb or name a path, and is folded to lower case, so `Git` and
+`git` are one program and asked about once. A name that leads to nothing on
+`PATH`, or to a script, is never asked about and nothing is kept for it; a
+`programs.json` that does not parse refuses every program rather than asking
+over what a person wrote. A program that was refused, or that is no
+longer at its path, makes the open of `stdout` that would start it answer `-7`
+(`status` says which).
+`tauri-plugin-shell`'s scope, which TODO-TAURI.md first named, is fixed when the
+app is built, so it cannot hold a list a person adds to while the app runs; the
+device uses Rust's own `tokio::process` behind commands of its own, each behind
+its permission as the `sql_*` calls are.
+
+**A program starts in `/home`'s folder on disk,** the folder a person pointed
+`/home` at with host+O, which is the folder they chose to share with wdos. While
+`/home` is the app's own store there is no folder to start in, and a run is
+refused (`-7`, and `status` says so). The device does not confine what the
+program does after that: it runs with the person's own rights, as anything
+they start does, and that is what the dialog asks them to agree to.
+
+**No shell.** The program is started directly with its arguments, each a
+separate string, so an argument can never be read as a second command, a pipe
+or a redirection. A pipeline is a loop in the program. On Windows, a batch file
+(`.bat`, `.cmd`) cannot be run, since `cmd.exe` would parse its arguments; the
+dialog is never shown for one, and the run is refused in words.
+
+**The files.** Opening `/dev/proc/clone` makes a run, numbered from 1 and never
+reused in a session. Its folder is `/dev/proc/<n>/`:
+
+| File | Opened for | What it is |
+| --- | --- | --- |
+| `ctl` | read and write | reading answers `<n>`; writing gives commands |
+| `stdin` | write, or read and write | bytes for the program's standard input; never read |
+| `stdout` | read | opening starts the program; reads its output as it comes |
+| `stderr` | read | its error output, as it comes |
+| `status` | read | `ready`, `running`, `exit <code>`, `killed`, or `error` and why |
+| `wait` | read | the same, once the program has ended; opening it waits |
+
+The open `clone` is the folder's `ctl`, and its lifetime is its handles, as a
+request folder's is: the folder lives while any handle on it or in it is open.
+**When the last handle goes, a program still running is killed,** with its
+process tree, so nothing a session started outlives it. A restored session has
+no runs.
+
+**`ctl`'s commands,** one a line, taken whole or not at all, a line the device
+does not know `-7`:
+
+| Command | Means | Unless said |
+| --- | --- | --- |
+| `program <name>` | the program to run, by its allowed name | required |
+| `arg <text>` | one more argument, the rest of the line as it is | none |
+| `kill` | stops the program, if it runs | — |
+
+An argument holds no line break, since a `ctl` line cannot; one that needs one
+is a file the program reads. `program` and `arg` are refused once the program
+has started.
+
+**Opening `stdout` starts the program,** as opening `body` sends a request:
+the device asks Rust to start it, and the open answers when it has started, or
+`-7` when it could not (no `program`, not allowed, not found, no folder), with
+`status` saying why. `stdout` and `stderr` read what the program has written
+and not yet been read, and a read with nothing to give waits, as a read of a
+streamed body does, until there is output or the program has exited; at exit,
+end of file. Ctrl+C reaches a read that waits, and abort lets the folder go,
+which kills the program. Opening `stderr` before `stdout` waits for the start.
+Output is read from Rust a request at a time, so a program that writes more
+than is read waits on its pipe rather than filling the page's memory. Error
+output is drained as it comes instead, up to 4 MiB held unread, so a reader
+that reads `stdout` to its end before `stderr`, as `run-program` does, never
+leaves a program waiting on a full error pipe with its output unended.
+
+**`wait`** reads as `status` does, once the program has ended: its open waits
+for the start, then for the end, as Plan 9's `/proc/n/wait` does. The end of
+`stdout` is not the program's end, since a program can close its output and
+run on, and an exit is reported a moment after the output ends.
+
+**`stdin`** is written before the start or while the program runs. What was
+written before is given to the program first. Standard input is closed, so the
+program reads end of file, when `stdin` is closed after the start, or at the
+start when it is not open then: a program that reads its input to the end does
+not wait for a person who never meant to give it any.
+
+**`status`** reads `ready` before the start, `running`, then `exit <code>` when
+the program ended, `killed` when the device or `kill` stopped it, or `error`
+and why the start failed.
+
+**Limits:** sixteen runs at once (`-5` at `clone`), and `ctl` and `stdin` up to
+the device's 4 MiB before the start (`-5` past it).
+
+The bridge is built: `src-tauri/src/proc.rs` holds the runs and eight
+commands reach them, `proc_start` (the allowing, the folder and the start, with
+what `stdin` held and whether to close it), `proc_write`, `proc_close_input`,
+`proc_read` (up to so many bytes of `stdout` or `stderr`, as raw bytes, once
+there are some; none at the end), `proc_status`, `proc_wait`, `proc_kill` and
+`proc_close`,
+as `nativeProc` in `src/os/native.js`. A failure answers its kind (`name`,
+`refused`, `missing`, `script`, `folder`, `limit`, `gone`, `failed`) and words.
+A program is started with no console window, and on Windows `taskkill /T`
+kills its tree; elsewhere it leads a process group of its own, which is killed
+whole. Closing the window lets every run go. A debug build takes
+`programs.json`'s folder from `WDOS_PROC_DIR` and answers the dialog from
+`WDOS_PROC_ASK` (`allow` or `deny`) when they are set, so
+`tools/tauri-check.mjs` needs no person; a release build always asks, in the
+app's config folder.
+
+The device is built: `src/fs/providers/proc.js` serves `clone` and the run
+folders over a transport (`nativeProc` in the app, nothing in the browser, so
+`/dev/proc` is mounted only where a transport is given). It keeps what `stdin`
+is given before the start and hands it to the start, with whether `stdin` is
+still open; after the start, writes go straight to the program, and the last
+`stdin` handle closed closes its input. `stdin` opens to write, or to read and
+write, since that is how `open-input-output-file` opens a file and the
+compiled runtime's port of that kind writes through, where its output file
+port gathers its text and writes it at its close; it is never read.
+`tools/paces-proc.mjs` drives the device over real programs, Node itself run
+with `-e` scripts through `child_process` (`tools/proc-transport.mjs`), which
+reads, pauses and kills as the bridge does: the grammar, input before and
+after the start, end of file, streaming, error output read last, `wait`,
+kill, the last handle, the limits, the start folder and a run through a
+machine's syscalls.
+
+**A Lisp library over the files,** `(require 'proc)` (`lib/proc.lisp`), made
+only of them. Its shape follows Common Lisp's `uiop:run-program`:
+`(run-program "git" "status")` runs a program to its end with its input closed
+and answers its output as a string, and `(run-program/input text "sort")`
+gives it `text` first. An exit code other than 0 is an error whose message
+names the program and the code and quotes its error output (the first 500
+characters, trimmed), with the code and the whole error output as irritants; a
+program that did not start is an error in the bridge's words.
+`process-start` answers a process record: `process-input` is a port to its
+standard input (opened with `open-input-output-file`, so each write reaches the
+program at once), `process-output` and `process-error` read its output as it
+comes, `process-wait` reads `wait` and answers the exit code or `#f` when it
+was killed, `process-kill` writes `kill`, and `process-close` closes the ports,
+each whatever the others do, letting the run go and killing a program still
+running. `process?` and `process-name` complete it. Chapter 17 of the manual
+shows it; `docs/examples/proc.lisp` runs the computer's own `sort`.
+
 ## `/home` as a disk slot
 
 `/home` is a slot, after Mini Micro's disks: `/` is the system disk, rebuilt at

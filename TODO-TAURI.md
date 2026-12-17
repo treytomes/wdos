@@ -479,10 +479,77 @@ plan to copy `/home` into the app's data directory.
 
 ## 5. Host processes
 
-- [ ] `/dev/proc`: run a native program from the prompt and read its output as
-      a file. Only programs a person has allowed run, through
-      `tauri-plugin-shell`'s scope. The worker can wait, so a run can look like
-      a plain call from Lisp. Not before section 2.
+`/dev/proc`: run a native program from the prompt and read its output as a
+file. Only programs a person has allowed run. The worker can wait, so a run can
+look like a plain call from Lisp. Section 2, its prerequisite, is done.
+
+- [x] **Settled 2026-12-17: a person allows a program once, in a native
+      dialog, and it starts in `/home`'s folder.** The first time a program is
+      asked for by name, Rust finds it on `PATH` and asks *Allow wdos to run
+      git (path)?* in a dialog the page cannot answer; the answer and the path
+      shown are kept in `programs.json` in the app's config folder, which a
+      person may also edit and the page never writes. Not
+      `tauri-plugin-shell`'s scope, which this box first named: that scope is
+      fixed when the app is built, so it cannot hold programs a person allows
+      while it runs. A program starts in the folder `/home` is pointed at
+      (host+O), the one a person chose to share, and is refused while `/home`
+      is the app's own store. Settled with it, following `/dev/net` and
+      `/dev/sql`: a run is a folder of files (`clone`, `ctl`, `stdin`,
+      `stdout`, `stderr`, `status`), the program is started directly with no
+      shell, and the last handle let go kills it.
+
+      The tasks below build it in this order.
+- [x] **The design, written down** in docs/fs.md ("The program device"),
+      2026-12-17, before any code: the allowing and `programs.json`, the
+      folder, no shell and no batch files on Windows, the files and `ctl`'s
+      commands, the start at `stdout`'s open, streamed output with a pull from
+      Rust so a program that writes more than is read waits, `stdin` and when
+      it is closed, `status`, the limits, and the library's shape after
+      `uiop:run-program`.
+- [x] **The bridge:** Rust commands, each behind its own permission, to start
+      an allowed program in `/home`'s folder (asking in the dialog the first
+      time and keeping the answer in `programs.json`), write and close its
+      standard input, read its output and error output a request at a time,
+      report its status, and kill it with its process tree. `cargo test` for
+      names, `programs.json`, batch files and the folder. Done 2026-12-17:
+      `src-tauri/src/proc.rs`, seven `proc_*` commands (eight once the device
+      added `proc_wait`) and `nativeProc` in
+      `src/os/native.js`. Names fold to lower case; a name that leads nothing
+      or to a script is never asked about and nothing is kept for it; a
+      `programs.json` that does not parse refuses everything. Nine `cargo
+      test`s, among them real runs of the system's `sort` (input before and
+      after the start, end of file, an error exit) and a killed `ping`/`sleep`.
+      `tools/tauri-check.mjs` drives the bridge in the window, with
+      `WDOS_PROC_DIR` and `WDOS_PROC_ASK` standing in for the config folder and
+      the person (26 checks, all passing); no program was left running.
+- [x] **The device:** `src/fs/providers/proc.js` serves `clone` and the folders
+      over a transport, and a pace drives the grammar, the streams and their
+      lifetime against a fake. Done 2026-12-17, mounted at `/dev/proc` only
+      where the page gives a transport. Building it added a sixth file,
+      `wait`, which reads as `status` does once the program has ended (the end
+      of `stdout` is not the program's end), with `proc_wait` behind it; and
+      the bridge now drains error output as it comes, up to 4 MiB, since a
+      reader that reads `stdout` to its end first would otherwise leave a
+      program that writes much error output waiting forever (a tenth `cargo
+      test` writes thousands of error lines). `tools/paces-proc.mjs` runs real
+      programs, Node with `-e` scripts, through `tools/proc-transport.mjs`
+      (15 device checks).
+- [x] **A Lisp library over the files,** `(require 'proc)`: `run-program`, and
+      `process-start` with its ports, `process-wait` and `process-kill`. Done
+      2026-12-17: `lib/proc.lisp`, with `run-program/input`, `process?`,
+      `process-name` and `process-close` beside them; its input port is opened
+      with `open-input-output-file`, which writes through, so `stdin` takes
+      that open too. Two checks at the compiled prompt in
+      `tools/paces-proc.mjs`; listed in the glossary.
+- [x] **Checked and told:** `tools/tauri-check.mjs` runs an allowed program from
+      the prompt and reads its output, sees a refused one refused and a killed
+      one killed; the manual shows it, with an example program; docs/fs.md and
+      DONE.md say what was built. Done 2026-12-17: the window's check runs
+      `sort` on a file in `/home`'s folder and on input, sees a failing `sort`
+      fail, `hostname` refused and a slow program killed, and no run left (27
+      checks, all passing). Chapter 17, "Host programs", with
+      `tools/paces-manual-proc.mjs` running its seven examples, and
+      `docs/examples/proc.lisp`, in the examples pace.
 
 ## 6. The installed web app
 

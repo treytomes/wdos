@@ -40,6 +40,7 @@ procedures, and not URLs.
 | `/mnt/host` | Desktop app only: a folder on your computer's disk | Yes: they are on your disk |
 | `/dev/net/<host>/<path>` | Desktop app only: reads a URL as a file | — |
 | `/dev/sql` | Desktop app only: SQLite databases, kept in the app's data folder | Yes |
+| `/dev/proc` | Desktop app only: the computer's own programs, once you allow them ([Chapter 17](17-host-programs.md)) | — |
 
 ## What you can change
 

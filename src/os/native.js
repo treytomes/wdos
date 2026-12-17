@@ -103,6 +103,38 @@
  */
 
 /**
+ * A failure of the program bridge, by its kind (src-tauri/src/proc.rs):
+ * `name` for a name no program can have, `refused` for one a person did not
+ * allow, `missing` for one not on `PATH` or no longer where it was allowed,
+ * `script` for a batch file or script only a shell can run, `folder` while
+ * `/home` is not a folder on disk, `limit` past sixteen runs, `gone` for a run
+ * that is not open, and `failed` for anything else. The message is for
+ * `status`.
+ *
+ * @typedef {Error & { kind: string }} ProcFailureError
+ */
+
+/**
+ * How a run stands: still running, exited with its code, or killed.
+ *
+ * @typedef {{ state: 'running' } | { state: 'exit', code: number } | { state: 'killed' }} ProcStatus
+ */
+
+/**
+ * `/dev/proc`'s transport: native programs in the desktop app (docs/fs.md).
+ *
+ * @typedef {object} ProcTransport
+ * @property {(program: string, args: string[], input: Uint8Array, closeInput: boolean) => Promise<number>} start start an allowed program in `/home`'s folder, give it `input` first and close its input after when asked; its number
+ * @property {(id: number, bytes: Uint8Array) => Promise<void>} write write to its standard input, waiting while it does not read
+ * @property {(id: number) => Promise<void>} closeInput close its standard input
+ * @property {(id: number, stream: 'stdout' | 'stderr', max: number) => Promise<Uint8Array>} read up to `max` bytes of output once there are some; none at the end
+ * @property {(id: number) => Promise<ProcStatus>} status how it stands
+ * @property {(id: number) => Promise<ProcStatus>} wait how it stands once it has ended, waiting until it has
+ * @property {(id: number) => Promise<void>} kill kill it and what it started
+ * @property {(id: number) => Promise<void>} close let it go, killing it if it runs
+ */
+
+/**
  * Check whether the page is running inside a Tauri webview.
  *
  * @returns {boolean}
@@ -568,4 +600,50 @@ export const nativeSql = {
   next: (id, rows) => invokeSql('sql_next', { id, rows }),
   end: (id) => invokeSql('sql_end', { id }),
   close: (id) => invokeSql('sql_close', { id }),
+};
+
+/**
+ * A program bridge's rejection as one error with its kind on it, shaped as a
+ * database bridge's is.
+ *
+ * @param {unknown} error what the bridge rejected with
+ * @returns {ProcFailureError} the failure
+ */
+export function procFailure(error) {
+  return sqlFailure(error);
+}
+
+/**
+ * Invoke one of the `proc_*` commands, its rejection a {@link ProcFailureError}.
+ *
+ * @template T
+ * @param {string} command the command
+ * @param {Record<string, unknown>} args its arguments
+ * @returns {Promise<T>} its answer
+ */
+async function invokeProc(command, args) {
+  try {
+    return await invokeNative(command, args);
+  } catch (error) {
+    throw procFailure(error);
+  }
+}
+
+/**
+ * The desktop's native programs, for `/dev/proc` (src-tauri/src/proc.rs).
+ * Only the desktop has them: the browser has no `/dev/proc`. A read answers
+ * raw bytes, which arrive as an `ArrayBuffer`.
+ *
+ * @type {ProcTransport}
+ */
+export const nativeProc = {
+  start: (program, args, input, closeInput) =>
+    invokeProc('proc_start', { program, args, input: Array.from(input), closeInput }),
+  write: (id, bytes) => invokeProc('proc_write', { id, bytes: Array.from(bytes) }),
+  closeInput: (id) => invokeProc('proc_close_input', { id }),
+  read: async (id, stream, max) => new Uint8Array(/** @type {ArrayBuffer} */ (await invokeProc('proc_read', { id, stream, max }))),
+  status: (id) => invokeProc('proc_status', { id }),
+  wait: (id) => invokeProc('proc_wait', { id }),
+  kill: (id) => invokeProc('proc_kill', { id }),
+  close: (id) => invokeProc('proc_close', { id }),
 };

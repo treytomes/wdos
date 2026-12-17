@@ -18,7 +18,7 @@ serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
-tokio = { version = "1", features = ["macros", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "sync", "time", "process", "io-util", "rt"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

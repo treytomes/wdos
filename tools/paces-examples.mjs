@@ -7,7 +7,8 @@
  * The machine is the page's: a root seeded with the system, the language's
  * `lib/` at `/lib` and the examples at `/usr/examples`, with `/dev/db` on a store
  * in memory, `/dev/net` answered by a model server that says the same
- * thing every time, and `/dev/sql` on Node's own SQLite in a folder of its own.
+ * thing every time, `/dev/sql` on Node's own SQLite in a folder of its own, and
+ * `/dev/proc` running a `sort` written in Node.
  *
  * Run by `npm run paces`. `node tools/paces-examples.mjs --show` prints what
  * each example printed instead of checking it, and `ONLY=json` in the
@@ -44,6 +45,7 @@ import { ATLAS, check, group, makeKeyboard, pageOf, report } from './paces-fixtu
 import { spawnNodeWorker } from './repl-worker-node.mjs';
 import { startDevServer } from './dev-server.mjs';
 import { nodeSql } from './sql-transport.mjs';
+import { SORT, nodeProc } from './proc-transport.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -128,6 +130,7 @@ function examplesPrompt(compiled = true, audio) {
     net: modelServer,
     db: memoryStore(),
     sql: nodeSql(SQL_FOLDER),
+    proc: nodeProc({ sort: SORT }, SQL_FOLDER),
   });
   /** @type {import('../src/wasm/repl-worker-kernel.js').WorkerPort[]} */
   const ports = [];

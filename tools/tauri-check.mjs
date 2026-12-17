@@ -27,6 +27,10 @@
  * holds half sent, and one it never sends. The database check opens a
  * database through the `sql_*` bridge in a fourth temporary folder, which a
  * debug build takes from `WDOS_SQL_DIR` instead of the app's data folder.
+ * The program check runs native programs through the `proc_*` bridge: its
+ * `programs.json` is in a fifth temporary folder (`WDOS_PROC_DIR`), the
+ * dialog that allows a program is answered by `WDOS_PROC_ASK`, and a sixth
+ * folder, put first on the app's `PATH`, holds a script to be refused.
  * The page is loaded once more with its console attached,
  * and every content-security violation it reports during the run fails the
  * last check.
@@ -66,6 +70,14 @@ writeFileSync(join(openRoot, 'helper.lisp'), '(define helper-seven 7)\n');
 writeFileSync(join(openRoot, 'main.lisp'), '(load "/home/helper.lisp")\n(define opened-answer (* 6 helper-seven))\n');
 const HOME_NAME = basename(homeRoot);
 const sqlRoot = mkdtempSync(join(tmpdir(), 'wdos-sql-'));
+const procRoot = mkdtempSync(join(tmpdir(), 'wdos-proc-'));
+const procBin = mkdtempSync(join(tmpdir(), 'wdos-proc-bin-'));
+const WINDOWS = process.platform === 'win32';
+const SYSTEM32 = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+// A program a person refused before: never asked about again.
+const REFUSED = WINDOWS ? join(SYSTEM32, 'HOSTNAME.EXE') : '/bin/hostname';
+writeFileSync(join(procRoot, 'programs.json'), JSON.stringify({ programs: { hostname: { path: REFUSED, allowed: false } } }));
+if (WINDOWS) writeFileSync(join(procBin, 'wdoscheck.cmd'), '@echo off\r\necho never\r\n');
 writeFileSync(join(homeRoot, 'home.txt'), `on the home disk ${process.pid}`);
 
 // A server on this computer, for /dev/net to stream from: /tokens sends one
@@ -147,6 +159,9 @@ const app = spawn(exe, [], {
     WDOS_FS_ROOT: hostRoot,
     WDOS_HOME_PICK: homeRoot,
     WDOS_SQL_DIR: sqlRoot,
+    WDOS_PROC_DIR: procRoot,
+    WDOS_PROC_ASK: 'allow',
+    PATH: `${procBin}${WINDOWS ? ';' : ':'}${process.env.PATH ?? process.env.Path ?? ''}`,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
   },
 });
@@ -563,6 +578,80 @@ try {
     return true;
   });
 
+  // /dev/proc's bridge (src-tauri/src/proc.rs): a program a person allowed
+  // runs in /home's folder, its input given before and after the start, its
+  // output read a request at a time; a running one is killed; and what was
+  // refused, missing, a script or no name at all never starts.
+  await check('the proc bridge runs an allowed program in /home\'s folder, streams it, kills one, and refuses the rest', async () => {
+    const result = await call('Runtime.evaluate', {
+      awaitPromise: true,
+      returnByValue: true,
+      expression: `(async () => {
+        const invoke = window.__TAURI__.core.invoke;
+        const refusal = (p) => p.then((v) => ({ answered: v }), (e) => e);
+        const bytes = (t) => Array.from(new TextEncoder().encode(t));
+        const readAll = async (id, stream) => {
+          let out = '';
+          for (;;) {
+            const got = new Uint8Array(await invoke('proc_read', { id, stream, max: 5 }));
+            if (got.length === 0) return out.replace(/\\r\\n/g, '\\n');
+            out += new TextDecoder().decode(got);
+          }
+        };
+        const ended = async (id) => {
+          for (let i = 0; i < 200; i += 1) {
+            const s = await invoke('proc_status', { id });
+            if (s.state !== 'running') return s;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          return { state: 'running' };
+        };
+        const start = (program, args = [], input = '', closeInput = true) =>
+          invoke('proc_start', { program, args, input: bytes(input), closeInput });
+        const noFolder = await refusal(start('sort'));
+        await invoke('home_choose');
+        const id = await start('Sort', [], 'pear\\n', false);
+        await invoke('proc_write', { id, bytes: bytes('apple\\nfig\\n') });
+        await invoke('proc_close_input', { id });
+        const sorted = await readAll(id, 'stdout');
+        const errors = await readAll(id, 'stderr');
+        const exit = await ended(id);
+        await invoke('proc_close', { id });
+        const gone = await refusal(invoke('proc_status', { id }));
+        const here = await start('sort', ['home.txt']);
+        const inHome = await readAll(here, 'stdout');
+        await invoke('proc_close', { id: here });
+        const slow = await start(${JSON.stringify(WINDOWS ? 'ping' : 'sleep')}, ${JSON.stringify(WINDOWS ? ['-n', '30', '127.0.0.1'] : ['30'])});
+        const running = await invoke('proc_status', { id: slow });
+        await invoke('proc_kill', { id: slow });
+        const killed = await ended(slow);
+        await invoke('proc_close', { id: slow });
+        const refused = await refusal(start('hostname'));
+        const missing = await refusal(start('no-such-program-wdos'));
+        const script = ${WINDOWS} ? await refusal(start('wdoscheck')) : { kind: 'script' };
+        const badName = await refusal(start('../sort'));
+        await invoke('home_release');
+        return JSON.stringify({ noFolder, sorted, errors, exit, gone, inHome, running, killed, refused, missing, script, badName });
+      })()`,
+    });
+    const value = result?.result?.value;
+    if (typeof value !== 'string' || !value.startsWith('{')) return `the page answered ${JSON.stringify(value ?? result)}`;
+    const got = JSON.parse(value);
+    if (got.noFolder.kind !== 'folder') return `with /home the store, a start answered ${JSON.stringify(got.noFolder)}`;
+    if (got.sorted !== 'apple\nfig\npear\n' || got.errors !== '') return `sort read ${JSON.stringify({ sorted: got.sorted, errors: got.errors })}`;
+    if (got.exit.state !== 'exit' || got.exit.code !== 0) return `sort ended ${JSON.stringify(got.exit)}`;
+    if (got.gone.kind !== 'gone') return `a closed run answered ${JSON.stringify(got.gone)}`;
+    if (got.inHome !== `on the home disk ${process.pid}\n`) return `sort home.txt read ${JSON.stringify(got.inHome)}: not started in /home's folder`;
+    if (got.running.state !== 'running' || got.killed.state !== 'killed') return `the slow program was ${JSON.stringify([got.running, got.killed])}`;
+    for (const [name, kind] of /** @type {[string, string][]} */ ([['refused', 'refused'], ['missing', 'missing'], ['script', 'script'], ['badName', 'name']])) {
+      if (got[name].kind !== kind) return `${name} answered ${JSON.stringify(got[name])}`;
+    }
+    const kept = JSON.parse(readFileSync(join(procRoot, 'programs.json'), 'utf8')).programs;
+    if (kept.sort?.allowed !== true || !String(kept.sort.path).toLowerCase().includes('sort')) return `programs.json kept ${JSON.stringify(kept)}`;
+    if (kept.hostname?.allowed !== false || 'wdoscheck' in kept || 'no-such-program-wdos' in kept) return `programs.json kept ${JSON.stringify(kept)}`;
+    return true;
+  });
+
   // /dev/sql's device over that bridge (src/fs/providers/sql.js): a folder is
   // one connection, a statement and its parameters are files, and `data` reads
   // the rows as Lisp data, through the page's own filesystem.
@@ -656,6 +745,42 @@ try {
     if (!shown.includes('("ROWS" ("id" "body" "stars") (#(1 "first light" 3) #(2 "two\\nlines" 5)))')) return `the rows did not show: ${tail(shown)}`;
     if (!shown.includes('(WHY sql-run: near "selec": syntax error)')) return `the syntax error did not show: ${tail(shown)}`;
     if (!shown.includes('(LEFT (clone))')) return `the connection outlived sql-close: ${tail(shown)}`;
+    return true;
+  });
+
+  // (require 'proc) at the prompt, with /home pointed at the check's folder:
+  // what a person does. sort was allowed by the bridge check above, hostname
+  // refused before the app started.
+  await check("(require 'proc) at the prompt: a program's output, its input, its failure, a refusal and a kill", async () => {
+    await evaluate("window.__TAURI__.core.invoke('home_choose')");
+    const slow = WINDOWS ? '"ping" "-n" "30" "127.0.0.1"' : '"sleep" "30"';
+    const lines = [
+      "(require 'proc)",
+      '(display (run-program "sort" "home.txt"))',
+      '(write (map string-trim (list (run-program/input "pear\\napple\\n" "sort"))))',
+      '(display (guard (e (#t (list "FAILED" (error-object-message e)))) (run-program "sort" "no-such-file.txt")))',
+      '(display (guard (e (#t (list "REFUSED" (error-object-message e)))) (run-program "hostname")))',
+      `(define p (process-start ${slow}))`,
+      '(process-kill p)',
+      '(display (list "KILLED" (process-wait p)))',
+      '(process-close p)',
+      '(display (list "LEFT" (directory-list "/dev/proc")))',
+    ];
+    try {
+      for (const line of lines) {
+        await type(line);
+        await until((t) => promptOf(t) === '>', 15000);
+      }
+    } finally {
+      await evaluate("window.__TAURI__.core.invoke('home_release')");
+    }
+    const shown = await screen();
+    if (!shown.includes(`on the home disk ${process.pid}`)) return `sort home.txt did not run in /home's folder: ${tail(shown)}`;
+    if (!/"apple\s*\r?\n?pear"|"apple(\\r)?\\npear"/u.test(shown)) return `sort did not sort its input: ${tail(shown)}`;
+    if (!/\(FAILED run-program: sort exited with \d+/u.test(shown)) return `a failing sort did not say so: ${tail(shown)}`;
+    if (!shown.includes('(REFUSED run-program: hostname: hostname is not allowed to run')) return `hostname was not refused: ${tail(shown)}`;
+    if (!shown.includes('(KILLED #f)')) return `the slow program was not killed: ${tail(shown)}`;
+    if (!shown.includes('(LEFT (clone))')) return `a run outlived its process: ${tail(shown)}`;
     return true;
   });
 
@@ -857,6 +982,8 @@ try {
   rmSync(homeRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   rmSync(openRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   rmSync(sqlRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(procRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(procBin, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 for (const result of results) {

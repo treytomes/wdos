@@ -3067,6 +3067,31 @@ examples, against Node's own SQLite (`tools/sql-transport.mjs`), and
 `tools/tauri-check.mjs` runs statements through the window's real SQLite, from
 the page and from the prompt.
 
+Host programs, 2026-12-17, as `/dev/proc` in the desktop app (docs/fs.md, "The
+program device"), shaped like `/dev/sql`'s connection folders. A program is
+asked for by name; the first time, Rust finds it on `PATH` and asks a person in
+a native dialog, and the answer is kept in `programs.json` beside
+`disks.json`, so it is asked once. It starts in the folder `/home` is pointed
+at, directly, with no shell, and scripts such as batch files are refused.
+Opening `clone` makes a run, `program` and `arg` lines say what to run,
+`stdin` takes its input, opening `stdout` starts it and reads its output as it
+comes, `stderr` its error output, `status` how it stands and `wait` how it
+ended; the last handle let go kills it with its process tree, and so does
+closing the window. Rust's `src-tauri/src/proc.rs` holds the runs, pulls output
+a request at a time and drains error output as it comes (up to 4 MiB), so a
+program never waits on a pipe nobody reads; `src/fs/providers/proc.js` is the
+device. `(require 'proc)` makes the files a few calls after Common Lisp's
+`uiop:run-program`: `run-program` and `run-program/input` answer a program's
+output or an error with its exit code and error output, and `process-start`
+answers a process whose input, output and error output are ports, with
+`process-wait`, `process-kill` and `process-close`. Chapter 17 of the manual
+and `docs/examples/proc.lisp` show it. Ten `cargo test`s run the system's own
+`sort`, `findstr` and `ping`; `tools/paces-proc.mjs` drives the device and the
+library, and `tools/paces-manual-proc.mjs` the chapter's examples, over Node
+run through `child_process` (`tools/proc-transport.mjs`); and
+`tools/tauri-check.mjs` runs, kills and refuses programs through the window's
+real bridge, from the page and from the prompt.
+
 TODO-TAURI.md holds what is open for both shells: checking the window against
 today's runtime, a build workflow, hardening, and the native features still to
 come.

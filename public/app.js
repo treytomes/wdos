@@ -384,6 +384,9 @@ async function main() {
     // `/dev/sql` is SQLite in the desktop app, its databases in the app's own
     // data folder; a browser has none.
     sql: native.isTauri() ? native.nativeSql : null,
+    // `/dev/proc` runs native programs a person allowed, in the desktop app
+    // only; Rust asks them, in a dialog the page cannot answer.
+    proc: native.isTauri() ? native.nativeProc : null,
     // Records live in the platform's storage, which the desktop window and the
     // browser both have: `/dev/db` is there in either, and absent only when the
     // browser refuses a `localStorage` at all.

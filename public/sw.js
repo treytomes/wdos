@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '5ace054d517d';
+const VERSION = '053da73b536c';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -100,6 +100,7 @@ const PRECACHE = [
   './docs/manual/14-finite-audio.html',
   './docs/manual/15-standalone-applications.html',
   './docs/manual/16-databases.html',
+  './docs/manual/17-host-programs.html',
   './docs/applications/eliza.app.json',
   './lib/console-event.lisp',
   './lib/input-event.lisp',
@@ -135,6 +136,7 @@ const PRECACHE = [
   './lib/json.lisp',
   './lib/net.lisp',
   './lib/sql.lisp',
+  './lib/proc.lisp',
   './lib/pretty.lisp',
   './lib/prompt.lisp',
   './lib/regex.lisp',
@@ -150,6 +152,7 @@ const PRECACHE = [
   './docs/examples/macros.lisp',
   './docs/examples/net.lisp',
   './docs/examples/sql.lisp',
+  './docs/examples/proc.lisp',
   './docs/examples/numbers.lisp',
   './docs/examples/pretty.lisp',
   './docs/examples/regex.lisp',
@@ -268,6 +271,7 @@ const PRECACHE = [
   './src/fs/providers/net.js',
   './src/fs/providers/opfs.js',
   './src/fs/providers/sql.js',
+  './src/fs/providers/proc.js',
   './src/fs/root.js',
   './src/fs/seed.js',
   './src/fs/status.js',

@@ -64,6 +64,9 @@ there too.
 16. [Databases](16-databases.md): desktop SQLite by name, statements with
     bound parameters, rows as vectors, errors, transactions, locks and the
     `/dev/sql` files underneath.
+17. [Host programs](17-host-programs.md): the computer's own programs,
+    allowed once, run for their output or started and talked to through
+    ports, failures, kills and the `/dev/proc` files underneath.
 
 ## Conventions
 
