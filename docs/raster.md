@@ -185,9 +185,19 @@ These are the rules SVG rendering follows too; [svg.md](svg.md) refers here.
 
 ### Same pixels everywhere
 
-Coverage is exact, so crisp drawing is exactly equal in both evaluators. Where
-floating point enters (arcs, rotations, opacity), a channel may differ by **one
-unit** between evaluators, the tolerance audio's quantized samples have.
+Both evaluators run the same Lisp source on IEEE binary64, and coverage is an
+exact fraction, so arithmetic alone (including `sqrt`, which is correctly
+rounded) gives the same pixels in both. Transcendental functions are not
+guaranteed to round alike: a rotation, a skew or an arc calls `sin`, `cos` or
+`atan`, and a slightly different edge can cross a sample point in one evaluator
+and not the other. So:
+
+- **Without rotations, skews or arcs,** drawing is exactly equal in both
+  evaluators, crisp or anti-aliased.
+- **With them,** a channel may differ by **one unit**, the tolerance audio's
+  quantized samples have. In crisp drawing a pixel on an edge can differ
+  entirely; paces compare such drawings away from edges, or by count of
+  differing pixels.
 
 ## Bounds
 

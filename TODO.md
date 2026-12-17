@@ -1167,14 +1167,28 @@ under SVG rather than a renderer only SVG can use.
 **Each step ships its own documentation.** A step's last box is ticked only
 when what it added is usable from the manual alone, in the same commit:
 
-- documentation strings on every new public procedure, and chapter 8
-  regenerated with `node tools/manual-glossary.mjs` (its `--check` runs in CI);
-- the step's manual section, its examples typed into the compiled REPL;
+- documentation strings on every new public procedure, and an entry for each
+  in `lib/documentation.lisp` under its section (XML, Raster, SVG, or Display
+  for boot-loaded names), as `sfx-load` has under Audio; a new section also
+  gets its summary line in `tools/manual-glossary.mjs`;
+- chapter 8 regenerated with `node tools/manual-glossary.mjs`, and the VS Code
+  extension's `builtins.json` and cspell words with `npm run generate` in
+  `src-vscode-ext/` (both have a `--check`);
+- the step's manual section, its examples typed into the compiled REPL, and a
+  new chapter listed in `docs/manual/README.md`;
 - its example in `docs/examples/`, listed in that folder's README and in
   `public/sw.js`'s offline list so it is seeded at `/usr/examples`, with a
   check in `tools/paces-examples.mjs` (printing examples end with `It prints:`;
   drawing ones load quietly and start with `run-file`);
-- new `lib/` files in `COG_LIBRARY` and the offline cache, as `zip`'s are.
+- new `lib/` files in `COG_LIBRARY` and the offline cache, as `zip`'s are, and
+  a new pace module registered in `tools/paces-run.mjs`;
+- every new public name grepped against `lib/compiler/*.lisp`: a runtime name
+  the compiler also defines is overwritten in a session, and every typed line
+  then loops until the heap runs out;
+- the committed artifacts regenerated: `npm run compiler` then `npm run shell`
+  when `lib/display.lisp` changes (the compiled runtime requires it), and
+  `npm run shell` whenever `lib/`, `public/`, `src/` or `assets/` changes;
+- the step's gotchas added to `AGENTS.md`, as each F step's were.
 
 XML is manual chapter 18, raster drawing chapter 19 and SVG chapter 20, after
 chapter 17, host programs. The pixel-display helpers and `rgba->image` extend
@@ -1192,6 +1206,13 @@ chapter 12.
       helper curves, option spelling, large uploads in the reference
       evaluator) and svg.md (hidden layers selected by id, a viewer,
       reference renders).
+- [ ] Set a speed budget before I6 builds against it: how long a 32×32 tile and
+      a 256×256 sheet may take to fill, anti-aliased, in each evaluator, and
+      what sizes the reference evaluator's paces use. If the compiled runtime
+      cannot meet it in Lisp, decide here whether the coverage loop gets help
+      from the runtime.
+- [ ] Confirm that bytevectors and user records round-trip through session
+      images in the compiled runtime, which the raster design relies on.
 
 ### I2. Curves and circles on pixel displays
 
@@ -1202,6 +1223,8 @@ Independent of the rest; it can ship before any other step.
       native operations, in both evaluators. Paces: flattening within half a
       pixel, the 1024-segment bound, argument refusals before effects, and one
       batched post for a 100-segment curve.
+- [ ] docs/display.md's "Program-owned pixel drawing (F3)" names the helpers
+      beside the native operations they draw with.
 - [ ] **Documented:** chapter 12's "Pixel drawing" gains the helpers;
       `pixel-curves.lisp` draws circles, arcs and curves on a fresh layer,
       quiet when loaded.
@@ -1233,7 +1256,11 @@ Independent of the rest; it can ship before any other step.
       library, with F4's limits and quotas, unwind cancellation and the
       session-image refusal; replay behavior settled for the reference
       evaluator. Paces in both evaluators, and graphics-boundary.md's
-      transport table extended.
+      transport table, docs/display.md and docs/os.md extended.
+- [ ] A standalone application (`tools/paces-application.mjs`) uploads an
+      image and exits cleanly, as F4–F7's checks do.
+- [ ] `tools/tauri-check.mjs` uploads an image in the real desktop window and
+      reads a pixel back.
 - [ ] **Documented:** chapter 12 gains building an image from pixels;
       `rgba-image.lisp` draws a procedural tile on a fresh layer, quiet when
       loaded.
@@ -1245,8 +1272,11 @@ Independent of the rest; it can ship before any other step.
       transforms, in both evaluators.
 - [ ] `raster-fill!`: flattening, nonzero and even-odd rules, 4×4 coverage and
       `'crisp`, `'opacity`, `'transform`, source-over compositing.
-- [ ] Paces in both evaluators: exact crisp drawing, the one-unit anti-aliased
-      tolerance, every bound, rasters in session images and handle refusal.
+- [ ] Paces in both evaluators: exactly equal drawing without rotations, skews
+      or arcs, raster.md's tolerance with them, every bound, rasters in session images
+      and handle refusal.
+- [ ] Measured against I1's speed budget: the minimum of interleaved runs, not
+      one run; the numbers recorded here.
 - [ ] **Documented:** new chapter 19, "Raster drawing": rasters, paths,
       transforms, fills and the rendering rules; `raster-tile.lisp` draws a
       grass tile in code and shows it as a tile map.
@@ -1265,8 +1295,10 @@ Independent of the rest; it can ship before any other step.
       viewBox, path data made absolute, styles merged, colors and transforms
       parsed; every refusal in the subset, including referenced definitions.
       Paces in both evaluators, with real Inkscape files.
-- [ ] Read-only `/usr/images` seeded at every start, as `/usr/sounds` is, with
-      its first sample: a JRPG tile sheet.
+- [ ] Read-only `/usr/images` seeded at every start, as `/usr/sounds` is, from
+      one inventory every host uses (`src/cog/sounds.js` is the sounds'),
+      including the VS Code runtime's packaged assets; its first sample is a
+      JRPG tile sheet.
 - [ ] **Documented:** new chapter 20, "SVG graphics": loading, the subset,
       the normalized form and refusals; `svg-validate.lisp` prints a normalized
       document and a caught refusal.
@@ -1278,6 +1310,9 @@ Independent of the rest; it can ship before any other step.
       `crispEdges`, and the `'id` and `'view-box` options; `svg->image`.
       Paces in both evaluators against rasters drawn directly.
 - [ ] A second `/usr/images` sample: an entity with walk frames as layers.
+- [ ] A standalone application requires `xml`, `raster` and `svg`, renders a
+      `/usr/images` file into a sprite and exits cleanly; `tools/tauri-check.mjs`
+      does the same in the real desktop window.
 - [ ] **Documented:** chapter 20 gains rendering, `'id` and `'view-box`, and
       the tile-seam advice; `svg-tiles.lisp` renders the sheet into a tile set
       and shows it as a map, and `svg-sprites.lisp` renders the entity's frames
@@ -1288,9 +1323,14 @@ Independent of the rest; it can ship before any other step.
 - [ ] Chapters 18 to 20 and chapter 12's additions typed into the compiled REPL
       and the reference evaluator side by side, every answer the same, as the
       documentation refresh did for chapters 9 to 11.
-- [ ] `node tools/manual-glossary.mjs --check` and every Track I example
-      check pass in one `npm run paces` run.
-- [ ] No open box left in I1–I9; anything deferred moved to I11 by name.
+- [ ] A small JRPG scene, as F8's demo is Track F's acceptance: a tile map and
+      a walking entity, every picture drawn from `/usr/images` at load time,
+      run in both evaluators and headless by a pace.
+- [ ] `node tools/manual-glossary.mjs --check`, the VS Code extension's
+      `--check` and every Track I example check pass in one `npm run paces` run.
+- [ ] `.opencode/skills/wdos/SKILL.md` updated, as each F step's was.
+- [ ] No open box left in I1–I9; anything deferred moved to I11 by name. The
+      track then moves to DONE.md, as finished tracks do.
 
 ### I11. Later
 
