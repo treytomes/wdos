@@ -44,8 +44,35 @@ F6's Lisp tile sets/maps and CPU composition are documented in
 [manual12](manual/12-console-input-and-layers.md#tile-sets-and-maps) and their
 bounded packets/lifetime in
 [graphics-boundary.md](graphics-boundary.md#additive-tile-transport-f6-abi26-unchanged).
-`compose-image` is a narrow CPU off-screen helper, **not** F7's pending generic
-`make-display`/`install-display!` API. Native TileDisplay remains renderer authority.
+`compose-image` remains a narrow CPU helper. F7 additionally exposes owned
+`make-display`/`install-display!` displays and portable CPU captures. Native
+TileDisplay remains the on-screen renderer.
+
+### Owned displays and portable captures (F7)
+
+See [manual12](manual/12-console-input-and-layers.md#owned-off-screen-displays)
+for complete signatures, explicit/default dimensions, source sampling, quotas,
+layout and release. `src/os/displays.js` keeps owned IDs0x10000000..0x1fffffff
+separate from borrowed attachment IDs below0x10000000. All six modes can be
+constructed in no slot, explicitly sized, drawn through existing handle-first
+operations and installed into non-console slots. Uninstall removes active/hidden
+reserve references while retaining ownership. Installed reserves follow page
+layout; detached independent surfaces do not.
+
+`src/display/capture.js` supplies bounded portable text/tile/sprite rasterization
+alongside pixel/off/solid capture. Native on-screen renderers are not replaced.
+Only source content is captured; layer alpha/caret/presentation suppression are
+excluded. Consumers retain immutable accepted CPU snapshots; later source edits
+or release cannot change sprites or tile sets. Self-drawing is isolated, not a
+mutable dependency cycle. Actual CPU CP437 data enters through the additive
+bounded PNG path in `loadFontAtlas`; native-only custom fonts may boot, but missing
+CPU font capability refuses capture.
+
+Lifecycle uses graphics31 operations500–505 and existing image-region/source
+routes, without ABI/WasmGC type changes. Implicit temporary snapshots release on
+unwind after consumer acceptance; explicit bitmaps are the efficient
+render-once/share-many path. Portable nearest-neighbor pixel-center sampling and
+F3 integer blending do not promise universal Canvas/GPU edge/color-space equality.
 
 ### Lisp layers (implemented F2/F3 core)
 

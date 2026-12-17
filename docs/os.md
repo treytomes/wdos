@@ -1,5 +1,14 @@
 # The virtual machine
 
+F7 owned displays use the existing graphics31 ABI26 boundary: operations500–505
+create/query/resize/install/uninstall/release canonical owned handles, while
+existing graphics12/13/14 drawing and image-region routes remain ordered.
+`src/os/displays.js` owns bounded authority and backing references;
+`src/display/capture.js` supplies portable CPU snapshots, never native framebuffer,
+input or session-image authority. Explicit dimensions are independent from
+display-size page CSS geometry. Full ownership/quota/raster/replay contracts:
+[manual12](manual/12-console-input-and-layers.md#owned-off-screen-displays).
+
 wdos boots a kernel into the display layer. `src/display/` is the machine's
 screen; `src/os/` is the machine itself: paged linear memory, a syscall host, and
 a kernel image that runs on both. This document covers that boundary, and the

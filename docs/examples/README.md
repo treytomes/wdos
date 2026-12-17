@@ -19,6 +19,19 @@ To change one on the machine, copy it somewhere it will be kept, such as
 `(cp "/usr/examples/lists.lisp" "/home/lists.lisp")`, and load that copy.
 `/usr/examples` is read-only and rebuilt at each start; edit your `/home` copy.
 
+## Off-screen rendering
+
+[offscreen-reuse.lisp](offscreen-reuse.lisp) renders into an independently sized
+pixel display and reuses immutable captures through drawing, sprites and tile
+sets. It installs only into a fresh unused layer0 (including reserves), shows
+uninstall/resize and releases local dependencies.
+[offscreen-capture.lisp](offscreen-capture.lisp) captures real CP437 text, tile
+maps and rotated sprites through portable CPU renderers, without a native canvas
+or slot. It requires authorized CPU font data and cleans partial allocations on
+refusal. Both load quietly; explicit `run-file` runs the finite guarded example.
+See [manual12](../manual/12-console-input-and-layers.md#owned-off-screen-displays).
+These are not physical GPU/native acceptance.
+
 ## Console UI counter
 
 [console-ui.lisp](console-ui.lisp) uses `(require 'console-ui)` and a single

@@ -501,5 +501,52 @@ try {
       assert.ok(!p.states.includes('prompt')&&!p.states.includes('debugger-input'));
     } finally {p.application.dispose();}
   });
+  await check('F7 compiled application: readonly PNG into owned display, draw/sprite/tile snapshots, portable captures, install/resize/tmp and cleanup without REPL',async()=>{
+    const code=`(define image (load-image "Ship.png"))
+      (define source (make-display 'pixel)) (resize-display! source 4 4)
+      (draw-image source image 0 0 4 4 0 0 2 2)
+      (define sprite (make-sprite source)) (define tiles (make-tile-set source 2 2))
+      (define sprites (make-display 'sprite)) (resize-display! sprites 8 8)
+      (display-add-sprite! sprites sprite) (set-sprite-position! sprite 4 4)
+      (define map (make-display 'tile)) (resize-display! map 8 8)
+      (set-display-tile-set! map tiles) (set-cell-size! map 4 4)
+      (set-tile-map! map '((0 1) (2 3)))
+      (define captured (image-region map 0 0 8 8))
+      (save-image sprites "/tmp/f7-sprites.png")
+      (write (guard (e (else 'readonly)) (save-image source "/app/Ship.png"))) (newline)
+      (install-display! source 0) (wait-frame) (uninstall-display! source) (resize-display! source 4 4)
+      (write (list (display-pixel-size source) (image-width captured))) (newline)
+      (release-image! captured) (release-display! map)
+      (display-clear-sprites! sprites) (release-display! sprites)
+      (release-sprite! sprite) (release-tile-set! tiles)
+      (release-display! source) (release-image! image)`;
+    const imageFile={path:'Ship.png',size:CHECKER_PNG.length,base64:Buffer.from(CHECKER_PNG).toString('base64'),
+      sha256:createHash('sha256').update(CHECKER_PNG).digest('hex')};
+    const p=host(await decodeAppBundle({format:1,name:'offscreen',version:'1',entry:'init.lisp',args:[],files:[data('init.lisp',code),imageFile]}));
+    try{
+      await until(p,()=>p.application.machine.status==='halted');
+      assert.equal(p.application.machine.exitCode,0,p.rows());assert.match(p.rows(),/\(\(4 4\) 8\)/u);assert.match(p.rows(),/readonly/u);
+      assert.equal(p.application.machine.host._graphics.displays.entries.size,0);
+      assert.equal(p.application.machine.host._graphics.bitmaps.bytes,0);assert.equal(p.application.files.openHandles,0);
+      assert.ok(!p.states.includes('prompt')&&!p.states.includes('debugger-input'));assert.deepEqual(p.faults,[]);
+    }finally{p.application.dispose();}
+  });
+  await check('F7 compiled application: poisoned owned drawing batch has no prefix and exits1 with bounded teardown/no REPL',async()=>{
+    const code=`(define d (make-display 'pixel)) (resize-display! d 2 2)
+      (set-pixel! d 0 0 color:red) (set-display-colors! d color:red color:blue) (console-flush)`;
+    const p=host(await decodeAppBundle({format:1,name:'offscreen-fault',version:'1',entry:'init.lisp',args:[],files:[data('init.lisp',code)]}));
+    let painted=0;
+    const store=p.application.machine.host._graphics,prepare=store.prepare.bind(store);
+    store.prepare=(...args)=>{
+      const effect=prepare(...args);
+      return ()=>{if(args[0]===12&&new DataView(args[1].buffer,args[1].byteOffset,args[1].length).getUint32(4,true)===105)painted++;effect();};
+    };
+    try{
+      await until(p,()=>p.application.machine.status==='halted');
+      assert.equal(p.application.machine.exitCode,1,p.rows());assert.equal(painted,0);
+      assert.equal(store.displays.entries.size,0);assert.equal(store.bitmaps.bytes,0);assert.equal(p.application.files.openHandles,0);
+      assert.ok(!p.states.includes('prompt')&&!p.states.includes('debugger-input'));
+    }finally{p.application.dispose();}
+  });
 } finally {await rm(temporary,{recursive:true,force:true});}
 report();

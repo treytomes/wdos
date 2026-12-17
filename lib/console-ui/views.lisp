@@ -3,14 +3,14 @@
 ;; IDs are stable data (symbols or pairs), compared with equal?, never handles.
 (define (ui-view id kind rectangle enabled? children)
   "(ui-view id kind rectangle enabled? children)
-Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field. Layout clips children to ancestors; later children are on top. No drawing or input acquisition."
-  (unless (and (memq kind '(panel label button checkbox slider scrollbar field))
+Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field,radio. Radio is one focusable group viewport; its owner uses ui-radio-dispatch! and ui-draw-radio-group!. Layout clips children to ancestors; later children are on top. No drawing or input acquisition."
+  (unless (and (memq kind '(panel label button checkbox slider scrollbar field radio))
                (vector? rectangle) (= (vector-length rectangle) 4)
                (boolean? enabled?) (list? children))
     (error "ui-view: invalid descriptor"))
   (vector id kind rectangle enabled? children))
 (define (ui-interactive? view)
-  (memq (vector-ref view 1) '(button checkbox slider scrollbar field)))
+  (memq (vector-ref view 1) '(button checkbox slider scrollbar field radio)))
 (define (ui-visible-views views clip)
   (let ((result '()) (ids '()) (count 0))
     (define (visit view parent enabled? depth)

@@ -29,7 +29,7 @@ const LAYER_COUNT = 8;
 /**
  * Builds an off-screen display of one type for a manager.
  *
- * @typedef {(options: { manager: DisplayManager, index: number }) => Display} DisplayFactory
+ * @typedef {(options: { manager: DisplayManager, index: number, dataOnly?:boolean }) => Display} DisplayFactory
  */
 
 /** The display stack. See the file header for the model. */
@@ -184,7 +184,7 @@ export class DisplayManager {
    * @throws {RangeError} when the mode is unknown
    * @throws {Error} when no display type is registered for the mode
    */
-  create(mode) {
+   create(mode, {dataOnly=false} = {}) {
     if (!isDisplayMode(mode)) throw new RangeError(`unknown display mode: ${String(mode)}`);
     if (mode === displayMode.off) return new Display({ manager: this, index: -1 });
 
@@ -192,7 +192,7 @@ export class DisplayManager {
     if (!factory) {
       throw new Error(`no display type registered for ${displayModeName(mode)}`);
     }
-    return factory({ manager: this, index: -1 });
+    return factory({ manager: this, index: -1, dataOnly });
   }
 
   /**
@@ -296,13 +296,16 @@ export class DisplayManager {
     const { mode } = display;
     const previous = slot.display;
 
-    slot.reserve.set(mode, display);
     if (this._page) display.layout(this._page);
+    // Layout refusal must not change the old reserve or attachment.
+    const displaced=slot.reserve.get(mode);
+    slot.reserve.set(mode, display);
     slot.mode = mode;
     slot.display = display;
     slot.generation += 1;
     display._attach(this, index);
     if (previous && previous !== display) previous._detach();
+    if(displaced&&displaced!==previous&&displaced!==display)displaced._detach();
 
     this._dirty = true;
     this._noteDirty();

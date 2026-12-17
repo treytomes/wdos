@@ -87,7 +87,8 @@ Requires console-ui. Opt into managed button hover/press state and release activ
 Requires console-ui. Return disabled, pressed, hovered, focus or normal for an enabled visible button, in that priority order. Press and hover are transient and separate from persistent keyboard focus; requires managed button states for hover/press."
   (let* ((entry (ui-find-view (vector-ref app 2) id)) (press (vector-ref app 16)))
     (cond
-      ((or (not entry) (not (eq? (vector-ref (car entry) 1) 'button))) 'disabled)
+      ((or (not entry) (not (eq? (vector-ref (car entry) 1) 'button))
+           (and (>= (vector-ref (cdr entry) 3) 2) (<= (vector-ref (cdr entry) 2) 1))) 'disabled)
       ((and press (equal? (vector-ref press 0) id) (vector-ref press 3)) 'pressed)
       ((equal? (vector-ref app 15) id) 'hovered)
       ((equal? (ui-focus app) id) 'focus)
@@ -132,7 +133,8 @@ Requires console-ui. Return disabled, pressed, hovered, focus or normal for an e
              (else #f))))
         ((eq? kind 'key)
          (let* ((entry (ui-find-view (vector-ref app 2) (ui-focus app)))
-                (button? (and entry (eq? (vector-ref (car entry) 1) 'button))))
+                (button? (and entry (eq? (vector-ref (car entry) 1) 'button)
+                              (not (eq? (ui-button-state app (ui-focus app)) 'disabled)))))
            (cond
              ((and press (eq? (vector-ref press 1) 'key) (eq? key (vector-ref press 2)))
               (when (eq? edge 'up)
@@ -187,6 +189,9 @@ Requires console-ui. Open one modal inside the existing loop, cancel capture and
 Requires console-ui. Close the current modal and invoke its completion callback with app and result. Standard dialogs stage their covered-area restoration; filename dialogs retain full uncovering repaint."
   (let ((dialog (ui-modal app)))
     (when dialog
+      (when (%ui-standard-dialog? dialog)
+        (when (%ui-choice-dialog? dialog) (ui-radio-cancel! (vector-ref dialog 11)))
+        (vector-set! dialog 9 #f) (vector-set! dialog 10 #f))
       (vector-set! app 5 #f)
       (vector-set! app 4 #f)
        (ui-input-boundary! app)
@@ -210,6 +215,9 @@ Requires console-ui. Close the current modal and invoke its completion callback 
   (let ((kind (vector-ref event 0)))
     (cond
       ((eq? kind 'resize)
+       (when (and (ui-modal app) (%ui-standard-dialog? (ui-modal app)))
+         (when (%ui-choice-dialog? (ui-modal app)) (ui-radio-cancel! (vector-ref (ui-modal app) 11)))
+         (vector-set! (ui-modal app) 9 #f) (vector-set! (ui-modal app) 10 #f))
        (when (vector-ref app 13) (ui-menu-bar-close! app (vector-ref app 13) 'cancel))
        (ui-layout! app (vector-ref event 9))
        (ui-deliver! app event #f))
@@ -239,7 +247,7 @@ Requires console-ui. Close the current modal and invoke its completion callback 
               (view (and entry (car entry))) (id (and view (vector-ref view 0))))
          (when (and view (eq? action 'down) (eq? (vector-ref event 6) 'primary))
            (ui-focus! app id)
-           (when (memq (vector-ref view 1) '(slider scrollbar)) (vector-set! app 4 id)))
+            (when (memq (vector-ref view 1) '(slider scrollbar radio)) (vector-set! app 4 id)))
          (ui-deliver! app event id)
          (cond
            ((memq action '(up cancel)) (vector-set! app 4 #f))

@@ -580,8 +580,8 @@ These checks are not physical browser/Tauri or F6/F7/F8 certification.
       odd-column offsets, `overlap`, and the scrolls.
 - [x] **Building a tile set** from parts: `compose-image` uses a narrow bounded
        CPU off-screen PixelDisplay and returns an owned immutable bitmap, so a
-       program composes separate loaded PNGs without exposing F7's unfinished
-       generic make-display/install-display! API. The finite composition example
+        program composes separate loaded PNGs. F7 now also exposes general owned
+        make-display/install-display! composition. The finite composition example
        renders the resulting set and saves/loads `/tmp/f6-composed.png`.
 - [x] Setting a whole map from a list or a vector of rows in one call.
 
@@ -590,16 +590,33 @@ Actual reference/compiled checks cover source copies, native geometry/scroll,
 retained release, quotas, poisoned suffixes, staged16384-cell maps,100-write
 one2400-byte transport, interruption/continue/abort, session writer/reader and
 finite guarded examples. Standalone compiled readonly-PNG apps compose/save/maps
-and test fault cleanup with no REPL. Generic F7 displays and physical
-browser/Tauri/GPU/hardware certification remain pending; no native claim follows.
+and test fault cleanup with no REPL. F7 owned displays are implemented below;
+physical browser/Tauri/GPU/hardware certification remains separate.
 
 ### F7. Off-screen displays
 
-- [ ] `(make-display 'pixel)` (and each other mode) makes a display in no slot,
+- [x] `(make-display 'pixel)` (and each other mode) makes a display in no slot,
       drawn to like any other, as `manager.create` does; `(install-display!
       d n)` puts it in slot `n`, as `display.install` does.
-- [ ] An off-screen display is an image source: a sprite, a tile set and
+- [x] An off-screen display is an image source: a sprite, a tile set and
       `draw-image` take one, so a program renders once and reuses the result.
+
+F7 implements owned all-six-mode construction, explicit independent sizing,
+installation/uninstallation and `release-display!`, with canonical ownership
+distinct from borrowed generations. Text/tile/sprite source capture uses bounded
+portable CPU renderers; text requires actual CP437 CPU atlas bytes, not guessed
+glyphs or a native canvas. Consumers retain immutable snapshots, so edits/resize/
+release cannot mutate existing sprites/sets/draws. Native on-screen raster
+algorithms and F2–F6 transports are preserved; finite offscreen-reuse/capture
+examples show actual source reuse and local cleanup.
+
+Manual12 freezes geometry/defaults, source sampling, conservative quotas,
+installation/reserve lifetime, source errors, replay and host capability.
+Focused checks drive actual reference/compiled VMs, worker/Host, actual font
+bytes, portable analytical rasters, native install/conversion failure and
+standalone readonly-PNG scripts. Session writer/reader refuse live/stale owned
+wrappers. These are synthetic/CPU/actual-VM proofs, not F8 or physical native
+GPU/browser/Tauri certification.
 
 ### F8. The demo in Lisp, and live testing
 

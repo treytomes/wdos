@@ -834,7 +834,7 @@ export class HostFiles {
         value.length > ([421,429].includes(operation) ? 2992 : 1100)) throw new CogError('graphics: invalid text packet');
     if ([207,208].includes(operation)) throw new CogError('graphics: PNG files require the bitmap file bridge');
     const resource = (operation >= 200 && operation <= 205) || (operation >= 300 && operation <= 317) ||
-      (operation >= 400 && operation <= 429);
+      (operation >= 400 && operation <= 429) || (operation >= 500 && operation <= 507);
     if (operation === 420 && this.#cursor >= this.#log.length) {
       const bytes = Uint8Array.from(value.map(Number)), v = new DataView(bytes.buffer);
       if (bytes.length !== 12) throw new CogError('tile map: invalid staging packet');

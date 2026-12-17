@@ -6,12 +6,47 @@ program text and native pixel drawing, in both evaluators.
 release and batched drawing.
 **F5:** owned sprites, retained bitmap dependencies and native SpriteDisplay.
 **F6:** retained tile sets/maps and narrow CPU image composition.
-**Settled future design:** remaining F7 generic owned displays below.
+**F7:** owned displays and portable CPU source captures with explicit release,
+independent sizing and installation. The full contract is in manual12.
 The console API in [console.md](console.md), frame/time APIs and CSS page-size
 query are already available. None of the work below blocks prompt styling,
 positioned text, raw CP437 cells or foreground/background colors.
 
 ## Boundary
+
+### F7 additions (ABI26 unchanged)
+
+Owned IDs occupy0x10000000..0x1fffffff; borrowed IDs are below0x10000000. Other
+F4/F5/F6 ranges are unchanged; owned IDs never reuse across Hosts. Canonical
+`<owned-display>` records are distinct from borrowed `<display>` records; both
+are refused by session writer/reader, live or stale.
+
+Graphics12 carries500 create(mode,zero ID),501 size(two u32),502 independent
+resize(two u32),503 install(u32 slot),504 uninstall(empty),505 release(empty).
+Private506 returns source preflight status0 ready/1 size/2 font/3 image-or-raster
+limits;507 queries whether a non-console slot is off with no hidden/owned reserve.
+Both are bounded synchronous queries without raster output allocation.
+These are synchronous barriers. Drawing resolves owned authority or borrowed
+generation without changing graphics13/14 envelopes or F2–F6 batching counts.
+Owned image-region204 invokes portable capture. Public source consumers create
+and unwind temporary snapshots through this route before existing bitmap APIs.
+Snapshots, not mutable live display references, avoid backing dependency cycles.
+
+Sixteen entries include released reserves. Conservative32MiB CPU/128MiB total
+backing reservations count independent/installed/hidden/released resources.
+Capture/crop staging is at most two16MiB planes; axes/area and16Mp raster visits
+preflight before allocation. CPU text requires an exact8x12 CP437 atlas
+(<=65536 pixels); tile/sprite inputs require actual CPU bytes. Missing native
+canvas is not a portable capture refusal; missing CPU font/image data is.
+
+Install validates source/single reserve, protected destination, dimensions and
+quota before attachment effects. Native manager install lays out before replacing
+its reserve. Uninstall preserves other mode reserves. Independent resize refuses
+installed/hidden-reserved objects. Owned handles survive mode-away; borrowed
+generations do not. Release invalidates owned aliases; existing reserves retain
+backing until replacement/reset. Teardown drops dependencies before bitmap reset;
+guarded errors/refused restore retain committed resources. Reference budgets
+remain256 calls/1MiB. Frame/console/input/port/audio policies are unchanged.
 
 - Graphics uses syscall **31**, introduced in ABI **23** and unchanged in the
   current ABI **26**, not a file device or a reused slot.
@@ -307,8 +342,8 @@ seven slots bound backing to112MiB. Replacement/reset zeros discarded backing.
 `compose-image` uses a narrow CPU-only off-screen PixelDisplay, transferring its
 fresh RGBA plane into bitmap ownership without a second full snapshot allocation.
 Every <=64 full rectangle part validates before drawing; sources are unchanged.
-This fulfills F6 composition without F7's generic make-display/install-display!
-API. PNG export keeps F4's permissions and file-failure semantics.
+This remains a narrow CPU helper alongside F7's implemented generic owned
+make-display/install-display! API. PNG export keeps F4 permissions/failure semantics.
 Actual evaluators/worker, native recorders and standalone readonly-PNG application
 checks are not physical browser/Tauri/GPU/hardware certification.
 

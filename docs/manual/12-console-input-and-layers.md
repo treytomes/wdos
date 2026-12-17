@@ -308,6 +308,15 @@ Tab/Shift+Tab focus buttons, Enter/Space activate, primary clicks select, and
 Q exits. The prior screen/style/input are restored. It needs a real console;
 batch CLI can use data helpers/injected drivers but cannot provide a screen.
 
+The counter also includes Alert/Confirm/Prompt and a disabled button. Its raised
+buttons use two rows for face/shadow. Hover, focus and press are distinct:
+focus shows accent `<Label>` chevrons; holding mouse/Enter/Space depresses the
+face down/right, and release activates once. Drag-out/recovery cancels presses.
+For reusable buttons, explicitly `(ui-enable-button-states! app #t)` and paint
+with `(ui-draw-raised-button! rectangle label (ui-button-state app id) theme)`.
+An optional final color overrides the default black shadow. Existing compact
+button applications retain their original activation semantics unless opted in.
+
 `ui-application` takes a model plus layout, event, update, render and cleanup
 callbacks. `ui-run!` owns one `with-console-screen` and one key/pointer/wheel/
 resize subscription. Each frame flushes before waiting, processes at most64
@@ -340,6 +349,34 @@ activates buttons or inserts into a prompt field. Messages wrap/clamp to the
 surface. Bounds are64 title,2048 message and512 prompt scalars. These are
 in-loop console dialogs, not blocking JavaScript popups or clipboard/IME fields.
 The console-ui example also defines `(ui-dialogs-application)` for a workbench.
+
+Standard dialogs' OK/Cancel buttons now use the raised two-row style too:
+separate hover/focus, a shadow, and down/right depression while held. Matching
+mouse/Enter/Space release activates once; drag-out release cancels the click,
+and shadow cells are not click targets. Resizing cancels a pending press without
+discarding prompt text. Enter in the prompt field still accepts immediately;
+legacy filename-dialog buttons are unchanged.
+
+`ui-choice-dialog title message choices initial completion` adds a single-choice
+radio dialog. Choices are1–32 names (symbols/strings/integers) or `(value . label)`
+pairs with unique non-`#f` values and1–64-scalar labels. Initial is a supplied
+value or `#f` for no selection. Arrows select/scroll; Space/Enter/click release
+selects a radio without closing. Tab moves through the group, OK and Cancel.
+OK returns the selected value; no selection, Cancel/Escape/recovery returns
+`#f`, the null sentinel. The counter example includes a Choices button.
+
+Radio and textbox controls are reusable outside dialogs: `ui-radio-group`,
+`ui-radio-value`, `ui-radio-dispatch!`, `ui-radio-state`, `ui-radio-damage`,
+`ui-radio-cancel!` and `ui-draw-radio-group!`; `ui-textbox`, `ui-textbox-value`,
+`ui-set-textbox!`, `ui-textbox-state`, `ui-textbox-dispatch!` and
+`ui-draw-textbox!`. Use one `'radio` view for a group and one `'field` view for
+the textbox. Pass normalized events, effective cell rectangles and explicit
+outer focus within the same application loop; compare state to invalidate.
+The owner handles focus/ownership changes and radio cancellation. Neither
+control opens a reader or modal, or supplies clipboard/IME integration.
+After loading the console-ui example, `(ui-run! (ui-controls-application))`
+demonstrates both controls in a non-modal form. Prompt uses the shared textbox;
+Choice uses the shared radio group.
 
 `ui-menu-heading` and `ui-menu-bar` provide EDIT-inspired pull-downs attached
 with `ui-set-menu-bar!`, inside that same loop. The themed bar owns row0.
@@ -1231,8 +1268,7 @@ line mode with a visible cursor; screen/history/input state is not image data.
 The built-in display library exposes program-owned layers 0–7; **3 is protected
 console text**. Layers 0–2 are in front of it, 4–7 behind it. Use console operations for
 3. `off`, `solid-color`, `text`, `pixel`, `tile` and `sprite` can be selected from Lisp.
-Bitmap images, sprites and tile maps are documented below; generic off-screen
-display handles remain future public APIs.
+Bitmap images, sprites, tile maps and owned off-screen displays are documented below.
 
 ### Handles, modes and solid colors
 
@@ -1787,11 +1823,12 @@ closures refuse session save; the incoming reader rejects canonical set wrappers
 before file effects. Pure matrix data and paths are image-compatible but do not
 reconstruct graphics automatically.
 
-### Composing a set without the unfinished F7 API
+### Narrow CPU composition helper
 
 `(compose-image width height parts)` returns a fresh independently owned bitmap.
 It uses a narrow bounded **CPU off-screen PixelDisplay**, not a public
-`make-display`/`install-display!` handle; those generic F7 APIs remain pending.
+`make-display`/`install-display!` handle. Those owned APIs are described below;
+the narrow helper remains available without a renderer binding.
 Each of at most64 parts is an exact list/vector:
 
 ```lisp
@@ -1822,6 +1859,184 @@ explicitly removing that test file or using a fresh session. F4 `load-image` als
 allows a program to compose parts loaded from readable local/packaged PNG files.
 Headless actual-VM/worker/CPU/native-recorder evidence is **not physical
 browser/Tauri renderer or hardware certification**.
+
+## Owned off-screen displays
+
+The boot-loaded library supplies these **owned** handles, distinct from borrowed
+`display-layer` attachment handles. Standard `display` still prints.
+
+| Call | Result or effect |
+| --- | --- |
+| `(make-display mode)` | New owned display in **no slot**, for `off`, `solid-color`, `text`, `pixel`, `tile` or `sprite`. |
+| `(owned-display? value)` | Canonical wrapper predicate including stale aliases; not liveness. |
+| `(display-slot-unused? n)` | Read-only check for an off non-console slot with no hidden non-off or owned reserve. |
+| `(display-pixel-size d)` | Owned surface's explicit logical-pixel `(width height)`, initially **`(0 0)`**. |
+| `(resize-display! d width height)` | Independent positive exact size, at most4096/axis and4194304 pixels. |
+| `(install-display! d n)` | Adopt a live same-Host display into slot0–7 **except3**, replacing that mode's reserve and following actual page layout. |
+| `(uninstall-display! d)` | Remove active/hidden reserve references; active slot becomes off. Keep ownership, last size and content. |
+| `(release-display! d)` | Ordered one-time ownership release; invalidate every alias. |
+
+All mutators return no value. Same handle-first text, pixel, tile and sprite
+drawing methods apply, including their mode-specific queries and clipping.
+`display?` recognizes both wrapper types. No stream, terminal, font-setting,
+prompt, line/raw/general reader or console-screen/header privilege is added.
+Program text has no attached keyboard listeners; the console remains layer3.
+
+### Geometry and installation
+
+Creation is **not page measurement**. Native text initially has an80×25 internal
+cell grid; pixel storage is0×0; native tile queries retain their minimum1×1 grid.
+These defaults do not confer a capture surface: explicitly resize or install
+before capture. Unlaid-out owned pixel drawing/clear/scroll refuses before
+effects (pen and zero-size/readback queries remain available); it never guesses
+a1×1 drawing surface. The native default text grid remains data-only.
+`display-pixel-size` is the deliberate surface size, whereas
+`display-dimensions` remains text **cells**, `pixel-dimensions` remains the actual
+pixel buffer and `display-size` remains **page CSS geometry**. No DOM polling,
+DPR multiplication or fake text-derived page is used.
+
+Independent displays retain their explicit size through page resizes. Installed
+and hidden-reserved owned displays follow actual page layout. Zero page geometry
+is recorded as0×0 and refuses source capture; native pixel/text backing retains
+its existing minimum-size behavior. Installation without a laid-out page does
+not invent page geometry. Uninstall before resizing independently or moving to
+another slot; installing an already installed **or reserved** object refuses.
+There is never one object in two slots. Mode-away preserves owned authority and
+the reserve; it invalidates borrowed attachment handles. Reinstallation replaces
+the old mode reserve, not every other mode's content.
+Replacing a borrowed reserve drops its orphaned sprite/tile dependencies,
+unfinished map staging and native caches. Displaced **live owned** displays keep
+their independent models and last size; they remain usable off-screen. A foreign
+Host's owned destination/reserve refuses before installation effects.
+
+Pixel resizing retains the overlapping top-left plane and loses cropped pixels.
+Text keeps bounded hidden cells (at most65536); clear/scroll still affect visible
+cells only. Tile maps and sprite model data survive layout. Installation/layout
+quota refusal preserves the old slot, generation and reserve. Ownership handles
+remain valid across install/uninstall/mode changes; `display-layer` still borrows
+only the current generation. Explicit release of a borrowed wrapper refuses.
+
+Released installed/reserved displays remain quota-counted and renderable until
+replacement or reset. Live detached displays remain owned until release.
+An independent release drops sprite/tile dependencies and CPU/native backing;
+existing immutable consumer snapshots are separate. Successful restore, halt,
+reboot and VM binding loss clear the graph; refused restore and handled errors
+retain committed resources. Debugger continue retains suspended local resources;
+abort/reference interruption executes `dynamic-wind` cleanup.
+Release also cancels that display's unfinished private map transaction, including
+when its committed installed backing remains retained. Cleanup should uninstall
+before releasing to avoid retaining quota through hidden reserves.
+
+### Portable source snapshots
+
+An owned display is accepted by **`draw-image`**, **`make-sprite`**,
+**`set-sprite-image!`**, **`make-tile-set`**, **`image-region`**, **`image-pixel`**,
+**`image-width`/`image-height`** and **`save-image`**. It is not a bitmap wrapper:
+`image?` remains bitmap-only. Dimensions query the deliberate surface; other
+source routes capture only this display, never other layers or console contents.
+
+Consumers use **immutable snapshots**, not retained-live mutable display
+dependencies. Later source drawing/resizing/release cannot change a sprite,
+tile set or delivered draw. Self-drawing samples an isolated snapshot, so no
+raster feedback or mutable source cycle is retained. For repeated reuse, call
+`image-region` once and pass that bitmap to consumers. Existing bitmap inputs
+keep F4/F5/F6 shared retained-plane behavior without new copies.
+
+Implicit display-source consumers synchronously capture a temporary owned
+bitmap and release it on unwind after the consumer accepts its own dependency.
+That release drains pending draws/setters. It costs one bitmap quota entry while
+live; sprites/sets keep the released retained plane under the existing64-image/
+32MiB quota. Their source-image getters return **stale bitmap aliases** for this
+implicit snapshot, not authority over the mutable display. Explicit snapshots
+let the caller keep a live queryable bitmap. Failed consumer/source/PNG operations
+release temporary ownership; existing dependencies remain unchanged.
+Image-region returns an independently owned crop with transparent padding.
+Constructors track newly accepted sprites/sets before the temporary source's
+yielding release barrier, and dispose them if cleanup prevents ownership transfer.
+Missing CPU font/image/raster capability is reported by a bounded preflight
+status query before bitmap allocation.
+PNG paths/limits/provider-failure semantics are unchanged. No source or encode
+refusal opens/truncates a PNG output.
+
+Captures are **portable CPU** operations, not native canvas readbacks:
+
+- Pixel: actual straight RGBA bytes, including hidden RGB; no layer alpha.
+- Off: transparent zero. Solid: selected RGBA color over transparent.
+- Text: actual CP4378×12 atlas alpha, stored foreground/background and visible
+  grid. Spaces draw backgrounds but no ink. Glyph alpha times foreground alpha
+  rounds to a byte, then F3 source-over blends. Stored inverse/tab/fallback
+  decisions are already cell data. Caret/blink/input/presentation suppression and
+  whole-layer alpha are excluded.
+- Tile: stored map, native order (row-major for overlap), odd offsets, source
+  tile rectangles and cell-size/overlap rules. Out-of-source indices do not draw.
+  Fractional destination rectangles sample at pixel centers, nearest-neighbor.
+- Sprite: visibility, stable ascending-y order when selected, native conservative
+  radius-square culling, center/scale/clockwise rotation and channel-multiplying
+  tint. Destination `(x+0.5,y+0.5)` is inverse-transformed; flooring the source
+  coordinate selects a sample, and samples outside the source are skipped.
+  Exact quarter turns snap sine/cosine within1e-12 of0/±1; fractional boundary
+  pixels follow this half-open sample rule, not antialiased coverage.
+
+Portable blending uses `PixelDisplay`'s integer source-over rounding. Native
+on-screen renderers are unchanged; Canvas edge antialiasing, low-alpha rounding
+and color-space behavior can differ. No bit-exact GPU/Canvas or physical native
+certification is claimed.
+
+Text capture requires an authorized exact CPU CP437 atlas. Normal font loading
+additively decodes the actual generated RGBA8 PNG through the existing bounded
+portable PNG codec; custom native-only fonts may still boot but capture refuses.
+Headless tests can inject real atlas bytes. No guessed glyphs, external font
+downloads, native framebuffer collection or arbitrary canvas-only source promise.
+Tile/sprite sources must have the authorized exact CPU planes already retained by
+their standard image APIs; arbitrary JavaScript canvas-only images refuse.
+
+### Bounds, delivery and hosts
+
+Each Host has at most16 owned entries including released reserves, a conservative
+32MiB CPU model/plane budget and128MiB CPU-plus-native backing reservations.
+Pixel backing reserves three RGBA planes; text reserves64 bytes per hidden cell
+plus16MiB native tint backing; tile reserves16384×64 model bytes plus16MiB
+conversion; sprite reserves256×256 model bytes plus16MiB conversion. These are
+conservative capacity accounting, **not measured engine RSS**. Native tint caches
+are bounded to32 surfaces/4194304 pixels and discarded canvases are zero-sized.
+CPU font sheets are at most65536 pixels. A capture is at most4194304 output pixels,
+and at most16777216 raster visits across tile/sprite rectangles; excessive overlap
+refuses before output allocation. Capture-plus-crop temporarily holds at most two
+16MiB planes, separate from retained bitmap quotas.
+Resize provisionally holds old/new pixel backing; a refused native layout keeps
+the committed CPU plane and discards, rather than resurrects, an already-zeroed
+presentation cache. The next render may recreate that transient cache.
+
+Drawing destinations retain the graphics31 ABI26 requests12/13/14 and3000-byte
+owned envelopes. New synchronous lifecycle operations500–505 do not collide with
+F2–F6. Owned100-point loops retain one2800-byte worker post; bitmap60 draws,
+sprite100 moves, tile100 writes and program-text batching are unchanged.
+Private506 reports source readiness/size/font/image-or-raster refusal without
+capturing a plane;507 reads unused-slot state, including hidden reserves.
+Queries/install/resize/capture/release/output/input/frame/completion are ordered
+error barriers; poisoned drawing envelopes have no valid prefix effects.
+Reference accepted IDs/effects are journaled once across pending I/O/frame replay
+within the unchanged256-call/1MiB limits. Flush before non-yielding computation.
+
+Creation requires a real renderer manager binding, but explicitly sized CPU
+captures do **not** require a page, canvas or input device. The normal CLI does
+not gain a manager/page/input capability; bitmap/compose-image CLI APIs remain.
+Standalone graphical apps can allocate/draw/install/capture using readonly `/app`
+inputs and memory `/tmp`, without a REPL, home, network or audio change.
+
+Finite quiet guarded examples:
+
+```lisp
+(run-file "/usr/examples/offscreen-reuse.lisp") ; fresh unused layer0 + reserves
+(run-file "/usr/examples/offscreen-capture.lisp") ; actual CPU font required
+```
+
+The first renders once and reuses via draw/sprite/tile-set, shows installation
+and independent resize, then releases only its own resources.
+It checks `display-slot-unused?`, refusing hidden reserves rather than destroying
+the caller's off-mode content.
+The second captures real text/tile/sprite data without installation; missing font unwinds partial
+allocations. Neither writes files, starts audio/network or touches personal home.
 
 ## Startup and prompts
 
@@ -1898,8 +2113,8 @@ reference-evaluator replay; `with-console-state` alone does not restore `*env*`.
 
 ## What remains future work
 
-The implemented F1–F5 console/layers/pixels/bitmaps/sprites do not expose
-tile maps or off-screen displays (F6/F7). Wider F8 physical acceptance is separate.
+F1–F7 console/layers/pixels/bitmaps/sprites/tile maps/off-screen displays are
+available. Wider F8 physical acceptance is separate.
 Pointer/wheel and opt-in Unicode text are documented above.
 G4 is an input foundation, not a Unicode font or full editor.
 

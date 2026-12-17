@@ -29,6 +29,10 @@ import { readAll } from '../src/cog/reader.js';
 import { TextDisplay } from '../src/display/text.js';
 import { DisplayManager } from '../src/display/manager.js';
 import { SolidColorDisplay } from '../src/display/solid-color.js';
+import { PixelDisplay } from '../src/display/pixel.js';
+import { TileDisplay } from '../src/display/tile.js';
+import { SpriteDisplay } from '../src/display/sprite.js';
+import { decodePng } from '../src/os/png.js';
 import { createRoot } from '../src/fs/root.js';
 import { Machine } from '../src/os/index.js';
 import { createPromptCommand } from '../src/os/prompt-command.js';
@@ -495,6 +499,31 @@ for (const name of ['breakout', 'jezzball', 'nibbles', 'pong', 'tetris']) {
 }
 for (const compiled of [false, true]) {
   const evaluator = compiled ? 'compiled' : 'reference';
+  await check(`F7 ${evaluator}: guarded offscreen examples quietly load, render/reuse real CPU captures and restore only owned state`,async()=>{
+    const p=examplesPrompt(compiled);
+    try{
+      await p.settle();
+      const manager=p.text._manager;assert.ok(manager);
+      const pixels=await decodePng(readFileSync(join(ROOT,'assets/fonts/cp437-8x12.atlas.png')));
+      manager.registerType(2,options=>new TextDisplay({...options,atlas:{...ATLAS,pixels},createCanvas:()=>null}));
+      manager.registerType(3,options=>new PixelDisplay({...options,createCanvas:()=>null}));
+      manager.registerType(4,options=>new TileDisplay({...options,createCanvas:()=>null}));
+      manager.registerType(5,options=>new SpriteDisplay({...options,createCanvas:()=>null}));
+      await p.type('(define old-style (console-colors))');
+      for(const name of ['offscreen-reuse','offscreen-capture']){
+        await p.type(`(load "/usr/examples/${name}.lisp")`);
+        assert.equal(p.machine.host._graphics.displays.entries.size,0);
+        await p.type(`(run-file "/usr/examples/${name}.lisp")`);
+        assert.equal(p.machine.host._graphics.displays.entries.size,0);assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+        assert.ok(!p.rows().some(row=>row.includes('error:')),p.rows().join('\n'));
+      }
+      await p.type("(list (eq? (display-mode 0) 'off) (color=? (car old-style) (car (console-colors))) (color=? (cadr old-style) (cadr (console-colors))))");
+      assert.ok(p.rows().includes('(#t #t #t)'),p.rows().join('\n'));
+      await p.type("(set-display-mode! 0 'solid-color)");
+      await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/offscreen-reuse.lisp"))');
+      assert.ok(p.rows().includes('busy-refused'),p.rows().join('\n'));assert.equal(manager.display(0).mode,1);
+    }finally{p.close();}
+  });
   if (compiled) for (const name of ['tetris', 'pong']) {
     await check(`compiled: ${name} EDIT-style bar routes F10/Alt, switches pull-downs and closes help without quit`, async () => {
       const backend = new RecordingAudioBackend();
@@ -663,10 +692,144 @@ for (const compiled of [false, true]) {
       assert.equal(p.replFailures, 0, p.rows().join('\n'));
     } finally { p.close(); }
   });
+  if (compiled) await check('compiled: console-ui choice dialog returns an enumeration value or null without resetting the counter', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    const pointer = (/** @type {number} */ action, /** @type {number} */ column,
+      /** @type {number} */ row, /** @type {number} */ buttons) =>
+      p.text.consoleInput.admitDevice({ kind: 'pointer', x: column * 8 + 4, y: row * 12 + 6,
+        id: 1, pointerType: 1, action, button: 1, buttons, modifiers: 0 });
+    try {
+      await p.settle();
+      await p.type('(run-file "/usr/examples/console-ui.lisp")', false);
+      await until(p, () => p.rows()[8]?.includes('[Choices]') === true);
+      pointer(2, 46, 8, 1); pointer(3, 46, 8, 0);
+      await until(p, () => p.rows().some(row => row.includes('( ) Green')));
+      press('ArrowDown');
+      await until(p, () => p.rows().some(row => row.includes('(*) Green')));
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Result: green')));
+      assert.ok(p.rows().some(row => row.includes('Counter: 0')));
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('( ) Green')));
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Result: #f')));
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui reusable radio and textbox share a non-modal form and one focus loop', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type('(ui-run! (ui-controls-application))', false);
+      await until(p, () => p.rows()[9]?.includes('wdos') === true && p.rows()[12]?.includes('[Quit]') === true);
+      press('Tab'); press('ArrowDown');
+      await until(p, () => p.rows().some(row => row.includes('Selection: medium')));
+      press('Tab'); press('Home'); press('q');
+      await until(p, () => p.rows()[9]?.includes('qwdos') === true);
+      assert.equal(p.text.consoleInput.selection, 2, 'q is ordinary text in the textbox');
+      press('Tab'); press('Enter');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.ok(p.rows().some(row => row.includes('#(medium "qwdos")')), p.rows().join('\n'));
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui standard dialogs use raised OK/Cancel with hold, release and drag cancellation', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    const pointer = (/** @type {number} */ action, /** @type {number} */ column,
+      /** @type {number} */ row, /** @type {number} */ buttons) =>
+      p.text.consoleInput.admitDevice({ kind: 'pointer', x: column * 8 + 4, y: row * 12 + 6,
+        id: 1, pointerType: 1, action, button: action === 1 ? 0 : 1, buttons, modifiers: 0 });
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type('(ui-run! (ui-dialogs-application))', false);
+      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('Choose Alert')));
+      press('Tab'); press('Enter');
+      const top = Math.floor((p.text.rows - 8) / 2);
+      const left = Math.floor((p.text.cols - 64) / 2);
+      await until(p, () => p.rows()[top + 5]?.includes('<OK>') === true);
+      p.keyboard.key('Enter');
+      await until(p, () => p.rows()[top + 6]?.includes('[OK]') === true);
+      assert.ok(p.rows().some(row => row.includes('An informational message.')));
+      p.keyboard.release('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Result: #t')));
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows()[top + 5]?.includes('[Cancel]') === true);
+      const cancelX = left + 64 - 2 - 12;
+      pointer(2, cancelX + 2, top + 5, 1);
+      await until(p, () => p.rows()[top + 6]?.includes('[Cancel]') === true);
+      pointer(1, 0, 0, 1);
+      await until(p, () => p.rows()[top + 5]?.includes('<Cancel>') === true);
+      pointer(3, 0, 0, 0);
+      pointer(2, cancelX + 2, top + 6, 1); pointer(3, cancelX + 2, top + 6, 0);
+      pointer(2, cancelX + 2, top + 5, 1);
+      await until(p, () => p.rows()[top + 6]?.includes('[Cancel]') === true);
+      assert.ok(p.rows().some(row => row.includes('Continue with this action?')));
+      pointer(3, cancelX + 2, top + 5, 0);
+      await until(p, () => p.rows().some(row => row.includes('Result: #f')));
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui raised buttons hold, release, cancel drag-out and open dialogs from the counter', async () => {
+    const p = examplesPrompt(true);
+    const pointer = (/** @type {number} */ action, /** @type {number} */ column,
+      /** @type {number} */ row, /** @type {number} */ buttons) =>
+      p.text.consoleInput.admitDevice({ kind: 'pointer', x: column * 8 + 4, y: row * 12 + 6,
+        id: 1, pointerType: 1, action, button: action === 1 ? 0 : 1, buttons, modifiers: 0 });
+    try {
+      await p.settle();
+      await p.type('(run-file "/usr/examples/console-ui.lisp")', false);
+      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('Counter: 0')));
+      await until(p, () => p.rows()[8]?.includes('[Alert]') === true &&
+        p.rows()[8]?.includes('[Confirm]') === true && p.rows()[8]?.includes('[Prompt]') === true);
+      assert.ok(p.rows()[8]?.includes('[Alert]') && p.rows()[8]?.includes('[Confirm]') && p.rows()[8]?.includes('[Prompt]'));
+      p.keyboard.key('Tab'); p.keyboard.release('Tab');
+      await until(p, () => p.rows()[3]?.includes('<Increment>') === true);
+      p.keyboard.key('Enter');
+      await until(p, () => p.rows()[4]?.includes('[Increment]') === true);
+      assert.ok(p.rows().some(row => row.includes('Counter: 0')));
+      p.keyboard.release('Enter');
+      await until(p, () => p.rows()[3]?.includes('<Increment>') === true &&
+        !p.rows()[4]?.includes('[Increment]') && p.rows().some(row => row.includes('Counter: 1')));
+      assert.ok(!p.rows()[4]?.includes('[Increment]'));
+      pointer(2, 3, 3, 1);
+      await until(p, () => p.rows()[4]?.includes('[Increment]') === true);
+      pointer(1, 100, 100, 1);
+      await until(p, () => p.rows()[3]?.includes('<Increment>') === true && !p.rows()[4]?.includes('[Increment]'));
+      pointer(3, 100, 100, 0);
+      await until(p, () => p.text.consoleInput.general.length === 0);
+      assert.ok(p.rows().some(row => row.includes('Counter: 1')), 'drag-out release must not activate');
+      pointer(2, 3, 3, 1); pointer(3, 3, 3, 0);
+      await until(p, () => p.rows().some(row => row.includes('Counter: 2')));
+      pointer(2, 3, 11, 1); pointer(3, 3, 11, 0);
+      await until(p, () => p.text.consoleInput.general.length === 0);
+      assert.ok(p.rows().some(row => row.includes('Counter: 2')));
+      pointer(2, 3, 8, 1); pointer(3, 3, 8, 0);
+      await until(p, () => p.rows().some(row => row.includes('An informational message.')));
+      p.keyboard.key('Escape'); p.keyboard.release('Escape');
+      await until(p, () => p.rows().some(row => row.includes('Result: #t')));
+      assert.ok(p.rows().some(row => row.includes('Counter: 2')));
+      p.keyboard.key('q'); p.keyboard.release('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
   await check(`${evaluator}: console-ui demo owns one loop, changes focus/model and restores its screen`, async () => {
     const p = examplesPrompt(compiled);
     try {
       await p.settle();
+      // The reference VM has a deliberately finite datum journal. Exercise
+      // the complete counter on a normal80x24 console, not this harness's
+      // default200x200 stress surface; never increase its replay budget.
+      if (!compiled) p.manager.layout(pageOf(640, 288));
       await p.type('(load "/usr/examples/console-ui.lisp")');
       await p.type('(console-write-at! 0 1 "BEFORE UI")');
       await p.type('(run-file "/usr/examples/console-ui.lisp")', false);

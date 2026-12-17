@@ -117,6 +117,12 @@
   "Requires console-ui. Fill a cell panel and draw a clipped raw-CP437 double-line frame, centered contrasting title bar and separator. No input reader or pixel overlay.")
 (ui-draw-button! "The system" procedure "(ui-draw-button! rectangle label selected? enabled? theme)"
   "Requires console-ui. Paint a clipped bracketed button using selection/disabled colors; event routing belongs to the application loop.")
+(ui-enable-button-states! "The system" procedure "(ui-enable-button-states! app enabled?)"
+  "Requires console-ui. Opt into managed button hover/press state and release activation. Pointer or Enter/Space down arms; matching release over the original button activates once. Drag-out, cancellation, focus changes and modal/input boundaries cancel presses. Legacy application routing is unchanged unless enabled.")
+(ui-button-state "The system" procedure "(ui-button-state app id)"
+  "Requires console-ui. Return disabled, pressed, hovered, focus or normal for an enabled visible button, in that priority order. Press and hover are transient and separate from persistent keyboard focus; requires managed button states for hover/press.")
+(ui-draw-raised-button! "The system" procedure "(ui-draw-raised-button! rectangle label state theme [shadow])"
+  "Requires console-ui. Paint a two-row raised button with a one-cell right/bottom shadow (default black, overridable color). State is normal, disabled, hovered, focus or pressed. Focus uses accent chevrons, hover changes the face, and press shifts the face down/right into its shadow. All drawing stays inside the supplied rectangle; one-row clips use compact fallback.")
 (ui-draw-checkbox! "The system" procedure "(ui-draw-checkbox! rectangle label checked? enabled? theme)"
   "Requires console-ui. Paint a clipped checkbox and label; does not change model data or read input.")
 (ui-draw-slider! "The system" procedure "(ui-draw-slider! rectangle fraction active? theme)"
@@ -124,7 +130,7 @@
 (ui-rectangle "The system" procedure "(ui-rectangle x y width height)"
   "Requires console-ui. Construct absolute console-cell geometry with exact coordinates and width/height0..65536. Pure data; not a pixel rectangle or display capability.")
 (ui-view "The system" procedure "(ui-view id kind rectangle enabled? children)"
-  "Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field. Layout clips children to ancestors; later children are on top. No drawing or input acquisition.")
+  "Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field,radio. Radio is one focusable group viewport; its owner uses ui-radio-dispatch! and ui-draw-radio-group!. Layout clips children to ancestors; later children are on top. No drawing or input acquisition.")
 (ui-file-dialog "The system" procedure "(ui-file-dialog title completion action-label)"
   "Requires console-ui. Construct a single in-loop filename dialog with at most512 scalar characters. Completion receives app and filename/#f. Key-driven CP437 presentation, not a native picker or clipboard/IME text field.")
 (ui-draw-file-dialog! "The system" procedure "(ui-draw-file-dialog! dialog size theme [damage])"
@@ -135,8 +141,36 @@
   "Requires console-ui. Construct an in-loop OK/Cancel confirmation. Completion receives app and #t for OK or #f for Cancel/Escape/recovery. Message is at most2048 scalars; no browser popup or blocking reader.")
 (ui-prompt-dialog "The system" procedure "(ui-prompt-dialog title message initial completion)"
   "Requires console-ui. Construct an in-loop single-line prompt with initial text and OK/Cancel. Completion receives app and an accepted string (including empty), or #f on Cancel/Escape/recovery. Text is at most512 scalars; key-driven CP437 presentation, not clipboard/IME input.")
+(ui-choice-dialog "The system" procedure "(ui-choice-dialog title message choices initial completion)"
+  "Requires console-ui. Construct a single-selection radio dialog from1..32 names (symbols/strings/integers) or (value . label) pairs with unique non-#f values and1..64-scalar labels. Initial is a supplied value or #f for no selection. Completion receives app and the selected value on OK, or #f for Cancel/Escape/recovery/no selection. Arrows select, Space/Enter or clicks select on release; raised OK/Cancel completes separately.")
+(ui-radio-group "The system" procedure "(ui-radio-group choices initial)"
+  "Requires console-ui. Construct a reusable single-selection group from1..32 symbols/strings/integers or (value . label) pairs. Values must be unique and non-#f; labels contain1..64 printable scalars. Initial is a supplied value or #f for no selection. No drawing, modal or input ownership.")
+(ui-radio-value "The system" procedure "(ui-radio-value group)"
+  "Requires console-ui. Return the selected choice value, or #f when no radio is selected. Zero and an explicitly labeled empty string remain ordinary values; #f is reserved for no selection.")
+(ui-radio-state "The system" procedure "(ui-radio-state group)"
+  "Requires console-ui. Copy selection/focus/hover/press scalars for incremental damage planning. This transient snapshot is not input ownership or image authority.")
+(ui-radio-cancel! "The system" procedure "(ui-radio-cancel! group)"
+  "Requires console-ui. Cancel hover and any held radio press, retaining selection and internal navigation position. Call on modal/menu ownership changes or teardown; no native queue flush.")
+(ui-radio-damage "The system" procedure "(ui-radio-damage before group rectangle)"
+  "Requires console-ui. Plan clipped old/new selection, focus, hover and press rows from ui-radio-state. Scrolling invalidates the viewport; unchanged state produces no damage. The owner separately invalidates on gaining/losing whole-group focus.")
+(ui-radio-dispatch! "The system" procedure "(ui-radio-dispatch! group event rectangle focused?)"
+  "Requires console-ui. Handle normalized radio input inside the owner's existing loop; return whether handled. Focused arrows/Home/End navigate/select and keep a bounded viewport visible. Space/Enter and primary clicks select on matching release; drag-out/cancel does not select. Resize/recovery cancels presses. Pass outer focus explicitly; no reader, activation callback or modal is created.")
+(ui-draw-radio-group! "The system" procedure "(ui-draw-radio-group! group rectangle focused? theme [damage])"
+  "Requires console-ui. Paint reusable single-selection radio rows in a clipped viewport, independently of any dialog. Mark selection with (*); outer focus, hover and press have distinct theme treatments. Pass #t or ui-radio-damage for incremental painting. No input ownership.")
+(ui-textbox "The system" procedure "(ui-textbox text)"
+  "Requires console-ui. Construct a reusable single-line textbox from at most512 printable Unicode scalars, with the caret initially at the end. Owns text/caret data only; no dialog, input reader, clipboard, selection or IME integration.")
+(ui-textbox-value "The system" procedure "(ui-textbox-value box)"
+  "Requires console-ui. Return the textbox string, including empty text, without CP437 folding or acquiring input.")
+(ui-set-textbox! "The system" procedure "(ui-set-textbox! box text)"
+  "Requires console-ui. Validate and replace a single-line textbox's text (at most512 scalars), putting its caret at the end. Does not automatically invalidate its owning view.")
+(ui-textbox-state "The system" procedure "(ui-textbox-state box)"
+  "Requires console-ui. Return a copied (text scalar-caret) snapshot for the owner's damage comparisons. Text/caret are independent of outer view focus.")
+(ui-textbox-dispatch! "The system" procedure "(ui-textbox-dispatch! box event rectangle focused?)"
+  "Requires console-ui. Handle normalized single-line key editing and primary-click caret positioning in the owner's loop; return whether handled. Focused Left/Right/Home/End/Backspace/Delete and printable keys edit scalar positions. Tab/Enter/Escape remain owner commands; Ctrl/Alt/Meta do not edit. Text is retained on resize/recovery; no input reader.")
+(ui-draw-textbox! "The system" procedure "(ui-draw-textbox! box rectangle focused? theme)"
+  "Requires console-ui. Paint a reusable single-line textbox and contrasting scalar caret inside its supplied rectangle. Scroll horizontally to keep the caret visible; unsupported console scalars show ? without changing the value. The owner controls damage/focus; no dialog or input ownership.")
 (ui-draw-dialog! "The system" procedure "(ui-draw-dialog! dialog size theme [damage])"
-  "Requires console-ui. Paint an alert, confirm, prompt or filename modal after its background. Message text wraps to cell columns and clips on small surfaces. First paint/resize restores the frame; edits/focus paint only affected controls, and ignored motion draws nothing.")
+  "Requires console-ui. Paint an alert, confirm, prompt, choice or filename modal after its background. Standard dialogs use raised two-row OK/Cancel buttons with hover/focus/press styling. Choice dialogs add a viewport of single-selection radio rows. Message text wraps to cell columns and clips on small surfaces. First paint/resize restores the frame; edits/focus paint only affected controls, and ignored motion draws nothing.")
 (audio-clip "Audio" procedure "(audio-clip samples rate [channels])"
   "Constructs a canonical copied finite clip from a nonempty signed16 exact-integer vector. Explicit exact rate 8000..48000, mono channels=1, at most 240000 samples and 5 seconds. Pure; never clips floats, opens audio or activates sound.")
 (audio-synth-parameters "Audio" procedure "(audio-synth-parameters overrides)"
@@ -362,6 +396,22 @@
   "Select off, solid-color, text, pixel, tile or sprite for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value.")
 (display? "The system" procedure "(display? value)"
   "Whether value is a canonical display handle, including stale handles. Does not query the host.")
+(make-display "The system" procedure "(make-display mode)"
+  "Create an owned display in no slot: off, solid-color, text, pixel, tile or sprite. Explicit surface size starts at (0 0), not page geometry; text retains its native 80x25 default cell grid until layout. Resize explicitly before portable capture, or install to follow the actual page. Same handle-first drawing APIs apply. Sixteen retained entries,32MiB conservative CPU and128MiB total backing reservations per Host. Release explicitly; every live/stale wrapper refuses session images.")
+(owned-display? "The system" procedure "(owned-display? value)"
+  "Canonical owned-display wrapper predicate, including stale values. Borrowed display-layer wrappers return false; not a liveness query.")
+(display-slot-unused? "The system" procedure "(display-slot-unused? n)"
+  "Read-only ordered query: whether slot0..7 except protected3 is off with only its unowned off reserve. Hidden non-off reserves and owned off displays return false, even when nothing is currently visible. Does not create/clear a reserve or acquire a handle/input owner. Guard fresh-slot installation demos with this instead of display-mode alone.")
+(display-pixel-size "The system" procedure "(display-pixel-size d)"
+  "Owned display's explicit (width height) in logical surface pixels, initially (0 0). Independent from display-size page CSS geometry, text display-dimensions cells and tile grid dimensions. Query delivers earlier drawing/errors.")
+(resize-display! "The system" procedure "(resize-display! d width height)"
+  "Resize an independent owned display, positive exact dimensions at most4096/axis and4194304 pixels. Installed or hidden-reserved displays must be uninstalled first. Pixels retain overlap and lose cropped pixels; text keeps bounded hidden cells, tile maps and sprites retain model data. Returns no value.")
+(install-display! "The system" procedure "(install-display! d n)"
+  "Install an existing same-Host owned display in slot0..7 except protected3, replacing that mode's reserve. Already installed/reserved objects refuse; uninstall before moving. Layout/quota refusal preserves previous attachments. Follows actual page geometry including hidden reserve layouts; no inferred page or DPR conversion. Ownership handle remains valid; borrowed attachment handles become stale on replacement/mode changes. Returns no value.")
+(uninstall-display! "The system" procedure "(uninstall-display! d)"
+  "Remove a live owned display from its active or hidden reserve; active slot becomes off. Preserve last explicit size/content and ownership. Detached use continues; independent resize becomes legal. Does not release or remove other mode reserves. Returns no value.")
+(release-display! "The system" procedure "(release-display! d)"
+  "Deliver prior drawing/errors and invalidate every owned alias once. Borrowed handles refuse. Installed/hidden reserves retain released backing until replacement/reset; independent backing disposes immediately. No finalizers or saved-session authority. Returns no value.")
 (display-alpha "The system" procedure "(display-alpha handle)"
   "The selected whole-layer alpha, from 0 to 1. Refuses stale handles and delivers prior drawing/errors.")
 (set-display-alpha! "The system" procedure "(set-display-alpha! handle alpha)"
@@ -431,19 +481,19 @@
 (image-height "The system" procedure "(image-height image)"
   "Height in bitmap pixels. A query/drawing/error barrier; stale, foreign and wrong-kind handles refuse.")
 (image-pixel "The system" procedure "(image-pixel image x y)"
-  "Fresh standard color at signed 32-bit exact coordinates, or #f outside the bitmap. Straight RGBA bytes including transparent hidden RGB. Query/drawing/error barrier. Images are immutable.")
+  "Fresh standard color at signed32 exact coordinates, or #f outside. Accepts a bitmap or portable snapshot of an explicitly sized owned display. Straight RGBA; source layer alpha/caret are excluded. Display capture requires real CPU image/font data, not a canvas. Ordered barrier; temporary snapshots unwind.")
 (image-region "The system" procedure "(image-region source x y width height)"
-  "Create a fresh immutable bitmap snapshot from another image or a current pixel display handle. Rectangle is origin plus positive size, not opposite inclusive corners. Signed 32-bit exact origins, same make-image size limits. Outside-source pixels are transparent RGBA zero. Source is unchanged, not aliased. Snapshot and quota validation follow earlier drawing/error delivery.")
+  "Create a fresh immutable bitmap from a bitmap, current borrowed pixel display or any explicitly sized owned display. Owned text/tile/sprite sources use bounded portable CPU capture; text needs actual CP4378x12 CPU atlas data. No canvas/page compositing, caret or layer alpha. Origin plus positive size, signed32 origins and make-image limits. Transparent padding. Source is unchanged, not aliased; later source edits/releases cannot alter this snapshot. Ordered validation/quota barrier.")
 (draw-image "The system" procedure "(draw-image pixel-handle image x y [width height [sx sy sw sh]])"
-  "Batched nearest-neighbor source-over draw matching native PixelDisplay.drawImage. Rectangles are origin plus positive size, in pixels. Signed 32-bit exact destination origin, non-negative signed 32-bit exact source origin; dimensions use make-image limits. Source samples outside the bitmap are skipped; destination clips without rescaling. The source is immutable. Full rectangles take one 44-byte command, no pixel round trips; omitted source/destination sizes require queries. Returns no value; preserves pen and layer alpha.")
+  "Nearest-neighbor source-over draw onto a pixel display. Accepts immutable bitmap inputs or bounded portable snapshots of owned displays; self-source is isolated. Bitmap full rectangles batch as44-byte commands. Implicit display snapshots capture/release synchronously, so explicitly capture once for efficient repeated reuse. Origin/positive-size rectangles, signed32 destination and nonnegative source origins, make-image size limits. Outside-source samples skip; destination clips without rescaling. No value; preserves pen/layer alpha.")
 (release-image! "The system" procedure "(release-image! image)"
   "Flush and report earlier drawing, then consume this bitmap's ownership reference. All aliases become stale; second release refuses. Sprites retain shared backing until their last dependency is removed, counted against the same64-image/32MiB quotas. Snapshot regions have independent ownership. Returns no value. Host halt/reboot/accepted session restore also free backing; refused restore preserves resources. Dropping a Lisp value alone is not release. Released wrappers still refuse session images.")
 (load-image "The system" procedure "(load-image path)"
   "Read a PNG through the restricted VM filesystem and return an owned immutable bitmap. Relative paths follow the active source file then cwd; leading ~/ expands to /home; paths are case-sensitive. PNG8 noninterlaced gray/RGB/indexed/gray-alpha/RGBA, validated signature/chunks/CRC/inflation; <=8MiB encoded, 256 chunks, 4096/axis and1048576 pixels. Native createImageBitmap follows bounded portable preflight when available; color-space/premultiply readback can differ from Node straight RGBA. No fetch/native path bypass. Errors name the path. One bounded private transaction per Host, small journaled ID reply; release-image! required. Not a saved session.")
 (save-image "The system" procedure "(save-image image path)"
-  "Return encoded PNG byte count after writing an immutable bitmap through restricted VM filesystem/binary provider I/O. Same path and PNG limits as load-image. Deterministic RGBA8 filter0/stored-DEFLATE encoder preserves stored straight RGBA including hidden RGB. Encoding and complete validation finish before output open/create/truncate: bad source/encoder/size errors preserve existing files. Ordinary provider write/close/cancellation failure may leave a prefix/truncated file; not an atomic replace. No download or session save. Source snapshot accepted once, replay never encodes/writes twice. Headless bitmap file operations require no drawing surface.")
+  "Write a bitmap or portable snapshot of an explicitly sized owned display through restricted VM PNG I/O; return byte count. CPU text/font and tile/sprite capture rules apply; no native framebuffer or layer alpha. Same path/format/limits as load-image. Encoding and complete validation finish before output open/create/truncate; source refusal preserves files. Later provider failure/cancellation may leave a prefix, not atomic replace. Temporary display snapshots unwind. Accepted source/encoding/I/O replay once. Bitmap-only headless operations still require no renderer.")
 (make-sprite "The system" procedure "(make-sprite image)"
-  "Create a detached owned sprite retaining an immutable live bitmap without copying pixels. Initially centre0/0,scale1,clockwise rotation0,no tint,visible. At most256 sprites per Host including released attachments. Explicit release-sprite! required; no finalizers. Sprite operations require a renderer binding; the headless CLI does not gain graphics.")
+  "Create a detached owned sprite from a live bitmap (shared plane) or portable immutable snapshot of an owned display. Later display edits/resize/release cannot change this sprite; implicit snapshot image aliases are stale after temporary release. Initially centre0/0,scale1,rotation0,no tint,visible.256 entries including released attachments. Explicit release-sprite!; renderer binding required, no fake CLI graphics.")
 (sprite? "The system" procedure "(sprite? value)"
   "Canonical sprite-wrapper predicate including stale/released values, not a liveness test. Same-named user record types do not qualify.")
 (sprite-x "The system" procedure "(sprite-x sprite)"
@@ -473,7 +523,7 @@
 (set-sprite-visible! "The system" procedure "(set-sprite-visible! sprite boolean)"
   "Set strict boolean drawing visibility without changing bounds, attachment or source ownership. Batched; no value.")
 (set-sprite-image! "The system" procedure "(set-sprite-image! sprite image)"
-  "Validate and retain a live same-Host bitmap before dropping the old dependency. No pixel copy; stale/foreign/wrong-kind IDs refuse the entire envelope. Clears replaced conversion cache backing. Batched; no value.")
+  "Retain a live same-Host bitmap or portable immutable snapshot of an owned display before dropping the old dependency. Bitmap inputs share planes and batch; display capture/release is synchronous and later display edits do not change the retained image. Refusal preserves old dependency and unwinds temporary capture. Clears replaced conversion cache backing; no value.")
 (set-sprite-position! "The system" procedure "(set-sprite-position! sprite x y)"
   "Set both finite real CSS centre coordinates atomically within +/-1048576. Each call is24 command bytes+4 envelope bytes;100 actual calls fit one2800-byte worker post. Batched; no value.")
 (sprite-bounds "The system" procedure "(sprite-bounds sprite)"
@@ -493,7 +543,7 @@
 (release-sprite! "The system" procedure "(release-sprite! sprite)"
   "Invalidate every alias once. Detached sprites dispose immediately; existing native display attachments retain backing until display-clear-sprites!, reset or teardown. Released aliases cannot remove/re-add/query. All live/stale roots refuse session writer/reader. Successful restore/halt/reboot clean resources; ordinary errors and refused restore preserve committed state. Synchronous barrier; no value.")
 (make-tile-set "The system" procedure "(make-tile-set image width height)"
-  "Create an owned immutable tile set retaining a live same-Host bitmap. Exact positive tile width/height in source pixels, at most4096/axis and4194304 pixels. Source plane is shared, not copied; source image release invalidates image aliases but not this dependency.64 sets per Host include released attached sets. Explicit release-tile-set! required. CPU geometry needs no renderer; tile displays require one. All live/stale wrappers refuse session images.")
+  "Create an owned tile set retaining a shared live bitmap or immutable portable snapshot of an owned display. Exact positive source tile dimensions, at most4096/axis and4194304 pixels. Later source display edits/release do not change the set; implicit snapshot aliases are stale after temporary release.64 sets include released attachments and share64-image/32MiB retained backing quota. Explicit release-tile-set!; bitmap-only CPU geometry needs no renderer. All live/stale wrappers refuse session images.")
 (tile-set? "The system" procedure "(tile-set? value)"
   "Canonical tile-set wrapper predicate, including stale/released values; not liveness.")
 (tile-set-image "The system" procedure "(tile-set-image tiles)"
@@ -533,7 +583,7 @@
 (set-tile-overlap! "The system" procedure "(set-tile-overlap! tile-handle boolean)"
   "Set strict boolean native-size overlap, preserving insertion order; deferred, no value.")
 (compose-image "The system" procedure "(compose-image width height parts)"
-  "Create a fresh immutable CPU bitmap using a narrow off-screen PixelDisplay, not a generic F7 display handle. Explicit parts are proper lists/vectors (image x y w h sx sy sw sh), at most64. All sources/rectangles validate before allocation/drawing. Nearest-neighbor source-over in part order, destination clipping and source skip rules match draw-image. Size limits/shared bitmap quota match make-image; uses no canvas/renderer/input and keeps sources unchanged. Final plane is independently owned, release-image! required. Generic make-display/install-display! remain pending.")
+  "Create a fresh immutable CPU bitmap using a narrow off-screen PixelDisplay, not an owned display handle. Explicit parts are proper lists/vectors (image x y w h sx sy sw sh), at most64. All sources/rectangles validate before allocation/drawing. Nearest-neighbor source-over in part order, destination clipping and source skip match draw-image. Size/shared bitmap quota match make-image; no canvas/renderer/input. Final plane is independently owned, release-image! required. For general owned composition/installation use make-display, resize-display!, draw-image and install-display!.")
 (console-position "The system" procedure "(console-position)"
   "The console caret as (column row), zero-based. A column equal to the width means the next character wraps.")
 (set-console-position! "The system" procedure "(set-console-position! column row)"

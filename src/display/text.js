@@ -182,6 +182,7 @@ function glyphCode(char) {
  * @property {number} width atlas image width in pixels
  * @property {number} height atlas image height in pixels
  * @property {string|null} [pixelsSha256] checksum of the glyph pixels, when known
+ * @property {{width:number,height:number,data:Uint8ClampedArray}} [pixels] trusted portable atlas bytes
  */
 
 /**
@@ -203,6 +204,7 @@ export class TextDisplay extends Display {
    * @param {Window|null} [options.window=null] window `input()` listens on by default
     * @param {number} [options.historyLimit=64] accepted lines the line editor remembers
     * @param {number} [options.tabWidth=8] positive whole-number interval between tab stops
+    * @param {boolean} [options.dataOnly=false] prohibit any keyboard/input owner for owned F7 text
    */
   constructor({
     atlas = null,
@@ -211,6 +213,7 @@ export class TextDisplay extends Display {
     window: win = null,
     historyLimit = HISTORY_LIMIT,
     tabWidth = DEFAULT_USER_CONFIG['tab-width'],
+    dataOnly = false,
     ...options
   } = {}) {
     super(options);
@@ -227,7 +230,8 @@ export class TextDisplay extends Display {
     this._pageSize = null;
     // Managed program layers never borrow the console's keyboard listeners,
     // even briefly while a factory constructs its reserved display.
-    this.consoleInput = new ConsoleInput(options.manager && options.index !== 3 ? null : win);
+    this.dataOnly=dataOnly;
+    /** @type {ConsoleInput|null} */this._consoleInput=dataOnly?null:new ConsoleInput(options.manager && options.index !== 3 ? null : win);
     this._input = null;
     /** @type {string[]} */
     this._history = [];
@@ -255,7 +259,8 @@ export class TextDisplay extends Display {
     this._consoleReservationId = 0;
     /** @type {null | {token: number, width: number, height: number, columns: number, cells: Uint8Array, fg: import('./color.js').Color[], bg: (import('./color.js').Color|null)[], column: number, row: number, color: import('./color.js').Color, background: import('./color.js').Color|null, selectedBackground: import('./color.js').Color, inverse: boolean, visible: boolean, blink: boolean}} */
     this._consoleScreen = null;
-    this._tinted = new WeakMap();
+    /** @type {Map<import('./color.js').Color,HTMLCanvasElement|OffscreenCanvas>} */
+    this._tinted = new Map();
     this._allocate(COLUMN_COUNT, ROW_COUNT);
   }
 
@@ -276,7 +281,7 @@ export class TextDisplay extends Display {
   set atlas(value) {
     if (value === this._atlas) return;
     this._atlas = value;
-    this._tinted = new WeakMap();
+    this.clearAssets();
     this.markDirty();
   }
 
@@ -287,6 +292,12 @@ export class TextDisplay extends Display {
    */
   get cols() {
     return this._cols;
+  }
+  /** A data-only display cannot acquire or expose an input device.
+   * @returns {ConsoleInput} the separately owned terminal input */
+  get consoleInput(){
+    if(!this._consoleInput)throw new Error('data-only text has no input owner');
+    return this._consoleInput;
   }
 
   /**
@@ -807,12 +818,12 @@ export class TextDisplay extends Display {
     this._pageSize = { width: page.width, height: page.height };
     const cellWidth = this._atlas?.cellWidth ?? CELL_WIDTH;
     const cellHeight = this._atlas?.cellHeight ?? CELL_HEIGHT;
-    this.consoleInput.cell = {width:cellWidth,height:cellHeight};
+    if(!this.dataOnly)this.consoleInput.cell = {width:cellWidth,height:cellHeight};
     const cols = Math.max(1, Math.floor(page.width / cellWidth));
     const rows = Math.max(1, Math.floor(page.height / cellHeight));
 
     if (cols === this._cols && rows === this._rows) {
-      if (pageChanged) this.consoleInput.resize(cols, rows, page.width, page.height);
+      if (pageChanged&&!this.dataOnly) this.consoleInput.resize(cols, rows, page.width, page.height);
       return;
     }
 
@@ -825,7 +836,7 @@ export class TextDisplay extends Display {
     this._allocate(Math.max(cols, this._backingCols), Math.max(rows, this._backingRows));
     this._column = Math.min(this._column, cols - 1);
     this._row = Math.max(this.consoleReservedTop, Math.min(this._row, rows - 1));
-    this.consoleInput.resize(cols, rows, page.width, page.height);
+    if(!this.dataOnly)this.consoleInput.resize(cols, rows, page.width, page.height);
     this.markDirty();
   }
 
@@ -1164,21 +1175,33 @@ export class TextDisplay extends Display {
 
     const atlas = this._atlas;
     if (!atlas) return null;
+    if(atlas.width*atlas.height>4194304)throw new Error('text atlas conversion quota');
+    if(this._tinted.size>=32||(this._tinted.size+1)*atlas.width*atlas.height>4194304)this.clearAssets();
 
     const canvas = this._createCanvas(atlas.width, atlas.height);
-    if (!canvas || typeof canvas.getContext !== 'function') return null;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
+    if (!canvas) return null;
+    if(typeof canvas.getContext!=='function'){canvas.width=canvas.height=0;return null;}
+    let ctx;
+    try{ctx=canvas.getContext('2d');}catch(error){canvas.width=canvas.height=0;throw error;}
+    if (!ctx) {canvas.width=canvas.height=0;return null;}
 
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(atlas.image, 0, 0);
-    ctx.globalCompositeOperation = 'source-in';
-    ctx.fillStyle = toCss(color);
-    ctx.fillRect(0, 0, atlas.width, atlas.height);
-    ctx.globalCompositeOperation = 'source-over';
+    try {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(atlas.image, 0, 0);
+      ctx.globalCompositeOperation = 'source-in';
+      ctx.fillStyle = toCss(color);
+      ctx.fillRect(0, 0, atlas.width, atlas.height);
+      ctx.globalCompositeOperation = 'source-over';
+    } catch(error){canvas.width=canvas.height=0;throw error;}
 
     this._tinted.set(color, canvas);
     return canvas;
+  }
+
+  /** Bounded transient tint surfaces, never session or off-screen source authority. */
+  clearAssets(){
+    for(const canvas of this._tinted.values())canvas.width=canvas.height=0;
+    this._tinted.clear();
   }
 
   /**
@@ -1553,7 +1576,7 @@ export class TextDisplay extends Display {
    */
   _detach() {
     if (this._input) this._finishInput(this._input, null, { newline: false });
-    this.consoleInput.dispose();
+    if(!this.dataOnly)this.consoleInput.dispose();
     super._detach();
   }
 

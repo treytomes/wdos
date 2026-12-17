@@ -11,6 +11,7 @@ import { SpriteDisplay } from '../display/sprite.js';
 import { SPRITE, SPRITE_MUTATIONS, Sprites } from './sprites.js';
 import { TileDisplay } from '../display/tile.js';
 import { TILE, TILE_MUTATIONS, Tiles } from './tiles.js';
+import { Displays } from './displays.js';
 
 export const GRAPHICS = Object.freeze({
   layer: 0, mode: 1, setMode: 2, alpha: 3, setAlpha: 4, color: 5, setColor: 6,
@@ -30,6 +31,7 @@ export class Graphics {
     this.bitmaps = new Bitmaps();
     this.sprites = new Sprites(this.bitmaps);
     this.tiles = new Tiles(this.bitmaps);
+    this.displays = new Displays(this);
     /** @type {() => void} */ this.onReset = () => {};
     /** @type {Map<number, { index: number, generation: number }>} */
     this.handles = new Map();
@@ -115,7 +117,8 @@ export class Graphics {
         const op = new DataView(packet.buffer, packet.byteOffset, packet.length).getUint32(4, true);
         return [1, 4, 6, 18, 20, ...PIXEL_QUERIES, 200, 201, 202, 203, 204, 205,
           300,301,310,311,312,313,314,316,317,
-          400,401,402,403,404,405,406,407,410,412,414,417,420,421,422,423,429].includes(op) ? packet.length : 0;
+          400,401,402,403,404,405,406,407,410,412,414,417,420,421,422,423,429,
+          500,501,502,503,504,505,506,507].includes(op) ? packet.length : 0;
       }
       return [0, 1, 3, 5, 7].includes(request) ? 16 : 0;
     } catch { return STATUS.invalid; }
@@ -128,13 +131,11 @@ export class Graphics {
       const view = new DataView(packet.buffer, packet.byteOffset, packet.length);
       const op = view.getUint32(4, true);
       const target = view.getUint32(0, true);
+      if(op>=500&&op<=507)return this.displays.prepare(target,op,packet.subarray(8));
       if (op >= TILE.make && op <= TILE.compose) {
         let display = null;
         if (![400,401,402,429].includes(op)) {
-          const entry = this.handles.get(target);
-          if (!entry || !this.manager || entry.index === 3 || this.manager.generation(entry.index) !== entry.generation)
-            throw new Error('stale tile display');
-          const layer = this.manager.display(entry.index);
+          const layer = this.resolve(target);
           if (!(layer instanceof TileDisplay) || layer === this.console) throw new Error('not a tile display');
           display = layer;
         }
@@ -144,10 +145,7 @@ export class Graphics {
         if (this.manager === null) throw new Error('sprite renderer unavailable');
         let display = null;
         if ([312,313,314,315,317].includes(op)) {
-          const entry = this.handles.get(target);
-          if (!entry || entry.index === 3 || this.manager.generation(entry.index) !== entry.generation)
-            throw new Error('stale sprite display');
-          const layer = this.manager.display(entry.index);
+          const layer = this.resolve(target);
           if (!(layer instanceof SpriteDisplay) || layer === this.console) throw new Error('not a sprite display');
           display = layer;
         }
@@ -155,9 +153,7 @@ export class Graphics {
       }
       if (op >= BITMAP.make && op <= BITMAP.release) return this.prepareBitmap(target, op, packet.subarray(8));
       if (this.manager === null) throw new Error('graphics unavailable');
-      const entry = this.handles.get(view.getUint32(0, true));
-      if (!entry || entry.index === 3 || this.manager.generation(entry.index) !== entry.generation) throw new Error('stale display handle');
-      const display = this.manager.display(entry.index);
+      const display = this.resolve(target);
       if (display instanceof TileDisplay && [100,113,114].includes(op)) {
         if (op === 100 && (packet.length !== 16 || packet.subarray(8).some(n=>n!==0)))
           throw new Error('tile clear takes no color');
@@ -166,6 +162,7 @@ export class Graphics {
       }
       if (op === BITMAP.draw) {
         if (!(display instanceof PixelDisplay) || display === this.console || packet.length !== 44) throw new Error('invalid image draw');
+        if(target>=0x10000000&&(display.width===0||display.height===0))throw new Error('size owned pixel display before drawing');
         const image = this.bitmaps.get(view.getUint32(8, true));
         const x = view.getInt32(12, true), y = view.getInt32(16, true);
         const width = view.getInt32(20, true), height = view.getInt32(24, true);
@@ -177,6 +174,8 @@ export class Graphics {
       }
       if (op >= 100) {
         if (!(display instanceof PixelDisplay) || display === this.console) throw new Error('not a program pixel layer');
+        if(target>=0x10000000&&PIXEL_MUTATIONS.includes(op)&&op!==103&&(display.width===0||display.height===0))
+          throw new Error('size owned pixel display before drawing');
         return preparePixel(display, op, packet.subarray(8));
       }
       if (!(display instanceof TextDisplay) || display === this.console) throw new Error('not a program text layer');
@@ -218,23 +217,22 @@ export class Graphics {
         // Factory/layout errors occur before manager attachment changes.
         return () => {
           const display = manager.setMode(target, mode);
+          this.displays.collect();
           // Generic text layers do not compete with the console's keyboard owner.
-          if (display instanceof TextDisplay) display.consoleInput.attach(null);
+          if (display instanceof TextDisplay&&!display.dataOnly) display.consoleInput.attach(null);
         };
       }
       const generation = manager.generation(target);
       let id = [...this.handles].find(([, entry]) => entry.index === target && entry.generation === generation)?.[0];
       if (id === undefined) {
-        if (this.nextId >= 0x20000000) throw new Error('graphics IDs exhausted');
+        if (this.nextId >= 0x10000000) throw new Error('graphics IDs exhausted');
         for (const [oldId, old] of this.handles) if (old.index === target) this.handles.delete(oldId);
         id = this.nextId++;
         this.handles.set(id, { index: target, generation });
       }
       return () => view.setUint32(4, /** @type {number} */ (id), true);
     }
-    const entry = this.handles.get(target);
-    if (!entry || entry.index === 3 || manager.generation(entry.index) !== entry.generation) throw new Error('stale display handle');
-    const display = manager.display(entry.index);
+    const display = this.resolve(target);
     if (display === this.console) throw new Error('protected console object');
     if (request === 3) return () => view.setFloat64(8, display.alpha, true);
     if (request === 4) {
@@ -273,7 +271,10 @@ export class Graphics {
       this.bitmaps.room(width, height);
       let source;
       if (op === BITMAP.region) source = this.bitmaps.get(target);
-      else {
+      else if(target>=0x10000000&&target<0x20000000){
+        const capture=this.displays.capture(target);
+        return ()=>{view.setUint32(16,this.bitmaps.region(capture(),x,y,width,height),true);};
+      } else {
         const entry = this.handles.get(target);
         if (!entry || !this.manager || entry.index === 3 || this.manager.generation(entry.index) !== entry.generation)
           throw new Error('stale pixel display');
@@ -322,6 +323,40 @@ export class Graphics {
     const status = this.call(GRAPHICS.batch, packet);
     if (status !== 0 && this.failure === 0) this.failure = status;
   }
+  /** Resolve ownership without confusing it with a borrowed attachment generation.
+   * @param {number} target ID @returns {import('../display/display.js').Display} native display */
+  resolve(target){
+    if(target>=0x10000000&&target<0x20000000)return this.displays.get(target).display;
+    const entry=this.handles.get(target),manager=this.manager;
+    if(!entry||!manager||entry.index===3||manager.generation(entry.index)!==entry.generation)
+      throw new Error('stale display handle');
+    const display=manager.display(entry.index);
+    if(display===this.console)throw new Error('protected console object');
+    return display;
+  }
+  /** Last backing reference removed; never dispose the separately owned console.
+   * @param {import('../display/display.js').Display} display orphan */
+  discard(display){
+    if(display===this.console)throw new Error('protected console backing');
+    if(this.displays.foreign(display))throw new Error('foreign owned display backing');
+    if(display instanceof SpriteDisplay){
+      display.clear();
+      for(const [id,entry] of this.sprites.entries)this.sprites.collect(entry,id);
+    }
+    if(display instanceof TileDisplay){
+      if(this.tiles.transaction?.display===display)this.tiles.transaction=null;
+      this.tiles.detach(display);display.clear();
+    }
+    if(display instanceof PixelDisplay){
+      if(display._surface)display._surface.canvas.width=display._surface.canvas.height=0;
+      display._surface=null;display._data=new Uint8ClampedArray(0);display._width=display._height=0;
+    }
+    if(display instanceof TextDisplay){
+      display.clearAssets();if(!display.dataOnly)display.consoleInput.dispose();
+      display._cells=new Uint8Array(0);display._fg=[];display._bg=[];
+    }
+    display._detach();
+  }
   /** @param {boolean} [preserveBackdrop=false] restore retains current solid backdrop; shutdown does not */
   reset(preserveBackdrop = false) {
     this.onReset();
@@ -330,6 +365,7 @@ export class Graphics {
     this.pendingTextBytes = 0;
     this.failure = 0;
     this.handles.clear(); // nextId deliberately never rewinds
+    this.displays.reset();
     this.sprites.reset();
     this.tiles.reset();
     if (this.manager) for (const slot of this.manager._slots)

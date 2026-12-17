@@ -18,7 +18,9 @@ Use a current wdos build:
 (run-file "/usr/util/bfxr")
 ```
 
-The counter demo shows focus, button activation and restoring screen ownership.
+The counter demo shows raised buttons, independent hover/focus/press styling,
+Increment/Quit, Alert/Confirm/Prompt/Choices, a disabled button and restoring screen
+ownership. Dialog results appear below the counter without resetting it.
 Bfxr adds sliders, scrolling, wheel input, captured drags, timers/audio and
 in-loop Save/Load. Native console apps run in the compiled console, not the
 headless script runner. UI tests run in that runner without native devices.
@@ -81,7 +83,9 @@ the migration does not require repeating the completed G5 practical profile.
 (ui-rectangle x y width height)
 ```
 
-Kinds: `panel`, `label`, `button`, `checkbox`, `slider`, `scrollbar`, `field`.
+Kinds: `panel`, `label`, `button`, `checkbox`, `slider`, `scrollbar`, `field`,
+`radio`. A `radio` view represents a whole group viewport (one Tab stop);
+the application supplies its shared radio controller and painter.
 Coordinates are **absolute console cells**, not CSS/backing pixels. Children
 clip to ancestor rectangles; later children are on top. Disabled/fully clipped
 views do not participate in focus or hits. Trees are bounded to 512 visited
@@ -206,7 +210,115 @@ per-run sound controls, and F2 Controls help. Their game data and physics stay
 unchanged while menus are open. This is EDIT-inspired presentation/interaction,
 not MS-DOS EDIT compatibility or a text-editor implementation.
 
-## Standard alert, confirm and prompt dialogs
+## Raised buttons and interaction states
+
+Opt into release-based button behavior with
+`(ui-enable-button-states! app #t)`, then paint using:
+
+```scheme
+(ui-draw-raised-button! rectangle "Increment"
+  (ui-button-state app 'increment) theme)
+```
+
+Reserve **two rows**, including one cell of right/bottom shadow. The face is
+the top row excluding the right shadow cell; shadows are not click targets.
+The optional final painter argument overrides the default black shadow color.
+Colors otherwise come from `ui-theme`; drawing stays inside the supplied bounds.
+One-row clipped surfaces fall back to compact buttons.
+
+`ui-button-state` returns `disabled`, `pressed`, `hovered`, `focus` or `normal`,
+in that priority order. Normal buttons are raised; hover changes their face;
+keyboard focus uses accent-colored `<Label>` chevrons, **not** the pressed
+fill; disabled buttons have muted text and no shadow. Holding a primary click,
+Enter or Space shifts the face down/right into the shadow. Releasing restores
+the raised face and generates exactly one `activate` event.
+
+Focus remains after a click so keyboard navigation can continue, but press does
+not. Dragging out restores the raised face; returning while still held depresses
+it again. Releasing outside cancels. Blur/recovery, resize, removal/disable,
+focus changes and modal/menu input boundaries clear outstanding presses.
+Unchanged hover is a no-op; state changes damage only affected button bounds.
+
+The opt-in leaves existing games/Bfxr and compact `ui-draw-button!` consumers'
+activation semantics unchanged. Managed applications handle `activate` rather
+than executing actions on raw pointer-down, preventing duplicate activation.
+Standard dialogs use these same raised faces and release semantics within their
+own modal routing; applications do not need to opt in for dialog buttons.
+Legacy filename dialogs keep their compact buttons and original behavior.
+
+The counter and compatibility dialog workbench use bounded final-cell staging
+for button updates, including shadow erasure, so background content is not
+cleared or painted outside the damaged rectangle.
+
+## Reusable radio groups and single-line textboxes
+
+`lib/console-ui/radio.lisp` and `lib/console-ui/textbox.lisp` are shared controls,
+**not dialog-private code**. They own bounded value/editing state, not readers,
+application loops, screen receipts or native text proxies.
+
+```scheme
+(define size-options
+  (ui-radio-group '((small . "Small") (medium . "Medium") (large . "Large")) #f))
+(define name-field (ui-textbox "untitled"))
+```
+
+Radio groups accept1–32 symbols, strings or integers as both names and values,
+or explicit `(value . label)` pairs. Values must be unique and non-`#f`; labels
+have1–64 printable scalars. `ui-radio-value` returns the selected value or `#f`.
+`ui-textbox-value` returns a Unicode string, including empty; `ui-set-textbox!`
+replaces it and resets the caret to its end, after validating its512-scalar
+single-line limit.
+
+Embed a group as `(ui-view id 'radio rectangle #t '())`, and a textbox as
+`(ui-view id 'field rectangle #t '())`. In the existing application's event
+callback, pass normalized events and explicit outer focus:
+
+```scheme
+(ui-radio-dispatch! size-options event radio-rectangle
+  (eq? (ui-focus app) 'size))
+(ui-textbox-dispatch! name-field event field-rectangle
+  (eq? (ui-focus app) 'name))
+```
+
+These return whether input was handled; they never complete a dialog or call an
+application callback themselves. Radio arrows/Home/End select and scroll the
+viewport; Space/Enter/clicks select on release. One group is one Tab stop,
+not a separate view for each radio. Pointer capture routes outside release to
+the owning radio view; drag-out release does not select. Call `ui-radio-cancel!`
+on modal/menu ownership changes or teardown. Resize/recovery also cancels
+radio presses, without losing selection. Keep outer focus transitions explicit.
+
+Textboxes handle scalar Left/Right/Home/End, Backspace/Delete, printable keys
+and click-to-position, horizontally scrolling to keep the caret visible.
+Enter/Tab/Escape remain application commands. Ctrl/Alt/Meta combinations do not
+edit. There is no selection, clipboard or IME promise; CP437 rendering fallback
+does not alter the stored string.
+
+Use `ui-radio-state`/`ui-radio-damage` to invalidate changed rows; scrolling
+invalidates the viewport. Compare `ui-textbox-state` before/after editing to
+invalidate its one row. Outer focus changes also require repaint. Paint with:
+
+```scheme
+(ui-draw-radio-group! size-options radio-rectangle focused? theme damage)
+(ui-draw-textbox! name-field field-rectangle focused? theme)
+```
+
+The standard choice dialog uses this **same** radio group; Prompt uses this
+**same** textbox and painter. Filename editing shares the pure line-edit kernel,
+while preserving its original accept/empty/cancel behavior.
+
+A non-modal form example exercises both controls and one focus loop:
+
+```scheme
+(load "/usr/examples/console-ui.lisp")
+(ui-run! (ui-controls-application))
+```
+
+Tab moves radio group → textbox → Quit. Arrows change the radio selection;
+typing edits the name, including Q as ordinary text while that field is focused.
+Quit returns the form's `(selection, text)` vector.
+
+## Standard alert, confirm, prompt and choice dialogs
 
 These are console equivalents of JavaScript's familiar dialogs, **not** calls to
 `window.alert`, `window.confirm` or `window.prompt`. They use the existing modal
@@ -223,18 +335,41 @@ reader:
 (ui-open-dialog! app
   (ui-prompt-dialog "Name" "Enter a name:" "untitled"
     (lambda (app text-or-false) ...)))
+(ui-open-dialog! app
+  (ui-choice-dialog "Size" "Choose one:" '(small medium large) #f
+    (lambda (app selected-or-false) ...)))
 ```
 
-Run those individually, not as three simultaneous modals. Alert has **OK**;
+Run those individually, not as simultaneous modals. Alert has **OK**;
 Enter/Space or Escape acknowledges it with `#t`. Explicit cancellation/recovery
 returns `#f`. Confirm has **OK/Cancel**, returning `#t` or `#f`.
 Prompt returns a string on OK, including `""`; Cancel/Escape/recovery returns
 `#f`. Its initial caret is at the end of the provided text.
 
+Choice renders a single-selection radio group plus raised OK/Cancel buttons.
+Its initial argument is a supplied value or `#f` for **no initial selection**.
+Radio Space/Enter/click release selects without closing; arrows select/navigate,
+and Tab moves between the whole group, OK and Cancel. OK returns the selected
+value; no selection, Cancel, Escape or recovery returns `#f` (the null sentinel).
+Zero and explicitly labeled empty-string values are not null. `#f` itself cannot
+be a choice value because it is reserved for null. Long lists use a bounded
+viewport that follows navigation without shifting a clicked row before release.
+Choice messages show up to three wrapped lines, marking omitted lines with `...`.
+The main counter now has a **Choices** button alongside Alert/Confirm/Prompt.
+
 Tab/Shift+Tab traverse visible controls; Left/Right/Home/End select buttons when
 the field does not own focus. Enter activates the focused button (or accepts a
 prompt field); Space activates buttons but inserts a space in the field.
-Mouse clicks activate buttons or position the field caret. Outside clicks do
+Dialog OK/Cancel buttons have two-row bounds with right/bottom shadows, matching
+the counter buttons. Hover changes the face, focus uses accent chevrons, and
+holding Enter/Space or primary-down depresses the face until matching release.
+Release over the original face activates once; shadows are not click targets.
+Dragging out raises it, returning while held depresses it again, and release
+outside cancels the click without closing the dialog. Resize/recovery or focus
+changes cancel outstanding presses. Prompt-field Enter still accepts on key-down;
+Space in that field still inserts text.
+
+Mouse clicks activate buttons on release or position the field caret. Outside clicks do
 not dismiss a dialog. Hidden controls cannot activate on tiny surfaces, but
 Escape remains available. Resize reflows the window without discarding text;
 recovery cancels it. Ctrl/Alt/Meta combinations do not accidentally accept or

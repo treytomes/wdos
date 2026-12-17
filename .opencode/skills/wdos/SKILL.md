@@ -115,7 +115,10 @@ in explanations of non-obvious behavior.
   is protected console text. Pixel signatures and native clipping/limits are in
   manual 12; owned bitmap/sprite APIs and lifetimes are documented there too.
   Tile maps/owned tile sets and narrow CPU compose-image are in manual12;
-  generic F7 make-display/install-display! remain pending. Host demos alone do not certify Lisp APIs.
+  F7 owned make-display/install-display!/resize/uninstall/release and portable
+  CPU captures are documented in manual12; text capture needs actual CPU atlas
+  data. Consumers retain snapshots, not live display dependencies.
+  Host demos alone do not certify physical rendering.
   Line/debugger input suppresses program overlays, not their contents.
   General pointer/wheel and opt-in Unicode text/composition/replacement input
   are implemented. Finite audio clips and tracked voices are implemented;

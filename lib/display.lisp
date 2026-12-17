@@ -5,15 +5,73 @@
     (vector <display> %make %display? %id)))
 (define %display-type (vector-ref %display-procedures 0))
 (define %make-display (vector-ref %display-procedures 1))
-(define %graphics-handle? (vector-ref %display-procedures 2))
-(define %display-id (vector-ref %display-procedures 3))
+(define %borrowed-display? (vector-ref %display-procedures 2))
+(define %borrowed-display-id (vector-ref %display-procedures 3))
+(define %owned-display-procedures
+  (let ()
+    (define-record-type <owned-display> (%make id) %owned? (id %id))
+    (vector <owned-display> %make %owned? %id)))
+(define %owned-display-type (vector-ref %owned-display-procedures 0))
+(define %make-owned-display (vector-ref %owned-display-procedures 1))
+(define %owned-display? (vector-ref %owned-display-procedures 2))
+(define %owned-display-id (vector-ref %owned-display-procedures 3))
+(define (%graphics-handle? value) (or (%borrowed-display? value) (%owned-display? value)))
+(define (%display-id value)
+  (if (%owned-display? value) (%owned-display-id value) (%borrowed-display-id value)))
 
 (define (display? value) (%graphics-handle? value))
+(define (owned-display? value)
+  "Canonical owned-display predicate, including stale aliases; not a liveness query."
+  (%owned-display? value))
+(define (display-slot-unused? n)
+  "Whether a non-console slot is off with no hidden non-off or owned reserve; ordered read-only query."
+  (%display-slot "display-slot-unused?" n)
+  (if (= n 3) (error "display-slot-unused?: protected console layer"))
+  (= 1 (%display-u32 (%graphics-text-call 1 507
+                       (vector-append (%display-i32 n) (make-vector 4 0))) 4)))
+(define (%owned-display-handle who value)
+  (if (not (owned-display? value)) (error (string-append who ": not an owned display")))
+  (%display-handle who value))
+(define (make-display mode)
+  "Create an owned uninstalled display. Explicitly size it before capture; release with release-display!."
+  (let ((modes '(off solid-color text pixel tile sprite)))
+    (if (not (memq mode modes)) (error "make-display: unknown mode"))
+    (let ((bytes (%graphics-text-call 1 500
+                   (vector-append (%display-i32 (cond ((eq? mode 'off) 0) ((eq? mode 'solid-color) 1)
+                     ((eq? mode 'text) 2) ((eq? mode 'pixel) 3) ((eq? mode 'tile) 4) (else 5)))
+                     (make-vector 4 0)))))
+      (%make-owned-display (%display-u32 bytes 4)))))
+(define (display-pixel-size display)
+  "Explicit owned surface size in logical pixels, initially (0 0); not page geometry or text cells."
+  (let ((bytes (%graphics-text-call (%owned-display-handle "display-pixel-size" display) 501 (make-vector 8 0))))
+    (list (%display-u32 bytes 0) (%display-u32 bytes 4))))
+(define (resize-display! display width height)
+  "Resize an independent owned display. Positive bounded dimensions; uninstall reservations first."
+  (%image-size "resize-display!" width height)
+  (%graphics-text-call (%owned-display-handle "resize-display!" display) 502
+    (vector-append (%display-i32 width) (%display-i32 height)))
+  (if #f #f))
+(define (install-display! display n)
+  "Install one owned display in a non-console slot, following the actual page size thereafter."
+  (%display-slot "install-display!" n)
+  (if (= n 3) (error "install-display!: protected console layer"))
+  (%graphics-text-call (%owned-display-handle "install-display!" display) 503 (%display-i32 n))
+  (if #f #f))
+(define (uninstall-display! display)
+  "Remove this owned display from its active or hidden reserve; retain its last size and content."
+  (%graphics-text-call (%owned-display-handle "uninstall-display!" display) 504 (vector))
+  (if #f #f))
+(define (release-display! display)
+  "Invalidate all owned aliases. Existing manager reserves retain backing until replacement/reset."
+  (%graphics-text-call (%owned-display-handle "release-display!" display) 505 (vector))
+  (if #f #f))
 (define (%display-handle who value)
   (if (not (display? value)) (error (string-append who ": not a display handle")))
   (let ((id (%display-id value)))
     (if (not (and (integer? id) (exact? id) (<= 1 id 4294967295)))
         (error (string-append who ": invalid display handle ID")))
+    (if (if (owned-display? value) (not (<= 268435456 id 536870911)) (>= id 268435456))
+        (error (string-append who ": wrong display handle ID range")))
     id))
 (define (%display-slot who n)
   (if (not (and (integer? n) (exact? n) (<= 0 n 7)))
@@ -268,8 +326,9 @@
                    (make-vector 4 0)))))
     (%make-bitmap (%display-u32 bytes 12))))
 (define (%image-dimensions who image)
-  (let ((bytes (%graphics-text-call (%image-handle who image) 201 (make-vector 8 0))))
-    (list (%display-u32 bytes 0) (%display-u32 bytes 4))))
+  (if (owned-display? image) (display-pixel-size image)
+      (let ((bytes (%graphics-text-call (%image-handle who image) 201 (make-vector 8 0))))
+        (list (%display-u32 bytes 0) (%display-u32 bytes 4)))))
 (define (image-width image)
   "Width in bitmap pixels; a stale/released image is an error."
   (car (%image-dimensions "image-width" image)))
@@ -278,19 +337,32 @@
   (cadr (%image-dimensions "image-height" image)))
 (define (image-pixel image x y)
   "Return a fresh color, or #f outside the bitmap. Does not mutate the source."
-  (let ((id (%image-handle "image-pixel" image))
+  (if (owned-display? image)
+      (begin
+        (%pixel-coordinates "image-pixel" (list x y))
+        (%with-image-source "image-pixel" image (lambda (bitmap) (image-pixel bitmap x y))))
+      (let ((id (%image-handle "image-pixel" image))
         (coordinates (%pixel-coordinates "image-pixel" (list x y))))
     (let ((bytes (%graphics-text-call id 202 (vector-append coordinates (make-vector 8 0)))))
-      (if (= (%display-u32 bytes 8) 0) #f (%display-color-value bytes 12)))))
+      (if (= (%display-u32 bytes 8) 0) #f (%display-color-value bytes 12))))))
 (define (image-region source x y width height)
-  "Fresh immutable snapshot of a bitmap or pixel display. Outside pixels are transparent."
+  "Fresh bitmap snapshot of a bitmap, borrowed pixel or owned portable display. Outside pixels are transparent."
   (%image-size "image-region" width height)
   (let ((coordinates (%pixel-coordinates "image-region" (list x y width height)))
         (id (if (image? source) (%image-handle "image-region" source)
-                (%display-handle "image-region" source))))
+                 (%display-handle "image-region" source))))
+    (if (owned-display? source) (%require-display-source "image-region" source))
     (let ((bytes (%graphics-text-call id (if (image? source) 203 204)
                    (vector-append coordinates (make-vector 4 0)))))
       (%make-bitmap (%display-u32 bytes 16)))))
+(define (%require-display-source who source)
+  (let ((status (%display-u32
+                  (%graphics-text-call (%owned-display-handle who source) 506 (make-vector 4 0)) 0)))
+    (cond ((= status 0) #t)
+          ((= status 1) (error (string-append who ": explicit source dimensions required")))
+          ((= status 2) (error (string-append who ": CPU CP437 atlas unavailable")))
+          ((= status 3) (error (string-append who ": CPU source image data or raster limits unavailable")))
+          (else (error (string-append who ": invalid source capability reply"))))))
 (define (release-image! image)
   "Flush earlier drawing, then release this ownership reference and invalidate all aliases."
   (%graphics-text-call (%image-handle "release-image!" image) 205 (make-vector 4 0))
@@ -300,8 +372,46 @@
   (%make-bitmap (%bitmap-file-call 207 1 path)))
 (define (save-image image path)
   "Encode an immutable bitmap completely before writing PNG through the restricted VM tree. Return byte count."
-  (%bitmap-file-call 208 (%image-handle "save-image" image) path))
+  (if (owned-display? image)
+      (begin
+        (%owned-display-handle "save-image" image)
+        (if (not (string? path)) (error "save-image: not a string"))))
+  (%with-image-source "save-image" image
+    (lambda (bitmap) (%bitmap-file-call 208 (%image-handle "save-image" bitmap) path))))
+(define (%with-image-source who source procedure)
+  (if (image? source) (procedure source)
+      (begin
+        (%owned-display-handle who source)
+        (let ((snapshot #f) (size (display-pixel-size source)))
+          (dynamic-wind
+            (lambda () #f)
+            (lambda ()
+              (set! snapshot (image-region source 0 0 (car size) (cadr size)))
+              (procedure snapshot))
+            (lambda ()
+              (if snapshot
+                  ;; A refused deferred consumer is reported by release's
+                  ;; barrier before ownership is consumed. Retry cleanup once
+                  ;; after that first error has been consumed, then re-raise it.
+                  (guard (e (else (release-image! snapshot) (raise e)))
+                    (release-image! snapshot)))))))))
 (define (draw-image handle image x y . rectangles)
+  "Draw a bitmap or portable snapshot of an owned display; source edits cannot change delivered pixels."
+  (%display-handle "draw-image" handle)
+  (%pixel-coordinates "draw-image" (list x y))
+  (if (not (memv (length rectangles) '(0 2 6))) (error "draw-image: invalid rectangle arity"))
+  (if (not (null? rectangles))
+      (begin
+        (%image-size "draw-image" (car rectangles) (cadr rectangles))
+        (if (= (length rectangles) 6)
+            (begin
+              (%display-dimension "draw-image" (list-ref rectangles 2))
+              (%display-dimension "draw-image" (list-ref rectangles 3))
+              (%image-size "draw-image" (list-ref rectangles 4) (list-ref rectangles 5))))))
+  (if (owned-display? image) (pen-color handle))
+  (%with-image-source "draw-image" image
+    (lambda (bitmap) (apply %draw-bitmap-image (append (list handle bitmap x y) rectangles)))))
+(define (%draw-bitmap-image handle image x y . rectangles)
   "Draw a bitmap onto a pixel display, nearest-neighbor/source-over. Optional w h [sx sy sw sh]."
   (let ((target (%display-handle "draw-image" handle))
         (id (%image-handle "draw-image" image))
@@ -356,10 +466,21 @@
   (if (not (boolean? value)) (error (string-append who ": not a boolean")))
   (%display-i32 (if value 1 0)))
 (define (make-sprite image)
-  "Create a detached owned sprite retaining image backing. Release with release-sprite!."
-  (let ((bytes (%graphics-text-call 1 300
-                 (vector-append (%display-i32 (%image-handle "make-sprite" image)) (make-vector 4 0)))))
-    (%make-sprite (%display-u32 bytes 4))))
+  "Create a detached sprite from shared bitmap backing or an immutable owned-display snapshot. Release explicitly."
+  (let ((resource #f) (transferred? #f))
+    (dynamic-wind
+      (lambda () #f)
+      (lambda ()
+        (%with-image-source "make-sprite" image
+          (lambda (bitmap)
+            (let ((bytes (%graphics-text-call 1 300
+                           (vector-append (%display-i32 (%image-handle "make-sprite" bitmap)) (make-vector 4 0)))))
+              ;; Track before the temporary source's yielding release barrier.
+              (set! resource (%make-sprite (%display-u32 bytes 4)))
+              resource)))
+        (set! transferred? #t)
+        resource)
+      (lambda () (if (and resource (not transferred?)) (release-sprite! resource))))))
 (define (%sprite-state who sprite)
   (%sprite-call who sprite 301 (make-vector 48 0)))
 (define (sprite-x sprite)
@@ -406,7 +527,11 @@
   (%sprite-call "set-sprite-visible!" sprite 307 (%sprite-boolean "set-sprite-visible!" value)))
 (define (set-sprite-image! sprite image)
   "Retain a live new image before dropping the old dependency; no pixel copy."
-  (%sprite-call "set-sprite-image!" sprite 308 (%display-i32 (%image-handle "set-sprite-image!" image))))
+  (%sprite-handle "set-sprite-image!" sprite)
+  (if (owned-display? image) (%sprite-state "set-sprite-image!" sprite))
+  (%with-image-source "set-sprite-image!" image
+    (lambda (bitmap)
+      (%sprite-call "set-sprite-image!" sprite 308 (%display-i32 (%image-handle "set-sprite-image!" bitmap))))))
 (define (set-sprite-position! sprite x y)
   "Set both CSS centre coordinates atomically.100 moves use one2800-byte post."
   (%sprite-call "set-sprite-position!" sprite 309
@@ -464,12 +589,22 @@
         (error (string-append who ": invalid tile set ID")))
     id))
 (define (make-tile-set image width height)
-  "Retain a live bitmap with exact tile width/height in pixels; release explicitly."
+  "Retain a bitmap or immutable owned-display snapshot with exact source tile size; release explicitly."
   (%image-size "make-tile-set" width height)
-  (let ((bytes (%graphics-text-call 1 400
-                 (vector-append (%display-i32 (%image-handle "make-tile-set" image))
-                   (%display-i32 width) (%display-i32 height) (make-vector 4 0)))))
-    (%make-tile-set (%display-u32 bytes 12))))
+  (let ((resource #f) (transferred? #f))
+    (dynamic-wind
+      (lambda () #f)
+      (lambda ()
+        (%with-image-source "make-tile-set" image
+          (lambda (bitmap)
+            (let ((bytes (%graphics-text-call 1 400
+                           (vector-append (%display-i32 (%image-handle "make-tile-set" bitmap))
+                             (%display-i32 width) (%display-i32 height) (make-vector 4 0)))))
+              (set! resource (%make-tile-set (%display-u32 bytes 12)))
+              resource)))
+        (set! transferred? #t)
+        resource)
+      (lambda () (if (and resource (not transferred?)) (release-tile-set! resource))))))
 (define (%tile-set-state who value)
   (%graphics-text-call (%tile-set-handle who value) 401 (make-vector 20 0)))
 (define (tile-set-image value)

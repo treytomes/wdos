@@ -652,7 +652,8 @@ export class PixelDisplay extends Display {
     if (surface.image.data.length === this._data.length) {
       surface.image.data.set(this._data);
     }
-    surface.context.putImageData(surface.image, 0, 0);
+    try{surface.context.putImageData(surface.image, 0, 0);}
+    catch(error){surface.canvas.width=surface.canvas.height=0;this._surface=null;throw error;}
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(
       surface.canvas,
@@ -677,24 +678,20 @@ export class PixelDisplay extends Display {
     if (this._surface) return this._surface;
 
     const canvas = this._createCanvas(this._width, this._height);
-    if (!canvas || typeof canvas.getContext !== 'function') return null;
-    canvas.width = this._width;
-    canvas.height = this._height;
-
-    const context = canvas.getContext('2d');
-    if (!context || typeof context.putImageData !== 'function') return null;
-
-    let image;
-    if (typeof context.createImageData === 'function') {
-      image = context.createImageData(this._width, this._height);
-    } else if (typeof ImageData === 'function') {
-      image = new ImageData(this._width, this._height);
-    } else {
-      return null;
-    }
-
-    this._surface = { canvas, context: /** @type {CanvasRenderingContext2D} */ (context), image };
-    return this._surface;
+    if (!canvas) return null;
+    let accepted=false;
+    try{
+      if(typeof canvas.getContext!=='function')return null;
+      canvas.width = this._width;canvas.height = this._height;
+      const context = canvas.getContext('2d');
+      if (!context || typeof context.putImageData !== 'function') return null;
+      let image;
+      if (typeof context.createImageData === 'function')image=context.createImageData(this._width,this._height);
+      else if(typeof ImageData==='function')image=new ImageData(this._width,this._height);
+      else return null;
+      this._surface={canvas,context:/** @type {CanvasRenderingContext2D} */(context),image};
+      accepted=true;return this._surface;
+    }finally{if(!accepted)canvas.width=canvas.height=0;}
   }
 
   /**
@@ -720,6 +717,7 @@ export class PixelDisplay extends Display {
     this._width = width;
     this._height = height;
     this._data = next;
+    if(this._surface)this._surface.canvas.width=this._surface.canvas.height=0;
     this._surface = null;
     this.markDirty();
   }

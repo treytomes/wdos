@@ -1,3 +1,5 @@
+import { decodePng } from '../os/png.js';
+
 /**
  * Loading the CP437 glyph atlas.
  *
@@ -57,6 +59,7 @@ export const DEFAULT_IMAGE_URL = new URL(
  * @property {number} width - sheet width in pixels
  * @property {number} height - sheet height in pixels
  * @property {string | null} [pixelsSha256] - checksum of the source pixels, when the descriptor has one
+ * @property {{width:number,height:number,data:Uint8ClampedArray}} [pixels] trusted portable CP437 source, never a VM handle
  */
 
 /**
@@ -179,5 +182,14 @@ export async function loadFontAtlas({
   const bytes = new Uint8Array(await (await fetchOk(fetchImpl, imageUrl)).arrayBuffer());
   const image = await decode(bytes);
 
-  return atlasFromDescriptor(descriptor, image);
+  const atlas=atlasFromDescriptor(descriptor, image);
+  // CPU availability is additive: a legacy/custom native-only decoder still
+  // boots normally, but cannot claim portable text capture.
+  try {
+    if(atlas.cellWidth===8&&atlas.cellHeight===12&&atlas.width*atlas.height<=65536){
+      const pixels=await decodePng(bytes);
+      if(pixels.width===atlas.width&&pixels.height===atlas.height)atlas.pixels=pixels;
+    }
+  } catch { /* capture explicitly refuses absent CPU font data */ }
+  return atlas;
 }

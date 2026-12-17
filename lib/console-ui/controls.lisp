@@ -155,13 +155,13 @@ Requires console-ui. Paint a two-row raised button with a one-cell right/bottom 
         (if pressed?
             (begin
               (ui-write! rectangle x y (make-string (+ width 1) #\space) (vector-ref theme 0) (vector-ref theme 1))
-              (ui-write! rectangle x (+ y 1) " " (vector-ref theme 0) (vector-ref theme 1))
+              (ui-cell! rectangle x (+ y 1) 32 (vector-ref theme 0) (vector-ref theme 1))
               (ui-write! rectangle (+ x 1) (+ y 1) text fg bg))
             (begin
               (ui-write! (ui-rectangle x y width 1) x y text fg bg)
               (ui-cell! rectangle (+ x width) y 32 (vector-ref theme 0)
                         (if disabled? (vector-ref theme 1) shade))
-              (ui-write! rectangle x (+ y 1) " " (vector-ref theme 0) (vector-ref theme 1))
+              (ui-cell! rectangle x (+ y 1) 32 (vector-ref theme 0) (vector-ref theme 1))
               (ui-write! rectangle (+ x 1) (+ y 1) (make-string width #\space) (vector-ref theme 0)
                         (if disabled? (vector-ref theme 1) shade)))))))
 (define (ui-draw-slider! rectangle fraction active? theme)

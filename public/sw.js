@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'f22812ffb0de';
+const VERSION = 'f96629295e24';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -106,7 +106,9 @@ const PRECACHE = [
   './lib/console-ui.lisp',
   './lib/console-ui/init.lisp',
   './lib/console-ui/application.lisp',
-  './lib/console-ui/controls.lisp',
+    './lib/console-ui/controls.lisp',
+    './lib/console-ui/radio.lisp',
+    './lib/console-ui/textbox.lisp',
   './lib/console-ui/dialog.lisp',
   './lib/console-ui/events.lisp',
   './lib/console-ui/geometry.lisp',
@@ -121,6 +123,7 @@ const PRECACHE = [
   './src/os/bitmap.js',
   './src/os/sprites.js',
   './src/os/tiles.js',
+  './src/os/displays.js',
   './src/os/bitmap-files.js',
   './src/os/png.js',
   './src/os/pixel-control.js',
@@ -206,6 +209,7 @@ const PRECACHE = [
   './src/display/color.js',
   './src/display/display.js',
   './src/display/font-atlas.js',
+  './src/display/capture.js',
   './src/display/index.js',
   './src/display/manager.js',
   './src/display/page.js',
@@ -242,6 +246,8 @@ const PRECACHE = [
   './docs/examples/sprite-animation.lisp',
   './docs/examples/tile-map.lisp',
   './docs/examples/tile-composition.lisp',
+  './docs/examples/offscreen-reuse.lisp',
+  './docs/examples/offscreen-capture.lisp',
   './docs/examples/keyboard-inspectors.lisp',
   './docs/examples/unicode-buffer.lisp',
   './docs/examples/input-mixed-devices.lisp',

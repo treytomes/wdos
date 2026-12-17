@@ -88,6 +88,58 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 ## Quirks & Gotchas
 
+- **F7 owned displays capture through portable CPU renderers, not canvas readback.**
+  `make-display` supports all six modes; `resize-display!` sizes independent
+  objects, `install-display!` follows actual page layout, `uninstall-display!`
+  removes active/hidden reserves, and `release-display!` invalidates ownership.
+  Owned IDs10000000..1fffffff differ from borrowed generation IDs below10000000.
+  Source consumers use immutable snapshots; source edits/releases never mutate
+  retained sprite/tile planes. Native on-screen rendering remains unchanged.
+  Text capture needs actual CP4378x12 CPU atlas bytes, additively decoded by
+  loadFontAtlas; missing CPU font refuses without blocking native-only boot.
+  Explicit source size starts0x0 (native text cells still80x25); no page inference.
+  Sixteen retained entries/32MiB conservative CPU/128MiB backing, capture4Mp/
+  16Mp raster visits and bounded tint caches; no engine RSS/physical claims.
+  Lifecycle/source barriers use graphics31 ABI26 and unchanged replay budgets.
+  `display-slot-unused?` guards demos against hidden off-mode reserves; private
+  op506 reports missing CPU font/image/raster capability before capture,507
+  queries unused slots. Constructors track accepted consumers before temporary
+  source-release barriers; failure/unwind cannot orphan a new sprite/set.
+  Check graphics/application `--check F7`; finite offscreen-reuse/capture examples
+  have local dependency cleanup. Canonical live/stale owned wrappers refuse
+  session writer/reader. F8 physical acceptance remains separate.
+
+- **Choice/Prompt dialogs use reusable radio/textbox controls.**
+  `ui-choice-dialog` accepts1..32 names or value/label pairs, unique non-#f
+  values, optional initial selection and callback; OK/no-selection/Cancel yield
+  value/#f/#f. `radio.lisp` owns shared selection/navigation/hover/press and a
+  stable clipped viewport; clicks must not shift the clicked row before release.
+  `textbox.lisp` owns512-scalar single-line value/caret editing and painting;
+  Prompt delegates to it; filename editing shares its pure edit kernel.
+  Standard descriptors are11 slots, or12 with choice-group/prompt-box at11;
+  slot7 kind distinguishes them. One `'radio` view is one group Tab stop;
+  `'field` is a textbox view. Owners dispatch normalized events, compare state,
+  invalidate and cancel on ownership changes; no reader/clipboard/IME added.
+  Main example adds Choices; `ui-controls-application` embeds radio and textbox
+  without a modal. Both actual VMs and compiled dialog/non-modal examples pass;
+  physical renderer/input certification is separate. New files enter COG_LIBRARY
+  and the offline cache; compact filename buttons and game rules are unchanged.
+  The reference counter smoke uses a normal80x24 surface, not the harness's
+  200x200 stress grid. Raised-button single blank cells use raw cell writes to
+  avoid unnecessary geometry/tab queries under its unchanged journal budget.
+
+- **Raised console buttons opt into managed release activation.**
+  `ui-enable-button-states! app #t`, `ui-button-state`, and
+  `ui-draw-raised-button!` separate disabled/hover/focus/press. Two-row bounds
+  own shadow erasure; top-row face excludes the right shadow cell. Focus uses
+  accent chevrons, not a held fill; press shifts down/right. Mouse/key release
+  activates once; drag-out release, recovery/resize, focus/removal and input
+  boundaries cancel. App slots15/16/17 are hover/press/opt-in, not image authority.
+  Legacy games/Bfxr/filename controls are unchanged. Counter now includes
+  standard-dialog and disabled buttons; compatibility dialog-only entry remains.
+  Tests cover both VMs and actual compiled keyboard/pointer routing/painting;
+  examples `--check "raised buttons"` is synthetic host evidence, not hardware proof.
+
 - **F6 tile maps retain immutable tile sets and share bitmap backing.**
   `make-tile-set`/`release-tile-set!`, attachment, cell size, offsets, overlap,
   tile/set-tile!, clear/scroll and set-tile-map! are boot-loaded. Native scroll
@@ -105,6 +157,11 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 - **Standard console dialogs are callback-driven, not JavaScript popups.**
   `ui-alert-dialog`, `ui-confirm-dialog`, `ui-prompt-dialog` share the existing
   modal loop; `ui-draw-dialog!` paints them or legacy filename dialogs.
+  Standard OK/Cancel buttons use two-row raised/shadowed faces and release
+  activation, with dialog-private slots9/10 for hover/press (11-slot base).
+  Drag-out release cancels a click; shadows do not hit. Resize/focus/recovery
+  cancels presses. Prompt-field Enter remains immediate; filename controls stay
+  compact. Paint/damage covers old/new button faces plus shadows, not frames.
   Alert acknowledges with#t (Escape too), confirm returns boolean, prompt
   returns a string including empty or#f on cancel; recovery cancels all.
   Limits:64 title/2048 message/512 single-line prompt scalars, wrapped/clipped

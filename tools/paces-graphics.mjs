@@ -10,6 +10,8 @@ import { TextDisplay } from '../src/display/text.js';
 import { PixelDisplay } from '../src/display/pixel.js';
 import { Sprite, SpriteDisplay } from '../src/display/sprite.js';
 import { TileDisplay } from '../src/display/tile.js';
+import { prepareCapture } from '../src/display/capture.js';
+import { atlasFromDescriptor, loadFontAtlas } from '../src/display/font-atlas.js';
 import { Graphics } from '../src/os/graphics.js';
 import { rgba, color as palette } from '../src/display/color.js';
 import { createDisplaySystem, DEFAULT_STACK } from '../src/display/index.js';
@@ -2558,5 +2560,311 @@ await check('F6 compiled: live/stale/closure/last-result roots and forged sessio
     await p.type('(restore "/home/f6-pure.image")');assert.equal(p.machine.host._graphics.tiles.entries.size,0);
     assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
   } finally {p.stop();}
+});
+await check('F7 portable CPU: actual CP437 font pixels, backgrounds, clipping, no native canvas/caret/layer alpha',async()=>{
+  const png=readFileSync(join(ROOT,'assets/fonts/cp437-8x12.atlas.png'));
+  const pixels=await decodePng(png),independent=glyphDecodePng(png);
+  assert.deepEqual(Buffer.from(pixels.data),independent.rgba);
+  const atlas={...atlasFromDescriptor(JSON.parse(readFileSync(join(ROOT,'assets/fonts/cp437-8x12.atlas.json'),'utf8')),ATLAS.image),pixels};
+  const loaded=await loadFontAtlas({
+    fetch:async url=>new Response(String(url).endsWith('.json')?readFileSync(join(ROOT,'assets/fonts/cp437-8x12.atlas.json'),'utf8'):new Uint8Array(png)),
+    decode:async()=>ATLAS.image,
+  });
+  assert.deepEqual(loaded.pixels?.data,pixels.data,'production loader preserves real portable font bytes');
+  const d=new TextDisplay({atlas,createCanvas:()=>{throw new Error('no native capture');}});
+  d.layout(pageOf(8,12));d.setCell(0,0,65);d.setCellColor(0,0,rgba(7,8,9,128),rgba(10,20,30,255));d.alpha=0;d.cursorVisible=true;
+  const captured=prepareCapture(d,8,12)();
+  const expected=new PixelDisplay({createCanvas:()=>null});expected.layout(pageOf(8,12));expected.clear(rgba(10,20,30));
+  for(let y=0;y<12;y++)for(let x=0;x<8;x++){
+    const alpha=pixels.data[((4*12+y)*128+8+x)*4+3]??0;
+    if(alpha)expected.setPixel(x,y,rgba(7,8,9,Math.round(alpha*128/255)));
+  }
+  assert.deepEqual(captured.data,expected._data);
+  assert.ok(captured.data.some((n,i)=>i%4===0&&n!==10),'real A ink');
+  assert.throws(()=>prepareCapture(new TextDisplay(),8,12),/CPU atlas/u);
+});
+await check('F7 portable CPU: tile order, offsets, scaling and sprite inverse-transform rotation/tint/stable sort analytical pixels',()=>{
+  const image={width:2,height:1,data:new Uint8ClampedArray([255,0,0,255,0,255,0,255])};
+  const tile=new TileDisplay({image,tileSize:1,cellSize:2,createCanvas:()=>{throw new Error('no canvas');}});
+  tile.layout(pageOf(4,2));tile.setCell(0,0,0);tile.setCell(1,0,1);
+  const out=prepareCapture(tile,4,2)();
+  assert.deepEqual([...out.data.slice(0,16)],[255,0,0,255,255,0,0,255,0,255,0,255,0,255,0,255]);
+  tile.oddColOffset=.5;
+  const shifted=prepareCapture(tile,4,2)();assert.deepEqual([...shifted.data.slice(8,12)],[0,0,0,0]);
+  const display=new SpriteDisplay({createCanvas:()=>{throw new Error('no canvas');}});
+  display.layout(pageOf(2,2));
+  const sprite=new Sprite({image});sprite.x=1;sprite.y=1;sprite.rotation=90;display.add(sprite);
+  const rotated=prepareCapture(display,2,2)();
+  assert.deepEqual([...rotated.data.slice(4,8)],[255,0,0,255]);
+  assert.deepEqual([...rotated.data.slice(12,16)],[0,255,0,255]);
+  sprite.tint=rgba(1,2,3,0);assert.ok(prepareCapture(display,2,2)().data.every(n=>n===0));
+  sprite.visible=false;assert.ok(prepareCapture(display,2,2)().data.every(n=>n===0));
+});
+await check('F7 raw Graphics: all modes, unlaidout/explicit layout, ownership IDs, quota, protected/foreign/duplicate install, release and reserve cleanup',()=>{
+  const {manager,text}=stack(),g=new Graphics(manager,text);
+  /** @param {number} id ID @param {number} op operation @param {number[]} words payload */
+  const call=(id,op,words)=>{
+    const b=new Uint8Array(8+words.length*4),v=new DataView(b.buffer);v.setUint32(0,id,true);v.setUint32(4,op,true);
+    words.forEach((n,i)=>v.setUint32(8+i*4,n,true));const status=g.call(12,b);
+    return {status,words:words.map((_,i)=>v.getUint32(8+i*4,true))};
+  };
+  assert.deepEqual(call(1,507,[0,0]).words,[0,1]);assert.equal(call(1,507,[3,0]).status,STATUS.invalid);
+  for(let mode=0;mode<6;mode++){
+    const made=call(1,500,[mode,0]);assert.equal(made.status,16);const id=made.words[1]??0;
+    assert.ok(id>=0x10000000&&id<0x20000000);assert.deepEqual(call(id,501,[0,0]).words,[0,0]);
+    assert.deepEqual(call(id,506,[0]).words,[1]);
+    assert.throws(()=>g.displays.capture(id));
+    if(mode===3)assert.equal(call(id,105,[0,0,0,0]).status,STATUS.invalid,'unlaidout point cannot infer backing');
+    assert.equal(call(id,502,[8,12]).status,16);assert.equal(g.displays.get(id).display.index,-1);
+    assert.deepEqual(call(id,506,[0]).words,[mode===2?2:0]);
+    assert.equal(call(id,503,[3]).status,STATUS.invalid);
+    assert.equal(call(id,503,[0]).status,12);assert.equal(call(id,503,[1]).status,STATUS.invalid);
+    assert.equal(call(id,502,[2,2]).status,STATUS.invalid);
+    assert.equal(call(id,504,[]).status,8);assert.equal(call(id,502,[2,2]).status,16);
+    assert.equal(call(id,505,[]).status,8);assert.equal(call(id,501,[0,0]).status,STATUS.invalid);
+  }
+  const id=call(1,500,[3,0]).words[1]??0;
+  assert.equal(call(id,502,[0,1]).status,STATUS.invalid);assert.equal(call(id,502,[4097,1]).status,STATUS.invalid);
+  assert.throws(()=>new Graphics(manager,text).displays.get(id));
+  assert.equal(call(id,503,[0]).status,12);manager.setMode(0,1);
+  assert.equal(call(id,505,[]).status,8);assert.equal(g.displays.entries.size,1);
+  manager.install(0,manager.create(3));g.displays.collect();assert.equal(g.displays.entries.size,0);
+  for(let i=0;i<16;i++)assert.equal(call(1,500,[0,0]).status,16);
+  assert.equal(call(1,500,[0,0]).status,STATUS.invalid);g.reset();assert.equal(g.displays.entries.size,0);
+});
+await check('F7 raw: explicit CPU operations without page/canvas, no fake page geometry and bounded raster overlap refusal',()=>{
+  const manager=new DisplayManager();manager.registerType(3,options=>new PixelDisplay({...options,createCanvas:()=>null}));
+  const g=new Graphics(manager);
+  const bytes=new Uint8Array(8);new DataView(bytes.buffer).setUint32(0,3,true);g.displays.prepare(1,500,bytes)();
+  const id=new DataView(bytes.buffer).getUint32(4,true),e=g.displays.get(id);
+  g.displays.layout(e,pageOf(2,2));assert.equal(manager._page,null);
+  assert.deepEqual(g.displays.capture(id)().data,new Uint8ClampedArray(16));
+  const sprites=new SpriteDisplay(),image={width:1,height:1,data:new Uint8ClampedArray([1,2,3,255])};
+  for(let n=0;n<64;n++){const sprite=new Sprite({image});sprite.x=512;sprite.y=512;sprite.scale=1024;sprites.add(sprite);}
+  assert.throws(()=>prepareCapture(sprites,1024,1024),/visit quota/u);
+  g.reset();
+});
+await check('F7 CLI retains honest no-renderer refusal instead of fake page/input capability',()=>{
+  const result=spawnSync(process.execPath,['bin/wdos.mjs','docs/examples/offscreen-reuse.lisp'],{cwd:ROOT,encoding:'utf8',timeout:30000});
+  assert.equal(result.status,1);assert.match(result.stderr,/graphics|display/u);assert.doesNotMatch(result.stdout,/wdos|restarts|>\s/u);
+});
+await check('F7 raw native install: layout failure preserves slot/reserve/generation and committed owned backing',()=>{
+  const {manager,text}=stack(),g=new Graphics(manager,text);
+  const b=new Uint8Array(8);new DataView(b.buffer).setUint32(0,3,true);
+  g.displays.prepare(1,500,b)();const id=new DataView(b.buffer).getUint32(4,true),entry=g.displays.get(id);
+  g.displays.layout(entry,pageOf(2,2));const d=/** @type {PixelDisplay} */(entry.display);
+  d.setPixel(0,0,rgba(7,8,9));const old=manager.display(0),generation=manager.generation(0),reserve=manager._slots[0]?.reserve;
+  const canvas={width:2,height:2,getContext(){return {putImageData(){},createImageData(w=2,h=2){return {width:w,height:h,data:new Uint8ClampedArray(w*h*4)};}};}};
+  d._createCanvas=/** @type {any} */(()=>canvas);assert.ok(d._surfaceFor());
+  const original=entry.layout;
+  entry.layout=page=>{original(page);throw new Error('injected layout failure');};
+  const install=new Uint8Array(4);
+  assert.throws(()=>g.displays.prepare(id,503,install)());
+  assert.equal(manager.display(0),old);assert.equal(manager.generation(0),generation);assert.equal(manager._slots[0]?.reserve,reserve);
+  assert.equal(d.index,-1);assert.deepEqual(d.pixel(0,0),rgba(7,8,9));assert.equal(d.width,2);
+  assert.equal(canvas.width,0);assert.equal(d._surface,null,'discarded presentation cache must not be resurrected');
+  entry.layout=original;g.reset();
+});
+await check('F7 native conversion failure: pixel/text provisional backing is zeroed and owned text has no input owner',()=>{
+  const canvas={width:8,height:12,getContext(){throw new Error('injected context failure');}};
+  const pixel=new PixelDisplay({createCanvas:/** @type {any} */(()=>canvas)});pixel.layout(pageOf(8,12));
+  assert.throws(()=>pixel._surfaceFor());assert.equal(canvas.width,0);assert.equal(pixel._surface,null);
+  const text=new TextDisplay({atlas:ATLAS,dataOnly:true,createCanvas:/** @type {any} */(()=>canvas)});
+  assert.equal(text._consoleInput,null);assert.throws(()=>text.consoleInput,/no input owner/u);
+  assert.throws(()=>text._tintedAtlas(rgba(7,8,9)));assert.equal(canvas.width,0);assert.equal(text._tinted.size,0);
+});
+await check('F7 replacement: displaced borrowed sprite/tile reserves drop ghost dependencies; live owned offscreen models remain retained',()=>{
+  const {manager,text}=stack(),g=new Graphics(manager,text);
+  /** @param {number[]} words payload */
+  const bytes=words=>{const b=new Uint8Array(words.length*4),v=new DataView(b.buffer);words.forEach((n,i)=>v.setUint32(i*4,n,true));return b;};
+  /** @param {number} mode mode */
+  const make=mode=>{const b=bytes([mode,0]);g.displays.prepare(1,500,b)();return new DataView(b.buffer).getUint32(4,true);};
+  manager.setMode(0,5);const oldSprites=/** @type {SpriteDisplay} */(manager.display(0));
+  let image=g.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray([1,2,3,255])});
+  const spriteBytes=bytes([image,0]);g.sprites.prepare(1,300,spriteBytes)();
+  const sprite=new DataView(spriteBytes.buffer).getUint32(4,true);
+  g.sprites.prepare(1,312,bytes([sprite]),oldSprites)();g.sprites.prepare(sprite,316,new Uint8Array())();g.bitmaps.release(image);
+  assert.equal(g.bitmaps.bytes,4);const ownedSprites=make(5);g.displays.prepare(ownedSprites,503,bytes([0]))();
+  assert.equal(g.sprites.entries.size,0);assert.equal(g.bitmaps.bytes,0);assert.equal(oldSprites._sprites.length,0);
+  manager.setMode(0,4);const oldTiles=/** @type {TileDisplay} */(manager.display(0));
+  image=g.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)});
+  const tileBytes=bytes([image,1,1,0]);g.tiles.prepare(1,400,tileBytes,null)();
+  const tiles=new DataView(tileBytes.buffer).getUint32(12,true);
+  g.tiles.prepare(1,403,bytes([tiles]),oldTiles)();g.tiles.prepare(tiles,402,new Uint8Array(),null)();g.bitmaps.release(image);
+  g.tiles.prepare(1,420,bytes([2,2,0]),oldTiles)();assert.ok(g.tiles.transaction);
+  const ownedTiles=make(4);g.displays.prepare(ownedTiles,503,bytes([0]))();
+  assert.equal(g.tiles.entries.size,0);assert.equal(g.tiles.attachments.has(oldTiles),false);assert.equal(g.bitmaps.bytes,0);assert.equal(g.tiles.transaction,null);
+  const ownedMap=/** @type {TileDisplay} */(g.displays.get(ownedTiles).display);
+  g.tiles.prepare(1,420,bytes([2,2,0]),ownedMap)();
+  g.displays.prepare(ownedTiles,505,new Uint8Array())();assert.equal(g.tiles.transaction,null);
+  const foreign=new Graphics(manager,text),foreignBytes=bytes([4,0]);
+  foreign.displays.prepare(1,500,foreignBytes)();const foreignId=new DataView(foreignBytes.buffer).getUint32(4,true);
+  const before=manager.display(0),generation=manager.generation(0);
+  assert.throws(()=>foreign.displays.prepare(foreignId,503,bytes([0])),/foreign/u);
+  assert.equal(manager.display(0),before);assert.equal(manager.generation(0),generation);foreign.displays.reset();
+  g.displays.prepare(ownedSprites,504,new Uint8Array())();
+  g.displays.prepare(ownedSprites,503,bytes([0]))();
+  const live=/** @type {SpriteDisplay} */(g.displays.get(ownedSprites).display);
+  image=g.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)});
+  const liveBytes=bytes([image,0]);g.sprites.prepare(1,300,liveBytes)();const liveId=new DataView(liveBytes.buffer).getUint32(4,true);
+  g.sprites.prepare(1,312,bytes([liveId]),live)();
+  const replacement=make(5);g.displays.prepare(replacement,503,bytes([0]))();
+  assert.equal(g.displays.get(ownedSprites).display,live);assert.equal(live._sprites.length,1);
+  g.displays.prepare(ownedSprites,505,new Uint8Array())();
+  assert.equal(g.sprites.get(liveId).sprite._display,null);
+  g.sprites.prepare(liveId,316,new Uint8Array())();g.bitmaps.release(image);assert.equal(g.bitmaps.bytes,0);g.reset();
+});
+for(const compiled of [false,true]){
+  const label=compiled?'compiled':'reference';
+  await check(`F7 ${label}: all-mode construction, owned destination batching, source snapshots draw/sprite/tiles, independent edits, install/uninstall and cleanup`,async()=>{
+    const p=await prompt(compiled);
+    try{
+      await p.type("(every (lambda (m) (let ((d (make-display m))) (let ((ok (and (owned-display? d) (display? d) (equal? (display-pixel-size d) '(0 0))))) (release-display! d) ok))) '(off solid-color text pixel tile sprite))");
+      assert.match(output(p.text),/\n#t\n/u);
+      await p.type("(define src (make-display 'pixel))");await p.type("(resize-display! src 8 8)");
+      const start=p.posts.length;
+      await p.type("(do ((n 0 (+ n 1))) ((= n 100)) (set-pixel! src (modulo n 8) 0 color:red))");
+      if(compiled){const posts=p.posts.slice(start).filter(m=>m.type==='graphics-text-batch');assert.equal(posts.length,1);assert.equal(posts[0].bytes.length,2800);}
+      await p.type("(define s (make-sprite src))");await p.type("(define ts (make-tile-set src 4 4))");
+      await p.type("(define dst (make-display 'pixel))");await p.type("(resize-display! dst 8 8)");
+      await p.type("(draw-image dst src 0 0 8 8 0 0 8 8)");await p.type("(clear! src color:blue)");
+      await p.type("(color=? (pixel dst 0 0) color:red)");assert.match(output(p.text),/\n#t\n/u);
+      const g=p.machine.host._graphics;
+      assert.equal(g.bitmaps.entries.size,0);assert.equal(g.bitmaps.retained.size,2);
+      for(const image of g.bitmaps.retained.values())assert.deepEqual([...image.data.slice(0,4)],[170,0,0,255]);
+      await p.type("(set-pixel! dst 1 0 color:blue)");
+      await p.type("(draw-image dst dst 1 0 2 1 0 0 2 1)");
+      const native=/** @type {PixelDisplay} */([...g.displays.entries.values()].find(e=>e.display!==g.displays.entries.values().next().value?.display)?.display);
+      assert.ok(native);assert.deepEqual(native.pixel(2,0),rgba(0,0,170),'self-source is isolated, not raster feedback');
+      await p.type("(install-display! dst 0)");await p.type("(set-display-mode! 0 'solid-color)");
+      await p.type("(display-pixel-size dst)");assert.match(output(p.text),/\(640 480\)/u);
+      await p.type("(uninstall-display! dst)");await p.type("(resize-display! dst 4 4)");
+      await p.type("(release-sprite! s)");await p.type("(release-tile-set! ts)");
+      await p.type("(release-display! dst)");await p.type("(release-display! src)");
+      assert.equal(g.displays.entries.size,0);assert.equal(g.bitmaps.bytes,0);
+    }finally{p.stop();}
+  });
+  await check(`F7 ${label}: actual CPU font, portable text/tile/sprite captures, finite examples, PNG and pending frame replay`,async()=>{
+    const p=await prompt(compiled);
+    try{
+      const pixels=await decodePng(readFileSync(join(ROOT,'assets/fonts/cp437-8x12.atlas.png')));
+      const atlas={...ATLAS,pixels};
+      p.manager.registerType(2,options=>new TextDisplay({...options,atlas,createCanvas:()=>null}));
+      for(const name of ['offscreen-reuse','offscreen-capture'])seedRoot(p.vfs,[[`/usr/examples/${name}.lisp`,readFileSync(join(ROOT,`docs/examples/${name}.lisp`),'utf8')]]);
+      await p.type('(load "/usr/examples/offscreen-capture.lisp")');await p.type('(demo-offscreen-capture)');assert.match(output(p.text),/\(16 8 24\)/u);
+      assert.equal(p.machine.host._graphics.displays.entries.size,0);assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+      await p.type('(run-file "/usr/examples/offscreen-reuse.lisp")');
+      assert.doesNotMatch(output(p.text),/error:/u);assert.equal(p.machine.host._graphics.displays.entries.size,0);
+      await p.type("(let ((d (make-display 'solid-color))) (resize-display! d 2 2) (set-display-color! d color:red) (save-image d \"/tmp/f7.png\") (wait-frame) (release-display! d) 'captured)");
+      assert.match(output(p.text),/\ncaptured\n/u);
+      const bytes=await pngBytes(p.vfs,'/tmp/f7.png');assert.deepEqual([...(await decodePng(bytes)).data.slice(0,4)],[170,0,0,255]);
+      assert.equal(p.machine.host._graphics.displays.entries.size,0);assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+    }finally{p.stop();}
+  });
+  await check(`F7 ${label}: poisoned batch suffix, malformed IDs, wrong source, missing font, stale aliases and first refusal preserve last result`,async()=>{
+    const p=await prompt(compiled);
+    try{
+      await p.type("'sentinel");await p.type("(define d (make-display 'pixel))");await p.type("(resize-display! d 2 2)");
+      await p.type("(guard (e (else 'batch-refused)) (begin (set-pixel! d 0 0 color:red) (set-display-colors! d color:red color:blue) (console-flush)))");
+      assert.match(output(p.text),/\nbatch-refused\n/u);
+      await p.type("(color=? (pixel d 0 0) color:transparent)");assert.match(output(p.text),/\n#t\n/u);
+      await p.type("(guard (e (else 'bad-id)) (pixel (%make-owned-display 4294967297) 0 0))");assert.match(output(p.text),/\nbad-id\n/u);
+      await p.type("(set-display-mode! 1 'text)");
+      await p.type("(guard (e (else 'bad-target)) (draw-image (display-layer 1) d 0 0))");assert.match(output(p.text),/\nbad-target\n/u);
+      assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+      await p.type("(let ((t (make-display 'text))) (resize-display! t 8 12) (guard (e (else 'no-font)) (image-region t 0 0 8 12)) (release-display! t))");
+      assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+      await p.type("(let ((t (make-display 'text))) (resize-display! t 8 12) (guard (e (else (display (condition-report e)) (newline))) (image-region t 0 0 8 12)) (release-display! t))");
+      assert.match(output(p.text),/CPU CP437 atlas unavailable/u);
+      await p.type("(set-display-mode! 0 'pixel)");await p.type("(set-pixel! (display-layer 0) 0 0 color:yellow)");
+      await p.type("(set-display-mode! 0 'off)");
+      seedRoot(p.vfs,[['/usr/examples/offscreen-reuse.lisp',readFileSync(join(ROOT,'docs/examples/offscreen-reuse.lisp'),'utf8')]]);
+      await p.type("(guard (e (else 'hidden-reserve)) (run-file \"/usr/examples/offscreen-reuse.lisp\"))");assert.match(output(p.text),/\nhidden-reserve\n/u);
+      assert.deepEqual(/** @type {PixelDisplay} */(p.manager._slots[0]?.reserve.get(3)).pixel(0,0),palette.yellow);
+      await p.type("(release-display! d)");await p.type("(guard (e (else 'stale)) (pixel d 0 0))");assert.match(output(p.text),/\nstale\n/u);
+    }finally{p.stop();}
+  });
+  await check(`F7 ${label}: accepted allocation/capture once across input replay, interruption/continue/abort and owned cleanup`,async()=>{
+    const p=await prompt(compiled);
+    try{
+      const code=`(let ((d #f) (image #f))
+        (dynamic-wind (lambda () #f)
+          (lambda () (set! d (make-display 'pixel)) (resize-display! d 2 2)
+            (set-pixel! d 0 0 color:red) (set! image (image-region d 0 0 2 2))
+            (install-display! d 0)
+            (with-input-events '(key) (lambda ()
+              (let loop () (let ((event (input-read-event)))
+                (if (eq? (input-event-kind event) 'recovery) (loop) event)))))
+            (color=? (image-pixel image 0 0) color:red))
+          (lambda () (when d (uninstall-display! d) (release-display! d))
+            (when image (release-image! image)))))`;
+      const g=p.machine.host._graphics;
+      await p.type(code,false);await until(p.machine,()=>p.text.consoleInput.pending!==null);
+      const displays=[...g.displays.entries.keys()],images=[...g.bitmaps.entries.keys()];
+      assert.equal(displays.length,1);assert.equal(images.length,1);
+      assert.equal(p.machine.interrupt(),true);await p.wait();
+      if(compiled){
+        assert.deepEqual([...g.displays.entries.keys()],displays);assert.deepEqual([...g.bitmaps.entries.keys()],images);
+        await p.type('continue',false);await until(p.machine,()=>p.text.consoleInput.mode==='raw'&&p.text.consoleInput.pending!==null);
+        assert.deepEqual([...g.displays.entries.keys()],displays);assert.deepEqual([...g.bitmaps.entries.keys()],images);
+        p.key('ArrowRight');await p.wait();
+        await p.type(code,false);await until(p.machine,()=>p.text.consoleInput.pending!==null);
+        assert.equal(p.machine.interrupt(),true);await p.wait();await p.type('abort');
+      }
+      assert.equal(g.displays.entries.size,0);assert.equal(g.bitmaps.bytes,0);assert.equal(p.text.consoleInput.selection,0);
+    }finally{p.stop();}
+  });
+  await check(`F7 ${label}: temporary-source release refusal cleans a newly accepted sprite/set before ownership transfer`,async()=>{
+    const p=await prompt(compiled);
+    try{
+      await p.type("(define d (make-display 'pixel))");await p.type("(resize-display! d 2 2)");
+      const g=p.machine.host._graphics,call=g.call.bind(g);let refuse=false;
+      g.call=(request,packet)=>{
+        if(refuse&&request===12&&packet.length>=8&&new DataView(packet.buffer,packet.byteOffset,packet.length).getUint32(4,true)===205){
+          refuse=false;return STATUS.invalid;
+        }
+        return call(request,packet);
+      };
+      for(const form of ['(make-sprite d)','(make-tile-set d 1 1)']){
+        refuse=true;await p.type(`(guard (e (else 'cleanup-refused)) ${form})`);
+        assert.match(output(p.text),/\ncleanup-refused\n/u);
+        assert.equal(g.sprites.entries.size,0);assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);
+        assert.equal(g.displays.entries.size,1,'source ownership survives consumer cleanup refusal');
+      }
+      await p.type('(release-display! d)');
+    }finally{p.stop();}
+  });
+}
+await check('F7 compiled: recoverable native trap preserves committed owned display and CPU capture authority',async()=>{
+  const p=await prompt(true);
+  try{
+    await p.type("(define d (make-display 'pixel))");await p.type("(resize-display! d 2 2)");await p.type("(set-pixel! d 0 0 color:red)");
+    const g=p.machine.host._graphics,ids=[...g.displays.entries.keys()];
+    await p.type('(%runtime.%stack-mark 1073741823)');await p.type('(define (f7-deep n) (+ 1 (f7-deep n)))');
+    await p.type('(f7-deep 0)');assert.match(output(p.text),/error: stack overflow/u);
+    assert.deepEqual([...g.displays.entries.keys()],ids);
+    await p.type("(color=? (image-pixel d 0 0) color:red)");assert.match(output(p.text),/\n#t\n/u);
+    await p.type('(release-display! d)');assert.equal(g.displays.entries.size,0);assert.equal(g.bitmaps.bytes,0);
+  }finally{p.stop();}
+});
+await check('F7 compiled: owned live/stale/closure roots refuse session writer, successful restore clears owned backing',async()=>{
+  const p=await prompt(true);
+  try{
+    await p.type('(save "/home/f7-pure.image")');
+    await p.type("(define d (make-display 'pixel))");await p.type("(resize-display! d 2 2)");
+    for(const form of ['d','(list d)','(lambda () d)']){
+      await p.type(form);await p.type('(guard (e (else \'owned-root)) (save "/home/no.image"))');assert.match(output(p.text),/\nowned-root\n/u);
+    }
+    await p.type('(define saved-graphics %runtime.%graphics-handle?)');
+    await p.type('(set! %runtime.%graphics-handle? (lambda (x) #f))');
+    await p.type('(call-with-output-file "/home/f7-side" (lambda (p) (display "forged" p)))');
+    await p.type('(save "/home/f7-forged.image")');
+    await p.type('(set! %runtime.%graphics-handle? saved-graphics)');
+    await p.type('(call-with-output-file "/home/f7-side" (lambda (p) (display "current" p)))');
+    await p.type('(guard (e (else \'owned-reader)) (restore "/home/f7-forged.image"))');assert.match(output(p.text),/\nowned-reader\n/u);
+    await p.type('(call-with-input-file "/home/f7-side" read-line)');assert.match(output(p.text),/"current"/u);
+    await p.type('(release-display! d)');await p.type('(guard (e (else \'owned-stale)) (save "/home/no.image"))');assert.match(output(p.text),/\nowned-stale\n/u);
+    await p.type('(restore "/home/f7-pure.image")');assert.equal(p.machine.host._graphics.displays.entries.size,0);
+  }finally{p.stop();}
 });
 report();

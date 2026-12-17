@@ -269,6 +269,11 @@ detached/replaced/reset. No such authority travels in a session image; a saved
 ordinary map matrix or PNG path does not reconstruct it. The reader refuses
 canonical tile-set wrappers before restoring files.
 Close terminal ports and keep layer, sprite, tile-set and bitmap handles local;
+owned off-screen display wrappers, live or stale, are likewise refused by the
+session writer and canonical incoming reader. Display-source consumers retain
+immutable bitmap snapshots, not serializable native/mutable display authority.
+Explicit release does not make a wrapper image-compatible. Portable capture/PNG
+files are separate from session images.
 do not leave a handle in `_`. See [ports](12-console-input-and-layers.md#live-terminal-ports)
 and [layer handles](12-console-input-and-layers.md#handles-modes-and-solid-colors).
 
