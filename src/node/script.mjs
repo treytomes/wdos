@@ -7,6 +7,9 @@ import { Machine } from '../os/index.js';
 import { createReplWorkerKernel } from '../wasm/repl-worker-kernel.js';
 import { SEED_FILES } from '../cog/programs.js';
 import { COG_LIBRARY } from '../cog/kernel.js';
+import { COG_SOUNDS, soundPath } from '../cog/sounds.js';
+import { COG_UTILITIES, utilityPath } from '../cog/utilities.js';
+import { COG_GAMES, gamePath } from '../cog/games.js';
 import { readAppConfig } from '../config.js';
 import { diskBridge, MAX_BYTES, ScopedHostProvider } from './disk.mjs';
 import { StreamProvider } from './stdio.mjs';
@@ -69,7 +72,10 @@ export async function runScript(file, args, {
     if (signal?.aborted) abort();
     const vfs = createRoot({
       home: new ScopedHostProvider(diskBridge(workspace, { writable })),
-      seed: [...SEED_FILES, ...COG_LIBRARY.map((name) => /** @type {const} */ (['/' + name, readFileSync(resolve(root, name), 'utf8')]))],
+      seed: [...SEED_FILES, ...COG_LIBRARY.map((name) => /** @type {const} */ (['/' + name, readFileSync(resolve(root, name), 'utf8')])),
+        ...COG_SOUNDS.map((name) => /** @type {const} */ ([soundPath(name), readFileSync(resolve(root, name), 'utf8')])),
+        ...COG_UTILITIES.map((name) => /** @type {const} */ ([utilityPath(name), readFileSync(resolve(root, name), 'utf8')])),
+        ...COG_GAMES.map((name) => /** @type {const} */ ([gamePath(name), readFileSync(resolve(root, name), 'utf8')]))],
     });
     vfs.remount('/tmp', new TemporaryMemory());
     vfs.remount('/dev', new ConsoleProvider({ names: [...DEVICES, 'hash', 'inflate', 'stdin', 'stdout', 'stderr'] }));

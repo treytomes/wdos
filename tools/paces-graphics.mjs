@@ -1,16 +1,20 @@
 /** F2: borrowed layers, program text, protected console and evaluator parity. */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DisplayManager } from '../src/display/manager.js';
 import { SolidColorDisplay } from '../src/display/solid-color.js';
 import { TextDisplay } from '../src/display/text.js';
+import { PixelDisplay } from '../src/display/pixel.js';
+import { Graphics } from '../src/os/graphics.js';
 import { rgba, color as palette } from '../src/display/color.js';
 import { createDisplaySystem, DEFAULT_STACK } from '../src/display/index.js';
 import { Host, Machine, Memory, SYSCALL, ABI_VERSION } from '../src/os/index.js';
 import { OPEN, STATUS } from '../src/fs/status.js';
 import { MemoryProvider } from '../src/fs/providers/memory.js';
+import { ConsoleAliasProvider } from '../src/fs/providers/console-alias.js';
 import { environmentSource } from '../src/os/user-config.js';
 import { createRoot } from '../src/fs/root.js';
 import { seedRoot } from '../src/fs/seed.js';
@@ -19,15 +23,33 @@ import { createCogKernel } from '../src/cog/kernel.js';
 import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
 import { spawnNodeWorker } from './repl-worker-node.mjs';
 import { APP_CONFIG } from './app-config.mjs';
+import { CHECKER, CHECKER_PNG, nodePngInflate, fixturePng } from './images-fixtures.mjs';
+import { createPngCodec, decodePng, encodePng, inspectPng, pngChunk, PNG_LIMITS } from '../src/os/png.js';
+import { decodePng as glyphDecodePng } from './glyph-sheet.mjs';
 import { ATLAS, check, group, makeKeyboard, makeContext, makeCanvas, makeWindow, makeDocument, pageOf, report } from './paces-fixtures.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+/** @param {import('../src/fs/vfs.js').Vfs} vfs trusted test tree @param {string} path path @param {Uint8Array} bytes fixture */
+async function putPng(vfs, path, bytes) {
+  seedRoot(vfs, [[path, '']]);
+  const fd = await vfs.open(path, OPEN.write | OPEN.create | OPEN.truncate);
+  assert.ok(fd >= 0, path); assert.equal(await vfs.write(fd, bytes), bytes.length); assert.equal(await vfs.close(fd), 0);
+}
+/** @param {import('../src/fs/vfs.js').Vfs} vfs tree @param {string} path path */
+async function pngBytes(vfs, path) {
+  const fd = await vfs.open(path, OPEN.read); assert.ok(fd >= 0, path);
+  const data = new Uint8Array(PNG_LIMITS.encoded + 1); let at = 0;
+  try { for (;;) { const n = await vfs.read(fd, data.subarray(at)); assert.ok(n >= 0); if (!n) break; at += n; } }
+  finally { assert.equal(await vfs.close(fd), 0); }
+  return data.slice(0, at);
+}
 /** @returns {{ manager: DisplayManager, text: TextDisplay, keyboard: ReturnType<typeof makeKeyboard> }} stack */
 function stack() {
   const keyboard = makeKeyboard();
   const manager = new DisplayManager();
   manager.registerType(1, (options) => new SolidColorDisplay(options));
   manager.registerType(2, (options) => new TextDisplay({ ...options, atlas: ATLAS, window: keyboard.window }));
+  manager.registerType(3, (options) => new PixelDisplay(options));
   manager.reset({ 3: 2, 7: 1 });
   manager.layout(pageOf(640, 480));
   return { manager, text: /** @type {TextDisplay} */ (manager.display(3)), keyboard };
@@ -45,6 +67,445 @@ function request(host, op, target, value = 0) {
   return { status, packet, view };
 }
 group('graphics layers');
+await check('F4 PNG codec: real Node PNG fixtures, deterministic writer, supported transparency and bounded malformed input', async () => {
+  assert.deepEqual(readFileSync(join(ROOT,'tools/fixtures/images/checker.png')), Buffer.from(CHECKER_PNG));
+  assert.deepEqual(await decodePng(CHECKER_PNG,nodePngInflate), CHECKER);
+  assert.deepEqual(new Uint8ClampedArray(glyphDecodePng(CHECKER_PNG).rgba), CHECKER.data, 'independent existing glyph reader');
+  assert.deepEqual(encodePng(CHECKER), CHECKER_PNG);
+  /** @type {Array<[Uint8Array,number[]]>} */ const fixtures = [
+    [fixturePng(0,1,1,[0,9]), [9,9,9,255]],
+    [fixturePng(0,1,1,[0,9],undefined,[0,9]), [9,9,9,0]],
+    [fixturePng(2,1,1,[0,7,8,9]), [7,8,9,255]],
+    [fixturePng(2,1,1,[0,7,8,9],undefined,[0,7,0,8,0,9]), [7,8,9,0]],
+    [fixturePng(3,1,1,[0,1],[255,0,0,7,8,9],[255,128]), [7,8,9,128]],
+    [fixturePng(4,1,1,[0,9,128]), [9,9,9,128]],
+    [fixturePng(6,1,1,[0,7,8,9,0]), [7,8,9,0]],
+  ];
+  for (const [png, rgba] of fixtures) {
+    assert.deepEqual([...(await decodePng(png,nodePngInflate)).data],rgba);
+    assert.deepEqual([...(await decodePng(png)).data],rgba,'bounded portable DEFLATE matches Node fixture');
+  }
+  const dynamicRows=[];
+  for(let y=0;y<128;y++){dynamicRows.push(0);for(let x=0;x<128;x++)dynamicRows.push(x%13,y%17,9,255);}
+  const dynamic=fixturePng(6,128,128,dynamicRows);
+  assert.deepEqual((await decodePng(dynamic)).data,(await decodePng(dynamic,nodePngInflate)).data,'dynamic Huffman/LZ decode matches Node');
+  const originals=Uint8Array.from({length:8*6*4},(_,i)=>(i*37+19)%256),stride=32;
+  for(let filter=0;filter<5;filter++){
+    const rows=[];
+    for(let y=0;y<6;y++){
+      rows.push(filter);
+      for(let x=0;x<stride;x++){
+        const at=y*stride+x,left=x>=4?originals[at-4]??0:0,up=y?originals[at-stride]??0:0,corner=y&&x>=4?originals[at-stride-4]??0:0;
+        const p=left+up-corner,a=Math.abs(p-left),b=Math.abs(p-up),c=Math.abs(p-corner);
+        const predictor=filter===0?0:filter===1?left:filter===2?up:filter===3?Math.floor((left+up)/2):a<=b&&a<=c?left:b<=c?up:corner;
+        rows.push(((originals[at]??0)-predictor)&255);
+      }
+    }
+    const png=fixturePng(6,8,6,rows);
+    assert.deepEqual((await decodePng(png)).data,new Uint8ClampedArray(originals),'filter '+filter);
+    assert.deepEqual(glyphDecodePng(png).rgba,Buffer.from(originals),'independent filter '+filter);
+  }
+  /** @param {Uint8Array[]} parts extra chunks */const extra=(parts)=>{
+    const chunks=[CHECKER_PNG.subarray(0,33),...parts,CHECKER_PNG.subarray(33)];
+    const bytes=new Uint8Array(chunks.reduce((n,p)=>n+p.length,0));let at=0;for(const p of chunks){bytes.set(p,at);at+=p.length;}return bytes;
+  };
+  await assert.rejects(decodePng(extra([pngChunk('iCCP',new Uint8Array(1000))])),'compressed auxiliary payload refuses');
+  await assert.rejects(decodePng(extra(Array.from({length:257},()=>pngChunk('gAMA',new Uint8Array([0,0,177,143]))))),'chunk count refuses');
+  const crc = CHECKER_PNG.slice(); crc[40] = (crc[40] ?? 0) ^ 1;
+  const header = new Uint8Array(13); const view = new DataView(header.buffer);
+  view.setUint32(0,4097); view.setUint32(4,1); header[8]=8;header[9]=6;
+  const bombHeader = CHECKER_PNG.slice(); bombHeader.set(pngChunk('IHDR',header),8);
+  const unsupported = CHECKER_PNG.slice(); header[8]=16;view.setUint32(0,2);view.setUint32(4,2);unsupported.set(pngChunk('IHDR',header),8);
+  for (const bad of [new Uint8Array(50),CHECKER_PNG.slice(0,-1),crc,bombHeader,unsupported,new Uint8Array(PNG_LIMITS.encoded+1)]) {
+    await assert.rejects(decodePng(bad,nodePngInflate));
+  }
+  await assert.rejects(decodePng(fixturePng(6,1,1,new Array(100000).fill(0)),nodePngInflate), 'inflation bomb');
+  await assert.rejects(decodePng(fixturePng(3,1,1,[0,2],[1,2,3]),nodePngInflate), 'bad palette index');
+  await assert.rejects(decodePng(fixturePng(6,1,1,[5,1,2,3,4]),nodePngInflate), 'bad filter');
+});
+await check('F4 PNG raw Host: refused private close quarantines one FD and recovery retries without publishing images',async()=>{
+  const vfs=createRoot(),provider=new MemoryProvider();vfs.remount('/home',provider);
+  await putPng(vfs,'/home/Ship.png',CHECKER_PNG);
+  const close=provider.close.bind(provider);let fail=true,attempts=0;
+  provider.close=fd=>{attempts++;return fail?STATUS.invalid:close(fd);};
+  const host=new Host({memory:new Memory(),terminal:{print(){},clear(){}},vfs});
+  const path=new TextEncoder().encode('/home/Ship.png'),packet=new Uint8Array(path.length+12),view=new DataView(packet.buffer);
+  view.setUint32(0,1,true);view.setUint32(4,207,true);packet.set(path,12);
+  const call=()=>{host.memory.writeBytes(256,packet);return host.syscall(31,12,256,packet.length);};
+  /** @type {number} */let status=call();
+  for(let i=0;i<1000&&status===STATUS.pending;i++){await new Promise(resolve=>setTimeout(resolve,1));status=call();}
+  assert.equal(status,STATUS.invalid);assert.equal(attempts,1);
+  assert.equal(vfs.openHandles,1);assert.ok(host.bitmapFiles.blockedClose);
+  assert.equal(call(),STATUS.invalid,'no additional FD opens while one refused close is quarantined');
+  assert.equal(vfs.openHandles,1);assert.equal(host._graphics.bitmaps.entries.size,0);
+  assert.equal(host._graphics.bitmaps.reservedEntries,0);
+  fail=false;host.closeFiles();
+  for(let i=0;i<1000&&host.bitmapFiles.blockedClose;i++)await new Promise(resolve=>setTimeout(resolve,1));
+  assert.equal(vfs.openHandles,0);assert.equal(attempts,2,'one explicit recovery retry');
+});
+await check('F4 PNG native cancellation: replacement Hosts cannot accumulate abandoned decode jobs',async()=>{
+  const vfs=createRoot();await putPng(vfs,'/home/Ship.png',CHECKER_PNG);
+  /** @type {()=>void} */let release=()=>{};const gate=new Promise(resolve=>{release=()=>resolve(undefined);});
+  let decodes=0,closes=0,canvases=0;
+  const codec=createPngCodec({bitmap:/** @type {any} */(async()=>{decodes++;await gate;return {width:2,height:2,close(){closes++;}};}),
+    canvas:/** @type {any} */(()=>{canvases++;return {width:2,height:2,getContext(){return {drawImage(){},getImageData(){return {data:CHECKER.data.slice()};}};}};} )});
+  const hosts=Array.from({length:5},()=>new Host({memory:new Memory(),terminal:{print(){},clear(){}},vfs}));
+  const path=new TextEncoder().encode('/home/Ship.png'),packet=new Uint8Array(path.length+12),view=new DataView(packet.buffer);
+  view.setUint32(0,1,true);view.setUint32(4,207,true);packet.set(path,12);
+  /** @param {Host} host owner */const call=host=>{host.memory.writeBytes(256,packet);return host.syscall(31,12,256,packet.length);};
+  try {
+    for(const host of hosts.slice(0,4)){host.bitmapFiles.codec=codec;assert.equal(call(host),STATUS.pending);}
+    for(let i=0;i<1000&&decodes<4;i++)await new Promise(resolve=>setTimeout(resolve,1));
+    assert.equal(decodes,4);
+    for(const host of hosts.slice(0,4))host.closeFiles();
+    const replacement=/** @type {Host} */(hosts[4]);
+    assert.equal(call(replacement),STATUS.invalid,'cancelled native promises still occupy their bounded slots');
+    assert.equal(replacement.bitmapFiles.opens,0);
+    release();
+    for(let i=0;i<1000&&hosts.some(h=>h.bitmapFiles.active);i++)await new Promise(resolve=>setTimeout(resolve,1));
+    assert.equal(closes,4);
+    assert.equal(canvases,0,'late cancelled bitmaps close without allocating a readback surface');
+    for(const host of hosts.slice(0,4))assert.equal(host._graphics.bitmaps.entries.size,0,'late native planes cannot resurrect old owners');
+    /** @type {number} */let status=call(replacement);
+    for(let i=0;i<1000&&status===STATUS.pending;i++){await new Promise(resolve=>setTimeout(resolve,1));status=call(replacement);}
+    assert.equal(status,packet.length,'completed cancellation releases capacity for a new owner');
+    assert.equal(vfs.openHandles,0);
+  } finally {release();for(const host of hosts)host.closeFiles();}
+});
+await check('F4 PNG raw Host: owned async requests, retry delivery, encoding preflight, quotas and late cancellation', async () => {
+  const vfs=createRoot(),terminal={print(){},clear(){}};
+  await putPng(vfs,'/home/Ship.png',CHECKER_PNG);
+  await putPng(vfs,'/home/keep.png',new Uint8Array([1,2,3]));
+  const host=new Host({memory:new Memory(),terminal,vfs});
+  const codec=createPngCodec({bitmap:null,inflate:nodePngInflate});
+  /** @param {number} op operation @param {number} target ID @param {string} path path */
+  const packet=(op,target,path)=>{
+    const encoded=new TextEncoder().encode(path),bytes=new Uint8Array(12+encoded.length),view=new DataView(bytes.buffer);
+    view.setUint32(0,target,true);view.setUint32(4,op,true);bytes.set(encoded,12);return bytes;
+  };
+  /** @param {Uint8Array} bytes request @param {number} [address] reply address */
+  const call=(bytes,address=256)=>{
+    host.memory.writeBytes(address,bytes);return host.syscall(31,12,address,bytes.length);
+  };
+  /** @param {Uint8Array} bytes request */
+  const finish=async(bytes)=>{
+    for(let i=0;i<1000;i++){
+      const status=call(bytes);
+      if(status!==STATUS.pending)return status;
+      await new Promise(resolve=>setTimeout(resolve,1));
+    }
+    throw new Error('PNG join did not finish');
+  };
+  /** @type {()=>void} */ let resume=()=>{};
+  const gate=new Promise(resolve=>{resume=()=>resolve(undefined);});
+  host.bitmapFiles.codec={...codec,async decode(bytes){const image=await codec.decode(bytes);await gate;return image;}};
+  const request=packet(207,1,'~/Ship.png');
+  assert.equal(call(request),STATUS.pending);
+  for(let i=0;i<1000&&host.bitmapFiles.decodes===0;i++)await new Promise(resolve=>setTimeout(resolve,1));
+  assert.equal(host.bitmapFiles.decodes,1);
+  assert.equal(host._graphics.bitmaps.reservedEntries,1);
+  const reservedIds=[];
+  for(let i=0;i<63;i++)reservedIds.push(host._graphics.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)}));
+  assert.throws(()=>host._graphics.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)}));
+  for(const reserved of reservedIds)host._graphics.bitmaps.release(reserved);
+  assert.equal(vfs.openHandles,0,'input closes before decoder wait');
+  assert.equal(await host.imageApply(encodeFiles([{path:'/etc/refused-png',kind:FILE_KIND.file,data:new Uint8Array([1])}])),STATUS.readOnly);
+  assert.ok(host.bitmapFiles.active,'refused restore preserves provisional decoding');
+  await putPng(vfs,'/home/Ship.png',encodePng({width:1,height:1,data:new Uint8ClampedArray([9,8,7,255])}));
+  host.memory.writeBytes(256,new Uint8Array(2000).fill(99));
+  assert.equal(call(request),STATUS.pending,'retry joins owned original bytes');
+  resume();
+  assert.equal(await finish(request),request.length);
+  const reply=host.memory.readBytes(256,request.length).slice(),id=new DataView(reply.buffer).getUint32(8,true);
+  assert.deepEqual(host._graphics.bitmaps.get(id).data,CHECKER.data,'file changes cannot change the accepted snapshot');
+  assert.equal(host.bitmapFiles.opens,1);assert.equal(host.bitmapFiles.decodes,1);
+  assert.equal(host.bitmapFiles.active,null);
+  host.bitmapFiles.codec={...codec,encode(){throw new Error('injected encoder error');}};
+  const opens=host.bitmapFiles.opens;
+  assert.equal(await finish(packet(208,id,'/home/keep.png')),STATUS.invalid);
+  assert.deepEqual(await pngBytes(vfs,'/home/keep.png'),new Uint8Array([1,2,3]));
+  assert.equal(host.bitmapFiles.opens,opens,'encoder failure never opens/truncates output');
+  host.bitmapFiles.codec={...codec,encode(){return CHECKER_PNG.slice(0,-1);}};
+  assert.equal(await finish(packet(208,id,'/home/keep.png')),STATUS.invalid);
+  assert.deepEqual(await pngBytes(vfs,'/home/keep.png'),new Uint8Array([1,2,3]));
+  host.bitmapFiles.codec=codec;
+  vfs.mount('/home/stdio-alias',new ConsoleAliasProvider(OPEN.read,{read:()=>0}));
+  const beforeAlias=host.bitmapFiles.opens;
+  assert.equal(call(packet(207,1,'/home/stdio-alias')),STATUS.invalid);
+  assert.equal(host.bitmapFiles.opens,beforeAlias,'trusted provider identity refuses aliases before an input owner/FD is acquired');
+  await putPng(vfs,'/home/TooBig.png',new Uint8Array(PNG_LIMITS.encoded+1));
+  const decodedBefore=host.bitmapFiles.decodes;
+  assert.equal(await finish(packet(207,1,'/home/TooBig.png')),STATUS.invalid);
+  assert.equal(host.bitmapFiles.decodes,decodedBefore,'encoded limit refuses before decode');
+  assert.equal(host._graphics.bitmaps.reservedBytes,0);
+  assert.equal(await finish(packet(208,id,'/tmp/saved.png')),packet(208,id,'/tmp/saved.png').length);
+  assert.deepEqual(await pngBytes(vfs,'/tmp/saved.png'),CHECKER_PNG);
+  const large=host._graphics.bitmaps.add({width:4096,height:1024,data:new Uint8ClampedArray(16777216)});
+  assert.equal(call(packet(208,large,'/home/keep.png')),STATUS.invalid,'PNG export size refuses before any encoder allocation');
+  assert.deepEqual(await pngBytes(vfs,'/home/keep.png'),new Uint8Array([1,2,3]));
+  host._graphics.bitmaps.release(large);
+  /** @type {()=>void} */ let cancelResume=()=>{};
+  const cancelGate=new Promise(resolve=>{cancelResume=()=>resolve(undefined);});
+  host.bitmapFiles.codec={...codec,async decode(bytes){await cancelGate;return codec.decode(bytes);}};
+  const late=packet(207,1,'/home/Ship.png');
+  assert.equal(call(late),STATUS.pending);
+  const ownedCount=host._graphics.bitmaps.entries.size;
+  assert.equal(host.cancelBitmapFiles(),true);
+  cancelResume();
+  for(let i=0;i<1000&&host.bitmapFiles.active;i++)await new Promise(resolve=>setTimeout(resolve,1));
+  assert.equal(host._graphics.bitmaps.entries.size,ownedCount,'cancelled decode cannot publish an ID');
+  assert.equal(host._graphics.bitmaps.reservedEntries,0);assert.equal(host._graphics.bitmaps.reservedBytes,0);
+  host.bitmapFiles.codec=codec;
+  const quotaIds=[];
+  for(let i=host._graphics.bitmaps.entries.size;i<64;i++)quotaIds.push(host._graphics.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)}));
+  assert.equal(call(packet(207,1,'/home/Ship.png')),STATUS.invalid);
+  assert.equal(host.bitmapFiles.active,null);
+  for(const q of quotaIds)host._graphics.bitmaps.release(q);
+  host.closeFiles();assert.equal(host._graphics.bitmaps.bytes,0);assert.equal(vfs.openHandles,0);
+});
+await check('F4 PNG raw Host: late private opens/reads/writes and pending encoder snapshot have bounded exactly-once cleanup',async()=>{
+  for(const kind of ['open','read','write','encode']) {
+    const vfs=createRoot(),provider=new MemoryProvider();vfs.remount('/home',provider);
+    await putPng(vfs,'/home/Ship.png',CHECKER_PNG);await putPng(vfs,'/home/keep.png',new Uint8Array([1,2,3]));
+    const nativeOpen=provider.open.bind(provider),nativeRead=provider.read.bind(provider),nativeWrite=provider.write.bind(provider),nativeClose=provider.close.bind(provider);
+    /** @type {()=>void} */let release=()=>{};const gate=new Promise(resolve=>{release=()=>resolve(undefined);});
+    let triggered=false,closes=0,writes=0;
+    provider.close=(fd)=>{closes++;return nativeClose(fd);};
+    if(kind==='open')provider.open=/** @type {any} */(
+      /** @param {string} path @param {number} flags */async(path,flags)=>{if(!triggered){triggered=true;await gate;}return nativeOpen(path,flags);});
+    if(kind==='read')provider.read=/** @type {any} */(
+      /** @param {number} fd @param {Uint8Array} bytes */async(fd,bytes)=>{const n=nativeRead(fd,bytes);if(!triggered){triggered=true;await gate;}return n;});
+    if(kind==='write')provider.write=/** @type {any} */(
+      /** @param {number} fd @param {Uint8Array} bytes */async(fd,bytes)=>{writes++;const n=nativeWrite(fd,bytes);if(!triggered){triggered=true;await gate;}return n;});
+    const host=new Host({memory:new Memory(),terminal:{print(){},clear(){}},vfs});
+    const codec=createPngCodec({bitmap:null,inflate:nodePngInflate});host.bitmapFiles.codec=codec;
+    const source={width:kind==='write'?128:1,height:kind==='write'?128:1,data:new Uint8ClampedArray(kind==='write'?65536:4)};
+    source.data.set([11,22,33,255]);const id=host._graphics.bitmaps.add(source);
+    if(kind==='encode')host.bitmapFiles.codec={...codec,async encode(image){triggered=true;await gate;return encodePng(image);}};
+    const op=kind==='open'||kind==='read'?207:208,path=op===207?'/home/Ship.png':'/home/keep.png';
+    const text=new TextEncoder().encode(path),packet=new Uint8Array(text.length+12),view=new DataView(packet.buffer);
+    view.setUint32(0,op===207?1:id,true);view.setUint32(4,op,true);packet.set(text,12);
+    const call=()=>{host.memory.writeBytes(256,packet);return host.syscall(31,12,256,packet.length);};
+    assert.equal(call(),STATUS.pending);
+    for(let i=0;i<1000&&!triggered;i++)await new Promise(resolve=>setTimeout(resolve,1));
+    assert.ok(triggered,kind);
+    if(kind==='encode') {
+      source.data[0]=99;host._graphics.bitmaps.release(id);release();
+      /** @type {number} */let status=STATUS.pending;
+      for(let i=0;i<1000&&status===STATUS.pending;i++){await new Promise(resolve=>setTimeout(resolve,1));status=call();}
+      assert.equal(status,packet.length);
+      assert.deepEqual([...(await decodePng(await pngBytes(vfs,path))).data],[11,22,33,255],'encoder keeps an owned source snapshot');
+    } else {
+      if(kind==='read')assert.equal(await host.imageApply(encodeFiles([])),0);
+      else host.closeFiles();
+      release();
+      for(let i=0;i<1000&&host.bitmapFiles.active;i++)await new Promise(resolve=>setTimeout(resolve,1));
+      assert.equal(host._graphics.bitmaps.entries.size,0,kind);
+      assert.equal(host._graphics.bitmaps.reservedEntries,0);
+      assert.equal(vfs.openHandles,0,kind);
+      assert.equal(closes,1,'private fd closes once, including an open arriving after halt');
+      if(kind==='write') {
+        assert.equal(writes,1,'no late suffix writes after cancellation');
+        assert.equal((await pngBytes(vfs,path)).length,65536,'ordinary provider may retain its accepted prefix');
+      }
+    }
+    host.closeFiles();
+  }
+});
+await check('F4 PNG codec: native injection is preflighted, owns readback and closes bitmap/canvas on success or failure',async()=>{
+  let creates=0,closes=0;/** @type {ImageBitmapOptions|undefined} */ let options;
+  const surface={width:2,height:2,getContext(){return {drawImage(){},getImageData(){return {data:CHECKER.data.slice()};}};}};
+  const codec=createPngCodec({inflate:nodePngInflate,
+    bitmap:/** @type {typeof createImageBitmap} */(/** @type {unknown} */(
+      /** @param {Blob} _blob @param {ImageBitmapOptions} opt */ async(_blob,opt)=>{creates++;options=opt;return {width:2,height:2,close(){closes++;}};})),
+    canvas:/** @type {any} */(()=>surface)});
+  assert.deepEqual((await codec.decode(CHECKER_PNG)).data,CHECKER.data);
+  assert.deepEqual(options,{premultiplyAlpha:'none',colorSpaceConversion:'none'});
+  assert.equal(closes,1);assert.equal(surface.width,0);assert.equal(surface.height,0);
+  await assert.rejects(codec.decode(fixturePng(6,1,1,new Array(100000).fill(0))));
+  assert.equal(creates,1,'inflation bomb refuses BEFORE native decoder');
+  const failed=createPngCodec({inflate:nodePngInflate,
+    bitmap:/** @type {any} */(async()=>({width:2,height:2,close(){closes++;}})),
+    canvas:()=>{throw new Error('readback failure');}});
+  await assert.rejects(failed.decode(CHECKER_PNG));assert.equal(closes,2,'native resource closes on failed readback');
+  const readback=CHECKER.data.slice();readback.set([0,0,0,0],8);readback[5]=254;
+  const rounded=createPngCodec({inflate:nodePngInflate,
+    bitmap:/** @type {any} */(async()=>({width:2,height:2,close(){closes++;}})),
+    canvas:/** @type {any} */(()=>({width:2,height:2,getContext(){return {drawImage(){},getImageData(){return {data:readback.slice()};}};}}))});
+  const actual=await rounded.decode(CHECKER_PNG);
+  assert.deepEqual([...actual.data.subarray(8,12)],[0,0,0,0],'native alpha0 hidden RGB loss is an accepted readback policy');
+  assert.ok(Math.abs((actual.data[5]??0)-(CHECKER.data[5]??0))<=2,'modeled alpha128 premultiply/unpremultiply quantization tolerance');
+  assert.equal(actual.data[7],128);assert.equal(CHECKER.data[10],9,'native policy does not normalize pure source data');
+});
+await check('F4 PNG actual headless CLI runs the finite load/crop/save example without graphics or REPL',()=>{
+  const result=spawnSync(process.execPath,['bin/wdos.mjs','docs/examples/bitmap-png.lisp'],{cwd:ROOT,encoding:'utf8',timeout:30000});
+  assert.ifError(result.error);assert.equal(result.status,0,result.stdout+result.stderr);
+  assert.equal(result.stdout,'(2 2 #t)\n');assert.equal(result.stderr,'');
+});
+await check('F4 raw Host: headless bitmap quotas, owned snapshots, foreign IDs and teardown', async () => {
+  const terminal = { print() {}, clear() {} };
+  const host = new Host({ memory: new Memory(), terminal, vfs: createRoot() });
+  /** @param {number} target ID @param {number} op operation @param {number[]} words words @param {number} [request] request */
+  const call = (target, op, words, request = 12) => {
+    const packet = new Uint8Array(8 + words.length * 4);
+    const view = new DataView(packet.buffer);
+    view.setUint32(0, target, true); view.setUint32(4, op, true);
+    words.forEach((word, i) => view.setUint32(8 + i * 4, word, true));
+    host.memory.writeBytes(256, packet);
+    const status = host.syscall(31, request, 256, packet.length);
+    packet.set(host.memory.readBytes(256, packet.length));
+    return { status, packet, view };
+  };
+  const made = call(1, 200, [2, 2, 0x00895631, 0]);
+  assert.equal(made.status, 24);
+  const id = made.view.getUint32(20, true);
+  assert.deepEqual([...call(id, 202, [0, 0, 0, 0]).packet.subarray(20)], [49, 86, 137, 0]);
+  assert.equal(call(id, 200, [1, 1, 0, 0]).status, STATUS.invalid, 'creation sentinel is exact');
+  const before = host._graphics.bitmaps.bytes;
+  for (const words of [[0, 1, 0, 0], [4097, 1, 0, 0], [4096, 4096, 0, 0], [1, 1, 0, 1]]) {
+    assert.equal(call(1, 200, words).status, STATUS.invalid);
+    assert.equal(host._graphics.bitmaps.bytes, before);
+  }
+  const region = call(id, 203, [-1, -1, 3, 3, 0]);
+  assert.equal(region.status, 28);
+  const crop = region.view.getUint32(24, true);
+  assert.deepEqual([...call(crop, 202, [0, 0, 0, 0]).packet.subarray(20)], [0, 0, 0, 0]);
+  assert.deepEqual([...call(crop, 202, [1, 1, 0, 0]).packet.subarray(20)], [49, 86, 137, 0]);
+  assert.equal(call(id, 205, [0]).status, 12);
+  assert.equal(call(id, 205, [0]).status, STATUS.invalid);
+  assert.equal(call(id, 201, [0, 0]).status, STATUS.invalid);
+  assert.equal(call(crop, 201, [0, 0]).status, 16, 'region has independent ownership');
+  const other = new Host({ memory: new Memory(), terminal, vfs: createRoot() });
+  other.memory.writeBytes(256, made.packet.slice().fill(0, 20));
+  // New Host acquisitions cannot reuse the original Host's numerical authority.
+  assert.equal(other.syscall(31, 12, 256, 24), 24);
+  const otherId = new DataView(other.memory.readBytes(256, 24).slice().buffer).getUint32(20, true);
+  assert.notEqual(otherId, id);
+  assert.notEqual(otherId, crop);
+  other.memory.writeBytes(256, call(crop, 201, [0, 0]).packet);
+  assert.equal(other.syscall(31, 12, 256, 16), STATUS.invalid);
+  const denied = encodeFiles([{ path: '/etc/no-f4', kind: FILE_KIND.file, data: new Uint8Array([1]) }]);
+  assert.equal(await host.imageApply(denied), STATUS.readOnly);
+  assert.equal(call(crop, 201, [0, 0]).status, 16);
+  assert.equal(await host.imageApply(encodeFiles([])), 0);
+  assert.equal(call(crop, 201, [0, 0]).status, STATUS.invalid);
+  assert.equal(host._graphics.bitmaps.bytes, 0);
+  const ids = [];
+  for (let i = 0; i < 64; i++) ids.push(call(1, 200, [1, 1, 0, 0]).view.getUint32(20, true));
+  assert.equal(call(1, 200, [1, 1, 0, 0]).status, STATUS.invalid);
+  assert.equal(host._graphics.bitmaps.entries.size, 64);
+  assert.equal(host._fds.size, 0);
+  for (const owned of ids) assert.equal(call(owned, 205, [0]).status, 12);
+  for (let i = 0; i < 2; i++) assert.equal(call(1, 200, [4096, 1024, 0, 0]).status, 24);
+  assert.equal(call(1, 200, [1, 1, 0, 0]).status, STATUS.invalid, '32 MiB backing quota');
+  host.closeFiles(); other.closeFiles();
+  assert.equal(host._graphics.bitmaps.bytes, 0);
+});
+await check('F3 raw host: owned bytes, whole-envelope preflight, pen sequencing, queries and lifecycle', async () => {
+  const { manager, text } = stack();
+  const host = new Host({ memory: new Memory(), terminal: text, vfs: createRoot() });
+  request(host, 2, 0, 3);
+  const layer = /** @type {PixelDisplay} */ (manager.display(0));
+  const id = request(host, 0, 0).view.getUint32(4, true);
+  const descriptors = host._fds.size;
+  /** @param {number} op operation @param {Uint8Array} bytes payload @param {number} [target] ID */
+  const packet = (op, bytes, target = id) => {
+    const out = new Uint8Array(8 + bytes.length);
+    const view = new DataView(out.buffer);
+    view.setUint32(0, target, true); view.setUint32(4, op, true); out.set(bytes, 8);
+    return out;
+  };
+  /** @param {Uint8Array} bytes packet @param {number} [op] request */
+  const call = (bytes, op = 12) => {
+    host.memory.writeBytes(256, bytes);
+    const status = host.syscall(31, op, 256, bytes.length);
+    bytes.set(host.memory.readBytes(256, bytes.length));
+    return status;
+  };
+  const pen = packet(103, new Uint8Array([10, 20, 30, 128]));
+  const point = packet(105, new Uint8Array(16));
+  assert.equal(call(pen, 13), 0);
+  assert.equal(call(point, 13), 0);
+  host.memory.writeBytes(256, new Uint8Array(100));
+  const query = packet(104, new Uint8Array(16));
+  assert.equal(call(query), 24);
+  assert.deepEqual(layer.pixel(0, 0), rgba(10, 20, 30, 128), 'pen and point preserve execution order in one batch');
+  assert.equal(query[16], 1);
+  assert.deepEqual([...query.subarray(20)], [10, 20, 30, 128]);
+  layer.setPixel(0, 0, palette.white);
+  assert.deepEqual([...query.subarray(20)], [10, 20, 30, 128], 'query bytes are an owned snapshot');
+  /** @param {Uint8Array[]} commands commands @returns {Uint8Array} envelope */
+  const envelope = (commands) => {
+    const out = new Uint8Array(commands.reduce((n, c) => n + c.length + 4, 0));
+    const view = new DataView(out.buffer);
+    let at = 0;
+    for (const command of commands) { view.setUint32(at, command.length, true); out.set(command, at + 4); at += command.length + 4; }
+    return out;
+  };
+  const badColor = packet(105, new Uint8Array(16));
+  badColor[16] = 2;
+  const badLine = packet(106, new Uint8Array(24));
+  new DataView(badLine.buffer).setInt32(16, 65537, true);
+  const badPoly = packet(109, new Uint8Array(12));
+  new DataView(badPoly.buffer).setUint32(8, 128, true);
+  for (const bad of [badColor, badLine, badPoly, point.slice(0, -1), packet(105, new Uint8Array(16), 0xffffffff),
+    packet(105, new Uint8Array(16), request(host, 0, 7).view.getUint32(4, true)), packet(1, new Uint8Array(8))]) {
+    const batch = envelope([pen, point, bad]);
+    layer.penColor = palette.green;
+    assert.equal(call(batch, 14), STATUS.invalid);
+    assert.deepEqual(layer.penColor, palette.green);
+    assert.deepEqual(layer.pixel(0, 0), palette.white, 'invalid suffix cannot blend valid prefix');
+    assert.equal(call(batch.slice(0, -1), 14), STATUS.invalid);
+  }
+  const absent = new Graphics(null);
+  assert.equal(absent.call(12, point), STATUS.invalid);
+  const unavailable = stack();
+  unavailable.manager.layout(pageOf(4097, 10));
+  const unavailableHost = new Host({ memory: new Memory(), terminal: unavailable.text });
+  const old = unavailable.manager.display(0);
+  assert.equal(request(unavailableHost, 2, 0, 3).status, STATUS.invalid);
+  assert.equal(unavailable.manager.display(0), old, 'over-limit mode selection does not detach existing layer');
+  unavailableHost.closeFiles();
+  const original = layer._data.slice();
+  layer.setPixel(10, 10, palette.blue);
+  for (const [w, h] of /** @type {Array<[number, number]>} */ ([[0, 0], [17, 13], [640, 480]])) {
+    manager.layout(pageOf(w, h, 3));
+    const size = packet(101, new Uint8Array(8));
+    assert.equal(call(size), 16);
+    assert.deepEqual([new DataView(size.buffer).getUint32(8, true), new DataView(size.buffer).getUint32(12, true)], [Math.max(1, w), Math.max(1, h)]);
+    assert.deepEqual(layer.pixel(0, 0), palette.white);
+  }
+  assert.deepEqual(layer._data.subarray(0, 4), original.subarray(0, 4));
+  assert.deepEqual(layer.pixel(10, 10), palette.clear, 'cropped pixels are lost, unlike F2 clipped text backing');
+  manager.layout(pageOf(17.6, 13.4, 4));
+  const fractional = packet(101, new Uint8Array(8));
+  assert.equal(call(fractional), 16);
+  assert.deepEqual([new DataView(fractional.buffer).getUint32(8, true), new DataView(fractional.buffer).getUint32(12, true)], [18, 13], 'logical pixels round actual CSS geometry, never DPR or text cells');
+  manager.layout(pageOf(640, 480));
+  const dimensions = [layer.width, layer.height, layer._data];
+  assert.throws(() => layer.layout(pageOf(4097, 10)), RangeError);
+  assert.throws(() => layer.layout(pageOf(4096, 4096)), RangeError);
+  assert.deepEqual([layer.width, layer.height, layer._data], dimensions);
+  assert.equal(host._fds.size, descriptors, 'no incidental console descriptor');
+  assert.equal(request(host, 2, 7, 3).status, 0);
+  const backdropId = request(host, 0, 7).view.getUint32(4, true);
+  assert.equal(request(host, 4, backdropId, 0.25).status, 0);
+  const pixelBackdrop = packet(101, new Uint8Array(8), backdropId);
+  const denied = encodeFiles([{ path: '/etc/pixel-no', kind: FILE_KIND.file, data: new Uint8Array([1]) }]);
+  assert.equal(await host.imageApply(denied), STATUS.readOnly);
+  assert.equal(call(query), 24, 'refused restore keeps handle valid');
+  assert.equal(call(pixelBackdrop), 16, 'refused restore retains pixel backdrop');
+  assert.equal(manager.display(7).alpha, 0.25);
+  assert.equal(await host.imageApply(encodeFiles([])), 0);
+  assert.equal(call(query), STATUS.invalid);
+  assert.equal(call(pixelBackdrop), STATUS.invalid);
+  assert.equal(manager.display(7).mode, 1);
+  assert.deepEqual(/** @type {SolidColorDisplay} */ (manager.display(7)).color, palette.black);
+  assert.equal(manager.display(7).alpha, 1, 'pixel backdrop resets, unlike current-solid restore preservation');
+  assert.equal(manager.display(0).mode, 0);
+  assert.equal(manager.display(3), text);
+  host.closeFiles();
+});
 await check('text transport: literal cells, style, tabs, clipping, scrolling, resize and atomic batches', () => {
   const { manager, text } = stack();
   const host = new Host({ memory: new Memory(), terminal: text });
@@ -407,7 +868,7 @@ await check('backdrop setters affect transparent cells, not opaque cells or sele
 
 /** @param {boolean} compiled evaluator
  * @param {{ homeSource?: string, homeInit?: string }} [options] actual boot integration
- * @returns {Promise<{ vfs: import('../src/fs/vfs.js').Vfs, manager: DisplayManager, text: TextDisplay, machine: Machine, posts: any[], type: (line: string) => Promise<void>, wait: () => Promise<void>, key: (key: string) => void, stop: () => void }>} prompt */
+  * @returns {Promise<{ vfs: import('../src/fs/vfs.js').Vfs, manager: DisplayManager, text: TextDisplay, machine: Machine, posts: any[], type: (line: string, settle?: boolean) => Promise<void>, wait: () => Promise<void>, key: (key: string) => void, stop: () => void }>} prompt */
 async function prompt(compiled, options = {}) {
   const { manager, text, keyboard } = stack();
   /** @type {any[]} */ const posts = [];
@@ -445,18 +906,587 @@ async function prompt(compiled, options = {}) {
   };
   await wait();
   return { vfs, manager, text, machine, posts, wait, key(key) { keyboard.key(key); keyboard.release(key); },
-    stop() { for (const port of ports) port.terminate(); if (!machine.host.halted) machine.host.syscall(SYSCALL.exit, 0); }, async type(line) {
+    stop() { for (const port of ports) port.terminate(); if (!machine.host.halted) machine.host.syscall(SYSCALL.exit, 0); }, async type(line, settle = true) {
     for (const key of line) { keyboard.key(key); keyboard.release(key); }
     keyboard.key('Enter'); keyboard.release('Enter');
     await Promise.resolve();
-    await wait();
+    if (settle) await wait();
   } };
+}
+/** @param {Machine} machine machine @param {() => boolean} predicate state @returns {Promise<void>} */
+async function until(machine, predicate) {
+  for (const start = Date.now(); Date.now() - start < 15000;) {
+    if (predicate()) return;
+    machine.tick();
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  throw new Error('graphics lifecycle state did not arrive');
 }
 /** @param {TextDisplay} text console @returns {string} printed text */
 function output(text) {
   return Array.from({ length: text.rows }, (_, row) => Array.from({ length: text.cols }, (_, col) => text.cell(col, row)).join('').trimEnd()).join('\n');
 }
 for (const compiled of [false, true]) {
+  await check(`F4 PNG ${compiled ? 'compiled' : 'reference'}: restricted paths, relative load, save roundtrip and pending replay`, async () => {
+    const p = await prompt(compiled);
+    try {
+      p.machine.host.bitmapFiles.codec = createPngCodec({bitmap:null,inflate:nodePngInflate});
+      p.vfs.mount('/mnt/data',new MemoryProvider());p.vfs.mount('/mnt/host',new MemoryProvider());p.vfs.mount('/app',new MemoryProvider());
+      for(const path of ['/home/Ship.png','/tmp/Ship.png','/mnt/data/Ship.png','/mnt/host/Ship.png','/app/Ship.png','/usr/Ship.png','/home/nested/Ship.png'])
+        await putPng(p.vfs,path,CHECKER_PNG);
+      for(const path of ['~/Ship.png','/tmp/Ship.png','/mnt/data/Ship.png','/mnt/host/Ship.png','/app/Ship.png','/usr/Ship.png']) {
+        await p.type(`(let ((i (load-image "${path}"))) (let ((good (and (= (image-width i) 2) (color=? (image-pixel i 0 1) (color 7 8 9 0))))) (release-image! i) good))`);
+        assert.match(output(p.text),/(?:^|\n)#t\n/u,path+': '+output(p.text));
+      }
+      for(const bytes of [fixturePng(2,1,1,[0,7,8,9]),fixturePng(3,1,1,[0,0],[7,8,9],[255]),fixturePng(4,1,1,[0,7,255])]) {
+        await putPng(p.vfs,'/home/type.png',bytes);
+        await p.type('(let ((i (load-image "/home/type.png"))) (let ((good (and (= (image-width i) 1) (= (color-red (image-pixel i 0 0)) 7)))) (release-image! i) good))');
+        assert.match(output(p.text),/(?:^|\n)#t\n/u);
+      }
+      seedRoot(p.vfs,[['/home/nested/init.lisp','(define file-image (load-image "Ship.png")) (save-image file-image "Saved.png") (release-image! file-image)']]);
+      await p.type('(load "/home/nested/init.lisp")');
+      assert.deepEqual((await decodePng(await pngBytes(p.vfs,'/home/nested/Saved.png'),nodePngInflate)).data,CHECKER.data);
+      await p.type('(define i (load-image "~/Ship.png"))');
+      const loadCount=p.machine.host.bitmapFiles.decodes;
+      await p.type('(let ((local (load-image "~/Ship.png"))) (wait-frame) (release-image! local))');
+      assert.equal(p.machine.host.bitmapFiles.decodes,loadCount+1,'pending-frame replay loads exactly once');
+      const encodeCount=p.machine.host.bitmapFiles.encodes;
+      await p.type('(let ((n (save-image i "/tmp/roundtrip.png"))) (wait-frame) (= n 86))');
+      assert.match(output(p.text),/(?:^|\n)#t\n/u);
+      assert.equal(p.machine.host.bitmapFiles.encodes,encodeCount+1,'pending-frame replay encodes/writes exactly once');
+      assert.deepEqual(await pngBytes(p.vfs,'/tmp/roundtrip.png'),CHECKER_PNG);
+      await p.type('(save-image i "/mnt/host/roundtrip.png")');
+      for(const path of ['/app/no.png','/usr/no.png','/mnt/data/no.png','/etc/no.png','/dev/console']) {
+        await p.type(`(guard (e (else 'png-refused)) (save-image i "${path}") 'png-failed)`);
+        assert.match(output(p.text),/(?:^|\n)png-refused\n/u,path);
+      }
+      for(const path of ['~/ship.png','/home/missing.png']) {
+        await p.type(`(guard (e (else (error-object-message e))) (load-image "${path}"))`);
+        assert.ok(output(p.text).includes(path),'refusal names path');
+      }
+      await p.type('(release-image! i)');
+      assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
+      assert.equal(p.machine.host.bitmapFiles.active,null);
+      assert.equal(p.machine.host._graphics.bitmaps.reservedBytes,0);
+    } finally {p.stop();}
+  });
+  await check(`F4 PNG ${compiled ? 'compiled' : 'reference'}: malformed files and encoder failures preserve files and resources`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      const codec=createPngCodec({bitmap:null,inflate:nodePngInflate});
+      p.machine.host.bitmapFiles.codec=codec;
+      const bad=CHECKER_PNG.slice();bad[40]=(bad[40]??0)^1;
+      for(const bytes of [new Uint8Array([1,2,3]),bad,CHECKER_PNG.slice(0,-1),fixturePng(6,1,1,new Array(100000).fill(0))]) {
+        await putPng(p.vfs,'/home/Bad.png',bytes);
+        await p.type('(guard (e (else (error-object-message e))) (load-image "/home/Bad.png"))');
+        assert.match(output(p.text),/load-image:.*Bad.png/u);
+        assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
+        assert.equal(p.machine.host._graphics.bitmaps.reservedBytes,0);
+        assert.equal(p.machine.host.bitmapFiles.active,null);
+      }
+      await putPng(p.vfs,'/home/keep.png',new Uint8Array([1,2,3]));
+      await p.type('(define i (make-image 1 1 color:red))');
+      const opens=p.machine.host.bitmapFiles.opens;
+      p.machine.host.bitmapFiles.codec={...codec,encode(){throw new Error('encoder failure');}};
+      await p.type('(guard (e (else \'png-encoder-refused)) (save-image i "/home/keep.png"))');
+      assert.match(output(p.text),/(?:^|\n)png-encoder-refused\n/u);
+      assert.deepEqual(await pngBytes(p.vfs,'/home/keep.png'),new Uint8Array([1,2,3]));
+      assert.equal(p.machine.host.bitmapFiles.opens,opens);
+      p.machine.host.bitmapFiles.codec=codec;
+      await p.type('(release-image! i)');
+      await p.type('(guard (e (else \'png-stale-refused)) (save-image i "/home/keep.png"))');
+      assert.match(output(p.text),/(?:^|\n)png-stale-refused\n/u);
+      assert.deepEqual(await pngBytes(p.vfs,'/home/keep.png'),new Uint8Array([1,2,3]));
+      for(const form of ['(load-image #f)','(load-image "/home/Bad.png" 1)','(save-image #f "/home/keep.png")',
+        '(save-image (make-image 1 1) #f)','(%bitmap-file-call 4294967503 1 "/home/Bad.png")',
+        '(%bitmap-file-call 207 4294967297 "/home/Bad.png")']) {
+        await p.type(`(guard (e (else 'png-type-refused)) ${form})`);assert.match(output(p.text),/(?:^|\n)png-type-refused\n/u);
+      }
+      const count=p.machine.host.bitmapFiles.opens;
+      await p.type('(guard (e (else \'png-private-refused)) (%graphics-text-call 1 207 #()))');
+      assert.match(output(p.text),/(?:^|\n)png-private-refused\n/u);
+      assert.equal(p.machine.host.bitmapFiles.opens,count,'private text bridge cannot bypass file replay reservations');
+    } finally {p.stop();}
+  });
+  if(!compiled)await check('F4 PNG reference: replay capacity refuses high-level file effects before opening',async()=>{
+    const p=await prompt(false);
+    try {
+      await putPng(p.vfs,'/home/Ship.png',CHECKER_PNG);
+      await p.type('(guard (e (else \'png-budget-refused)) (do ((n 0 (+ n 1))) ((= n 300)) (display-color (display-layer 7))) (load-image "/home/Ship.png"))');
+      assert.match(output(p.text),/(?:^|\n)png-budget-refused\n/u);
+      assert.equal(p.machine.host.bitmapFiles.opens,0);
+      assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
+    } finally {p.stop();}
+  });
+  await check(`F4 PNG ${compiled ? 'compiled' : 'reference'}: large PNG stays out of the unchanged VM replay journal`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      const image={width:1024,height:512,data:new Uint8ClampedArray(1024*512*4)};
+      image.data.set([17,18,19,255]);
+      const bytes=encodePng(image);assert.ok(bytes.length>1048576);
+      await putPng(p.vfs,'/home/large.png',bytes);
+      const before=p.posts.length;
+      await p.type('(let ((i (load-image "/home/large.png"))) (let ((n (save-image i "/tmp/large.png"))) (wait-frame) (release-image! i) (> n 1048576)))');
+      assert.match(output(p.text),/(?:^|\n)#t\n/u);
+      assert.equal(p.machine.host.bitmapFiles.decodes,1);assert.equal(p.machine.host.bitmapFiles.encodes,1);
+      assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
+      assert.deepEqual(await pngBytes(p.vfs,'/tmp/large.png'),bytes);
+      if(compiled) {
+        const calls=p.posts.slice(before).filter(m=>m.type==='call'&&m.number===31&&m.args[0]===12&&
+          m.payload instanceof Uint8Array&&m.payload.length>=12&&[207,208].includes(new DataView(m.payload.buffer,m.payload.byteOffset).getUint32(4,true)));
+        assert.equal(calls.length,2,'one load and one save public file call, no repeated effect');
+        assert.ok(calls.every(m=>m.payload.length<=1012),'no encoded PNG payload crosses VM boundary');
+      }
+    } finally {p.stop();}
+  });
+  await check(`F4 PNG ${compiled ? 'compiled' : 'reference'}: pending decode interruption, continue/abort and reset cleanup`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      await putPng(p.vfs,'/home/Ship.png',CHECKER_PNG);
+      const codec=createPngCodec({bitmap:null,inflate:nodePngInflate});
+      /** @type {()=>void} */ let release=()=>{};
+      let gate=new Promise(resolve=>{release=()=>resolve(undefined);});
+      p.machine.host.bitmapFiles.codec={...codec,async decode(bytes){const result=await codec.decode(bytes);await gate;return result;}};
+      await p.type('(let ((i (load-image "/home/Ship.png"))) (release-image! i) \'png-resumed)',false);
+      await until(p.machine,()=>p.machine.host.bitmapFiles.decodes===1);
+      assert.equal(p.machine.interrupt(),true);await p.wait();
+      if(compiled) {
+        assert.match(output(p.text),/1>/u);
+        assert.ok(p.machine.host.bitmapFiles.active,'debugger suspension keeps the joined decoder');
+        await p.type('continue',false);release();await p.wait();
+        assert.match(output(p.text),/(?:^|\n)png-resumed\n/u);
+      } else {release();await until(p.machine,()=>p.machine.host.bitmapFiles.active===null);}
+      assert.equal(p.machine.host.bitmapFiles.decodes,1);
+      assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
+      assert.equal(p.machine.host._graphics.bitmaps.reservedEntries,0);
+      if(compiled) {
+        gate=new Promise(resolve=>{release=()=>resolve(undefined);});
+        await p.type('(load-image "/home/Ship.png")',false);
+        await until(p.machine,()=>p.machine.host.bitmapFiles.decodes===2);
+        assert.equal(p.machine.interrupt(),true);await p.wait();
+        await p.type('abort');release();
+        await until(p.machine,()=>p.machine.host.bitmapFiles.active===null);
+        assert.equal(p.machine.host._graphics.bitmaps.entries.size,0,'abort cancels unpublished image');
+      }
+      p.machine.host.bitmapFiles.codec=codec;
+      await p.type('(define kept (load-image "/home/Ship.png"))');
+      const rejected=encodeFiles([{path:'/etc/no-png',kind:FILE_KIND.file,data:new Uint8Array([1])}]);
+      assert.equal(await p.machine.host.imageApply(rejected),STATUS.readOnly);
+      await p.type('(color=? (image-pixel kept 0 0) color:red)');
+      // Fixture red is255, not the CGA color:red170.
+      await p.type('(= (image-width kept) 2)');assert.match(output(p.text),/(?:^|\n)#t\n/u);
+      assert.equal(await p.machine.host.imageApply(encodeFiles([])),0);
+      assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
+      await p.type('(guard (e (else \'png-stale)) (image-width kept))');
+      assert.match(output(p.text),/(?:^|\n)png-stale\n/u);
+      assert.equal(p.machine.host.bitmapFiles.active,null);
+    } finally {p.stop();}
+  });
+  await check(`F4 PNG ${compiled ? 'compiled' : 'reference'}: finite guarded PNG examples load quietly, draw/save snapshots and refuse old output`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      p.machine.host.bitmapFiles.codec=createPngCodec({bitmap:null,inflate:nodePngInflate});
+      for(const name of ['bitmap-png','bitmap-png-draw'])seedRoot(p.vfs,[[`/usr/examples/${name}.lisp`,readFileSync(join(ROOT,`docs/examples/${name}.lisp`),'utf8')]]);
+      await p.type('(load "/usr/examples/bitmap-png-draw.lisp")');
+      assert.equal(p.machine.host.bitmapFiles.opens,0);assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
+      await p.type('(run-file "/usr/examples/bitmap-png.lisp")');
+      assert.match(output(p.text),/\(2 2 #t\)/u);
+      assert.deepEqual((await decodePng(await pngBytes(p.vfs,'/tmp/bitmap-png-example/source.png'))).data,CHECKER.data);
+      await p.type('(run-file "/usr/examples/bitmap-png-draw.lisp")');
+      assert.match(output(p.text),/\(2 2 #t\)/u);
+      const snapshot=await decodePng(await pngBytes(p.vfs,'/tmp/bitmap-png-draw-example/pixels.png'));
+      assert.deepEqual([snapshot.width,snapshot.height],[32,16]);
+      assert.deepEqual([...snapshot.data.subarray(0,4)],[255,0,0,255]);
+      assert.equal(p.manager.display(0).mode,0);
+      assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
+      const before=await pngBytes(p.vfs,'/tmp/bitmap-png-draw-example/pixels.png');
+      await p.type('(guard (e (else \'png-repeat-refused)) (run-file "/usr/examples/bitmap-png-draw.lisp"))');
+      assert.match(output(p.text),/(?:^|\n)png-repeat-refused\n/u);
+      assert.deepEqual(await pngBytes(p.vfs,'/tmp/bitmap-png-draw-example/pixels.png'),before);
+    } finally {p.stop();}
+  });
+  await check(`F4 ${compiled ? 'compiled' : 'reference'}: immutable bitmap API, native draw, crop and explicit release`, async () => {
+    const p = await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'pixel)");
+      await p.type('(define image (make-image 2 3 (color 31 57 89 128)))');
+      await p.type('(list (image? image) (image-width image) (image-height image) (color=? (image-pixel image 0 0) (color 31 57 89 128)) (image-pixel image -1 0))');
+      assert.match(output(p.text), /\(#t 2 3 #t #f\)/u);
+      const expected = new PixelDisplay(); expected.layout(pageOf(640, 480));
+      const source = { width: 2, height: 3, data: new Uint8ClampedArray(24) };
+      for (let at = 0; at < 24; at += 4) source.data.set([31, 57, 89, 128], at);
+      await p.type('(draw-image (display-layer 0) image -2 3 8 9 0 0 2 3)');
+      expected.drawImage(source, -2, 3, 8, 9, 0, 0, 2, 3);
+      const layer = /** @type {PixelDisplay} */ (p.manager.display(0));
+      assert.deepEqual(layer._data, expected._data);
+      await p.type('(draw-image (display-layer 0) image 10 10)');
+      expected.drawImage(source, 10, 10);
+      await p.type('(draw-image (display-layer 0) image 20 20 4 6)');
+      expected.drawImage(source, 20, 20, 4, 6);
+      await p.type('(draw-image (display-layer 0) image 30 30 4 6 1 1 4 6)');
+      expected.drawImage(source, 30, 30, 4, 6, 1, 1, 4, 6);
+      assert.deepEqual(layer._data, expected._data, 'all draw signatures, scaling and outside-source skip');
+      await p.type('(define cropped (image-region (display-layer 0) -1 2 4 4))');
+      await p.type('(clear! (display-layer 0) color:red)');
+      await p.type('(list (image-width cropped) (image-height cropped) (color=? (image-pixel cropped 0 0) color:transparent) (color=? (image-pixel cropped 1 1) (color 31 57 89 128)))');
+      assert.match(output(p.text), /\(4 4 #t #t\)/u);
+      await p.type('(define padded (image-region image -1 -1 4 5))');
+      await p.type('(release-image! image)');
+      await p.type('(list (image? image) (guard (e (else #t)) (image-width image) #f) (color=? (image-pixel padded 1 1) (color 31 57 89 128)))');
+      assert.match(output(p.text), /\(#t #t #t\)/u);
+      await p.type('(release-image! padded)');
+      await p.type('(release-image! cropped)');
+      assert.equal(p.machine.host._graphics.bitmaps.entries.size, 0);
+      assert.equal(p.machine.host._graphics.bitmaps.bytes, 0);
+      await p.type("(every (lambda (name) (string? (documentation name))) '(make-image image? image-width image-height image-pixel image-region draw-image release-image!))");
+      assert.match(output(p.text), /(?:^|\n)#t\n/u);
+    } finally { p.stop(); }
+  });
+  await check(`F4 ${compiled ? 'compiled' : 'reference'}: strict public validation and atomic stale-image suffix`, async () => {
+    const p = await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'pixel)");
+      await p.type('(define image (make-image 1 1 color:blue))');
+      const layer = /** @type {PixelDisplay} */ (p.manager.display(0));
+      const invalid = [
+        '(make-image 0 1)', '(make-image 1.0 1)', '(make-image 4097 1)', '(make-image 4096 4096)',
+        '(make-image 1 1 #f)', '(make-image 1 1 color:red color:blue)', '(make-image 1)',
+        '(image-width #f)', '(image-height (display-layer 0))', '(image-pixel image 0.0 0)',
+        '(image-pixel image 4294967296 0)', '(image-region image 0 0 0 1)',
+        '(image-region (display-layer 7) 0 0 1 1)', '(draw-image (display-layer 0) image 0 0 1)',
+        '(draw-image (display-layer 0) image 0 0 0 1)', '(draw-image (display-layer 0) image 0 0 1 1 -1 0 1 1)',
+        '(draw-image (display-layer 0) #f 0 0)', '(release-image! (display-layer 0))',
+        '(%graphics-text-call 4294967297 201 #(0 0 0 0 0 0 0 0))',
+        '(%graphics-text-call 1 4294967496 #(1 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0))',
+      ];
+      for (const source of invalid) {
+        const count = p.machine.host._graphics.bitmaps.entries.size;
+        await p.type(`(guard (e (else 'f4-refused)) ${source} 'f4-failed)`);
+        assert.match(output(p.text), /(?:^|\n)f4-refused\n/u, source);
+        assert.equal(p.machine.host._graphics.bitmaps.entries.size, count);
+      }
+      await p.type('(release-image! image)');
+      const before = layer._data.slice();
+      await p.type('(guard (e (else #t)) (let ((d (display-layer 0))) (set-pixel! d 0 0 color:red) (draw-image d image 0 0 1 1 0 0 1 1) (console-flush)) #f)');
+      assert.match(output(p.text), /(?:^|\n)#t\n/u);
+      assert.deepEqual(layer._data, before, 'stale source rejects the complete queued envelope, no point prefix');
+      await p.type('(define-record-type <bitmap-image> (fake-image id) fake-image? (id fake-id))');
+      await p.type('(image? (fake-image 1))');
+      assert.match(output(p.text), /(?:^|\n)#f\n/u);
+      await p.type('(image-width (%make-bitmap 4294967297))');
+      assert.match(output(p.text), /invalid bitmap image ID/u);
+    } finally { p.stop(); }
+  });
+  await check(`F4 ${compiled ? 'compiled' : 'reference'}: drawing posts and pending-frame replay retain exact ownership`, async () => {
+    const p = await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'pixel)");
+      await p.type('(define image (make-image 1 1 (color 1 2 3 128)))');
+      const posts = p.posts.length;
+      await p.type('(let ((d (display-layer 0))) (do ((i 0 (+ i 1))) ((= i 60)) (draw-image d image i 0 1 1 0 0 1 1)))');
+      if (compiled) {
+        const batches = p.posts.slice(posts).filter((m) => m.type === 'graphics-text-batch');
+        assert.deepEqual(batches.map((m) => m.bytes.length), [2880], '60 actual calls, one post, no per-pixel transfer');
+      }
+      await p.type('(let ((i (make-image 1 1 color:red))) (draw-image (display-layer 0) i 0 1 1 1 0 0 1 1) (wait-frame) (release-image! i))');
+      assert.equal(p.machine.host._graphics.bitmaps.entries.size, 1, 'replay neither reallocates nor repeats release');
+      assert.deepEqual(/** @type {PixelDisplay} */ (p.manager.display(0)).pixel(0, 1), palette.red);
+      await p.type('(let ((i (image-region image 0 0 1 1))) (wait-frame) (release-image! i))');
+      assert.equal(p.machine.host._graphics.bitmaps.entries.size, 1);
+      await p.type('(draw-image (display-layer 0) image 0 2 1 1 0 0 1 1)');
+      await p.type('(release-image! image)');
+      assert.deepEqual(/** @type {PixelDisplay} */ (p.manager.display(0)).pixel(0, 2), rgba(1, 2, 3, 128), 'release drains prior draw');
+      assert.equal(p.machine.host._graphics.bitmaps.entries.size, 0);
+    } finally { p.stop(); }
+  });
+  await check(`F4 ${compiled ? 'compiled' : 'reference'}: finite bitmap example loads quietly and cleans own resources`, async () => {
+    const p = await prompt(compiled);
+    try {
+      seedRoot(p.vfs, [['/usr/examples/bitmap-images.lisp', readFileSync(join(ROOT, 'docs/examples/bitmap-images.lisp'), 'utf8')]]);
+      await p.type('(load "/usr/examples/bitmap-images.lisp")');
+      assert.equal(p.manager.display(0).mode, 0);
+      assert.equal(p.machine.host._graphics.bitmaps.entries.size, 0);
+      await p.type('(run-file "/usr/examples/bitmap-images.lisp")');
+      assert.equal(p.manager.display(0).mode, 0);
+      assert.equal(p.machine.host._graphics.bitmaps.entries.size, 0);
+      assert.equal(p.machine.host._graphics.bitmaps.bytes, 0);
+      assert.equal(p.machine.status, 'running');
+      assert.doesNotMatch(output(p.text), /error:/u);
+    } finally { p.stop(); }
+  });
+  await check(`F4 ${compiled ? 'compiled' : 'reference'}: interruption keeps suspended images and unwind releases once`, async () => {
+    const p = await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'pixel)");
+      const program = '(let ((i (make-image 1 1 (color 7 8 9 128)))) (dynamic-wind (lambda () #f) (lambda () (with-console-input-mode \'raw (lambda () (draw-image (display-layer 0) i 0 0 1 1 0 0 1 1) (console-flush) (console-read-event)))) (lambda () (release-image! i))))';
+      await p.type(program, false);
+      await until(p.machine, () => p.text.consoleInput.pending !== null);
+      assert.equal(p.machine.host._graphics.bitmaps.entries.size, 1);
+      assert.equal(p.machine.interrupt(), true);
+      await p.wait();
+      if (compiled) {
+        assert.equal(p.machine.host._graphics.bitmaps.entries.size, 1, 'debugger suspension retains ownership');
+        await p.type('continue', false);
+        await until(p.machine, () => p.text.consoleInput.mode === 'raw' && p.text.consoleInput.pending !== null);
+        p.key('ArrowRight'); await p.wait();
+      }
+      assert.equal(p.machine.host._graphics.bitmaps.entries.size, 0);
+      assert.deepEqual(/** @type {PixelDisplay} */ (p.manager.display(0)).pixel(0, 0), rgba(7, 8, 9, 128), 'no repeated blend');
+      if (compiled) {
+        await p.type(program, false);
+        await until(p.machine, () => p.text.consoleInput.pending !== null);
+        assert.equal(p.machine.interrupt(), true); await p.wait();
+        await p.type('abort');
+        assert.equal(p.machine.host._graphics.bitmaps.entries.size, 0, 'abort executes release cleanup');
+      }
+      await p.type('(define retained (make-image 1 1))');
+      await p.type('(exit)');
+      assert.equal(p.machine.host._graphics.bitmaps.bytes, 0, 'halt owns final cleanup');
+      assert.equal(p.text.consoleInput.mode, 'line');
+    } finally { p.stop(); }
+  });
+  await check(`F3 ${compiled ? 'compiled' : 'reference'}: native shapes, alpha, pen isolation and canonical query barriers`, async () => {
+    const p = await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'pixel)");
+      const layer = /** @type {PixelDisplay} */ (p.manager.display(0));
+      const expected = new PixelDisplay();
+      expected.layout(pageOf(640, 480));
+      await p.type("(every (lambda (name) (and (string? (documentation name)) (string=? (documentation-category name) \"The system\"))) '(pixel-dimensions pen-color set-pen-color! pixel set-pixel! draw-line draw-rect fill-rect draw-poly fill-poly draw-ellipse fill-ellipse clear! scroll-x! scroll-y!))");
+      assert.match(output(p.text), /(?:^|\n)#t\n/u);
+      await p.type('(color=? (pen-color (display-layer 0)) color:white)');
+      assert.match(output(p.text), /(?:^|\n)#t\n/u);
+      const ink = rgba(31, 57, 89, 128);
+      const operations = [
+        ['(clear! d (color 4 5 6 0))', () => expected.clear(rgba(4, 5, 6, 0))],
+        ['(set-pixel! d 3 4)', () => expected.setPixel(3, 4, ink)],
+        ['(draw-line d -5 6 12 7)', () => expected.drawLine(-5, 6, 12, 7, ink)],
+        ['(draw-rect d -2 -1 8 9)', () => expected.drawRect(-2, -1, 8, 9, ink)],
+        ['(fill-rect d 14 12 10 10 color:red)', () => expected.fillRect(14, 12, 10, 10, palette.red)],
+        ["(draw-poly d '((-4 -5) (7 1) (9 9)))", () => expected.drawPoly([[-4, -5], [7, 1], [9, 9]], ink)],
+        ['(fill-poly d #(#(20 20) #(28 20) #(24 29)) color:blue)', () => expected.fillPoly([[20, 20], [28, 20], [24, 29]], palette.blue)],
+        ['(draw-ellipse d -3 -2 15 14)', () => expected.drawEllipse(-3, -2, 15, 14, ink)],
+        ['(fill-ellipse d 40 40 32 30 color:green)', () => expected.fillEllipse(40, 40, 32, 30, palette.green)],
+        ['(scroll-x! d 2)', () => expected.scrollX(2)],
+        ['(scroll-y! d -1)', () => expected.scrollY(-1)],
+        ['(scroll-x! d 0)', () => expected.scrollX(0)],
+        ['(scroll-y! d 2147483647)', () => expected.scrollY(2147483647)],
+        ['(scroll-x! d -2147483648)', () => expected.scrollX(-2147483648)],
+      ];
+      await p.type('(set-pen-color! (display-layer 0) (color 31 57 89 128))');
+      const state = [p.text.color, p.text.selectedBackgroundColor, p.text.inverse, p.text.consoleInput.mode];
+      for (const [source, effect] of operations) {
+        const history = p.text.history.slice();
+        const line = `(let ((d (display-layer 0)) (position (console-position))) ${source} (list (color? (pixel d 0 0)) (color=? (pen-color d) (color 31 57 89 128)) (pixel d -1 0) (pixel-dimensions d) (equal? position (console-position))))`;
+        await p.type(line);
+        /** @type {() => void} */ (effect)();
+        assert.deepEqual(layer._data, expected._data, String(source));
+        assert.match(output(p.text), /(?:^|\n)\(#t #t #f \(640 480\) #t\)\n/u);
+        assert.deepEqual(p.text.history, [...history, line]);
+        assert.deepEqual([p.text.color, p.text.selectedBackgroundColor, p.text.inverse, p.text.consoleInput.mode], state);
+      }
+      await p.type('(let ((d (display-layer 0))) (clear! d) (set-pixel! d 0 0 color:red) (color=? (pixel d 0 0) color:red))');
+      assert.match(output(p.text), /(?:^|\n)#t\n/u);
+      assert.deepEqual(layer.pixel(1, 0), palette.clear, 'clear defaults to transparent replacement, not pen');
+      await p.type("(let ((d (display-layer 0))) (draw-poly d '()) (fill-poly d '#(#(1 1))) (console-flush))");
+      assert.deepEqual(layer.pixel(1, 1), ink);
+      let renders = 0;
+      layer.render = () => { renders += 1; };
+      const snapshot = layer._data.slice();
+      p.manager.render(makeContext(), pageOf(640, 480, 2));
+      assert.equal(renders, 0, 'line input suppresses pixels without erasing');
+      p.text.cancelInput();
+      p.text.consoleInput.setMode('raw');
+      p.manager.render(makeContext(), pageOf(640, 480, 2));
+      assert.equal(renders, 1);
+      assert.deepEqual(layer._data, snapshot);
+      p.text.consoleInput.reset();
+    } finally { p.stop(); }
+  });
+  await check(`F3 ${compiled ? 'compiled' : 'reference'}: strict arities, whole vertices/colors and atomic stale suffixes`, async () => {
+    const p = await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'pixel)");
+      await p.type('(define pd (display-layer 0))');
+      const layer = /** @type {PixelDisplay} */ (p.manager.display(0));
+      layer.setPixel(0, 0, palette.green);
+      const bad = [
+        '(pixel)', '(pixel pd 0)', '(pixel pd 0 0 0)', '(pixel-dimensions)', '(pixel-dimensions pd 0)',
+        '(pen-color)', '(pen-color pd 0)', '(set-pen-color! pd)', '(set-pen-color! pd color:red 0)',
+        '(clear!)', '(clear! pd color:red color:blue)', '(clear! pd #f)',
+        '(set-pixel! pd 0)', '(set-pixel! pd 0 0 color:red color:blue)',
+        '(set-pixel! pd 0.0 0)', '(set-pixel! pd 0 1/2)', '(set-pixel! pd 2147483648 0)',
+        '(set-pixel! pd 0 -2147483649)', '(set-pixel! pd -1 -1 "red")',
+        '(draw-line pd 0 0 1)', '(draw-line pd 0 0 1 1 #f)', '(draw-line pd 0 0 65537 0)',
+        '(draw-rect pd 0 0 1 1 0)', '(fill-rect pd 0 0 1.0 1)',
+        '(draw-ellipse pd 0 0 #f 0)', '(fill-ellipse pd 0 0 1 1 color:red color:blue)',
+        "(draw-poly pd '((0 0) (-100 -100) (0 0 0)))",
+        "(fill-poly pd '((0 0) (1 1) (2147483648 0)))",
+        "(fill-poly pd '((0 0) (1 1) (2 2.0)))",
+        "(draw-poly pd '(0 1))", "(draw-poly pd '((0 0) . 1))",
+        '(draw-poly pd (make-vector 129 #(0 0)))', '(fill-poly pd #() #f)',
+        '(scroll-x! pd)', '(scroll-x! pd 1 2)', '(scroll-y! pd 1.0)',
+        '(pixel #f 0 0)', '(pixel (display-layer 7) 0 0)',
+        '(set-pixel! (%make-display 4294967297) 0 0 color:red)',
+        '(set-pixel! (%make-display 1.0) 0 0 color:red)',
+        '(set-pixel! (%make-display "1") 0 0 color:red)',
+        '(clear! (%make-display 0))', '(pen-color (%make-display -1))',
+        '(%graphics-text-call 4294967297 105 #(0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0))',
+        '(%graphics-text-call (%display-id pd) 4294967401 #(0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0))',
+        '(%graphics-text-call (%display-id pd) 105.0 #(0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0))',
+        '(%graphics-text-call (%display-id pd) 105 #(0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 256))',
+        '(pixel (display-layer 1) 0 0)', '(pixel (display-layer 3) 0 0)',
+        '(pixel (let () (define-record-type <display> (fake id) fake? (id fake-id)) (fake 1)) 0 0)',
+        '(display-dimensions pd)', '(display-clear! pd)',
+      ];
+      for (let i = 0; i < bad.length; i += 6) {
+        const guards = bad.slice(i, i + 6).map((call) => `(guard (e (#t #t)) ${call} (console-flush) #f)`).join(' ');
+        await p.type(`(if (and ${guards}) 'pixel-validated 'failed)`);
+        assert.match(output(p.text), /(?:^|\n)pixel-validated\n/u);
+        assert.deepEqual(layer.pixel(0, 0), palette.green);
+      }
+      await p.type("(let ((old pd)) (set-display-mode! 0 'off) (set-display-mode! 0 'pixel) (guard (e (#t 'pixel-atomic)) (set-pixel! (display-layer 0) 0 0 color:red) (set-pixel! old 0 0 color:blue) (console-flush)))");
+      assert.match(output(p.text), /(?:^|\n)pixel-atomic\n/u);
+      assert.deepEqual(layer.pixel(0, 0), palette.green, 'bad suffix refuses whole envelope');
+      await p.type("(begin (console-flush) 'pixel-consumed)");
+      assert.match(output(p.text), /(?:^|\n)pixel-consumed\n/u);
+      await p.type('(let ((d (display-layer 0))) (set-pixel! d -2147483648 2147483647) (draw-rect d 2147483646 2147483646 2147483647 2147483647) (fill-rect d -2147483648 -2147483648 2147483647 2147483647 (color 0 0 0 0)) (draw-ellipse d -2147483648 -2147483648 -2147483647 -2147483647) (draw-line d 2147483646 2147483646 2147483647 2147483647) (console-flush))');
+      assert.deepEqual(layer.pixel(0, 0), palette.green, 'extreme offscreen commands are bounded no-ops');
+      assert.doesNotMatch(output(p.text), /(?:^|\n)error:/u);
+    } finally { p.stop(); }
+  });
+  await check(`F3 ${compiled ? 'compiled' : 'reference'}: 100 real point calls one post, exhaustion, output/frame replay and last result`, async () => {
+    const p = await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'pixel)");
+      const layer = /** @type {PixelDisplay} */ (p.manager.display(0));
+      await p.type("'pixel-last-result");
+      const descriptors = p.machine.host._fds.size;
+      const start = p.posts.length;
+      await p.type('(let ((d (display-layer 0))) (do ((i 0 (+ i 1))) ((= i 100)) (set-pixel! d i 0 color:red)) (console-flush))');
+      for (let i = 0; i < 100; i += 1) assert.deepEqual(layer.pixel(i, 0), palette.red);
+      if (compiled) {
+        const messages = p.posts.slice(start);
+        assert.deepEqual(messages.filter((m) => m.type === 'graphics-text-batch').map((m) => m.bytes.length), [2800]);
+        assert.equal(messages.filter((m) => m.type === 'call' && m.number === 31 && m.args[0] === 13).length, 0, 'no per-point blocking calls');
+      }
+      const emptyWrites = p.posts.length;
+      await p.type('(let ((d (display-layer 0))) (do ((i 0 (+ i 1))) ((= i 100)) (display "") (set-pixel! d i 3 color:green)) (console-flush))');
+      if (compiled) assert.deepEqual(p.posts.slice(emptyWrites).filter((m) => m.type === 'graphics-text-batch').map((m) => m.bytes.length), [2800], '100 empty writes do not split the point batch');
+      const exhausted = p.posts.length;
+      await p.type('(let ((d (display-layer 0))) (do ((i 0 (+ i 1))) ((= i 220)) (set-pixel! d i 1 color:blue)) (console-flush))');
+      if (compiled) assert.deepEqual(p.posts.slice(exhausted).filter((m) => m.type === 'graphics-text-batch').map((m) => m.bytes.length), [2996, 2996, 168]);
+      for (let i = 0; i < 220; i += 1) assert.deepEqual(layer.pixel(i, 1), palette.blue);
+      let writes = 0;
+      const native = layer.setPixel.bind(layer);
+      layer.setPixel = (...args) => { writes += 1; return native(...args); };
+      await p.type('(let ((d (display-layer 0))) (set-pixel! d 0 2 (color 1 2 3 128)) (display "pixel-once") (hash-table-set! *env* \'tab-width 4) (wait-frame) (color=? (pixel d 0 2) (color 1 2 3 128)))');
+      assert.equal(writes, 1, 'pending frame does not repeat translucent plotting');
+      assert.match(output(p.text), /pixel-once#t\n/u);
+      assert.equal(output(p.text).split('pixel-once#t').length - 1, 1);
+      await p.type("'pixel-last-result");
+      await p.type('(guard (e (#t (if #f #f))) (set-pixel! (display-layer 7) 0 0) (console-flush))');
+      await p.type('_');
+      assert.match(output(p.text), /(?:^|\n)pixel-last-result\n/u);
+      assert.equal(p.text.tabWidth, 4);
+      await p.type('(let ((d (display-layer 0))) (call-with-output-file "/tmp/pixel-output" (lambda (port) (display "P" port) (set-pixel! d 0 4 color:cyan) (wait-frame) (display "Q" port))) (list (color=? (pixel d 0 4) color:cyan) (call-with-input-file "/tmp/pixel-output" (lambda (port) (read-string 2 port)))))');
+      assert.match(output(p.text), /(?:^|\n)\(#t "PQ"\)\n/u, 'redirected ports and pending drawing preserve bytes');
+      assert.equal(p.machine.host._fds.size, descriptors, 'graphics does not create additional terminal ports');
+    } finally { p.stop(); }
+  });
+  await check(`F3 ${compiled ? 'compiled' : 'reference'}: finite guarded examples run quiet, detach only their layer and refuse busy slots`, async () => {
+    const p = await prompt(compiled);
+    try {
+      for (const name of ['pixel-shapes', 'pixel-points']) {
+        seedRoot(p.vfs, [[`/usr/examples/${name}.lisp`, readFileSync(join(ROOT, `docs/examples/${name}.lisp`), 'utf8')]]);
+        await p.type(`(load "/usr/examples/${name}.lisp")`);
+        assert.equal(p.manager.display(0).mode, 0, 'load is quiet and does not select pixel mode');
+        const console = p.manager.display(3), backdrop = p.manager.display(7);
+        const start = p.posts.length;
+        await p.type(`(run-file "/usr/examples/${name}.lisp")`);
+        assert.equal(p.manager.display(0).mode, 0);
+        assert.equal(p.manager.display(3), console);
+        assert.equal(p.manager.display(7), backdrop);
+        assert.doesNotMatch(output(p.text), /error:|break>|1>/u, output(p.text));
+        if (compiled && name === 'pixel-points') {
+          assert.deepEqual(p.posts.slice(start).filter((m) => m.type === 'graphics-text-batch' && m.bytes.length === 2800).map((m) => m.bytes.length), [2800, 2800]);
+        }
+        await p.type("(set-display-mode! 0 'solid-color)");
+        const busy = p.manager.display(0);
+        await p.type(`(guard (e (#t 'pixel-busy)) (run-file "/usr/examples/${name}.lisp"))`);
+        assert.match(output(p.text), /(?:^|\n)pixel-busy\n/u);
+        assert.equal(p.manager.display(0), busy);
+        await p.type("(set-display-mode! 0 'off)");
+      }
+    } finally { p.stop(); }
+  });
+  await check(`F3 ${compiled ? 'compiled' : 'reference'}: raw interruption/debugger and console-screen/header presentation preserve pixels`, async () => {
+    const p = await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'pixel)");
+      const layer = /** @type {PixelDisplay} */ (p.manager.display(0));
+      let renders = 0;
+      layer.render = () => { renders += 1; };
+      await p.type("'pixel-interrupt-result");
+      await p.type('(with-console-input-mode \'raw (lambda () (set-pixel! (display-layer 0) 0 0 (color 12 34 56 128)) (console-flush) (console-read-event) (set-pixel! (display-layer 0) 1 0 color:red)))', false);
+      await until(p.machine, () => p.text.consoleInput.pending !== null);
+      p.manager.render(makeContext(), pageOf(640, 480));
+      assert.equal(renders, 1);
+      assert.deepEqual(layer.pixel(0, 0), rgba(12, 34, 56, 128));
+      assert.equal(p.machine.interrupt(), true);
+      await p.wait();
+      p.manager.render(makeContext(), pageOf(640, 480));
+      assert.equal(renders, 1, 'debugger/prompt line input suppresses pixels');
+      if (compiled) {
+        assert.match(output(p.text), /1>/u);
+        await p.type('continue', false);
+        await until(p.machine, () => p.text.consoleInput.mode === 'raw' && p.text.consoleInput.pending !== null);
+        p.key('ArrowRight');
+        await p.wait();
+        assert.deepEqual(layer.pixel(1, 0), palette.red);
+      } else assert.deepEqual(layer.pixel(1, 0), palette.clear, 'reference interruption unwinds, not continue');
+      assert.deepEqual(layer.pixel(0, 0), rgba(12, 34, 56, 128), 'no duplicate blend after interruption');
+      await p.type('_');
+      if (!compiled) assert.match(output(p.text), /(?:^|\n)pixel-interrupt-result\n/u);
+      // A header is not a pixel overlay exception; a screen scope intentionally
+      // hides program layers even while its separately owned raw input waits.
+      await p.type('(with-console-screen (lambda () (with-console-input-mode \'raw console-read-event)))', false);
+      await until(p.machine, () => p.text.consoleInput.pending !== null);
+      const before = renders;
+      p.manager.render(makeContext(), pageOf(640, 480));
+      assert.equal(renders, before, 'console screen scope hides program pixels');
+      p.key('ArrowRight');
+      await p.wait();
+      await p.type('(with-console-reserved-top 1 (lambda () (with-console-input-mode \'raw console-read-event)))', false);
+      await until(p.machine, () => p.text.consoleInput.pending !== null);
+      p.manager.render(makeContext(), pageOf(640, 480));
+      assert.equal(renders, before + 1, 'header reservation does not hide raw pixels');
+      p.key('ArrowRight');
+      await p.wait();
+      assert.deepEqual(layer.pixel(0, 0), rgba(12, 34, 56, 128));
+      assert.equal(p.text.consoleInput.mode, 'line');
+      if (compiled) {
+        await p.type('(dynamic-wind (lambda () (if #f #f)) (lambda () (with-console-input-mode \'raw console-read-event)) (lambda () (set-display-mode! 0 \'off)))', false);
+        await until(p.machine, () => p.text.consoleInput.pending !== null);
+        assert.equal(p.machine.interrupt(), true);
+        await p.wait();
+        assert.equal(p.manager.display(0), layer, 'debugger suspension does not run cleanup');
+        await p.type('abort');
+        assert.equal(p.manager.display(0).mode, 0, 'abort executes program cleanup');
+        await p.type("(set-display-mode! 0 'pixel)");
+        await p.type('(%runtime.%stack-mark 1073741823)');
+        await p.type('(define (pixel-deep n) (+ 1 (pixel-deep n)))');
+        await p.type('(with-console-input-mode \'raw (lambda () (set-pixel! (display-layer 0) 2 0 color:blue) (console-flush) (pixel-deep 0)))');
+        assert.match(output(p.text), /error: stack overflow/u);
+        assert.equal(p.text.consoleInput.mode, 'line');
+        await p.type('(color=? (pixel (display-layer 0) 2 0) color:blue)');
+        assert.match(output(p.text), /(?:^|\n)#t\n/u);
+      }
+      await p.type('(exit)');
+      assert.equal(p.manager.display(0).mode, 0, 'halt discards pixel reserves');
+      assert.equal(p.manager.display(3), p.text);
+    } finally { p.stop(); }
+  });
   await check(`${compiled ? 'compiled' : 'reference'}: public text wrappers draw literal cells and clipped positioned text without console state changes`, async () => {
     const p = await prompt(compiled);
     try {
@@ -819,7 +1849,7 @@ for (const compiled of [false, true]) {
       await p.type("(begin (set-display-mode! 0 'off) (set-display-mode! 0 'solid-color))");
       await p.type("(guard (e (#t 'stale)) (display-alpha d))");
       assert.match(output(p.text), /(?:^|\n)stale\n/u);
-      for (const bad of ["(display-layer 3)", "(set-display-mode! 3 'off)", "(set-display-mode! 1 'pixel)", '(display-layer 1.0)', '(set-display-alpha! #f 0)', '(display-color (display-layer 1))']) {
+      for (const bad of ["(display-layer 3)", "(set-display-mode! 3 'off)", "(set-display-mode! 1 'tile)", '(display-layer 1.0)', '(set-display-alpha! #f 0)', '(display-color (display-layer 1))']) {
         await p.type(`(guard (e (#t 'refused)) ${bad})`);
         assert.match(output(p.text), /(?:^|\n)refused\n/u);
       }
@@ -851,6 +1881,38 @@ for (const compiled of [false, true]) {
     } finally { p.stop(); }
   });
 }
+await check('F3 compiled: pixel colors/source data survive images; all live/stale handle roots refuse without damage', async () => {
+  const p = await prompt(true);
+  try {
+    await p.type("(set-display-mode! 0 'pixel)");
+    await p.type('(let ((d (display-layer 0))) (set-pixel! d 0 0 (color 10 20 30 128)) (set-pen-color! d color:green) (console-flush))');
+    const layer = /** @type {PixelDisplay} */ (p.manager.display(0));
+    await p.type('(define pixel-data (list (pixel (display-layer 0) 0 0) (pen-color (display-layer 0)) \'#(#(1 2) #(3 4))))');
+    await p.type('(save "/home/pixel-data.image")');
+    assert.match(output(p.text), /saved \/home\/pixel-data.image/u);
+    for (const root of ['(display-layer 0)', '(define pixel-root (list (vector (display-layer 0))))',
+      '(define pixel-root (let ((d (display-layer 0))) (lambda () d)))']) {
+      await p.type(root);
+      for (const stale of [false, true]) {
+        if (stale) await p.type("(begin (set-display-mode! 0 'off) (set-display-mode! 0 'pixel))");
+        const before = layer._data.slice(), pen = layer.penColor;
+        await p.type('(guard (e (#t (error-object-message e))) (save "/home/no-pixel.image"))');
+        assert.match(output(p.text), /save: cannot save a graphics handle/u);
+        assert.deepEqual(layer._data, before);
+        assert.deepEqual(layer.penColor, pen);
+        // Restore _ as the handle root after the first refusal consumed it.
+        if (root === '(display-layer 0)' && !stale) await p.type('(display-layer 0)');
+      }
+      if (root !== '(display-layer 0)') await p.type('(set! pixel-root #f)');
+      await p.type("'pixel-pure-result");
+    }
+    await p.type('(restore "/home/pixel-data.image")');
+    assert.equal(p.manager.display(0).mode, 0);
+    await p.type('(list (color? (car pixel-data)) (color=? (car pixel-data) (color 10 20 30 128)) (color=? (cadr pixel-data) color:green) (equal? (caddr pixel-data) \'#(#(1 2) #(3 4))))');
+    assert.match(output(p.text), /(?:^|\n)\(#t #t #t #t\)\n/u);
+    assert.equal(p.manager.display(3), p.text);
+  } finally { p.stop(); }
+});
 await check('compiled: image graph refuses borrowed handles through last results and closures, live or stale', async () => {
   const p = await prompt(true);
   try {
@@ -891,6 +1953,48 @@ await check('compiled: image graph refuses borrowed handles through last results
     assert.match(output(p.text), /saved \/home\/released-roots\.image/u);
     assert.equal(p.manager.display(0), layer, 'saving does not discard page reserves');
     assert.equal(p.manager.display(3), console);
+  } finally { p.stop(); }
+});
+await check('F4 compiled: session writer refuses live/stale roots and reader refuses forged graphs before effects', async () => {
+  const p = await prompt(true);
+  try {
+    await p.type('(save "/home/f4-pure.image")');
+    await putPng(p.vfs,'/home/session-bitmap.png',CHECKER_PNG);
+    await p.type('(define image (load-image "/home/session-bitmap.png"))');
+    for (const released of [false, true]) {
+      if (released) await p.type('(release-image! image)');
+      await p.type('(guard (e (else (error-object-message e))) (save "/home/f4-refused.image"))');
+      assert.match(output(p.text), /save: cannot save a graphics handle/u);
+      assert.equal(await p.vfs.open('/home/f4-refused.image', OPEN.read), STATUS.notFound);
+    }
+    await p.type('(set! image #f)');
+    await p.type('(define holder (let ((i (make-image 1 1))) (lambda () i)))');
+    await p.type('(guard (e (else \'f4-closure-refused)) (save "/home/f4-refused.image"))');
+    assert.match(output(p.text), /(?:^|\n)f4-closure-refused\n/u);
+    await p.type('(set! holder #f)');
+    await p.type('(make-image 1 1)');
+    await p.type('(guard (e (else \'f4-underscore-refused)) (save "/home/f4-refused.image"))');
+    assert.match(output(p.text), /(?:^|\n)f4-underscore-refused\n/u);
+    await p.type('(define image (make-image 1 1 color:red))');
+    // Privileged fixture bypass, never public behavior: create a valid-format hostile graph.
+    await p.type('(define saved-predicate %runtime.%bitmap-handle?)');
+    await p.type('(set! %runtime.%bitmap-handle? (lambda (x) #f))');
+    await p.type('(call-with-output-file "/home/f4-side.txt" (lambda (p) (display "forged" p)))');
+    await p.type('(save "/home/f4-forged.image")');
+    assert.match(output(p.text), /saved \/home\/f4-forged.image/u);
+    await p.type('(set! %runtime.%bitmap-handle? saved-predicate)');
+    await p.type('(call-with-output-file "/home/f4-side.txt" (lambda (p) (display "current" p)))');
+    const count = p.machine.host._graphics.bitmaps.entries.size;
+    await p.type('(guard (e (else (list \'f4-reader-refused (error-object-message e)))) (restore "/home/f4-forged.image"))');
+    assert.match(output(p.text), /f4-reader-refused.*it holds a bit[\s\S]*map image handle/u);
+    assert.equal(p.machine.host._graphics.bitmaps.entries.size, count);
+    await p.type('(call-with-input-file "/home/f4-side.txt" read-line)');
+    assert.match(output(p.text), /(?:^|\n)"current"\n/u);
+    await p.type('(color=? (image-pixel image 0 0) color:red)');
+    assert.match(output(p.text), /(?:^|\n)#t\n/u);
+    await p.type('(let ((old image)) (set! image #f) (restore "/home/f4-pure.image") (list (image? old) (guard (e (else \'stale)) (image-width old))))');
+    assert.match(output(p.text), /\(#t stale\)/u);
+    assert.equal(p.machine.host._graphics.bitmaps.entries.size, 0);
   } finally { p.stop(); }
 });
 report();

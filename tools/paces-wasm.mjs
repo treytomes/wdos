@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { createCog, evaluate } from '../src/cog/index.js';
 import { readAll } from '../src/cog/reader.js';
 import { installSystem } from '../src/cog/system.js';
-import { MString } from '../src/cog/values.js';
+import { MString, Pair } from '../src/cog/values.js';
 import { FEATURES, MODULES, missingLine, probe, stackDepth } from '../src/wasm/probe.js';
 import { rebuild, seed } from './build-compiler.mjs';
 import { runSuiteInWorker, suites } from './cog-suites.mjs';
@@ -897,8 +897,23 @@ group('compiler / documentation');
     .map((form) => /** @type {any} */ (form).car.name)
     .filter((name) => name !== 'categories');
   const documented = new Set(entries);
+  // Optional modules belong in documentation parity, not in boot/device setup.
+  const optional = ['lib/audio-synth.lisp', 'lib/sfx.lisp', 'lib/console-ui.lisp'];
+  const uiFiles = readdirSync(join(ROOT, 'lib/console-ui')).filter((name) => name.endsWith('.lisp')).sort()
+    .map((name) => `lib/console-ui/${name}`);
   /** The built-in libraries' definitions the reference has no section for: their helpers. */
   const helpers = new Set([...defined('lib/format.lisp'), ...defined('lib/json.lisp')].filter((name) => !documented.has(name)));
+  // console-ui has unexported ui-* implementation helpers without docstrings.
+  // Do not use authority membership to hide a newly documented public procedure:
+  // every docstring-bearing declaration still participates in the missing check.
+  for (const path of uiFiles) for (const form of readAll(source(path))) {
+    if (form instanceof Pair && /** @type {any} */ (form.car).name === 'define' &&
+        form.cdr instanceof Pair && form.cdr.car instanceof Pair &&
+        form.cdr.cdr instanceof Pair && !(form.cdr.cdr.car instanceof MString))
+      helpers.add(/** @type {any} */ (form.cdr.car.car).name);
+  }
+  // Internal dynamic loop-ownership parameter, not an exported UI operation.
+  helpers.add('ui-current-application');
   const isPublic = (/** @type {string} */ name) =>
     !name.startsWith('%') && !name.includes('.') && !/^(sr|lc|wasm)-/u.test(name) && !compilerOwn.has(name) && !helpers.has(name);
 
@@ -909,9 +924,7 @@ group('compiler / documentation');
     libRoot: 'lib',
     extend: (cog) => installSystem(cog, /** @type {any} */ ({})),
   });
-  // The separately required pure synthesis library is documented too, but
-  // must not be added to either evaluator's boot device core.
-  interp.loadFile('lib/audio-synth.lisp', false, false, null);
+  for (const path of optional) interp.loadFile(path, false, false, null);
   /** @type {Set<string>} */
   const referenceNames = new Set(interp.specials.keys());
   for (const [symbol, cell] of interp.globals) if (cell.bound || cell.macro !== null) referenceNames.add(symbol.name);
@@ -924,6 +937,8 @@ group('compiler / documentation');
     ...defined('lib/binary.lisp'),
     ...defined('lib/audio.lisp'),
     ...defined('lib/audio-synth.lisp'),
+    ...defined('lib/sfx.lisp'),
+    ...uiFiles.flatMap(defined),
     ...defined('lib/console-event.lisp'),
     ...defined('lib/input-event.lisp'),
     ...defined('lib/prompt.lisp'),
@@ -976,7 +991,7 @@ group('compiler / documentation');
     }
     const session = startSession(seeded.runtime);
     assert.equal(session.link(seeded.compiler), 0, `the compiler did not link: ${session.output()}`);
-    session.type('(load "lib/audio-synth.lisp")');
+    for (const path of optional) session.type(`(load "${path}")`);
     const before = session.output().length;
     session.type(
       `(for-each (lambda (n) (write (list (documentation n) (documentation-category n))) (newline)) '(${quoted}))`,

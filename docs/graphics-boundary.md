@@ -1,9 +1,10 @@
 # Track F graphics boundary
 
-**Implemented:** the console core and F2 borrowed layers, solid colors/alpha
-and program text drawing, in both evaluators.
-**Settled future design:** owned-resource lifetime and session-image defaults
-below; F3–F7 resource APIs are not implemented.
+**Implemented:** the console core and F2/F3 borrowed layers, solid colors/alpha,
+program text and native pixel drawing, in both evaluators.
+**F4:** owned immutable bitmap snapshots, PNG file loading/saving, explicit
+release and batched drawing.
+**Settled future design:** remaining F5–F7 owned-resource families below.
 The console API in [console.md](console.md), frame/time APIs and CSS page-size
 query are already available. None of the work below blocks prompt styling,
 positioned text, raw CP437 cells or foreground/background colors.
@@ -11,7 +12,7 @@ positioned text, raw CP437 cells or foreground/background colors.
 ## Boundary
 
 - Graphics uses syscall **31**, introduced in ABI **23** and unchanged in the
-  current ABI **25**, not a file device or a reused slot.
+  current ABI **26**, not a file device or a reused slot.
 - Keep graphics messages separate from terminal-handle controls, but use the
   same ordered worker/page delivery discipline: bounded asynchronous mutation
   batches, synchronous queries and explicit error barriers.
@@ -33,7 +34,8 @@ The boot-loaded display library exposes the initial layer operations;
 
 Keep Lisp's existing `display` procedure unchanged. Program-owned text drawing
 uses cell coordinates and its own `display-dimensions`; `display-size` remains
-the CSS page query. Pixels, images, sprites and tiles follow later.
+the CSS page query. F3 uses separate pixel dimensions; F4 adds bitmap images,
+while sprites and tiles remain later milestones.
 
 ## Console protection is a prerequisite
 
@@ -58,6 +60,8 @@ the CSS page query. Pixels, images, sprites and tiles follow later.
   unchanged.
 - IDs increase monotonically and are not reused within the VM's lifetime.
   Every request validates the registry entry and its kind.
+  Public handle use validates exact positive unsigned32 IDs before packet staging;
+  canonical wrappers with malformed fields cannot wrap into a valid attachment.
 - A layer handle also identifies its attachment generation. A monotonic
   slot revision at the manager boundary keeps an old handle invalid even
   when the manager later reactivates the same reserved JS display object.
@@ -66,7 +70,8 @@ the CSS page query. Pixels, images, sprites and tiles follow later.
   Wrappers use ordinary canonical record printing (`#<display>`), without
   changing the printer for other record types.
 - Layer-owned displays are borrowed, bounded resources. Dropping a wrapper
-  does not release the display. There is no public graphics release procedure.
+  does not release the display. There is no public borrowed-layer release procedure;
+  F4's `release-image!` applies only to owned bitmap images.
   The registry keeps at most one entry per program slot, removing obsolete
   entries when a new attachment is queried; IDs never rewind on reset and
   exhaustion of the unsigned 32-bit ID range refuses acquisition.
@@ -78,10 +83,11 @@ the CSS page query. Pixels, images, sprites and tiles follow later.
 
 ## Settled future design: owned resources and release
 
-Images, sprites, tile sets and off-screen displays exposed by F4–F7 will have
+Bitmap images implement this contract in F4 below.
+Remaining sprites, tile sets and off-screen displays exposed by F5–F7 will have
 typed opaque handles, not page objects. Those families must adopt explicit
 release operations and the following rules before shipping. This section
-specifies semantics, **not new public procedure names or an implemented API**.
+specifies semantics, **not new public procedure names for the remaining families**.
 
 1. **Ownership is separate from attachment.** An owned handle grants one
    explicit ownership reference. Copies of that Lisp value are aliases, not
@@ -231,7 +237,7 @@ recording compiled-only save/restore. Compiled image checks are not claims of a
 reference save/restore implementation.
 
 The implemented packet format and public contracts are in
-[display.md](display.md#lisp-layers-implemented-f2-core). Other
+[display.md](display.md#lisp-layers-implemented-f2f3-core). Other
 graphics families remain later milestones and must add their own implementation,
 resource-limit/lifecycle/dependency and evaluator parity paces. These headless
 checks do not establish native-browser raster or later F8 demo acceptance.
@@ -258,3 +264,123 @@ its actual slot, so a non-console layer never transiently attaches keyboard
 listeners. Public `display-write-at!` preflights source strings before chunking;
 the host also rejects CR/LF in an entire positioned-text packet. The complete
 approved handle-first API is documented in display.md and lib/documentation.lisp.
+
+## Additive pixel transport (F3, ABI 26 unchanged)
+
+Requests **12/13/14** now carry pixel operations as well as text; every existing
+request ID and text operation remains unchanged. The historical worker message
+name `graphics-text-batch` is retained: it is the shared variable-length graphics
+envelope, not a promise that every command targets text.
+
+Each command is little-endian u32 handle ID, u32 operation, then payload.
+Each batch prefixes each command with its u32 byte length, total at most3000.
+Pixel payloads (all coordinates signed i32) are:
+
+| Operation | Payload / reply |
+| --- | --- |
+| 100 clear | u32 optional-color flag + four RGBA bytes |
+| 101 dimensions | eight-byte reply: u32 width, height |
+| 102 pen query | four RGBA reply bytes |
+| 103 pen setter | four RGBA bytes |
+| 104 pixel query | i32 x/y, then u32 present + four RGBA reply bytes |
+| 105 point | i32 x/y + optional color |
+| 106 line, 107/108 outline/fill rectangle, 111/112 outline/fill ellipse | four i32 opposite-corner coordinates + optional color |
+| 109/110 outline/fill polygon | u32 count, optional color, count i32 x/y pairs |
+| 113/114 scroll x/y | one i32 shift |
+
+Optional color is exactly flag0/four zero bytes (implicit pen; clear instead uses
+transparent), or flag1/four RGBA bytes. No coercion or silent suffix acceptance.
+Queries are synchronous drawing/error barriers and return owned snapshots.
+Mutations are deferred copies. A100-point loop is100 real public calls, each24
+command bytes +4 envelope bytes: **one2800-byte worker post**, no per-point
+page call.220 points exhaust predictably as2996/2996/168. Pen lookup happens in
+execution order, so a preceding pen setter in the same preflighted batch works;
+per-call colors are captured immutable copies and never change the pen.
+
+`src/os/pixel-control.js` validates the whole payload before making a native
+effect; `Graphics` validates every envelope/handle/kind before any effect. No
+console descriptor/input owner, new syscall, rec-group type or image authority
+is introduced. Native line cost is bounded by maximum axis span65536, polygons
+by128 vertices, buffers by4096/axis and4194304 pixels. Clipped empty rectangle
+bounds return early, preventing reversed huge native outline loops without
+changing nonempty raster semantics. Public contracts are in manual12.
+
+The12 focused F3 checks in `tools/paces-graphics.mjs` cover raw Host envelopes,
+ownership, resize/limits, native buffer parity, strict source validation, pen and
+canonical queries, actual worker batching/exhaustion, output/frame replay and `_`,
+quiet guarded finite examples/busy refusal, raw interruption/continue/abort,
+console-screen/header presentation, native-trap recovery, halt and compiled
+image graphs/data/restore. Existing F2 checks remain separate. These are headless
+buffer/recording-context and actual-VM checks, **not native physical certification**.
+
+The standalone application checks also run100 individual point calls through the
+compiled script entry and directional console aliases, verify one2800-byte post
+and canonical readback, then require normal halt cleanup with no REPL fallback.
+A wrong-kind suffix refuses its whole56-byte drawing envelope, exits1 and leaves
+no point prefix or leaked ports. Application host security/stdio code is unchanged.
+
+## Additive bitmap transport (F4, ABI26 unchanged)
+
+Bitmap operations use graphics12 with the usual u32 target/u32 operation prefix:
+
+| Operation | Payload |
+| --- | --- |
+| 200 create | u32 width/height, RGBA bytes, zero u32 replaced with ID; target exactly1 |
+| 201 dimensions | eight-byte u32 width/height reply |
+| 202 pixel | i32 x/y, u32 present and RGBA reply |
+| 203 image region /204 pixel-display region | i32 x/y/width/height, zero u32 replaced with fresh ID |
+| 205 release | four zero bytes; synchronous ownership/error barrier |
+| 206 draw | image ID, i32 x/y/width/height/sx/sy/sw/sh |
+
+Only206 is admitted as a mutation by graphics13/14. Whole-batch preflight resolves
+the immutable source and validates every rectangle before applying any effect.
+Source references captured for a batch remain internal and synchronous; release
+first drains that batch. Regions copy, not retain, their source. Future sprite
+dependencies must separately implement F1 retained-reference rules.
+
+`Bitmaps` owns private CPU planes,64 entries/32MiB total,4096/axis and4194304
+pixels per image. IDs start at0x80000000 and monotonically increase across Host
+instances; released entries are removed, no tombstone table or ID reuse.
+Snapshot allocation/quota failures preserve existing images. Halt/reboot and
+accepted restore reset bitmap backing; refused restore does not. Canonical
+bitmap record identity is private boot state, with no new WasmGC type.
+All reachable wrappers live/stale refuse session writer and reader.
+
+Creation/crop/query/release replies are bounded to28 command bytes. The existing
+reference journal records those accepted IDs/colors, so a later pending frame
+does not reallocate, resnapshot, redraw or release twice. No larger reply budget
+or per-pixel worker call is introduced. Explicit60 full-rectangle draw calls
+occupy one2880-byte post; F3's100-point2800-byte post remains unchanged.
+
+Operations207/208 use graphics12 with target/op/zero-u32 result plus <=1000 UTF-8
+bytes of absolute VM path. Load uses target1; save uses an exact validated bitmap
+ID. The runtime resolves active-file-relative/cwd/leading~ paths before staging.
+Host validates owned packets and uses its restricted VFS, never fetch/native
+filesystem bypass. One transaction per Host prevents concurrent staging growth;
+four unfinished transactions per module realm bound cancelled native decodes
+across replacement Hosts. Native completion closes the bitmap before releasing
+that slot; no native cancellation API is assumed.
+`Host._join` retains exact accepted request/reply snapshots and delivers into
+retry memory. Image ID reservation is provisional: its plane is not accessible
+in the registry until accepted delivery. Cancelled/failed IDs are burned, not
+reused; accepted/refused restore follows the established effect boundary.
+
+Private provider reads/writes are <=64KiB and do not consume VM replay slots.
+PNG data is bounded to8MiB encoded/1048576 pixels/4096 per axis/256 chunks/
+4096 DEFLATE blocks; strict CRC/exact-inflation/Adler preflight precedes native
+decode. One conservative64MiB staging envelope is separate from32MiB bitmap
+backing. Node zlib injection is tooling-only; the browser runtime imports only
+bounded pure PNG code. Native createImageBitmap/canvas readback is injected after
+portable preflight and closed/reset on success/failure; physical native decode
+has no acceptance claim.
+
+Save snapshots immutable source bytes, fully encodes/validates before output
+open/truncate, and journals only a count. Encoder/size/source refusal preserves
+existing output. Ordinary provider effects after open are not rolled back; a
+late open/cancel may truncate and a failed write/close may leave a prefix. A
+refused close quarantines at most one private handle, refusing new work until
+reset/recovery retries it rather than accumulating resource leaks.
+Actual tests cover large-file replay, source/packet copies, private FD late
+cleanup, decoder/encoder refusal, interruption/continue/abort, quotas and
+readonly standalone application/CLI behavior. Full signatures and color policies
+are in manual12. F5–F8 and browser/Tauri physical certification remain separate.

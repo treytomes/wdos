@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { check, group, report } from './paces-fixtures.mjs';
 import { typeLines } from './cog-transcripts.mjs';
-import { RecordingAudioBackend } from '../src/os/audio-backend.js';
+import { RecordingAudioBackend, unavailableAudioBackend } from '../src/os/audio-backend.js';
 
 const setup = [
   "(require 'audio-synth)",
@@ -20,6 +20,26 @@ async function truth(expression, compiled) {
 
 /** @type {Array<[string,string]>} */
 const cases = [
+  ['versioned availability is fresh and exact',
+    "(let ((a (audio-synth-waveforms))) (and (equal? a '((square . 1) (saw . 1) (sine . 1) (triangle . 1) (white . 2) (breaker . 2) (tan . 2) (whistle . 2) (voice . 2) (bitnoise . 2) (rasp . 2) (fmsyn . 2))) (not (eq? a (audio-synth-waveforms))) (not (eq? (car a) (car (audio-synth-waveforms))))))"],
+  ['v2 all waves deterministic finite bounded at both rate endpoints',
+    "(every (lambda (w) (every (lambda (rate) (let* ((p (list (cons 'waveform w) '(attack . 0) '(release . 0) '(amplitude . 1))) (a (audio-synth-samples p rate 0.01 42))) (and (= (vector-length a) (quotient rate 100)) (equal? a (audio-synth-samples p rate 0.01 42)) (all-samples? a (lambda (x) (and (finite? x) (<= -1 x 1))))))) '(8000 48000))) (map car (audio-synth-waveforms)))"],
+  ['v2 white shares exact v1 noise draw and seed extremes',
+    "(let ((p '((waveform . white) (attack . 0) (release . 0)))) (and (equal? (audio-synth-samples p 8000 0.01 42) (audio-synth-samples '((noise . 1) (attack . 0) (release . 0)) 8000 0.01 42)) (equal? (audio-synth-samples p 8000 0.01 0) (audio-synth-samples p 8000 0.01 2147483646)) (not (equal? (audio-synth-samples p 8000 0.01 42) (audio-synth-samples p 8000 0.01 43))) (equal? (audio-synth-samples p 8000 0.01 42) (audio-synth-samples (cons '(noise . 1/2) p) 8000 0.01 42))))"],
+  ['v2 exact breaker phase duty corners and tangent poles',
+    "(let ((p '((frequency . 2000) (attack . 0) (release . 0) (amplitude . 1)))) (and (equal? (audio-synth-samples (cons '(waveform . breaker) p) 8000 1/1000 0) #(1.0 0.5 -1.0 -0.5 1.0 0.5 -1.0 -0.5)) (all-samples? (audio-synth-samples (cons '(waveform . tan) p) 8000 1/1000 0) (lambda (x) (< (abs x) 1e-9))) (every (lambda (d) (all-samples? (audio-synth-samples (list '(waveform . breaker) (cons 'duty d)) 8000 0.01 0) (lambda (x) (<= -1 x 1)))) '(0.01 0.99)) (every (lambda (p) (and (finite? (%synth-extended 'tan p 0.5 0 0)) (<= -1 (%synth-extended 'tan p 0.5 0 0) 1))) '(0.249999999 0.25 0.250000001 0.749999999 0.75 0.750000001))))"],
+  ['v2 harmonic formants and FM fixed definitions are distinct',
+    "(let* ((p 0.125) (a (* 6.283185307179586 p))) (and (< (abs (- (%synth-extended 'whistle p 0.5 0 0) (+ (* 0.8 (sin a)) (* 0.2 (sin (* 4 a)))))) 1e-9) (< (abs (- (%synth-extended 'voice p 0.5 0 0) (+ (* 0.5 (sin a)) (* 0.3 (sin (* 3 a))) (* 0.2 (sin (* 5 a)))))) 1e-9) (< (abs (- (%synth-extended 'fmsyn p 0.5 0 0) (sin (+ a (* 2 (sin (* 2 a))))))) 1e-9) (every (lambda (w) (not (equal? (audio-synth-samples (list (cons 'waveform w)) 8000 0.01 42) (audio-synth-samples '((waveform . sine)) 8000 0.01 42)))) '(whistle voice fmsyn))))"],
+  ['v2 intrinsic seed differences and exact hold boundaries',
+    "(and (every (lambda (w) (not (equal? (audio-synth-samples (list (cons 'waveform w) '(attack . 0)) 8000 0.1 42) (audio-synth-samples (list (cons 'waveform w) '(attack . 0)) 8000 0.1 43)))) '(white bitnoise rasp)) (let ((v (audio-synth-samples '((waveform . bitnoise) (attack . 0) (release . 0) (amplitude . 1)) 8000 0.01 42)) (s (%synth-seed 42))) (let loop ((i 0)) (if (= i 80) #t (begin (set! s (%synth-next s)) (and (= (vector-ref v i) (vector-ref v (* 8 (quotient i 8)))) (if (= (modulo i 8) 0) (= (vector-ref v i) (if (>= (%synth-unit s) 0.5) 1 -1)) #t) (loop (+ i 1))))))) (let ((v (audio-synth-samples '((waveform . rasp) (frequency . 0) (attack . 0) (release . 0) (amplitude . 1)) 8000 0.01 42)) (s (%synth-seed 42))) (let loop ((i 0)) (if (= i 80) #t (begin (set! s (%synth-next s)) (and (= (vector-ref v i) (vector-ref v (* 4 (quotient i 4)))) (if (= (modulo i 4) 0) (< (abs (- (vector-ref v i) (+ -0.6 (* 0.4 (- (* 2 (%synth-unit s)) 1))))) 1e-9) #t) (loop (+ i 1))))))))"],
+  ['v2 silence envelope filter pipeline and explicit quantization copies',
+    "(every (lambda (w) (let* ((p (list (cons 'waveform w))) (v (audio-synth-samples p 8000 0.01 42)) (c (audio-floats->clip v 8000)) (copy (audio-clip-samples c))) (and (= (vector-ref v 0) 0) (= (vector-ref v 79) 0) (all-samples? (audio-synth-samples (cons '(amplitude . 0) p) 8000 0.01 42) zero?) (all-samples? (audio-synth-samples (cons '(low-pass . 0) p) 8000 0.01 42) zero?) (all-samples? (audio-synth-samples (cons '(high-pass . 1) p) 8000 0.01 42) zero?) (equal? copy (list->vector (map audio-float->signed16 (vector->list v)))) (begin (vector-set! copy 0 123) (= (audio-clip-sample c 0) 0))))) (map car (audio-synth-waveforms)))"],
+  ['v2 every numeric field rejects nonfinite malformed values',
+    "(every (lambda (field) (every (lambda (x) (refuses? (lambda () (audio-synth-parameters (list '(waveform . fmsyn) (cons (car field) x)))))) (list +nan.0 +inf.0 -inf.0 #f 'bad '(1)))) %synth-fields)"],
+  ['v2 richest kernel maximum sample bound and cost sanity',
+    "(let ((v (audio-synth-samples '((waveform . voice)) 48000 5 42))) (and (= (vector-length v) 240000) (= (vector-ref v 239999) 0) (all-samples? v (lambda (x) (and (finite? x) (<= -1 x 1))))))"],
+  ['v2 exact new PCM golden phase corners',
+    "(let ((p '((frequency . 1000) (attack . 0) (release . 0) (amplitude . 1)))) (and (equal? (audio-clip-samples (audio-synthesize (cons '(waveform . breaker) p) 8000 1/1000 0)) #(32767 28672 16384 -4096 -32768 -28672 -16384 4096)) (equal? (audio-clip-samples (audio-synthesize (cons '(waveform . tan) p) 8000 1/1000 0)) #(0 4096 0 -4096 0 4096 0 -4096)) (equal? (audio-clip-samples (audio-synthesize (cons '(waveform . whistle) p) 8000 1/1000 0)) #(0 18536 26214 18536 0 -18536 -26214 -18536)) (equal? (audio-clip-samples (audio-synthesize (cons '(waveform . voice) p) 8000 1/1000 0)) #(0 13902 13107 13902 0 -13902 -13107 -13902))))"],
   ['exact PRNG golden states and seed extremes',
     '(and (= (%synth-next 1) 48271) (= (%synth-next 48271) 182605794) (= (%synth-seed 0) 1) (= (%synth-seed 2147483646) 1))'],
   ['quantization ties, clamp and signed16 extrema',
@@ -69,9 +89,32 @@ for (const [name, expr] of cases) {
   }
 }
 
+await check('v1 immutable-baseline golden floats PCM presets randomize and mutate unchanged', async () => {
+  /** @type {{expressions:string[],floats:number[][],pcm:number[][]}} */
+  const golden=JSON.parse(readFileSync(new URL('../tests/audio-synth-v1.json',import.meta.url),'utf8'));
+  for(const compiled of [false,true]) {
+    const text=await typeLines([...setup,...golden.expressions.map(e=>`(begin (write ${e}) (newline))`),
+      ...golden.expressions.map(e=>`(begin (write (audio-clip-samples (audio-floats->clip ${e} 8000))) (newline))`)],
+      {compiled,boot:true,lib:true});
+    assert.doesNotMatch(text,/error:/u);
+    const rows=[...text.matchAll(/#\(([^()]*)\)/gu)].map(m=>(m[1]??'').trim().split(/\s+/u).map(Number));
+    const expected=[...golden.floats,...golden.pcm];
+    assert.equal(rows.length,expected.length);
+    for(let i=0;i<expected.length;i++) {
+      const row=rows[i]??[],want=expected[i]??[];
+      assert.equal(row.length,want.length);
+      // Old nontranscendental paths and PRNG stay exact; VM transcendentals
+      // retain the pre-existing numerical tolerances.
+      for(let j=0;j<want.length;j++) assert.ok(
+        Math.abs((row[j]??NaN)-(want[j]??NaN)) <= (compiled ? (i<11 ? 1e-9 : 1) : 0),
+        `${compiled?'compiled':'reference'} golden ${i}/${j}`);
+    }
+  }
+});
+
 await check('cross-evaluator wave/noise/filter/preset floating and integer tolerances', async () => {
   const exprs = [
-    ...['square', 'saw', 'sine', 'triangle'].map(w =>
+    ...['square', 'saw', 'sine', 'triangle', 'white', 'breaker', 'tan', 'whistle', 'voice', 'bitnoise', 'rasp', 'fmsyn'].map(w =>
       `(audio-synth-samples '((waveform . ${w}) (noise . 0.3) (slide . -1000) (vibrato-depth . 30) (vibrato-rate . 20) (low-pass . 0.4) (high-pass . 0.02)) 8000 0.01 42)`),
     ...['pickup','jump','laser','hit','explosion'].map(p => `(audio-synth-samples (audio-synth-preset '${p} 42) 8000 0.01 42)`),
     '(audio-synth-samples (audio-synth-randomize 42) 8000 0.01 42)',
@@ -85,10 +128,10 @@ await check('cross-evaluator wave/noise/filter/preset floating and integer toler
     return [...text.matchAll(/#\(([^()]*)\)/gu)].map(m => (m[1] ?? '').trim().split(/\s+/u).map(Number));
   }
   const [a,b] = await Promise.all([samples(false), samples(true)]);
-  assert.equal(a.length,22); assert.equal(b.length,22);
+   assert.equal(a.length,38); assert.equal(b.length,38);
   for(let i=0;i<a.length;i++) {
     const x=a[i]??[],y=b[i]??[];assert.equal(x.length,80);assert.equal(y.length,80);
-    for(let j=0;j<x.length;j++) assert.ok(Math.abs((x[j]??NaN)-(y[j]??NaN)) <= (i<11 ? 1e-9 : 1), `row ${i} sample ${j}`);
+     for(let j=0;j<x.length;j++) assert.ok(Math.abs((x[j]??NaN)-(y[j]??NaN)) <= (i<19 ? 1e-9 : 1), `row ${i} sample ${j}`);
   }
 });
 await check('quiet cached require preserves definition identity and interactive last result', async () => {
@@ -102,9 +145,12 @@ await check('quiet cached require preserves definition identity and interactive 
 await check('every optional synthesis procedure has the authority docstring in both evaluators', async () => {
   const authority=readFileSync(new URL('../lib/documentation.lisp',import.meta.url),'utf8');
   const entries=[...authority.matchAll(/\((audio-(?:synth[^ ]*|float->signed16|floats->clip|normalize-samples)) "Audio" procedure "([^"]*)"\s+"([^"]*)"\)/gu)];
-  assert.equal(entries.length,9);
-  const expr=`(and ${entries.map(m=>`(equal? (documentation '${m[1]}) ${JSON.stringify(`${m[2]}\n${m[3]}`)})`).join(' ')})`;
-  for(const compiled of [false,true]) await truth(expr,compiled);
+   assert.equal(entries.length,10);
+   const exprs=entries.map(m=>`(equal? (documentation '${m[1]}) ${JSON.stringify(`${m[2]}\n${m[3]}`)})`);
+   for(const compiled of [false,true]) {
+     const text=await typeLines([...setup,...exprs],{compiled,boot:true,lib:true});
+     assert.doesNotMatch(text,/error:/u);assert.equal(text.match(/#t\n/gu)?.length,10,text);
+   }
 });
 await check('synthesis never touches unavailable device or backend', async () => {
   for(const compiled of [false,true]) {
@@ -116,7 +162,7 @@ await check('synthesis never touches unavailable device or backend', async () =>
 });
 await check('compiled image restores parameters samples clips and cached library identity', async () => {
   const text=await typeLines([...setup,
-    "(define p (audio-synth-preset 'pickup 42))",
+    "(define p (audio-synth-parameters '((waveform . rasp))))",
     '(define samples (audio-synth-samples p 8000 0.01 42))',
     '(define clip (audio-floats->clip samples 8000))',
     '(define alias clip)', '(define generator audio-synthesize)',
@@ -157,5 +203,45 @@ await check('seeded examples quiet load and explicit run in both evaluators', as
 await check('headless seeded CLI exact stdout and stderr without audio device', () => {
   const result=spawnSync(process.execPath,['bin/wdos.mjs','docs/examples/audio-seeded.lisp'],{encoding:'utf8'});
   assert.equal(result.status,0,result.stderr);assert.equal(result.stdout,'(8000 800 1/10)\n');assert.equal(result.stderr,'');
+});
+await check('extended examples quiet load cached require and device-free explicit run in both evaluators', async () => {
+  const source=readFileSync(new URL('../docs/examples/audio-extended.lisp',import.meta.url),'utf8');
+  const play=readFileSync(new URL('../docs/examples/audio-extended-play.lisp',import.meta.url),'utf8');
+  for(const compiled of [false,true]) {
+    let calls=0;
+    const text=await typeLines(['(load "/tmp/extended.lisp")','(load "/tmp/extended-play.lisp")','77',
+      '(require "/tmp/extended-play.lisp")','(require "/tmp/extended-play.lisp")','(= _ 77)',
+      '(run-file "/tmp/extended.lisp")','(run-file "/tmp/extended-play.lisp")',
+      "(audition-extended-wave 'unknown 42)"],{
+      compiled,boot:true,lib:true,files:{'/tmp/extended.lisp':source,'/tmp/extended-play.lisp':play},
+      audio:()=>{calls++;return unavailableAudioBackend;}});
+    assert.equal(text.match(/\([a-z]+ [12] 800 1\/10\)/gu)?.length,12,text);
+    assert.equal(text.match(/Sound is not ready; nothing played\./gu)?.length,1,text);
+    assert.ok(text.includes('#t\n> '),text);
+    assert.equal(text.match(/error:/gu)?.length,1,text);
+    assert.match(text,/invalid waveform/u);
+    // Only the explicit readiness-guarded run may ask for a backend.
+    assert.equal(calls,1);
+  }
+});
+await check('extended audition local tracked cleanup bounded waits in both evaluators (recording only)', async () => {
+  const source=readFileSync(new URL('../docs/examples/audio-extended-play.lisp',import.meta.url),'utf8');
+  for(const compiled of [false,true]) {
+    const backend=new RecordingAudioBackend();
+    const text=await typeLines(['(load "/tmp/audition.lisp")','(run-file "/tmp/audition.lisp")',
+      "(equal? (cdr (assq 'active-voices (audio-capabilities))) 0)"],{
+      compiled,boot:true,lib:true,files:{'/tmp/audition.lisp':source},audio:()=>backend});
+    assert.doesNotMatch(text,/error:/u);assert.ok(text.endsWith('#t\n> '),text);
+    assert.equal(text.match(/\(breaker audition-finished\)/gu)?.length,1,text);
+    assert.equal(backend.events.filter(e=>e.kind==='start').length,1);
+    assert.equal(backend.events.find(e=>e.kind==='start')?.gain,0.02);
+    assert.equal(backend.voices.size,0);
+  }
+});
+await check('headless extended CLI twelve exact summaries and empty stderr', () => {
+  const result=spawnSync(process.execPath,['bin/wdos.mjs','docs/examples/audio-extended.lisp'],{encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);assert.equal(result.stderr,'');
+  const names=['square','saw','sine','triangle','white','breaker','tan','whistle','voice','bitnoise','rasp','fmsyn'];
+  assert.equal(result.stdout,names.map((w,i)=>`(${w} ${i<4?1:2} 800 1/10)\n`).join(''));
 });
 report();

@@ -230,6 +230,7 @@ export function createReplWorkerKernel(options) {
         if (length < 0 || length > 3000 || payload === undefined || payload.length !== length) return STATUS.invalid;
         host.memory.writeBytes(DATA_AT, payload);
         const result = host.syscall(number, args[0] ?? 0, DATA_AT, length);
+        if (result === STATUS.pending) return PENDING;
         if (args[0] === 10) {
           const failure = graphicsFailure;
           graphicsFailure = 0;
@@ -432,6 +433,7 @@ export function createReplWorkerKernel(options) {
     } else if (message.type === 'debugger-snapshot') {
       options.onDebuggerSnapshot?.(message.snapshot);
     } else if (message.type === 'repl-state') {
+      if (['prompt', 'complete', 'failed'].includes(message.state)) host.cancelBitmapFiles();
       if (['prompt', 'continuation', 'application-input', 'debugger-input', 'complete', 'failed'].includes(message.state))
         options.onReplState?.(message.state);
     } else if (message.type === 'graphics-batch' || message.type === 'graphics-text-batch') {
@@ -540,7 +542,7 @@ export function createReplWorkerKernel(options) {
       // is answered the same way: a local model may load for a minute before
       // it answers, and the host still has the open in flight, so the
       // `continue` joins it rather than opening twice.
-      if (waiting?.number === SYSCALL.read || waiting?.number === SYSCALL.open) {
+      if (waiting?.number === SYSCALL.read || waiting?.number === SYSCALL.open || waiting?.number === SYSCALL.graphics) {
         if (waiting.number === SYSCALL.read) host.cancelTerminalRead();
         waiting = null;
         Atomics.store(control, 1, STATUS.busy);

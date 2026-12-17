@@ -1,6 +1,7 @@
 /** Native acceptance fixture. Event inspection only, not a VM or text editor. */
 import { ConsoleInput } from '../../src/input/console.js';
 import { encodeInputEvent, decodeInputEvent } from '../../src/input/events.js';
+import { mountAcceptance, copyEvidence } from './g5-acceptance.js';
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.querySelector('canvas'));
 const log = /** @type {HTMLElement} */ (document.getElementById('log'));
@@ -43,7 +44,8 @@ async function inspect(generation) {
 /** @param {number} mask explicit subscription */
 function arm(mask) {
   stop(); /** @type {HTMLElement|null} */ (document.activeElement)?.blur();
-  owner.syncFocus();zero=false;layout();owner.setSubscription(2,mask);revision=0n;
+  owner.syncFocus();zero=false;canvas.style.width='';canvas.style.height='';
+  layout();owner.setSubscription(2,mask);revision=0n;
   if((mask&32)!==0)owner.text.setCaret(16,24,16);
   void inspect(++token);
 }
@@ -52,16 +54,43 @@ function button(id,action) {
   /** @type {HTMLElement} */ (document.getElementById(id)).addEventListener('click',action);
 }
 button('all',()=>arm(511)); button('keys',()=>arm(19)); button('stop',stop);
-button('zero',()=>{zero=!zero;layout();});
+button('text',()=>arm(32|64|128|256|16));
+button('zero',()=>{
+  zero=!zero;
+  canvas.style.width=zero?'0px':'';
+  canvas.style.height=zero?'0px':'';
+  layout();
+});
 button('context',()=>{
   if(owner.selection!==2 || (owner.mask&256)===0)return;
   owner.text.setContext(++revision,'hello',1,4);
   log.textContent+='Installed one-operation context hello[1,4). Observe replacement X, not duplicate text/edit.\n';
 });
 window.addEventListener('resize',layout);
-window.addEventListener('pagehide',()=>{stop();owner.dispose();},{once:true});
+const observer=new ResizeObserver(layout); observer.observe(canvas);
+window.addEventListener('pagehide',()=>{stop();observer.disconnect();owner.dispose();},{once:true});
 layout();
+const snapshot=()=>{
+  const rect=canvas.getBoundingClientRect(), context=owner.text.context;
+  return copyEvidence({engine:navigator.userAgent,dpr:devicePixelRatio,
+    css:{left:rect.left,top:rect.top,width:rect.width,height:rect.height},
+    backing:{width:canvas.width,height:canvas.height},
+    geometry:{width:owner.width,height:owner.height,cols:owner.cols,rows:owner.rows,cell:owner.cell},
+    selection:owner.selection,mask:owner.mask,queued:owner.general.length,
+    pendingReader:owner.pending!==null,capture:owner.pointer.capture,buttons:owner.pointer.buttons,
+    proxy:owner.text.proxy!==null,composing:owner.text.composing,
+    context:context===null?null:{revision:context.revision,start:context.start,end:context.end,
+      scalars:Array.from(context.text,c=>c.codePointAt(0))},
+    events:events.map(event=>{
+      if(event.text===undefined)return event;
+      const scalars=Array.from(event.text);
+      return {...event,text:scalars.slice(0,256).join(''),textScalars:scalars.length,
+        diagnosticPreviewTruncated:scalars.length>256};
+    })});
+};
+mountAcceptance(/** @type {HTMLElement} */ (document.getElementById('acceptance')),snapshot);
 Object.assign(window,{g5Mixed:{owner,events,
+  snapshot,
   get dpr(){return devicePixelRatio;},
   get geometry(){return {width:owner.width,height:owner.height,cell:owner.cell};},
 }});

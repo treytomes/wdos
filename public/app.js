@@ -28,6 +28,9 @@
  */
 
 import { COG_EXAMPLES, COG_LIBRARY, createCogKernel, examplePath } from './src/cog/kernel.js';
+import { COG_SOUNDS, soundPath } from './src/cog/sounds.js';
+import { COG_UTILITIES, utilityPath } from './src/cog/utilities.js';
+import { COG_GAMES, gamePath } from './src/cog/games.js';
 import { fetchAppConfig } from './src/config.js';
 import { SEED_FILES } from './src/cog/programs.js';
 import { canRunInWorker, createReplWorkerKernel } from './src/wasm/repl-worker-kernel.js';
@@ -259,6 +262,9 @@ async function main() {
   // The example programs, seeded at /usr/examples for
   // (load "/usr/examples/...").
   const examples = await fetchTexts(COG_EXAMPLES);
+  const sounds = await fetchTexts(COG_SOUNDS);
+  const utilities = await fetchTexts(COG_UTILITIES);
+  const games = await fetchTexts(COG_GAMES);
   const atlas = await loadFontAtlas();
   // The toolbar along the bottom of the page holds the controls that change the
   // machine: what /home is, the host key, and the session images. It takes its
@@ -360,6 +366,9 @@ async function main() {
       ...SEED_FILES,
       ...[...library].map(([path, text]) => /** @type {const} */ ([`/${path}`, text])),
       ...[...examples].map(([path, text]) => /** @type {const} */ ([examplePath(path), text])),
+      ...[...sounds].map(([path, text]) => /** @type {const} */ ([soundPath(path), text])),
+      ...[...utilities].map(([path, text]) => /** @type {const} */ ([utilityPath(path), text])),
+      ...[...games].map(([path, text]) => /** @type {const} */ ([gamePath(path), text])),
     ],
     home: home.provider,
     // The desktop shell can reach the computer's own disk through its Rust

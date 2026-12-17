@@ -1,0 +1,16 @@
+;;; Device-free v2 summary/check. Quiet on load/require, finite explicit run.
+(require 'audio-synth)
+(define (extended-synthesis-summary)
+  (for-each
+    (lambda (entry)
+      (let* ((wave (car entry))
+             (p (audio-synth-parameters (list (cons 'waveform wave))))
+             (clip (audio-synthesize p 8000 0.1 42)))
+        (unless (equal? (audio-clip-samples clip)
+                        (audio-clip-samples (audio-synthesize p 8000 0.1 42)))
+          (error "Seeded samples did not repeat" wave))
+        (write (list wave (cdr entry) (audio-clip-sample-count clip)
+                     (audio-clip-duration clip)))
+        (newline)))
+    (audio-synth-waveforms)))
+(when (main-module?) (extended-synthesis-summary))

@@ -9,7 +9,7 @@ const { fileManifest, sha256 } = require('../src/toolchain.mjs');
 const { analyzeSnapshot } = require('../src/runtime.mjs');
 const root = path.resolve(__dirname, '..');
 const repository = path.resolve(root, '..');
-const inputs = ['src', 'lib', 'assets/wasm', 'LICENSES', 'docs/examples'];
+const inputs = ['src', 'lib', 'usr/util', 'usr/games', 'assets/wasm', 'assets/sounds', 'LICENSES', 'docs/examples'];
 function inputManifest() {
   const files = { 'package.json': sha256(fs.readFileSync(path.join(repository, 'package.json'))) };
   for (const name of inputs) for (const [file, hash] of Object.entries(fileManifest(path.join(repository, name))))

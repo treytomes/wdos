@@ -1,0 +1,38 @@
+;; Console-only demonstration. Import is silent; run in the compiled wdos UI.
+(require 'console-ui)
+(define (ui-counter-application)
+  (let ((theme (ui-theme (color 225 230 240) (color 20 28 40) (color 45 60 80)
+                          (color 65 100 145) (color 255 255 255) (color 100 220 190) (color 110 110 110))))
+    (ui-application 0
+      (lambda (app size)
+        (list (ui-view 'increment 'button (ui-rectangle 2 3 15 1) #t '())
+              (ui-view 'quit 'button (ui-rectangle 19 3 10 1) #t '())))
+      (lambda (app event target)
+        (let ((key (vector-ref event 2)))
+          (cond
+            ((and (eq? (vector-ref event 0) 'key) (eq? (vector-ref event 1) 'down) (eq? key 'q))
+             (ui-quit! app))
+            ((or (eq? (vector-ref event 0) 'activate)
+                 (and (eq? (vector-ref event 0) 'pointer) (eq? (vector-ref event 1) 'down)
+                      (eq? (vector-ref event 6) 'primary)))
+             (case target
+               ((increment) (ui-set-model! app (+ 1 (ui-model app))))
+               ((quit) (ui-quit! app)))))
+          (ui-invalidate! app (ui-surface app))))
+      (lambda (app now elapsed) #f)
+      (lambda (app damage)
+        (let ((surface (ui-surface app)))
+          (when (eq? damage #t) (set-console-colors! (vector-ref theme 0) (vector-ref theme 1)) (clear))
+          (ui-write! surface 2 1 (string-append "Counter: " (number->string (ui-model app)) "     ")
+                     (vector-ref theme 0) (vector-ref theme 1))
+          (for-each
+            (lambda (entry)
+              (let ((view (car entry)))
+                (ui-draw-button! (cdr entry)
+                  (if (eq? (vector-ref view 0) 'increment) "Increment" "Quit")
+                  (equal? (ui-focus app) (vector-ref view 0)) #t theme)))
+            (vector-ref app 2))
+          (ui-write! surface 2 5 "Tab / Shift+Tab: focus; Enter / Space: activate; Q: quit"
+                     (vector-ref theme 0) (vector-ref theme 1))))
+      (lambda (app) #f))))
+(when (main-module?) (ui-run! (ui-counter-application)))

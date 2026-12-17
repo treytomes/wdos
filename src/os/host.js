@@ -17,6 +17,7 @@ import { CONSOLE_CONTROL } from '../fs/control.js';
 import { CONSOLE_KEY_WORDS } from '../input/console.js';
 import { Display } from '../display/display.js';
 import { Graphics } from './graphics.js';
+import { BitmapFiles } from './bitmap-files.js';
 import { presentationSnapshot, presentationColor } from '../input/presentation.js';
 import { rgba } from '../display/color.js';
 
@@ -120,6 +121,9 @@ export class Host {
       read: (buffer) => this._readTerminal(buffer),
       sink: (bytes) => { this._terminal.print(terminalDecoder.decode(bytes, { stream: true })); return bytes.length; },
     }) ?? null;
+    this.bitmapFiles = new BitmapFiles(this._vfs, this._graphics.bitmaps);
+    this.bitmapFiles.noteWrite = path => { this._noteWrite(path, FILE_KIND.file); };
+    this._graphics.onReset = () => { this.cancelBitmapFiles(); };
     /** @type {Promise<string | null> | null} */
     this._terminalInput = null;
     this._terminalBytes = new Uint8Array(0);
@@ -247,6 +251,8 @@ export class Host {
         if (!Number.isSafeInteger(second) || !Number.isSafeInteger(third) || second < 0 || third < 0 ||
             third > 3000 || second + third > this._memory.byteLength) return STATUS.invalid;
         const packet = this._memory.readBytes(second, third).slice();
+        if (first === 12 && packet.length >= 12 && [207, 208].includes(new DataView(packet.buffer).getUint32(4, true)))
+          return this._bitmapFile(second, packet);
         const status = this._graphics.call(first, packet);
         if (first === 11 && status === 0) this.resetAudio();
         if (status > 0) this._memory.writeBytes(second, packet);
@@ -1218,6 +1224,40 @@ export class Host {
     return this._vfs;
   }
 
+  /** Owned high-level PNG request, joined once and delivered into retry memory.
+   * @param {number} address reply address @param {Uint8Array} packet owned request */
+  _bitmapFile(address, packet) {
+    const view = new DataView(packet.buffer);
+    const op = view.getUint32(4, true), target = view.getUint32(0, true);
+    let path;
+    try {
+      if (packet.length > 1012 || !target || view.getUint32(8, true) !== 0) return STATUS.invalid;
+      path = new TextDecoder('utf-8', { fatal:true }).decode(packet.subarray(12));
+      if (!path || path.includes('\0') || (!path.startsWith('/') && path !== '~' && !path.startsWith('~/'))) return STATUS.invalid;
+      path = normalize(expandHome(path));
+    } catch { return STATUS.invalid; }
+    const key = `bitmap:${op}:${target}:${address}:${path}`;
+    return this._join(key, entry => {
+      if (this._graphics.call(10, new Uint8Array()) < 0) return STATUS.invalid;
+      try {
+        const started = this.bitmapFiles.begin(op, target, path);
+        entry.deliver = status => {
+          if (status > 0) {
+            view.setUint32(8, this.bitmapFiles.accept(started.transaction), true);
+            this._memory.writeBytes(address, packet);
+          }
+        };
+        return started.work.then(status => status < 0 ? status : packet.length);
+      } catch { return STATUS.invalid; }
+    });
+  }
+  /** Cancel only provisional file work, never committed image handles. */
+  cancelBitmapFiles() {
+    const cancelled = this.bitmapFiles.cancel();
+    for (const key of this._inFlight.keys()) if (key.startsWith('bitmap:')) this._inFlight.delete(key);
+    return cancelled;
+  }
+
   /** CLOSE every file this machine opened: a halted machine holds nothing open. */
   closeFiles() {
     this._graphics.reset();
@@ -1225,6 +1265,7 @@ export class Host {
     for (const release of this._consoleMirrors) release();
     this.cancelRead();
     /** @type {import('./terminal-control.js').StateTerminal} */ (this._terminal).consoleInput?.reset();
+    /** @type {import('./terminal-control.js').StateTerminal} */ (this._terminal).resetConsoleReservations?.();
     this._terminalBytes = new Uint8Array(0);
     for (const [, open] of this._fds) {
       this._vfs?.close(open.handle);

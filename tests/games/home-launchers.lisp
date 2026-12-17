@@ -1,0 +1,10 @@
+;;; Optional games stay lazy and never replace these home-only launchers.
+(define (breakout) (run-file "/usr/games/breakout"))
+(define (jezzball) (run-file "/usr/games/jezzball"))
+(define (tetris) (run-file "/usr/games/tetris"))
+(define (pong . options)
+  (if (null? options) (run-file "/usr/games/pong")
+      (begin (require "/usr/games/pong/init.lisp") (apply pong-run! options))))
+(define (nibbles . options)
+  (if (null? options) (run-file "/usr/games/nibbles")
+      (begin (require "/usr/games/nibbles/init.lisp") (apply nibbles-run! options))))

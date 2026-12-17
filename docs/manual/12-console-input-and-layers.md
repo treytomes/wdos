@@ -1,4 +1,4 @@
-# 12. Console, input and program text layers
+# 12. Console, input and program layers
 
 This chapter is the complete reference for the **implemented** console API in
 both evaluators. Start with [the prompt tutorials](02-the-prompt.md#console-position-and-colors)
@@ -13,6 +13,8 @@ to start their guarded demos. `load` only installs their definitions:
 [console drawing](../examples/console-drawing.lisp),
 [finite frames](../examples/finite-frames.lisp),
 [program text](../examples/program-text.lisp),
+[pixel shapes](../examples/pixel-shapes.lisp),
+[pixel points](../examples/pixel-points.lisp),
 [keyboard inspectors](../examples/keyboard-inspectors.lisp),
 [Unicode buffer](../examples/unicode-buffer.lisp),
 [mixed devices](../examples/input-mixed-devices.lisp) and
@@ -38,7 +40,7 @@ older runtime can lag it: consult `(documentation 'name)` in that machine.
 - [Live terminal ports](#live-terminal-ports): shared line input and explicit controls.
 - [Mouse and wheel input](#mouse-and-wheel-input): CSS coordinates, capture,
   native wheel units and explicit console-cell conversion.
-- [Program layers](#program-layers): handles, all text methods and presentation.
+- [Program layers](#program-layers): handles, text/pixel methods and presentation.
 - [Startup and prompts](#startup-and-prompts): a persistent shell-style setup.
 
 ## System reports and editable Lisp
@@ -151,6 +153,63 @@ mode, held keys or queued events. Input mode has its own scope.
 
 ## Drawing
 
+### Scoped top console headers
+
+An application can reserve a header on the **console's own text plane**. Unlike
+program-layer overlays, positioned text in this header remains visible while
+the ordinary line editor reads. This does not relax layer suppression or create
+another keyboard owner.
+
+| Call | Result or effect |
+| --- | --- |
+| `(console-reserved-top)` | Effective reserved row count, or zero. |
+| `(console-reserve-top! rows)` | Reserve top rows and return an exact release receipt. |
+| `(console-release-top! receipt)` | Release the most recent reservation and restore its covered header cells; unspecified. |
+| `(with-console-reserved-top rows thunk)` | Scoped reservation; return the thunk's value and release on return/unwind. |
+
+The requested count is an exact integer from 1 to 64 and must initially leave
+at least one stream/input row. At most eight reservations may nest, each saving
+at most 65536 backing cells. A nested scope cannot request fewer rows than its
+parent. Acquisition/release while a line is active, invalid receipts and
+out-of-order release are refused before effects.
+
+Stream writes, automatic and explicit scrolling, `console-clear!`, caret
+movement and the normal editor stay below the effective header. Positioned
+drawing retains full-grid coordinates and may intentionally draw inside it.
+Use `with-console-state` for temporary colors/inverse; release does not rewind
+the transcript caret or restore style. Default behavior is unchanged without
+a reservation.
+
+```lisp
+(with-console-reserved-top 5
+  (lambda ()
+    (with-console-state
+      (lambda ()
+        (set-console-inverse! #f)
+        (console-write-at! (- (car (console-size)) 29) 1
+                           "Mean compound: n/a" color:white color:blue)))
+    (console-flush)
+    (read-line)))
+```
+
+On shrink, the effective header is clipped to leave one stream/input row;
+applications should hide their panel if it no longer fits and reanchor at a
+safe boundary. The normal grid resize still cancels an active line, rather
+than replaying it at stale geometry. At extremely small sizes the one remaining
+stream row can lie within the originally saved header: releasing restores the
+original header there too. Newly allocated header columns restore as blank.
+The Host restores clipped backing cells as well, so an old panel cannot
+reappear on later growth. Halt releases reservations after cancelling input.
+
+These receipts/scopes are transient UI ownership, not session-image resources.
+Release them before saving/restoring images; UI reattachment is unsupported.
+Unsupported/headless terminals raise a condition. Controls 34 (eight-byte
+row/receipt packet), 35 (four-byte release receipt) and 36 (four-byte effective
+count) use the existing terminal-handle control syscall. Reservation requires a
+writable handle even though it returns a receipt; no new syscall is introduced.
+
+### Positioned drawing and scrolling
+
 | Call | Result or effect |
 | --- | --- |
 | `(console-clear!)` | Fill the visible console with spaces using effective colors after inverse; move caret to `(0 0)`. |
@@ -195,6 +254,96 @@ transparent RGB channels, not pre-inverse selections.
     (list (car (console-cell 0 2)) (console-cell -1 0))))
 ; (9 #f), on a grid with at least three rows
 ```
+
+### Restoring application screens
+
+For a dedicated console application, use `(with-console-screen thunk)`.
+It preserves the previous console text and caret/style, lets the thunk redraw
+the console, then restores that prior screen on return or unwind. It also hides
+other program layers **for presentation only** while active; their content,
+alpha and modes are not reset. No keyboard owner is selected implicitly.
+
+The lower-level `(console-save-screen!)` returns a receipt, and
+`(console-restore-screen! receipt)` restores that exact active scope. Both use
+the existing terminal control syscall (four-byte controls 37 and 38); acquisition
+requires a writable terminal even though it returns a receipt. The initial
+snapshot is at most 65536 backing cells. An existing screen/header reservation,
+an active line editor or stale receipt is refused before effects.
+
+```lisp
+(with-console-screen
+  (lambda ()
+    (console-clear!)
+    (console-write-at! 2 1 "Temporary application")
+    (console-flush)
+    (with-input-events '(key resize)
+      (lambda () (input-read-event)))))
+```
+
+Choose exactly one input interface for the application. General events permit
+a program-owned composer and resize handling without a competing line editor.
+Halt cancels input and restores the snapshot. Restoration includes hidden backing
+after shrink/grow; newly allocated cells are blank, and caret state clamps to
+current geometry. It does not restore files, history, environment settings or
+input subscription state; input scopes restore their own ownership.
+
+Application screen receipts are transient Host authority, not saved-image UI.
+Close the scope before image operations. A reference evaluator may support finite
+scopes without certifying an indefinitely suspended/replayed application loop.
+
+## Console UI applications
+
+Explicitly `(require 'console-ui)` loads the optional `/lib/console-ui.lisp`
+entry point and `/lib/console-ui/` components. It is a **cell-based console UI**,
+not a pixel/tile toolkit. The existing `ui-*` names are console-specific; import
+does not draw, start an event loop, or take input ownership.
+
+```lisp
+(require 'console-ui)
+(run-file "/usr/examples/console-ui.lisp")
+```
+
+The guarded counter demo is quiet on `load`/`require`. `run-file` starts it:
+Tab/Shift+Tab focus buttons, Enter/Space activate, primary clicks select, and
+Q exits. The prior screen/style/input are restored. It needs a real console;
+batch CLI can use data helpers/injected drivers but cannot provide a screen.
+
+`ui-application` takes a model plus layout, event, update, render and cleanup
+callbacks. `ui-run!` owns one `with-console-screen` and one key/pointer/wheel/
+resize subscription. Each frame flushes before waiting, processes at most64
+events, clamps elapsed time to0–250ms, and renders only invalidated cells.
+`ui-model`/`ui-set-model!` access data; `ui-invalidate!` requests damage;
+`ui-quit!` ends the loop. Cleanup precedes input/screen restoration.
+
+Views are absolute cell rectangles clipped to their ancestors. Stable data IDs
+support keyboard focus and captured slider/scrollbar drags; recovery, resize
+and removal cancel captures. `ui-draw-window!`, button/checkbox/slider painters
+use console colors and raw CP437 cells, not another program display layer.
+Dirty regions are bounded; more than32 disjoint regions request a full repaint.
+
+`ui-file-dialog`/`ui-open-dialog!` provide a framed filename modal in the **same
+loop**, not `read-line` or a nested reader. It supports512 scalar characters,
+key editing and focus/accept/cancel buttons. Pass damage to
+`ui-draw-file-dialog!` so ignored mouse moves draw nothing and edits repaint
+only affected controls. This is key-driven CP437 presentation, not native
+clipboard/IME/G4 text integration.
+
+`ui-menu-heading` and `ui-menu-bar` provide EDIT-inspired pull-downs attached
+with `ui-set-menu-bar!`, inside that same loop. The themed bar owns row0.
+F10 or Alt+heading mnemonic opens it; arrows navigate enabled actions,
+Enter/Space or primary clicks select, and Escape/F10 closes. Unchanged hover
+draws nothing; changed hover repaints only affected rows. Applications handle
+`command`, `menu-open` and `menu-close` events and refresh descriptors with
+`ui-menu-bar-update!`. While `ui-menu-bar-active?` is true, games freeze their
+simulation and stop owned sounds without changing their underlying pause state.
+`ui-menu-bar-help!` opens bounded read-only help, dismissed with Enter/Escape/F10
+or Close. Tetris and Pong use Game/Options/Help and F2 Controls; resize/recovery
+closes foreground menus, and filename dialogs retain priority.
+
+The library's data-driver seam is `ui-driver`/`ui-drive!`; it does not grant
+native capabilities. Keep models separate from transient applications,
+callbacks, input/screen ownership and live resources. Close the application
+before image operations; UI image reattachment is not supported.
 
 ## Colors and transparency
 
@@ -664,7 +813,7 @@ Finite runnable examples (definitions install silently on `load`/`require`):
 Each uses at most twenty 100ms polls and stops early on unmodified Escape.
 [Inspector](../examples/pointer-inspector.lisp) reports mixed snapshots;
 [console drawing](../examples/pointer-console-draw.lisp) marks complete cells
-while primary is held using existing positioned text, not an unshipped pixel API;
+while primary is held using positioned text rather than pixel primitives;
 [wheel units](../examples/pointer-wheel-units.lisp) reports horizontal/vertical
 deltas without pretending every unit means pixels. Synthetic owner/VM checks
 cover transport/state; actual capture, wheel hardware, browser zoom and
@@ -942,6 +1091,66 @@ input behavior. Existing native Chromium evidence covers basic keys, selected
 replacement and outside mouse release/pixel wheel; OS IME, clipboard, hardware
 line/page wheels, zoom and WebKit/Tauri remain explicit native acceptance work.
 
+## Native acceptance, not automatic certification
+
+The finite [native inspector](../examples/input-native-acceptance.lisp) adds
+all nine kinds to one actual VM reader. It observes transactions, not an editor:
+
+```lisp
+(load "/usr/examples/input-native-acceptance.lisp") ; quiet
+(demo-native-input #f 0 0)                        ; (completed 0)
+(demo-native-input #f 120 250)                    ; contextless, about30s
+(run-file "/usr/examples/input-native-acceptance.lisp")
+```
+
+The guarded run installs revision1, `"hello"` scalar selection `[1,4)`, then
+ends on its first complete valid replacement, Escape or120 polls of250ms.
+Timeouts count against that budget. Shift+X should report one replacement
+with payload scalar88, not both text and replacement. Each event reports its
+sequence/epoch and kind; pointer/wheel report CSS position/current complete
+cell, text/replacement report full assembled Unicode scalar numbers, and
+composition reports **preview only**. Sequence gaps/coalescing are allowed;
+an epoch is an ownership boundary, not a timestamp. The inspector does not
+apply an editor document; use the Unicode buffer above for that.
+
+Part assembly is bounded to16384 scalars (at most64KiB UTF8), and validates
+id/source/epoch/part and, for replacement, revision and selected range.
+An initial scope-return notice predates the newly installed context; later
+loss removes its authority and discards partials. A stale replacement is not
+applied. Scope exit restores line ownership and removes the transient proxy,
+context and capture. Key characters are absent in TEXT scopes; never also
+insert from key edges, previews or edit intentions. Native CRLF/UTF16 handling
+does not change the public **Unicode scalar** selection/revision contract.
+
+Developers use `tools/browser/g5-acceptance.md` in the source checkout for four
+manageable human groups: Host Save; geometry/pointer/secondary; IME/human paste;
+mixed ownership and engine review. The isolated random-origin Host Save
+fixture also runs this example through the actual compiled worker and exposes
+a read-only evidence dashboard. The owner-only mixed fixture is a separate DOM
+diagnostic, not VM transport proof. Neither reads/writes the OS clipboard or
+offers G6 clipboard APIs. A human supplies non-sensitive paste text; no agent
+may scrape shared clipboard contents or alter OS keyboard/IME configuration.
+
+Required initial native targets are Ubuntu Linux Chromium (and installed PWA
+chrome when claimed) and independently isolated Ubuntu Tauri/Wry/WebKitGTK.
+Record versions, hardware, layout/installed IME, scale, gesture order, exact
+observations and limitations. Other OSs/engines are untested.
+The current human-tested profile is Ubuntu/Tauri and standalone Brave with a
+standard QWERTY layout and Bluetooth trackball. The user reported successful
+Save/refusal, resize/Brave zoom, pointer/menu/recovery and Tauri paste/replacement
+observations; exact Brave version and numerical measurements were not recorded.
+The user also passed native Brave Ctrl+V in the compiled contextless and selected
+scopes, reporting one transaction per paste without duplication. G5 practical
+sign-off is complete for this tested profile. The source acceptance card distinguishes these
+observations from unverified real IME/dead keys/autocorrect, physical monitor/DPR,
+unobserved hardware/download variants, installed-PWA chrome and other engines.
+Historical Chromium DOM checks and headless tests do not certify those untested
+variants or every WebKit/Tauri configuration. Style/emulated scale proves DOM math
+only; browser-tool page keys do not prove OS/Host shortcuts. Never open the
+personal Tauri session automatically: distinct identity/data/single-instance
+isolation must be proved before a separate automated native launch. Human runs
+of the finite Lisp inspector are separate from launching or restoring a session.
+
 ## Live terminal ports
 
 `/dev/console` and `/dev/tty` alias the same live terminal. They share UTF-8
@@ -1008,8 +1217,8 @@ line mode with a visible cursor; screen/history/input state is not image data.
 
 The built-in display library exposes program-owned layers 0–7; **3 is protected
 console text**. Layers 0–2 are in front of it, 4–7 behind it. Use console operations for
-3. Only `off`, `solid-color` and `text` can be selected from Lisp; pixels,
-images, sprites, tiles and off-screen displays are not implemented public APIs.
+3. `off`, `solid-color`, `text` and `pixel` can be selected from Lisp.
+Images, sprites, tiles and off-screen displays are not implemented public APIs.
 
 ### Handles, modes and solid colors
 
@@ -1017,7 +1226,7 @@ images, sprites, tiles and off-screen displays are not implemented public APIs.
 | --- | --- |
 | `(display-layer n)` | Borrowed opaque `#<display>` handle; exact slot 0–7 except 3. |
 | `(display-mode n)` | Selected mode symbol; querying 3 may return `text`. |
-| `(set-display-mode! n mode)` | Select `'off`, `'solid-color` or `'text`, except on 3; synchronous. |
+| `(set-display-mode! n mode)` | Select `'off`, `'solid-color`, `'text` or `'pixel`, except on 3; synchronous. |
 | `(display? value)` | Boolean wrapper predicate, true even for a stale handle; no host query. |
 | `(display-alpha d)` | Selected whole-layer real alpha 0–1. |
 | `(set-display-alpha! d alpha)` | Require real 0–1; change alpha, not contents. |
@@ -1030,6 +1239,8 @@ even after switching back. Same-mode selection preserves them. Reacquire with
 but need not return `eq?` wrappers. Ordinary mode swaps retain reserved content,
 color and alpha. Wrong/stale handles and wrong modes raise conditions;
 `display?` alone cannot establish usability.
+Handle use also validates its private ID as an exact positive unsigned32 integer;
+malformed canonical wrappers cannot wrap or coerce an ID into another attachment.
 Fresh layers have whole-layer alpha 1; fresh solid layers are black and fresh
 text layers select light-gray/transparent with inverse off.
 
@@ -1101,6 +1312,255 @@ prompt, flush and wait for a frame during program/raw execution:
 
 The result contains no handle; it will not block a later save. When line input
 resumes, the overlay disappears from presentation but its content remains.
+
+### Pixel drawing
+
+These boot-loaded methods require an attached **pixel** handle `d`, not a text,
+solid, off, stale or protected handle. They never acquire terminal/input ownership
+or change the console's style, caret, history, streams or last result.
+Standard `display`/`write` remain printing; `(clear)`/`console-clear!` remain console
+operations. Pixel `clear!` is a separate, handle-first procedure.
+
+| Call | Result or effect |
+| --- | --- |
+| `(pixel-dimensions d)` | Fresh exact `(width height)` in logical buffer pixels. |
+| `(pen-color d)` | Fresh canonical immutable color; initially opaque white. |
+| `(set-pen-color! d color)` | Select the pen for future pixel drawing. |
+| `(pixel d x y)` | Fresh canonical RGBA snapshot, or `#f` outside the buffer. |
+| `(set-pixel! d x y [color])` | Source-over one pixel. |
+| `(draw-line d x0 y0 x1 y1 [color])` | Inclusive native Bresenham segment. |
+| `(draw-rect d x0 y0 x1 y1 [color])` | Outline between opposite inclusive corners. |
+| `(fill-rect d x0 y0 x1 y1 [color])` | Filled opposite-corner rectangle. |
+| `(draw-poly d vertices [color])` | Closed native polygon outline. |
+| `(fill-poly d vertices [color])` | Native even-odd polygon fill. |
+| `(draw-ellipse d x0 y0 x1 y1 [color])` | Native outline in opposite-corner bounds. |
+| `(fill-ellipse d x0 y0 x1 y1 [color])` | Filled ellipse in opposite-corner bounds. |
+| `(clear! d [color])` | **Replace**, not blend, all pixels; default transparent RGBA zero. |
+| `(scroll-x! d amount)` | Positive right, negative left; exposed pixels become RGBA zero. |
+| `(scroll-y! d amount)` | Positive down, negative up; exposed pixels become RGBA zero. |
+
+**Units and limits.** Coordinates/scroll amounts are signed 32-bit **exact**
+integers, x then y, top-left origin. Corners may be reversed; they are **not
+width/height arguments**. One logical buffer pixel corresponds to one whole
+drawable-page CSS pixel, independent of the text grid and DPR. Native layout rounds
+page dimensions, retaining a minimum 1×1 buffer on zero surfaces; do not infer it
+from `display-size`, canvas backing pixels or font metrics. Query `pixel-dimensions`.
+Resize retains the overlapping top-left image; cropped pixels are lost, new pixels
+transparent. At most **4096 per axis and 4194304 pixels** (16 MiB RGBA) per reserved
+pixel layer; excessive layout/selection refuses before replacing its buffer or
+attachment. Ordinary mode swaps retain that slot's pixel reserve/pen/alpha.
+`draw-line` additionally refuses a maximum axis span above **65536** pixels rather
+than restarting Bresenham at a clipped endpoint. Polygon input is a proper list or
+vector of at most **128 vertices**, each an exact two-item list/vector `(x y)`.
+Empty polygons do nothing; one vertex plots; two outline both directions. Filling
+fewer than three vertices falls back to the outline.
+
+**Native raster, not geometric shape clipping.** Pixel writes and line visits
+outside the buffer are skipped. Rectangles and ellipses first clip their corner
+bounds, then rasterize the resulting rectangle/ellipse; an edge-crossing outline
+can acquire a border on the clipping edge. Fully disjoint bounds do nothing.
+Polygons clamp **each vertex** to the buffer before outlining or filling; an
+offscreen polygon may therefore draw on its border. Fill uses even-odd crossings
+sampled at pixel centres. Ellipse radii below half a pixel plot the rounded centre.
+Native outlines revisit corners/vertices/symmetric pixels; translucent ink blends
+on **every visit**, without deduplication. These are `PixelDisplay` semantics, not
+a separately implemented Lisp rasterizer.
+
+Omitted drawing colors use the layer's pen; exactly one optional canonical color
+overrides that call without changing the pen. Clear is different: its omitted
+color is transparent, not the pen. Source-over preserves stored pixel alpha;
+whole-layer `display-alpha` affects presentation only, never pixel queries.
+Scrolling copies stored bytes, clearing exposed gaps; shifts at least the
+corresponding dimension clear everything. Pen, clear color, layer alpha and
+console/text selections are independent.
+
+**Delivery and errors.** All source coordinates, vertices, arities and colors,
+including invisible suffixes, validate before that operation has effects. No
+rounding, truncation, integer wrap or unbounded offscreen materialization.
+Mutations use owned copies in the same bounded **3000-byte** graphics envelope as
+program text. One real 100-point loop takes one **2800-byte** worker post after
+setup, not 100 blocking controls. An entire envelope is preflighted before effects,
+including stale/wrong-kind suffixes; no valid prefix from a refused envelope
+draws. Exhaustion submits the previous bounded envelope, so this is not rollback
+across already delivered envelopes. First deferred refusal is reported once at
+`console-flush`, queries, output/environment barriers, waits or datum completion.
+Empty stream writes do not split drawing. Queries drain earlier work and return
+owned pure snapshots; errors/unspecified mutators preserve `_`. Flush explicitly
+before a long non-yielding loop, or use `wait-frame` to make a frame visible.
+
+Line/REPL/debugger ownership suppresses program pixels without erasing them;
+general/raw execution shows them normally. A restoring `with-console-screen`
+scope intentionally hides pixels even in raw mode; do **not** use it as a pixel
+demo overlay hack. Header reservations do not change that policy. Interruption,
+continue/abort and native-trap recovery retain the established input lifecycle;
+program `dynamic-wind` cleanup runs on unwind, not while suspended in a debugger.
+Halt/reboot or successful image restoration discards pixel reserves and invalidates
+all handles; refused restoration leaves them intact. The solid-backdrop-7 exception
+above is unchanged. Handles anywhere in globals/`_`/containers/closures, even stale,
+refuse images; color snapshots and pure vertex data are image-compatible.
+
+Use a **fresh demo session**: these finite examples require layer 0 unused,
+including any off-mode reserve, and refuse a currently active slot. They keep
+handles local, change only layer 0 and detach it in cleanup:
+
+```lisp
+(load "/usr/examples/pixel-shapes.lisp") ; quiet definitions
+(run-file "/usr/examples/pixel-shapes.lisp") ; five finite frames
+(run-file "/usr/examples/pixel-points.lisp") ; two frames, 100 calls each
+```
+
+The points example's small frame count respects reference datum replay limits;
+continuous animation belongs in the compiled worker. Headless actual-VM/native
+buffer checks prove ordering and raster bytes, **not physical GPU/browser/Tauri
+presentation or native certification**.
+
+## Bitmap images
+
+Bitmap images here are **graphics resources**, not the saved Wasm sessions in
+[chapter 5](05-images.md). They are immutable, owned CPU snapshots; no canvas or
+GPU authority enters Lisp. The boot-loaded display library supplies:
+
+| Call | Result or effect |
+| --- | --- |
+| `(make-image width height [color])` | Owned bitmap, transparent RGBA zero by default, or filled with a standard color. |
+| `(image? value)` | Canonical bitmap-wrapper predicate, including stale/released values; not a liveness test. |
+| `(image-width image)` / `(image-height image)` | Dimensions in bitmap pixels. |
+| `(image-pixel image x y)` | Fresh standard color, or `#f` outside the bitmap. |
+| `(image-region source x y width height)` | New independently owned bitmap snapshot of another bitmap or a current pixel display. Outside-source pixels are transparent zero. |
+| `(draw-image pixel-handle image x y)` | Draw the whole source at its natural size. |
+| `(draw-image pixel-handle image x y width height)` | Scale the whole source to that destination size. |
+| `(draw-image pixel-handle image x y width height sx sy sw sh)` | Explicit destination and source rectangles. |
+| `(release-image! image)` | Deliver earlier drawing/errors, then release ownership; all aliases become stale. No value. |
+
+Rectangles are **origin plus size**, not F3's opposite inclusive corners.
+Coordinates are exact signed32 integers; source draw origins must be nonnegative.
+All sizes are positive exact integers, at most4096 per axis and4194304 pixels.
+Zero sizes refuse, rather than silently becoming one pixel. Regions use signed
+origins and transparent padding without modifying or aliasing the source.
+Pixel-display snapshots contain only that display's buffer, not other layers,
+the console or a composited page; whole-layer alpha and focus suppression are not
+applied to readback. Bitmap `image-region`/pixel readback need no canvas.
+Each Host permits64 images and32MiB total image backing, including images whose
+Lisp aliases have been dropped. Quota/validation refusal allocates no image.
+Creation, bitmap crops and queries need no drawing surface; display snapshots
+and drawing need a real pixel display, not estimated console geometry.
+
+Drawing uses native `PixelDisplay.drawImage` nearest-neighbor sampling:
+`sx + floor(column * sw / width)` (and similarly for rows). Destination clipping
+does not rescale; samples outside the source are skipped, including transparent
+samples. Nontransparent samples blend source-over with the existing pixel
+buffer's integer rounding. Image snapshots keep straight RGBA bytes, including
+RGB hidden under alpha zero. Pen and layer alpha are unchanged. These statements
+describe CPU buffers, not bit-exact GPU/compositor results.
+
+The full-rectangle form is one44-byte command in the existing3000-byte graphics
+envelope, not per-pixel transport. Short forms query missing dimensions; use
+explicit rectangles when batching many draws. Whole envelopes validate handles,
+source IDs and rectangles before any prefix draws. Queries and release are
+ordered delivery/error barriers. A draw followed by release finishes drawing
+first; releasing an image cannot erase already drawn pixels or its independent
+regions. A second release or a stale/wrong-kind/foreign handle refuses.
+There are no automatic finalizers: use `dynamic-wind` to release your own images.
+
+Every bitmap wrapper reachable from a **session image**, even released/stale
+through `_`, containers or closures, refuses save. The incoming session reader
+also refuses canonical bitmap wrappers before file effects. Successful session
+restore/halt/reboot clears image backing; refused restore retains valid resources.
+An image path is not automatic resource reconstruction.
+
+```lisp
+(load "/usr/examples/bitmap-images.lisp") ; quiet definitions, no resources
+(run-file "/usr/examples/bitmap-images.lisp") ; finite, fresh unused layer 0
+```
+
+The example creates/fills, snapshots, scales and releases only its own images.
+It does not touch files, sound, personal settings or other layers. Headless tests
+exercise actual reference/compiled evaluators and worker/Host CPU buffers, not
+physical browser/Tauri rendering.
+
+### PNG files
+
+| Call | Result or effect |
+| --- | --- |
+| `(load-image path)` | Read a PNG through the **restricted VM tree**, returning an owned immutable bitmap. |
+| `(save-image image path)` | Encode and validate a bitmap completely, then write PNG through that same tree; return the encoded byte count. |
+
+Paths are case-sensitive. Leading `~`/`~/` means `/home`; embedded `~` does not
+expand. Relative paths follow the active source file, then the current directory,
+just like ordinary file operations. The resolved path is at most1000 UTF-8 bytes.
+Loading works from readable `/home`, `/tmp`, `/mnt/<name>`, `/mnt/host`, `/app`
+and `/usr` files. Saving obeys the existing permissions: normally `/home`, `/tmp`
+and mounted `/mnt/host` are writable; readonly application/system paths and other
+mounted folders remain readonly. Device paths are not bitmap files. No browser
+fetch of a VM filename, private native filesystem access or download is used.
+Bad signatures, corrupt/truncated/unsupported PNGs and file refusals raise
+conditions naming the path; no bitmap ID is returned on failure.
+
+The supported PNG subset is **8-bit, noninterlaced** grayscale, RGB, indexed,
+grayscale-alpha and RGBA. Indexed palettes and `tRNS` transparency for gray/RGB/
+indexed images are validated. At most8MiB encoded,256 chunks,4096 per axis and
+1048576 pixels are accepted. The PNG file pixel limit is deliberately smaller
+than `make-image`'s limit; crop a larger pixel snapshot before exporting it.
+Signature, IHDR, chunk order/length/CRC, exact inflated plane length, DEFLATE
+codes/distances, Adler checksum and a4096-block limit are checked before native
+decoding. Unsupported bit depths/interlace, APNG, compressed text/profiles and
+unrecognized ancillary chunks refuse. Only bounded `gAMA`, `cHRM`, `sRGB`,
+`pHYs` and small `tEXt` metadata are accepted besides palette/transparency.
+
+The portable decoder and deterministic RGBA8/filter0/stored-DEFLATE encoder use
+bounded pure code; Node tests also compare injected bounded Node inflation and
+the existing glyph PNG reader on real fixtures. The portable decoder ignores
+color-space metadata and preserves straight8-bit RGBA, including hidden RGB.
+In a browser, an injected/native `createImageBitmap` follows the complete
+portable preflight; its bitmap is copied through a bounded canvas readback,
+closed on success/failure, and the canvas is reset. Premultiplication and
+color-space conversion are requested as `none`, but canvas/engine readback may
+round translucent colors, discard alpha0 RGB or interpret metadata differently.
+There is **no bit-exact native/portable decoder promise**, especially at low
+alpha. The stored bitmap is the immutable readback actually returned; pure
+`make-image`/crop and F3 pixel bytes are not silently normalized.
+
+One private file/codec transaction per Host is allowed; another refuses as busy.
+At most four unfinished transactions share a JS module realm, including cancelled
+jobs awaiting native completion: replacement Hosts cannot accumulate an unlimited
+number of abandoned native decodes. Native `createImageBitmap` has no cancel API;
+its late bitmap is closed, never published, and its slot is retained until then.
+Decoded backing reserves the ordinary64-image/32MiB quota before decode.
+Encoded/raw/native readback/staging costs are separately bounded by the format
+limits and a conservative64MiB per-transaction staging envelope, not sent into
+Wasm. Private provider I/O uses at most64KiB chunks; the reference reply journal
+contains only a small accepted ID/count snapshot, so even PNGs larger than1MiB
+do not enlarge its256-call/1MiB budgets or reopen/decode/encode on replay.
+IDs are reserved monotonically but remain inaccessible until accepted reply
+delivery; failed/cancelled reservations are not reused.
+
+Saving captures an owned source snapshot once. All encoding and complete output
+validation finish **before opening/creating/truncating the output**: a stale/bad
+image, unsupported size or failed encoder cannot erase an existing file.
+Successful save does not mutate/release the source. This is not an atomic
+filesystem replace: an ordinary provider's later open/write/close failure or
+cancellation may truncate a file or leave an accepted prefix. An asynchronous
+open may finish its provider effect after cancellation, but its private handle
+is closed and no later writes are issued. A refused close quarantines that one
+private handle and refuses new PNG work until reset/recovery retries it; an
+irrecoverably broken provider cannot be made to release native resources by an
+invented VM API. Successful/refused session restore retain their existing
+cleanup/preservation rules.
+
+```lisp
+(load "/usr/examples/bitmap-png.lisp") ; quiet definitions
+(run-file "/usr/examples/bitmap-png.lisp") ; load/crop/save, finite and headless
+(run-file "/usr/examples/bitmap-png-draw.lisp") ; fresh graphical session only
+```
+
+These examples create their own tiny PNG in a **fresh** `/tmp` output directory
+and refuse a repeated run instead of overwriting unknown files. The graphical
+example scales/draws, saves a pixel-display `image-region` snapshot, waits two
+frames and releases only its own local images/layer0. Neither performs network,
+sound, personal-home or configuration operations. PNG files are ordinary
+filesystem data; they are not saved sessions and restoring a session does not
+automatically reconstruct image handles. Browser/Tauri physical decode/render
+acceptance remains separate from the actual-VM/headless and injected-codec tests.
 
 ## Startup and prompts
 
@@ -1178,7 +1638,7 @@ reference-evaluator replay; `with-console-state` alone does not restore `*env*`.
 ## What remains future work
 
 The implemented F1/F2 console, borrowed layers and program text do not expose
-Lisp pixels, image resources, sprites, tile maps or off-screen displays (F3–F8).
+image resources, sprites, tile maps or off-screen displays (F4–F8).
 Pointer/wheel are G3 proposals, not available subscriptions in this source.
 G4 is an input foundation, not a Unicode font or full editor.
 

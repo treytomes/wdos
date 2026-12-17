@@ -10,6 +10,7 @@ import { listenForHostKey, keyName } from '../../src/os/host-key.js';
 import { createPromptCommand } from '../../src/os/prompt-command.js';
 import { createSessionSave } from '../../src/os/session-save.js';
 import { OPEN, SEEK } from '../../src/fs/status.js';
+import { mountAcceptance } from './g5-acceptance.js';
 
 const status = /** @type {HTMLElement} */ (document.getElementById('status'));
 const hostButton = /** @type {HTMLButtonElement} */ (document.getElementById('host'));
@@ -29,6 +30,7 @@ async function main() {
   const library = await Promise.all(COG_LIBRARY.map(async path =>
     /** @type {const} */ ([`/${path}`, await (await resource(path)).text()])));
   const example = await (await resource('docs/examples/host-save-context.lisp')).text();
+  const mixedExample = await (await resource('docs/examples/input-native-acceptance.lisp')).text();
   const [runtime, compiler] = await Promise.all(
     ['wdos-runtime', 'wdos-compiler'].map(async name =>
       new Uint8Array(await (await resource(`assets/wasm/${name}.wasm`)).arrayBuffer())));
@@ -51,6 +53,7 @@ async function main() {
   // System init still loads normal libraries, but there are no home init/config files.
   const files = createRoot({ seed: [...SEED_FILES, ...library,
     ['/usr/examples/host-save-context.lisp', example],
+    ['/usr/examples/input-native-acceptance.lisp', mixedExample],
     ['/home/host-save-note.txt', 'Harmless G5 acceptance note.\n']],
     sink: bytes => console?.machine.host.printCells(bytes) ?? 0 });
   /** @type {Worker[]} */
@@ -80,6 +83,7 @@ async function main() {
     typing: () => text.typing, supported: () => !disposed, failureVersion: () => failures,
     submit: line => { text.submitHostLine(line); state = 'executing'; } });
   let downloads = 0;
+  let lastImageBytes = 0;
   async function readImage() {
     const fd = await files.open('/home/session.wdimg', OPEN.read);
     if (fd < 0) throw new Error(`image open: ${fd}`);
@@ -105,6 +109,7 @@ async function main() {
       link.href = url; link.download = 'g5-test-session.wdimg'; link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       downloads++;
+      lastImageBytes = bytes.length;
       note(`Download requested (${downloads}); verify browser download UI yourself. No physical certification.`);
     },
     list: async () => {
@@ -141,6 +146,8 @@ async function main() {
   });
   button('raw', () => submit("(with-input-events '(key) (lambda () (do ((i 0 (+ i 1))) ((= i 10)) (let ((e (input-read-event 1000))) (when e (write e) (newline))))))"));
   button('text', () => submit("(with-input-events '(key text) (lambda () (do ((i 0 (+ i 1))) ((= i 10)) (let ((e (input-read-event 1000))) (when e (write e) (newline))))))"));
+  button('mixed', () => submit('(begin (load "/usr/examples/input-native-acceptance.lisp") (write (demo-native-input #f 120 250)) (newline))'));
+  button('selected', () => submit('(run-file "/usr/examples/input-native-acceptance.lisp")'));
   button('debugger', () => submit('(/ 1 0)'));
   button('continuation', () => submit('('));
   button('host', () => {
@@ -155,7 +162,22 @@ async function main() {
     if (isInterruptKey(event)) { event.preventDefault(); machine.interrupt(); }
   };
   window.addEventListener('keydown', interrupt);
-  function tick() { if (disposed) return; console?.tick(); frame = requestAnimationFrame(tick); }
+  function tick() {
+    if (disposed) return;
+    console?.tick();
+    // Developer-only readiness markers, from existing page/input state—not VM queries.
+    const values = { g5State: state, g5Selection: String(text.consoleInput.selection),
+      g5Context: String(text.consoleInput.text.context?.revision ?? '') };
+    let changed = false;
+    for (const [key, value] of Object.entries(values)) {
+      if (document.body.dataset[key] !== value) { document.body.dataset[key] = value; changed = true; }
+    }
+    if (changed) {
+      const runtime = document.getElementById('runtime');
+      if (runtime) runtime.textContent = `State: ${state}; input: ${values.g5Selection === '2' ? 'general' : 'line'}; context: ${values.g5Context || 'none'}`;
+    }
+    frame = requestAnimationFrame(tick);
+  }
   function dispose() {
     if (disposed) return;
     disposed = true; cancelAnimationFrame(frame); clearTimeout(timer); clearTimeout(expiry);
@@ -165,12 +187,36 @@ async function main() {
     note('Disposed. Reload creates a fresh empty memory home.');
   }
   button('stop', dispose); window.addEventListener('pagehide', dispose, { once: true });
-  Object.assign(window, { g5HostSave: { snapshot: () => ({
-    state, disposed, host: host.code, downloads, typing: text.typing,
+  const snapshot = () => {
+    const owner = text.consoleInput, rect = screen.page.canvas.getBoundingClientRect();
+    const context = owner.text.context;
+    // Bounded copied cells let automated checks inspect real VM output without
+    // another reader, eval request, clipboard access or keyboard injection.
+    const output = [];
+    for (let row = Math.max(0, text.rows - 80); row < text.rows; row++) {
+      let line = '';
+      for (let column = 0; column < Math.min(text.cols, 160); column++) line += text.cell(column, row);
+      output.push(line.replace(/ +$/u, ''));
+    }
+    return {
+    state, disposed, host: host.code, hostHeld: host.held,
+    downloads, downloadRequests: downloads, lastImageBytes,
+    completedDownloads: 'human browser UI evidence required', typing: text.typing,
     history: text.history, foreground: text.color, background: text.backgroundColor,
-    inverse: text.inverse, selection: text.consoleInput.selection,
-    queued: text.consoleInput.general.length,
-  }) } });
+    inverse: text.inverse, selection: owner.selection, mask: owner.mask,
+    queued: owner.general.length, pendingReader: owner.pending !== null,
+    capture: owner.pointer.capture, buttons: owner.pointer.buttons,
+    proxy: owner.text.proxy !== null, composing: owner.text.composing,
+    context: context === null ? null : { revision: String(context.revision),
+      scalars: Array.from(context.text, c => c.codePointAt(0)), start: context.start, end: context.end },
+    css: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+    page: text.pageSize, cells: { columns: text.cols, rows: text.rows },
+    dpr: devicePixelRatio, engine: navigator.userAgent,
+    output, outputTruncated: text.rows > 80 || text.cols > 160,
+    };
+  };
+  mountAcceptance(/** @type {HTMLElement} */ (document.getElementById('acceptance')), snapshot);
+  Object.assign(window, { g5HostSave: { snapshot } });
   screen.start(); tick();
   note('Fresh compiled memory home. Install context, then test toolbar Save and PHYSICAL Host+S. Auto-dispose after 15 minutes.');
   expiry = window.setTimeout(dispose, 15 * 60 * 1000);

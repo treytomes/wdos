@@ -43,19 +43,23 @@ there too.
 11. [Regular expressions](11-regular-expressions.md): a pattern as text or as
     data, the words of a pattern, a match and its groups, replacing and
     splitting, and what a pattern cannot do.
-12. [Console, input and program text layers](12-console-input-and-layers.md):
+12. [Console, input and program layers](12-console-input-and-layers.md):
     complete signatures, drawing/state rules, legacy raw events and
     [general keyboard events](12-console-input-and-layers.md#general-keyboard-events)
      with exact shortcuts and recovery, opt-in Unicode text/composition/native
       replacement, bounded context and selection,
       mouse/wheel coordinates and a finite mixed-device loop,
-     live terminal ports, frame timing, program text layers and startup recipes.
+     live terminal ports, frame timing, program text/pixel layers, owned bitmap
+     snapshots, PNG file loading/saving and startup recipes.
 13. [Network resources](13-network-resources.md): desktop HTTP requests,
     JSON and streamed model replies, connection folders, cleanup/timeouts,
      safe text downloads and current unsupported capabilities.
 14. [Finite audio](14-finite-audio.md): genuine Enable sound activation,
     immutable signed16 clips, tracked voices, bounded overlap, readiness, image
     restrictions, deterministic seeded synthesis, cleanup and examples.
+15. [Standalone application pages](15-standalone-applications.md): package one
+    app with explicit dependencies, direct startup, an offline static shell and
+    no personal home or general REPL.
 
 ## Conventions
 

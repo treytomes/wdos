@@ -12,6 +12,7 @@
     "icons": "node tools/make-icons.mjs",
     "shell": "node tools/shell-version.mjs",
     "site": "node tools/build-site.mjs",
+    "package-app": "node tools/package-app.mjs",
     "compiler": "node tools/build-compiler.mjs",
     "paces": "node tools/paces-run.mjs",
     "typecheck": "tsc --noEmit",

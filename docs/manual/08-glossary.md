@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 522, in 22 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 609, in 22 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -44,7 +44,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Equality and types](#equality-and-types) — `boolean=?`, `boolean?`, `char?`, `eq?`, `equal?`, `eqv?`, `integer?`, `not`, `number?`, `procedure?`, `string?`, `symbol?`
 - [Numbers](#numbers) — `*`, `+`, `-`, `/`, `<`, `<=`, `=`, `>`, `>=`, `abs`, `acos`, `asin`, `atan`, `ceiling`, `complex?`, `cos`, `denominator`, `even?`, `exact`, `exact->inexact`, `exact-integer-sqrt`, `exact-integer?`, `exact-rational?`, `exact?`, `exp`, `expt`, `finite?`, `floor`, `floor-quotient`, `floor-remainder`, `floor/`, `gcd`, `inexact`, `inexact->exact`, `inexact?`, `infinite?`, `lcm`, `log`, `magnitude`, `max`, `min`, `modulo`, `nan?`, `negative?`, `numerator`, `odd?`, `positive?`, `quotient`, `rational?`, `rationalize`, `real?`, `remainder`, `round`, `sin`, `sqrt`, `square`, `tan`, `truncate`, `truncate-quotient`, `truncate-remainder`, `truncate/`, `zero?`
 - [Colors](#colors) — `color`, `color-alpha`, `color-blue`, `color-green`, `color-red`, `color:black`, `color:blue`, `color:brown`, `color:cyan`, `color:dark-gray`, `color:green`, `color:light-blue`, `color:light-cyan`, `color:light-gray`, `color:light-green`, `color:light-magenta`, `color:light-red`, `color:magenta`, `color:red`, `color:transparent`, `color:white`, `color:yellow`, `color=?`, `color?`
-- [Audio](#audio) — `audio-capabilities`, `audio-clip`, `audio-clip-channels`, `audio-clip-duration`, `audio-clip-sample`, `audio-clip-sample-count`, `audio-clip-sample-rate`, `audio-clip-samples`, `audio-clip?`, `audio-float->signed16`, `audio-floats->clip`, `audio-normalize-samples`, `audio-play!`, `audio-play-voice!`, `audio-ready?`, `audio-state`, `audio-stop!`, `audio-stop-all!`, `audio-synth-mutate`, `audio-synth-parameters`, `audio-synth-preset`, `audio-synth-randomize`, `audio-synth-samples`, `audio-synthesize`, `audio-voice-state`, `audio-voice?`, `set-audio-voice-gain!`
+- [Audio](#audio) — `audio-capabilities`, `audio-clip`, `audio-clip-channels`, `audio-clip-duration`, `audio-clip-sample`, `audio-clip-sample-count`, `audio-clip-sample-rate`, `audio-clip-samples`, `audio-clip?`, `audio-float->signed16`, `audio-floats->clip`, `audio-normalize-samples`, `audio-play!`, `audio-play-voice!`, `audio-ready?`, `audio-state`, `audio-stop!`, `audio-stop-all!`, `audio-synth-mutate`, `audio-synth-parameters`, `audio-synth-preset`, `audio-synth-randomize`, `audio-synth-samples`, `audio-synth-waveforms`, `audio-synthesize`, `audio-voice-state`, `audio-voice?`, `set-audio-voice-gain!`, `sfx->clip`, `sfx-load`, `sfx-play!`, `sfx-play-voice!`, `sfx-ref`, `sfx-validate`, `string->sfx`
 - [Lists](#lists) — `alist-delete`, `any`, `append`, `append-map`, `assoc`, `assq`, `assv`, `caaaar`, `caaadr`, `caaar`, `caadar`, `caaddr`, `caadr`, `caar`, `cadaar`, `cadadr`, `cadar`, `caddar`, `cadddr`, `caddr`, `cadr`, `car`, `cdaaar`, `cdaadr`, `cdaar`, `cdadar`, `cdaddr`, `cdadr`, `cdar`, `cddaar`, `cddadr`, `cddar`, `cdddar`, `cddddr`, `cdddr`, `cddr`, `cdr`, `cons`, `delete`, `delete-duplicates`, `every`, `filter`, `filter-map`, `find`, `fold`, `for-each`, `iota`, `length`, `list`, `list-ref`, `list-tail`, `list?`, `map`, `member`, `memq`, `memv`, `null?`, `pair?`, `reduce`, `remove`, `reverse`, `set-car!`, `set-cdr!`, `sort`
 - [Characters](#characters) — `char->integer`, `char-alphabetic?`, `char-ci=?`, `char-downcase`, `char-lower-case?`, `char-numeric?`, `char-upcase`, `char-upper-case?`, `char-whitespace?`, `char<=?`, `char<?`, `char=?`, `char>=?`, `char>?`, `digit-value`, `integer->char`
 - [Strings](#strings) — `list->string`, `make-string`, `number->string`, `string`, `string->list`, `string->number`, `string->symbol`, `string-append`, `string-ci=?`, `string-copy`, `string-copy!`, `string-downcase`, `string-fill!`, `string-index`, `string-join`, `string-length`, `string-prefix?`, `string-ref`, `string-search`, `string-set!`, `string-split`, `string-suffix?`, `string-trim`, `string-upcase`, `string<=?`, `string<?`, `string=?`, `string>=?`, `string>?`, `substring`, `symbol->string`
@@ -56,7 +56,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Output](#output) — `display`, `format`, `newline`, `write`
 - [Ports](#ports) — `binary-port?`, `char-ready?`, `eof-object`, `eof-object?`, `get-output-string`, `json-read`, `json-write`, `open-input-string`, `open-output-string`, `peek-char`, `peek-u8`, `read`, `read-bytevector`, `read-bytevector!`, `read-char`, `read-line`, `read-string`, `read-u8`, `textual-port?`, `with-output-to-string`, `write-bytevector`, `write-char`, `write-string`, `write-u8`
 - [Files](#files) — `call-with-binary-input-file`, `call-with-binary-output-file`, `call-with-input-file`, `call-with-input-output-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `file-exists?`, `open-binary-input-file`, `open-binary-output-file`, `open-input-file`, `open-input-output-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
-- [The system](#the-system) — `*env*`, `clear`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-presentation-settings`, `console-read-event`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-scroll!`, `display-size`, `display-write-at!`, `display?`, `exit`, `get-internal-real-time`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-pointer-action`, `input-event-pointer-button`, `input-event-pointer-buttons`, `input-event-pointer-id`, `input-event-pointer-type`, `input-event-position`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event-wheel-delta`, `input-event-wheel-unit`, `input-event?`, `input-key-down?`, `input-position->console-cell`, `input-read-event`, `internal-time-units-per-second`, `load`, `main-module?`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `reset-console-presentation!`, `reset-prompt!`, `run-file`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-console-presentation!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-input-text-caret!`, `set-input-text-context!`, `set-prompt!`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-state`, `with-input-events`
+- [The system](#the-system) — `*env*`, `clear`, `clear!`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-presentation-settings`, `console-read-event`, `console-release-top!`, `console-reserve-top!`, `console-reserved-top`, `console-restore-screen!`, `console-save-screen!`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-scroll!`, `display-size`, `display-write-at!`, `display?`, `draw-ellipse`, `draw-image`, `draw-line`, `draw-poly`, `draw-rect`, `exit`, `fill-ellipse`, `fill-poly`, `fill-rect`, `get-internal-real-time`, `image-height`, `image-pixel`, `image-region`, `image-width`, `image?`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-pointer-action`, `input-event-pointer-button`, `input-event-pointer-buttons`, `input-event-pointer-id`, `input-event-pointer-type`, `input-event-position`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event-wheel-delta`, `input-event-wheel-unit`, `input-event?`, `input-key-down?`, `input-position->console-cell`, `input-read-event`, `internal-time-units-per-second`, `load`, `load-image`, `main-module?`, `make-image`, `pen-color`, `pixel`, `pixel-dimensions`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `release-image!`, `reset-console-presentation!`, `reset-prompt!`, `run-file`, `save-image`, `scroll-x!`, `scroll-y!`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-console-presentation!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-input-text-caret!`, `set-input-text-context!`, `set-pen-color!`, `set-pixel!`, `set-prompt!`, `ui-application`, `ui-capture`, `ui-cell!`, `ui-close-dialog!`, `ui-done?`, `ui-draw-button!`, `ui-draw-checkbox!`, `ui-draw-file-dialog!`, `ui-draw-menu!`, `ui-draw-slider!`, `ui-draw-window!`, `ui-drive!`, `ui-driver`, `ui-file-dialog`, `ui-focus`, `ui-focus!`, `ui-input-boundary!`, `ui-invalidate!`, `ui-menu`, `ui-menu-bar`, `ui-menu-bar-active?`, `ui-menu-bar-close!`, `ui-menu-bar-help!`, `ui-menu-bar-update!`, `ui-menu-event!`, `ui-menu-focus!`, `ui-menu-heading`, `ui-menu-item`, `ui-menu-item-bounds`, `ui-menu-rectangle`, `ui-menu-views`, `ui-modal`, `ui-model`, `ui-open-dialog!`, `ui-quit!`, `ui-rectangle`, `ui-release-capture!`, `ui-run!`, `ui-set-menu-bar!`, `ui-set-model!`, `ui-set-views!`, `ui-size`, `ui-started?`, `ui-step!`, `ui-theme`, `ui-view`, `ui-write!`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-reserved-top`, `with-console-screen`, `with-console-state`, `with-input-events`
 - [The compiler and reader](#the-compiler-and-reader) — `documentation`, `documentation-category`
 - [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `filesystem-safe-extraction?`, `make-directory`
 - [Compiled code](#compiled-code) — `compile-file`, `compile-file-pathname`, `compiler-analyze`
@@ -678,7 +678,7 @@ Requires audio-synth. Fresh validated parameters; finite amount0..1 bounds each 
 
 **`audio-synth-parameters`** · *procedure*  
 `(audio-synth-parameters overrides)`  
-Requires audio-synth. Returns a fresh complete validated parameter alist from unique known dotted overrides. Keys: waveform (square/saw/sine/triangle), amplitude 0..1, attack/release 0..5 seconds, frequency 0..20000 Hz, slide -20000..20000 Hz/s, vibrato-depth 0..2000 Hz, vibrato-rate 0..100 Hz, duty 0.01..0.99, noise/low-pass/high-pass 0..1. Finite real numeric values only; no input mutation.
+Requires audio-synth. Returns a fresh complete validated parameter alist from unique known dotted overrides. Keys: waveform (query audio-synth-waveforms), amplitude 0..1, attack/release 0..5 seconds, frequency 0..20000 Hz, slide -20000..20000 Hz/s, vibrato-depth 0..2000 Hz, vibrato-rate 0..100 Hz, duty 0.01..0.99 (square/breaker), noise/low-pass/high-pass 0..1. Finite real numeric values only; no input mutation. Extended v2 kernels use fixed documented harmonics/modulation/holds, no extra fields.
 
 **`audio-synth-preset`** · *procedure*  
 `(audio-synth-preset name seed)`  
@@ -690,7 +690,11 @@ Requires audio-synth. Fresh square-wave parameters with each numeric field unifo
 
 **`audio-synth-samples`** · *procedure*  
 `(audio-synth-samples parameters rate duration seed)`  
-Requires audio-synth. Pure bounded float vector synthesis: explicit exact rate 8000..48000 Hz, finite duration \>0..5 seconds, floor(rate\*duration) 1..240000 samples and \<=5\*rate. Exact seed 0..2147483646; Park-Miller multiplier48271 modulus2147483647, initial1+(seed modulo2147483646). Seeds0 and2147483646 alias. Wave/envelope/slide/vibrato/noise/one-pole filters; final clamp \[-1,1\], no normalization/device/time/random/playback. Chapter14 specifies order and tolerances.
+Requires audio-synth. Pure bounded float vector synthesis: explicit exact rate 8000..48000 Hz, finite duration \>0..5 seconds, floor(rate\*duration) 1..240000 samples and \<=5\*rate. Exact seed 0..2147483646; Park-Miller multiplier48271 modulus2147483647, initial1+(seed modulo2147483646). Seeds0 and2147483646 alias. One draw/sample unchanged; v2 intrinsic noise shares the blend draw, bitnoise holds8 samples and rasp holds4. Wave/envelope/slide/vibrato/noise/one-pole filters; final clamp \[-1,1\], no normalization/device/time/random/playback. Chapter14 specifies versioned kernels, order and tolerances.
+
+**`audio-synth-waveforms`** · *procedure*  
+`(audio-synth-waveforms)`  
+Requires audio-synth. Fresh supported waveform/version alist: square/saw/sine/triangle v1; white/breaker/tan/whistle/voice/bitnoise/rasp/fmsyn v2. Versions freeze original oscillator definitions, not bfxr compatibility or device ABI. Fixed harmonic/modulation/held-noise kernels are specified in chapter14 and docs/audio-synthesis.md; no device access.
 
 **`audio-synthesize`** · *procedure*  
 `(audio-synthesize parameters rate duration seed)`  
@@ -707,6 +711,34 @@ Whether value is a canonical tracked voice token with valid private fields, incl
 **`set-audio-voice-gain!`** · *procedure*  
 `(set-audio-voice-gain! voice gain)`  
 Sets finite real gain 0..1 on this known active voice, returning unspecified and preserving \_. Wrong types/ranges refuse before effects; completed/stopped/cancelled/stale tokens raise an audio stale error. Zero gain still occupies a voice. No recreation, master volume, pause/resume or scheduling; changes may click.
+
+**`sfx->clip`** · *procedure*  
+`(sfx->clip effect)`  
+Requires sfx. Validate a recipe and purely render its complete parameters, rate, duration and seed into an immutable audio-clip. Gain stays separate. No sound activation/playback, opaque state or editor dependency.
+
+**`sfx-load`** · *procedure*  
+`(sfx-load path)`  
+Requires sfx. Read and validate an ordinary .sfx file as list data, with a 4096-character recipe limit; close the input port on return/unwind. Paths follow normal wdos filesystem rules. No code execution, clip generation or playback.
+
+**`sfx-play!`** · *procedure*  
+`(sfx-play! source [gain])`  
+Requires sfx. Explicitly load a filename or validate a recipe, render it, then call audio-play! with its stored gain unless overridden by finite0..1. Returns unspecified. No automatic activation, readiness wait, retries or deferred playback; device refusal raises normally. Use sfx-\>clip and audio-play! to pre-render/reuse hot-path clips.
+
+**`sfx-play-voice!`** · *procedure*  
+`(sfx-play-voice! source [gain])`  
+Requires sfx. Like sfx-play!, but return the canonical tracked audio voice. The caller owns state queries and audio-stop! cleanup; no global voice bank, implicit cancellation or activation. Never save reachable voice tokens in images.
+
+**`sfx-ref`** · *procedure*  
+`(sfx-ref effect key)`  
+Requires sfx. Read a known field from a validated wdos-sfx recipe; unknown or missing fields raise an error. Ordinary list data, not an opaque resource.
+
+**`sfx-validate`** · *procedure*  
+`(sfx-validate effect)`  
+Requires sfx. Validate and return a fresh complete wdos-sfx format1 recipe; synth-version1 and the declared supported waveform version are required. All parameters must be present, finite and within audio-synth ranges. Exact rate8000..48000, duration1/rate..5 seconds, exact seed0..2147483646, stored gain0..0.1 and sustain0..0.75. No input mutation, synthesis, file or device effects.
+
+**`string->sfx`** · *procedure*  
+`(string->sfx text)`  
+Requires sfx. Read exactly one unquoted wdos-sfx data recipe from 1..4096 ASCII characters, with nesting at most16. Reject reader extensions, strings, trailing data, malformed fields and unsupported versions before rendering/playback. Never eval or load file contents.
 
 
 ## Lists
@@ -1688,6 +1720,10 @@ The VM environment hash table, keyed by symbols. tab-width controls console tab 
 `(clear)`  
 An alias for console-clear!: clears the console without changing the session.
 
+**`clear!`** · *procedure*  
+`(clear! handle [color])`  
+Replace every pixel with transparent RGBA zero by default, or an optional standard color; does not blend or change the pen. Pixel-only, not the console clear alias. Does not resize or change layer alpha. Batched; returns no value.
+
 **`console-cell`** · *procedure*  
 `(console-cell column row)`  
 The visible cell as (glyph foreground background), where glyph is a CP437 integer 0 to 255 and colors are standard color records. Returns \#f outside the grid. Does not change presentation state.
@@ -1772,6 +1808,26 @@ Return fresh normalized ((diagnostics . boolean) (syntax . boolean) (restart-sta
 `(console-read-event [timeout-ms])`  
 In raw mode, returns the next immutable console event or \#f on timeout. No argument waits; 0 polls; a positive signed 32-bit exact integer bounds the wait in milliseconds. Consumes one event, never line input. Earlier drawing is delivered before waiting.
 
+**`console-release-top!`** · *procedure*  
+`(console-release-top! receipt)`  
+Release the most recent top-row reservation, restoring its covered header cells including clipped backing after resize. Refuses stale, out-of-order or active-line receipts before effects. Keeps transcript below the header and does not rewind its caret or restore style. Halt releases all reservations. Close scopes before saving/restoring images; image/UI reattachment is unsupported. Returns no value.
+
+**`console-reserve-top!`** · *procedure*  
+`(console-reserve-top! rows)`  
+Reserve 1..64 top rows for console UI and return an exact release receipt. Requires at least one remaining row, no active line editor, at most eight nested reservations and at most 65536 saved backing cells per reservation. Nested reservations cannot reduce the requested header. Saves covered header cells, moves a caret below the header if needed, and otherwise preserves style. Receipt is transient Host authority, not an image resource.
+
+**`console-reserved-top`** · *procedure*  
+`(console-reserved-top)`  
+The effective number of top console rows protected from stream output, scrolling, clear and line editing. Zero without a reservation. Shrinking clips the reservation to leave one input row. Positioned drawing can still write these rows.
+
+**`console-restore-screen!`** · *procedure*  
+`(console-restore-screen! receipt)`  
+Restore the exact active application screen, including hidden backing after resize and saved caret/style against current geometry. Newly allocated cells restore blank. Refuse stale receipts and active line editing before effects. Returns no value. Halt cancels input and restores an active scope. Close scopes before images; UI/image reattachment is unsupported.
+
+**`console-save-screen!`** · *procedure*  
+`(console-save-screen!)`  
+Acquire an exclusive application-screen scope and return an exact restoration receipt. Save at most 65536 console backing cells plus caret/colors/inverse/cursor settings. Refuse an existing screen/header scope or active line editor before effects. Suppress other program layers for presentation only; their contents and alpha remain unchanged. Does not select an input owner. Use with-console-screen for structured cleanup; no image authority.
+
 **`console-scroll!`** · *procedure*  
 `(console-scroll! lines)`  
 Scrolls by a signed 32-bit exact integer: positive moves text up, negative down. Fills exposed cells with spaces using effective colors after inverse. Moves and clamps the caret row with the text, preserving its column. An amount at least the height blanks the grid. Returns no value.
@@ -1844,13 +1900,65 @@ Draw a single-row string on a program text layer without wrapping, scrolling or 
 `(display? value)`  
 Whether value is a canonical display handle, including stale handles. Does not query the host.
 
+**`draw-ellipse`** · *procedure*  
+`(draw-ellipse handle x0 y0 x1 y1 [color])`  
+Native ellipse outline in clipped opposite inclusive corner bounds, either order. Clipping changes the ellipse bounds, not just visibility. Degenerate radii plot the rounded centre; repeated outline visits blend repeatedly. Signed 32-bit exact coordinates and pen or optional standard color. Batched; returns no value.
+
+**`draw-image`** · *procedure*  
+`(draw-image pixel-handle image x y [width height [sx sy sw sh]])`  
+Batched nearest-neighbor source-over draw matching native PixelDisplay.drawImage. Rectangles are origin plus positive size, in pixels. Signed 32-bit exact destination origin, non-negative signed 32-bit exact source origin; dimensions use make-image limits. Source samples outside the bitmap are skipped; destination clips without rescaling. The source is immutable. Full rectangles take one 44-byte command, no pixel round trips; omitted source/destination sizes require queries. Returns no value; preserves pen and layer alpha.
+
+**`draw-line`** · *procedure*  
+`(draw-line handle x0 y0 x1 y1 [color])`  
+Native inclusive Bresenham line with pen or optional standard color. Signed 32-bit exact coordinates, maximum axis span 65536 pixels; offscreen visits are skipped, not a new clipped raster. Batched; returns no value.
+
+**`draw-poly`** · *procedure*  
+`(draw-poly handle vertices [color])`  
+Native closed polygon outline; proper list or vector of at most 128 exact x/y pairs (each list or vector). All signed 32-bit coordinates and colors validate before effects, including invisible vertices. Native vertices clamp to the buffer, not geometric polygon clipping; repeated visits blend repeatedly. Empty is a no-op, one vertex plots, two traverse both directions. Batched; returns no value.
+
+**`draw-rect`** · *procedure*  
+`(draw-rect handle x0 y0 x1 y1 [color])`  
+Native rectangle outline between opposite inclusive corners in either order, not width/height. Bounds clip before outlining, so crossing an edge outlines the clipped rectangle. Repeated corner visits blend repeatedly. Signed 32-bit exact coordinates, pen or optional standard color. Batched; returns no value.
+
 **`exit`** · *procedure*  
 `(exit [code])`  
 Ends the program: (exit) and (exit \#t) succeed, (exit \#f) fails, (exit n) exits with n.
 
+**`fill-ellipse`** · *procedure*  
+`(fill-ellipse handle x0 y0 x1 y1 [color])`  
+Native filled ellipse in clipped opposite inclusive corner bounds, either order, using the pen or optional standard color. Degenerate radii plot the rounded centre. Signed 32-bit exact coordinates. Batched; returns no value.
+
+**`fill-poly`** · *procedure*  
+`(fill-poly handle vertices [color])`  
+Native even-odd polygon fill sampled at pixel centres after clamping vertices to the buffer. Same complete validation, at most 128 list/vector x/y pairs and pen/optional-color rules as draw-poly. Fewer than three vertices use the outline. Batched; returns no value.
+
+**`fill-rect`** · *procedure*  
+`(fill-rect handle x0 y0 x1 y1 [color])`  
+Native filled rectangle between opposite inclusive corners in either order. Signed 32-bit exact coordinates, clipped bounds and source-over pen or optional standard color. Batched; returns no value.
+
 **`get-internal-real-time`** · *procedure*  
 `(get-internal-real-time)`  
 Monotonic whole elapsed milliseconds for this VM, as an exact integer without signed-fixnum or 32-bit wraparound. The worker reads a shared page-sampled clock without a round trip. Resolution follows page sampling; this is elapsed time, not CPU time. Does not deliver queued drawing. A fresh VM starts a fresh clock.
+
+**`image-height`** · *procedure*  
+`(image-height image)`  
+Height in bitmap pixels. A query/drawing/error barrier; stale, foreign and wrong-kind handles refuse.
+
+**`image-pixel`** · *procedure*  
+`(image-pixel image x y)`  
+Fresh standard color at signed 32-bit exact coordinates, or \#f outside the bitmap. Straight RGBA bytes including transparent hidden RGB. Query/drawing/error barrier. Images are immutable.
+
+**`image-region`** · *procedure*  
+`(image-region source x y width height)`  
+Create a fresh immutable bitmap snapshot from another image or a current pixel display handle. Rectangle is origin plus positive size, not opposite inclusive corners. Signed 32-bit exact origins, same make-image size limits. Outside-source pixels are transparent RGBA zero. Source is unchanged, not aliased. Snapshot and quota validation follow earlier drawing/error delivery.
+
+**`image-width`** · *procedure*  
+`(image-width image)`  
+Width in bitmap pixels. A query/drawing/error barrier; stale, foreign and wrong-kind handles refuse.
+
+**`image?`** · *procedure*  
+`(image? value)`  
+True for a canonical bitmap image wrapper, including released/stale wrappers. Does not test Host liveness. Same-named user record types are not images.
 
 **`input-event-composition-action`** · *procedure*  
 `(input-event-composition-action event)`  
@@ -2044,9 +2152,29 @@ Read one canonical general event in a general scope. Omitted timeout waits; 0 po
 `(load path)`  
 Loads the file at path, relative to the file being loaded, and answers the path it loaded: at the prompt, the path as you gave it; in a file, the name you gave, resolved against the file that holds the load. An existing directory selects its required exact init.lisp, without changing cwd or appending init.lisp to the returned argument path; current-load-path and sibling loads use the actual initializer. A missing or directory initializer raises a file error, without recursive lookup or extension fallback. Source is read and evaluated a form at a time, at the top level; a WebAssembly module from compile-file is linked into the session and run, which needs no compiler. Its own relative paths stay relative to its folder while it runs.
 
+**`load-image`** · *procedure*  
+`(load-image path)`  
+Read a PNG through the restricted VM filesystem and return an owned immutable bitmap. Relative paths follow the active source file then cwd; leading ~/ expands to /home; paths are case-sensitive. PNG8 noninterlaced gray/RGB/indexed/gray-alpha/RGBA, validated signature/chunks/CRC/inflation; \<=8MiB encoded, 256 chunks, 4096/axis and1048576 pixels. Native createImageBitmap follows bounded portable preflight when available; color-space/premultiply readback can differ from Node straight RGBA. No fetch/native path bypass. Errors name the path. One bounded private transaction per Host, small journaled ID reply; release-image! required. Not a saved session.
+
 **`main-module?`** · *procedure*  
 `(main-module?)`  
 Whether the innermost active file frame was entered by run-file. False at the prompt and in ordinary load/require frames. A dynamic execution-context query, not a procedure's definition-site property: use it in a file's top-level entry guard. A call or eval inherits the active frame; after execution finishes the flag is false. Entry state is not saved in images.
+
+**`make-image`** · *procedure*  
+`(make-image width height [color])`  
+Create an immutable owned bitmap image, transparent RGBA zero by default, or filled with a standard color including hidden RGB. Exact positive dimensions, at most 4096/axis and 4194304 pixels. Per Host: 64 images and 32 MiB backing. Available without a drawing surface. Explicitly release with release-image!; live and stale wrappers refuse session images. This is not save/restore and does not read a PNG.
+
+**`pen-color`** · *procedure*  
+`(pen-color handle)`  
+Attached pixel layer's pen as a fresh immutable canonical color record; initially opaque white. Independent of console/text style, layer alpha and clear!. Query delivers earlier drawing/errors. Pure colors can be saved; opaque handles cannot.
+
+**`pixel`** · *procedure*  
+`(pixel handle x y)`  
+Snapshot of one pixel as a fresh immutable standard RGBA color, or \#f outside the buffer. Coordinates are signed 32-bit exact integers, x then y from top-left. Query delivers earlier drawing/errors; source-over stored alpha is returned, not multiplied by whole-layer alpha.
+
+**`pixel-dimensions`** · *procedure*  
+`(pixel-dimensions handle)`  
+Attached pixel layer's (width height) in logical buffer pixels, one per whole drawable CSS pixel, independent of DPR or text cells. Native layout keeps at least 1 per axis on zero surfaces. Resize preserves the overlapping top-left pixels, not hidden cropped pixels. Query delivers earlier drawing/errors.
 
 **`procedure-documentation`** · *procedure*  
 `(procedure-documentation proc)`  
@@ -2064,6 +2192,10 @@ Returns a fresh (segments marker) inspection list with copied segment strings an
 `(reboot)`  
 Restarts the machine: the kernel and /etc/init.lisp run again, and /home keeps its files.
 
+**`release-image!`** · *procedure*  
+`(release-image! image)`  
+Flush and report earlier drawing, then consume this bitmap's ownership reference. All aliases become stale; second release refuses. Snapshot regions have independent ownership. Returns no value. Host halt/reboot/accepted session restore also free backing; refused restore preserves resources. Dropping a Lisp value alone is not release. Released wrappers still refuse session images.
+
 **`reset-console-presentation!`** · *procedure*  
 `(reset-console-presentation!)`  
 Remove only the presentation setting from \*env\*, restoring default diagnostic/syntax colors and disabling extra restart status. Does not change prompt templates, console selections, input/history, files or \_. Returns no value.
@@ -2075,6 +2207,18 @@ Resets prompt configuration to the built-in colored-directory \> prompt, without
 **`run-file`** · *procedure*  
 `(run-file path)`  
 Loads and executes a source or compiled file like load, but marks its active file frame as the entry module. An existing directory selects its required exact init.lisp; current-load-path names that file, while the returned argument path follows load. It runs again on every call, without automatically calling main or changing cwd; nested load/require frames are not entry modules, and a nested run-file gets its own entry frame. Cleanup restores the caller's context on return or unwind.
+
+**`save-image`** · *procedure*  
+`(save-image image path)`  
+Return encoded PNG byte count after writing an immutable bitmap through restricted VM filesystem/binary provider I/O. Same path and PNG limits as load-image. Deterministic RGBA8 filter0/stored-DEFLATE encoder preserves stored straight RGBA including hidden RGB. Encoding and complete validation finish before output open/create/truncate: bad source/encoder/size errors preserve existing files. Ordinary provider write/close/cancellation failure may leave a prefix/truncated file; not an atomic replace. No download or session save. Source snapshot accepted once, replay never encodes/writes twice. Headless bitmap file operations require no drawing surface.
+
+**`scroll-x!`** · *procedure*  
+`(scroll-x! handle amount)`  
+Move pixel contents right for positive signed 32-bit exact amount, left for negative. Exposed pixels become transparent RGBA zero; shifts at least the width clear the buffer. Does not change the pen or layer alpha. Batched; returns no value.
+
+**`scroll-y!`** · *procedure*  
+`(scroll-y! handle amount)`  
+Move pixel contents down for positive signed 32-bit exact amount, up for negative. Exposed pixels become transparent RGBA zero; shifts at least the height clear the buffer. Does not change the pen or layer alpha. Batched; returns no value.
 
 **`set-console-cell!`** · *procedure*  
 `(set-console-cell! column row glyph [foreground [background]])`  
@@ -2098,7 +2242,7 @@ Enables or disables inverse console output. Requires a boolean and returns no va
 
 **`set-console-position!`** · *procedure*  
 `(set-console-position! column row)`  
-Moves the console caret. Coordinates are signed 32-bit exact integers, clamped to the visible grid. Returns no value.
+Moves the console caret. Coordinates are signed 32-bit exact integers, clamped to the visible grid below any reserved top rows. Returns no value.
 
 **`set-console-presentation!`** · *procedure*  
 `(set-console-presentation! settings)`  
@@ -2126,7 +2270,7 @@ Select inverse drawing for a program text layer. Requires a boolean. Transparent
 
 **`set-display-mode!`** · *procedure*  
 `(set-display-mode! n mode)`  
-Select off, solid-color or text for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Returns no value.
+Select off, solid-color, text or pixel for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value.
 
 **`set-input-text-caret!`** · *procedure*  
 `(set-input-text-caret! x y height)`  
@@ -2136,9 +2280,205 @@ Place the native IME capture caret relative to drawable CSS page pixels, excludi
 `(set-input-text-context! revision text start end)`  
 Install an editor-owned Unicode window of at most 3000 UTF-8 bytes and scalar selection 0\<=start\<=end\<=string-length. Requires text+replacement scope. Revision is an exact unsigned 64-bit snapshot token: initial 0 is valid; changed contexts strictly increase; exact same revision/text/selection is a no-op. Stale or same-revision changed data refuses before context/native effects. Preserves queued historical events and pending reader. A synchronous drawing/error barrier, returning unspecified. Context/selection/revision are transient, not images.
 
+**`set-pen-color!`** · *procedure*  
+`(set-pen-color! handle color)`  
+Select an immutable standard color for future pixel primitives without recoloring pixels. Per-call colors never change the pen. Batched; returns no value.
+
+**`set-pixel!`** · *procedure*  
+`(set-pixel! handle x y [color])`  
+Blend one pixel with the current pen or optional standard color. Signed 32-bit exact coordinates; offscreen writes do nothing. Native source-over preserves buffer alpha; per-call colors do not change the pen. Batched; returns no value.
+
 **`set-prompt!`** · *procedure*  
 `(set-prompt! segments [marker])`  
 Installs a copied data-only prompt template in \*env\* under the symbol prompt. Accepts a proper list of at most 16 segments and at most 512 literal characters. The copied marker defaults to "$ " and must contain 1-8 printable ASCII characters. Dynamic home/cwd fields update at each prompt; break prompts prefix the marker with their numeric level. Returns no value.
+
+**`ui-application`** · *procedure*  
+`(ui-application model layout event update render cleanup)`  
+Requires console-ui. Construct a transient cell-based application with layout(app,size), event(app,event,target), update(app,now,elapsed), render(app,damage) and cleanup(app) callbacks. Construction does not draw, own input or run callbacks. Keep persistent model data separate from live UI/resources.
+
+**`ui-capture`** · *procedure*  
+`(ui-capture app)`  
+Requires console-ui. Return the stable pointer-captured view ID or \#f, not a native pointer handle.
+
+**`ui-cell!`** · *procedure*  
+`(ui-cell! clip x y glyph foreground background)`  
+Requires console-ui. Write one raw CP437 cell only inside an effective cell clip; no caret movement.
+
+**`ui-close-dialog!`** · *procedure*  
+`(ui-close-dialog! app result)`  
+Requires console-ui. Close the current modal, request a full uncovering repaint and invoke its completion callback with app and result.
+
+**`ui-done?`** · *procedure*  
+`(ui-done? app)`  
+Requires console-ui. Whether the application has requested loop termination.
+
+**`ui-draw-button!`** · *procedure*  
+`(ui-draw-button! rectangle label selected? enabled? theme)`  
+Requires console-ui. Paint a clipped bracketed button using selection/disabled colors; event routing belongs to the application loop.
+
+**`ui-draw-checkbox!`** · *procedure*  
+`(ui-draw-checkbox! rectangle label checked? enabled? theme)`  
+Requires console-ui. Paint a clipped checkbox and label; does not change model data or read input.
+
+**`ui-draw-file-dialog!`** · *procedure*  
+`(ui-draw-file-dialog! dialog size theme [damage])`  
+Requires console-ui. Paint the framed64x9-cell modal, clipped on smaller surfaces. Pass \#t/full damage or dirty rectangles; first paint/resize restores the frame, while edits/focus repaint affected controls. Ignored motion does not invalidate it. Paint after the background.
+
+**`ui-draw-menu!`** · *procedure*  
+`(ui-draw-menu! app menu theme damage)`  
+Requires console-ui. Paint a framed themed menu after its background. Full/static damage restores frame/footer; focus/value damage repaints only affected controls. Choice values display a marker distinct from focus. No input acquisition.
+
+**`ui-draw-slider!`** · *procedure*  
+`(ui-draw-slider! rectangle fraction active? theme)`  
+Requires console-ui. Paint a one-row cell slider from a finite fraction clamped to0..1. Capture/value updates belong to the application.
+
+**`ui-draw-window!`** · *procedure*  
+`(ui-draw-window! rectangle title theme)`  
+Requires console-ui. Fill a cell panel and draw a clipped raw-CP437 double-line frame, centered contrasting title bar and separator. No input reader or pixel overlay.
+
+**`ui-drive!`** · *procedure*  
+`(ui-drive! app driver)`  
+Requires console-ui. Run a finite/injected application driver, flushing before waits and cleaning resources on return/unwind. Return the final model. Refuse nested loops. Does not acquire native screen/input; ui-run! supplies those scopes.
+
+**`ui-driver`** · *procedure*  
+`(ui-driver size clock read-events wait flush)`  
+Requires console-ui. Construct an injected driver from five procedures. It supplies cell size, exact millisecond clock, event batches, frame waits and drawing flushes; it does not grant native capabilities.
+
+**`ui-file-dialog`** · *procedure*  
+`(ui-file-dialog title completion action-label)`  
+Requires console-ui. Construct a single in-loop filename dialog with at most512 scalar characters. Completion receives app and filename/\#f. Key-driven CP437 presentation, not a native picker or clipboard/IME text field.
+
+**`ui-focus`** · *procedure*  
+`(ui-focus app)`  
+Requires console-ui. Return the stable focused view ID or \#f.
+
+**`ui-focus!`** · *procedure*  
+`(ui-focus! app id)`  
+Requires console-ui. Focus an enabled visible view, or clear focus for an absent ID/\#f. Invalidate old/new focused bounds; the application paints its focus treatment.
+
+**`ui-input-boundary!`** · *procedure*  
+`(ui-input-boundary! app)`  
+Requires console-ui. End the current injected/native event batch after a screen-mode change. Discard only its already-read tail, not the native queue or held keys. This logical application boundary is not a device epoch.
+
+**`ui-invalidate!`** · *procedure*  
+`(ui-invalidate! app rectangle)`  
+Requires console-ui. Mark clipped cell damage, or \#t for a full repaint. Merge intersecting regions; more than32 disjoint regions becomes full damage. Invalidations during rendering survive for the next frame.
+
+**`ui-menu`** · *procedure*  
+`(ui-menu title rectangle items footer)`  
+Requires console-ui. Construct a framed menu descriptor with1..16 uniquely identified items and at most2 footer strings. Pure data; no screen/input acquisition or callbacks.
+
+**`ui-menu-bar`** · *procedure*  
+`(ui-menu-bar headings theme caption)`  
+Requires console-ui. Construct a themed top-row menu bar with transient pull-down/help state. No drawing, reader, callback or loop is started.
+
+**`ui-menu-bar-active?`** · *procedure*  
+`(ui-menu-bar-active? bar)`  
+Requires console-ui. Whether a pull-down or help window currently owns the application's foreground input. Applications freeze simulation while true.
+
+**`ui-menu-bar-close!`** · *procedure*  
+`(ui-menu-bar-close! app bar reason)`  
+Requires console-ui. Close foreground menus/help, uncover the background and signal menu-close with a reason. No native queue flush or input-ownership change.
+
+**`ui-menu-bar-help!`** · *procedure*  
+`(ui-menu-bar-help! app bar title lines)`  
+Requires console-ui. Show a bounded read-only help window inside the existing bar/input loop. Enter/Escape/F10 or the Close button dismiss it; no file/clipboard reader.
+
+**`ui-menu-bar-update!`** · *procedure*  
+`(ui-menu-bar-update! app bar headings)`  
+Requires console-ui. Refresh heading/item labels, values and enabled state, retaining eligible command focus. Unchanged data does not invalidate; replacing an active heading closes it.
+
+**`ui-menu-event!`** · *procedure*  
+`(ui-menu-event! app menu event target)`  
+Requires console-ui. Route arrow/Home/End navigation, Enter/Space activation and primary clicks using eligible menu IDs. Return an action ID or \#f; never mutate item values or execute callbacks. Applications handle global shortcuts and screen transitions.
+
+**`ui-menu-focus!`** · *procedure*  
+`(ui-menu-focus! app menu)`  
+Requires console-ui. Retain eligible focus or focus the first enabled visible menu item. No reader or nested loop.
+
+**`ui-menu-heading`** · *procedure*  
+`(ui-menu-heading id label mnemonic items)`  
+Requires console-ui. Construct a named pull-down heading with a one-character logical Alt mnemonic and ordinary menu items. Labels carry shortcut hints; applications own command dispatch.
+
+**`ui-menu-item`** · *procedure*  
+`(ui-menu-item id label kind value enabled?)`  
+Requires console-ui. Construct a button, checkbox or choice action with a stable ID, label, boolean value and enabled flag. State/actions remain application-owned.
+
+**`ui-menu-item-bounds`** · *procedure*  
+`(ui-menu-item-bounds menu id)`  
+Requires console-ui. Return an item's visible clipped cell bounds or \#f. Use these bounds to invalidate changed labels/values without redrawing the window.
+
+**`ui-menu-rectangle`** · *procedure*  
+`(ui-menu-rectangle size width count)`  
+Requires console-ui. Center a cell menu, clipping requested width and spaced-row height to the surface. Short surfaces use compact item rows; fully clipped controls cannot receive focus/hits.
+
+**`ui-menu-views`** · *procedure*  
+`(ui-menu-views menu)`  
+Requires console-ui. Build a clipped panel/view tree from menu data. Disabled or clipped items are excluded by normal UI focus/hit routing; choice items act as buttons.
+
+**`ui-modal`** · *procedure*  
+`(ui-modal app)`  
+Requires console-ui. Return the current in-loop modal dialog or \#f.
+
+**`ui-model`** · *procedure*  
+`(ui-model app)`  
+Requires console-ui. Return application model data, not a screen receipt.
+
+**`ui-open-dialog!`** · *procedure*  
+`(ui-open-dialog! app dialog)`  
+Requires console-ui. Open one modal inside the existing loop, cancel capture and invalidate its bounds. Refuse nested dialogs; never start a competing reader or event loop.
+
+**`ui-quit!`** · *procedure*  
+`(ui-quit! app)`  
+Requires console-ui. Request application termination; the owning loop performs resource cleanup and restores its input/screen scopes.
+
+**`ui-rectangle`** · *procedure*  
+`(ui-rectangle x y width height)`  
+Requires console-ui. Construct absolute console-cell geometry with exact coordinates and width/height0..65536. Pure data; not a pixel rectangle or display capability.
+
+**`ui-release-capture!`** · *procedure*  
+`(ui-release-capture! app notify?)`  
+Requires console-ui. Clear pointer capture; when notify? is true, deliver a synthetic cancellation to the former owner so it can cancel model/gesture state.
+
+**`ui-run!`** · *procedure*  
+`(ui-run! app)`  
+Requires console-ui. Run one bounded console event loop inside with-console-screen and scoped key/pointer/wheel/resize input. Cleanup precedes input/screen restoration; return final model. No pixel UI, clipboard/IME integration or image reattachment. Native engine traps can bypass Lisp cleanup.
+
+**`ui-set-menu-bar!`** · *procedure*  
+`(ui-set-menu-bar! app bar)`  
+Requires console-ui. Attach a bar or \#f to the application's existing loop. The bar paints last and intercepts only activation/foreground input, never creating a competing reader.
+
+**`ui-set-model!`** · *procedure*  
+`(ui-set-model! app model)`  
+Requires console-ui. Replace model data without automatically invalidating the screen; call ui-invalidate! for changed regions.
+
+**`ui-set-views!`** · *procedure*  
+`(ui-set-views! app views)`  
+Requires console-ui. Install a bounded visible view tree, retaining valid focus/capture IDs. Disabled or clipped controls cannot receive focus/hits; removing captured controls delivers cancellation.
+
+**`ui-size`** · *procedure*  
+`(ui-size app)`  
+Requires console-ui. Return the current (columns rows) cell size, never CSS pixels or backing dimensions.
+
+**`ui-started?`** · *procedure*  
+`(ui-started? app)`  
+Requires console-ui. Whether the application driver was entered in this run. False after refused screen/input acquisition, so caller cleanup need not erase an untouched screen.
+
+**`ui-step!`** · *procedure*  
+`(ui-step! app events now)`  
+Requires console-ui. Dispatch at most64 normalized events, then update/render if not done. Clamp elapsed time to0..250ms. Modal entry/exit discards the old batch tail. Oversized injected lists drop their tail; native reads remain bounded.
+
+**`ui-theme`** · *procedure*  
+`(ui-theme foreground panel control selected selected-text accent disabled)`  
+Requires console-ui. Return a seven-color console palette; construction does not draw. Console primitives validate colors when used.
+
+**`ui-view`** · *procedure*  
+`(ui-view id kind rectangle enabled? children)`  
+Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field. Layout clips children to ancestors; later children are on top. No drawing or input acquisition.
+
+**`ui-write!`** · *procedure*  
+`(ui-write! clip x y text foreground background)`  
+Requires console-ui. Write positioned text clipped to absolute cell columns and rows. Supply an effective view/screen clip, never pixel coordinates.
 
 **`wait-frame`** · *procedure*  
 `(wait-frame)`  
@@ -2151,6 +2491,14 @@ Desktop HTTP/HTTPS binary download to a new file; returns its path. Shows an upd
 **`with-console-input-mode`** · *procedure*  
 `(with-console-input-mode mode thunk)`  
 Selects line or raw for thunk and returns its value, restoring the enclosing mode on return or unwinding. Mode must be a symbol. Raw input and the line editor have one owner; explicitly nest line mode to read a terminal line. Actual mode changes discard old queued events but preserve held keys.
+
+**`with-console-reserved-top`** · *procedure*  
+`(with-console-reserved-top rows thunk)`  
+Run thunk with a scoped top console header and return its value, restoring the covered header cells on normal return or unwind. Stream output, scrolling, clear and the normal line editor stay below the effective header. Same bounds as console-reserve-top!. Positioned drawing uses full-grid coordinates. Does not acquire another keyboard owner or restore the transcript/caret/style. Do not retain receipts or save/restore images inside a scope.
+
+**`with-console-screen`** · *procedure*  
+`(with-console-screen thunk)`  
+Run thunk in a restoring application-screen scope and return its value. Restore prior console text, caret and style on normal return or unwind, without changing program-layer content or the VM environment. Does not acquire a keyboard reader: combine with one scoped input interface. Exclusive and bounded like console-save-screen!. Saving/restoring images inside this transient UI scope is unsupported.
 
 **`with-console-state`** · *procedure*  
 `(with-console-state thunk)`  

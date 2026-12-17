@@ -43,6 +43,9 @@ export class Runtime {
       await Promise.all(['src/fs/root.js', 'src/os/index.js', 'src/wasm/repl-worker-kernel.js', 'src/display/text.js',
         'src/display/manager.js', 'src/display/solid-color.js', 'src/cog/programs.js', 'src/config.js'].map(load));
     const { COG_LIBRARY: library, COG_EXAMPLES: examples } = await load('src/cog/kernel.js');
+    const { COG_SOUNDS: sounds, soundPath } = await load('src/cog/sounds.js');
+    const { COG_UTILITIES: utilities, utilityPath } = await load('src/cog/utilities.js');
+    const { COG_GAMES: games, gamePath } = await load('src/cog/games.js');
     if (this.closed) throw new Error('wdos boot cancelled');
     const config = configModule.readAppConfig(JSON.parse(readFileSync(resolve(this.root, 'package.json'), 'utf8')));
     this.keyboard = new EventTarget();
@@ -92,7 +95,10 @@ export class Runtime {
       home,
       sink: (bytes) => this.machine.host.printCells(bytes),
       seed: [...SEED_FILES, ...library.map((name) => [`/${name}`, readFileSync(resolve(this.root, name), 'utf8')]),
-        ...examples.filter((name) => existsSync(resolve(this.root, name))).map((name) => ['/usr/examples/' + name.split('/').at(-1), readFileSync(resolve(this.root, name), 'utf8')])],
+        ...examples.filter((name) => existsSync(resolve(this.root, name))).map((name) => ['/usr/examples/' + name.split('/').at(-1), readFileSync(resolve(this.root, name), 'utf8')]),
+        ...sounds.map((name) => [soundPath(name), readFileSync(resolve(this.root, name), 'utf8')]),
+        ...utilities.map((name) => [utilityPath(name), readFileSync(resolve(this.root, name), 'utf8')]),
+        ...games.map((name) => [gamePath(name), readFileSync(resolve(this.root, name), 'utf8')])],
     });
     this.vfs.remount('/tmp', quotaMemory(MemoryProvider, budget, STATUS.noSpace, MAX_BYTES));
     if (this.interactive) {

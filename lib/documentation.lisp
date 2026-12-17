@@ -35,12 +35,108 @@
 
 (categories "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Audio" "Lists" "Characters" "Strings" "Vectors" "Hash tables" "Control" "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files" "The system" "The compiler and reader")
 
+(ui-application "The system" procedure "(ui-application model layout event update render cleanup)"
+  "Requires console-ui. Construct a transient cell-based application with layout(app,size), event(app,event,target), update(app,now,elapsed), render(app,damage) and cleanup(app) callbacks. Construction does not draw, own input or run callbacks. Keep persistent model data separate from live UI/resources.")
+(ui-model "The system" procedure "(ui-model app)"
+  "Requires console-ui. Return application model data, not a screen receipt.")
+(ui-set-model! "The system" procedure "(ui-set-model! app model)"
+  "Requires console-ui. Replace model data without automatically invalidating the screen; call ui-invalidate! for changed regions.")
+(ui-size "The system" procedure "(ui-size app)"
+  "Requires console-ui. Return the current (columns rows) cell size, never CSS pixels or backing dimensions.")
+(ui-focus "The system" procedure "(ui-focus app)"
+  "Requires console-ui. Return the stable focused view ID or #f.")
+(ui-capture "The system" procedure "(ui-capture app)"
+  "Requires console-ui. Return the stable pointer-captured view ID or #f, not a native pointer handle.")
+(ui-modal "The system" procedure "(ui-modal app)"
+  "Requires console-ui. Return the current in-loop modal dialog or #f.")
+(ui-done? "The system" procedure "(ui-done? app)"
+  "Requires console-ui. Whether the application has requested loop termination.")
+(ui-started? "The system" procedure "(ui-started? app)"
+  "Requires console-ui. Whether the application driver was entered in this run. False after refused screen/input acquisition, so caller cleanup need not erase an untouched screen.")
+(ui-invalidate! "The system" procedure "(ui-invalidate! app rectangle)"
+  "Requires console-ui. Mark clipped cell damage, or #t for a full repaint. Merge intersecting regions; more than32 disjoint regions becomes full damage. Invalidations during rendering survive for the next frame.")
+(ui-quit! "The system" procedure "(ui-quit! app)"
+  "Requires console-ui. Request application termination; the owning loop performs resource cleanup and restores its input/screen scopes.")
+(ui-input-boundary! "The system" procedure "(ui-input-boundary! app)"
+  "Requires console-ui. End the current injected/native event batch after a screen-mode change. Discard only its already-read tail, not the native queue or held keys. This logical application boundary is not a device epoch.")
+(ui-menu-item "The system" procedure "(ui-menu-item id label kind value enabled?)"
+  "Requires console-ui. Construct a button, checkbox or choice action with a stable ID, label, boolean value and enabled flag. State/actions remain application-owned.")
+(ui-menu "The system" procedure "(ui-menu title rectangle items footer)"
+  "Requires console-ui. Construct a framed menu descriptor with1..16 uniquely identified items and at most2 footer strings. Pure data; no screen/input acquisition or callbacks.")
+(ui-menu-rectangle "The system" procedure "(ui-menu-rectangle size width count)"
+  "Requires console-ui. Center a cell menu, clipping requested width and spaced-row height to the surface. Short surfaces use compact item rows; fully clipped controls cannot receive focus/hits.")
+(ui-menu-item-bounds "The system" procedure "(ui-menu-item-bounds menu id)"
+  "Requires console-ui. Return an item's visible clipped cell bounds or #f. Use these bounds to invalidate changed labels/values without redrawing the window.")
+(ui-menu-views "The system" procedure "(ui-menu-views menu)"
+  "Requires console-ui. Build a clipped panel/view tree from menu data. Disabled or clipped items are excluded by normal UI focus/hit routing; choice items act as buttons.")
+(ui-menu-focus! "The system" procedure "(ui-menu-focus! app menu)"
+  "Requires console-ui. Retain eligible focus or focus the first enabled visible menu item. No reader or nested loop.")
+(ui-menu-event! "The system" procedure "(ui-menu-event! app menu event target)"
+  "Requires console-ui. Route arrow/Home/End navigation, Enter/Space activation and primary clicks using eligible menu IDs. Return an action ID or #f; never mutate item values or execute callbacks. Applications handle global shortcuts and screen transitions.")
+(ui-draw-menu! "The system" procedure "(ui-draw-menu! app menu theme damage)"
+  "Requires console-ui. Paint a framed themed menu after its background. Full/static damage restores frame/footer; focus/value damage repaints only affected controls. Choice values display a marker distinct from focus. No input acquisition.")
+(ui-menu-heading "The system" procedure "(ui-menu-heading id label mnemonic items)"
+  "Requires console-ui. Construct a named pull-down heading with a one-character logical Alt mnemonic and ordinary menu items. Labels carry shortcut hints; applications own command dispatch.")
+(ui-menu-bar "The system" procedure "(ui-menu-bar headings theme caption)"
+  "Requires console-ui. Construct a themed top-row menu bar with transient pull-down/help state. No drawing, reader, callback or loop is started.")
+(ui-menu-bar-active? "The system" procedure "(ui-menu-bar-active? bar)"
+  "Requires console-ui. Whether a pull-down or help window currently owns the application's foreground input. Applications freeze simulation while true.")
+(ui-menu-bar-close! "The system" procedure "(ui-menu-bar-close! app bar reason)"
+  "Requires console-ui. Close foreground menus/help, uncover the background and signal menu-close with a reason. No native queue flush or input-ownership change.")
+(ui-set-menu-bar! "The system" procedure "(ui-set-menu-bar! app bar)"
+  "Requires console-ui. Attach a bar or #f to the application's existing loop. The bar paints last and intercepts only activation/foreground input, never creating a competing reader.")
+(ui-menu-bar-update! "The system" procedure "(ui-menu-bar-update! app bar headings)"
+  "Requires console-ui. Refresh heading/item labels, values and enabled state, retaining eligible command focus. Unchanged data does not invalidate; replacing an active heading closes it.")
+(ui-menu-bar-help! "The system" procedure "(ui-menu-bar-help! app bar title lines)"
+  "Requires console-ui. Show a bounded read-only help window inside the existing bar/input loop. Enter/Escape/F10 or the Close button dismiss it; no file/clipboard reader.")
+(ui-release-capture! "The system" procedure "(ui-release-capture! app notify?)"
+  "Requires console-ui. Clear pointer capture; when notify? is true, deliver a synthetic cancellation to the former owner so it can cancel model/gesture state.")
+(ui-set-views! "The system" procedure "(ui-set-views! app views)"
+  "Requires console-ui. Install a bounded visible view tree, retaining valid focus/capture IDs. Disabled or clipped controls cannot receive focus/hits; removing captured controls delivers cancellation.")
+(ui-focus! "The system" procedure "(ui-focus! app id)"
+  "Requires console-ui. Focus an enabled visible view, or clear focus for an absent ID/#f. Invalidate old/new focused bounds; the application paints its focus treatment.")
+(ui-open-dialog! "The system" procedure "(ui-open-dialog! app dialog)"
+  "Requires console-ui. Open one modal inside the existing loop, cancel capture and invalidate its bounds. Refuse nested dialogs; never start a competing reader or event loop.")
+(ui-close-dialog! "The system" procedure "(ui-close-dialog! app result)"
+  "Requires console-ui. Close the current modal, request a full uncovering repaint and invoke its completion callback with app and result.")
+(ui-step! "The system" procedure "(ui-step! app events now)"
+  "Requires console-ui. Dispatch at most64 normalized events, then update/render if not done. Clamp elapsed time to0..250ms. Modal entry/exit discards the old batch tail. Oversized injected lists drop their tail; native reads remain bounded.")
+(ui-driver "The system" procedure "(ui-driver size clock read-events wait flush)"
+  "Requires console-ui. Construct an injected driver from five procedures. It supplies cell size, exact millisecond clock, event batches, frame waits and drawing flushes; it does not grant native capabilities.")
+(ui-drive! "The system" procedure "(ui-drive! app driver)"
+  "Requires console-ui. Run a finite/injected application driver, flushing before waits and cleaning resources on return/unwind. Return the final model. Refuse nested loops. Does not acquire native screen/input; ui-run! supplies those scopes.")
+(ui-run! "The system" procedure "(ui-run! app)"
+  "Requires console-ui. Run one bounded console event loop inside with-console-screen and scoped key/pointer/wheel/resize input. Cleanup precedes input/screen restoration; return final model. No pixel UI, clipboard/IME integration or image reattachment. Native engine traps can bypass Lisp cleanup.")
+(ui-theme "The system" procedure "(ui-theme foreground panel control selected selected-text accent disabled)"
+  "Requires console-ui. Return a seven-color console palette; construction does not draw. Console primitives validate colors when used.")
+(ui-write! "The system" procedure "(ui-write! clip x y text foreground background)"
+  "Requires console-ui. Write positioned text clipped to absolute cell columns and rows. Supply an effective view/screen clip, never pixel coordinates.")
+(ui-cell! "The system" procedure "(ui-cell! clip x y glyph foreground background)"
+  "Requires console-ui. Write one raw CP437 cell only inside an effective cell clip; no caret movement.")
+(ui-draw-window! "The system" procedure "(ui-draw-window! rectangle title theme)"
+  "Requires console-ui. Fill a cell panel and draw a clipped raw-CP437 double-line frame, centered contrasting title bar and separator. No input reader or pixel overlay.")
+(ui-draw-button! "The system" procedure "(ui-draw-button! rectangle label selected? enabled? theme)"
+  "Requires console-ui. Paint a clipped bracketed button using selection/disabled colors; event routing belongs to the application loop.")
+(ui-draw-checkbox! "The system" procedure "(ui-draw-checkbox! rectangle label checked? enabled? theme)"
+  "Requires console-ui. Paint a clipped checkbox and label; does not change model data or read input.")
+(ui-draw-slider! "The system" procedure "(ui-draw-slider! rectangle fraction active? theme)"
+  "Requires console-ui. Paint a one-row cell slider from a finite fraction clamped to0..1. Capture/value updates belong to the application.")
+(ui-rectangle "The system" procedure "(ui-rectangle x y width height)"
+  "Requires console-ui. Construct absolute console-cell geometry with exact coordinates and width/height0..65536. Pure data; not a pixel rectangle or display capability.")
+(ui-view "The system" procedure "(ui-view id kind rectangle enabled? children)"
+  "Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field. Layout clips children to ancestors; later children are on top. No drawing or input acquisition.")
+(ui-file-dialog "The system" procedure "(ui-file-dialog title completion action-label)"
+  "Requires console-ui. Construct a single in-loop filename dialog with at most512 scalar characters. Completion receives app and filename/#f. Key-driven CP437 presentation, not a native picker or clipboard/IME text field.")
+(ui-draw-file-dialog! "The system" procedure "(ui-draw-file-dialog! dialog size theme [damage])"
+  "Requires console-ui. Paint the framed64x9-cell modal, clipped on smaller surfaces. Pass #t/full damage or dirty rectangles; first paint/resize restores the frame, while edits/focus repaint affected controls. Ignored motion does not invalidate it. Paint after the background.")
 (audio-clip "Audio" procedure "(audio-clip samples rate [channels])"
   "Constructs a canonical copied finite clip from a nonempty signed16 exact-integer vector. Explicit exact rate 8000..48000, mono channels=1, at most 240000 samples and 5 seconds. Pure; never clips floats, opens audio or activates sound.")
 (audio-synth-parameters "Audio" procedure "(audio-synth-parameters overrides)"
-  "Requires audio-synth. Returns a fresh complete validated parameter alist from unique known dotted overrides. Keys: waveform (square/saw/sine/triangle), amplitude 0..1, attack/release 0..5 seconds, frequency 0..20000 Hz, slide -20000..20000 Hz/s, vibrato-depth 0..2000 Hz, vibrato-rate 0..100 Hz, duty 0.01..0.99, noise/low-pass/high-pass 0..1. Finite real numeric values only; no input mutation.")
+  "Requires audio-synth. Returns a fresh complete validated parameter alist from unique known dotted overrides. Keys: waveform (query audio-synth-waveforms), amplitude 0..1, attack/release 0..5 seconds, frequency 0..20000 Hz, slide -20000..20000 Hz/s, vibrato-depth 0..2000 Hz, vibrato-rate 0..100 Hz, duty 0.01..0.99 (square/breaker), noise/low-pass/high-pass 0..1. Finite real numeric values only; no input mutation. Extended v2 kernels use fixed documented harmonics/modulation/holds, no extra fields.")
+(audio-synth-waveforms "Audio" procedure "(audio-synth-waveforms)"
+  "Requires audio-synth. Fresh supported waveform/version alist: square/saw/sine/triangle v1; white/breaker/tan/whistle/voice/bitnoise/rasp/fmsyn v2. Versions freeze original oscillator definitions, not bfxr compatibility or device ABI. Fixed harmonic/modulation/held-noise kernels are specified in chapter14 and docs/audio-synthesis.md; no device access.")
 (audio-synth-samples "Audio" procedure "(audio-synth-samples parameters rate duration seed)"
-  "Requires audio-synth. Pure bounded float vector synthesis: explicit exact rate 8000..48000 Hz, finite duration >0..5 seconds, floor(rate*duration) 1..240000 samples and <=5*rate. Exact seed 0..2147483646; Park-Miller multiplier48271 modulus2147483647, initial1+(seed modulo2147483646). Seeds0 and2147483646 alias. Wave/envelope/slide/vibrato/noise/one-pole filters; final clamp [-1,1], no normalization/device/time/random/playback. Chapter14 specifies order and tolerances.")
+  "Requires audio-synth. Pure bounded float vector synthesis: explicit exact rate 8000..48000 Hz, finite duration >0..5 seconds, floor(rate*duration) 1..240000 samples and <=5*rate. Exact seed 0..2147483646; Park-Miller multiplier48271 modulus2147483647, initial1+(seed modulo2147483646). Seeds0 and2147483646 alias. One draw/sample unchanged; v2 intrinsic noise shares the blend draw, bitnoise holds8 samples and rasp holds4. Wave/envelope/slide/vibrato/noise/one-pole filters; final clamp [-1,1], no normalization/device/time/random/playback. Chapter14 specifies versioned kernels, order and tolerances.")
 (audio-synthesize "Audio" procedure "(audio-synthesize parameters rate duration seed)"
   "Requires audio-synth. Generates audio-synth-samples, explicitly quantizes with audio-floats->clip and returns an immutable signed16 mono clip. All parameters/bounds validated before allocation. bfxr-style effects, not bit-exact algorithm or preset-file compatibility; import/export unsupported.")
 (audio-synth-preset "Audio" procedure "(audio-synth-preset name seed)"
@@ -234,6 +330,20 @@
 
 (console-size "The system" procedure "(console-size)"
   "The visible console grid as (columns rows), in cells.")
+(console-reserved-top "The system" procedure "(console-reserved-top)"
+  "The effective number of top console rows protected from stream output, scrolling, clear and line editing. Zero without a reservation. Shrinking clips the reservation to leave one input row. Positioned drawing can still write these rows.")
+(console-reserve-top! "The system" procedure "(console-reserve-top! rows)"
+  "Reserve 1..64 top rows for console UI and return an exact release receipt. Requires at least one remaining row, no active line editor, at most eight nested reservations and at most 65536 saved backing cells per reservation. Nested reservations cannot reduce the requested header. Saves covered header cells, moves a caret below the header if needed, and otherwise preserves style. Receipt is transient Host authority, not an image resource.")
+(console-release-top! "The system" procedure "(console-release-top! receipt)"
+  "Release the most recent top-row reservation, restoring its covered header cells including clipped backing after resize. Refuses stale, out-of-order or active-line receipts before effects. Keeps transcript below the header and does not rewind its caret or restore style. Halt releases all reservations. Close scopes before saving/restoring images; image/UI reattachment is unsupported. Returns no value.")
+(with-console-reserved-top "The system" procedure "(with-console-reserved-top rows thunk)"
+  "Run thunk with a scoped top console header and return its value, restoring the covered header cells on normal return or unwind. Stream output, scrolling, clear and the normal line editor stay below the effective header. Same bounds as console-reserve-top!. Positioned drawing uses full-grid coordinates. Does not acquire another keyboard owner or restore the transcript/caret/style. Do not retain receipts or save/restore images inside a scope.")
+(console-save-screen! "The system" procedure "(console-save-screen!)"
+  "Acquire an exclusive application-screen scope and return an exact restoration receipt. Save at most 65536 console backing cells plus caret/colors/inverse/cursor settings. Refuse an existing screen/header scope or active line editor before effects. Suppress other program layers for presentation only; their contents and alpha remain unchanged. Does not select an input owner. Use with-console-screen for structured cleanup; no image authority.")
+(console-restore-screen! "The system" procedure "(console-restore-screen! receipt)"
+  "Restore the exact active application screen, including hidden backing after resize and saved caret/style against current geometry. Newly allocated cells restore blank. Refuse stale receipts and active line editing before effects. Returns no value. Halt cancels input and restores an active scope. Close scopes before images; UI/image reattachment is unsupported.")
+(with-console-screen "The system" procedure "(with-console-screen thunk)"
+  "Run thunk in a restoring application-screen scope and return its value. Restore prior console text, caret and style on normal return or unwind, without changing program-layer content or the VM environment. Does not acquire a keyboard reader: combine with one scoped input interface. Exclusive and bounded like console-save-screen!. Saving/restoring images inside this transient UI scope is unsupported.")
 (display-size "The system" procedure "(display-size)"
   "The committed drawable page surface as (width height), rounded to whole CSS pixels. Includes partial-cell space; excludes the reserved toolbar inset and ignores device-pixel ratio. Zero dimensions are valid for a hidden/minimized surface. Delivers earlier console drawing/errors but does not otherwise move the caret or change style. A host without actual page geometry raises a condition, never guesses from text cells.")
 (display-layer "The system" procedure "(display-layer n)"
@@ -241,7 +351,7 @@
 (display-mode "The system" procedure "(display-mode n)"
   "The selected layer mode as a symbol. Console layer 3 may report text, but has no graphics handle.")
 (set-display-mode! "The system" procedure "(set-display-mode! n mode)"
-  "Select off, solid-color or text for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Returns no value.")
+  "Select off, solid-color, text or pixel for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value.")
 (display? "The system" procedure "(display? value)"
   "Whether value is a canonical display handle, including stale handles. Does not query the host.")
 (display-alpha "The system" procedure "(display-alpha handle)"
@@ -274,10 +384,60 @@
   "Fill a clipped program text-layer rectangle with spaces and selected colors/inverse, without moving a caret. Origins are signed 32-bit exact integers; dimensions are non-negative signed 32-bit exact integers. Empty/offscreen regions have no effects. Batched; returns no value.")
 (display-scroll! "The system" procedure "(display-scroll! handle lines)"
   "Scroll the visible program text layer by signed 32-bit exact lines: positive up, negative down. Exposed rows are spaces in selected colors/inverse; shifts at least the height clear the grid. Hidden backing cells and the console are untouched. Batched; returns no value.")
+(pixel-dimensions "The system" procedure "(pixel-dimensions handle)"
+  "Attached pixel layer's (width height) in logical buffer pixels, one per whole drawable CSS pixel, independent of DPR or text cells. Native layout keeps at least 1 per axis on zero surfaces. Resize preserves the overlapping top-left pixels, not hidden cropped pixels. Query delivers earlier drawing/errors.")
+(pen-color "The system" procedure "(pen-color handle)"
+  "Attached pixel layer's pen as a fresh immutable canonical color record; initially opaque white. Independent of console/text style, layer alpha and clear!. Query delivers earlier drawing/errors. Pure colors can be saved; opaque handles cannot.")
+(set-pen-color! "The system" procedure "(set-pen-color! handle color)"
+  "Select an immutable standard color for future pixel primitives without recoloring pixels. Per-call colors never change the pen. Batched; returns no value.")
+(pixel "The system" procedure "(pixel handle x y)"
+  "Snapshot of one pixel as a fresh immutable standard RGBA color, or #f outside the buffer. Coordinates are signed 32-bit exact integers, x then y from top-left. Query delivers earlier drawing/errors; source-over stored alpha is returned, not multiplied by whole-layer alpha.")
+(set-pixel! "The system" procedure "(set-pixel! handle x y [color])"
+  "Blend one pixel with the current pen or optional standard color. Signed 32-bit exact coordinates; offscreen writes do nothing. Native source-over preserves buffer alpha; per-call colors do not change the pen. Batched; returns no value.")
+(draw-line "The system" procedure "(draw-line handle x0 y0 x1 y1 [color])"
+  "Native inclusive Bresenham line with pen or optional standard color. Signed 32-bit exact coordinates, maximum axis span 65536 pixels; offscreen visits are skipped, not a new clipped raster. Batched; returns no value.")
+(draw-rect "The system" procedure "(draw-rect handle x0 y0 x1 y1 [color])"
+  "Native rectangle outline between opposite inclusive corners in either order, not width/height. Bounds clip before outlining, so crossing an edge outlines the clipped rectangle. Repeated corner visits blend repeatedly. Signed 32-bit exact coordinates, pen or optional standard color. Batched; returns no value.")
+(fill-rect "The system" procedure "(fill-rect handle x0 y0 x1 y1 [color])"
+  "Native filled rectangle between opposite inclusive corners in either order. Signed 32-bit exact coordinates, clipped bounds and source-over pen or optional standard color. Batched; returns no value.")
+(draw-poly "The system" procedure "(draw-poly handle vertices [color])"
+  "Native closed polygon outline; proper list or vector of at most 128 exact x/y pairs (each list or vector). All signed 32-bit coordinates and colors validate before effects, including invisible vertices. Native vertices clamp to the buffer, not geometric polygon clipping; repeated visits blend repeatedly. Empty is a no-op, one vertex plots, two traverse both directions. Batched; returns no value.")
+(fill-poly "The system" procedure "(fill-poly handle vertices [color])"
+  "Native even-odd polygon fill sampled at pixel centres after clamping vertices to the buffer. Same complete validation, at most 128 list/vector x/y pairs and pen/optional-color rules as draw-poly. Fewer than three vertices use the outline. Batched; returns no value.")
+(draw-ellipse "The system" procedure "(draw-ellipse handle x0 y0 x1 y1 [color])"
+  "Native ellipse outline in clipped opposite inclusive corner bounds, either order. Clipping changes the ellipse bounds, not just visibility. Degenerate radii plot the rounded centre; repeated outline visits blend repeatedly. Signed 32-bit exact coordinates and pen or optional standard color. Batched; returns no value.")
+(fill-ellipse "The system" procedure "(fill-ellipse handle x0 y0 x1 y1 [color])"
+  "Native filled ellipse in clipped opposite inclusive corner bounds, either order, using the pen or optional standard color. Degenerate radii plot the rounded centre. Signed 32-bit exact coordinates. Batched; returns no value.")
+(clear! "The system" procedure "(clear! handle [color])"
+  "Replace every pixel with transparent RGBA zero by default, or an optional standard color; does not blend or change the pen. Pixel-only, not the console clear alias. Does not resize or change layer alpha. Batched; returns no value.")
+(scroll-x! "The system" procedure "(scroll-x! handle amount)"
+  "Move pixel contents right for positive signed 32-bit exact amount, left for negative. Exposed pixels become transparent RGBA zero; shifts at least the width clear the buffer. Does not change the pen or layer alpha. Batched; returns no value.")
+(scroll-y! "The system" procedure "(scroll-y! handle amount)"
+  "Move pixel contents down for positive signed 32-bit exact amount, up for negative. Exposed pixels become transparent RGBA zero; shifts at least the height clear the buffer. Does not change the pen or layer alpha. Batched; returns no value.")
+(make-image "The system" procedure "(make-image width height [color])"
+  "Create an immutable owned bitmap image, transparent RGBA zero by default, or filled with a standard color including hidden RGB. Exact positive dimensions, at most 4096/axis and 4194304 pixels. Per Host: 64 images and 32 MiB backing. Available without a drawing surface. Explicitly release with release-image!; live and stale wrappers refuse session images. This is not save/restore and does not read a PNG.")
+(image? "The system" procedure "(image? value)"
+  "True for a canonical bitmap image wrapper, including released/stale wrappers. Does not test Host liveness. Same-named user record types are not images.")
+(image-width "The system" procedure "(image-width image)"
+  "Width in bitmap pixels. A query/drawing/error barrier; stale, foreign and wrong-kind handles refuse.")
+(image-height "The system" procedure "(image-height image)"
+  "Height in bitmap pixels. A query/drawing/error barrier; stale, foreign and wrong-kind handles refuse.")
+(image-pixel "The system" procedure "(image-pixel image x y)"
+  "Fresh standard color at signed 32-bit exact coordinates, or #f outside the bitmap. Straight RGBA bytes including transparent hidden RGB. Query/drawing/error barrier. Images are immutable.")
+(image-region "The system" procedure "(image-region source x y width height)"
+  "Create a fresh immutable bitmap snapshot from another image or a current pixel display handle. Rectangle is origin plus positive size, not opposite inclusive corners. Signed 32-bit exact origins, same make-image size limits. Outside-source pixels are transparent RGBA zero. Source is unchanged, not aliased. Snapshot and quota validation follow earlier drawing/error delivery.")
+(draw-image "The system" procedure "(draw-image pixel-handle image x y [width height [sx sy sw sh]])"
+  "Batched nearest-neighbor source-over draw matching native PixelDisplay.drawImage. Rectangles are origin plus positive size, in pixels. Signed 32-bit exact destination origin, non-negative signed 32-bit exact source origin; dimensions use make-image limits. Source samples outside the bitmap are skipped; destination clips without rescaling. The source is immutable. Full rectangles take one 44-byte command, no pixel round trips; omitted source/destination sizes require queries. Returns no value; preserves pen and layer alpha.")
+(release-image! "The system" procedure "(release-image! image)"
+  "Flush and report earlier drawing, then consume this bitmap's ownership reference. All aliases become stale; second release refuses. Snapshot regions have independent ownership. Returns no value. Host halt/reboot/accepted session restore also free backing; refused restore preserves resources. Dropping a Lisp value alone is not release. Released wrappers still refuse session images.")
+(load-image "The system" procedure "(load-image path)"
+  "Read a PNG through the restricted VM filesystem and return an owned immutable bitmap. Relative paths follow the active source file then cwd; leading ~/ expands to /home; paths are case-sensitive. PNG8 noninterlaced gray/RGB/indexed/gray-alpha/RGBA, validated signature/chunks/CRC/inflation; <=8MiB encoded, 256 chunks, 4096/axis and1048576 pixels. Native createImageBitmap follows bounded portable preflight when available; color-space/premultiply readback can differ from Node straight RGBA. No fetch/native path bypass. Errors name the path. One bounded private transaction per Host, small journaled ID reply; release-image! required. Not a saved session.")
+(save-image "The system" procedure "(save-image image path)"
+  "Return encoded PNG byte count after writing an immutable bitmap through restricted VM filesystem/binary provider I/O. Same path and PNG limits as load-image. Deterministic RGBA8 filter0/stored-DEFLATE encoder preserves stored straight RGBA including hidden RGB. Encoding and complete validation finish before output open/create/truncate: bad source/encoder/size errors preserve existing files. Ordinary provider write/close/cancellation failure may leave a prefix/truncated file; not an atomic replace. No download or session save. Source snapshot accepted once, replay never encodes/writes twice. Headless bitmap file operations require no drawing surface.")
 (console-position "The system" procedure "(console-position)"
   "The console caret as (column row), zero-based. A column equal to the width means the next character wraps.")
 (set-console-position! "The system" procedure "(set-console-position! column row)"
-  "Moves the console caret. Coordinates are signed 32-bit exact integers, clamped to the visible grid. Returns no value.")
+  "Moves the console caret. Coordinates are signed 32-bit exact integers, clamped to the visible grid below any reserved top rows. Returns no value.")
 (console-colors "The system" procedure "(console-colors)"
   "The selected foreground and background as two standard color records. A transparent background has alpha zero.")
 (set-console-colors! "The system" procedure "(set-console-colors! foreground background)"
@@ -1429,3 +1589,17 @@
 (restore "Images" procedure
   "(restore path)"
   "Puts back the session saved in the image at path, in place of this one: every variable this session defined is unbound first, then the image's code, values and files return. Says how many bytes it read.")
+(sfx-ref "Audio" procedure "(sfx-ref effect key)"
+  "Requires sfx. Read a known field from a validated wdos-sfx recipe; unknown or missing fields raise an error. Ordinary list data, not an opaque resource.")
+(sfx-validate "Audio" procedure "(sfx-validate effect)"
+  "Requires sfx. Validate and return a fresh complete wdos-sfx format1 recipe; synth-version1 and the declared supported waveform version are required. All parameters must be present, finite and within audio-synth ranges. Exact rate8000..48000, duration1/rate..5 seconds, exact seed0..2147483646, stored gain0..0.1 and sustain0..0.75. No input mutation, synthesis, file or device effects.")
+(string->sfx "Audio" procedure "(string->sfx text)"
+  "Requires sfx. Read exactly one unquoted wdos-sfx data recipe from 1..4096 ASCII characters, with nesting at most16. Reject reader extensions, strings, trailing data, malformed fields and unsupported versions before rendering/playback. Never eval or load file contents.")
+(sfx-load "Audio" procedure "(sfx-load path)"
+  "Requires sfx. Read and validate an ordinary .sfx file as list data, with a 4096-character recipe limit; close the input port on return/unwind. Paths follow normal wdos filesystem rules. No code execution, clip generation or playback.")
+(sfx->clip "Audio" procedure "(sfx->clip effect)"
+  "Requires sfx. Validate a recipe and purely render its complete parameters, rate, duration and seed into an immutable audio-clip. Gain stays separate. No sound activation/playback, opaque state or editor dependency.")
+(sfx-play! "Audio" procedure "(sfx-play! source [gain])"
+  "Requires sfx. Explicitly load a filename or validate a recipe, render it, then call audio-play! with its stored gain unless overridden by finite0..1. Returns unspecified. No automatic activation, readiness wait, retries or deferred playback; device refusal raises normally. Use sfx->clip and audio-play! to pre-render/reuse hot-path clips.")
+(sfx-play-voice! "Audio" procedure "(sfx-play-voice! source [gain])"
+  "Requires sfx. Like sfx-play!, but return the canonical tracked audio voice. The caller owns state queries and audio-stop! cleanup; no global voice bank, implicit cancellation or activation. Never save reachable voice tokens in images.")

@@ -1,5 +1,28 @@
 # Native browser fixtures (developer tools)
 
+## One G5 acceptance workflow
+
+Use [the finite human acceptance card](g5-acceptance.md) for all remaining
+G5 rows. The existing compiled Host Save fixture now runs a **Mixed VM**
+contextless or revision1/hello[1,4) inspector, with actual production worker/
+terminal APIs. The owner-only mixed page remains useful for fine DOM geometry
+and masks, not VM proof. Both pages have a bounded copied in-memory evidence
+dashboard with separate human/DOM-tool/emulated/headless proof levels.
+No report auto-certifies a gate. All new physical rows are pending.
+
+Zero/restore on the mixed page now changes the actual canvas CSS dimensions
+to0, observed by ResizeObserver. This is a labelled **DOM style** test, not
+physical window/zoom/monitor evidence. Arm resets that style. Candidate caret
+placement adds the fractional bound canvas origin once (headless regression),
+not its2× backing scale. Full geometry/IME hardware acceptance still needs
+human observation. Large event text in dashboard snapshots is a labelled
+256-scalar preview, not truncated production input.
+
+No browser tools or browser skill were exposed in this delegated child session
+(discovery returned no browser tools). No browser/Tauri window, OS clipboard,
+layout/IME configuration or live user session was accessed. Tauri isolation
+was not proved; no Tauri launch/results are claimed.
+
 ## G5 isolated compiled Host Save (human-ready, physical acceptance OPEN)
 
 Unlike the input-only fixtures below, this needs isolation headers and the
@@ -139,6 +162,20 @@ for capture/buttons/zero-page inspection. Existing Chromium evidence supplied
 for G2/G3/G4 is not a new run of this fixture and has no version recorded here.
 The headless CLI has no native key/pointer/text capabilities. H2 sound controls
 and activation are separate and intentionally untouched by this matrix.
+
+### Compiled inspector DOM smoke — 2026-12-15
+
+Linux x86_64, Chrome/152.0.7977.167, DPR1. In a fresh memory-home
+`g5-host-save.html` fixture, browser-tool clicks selected **Mixed VM contextless**;
+browser-tool page keys `a` and Escape exercised the actual compiled worker.
+The console reported key down/up with char `#f`, one complete typing payload
+`(97)` and `(completed 1)`. On return, snapshot state was `prompt`, empty typing,
+line selection, no proxy/pending reader/queued events and no pointer capture.
+No image/download, clipboard, persistent home or real user session was used.
+
+This is browser-tool DOM ingress/compiled cleanup evidence only: not physical
+Host+S, OS IME/paste, hardware pointer/wheel, zoom/DPR or Tauri certification.
+The owned fixture tab and temporary server were closed after the smoke check.
 
 ### Recorded mixed Chromium run — 2026-12-15
 

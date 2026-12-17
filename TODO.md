@@ -260,8 +260,8 @@ the design, and it is settled in [docs/display.md](docs/display.md) and
        invalidates handle aliases; separate attachments/reserves/dependencies
        retain backing until their last reference is removed. Finite quotas,
        non-reused IDs, acyclic shared dependencies and failure cleanup are
-       required. F4–F7 must implement named release APIs and lifecycle/parity
-       paces before shipping; no owned-resource release API is available yet.
+       required. F4 implements bitmap `release-image!` and lifecycle/parity paces
+       below; F5–F7 still require their named release APIs before shipping.
 - [x] **What an image of the session does with them — common default settled.**
        [The image contract](docs/graphics-boundary.md#settled-future-design-common-session-image-default)
        refuses all reachable opaque graphics wrappers, live or stale, including
@@ -368,7 +368,7 @@ the design, and it is settled in [docs/display.md](docs/display.md) and
        `(display-mode n)` its
        mode, and `(set-display-mode! n mode)` swaps in that slot's display of
        the mode. `off`, `solid-color` and `text` are implemented in both
-       evaluators; pixel/tile/sprite selection waits for their later APIs.
+       evaluators; F3 adds pixel, tile/sprite selection waits for later APIs.
        The old handle is detached, as
       docs/display.md says, and using it is an error that says so. Console layer
       3 cannot be replaced or directly edited; selecting its handle is an error,
@@ -485,28 +485,74 @@ the design, and it is settled in [docs/display.md](docs/display.md) and
 
 ### F3. Pixels
 
-- [ ] `set-pixel!` and `pixel`, `draw-line`, `draw-rect`, `fill-rect`,
+- [x] `set-pixel!` and `pixel`, `draw-line`, `draw-rect`, `fill-rect`,
       `draw-poly`, `fill-poly`, `draw-ellipse`, `fill-ellipse`, `clear!` and
       the scrolls, over `PixelDisplay`'s primitives, with a pen color and
       per-call colors. Clipping and alpha blending are the layer's own.
-- [ ] A loop that plots many points in one frame costs one post, not one per
-      point (F1's command buffer); a pace counts the posts.
+- [x] A loop that plots many points in one frame costs one post, not one per
+       point (F1's command buffer); a pace counts the posts.
+       Twelve focused graphics checks drive both actual VMs, native buffers and
+       raw Host/worker transport:100 real point calls use one2800-byte post.
+       Manual12 freezes handle-first APIs, native clipping/alpha, limits, pen,
+       query/error/image/suppression rules; two quiet-load guarded finite demos
+       use only a fresh unused layer0. No physical/native raster certification.
 
 ### F4. Images
 
-- [ ] **Loading.** `(load-image "/home/ship.png")` reads the file through the
+**Implemented:** PNG loading, immutable bitmap construction/readback/snapshots,
+batched drawing and PNG saving, with explicit release and bounded private VFS
+transactions. Full graphics72 checks pass (30 new F4 checks), plus application17
+(three F4 script checks and preserved startup regressions) and the real headless PNG CLI example. Both actual evaluators,
+compiled worker/Host, real Node PNG fixtures and native CPU pixel buffers are
+covered. Injected native decode/lifecycle tests are not browser/Tauri physical
+decode/render proof; that certification remains separate.
+
+- [x] **Loading.** `(load-image "/home/ship.png")` reads the file through the
       machine's tree, so `/home`, `/mnt/<name>` and `/mnt/host` all work, and
       the page decodes it (`createImageBitmap`, which a worker also has). PNG
       first. Node paces decode with the PNG reader the glyph paces already use
-      (`tools/glyph-sheet.mjs`). A file that is not an image is an error that
-      names it.
-- [ ] **Making and reading.** An image of a size, filled or blank; its width
+      (`tools/glyph-sheet.mjs`) for independent fixture comparisons, plus bounded
+      Node inflation injection. `src/os/png.js` provides strict pure PNG8/
+      noninterlaced CRC/DEFLATE/Adler preflight, then optional native
+      `createImageBitmap`/canvas readback. A file that is not an image is an error
+      naming it. Restricted VFS paths retain case/leading~/active-file rules,
+      including readonly/app/usr and mounts; no fetch/native path bypass.
+      Limits:8MiB encoded/1048576 pixels/4096 per axis/256 chunks/4096 DEFLATE
+      blocks; one transaction/Host, four unfinished/realm (cancelled native jobs
+      retain a slot until late cleanup),64MiB conservative staging separate from
+      image backing. IDs stay unpublished until accepted joined reply. Large
+      PNGs never enter the unchanged reference reply journal. Decode/read/
+      cancellation/replay/quota/failure and late FD/native cleanup are tested.
+- [x] **Making and reading.** An image of a size, filled or blank; its width
       and height; a pixel's color; and an image cut from a pixel display or
       another image (`image-region`), which is how a sprite sheet is split.
-- [ ] **Drawing.** `draw-image` onto a pixel display, with the source and
-      destination rectangles `drawImage` takes.
-- [ ] **Saving.** Writing an image back to a PNG file, so what a program drew
-      can leave the machine.
+      `make-image`, `image?`, `image-width/height`, `image-pixel` and
+      `release-image!` use immutable Host-owned CPU snapshots;64 entries/32MiB,
+      4096/axis and4194304 pixels. Regions own copies with transparent padding.
+      Live/stale wrappers refuse session writer/reader; teardown/replay and
+      interruption/continue/abort are tested. Bitmap-only operations need no
+      drawing surface. Manual12 documents ownership and exact signatures.
+- [x] **Drawing.** `draw-image` onto a pixel display, with the source and
+      destination rectangles `drawImage` takes. Origin/positive-size rectangles,
+      nearest-neighbor source-over and clipping match native CPU buffers.
+      Explicit60 full-rectangle calls use one2880-byte post; malformed/stale
+      source suffixes refuse whole batches. F3's100-point2800-byte and existing
+      F2 transport checks remain passing. Finite quiet guarded
+      `bitmap-images.lisp` uses only fresh unused layer0 and releases its images.
+- [x] **Saving.** `(save-image image path)` returns the PNG byte count after
+      restricted VFS/binary provider I/O. Use `image-region` to snapshot pixels.
+      Deterministic RGBA8/filter0/stored-DEFLATE encoding and complete validation
+      finish before output open/truncate, preserving old files on source/size/
+      encoder refusal. Ordinary provider open/write/close failure/cancellation
+      may leave a prefix; no atomic-replace claim. Accepted source snapshots and
+      I/O run once on replay; private FD cleanup and refused-close quarantine/
+      recovery are bounded. Node CLI and readonly standalone apps are checked.
+      Tiny86-byte fixture is reproducible with `tools/images-fixtures.mjs`;
+      `bitmap-png.lisp` and `bitmap-png-draw.lisp` load quietly and run finite
+      load/crop/draw/display-snapshot/save examples under fresh/tmp directories,
+      refusing repeats and keeping all handles local. Manual12 freezes paths,
+      formats, limits, alpha/color-space/hidden-RGB backend differences, ownership
+      and session-image distinctions; no bit-exact native codec promise.
 
 ### F5. Sprites
 
@@ -640,6 +686,33 @@ pointer/wheel/text APIs remain later work.
 
 ### G5. Parity, examples and documentation
 
+**Status: complete for the practical sign-off profile.** Ubuntu/Tauri,
+standalone Brave (exact version
+unrecorded), standard QWERTY and the user's Bluetooth trackball. The user has
+accepted Save/repeat/refusal, resize/zoom, pointer/menu and recovery observations
+listed below. The parent automated actual compiled-VM Ctrl+Enter, typing,
+revision1/range[1,4) Shift+X replacement and cleanup in attached Chromium152.
+The broad certification checklist is retained below, not eight new manual
+sessions: IME/dead keys/autocorrect, monitor/DPR changes, unused button/wheel
+variants, unobserved native downloads and other targets remain explicitly
+unverified outside this practical profile.
+
+- [x] **Final current-profile manual check:** the user passed native Brave Ctrl+V
+      in the actual compiled contextless and selected-replacement scopes,
+      reporting one transaction per paste without duplication. No further manual
+      tests are required for this profile; Shift+Insert remains an optional
+      unverified variant. Broad native certification below is deferred, not passed.
+
+- [x] **Human-ready remaining-gate tooling.** Extend the existing isolated
+      compiled Host Save and owner-only mixed fixtures with a bounded copied
+      in-memory evidence dashboard and `tools/browser/g5-acceptance.md`'s four
+      human groups/required Ubuntu Chromium and isolated Tauri/WebKit targets.
+      Finite guarded `input-native-acceptance.lisp` observes nine kinds through
+      the actual VM, scalar commits and revision1/range[1,4) replacement.
+      Fix fractional-origin candidate placement; headless regression fails
+      before and passes after. This is implementation/tooling, not physical
+      acceptance: broad native cases below retain their unverified variants.
+
 - [x] Test both evaluators and worker transport: cross-device ordering,
       modifiers, repeats, shortcut matching, held state, overflow, focus loss,
       nested line/raw scopes, interruption/debugger recovery and image identity.
@@ -657,6 +730,8 @@ pointer/wheel/text APIs remain later work.
       raw/text scopes and toolbar focus. Host+S now shares the compiled toolbar
       session-image Save action at a semantic empty top-level prompt. Busy
       application/raw/text/debugger contexts are preserved, not interrupted.
+#### Broader native certification (deferred; retained requirements and evidence)
+
 - [ ] **Physical Host+S acceptance.** Verify the actual configured host-key
       gesture and isolated test-home image/download behavior in supported
       browsers/Tauri. Headless routing and memory-VM save checks pass; they do
@@ -667,17 +742,51 @@ pointer/wheel/text APIs remain later work.
       custom-prompt image round trip passes in a separate VM. No attached browser
       tool/human physical run or isolated Tauri identity was available here;
       checkbox stays open. Download requests are not completed-download evidence.
+      The user reported physical Host+S reaches the expected session Save command
+      at the REPL. This confirms that routing subset, not repeat/release/custom
+      keys, busy/application refusals or completed image/download acceptance.
+      Subsequent Tauri test passed Host+S busy refusal during the actual-VM
+      inspector without Save-string/stray-s intrusion or interrupting the program.
+      Repeat/release/custom-key and completed-image/download rows remain open.
+      The user then passed the isolated Brave fixture's toolbar/physical Host+S
+      Save, completed nonempty download, image-list and last-result checks,
+      held-S repeat suppression and both Host/S release orders. Custom Host key,
+      remaining busy states and full per-target acceptance remain pending.
+      The subsequent isolated Brave custom-Host and half-line/application/raw/
+      TEXT/debugger/continuation refusal tests also passed. This completes that
+      reported Brave Host Save group, not unobserved native Tauri download or
+      other-platform coverage.
 - [ ] **Native geometry and scaling.** Verify actual resize, browser zoom,
       DPR changes, fractional canvas origins, partial cells and zero-sized
       surfaces. Compare drawable CSS positions with current complete text-cell
       conversion; no backing-pixel multiplication. DPR-only changes must not
       manufacture input resize events. Record browser/version, OS and scale.
+      The user reported reasonable Tauri resize/page/cell and edge-coordinate
+      results after smaller/larger window changes. Physical monitor/DPR changes,
+      Chromium zoom and exact fractional/zero-surface variants remain open.
+      The user then reported reasonable zoom125%/150%/100%, resize and pointer
+      cell/margin results in standalone Brave. Exact Brave version was not
+      recorded. This is qualitative Chromium-family zoom coverage, not physical
+       monitor/DPR or complete supported-engine certification.
+      Brave Zero/restore and fresh-input checks also passed. Zero is a deliberate
+      DOM-style extent test, not physical monitor scaling or OS minimization.
+      Candidate origin regression and actual zero-CSS fixture tooling are ready;
+      style/emulated measurements do not close physical zoom/DPR/IME rows.
 - [ ] **Native pointer and wheel lifecycle.** Exercise outside drag/release,
       multiple physical buttons, native capture loss, focus loss during a drag,
       horizontal/vertical hardware wheels and units the engine actually emits.
       No stuck buttons, invented releases or excluded toolbar input. Basic
       Chromium outside-release and pixel-wheel checks pass; unsupported native
       unit variants must be recorded, not fabricated as hardware evidence.
+      Human Tauri report: primary outside-drag/release, available wheel input,
+      Escape cleanup and fresh re-entry passed with a Bluetooth trackball
+      (two regular buttons, clickable wheel, two auxiliary buttons). Auxiliary
+      buttons, multi-button chords, native capture/focus-loss variants and
+      exact horizontal/unit coverage remain unverified.
+      The user subsequently passed the isolated Brave primary+secondary chord,
+      final buttons0/no stuck capture, Alt+Tab/re-entry, Keys-only pointer/wheel
+      exclusion and Stop cleanup checks. Auxiliary buttons and unobserved
+      wheel-unit/capture-loss variants remain outside that evidence.
 - [x] **Secondary-click implementation.** Suppress the
       browser context menu on the drawable canvas while an active general
       subscription admits pointer input, and deliver secondary-button down/up
@@ -694,6 +803,12 @@ pointer/wheel/text APIs remain later work.
       clicks, outside release, native context-menu ordering, capture loss, blur
       and mode changes in Chromium and Tauri/WebKit. Native DOM prevention is
       verified, not a guarantee about containers intercepting before DOM.
+      The user passed secondary down/up and canvas menu suppression, with normal
+      outside-console menu behavior, in the Tauri trackball test. Chord/loss and
+      broader Chromium/WebKit/chrome boundaries remain separate pending rows.
+      The user also passed Brave All-devices canvas menu suppression, Keys-only
+      normal menus and Excluded-editable normal menus in the isolated owner
+      fixture. Keyboard-menu and unobserved capture-loss variants remain pending.
 - [ ] **Native text/layout and IME.** Use a real installed input method to
       test composition start/update/end/cancel, candidate positioning, dead keys,
       alternate layouts, selected-range commits and focus loss during preedit.
@@ -711,18 +826,39 @@ pointer/wheel/text APIs remain later work.
       carries the correct scalar range/revision. Test native autocorrect,
       selection drift, stale/ambiguous/out-of-window refusal and cleanup; never
       guess document offsets or count synthetic paste as native acceptance.
+      The user reported reasonable Tauri results for the supplied multiline
+      emoji/combining sample with Ctrl+V, selected Shift+X and selected paste in
+      the actual-VM inspector. This is user-observed subset acceptance, not
+      measured scalar output or IME/autocorrect/Shift+Insert/other-engine proof.
+      The final isolated Brave actual-VM contextless and selected Ctrl+V cases
+      passed per the user's report. Current-profile paste acceptance is complete;
+      the broader IME/autocorrect/shortcut variants are deferred, not passed.
 - [ ] **Integrated native ownership and recovery.** Repeat mixed
       key/pointer/wheel/text/replacement input, toolbar-to-canvas focus return,
       window blur/refocus, zero-page capture/preedit cancellation and Escape.
       Confirm one ordered reader, no duplicate insertion and no stale proxy or
       captured buttons. The Linux Chromium152 mixed run is partial evidence;
       its earlier Ctrl+S key demo does not verify the new Host+S save policy.
+      The parent also ran the compiled contextless inspector in a fresh
+      Linux Chromium152 fixture using browser-tool page keys a/Escape: one
+      scalar97 typing commit, completed1, then empty prompt/line mode with no
+      proxy, pending reader or queued events. This is partial DOM/VM evidence,
+      not physical mixed-device, OS-IME/clipboard or Tauri acceptance.
+      Human Tauri follow-up passed Alt+Tab during a held primary drag, release
+      outside, return/fresh input, busy Host+S refusal and Escape/REPL recovery.
+      The user reports a standard QWERTY layout; installed IME/dead-key behavior
+      remains unverified, not substituted by these ordinary-key tests.
 - [ ] **Supported-engine acceptance matrix.** Repeat applicable gates in
       actual Tauri/WebKit as well as Chromium; define required supported targets
       explicitly and list untested engines. Record genuine gestures, hardware,
       layouts/IME, version, scale and observations. Reserved OS/browser chords
       or native wheel units not emitted by an engine are limitations, not
       permission to fake a pass. Track G remains partially native-certified.
+      Required initial targets and per-group observations/proof levels are
+      defined in `tools/browser/g5-acceptance.md`; unobserved full-matrix variants
+      remain deferred. Current-profile human/DOM evidence is recorded above.
+      The initial delegated child had no exposed browser tools/skill and did not launch
+      browser/Tauri or access shared clipboard/layout/IME state.
 - [x] Document every public input procedure and ownership rule in the user
       manual, with a key-event inspector, exact shortcut matching, held-arrow movement,
       pointer drawing and a mixed-device loop. Distinguish implemented APIs from
@@ -930,26 +1066,27 @@ remain open.
 
 ### H7. Extended synthesis for the Bfxr-style workbench
 
-The `~/projects/lisp-wdos/games/bfxr/` consumer currently enables square, saw, sine and
-triangle. Breaker, Tan, Whistle, White, Voice, Bitnoise, Rasp and FMSyn are
-visible but disabled. These are pure clip-generation extensions, not reasons
-to require H6 streaming/stereo or a new sound-device protocol.
+The packaged `/usr/util/bfxr` consumer now queries all twelve supported generators.
+Square, saw, sine and triangle retain v1 output; Breaker, Tan, Whistle, White,
+Voice, Bitnoise, Rasp and FMSyn have original bounded v2 definitions. These
+are pure clip-generation extensions, not reasons to require H6
+streaming/stereo or a new sound-device protocol.
 
-- [ ] Settle versioned waveform definitions and bounded numerical behavior.
+- [x] Settle versioned waveform definitions and bounded numerical behavior.
       Start with White (the existing seeded noise source), then evaluate
       Breaker/Tan/Whistle before the richer Voice/Bitnoise/Rasp/FMSyn slice.
       Specify phase, harmonics/modulation, discontinuities, held-noise updates
       and behavior near tangent singularities; names alone are not compatibility.
-- [ ] Add the agreed oscillator kernels and any required explicit parameters,
+- [x] Add the agreed oscillator kernels and any required explicit parameters,
       with units/ranges, cost bounds and complete validation before allocation.
       Preserve the existing version1 four-wave output, seed consumption,
       envelope/filter order and quantization, or version incompatible changes.
       Define how waveform-generated noise interacts with the separate noise mix.
-- [ ] Extend waveform/preset/sample documentation, fresh-session availability
+- [x] Extend waveform/preset/sample documentation, fresh-session availability
       checks and golden samples in both evaluators. Check every new type for
       deterministic seeds, finite bounded output, rates/durations, silence,
       corners/poles and numerical tolerance; no per-sample page round trips.
-- [ ] Enable workbench buttons only for genuinely implemented generators.
+- [x] Enable workbench buttons only for genuinely implemented generators.
       Keep UI enablement data-driven, and test selecting/generating every enabled
       wave without prior Common imports masking missing dependencies. Parameter
       locks, preset-family variation and output gain must remain explicit.
@@ -957,6 +1094,19 @@ to require H6 streaming/stereo or a new sound-device protocol.
       Use H5 native activation/stop/suspension/latency gates for playback
       confidence; pure sample tests or workbench UI tests do not certify speakers,
       OS interruption handling or bfxr algorithm/preset-file compatibility.
+      Implementation: original v2 White, quadratic Breaker, pole-bounded Tan,
+      harmonic Whistle/Voice, held one-bit Bitnoise, ring-modulated Rasp and
+      fixed-index FMSyn are frozen in docs/audio-synthesis.md and manual14.
+      No new fields; v1 waves/defaults/presets/randomization/mutation and one
+      seeded draw/sample remain unchanged. Intrinsic/blend noise share a draw.
+      `audio-synth-waveforms` supplies fresh availability/version pairs.
+      Actual two-evaluator synthesis and isolated consumer checks cover all
+      twelve waves (72 synthesis checks; 535 consumer checks per evaluator);
+      exact baseline/current v1 float/PCM transcripts also agree in each VM.
+      No compiler/device/ABI/H6 changes. Guarded audio-extended
+      CLI and gain0.02 single-wave audition examples are implemented.
+      This last checkbox remains open until human comparisons for all eight
+      new labels and native workbench rendering/listening are recorded.
 
 ---
 

@@ -666,6 +666,14 @@ downloads require physical observation, not injected page-key evidence.
 Ordinary application shortcuts remain generic data, subject to browser/OS
 reservations. See [Images](05-images.md#the-buttons-on-the-page).
 
+For physical acceptance use the isolated developer workflow, not your live
+session. Its dashboard distinguishes a request from a **completed download**
+and human hardware gestures from page-key/DOM tooling. The
+[native acceptance inspector](12-console-input-and-layers.md#native-acceptance-not-automatic-certification)
+uses neutral Ctrl+Enter and one TEXT insertion path; it does not override `_`,
+history/tabs, trusted completion or the page's Host+S policy with an application
+Save shortcut. Ordinary printed return values still update `_` normally.
+
 ### Reusing the last result
 
 `_` holds the last value printed by the REPL:

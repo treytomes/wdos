@@ -250,6 +250,11 @@ export class TextDisplay extends Display {
     this._cursorBlink = true;
     this._blinkPhase = 0;
     this._inverse = false;
+    /** @type {{ token: number, rows: number, width: number, cells: Uint8Array, fg: import('./color.js').Color[], bg: (import('./color.js').Color|null)[], color: import('./color.js').Color, background: import('./color.js').Color|null }[]} */
+    this._consoleReservations = [];
+    this._consoleReservationId = 0;
+    /** @type {null | {token: number, width: number, height: number, columns: number, cells: Uint8Array, fg: import('./color.js').Color[], bg: (import('./color.js').Color|null)[], column: number, row: number, color: import('./color.js').Color, background: import('./color.js').Color|null, selectedBackground: import('./color.js').Color, inverse: boolean, visible: boolean, blink: boolean}} */
+    this._consoleScreen = null;
     this._tinted = new WeakMap();
     this._allocate(COLUMN_COUNT, ROW_COUNT);
   }
@@ -289,6 +294,109 @@ export class TextDisplay extends Display {
    */
   get rows() {
     return this._rows;
+  }
+
+  /** Effective protected header height; shrinking always leaves one input row. */
+  get consoleReservedTop() {
+    return Math.min(this._consoleReservations.at(-1)?.rows ?? 0, this._rows - 1);
+  }
+
+  /** Explicit application-screen presentation, independent of keyboard mode. */
+  get consoleScreenActive() { return this._consoleScreen !== null; }
+
+  /** @returns {number} transient receipt for a bounded, exclusive screen scope */
+  saveConsoleScreen() {
+    if (this._consoleScreen || this._consoleReservations.length || this._input ||
+        this._cells.length > 65536 || this._consoleReservationId >= 0xffffffff) {
+      throw new RangeError('invalid or busy console screen scope');
+    }
+    const token = ++this._consoleReservationId;
+    this._consoleScreen = {
+      token, width: this._backingCols, height: this._backingRows, columns: this._cols,
+      cells: this._cells.slice(), fg: this._fg.slice(), bg: this._bg.slice(),
+      column: this._column, row: this._row, color: this._color,
+      background: this._backgroundColor, selectedBackground: this._selectedBackgroundColor,
+      inverse: this._inverse, visible: this._cursorVisible, blink: this._cursorBlink,
+    };
+    this.markDirty();
+    return token;
+  }
+
+  /** @param {number} token the exact active screen receipt */
+  restoreConsoleScreen(token) {
+    const saved = this._consoleScreen;
+    if (!saved || saved.token !== token || this._input) throw new RangeError('invalid or busy console screen receipt');
+    this._consoleScreen = null;
+    for (let y = 0; y < this._backingRows; y++) {
+      for (let x = 0; x < this._backingCols; x++) {
+        const to = y * this._backingCols + x, from = y * saved.width + x;
+        const present = x < saved.width && y < saved.height;
+        this._cells[to] = present ? saved.cells[from] ?? SPACE : SPACE;
+        this._fg[to] = present ? saved.fg[from] ?? saved.color : saved.color;
+        this._bg[to] = present ? saved.bg[from] ?? null : saved.background;
+      }
+    }
+    this._color = saved.color; this._backgroundColor = saved.background;
+    this._selectedBackgroundColor = saved.selectedBackground;
+    this._inverse = saved.inverse; this._cursorVisible = saved.visible; this._cursorBlink = saved.blink;
+    this.restoreConsolePosition(saved.column, saved.row, saved.column === saved.columns && this._cols === saved.columns);
+    this.markDirty();
+  }
+
+  /**
+   * Reserve a header for positioned console drawing, preserving its backing
+   * cells for LIFO release. Tokens are transient receipts, not image authority.
+   * @param {number} rows requested header height
+   * @returns {number} unique release receipt
+   */
+  reserveConsoleTop(rows) {
+    if (!Number.isInteger(rows) || rows < 1 || rows > 64 || rows >= this._rows ||
+        rows < (this._consoleReservations.at(-1)?.rows ?? 0) ||
+        this._consoleReservations.length >= 8 || this._input || this._consoleScreen ||
+        rows * this._backingCols > 65536 ||
+        this._consoleReservationId >= 0xffffffff) {
+      throw new RangeError('invalid or busy console header reservation');
+    }
+    const count = rows * this._backingCols;
+    const token = ++this._consoleReservationId;
+    this._consoleReservations.push({
+      token, rows, width: this._backingCols, cells: this._cells.slice(0, count),
+      fg: this._fg.slice(0, count), bg: this._bg.slice(0, count),
+      color: this._color, background: this._backgroundColor,
+    });
+    this.row = Math.max(rows, this._row);
+    return token;
+  }
+
+  /** @param {number} token most recent receipt */
+  releaseConsoleTop(token) {
+    const saved = this._consoleReservations.at(-1);
+    if (!saved || saved.token !== token || this._input) throw new RangeError('invalid or busy console header receipt');
+    this._consoleReservations.pop();
+    // Restore hidden backing too: clipped panels must not reappear after grow.
+    // Columns allocated during the scope had no prior header content.
+    for (let y = 0; y < saved.rows; y++) {
+      for (let x = 0; x < this._backingCols; x++) {
+        const to = y * this._backingCols + x;
+        const from = y * saved.width + x;
+        this._cells[to] = x < saved.width ? saved.cells[from] ?? SPACE : SPACE;
+        this._fg[to] = x < saved.width ? saved.fg[from] ?? saved.color : saved.color;
+        this._bg[to] = x < saved.width ? saved.bg[from] ?? null : saved.background;
+      }
+    }
+    this.row = this._row;
+    this.markDirty();
+  }
+
+  /** Trusted halt cleanup, after the line owner has been cancelled. */
+  resetConsoleReservations() {
+    // A direct terminal editor need not have a Host pending-read entry.
+    if (this._input) this.cancelInput();
+    while (this._consoleReservations.length) {
+      const saved = this._consoleReservations.at(-1);
+      if (saved) this.releaseConsoleTop(saved.token);
+    }
+    if (this._consoleScreen) this.restoreConsoleScreen(this._consoleScreen.token);
   }
 
   /** @returns {number} columns between horizontal tab stops */
@@ -433,7 +541,7 @@ export class TextDisplay extends Display {
    * @param {number} value the row to move to; clamped to the grid
    */
   set row(value) {
-    const next = Math.max(0, Math.min(this._rows - 1, Math.trunc(Number(value)) || 0));
+    const next = Math.max(this.consoleReservedTop, Math.min(this._rows - 1, Math.trunc(Number(value)) || 0));
     if (next !== this._row) {
       this._row = next;
       this.markDirty();
@@ -586,7 +694,8 @@ export class TextDisplay extends Display {
     const editable = (/** @type {string} */ char) => char === TAB || isInputChar(char);
     const promptText = [...String(prompt)].filter(editable).join('');
     const promptWidth = layoutChars([...promptText], this._column, this._cols, this._tabWidth).cells.length;
-    const capacity = this._rows * this._cols - this._column;
+    this.row = this._row;
+    const capacity = (this._rows - this.consoleReservedTop) * this._cols - this._column;
     if (promptWidth >= capacity) {
       throw new RangeError(
         `prompt needs ${promptWidth} cells but only ${capacity} fit on the screen`,
@@ -715,7 +824,7 @@ export class TextDisplay extends Display {
     this._rows = rows;
     this._allocate(Math.max(cols, this._backingCols), Math.max(rows, this._backingRows));
     this._column = Math.min(this._column, cols - 1);
-    this._row = Math.min(this._row, rows - 1);
+    this._row = Math.max(this.consoleReservedTop, Math.min(this._row, rows - 1));
     this.consoleInput.resize(cols, rows, page.width, page.height);
     this.markDirty();
   }
@@ -916,11 +1025,11 @@ export class TextDisplay extends Display {
    * @returns {this} the display, for chaining
    */
   scrollUp(lines = 1) {
-    const count = Math.min(this._rows, Math.max(0, Math.floor(lines)));
+    const count = Math.min(this._rows - this.consoleReservedTop, Math.max(0, Math.floor(lines)));
     if (count === 0) return this;
 
     this._shiftRows(-count);
-    this._row = Math.max(0, this._row - count);
+    this._row = Math.max(this.consoleReservedTop, this._row - count);
     this.markDirty();
     return this;
   }
@@ -946,24 +1055,25 @@ export class TextDisplay extends Display {
    * @param {number} lines positive moves up, negative down
    */
   consoleScroll(lines) {
-    const count = Math.min(this._rows, Math.abs(lines));
+    const top = this.consoleReservedTop;
+    const count = Math.min(this._rows - top, Math.abs(lines));
     if (count === 0) return;
     const offset = lines > 0 ? -count : count;
     const fg = this._inverse ? this._backgroundColor ?? palette.black : this._color;
     const bg = this._inverse ? this._color : this._selectedBackgroundColor;
-    for (let i = 0; i < this._rows; i += 1) {
-      const y = offset < 0 ? i : this._rows - 1 - i;
+    for (let i = 0; i < this._rows - top; i += 1) {
+      const y = offset < 0 ? top + i : this._rows - 1 - i;
       const source = y - offset;
       for (let x = 0; x < this._cols; x += 1) {
         const to = y * this._backingCols + x;
         const from = source * this._backingCols + x;
-        const kept = source >= 0 && source < this._rows;
+        const kept = source >= top && source < this._rows;
         this._cells[to] = kept ? this._cells[from] ?? SPACE : SPACE;
         this._fg[to] = kept ? this._fg[from] ?? fg : fg;
         this._bg[to] = kept ? this._bg[from] ?? null : bg;
       }
     }
-    this._row = Math.max(0, Math.min(this._rows - 1, this._row + offset));
+    this._row = Math.max(top, Math.min(this._rows - 1, this._row + offset));
     this.markDirty();
   }
 
@@ -973,11 +1083,12 @@ export class TextDisplay extends Display {
    * @returns {this} the display, for chaining
    */
   clear() {
-    this._cells.fill(SPACE);
-    this._fg.fill(this._inverse ? this._backgroundColor ?? palette.black : this._color);
-    this._bg.fill(this._inverse ? this._color : this._backgroundColor);
+    const start = this.consoleReservedTop * this._backingCols;
+    this._cells.fill(SPACE, start);
+    this._fg.fill(this._inverse ? this._backgroundColor ?? palette.black : this._color, start);
+    this._bg.fill(this._inverse ? this._color : this._backgroundColor, start);
     this._column = 0;
-    this._row = 0;
+    this._row = this.consoleReservedTop;
     this.markDirty();
     return this;
   }
@@ -1208,11 +1319,11 @@ export class TextDisplay extends Display {
    */
   _scrollForInput(state, index) {
     const row = Math.floor((state.originColumn + index) / this._cols) + state.originRow;
-    const over = Math.min(row - (this._rows - 1), state.originRow);
+    const over = Math.min(row - (this._rows - 1), state.originRow - this.consoleReservedTop);
     if (over <= 0) return;
     this._shiftRows(-over);
     state.originRow -= over;
-    this._row = Math.max(0, this._row - over);
+    this._row = Math.max(this.consoleReservedTop, this._row - over);
     this.markDirty();
   }
 
@@ -1227,7 +1338,7 @@ export class TextDisplay extends Display {
    */
   _inputCell(state, index) {
     const absolute = state.originRow * this._cols + state.originColumn + index;
-    if (absolute < 0 || absolute >= this._rows * this._cols) return null;
+    if (absolute < this.consoleReservedTop * this._cols || absolute >= this._rows * this._cols) return null;
     return { column: absolute % this._cols, row: Math.floor(absolute / this._cols) };
   }
 
@@ -1455,9 +1566,12 @@ export class TextDisplay extends Display {
    */
   _shiftRows(offset) {
     const width = this._backingCols;
-    for (let y = 0; y < this._rows; y += 1) {
-      const target = y + offset;
-      if (target < 0 || target >= this._rows) continue;
+    const top = this.consoleReservedTop;
+    const count = Math.min(this._rows - top, Math.abs(offset));
+    for (let i = 0; i < this._rows - top; i += 1) {
+      const target = offset < 0 ? top + i : this._rows - 1 - i;
+      const y = target - offset;
+      if (y < top || y >= this._rows) continue;
       const from = y * width;
       const to = target * width;
       this._cells.copyWithin(to, from, from + width);
@@ -1467,11 +1581,11 @@ export class TextDisplay extends Display {
       }
     }
 
-    const blank = this._rows - 1;
-    const blankStart = blank * width;
-    this._cells.fill(SPACE, blankStart, blankStart + width);
-    this._fg.fill(this._color, blankStart, blankStart + width);
-    this._bg.fill(this._backgroundColor, blankStart, blankStart + width);
+    const blankStart = (offset < 0 ? this._rows - count : top) * width;
+    const blankEnd = blankStart + count * width;
+    this._cells.fill(SPACE, blankStart, blankEnd);
+    this._fg.fill(this._color, blankStart, blankEnd);
+    this._bg.fill(this._backgroundColor, blankStart, blankEnd);
   }
 
   /**

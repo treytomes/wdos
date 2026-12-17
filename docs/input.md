@@ -685,6 +685,41 @@ commit-chunk handling, never insertion from both key-char and text.
 
 ## 8. Acceptance matrix and staged implementation
 
+### G5 human-ready workflow and evidence boundary
+
+The source-only card `tools/browser/g5-acceptance.md` separates four finite
+groups and explicitly requires Ubuntu Chromium/browser/PWA (when claimed)
+and independently isolated Ubuntu Tauri/Wry/WebKitGTK. Other OSs/engines are
+untested. Record versions, hardware, layout/installed IME, physical gesture
+order, scale and limitations; human reports still require review per target.
+No new physical/native run was possible in this delegated implementation:
+browser-tool discovery returned no tools; no browser skill was exposed and no
+browser/Tauri window was launched. Historical Chromium evidence is unchanged.
+
+The existing random-origin compiled Host Save fixture now also runs
+`input-native-acceptance.lisp` through the actual worker/terminal, with one
+nine-kind reader and scalar diagnostics. Selected mode observes one revision1/
+range[1,4) transaction then exits; contextless mode lasts at most120 polls of250ms.
+Scope entry's first scope-return notice predates its newly installed context;
+later recovery invalidates that authority and partial assembly. It is not a
+full editor. The existing owner-only mixed fixture remains DOM/codec evidence,
+with actual zero-CSS extent and ResizeObserver layout, not a replacement VM.
+
+Both developer pages offer a bounded, copied, in-memory evidence dashboard.
+Human physical, trusted DOM-tool, style/emulated geometry and headless results
+are distinct proof labels; none automatically changes TODO certification.
+Download requests are not completed-download evidence. No clipboard scraping,
+OS layout/IME modification, native bridge, persistent home/config, restore or
+sound is involved. Physical IME/paste/autocorrect/chrome, hardware wheel/button/
+loss, zoom/DPR and Tauri gates remain pending or explicitly unavailable.
+
+Candidate placement now adds the bound drawable canvas's fractional viewport
+origin **once** to its clipped drawable-relative CSS caret. The proxy is fixed
+in viewport CSS; backing-store scale and DPR are irrelevant. Rect measurement
+happens at placement/layout, never in `input-position->console-cell`. A failing
+then passing headless regression verifies this origin bug; it is not OS IME
+candidate-window acceptance.
+
 The following are **required future checks**, not tests satisfied merely by
 writing this document. Run shared fixtures through reference and compiled
 evaluators, and through the worker/page bridge where applicable.

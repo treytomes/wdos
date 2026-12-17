@@ -40,6 +40,120 @@ function words(packet) {
 
 group('console state controls');
 
+await check('application screen scopes restore cells, style and clipped backing without resetting program input', () => {
+  const text = grid(12, 8), control = createTerminalControl(text);
+  text.print('ORIGINAL');
+  text.color = color.yellow;
+  const original = Array.from({length:12},(_,x)=>text.cell(x,0)).join('');
+  const packet = new Uint8Array(4);
+  assert.equal(control(OP.saveScreen, packet), 4);
+  const token = words(packet)[0];
+  assert.equal(text.consoleScreenActive,true);
+  assert.equal(control(OP.saveScreen, new Uint8Array(4)),STATUS.invalid,'exclusive, not nested');
+  assert.equal(control(OP.reserveTop, position(2,0)),STATUS.invalid,'cannot steal application screen');
+  assert.equal(control(OP.restoreScreen, flag(/** @type {number} */ (token)+1)),STATUS.invalid);
+  text.clear();text.color=color.red;text.inverse=true;text.print('UI');
+  text.layout(pageOf(6*8,3*12));
+  assert.equal(control(OP.restoreScreen, flag(/** @type {number} */ (token))),0);
+  text.layout(pageOf(12*8,8*12));
+  assert.equal(Array.from({length:12},(_,x)=>text.cell(x,0)).join(''),original);
+  assert.equal(text.color,color.yellow);
+  assert.equal(text.inverse,false);
+  assert.equal(text.consoleScreenActive,false);
+  assert.equal(control(OP.restoreScreen,flag(/** @type {number} */ (token))),STATUS.invalid);
+  assert.equal(control(OP.saveScreen,flag(1)),STATUS.invalid,'zero acquisition payload');
+  const top=text.reserveConsoleTop(2);
+  assert.equal(control(OP.saveScreen,new Uint8Array(4)),STATUS.invalid,'existing header retained');
+  text.releaseConsoleTop(top);
+  const large=grid(257,256);
+  assert.throws(()=>large.saveConsoleScreen(),/invalid or busy/u,'bounded snapshot');
+  assert.equal(large.consoleScreenActive,false);
+});
+
+await check('halt releases a saved application screen and restores its previous content', () => {
+  const text=grid(),host=new Host({memory:new Memory(),terminal:text,vfs:createRoot()});
+  text.print('OLD SCREEN');
+  text.saveConsoleScreen();text.clear();text.print('APP');
+  host.syscall(SYSCALL.exit,0);
+  assert.equal(text.consoleScreenActive,false);
+  assert.equal(text.cell(0,0),'O');
+});
+
+await check('reserved console header survives stream, signed scroll and clear, then restores covered backing', () => {
+  const text = grid(12, 8), control = createTerminalControl(text);
+  text.print('OLD HEADER');
+  const saved = Array.from({length: 12}, (_, x) => [text.cell(x, 0), text.getCellColor(x, 0)]);
+  const request = position(2, 0);
+  assert.equal(control(OP.reserveTop, request), 8);
+  const token = words(request)[1];
+  assert.equal(text.consoleReservedTop, 2);
+  assert.equal(text.row, 2);
+  for (let x = 0; x < 12; x++) text.setConsoleCell(x, 0, 45, color.white, color.blue);
+  text.print('line\n'.repeat(30));
+  text.consoleScroll(-2);
+  text.clear();
+  assert.equal(text.cell(0, 0), '-');
+  assert.deepEqual([text.column, text.row], [0, 2]);
+  text.layout(pageOf(6 * 8, 3 * 12));
+  assert.equal(control(OP.releaseTop, flag(/** @type {number} */ (token))), 0);
+  text.layout(pageOf(12 * 8, 8 * 12));
+  assert.deepEqual(Array.from({length: 12}, (_, x) => [text.cell(x, 0), text.getCellColor(x, 0)]), saved);
+  assert.equal(text.consoleReservedTop, 0);
+  assert.equal(control(OP.releaseTop, flag(/** @type {number} */ (token))), STATUS.invalid);
+});
+
+await check('console header reservations are bounded, LIFO and preflighted before effects', () => {
+  const text = grid(10, 8), control = createTerminalControl(text);
+  for (const rows of [0, 8, 65, 0xffffffff]) assert.equal(control(OP.reserveTop, position(rows, 0)), STATUS.invalid);
+  assert.equal(control(OP.reserveTop, position(2, 1)), STATUS.invalid);
+  const first = position(2, 0), second = position(3, 0);
+  assert.equal(control(OP.reserveTop, first), 8);
+  assert.equal(control(OP.reserveTop, position(1, 0)), STATUS.invalid);
+  assert.equal(control(OP.reserveTop, second), 8);
+  assert.equal(control(OP.releaseTop, flag(/** @type {number} */ (words(first)[1]))), STATUS.invalid);
+  assert.equal(text.consoleReservedTop, 3);
+  assert.equal(control(OP.releaseTop, flag(/** @type {number} */ (words(second)[1]))), 0);
+  assert.equal(text.consoleReservedTop, 2);
+  text.resetConsoleReservations();
+  assert.equal(text.consoleReservedTop, 0);
+});
+
+await check('line editing scrolls only below a reserved header and cannot change reservations mid-read', async () => {
+  const keyboard = makeKeyboard();
+  const text = new TextDisplay({atlas: ATLAS, window: keyboard.window});
+  text.layout(pageOf(10 * 8, 6 * 12));
+  const token = text.reserveConsoleTop(2);
+  text.setConsoleCell(0, 0, 83, color.white, color.blue);
+  text.row = 5;
+  const input = text.input({prompt: '> '});
+  assert.throws(() => text.releaseConsoleTop(token));
+  assert.throws(() => text.reserveConsoleTop(3));
+  for (const key of 'abcdefghijklmnopqrstuvwxyz0123456789') {keyboard.key(key); keyboard.release(key);}
+  assert.equal(text.cell(0, 0), 'S');
+  assert.ok(text.row >= 2);
+  keyboard.key('Enter'); keyboard.release('Enter');
+  assert.equal(await input, 'abcdefghijklmnopqrstuvwxyz0123456789');
+  assert.equal(text.cell(0, 0), 'S');
+  text.releaseConsoleTop(token);
+  assert.equal(text.cell(0, 0), ' ');
+});
+
+await check('halt cancels input and releases header receipts without leaving clipped UI authority', async () => {
+  const keyboard = makeKeyboard();
+  const text = new TextDisplay({atlas: ATLAS, window: keyboard.window});
+  text.layout(pageOf(12 * 8, 8 * 12));
+  const host = new Host({memory: new Memory(), terminal: text, vfs: createRoot()});
+  text.print('original');
+  const receipt = text.reserveConsoleTop(2);
+  text.setConsoleCell(0, 0, 88, color.white, color.blue);
+  const input = text.input();
+  host.syscall(SYSCALL.exit, 0);
+  assert.equal(await input, null);
+  assert.equal(text.consoleReservedTop, 0);
+  assert.equal(text.cell(0, 0), 'o');
+  assert.throws(() => text.releaseConsoleTop(receipt));
+});
+
 await check('dimension and position queries are pure, while movement clamps to the grid', () => {
   const text = grid();
   const control = createTerminalControl(text);
@@ -141,6 +255,14 @@ await check('read-only terminal handles may query but may not mutate presentatio
   assert.equal(host.syscall(SYSCALL.control, fd, OP.getSize, 0x200, 8), 8);
   assert.equal(memory.readU32(0x200), 80);
   assert.equal(host.syscall(SYSCALL.control, fd, OP.setPosition, 0x200, 8), STATUS.invalid);
+  memory.writeBytes(0x200, position(2, 0));
+  assert.equal(host.syscall(SYSCALL.control, fd, OP.reserveTop, 0x200, 8), STATUS.invalid, 'receipt-returning acquisition still needs a writer');
+  memory.writeBytes(0x200,new Uint8Array(4));
+  assert.equal(host.syscall(SYSCALL.control,fd,OP.saveScreen,0x200,4),STATUS.invalid,'screen receipt also requires a writer');
+  assert.equal(text.consoleScreenActive,false);
+  assert.equal(text.consoleReservedTop, 0);
+  assert.equal(host.syscall(SYSCALL.control, fd, OP.getReservedTop, 0x200, 4), 4);
+  assert.equal(memory.readU32(0x200), 0);
   host.memory.writeBytes(0x200,new Uint8Array(24));
   assert.equal(host.syscall(SYSCALL.control,fd,OP.setInputTextContext,0x200,24),STATUS.invalid);
   host.memory.writeBytes(0x200,new Uint8Array(32));
@@ -158,6 +280,9 @@ await check('read-only terminal handles may query but may not mutate presentatio
 await check('recording terminals fail unsupported state queries without losing clear support', () => {
   let cleared = 0;
   const control = createTerminalControl({ print() {}, clear() { cleared += 1; } });
+  assert.equal(control(OP.reserveTop, position(2, 0)), STATUS.invalid);
+  assert.equal(control(OP.getReservedTop, new Uint8Array(4)), STATUS.invalid);
+  assert.equal(control(OP.saveScreen,new Uint8Array(4)),STATUS.invalid);
   assert.equal(control(OP.getSize, new Uint8Array(8)), STATUS.invalid);
   assert.equal(control(OP.getColors, new Uint8Array(8)), STATUS.invalid);
   assert.equal(control(OP.getState, new Uint8Array(32)), STATUS.invalid);

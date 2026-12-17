@@ -140,7 +140,7 @@ argument carrying the capacity for `scan` or the buffer length for `control`.
 | 28 | `wait_frame` | — | `-1` pending until a future page frame, then `0` |
 | 29 | `real_time` | `address`, `length` (exactly 8) | `8`, with unsigned little-endian elapsed milliseconds in the buffer |
 | 30 | `display_size` | `address`, `length` (exactly 8) | `8`, with unsigned little-endian CSS width/height in the buffer |
-| 31 | `graphics` | `request`, `address`, `length` | `0` for mutations/barriers, reply length for queries, or a negative status; [layer packets](display.md#lisp-layers-implemented-f2-core) |
+| 31 | `graphics` | `request`, `address`, `length` | `0` for mutations/barriers, reply length for queries, or a negative status; [layer/text/pixel packets](display.md#lisp-layers-implemented-f2f3-core) |
 
 ABI 24 added general keyboard/resize/recovery operations as terminal requests
 27–30 **inside syscall 27**, not new syscalls. ABI 25 adds explicitly selected

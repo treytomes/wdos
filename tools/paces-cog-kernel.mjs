@@ -2846,6 +2846,39 @@ for (const compiled of [false, true]) {
     }
   });
 
+  await check(`${compiled ? 'compiled' : 'reference'}: reserved console header scopes restore cells on return and unwind`, async () => {
+    const p = compiled ? workerPrompt() : prompt({ init: null });
+    try {
+      if ('settle' in p) await p.settle();
+      await p.type('(begin (clear) (console-write-at! 0 0 "ORIGINAL") (define answer (with-console-reserved-top 3 (lambda () (console-write-at! 0 0 "PANEL") (console-flush) (display "body") (console-scroll! 1) (unless (= (console-reserved-top) 3) (error "header lost")) 42))) (list answer (console-reserved-top) (car (console-cell 0 0))))');
+      assert.ok(p.rows().some(row => row.includes('(42 0 79)')), p.rows().join('\n'));
+      assert.equal(p.text.cell(0, 0), 'O');
+      await p.type('(begin (guard (e (#t #f)) (with-console-reserved-top 3 (lambda () (console-write-at! 0 0 "BAD") (error "unwind")))) (list (console-reserved-top) (car (console-cell 0 0))))');
+      assert.ok(p.rows().some(row => row.includes('(0 79)')), p.rows().join('\n'));
+      for (const form of [
+        '(console-reserve-top! 0)', '(console-reserve-top! 65)', '(console-reserve-top! 1.0)',
+        '(console-release-top! 0)', '(console-release-top! 999999)', '(with-console-reserved-top 2 42)',
+      ]) {
+        await p.type(`(guard (e (#t 'rejected)) ${form})`);
+        assert.deepEqual(p.rows().slice(-2), ['rejected', '>']);
+      }
+      assert.equal(p.text.consoleReservedTop, 0);
+    } finally { if ('close' in p) p.close(); }
+  });
+
+  await check(`${compiled ? 'compiled' : 'reference'}: application screen scopes restore on return and unwind`, async () => {
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p) await p.settle();
+      await p.type('(begin (clear) (console-write-at! 0 0 "ORIGINAL") (set-console-position! 0 8) (define answer (with-console-screen (lambda () (clear) (display "APP") (set-console-inverse! #t) 42))) (list answer (car (console-cell 0 0)) (console-inverse?)))');
+      assert.ok(p.rows().some(row=>row.includes('(42 79 #f)')),p.rows().join('\n'));
+      assert.equal(p.text.consoleScreenActive,false);
+      await p.type('(begin (guard (e (#t #f)) (with-console-screen (lambda () (clear) (error "unwind")))) (list (car (console-cell 0 0)) (console-inverse?)))');
+      assert.ok(p.rows().some(row=>row.includes('(79 #f)')),p.rows().join('\n'));
+      assert.equal(p.text.consoleScreenActive,false);
+    } finally {if('close' in p) p.close();}
+  });
+
   await check(`${compiled ? 'compiled' : 'reference'}: console drawing clips text, preserves the caret and queries literal cells`, async () => {
     const p = compiled ? workerPrompt() : prompt({ init: null });
     try {

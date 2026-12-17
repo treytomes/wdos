@@ -264,7 +264,7 @@ function run(start) {
             b + c > /** @type {WebAssembly.Memory} */ (memory).buffer.byteLength) return INVALID;
         const packet = bytes(b, c).slice();
         if (a === 13) {
-          if (c < 8 || c + 4 > 3000 || ![0, 5, 7, 15, 16, 17, 19].includes(new DataView(packet.buffer).getUint32(4, true))) return INVALID;
+          if (c < 8 || c + 4 > 3000 || ![0, 5, 7, 15, 16, 17, 19, 100, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 206].includes(new DataView(packet.buffer).getUint32(4, true))) return INVALID;
           submitConsole();
           if (graphicsCommands.length !== 0) submitGraphics();
           if (graphicsTextBytes + c + 4 > 3000) {

@@ -40,7 +40,7 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
 
 ## Modes
 
-### Lisp layers (implemented F2 core)
+### Lisp layers (implemented F2/F3 core)
 
 The layer library is loaded at boot in both evaluators.
 `(require 'display)` is harmless but unnecessary.
@@ -50,7 +50,7 @@ Standard `display`, `write` and port output keep their printing behavior.
 | --- | --- |
 | `(display-layer n)` | Borrowed opaque `#<display>` record for slot 0–7, except 3 |
 | `(display-mode n)` | Selected mode symbol; layer 3 may report `text` |
-| `(set-display-mode! n mode)` | Select `off`, `solid-color` or `text`; no value |
+| `(set-display-mode! n mode)` | Select `off`, `solid-color`, `text` or `pixel`; no value |
 | `(display? value)` | Canonical wrapper predicate, true even for stale handles |
 | `(display-alpha handle)` | Selected real whole-layer alpha, 0–1 |
 | `(set-display-alpha! handle alpha)` | Select alpha without modifying contents; no value |
@@ -105,15 +105,17 @@ not restored from the image. A non-solid layer 7 becomes solid black with alpha 
 Refused restoration leaves all of this intact. Shutdown/reboot discard program
 layers and install the normal solid-black backdrop; normal user initialization
 can customize it again. Restore does not run user initialization again.
-Pixels, images, sprites, tiles, offscreen displays and
-graphics persistence are **not** implemented by this milestone.
+PNG file images, sprites, tiles, offscreen displays and graphics persistence are
+**not** implemented by the F2/F3 milestone; F4 below adds bitmap construction,
+PNG files and drawing/release, not sprites/tiles/offscreen displays or persistence.
 
 Borrowed wrappers do not own or free their backing displays: ordinary mode
 swaps retain manager reserves independently of Lisp reachability. There is no
-public graphics release operation. F1's
+public borrowed-layer release operation. F4's `release-image!` applies only to
+owned bitmaps. F1's
 [owned-resource lifetime design](graphics-boundary.md#settled-future-design-owned-resources-and-release)
 requires explicit release plus VM teardown for later owned resources, with
-separate attachment/dependency references; it does not add F3–F7 APIs.
+separate attachment/dependency references; it does not add F4–F7 APIs.
 The [common image default](graphics-boundary.md#settled-future-design-common-session-image-default)
 refuses reachable opaque resources and permits ordinary data/specifications
 without automatic resource reconstruction.
@@ -161,6 +163,60 @@ managed backdrop are unaffected. Focus suppression changes presentation only.
 The example keeps the borrowed handle local, so a later session save is not
 blocked by a reachable global graphics wrapper. Images do not persist the
 program layer: successful restore resets it and invalidates old handles.
+
+### Program-owned pixel drawing (F3)
+
+Select `(set-display-mode! slot 'pixel)` and borrow `(display-layer slot)`.
+The complete public signatures, defaults and examples are in
+[manual 12: pixel drawing](manual/12-console-input-and-layers.md#pixel-drawing).
+All these operations are handle-first, pixel-only and boot-loaded in both VMs:
+
+| Procedure | Contract |
+| --- | --- |
+| `(pixel-dimensions d)` | `(width height)` in native logical pixels |
+| `(pen-color d)` / `(set-pen-color! d color)` | Canonical color snapshot/select; initial opaque white |
+| `(pixel d x y)` | Canonical RGBA snapshot or offscreen `#f` |
+| `(set-pixel! d x y [color])` | Source-over one pixel |
+| `(draw-line d x0 y0 x1 y1 [color])` | Inclusive native Bresenham |
+| `(draw-rect d x0 y0 x1 y1 [color])` / `(fill-rect d x0 y0 x1 y1 [color])` | Inclusive opposite corners, either order |
+| `(draw-poly d vertices [color])` / `(fill-poly d vertices [color])` | Closed outline/even-odd fill, proper list/vector of list/vector pairs |
+| `(draw-ellipse d x0 y0 x1 y1 [color])` / `(fill-ellipse d x0 y0 x1 y1 [color])` | Ellipse in opposite-corner bounds |
+| `(clear! d [color])` | Replace pixels, transparent RGBA zero default; never console clear |
+| `(scroll-x! d amount)` / `(scroll-y! d amount)` | Signed right/down movement; exposed bytes zero |
+
+Coordinates are exact signed 32-bit integers; line spans at most 65536 per axis,
+polygons at most 128 vertices. Native surfaces are at most 4096 per axis and
+4194304 pixels (16 MiB RGBA) each. Layout retains a minimum 1×1 buffer on zero
+pages; resize preserves overlapping top-left pixels, loses cropped pixels.
+Logical pixels follow rounded live CSS page geometry, never DPR/backing size or
+text-cell estimates. `display-dimensions` remains text-only and cell-valued.
+
+The host preflights payloads, then invokes **PixelDisplay**, not a second renderer:
+lines skip offscreen visits; rectangle/ellipse bounds clip **before** rasterization;
+polygon vertices clamp individually. Repeated outline visits blend repeatedly.
+Explicit optional colors do not alter the selected pen; clear replaces rather
+than blends and never uses the pen by default. Queries own copied canonical
+color values, unmodified by whole-layer alpha, and drain earlier work/errors.
+
+Mutations share F1/F2's owned, 3000-byte length-prefixed command buffer. Every
+envelope is preflighted before effects. The actual worker pace plots 100 individual
+points after setup in one 2800-byte post; 220 split as 2996/2996/168. Output,
+environment, queries, `console-flush`, frame/input waits and completion preserve
+order/error barriers; empty output does not split batches. First refusal is
+consumed once; unspecified/errors preserve `_`.
+
+The existing handle/image/console protection rules apply unchanged: stale/wrong
+kinds refuse atomically, no keyboard owner is created, line/debugger presentation
+hides program pixels, raw shows them, and console-screen scopes intentionally hide
+them even in raw mode. Header scopes are not overlay exceptions. Successful
+restore/halt/reboot discards reserves; refused restore does not. Colors/pure
+vertices can be saved; reachable handles cannot, even stale. Solid backdrop 7's
+restore exception remains unchanged.
+
+The finite `pixel-shapes.lisp` and `pixel-points.lisp` demos require a **fresh
+session**, unused layer 0 including reserves, local handles and only their slot's
+cleanup. Headless buffer/actual-VM checks do not certify native GPU/browser/Tauri
+presentation.
 
 ### Configure the console backdrop from an init file or script
 
@@ -221,7 +277,7 @@ specified in [console.md](console.md). Track F protects console layer 3 and uses
 | `sprite` | 5 | `SpriteDisplay` | list of world-space sprites | centred, scaled, rotated, tinted images |
 
 This table and the JavaScript methods below describe **host compositor types**,
-not Lisp capabilities. Only off/solid-color/text and the F2 methods above are
+not Lisp capabilities. Only off/solid-color/text/pixel and the F2/F3 methods above are
 available to Lisp. The finite [program-text.lisp](examples/program-text.lisp)
 example uses those methods, local borrowed handles and fresh frame waits.
 
@@ -425,6 +481,60 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 | `tools/glyph-sheet.mjs` | OEM sheet PNG decoder, shared by the generator and the glyph paces |
 | `tools/make-font-atlas.mjs` | OEM sheet → atlas descriptor and PNG |
 | `public/demo.html`, `public/demo.js` | All six modes on the published page |
+
+## Owned bitmap images and PNG files from Lisp (F4)
+
+The complete signatures are in
+[manual12](manual/12-console-input-and-layers.md#bitmap-images). `make-image`,
+`image?`, `image-width`, `image-height`, `image-pixel`, `image-region`,
+`draw-image`, `load-image`, `save-image` and `release-image!` use immutable CPU backing owned by one Host.
+Bitmap rectangles are origin/positive-size, distinct from F3 shape corners.
+Region copies preserve straight RGBA and transparently pad outside the source;
+draw uses the existing native nearest-neighbor source-over implementation.
+There is no F5 sprite attachment or GPU authority.
+
+`src/os/bitmap.js` bounds backing to64 entries/32MiB per Host,4096/axis and
+4194304 pixels per image. Bitmap IDs occupy the upper u32 half, increase across
+Host instances, never reuse/wrap and remain invalid after reset. Bitmap and
+borrowed-layer registries are separate and operations check their kinds. Explicit release is
+an ordered synchronous barrier; teardown frees all entries without finalizers.
+Live and stale canonical wrappers refuse both session-image serialization and
+incoming reconstruction. Refused restore keeps resources.
+
+Graphics12 carries small synchronous bitmap operations200–205;206 is the only
+new deferred mutation, a44-byte draw command accepted by graphics13/14. Existing
+text0–20/pixel100–114, ABI26 and3000-byte envelopes remain unchanged. Replies
+contain only IDs/dimensions/colors, never bitmap backing, so pending reference
+replay uses the unchanged reply journal rather than repeating allocations.
+Bitmap-only operations work on headless Hosts without a renderer.
+
+Graphics12 operations207/208 add PNG load/save: u32 target/op/zero reply, then
+at most1000 UTF-8 bytes of absolute VM path. `Host._join` starts one bounded
+private restricted-VFS transaction and delivers only the accepted ID/count into
+retry memory. Failed/cancelled IDs are never published/reused. No encoded planes
+enter the VM journal; pending replay preserves the source/request snapshot.
+Private64KiB provider I/O closes on success/error/cancellation, including late
+opens; accepted restore/halt cancel provisional resources, refused restore does
+not. Source save snapshots remain independent of release/changes during pending
+encoding. Encoding/complete validation precedes output open/truncate; subsequent
+provider failures may leave a prefix and are not atomic replacement.
+
+`src/os/png.js` implements bounded PNG8 noninterlaced gray/RGB/indexed/gray-alpha/
+RGBA with transparency, strict signature/chunk/CRC/DEFLATE/Adler preflight and a
+deterministic RGBA8/filter0/stored-DEFLATE encoder. Limits:8MiB encoded,256 chunks,
+4096 DEFLATE blocks,4096/axis and1048576 pixels per file. One PNG transaction per
+Host, conservative64MiB staging separate from32MiB image backing. Native
+createImageBitmap/readback is injected after portable preflight and closed/reset
+on all exits; Node injection and independent glyph-reader fixture comparisons
+are tested without browser imports of tools or node:zlib. Native alpha/color-space/
+hidden-RGB readback differences are documented, not claimed bit-exact.
+
+Finite `bitmap-png.lisp`/`bitmap-png-draw.lisp` load quietly and operate only on
+fresh/tmp output (plus unused layer0 for drawing). The tiny86-byte PNG fixture is
+reproducible with `node tools/images-fixtures.mjs`. Actual reference/compiled
+VM, worker/Host, headless CLI and readonly standalone application checks cover
+load/crop/draw/save, large-file replay, malformed input, pre-encode preservation
+and lifecycle. Browser/Tauri physical rendering/native decode remains unverified.
 
 ## Checking it
 

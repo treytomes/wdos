@@ -20,6 +20,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { COG_EXAMPLES, COG_LIBRARY, createCogKernel, examplePath } from '../src/cog/kernel.js';
+import { COG_SOUNDS, soundPath } from '../src/cog/sounds.js';
+import { COG_UTILITIES, utilityPath } from '../src/cog/utilities.js';
+import { COG_GAMES, gamePath } from '../src/cog/games.js';
+import { RecordingAudioBackend } from '../src/os/audio-backend.js';
 import { SEED_FILES } from '../src/cog/programs.js';
 import { readAll } from '../src/cog/reader.js';
 import { TextDisplay } from '../src/display/text.js';
@@ -33,6 +37,7 @@ import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
 import { APP_CONFIG } from './app-config.mjs';
 import { ATLAS, check, group, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
 import { spawnNodeWorker } from './repl-worker-node.mjs';
+import { startDevServer } from './dev-server.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SHOW = process.argv.includes('--show');
@@ -85,6 +90,9 @@ const SEED = /** @type {ReadonlyArray<readonly [string, string]>} */ ([
   ...SEED_FILES,
   ...COG_LIBRARY.map((path) => /** @type {const} */ ([`/${path}`, readFileSync(join(ROOT, path), 'utf8')])),
   ...COG_EXAMPLES.map((path) => /** @type {const} */ ([examplePath(path), readFileSync(join(ROOT, path), 'utf8')])),
+  ...COG_SOUNDS.map((path) => /** @type {const} */ ([soundPath(path), readFileSync(join(ROOT, path), 'utf8')])),
+  ...COG_UTILITIES.map((path) => /** @type {const} */ ([utilityPath(path), readFileSync(join(ROOT, path), 'utf8')])),
+  ...COG_GAMES.map((path) => /** @type {const} */ ([gamePath(path), readFileSync(join(ROOT, path), 'utf8')])),
 ]);
 
 /**
@@ -92,8 +100,9 @@ const SEED = /** @type {ReadonlyArray<readonly [string, string]>} */ ([
  * example's output wraps or scrolls.
  *
  * @param {boolean} [compiled] use the worker rather than reference evaluator
+ * @param {import('../src/os/audio-backend.js').AudioBackend} [audio] injected device
  */
-function examplesPrompt(compiled = true) {
+function examplesPrompt(compiled = true, audio) {
   const keyboard = makeKeyboard();
   const manager = new DisplayManager();
   manager.registerType(1, (options) => new SolidColorDisplay(options));
@@ -104,6 +113,7 @@ function examplesPrompt(compiled = true) {
   /** @type {Machine | null} */
   let held = null;
   const vfs = createRoot({
+    ...(audio === undefined ? {} : { audio: () => audio }),
     sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes),
     seed: SEED,
     net: modelServer,
@@ -148,7 +158,9 @@ function examplesPrompt(compiled = true) {
       if (machine.status === 'running') machine.tick();
       await new Promise((resolve) => setTimeout(resolve, 5));
       const now = rows().join('\n');
-      still = now === last && (/>$/u.test(rows().at(-1) ?? '') || machine.status !== 'running') ? still + 1 : 0;
+      // A drawn marker is not input ownership: worker metadata can leave it
+      // visible before the line reader opens. Also accept custom prompt markers.
+      still = now === last && (text.inputActive || machine.status !== 'running') ? still + 1 : 0;
       last = now;
     }
   };
@@ -236,6 +248,22 @@ await check('every program in docs/examples is listed, and nothing else', () => 
   assert.deepEqual([...COG_EXAMPLES].sort(), files);
 });
 
+await check('G5 owned random-origin fixture serves actual modules with isolation headers, without a browser',async()=>{
+  const server=await startDevServer({dir:ROOT,port:0});
+  try {
+    assert.match(server.url,/^http:\/\/127\.0\.0\.1:[0-9]+$/u);
+    for(const path of ['tools/browser/g5-host-save.html','tools/browser/g5-acceptance.js',
+      'tools/browser/g5-native-mixed.html','docs/examples/input-native-acceptance.lisp',
+      'src/wasm/repl-worker.js']) {
+      const response=await fetch(`${server.url}/${path}`);
+      assert.equal(response.status,200);
+      assert.equal(response.headers.get('cross-origin-opener-policy'),'same-origin');
+      assert.equal(response.headers.get('cross-origin-embedder-policy'),'require-corp');
+      assert.equal(response.headers.get('cache-control'),'no-store');
+      assert.ok((await response.text()).length>0);
+    }
+  } finally {await server.close();}
+});
 await check('native G4/G5 fixtures are tooling, not shipped Lisp or offline user content', () => {
   const names = readdirSync(join(ROOT, 'docs/examples'));
   assert.ok(names.every(name => name.endsWith('.lisp') || name === 'README.md'));
@@ -255,6 +283,10 @@ await check('native G4/G5 fixtures are tooling, not shipped Lisp or offline user
   assert.match(readFileSync(join(ROOT,'tools/browser/g5-native-mixed.html'),'utf8'),
     /src="g5-native-mixed\.js"/u);
   const save=readFileSync(join(ROOT,'tools/browser/g5-host-save.js'),'utf8');
+  const dashboard=readFileSync(join(ROOT,'tools/browser/g5-acceptance.js'),'utf8');
+  assert.doesNotMatch(dashboard,/navigator\.clipboard|localStorage|indexedDB|dispatchEvent/u);
+  assert.match(save,/input-native-acceptance\.lisp/u);
+  assert.match(save,/completedDownloads: 'human browser UI evidence required'/u);
   assert.match(save,/createSessionSave/u);
   assert.match(save,/text\.submitHostLine\(line\)/u);
   assert.match(save,/createReplWorkerKernel/u);
@@ -421,8 +453,251 @@ async function until(p, ready) {
 }
 
 group('examples / guarded F G programs');
+for (const name of ['breakout', 'jezzball', 'nibbles', 'pong', 'tetris']) {
+  await check(`compiled: packaged game ${name} launches by directory and restores input/audio on quit`, async () => {
+    const backend = new RecordingAudioBackend();
+    const p = examplesPrompt(true, backend);
+    try {
+      await p.settle();
+      await p.type(`(define (${name} . options) #t)`);
+      await p.type(`(define saved-launcher ${name})`);
+      await p.type('(cd "/tmp")');
+      await p.type(`(load "/usr/games/${name}")`);
+      await p.type('(define saved-sound-frame game-sound-frame!)');
+      await p.type('(define fixture-voice-started #f)');
+      // Inject one real voice into the game's existing owned scope; do not alter its loop.
+      await p.type(`(set! game-sound-frame! (lambda (recovery?)
+        (saved-sound-frame recovery?)
+        (unless fixture-voice-started
+          (let* ((session (game-sound-session)) (sound (car (vector-ref session 1))))
+            (vector-set! session 2 (cons (audio-play-voice! (cadr sound) 0.02) (vector-ref session 2)))
+            (set! fixture-voice-started #t)))))`);
+      await p.type(`(run-file "/usr/games/${name}")`, false);
+      await until(p, () => p.text.consoleInput.selection === 2 &&
+        p.rows().some(row => /quit|start|launch/iu.test(row)));
+      await until(p, () => backend.voices.size > 0);
+      p.keyboard.key('Enter'); p.keyboard.release('Enter');
+      for (let i = 0; i < 5; i++) {
+        p.machine.tick();
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      p.keyboard.key('q'); p.keyboard.release('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.ok(p.rows().some(row => row.includes('stopped.')), p.rows().join('\n'));
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+      assert.equal(backend.voices.size, 0, 'game exit must stop its owned voice');
+      assert.ok(backend.events.some(event => event.kind === 'start'));
+      assert.ok(backend.events.some(event => event.kind === 'stop'));
+      await p.type(`(and (eq? saved-launcher ${name}) (not (game-sound-session)) (equal? (current-directory) "/tmp"))`);
+      assert.ok(p.rows().some(row => row.trim() === '#t'), p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+}
 for (const compiled of [false, true]) {
   const evaluator = compiled ? 'compiled' : 'reference';
+  if (compiled) for (const name of ['tetris', 'pong']) {
+    await check(`compiled: ${name} EDIT-style bar routes F10/Alt, switches pull-downs and closes help without quit`, async () => {
+      const backend = new RecordingAudioBackend();
+      const p = examplesPrompt(true, backend);
+      const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+      try {
+        await p.settle();
+        await p.type(`(load "/usr/games/${name}")`);
+        await p.type('(define old-bar-frame game-sound-frame!)');
+        await p.type('(define bar-voice-started #f)');
+        await p.type(`(set! game-sound-frame! (lambda (recovery?)
+          (old-bar-frame recovery?)
+          (unless bar-voice-started
+            (let* ((session (game-sound-session)) (sound (car (vector-ref session 1))))
+              (vector-set! session 2 (cons (audio-play-voice! (cadr sound) 0.02) (vector-ref session 2)))
+              (set! bar-voice-started #t)))))`);
+        await p.type(`(run-file "/usr/games/${name}")`, false);
+        await until(p, () => p.text.consoleInput.selection === 2 && backend.voices.size > 0);
+        press('Home'); press('Enter');
+        await until(p, () => !p.rows().some(row => row.includes('[Start]')));
+        press('F10');
+        await until(p, () => p.rows().some(row => /New\s+(?:match\s+)?N/u.test(row)));
+        assert.equal(backend.voices.size, 0, 'opening bar must cancel owned voices');
+        press('ArrowRight');
+        await until(p, () => p.rows().some(row => row.includes('Sound')));
+        press('ArrowRight');
+        await until(p, () => p.rows().some(row => /Controls\s+F2/u.test(row)));
+        press('Enter');
+        await until(p, () => p.rows().some(row => row.includes(name === 'tetris' ? 'Tetris Controls' : 'Pong Controls')));
+        press('Escape');
+        await until(p, () => p.text.consoleInput.selection === 2 && !p.rows().some(row => row.includes('Controls')));
+        p.keyboard.key('g', { altKey: true }); p.keyboard.release('g', { altKey: true });
+        await until(p, () => p.rows().some(row => /New\s+(?:match\s+)?N/u.test(row)));
+        press('Escape');
+        await until(p, () => p.text.consoleInput.selection === 2 && !p.rows().some(row => /New\s+(?:match\s+)?N/u.test(row)));
+        press('q');
+        await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+        assert.equal(p.replFailures, 0, p.rows().join('\n'));
+        assert.equal(backend.voices.size, 0);
+      } finally { p.close(); }
+    });
+  }
+  if (compiled) await check('compiled: Pong shared menus select difficulty, pause sound and mute locally', async () => {
+    const backend = new RecordingAudioBackend();
+    const p = examplesPrompt(true, backend);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    try {
+      await p.settle();
+      await p.type('(run-file "/usr/games/pong")', false);
+      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('[Start]')));
+      press('Home'); press('ArrowDown'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('DIFFICULTY')));
+      press('End'); press('ArrowUp'); press('Enter'); // choose Hard
+      await until(p, () => p.rows().some(row => row.includes('* Hard')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('Next match: hard')));
+      press('Home'); press('Enter');
+      await until(p, () => !p.rows().some(row => row.includes('[Start]')) && backend.voices.size > 0);
+      press(' ');
+      await until(p, () => backend.voices.size === 0 && p.rows().some(row => row.includes('[Resume]')));
+      press('F1');
+      await until(p, () => p.rows().some(row => row.includes('SETTINGS')));
+      press('Home'); press('ArrowDown'); press('Enter'); // mute checkbox
+      await until(p, () => p.rows().some(row => row.includes('[ ] Sound for this run')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('[Resume]')));
+      press('Home'); press('Enter');
+      await until(p, () => !p.rows().some(row => row.includes('[Resume]')));
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.equal(backend.voices.size, 0);
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+      await p.type('(game-sound-enabled)');
+      assert.ok(p.rows().some(row => row.trim() === '#t'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: Tetris console-ui menus pause sound, mute locally and resume without nested input', async () => {
+    const backend = new RecordingAudioBackend();
+    const p = examplesPrompt(true, backend);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    try {
+      await p.settle();
+      await p.type('(run-file "/usr/games/tetris")', false);
+      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('[Start]')));
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('[Pause P]')));
+      press(' ');
+      await until(p, () => backend.voices.size > 0);
+      press('p');
+      await until(p, () => backend.voices.size === 0 && p.rows().some(row => row.includes('[Resume]')));
+      press('F1');
+      await until(p, () => p.rows().some(row => row.includes('SETTINGS')) &&
+        p.rows().some(row => row.includes('[x] Sound for this run')));
+      press(' ');
+      await until(p, () => p.rows().some(row => row.includes('[ ] Sound for this run')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('[Resume]')));
+      assert.equal(p.text.consoleInput.selection, 2);
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('[Pause P]')));
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.equal(backend.voices.size, 0);
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+      await p.type('(game-sound-enabled)');
+      assert.ok(p.rows().some(row => row.trim() === '#t'), 'per-run mute must restore the global default');
+    } finally { p.close(); }
+  });
+  // The full workbench is a compiled-console app; reference datum replay is bounded.
+  if (compiled) await check(`${evaluator}: packaged Bfxr launches by directory and restores input on quit`, async () => {
+    const p = examplesPrompt(compiled);
+    try {
+      await p.settle();
+      await p.type('(guard (e (#t #t)) bfxr #f)');
+      await p.type('(run-file "/usr/util/bfxr")', false);
+      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('BASE SOUNDS')));
+      p.keyboard.key('q'); p.keyboard.release('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.ok(p.rows().some(row => row.includes('Bfxr closed.')), p.rows().join('\n'));
+      assert.ok(!p.rows().some(row => row.includes('error:')), p.rows().join('\n'));
+      await p.type('(guard (e (#t #t)) bfxr #f)');
+      assert.ok(p.rows().some(row => row.trim() === '#t'), p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  await check(`${evaluator}: console-ui demo owns one loop, changes focus/model and restores its screen`, async () => {
+    const p = examplesPrompt(compiled);
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type('(console-write-at! 0 1 "BEFORE UI")');
+      await p.type('(run-file "/usr/examples/console-ui.lisp")', false);
+      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('Counter: 0')));
+      p.keyboard.key('Tab'); p.keyboard.release('Tab');
+      p.keyboard.key('Enter'); p.keyboard.release('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Counter: 1')));
+      p.keyboard.key('q'); p.keyboard.release('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.ok(p.rows().some(row => row.includes('BEFORE UI')), p.rows().join('\n'));
+      assert.ok(!p.rows().some(row => row.includes('Counter:') || row.includes('error:')), p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  await check(`${evaluator}: G5 example harness waits for real line ownership at a custom prompt`,async()=>{
+    const p=examplesPrompt(compiled);
+    try {
+      await p.settle();
+      assert.ok(p.text.inputActive,'startup marker alone is not readiness');
+      await p.type('(set-prompt! (list (prompt-segment "test")) "! ")');
+      assert.ok(p.text.inputActive,'custom marker still has a real reader');
+      await p.type('42');
+      assert.ok(p.rows().includes('42'),p.rows().join('\n'));
+      assert.ok(p.text.inputActive);
+    } finally {p.close();}
+  });
+  await check(`${evaluator}: G5 finite native inspector quiet load, one scalar replacement and scoped cleanup`,async()=>{
+    const p=examplesPrompt(compiled);
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/input-native-acceptance.lisp")');
+      await p.type('(require "/usr/examples/input-native-acceptance.lisp")');
+      assert.equal(p.text.consoleInput.selection,0);
+      await p.type('(demo-native-input #f 0 0)');
+      assert.ok(p.rows().includes('(completed 0)'),p.rows().join('\n'));
+      await p.type('(run-file "/usr/examples/input-native-acceptance.lisp")',false);
+      const owner=p.text.consoleInput;
+      await until(p,()=>owner.text.context!==null && owner.pending!==null);
+      assert.equal(owner.mask,511);
+      const context=owner.text.context; assert.ok(context);
+      owner.preview(1n,2,'DRAFT NEVER INSERTED');
+      owner.admitDevice({kind:'wheel',x:8.5,y:12.5,dx:1,dy:-2,unit:3,modifiers:0});
+      owner.admitDevice({kind:'pointer',x:8.5,y:12.5,id:1,pointerType:1,action:2,button:3,buttons:4,modifiers:0});
+      owner.replaceText(context,1,4,'X😀e\u0301\r\n',3);
+      await until(p,()=>owner.selection===0 && p.text.inputActive);
+      assert.ok(p.rows().some(row=>row.includes('(88 128512 101 769 13 10)')),p.rows().join('\n'));
+      assert.ok(p.rows().includes('(completed 1)'),p.rows().join('\n'));
+      assert.equal(owner.text.context,null);
+      assert.equal(owner.text.proxy,null);
+      assert.equal(owner.pointer.capture,null);
+      assert.equal(owner.pointer.buttons,0);
+      assert.ok(!p.rows().some(row=>row.includes('error:')),p.rows().join('\n'));
+    } finally {p.close();}
+  });
+  await check(`${evaluator}: G5 finite native inspector resets interrupted assembly and ends unattended`,async()=>{
+    const p=examplesPrompt(compiled);
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/input-native-acceptance.lisp")');
+      await p.type('(begin (load "/usr/examples/input-native-acceptance.lisp") (write (demo-native-input #f 120 250)) (newline))',false);
+      const owner=p.text.consoleInput;
+      await until(p,()=>owner.selection===2 && owner.pending!==null);
+      owner.commitText('😀'.repeat(1600),3); owner.recover(1);
+      await until(p,()=>owner.general.length===0 && owner.pending!==null);
+      owner.commitText('λ😀',1);
+      await until(p,()=>owner.general.length===0 && owner.pending!==null);
+      p.keyboard.key('Escape');p.keyboard.release('Escape');
+      await until(p,()=>owner.selection===0 && p.text.inputActive);
+      assert.ok(p.rows().some(row=>row.includes('(955 128512)')),p.rows().join('\n'));
+      assert.ok(p.rows().includes('(completed 1)'),p.rows().join('\n'));
+      await p.type('(demo-native-input #f 2 1)');
+      assert.equal(owner.selection,0);
+      assert.equal(owner.pending,null);
+      assert.ok(!p.rows().some(row=>row.includes('error:')),p.rows().join('\n'));
+    } finally {p.close();}
+  });
   await check(`${evaluator}: G5 secondary-click example quiet load, exact secondary edges, recovery and finite exit`,async()=>{
     const p=examplesPrompt(compiled);
     try {

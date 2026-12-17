@@ -51,7 +51,8 @@ export function precacheEntries(script) {
  * Where a precache entry's bytes live in the repository.
  *
  * The display modules and the font atlas are served from the repository root
- * (`./src/...`, `./assets/...`, `./lib/...`, `./docs/examples/...`), everything else ships from `public/`, and the
+ * (`./src/...`, `./assets/...`, `./lib/...`, `./usr/...`, `./docs/examples/...`,
+ * `./docs/applications/...`), everything else ships from `public/`, and the
  * start url `./` is the console page itself. `./package.json` is the app's own
  * config, which the page fetches, so it is the repository's too.
  *
@@ -77,7 +78,9 @@ export function shellFile(entry) {
     relative.startsWith('src/') ||
     relative.startsWith('assets/') ||
     relative.startsWith('lib/') ||
-    relative.startsWith('docs/examples/')
+    relative.startsWith('usr/') ||
+    relative.startsWith('docs/examples/') ||
+    relative.startsWith('docs/applications/')
   ) {
     return relative;
   }

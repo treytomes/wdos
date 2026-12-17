@@ -66,6 +66,15 @@ No home init/config runs. Defaults are a 30-second deadline and 4 MiB combined
 output; `--timeout MS` and `--max-output BYTES` set positive finite limits.
 See [CLI semantics and capture tests](docs/manual/04-source-files.md#running-from-a-native-terminal).
 
+## Standalone application pages
+
+`npm run package-app -- --source DIRECTORY --manifest FILE --out NEW-DIRECTORY`
+builds a static page that starts one application directly, without the general
+REPL or personal home/session controls. The output includes its selected
+source/data, runtime/compiler and isolated offline shell; existing output is
+refused, never deleted. See [standalone applications](docs/manual/15-standalone-applications.md)
+and the [ELIZA manifest](docs/applications/eliza.app.json).
+
 ## VS Code extension
 
 [`src-vscode-ext/`](src-vscode-ext/README.md) contains the wdos Lisp extension:

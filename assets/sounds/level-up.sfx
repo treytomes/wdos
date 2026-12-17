@@ -1,0 +1,1 @@
+(wdos-sfx (format . 1) (synth-version . 1) (waveform-version . 2) (parameters (waveform . fmsyn) (amplitude . 0.4) (attack . 0.005) (release . 0.26) (frequency . 650) (slide . 2600) (vibrato-depth . 0) (vibrato-rate . 0) (duty . 0.5) (noise . 0) (low-pass . 0.8) (high-pass . 0)) (rate . 8000) (duration . 0.38) (seed . 112) (gain . 0.02) (sustain . 0.11499999999999999))

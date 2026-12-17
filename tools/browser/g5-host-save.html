@@ -5,8 +5,9 @@
 <style>
 body { margin:0; background:#182030; color:white; font:14px monospace }
 #screen { position:absolute; top:0; left:0 }
-#controls { position:fixed; bottom:0; background:#182030; padding:8px; width:100%; box-sizing:border-box }
+#controls { position:fixed; bottom:0; background:#182030; padding:8px; width:100%; height:170px; overflow:auto; box-sizing:border-box }
 button { margin:2px } #status { white-space:pre-wrap }
+details { max-height:35vh; overflow:auto } textarea { display:block; width:95% }
 </style>
 <canvas id="screen" role="img" aria-label="Isolated compiled console"></canvas>
 <div id="controls">
@@ -16,9 +17,12 @@ button { margin:2px } #status { white-space:pre-wrap }
   <button id="wait">Executing frame wait (120 frames)</button>
   <button id="line">Application read (10s)</button>
   <button id="raw">Raw keys (10s)</button><button id="text">TEXT keys (10s)</button>
+  <button id="mixed">Mixed VM contextless (30s)</button>
+  <button id="selected">Mixed VM hello[1,4) (one commit / 30s)</button>
   <button id="debugger">Debugger</button><button id="continuation">Continuation</button>
   <button id="stop">Dispose fixture</button>
-  <div id="images">Images: none</div><div id="status">Starting…</div>
+  <div id="images">Images: none</div><div id="runtime" role="status" aria-live="polite">Starting…</div><div id="status">Starting…</div>
+  <details id="acceptance"></details>
 </div>
 <script type="module" src="g5-host-save.js"></script>
 </html>

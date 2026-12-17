@@ -111,9 +111,10 @@ in explanations of non-obvious behavior.
   `input-read-event`, exact `input-event-matches?` and recovery handling.
   Legacy raw scopes use `console-read-event`. Never mix competing readers;
   guard `#f` timeout results and bound unattended waits/loops.
-- Public Lisp graphics currently expose off/solid-color/text layers; layer 3
-  is protected console text. Host demos do not imply Lisp pixel/sprite/tile
-  APIs. Line/debugger input suppresses program overlays, not their contents.
+- Public Lisp graphics expose off/solid-color/text/pixel layers; layer 3
+  is protected console text. Pixel signatures and native clipping/limits are in
+  manual 12; host demos do not imply Lisp image/sprite/tile APIs.
+  Line/debugger input suppresses program overlays, not their contents.
   General pointer/wheel and opt-in Unicode text/composition/replacement input
   are implemented. Finite audio clips and tracked voices are implemented;
   pure seeded synthesis requires `(require 'audio-synth)`. OS clipboard

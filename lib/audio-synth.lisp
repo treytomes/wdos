@@ -1,4 +1,4 @@
-;;; Pure finite synthesis v1. Explicit require; no device operations.
+;;; Pure finite synthesis v1 core and frozen v2 kernels. No device operations.
 ;;; Contract: docs/audio-synthesis.md. No bfxr file/algorithm compatibility.
 (define %synth-fields
   '((amplitude 0.5 0 1) (attack 0.01 0 5) (release 0.1 0 5)
@@ -16,9 +16,36 @@
   (+ (modulo seed 2147483646) 1))
 (define (%synth-next state) (modulo (* state 48271) 2147483647))
 (define (%synth-unit state) (/ (- state 1) 2147483646.0))
+(define (audio-synth-waveforms)
+  "(audio-synth-waveforms)
+Requires audio-synth. Fresh supported waveform/version alist: square/saw/sine/triangle v1; white/breaker/tan/whistle/voice/bitnoise/rasp/fmsyn v2. Versions freeze original oscillator definitions, not bfxr compatibility or device ABI. Fixed harmonic/modulation/held-noise kernels are specified in chapter14 and docs/audio-synthesis.md; no device access."
+  (map (lambda (entry) (cons (car entry) (cdr entry)))
+    '((square . 1) (saw . 1) (sine . 1) (triangle . 1) (white . 2)
+      (breaker . 2) (tan . 2) (whistle . 2) (voice . 2) (bitnoise . 2)
+      (rasp . 2) (fmsyn . 2))))
+(define (%synth-extended wave phase duty n held)
+  ;; All divisions are bounded. Hold updates belong to the sample loop.
+  (let ((a (* 6.283185307179586 phase)))
+    (case wave
+      ((white) n)
+      ((breaker)
+       (if (< phase duty)
+           (let ((r (/ phase duty))) (- 1.0 (* 2.0 r r)))
+           (let ((r (/ (- phase duty) (- 1 duty)))) (+ -1.0 (* 2.0 r r)))))
+      ((tan)
+       (if (or (= phase 0.25) (= phase 0.75)) 0.0
+           (let* ((c (cos a)) (denominator (* 8.0 (max (abs c) 0.125))))
+             (%synth-clamp (/ (sin a) (if (< c 0) (- denominator) denominator)) -1.0 1.0))))
+      ((whistle) (+ (* 0.8 (sin a)) (* 0.2 (sin (* 4 a)))))
+      ((voice) (+ (* 0.5 (sin a)) (* 0.3 (sin (* 3 a))) (* 0.2 (sin (* 5 a)))))
+      ((bitnoise) held)
+      ((rasp)
+       (let* ((twice (* 2 phase)) (p (- twice (floor twice))))
+         (+ (* 0.6 (- (* 2 phase) 1)) (* 0.4 held (if (< p 0.5) 1.0 -1.0)))))
+      ((fmsyn) (sin (+ a (* 2.0 (sin (* 2 a)))))))))
 (define (audio-synth-parameters overrides)
   "(audio-synth-parameters overrides)
-Requires audio-synth. Returns a fresh complete validated parameter alist from unique known dotted overrides. Keys: waveform (square/saw/sine/triangle), amplitude 0..1, attack/release 0..5 seconds, frequency 0..20000 Hz, slide -20000..20000 Hz/s, vibrato-depth 0..2000 Hz, vibrato-rate 0..100 Hz, duty 0.01..0.99, noise/low-pass/high-pass 0..1. Finite real numeric values only; no input mutation."
+Requires audio-synth. Returns a fresh complete validated parameter alist from unique known dotted overrides. Keys: waveform (query audio-synth-waveforms), amplitude 0..1, attack/release 0..5 seconds, frequency 0..20000 Hz, slide -20000..20000 Hz/s, vibrato-depth 0..2000 Hz, vibrato-rate 0..100 Hz, duty 0.01..0.99 (square/breaker), noise/low-pass/high-pass 0..1. Finite real numeric values only; no input mutation. Extended v2 kernels use fixed documented harmonics/modulation/holds, no extra fields."
   (unless (list? overrides) (error "audio-synth-parameters: expected proper alist"))
   (let loop ((rest overrides) (seen '()))
     (unless (null? rest)
@@ -28,7 +55,7 @@ Requires audio-synth. Returns a fresh complete validated parameter alist from un
                      (or (eq? (car entry) 'waveform) (assq (car entry) %synth-fields)))
           (error "audio-synth-parameters: unknown, duplicate or malformed parameter"))
         (if (eq? (car entry) 'waveform)
-            (unless (memq (cdr entry) '(square saw sine triangle))
+             (unless (assq (cdr entry) (audio-synth-waveforms))
               (error "audio-synth-parameters: invalid waveform"))
             (let ((field (assq (car entry) %synth-fields)))
               (unless (%synth-range (cdr entry) (list-ref field 2) (list-ref field 3))
@@ -95,7 +122,7 @@ Requires audio-synth. Separate explicit pure normalization: fresh 1..240000 fini
     out))
 (define (audio-synth-samples parameters rate duration seed)
   "(audio-synth-samples parameters rate duration seed)
-Requires audio-synth. Pure bounded float vector synthesis: explicit exact rate 8000..48000 Hz, finite duration >0..5 seconds, floor(rate*duration) 1..240000 samples and <=5*rate. Exact seed 0..2147483646; Park-Miller multiplier48271 modulus2147483647, initial1+(seed modulo2147483646). Seeds0 and2147483646 alias. Wave/envelope/slide/vibrato/noise/one-pole filters; final clamp [-1,1], no normalization/device/time/random/playback. Chapter14 specifies order and tolerances."
+Requires audio-synth. Pure bounded float vector synthesis: explicit exact rate 8000..48000 Hz, finite duration >0..5 seconds, floor(rate*duration) 1..240000 samples and <=5*rate. Exact seed 0..2147483646; Park-Miller multiplier48271 modulus2147483647, initial1+(seed modulo2147483646). Seeds0 and2147483646 alias. One draw/sample unchanged; v2 intrinsic noise shares the blend draw, bitnoise holds8 samples and rasp holds4. Wave/envelope/slide/vibrato/noise/one-pole filters; final clamp [-1,1], no normalization/device/time/random/playback. Chapter14 specifies versioned kernels, order and tolerances."
   (let* ((p (audio-synth-parameters parameters))
          (count (%synth-count rate duration)) (state (%synth-seed seed))
          (wave (cdr (assq 'waveform p))) (amplitude (cdr (assq 'amplitude p)))
@@ -104,18 +131,24 @@ Requires audio-synth. Pure bounded float vector synthesis: explicit exact rate 8
          (depth (cdr (assq 'vibrato-depth p))) (speed (cdr (assq 'vibrato-rate p)))
          (duty (cdr (assq 'duty p))) (noise (cdr (assq 'noise p)))
          (low (cdr (assq 'low-pass p))) (high (cdr (assq 'high-pass p)))
-         (out (make-vector count 0.0)) (phase 0.0) (lp 0.0) (hp 0.0)
+          (out (make-vector count 0.0)) (phase 0.0) (lp 0.0) (hp 0.0) (held 0.0)
          (tau 6.283185307179586))
     (let loop ((i 0))
       (when (< i count)
         (set! state (%synth-next state))
+        (cond ((and (eq? wave 'bitnoise) (= (modulo i 8) 0))
+               (set! held (if (>= (- (* 2 (%synth-unit state)) 1) 0) 1.0 -1.0)))
+              ((and (eq? wave 'rasp) (= (modulo i 4) 0))
+               (set! held (- (* 2 (%synth-unit state)) 1))))
         (let* ((t (/ i (+ rate 0.0)))
                (pitch (%synth-clamp (+ frequency (* slide t)
                           (* depth (sin (* tau speed t)))) 0 (/ rate 2.0)))
                (osc (cond ((eq? wave 'square) (if (< phase duty) 1.0 -1.0))
                           ((eq? wave 'saw) (- (* 2.0 phase) 1.0))
                           ((eq? wave 'sine) (sin (* tau phase)))
-                          (else (- 1.0 (* 4.0 (abs (- phase 0.5)))))))
+                           ((eq? wave 'triangle) (- 1.0 (* 4.0 (abs (- phase 0.5)))))
+                           (else (%synth-extended wave phase duty
+                                   (- (* 2 (%synth-unit state)) 1) held))))
                (x (+ (* (- 1 noise) osc) (* noise (- (* 2 (%synth-unit state)) 1))))
                (envelope (min 1.0 (if (= attack 0) 1.0 (/ t attack))
                             (if (= release 0) 1.0 (/ (- count 1 i) (* rate release))))))

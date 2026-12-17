@@ -1,0 +1,25 @@
+;;; Finite bitmap snapshots. Fresh session: layer 0 and its reserves unused.
+;;; Loading is quiet. No files, sound, personal settings or persistent roots.
+(define (bitmap-images-demo)
+  (if (not (eq? (display-mode 0) 'off))
+      (error "bitmap-images-demo: requires unused layer 0"))
+  (let ((image (make-image 4 4 (color 40 160 240 128))))
+    (dynamic-wind
+      (lambda () #f)
+      (lambda ()
+        (set-display-mode! 0 'pixel)
+        (let ((d (display-layer 0)))
+          (draw-image d image 4 4 32 32 0 0 4 4)
+          (let ((region (image-region d 4 4 16 16)))
+            (dynamic-wind
+              (lambda () #f)
+              (lambda ()
+                (draw-image d region 40 4 32 32 0 0 16 16)
+                (wait-frame)
+                (wait-frame))
+              (lambda () (release-image! region))))))
+      (lambda ()
+        (release-image! image)
+        (set-display-mode! 0 'off))))
+  (if #f #f))
+(when (main-module?) (bitmap-images-demo))

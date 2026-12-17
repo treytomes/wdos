@@ -52,6 +52,29 @@ function drain(owner) {
   }
 }
 group('G4 text');
+await check('G5 candidate caret adds fractional drawable origin once, never backing scale; zero page stays hidden',()=>{
+  const {owner,proxy}=native();
+  let origin={left:10.25,top:20.5};
+  const surface=Object.assign(new EventTarget(),{
+    width:1294,height:494,getBoundingClientRect:()=>origin,
+  });
+  owner.pointer.bind(/** @type {HTMLCanvasElement} */ (/** @type {unknown} */ (surface)));
+  owner.cell={width:8,height:12};
+  try {
+    owner.resize(80,20,647,247);drain(owner);
+    owner.text.setCaret(16,24,16);
+    assert.equal(proxy.style.left,'26.25px');
+    assert.equal(proxy.style.top,'44.5px');
+    origin={left:-3.75,top:7.25};
+    owner.text.setCaret(900,900,16);
+    assert.equal(proxy.style.left,'642.25px');
+    assert.equal(proxy.style.top,'238.25px');
+    owner.resize(0,0,0,0);drain(owner);
+    assert.equal(proxy.style.visibility,'hidden');
+    assert.equal(owner.positionToCell(0,0),null);
+    assert.equal(owner.general.length,0);
+  } finally {owner.dispose();}
+});
 
 await check('G5 native paste keys retain proxy defaults and key data, only supplied paste inserts',()=>{
   for(const fields of [{key:'v',code:'KeyV',ctrlKey:true},

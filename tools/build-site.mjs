@@ -51,20 +51,26 @@ async function main() {
   await cp(join(root, 'package.json'), join(dist, 'package.json'));
   await cp(join(root, 'src'), join(dist, 'src'), { recursive: true });
 // The cog-lisp prompt's own Lisp files, which `?kernel=cog` fetches.
-await cp(join(root, 'lib'), join(dist, 'lib'), { recursive: true });
+  await cp(join(root, 'lib'), join(dist, 'lib'), { recursive: true });
+  await cp(join(root, 'usr'), join(dist, 'usr'), { recursive: true });
   // The example programs, which the page seeds at /usr/examples.
   await cp(join(root, 'docs', 'examples'), join(dist, 'docs', 'examples'), {
     recursive: true,
     filter: (source) => !source.endsWith('.md'),
   });
+  await cp(join(root, 'docs', 'applications'), join(dist, 'docs', 'applications'), { recursive: true });
   await cp(atlasPng, join(dist, 'assets/fonts/cp437-8x12.atlas.png'));
   await cp(atlasJson, join(dist, 'assets/fonts/cp437-8x12.atlas.json'));
+  await cp(join(root, 'assets', 'sounds'), join(dist, 'assets', 'sounds'), {
+    recursive: true,
+    filter: (source) => !source.endsWith('.md'),
+  });
   await cp(wasm, join(dist, 'assets/wasm'), { recursive: true });
   // The manual's pages, from the Markdown a person edits.
   await writeManual(join(dist, 'docs', 'manual'));
 
   console.log(
-    'site assembled in dist/: index.html, app.js, package.json, src/, lib/, docs/manual/, docs/examples/, assets/fonts/, assets/wasm/',
+    'site assembled in dist/: index.html, app.js, package.json, src/, lib/, usr/, docs/manual/, docs/examples/, assets/fonts/, assets/wasm/',
   );
 }
 

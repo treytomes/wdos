@@ -18,6 +18,12 @@ import { INPUT_MASK, INPUT_MAX_BYTES, encodeInputEvent } from '../input/events.j
  *   getCellColor?: (column: number, row: number) => { fg: import('../display/color.js').Color, bg: import('../display/color.js').Color | null },
  *   setConsoleCell?: (column: number, row: number, glyph: number, foreground: import('../display/color.js').Color, background: import('../display/color.js').Color) => void,
  *   consoleScroll?: (lines: number) => void,
+ *   consoleReservedTop?: number,
+ *   reserveConsoleTop?: (rows: number) => number,
+ *   releaseConsoleTop?: (token: number) => void,
+ *   resetConsoleReservations?: () => void,
+ *   saveConsoleScreen?: () => number,
+ *   restoreConsoleScreen?: (token: number) => void,
  *   consoleInput?: import('../input/console.js').ConsoleInput,
  *   restoreConsolePosition?: (column: number, row: number, pendingWrap: boolean) => void
  * }} StateTerminal
@@ -235,6 +241,41 @@ export function createTerminalControl(terminal) {
   };
   /** @param {number} request operation @param {Uint8Array} buffer payload @returns {number | Promise<number>} status */
   const control = (request, buffer) => {
+    if (request === OP.saveScreen || request === OP.restoreScreen) {
+      submit();
+      if (buffer.length !== 4) return STATUS.invalid;
+      const v = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+      try {
+        if (request === OP.saveScreen) {
+          if (v.getUint32(0, true) !== 0 || terminal.saveConsoleScreen === undefined) return STATUS.invalid;
+          v.setUint32(0, terminal.saveConsoleScreen(), true);
+          return 4;
+        }
+        if (terminal.restoreConsoleScreen === undefined) return STATUS.invalid;
+        terminal.restoreConsoleScreen(v.getUint32(0, true));
+        return 0;
+      } catch { return STATUS.invalid; }
+    }
+    if (request >= OP.reserveTop && request <= OP.getReservedTop) {
+      submit();
+      if (buffer.length !== (request === OP.reserveTop ? 8 : 4)) return STATUS.invalid;
+      const v = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+      try {
+        if (request === OP.reserveTop) {
+          if (v.getUint32(4, true) !== 0 || terminal.reserveConsoleTop === undefined) return STATUS.invalid;
+          v.setUint32(4, terminal.reserveConsoleTop(v.getUint32(0, true)), true);
+          return 8;
+        }
+        if (request === OP.releaseTop) {
+          if (terminal.releaseConsoleTop === undefined) return STATUS.invalid;
+          terminal.releaseConsoleTop(v.getUint32(0, true));
+          return 0;
+        }
+        if (!Number.isInteger(terminal.consoleReservedTop)) return STATUS.invalid;
+        v.setUint32(0, /** @type {number} */ (terminal.consoleReservedTop), true);
+        return 4;
+      } catch { return STATUS.invalid; }
+    }
     if (request === OP.positionToConsoleCell) {
       submit();
       if (buffer.length!==24 || buffer.subarray(16).some(n=>n!==0) || terminal.consoleInput===undefined) return STATUS.invalid;

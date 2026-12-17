@@ -57,9 +57,20 @@ export const COG_LIBRARY = Object.freeze([
   'lib/binary.lisp',
   'lib/audio.lisp',
   'lib/audio-synth.lisp',
+  'lib/sfx.lisp',
   'lib/console-event.lisp',
   'lib/input-event.lisp',
   'lib/display.lisp',
+  'lib/console-ui.lisp',
+  'lib/console-ui/init.lisp',
+  'lib/console-ui/application.lisp',
+  'lib/console-ui/controls.lisp',
+  'lib/console-ui/dialog.lisp',
+  'lib/console-ui/events.lisp',
+  'lib/console-ui/geometry.lisp',
+  'lib/console-ui/views.lisp',
+  'lib/console-ui/menu.lisp',
+  'lib/console-ui/menu-bar.lisp',
   'lib/prompt.lisp',
   'lib/cl.lisp',
   'lib/test.lisp',
@@ -85,14 +96,21 @@ export const COG_LIBRARY = Object.freeze([
  * prompt. Each ends with what it prints, which the examples paces hold it to.
  */
 export const COG_EXAMPLES = Object.freeze([
+  'docs/examples/console-ui.lisp',
   'docs/examples/zip-local.lisp',
   'docs/examples/zip-download.lisp',
   'docs/examples/console-drawing.lisp',
   'docs/examples/finite-frames.lisp',
   'docs/examples/program-text.lisp',
+  'docs/examples/pixel-shapes.lisp',
+  'docs/examples/pixel-points.lisp',
+  'docs/examples/bitmap-images.lisp',
+  'docs/examples/bitmap-png.lisp',
+  'docs/examples/bitmap-png-draw.lisp',
   'docs/examples/keyboard-inspectors.lisp',
   'docs/examples/unicode-buffer.lisp',
   'docs/examples/input-mixed-devices.lisp',
+  'docs/examples/input-native-acceptance.lisp',
   'docs/examples/host-save-context.lisp',
   'docs/examples/input-secondary-click.lisp',
   'docs/examples/prompt-settings.lisp',
@@ -106,6 +124,8 @@ export const COG_EXAMPLES = Object.freeze([
   'docs/examples/audio-voice-completion.lisp',
   'docs/examples/audio-seeded.lisp',
   'docs/examples/audio-seeded-play.lisp',
+  'docs/examples/audio-extended.lisp',
+  'docs/examples/audio-extended-play.lisp',
   'docs/examples/console-backdrop-init.lisp',
   'docs/examples/pointer-inspector.lisp',
   'docs/examples/pointer-console-draw.lisp',
@@ -506,6 +526,7 @@ export function createCogKernel(options = {}) {
         s.interp.deadline = null;
       }
       s.files.finishAudioDatum();
+      host.cancelBitmapFiles();
       s.buffer = s.buffer.slice(port.pos);
     }
   };
@@ -658,6 +679,7 @@ export function createCogKernel(options = {}) {
       if (state === null || !state.waiting) return false;
       if (host.cancelFrameWait()) { state.files.interruptFrame(); return true; }
       if (host.cancelConsoleEventRead()) { state.files.interruptEvent(); return true; }
+      if (host.cancelBitmapFiles()) { state.files.interruptBitmap(); return true; }
       return false;
     },
   };

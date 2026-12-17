@@ -366,11 +366,13 @@ export class DisplayManager {
   render(ctx, page) {
     const dpr = page && Number.isFinite(page.dpr) ? page.dpr : 1;
     let drew = false;
-    // Only an active line editor takes presentation ownership. Selected alpha
-    // and program content are untouched; raw/program execution draws normally.
+    // A line editor or explicit restoring application-screen lease takes
+    // presentation ownership. Selected alpha/content are untouched; ordinary
+    // raw/program execution still draws normally without that explicit lease.
     const console = /** @type {import('./text.js').TextDisplay | undefined} */ (this._slots[3]?.display);
     const readingLine = console?.consoleInput?.line !== null && console?.consoleInput?.line !== undefined;
-    if (readingLine) {
+    const consolePresentation = readingLine || console?.consoleScreenActive === true;
+    if (consolePresentation) {
       // A standalone manager render must not expose the previous program frame
       // through transparent cells or a translucent managed backdrop.
       if (typeof ctx.setTransform === 'function') ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -384,7 +386,7 @@ export class DisplayManager {
     for (let index = this._slots.length - 1; index >= 0; index -= 1) {
       const slot = this._slots[index];
       if (!slot || slot.mode === displayMode.off) continue;
-      if (readingLine && index !== 3 &&
+      if (consolePresentation && index !== 3 &&
           !(index === 7 && slot.display instanceof SolidColorDisplay)) continue;
 
       const display = slot.display;

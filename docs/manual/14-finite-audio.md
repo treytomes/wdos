@@ -28,6 +28,92 @@ for a ready snapshot, **not** a capacity or audibility promise. Mute, volume,
 disconnected output, WebView policy or later interruption can prevent sound.
 The headless recording backend proves acceptance, not speakers.
 
+## Playing `.sfx` files
+
+The optional standard library `(require 'sfx)` reads and plays **wdos `.sfx`
+recipes**. It does not depend on Bfxr, a UI, a games checkout, or an authoring
+library. Requiring it, reading a recipe and rendering a clip never play or
+activate sound.
+
+```lisp
+(require 'sfx)
+;; Explicit playback after genuine sound activation:
+(when (audio-ready?) (sfx-play! "/usr/sounds/power-on.sfx"))
+```
+
+| Procedure | Result |
+| --- | --- |
+| `(sfx-load path)` | Validated recipe as ordinary list data; input closes on return/unwind. |
+| `(string->sfx text)` | Parse and validate exactly one data recipe, never execute it. |
+| `(sfx-validate effect)` | Fresh complete validated recipe; no input mutation. |
+| `(sfx-ref effect key)` | A known field from validated recipe data. |
+| `(sfx->clip effect)` | Pure immutable clip synthesis; gain remains separate. |
+| `(sfx-play! source [gain])` | Load a filename or validate a recipe, render and explicitly play; unspecified result. |
+| `(sfx-play-voice! source [gain])` | Same operation, returning a tracked voice for caller-owned cleanup. |
+
+Playback uses the recipe's stored gain unless explicitly overridden by a finite
+value in **0–1**. It never enables sound, waits for readiness, retries, steals
+another voice, or queues refused playback for later activation. Refusals raise
+the ordinary audio error. A tracked voice must be kept local and released with
+`audio-stop!`; reachable tokens still prevent images.
+
+For frequent effects, load/render once rather than reading or synthesizing in
+a game loop:
+
+```lisp
+(define effect (sfx-load "/usr/sounds/pickup.sfx"))
+(define pickup (sfx->clip effect))
+;; On a later, explicit application event:
+(when (audio-ready?) (audio-play! pickup (sfx-ref effect 'gain)))
+```
+
+Format1 is an **unquoted `wdos-sfx` list** with exactly these dotted fields:
+`format`, `synth-version`, `waveform-version`, `parameters`, `rate`, `duration`,
+`seed`, `gain`, `sustain`. Format and synthesis-pipeline versions are 1;
+waveform versions come from `audio-synth-waveforms`. All synthesis parameters
+must be present, preserving defaults across edits. Rate is exact 8000–48000,
+duration is **1/rate–5 seconds**, seed exact 0–2147483646, stored gain 0–0.1,
+and sustain 0–0.75. Sustain preserves editor metadata; rendering uses the
+explicit duration, not a derived envelope length.
+
+Files contain at most 4096 ASCII recipe characters, nesting at most16 and exactly
+one datum. Reader extensions, executable forms, unknown/duplicate/missing fields,
+unsupported versions and invalid values are refused. Paths follow ordinary
+filesystem rules. This text-format limit is not a hostile-file sandbox guarantee:
+reference text ports may obtain their underlying file eagerly.
+
+There is no save/edit API in this library, no WAV decoder, and no upstream Bfxr
+file compatibility. Authoring and game-specific voice banks remain separate.
+
+### Bundled sounds
+
+Every normal browser/PWA, Tauri and headless CLI session ships 15 data recipes
+under **read-only `/usr/sounds`**, independent of `/home` and the current directory.
+The VS Code runtime packages the same assets for loading/rendering, not physical
+audio. Merely seeding the palette never plays a sound.
+
+| File | Intended cue |
+| --- | --- |
+| `wall.sfx`, `paddle.sfx` | Ball bounce/return |
+| `brick.sfx` | Brick destruction |
+| `score.sfx`, `pickup.sfx` | Point scored/number collected |
+| `crash.sfx` | Lost ball/life or failed wall |
+| `build.sfx`, `capture.sfx` | Wall construction and area capture |
+| `lock.sfx`, `rotate.sfx` | Piece placement/rotation |
+| `line-clear.sfx`, `level-up.sfx` | Line/level/arena completion |
+| `victory.sfx`, `game-over.sfx` | Final outcome |
+| `power-on.sfx` | Optional hand-tuned startup sweep |
+
+Stored gain is 0.02. The latest power-on recipe is one second long, starts at
+10 Hz and slides at400 Hz/s; its duration and sustain metadata are deliberately
+independent. It is not an upstream machine emulation and may fall outside a
+particular editor's slider limits. Other palette clips are at most0.55 seconds.
+
+Load bundled defaults freely; save personal edits under `/home/sounds` or another
+writable home path, never over `/usr/sounds`. Missing assets are not silently
+replaced from an old home folder. Startup playback remains an explicit user-init
+choice, guarded by real readiness; no default activation or deferred playback.
+
 ## Pure immutable clips
 
 `(audio-clip samples rate [channels])` validates the **whole vector** and owns
@@ -74,11 +160,13 @@ After require, `(documentation 'audio-synthesize)` reads its shipped docstring;
 like other loaded procedures its `documentation-category` is `#f` (the glossary
 groups it under Audio).
 “bfxr-style” describes small game effects, **not** bit-exact bfxr/sfxr algorithms
-or preset files. Import/export is out of scope.
+or preset files. Upstream preset-file import/export is out of scope; wdos's own
+data-only `.sfx` playback is the separate library described above.
 
 | Procedure | Result |
 | --- | --- |
 | `(audio-synth-parameters overrides)` | Fresh complete validated alist. |
+| `(audio-synth-waveforms)` | Fresh supported waveform/version alist; use this for consumer enablement. |
 | `(audio-synth-samples parameters rate duration seed)` | Fresh floating samples, explicitly clamped to [-1,1]. |
 | `(audio-synthesize parameters rate duration seed)` | Explicitly quantized immutable signed16 mono clip. |
 | `(audio-synth-preset name seed)` | Fresh `pickup`, `jump`, `laser`, `hit` or `explosion` parameters. |
@@ -94,13 +182,13 @@ All numeric values must be finite real numbers.
 
 | Parameter | Default | Allowed range and units |
 | --- | --- | --- |
-| waveform | square | square, saw, sine, triangle |
+| waveform | square | square, saw, sine, triangle (v1); white, breaker, tan, whistle, voice, bitnoise, rasp, fmsyn (v2) |
 | amplitude | 0.5 | 0–1 |
 | attack, release | 0.01, 0.1 | 0–5 seconds each |
 | frequency | 440 | 0–20000 Hz |
 | slide | 0 | −20000–20000 Hz/second |
 | vibrato-depth, vibrato-rate | 0, 0 | 0–2000 Hz, 0–100 Hz |
-| duty | 0.5 | 0.01–0.99 cycle fraction (square only) |
+| duty | 0.5 | 0.01–0.99 cycle fraction (Square/Breaker only) |
 | noise | 0 | 0–1 wave/noise blend |
 | low-pass | 1 | 0–1 one-pole coefficient; 1 bypass, 0 silence |
 | high-pass | 0 | 0–1 subtraction coefficient; 0 bypass |
@@ -166,6 +254,66 @@ checks readiness and plays one finite 0.2-second clip at gain 0.02:
 `(run-file "/usr/examples/audio-seeded-play.lisp")`.
 Both files contain reusable definitions and a top-level `main-module?` guard;
 `load`/`require` never prints or plays. Neither enables sound.
+
+### Extended waveforms: original version 2 definitions
+
+`(audio-synth-waveforms)` returns
+`((square . 1) (saw . 1) (sine . 1) (triangle . 1) (white . 2)
+(breaker . 2) (tan . 2) (whistle . 2) (voice . 2) (bitnoise . 2)
+(rasp . 2) (fmsyn . 2))`. All twelve are genuine generators. Versions freeze
+oscillator mathematics, not a new device/image ABI or bfxr algorithm.
+Existing v1 samples, defaults, preset families, PRNG draws and
+randomize/mutate behavior remain unchanged. There are no new parameter keys.
+
+With current phase `p`, `a=2*pi*p`, duty `d`, and current noise draw `n=2*u-1`:
+
+| Symbol / workbench label | v2 definition before Noise mix |
+| --- | --- |
+| `white` / White | `n`, independent of pitch. |
+| `breaker` / Breaker | Below duty `1-2*(p/d)^2`; otherwise `-1+2*((p-d)/(1-d))^2`. Continuous quadratic cycle, derivative corners at duty/wrap. |
+| `tan` / Tan | Sine divided by eight times cosine, preserving cosine sign but flooring its magnitude at 1/8; clamp [-1,1]. Exactly p=1/4 or 3/4 gives zero. Neighboring poles reverse sign discontinuously, never divide by zero. |
+| `whistle` / Whistle | `0.8*sin(a)+0.2*sin(4*a)`. |
+| `voice` / Voice | `0.5*sin(a)+0.3*sin(3*a)+0.2*sin(5*a)`. Fixed harmonic-formant weights, not vowels or fixed-Hz vocal tract modeling. |
+| `bitnoise` / Bitnoise | Latch +1 if n>=0, else -1 at i=0,8,16,...; hold eight samples. |
+| `rasp` / Rasp | `0.6*(2*p-1)+0.4*h*q`: h latches n at i=0,4,8,...; q=+1 below half-cycle of wrapped 2*p, else -1. |
+| `fmsyn` / FMSyn | `sin(a+2*sin(2*a))`, fixed 2:1 phase modulator and index 2 radians, no feedback. |
+
+Holds are in **samples**, not seconds (eight samples = 1 ms at 8000 Hz).
+Latch before evaluating sample zero and each boundary. Every sample advances
+the same PRNG once, even during a hold. Intrinsic noise shares, and is
+intentionally correlated with, the separate Noise mix draw:
+`x=(1-noise)*osc+noise*n`. White equals v1 noise=1 at every blend value.
+The same filters/envelope/clamp/explicit quantization follow. Higher harmonics,
+modulation and discontinuities can alias even with pitch clamped to Nyquist.
+No oversampling or anti-aliasing is supplied. Each oscillator has constant
+bounded work, at most three sine evaluations plus the existing vibrato sine;
+generation remains O(sample count), at most240000 samples/5 seconds.
+
+The [extended device-free example](../examples/audio-extended.lisp) checks
+repeatability and prints twelve `(symbol version 800 1/10)` summaries:
+
+```sh
+node bin/wdos.mjs docs/examples/audio-extended.lisp
+```
+
+For a **manual** audition, lower system volume first. Quietly load the
+[single-wave example](../examples/audio-extended-play.lisp), check readiness,
+then choose **one** label explicitly:
+
+```lisp
+(load "/usr/examples/audio-extended-play.lisp")
+(audition-extended-wave 'whistle 42)
+```
+
+It uses a local tracked voice, gain0.02, 16000 Hz, 0.2 seconds, at most24 frame
+waits and cleanup. `run-file` defaults to Breaker; load/require never plays.
+It never enables sound and never returns a token into `_`. Frames do not
+guarantee completion. Compare all eight new labels with fixed pitch/rate/seed,
+then Noise mix and Breaker duty. Equal gain need not mean equal loudness.
+**Human comparisons and workbench native rendering/listening remain pending.**
+Pure/recording tests do not extend H5's stated Ubuntu/Tauri and Linux
+Chromium152 lifecycle acceptance to speakers, other OSs or measured latency.
+Streaming, stereo, scheduling and file-format compatibility remain separate.
 
 ## Playback and cleanup
 

@@ -1,0 +1,34 @@
+{
+  "format": 1,
+  "name": "ELIZA",
+  "version": "0.1.0",
+  "entry": "nlp/eliza",
+  "args": [],
+  "files": [
+    "nlp/eliza/init.lisp",
+    "nlp/eliza/core/eliza.lisp",
+    "nlp/eliza/core/rules.lisp",
+    "nlp/eliza/core/validation.lisp",
+    "nlp/eliza/core/matcher.lisp",
+    "nlp/eliza/core/profile.lisp",
+    "nlp/eliza/profiles/workshop.lisp",
+    "nlp/eliza/profiles/doctor.lisp",
+    "nlp/eliza/integrations/sentiment.lisp",
+    "nlp/eliza/app/chat.lisp",
+    "nlp/eliza/app/chat-model.lisp",
+    "nlp/eliza/app/panel.lisp",
+    "nlp/eliza/app/stream.lisp",
+    "nlp/eliza/diagnostics/trace.lisp",
+    "nlp/vader/vader.lisp",
+    "nlp/vader/constants.lisp",
+    "nlp/vader/vader_lexicon.txt",
+    "nlp/vader/emoji_utf8_lexicon.txt"
+  ],
+  "notices": [
+    "nlp/eliza/README.md",
+    "nlp/eliza/docs/HISTORY.md",
+    "nlp/eliza/docs/DOCTOR.md",
+    "nlp/vader/LICENSE.txt",
+    "nlp/vader/sources.json"
+  ]
+}

@@ -1,0 +1,16 @@
+;; Library/data-driver support is portable; batch CLI must not fake a screen.
+(require 'console-ui)
+(define app (ui-application 42
+  (lambda (app size) '())
+  (lambda (app event target) (ui-quit! app))
+  (lambda (app now elapsed) #f)
+  (lambda (app damage) #f)
+  (lambda (app) #f)))
+(unless (= (ui-drive! app (ui-driver (lambda () '(20 10)) (lambda () 0)
+             (lambda () (list (ui-key-event 'q #\q '() 'down)))
+             (lambda () #f) (lambda () #f))) 42)
+  (error "Injected console-ui driver failed"))
+(unless (guard (e (#t #t)) (ui-run! app) #f) (error "Batch CLI cannot provide a console screen"))
+(when (ui-started? app) (error "Refused batch screen must not initialize an application"))
+(display "console-ui library ready")
+(newline)

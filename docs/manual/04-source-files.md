@@ -1,9 +1,83 @@
 # 4. Source files: loading and compiling
 
+To ship a page that launches one application without the general REPL, see
+[Chapter 15: standalone application pages](15-standalone-applications.md).
+
 A source file is a text file of Lisp forms, usually with a name ending in
 `.lisp`. `load` evaluates every form in order as if you had typed it at the
 prompt. `require` imports a file once. `run-file` explicitly executes a program,
 letting the file distinguish that execution from loading or importing.
+
+## Optional system utilities
+
+The Bfxr-style sound workbench is bundled at **`/usr/util/bfxr`**, independently
+of your home folder. Its code and private support files are system-owned and
+read-only. In the compiled console:
+
+```lisp
+(run-file "/usr/util/bfxr")
+```
+
+It uses the `console-ui` and `sfx` standard libraries and `/usr/sounds` defaults.
+Save generated effects under `/home`, not into the utility folder. `load`/`require`
+of its `init.lisp` only install definitions; `run-file` selects that initializer
+and invokes `bfxr-run!`. The reference evaluator supports model/authoring tests,
+but the full UI is a compiled-console application because reference replay is
+bounded.
+
+Bfxr does not launch at system boot, install a `/bin` command, or define a global
+`bfxr` procedure for every home. You can give your own `/home/init.lisp` a lazy
+launcher:
+
+```lisp
+(define (bfxr) (run-file "/usr/util/bfxr"))
+```
+
+Defining it does not load or start the app. The utility uses the distinct
+`bfxr-run!` entry, so it never replaces your launcher. The lisp-wdos example home
+uses this form; homes that do not opt in are unchanged.
+
+## Optional console games
+
+Five games are bundled read-only, independently of your home and current directory:
+
+```lisp
+(run-file "/usr/games/breakout")
+(run-file "/usr/games/jezzball")
+(run-file "/usr/games/nibbles")
+(run-file "/usr/games/pong")
+(run-file "/usr/games/tetris")
+```
+
+Use the compiled console for interactive play. Shared support is under
+`/usr/games/common`, with sound cues under `/usr/sounds`. Loading a game's directory
+only installs definitions; `run-file` calls its distinct `name-run!` entry.
+No game is loaded at system boot, and no `/bin` commands or global convenience
+launchers are installed. The game loops, input and cleanup are game-owned;
+they do not use `console-ui`.
+
+Pong accepts an optional difficulty; Nibbles accepts an optional player count:
+
+```lisp
+(load "/usr/games/pong")
+(pong-run! 'hard)
+(load "/usr/games/nibbles")
+(nibbles-run! 2)
+```
+
+`run-file` takes only a path. Optional home launchers can use `run-file` for
+defaults and `require` plus `apply` for options, without being replaced by the
+packaged entry:
+
+```lisp
+(define (pong . options)
+  (if (null? options) (run-file "/usr/games/pong")
+      (begin (require "/usr/games/pong/init.lisp") (apply pong-run! options))))
+```
+
+The lisp-wdos example home opts into all five lazy launchers. Pure Lisp tests
+live in the wdos checkout's `tests/games/`; run `npm run paces -- --module games`.
+Reference testing covers models, not full interactive replay or physical devices.
 
 ## Running from a native terminal
 

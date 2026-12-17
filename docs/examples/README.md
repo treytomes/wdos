@@ -19,6 +19,15 @@ To change one on the machine, copy it somewhere it will be kept, such as
 `(cp "/usr/examples/lists.lisp" "/home/lists.lisp")`, and load that copy.
 `/usr/examples` is read-only and rebuilt at each start; edit your `/home` copy.
 
+## Console UI counter
+
+[console-ui.lisp](console-ui.lisp) uses `(require 'console-ui)` and a single
+application loop with focused buttons, clipped painting and restoring screen
+ownership. Load/require are quiet; run `(run-file "/usr/examples/console-ui.lisp")`
+to interact. Tab/Shift+Tab focus, Enter/Space activate and Q exits.
+The example runs in the console, not the headless CLI. Its finite host checks
+exercise both evaluators without claiming additional hardware/IME certification.
+
 ## Command-line capture examples
 
 [cli-arguments.lisp](cli-arguments.lisp) prints each argument after the program
@@ -74,10 +83,16 @@ page/frame loop; continuous animation belongs in the compiled worker.
 | [console-drawing.lisp](console-drawing.lisp) | Clipped text, absolute tabs, literal raw glyph 9, regions and signed scroll; caret/style restore, cells remain | [Chapter 12: drawing](../manual/12-console-input-and-layers.md#drawing); finite, grid >=4×4 |
 | [finite-frames.lisp](finite-frames.lisp) | Five fresh frames; CSS page pixels distinct from cells; elapsed monotonic milliseconds | [Chapter 12: delivery](../manual/12-console-input-and-layers.md#delivery-frames-and-page-size); finite, frame host |
 | [program-text.lisp](program-text.lisp) | Borrowed local layer-0 handle, positioned text and raw cells, five frames, mode cleanup; no handle in `_` | [Chapter 12: layers](../manual/12-console-input-and-layers.md#program-layers); finite, unused/off layer 0 |
+| [pixel-shapes.lisp](pixel-shapes.lisp) | Native shapes, transparent clear, pen/per-call color, source-over alpha and signed scroll; five frames, local handle/only layer-0 cleanup | [Chapter 12: pixels](../manual/12-console-input-and-layers.md#pixel-drawing); **fresh session**, layer 0 and its reserves unused |
+| [pixel-points.lisp](pixel-points.lisp) | Two finite frames, 100 individual point calls/frame in one bounded batch after setup | [Chapter 12: pixels](../manual/12-console-input-and-layers.md#pixel-drawing); **fresh session**, layer 0 and its reserves unused |
+| [bitmap-images.lisp](bitmap-images.lisp) | Immutable filled bitmap, pixel-display snapshot, scaled drawing, two frames and explicit release; no files | [Chapter 12: bitmaps](../manual/12-console-input-and-layers.md#bitmap-images); **fresh session**, layer 0 and its reserves unused |
+| [bitmap-png.lisp](bitmap-png.lisp) | Finite PNG load/crop/save, transparent readback and explicit release; creates fresh `/tmp/bitmap-png-example`, refuses repeat rather than clobbering | [Chapter 12: PNG](../manual/12-console-input-and-layers.md#png-files); works in headless CLI too |
+| [bitmap-png-draw.lisp](bitmap-png-draw.lisp) | Same PNG pipeline plus scaled pixel drawing, display snapshot saved as PNG and two frames; fresh `/tmp/bitmap-png-draw-example` | [Chapter 12: PNG](../manual/12-console-input-and-layers.md#png-files); **fresh graphical session**, layer 0 and its reserves unused |
 | [keyboard-inspectors.lisp](keyboard-inspectors.lisp) | Legacy raw versus general ownership; exact Ctrl+Enter rejects Shift/repeat; recovery resynchronizes | [Chapter 12: keyboard](../manual/12-console-input-and-layers.md#general-keyboard-events); interactive, Escape/20 events/1s inactivity |
 | [input-secondary-click.lisp](input-secondary-click.lisp) | Secondary mouse down/up and console-cell drawing; recovery and held buttons | [Chapter 12: mouse](../manual/12-console-input-and-layers.md#mouse-and-wheel-input); Escape/20 events/500ms inactivity |
 | [unicode-buffer.lisp](unicode-buffer.lisp) | Selected `hello[1,4)` replaced by `X` → `hXo`; chunk/revision/epoch checks; contextless Unicode commit assembly; preedit is not insertion | [Chapter 12: text](../manual/12-console-input-and-layers.md#text-ime-and-native-editing); interactive, Escape/40 events/1s inactivity |
 | [input-mixed-devices.lisp](input-mixed-devices.lisp) | One reader for shortcuts/repeats, mouse-to-cell drawing, native wheel units, contextless Unicode commits, preedit/edit reports, resize and recovery | [Chapter 12: mixed devices](../manual/12-console-input-and-layers.md#mixed-device-loop); interactive, Escape/24 events/500ms inactivity |
+| [input-native-acceptance.lisp](input-native-acceptance.lisp) | Nine-kind actual-VM inspector, scalar-complete text or revision1/range[1,4) replacement, previews separate; not an editor or automatic certification | [Chapter 12: native acceptance](../manual/12-console-input-and-layers.md#native-acceptance-not-automatic-certification); quiet load/require, guarded one replacement/Escape/120×250ms polls; no clipboard API |
 | [host-save-context.lisp](host-save-context.lisp) | Harmless image data and a custom prompt; quiet load, finite guarded setup, explicit synchronous prompt cleanup | [Chapter 5: isolated Host Save](../manual/05-images.md#isolated-host-save-check); compiled memory-home test only, no key interception or file writes |
 | [prompt-settings.lisp](prompt-settings.lisp) | Data-only prompt, tab 4 and solid backdrop; original settings restored synchronously without file writes | [Chapter 12: startup](../manual/12-console-input-and-layers.md#startup-and-prompts); finite, solid layer 7 |
 | [binary-octets.lisp](binary-octets.lisp) | Octets 0/128/255 without UTF-8 conversion; scoped ports and `/tmp` cleanup | [Chapter 13: binary I/O](../manual/13-network-resources.md#byte-oriented-file-and-network-ports); finite, no network |
@@ -95,7 +110,10 @@ behavior remain unverified.
 loading it installs a lasting backdrop/style choice. Review it before copying
 forms into an existing init script. Never overwrite your init file to install a demo.
 
-Pixel, sprite and tile Lisp drawing APIs remain unimplemented. Mouse/wheel and
+Sprite and tile Lisp drawing APIs remain unimplemented. Pixel examples prove
+actual-VM/native-buffer behavior in headless paces, not physical GPU/native
+presentation. Off mode does not mean an old reserve is unused: never use these
+fresh-session demos to replace a user's existing pixel content. Mouse/wheel and
 finite audio examples are listed below; text interaction needs a browser/PWA or
 desktop console, not the headless CLI. Unavailable input capabilities raise
 conditions rather than starting an unattended reader.
@@ -148,12 +166,25 @@ activate **Enable sound**, then explicitly `run-file` one:
 | [audio-voice-completion.lisp](audio-voice-completion.lisp) | Bounded cooperative polling; audio-clock completion or explicit stop at the poll limit | [Tracked voices](../manual/14-finite-audio.md#tracked-voices) |
 | [audio-seeded.lisp](audio-seeded.lisp) | Device-free deterministic pickup generation; exact headless summary | [Synthesis](../manual/14-finite-audio.md#deterministic-synthesis-without-a-device) |
 | [audio-seeded-play.lisp](audio-seeded-play.lisp) | Explicit seeded finite laser, readiness check and gain 0.02 | [Synthesis](../manual/14-finite-audio.md#deterministic-synthesis-without-a-device) |
+| [audio-extended.lisp](audio-extended.lisp) | Device-free repeatability checks and twelve supported waveform/version summaries; finite CLI run | [Extended waves](../manual/14-finite-audio.md#extended-waveforms-original-version-2-definitions) |
+| [audio-extended-play.lisp](audio-extended-play.lisp) | One explicit readiness-guarded 0.2-second audition, gain0.02, local tracked cleanup and at most24 frames | [Extended waves](../manual/14-finite-audio.md#extended-waveforms-original-version-2-definitions) |
 
 `audio-seeded.lisp` works with `node bin/wdos.mjs docs/examples/audio-seeded.lisp`
 without a sound device, printing `(8000 800 1/10)`. The separate playback
 example never enables sound. Both require the pure `audio-synth` library,
 install reusable definitions quietly on load/require, and execute only with
 an explicit `run-file`/CLI entry. All seeds, rates and durations are explicit.
+
+`node bin/wdos.mjs docs/examples/audio-extended.lisp` prints twelve
+`(symbol version 800 1/10)` rows without sound. Quietly load
+`/usr/examples/audio-extended-play.lisp`, lower system volume, check readiness,
+then explicitly call `(audition-extended-wave 'white 42)` for one new label.
+The guarded `run-file` defaults to Breaker; it never enables sound. Compare
+White, Breaker, Tan, Whistle, Voice, Bitnoise, Rasp and FMSyn at fixed pitch,
+rate and seed, then Noise mix/Breaker duty. Human comparisons for all eight
+remain pending, as does native workbench rendering/listening. These are original
+bounded v2 definitions, not bfxr algorithms or anti-aliased models; pure tests
+do not expand H5's tested Ubuntu/Tauri and Linux Chromium152 lifecycle scope.
 
 Tracked tokens are transient and **all retained tokens refuse images**, even
 after completion or stop. These examples keep tokens local and return only

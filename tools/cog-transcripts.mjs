@@ -31,6 +31,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { COG_LIBRARY, createCogKernel } from '../src/cog/kernel.js';
+import { COG_SOUNDS, soundPath } from '../src/cog/sounds.js';
+import { COG_UTILITIES, utilityPath } from '../src/cog/utilities.js';
+import { COG_GAMES, gamePath } from '../src/cog/games.js';
 import { SEED_FILES } from '../src/cog/programs.js';
 import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
 import { spawnNodeWorker } from './repl-worker-node.mjs';
@@ -157,7 +160,10 @@ export async function typeLines(typed, options = {}) {
     ...(options.audio === undefined ? {} : { audio: options.audio }),
     sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes),
     ...(options.lib
-      ? { seed: [...SEED_FILES, ...COG_LIBRARY.map((path) => /** @type {const} */ ([`/${path}`, readFileSync(join(ROOT, path), 'utf8')]))] }
+      ? { seed: [...SEED_FILES, ...COG_LIBRARY.map((path) => /** @type {const} */ ([`/${path}`, readFileSync(join(ROOT, path), 'utf8')])),
+        ...COG_SOUNDS.map((path) => /** @type {const} */ ([soundPath(path), readFileSync(join(ROOT, path), 'utf8')])),
+        ...COG_UTILITIES.map((path) => /** @type {const} */ ([utilityPath(path), readFileSync(join(ROOT, path), 'utf8')])),
+        ...COG_GAMES.map((path) => /** @type {const} */ ([gamePath(path), readFileSync(join(ROOT, path), 'utf8')]))] }
       : {}),
   });
   for (const [path, text] of Object.entries(options.files ?? {})) {
@@ -192,7 +198,7 @@ export async function typeLines(typed, options = {}) {
   } else {
     // A line is handed over a tick after it is asked for; run until every line
     // has been read and answered, and the prompt is asking again.
-    for (let round = 0; round < queue.length * 4 + 64 && machine.status === 'running'; round += 1) {
+    for (let round = 0; round < typed.length * 4 + 64 && machine.status === 'running'; round += 1) {
       machine.tick();
       await Promise.resolve();
       await Promise.resolve();

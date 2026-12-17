@@ -2,8 +2,11 @@
 import { STATUS } from '../fs/status.js';
 import { SolidColorDisplay } from '../display/solid-color.js';
 import { TextDisplay } from '../display/text.js';
+import { PixelDisplay } from '../display/pixel.js';
+import { preparePixel, PIXEL_MUTATIONS, PIXEL_QUERIES } from './pixel-control.js';
 import { rgba } from '../display/color.js';
 import { createTerminalControl } from './terminal-control.js';
+import { BITMAP, Bitmaps, bitmapSize } from './bitmap.js';
 
 export const GRAPHICS = Object.freeze({
   layer: 0, mode: 1, setMode: 2, alpha: 3, setAlpha: 4, color: 5, setColor: 6,
@@ -20,6 +23,8 @@ export class Graphics {
     this.manager = manager;
     this.console = console;
     this.nextId = 1;
+    this.bitmaps = new Bitmaps();
+    /** @type {() => void} */ this.onReset = () => {};
     /** @type {Map<number, { index: number, generation: number }>} */
     this.handles = new Map();
     /** @type {Uint8Array[]} */ this.pending = [];
@@ -50,7 +55,7 @@ export class Graphics {
           if (size < 8 || size > packet.length - at - 4) return STATUS.invalid;
           const bytes = packet.subarray(at + 4, at + 4 + size);
           const op = new DataView(bytes.buffer, bytes.byteOffset, bytes.length).getUint32(4, true);
-          if (![0, 5, 7, 15, 16, 17, 19].includes(op)) return STATUS.invalid;
+          if (![0, 5, 7, 15, 16, 17, 19, ...PIXEL_MUTATIONS, BITMAP.draw].includes(op)) return STATUS.invalid;
           effects.push(this.prepare(GRAPHICS.text, bytes));
           at += 4 + size;
         }
@@ -100,7 +105,7 @@ export class Graphics {
       effect();
       if (request === GRAPHICS.text) {
         const op = new DataView(packet.buffer, packet.byteOffset, packet.length).getUint32(4, true);
-        return [1, 4, 6, 18, 20].includes(op) ? packet.length : 0;
+        return [1, 4, 6, 18, 20, ...PIXEL_QUERIES, 200, 201, 202, 203, 204, 205].includes(op) ? packet.length : 0;
       }
       return [0, 1, 3, 5, 7].includes(request) ? 16 : 0;
     } catch { return STATUS.invalid; }
@@ -109,13 +114,31 @@ export class Graphics {
    * @param {number} request operation @param {Uint8Array} packet payload @returns {() => void} effect */
   prepare(request, packet) {
     if (request === GRAPHICS.text) {
-      if (packet.length < 8 || this.manager === null) throw new Error('graphics unavailable');
+      if (packet.length < 8) throw new Error('graphics unavailable');
       const view = new DataView(packet.buffer, packet.byteOffset, packet.length);
+      const op = view.getUint32(4, true);
+      const target = view.getUint32(0, true);
+      if (op >= BITMAP.make && op <= BITMAP.release) return this.prepareBitmap(target, op, packet.subarray(8));
+      if (this.manager === null) throw new Error('graphics unavailable');
       const entry = this.handles.get(view.getUint32(0, true));
       if (!entry || entry.index === 3 || this.manager.generation(entry.index) !== entry.generation) throw new Error('stale display handle');
       const display = this.manager.display(entry.index);
+      if (op === BITMAP.draw) {
+        if (!(display instanceof PixelDisplay) || display === this.console || packet.length !== 44) throw new Error('invalid image draw');
+        const image = this.bitmaps.get(view.getUint32(8, true));
+        const x = view.getInt32(12, true), y = view.getInt32(16, true);
+        const width = view.getInt32(20, true), height = view.getInt32(24, true);
+        const sx = view.getInt32(28, true), sy = view.getInt32(32, true);
+        const sw = view.getInt32(36, true), sh = view.getInt32(40, true);
+        bitmapSize(width, height); bitmapSize(sw, sh);
+        if (sx < 0 || sy < 0) throw new Error('negative image source origin');
+        return () => { display.drawImage(image, x, y, width, height, sx, sy, sw, sh); };
+      }
+      if (op >= 100) {
+        if (!(display instanceof PixelDisplay) || display === this.console) throw new Error('not a program pixel layer');
+        return preparePixel(display, op, packet.subarray(8));
+      }
       if (!(display instanceof TextDisplay) || display === this.console) throw new Error('not a program text layer');
-      const op = view.getUint32(4, true);
       if (![0, 1, 4, 5, 6, 7, 15, 16, 17, 18, 19, 20].includes(op)) throw new Error('invalid text operation');
       if (op === 20) {
         if (packet.length !== 16) throw new Error('invalid tab query');
@@ -150,7 +173,7 @@ export class Graphics {
       if (request === 1) return () => view.setUint32(4, manager.display(target).mode, true);
       if (request === 2) {
         const mode = view.getUint32(4, true);
-        if (mode > 2) throw new Error('mode is not implemented');
+        if (mode > 3) throw new Error('mode is not implemented');
         // Factory/layout errors occur before manager attachment changes.
         return () => {
           const display = manager.setMode(target, mode);
@@ -186,6 +209,56 @@ export class Graphics {
     }
     throw new Error('unknown graphics request');
   }
+  /** Small synchronous replies are journaled by the existing graphics boundary.
+   * @param {number} target ID (make uses sentinel 1) @param {number} op operation
+   * @param {Uint8Array} packet payload @returns {() => void} effect */
+  prepareBitmap(target, op, packet) {
+    const view = new DataView(packet.buffer, packet.byteOffset, packet.length);
+    if (op === BITMAP.make) {
+      if (target !== 1 || packet.length !== 16 || view.getUint32(12, true) !== 0) throw new Error('invalid image creation');
+      const width = view.getUint32(0, true), height = view.getUint32(4, true);
+      this.bitmaps.room(width, height);
+      const color = packet.slice(8, 12);
+      return () => {
+        const data = new Uint8ClampedArray(width * height * 4);
+        for (let at = 0; at < data.length; at += 4) data.set(color, at);
+        view.setUint32(12, this.bitmaps.add({ width, height, data }), true);
+      };
+    }
+    if (op === BITMAP.screenRegion || op === BITMAP.region) {
+      if (packet.length !== 20 || view.getUint32(16, true) !== 0) throw new Error('invalid image region');
+      const x = view.getInt32(0, true), y = view.getInt32(4, true);
+      const width = view.getInt32(8, true), height = view.getInt32(12, true);
+      this.bitmaps.room(width, height);
+      let source;
+      if (op === BITMAP.region) source = this.bitmaps.get(target);
+      else {
+        const entry = this.handles.get(target);
+        if (!entry || !this.manager || entry.index === 3 || this.manager.generation(entry.index) !== entry.generation)
+          throw new Error('stale pixel display');
+        const display = this.manager.display(entry.index);
+        if (!(display instanceof PixelDisplay) || display === this.console) throw new Error('not a pixel display');
+        bitmapSize(display.width, display.height);
+        source = { width: display.width, height: display.height, data: display._data };
+      }
+      return () => { view.setUint32(16, this.bitmaps.region(source, x, y, width, height), true); };
+    }
+    const image = this.bitmaps.get(target);
+    if (op === BITMAP.size && packet.length === 8)
+      return () => { view.setUint32(0, image.width, true); view.setUint32(4, image.height, true); };
+    if (op === BITMAP.pixel && packet.length === 16) {
+      const x = view.getInt32(0, true), y = view.getInt32(4, true);
+      const present = x >= 0 && y >= 0 && x < image.width && y < image.height;
+      return () => {
+        view.setUint32(8, present ? 1 : 0, true);
+        packet.fill(0, 12);
+        if (present) packet.set(image.data.subarray((y * image.width + x) * 4, (y * image.width + x) * 4 + 4), 12);
+      };
+    }
+    if (op === BITMAP.release && packet.length === 4 && view.getUint32(0, true) === 0)
+      return () => { this.bitmaps.release(target); };
+    throw new Error('invalid bitmap operation');
+  }
   submit() {
     if (this.pendingText.length !== 0) {
       const packet = new Uint8Array(this.pendingTextBytes);
@@ -210,11 +283,13 @@ export class Graphics {
   }
   /** @param {boolean} [preserveBackdrop=false] restore retains current solid backdrop; shutdown does not */
   reset(preserveBackdrop = false) {
+    this.onReset();
     this.pending = [];
     this.pendingText = [];
     this.pendingTextBytes = 0;
     this.failure = 0;
     this.handles.clear(); // nextId deliberately never rewinds
+    this.bitmaps.reset();
     if (this.manager !== null) {
       const backdrop = this.manager.layerCount > 7 ? this.manager.display(7) : null;
       const saved = preserveBackdrop && backdrop instanceof SolidColorDisplay ?

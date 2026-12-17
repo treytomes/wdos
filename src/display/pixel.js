@@ -102,6 +102,8 @@ export class PixelDisplay extends Display {
     this._data = new Uint8ClampedArray(0);
     /** @type {import('./color.js').Color} */
     this._color = palette.black;
+    /** @type {import('./color.js').Color} F3 pen, separate from clear/console style. */
+    this.penColor = palette.white;
     /** @type {{ canvas: HTMLCanvasElement | OffscreenCanvas, context: CanvasRenderingContext2D, image: ImageData } | null} */
     this._surface = null;
   }
@@ -703,6 +705,10 @@ export class PixelDisplay extends Display {
    * @param {number} height New height in pixels, at least 1.
    */
   _resize(width, height) {
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
+        width > 4096 || height > 4096 || width * height > 4194304) {
+      throw new RangeError('pixel surface exceeds 4096 per axis or 4194304 pixels');
+    }
     const next = new Uint8ClampedArray(width * height * 4);
     const copyWidth = Math.min(width, this._width);
     const copyHeight = Math.min(height, this._height);
@@ -744,12 +750,14 @@ export class PixelDisplay extends Display {
     const bx = Math.round(Number(x1));
     const by = Math.round(Number(y1));
     if (![ax, ay, bx, by].every(Number.isFinite)) return null;
-    return {
+    const rect = {
       left: Math.max(0, Math.min(ax, bx)),
       top: Math.max(0, Math.min(ay, by)),
       right: Math.min(this._width - 1, Math.max(ax, bx)),
       bottom: Math.min(this._height - 1, Math.max(ay, by)),
     };
+    // Empty clipped bounds must not become a reversed, enormous outline.
+    return rect.left > rect.right || rect.top > rect.bottom ? null : rect;
   }
 
   /**

@@ -2,6 +2,13 @@
 
 ## What an image is
 
+This chapter means a **saved session**, not a bitmap picture. Owned graphics
+[bitmap images](12-console-input-and-layers.md#bitmap-images) have separate
+creation/drawing/release APIs and cannot be carried as session-image handles.
+`load-image`/`save-image` read/write ordinary PNG files through the VM filesystem;
+they do not perform session `save`/`restore`. Written PNG files may travel as
+ordinary files, but restoring them does not reconstruct a live bitmap handle.
+
 An **image** is your whole working session saved in one file. It holds
 everything the session has built up, not the text you typed:
 
@@ -226,6 +233,25 @@ outcome and any reserved chords. The developer checklist has the full evidence
 matrix; native browser/PWA and Tauri gates remain open until those observations
 are supplied.
 
+The developer page now includes **Mixed VM contextless** and **Mixed VM
+hello[1,4)** controls for the
+[finite native inspector](12-console-input-and-layers.md#native-acceptance-not-automatic-certification).
+These execute the actual compiled worker with one ordered reader; Host+S must
+refuse while that scope is active. Contextless mode expires after120 polls
+of250ms; selected mode also ends on its first complete valid replacement.
+Escape leaves the scope normally. They do not save an editor document, call
+clipboard APIs or install persistent settings.
+
+Expand **G5 evidence dashboard** to record a named gate, proof level, conditions
+and exact observation plus copied diagnostics. It stores at most32 reports
+in this page's memory, with no clipboard access or export downloads. Snapshot
+includes request count/image byte size, copied history/style, semantic state,
+reader/mask, proxy/context/capture/buttons and CSS/cell geometry. A top-level
+line reader is expected; only a leftover raw/general reader is a cleanup failure.
+Reports remain unreviewed until the parent/human acceptance process checks the
+applicable targets. In the source checkout, `tools/browser/g5-acceptance.md`
+has small groups with explicit pass/failure/unavailable observations.
+
 ## What cannot be saved
 
 Nearly every value can be saved. The exceptions are a *restart* (a value from
@@ -234,7 +260,9 @@ condition or port that contains itself. If a variable holds one of these,
 `save` reports an error instead of saving.
 
 Reachable **live terminal ports** and opaque **graphics handles**, even stale
-ones, are also refused. Close terminal ports and keep layer handles local;
+ones, are also refused. This includes released/stale bitmap wrappers: explicit
+`release-image!` frees backing but does not make a rooted wrapper serializable.
+Close terminal ports and keep layer and bitmap handles local;
 do not leave a handle in `_`. See [ports](12-console-input-and-layers.md#live-terminal-ports)
 and [layer handles](12-console-input-and-layers.md#handles-modes-and-solid-colors).
 

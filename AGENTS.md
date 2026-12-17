@@ -88,7 +88,175 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 ## Quirks & Gotchas
 
-- **Physical Host Save uses an isolated developer fixture, not the personal app.** `node tools/browser/serve-host-save.mjs` prints a fresh loopback-origin URL with COOP/COEP. `g5-host-save.html` uses the actual compiled worker, fresh memory home and production `createSessionSave` shared with toolbar/Host routing; no persistent/home restore/native bridges or Restore control. It expires after15min, server20min. Manual5 and `host-save-context.lisp` provide finite harmless context and synchronous prompt cleanup. Headless image round trip is not physical OS/chrome/download evidence; G5 checkbox stays open. Do not launch Tauri without independent identity/data/single-instance isolation.
+- **EDIT-style bars share the existing console UI loop.** `menu-bar.lisp` supplies
+  headings, themed row0 chrome, F10/Alt mnemonic pull-downs, arrows/Enter/Escape,
+  disabled actions, click/hover routing and bounded read-only Controls help.
+  Applications freeze simulation and stop owned sounds on `menu-open`; closing
+  resets catch-up, not model pause state. Overlay-only hover damage skips the
+  background painter, so static frames do not flash. Resize/recovery closes bars;
+  file modals have priority. Tetris/Pong use Game/Options/Help plus F2 Controls.
+  Their physics are unchanged (807 game assertions); UI objects/bar state remain
+  transient and private layout is not image authority. Check console-ui and
+  examples `--check "EDIT-style bar"`; engine fixtures are not OS/hardware proof.
+
+- **F4 ships owned immutable bitmap construction/snapshots/drawing and PNG files.**
+  `make-image`, `image?`, `image-width/height`, `image-pixel`, `image-region`,
+  `draw-image`, `release-image!` are boot-loaded opaque immutable CPU resources.
+  Rectangles are origin/positive-size, not F3 corners;64 images/32MiB per Host,
+  4096/axis and4194304 pixels. Graphics12 operations200–205 are synchronous;
+  206 batches via13/14 (60 explicit draws:one2880-byte post). Release drains
+  drawing; regions own copies. Live/stale wrappers refuse session writer/reader.
+  Reset frees backing, IDs never reuse across Host instances. Headless Hosts
+  support bitmap-only operations without fake geometry. `load-image`/`save-image`
+  use graphics12 ops207/208, restricted private VFS I/O and small joined ID/count
+  replies; no fetch or native filesystem bypass. Paths retain active-file/~ rules.
+  PNG8 noninterlaced only:8MiB encoded/1048576 pixels/256 chunks/4096 blocks;
+  one transaction/Host (four unfinished/realm, including cancelled native jobs),
+  64MiB conservative staging separate from32MiB image backing.
+  Pure bounded DEFLATE+CRC/Adler preflight precedes optional native bitmap readback.
+  Encoder validates completely before output open/truncate; provider failure/cancel
+  may leave a prefix. IDs are unpublished until accepted reply, cancellation closes
+  private FDs (including late opens). A refused close quarantines one handle and
+  blocks new PNG work until reset/recovery retries it. Fixture generator:
+  `node tools/images-fixtures.mjs`. Check graphics `--check F4`; physical native
+  decode/presentation remains unverified.
+
+- **F3 pixels share F2's variable-length graphics envelope.** Pixel operations
+  100–114 use existing graphics31 requests12/13/14 and the historical worker
+  `graphics-text-batch` message; ABI26 and text IDs remain unchanged. Native
+  `PixelDisplay` rasterizes after whole-envelope preflight.100 public point calls
+  cost one2800-byte post. Use `--module graphics --check F3`; manual12 freezes
+  signatures and non-geometric clipping. Pen initially opaque white; `clear!`
+  defaults transparent, not pen/console clear. Limits:128 vertices, line axis
+  span65536,4096/axis and4194304 pixels. Handles remain image-refused;
+  fresh-session demos touch only layer0. Headless checks are not native proof.
+
+- **Shared console menus now power Tetris and Pong.** `lib/console-ui/menu.lisp`
+  supplies item/menu descriptors, compact clipped layout, eligible focus,
+  arrows/Home/End/activation routing, marked choices and partial painting.
+  Menu actions and screen transitions stay application-owned; no extra reader
+  or nested loop. Pong's start/pause/serve/match/settings/difficulty screens use
+  one UI application; difficulty choices apply to the next new match, and mute
+  stays local to the run. Pong's original constants/rules/physics are unchanged.
+  Check games (807 assertions), console-ui, and examples `--check "Pong shared
+  menus"` plus the existing Tetris/menu and packaged-game smoke checks.
+
+- **Tetris is the first game using one `console-ui` application loop.**
+  `/usr/games/tetris/init.lisp` owns menus/input/adapters and keeps the pure core
+  unchanged: start/pause/settings/game-over views share UI focus and pointer
+  routing; no nested reader/loop. F1 settings pauses, Back remains paused, and
+  mute is local to this run without activation/replay or disk writes.
+  `ui-input-boundary!` drops only the old already-read batch tail on mode changes;
+  it is not a device epoch/queue flush. Held movement/drop needs release.
+  `game-with-sounds` supplies audio-only ownership; UI cleanup cancels voices
+  before restoring screen/input, then an entered game explicitly clears.
+  Refused screen acquisition must not clear caller presentation.
+  The collection README is now `/usr/games/README.md`; the old home `games/`
+  folder and approved stray recipe were removed. Check games (807 assertions)
+  and examples `--check "Tetris console-ui"`; Pong now shares the menu library,
+  while the other three game loops are unchanged.
+
+- **Standalone app pages use the compiled script entry, never a typed REPL command.**
+  `node tools/package-app.mjs --source DIR --manifest FILE --out NEW-DIR` builds
+  an exact-allowlist static bundle; existing output/symlink/hidden/traversing
+  sources refuse. `src/app/` validates size/SHA data, seeds readonly `/app`,
+  fresh memory `/home`/`/tmp` and directional `ConsoleAliasProvider` stdio
+  (a real ConsoleProvider subclass, so per-Host binding/identity stays trusted).
+  No personal init/storage/native/network/audio backend or session-image UI.
+  Return/fault ends without a REPL; restart reloads a fresh VM. The scoped
+  offline shell injects isolation headers with at most one cold-page reload.
+  App source is shipped, not encrypted or a hostile-VM sandbox. Check
+  `--module application`; manual15 and docs/applications/eliza.app.json describe
+  ELIZA's explicit VADER dependency/notice bundle. Never copy the whole personal
+  home or auto-publish when packaging.
+- **Five console games are optional read-only applications under `/usr/games`.**
+  `src/cog/games.js` inventories Breakout, JezzBall, Nibbles, Pong, Tetris and
+  shared `common/` support for page/Tauri, CLI, transcript/example and editor
+  hosts. No system boot loading or `/bin` commands. Directory `run-file` calls
+  distinct `*-run!` entries; home-only convenience launchers are never replaced.
+  Pong/Nibbles keep rest options (difficulty/player count); option wrappers use
+  `require` plus `apply`, since `run-file` is path-only. Existing game loops and
+  cleanup remain game-owned; Tetris now uses console-ui for its single loop and
+  menus, while its pure rules are unchanged. `tests/games/` retains the original
+  Lisp assertions plus UI-adapter regressions; check `--module games` and `--module examples --check
+  "packaged game"`. Reference tests are models only. Compiled host checks include
+  real input/exit and injected recording-backend voice cleanup, not physical
+  keyboard/pointer/audio or OS certification. The former lisp-wdos stray
+  `games/bfxr/power-on.sfx` was removed only after explicit user approval.
+
+- **Bfxr is an optional `/usr/util/bfxr` app, not a system boot command.**
+  `src/cog/utilities.js` inventories its code/help/private support files; page,
+  CLI, editor and full host harnesses seed them as read-only data, never auto-load.
+  Explicit `run-file` selects `init.lisp` and calls `bfxr-run!`, not `bfxr`.
+  lisp-wdos's home init owns the lazy `(bfxr)` launcher; loading/running the
+  utility must preserve it and must not overwrite `game-*` helpers (private
+  names are `bfxr-support-*`). No `/bin` launcher or system-init hook was added.
+  `--module bfxr` covers both-VM models/authoring, quiet load, readonly paths and
+  repeated home-launcher identity; `--module examples --check "packaged Bfxr"`
+  covers compiled UI launch/quit. Full reference UI exceeds its existing replay
+  budget; do not widen VM limits or claim interactive parity from pure tests.
+  Save personal effects under `/home`; the formerly preserved stray game-folder
+  recipe was later removed with explicit approval, without changing the system cue.
+
+- **Console UI is an optional standard library, not a home/game dependency.**
+  `(require 'console-ui)` loads `lib/console-ui.lisp` and `lib/console-ui/`;
+  existing `ui-*` names remain the console-specific API, distinct from future
+  pixel/tile UI. Import is quiet. One `ui-run!` loop owns a restoring screen and
+  general input; damage is bounded and modal no-op mouse movement draws nothing.
+  `tests/console-ui/` covers both VMs and batch capability refusal; the guarded
+  `/usr/examples/console-ui.lisp` counter has actual host focus/activation/screen
+  restoration checks. Use `--module console-ui` and `--module examples --check
+  console-ui`. Bfxr imports the standard library; no `/home/ui` copy is needed.
+  Close UI scopes before images; no new hardware/IME certification is implied.
+
+- **Bundled sound assets live at `/usr/sounds`, independent of `/home`.**
+  `src/cog/sounds.js` inventories the15 canonical `assets/sounds/*.sfx` files and
+  maps them to virtual paths. Page/Tauri fetch before boot; CLI and editor runtime
+  seed their packaged copies; full-library transcript/example harnesses seed the
+  same data. No automatic playback. User VFS denies edits/deletes under `/usr`.
+  `tools/sounds/make-sounds.lisp` generates a fresh maintainer directory, not
+  system files; `tests/sounds/` and `--module sfx` check generation, both VMs,
+  read-only protection, CLI availability and packaging. The hand-tuned power-on
+  is1s with10Hz initial pitch and independent sustain metadata, not the original
+  0.55s draft. lisp-wdos game banks/init now use `/usr/sounds/`; personal variants
+  stay under `/home`. Assets must enter the offline cache and site/editor bundles.
+
+- **SFX playback is an optional standard library, not Bfxr code.** `(require 'sfx)`
+  loads `lib/sfx.lisp`: `sfx-load`/`string->sfx` validate format1 data only,
+  `sfx->clip` renders purely, and `sfx-play!`/`sfx-play-voice!` explicitly accept
+  a filename or recipe with stored/override gain. No activation, retries, queue,
+  UI, authoring or game-bank dependency. Codec limits are4096ASCII chars/depth16,
+  complete parameters and exact version fields; read ports close on unwind.
+  Packaged Bfxr's reader names delegate here; saving stays in `/usr/util/bfxr`.
+  Check `--module sfx` (both VMs, recording playback and pending replay), plus audio/PWA.
+
+- **Persistent console headers use scoped reservations, not overlay exceptions.**
+  `console-reserve-top!`/`console-release-top!` and `with-console-reserved-top`
+  use terminal controls34–36 under existing syscall27; acquisition returns a
+  receipt but still requires a writer. The console owns bounded LIFO header
+  snapshots (<=64rows, eight scopes, <=65536backing cells each). Stream output,
+  clear, signed/automatic scroll and the one line editor stay below the effective
+  header; positioned drawing still addresses the full grid. Release restores
+  hidden backing too; halt cancels input and releases reservations. Resize clips
+  to leave one input row; exact extreme-shrink semantics are in manual12.
+  Close scopes before image operations; receipts are transient, not image
+  authority. Layer suppression during line/debugger input is unchanged.
+  Check `--module console` and `--module cog-kernel --check "reserved console header"`.
+
+- **Dedicated console applications have a restoring screen scope.**
+  `with-console-screen`/`console-save-screen!`/`console-restore-screen!` use
+  four-byte terminal controls37/38 (existing syscall27, writer required for
+  acquisition despite its receipt reply). One scope, no active header/line
+  editor, <=65536 initial backing cells. It owns console presentation only,
+  hiding—not resetting—other program layers even in general raw input, and
+  restores previous cells/caret/style including clipped backing on exit/halt.
+  Input ownership is separate. Close before image operations. Check
+  `--module console` and `--module cog-kernel --check "application screen scopes"`.
+
+- **G5 practical sign-off is complete; broader certification is deferred.** The user passed the described Ubuntu/Tauri and standalone Brave profile with standard QWERTY and a Bluetooth trackball, including final Brave compiled contextless/selected Ctrl+V cases without duplication. No further manual tests are required for this profile. `tools/browser/g5-acceptance.md` records the results and retains a reusable broader card; real IME/dead keys/autocorrect, monitor/DPR, unused hardware variants, unobserved native download details, installed-PWA chrome and other targets remain unverified. Fixtures have bounded copied diagnostics/readiness and no automatic TODO certification. Candidate caret uses drawable CSS plus canvas viewport origin once, never DPR/backing scale. No automated Tauri launch without independent identity/data/single-instance isolation.
+- **Example-harness readiness is line ownership, not a drawn `>` marker.** `tools/paces-examples.mjs` waits for `text.inputActive` plus stable output. Worker prompt metadata can leave a marker visible before the reader opens; typing then loses the test line. Custom `! ` markers must work too. Both actual evaluators have G5 readiness regressions.
+
+- **Physical Host Save uses an isolated developer fixture, not the personal app.** `node tools/browser/serve-host-save.mjs` prints a fresh loopback-origin URL with COOP/COEP. `g5-host-save.html` uses the actual compiled worker, fresh memory home and production `createSessionSave` shared with toolbar/Host routing; no persistent/home restore/native bridges or Restore control. It expires after15min, server20min. Manual5 and `host-save-context.lisp` provide finite harmless context and synchronous prompt cleanup. The user passed the isolated Brave physical Save/download/repeat/refusal group; headless round trips do not certify unobserved OS/chrome/native download variants. Do not launch Tauri automatically without independent identity/data/single-instance isolation.
 
 - **Page Save must defer the later menu callback.** Construct `createSessionSave` with `closeMenus: () => closeMenus()`, not shorthand `closeMenus`: the page declares that const later, so eager access crashes main before startup completes. The PWA checks execute the production constructor before that declaration, not just match its source.
 
@@ -98,7 +266,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 - **Host+S is session-image Save, not an application Ctrl+S binding.** Page Save shares one serialized action with the toolbar, gated by semantic idle/top-level lifecycle and direct `submitHostLine`; it never injects keyboard events into busy application/raw/text/debugger input. Reference images are unsupported. Host key/chord releases remain consumed even if the host key is released first. Application demos use Ctrl+Enter; ordinary Ctrl+S remains generic key data. A canvas-only contextmenu listener suppresses matching secondary gestures in focused POINTER scopes, not keyboard menus or external UI. Native Ctrl+V/Meta+V/Shift+Insert defaults pass only to the owned TEXT proxy; G6 OS clipboard APIs are not implemented. Headless routing/save tests and native Chromium DOM secondary suppression pass; physical host/chrome/clipboard/Tauri gates remain open.
 
-- **G5 parity/docs are complete; native certification remains partial.** `--module input-integration` and `--module cog-kernel --check G5` cover mixed nine-kind chronology, atomic text/replacement, recovery, scoped ownership and pending replay in both evaluators. The guarded `input-mixed-devices.lisp` example is contextless; `unicode-buffer.lisp` remains the revision-replacement model. `tools/browser/g5-native-mixed.html` has a recorded Linux Chromium152 run, but OS IME/clipboard/autocorrect, hardware wheels/chords/loss, zoom/DPR changes and WebKit/Tauri gates remain open. Do not mark Track G fully native-certified from synthetic checks or the partial Chromium run.
+- **G5 parity/docs and the tested practical profile are complete; universal native certification is not.** `--module input-integration` and `--module cog-kernel --check G5` cover mixed nine-kind chronology, atomic text/replacement, recovery, scoped ownership and pending replay in both evaluators. `input-mixed-devices.lisp` is contextless; `unicode-buffer.lisp` remains the revision-replacement model. Human Ubuntu/Tauri/Brave Save, resize/zoom, pointer/menu/recovery and Ctrl+V observations are recorded alongside Chromium152 DOM-tool evidence. Real IME/autocorrect, physical monitor/DPR, unobserved hardware/download variants and other platforms/engines remain deferred. Do not turn scoped user acceptance or synthetic checks into full Track G native certification.
 
 - **Fresh extraction-tree attestation is read-only and host-owned.** `filesystem-safe-extraction?` uses VFS control `0x7a10` under existing syscall27, with four zero bytes plus canonical absolute UTF-8 path and a one-byte boolean reply. Known Memory/OPFS and explicitly marked confined Host bridges attest; unknown providers or nested mounts refuse before creation. This is not permission, snapshot or hostile-concurrency protection: callers must reserve new roots, reject archive links and disallow unexpected descendants. Native scoped paths now detect dangling links with `symlink_metadata`; Host empty create/truncate commits on close. Check `--module extraction` and the Rust `scoped_paths_reject_existing_and_dangling_outside_symlinks` test.
 
@@ -130,9 +298,11 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 - **H4 synthesis is pure and explicitly required, never boot audio.** `(require 'audio-synth)` loads `lib/audio-synth.lisp`; parameters/rate/duration/seed are explicit, SI-unit ranges and exact Park–Miller arithmetic are frozen in `docs/audio-synthesis.md` and manual14. Float quantization is separate from strict integer-only `audio-clip`; normalization is explicit. Seeds0 and2147483646 alias deliberately. Check `--module audio-synth` for both actual VMs, tolerances, image data and pending replay. `node bin/wdos.mjs docs/examples/audio-seeded.lisp` is device-free; the separate seeded-play example checks readiness/gain0.02. No bfxr algorithm/file compatibility or native listening certification is claimed.
 
+- **H7 extensions are versioned pure kernels, not H6 or native certification.** `audio-synth-waveforms` returns fresh symbol/version pairs: four unchanged v1 waves plus White/Breaker/Tan/Whistle/Voice/Bitnoise/Rasp/FMSyn v2. No new fields; preserve old randomize/mutate table order and one Park–Miller draw/sample. Intrinsic noise shares the blend draw; Bitnoise holds8 samples, Rasp4; Tan floors cosine magnitude at1/8 and exact quarter-cycle poles return0. Definitions/aliasing limits are frozen in docs/audio-synthesis.md/manual14. `npm run paces -- --module bfxr` now tests the packaged `/usr/util/bfxr` in fresh VMs without a sibling checkout or sound; compiled launch/quit is a separate examples check. Guarded audio-extended examples are quiet; each new label's human comparison and broader native workbench rendering/listening remain pending.
+
 - **G2 general keyboard input is implemented alongside legacy console events.** ABI 24 adds terminal-handle requests 27–30 under existing syscall 27 (not new syscalls). `with-input-events` selects key/resize plus mandatory recovery; `input-read-event` and exact `input-event-matches?` operate on canonical wrappers from `lib/input-event.lisp`. General and legacy reads cannot compete or cross subscriptions; projection preserves the unchanged console record. General overflow reserves a priority boundary snapshot, while legacy keeps its 256-event/drop-oldest behavior. Toolbar/editable focus is excluded; settled focusout checks recover non-focusable canvas clicks. No pointer/wheel/text input yet. Check `--module cog-kernel --check G2` and `--module console`; contracts are in `docs/input.md` and manual chapter 12.
 
-- **F2 layer handles, program text and the console backdrop are implemented in both evaluators.** ABI 23 adds graphics syscall 31. `display-layer` is separate from standard `display`; layer 3 is protected. `off`, `solid-color` and `text` modes, alpha and solid colors are implemented; pixel/tile/sprite APIs are still pending. Handle-first text APIs include `display-write-at!`, raw cells, `display-dimensions` (cells, unlike page `display-size`), colors, `display-inverse?`, clear/regions/scroll. Graphics requests 12–14 reuse drawing preflight without acquiring a terminal input owner; 100 cell mutations use two worker posts. Layer 7 is the solid backdrop: configure it with `(set-display-color! (display-layer 7) (color 24 36 56))`, without retaining an opaque handle globally. Transparent console-cell backgrounds expose it; opaque cells do not change. Successful image restore invalidates handles but preserves the current solid backdrop color/alpha; non-solid layer 7 resets to black. Input focus suppresses other program layers through presentation only. Check `--module graphics`.
+- **F2 layer handles, program text and the console backdrop are implemented in both evaluators.** ABI 23 adds graphics syscall 31. `display-layer` is separate from standard `display`; layer 3 is protected. `off`, `solid-color` and `text` modes, alpha and solid colors are implemented; F3 adds pixel drawing, while tile/sprite APIs are still pending. Handle-first text APIs include `display-write-at!`, raw cells, `display-dimensions` (cells, unlike page `display-size`), colors, `display-inverse?`, clear/regions/scroll. Graphics requests 12–14 reuse drawing preflight without acquiring a terminal input owner; 100 cell mutations use two worker posts. Layer 7 is the solid backdrop: configure it with `(set-display-color! (display-layer 7) (color 24 36 56))`, without retaining an opaque handle globally. Transparent console-cell backgrounds expose it; opaque cells do not change. Successful image restore invalidates handles but preserves the current solid backdrop color/alpha; non-solid layer 7 resets to black. Input focus suppresses other program layers through presentation only. Check `--module graphics`.
 
 - **Prompts are data-only templates, not rendering callbacks.** `lib/prompt.lisp` supplies `prompt-segment`, `set-prompt!`, `reset-prompt!` and copied `prompt-settings`. Dynamic segment symbols are `home-source`, `current-directory` and `home-relative-directory`; settings live under `'prompt` in `*env*` and retain canonical record identity in images. Private source metadata is transient. The backdrop getter is captured before user init, and environment synchronization reads exact symbol entries rather than invoking arbitrary equality procedures. Keep style restoration independent of caret restoration. Check `--module cog-kernel --check prompt`.
 

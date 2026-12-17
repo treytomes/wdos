@@ -154,6 +154,7 @@ export class HostFiles {
   #targetFd = -1;
   #eventInterrupted = false;
   #frameInterrupted = false;
+  #bitmapInterrupted = false;
   /** @type {boolean[]} whether each datum barrier had acquired its private fd */
   #flushes = [];
   #flushCursor = 0;
@@ -195,6 +196,7 @@ export class HostFiles {
     this.#flushCursor = 0;
     this.#eventInterrupted = false;
     this.#frameInterrupted = false;
+    this.#bitmapInterrupted = false;
     this.#portUndo.clear();
     this.#log = [];
     this.#lines = [];
@@ -300,7 +302,9 @@ export class HostFiles {
         const path = this.#host.memory.readBytes(first, PATH_ROOM);
         const end = path.indexOf(0);
         return path.slice(0,end < 0 ? path.length : end + 1);
-      })() : null;
+       })() : number === SYSCALL.graphics && first === 12 &&
+       third >= 12 && [207, 208].includes(new DataView(this.#host.memory.readBytes(second, third).slice().buffer).getUint32(4, true))
+       ? this.#host.memory.readBytes(second, third).slice() : null;
     const old = this.#log[this.#cursor];
     if (old && (this.#audioLocked || this.#audioDiverged) && (old.number !== number || !old.args.every((v,i) => v === args[i]) ||
         (old.input !== null && (input === null || old.input.length !== input.length || old.input.some((v,i) => Number(v) !== Number(input[i])))) ||
@@ -337,6 +341,9 @@ export class HostFiles {
     if (this.#stuck) return this.#host.syscall(number, first, second, third, fourth);
 
     const entry = this.#log[this.#cursor];
+    if (number === SYSCALL.graphics && input !== null && entry && entry.number === number &&
+        (entry.input === null || entry.input.length !== input.length || entry.input.some((v, i) => Number(v) !== Number(input[i]))))
+      throw new CogError('bitmap file: reference replay request changed');
     if (entry !== undefined) {
       if (entry.number === number && entry.args.every((value, index) => value === args[index])) {
         this.#cursor += 1;
@@ -712,7 +719,9 @@ export class HostFiles {
       throw new Interrupt('interrupted');
     }
     if (request !== CONSOLE_CONTROL.flush && request !== CONSOLE_CONTROL.keyDown &&
-         (this.#targetFd >= 0 || isConsoleQuery(request) || request === CONSOLE_CONTROL.setInputSubscription)) this.flushConsole();
+         (this.#targetFd >= 0 || isConsoleQuery(request) || request === CONSOLE_CONTROL.reserveTop ||
+          request === CONSOLE_CONTROL.saveScreen ||
+          request === CONSOLE_CONTROL.setInputSubscription)) this.flushConsole();
     if (this.#targetFd < 0 && request < CONSOLE_CONTROL.batch && !isConsoleQuery(request)) {
       const packet = new Uint8Array(4 + buffer.length);
       new DataView(packet.buffer).setUint32(0, request, true);
@@ -740,7 +749,8 @@ export class HostFiles {
     const status = this.#call(SYSCALL.control, fd, request, address, buffer.length);
     if (status < 0) throw new FileFailure('/dev/console', status);
     if (request === CONSOLE_CONTROL.readInputEvent ? status !== 0 && (status < 32 || status > buffer.length) :
-        status !== (isConsoleQuery(request) ? buffer.length : 0) &&
+        status !== (isConsoleQuery(request) || request === CONSOLE_CONTROL.reserveTop ||
+          request === CONSOLE_CONTROL.saveScreen ? buffer.length : 0) &&
          !(request === CONSOLE_CONTROL.readEvent && status === 0)) throw new FileFailure('/dev/console', STATUS.invalid);
     return this.#host.memory.readBytes(address, status).slice();
   }
@@ -817,11 +827,16 @@ export class HostFiles {
     return request === 3 ? view.getFloat64(8, true) : BigInt(view.getUint32(4, true));
   }
 
-  /** @param {number} target borrowed ID @param {number} operation text operation
+  /** @param {number} target borrowed ID @param {number} operation text/pixel operation
    * @param {import('./values.js').Value} value byte vector @returns {import('./values.js').Value} byte reply */
   graphicsTextCall(target, operation, value) {
     if (!Array.isArray(value) || value.some((v) => typeof v !== 'bigint' || v < 0n || v > 255n) || value.length > 1100) throw new CogError('graphics: invalid text packet');
-    const mutation = [0, 5, 7, 15, 16, 17, 19].includes(operation);
+    if ([207,208].includes(operation)) throw new CogError('graphics: PNG files require the bitmap file bridge');
+    const resource = operation >= 200 && operation <= 205;
+    if (resource && (this.#stuck || (this.#cursor >= this.#log.length &&
+        (this.#log.length + 4 > LINE_CALLS || this.#logged + value.length + 8 > LINE_BYTES))))
+      throw new CogError('bitmap: reference replay capacity exhausted');
+    const mutation = [0, 5, 7, 15, 16, 17, 19, 100, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 206].includes(operation);
     if (!mutation) this.flushConsole();
     const packet = new Uint8Array(8 + value.length);
     const view = new DataView(packet.buffer);
@@ -832,11 +847,40 @@ export class HostFiles {
     const entry = this.#log[this.#cursor];
     this.#beforeControl(!this.#stuck && entry?.number === SYSCALL.graphics && entry.args[0] === op);
     this.#host.memory.writeBytes(this.#dataAt, packet);
+    if (resource && (this.#stuck || (this.#cursor >= this.#log.length &&
+        (this.#log.length + 1 > LINE_CALLS || this.#logged + packet.length > LINE_BYTES))))
+      throw new CogError('bitmap: reference replay capacity exhausted');
     const status = this.#call(SYSCALL.graphics, op, this.#dataAt, packet.length);
-    if (status < 0) throw new CogError('graphics: protected, stale or invalid text display request');
-    if (status !== (mutation ? 0 : packet.length)) throw new CogError('graphics: invalid text display reply');
+    if (status < 0) throw new CogError('graphics: protected, stale or invalid drawing display request');
+    if (status !== (mutation ? 0 : packet.length)) throw new CogError('graphics: invalid drawing display reply');
     return mutation ? UNSPECIFIED : [...this.#host.memory.readBytes(this.#dataAt + 8, value.length)].map(BigInt);
   }
+  /** @param {number} op operation @param {number} target image ID @param {string} path resolved VM path */
+  bitmapFileCall(op, target, path) {
+    if (this.#bitmapInterrupted) {
+      this.#bitmapInterrupted = false; this.#beforeControl(true); throw new Interrupt('interrupted');
+    }
+    const full = this.resolve(path), encoded = new TextEncoder().encode(full);
+    const who = op === 207 ? 'load-image' : 'save-image';
+    if (encoded.length > 1000 || full.includes('\0')) throw new CogError(`${who}: invalid/long path: ${path}`);
+    if (this.#stuck || (this.#cursor >= this.#log.length &&
+        (this.#log.length + 4 > LINE_CALLS || this.#logged + encoded.length + 12 > LINE_BYTES)))
+      throw new CogError(`${who}: reference replay capacity exhausted: ${path}`);
+    this.flushConsole();
+    const packet = new Uint8Array(12 + encoded.length), view = new DataView(packet.buffer);
+    view.setUint32(0, target, true); view.setUint32(4, op, true); packet.set(encoded, 12);
+    const entry = this.#log[this.#cursor];
+    this.#beforeControl(!this.#stuck && entry?.number === SYSCALL.graphics && entry.args[0] === 12);
+    if (this.#stuck || (this.#cursor >= this.#log.length &&
+        (this.#log.length + 1 > LINE_CALLS || this.#logged + packet.length > LINE_BYTES)))
+      throw new CogError(`${who}: reference replay capacity exhausted: ${path}`);
+    this.#host.memory.writeBytes(this.#dataAt, packet);
+    const status = this.#call(SYSCALL.graphics, 12, this.#dataAt, packet.length);
+    if (status !== packet.length) throw new CogError(`${who}: PNG/file operation refused: ${path}`);
+    const reply = this.#host.memory.readBytes(this.#dataAt, packet.length);
+    return BigInt(new DataView(reply.buffer, reply.byteOffset, reply.length).getUint32(8, true));
+  }
+  interruptBitmap() { this.#bitmapInterrupted = true; }
 
   /** Deliver default-console output/mutations and consume the first refusal. */
   flushConsole() {
@@ -1126,7 +1170,18 @@ export function installSystem(interp, files) {
     return BigInt(files.audioWrite(Uint8Array.from(data,Number)));
   });
   interp.primitive('%graphics-call', 3, 3, ([request, target, value]) => files.graphicsCall(Number(request), Number(target), /** @type {import('./values.js').Value} */ (value)));
-  interp.primitive('%graphics-text-call', 3, 3, ([target, operation, value]) => files.graphicsTextCall(Number(target), Number(operation), /** @type {import('./values.js').Value} */ (value)));
+  interp.primitive('%graphics-text-call', 3, 3, ([target, operation, value]) => {
+    if (typeof target !== 'bigint' || target < 1n || target > 0xffffffffn ||
+        typeof operation !== 'bigint' || operation < 0n || operation > 0xffffffffn)
+      throw new CogError('graphics: invalid drawing target or operation');
+    return files.graphicsTextCall(Number(target), Number(operation), /** @type {import('./values.js').Value} */ (value));
+  });
+  interp.primitive('%bitmap-file-call', 3, 3, ([op, target, name]) => {
+    if (typeof op !== 'bigint' || (op !== 207n && op !== 208n) ||
+        typeof target !== 'bigint' || target < 1n || target > 0xffffffffn || !(name instanceof MString))
+      throw new CogError('bitmap file: invalid operation, ID or path');
+    return files.bitmapFileCall(Number(op), Number(target), interp.resolvePath(name.text));
+  });
   interp.defineGlobal(sym('internal-time-units-per-second'), 1000n);
   interp.primitive('get-internal-real-time', 0, 0, () => files.realTime());
   interp.primitive('display-size', 0, 0, () => files.displaySize());
@@ -1312,6 +1367,55 @@ export function installSystem(interp, files) {
     const data = view(query(CONSOLE_CONTROL.getPosition, 8));
     return list([BigInt(data.getInt32(0, true)), BigInt(data.getInt32(4, true))]);
   }));
+  interp.primitive('console-reserved-top', 0, 0, () => guarded('console-reserved-top', () =>
+    BigInt(view(query(CONSOLE_CONTROL.getReservedTop, 4)).getUint32(0, true))));
+  /** @param {import('./values.js').Value} rows requested top rows @returns {bigint} release receipt */
+  const reserveTop = rows => {
+    if (typeof rows !== 'bigint' || rows < 1n || rows > 64n) throw new CogError('console-reserve-top!: expected 1..64 exact rows');
+    const packet = new Uint8Array(8);
+    view(packet).setUint32(0, Number(rows), true);
+    const reply = files.consoleControl(CONSOLE_CONTROL.reserveTop, packet);
+    return BigInt(view(reply).getUint32(4, true));
+  };
+  /** @param {import('./values.js').Value} token release receipt */
+  const releaseTop = token => {
+    if (typeof token !== 'bigint' || token < 1n || token > 4294967295n) throw new CogError('console-release-top!: expected a reservation receipt');
+    const packet = new Uint8Array(4);
+    view(packet).setUint32(0, Number(token), true);
+    files.consoleControl(CONSOLE_CONTROL.releaseTop, packet);
+  };
+  interp.primitive('console-reserve-top!', 1, 1, ([rows]) => guarded('console-reserve-top!', () => reserveTop(rows)));
+  interp.primitive('console-release-top!', 1, 1, ([token]) => guarded('console-release-top!', () => { releaseTop(token); return UNSPECIFIED; }));
+  interp.primitive('with-console-reserved-top', 2, 2, ([rows, thunk]) => {
+    if (!(thunk instanceof Procedure)) throw new CogError('with-console-reserved-top: not a procedure');
+    return guarded('with-console-reserved-top', () => {
+      const token = reserveTop(rows);
+      let pending = false;
+      try { return interp.apply(thunk, []); }
+      catch (error) { pending = error instanceof Pending; throw error; }
+      finally { if (!pending) releaseTop(token); }
+    });
+  });
+  const saveScreen = () => BigInt(view(files.consoleControl(CONSOLE_CONTROL.saveScreen, new Uint8Array(4))).getUint32(0, true));
+  /** @param {import('./values.js').Value} token screen receipt */
+  const restoreScreen = token => {
+    if (typeof token !== 'bigint' || token < 1n || token > 4294967295n) throw new CogError('console-restore-screen!: expected a screen receipt');
+    const packet = new Uint8Array(4);
+    view(packet).setUint32(0, Number(token), true);
+    files.consoleControl(CONSOLE_CONTROL.restoreScreen, packet);
+  };
+  interp.primitive('console-save-screen!', 0, 0, () => guarded('console-save-screen!', saveScreen));
+  interp.primitive('console-restore-screen!', 1, 1, ([token]) => guarded('console-restore-screen!', () => { restoreScreen(token); return UNSPECIFIED; }));
+  interp.primitive('with-console-screen', 1, 1, ([thunk]) => {
+    if (!(thunk instanceof Procedure)) throw new CogError('with-console-screen: not a procedure');
+    return guarded('with-console-screen', () => {
+      const token = saveScreen();
+      let pending = false;
+      try { return interp.apply(thunk, []); }
+      catch (error) { pending = error instanceof Pending; throw error; }
+      finally { if (!pending) restoreScreen(token); }
+    });
+  });
   interp.primitive('set-console-position!', 2, 2, ([column, row]) => {
     const packet = new Uint8Array(8);
     const data = view(packet);

@@ -4,6 +4,7 @@ import { ConsoleInput } from '../src/input/console.js';
 import { listenForHostKey } from '../src/os/host-key.js';
 import { decodeInputEvent, encodeInputEvent, INPUT_MASK } from '../src/input/events.js';
 import { check, group, makeKeyboard, report } from './paces-fixtures.mjs';
+import { createLedger, copyEvidence, G5_GATES } from './browser/g5-acceptance.js';
 
 function fixture() {
   const keyboard = makeKeyboard(), owner = new ConsoleInput(keyboard.window);
@@ -30,6 +31,29 @@ function wheel(owner) {
 }
 
 group('G5 input integration');
+await check('G5 human acceptance ledger is bounded, copied, proof-labelled and never auto-certified',()=>{
+  const ledger=createLedger(), snapshot={sequence:9n,buttons:[1]};
+  const row={gate:'host',result:'pass',proof:'trusted-DOM-tool',
+    conditions:'Linux Chromium; page-key tooling only',
+    observation:'Download requested; completed download and physical Host pending',snapshot};
+  ledger.record(row); snapshot.buttons.push(3);
+  const first=ledger.snapshot();
+  assert.equal(first.certification,'pending parent review');
+  assert.deepEqual(first.records[0].snapshot,{sequence:'9',buttons:[1]});
+  assert.equal(first.records[0].reviewed,false);
+  first.records.length=0;
+  assert.equal(ledger.snapshot().records.length,1);
+  assert.equal(G5_GATES.length,8);
+  assert.throws(()=>ledger.record({...row,gate:'invented'}),/Unknown/);
+  assert.throws(()=>ledger.record({...row,proof:'native-certified'}),/Unknown/);
+  assert.throws(()=>ledger.record({...row,observation:''}),/required/);
+  assert.throws(()=>copyEvidence({text:'x'.repeat(64001)}),/64KiB/);
+  for(let i=1;i<32;i++)ledger.record(row);
+  assert.throws(()=>ledger.record(row),/32-record/);
+  const large=createLedger();
+  for(let i=0;i<32;i++)large.record({...row,snapshot:{data:'x'.repeat(3000)}});
+  assert.equal(large.snapshot().records.length,32,'aggregate diagnostics may exceed one-record bound');
+});
 await check('configured Host+S never enters general/raw/text queues, while ordinary Ctrl+S stays generic data',()=>{
   for(const code of ['ControlRight','Insert']) {
     const keyboard=makeKeyboard();let saves=0;
