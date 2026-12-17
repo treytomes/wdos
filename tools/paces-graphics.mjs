@@ -8,6 +8,7 @@ import { DisplayManager } from '../src/display/manager.js';
 import { SolidColorDisplay } from '../src/display/solid-color.js';
 import { TextDisplay } from '../src/display/text.js';
 import { PixelDisplay } from '../src/display/pixel.js';
+import { Sprite, SpriteDisplay } from '../src/display/sprite.js';
 import { Graphics } from '../src/os/graphics.js';
 import { rgba, color as palette } from '../src/display/color.js';
 import { createDisplaySystem, DEFAULT_STACK } from '../src/display/index.js';
@@ -50,6 +51,7 @@ function stack() {
   manager.registerType(1, (options) => new SolidColorDisplay(options));
   manager.registerType(2, (options) => new TextDisplay({ ...options, atlas: ATLAS, window: keyboard.window }));
   manager.registerType(3, (options) => new PixelDisplay(options));
+  manager.registerType(5, (options) => new SpriteDisplay({ ...options, createCanvas: ()=>makeCanvas() }));
   manager.reset({ 3: 2, 7: 1 });
   manager.layout(pageOf(640, 480));
   return { manager, text: /** @type {TextDisplay} */ (manager.display(3)), keyboard };
@@ -1996,5 +1998,284 @@ await check('F4 compiled: session writer refuses live/stale roots and reader ref
     assert.match(output(p.text), /\(#t stale\)/u);
     assert.equal(p.machine.host._graphics.bitmaps.entries.size, 0);
   } finally { p.stop(); }
+});
+await check('F5 CLI refuses sprite capability honestly without a REPL fallback',()=>{
+  const result=spawnSync(process.execPath,['bin/wdos.mjs','docs/examples/sprite-bounds.lisp'],
+    {cwd:ROOT,encoding:'utf8',timeout:30000});
+  assert.ifError(result.error);assert.equal(result.status,1,result.stdout+result.stderr);
+  assert.match(result.stderr,/graphics/u);assert.doesNotMatch(result.stdout,/wdos 0\.1\.0|\/\]>/u);
+});
+await check('F5 raw Host: atomic scalar/image preflight, ownership, retained quotas and copied batches', () => {
+  const {manager,text}=stack(),host=new Host({memory:new Memory(),terminal:text,vfs:createRoot()});
+  const g=host._graphics;
+  const image=g.bitmaps.add({width:2,height:4,data:new Uint8ClampedArray(32)});
+  /** @param {number} target ID @param {number} op operation @param {number} size payload */
+  const packet=(target,op,size)=>{const b=new Uint8Array(size+8),v=new DataView(b.buffer);v.setUint32(0,target,true);v.setUint32(4,op,true);return b;};
+  const make=packet(1,300,8);new DataView(make.buffer).setUint32(8,image,true);
+  assert.equal(g.call(12,make),16);const id=new DataView(make.buffer).getUint32(12,true);
+  const s=g.sprites.get(id).sprite;
+  assert.equal(s.image,g.bitmaps.get(image));
+  const move=packet(id,309,16),v=new DataView(move.buffer);v.setFloat64(8,10.5,true);v.setFloat64(16,-2.25,true);
+  const bad=packet(id,304,8);new DataView(bad.buffer).setFloat64(8,0,true);
+  const batch=new Uint8Array(4+move.length+4+bad.length),bv=new DataView(batch.buffer);
+  bv.setUint32(0,move.length,true);batch.set(move,4);bv.setUint32(4+move.length,bad.length,true);batch.set(bad,8+move.length);
+  assert.equal(g.call(14,batch),STATUS.invalid);assert.equal(s.x,0);
+  for(const value of [NaN,Infinity,-Infinity,1048577]) {
+    v.setFloat64(8,value,true);assert.equal(g.call(12,move),STATUS.invalid);assert.equal(s.x,0);
+  }
+  v.setFloat64(8,10.5,true);assert.equal(g.call(13,move),0);move.fill(99);assert.equal(g.call(10,new Uint8Array()),0);
+  assert.deepEqual([s.x,s.y],[10.5,-2.25]);
+  const foreign=new Graphics(manager,text),foreignMake=packet(1,300,8);new DataView(foreignMake.buffer).setUint32(8,image,true);
+  assert.equal(foreign.call(12,foreignMake),STATUS.invalid);
+  g.bitmaps.release(image);assert.throws(()=>g.bitmaps.get(image));assert.equal(g.bitmaps.bytes,32);
+  assert.equal(g.bitmaps.retained.size,1);assert.equal(s.image?.width,2);
+  assert.equal(g.call(12,packet(id,316,0)),8);assert.equal(g.bitmaps.bytes,0);
+  assert.equal(g.call(12,packet(id,301,48)),STATUS.invalid);
+  const again=packet(1,300,8),image2=g.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)});
+  new DataView(again.buffer).setUint32(8,image2,true);
+  assert.equal(g.call(12,again),16);assert.ok(new DataView(again.buffer).getUint32(12,true)>id);
+  g.bitmaps.release(image2);
+  for(let n=0;n<63;n++)g.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)});
+  assert.throws(()=>g.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)}),'retained source consumes one of64 slots');
+  const headless=new Host({memory:new Memory(),terminal:{print(){},clear(){}},vfs:createRoot()});
+  const headlessImage=headless._graphics.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)});
+  const noRenderer=packet(1,300,8);new DataView(noRenderer.buffer).setUint32(8,headlessImage,true);
+  assert.equal(headless._graphics.call(12,noRenderer),STATUS.invalid);assert.equal(headless._graphics.sprites.entries.size,0);
+  headless.closeFiles();
+  host.closeFiles();
+});
+await check('F5 native SpriteDisplay: exact radius bounds, rotated/cull/visibility, stable sort and bounded tint CPU conversions', () => {
+  /** @type {ReturnType<typeof makeCanvas>[]} */ const canvases=[];
+  const d=new SpriteDisplay({createCanvas:()=>{const c=makeCanvas();canvases.push(c);return c;}});
+  const image={width:2,height:4,data:new Uint8ClampedArray([255,100,50,128,...new Array(28).fill(0)])};
+  const a=new Sprite({image,x:10.25,y:20.5,scale:2,rotation:90,tint:rgba(128,255,0,0)});
+  const b=new Sprite({image,x:11,y:20.5}),far=new Sprite({image,x:10000,y:10000}),hidden=new Sprite({image,visible:false});
+  d.add(a);d.add(b);d.add(far);d.add(hidden);d.add(a);assert.equal(d.sprites.length,4);
+  assert.throws(()=>new SpriteDisplay().add(a));d.sortByY=true;
+  const radius=Math.hypot(4,8)/2;assert.deepEqual(a.bounds,{left:10.25-radius,top:20.5-radius,right:10.25+radius,bottom:20.5+radius});
+  a.rotation=35;assert.equal(a.bounds.left,10.25-radius);assert.ok(a.overlap(b));hidden.x=b.x;hidden.y=b.y;assert.ok(hidden.overlap(b));
+  const ctx=makeContext();d.render(ctx,pageOf(640,480));
+  assert.equal(d.drawn,2);assert.equal(d.culled,1);
+  assert.deepEqual(ctx.calls.filter(c=>c[0]==='translate'),[['translate',10.25,20.5],['translate',11,20.5]]);
+  assert.deepEqual([.../** @type {ImageData} */(canvases[0]?.context.puts[0]?.[0]).data.subarray(0,4)],[128,100,0,0]);
+  for(let i=0;i<40;i++){a.tint=rgba(i,20,30);d.render(makeContext(),pageOf(640,480));}
+  assert.ok(d._assetCount<=32);assert.ok(d._assetPixels<=4194304);
+  d.clear();assert.equal(d._assets.size,0);assert.ok(canvases.every(c=>c.width===0&&c.height===0));
+  assert.equal(a._display,null);
+  for(const tinted of [false,true]) {
+    const refused=makeCanvas();
+    const context=/** @type {CanvasRenderingContext2D} */(/** @type {unknown} */(refused.context));
+    context.putImageData=()=>{throw new Error('injected native upload failure');};
+    const failed=new SpriteDisplay({createCanvas:()=>refused});
+    failed.add(new Sprite({image,tint:tinted?rgba(100,200,50):null}));
+    assert.throws(()=>failed.render(makeContext(),pageOf(640,480)),/injected native upload failure/u);
+    assert.deepEqual([refused.width,refused.height,failed._assetCount],[0,0,0]);
+  }
+});
+for(const compiled of [false,true]) {
+  await check(`F5 ${compiled?'compiled':'reference'}: public fields, bounds, lifecycle, aliases, replacement and stable attachments`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'sprite)");
+      await p.type('(define d (display-layer 0))');
+      await p.type('(define i (make-image 2 4 (color 200 100 50 128)))');
+      await p.type('(define s (make-sprite i))');
+      await p.type('(let () (define-record-type <sprite> (fake id) fake? (id fake-id)) (sprite? (fake 1)))');
+      assert.match(output(p.text),/(?:^|\n)#f\n/u);
+      await p.type('(list (sprite? s) (sprite-x s) (sprite-y s) (sprite-scale s) (sprite-rotation s) (sprite-visible? s) (sprite-tint s) (image-width (sprite-image s)))');
+      assert.match(output(p.text),/\(#t 0(?:\.0)? 0(?:\.0)? 1(?:\.0)? 0(?:\.0)? #t #f 2\)/u);
+      await p.type('(display-add-sprite! d s)');
+      await p.type('(display-add-sprite! d s)');
+      const layer=/** @type {SpriteDisplay} */(p.manager.display(0)),s=layer.sprites[0];assert.ok(s);
+      assert.equal(layer.sprites.length,1);
+      await p.type('(set-sprite-position! s 10.5 -2.25)');
+      await p.type('(set-sprite-scale! s 2)');await p.type('(set-sprite-rotation! s 90)');
+      await p.type('(set-sprite-tint! s (color 100 200 50 0))');await p.type('(set-sprite-visible! s #f)');
+      await p.type('(list (sprite-x s) (sprite-y s) (sprite-scale s) (sprite-rotation s) (sprite-visible? s) (color-alpha (sprite-tint s)))');
+      assert.match(output(p.text),/\(10\.5 -2\.25 2(?:\.0)? 90(?:\.0)? #f 0\)/u);
+      assert.deepEqual([s.x,s.y,s.scale,s.rotation,s.visible,s.tint],[10.5,-2.25,2,90,false,rgba(100,200,50,0)]);
+      await p.type('(sprite-bounds s)');assert.match(output(p.text),/6\.027864/u);
+      await p.type('(sprite-overlap? s s)');assert.match(output(p.text),/(?:^|\n)#t\n/u);
+      await p.type('(set-display-sort-by-y! d #t)');await p.type('(display-sort-by-y? d)');assert.ok(layer.sortByY);
+      await p.type('(release-image! i)');assert.equal(p.machine.host._graphics.bitmaps.retained.size,1);
+      await p.type('(guard (e (else \'stale-image)) (image-width (sprite-image s)))');assert.match(output(p.text),/stale-image/u);
+      await p.type('(define j (make-image 1 1))');await p.type('(set-sprite-image! s j)');
+      assert.equal(p.machine.host._graphics.bitmaps.retained.size,0);
+      await p.type("(guard (e (else 'stale-source-batch)) (set-sprite-x! s 99) (set-sprite-image! s i) (console-flush))");
+      assert.match(output(p.text),/stale-source-batch/u);
+      assert.equal(s.x,10.5,'stale image replacement suffix refuses the valid movement prefix');
+      await p.type("(guard (e (else 'bad-source-id)) (set-sprite-image! s (%make-bitmap 4294967297)))");
+      assert.match(output(p.text),/bad-source-id/u);
+      assert.equal(s.image?.width,1);
+      await p.type('(image-height (sprite-image s))');assert.match(output(p.text),/(?:^|\n)1\n/u);
+      await p.type("(set-display-mode! 1 'sprite)");
+      await p.type("(guard (e (else 'cross-owner)) (display-add-sprite! (display-layer 1) s))");assert.match(output(p.text),/cross-owner/u);
+      await p.type('(display-remove-sprite! d s)');assert.match(output(p.text),/(?:^|\n)#t\n/u);
+      await p.type('(display-remove-sprite! d s)');assert.match(output(p.text),/(?:^|\n)#f\n/u);
+      await p.type('(display-add-sprite! d s)');
+      await p.type("(set-display-mode! 0 'off)");await p.type("(set-display-mode! 0 'sprite)");
+      assert.equal(p.manager.display(0),layer);assert.equal(layer.sprites[0],s);
+      await p.type("(guard (e (else 'stale-display)) (display-clear-sprites! d))");assert.match(output(p.text),/stale-display/u);
+      await p.type('(release-sprite! s)');assert.equal(layer.sprites[0],s);
+      await p.type('(release-image! j)');assert.equal(p.machine.host._graphics.bitmaps.retained.size,1);
+      await p.type("(guard (e (else 'stale-sprite)) (sprite-x s))");assert.match(output(p.text),/stale-sprite/u);
+      await p.type('(display-clear-sprites! (display-layer 0))');
+      assert.equal(p.machine.host._graphics.sprites.entries.size,0);assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+    }finally{p.stop();}
+  });
+  await check(`F5 ${compiled?'compiled':'reference'}: arity/type/domains, quota and poisoned suffix preserve state and last result`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      await p.type('(define i (make-image 1 1))');await p.type('(define s (make-sprite i))');
+      for(const form of ['(make-sprite)','(make-sprite i i)','(make-sprite #f)','(sprite-x i)','(set-sprite-scale! s 0)',
+        '(set-sprite-scale! s -1)','(set-sprite-scale! s 1025)','(set-sprite-x! s 1048577)','(set-sprite-y! s +inf.0)',
+        '(set-sprite-rotation! s +nan.0)','(set-sprite-visible! s 1)','(set-sprite-tint! s 1)',
+        '(set-sprite-position! s 0)','(set-display-mode! 3 \'sprite)','(set-display-sort-by-y! (display-layer 7) #t)',
+        '(%graphics-text-call 4294967297 301 (make-vector 48 0))',
+        '(sprite-x (%make-sprite 4294967297))']) {
+        await p.type(`(guard (e (else 'f5-refused)) ${form})`);assert.match(output(p.text),/f5-refused/u,form);
+      }
+      await p.type("'sentinel");
+      await p.type("(begin (set-sprite-x! s 20) (%graphics-text-call 1 304 (%audio-f64 1)) (console-flush))");
+      if(compiled) {await p.type('abort');}
+      assert.equal([...p.machine.host._graphics.sprites.entries.values()][0]?.sprite.x,0);
+      await p.type('_');assert.match(output(p.text),/(?:^|\n)sentinel\n/u);
+      for(let n=1;n<256;n++)p.machine.host._graphics.sprites.prepare(1,300,(()=>{const b=new Uint8Array(8);new DataView(b.buffer).setUint32(0,[...p.machine.host._graphics.bitmaps.entries.keys()][0]??0,true);return b;})())();
+      await p.type("(guard (e (else 'quota)) (make-sprite i))");assert.match(output(p.text),/quota/u);
+    }finally{p.stop();assert.equal(p.machine.host._graphics.sprites.entries.size,0);}
+  });
+  await check(`F5 ${compiled?'compiled':'reference'}: interruption/continue/abort, pending replay, console scopes and guarded examples`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'sprite)");
+      const layer=/** @type {SpriteDisplay} */(p.manager.display(0)),store=p.machine.host._graphics.sprites;
+      const program=`(let* ((i (make-image 2 2 color:red)) (s (make-sprite i)) (d (display-layer 0)))
+        (dynamic-wind (lambda () #f)
+          (lambda () (display-add-sprite! d s) (set-sprite-position! s 20.5 30.25)
+            (with-console-input-mode 'raw (lambda () (console-flush) (console-read-event) (set-sprite-x! s 40.5))))
+          (lambda () (display-remove-sprite! d s) (release-sprite! s) (release-image! i))))`;
+      await p.type(program,false);await until(p.machine,()=>p.text.consoleInput.pending!==null);
+      const ids=[...store.entries.keys()];assert.equal(ids.length,1);assert.equal(layer.sprites[0]?.x,20.5);
+      assert.equal(p.machine.interrupt(),true);await p.wait();
+      if(compiled) {
+        assert.deepEqual([...store.entries.keys()],ids);
+        await p.type('continue',false);await until(p.machine,()=>p.text.consoleInput.mode==='raw'&&p.text.consoleInput.pending!==null);
+        assert.deepEqual([...store.entries.keys()],ids);p.key('ArrowRight');await p.wait();
+      }
+      assert.equal(store.entries.size,0);assert.equal(layer.sprites.length,0);assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+      if(compiled) {
+        await p.type(program,false);await until(p.machine,()=>p.text.consoleInput.pending!==null);
+        assert.equal(p.machine.interrupt(),true);await p.wait();assert.equal(store.entries.size,1);
+        await p.type('abort');assert.equal(store.entries.size,0);assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+      }
+      let renders=0;layer.render=()=>{renders++;};
+      await p.type('(with-console-screen (lambda () (with-console-input-mode \'raw console-read-event)))',false);
+      await until(p.machine,()=>p.text.consoleInput.pending!==null);
+      p.manager.render(makeContext(),pageOf(640,480));assert.equal(renders,0);p.key('ArrowRight');await p.wait();
+      await p.type('(with-console-reserved-top 1 (lambda () (with-console-input-mode \'raw console-read-event)))',false);
+      await until(p.machine,()=>p.text.consoleInput.pending!==null);
+      p.manager.render(makeContext(),pageOf(640,480));assert.equal(renders,1);p.key('ArrowRight');await p.wait();
+      for(const name of ['sprite-bounds','sprite-animation'])seedRoot(p.vfs,[[`/usr/examples/${name}.lisp`,readFileSync(join(ROOT,`docs/examples/${name}.lisp`),'utf8')]]);
+      await p.type('(load "/usr/examples/sprite-bounds.lisp")');await p.type('(load "/usr/examples/sprite-animation.lisp")');
+      assert.equal(store.entries.size,0);
+      await p.type('(run-file "/usr/examples/sprite-bounds.lisp")');assert.equal(store.entries.size,0);
+      await p.type("(guard (e (else 'sprite-busy)) (run-file \"/usr/examples/sprite-animation.lisp\"))");assert.match(output(p.text),/sprite-busy/u);
+      await p.type("(set-display-mode! 0 'off)");
+      if(compiled) {
+        await p.type('(run-file "/usr/examples/sprite-animation.lisp")');
+        assert.equal(p.manager.display(0).mode,0);assert.equal(store.entries.size,0);assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+      }
+      // Exhaustion after partial example setup must preserve caller resources
+      // and release each successfully created example-owned sprite/image.
+      await p.type('(define quota-image (make-image 1 1))');
+      const bitmaps=p.machine.host._graphics.bitmaps,imageId=[...bitmaps.entries.keys()][0];
+      assert.ok(imageId);
+      /** @type {number[]} */ const heldIds=[];
+      const fill=()=>{
+        const packet=new Uint8Array(8),view=new DataView(packet.buffer);
+        view.setUint32(0,imageId,true);store.prepare(1,300,packet)();
+        heldIds.push(view.getUint32(4,true));
+      };
+      for(let n=0;n<250;n++)fill();
+      await p.type("(guard (e (else 'allocation-refused)) (run-file \"/usr/examples/sprite-animation.lisp\"))");
+      assert.match(output(p.text),/allocation-refused/u);
+      assert.equal(store.entries.size,250);assert.equal(bitmaps.bytes,4);
+      assert.equal(p.manager.display(0).mode,0);
+      for(let n=0;n<6;n++)fill();
+      await p.type("(guard (e (else 'allocation-refused)) (run-file \"/usr/examples/sprite-bounds.lisp\"))");
+      assert.match(output(p.text),/allocation-refused/u);
+      assert.equal(store.entries.size,256);assert.equal(bitmaps.bytes,4);
+      for(const id of heldIds)store.prepare(id,316,new Uint8Array())();
+      await p.type('(release-image! quota-image)');
+      assert.equal(store.entries.size,0);assert.equal(bitmaps.bytes,0);
+      await p.type('(define held (make-sprite (make-image 1 1)))');
+      await p.type('(exit)');assert.equal(store.entries.size,0);assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+    }finally{p.stop();}
+  });
+  await check(`F5 ${compiled?'compiled':'reference'}:100 real public moves in one2800-byte post, query/frame replay and resource IDs once`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'sprite)");await p.type('(define i (make-image 1 1))');
+      await p.type('(define sprites \'())');
+      for(let n=0;n<4;n++)await p.type('(set! sprites (append sprites (map (lambda (n) (make-sprite i)) (iota 25))))');
+      await p.type('(define d (display-layer 0))');
+      for(let n=0;n<4;n++)await p.type(`(let loop ((ss (list-tail sprites ${n*25})) (left 25)) (unless (= left 0) (display-add-sprite! d (car ss)) (loop (cdr ss) (- left 1))))`);
+      const layer=/** @type {SpriteDisplay} */(p.manager.display(0));
+      assert.equal(layer.sprites.length,100,output(p.text));
+      const ids=[...p.machine.host._graphics.sprites.entries.keys()],posts=p.posts.length;
+      await p.type('(begin (let loop ((ss sprites) (n 0)) (unless (null? ss) (set-sprite-position! (car ss) (+ n 0.5) (- n)) (loop (cdr ss) (+ n 1)))) (wait-frame) (sprite-x (car sprites)))');
+      assert.deepEqual(layer.sprites.map(s=>[s.x,s.y]),Array.from({length:100},(_,n)=>[n+0.5,n===0?0:-n]),output(p.text));
+      assert.deepEqual([...p.machine.host._graphics.sprites.entries.keys()],ids);
+      if(compiled) {
+        assert.deepEqual(p.posts.slice(posts).filter(m=>m.type==='graphics-text-batch').map(m=>m.bytes.length),[2800]);
+        assert.equal(p.posts.slice(posts).filter(m=>m.type==='call'&&m.number===31&&m.args[0]===13).length,0);
+      }
+      await p.type('(display-clear-sprites! (display-layer 0))');
+      for(let n=0;n<4;n++)await p.type(`(let loop ((ss (list-tail sprites ${n*25})) (left 25)) (unless (= left 0) (release-sprite! (car ss)) (loop (cdr ss) (- left 1))))`);
+      await p.type('(release-image! i)');
+      assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+    }finally{p.stop();}
+  });
+}
+await check('F5 compiled: recoverable native trap preserves bounded committed ownership until explicit cleanup',async()=>{
+  const p=await prompt(true);
+  try {
+    await p.type('(define i (make-image 1 1))');await p.type('(define s (make-sprite i))');
+    await p.type('(%runtime.%stack-mark 1073741823)');
+    await p.type('(define (sprite-deep n) (+ 1 (sprite-deep n)))');
+    await p.type('(with-console-input-mode \'raw (lambda () (set-sprite-x! s 12.5) (console-flush) (sprite-deep 0)))');
+    assert.match(output(p.text),/error: stack overflow/u);assert.equal(p.text.consoleInput.mode,'line');
+    assert.equal(p.machine.host._graphics.sprites.entries.size,1);
+    await p.type('(sprite-x s)');assert.match(output(p.text),/(?:^|\n)12\.5\n/u);
+    await p.type('(release-sprite! s)');await p.type('(release-image! i)');
+    assert.equal(p.machine.host._graphics.sprites.entries.size,0);assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+  }finally{p.stop();}
+});
+await check('F5 compiled: live/stale session roots and forged reader refuse before VFS effects, accepted restore cleans resources',async()=>{
+  const p=await prompt(true);
+  try {
+    await p.type('(save "/home/f5-pure.image")');
+    await p.type('(make-sprite (make-image 1 1))');
+    await p.type('(guard (e (else \'f5-underscore-refused)) (save "/home/f5-no.image"))');assert.match(output(p.text),/f5-underscore-refused/u);
+    await p.type('(define holder (let ((s (make-sprite (make-image 1 1)))) (lambda () s)))');
+    await p.type("'pure-result");
+    await p.type('(guard (e (else \'f5-closure-refused)) (save "/home/f5-no.image"))');assert.match(output(p.text),/f5-closure-refused/u);
+    await p.type('(set! holder #f)');
+    await p.type('(define i (make-image 1 1))');await p.type('(define s (make-sprite i))');
+    await p.type('(set! i #f)');
+    for(const form of ['s','(list s)','(lambda () s)']) {
+      await p.type(form);await p.type('(guard (e (else \'f5-save-refused)) (save "/home/f5-no.image"))');assert.match(output(p.text),/f5-save-refused/u);
+    }
+    await p.type('(define saved %runtime.%sprite-handle?)');await p.type('(set! %runtime.%sprite-handle? (lambda (x) #f))');
+    await p.type('(call-with-output-file "/home/f5-side" (lambda (p) (display "forged" p)))');
+    await p.type('(save "/home/f5-forged.image")');assert.match(output(p.text),/saved \/home\/f5-forged.image/u);
+    await p.type('(set! %runtime.%sprite-handle? saved)');await p.type('(call-with-output-file "/home/f5-side" (lambda (p) (display "current" p)))');
+    const ids=[...p.machine.host._graphics.sprites.entries.keys()];
+    await p.type('(guard (e (else \'f5-reader-refused)) (restore "/home/f5-forged.image"))');assert.match(output(p.text),/f5-reader-refused/u);
+    assert.deepEqual([...p.machine.host._graphics.sprites.entries.keys()],ids);
+    await p.type('(call-with-input-file "/home/f5-side" read-line)');assert.match(output(p.text),/"current"/u);
+    await p.type('(release-sprite! s)');await p.type('(guard (e (else \'f5-stale-refused)) (save "/home/f5-no.image"))');assert.match(output(p.text),/f5-stale-refused/u);
+    await p.type('(restore "/home/f5-pure.image")');assert.equal(p.machine.host._graphics.sprites.entries.size,0);assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+  }finally{p.stop();}
 });
 report();

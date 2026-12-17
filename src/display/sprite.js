@@ -352,8 +352,10 @@ export class SpriteDisplay extends Display {
     this._createCanvas = createCanvas;
     /** @type {Sprite[]} */
     this._sprites = [];
-    /** @type {WeakMap<SpriteImage, { canvas: Drawable | null, tints: Map<string, Drawable> }>} */
-    this._assets = new WeakMap();
+    /** @type {Map<SpriteImage, { canvas: Drawable | null, tints: Map<string, Drawable> }>} */
+    this._assets = new Map();
+    this._assetPixels = 0;
+    this._assetCount = 0;
     this._sortByY = Boolean(sortByY);
     this._width = 0;
     this._height = 0;
@@ -411,6 +413,7 @@ export class SpriteDisplay extends Display {
    */
   add(sprite) {
     if (!(sprite instanceof Sprite)) throw new TypeError('add expects a Sprite');
+    if (sprite._display && sprite._display !== this) throw new Error('sprite belongs to another display');
     if (this._sprites.includes(sprite)) return sprite;
     this._sprites.push(sprite);
     sprite._attach(this);
@@ -429,6 +432,7 @@ export class SpriteDisplay extends Display {
     if (index < 0) return false;
     this._sprites.splice(index, 1);
     sprite._detach();
+    this.clearAssets();
     this.markDirty();
     return true;
   }
@@ -441,6 +445,7 @@ export class SpriteDisplay extends Display {
   clear() {
     for (const sprite of this._sprites) sprite._detach();
     this._sprites.length = 0;
+    this.clearAssets();
     this.markDirty();
     return this;
   }
@@ -503,24 +508,19 @@ export class SpriteDisplay extends Display {
    *   no canvas could be made
    */
   _drawableSurface(image) {
-    if (!image.data) return /** @type {Drawable} */ (/** @type {unknown} */ (image));
+    const source = image.data;
+    if (!source) return /** @type {Drawable} */ (/** @type {unknown} */ (image));
 
     const entry = this._assetsFor(image);
     if (entry.canvas) return entry.canvas;
 
-    const canvas = this._createCanvas(image.width, image.height);
-    if (!canvas || typeof canvas.getContext !== 'function') return null;
-    canvas.width = image.width;
-    canvas.height = image.height;
-
-    const context = canvas.getContext('2d');
-    if (!context || typeof context.putImageData !== 'function') return null;
-    const pixels = this._blankPixels(context, image.width, image.height);
-    if (!pixels) return null;
-
-    pixels.data.set(image.data);
-    context.putImageData(pixels, 0, 0);
+    this._assetRoom(image.width * image.height);
+    const canvas = this._uploadPixels(image.width, image.height, target => target.set(source));
+    if (!canvas) return null;
     entry.canvas = canvas;
+    this._assets.set(image, entry);
+    this._assetPixels += image.width * image.height;
+    this._assetCount += 1;
     return canvas;
   }
 
@@ -541,33 +541,74 @@ export class SpriteDisplay extends Display {
     const pixels = this._readPixels(image);
     if (!pixels) return null;
 
-    const canvas = this._createCanvas(pixels.width, pixels.height);
-    if (!canvas || typeof canvas.getContext !== 'function') return null;
-    canvas.width = pixels.width;
-    canvas.height = pixels.height;
-
-    const context = canvas.getContext('2d');
-    if (!context || typeof context.putImageData !== 'function') return null;
-    const target = this._blankPixels(context, pixels.width, pixels.height);
-    if (!target) return null;
-
+    this._assetRoom(pixels.width * pixels.height);
     const source = pixels.data;
-    const output = target.data;
-    for (let i = 0; i < source.length; i += 4) {
-      const r = source[i];
-      const g = source[i + 1];
-      const b = source[i + 2];
-      const a = source[i + 3];
-      if (r === undefined || g === undefined || b === undefined || a === undefined) break;
-      output[i] = Math.round((r * tint.r) / 255);
-      output[i + 1] = Math.round((g * tint.g) / 255);
-      output[i + 2] = Math.round((b * tint.b) / 255);
-      output[i + 3] = Math.round((a * tint.a) / 255);
-    }
-
-    context.putImageData(target, 0, 0);
+    const canvas = this._uploadPixels(pixels.width, pixels.height, output => {
+      for (let i = 0; i < source.length; i += 4) {
+        const r = source[i];
+        const g = source[i + 1];
+        const b = source[i + 2];
+        const a = source[i + 3];
+        if (r === undefined || g === undefined || b === undefined || a === undefined) break;
+        output[i] = Math.round((r * tint.r) / 255);
+        output[i + 1] = Math.round((g * tint.g) / 255);
+        output[i + 2] = Math.round((b * tint.b) / 255);
+        output[i + 3] = Math.round((a * tint.a) / 255);
+      }
+    });
+    if (!canvas) return null;
     entry.tints.set(key, canvas);
+    this._assets.set(image, entry);
+    this._assetPixels += pixels.width * pixels.height;
+    this._assetCount += 1;
     return canvas;
+  }
+
+  /** Own a provisional native surface until upload succeeds; failed conversion
+   * never leaves canvas backing for a finalizer to reclaim.
+   * @param {number} width pixels @param {number} height pixels
+   * @param {(target:Uint8ClampedArray)=>void} paint bounded CPU conversion
+   * @returns {Drawable|null} accepted surface */
+  _uploadPixels(width, height, paint) {
+    const canvas = this._createCanvas(width, height);
+    if (!canvas) return null;
+    let accepted = false;
+    try {
+      if (typeof canvas.getContext !== 'function') return null;
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d');
+      if (!context || typeof context.putImageData !== 'function') return null;
+      const pixels = this._blankPixels(context, width, height);
+      if (!pixels) return null;
+      paint(pixels.data);
+      context.putImageData(pixels, 0, 0);
+      accepted = true;
+      return canvas;
+    } finally {
+      if (!accepted) { canvas.width = 0; canvas.height = 0; }
+    }
+  }
+
+  /** Bounded conversion cache: at most 32 surfaces/4194304 pixels per layer.
+   * Eviction changes no sprite or image authority. @param {number} pixels size */
+  _assetRoom(pixels) {
+    if (pixels > 4194304) throw new Error('sprite conversion exceeds pixel limit');
+    if (this._assetCount >= 32 || this._assetPixels + pixels > 4194304) this.clearAssets();
+  }
+
+  /** Deterministically discard native canvas backing, including replaced tints. */
+  clearAssets() {
+    for (const entry of this._assets.values()) {
+      const surfaces = [...entry.tints.values()];
+      if (entry.canvas) surfaces.push(entry.canvas);
+      for (const surface of surfaces) { surface.width = 0; surface.height = 0; }
+      entry.canvas = null;
+      entry.tints.clear();
+    }
+    this._assets.clear();
+    this._assetPixels = 0;
+    this._assetCount = 0;
   }
 
   /**

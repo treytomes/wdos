@@ -1,0 +1,16 @@
+;;; Quiet definitions; native conservative bounds, finite and no page writes.
+(define (demo-sprite-bounds)
+   (let ((image #f) (sprite #f))
+    (dynamic-wind
+      (lambda () #f)
+       (lambda ()
+         (set! image (make-image 4 2 color:white))
+         (set! sprite (make-sprite image))
+        (set-sprite-position! sprite 10.5 20.25)
+        (set-sprite-scale! sprite 2)
+        (set-sprite-rotation! sprite 90)
+        (list (sprite-bounds sprite) (sprite-overlap? sprite sprite)))
+       (lambda ()
+         (when sprite (release-sprite! sprite))
+         (when image (release-image! image))))))
+(when (main-module?) (demo-sprite-bounds))

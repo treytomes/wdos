@@ -15,6 +15,10 @@ export class Bitmaps {
   constructor() {
     /** @type {Map<number, {width: number, height: number, data: Uint8ClampedArray}>} */
     this.entries = new Map();
+    /** Retained planes remain quota-counted after ownership release.
+     * @type {Map<number, {width:number,height:number,data:Uint8ClampedArray}>} */
+    this.retained = new Map();
+    /** @type {Map<number, number>} */ this.references = new Map();
     this.bytes = 0;
     this.reservedEntries = 0;
     this.reservedBytes = 0;
@@ -28,7 +32,7 @@ export class Bitmaps {
   /** Reserve/validate before allocation. @param {number} width width @param {number} height height */
   room(width, height) {
     bitmapSize(width, height);
-    if (this.entries.size + this.reservedEntries >= BITMAP_LIMITS.entries || this.bytes + this.reservedBytes + width * height * 4 > BITMAP_LIMITS.bytes ||
+    if (this.entries.size + this.retained.size + this.reservedEntries >= BITMAP_LIMITS.entries || this.bytes + this.reservedBytes + width * height * 4 > BITMAP_LIMITS.bytes ||
         nextBitmapId > 0xffffffff) throw new Error('bitmap quota exhausted');
   }
   /** Takes sole ownership of a fresh internal buffer.
@@ -45,7 +49,7 @@ export class Bitmaps {
    * @param {{width:number,height:number,data:Uint8ClampedArray}} image fresh snapshot @param {number} id reserved ID */
   commit(image, id) {
     bitmapSize(image.width,image.height);
-    if (this.entries.size + this.reservedEntries >= BITMAP_LIMITS.entries ||
+    if (this.entries.size + this.retained.size + this.reservedEntries >= BITMAP_LIMITS.entries ||
         this.bytes + this.reservedBytes + image.data.length > BITMAP_LIMITS.bytes ||
         image.data.length !== image.width * image.height * 4 || this.entries.has(id)) throw new Error('invalid bitmap commit');
     this.entries.set(id, image);
@@ -56,9 +60,27 @@ export class Bitmaps {
   release(id) {
     const image = this.get(id);
     this.entries.delete(id);
-    this.bytes -= image.data.byteLength;
+    if (this.references.has(id)) this.retained.set(id, image);
+    else this.bytes -= image.data.byteLength;
   }
-  reset() { this.entries.clear(); this.bytes = 0; }
+  /** @param {number} id live owned source */
+  retain(id) {
+    const image = this.get(id);
+    this.references.set(id, (this.references.get(id) ?? 0) + 1);
+    return image;
+  }
+  /** @param {number} id dependency being removed */
+  drop(id) {
+    const count = this.references.get(id);
+    if (!count) throw new Error('missing bitmap dependency');
+    if (count > 1) this.references.set(id, count - 1);
+    else {
+      this.references.delete(id);
+      const image = this.retained.get(id);
+      if (image) { this.retained.delete(id); this.bytes -= image.data.byteLength; }
+    }
+  }
+  reset() { this.entries.clear(); this.retained.clear(); this.references.clear(); this.bytes = 0; }
   /** Transparent padding outside source, no aliasing.
    * @param {{width:number,height:number,data:Uint8ClampedArray}} source source
    * @param {number} x origin @param {number} y origin @param {number} width width @param {number} height height */

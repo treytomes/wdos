@@ -351,7 +351,7 @@
 (display-mode "The system" procedure "(display-mode n)"
   "The selected layer mode as a symbol. Console layer 3 may report text, but has no graphics handle.")
 (set-display-mode! "The system" procedure "(set-display-mode! n mode)"
-  "Select off, solid-color, text or pixel for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value.")
+  "Select off, solid-color, text, pixel or sprite for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value.")
 (display? "The system" procedure "(display? value)"
   "Whether value is a canonical display handle, including stale handles. Does not query the host.")
 (display-alpha "The system" procedure "(display-alpha handle)"
@@ -429,11 +429,61 @@
 (draw-image "The system" procedure "(draw-image pixel-handle image x y [width height [sx sy sw sh]])"
   "Batched nearest-neighbor source-over draw matching native PixelDisplay.drawImage. Rectangles are origin plus positive size, in pixels. Signed 32-bit exact destination origin, non-negative signed 32-bit exact source origin; dimensions use make-image limits. Source samples outside the bitmap are skipped; destination clips without rescaling. The source is immutable. Full rectangles take one 44-byte command, no pixel round trips; omitted source/destination sizes require queries. Returns no value; preserves pen and layer alpha.")
 (release-image! "The system" procedure "(release-image! image)"
-  "Flush and report earlier drawing, then consume this bitmap's ownership reference. All aliases become stale; second release refuses. Snapshot regions have independent ownership. Returns no value. Host halt/reboot/accepted session restore also free backing; refused restore preserves resources. Dropping a Lisp value alone is not release. Released wrappers still refuse session images.")
+  "Flush and report earlier drawing, then consume this bitmap's ownership reference. All aliases become stale; second release refuses. Sprites retain shared backing until their last dependency is removed, counted against the same64-image/32MiB quotas. Snapshot regions have independent ownership. Returns no value. Host halt/reboot/accepted session restore also free backing; refused restore preserves resources. Dropping a Lisp value alone is not release. Released wrappers still refuse session images.")
 (load-image "The system" procedure "(load-image path)"
   "Read a PNG through the restricted VM filesystem and return an owned immutable bitmap. Relative paths follow the active source file then cwd; leading ~/ expands to /home; paths are case-sensitive. PNG8 noninterlaced gray/RGB/indexed/gray-alpha/RGBA, validated signature/chunks/CRC/inflation; <=8MiB encoded, 256 chunks, 4096/axis and1048576 pixels. Native createImageBitmap follows bounded portable preflight when available; color-space/premultiply readback can differ from Node straight RGBA. No fetch/native path bypass. Errors name the path. One bounded private transaction per Host, small journaled ID reply; release-image! required. Not a saved session.")
 (save-image "The system" procedure "(save-image image path)"
   "Return encoded PNG byte count after writing an immutable bitmap through restricted VM filesystem/binary provider I/O. Same path and PNG limits as load-image. Deterministic RGBA8 filter0/stored-DEFLATE encoder preserves stored straight RGBA including hidden RGB. Encoding and complete validation finish before output open/create/truncate: bad source/encoder/size errors preserve existing files. Ordinary provider write/close/cancellation failure may leave a prefix/truncated file; not an atomic replace. No download or session save. Source snapshot accepted once, replay never encodes/writes twice. Headless bitmap file operations require no drawing surface.")
+(make-sprite "The system" procedure "(make-sprite image)"
+  "Create a detached owned sprite retaining an immutable live bitmap without copying pixels. Initially centre0/0,scale1,clockwise rotation0,no tint,visible. At most256 sprites per Host including released attachments. Explicit release-sprite! required; no finalizers. Sprite operations require a renderer binding; the headless CLI does not gain graphics.")
+(sprite? "The system" procedure "(sprite? value)"
+  "Canonical sprite-wrapper predicate including stale/released values, not a liveness test. Same-named user record types do not qualify.")
+(sprite-x "The system" procedure "(sprite-x sprite)"
+  "Centre x in drawable CSS pixels, top-left origin. Query delivers earlier mutations/errors. Fractional coordinates are not rounded to cells or DPR pixels.")
+(sprite-y "The system" procedure "(sprite-y sprite)"
+  "Centre y in drawable CSS pixels. Query delivers earlier mutations/errors.")
+(sprite-scale "The system" procedure "(sprite-scale sprite)"
+  "Positive uniform scale around the centre; initially1. Query delivers earlier mutations/errors.")
+(sprite-rotation "The system" procedure "(sprite-rotation sprite)"
+  "Clockwise degrees around the centre; initially0. No angle normalization. Query delivers earlier mutations/errors.")
+(sprite-tint "The system" procedure "(sprite-tint sprite)"
+  "Fresh immutable standard RGBA color or #f for no tint. Native pixels multiply each channel, including alpha, rounded by Math.round(channel*tint/255). Alpha0 remains a real tint; no premultiply or color-space guarantee.")
+(sprite-visible? "The system" procedure "(sprite-visible? sprite)"
+  "Whether rendering includes the sprite. Hidden sprites retain attachment/backing and still have bounds and geometric overlap.")
+(sprite-image "The system" procedure "(sprite-image sprite)"
+  "An alias wrapper for the exact source image ID, not new ownership or a pixel snapshot. May be stale after release-image! although the sprite retains backing. Wrapper identity is not guaranteed; source backing identity is.")
+(set-sprite-x! "The system" procedure "(set-sprite-x! sprite x)"
+  "Set centre x, finite real within +/-1048576 CSS pixels. Serialized as binary64, no coordinate rounding. Batched; no value.")
+(set-sprite-y! "The system" procedure "(set-sprite-y! sprite y)"
+  "Set centre y, finite real within +/-1048576 CSS pixels. Batched; no value.")
+(set-sprite-scale! "The system" procedure "(set-sprite-scale! sprite scale)"
+  "Set positive finite real uniform scale, at most1024. Zero/negative/nonfinite refuse before effects. Batched; no value.")
+(set-sprite-rotation! "The system" procedure "(set-sprite-rotation! sprite degrees)"
+  "Set finite real clockwise degrees within +/-1048576, without normalization. Batched; no value.")
+(set-sprite-tint! "The system" procedure "(set-sprite-tint! sprite color-or-false)"
+  "Set a channel-multiplying standard RGBA color, or #f for unchanged pixels. Owned copied bytes; no color callbacks. Batched; no value.")
+(set-sprite-visible! "The system" procedure "(set-sprite-visible! sprite boolean)"
+  "Set strict boolean drawing visibility without changing bounds, attachment or source ownership. Batched; no value.")
+(set-sprite-image! "The system" procedure "(set-sprite-image! sprite image)"
+  "Validate and retain a live same-Host bitmap before dropping the old dependency. No pixel copy; stale/foreign/wrong-kind IDs refuse the entire envelope. Clears replaced conversion cache backing. Batched; no value.")
+(set-sprite-position! "The system" procedure "(set-sprite-position! sprite x y)"
+  "Set both finite real CSS centre coordinates atomically within +/-1048576. Each call is24 command bytes+4 envelope bytes;100 actual calls fit one2800-byte worker post. Batched; no value.")
+(sprite-bounds "The system" procedure "(sprite-bounds sprite)"
+  "Native conservative radius-square as (left top right bottom), radius=hypot(image-width*scale,image-height*scale)/2. Unchanged by rotation, visibility, attachment or clipping; not tight rotated AABB or pixel-perfect collision. Ordered query.")
+(sprite-overlap? "The system" procedure "(sprite-overlap? sprite other)"
+  "Native radius-square AABB intersection including touching edges. Independent of visibility, transparent pixels, tint alpha, attachment and page bounds. Both sprites must be live same-Host authority. Ordered query.")
+(display-add-sprite! "The system" procedure "(display-add-sprite! handle sprite)"
+  "Append a live sprite to a current sprite display. Duplicate add is an idempotent no-op; cross-display ownership refuses before effects, including reserved displays. Synchronous ordering barrier; no value.")
+(display-remove-sprite! "The system" procedure "(display-remove-sprite! handle sprite)"
+  "Detach a live sprite and return #t if present, #f if already detached. Cross-display/stale authority refuses. Re-add appends at the end; ownership and image dependency remain until release-sprite!. Synchronous barrier.")
+(display-sort-by-y? "The system" procedure "(display-sort-by-y? handle)"
+  "Selected sprite-display y sorting, initially#f. Ordered query. Ascending centre y draws lower sprites last; equal-y insertion order is stable.")
+(set-display-sort-by-y! "The system" procedure "(set-display-sort-by-y! handle boolean)"
+  "Select stable ascending-y render order without rearranging insertion order. Strict boolean, current sprite display only. Batched; no value.")
+(display-clear-sprites! "The system" procedure "(display-clear-sprites! handle)"
+  "Detach all sprites and clear conversion canvases. Collects released attachments and their image references; live owned sprites remain usable/detached. Synchronous barrier; no value.")
+(release-sprite! "The system" procedure "(release-sprite! sprite)"
+  "Invalidate every alias once. Detached sprites dispose immediately; existing native display attachments retain backing until display-clear-sprites!, reset or teardown. Released aliases cannot remove/re-add/query. All live/stale roots refuse session writer/reader. Successful restore/halt/reboot clean resources; ordinary errors and refused restore preserve committed state. Synchronous barrier; no value.")
 (console-position "The system" procedure "(console-position)"
   "The console caret as (column row), zero-based. A column equal to the width means the next character wraps.")
 (set-console-position! "The system" procedure "(set-console-position! column row)"

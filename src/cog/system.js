@@ -832,11 +832,11 @@ export class HostFiles {
   graphicsTextCall(target, operation, value) {
     if (!Array.isArray(value) || value.some((v) => typeof v !== 'bigint' || v < 0n || v > 255n) || value.length > 1100) throw new CogError('graphics: invalid text packet');
     if ([207,208].includes(operation)) throw new CogError('graphics: PNG files require the bitmap file bridge');
-    const resource = operation >= 200 && operation <= 205;
+    const resource = (operation >= 200 && operation <= 205) || (operation >= 300 && operation <= 317);
     if (resource && (this.#stuck || (this.#cursor >= this.#log.length &&
         (this.#log.length + 4 > LINE_CALLS || this.#logged + value.length + 8 > LINE_BYTES))))
       throw new CogError('bitmap: reference replay capacity exhausted');
-    const mutation = [0, 5, 7, 15, 16, 17, 19, 100, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 206].includes(operation);
+    const mutation = [0, 5, 7, 15, 16, 17, 19, 100, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 206, 302,303,304,305,306,307,308,309,315].includes(operation);
     if (!mutation) this.flushConsole();
     const packet = new Uint8Array(8 + value.length);
     const view = new DataView(packet.buffer);
@@ -1151,6 +1151,12 @@ export function installSystem(interp, files) {
     const bytes = new Uint8Array(8);
     new DataView(bytes.buffer).setFloat64(0,toFloat(gain),true);
     return Array.from(bytes,BigInt);
+  });
+  interp.primitive('%sprite-f64', 2, 2, ([bytes,at]) => {
+    if (!Array.isArray(bytes) || typeof at !== 'bigint' || at < 0n || at > BigInt(bytes.length - 8) ||
+        bytes.some(v=>typeof v!=='bigint'||v<0n||v>255n)) throw new CogError('sprite: invalid scalar reply');
+    const data=Uint8Array.from(bytes,Number);
+    return new DataView(data.buffer).getFloat64(Number(at),true);
   });
   interp.primitive('%audio-reserve', 1, 1, ([calls]) => { files.reserveAudioPlan(Number(calls)); return UNSPECIFIED; });
   interp.primitive('%audio-control', 2, 2, ([request,data]) => {

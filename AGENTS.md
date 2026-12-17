@@ -88,6 +88,23 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 ## Quirks & Gotchas
 
+- **F5 sprites use native geometry and retained immutable image backing.**
+  Boot-loaded `make-sprite`, field getters/`set-sprite-*!`, bounds/overlap,
+  `display-add/remove-sprite!`, stable y sorting, `display-clear-sprites!` and
+  `release-sprite!` use graphics31 operations300–317 (ABI26 unchanged).
+  Bounds are the native rotation-independent radius-square, not tight rotated
+  or pixel-perfect collision.100 position calls produce one2800-byte post.
+  256 entries include released attachments; bitmap64/32MiB includes retained
+  released planes. Release invalidates aliases; detached sprites dispose,
+  attached released sprites remain until clear/reset. Mode reserves retain
+  attachments; cross-display adoption refuses. Conversion caches bound each
+  layer to32 surfaces/4194304 pixels and zero discarded backing. Live/stale
+  roots refuse session writer/reader. Reference synchronous setup/release may
+  need smaller datums under its unchanged256-call journal;100 moves fit.
+  Check graphics `--check F5` and application `--check F5`; full graphics85,
+  layers28, compositing7 and application19 pass. Native CPU/canvas recorders
+  and actual VMs are not physical renderer/hardware certification.
+
 - **EDIT-style bars share the existing console UI loop.** `menu-bar.lisp` supplies
   headings, themed row0 chrome, F10/Alt mnemonic pull-downs, arrows/Enter/Escape,
   disabled actions, click/hover routing and bounded read-only Controls help.

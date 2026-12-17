@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'c92a6fbebcd3';
+const VERSION = '74108a7e7283';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -119,6 +119,7 @@ const PRECACHE = [
   './docs/examples/pointer-wheel-units.lisp',
   './src/os/graphics.js',
   './src/os/bitmap.js',
+  './src/os/sprites.js',
   './src/os/bitmap-files.js',
   './src/os/png.js',
   './src/os/pixel-control.js',
@@ -236,6 +237,8 @@ const PRECACHE = [
   './docs/examples/bitmap-images.lisp',
   './docs/examples/bitmap-png.lisp',
   './docs/examples/bitmap-png-draw.lisp',
+  './docs/examples/sprite-bounds.lisp',
+  './docs/examples/sprite-animation.lisp',
   './docs/examples/keyboard-inspectors.lisp',
   './docs/examples/unicode-buffer.lisp',
   './docs/examples/input-mixed-devices.lisp',

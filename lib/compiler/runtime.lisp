@@ -6264,7 +6264,7 @@
           (if (not (and (integer? v) (exact? v) (<= 0 v 255)))
               (%fail "graphics: invalid drawing byte"))
           (validate (+ i 1)))))
-  (let ((mutation (memv operation '(0 5 7 15 16 17 19 100 103 105 106 107 108 109 110 111 112 113 114 206))))
+  (let ((mutation (memv operation '(0 5 7 15 16 17 19 100 103 105 106 107 108 109 110 111 112 113 114 206 302 303 304 305 306 307 308 309 315))))
     (if mutation (%flush) (console-flush))
     (let ((packet (vector-append (%console-i32 target) (%console-i32 operation) bytes)))
       (%memory-room (+ %console-at (vector-length packet)))
@@ -6274,6 +6274,13 @@
         (if (not (= status (if mutation 0 (vector-length packet)))) (%fail "graphics: invalid drawing display reply"))
         (if mutation (if #f #f)
             (list->vector (%bytes-at (+ %console-at 8) (vector-length bytes))))))))
+
+(define (%sprite-f64 bytes at)
+  (if (not (and (vector? bytes) (integer? at) (exact? at) (<= 0 at (- (vector-length bytes) 8))))
+      (%fail "sprite: invalid scalar reply"))
+  (%memory-room (+ %console-at 8))
+  (%stage-bytes (vector->list (vector-copy bytes at (+ at 8))) %console-at)
+  (%load-f64 %console-at))
 
 (define (%bitmap-file-call operation target path)
   (if (not (and (memv operation '(207 208)) (integer? operation) (exact? operation)
@@ -7863,7 +7870,7 @@
            (%image-uint %img-values) (%image-uint n)
            (let loop ((i 0)) (if (%fx< i n) (begin (%image-value (%vector-ref items i)) (loop (%fx+ i 1)))))))
         ((%record? x)
-           (if (or (%graphics-handle? x) (%bitmap-handle? x)) (%fail "save: cannot save a graphics handle"))
+           (if (or (%graphics-handle? x) (%bitmap-handle? x) (%sprite-handle? x)) (%fail "save: cannot save a graphics handle"))
            (if (%audio-voice-record? x) (%fail "save: cannot save an audio voice"))
          ;; Made before its type and fields, which may hold it.
          (let* ((slots (%record-slots x)) (n (%vector-length slots)))
@@ -8013,7 +8020,9 @@
               ;; forged incoming tokens refuse before any image file effects.
                (if (and (> n 0) (%eq? (%vector-ref slots 0) %audio-voice-type))
                    (%image-bad "it holds an audio voice"))
-               (if (and (> n 0) (%eq? (%vector-ref slots 0) %bitmap-type))
+                 (if (and (> n 0) (%eq? (%vector-ref slots 0) %sprite-type))
+                    (%image-bad "it holds a sprite handle"))
+                 (if (and (> n 0) (%eq? (%vector-ref slots 0) %bitmap-type))
                    (%image-bad "it holds a bitmap image handle"))
               r))
           ((%eq? kind %img-condition)

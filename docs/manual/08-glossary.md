@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 609, in 22 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 634, in 22 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -56,7 +56,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Output](#output) — `display`, `format`, `newline`, `write`
 - [Ports](#ports) — `binary-port?`, `char-ready?`, `eof-object`, `eof-object?`, `get-output-string`, `json-read`, `json-write`, `open-input-string`, `open-output-string`, `peek-char`, `peek-u8`, `read`, `read-bytevector`, `read-bytevector!`, `read-char`, `read-line`, `read-string`, `read-u8`, `textual-port?`, `with-output-to-string`, `write-bytevector`, `write-char`, `write-string`, `write-u8`
 - [Files](#files) — `call-with-binary-input-file`, `call-with-binary-output-file`, `call-with-input-file`, `call-with-input-output-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `file-exists?`, `open-binary-input-file`, `open-binary-output-file`, `open-input-file`, `open-input-output-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
-- [The system](#the-system) — `*env*`, `clear`, `clear!`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-presentation-settings`, `console-read-event`, `console-release-top!`, `console-reserve-top!`, `console-reserved-top`, `console-restore-screen!`, `console-save-screen!`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-scroll!`, `display-size`, `display-write-at!`, `display?`, `draw-ellipse`, `draw-image`, `draw-line`, `draw-poly`, `draw-rect`, `exit`, `fill-ellipse`, `fill-poly`, `fill-rect`, `get-internal-real-time`, `image-height`, `image-pixel`, `image-region`, `image-width`, `image?`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-pointer-action`, `input-event-pointer-button`, `input-event-pointer-buttons`, `input-event-pointer-id`, `input-event-pointer-type`, `input-event-position`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event-wheel-delta`, `input-event-wheel-unit`, `input-event?`, `input-key-down?`, `input-position->console-cell`, `input-read-event`, `internal-time-units-per-second`, `load`, `load-image`, `main-module?`, `make-image`, `pen-color`, `pixel`, `pixel-dimensions`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `release-image!`, `reset-console-presentation!`, `reset-prompt!`, `run-file`, `save-image`, `scroll-x!`, `scroll-y!`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-console-presentation!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-input-text-caret!`, `set-input-text-context!`, `set-pen-color!`, `set-pixel!`, `set-prompt!`, `ui-application`, `ui-capture`, `ui-cell!`, `ui-close-dialog!`, `ui-done?`, `ui-draw-button!`, `ui-draw-checkbox!`, `ui-draw-file-dialog!`, `ui-draw-menu!`, `ui-draw-slider!`, `ui-draw-window!`, `ui-drive!`, `ui-driver`, `ui-file-dialog`, `ui-focus`, `ui-focus!`, `ui-input-boundary!`, `ui-invalidate!`, `ui-menu`, `ui-menu-bar`, `ui-menu-bar-active?`, `ui-menu-bar-close!`, `ui-menu-bar-help!`, `ui-menu-bar-update!`, `ui-menu-event!`, `ui-menu-focus!`, `ui-menu-heading`, `ui-menu-item`, `ui-menu-item-bounds`, `ui-menu-rectangle`, `ui-menu-views`, `ui-modal`, `ui-model`, `ui-open-dialog!`, `ui-quit!`, `ui-rectangle`, `ui-release-capture!`, `ui-run!`, `ui-set-menu-bar!`, `ui-set-model!`, `ui-set-views!`, `ui-size`, `ui-started?`, `ui-step!`, `ui-theme`, `ui-view`, `ui-write!`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-reserved-top`, `with-console-screen`, `with-console-state`, `with-input-events`
+- [The system](#the-system) — `*env*`, `clear`, `clear!`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-presentation-settings`, `console-read-event`, `console-release-top!`, `console-reserve-top!`, `console-reserved-top`, `console-restore-screen!`, `console-save-screen!`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-add-sprite!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-clear-sprites!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-remove-sprite!`, `display-scroll!`, `display-size`, `display-sort-by-y?`, `display-write-at!`, `display?`, `draw-ellipse`, `draw-image`, `draw-line`, `draw-poly`, `draw-rect`, `exit`, `fill-ellipse`, `fill-poly`, `fill-rect`, `get-internal-real-time`, `image-height`, `image-pixel`, `image-region`, `image-width`, `image?`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-pointer-action`, `input-event-pointer-button`, `input-event-pointer-buttons`, `input-event-pointer-id`, `input-event-pointer-type`, `input-event-position`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event-wheel-delta`, `input-event-wheel-unit`, `input-event?`, `input-key-down?`, `input-position->console-cell`, `input-read-event`, `internal-time-units-per-second`, `load`, `load-image`, `main-module?`, `make-image`, `make-sprite`, `pen-color`, `pixel`, `pixel-dimensions`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `release-image!`, `release-sprite!`, `reset-console-presentation!`, `reset-prompt!`, `run-file`, `save-image`, `scroll-x!`, `scroll-y!`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-console-presentation!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-display-sort-by-y!`, `set-input-text-caret!`, `set-input-text-context!`, `set-pen-color!`, `set-pixel!`, `set-prompt!`, `set-sprite-image!`, `set-sprite-position!`, `set-sprite-rotation!`, `set-sprite-scale!`, `set-sprite-tint!`, `set-sprite-visible!`, `set-sprite-x!`, `set-sprite-y!`, `sprite-bounds`, `sprite-image`, `sprite-overlap?`, `sprite-rotation`, `sprite-scale`, `sprite-tint`, `sprite-visible?`, `sprite-x`, `sprite-y`, `sprite?`, `ui-application`, `ui-capture`, `ui-cell!`, `ui-close-dialog!`, `ui-done?`, `ui-draw-button!`, `ui-draw-checkbox!`, `ui-draw-file-dialog!`, `ui-draw-menu!`, `ui-draw-slider!`, `ui-draw-window!`, `ui-drive!`, `ui-driver`, `ui-file-dialog`, `ui-focus`, `ui-focus!`, `ui-input-boundary!`, `ui-invalidate!`, `ui-menu`, `ui-menu-bar`, `ui-menu-bar-active?`, `ui-menu-bar-close!`, `ui-menu-bar-help!`, `ui-menu-bar-update!`, `ui-menu-event!`, `ui-menu-focus!`, `ui-menu-heading`, `ui-menu-item`, `ui-menu-item-bounds`, `ui-menu-rectangle`, `ui-menu-views`, `ui-modal`, `ui-model`, `ui-open-dialog!`, `ui-quit!`, `ui-rectangle`, `ui-release-capture!`, `ui-run!`, `ui-set-menu-bar!`, `ui-set-model!`, `ui-set-views!`, `ui-size`, `ui-started?`, `ui-step!`, `ui-theme`, `ui-view`, `ui-write!`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-reserved-top`, `with-console-screen`, `with-console-state`, `with-input-events`
 - [The compiler and reader](#the-compiler-and-reader) — `documentation`, `documentation-category`
 - [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `filesystem-safe-extraction?`, `make-directory`
 - [Compiled code](#compiled-code) — `compile-file`, `compile-file-pathname`, `compiler-analyze`
@@ -1844,6 +1844,10 @@ The console's effective tab interval from the VM environment, including its fall
 `(console-write-at! column row text [foreground [background]])`  
 Draws a single-row string at signed 32-bit cell coordinates, clipping without wrapping or scrolling. Expands tabs against absolute console stops; rejects newline and carriage return. Optional color records default to selected colors; honors inverse. Does not move the caret or change selected style. Returns no value.
 
+**`display-add-sprite!`** · *procedure*  
+`(display-add-sprite! handle sprite)`  
+Append a live sprite to a current sprite display. Duplicate add is an idempotent no-op; cross-display ownership refuses before effects, including reserved displays. Synchronous ordering barrier; no value.
+
 **`display-alpha`** · *procedure*  
 `(display-alpha handle)`  
 The selected whole-layer alpha, from 0 to 1. Refuses stale handles and delivers prior drawing/errors.
@@ -1859,6 +1863,10 @@ Clear the visible program text layer with spaces and selected colors/inverse, re
 **`display-clear-region!`** · *procedure*  
 `(display-clear-region! handle column row width height)`  
 Fill a clipped program text-layer rectangle with spaces and selected colors/inverse, without moving a caret. Origins are signed 32-bit exact integers; dimensions are non-negative signed 32-bit exact integers. Empty/offscreen regions have no effects. Batched; returns no value.
+
+**`display-clear-sprites!`** · *procedure*  
+`(display-clear-sprites! handle)`  
+Detach all sprites and clear conversion canvases. Collects released attachments and their image references; live owned sprites remain usable/detached. Synchronous barrier; no value.
 
 **`display-color`** · *procedure*  
 `(display-color handle)`  
@@ -1884,6 +1892,10 @@ A borrowed opaque handle for layer n (0 to 7, except protected console layer 3).
 `(display-mode n)`  
 The selected layer mode as a symbol. Console layer 3 may report text, but has no graphics handle.
 
+**`display-remove-sprite!`** · *procedure*  
+`(display-remove-sprite! handle sprite)`  
+Detach a live sprite and return \#t if present, \#f if already detached. Cross-display/stale authority refuses. Re-add appends at the end; ownership and image dependency remain until release-sprite!. Synchronous barrier.
+
 **`display-scroll!`** · *procedure*  
 `(display-scroll! handle lines)`  
 Scroll the visible program text layer by signed 32-bit exact lines: positive up, negative down. Exposed rows are spaces in selected colors/inverse; shifts at least the height clear the grid. Hidden backing cells and the console are untouched. Batched; returns no value.
@@ -1891,6 +1903,10 @@ Scroll the visible program text layer by signed 32-bit exact lines: positive up,
 **`display-size`** · *procedure*  
 `(display-size)`  
 The committed drawable page surface as (width height), rounded to whole CSS pixels. Includes partial-cell space; excludes the reserved toolbar inset and ignores device-pixel ratio. Zero dimensions are valid for a hidden/minimized surface. Delivers earlier console drawing/errors but does not otherwise move the caret or change style. A host without actual page geometry raises a condition, never guesses from text cells.
+
+**`display-sort-by-y?`** · *procedure*  
+`(display-sort-by-y? handle)`  
+Selected sprite-display y sorting, initially\#f. Ordered query. Ascending centre y draws lower sprites last; equal-y insertion order is stable.
 
 **`display-write-at!`** · *procedure*  
 `(display-write-at! handle column row text [foreground [background]])`  
@@ -2164,6 +2180,10 @@ Whether the innermost active file frame was entered by run-file. False at the pr
 `(make-image width height [color])`  
 Create an immutable owned bitmap image, transparent RGBA zero by default, or filled with a standard color including hidden RGB. Exact positive dimensions, at most 4096/axis and 4194304 pixels. Per Host: 64 images and 32 MiB backing. Available without a drawing surface. Explicitly release with release-image!; live and stale wrappers refuse session images. This is not save/restore and does not read a PNG.
 
+**`make-sprite`** · *procedure*  
+`(make-sprite image)`  
+Create a detached owned sprite retaining an immutable live bitmap without copying pixels. Initially centre0/0,scale1,clockwise rotation0,no tint,visible. At most256 sprites per Host including released attachments. Explicit release-sprite! required; no finalizers. Sprite operations require a renderer binding; the headless CLI does not gain graphics.
+
 **`pen-color`** · *procedure*  
 `(pen-color handle)`  
 Attached pixel layer's pen as a fresh immutable canonical color record; initially opaque white. Independent of console/text style, layer alpha and clear!. Query delivers earlier drawing/errors. Pure colors can be saved; opaque handles cannot.
@@ -2194,7 +2214,11 @@ Restarts the machine: the kernel and /etc/init.lisp run again, and /home keeps i
 
 **`release-image!`** · *procedure*  
 `(release-image! image)`  
-Flush and report earlier drawing, then consume this bitmap's ownership reference. All aliases become stale; second release refuses. Snapshot regions have independent ownership. Returns no value. Host halt/reboot/accepted session restore also free backing; refused restore preserves resources. Dropping a Lisp value alone is not release. Released wrappers still refuse session images.
+Flush and report earlier drawing, then consume this bitmap's ownership reference. All aliases become stale; second release refuses. Sprites retain shared backing until their last dependency is removed, counted against the same64-image/32MiB quotas. Snapshot regions have independent ownership. Returns no value. Host halt/reboot/accepted session restore also free backing; refused restore preserves resources. Dropping a Lisp value alone is not release. Released wrappers still refuse session images.
+
+**`release-sprite!`** · *procedure*  
+`(release-sprite! sprite)`  
+Invalidate every alias once. Detached sprites dispose immediately; existing native display attachments retain backing until display-clear-sprites!, reset or teardown. Released aliases cannot remove/re-add/query. All live/stale roots refuse session writer/reader. Successful restore/halt/reboot clean resources; ordinary errors and refused restore preserve committed state. Synchronous barrier; no value.
 
 **`reset-console-presentation!`** · *procedure*  
 `(reset-console-presentation!)`  
@@ -2270,7 +2294,11 @@ Select inverse drawing for a program text layer. Requires a boolean. Transparent
 
 **`set-display-mode!`** · *procedure*  
 `(set-display-mode! n mode)`  
-Select off, solid-color, text or pixel for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value.
+Select off, solid-color, text, pixel or sprite for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value.
+
+**`set-display-sort-by-y!`** · *procedure*  
+`(set-display-sort-by-y! handle boolean)`  
+Select stable ascending-y render order without rearranging insertion order. Strict boolean, current sprite display only. Batched; no value.
 
 **`set-input-text-caret!`** · *procedure*  
 `(set-input-text-caret! x y height)`  
@@ -2291,6 +2319,78 @@ Blend one pixel with the current pen or optional standard color. Signed 32-bit e
 **`set-prompt!`** · *procedure*  
 `(set-prompt! segments [marker])`  
 Installs a copied data-only prompt template in \*env\* under the symbol prompt. Accepts a proper list of at most 16 segments and at most 512 literal characters. The copied marker defaults to "$ " and must contain 1-8 printable ASCII characters. Dynamic home/cwd fields update at each prompt; break prompts prefix the marker with their numeric level. Returns no value.
+
+**`set-sprite-image!`** · *procedure*  
+`(set-sprite-image! sprite image)`  
+Validate and retain a live same-Host bitmap before dropping the old dependency. No pixel copy; stale/foreign/wrong-kind IDs refuse the entire envelope. Clears replaced conversion cache backing. Batched; no value.
+
+**`set-sprite-position!`** · *procedure*  
+`(set-sprite-position! sprite x y)`  
+Set both finite real CSS centre coordinates atomically within +/-1048576. Each call is24 command bytes+4 envelope bytes;100 actual calls fit one2800-byte worker post. Batched; no value.
+
+**`set-sprite-rotation!`** · *procedure*  
+`(set-sprite-rotation! sprite degrees)`  
+Set finite real clockwise degrees within +/-1048576, without normalization. Batched; no value.
+
+**`set-sprite-scale!`** · *procedure*  
+`(set-sprite-scale! sprite scale)`  
+Set positive finite real uniform scale, at most1024. Zero/negative/nonfinite refuse before effects. Batched; no value.
+
+**`set-sprite-tint!`** · *procedure*  
+`(set-sprite-tint! sprite color-or-false)`  
+Set a channel-multiplying standard RGBA color, or \#f for unchanged pixels. Owned copied bytes; no color callbacks. Batched; no value.
+
+**`set-sprite-visible!`** · *procedure*  
+`(set-sprite-visible! sprite boolean)`  
+Set strict boolean drawing visibility without changing bounds, attachment or source ownership. Batched; no value.
+
+**`set-sprite-x!`** · *procedure*  
+`(set-sprite-x! sprite x)`  
+Set centre x, finite real within +/-1048576 CSS pixels. Serialized as binary64, no coordinate rounding. Batched; no value.
+
+**`set-sprite-y!`** · *procedure*  
+`(set-sprite-y! sprite y)`  
+Set centre y, finite real within +/-1048576 CSS pixels. Batched; no value.
+
+**`sprite-bounds`** · *procedure*  
+`(sprite-bounds sprite)`  
+Native conservative radius-square as (left top right bottom), radius=hypot(image-width\*scale,image-height\*scale)/2. Unchanged by rotation, visibility, attachment or clipping; not tight rotated AABB or pixel-perfect collision. Ordered query.
+
+**`sprite-image`** · *procedure*  
+`(sprite-image sprite)`  
+An alias wrapper for the exact source image ID, not new ownership or a pixel snapshot. May be stale after release-image! although the sprite retains backing. Wrapper identity is not guaranteed; source backing identity is.
+
+**`sprite-overlap?`** · *procedure*  
+`(sprite-overlap? sprite other)`  
+Native radius-square AABB intersection including touching edges. Independent of visibility, transparent pixels, tint alpha, attachment and page bounds. Both sprites must be live same-Host authority. Ordered query.
+
+**`sprite-rotation`** · *procedure*  
+`(sprite-rotation sprite)`  
+Clockwise degrees around the centre; initially0. No angle normalization. Query delivers earlier mutations/errors.
+
+**`sprite-scale`** · *procedure*  
+`(sprite-scale sprite)`  
+Positive uniform scale around the centre; initially1. Query delivers earlier mutations/errors.
+
+**`sprite-tint`** · *procedure*  
+`(sprite-tint sprite)`  
+Fresh immutable standard RGBA color or \#f for no tint. Native pixels multiply each channel, including alpha, rounded by Math.round(channel\*tint/255). Alpha0 remains a real tint; no premultiply or color-space guarantee.
+
+**`sprite-visible?`** · *procedure*  
+`(sprite-visible? sprite)`  
+Whether rendering includes the sprite. Hidden sprites retain attachment/backing and still have bounds and geometric overlap.
+
+**`sprite-x`** · *procedure*  
+`(sprite-x sprite)`  
+Centre x in drawable CSS pixels, top-left origin. Query delivers earlier mutations/errors. Fractional coordinates are not rounded to cells or DPR pixels.
+
+**`sprite-y`** · *procedure*  
+`(sprite-y sprite)`  
+Centre y in drawable CSS pixels. Query delivers earlier mutations/errors.
+
+**`sprite?`** · *procedure*  
+`(sprite? value)`  
+Canonical sprite-wrapper predicate including stale/released values, not a liveness test. Same-named user record types do not qualify.
 
 **`ui-application`** · *procedure*  
 `(ui-application model layout event update render cleanup)`  

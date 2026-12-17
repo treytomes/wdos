@@ -2579,6 +2579,12 @@
     "call": "(console-write-at! column row text [foreground [background]])",
     "description": "Draws a single-row string at signed 32-bit cell coordinates, clipping without wrapping or scrolling. Expands tabs against absolute console stops; rejects newline and carriage return. Optional color records default to selected colors; honors inverse. Does not move the caret or change selected style. Returns no value."
   },
+  "display-add-sprite!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-add-sprite! handle sprite)",
+    "description": "Append a live sprite to a current sprite display. Duplicate add is an idempotent no-op; cross-display ownership refuses before effects, including reserved displays. Synchronous ordering barrier; no value."
+  },
   "display-alpha": {
     "category": "The system",
     "kind": "procedure",
@@ -2602,6 +2608,12 @@
     "kind": "procedure",
     "call": "(display-clear-region! handle column row width height)",
     "description": "Fill a clipped program text-layer rectangle with spaces and selected colors/inverse, without moving a caret. Origins are signed 32-bit exact integers; dimensions are non-negative signed 32-bit exact integers. Empty/offscreen regions have no effects. Batched; returns no value."
+  },
+  "display-clear-sprites!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-clear-sprites! handle)",
+    "description": "Detach all sprites and clear conversion canvases. Collects released attachments and their image references; live owned sprites remain usable/detached. Synchronous barrier; no value."
   },
   "display-color": {
     "category": "The system",
@@ -2639,6 +2651,12 @@
     "call": "(display-mode n)",
     "description": "The selected layer mode as a symbol. Console layer 3 may report text, but has no graphics handle."
   },
+  "display-remove-sprite!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-remove-sprite! handle sprite)",
+    "description": "Detach a live sprite and return #t if present, #f if already detached. Cross-display/stale authority refuses. Re-add appends at the end; ownership and image dependency remain until release-sprite!. Synchronous barrier."
+  },
   "display-scroll!": {
     "category": "The system",
     "kind": "procedure",
@@ -2650,6 +2668,12 @@
     "kind": "procedure",
     "call": "(display-size)",
     "description": "The committed drawable page surface as (width height), rounded to whole CSS pixels. Includes partial-cell space; excludes the reserved toolbar inset and ignores device-pixel ratio. Zero dimensions are valid for a hidden/minimized surface. Delivers earlier console drawing/errors but does not otherwise move the caret or change style. A host without actual page geometry raises a condition, never guesses from text cells."
+  },
+  "display-sort-by-y?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-sort-by-y? handle)",
+    "description": "Selected sprite-display y sorting, initially#f. Ordered query. Ascending centre y draws lower sprites last; equal-y insertion order is stable."
   },
   "display-write-at!": {
     "category": "The system",
@@ -3059,6 +3083,12 @@
     "call": "(make-image width height [color])",
     "description": "Create an immutable owned bitmap image, transparent RGBA zero by default, or filled with a standard color including hidden RGB. Exact positive dimensions, at most 4096/axis and 4194304 pixels. Per Host: 64 images and 32 MiB backing. Available without a drawing surface. Explicitly release with release-image!; live and stale wrappers refuse session images. This is not save/restore and does not read a PNG."
   },
+  "make-sprite": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(make-sprite image)",
+    "description": "Create a detached owned sprite retaining an immutable live bitmap without copying pixels. Initially centre0/0,scale1,clockwise rotation0,no tint,visible. At most256 sprites per Host including released attachments. Explicit release-sprite! required; no finalizers. Sprite operations require a renderer binding; the headless CLI does not gain graphics."
+  },
   "pen-color": {
     "category": "The system",
     "kind": "procedure",
@@ -3105,7 +3135,13 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(release-image! image)",
-    "description": "Flush and report earlier drawing, then consume this bitmap's ownership reference. All aliases become stale; second release refuses. Snapshot regions have independent ownership. Returns no value. Host halt/reboot/accepted session restore also free backing; refused restore preserves resources. Dropping a Lisp value alone is not release. Released wrappers still refuse session images."
+    "description": "Flush and report earlier drawing, then consume this bitmap's ownership reference. All aliases become stale; second release refuses. Sprites retain shared backing until their last dependency is removed, counted against the same64-image/32MiB quotas. Snapshot regions have independent ownership. Returns no value. Host halt/reboot/accepted session restore also free backing; refused restore preserves resources. Dropping a Lisp value alone is not release. Released wrappers still refuse session images."
+  },
+  "release-sprite!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(release-sprite! sprite)",
+    "description": "Invalidate every alias once. Detached sprites dispose immediately; existing native display attachments retain backing until display-clear-sprites!, reset or teardown. Released aliases cannot remove/re-add/query. All live/stale roots refuse session writer/reader. Successful restore/halt/reboot clean resources; ordinary errors and refused restore preserve committed state. Synchronous barrier; no value."
   },
   "reset-console-presentation!": {
     "category": "The system",
@@ -3219,7 +3255,13 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(set-display-mode! n mode)",
-    "description": "Select off, solid-color, text or pixel for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value."
+    "description": "Select off, solid-color, text, pixel or sprite for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value."
+  },
+  "set-display-sort-by-y!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-display-sort-by-y! handle boolean)",
+    "description": "Select stable ascending-y render order without rearranging insertion order. Strict boolean, current sprite display only. Batched; no value."
   },
   "set-input-text-caret!": {
     "category": "The system",
@@ -3250,6 +3292,114 @@
     "kind": "procedure",
     "call": "(set-prompt! segments [marker])",
     "description": "Installs a copied data-only prompt template in *env* under the symbol prompt. Accepts a proper list of at most 16 segments and at most 512 literal characters. The copied marker defaults to \"$ \" and must contain 1-8 printable ASCII characters. Dynamic home/cwd fields update at each prompt; break prompts prefix the marker with their numeric level. Returns no value."
+  },
+  "set-sprite-image!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-sprite-image! sprite image)",
+    "description": "Validate and retain a live same-Host bitmap before dropping the old dependency. No pixel copy; stale/foreign/wrong-kind IDs refuse the entire envelope. Clears replaced conversion cache backing. Batched; no value."
+  },
+  "set-sprite-position!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-sprite-position! sprite x y)",
+    "description": "Set both finite real CSS centre coordinates atomically within +/-1048576. Each call is24 command bytes+4 envelope bytes;100 actual calls fit one2800-byte worker post. Batched; no value."
+  },
+  "set-sprite-rotation!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-sprite-rotation! sprite degrees)",
+    "description": "Set finite real clockwise degrees within +/-1048576, without normalization. Batched; no value."
+  },
+  "set-sprite-scale!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-sprite-scale! sprite scale)",
+    "description": "Set positive finite real uniform scale, at most1024. Zero/negative/nonfinite refuse before effects. Batched; no value."
+  },
+  "set-sprite-tint!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-sprite-tint! sprite color-or-false)",
+    "description": "Set a channel-multiplying standard RGBA color, or #f for unchanged pixels. Owned copied bytes; no color callbacks. Batched; no value."
+  },
+  "set-sprite-visible!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-sprite-visible! sprite boolean)",
+    "description": "Set strict boolean drawing visibility without changing bounds, attachment or source ownership. Batched; no value."
+  },
+  "set-sprite-x!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-sprite-x! sprite x)",
+    "description": "Set centre x, finite real within +/-1048576 CSS pixels. Serialized as binary64, no coordinate rounding. Batched; no value."
+  },
+  "set-sprite-y!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-sprite-y! sprite y)",
+    "description": "Set centre y, finite real within +/-1048576 CSS pixels. Batched; no value."
+  },
+  "sprite-bounds": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(sprite-bounds sprite)",
+    "description": "Native conservative radius-square as (left top right bottom), radius=hypot(image-width*scale,image-height*scale)/2. Unchanged by rotation, visibility, attachment or clipping; not tight rotated AABB or pixel-perfect collision. Ordered query."
+  },
+  "sprite-image": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(sprite-image sprite)",
+    "description": "An alias wrapper for the exact source image ID, not new ownership or a pixel snapshot. May be stale after release-image! although the sprite retains backing. Wrapper identity is not guaranteed; source backing identity is."
+  },
+  "sprite-overlap?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(sprite-overlap? sprite other)",
+    "description": "Native radius-square AABB intersection including touching edges. Independent of visibility, transparent pixels, tint alpha, attachment and page bounds. Both sprites must be live same-Host authority. Ordered query."
+  },
+  "sprite-rotation": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(sprite-rotation sprite)",
+    "description": "Clockwise degrees around the centre; initially0. No angle normalization. Query delivers earlier mutations/errors."
+  },
+  "sprite-scale": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(sprite-scale sprite)",
+    "description": "Positive uniform scale around the centre; initially1. Query delivers earlier mutations/errors."
+  },
+  "sprite-tint": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(sprite-tint sprite)",
+    "description": "Fresh immutable standard RGBA color or #f for no tint. Native pixels multiply each channel, including alpha, rounded by Math.round(channel*tint/255). Alpha0 remains a real tint; no premultiply or color-space guarantee."
+  },
+  "sprite-visible?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(sprite-visible? sprite)",
+    "description": "Whether rendering includes the sprite. Hidden sprites retain attachment/backing and still have bounds and geometric overlap."
+  },
+  "sprite-x": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(sprite-x sprite)",
+    "description": "Centre x in drawable CSS pixels, top-left origin. Query delivers earlier mutations/errors. Fractional coordinates are not rounded to cells or DPR pixels."
+  },
+  "sprite-y": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(sprite-y sprite)",
+    "description": "Centre y in drawable CSS pixels. Query delivers earlier mutations/errors."
+  },
+  "sprite?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(sprite? value)",
+    "description": "Canonical sprite-wrapper predicate including stale/released values, not a liveness test. Same-named user record types do not qualify."
   },
   "ui-application": {
     "category": "The system",

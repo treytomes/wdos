@@ -29,9 +29,9 @@
 (define (set-display-mode! n mode)
   (%display-slot "set-display-mode!" n)
   (if (= n 3) (error "set-display-mode!: protected console layer"))
-  (if (not (memq mode '(off solid-color text pixel)))
-      (error "set-display-mode!: expected off, solid-color, text or pixel"))
-  (%graphics-call 2 n (cond ((eq? mode 'off) 0) ((eq? mode 'solid-color) 1) ((eq? mode 'text) 2) (else 3))))
+  (if (not (memq mode '(off solid-color text pixel sprite)))
+      (error "set-display-mode!: expected off, solid-color, text, pixel or sprite"))
+  (%graphics-call 2 n (cond ((eq? mode 'off) 0) ((eq? mode 'solid-color) 1) ((eq? mode 'text) 2) ((eq? mode 'pixel) 3) (else 5))))
 (define (display-alpha handle)
   (%graphics-call 3 (%display-handle "display-alpha" handle) 0))
 (define (set-display-alpha! handle alpha)
@@ -326,4 +326,121 @@
 ;; image root. Construct the canonical color through its private boot binding.
 (define (%console-backdrop-color)
   (let ((bytes (%graphics-call 7 0 0)))
-    (%make-color (vector-ref bytes 0) (vector-ref bytes 1) (vector-ref bytes 2) (vector-ref bytes 3))))
+     (%make-color (vector-ref bytes 0) (vector-ref bytes 1) (vector-ref bytes 2) (vector-ref bytes 3))))
+
+;;; Owned sprites retain immutable image backing independently of attachment.
+(define %sprite-procedures
+  (let ()
+    (define-record-type <sprite> (%make id) %sprite? (id %id))
+    (vector <sprite> %make %sprite? %id)))
+(define %sprite-type (vector-ref %sprite-procedures 0))
+(define %make-sprite (vector-ref %sprite-procedures 1))
+(define %sprite-handle? (vector-ref %sprite-procedures 2))
+(define %sprite-id (vector-ref %sprite-procedures 3))
+(define (sprite? value)
+  "Canonical sprite wrapper predicate, including stale values; not a liveness test."
+  (%sprite-handle? value))
+(define (%sprite-handle who value)
+  (if (not (sprite? value)) (error (string-append who ": not a sprite")))
+  (let ((id (%sprite-id value)))
+    (if (not (and (integer? id) (exact? id) (<= 1 id 4294967295)))
+        (error (string-append who ": invalid sprite ID")))
+    id))
+(define (%sprite-call who sprite op bytes)
+  (%graphics-text-call (%sprite-handle who sprite) op bytes))
+(define (%sprite-number who value limit positive)
+  (if (not (and (real? value) (<= (- limit) value limit) (or (not positive) (> value 0))))
+      (error (string-append who ": scalar outside finite sprite limits")))
+  (%audio-f64 value))
+(define (%sprite-boolean who value)
+  (if (not (boolean? value)) (error (string-append who ": not a boolean")))
+  (%display-i32 (if value 1 0)))
+(define (make-sprite image)
+  "Create a detached owned sprite retaining image backing. Release with release-sprite!."
+  (let ((bytes (%graphics-text-call 1 300
+                 (vector-append (%display-i32 (%image-handle "make-sprite" image)) (make-vector 4 0)))))
+    (%make-sprite (%display-u32 bytes 4))))
+(define (%sprite-state who sprite)
+  (%sprite-call who sprite 301 (make-vector 48 0)))
+(define (sprite-x sprite)
+  "Sprite centre x in CSS pixels."
+  (%sprite-f64 (%sprite-state "sprite-x" sprite) 0))
+(define (sprite-y sprite)
+  "Sprite centre y in CSS pixels."
+  (%sprite-f64 (%sprite-state "sprite-y" sprite) 8))
+(define (sprite-scale sprite)
+  "Positive uniform scale around the centre."
+  (%sprite-f64 (%sprite-state "sprite-scale" sprite) 16))
+(define (sprite-rotation sprite)
+  "Clockwise degrees, without angle normalization."
+  (%sprite-f64 (%sprite-state "sprite-rotation" sprite) 24))
+(define (sprite-image sprite)
+  "An alias of the source image authority, possibly stale after image release; not a new ownership reference."
+  (%make-bitmap (%display-u32 (%sprite-state "sprite-image" sprite) 32)))
+(define (sprite-visible? sprite)
+  "Whether native rendering includes this sprite. Bounds ignore visibility."
+  (= 1 (%display-u32 (%sprite-state "sprite-visible?" sprite) 36)))
+(define (sprite-tint sprite)
+  "Fresh RGBA color or #f for unchanged pixels."
+  (let ((bytes (%sprite-state "sprite-tint" sprite)))
+    (if (= 0 (%display-u32 bytes 40)) #f (%display-color-value bytes 44))))
+(define (set-sprite-x! sprite value)
+  "Set centre x, finite real within +/-1048576 CSS pixels."
+  (%sprite-call "set-sprite-x!" sprite 302 (%sprite-number "set-sprite-x!" value 1048576 #f)))
+(define (set-sprite-y! sprite value)
+  "Set centre y, finite real within +/-1048576 CSS pixels."
+  (%sprite-call "set-sprite-y!" sprite 303 (%sprite-number "set-sprite-y!" value 1048576 #f)))
+(define (set-sprite-scale! sprite value)
+  "Set positive uniform scale, at most1024; zero refuses."
+  (%sprite-call "set-sprite-scale!" sprite 304 (%sprite-number "set-sprite-scale!" value 1024 #t)))
+(define (set-sprite-rotation! sprite value)
+  "Set clockwise degrees, finite real within +/-1048576."
+  (%sprite-call "set-sprite-rotation!" sprite 305 (%sprite-number "set-sprite-rotation!" value 1048576 #f)))
+(define (set-sprite-tint! sprite value)
+  "Set a channel-multiplying RGBA color, or #f for no tint."
+  (%sprite-call "set-sprite-tint!" sprite 306
+    (vector-append (%display-i32 (if (eq? value #f) 0 1))
+      (if (eq? value #f) (make-vector 4 0) (%display-color-bytes "set-sprite-tint!" value)))))
+(define (set-sprite-visible! sprite value)
+  "Set drawing visibility, not attachment or geometric overlap."
+  (%sprite-call "set-sprite-visible!" sprite 307 (%sprite-boolean "set-sprite-visible!" value)))
+(define (set-sprite-image! sprite image)
+  "Retain a live new image before dropping the old dependency; no pixel copy."
+  (%sprite-call "set-sprite-image!" sprite 308 (%display-i32 (%image-handle "set-sprite-image!" image))))
+(define (set-sprite-position! sprite x y)
+  "Set both CSS centre coordinates atomically.100 moves use one2800-byte post."
+  (%sprite-call "set-sprite-position!" sprite 309
+    (vector-append (%sprite-number "set-sprite-position!" x 1048576 #f)
+                   (%sprite-number "set-sprite-position!" y 1048576 #f))))
+(define (sprite-bounds sprite)
+  "Native conservative radius-square as (left top right bottom); not pixel-perfect or tight rotated bounds."
+  (let ((bytes (%sprite-call "sprite-bounds" sprite 310 (make-vector 32 0))))
+    (map (lambda (at) (%sprite-f64 bytes at)) '(0 8 16 24))))
+(define (sprite-overlap? sprite other)
+  "Native radius-square AABB intersection, including touching edges, independent of visibility or attachment."
+  (let ((bytes (%sprite-call "sprite-overlap?" sprite 311
+                 (vector-append (%display-i32 (%sprite-handle "sprite-overlap?" other)) (make-vector 4 0)))))
+    (= 1 (%display-u32 bytes 4))))
+(define (display-add-sprite! handle sprite)
+  "Append a sprite; duplicate add is a no-op, cross-display ownership refuses."
+  (%display-text "display-add-sprite!" handle 312 (%display-i32 (%sprite-handle "display-add-sprite!" sprite)))
+  (if #f #f))
+(define (display-remove-sprite! handle sprite)
+  "Detach a live sprite, returning whether it was present. Ownership remains until release."
+  (let ((bytes (%display-text "display-remove-sprite!" handle 313
+                 (vector-append (%display-i32 (%sprite-handle "display-remove-sprite!" sprite)) (make-vector 4 0)))))
+    (= 1 (%display-u32 bytes 4))))
+(define (display-sort-by-y? handle)
+  "Sort visible sprites by ascending centre y at render time; equal-y insertion order is stable."
+  (= 1 (%display-u32 (%display-text "display-sort-by-y?" handle 314 (make-vector 4 0)) 0)))
+(define (set-display-sort-by-y! handle value)
+  "Set stable y sorting on a sprite display; does not rearrange its owned list."
+  (%display-text "set-display-sort-by-y!" handle 315 (%sprite-boolean "set-display-sort-by-y!" value)))
+(define (display-clear-sprites! handle)
+  "Detach all sprites, collecting released dependencies and conversion caches. Live owned sprites remain usable."
+  (%display-text "display-clear-sprites!" handle 317 (vector))
+  (if #f #f))
+(define (release-sprite! sprite)
+  "Invalidate every alias. Existing display attachments retain backing until clear/reset; detached sprites dispose immediately."
+  (%sprite-call "release-sprite!" sprite 316 (vector))
+  (if #f #f))

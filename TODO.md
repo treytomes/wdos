@@ -261,7 +261,8 @@ the design, and it is settled in [docs/display.md](docs/display.md) and
        retain backing until their last reference is removed. Finite quotas,
        non-reused IDs, acyclic shared dependencies and failure cleanup are
        required. F4 implements bitmap `release-image!` and lifecycle/parity paces
-       below; F5–F7 still require their named release APIs before shipping.
+       below; F5 adds release-sprite!, while F6/F7 still require their named
+       release APIs before shipping.
 - [x] **What an image of the session does with them — common default settled.**
        [The image contract](docs/graphics-boundary.md#settled-future-design-common-session-image-default)
        refuses all reachable opaque graphics wrappers, live or stale, including
@@ -368,7 +369,7 @@ the design, and it is settled in [docs/display.md](docs/display.md) and
        `(display-mode n)` its
        mode, and `(set-display-mode! n mode)` swaps in that slot's display of
        the mode. `off`, `solid-color` and `text` are implemented in both
-       evaluators; F3 adds pixel, tile/sprite selection waits for later APIs.
+       evaluators; F3 adds pixel and F5 adds sprite; tile selection is later.
        The old handle is detached, as
       docs/display.md says, and using it is an error that says so. Console layer
       3 cannot be replaced or directly edited; selecting its handle is an error,
@@ -556,11 +557,20 @@ decode/render proof; that certification remains separate.
 
 ### F5. Sprites
 
-- [ ] `(make-sprite image)` and its fields: `x`, `y` (the centre), `scale`,
+**Implemented:** owned canonical sprites use native Sprite/SpriteDisplay geometry,
+stable ordering and tint paths. Shared immutable images survive authority release
+as quota-counted dependencies; detached release/attachment clear/reset dispose
+explicitly. Manual12 and graphics-boundary freeze numeric/ownership/transport rules.
+Focused F5 checks cover both actual evaluators, raw Host/native canvas recorder,
+session writer/reader, pending interruption/continue/abort, and standalone compiled
+readonly-PNG apps. Full graphics85, layers28, compositing7 and application19 pass.
+These checks are not physical browser/Tauri or F6/F7/F8 certification.
+
+- [x] `(make-sprite image)` and its fields: `x`, `y` (the centre), `scale`,
       `rotation` in degrees clockwise, `tint`, `visible`, `image`; adding a
       sprite to a sprite display and removing it; `sort-by-y`.
-- [ ] `sprite-overlap?` and a sprite's bounds, as the layer computes them.
-- [ ] Moving many sprites a frame is one post (F1); a pace moves a hundred
+- [x] `sprite-overlap?` and a sprite's bounds, as the layer computes them.
+- [x] Moving many sprites a frame is one post (F1); a pace moves a hundred
       and counts.
 
 ### F6. Tile sets and tile maps

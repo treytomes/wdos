@@ -4,7 +4,8 @@
 program text and native pixel drawing, in both evaluators.
 **F4:** owned immutable bitmap snapshots, PNG file loading/saving, explicit
 release and batched drawing.
-**Settled future design:** remaining F5–F7 owned-resource families below.
+**F5:** owned sprites, retained bitmap dependencies and native SpriteDisplay.
+**Settled future design:** remaining F6–F7 owned-resource families below.
 The console API in [console.md](console.md), frame/time APIs and CSS page-size
 query are already available. None of the work below blocks prompt styling,
 positioned text, raw CP437 cells or foreground/background colors.
@@ -35,7 +36,7 @@ The boot-loaded display library exposes the initial layer operations;
 Keep Lisp's existing `display` procedure unchanged. Program-owned text drawing
 uses cell coordinates and its own `display-dimensions`; `display-size` remains
 the CSS page query. F3 uses separate pixel dimensions; F4 adds bitmap images,
-while sprites and tiles remain later milestones.
+and F5 adds sprites; tiles remain a later milestone.
 
 ## Console protection is a prerequisite
 
@@ -83,8 +84,8 @@ while sprites and tiles remain later milestones.
 
 ## Settled future design: owned resources and release
 
-Bitmap images implement this contract in F4 below.
-Remaining sprites, tile sets and off-screen displays exposed by F5–F7 will have
+Bitmap images and sprites implement this contract in F4/F5 below.
+Remaining tile sets and off-screen displays exposed by F6–F7 will have
 typed opaque handles, not page objects. Those families must adopt explicit
 release operations and the following rules before shipping. This section
 specifies semantics, **not new public procedure names for the remaining families**.
@@ -383,4 +384,67 @@ reset/recovery retries it rather than accumulating resource leaks.
 Actual tests cover large-file replay, source/packet copies, private FD late
 cleanup, decoder/encoder refusal, interruption/continue/abort, quotas and
 readonly standalone application/CLI behavior. Full signatures and color policies
-are in manual12. F5–F8 and browser/Tauri physical certification remain separate.
+are in manual12. F6–F8 and browser/Tauri physical certification remain separate.
+
+## Additive sprite transport (F5, ABI26 unchanged)
+
+Native `Sprite`/`SpriteDisplay` remain geometry/raster/owner/order authority.
+`Sprites` is a bounded per-Host authority registry, not a replacement renderer.
+Canonical `<sprite>` wrappers have private type anchors, exact u32 preflight,
+and no new WasmGC type/syscall. IDs occupy0x40000000..0x7fffffff, monotonically
+across Hosts, disjoint from bitmap IDs and borrowed layer IDs. No tombstones.
+At most256 entries include ownership-released attached sprites.
+
+Graphics12 uses the existing target/op prefix:
+
+| Op | Payload |
+| --- | --- |
+|300 make | target1;u32 live bitmap ID,zero u32 result replaced with sprite ID |
+|301 state |48-byte reply: four f64 x/y/scale/rotation,u32 image ID/visible/tint-present,RGBA |
+|302/303/304/305 scalar | f64 x/y/scale/clockwise rotation |
+|306 tint | u32 present,RGBA (absent requires four zero bytes) |
+|307 visible | strict u32 boolean |
+|308 image | u32 live bitmap ID |
+|309 position | two f64 x/y |
+|310 bounds | four f64 left/top/right/bottom |
+|311 overlap | u32 other sprite ID,u32 boolean result |
+|312 add | target current sprite layer;u32 sprite ID |
+|313 remove | target current sprite layer;u32 sprite ID,u32 boolean result |
+|314 sort query /315 sort setter | target current sprite layer;strict u32 boolean |
+|316 release | zero-length payload |
+|317 clear | target current sprite layer;zero-length payload |
+
+Only302–309/315 defer through13/14. Existing3000-byte length-prefix envelopes
+validate every resource, source, numeric domain and suffix before effects.
+100 position calls are100*(8+16+4)=**2800 bytes in one actual worker post**.
+F2's two-post100 cells, F3's2800-byte100 points and F4's2880-byte60 draws are
+unchanged. Query/release/add/remove/clear/frame/input/output/mode/restore barriers
+retain existing first-error-once discipline and reference journal snapshots.
+No input owner, per-property canvas creation, page DOM polling or replay-budget
+increase is introduced. Reference synchronous setup/release may need smaller
+datums; the compiled worker supports finite/continuous frame loops.
+
+Coordinates/rotation are finite binary64 within +/-1048576; scale0<value<=1024.
+Strict booleans and RGBA bytes cross, never tint callbacks. Bounds are exactly
+the native rotation-independent radius-square, not a new tight-rotated/pixel
+collision rule. Stable ascending y sorting leaves insertion order intact.
+See manual12 for all signatures, numeric/visibility/clipping and lifetime rules.
+
+Sprites retain shared immutable CPU planes without copies. `Bitmaps` separates
+owned IDs from retained released planes; both count in its64-entry/32MiB quotas.
+Replacement retains the validated new plane first, then drops the old dependency.
+Detached release collects immediately; attached release invalidates authority
+but leaves native attachment usable until display clear/reset. Duplicate add
+is a no-op; cross-display adoption refuses before effects. Mode reserves are real
+bounded references, not implicit disposal. Teardown/reset drops the graph before
+bitmap reset; refused restore never does. Every live/stale sprite wrapper in a
+saved/incoming graph refuses before session file effects.
+
+Native conversion caches are limited to32 canvases/4194304 pixels per sprite
+reserve, at most224 canvases/112MiB RGBA backing across seven program slots.
+Eviction/replacement/remove/clear/reset zero old canvas backing and drop refs.
+Actual `ImageData` creation/upload is injected in Node recorder tests; no Node
+canvas/GPU or physical native acceptance is claimed. Both evaluators and actual
+compiled standalone readonly-PNG sprite scripts are covered by F5 graphics/app
+checks. Finite quiet examples use local resources, fresh layer0 and explicit
+cleanup; no F6/F7/G6/hardware claims follow.

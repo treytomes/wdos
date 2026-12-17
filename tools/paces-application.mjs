@@ -15,6 +15,7 @@ import { DisplayManager } from '../src/display/manager.js';
 import { TextDisplay } from '../src/display/text.js';
 import { SolidColorDisplay } from '../src/display/solid-color.js';
 import { PixelDisplay } from '../src/display/pixel.js';
+import { SpriteDisplay } from '../src/display/sprite.js';
 import { ATLAS, check, group, report, pageOf, makeKeyboard } from './paces-fixtures.mjs';
 import { spawnNodeWorker } from './repl-worker-node.mjs';
 import { CHECKER_PNG } from './images-fixtures.mjs';
@@ -57,6 +58,7 @@ function host(bundle) {
   manager.registerType(1, options => new SolidColorDisplay(options));
   manager.registerType(2, options => new TextDisplay({ ...options, atlas: ATLAS, window: keyboard.window }));
   manager.registerType(3, options => new PixelDisplay(options));
+  manager.registerType(5, options => new SpriteDisplay(options));
   manager.reset({3:2,7:1}); manager.layout(page);
   const text = /** @type {TextDisplay} */ (manager.display(3));
   /** @type {string[]} */ const states = [];
@@ -333,6 +335,52 @@ try {
       assert.ok(!p.states.includes('prompt')&&!p.states.includes('debugger-input'));
       assert.deepEqual(p.faults,[]);
     } finally {p.application.dispose();}
+  });
+  await check('F5 compiled sprite script loads readonly images,100moves onepost, tmp snapshot and cleanup without REPL',async()=>{
+    const code=`(set-display-mode! 0 'sprite)
+      (let* ((image (load-image "Ship.png")) (d (display-layer 0))
+             (sprites (map (lambda (n) (make-sprite image)) (iota 100))))
+        (for-each (lambda (s) (display-add-sprite! d s)) sprites)
+        (let loop ((ss sprites) (n 0)) (unless (null? ss)
+          (set-sprite-position! (car ss) (+ n 0.5) 20) (loop (cdr ss) (+ n 1))))
+        (wait-frame)
+        (write (list (sprite-x (car sprites)) (image-width (sprite-image (car sprites))))) (newline)
+        (write (guard (e (else 'readonly)) (save-image image "/app/Ship.png"))) (newline)
+        (save-image image "/tmp/sprite.png")
+        (release-image! image)
+        (for-each release-sprite! sprites)
+        (display-clear-sprites! d))`;
+    const imageFile={path:'Ship.png',size:CHECKER_PNG.length,base64:Buffer.from(CHECKER_PNG).toString('base64'),
+      sha256:createHash('sha256').update(CHECKER_PNG).digest('hex')};
+    const p=host(await decodeAppBundle({format:1,name:'sprites',version:'1',entry:'init.lisp',args:[],files:[data('init.lisp',code),imageFile]}));
+    try {
+      await until(p,()=>p.application.machine.host.waitingForFrame||p.application.machine.status==='halted');
+      const layer=/** @type {SpriteDisplay} */(p.manager.display(0));
+      assert.ok(p.application.machine.host.waitingForFrame,p.rows());
+      assert.equal(layer.sprites.length,100);assert.equal(layer.sprites[99]?.x,99.5);
+      await until(p,()=>p.application.machine.status==='halted');
+      assert.equal(p.application.machine.exitCode,0,p.rows());assert.match(p.rows(),/\(0\.5 2\)/u);assert.match(p.rows(),/readonly/u);
+      assert.deepEqual(p.posts.filter(m=>m.type==='graphics-text-batch').map(m=>m.bytes.length),[2800]);
+      assert.equal(p.application.machine.host._graphics.sprites.entries.size,0);
+      assert.equal(p.application.machine.host._graphics.bitmaps.bytes,0);
+      assert.equal(p.application.files.openHandles,0);assert.equal(p.text.inputActive,false);
+      assert.ok(!p.states.includes('prompt')&&!p.states.includes('debugger-input'));assert.deepEqual(p.faults,[]);
+    }finally{p.application.dispose();}
+  });
+  await check('F5 malformed sprite batch exits1, no valid prefix, no REPL and no resource leaks',async()=>{
+    const code=`(define image (make-image 1 1)) (define s (make-sprite image))
+      (set-sprite-x! s 25) (%graphics-text-call 1 304 (%audio-f64 1)) (console-flush)`;
+    const p=host(await decodeAppBundle({format:1,name:'sprite-refusal',version:'1',entry:'init.lisp',args:[],files:[data('init.lisp',code)]}));
+    let moved=0;
+    const store=p.application.machine.host._graphics.sprites,prepare=store.prepare.bind(store);
+    store.prepare=(...args)=>{const effect=prepare(...args);return ()=>{if(args[1]===302)moved++;effect();};};
+    try {
+      await until(p,()=>p.application.machine.status==='halted');
+      assert.equal(p.application.machine.exitCode,1,p.rows());assert.equal(moved,0);
+      assert.equal(store.entries.size,0);assert.equal(p.application.machine.host._graphics.bitmaps.bytes,0);
+      assert.equal(p.application.files.openHandles,0);assert.equal(p.text.inputActive,false);
+      assert.ok(!p.states.includes('prompt')&&!p.states.includes('debugger-input'));
+    }finally{p.application.dispose();}
   });
   await check('F4 compiled script creates, snapshots, draws and releases bitmaps without REPL or retained resources',async()=>{
     const code=`(set-display-mode! 0 'pixel)

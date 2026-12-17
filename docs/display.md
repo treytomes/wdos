@@ -50,7 +50,7 @@ Standard `display`, `write` and port output keep their printing behavior.
 | --- | --- |
 | `(display-layer n)` | Borrowed opaque `#<display>` record for slot 0–7, except 3 |
 | `(display-mode n)` | Selected mode symbol; layer 3 may report `text` |
-| `(set-display-mode! n mode)` | Select `off`, `solid-color`, `text` or `pixel`; no value |
+| `(set-display-mode! n mode)` | Select `off`, `solid-color`, `text`, `pixel` or `sprite`; no value |
 | `(display? value)` | Canonical wrapper predicate, true even for stale handles |
 | `(display-alpha handle)` | Selected real whole-layer alpha, 0–1 |
 | `(set-display-alpha! handle alpha)` | Select alpha without modifying contents; no value |
@@ -107,7 +107,9 @@ layers and install the normal solid-black backdrop; normal user initialization
 can customize it again. Restore does not run user initialization again.
 PNG file images, sprites, tiles, offscreen displays and graphics persistence are
 **not** implemented by the F2/F3 milestone; F4 below adds bitmap construction,
-PNG files and drawing/release, not sprites/tiles/offscreen displays or persistence.
+PNG files and drawing/release. F5 adds owned sprites and retained image
+dependencies as [graphics-boundary.md](graphics-boundary.md#additive-sprite-transport-f5-abi26-unchanged)
+and manual12 specify. Tiles/offscreen displays and graphics persistence remain separate.
 
 Borrowed wrappers do not own or free their backing displays: ordinary mode
 swaps retain manager reserves independently of Lisp reachability. There is no
@@ -277,7 +279,7 @@ specified in [console.md](console.md). Track F protects console layer 3 and uses
 | `sprite` | 5 | `SpriteDisplay` | list of world-space sprites | centred, scaled, rotated, tinted images |
 
 This table and the JavaScript methods below describe **host compositor types**,
-not Lisp capabilities. Only off/solid-color/text/pixel and the F2/F3 methods above are
+not Lisp capabilities. Off/solid-color/text/pixel/sprite and the F2–F5 methods are
 available to Lisp. The finite [program-text.lisp](examples/program-text.lisp)
 example uses those methods, local borrowed handles and fresh frame waits.
 
@@ -491,7 +493,7 @@ The complete signatures are in
 Bitmap rectangles are origin/positive-size, distinct from F3 shape corners.
 Region copies preserve straight RGBA and transparently pad outside the source;
 draw uses the existing native nearest-neighbor source-over implementation.
-There is no F5 sprite attachment or GPU authority.
+F5 adds retained native sprite attachments; there is still no GPU authority.
 
 `src/os/bitmap.js` bounds backing to64 entries/32MiB per Host,4096/axis and
 4194304 pixels per image. Bitmap IDs occupy the upper u32 half, increase across

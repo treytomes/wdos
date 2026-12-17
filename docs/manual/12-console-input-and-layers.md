@@ -1217,8 +1217,9 @@ line mode with a visible cursor; screen/history/input state is not image data.
 
 The built-in display library exposes program-owned layers 0–7; **3 is protected
 console text**. Layers 0–2 are in front of it, 4–7 behind it. Use console operations for
-3. `off`, `solid-color`, `text` and `pixel` can be selected from Lisp.
-Images, sprites, tiles and off-screen displays are not implemented public APIs.
+3. `off`, `solid-color`, `text`, `pixel` and `sprite` can be selected from Lisp.
+Bitmap images and sprites are documented below; tiles and off-screen displays
+remain future public APIs.
 
 ### Handles, modes and solid colors
 
@@ -1226,7 +1227,7 @@ Images, sprites, tiles and off-screen displays are not implemented public APIs.
 | --- | --- |
 | `(display-layer n)` | Borrowed opaque `#<display>` handle; exact slot 0–7 except 3. |
 | `(display-mode n)` | Selected mode symbol; querying 3 may return `text`. |
-| `(set-display-mode! n mode)` | Select `'off`, `'solid-color`, `'text` or `'pixel`, except on 3; synchronous. |
+| `(set-display-mode! n mode)` | Select `'off`, `'solid-color`, `'text`, `'pixel` or `'sprite`, except on 3; synchronous. |
 | `(display? value)` | Boolean wrapper predicate, true even for a stale handle; no host query. |
 | `(display-alpha d)` | Selected whole-layer real alpha 0–1. |
 | `(set-display-alpha! d alpha)` | Require real 0–1; change alpha, not contents. |
@@ -1562,6 +1563,116 @@ filesystem data; they are not saved sessions and restoring a session does not
 automatically reconstruct image handles. Browser/Tauri physical decode/render
 acceptance remains separate from the actual-VM/headless and injected-codec tests.
 
+## Sprites
+
+Sprites use the boot-loaded display library in both actual evaluators. They
+require a renderer-bound Host (page/PWA/Tauri or a graphical standalone app);
+bitmap-only headless Hosts and the CLI gain no fake sprite geometry/canvas.
+The following signatures are complete, with strict arity:
+
+| Call | Result or effect |
+| --- | --- |
+| `(make-sprite image)` | Detached owned sprite retaining a **live same-Host bitmap**. |
+| `(sprite? value)` | Canonical wrapper predicate, including stale values; not liveness. |
+| `(sprite-x sprite)` / `(sprite-y sprite)` | Centre CSS coordinates. |
+| `(sprite-scale sprite)` / `(sprite-rotation sprite)` | Uniform scale / clockwise degrees. |
+| `(sprite-tint sprite)` | Fresh standard color or `#f` for no tint. |
+| `(sprite-visible? sprite)` | Drawing visibility boolean. |
+| `(sprite-image sprite)` | Alias wrapper for the exact source image ID; not another ownership reference. |
+| `(set-sprite-x! sprite x)` / `(set-sprite-y! sprite y)` | Set one centre coordinate; no value. |
+| `(set-sprite-position! sprite x y)` | Set both coordinates atomically; no value. |
+| `(set-sprite-scale! sprite scale)` | Set positive uniform scale; no value. |
+| `(set-sprite-rotation! sprite degrees)` | Set clockwise angle; no value. |
+| `(set-sprite-tint! sprite color-or-false)` | Set standard RGBA tint or `#f`; no value. |
+| `(set-sprite-visible! sprite boolean)` | Set strict boolean visibility; no value. |
+| `(set-sprite-image! sprite image)` | Retain validated live new bitmap before dropping old dependency; no value. |
+| `(sprite-bounds sprite)` | Fresh `(left top right bottom)` native conservative box. |
+| `(sprite-overlap? sprite other)` | Native box intersection, including touching edges. |
+| `(display-add-sprite! handle sprite)` | Append to a current sprite-mode layer; no value. |
+| `(display-remove-sprite! handle sprite)` | Detach live sprite; `#t` if present, `#f` if already detached. |
+| `(display-sort-by-y? handle)` | Selected sort flag, initially `#f`. |
+| `(set-display-sort-by-y! handle boolean)` | Select stable y sorting; no value. |
+| `(display-clear-sprites! handle)` | Detach all sprites, collect released attachments, clear conversion surfaces; no value. |
+| `(release-sprite! sprite)` | Invalidate all aliases once; no value. |
+
+Select `(set-display-mode! 0 'sprite)` only on an unused program layer. Layer3
+stays protected. A changed mode invalidates borrowed layer handles, not owned
+sprites or their existing native reserve attachments; mode-back reuses that
+bounded reserve. Duplicate add is idempotent, without changing draw order.
+Cross-display add/remove refuses before effects, even when the other layer is a
+mode reserve. Remove/re-add appends at the end. Detached owned sprites still have
+fields/bounds and retain their source; removing is not releasing.
+
+Defaults: centre `(0,0)`, scale1, rotation0, tint `#f`, visible `#t`.
+Coordinates/rotation are finite real numbers in `[-1048576,1048576]`; scale is
+finite and `0 < scale <= 1024`. Fractions convert to binary64, with no rounding
+to cells or DPR pixels; extreme underflow to zero scale refuses at Host preflight.
+Zero/negative/nonfinite scale, malformed IDs/types and non-booleans refuse.
+Angles are not normalized. Native canvas drawing translates to the centre,
+rotates clockwise in degrees, uniformly scales, then draws the image centred.
+Smoothing is disabled. Tint multiplies **every** straight RGBA channel, including
+alpha: `Math.round(sourceChannel * tintChannel / 255)`. Alpha0 is a real tint,
+not `#f`. Canvas premultiply/color-space/compositing may differ by engine; this
+is not a bit-exact GPU claim.
+
+Bounds match `Sprite.bounds` exactly: radius is
+`hypot(imageWidth * scale, imageHeight * scale) / 2`, giving
+`(x-radius y-radius x+radius y+radius)`. This rotation-independent conservative
+square contains every rotated image; it is **not a tight rotated AABB or
+pixel-perfect collision**. Overlap uses inclusive AABB intersection. Visibility,
+transparent pixels, tint, clipping and attachment do not affect bounds/overlap.
+Rendering skips invisible sprites and culls only boxes wholly outside the
+drawable CSS page. Ascending y sorting draws further-down sprites last; ties
+keep insertion order, and sorting never mutates the owned list.
+
+Each Host permits256 sprite entries, including released sprites still attached.
+Sprites share immutable bitmap planes rather than duplicating them. Released
+image authority is stale immediately (including `sprite-image` aliases), but
+existing sprites retain the plane until their dependency is replaced/disposed.
+That retained plane still counts against the **same64 images/32MiB** bitmap
+quota. Getter wrappers are aliases, not guaranteed `eq?` to the original.
+Replacement validates/retains the new source before dropping the old one.
+`release-sprite!` disposes a detached sprite immediately; an attached released
+sprite remains renderable, but every alias is stale. Use
+`display-clear-sprites!` to remove released attachments, or clear/remove live
+sprites **before** release. There are no GC finalizers or implicit unbounded
+planes. Dropped aliases alone retain ownership until explicit release/teardown.
+
+Native conversion caches are bounded per layer to32 surfaces/4194304 pixels
+(16MiB RGBA backing); seven program slots bound Host reserves to224 surfaces/
+112MiB backing. Cache eviction/replacement/removal/clear zeroes discarded canvas
+dimensions and drops references. Conversion happens only at rendering, not in
+per-property page calls. CPU bitmap objects are copied into actual native
+`ImageData` before `putImageData`; no plain-object native upload is assumed.
+
+Setters defer owned packets in the existing3000-byte graphics31 envelope.
+One `set-sprite-position!` is24 command bytes plus4 length bytes: **100 real
+calls produce one2800-byte post**, not100 blocking calls. Whole envelopes
+preflight every ID, kind, source, scalar and suffix before any prefix effect.
+Queries/add/remove/release/clear, frame/input/output/mode/restore barriers drain
+earlier mutations and report the first refusal once. No input owner is acquired.
+Reference execution keeps its256-call/1MiB replay budget;100 moves fit, but
+large batches of synchronous allocation/add/release may require separate
+top-level datums. Continuous animation uses the compiled worker.
+
+Ordinary handled errors/refused restore preserve committed resources. Dynamic
+unwind cleanup runs on abort/reference interruption; compiled continue retains
+suspended resources. Halt/reboot/accepted restore/native VM loss clean the graph.
+All reachable sprite wrappers, live or stale, through `_`, closures or containers
+refuse the compiled session writer; canonical incoming graphs are refused before
+file effects. No sprite/image backing or IDs become session authority.
+
+```lisp
+(load "/usr/examples/sprite-bounds.lisp") ; quiet, no allocation
+(run-file "/usr/examples/sprite-bounds.lisp") ; finite, renderer-bound
+(run-file "/usr/examples/sprite-animation.lisp") ; fresh compiled layer0,30 frames
+```
+
+These quiet `main-module?`-guarded examples use local resources, explicit cleanup,
+no input/audio/network/personal writes. The animation refuses a busy layer0.
+Actual evaluator/worker and native CPU/canvas recorder checks are not physical
+browser/Tauri acceptance; no new hardware, tiles or off-screen APIs are claimed.
+
 ## Startup and prompts
 
 The standard boot/reboot enters available `/home` **even without an init file**,
@@ -1637,13 +1748,10 @@ reference-evaluator replay; `with-console-state` alone does not restore `*env*`.
 
 ## What remains future work
 
-The implemented F1/F2 console, borrowed layers and program text do not expose
-image resources, sprites, tile maps or off-screen displays (F4–F8).
-Pointer/wheel are G3 proposals, not available subscriptions in this source.
+The implemented F1–F5 console/layers/pixels/bitmaps/sprites do not expose
+tile maps or off-screen displays (F6/F7). Wider F8 physical acceptance is separate.
+Pointer/wheel and opt-in Unicode text are documented above.
 G4 is an input foundation, not a Unicode font or full editor.
 
-Sound has an accepted
-[H1 design contract](https://github.com/treytomes/wdos/blob/main/docs/audio.md),
-but H2–H6 are not implemented here. `/dev/snd/default`, clip/playback/synthesis
-procedures and activation controls in that design are **proposed and unavailable**.
-No runnable example assumes an audio backend or ALSA emulation.
+Finite sound and synthesis are documented in [chapter14](14-finite-audio.md);
+broader native profiles and live/audio-streaming work remain separate.

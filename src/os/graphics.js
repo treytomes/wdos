@@ -7,6 +7,8 @@ import { preparePixel, PIXEL_MUTATIONS, PIXEL_QUERIES } from './pixel-control.js
 import { rgba } from '../display/color.js';
 import { createTerminalControl } from './terminal-control.js';
 import { BITMAP, Bitmaps, bitmapSize } from './bitmap.js';
+import { SpriteDisplay } from '../display/sprite.js';
+import { SPRITE, SPRITE_MUTATIONS, Sprites } from './sprites.js';
 
 export const GRAPHICS = Object.freeze({
   layer: 0, mode: 1, setMode: 2, alpha: 3, setAlpha: 4, color: 5, setColor: 6,
@@ -24,6 +26,7 @@ export class Graphics {
     this.console = console;
     this.nextId = 1;
     this.bitmaps = new Bitmaps();
+    this.sprites = new Sprites(this.bitmaps);
     /** @type {() => void} */ this.onReset = () => {};
     /** @type {Map<number, { index: number, generation: number }>} */
     this.handles = new Map();
@@ -55,7 +58,7 @@ export class Graphics {
           if (size < 8 || size > packet.length - at - 4) return STATUS.invalid;
           const bytes = packet.subarray(at + 4, at + 4 + size);
           const op = new DataView(bytes.buffer, bytes.byteOffset, bytes.length).getUint32(4, true);
-          if (![0, 5, 7, 15, 16, 17, 19, ...PIXEL_MUTATIONS, BITMAP.draw].includes(op)) return STATUS.invalid;
+          if (![0, 5, 7, 15, 16, 17, 19, ...PIXEL_MUTATIONS, BITMAP.draw, ...SPRITE_MUTATIONS].includes(op)) return STATUS.invalid;
           effects.push(this.prepare(GRAPHICS.text, bytes));
           at += 4 + size;
         }
@@ -105,7 +108,8 @@ export class Graphics {
       effect();
       if (request === GRAPHICS.text) {
         const op = new DataView(packet.buffer, packet.byteOffset, packet.length).getUint32(4, true);
-        return [1, 4, 6, 18, 20, ...PIXEL_QUERIES, 200, 201, 202, 203, 204, 205].includes(op) ? packet.length : 0;
+        return [1, 4, 6, 18, 20, ...PIXEL_QUERIES, 200, 201, 202, 203, 204, 205,
+          300,301,310,311,312,313,314,316,317].includes(op) ? packet.length : 0;
       }
       return [0, 1, 3, 5, 7].includes(request) ? 16 : 0;
     } catch { return STATUS.invalid; }
@@ -118,6 +122,19 @@ export class Graphics {
       const view = new DataView(packet.buffer, packet.byteOffset, packet.length);
       const op = view.getUint32(4, true);
       const target = view.getUint32(0, true);
+      if (op >= SPRITE.make && op <= SPRITE.clear) {
+        if (this.manager === null) throw new Error('sprite renderer unavailable');
+        let display = null;
+        if ([312,313,314,315,317].includes(op)) {
+          const entry = this.handles.get(target);
+          if (!entry || entry.index === 3 || this.manager.generation(entry.index) !== entry.generation)
+            throw new Error('stale sprite display');
+          const layer = this.manager.display(entry.index);
+          if (!(layer instanceof SpriteDisplay) || layer === this.console) throw new Error('not a sprite display');
+          display = layer;
+        }
+        return this.sprites.prepare(target, op, packet.subarray(8), display);
+      }
       if (op >= BITMAP.make && op <= BITMAP.release) return this.prepareBitmap(target, op, packet.subarray(8));
       if (this.manager === null) throw new Error('graphics unavailable');
       const entry = this.handles.get(view.getUint32(0, true));
@@ -173,7 +190,7 @@ export class Graphics {
       if (request === 1) return () => view.setUint32(4, manager.display(target).mode, true);
       if (request === 2) {
         const mode = view.getUint32(4, true);
-        if (mode > 3) throw new Error('mode is not implemented');
+        if (mode > 3 && mode !== 5) throw new Error('mode is not implemented');
         // Factory/layout errors occur before manager attachment changes.
         return () => {
           const display = manager.setMode(target, mode);
@@ -184,7 +201,7 @@ export class Graphics {
       const generation = manager.generation(target);
       let id = [...this.handles].find(([, entry]) => entry.index === target && entry.generation === generation)?.[0];
       if (id === undefined) {
-        if (this.nextId > 0xffffffff) throw new Error('graphics IDs exhausted');
+        if (this.nextId >= 0x40000000) throw new Error('graphics IDs exhausted');
         for (const [oldId, old] of this.handles) if (old.index === target) this.handles.delete(oldId);
         id = this.nextId++;
         this.handles.set(id, { index: target, generation });
@@ -289,6 +306,9 @@ export class Graphics {
     this.pendingTextBytes = 0;
     this.failure = 0;
     this.handles.clear(); // nextId deliberately never rewinds
+    this.sprites.reset();
+    if (this.manager) for (const slot of this.manager._slots)
+      for (const display of slot.reserve.values()) if (display instanceof SpriteDisplay) display.clearAssets();
     this.bitmaps.reset();
     if (this.manager !== null) {
       const backdrop = this.manager.layerCount > 7 ? this.manager.display(7) : null;

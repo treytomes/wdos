@@ -260,9 +260,11 @@ condition or port that contains itself. If a variable holds one of these,
 `save` reports an error instead of saving.
 
 Reachable **live terminal ports** and opaque **graphics handles**, even stale
-ones, are also refused. This includes released/stale bitmap wrappers: explicit
-`release-image!` frees backing but does not make a rooted wrapper serializable.
-Close terminal ports and keep layer and bitmap handles local;
+ones, are also refused. This includes released/stale bitmap and sprite wrappers:
+explicit release invalidates authority but does not make a rooted wrapper serializable.
+Sprites retain image backing independently of released image authority; attached
+released sprites retain backing until cleared/reset. Neither graph is saved.
+Close terminal ports and keep layer, sprite and bitmap handles local;
 do not leave a handle in `_`. See [ports](12-console-input-and-layers.md#live-terminal-ports)
 and [layer handles](12-console-input-and-layers.md#handles-modes-and-solid-colors).
 
