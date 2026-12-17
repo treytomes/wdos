@@ -6,8 +6,8 @@
  *
  * The machine is the page's: a root seeded with the system, the language's
  * `lib/` at `/lib` and the examples at `/usr/examples`, with `/dev/db` on a store
- * in memory and `/dev/net` answered by a model server that says the same
- * thing every time.
+ * in memory, `/dev/net` answered by a model server that says the same
+ * thing every time, and `/dev/sql` on Node's own SQLite in a folder of its own.
  *
  * Run by `npm run paces`. `node tools/paces-examples.mjs --show` prints what
  * each example printed instead of checking it, and `ONLY=json` in the
@@ -15,7 +15,8 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -42,8 +43,12 @@ import { APP_CONFIG } from './app-config.mjs';
 import { ATLAS, check, group, makeKeyboard, pageOf, report } from './paces-fixtures.mjs';
 import { spawnNodeWorker } from './repl-worker-node.mjs';
 import { startDevServer } from './dev-server.mjs';
+import { nodeSql } from './sql-transport.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** The databases `/dev/sql` keeps for every prompt this pace makes, removed at its end. */
+const SQL_FOLDER = mkdtempSync(join(tmpdir(), 'wdos-examples-sql-'));
 const SHOW = process.argv.includes('--show');
 
 /** What the fake model says, a few words to a line, as Ollama sends it. */
@@ -122,6 +127,7 @@ function examplesPrompt(compiled = true, audio) {
     seed: SEED,
     net: modelServer,
     db: memoryStore(),
+    sql: nodeSql(SQL_FOLDER),
   });
   /** @type {import('../src/wasm/repl-worker-kernel.js').WorkerPort[]} */
   const ports = [];
@@ -1097,4 +1103,9 @@ for (const compiled of [false, true]) {
   });
 }
 
+try {
+  rmSync(SQL_FOLDER, { recursive: true, force: true });
+} catch {
+  // A database still open on Windows keeps its file; the folder is in tmp.
+}
 report();

@@ -217,8 +217,11 @@ example unlocks sound, waits indefinitely or promises physical audibility.
 | [pretty.lisp](pretty.lisp) | `(require 'pretty)`: data printed as indented text | [Source files](../manual/04-source-files.md) |
 | [common-lisp.lisp](common-lisp.lisp) | `(require 'cl)`: Common Lisp's names, and where they differ | [Source files](../manual/04-source-files.md) |
 | [records-db.lisp](records-db.lisp) | `/dev/db`: keeping a value between visits | [Files and directories](../manual/03-files-and-directories.md) |
-| [net.lisp](net.lisp) | `(require 'net)`: asking a model on this computer, reading the reply as it comes (the desktop app only) | [Files and directories](../manual/03-files-and-directories.md) |
+| [net.lisp](net.lisp) | `(require 'net)`: asking a model on this computer, reading the reply as it comes (the desktop app only) | [Network resources](../manual/13-network-resources.md) |
+| [sql.lisp](sql.lisp) | `(require 'sql)`: a SQLite table, parameters bound, rows read back, a transaction and an error (the desktop app only) | [Databases](../manual/16-databases.md) |
 
 `net.lisp` needs the desktop app and a model server such as Ollama. The paces run
 it against a stand-in server, so the words in its `It prints:` comment are the
-stand-in's. A real model answers in its own words.
+stand-in's. A real model answers in its own words. `sql.lisp` needs the desktop
+app too; the paces run it against Node's own SQLite, which answers as the app's
+does.

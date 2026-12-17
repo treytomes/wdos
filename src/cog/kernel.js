@@ -159,6 +159,7 @@ export const COG_EXAMPLES = Object.freeze([
   'docs/examples/common-lisp.lisp',
   'docs/examples/records-db.lisp',
   'docs/examples/net.lisp',
+  'docs/examples/sql.lisp',
 ]);
 
 /**
