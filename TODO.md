@@ -1176,8 +1176,8 @@ when what it added is usable from the manual alone, in the same commit:
   drawing ones load quietly and start with `run-file`);
 - new `lib/` files in `COG_LIBRARY` and the offline cache, as `zip`'s are.
 
-XML is manual chapter 17, raster drawing chapter 18 and SVG chapter 19, after
-chapter 16, databases. The pixel-display helpers and `rgba->image` extend
+XML is manual chapter 18, raster drawing chapter 19 and SVG chapter 20, after
+chapter 17, host programs. The pixel-display helpers and `rgba->image` extend
 chapter 12.
 
 ### I1. Settle the designs
@@ -1215,7 +1215,7 @@ Independent of the rest; it can ship before any other step.
 - [ ] Node helpers (`xml-root`, `xml-name`, `xml-attribute`, `xml-children`).
 - [ ] Paces in both evaluators: well-formed and malformed documents, each
       refusal, every bound at its limit and one past it, namespaces.
-- [ ] **Documented:** new chapter 17, "XML": reading, the SXML shape,
+- [ ] **Documented:** new chapter 18, "XML": reading, the SXML shape,
       namespaces and what is refused; `xml-read.lisp` reads a small document
       and prints its SXML.
 
@@ -1224,7 +1224,7 @@ Independent of the rest; it can ship before any other step.
 - [ ] `xml-write` from SXML, deterministic, escaping, namespace declarations;
       round trips of real Inkscape, Illustrator and Tiled files, in both
       evaluators.
-- [ ] **Documented:** chapter 17 gains writing and round trips;
+- [ ] **Documented:** chapter 18 gains writing and round trips;
       `xml-roundtrip.lisp` reads a document, changes an attribute and writes it.
 
 ### I5. `rgba->image`
@@ -1247,7 +1247,7 @@ Independent of the rest; it can ship before any other step.
       `'crisp`, `'opacity`, `'transform`, source-over compositing.
 - [ ] Paces in both evaluators: exact crisp drawing, the one-unit anti-aliased
       tolerance, every bound, rasters in session images and handle refusal.
-- [ ] **Documented:** new chapter 18, "Raster drawing": rasters, paths,
+- [ ] **Documented:** new chapter 19, "Raster drawing": rasters, paths,
       transforms, fills and the rendering rules; `raster-tile.lisp` draws a
       grass tile in code and shows it as a tile map.
 
@@ -1256,7 +1256,7 @@ Independent of the rest; it can ship before any other step.
 - [ ] `raster-stroke!`: outlines from the flattened path, with miter, round
       and bevel joins, the miter limit, and butt, round and square caps, as I1
       stages them; paces in both evaluators.
-- [ ] **Documented:** chapter 18 gains strokes, joins and caps;
+- [ ] **Documented:** chapter 19 gains strokes, joins and caps;
       `raster-strokes.lisp` draws each join and cap side by side.
 
 ### I8. `(require 'svg)`: reading and validation
@@ -1267,7 +1267,7 @@ Independent of the rest; it can ship before any other step.
       Paces in both evaluators, with real Inkscape files.
 - [ ] Read-only `/usr/images` seeded at every start, as `/usr/sounds` is, with
       its first sample: a JRPG tile sheet.
-- [ ] **Documented:** new chapter 19, "SVG graphics": loading, the subset,
+- [ ] **Documented:** new chapter 20, "SVG graphics": loading, the subset,
       the normalized form and refusals; `svg-validate.lisp` prints a normalized
       document and a caught refusal.
 
@@ -1278,14 +1278,14 @@ Independent of the rest; it can ship before any other step.
       `crispEdges`, and the `'id` and `'view-box` options; `svg->image`.
       Paces in both evaluators against rasters drawn directly.
 - [ ] A second `/usr/images` sample: an entity with walk frames as layers.
-- [ ] **Documented:** chapter 19 gains rendering, `'id` and `'view-box`, and
+- [ ] **Documented:** chapter 20 gains rendering, `'id` and `'view-box`, and
       the tile-seam advice; `svg-tiles.lisp` renders the sheet into a tile set
       and shows it as a map, and `svg-sprites.lisp` renders the entity's frames
       by id into sprites and animates them for a few frames.
 
 ### I10. The track checked as a whole
 
-- [ ] Chapters 17 to 19 and chapter 12's additions typed into the compiled REPL
+- [ ] Chapters 18 to 20 and chapter 12's additions typed into the compiled REPL
       and the reference evaluator side by side, every answer the same, as the
       documentation refresh did for chapters 9 to 11.
 - [ ] `node tools/manual-glossary.mjs --check` and every Track I example
