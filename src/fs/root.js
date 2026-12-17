@@ -15,8 +15,8 @@
  * I/O but their entries and mount roots cannot be removed.
  *
  * More mounts exist only where the shell can answer them: the desktop's own disk
- * at `/mnt/host`, its network at `/dev/net`, and the platform's storage at
- * `/dev/db` (`host`, `net` and `db`). None is a directory on any tree — a mount
+ * at `/mnt/host`, its network at `/dev/net`, its SQLite at `/dev/sql`, and the
+ * platform's storage at `/dev/db` (`host`, `net`, `sql` and `db`). None is a directory on any tree — a mount
  * is answered by its provider — but a `dir` walks directories, so `/mnt` and
  * `/mnt/host` are made on the root tree and the `/dev` provider is asked to list
  * the device names the wiring mounted. A browser has the store and nothing else.
@@ -32,6 +32,7 @@ import { DbProvider } from './providers/db.js';
 import { HostProvider } from './providers/host.js';
 import { MemoryProvider } from './providers/memory.js';
 import { NetProvider } from './providers/net.js';
+import { SqlProvider } from './providers/sql.js';
 import { Vfs } from './vfs.js';
 import { AudioProvider } from './providers/audio.js';
 import { unavailableAudioBackend } from '../os/audio-backend.js';
@@ -47,6 +48,7 @@ import { InflateProvider } from './providers/inflate.js';
  * @param {import('./vfs.js').Provider | null} [options.home=null] what answers under `/home`; a memory tree when nobody says
  * @param {import('./providers/host.js').HostBridge | null} [options.host=null] the desktop host's calls, when the machine runs in the desktop shell
  * @param {import('./providers/net.js').Request | { stream: import('./providers/net.js').Stream } | null} [options.net=null] the desktop host's `http_request`, or its `http_stream` as `{ stream }`, when the machine may read a URL
+ * @param {import('../os/native.js').SqlTransport | null} [options.sql=null] the desktop's SQLite (`nativeSql`), when the machine may keep databases
  * @param {import('./providers/db.js').Store | null} [options.db=null] the platform's storage, when the machine may keep records
  * @param {() => import('../os/audio-backend.js').AudioBackend} [options.audio] fresh per-Host backend
  * @param {boolean} [options.hash=true] ephemeral host SHA-256 device; false for portability tests
@@ -60,6 +62,7 @@ export function createRoot({
   home = null,
   host = null,
   net = null,
+  sql = null,
   db = null,
   audio = () => unavailableAudioBackend,
   hash = true,
@@ -71,6 +74,7 @@ export function createRoot({
   if (hash) devices.push('hash');
   if (inflate) devices.push('inflate');
   if (net !== null) devices.push('net');
+  if (sql !== null) devices.push('sql');
   if (db !== null) devices.push('db');
 
   const vfs = new Vfs().mount('/', new MemoryProvider({ now }));
@@ -110,6 +114,10 @@ export function createRoot({
   // and `/dev`'s provider lists its name: `/dev/net` itself is answered by the
   // mount, not by a directory anything made.
   if (net !== null) vfs.mount('/dev/net', new NetProvider(typeof net === 'function' ? { request: net } : net));
+
+  // SQLite is the desktop's alone, a device beside the network: a browser
+  // has no `/dev/sql`, rather than one that imitates it with something weaker.
+  if (sql !== null) vfs.mount('/dev/sql', new SqlProvider({ transport: sql }));
 
   // Records live in the platform's storage, which both the desktop window and
   // the browser have, so this device is mounted wherever a store was handed in

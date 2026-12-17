@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'f96629295e24';
+const VERSION = '1d56bba560c8';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -133,6 +133,7 @@ const PRECACHE = [
   './lib/format.lisp',
   './lib/json.lisp',
   './lib/net.lisp',
+  './lib/sql.lisp',
   './lib/pretty.lisp',
   './lib/prompt.lisp',
   './lib/regex.lisp',
@@ -264,6 +265,7 @@ const PRECACHE = [
   './src/fs/providers/memory.js',
   './src/fs/providers/net.js',
   './src/fs/providers/opfs.js',
+  './src/fs/providers/sql.js',
   './src/fs/root.js',
   './src/fs/seed.js',
   './src/fs/status.js',

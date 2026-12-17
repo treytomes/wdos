@@ -381,6 +381,9 @@ async function main() {
     // `/dev/net` reads a body as it arrives (`http_stream`), so a program sees
     // a local model's tokens as they come.
     net: native.isTauri() ? { stream: native.httpStream } : null,
+    // `/dev/sql` is SQLite in the desktop app, its databases in the app's own
+    // data folder; a browser has none.
+    sql: native.isTauri() ? native.nativeSql : null,
     // Records live in the platform's storage, which the desktop window and the
     // browser both have: `/dev/db` is there in either, and absent only when the
     // browser refuses a `localStorage` at all.

@@ -57,6 +57,7 @@ const MODULES = [
   'paces-bfxr.mjs',
   'paces-games.mjs',
   'paces-db.mjs',
+  'paces-sql.mjs',
   'paces-disk.mjs',
   'paces-opfs.mjs',
   'paces-cog.mjs',

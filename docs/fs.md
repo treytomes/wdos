@@ -665,7 +665,9 @@ places it can be told to wait.
 
 SQLite, in the desktop app only, as a device of its own beside `/dev/db`. This
 is its design, settled on 2026-12-12 before any code and built in the order
-TODO-TAURI.md section 4 gives. `/dev/db` stays what it is in both shells, a
+TODO-TAURI.md section 4 gives. The device serves it (`src/fs/providers/sql.js`,
+held by `tools/paces-sql.mjs`), and the page mounts it at `/dev/sql` over the
+desktop's bridge. `/dev/db` stays what it is in both shells, a
 file a key: SQL is a conversation with a connection, not a file, and giving
 `/dev/db` that second meaning in one shell would break the programs that use
 its records. The browser has no `/dev/sql`, as it has no `/dev/net`.
@@ -675,8 +677,35 @@ alike and the ABI needs nothing new: a connection is a folder, `ctl` takes
 lines, a statement and its parameters are files written whole, and opening
 `data` runs the statement and reads its rows. A Lisp program holds `ctl` with
 `open-input-output-file` and writes the other files with
-`call-with-output-file`, as it does a request's; `(require 'sql)` will make
-those steps a call or two, made of nothing else.
+`call-with-output-file`, as it does a request's; `(require 'sql)`
+(`lib/sql.lisp`) makes those steps a call or two, made of nothing else:
+`sql-open` names a database, `sql-run` runs a statement with its parameters and
+answers its rows beside its columns, and `sql-transaction` wraps a thunk in
+`BEGIN` and `COMMIT`, or `ROLLBACK`.
+
+The device takes its transport from the page, `nativeSql`, so the paces drive
+the real device against Node's own SQLite (`node:sqlite`, in
+`tools/sql-transport.mjs`) answering the bridge's five calls with its tagged
+values, and nothing in `src/fs/` knows Tauri. It reads `params` and writes rows
+with the reference evaluator's own reader and printer (`src/cog/reader.js`,
+`src/cog/printer.js`), so a parameter is anything `read` takes and a row reads
+back with `read` as the value `write` would have printed; the compiled runtime
+is held to the same notation by the suites, and a pace reads the rows with its
+`read`. Settled while building it:
+
+- A `database` line is refused once a statement has reached SQLite, and a
+  statement refused before that (no `database`, no `query`, parameters that do
+  not read) leaves the name free to change.
+- `query` and `params` cannot be opened for writing, nor written, while `data`
+  is open; neither can be opened to read.
+- `columns` answers for a statement that ran; one that failed leaves none, and
+  opening `columns` is `-7` until the next one runs.
+- `ctl`, `status` and `columns` read with no newline at the end, as `/dev/net`'s
+  `ctl` and `status` do.
+- `data` holds only the rows not yet read past, so a seek back before them is
+  `-7`; a seek to the end fetches the rest, up to the limit (`-5` past it). Rows
+  are fetched 64 at a time.
+- `timeout 0` is allowed: a statement that meets a lock does not wait for it.
 
 The bridge is built: `src-tauri/src/sql.rs` holds each connection on a thread
 of its own, since a statement read a batch at a time keeps its connection

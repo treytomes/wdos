@@ -427,12 +427,43 @@ plan to copy `/home` into the app's data directory.
       from `WDOS_SQL_DIR`, as `/home`'s picker takes `WDOS_HOME_PICK`. Five
       new `cargo test`s (14 in all), and `tools/tauri-check.mjs` drives the
       bridge from the page (23 checks).
-- [ ] **The device:** `src/fs/providers/sql.js` serves `clone`, the folders
+- [x] **The device:** `src/fs/providers/sql.js` serves `clone`, the folders
       and their files over a transport, and a pace drives the grammar, the
-      files and their lifetime against a SQLite in memory or a fake.
-- [ ] **A Lisp library over the files,** `(require 'sql)`, made only of the
+      files and their lifetime against a SQLite in memory or a fake. Done
+      2026-12-17: the page mounts it at `/dev/sql` over `nativeSql` in the
+      desktop only (`createRoot`'s `sql`), and `tools/paces-sql.mjs` (15
+      checks) drives it against real SQLite, Node's own `node:sqlite` behind a
+      transport shaped like the bridge (`tools/sql-transport.mjs`), with a fake
+      for a statement interrupted when its folder goes. Parameters are read and
+      rows written with the reference evaluator's reader and printer, so a row
+      reads back with `read`; one check types docs/fs.md's step by step at the
+      compiled REPL and reads the rows with its `read`. Settled while building
+      it, and written into docs/fs.md: `database` is fixed once a statement
+      reached SQLite; `query` and `params` cannot be opened while `data` is;
+      `columns` is `-7` after a failed statement; `data` holds only rows not
+      read past, fetched 64 at a time, and a seek to its end fetches the rest;
+      `timeout 0` is allowed. `tools/tauri-check.mjs` runs statements through
+      the page's `/dev/sql` against the window's SQLite (24 checks, all
+      passing). Found on the way: the window check had stopped recognizing
+      the prompt once it became the styled `[/home]>`, so five checks failed
+      and two waits only ever timed out; those timeouts had hidden lines typed
+      before the line editor took input. It now drops the directory segment
+      from the prompt, and `type` waits until the line editor owns input and
+      the screen is still, as tools/paces-examples.mjs does (24 of 24 in three
+      consecutive runs).
+- [x] **A Lisp library over the files,** `(require 'sql)`, made only of the
       file operations above: a connection and a result are records; a row is
-      a vector, beside the list of the columns.
+      a vector, beside the list of the columns. Done 2026-12-17,
+      `lib/sql.lisp`: `sql-open`, `sql-close`, `call-with-sql-connection`,
+      `(sql-run connection sql param ...)`, which answers a result with
+      `sql-result-columns`, `sql-result-rows`, `sql-result-changes` and
+      `sql-result-rowid`, and `sql-transaction`, which commits when its thunk
+      returns and rolls back when it leaves any other way; `sql-timeout`
+      (5000 ms) is written to `ctl` before each statement. A statement that
+      fails is an error in `status`'s words (`sql-run: near "selec": syntax
+      error`); a bytevector parameter is sent as the vector of its bytes.
+      Compiled only, as `net` is. Two checks in `tools/paces-sql.mjs` drive it
+      at the compiled REPL against real SQLite (17 checks).
 - [ ] **Checked and told:** `tools/tauri-check.mjs` makes a table, inserts
       with parameters, and reads the rows back from the prompt; the manual
       shows a database; docs/fs.md and DONE.md say what was built.

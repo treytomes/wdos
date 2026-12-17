@@ -246,8 +246,29 @@ try {
     return text;
   };
 
+  /**
+   * Wait until the line editor owns input and the screen has stopped changing.
+   * A drawn prompt is not readiness: after a load or a restore in a newly
+   * mounted home, a second prompt follows the first, and a line typed between
+   * them is lost. As tools/paces-examples.mjs does, readiness is line ownership
+   * plus quiet output, so `type` waits for it before every line.
+   */
+  const settled = async (timeout = 15000) => {
+    let last = '';
+    let still = 0;
+    for (const start = Date.now(); Date.now() - start < timeout; await sleep(200)) {
+      const now = await screen();
+      const owned = (await evaluate('globalThis.wdos?.text?.inputActive === true')) === true;
+      still = now === last && owned ? still + 1 : 0;
+      if (still >= 3) return true;
+      last = now;
+    }
+    return false;
+  };
+
   /** @param {string} line typed at the prompt, then Enter */
   const type = async (line) => {
+    await settled();
     for (const ch of line) await call('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch });
     await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   };
@@ -272,8 +293,12 @@ try {
     return { ok: after(text, line).includes(expected), text };
   };
 
-  /** The prompt the screen ends at: `>` at the top, `1>` and on in the break loop. */
-  const promptOf = (/** @type {string} */ text) => (text.split('\n').pop() ?? '').trim();
+  /**
+   * The prompt the screen ends at: `>` at the top, `1>` and on in the break
+   * loop. The default prompt leads with the current directory, `[/home]>` and
+   * `[/home]1>`; that segment is dropped, so a check asks only for the level.
+   */
+  const promptOf = (/** @type {string} */ text) => (text.split('\n').pop() ?? '').trim().replace(/^\[[^\]\n]*\]/u, '');
 
   /** Leave the break loop, one `abort` a level, so the next check starts at `>`. */
   const toTop = async () => {
@@ -298,9 +323,10 @@ try {
   const tail = (/** @type {string} */ text) => `the screen ends:\n${text.split('\n').slice(-8).join('\n')}`;
 
   await check('the engine check passes and the prompt boots', async () => {
-    const text = await until((t) => t.startsWith('PAGE ERROR') || /^>\s*$/m.test(t), 60000);
+    const booted = (/** @type {string} */ t) => /^(\[[^\]\n]*\])?>\s*$/mu.test(t);
+    const text = await until((t) => t.startsWith('PAGE ERROR') || booted(t), 60000);
     if (text.startsWith('PAGE ERROR')) return text;
-    return /^>\s*$/m.test(text) || tail(text);
+    return booted(text) || tail(text);
   });
 
   await check('the page is cross-origin isolated', async () => {
@@ -534,6 +560,73 @@ try {
     if (syntax.kind !== 'failed' || syntax.message !== 'near "selec": syntax error') return `a syntax error answered ${JSON.stringify(syntax)}`;
     if (badName.kind !== 'failed') return `a name with a path in it answered ${JSON.stringify(badName)}`;
     if (gone.kind !== 'gone') return `a closed connection answered ${JSON.stringify(gone)}`;
+    return true;
+  });
+
+  // /dev/sql's device over that bridge (src/fs/providers/sql.js): a folder is
+  // one connection, a statement and its parameters are files, and `data` reads
+  // the rows as Lisp data, through the page's own filesystem.
+  await check('/dev/sql runs statements from files: a table, parameters bound, rows read as Lisp data', async () => {
+    const result = await call('Runtime.evaluate', {
+      awaitPromise: true,
+      returnByValue: true,
+      expression: `(async () => {
+        const f = wdos.files;
+        const encode = (t) => new TextEncoder().encode(t);
+        const readAll = async (h) => {
+          if (h < 0) return 'status ' + h;
+          let out = '';
+          const b = new Uint8Array(256);
+          for (;;) {
+            const c = await f.read(h, b);
+            if (c < 0) return 'status ' + c;
+            if (c === 0) return out;
+            out += new TextDecoder().decode(b.subarray(0, c));
+          }
+        };
+        const cat = async (path) => {
+          const h = await f.open(path, 1);
+          const text = await readAll(h);
+          if (h >= 0) await f.close(h);
+          return text;
+        };
+        const put = async (path, text) => {
+          const h = await f.open(path, 14);
+          if (h < 0) return h;
+          await f.write(h, encode(text));
+          return f.close(h);
+        };
+        const ctl = await f.open('/dev/sql/clone', 3);
+        const n = await readAll(ctl);
+        const dir = '/dev/sql/' + n + '/';
+        await f.write(ctl, encode('database Device\\n'));
+        const run = async (sql, params) => {
+          await put(dir + 'query', sql);
+          if (params !== undefined) await put(dir + 'params', params);
+          return cat(dir + 'data');
+        };
+        const made = await run('create table people (id integer primary key, name text, age integer, photo blob)');
+        const putRow = await run('insert into people (name, age, photo) values (?, ?, ?)', '"ada\\\\nlovelace" 9223372036854775807 #(0 255)');
+        const after = await cat(dir + 'status');
+        const rows = await run('select id, name, age, photo, null from people');
+        const columns = await cat(dir + 'columns');
+        const broken = await run('selec 1');
+        const why = await cat(dir + 'status');
+        await f.close(ctl);
+        const left = await f.open(dir + 'ctl', 1);
+        return JSON.stringify({ n, made, putRow, after, rows, columns, broken, why, left });
+      })()`,
+    });
+    const value = result?.result?.value;
+    if (typeof value !== 'string' || !value.startsWith('{')) return `the page answered ${JSON.stringify(value ?? result)}`;
+    const { made, putRow, after, rows, columns, broken, why, left } = JSON.parse(value);
+    if (!existsSync(join(sqlRoot, 'device.db'))) return 'no device.db in the folder WDOS_SQL_DIR named';
+    if (made !== '' || putRow !== '') return `a statement with no rows read ${JSON.stringify({ made, putRow })}`;
+    if (after !== 'ok 1 1') return `status after the insert read ${JSON.stringify(after)}`;
+    if (rows !== '#(1 "ada\\nlovelace" 9223372036854775807 #(0 255) ())\n') return `the rows read ${JSON.stringify(rows)}`;
+    if (columns !== '#("id" "name" "age" "photo" "null")') return `columns read ${JSON.stringify(columns)}`;
+    if (broken !== 'status -7' || why !== 'error near "selec": syntax error') return `a syntax error read ${JSON.stringify({ broken, why })}`;
+    if (left !== -2) return `the folder outlived its last handle: ${String(left)}`;
     return true;
   });
 

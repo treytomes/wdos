@@ -78,6 +78,7 @@ export const COG_LIBRARY = Object.freeze([
   'lib/test.lisp',
   'lib/pretty.lisp',
   'lib/net.lisp',
+  'lib/sql.lisp',
   'lib/zip.lisp',
   'lib/zip/reader.lisp',
   'lib/zip/inventory.lisp',
