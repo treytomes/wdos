@@ -2387,6 +2387,12 @@
     "call": "*env*",
     "description": "The VM environment hash table, keyed by symbols. tab-width controls console tab stops; defaults and user settings are loaded at reboot. Interactive changes last for the session."
   },
+  "cell-size": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(cell-size tile-handle)",
+    "description": "Fresh (width height) in drawable CSS pixels. Initially(16 16), independent of source tile-size."
+  },
   "clear": {
     "category": "The system",
     "kind": "procedure",
@@ -2397,7 +2403,13 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(clear! handle [color])",
-    "description": "Replace every pixel with transparent RGBA zero by default, or an optional standard color; does not blend or change the pen. Pixel-only, not the console clear alias. Does not resize or change layer alpha. Batched; returns no value."
+    "description": "For pixels, replace every pixel with transparent RGBA zero by default or an optional standard color, without blending/changing pen. For tiles, empty every map cell; no color argument, and keep the attached tile set. Not the console clear alias. Does not resize or change layer alpha. Batched; returns no value."
+  },
+  "compose-image": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(compose-image width height parts)",
+    "description": "Create a fresh immutable CPU bitmap using a narrow off-screen PixelDisplay, not a generic F7 display handle. Explicit parts are proper lists/vectors (image x y w h sx sy sw sh), at most64. All sources/rectangles validate before allocation/drawing. Nearest-neighbor source-over in part order, destination clipping and source skip rules match draw-image. Size limits/shared bitmap quota match make-image; uses no canvas/renderer/input and keeps sources unchanged. Final plane is independently owned, release-image! required. Generic make-display/install-display! remain pending."
   },
   "console-cell": {
     "category": "The system",
@@ -2674,6 +2686,12 @@
     "kind": "procedure",
     "call": "(display-sort-by-y? handle)",
     "description": "Selected sprite-display y sorting, initially#f. Ordered query. Ascending centre y draws lower sprites last; equal-y insertion order is stable."
+  },
+  "display-tile-set": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(display-tile-set tile-handle)",
+    "description": "Alias of the attached tile set or #f, possibly stale after release; not new ownership."
   },
   "display-write-at!": {
     "category": "The system",
@@ -3089,6 +3107,24 @@
     "call": "(make-sprite image)",
     "description": "Create a detached owned sprite retaining an immutable live bitmap without copying pixels. Initially centre0/0,scale1,clockwise rotation0,no tint,visible. At most256 sprites per Host including released attachments. Explicit release-sprite! required; no finalizers. Sprite operations require a renderer binding; the headless CLI does not gain graphics."
   },
+  "make-tile-set": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(make-tile-set image width height)",
+    "description": "Create an owned immutable tile set retaining a live same-Host bitmap. Exact positive tile width/height in source pixels, at most4096/axis and4194304 pixels. Source plane is shared, not copied; source image release invalidates image aliases but not this dependency.64 sets per Host include released attached sets. Explicit release-tile-set! required. CPU geometry needs no renderer; tile displays require one. All live/stale wrappers refuse session images."
+  },
+  "odd-column-offset": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(odd-column-offset tile-handle)",
+    "description": "Odd columns' vertical shift in fractions of cell height, initially0; ordered query."
+  },
+  "odd-row-offset": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(odd-row-offset tile-handle)",
+    "description": "Odd rows' horizontal shift in fractions of cell width, initially0; ordered query."
+  },
   "pen-color": {
     "category": "The system",
     "kind": "procedure",
@@ -3143,6 +3179,12 @@
     "call": "(release-sprite! sprite)",
     "description": "Invalidate every alias once. Detached sprites dispose immediately; existing native display attachments retain backing until display-clear-sprites!, reset or teardown. Released aliases cannot remove/re-add/query. All live/stale roots refuse session writer/reader. Successful restore/halt/reboot clean resources; ordinary errors and refused restore preserve committed state. Synchronous barrier; no value."
   },
+  "release-tile-set!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(release-tile-set! tiles)",
+    "description": "Drain earlier mutations/errors, invalidate all aliases once, return no value. Attached display reserves retain the set and shared image until replacement/removal/reset; detached released sets collect immediately. Same64-image/32MiB backing quota counts retained released planes. Second release refuses. No GC finalizers."
+  },
   "reset-console-presentation!": {
     "category": "The system",
     "kind": "procedure",
@@ -3171,13 +3213,19 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(scroll-x! handle amount)",
-    "description": "Move pixel contents right for positive signed 32-bit exact amount, left for negative. Exposed pixels become transparent RGBA zero; shifts at least the width clear the buffer. Does not change the pen or layer alpha. Batched; returns no value."
+    "description": "Move pixel contents right/left in pixels, or tile cells right/left in columns, using signed32 exact amount. Pixel gaps become transparent RGBA zero; shifts at least width clear. Tile cells crossing the negative edge are discarded; off-right cells remain. Positive coordinate overflow refuses. Keeps pen/layer alpha. Batched; no value."
   },
   "scroll-y!": {
     "category": "The system",
     "kind": "procedure",
     "call": "(scroll-y! handle amount)",
-    "description": "Move pixel contents down for positive signed 32-bit exact amount, up for negative. Exposed pixels become transparent RGBA zero; shifts at least the height clear the buffer. Does not change the pen or layer alpha. Batched; returns no value."
+    "description": "Move pixel contents down/up in pixels, or tile cells down/up in rows, using signed32 exact amount. Pixel gaps become transparent RGBA zero; shifts at least height clear. Tile cells crossing the negative edge are discarded; off-bottom cells remain. Positive coordinate overflow refuses. Keeps pen/layer alpha. Batched; no value."
+  },
+  "set-cell-size!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-cell-size! tile-handle width height)",
+    "description": "Set exact positive CSS cell dimensions, at most4096/axis and4194304 area. Keeps map/tile size. Synchronous barrier; no value."
   },
   "set-console-cell!": {
     "category": "The system",
@@ -3255,13 +3303,19 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(set-display-mode! n mode)",
-    "description": "Select off, solid-color, text, pixel or sprite for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value."
+    "description": "Select off, solid-color, text, pixel, tile or sprite for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value."
   },
   "set-display-sort-by-y!": {
     "category": "The system",
     "kind": "procedure",
     "call": "(set-display-sort-by-y! handle boolean)",
     "description": "Select stable ascending-y render order without rearranging insertion order. Strict boolean, current sprite display only. Batched; no value."
+  },
+  "set-display-tile-set!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-display-tile-set! tile-handle tiles-or-false)",
+    "description": "Attach a validated live set or detach with #f, preserving map and cell-size. Replacement retains the new dependency before dropping the old one. Clears one bounded conversion surface. Synchronous ordering barrier; no value."
   },
   "set-input-text-caret!": {
     "category": "The system",
@@ -3274,6 +3328,18 @@
     "kind": "procedure",
     "call": "(set-input-text-context! revision text start end)",
     "description": "Install an editor-owned Unicode window of at most 3000 UTF-8 bytes and scalar selection 0<=start<=end<=string-length. Requires text+replacement scope. Revision is an exact unsigned 64-bit snapshot token: initial 0 is valid; changed contexts strictly increase; exact same revision/text/selection is a no-op. Stale or same-revision changed data refuses before context/native effects. Preserves queued historical events and pending reader. A synchronous drawing/error barrier, returning unspecified. Context/selection/revision are transient, not images."
+  },
+  "set-odd-column-offset!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-odd-column-offset! tile-handle fraction)",
+    "description": "Set finite real vertical fractional-cell shift within[-1024,1024], binary64; deferred, no value."
+  },
+  "set-odd-row-offset!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-odd-row-offset! tile-handle fraction)",
+    "description": "Set finite real horizontal fractional-cell shift within[-1024,1024], binary64; deferred, no value."
   },
   "set-pen-color!": {
     "category": "The system",
@@ -3341,6 +3407,24 @@
     "call": "(set-sprite-y! sprite y)",
     "description": "Set centre y, finite real within +/-1048576 CSS pixels. Batched; no value."
   },
+  "set-tile!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-tile! tile-handle column row index-or-false)",
+    "description": "Set a visible grid cell to an exact nonnegative signed32 tile index, or #f to unset. Negative/off-grid coordinates refuse. Up to16384 stored cells per reserve. Deferred owned copies;100 calls make one2400-byte worker post. Whole-envelope validation precedes all effects; no value."
+  },
+  "set-tile-map!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-tile-map! tile-handle rows)",
+    "description": "Replace map at origin0/0 from rectangular proper lists/vectors of rows, with nonnegative signed32 indices or #f empty cells. Copies/validates every row/index before staging; ragged, oversized or poisoned suffix has no map prefix effect. Empty matrices clear. At most4096 per axis and16384 cells, including empty cells. Bounded700-index chunks then atomic commit; one private transaction per Host. Synchronous ordered call, no per-cell requests, no value. Earlier delivered envelopes are not rolled back. Reference replay remains256 calls/1MiB and reserves the complete operation before staging."
+  },
+  "set-tile-overlap!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-tile-overlap! tile-handle boolean)",
+    "description": "Set strict boolean native-size overlap, preserving insertion order; deferred, no value."
+  },
   "sprite-bounds": {
     "category": "The system",
     "kind": "procedure",
@@ -3401,6 +3485,54 @@
     "call": "(sprite? value)",
     "description": "Canonical sprite-wrapper predicate including stale/released values, not a liveness test. Same-named user record types do not qualify."
   },
+  "tile": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(tile tile-handle column row)",
+    "description": "Stored nonnegative tile index or #f for empty, including off-page queries. Exact signed32 cell coordinates. Indices beyond the source set remain stored but are not rendered."
+  },
+  "tile-dimensions": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(tile-dimensions tile-handle)",
+    "description": "Visible (columns rows), max(1,floor(page-axis/cell-axis)); not stored map dimensions. Renderer CSS geometry, never text cells or DPR."
+  },
+  "tile-overlap?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(tile-overlap? tile-handle)",
+    "description": "Selected overlap flag, initially#f. False stretches tiles to cells; true draws at native tile dimensions with row-major covering."
+  },
+  "tile-set-dimensions": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(tile-set-dimensions tiles)",
+    "description": "Fresh (columns rows) of whole tiles in the source. Each axis is max(1,floor(image-axis/tile-axis)); partial trailing tiles are omitted except that a larger-than-source tile still has index0."
+  },
+  "tile-set-image": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(tile-set-image tiles)",
+    "description": "Alias of the exact source image authority, possibly stale after release-image!. Does not grant another ownership reference."
+  },
+  "tile-set?": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(tile-set? value)",
+    "description": "Canonical tile-set wrapper predicate, including stale/released values; not liveness."
+  },
+  "tile-size": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(tile-size tiles)",
+    "description": "Fresh (width height) in source image pixels, from a live immutable tile set."
+  },
+  "ui-alert-dialog": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-alert-dialog title message completion)",
+    "description": "Requires console-ui. Construct an in-loop alert with an OK button. Completion receives app and #t on acknowledgment (including Escape), or #f on recovery/cancellation. Message is at most2048 scalars; no browser popup or blocking reader."
+  },
   "ui-application": {
     "category": "The system",
     "kind": "procedure",
@@ -3423,7 +3555,13 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(ui-close-dialog! app result)",
-    "description": "Requires console-ui. Close the current modal, request a full uncovering repaint and invoke its completion callback with app and result."
+    "description": "Requires console-ui. Close the current modal and invoke its completion callback with app and result. Standard dialogs stage their covered-area restoration; filename dialogs retain full uncovering repaint."
+  },
+  "ui-confirm-dialog": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-confirm-dialog title message completion)",
+    "description": "Requires console-ui. Construct an in-loop OK/Cancel confirmation. Completion receives app and #t for OK or #f for Cancel/Escape/recovery. Message is at most2048 scalars; no browser popup or blocking reader."
   },
   "ui-done?": {
     "category": "The system",
@@ -3442,6 +3580,12 @@
     "kind": "procedure",
     "call": "(ui-draw-checkbox! rectangle label checked? enabled? theme)",
     "description": "Requires console-ui. Paint a clipped checkbox and label; does not change model data or read input."
+  },
+  "ui-draw-dialog!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-draw-dialog! dialog size theme [damage])",
+    "description": "Requires console-ui. Paint an alert, confirm, prompt or filename modal after its background. Message text wraps to cell columns and clips on small surfaces. First paint/resize restores the frame; edits/focus paint only affected controls, and ignored motion draws nothing."
   },
   "ui-draw-file-dialog!": {
     "category": "The system",
@@ -3604,6 +3748,12 @@
     "kind": "procedure",
     "call": "(ui-open-dialog! app dialog)",
     "description": "Requires console-ui. Open one modal inside the existing loop, cancel capture and invalidate its bounds. Refuse nested dialogs; never start a competing reader or event loop."
+  },
+  "ui-prompt-dialog": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-prompt-dialog title message initial completion)",
+    "description": "Requires console-ui. Construct an in-loop single-line prompt with initial text and OK/Cancel. Completion receives app and an accepted string (including empty), or #f on Cancel/Escape/recovery. Text is at most512 scalars; key-driven CP437 presentation, not clipboard/IME input."
   },
   "ui-quit!": {
     "category": "The system",

@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 634, in 22 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 659, in 22 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -56,7 +56,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Output](#output) — `display`, `format`, `newline`, `write`
 - [Ports](#ports) — `binary-port?`, `char-ready?`, `eof-object`, `eof-object?`, `get-output-string`, `json-read`, `json-write`, `open-input-string`, `open-output-string`, `peek-char`, `peek-u8`, `read`, `read-bytevector`, `read-bytevector!`, `read-char`, `read-line`, `read-string`, `read-u8`, `textual-port?`, `with-output-to-string`, `write-bytevector`, `write-char`, `write-string`, `write-u8`
 - [Files](#files) — `call-with-binary-input-file`, `call-with-binary-output-file`, `call-with-input-file`, `call-with-input-output-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `file-exists?`, `open-binary-input-file`, `open-binary-output-file`, `open-input-file`, `open-input-output-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
-- [The system](#the-system) — `*env*`, `clear`, `clear!`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-presentation-settings`, `console-read-event`, `console-release-top!`, `console-reserve-top!`, `console-reserved-top`, `console-restore-screen!`, `console-save-screen!`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-add-sprite!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-clear-sprites!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-remove-sprite!`, `display-scroll!`, `display-size`, `display-sort-by-y?`, `display-write-at!`, `display?`, `draw-ellipse`, `draw-image`, `draw-line`, `draw-poly`, `draw-rect`, `exit`, `fill-ellipse`, `fill-poly`, `fill-rect`, `get-internal-real-time`, `image-height`, `image-pixel`, `image-region`, `image-width`, `image?`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-pointer-action`, `input-event-pointer-button`, `input-event-pointer-buttons`, `input-event-pointer-id`, `input-event-pointer-type`, `input-event-position`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event-wheel-delta`, `input-event-wheel-unit`, `input-event?`, `input-key-down?`, `input-position->console-cell`, `input-read-event`, `internal-time-units-per-second`, `load`, `load-image`, `main-module?`, `make-image`, `make-sprite`, `pen-color`, `pixel`, `pixel-dimensions`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `release-image!`, `release-sprite!`, `reset-console-presentation!`, `reset-prompt!`, `run-file`, `save-image`, `scroll-x!`, `scroll-y!`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-console-presentation!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-display-sort-by-y!`, `set-input-text-caret!`, `set-input-text-context!`, `set-pen-color!`, `set-pixel!`, `set-prompt!`, `set-sprite-image!`, `set-sprite-position!`, `set-sprite-rotation!`, `set-sprite-scale!`, `set-sprite-tint!`, `set-sprite-visible!`, `set-sprite-x!`, `set-sprite-y!`, `sprite-bounds`, `sprite-image`, `sprite-overlap?`, `sprite-rotation`, `sprite-scale`, `sprite-tint`, `sprite-visible?`, `sprite-x`, `sprite-y`, `sprite?`, `ui-application`, `ui-capture`, `ui-cell!`, `ui-close-dialog!`, `ui-done?`, `ui-draw-button!`, `ui-draw-checkbox!`, `ui-draw-file-dialog!`, `ui-draw-menu!`, `ui-draw-slider!`, `ui-draw-window!`, `ui-drive!`, `ui-driver`, `ui-file-dialog`, `ui-focus`, `ui-focus!`, `ui-input-boundary!`, `ui-invalidate!`, `ui-menu`, `ui-menu-bar`, `ui-menu-bar-active?`, `ui-menu-bar-close!`, `ui-menu-bar-help!`, `ui-menu-bar-update!`, `ui-menu-event!`, `ui-menu-focus!`, `ui-menu-heading`, `ui-menu-item`, `ui-menu-item-bounds`, `ui-menu-rectangle`, `ui-menu-views`, `ui-modal`, `ui-model`, `ui-open-dialog!`, `ui-quit!`, `ui-rectangle`, `ui-release-capture!`, `ui-run!`, `ui-set-menu-bar!`, `ui-set-model!`, `ui-set-views!`, `ui-size`, `ui-started?`, `ui-step!`, `ui-theme`, `ui-view`, `ui-write!`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-reserved-top`, `with-console-screen`, `with-console-state`, `with-input-events`
+- [The system](#the-system) — `*env*`, `cell-size`, `clear`, `clear!`, `compose-image`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-presentation-settings`, `console-read-event`, `console-release-top!`, `console-reserve-top!`, `console-reserved-top`, `console-restore-screen!`, `console-save-screen!`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-add-sprite!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-clear-sprites!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-remove-sprite!`, `display-scroll!`, `display-size`, `display-sort-by-y?`, `display-tile-set`, `display-write-at!`, `display?`, `draw-ellipse`, `draw-image`, `draw-line`, `draw-poly`, `draw-rect`, `exit`, `fill-ellipse`, `fill-poly`, `fill-rect`, `get-internal-real-time`, `image-height`, `image-pixel`, `image-region`, `image-width`, `image?`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-pointer-action`, `input-event-pointer-button`, `input-event-pointer-buttons`, `input-event-pointer-id`, `input-event-pointer-type`, `input-event-position`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event-wheel-delta`, `input-event-wheel-unit`, `input-event?`, `input-key-down?`, `input-position->console-cell`, `input-read-event`, `internal-time-units-per-second`, `load`, `load-image`, `main-module?`, `make-image`, `make-sprite`, `make-tile-set`, `odd-column-offset`, `odd-row-offset`, `pen-color`, `pixel`, `pixel-dimensions`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `release-image!`, `release-sprite!`, `release-tile-set!`, `reset-console-presentation!`, `reset-prompt!`, `run-file`, `save-image`, `scroll-x!`, `scroll-y!`, `set-cell-size!`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-console-presentation!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-display-sort-by-y!`, `set-display-tile-set!`, `set-input-text-caret!`, `set-input-text-context!`, `set-odd-column-offset!`, `set-odd-row-offset!`, `set-pen-color!`, `set-pixel!`, `set-prompt!`, `set-sprite-image!`, `set-sprite-position!`, `set-sprite-rotation!`, `set-sprite-scale!`, `set-sprite-tint!`, `set-sprite-visible!`, `set-sprite-x!`, `set-sprite-y!`, `set-tile!`, `set-tile-map!`, `set-tile-overlap!`, `sprite-bounds`, `sprite-image`, `sprite-overlap?`, `sprite-rotation`, `sprite-scale`, `sprite-tint`, `sprite-visible?`, `sprite-x`, `sprite-y`, `sprite?`, `tile`, `tile-dimensions`, `tile-overlap?`, `tile-set-dimensions`, `tile-set-image`, `tile-set?`, `tile-size`, `ui-alert-dialog`, `ui-application`, `ui-capture`, `ui-cell!`, `ui-close-dialog!`, `ui-confirm-dialog`, `ui-done?`, `ui-draw-button!`, `ui-draw-checkbox!`, `ui-draw-dialog!`, `ui-draw-file-dialog!`, `ui-draw-menu!`, `ui-draw-slider!`, `ui-draw-window!`, `ui-drive!`, `ui-driver`, `ui-file-dialog`, `ui-focus`, `ui-focus!`, `ui-input-boundary!`, `ui-invalidate!`, `ui-menu`, `ui-menu-bar`, `ui-menu-bar-active?`, `ui-menu-bar-close!`, `ui-menu-bar-help!`, `ui-menu-bar-update!`, `ui-menu-event!`, `ui-menu-focus!`, `ui-menu-heading`, `ui-menu-item`, `ui-menu-item-bounds`, `ui-menu-rectangle`, `ui-menu-views`, `ui-modal`, `ui-model`, `ui-open-dialog!`, `ui-prompt-dialog`, `ui-quit!`, `ui-rectangle`, `ui-release-capture!`, `ui-run!`, `ui-set-menu-bar!`, `ui-set-model!`, `ui-set-views!`, `ui-size`, `ui-started?`, `ui-step!`, `ui-theme`, `ui-view`, `ui-write!`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-reserved-top`, `with-console-screen`, `with-console-state`, `with-input-events`
 - [The compiler and reader](#the-compiler-and-reader) — `documentation`, `documentation-category`
 - [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `filesystem-safe-extraction?`, `make-directory`
 - [Compiled code](#compiled-code) — `compile-file`, `compile-file-pathname`, `compiler-analyze`
@@ -1716,13 +1716,21 @@ Chapter 12 of the manual, [Console, input and program text layers](12-console-in
 `*env*`  
 The VM environment hash table, keyed by symbols. tab-width controls console tab stops; defaults and user settings are loaded at reboot. Interactive changes last for the session.
 
+**`cell-size`** · *procedure*  
+`(cell-size tile-handle)`  
+Fresh (width height) in drawable CSS pixels. Initially(16 16), independent of source tile-size.
+
 **`clear`** · *procedure*  
 `(clear)`  
 An alias for console-clear!: clears the console without changing the session.
 
 **`clear!`** · *procedure*  
 `(clear! handle [color])`  
-Replace every pixel with transparent RGBA zero by default, or an optional standard color; does not blend or change the pen. Pixel-only, not the console clear alias. Does not resize or change layer alpha. Batched; returns no value.
+For pixels, replace every pixel with transparent RGBA zero by default or an optional standard color, without blending/changing pen. For tiles, empty every map cell; no color argument, and keep the attached tile set. Not the console clear alias. Does not resize or change layer alpha. Batched; returns no value.
+
+**`compose-image`** · *procedure*  
+`(compose-image width height parts)`  
+Create a fresh immutable CPU bitmap using a narrow off-screen PixelDisplay, not a generic F7 display handle. Explicit parts are proper lists/vectors (image x y w h sx sy sw sh), at most64. All sources/rectangles validate before allocation/drawing. Nearest-neighbor source-over in part order, destination clipping and source skip rules match draw-image. Size limits/shared bitmap quota match make-image; uses no canvas/renderer/input and keeps sources unchanged. Final plane is independently owned, release-image! required. Generic make-display/install-display! remain pending.
 
 **`console-cell`** · *procedure*  
 `(console-cell column row)`  
@@ -1907,6 +1915,10 @@ The committed drawable page surface as (width height), rounded to whole CSS pixe
 **`display-sort-by-y?`** · *procedure*  
 `(display-sort-by-y? handle)`  
 Selected sprite-display y sorting, initially\#f. Ordered query. Ascending centre y draws lower sprites last; equal-y insertion order is stable.
+
+**`display-tile-set`** · *procedure*  
+`(display-tile-set tile-handle)`  
+Alias of the attached tile set or \#f, possibly stale after release; not new ownership.
 
 **`display-write-at!`** · *procedure*  
 `(display-write-at! handle column row text [foreground [background]])`  
@@ -2184,6 +2196,18 @@ Create an immutable owned bitmap image, transparent RGBA zero by default, or fil
 `(make-sprite image)`  
 Create a detached owned sprite retaining an immutable live bitmap without copying pixels. Initially centre0/0,scale1,clockwise rotation0,no tint,visible. At most256 sprites per Host including released attachments. Explicit release-sprite! required; no finalizers. Sprite operations require a renderer binding; the headless CLI does not gain graphics.
 
+**`make-tile-set`** · *procedure*  
+`(make-tile-set image width height)`  
+Create an owned immutable tile set retaining a live same-Host bitmap. Exact positive tile width/height in source pixels, at most4096/axis and4194304 pixels. Source plane is shared, not copied; source image release invalidates image aliases but not this dependency.64 sets per Host include released attached sets. Explicit release-tile-set! required. CPU geometry needs no renderer; tile displays require one. All live/stale wrappers refuse session images.
+
+**`odd-column-offset`** · *procedure*  
+`(odd-column-offset tile-handle)`  
+Odd columns' vertical shift in fractions of cell height, initially0; ordered query.
+
+**`odd-row-offset`** · *procedure*  
+`(odd-row-offset tile-handle)`  
+Odd rows' horizontal shift in fractions of cell width, initially0; ordered query.
+
 **`pen-color`** · *procedure*  
 `(pen-color handle)`  
 Attached pixel layer's pen as a fresh immutable canonical color record; initially opaque white. Independent of console/text style, layer alpha and clear!. Query delivers earlier drawing/errors. Pure colors can be saved; opaque handles cannot.
@@ -2220,6 +2244,10 @@ Flush and report earlier drawing, then consume this bitmap's ownership reference
 `(release-sprite! sprite)`  
 Invalidate every alias once. Detached sprites dispose immediately; existing native display attachments retain backing until display-clear-sprites!, reset or teardown. Released aliases cannot remove/re-add/query. All live/stale roots refuse session writer/reader. Successful restore/halt/reboot clean resources; ordinary errors and refused restore preserve committed state. Synchronous barrier; no value.
 
+**`release-tile-set!`** · *procedure*  
+`(release-tile-set! tiles)`  
+Drain earlier mutations/errors, invalidate all aliases once, return no value. Attached display reserves retain the set and shared image until replacement/removal/reset; detached released sets collect immediately. Same64-image/32MiB backing quota counts retained released planes. Second release refuses. No GC finalizers.
+
 **`reset-console-presentation!`** · *procedure*  
 `(reset-console-presentation!)`  
 Remove only the presentation setting from \*env\*, restoring default diagnostic/syntax colors and disabling extra restart status. Does not change prompt templates, console selections, input/history, files or \_. Returns no value.
@@ -2238,11 +2266,15 @@ Return encoded PNG byte count after writing an immutable bitmap through restrict
 
 **`scroll-x!`** · *procedure*  
 `(scroll-x! handle amount)`  
-Move pixel contents right for positive signed 32-bit exact amount, left for negative. Exposed pixels become transparent RGBA zero; shifts at least the width clear the buffer. Does not change the pen or layer alpha. Batched; returns no value.
+Move pixel contents right/left in pixels, or tile cells right/left in columns, using signed32 exact amount. Pixel gaps become transparent RGBA zero; shifts at least width clear. Tile cells crossing the negative edge are discarded; off-right cells remain. Positive coordinate overflow refuses. Keeps pen/layer alpha. Batched; no value.
 
 **`scroll-y!`** · *procedure*  
 `(scroll-y! handle amount)`  
-Move pixel contents down for positive signed 32-bit exact amount, up for negative. Exposed pixels become transparent RGBA zero; shifts at least the height clear the buffer. Does not change the pen or layer alpha. Batched; returns no value.
+Move pixel contents down/up in pixels, or tile cells down/up in rows, using signed32 exact amount. Pixel gaps become transparent RGBA zero; shifts at least height clear. Tile cells crossing the negative edge are discarded; off-bottom cells remain. Positive coordinate overflow refuses. Keeps pen/layer alpha. Batched; no value.
+
+**`set-cell-size!`** · *procedure*  
+`(set-cell-size! tile-handle width height)`  
+Set exact positive CSS cell dimensions, at most4096/axis and4194304 area. Keeps map/tile size. Synchronous barrier; no value.
 
 **`set-console-cell!`** · *procedure*  
 `(set-console-cell! column row glyph [foreground [background]])`  
@@ -2294,11 +2326,15 @@ Select inverse drawing for a program text layer. Requires a boolean. Transparent
 
 **`set-display-mode!`** · *procedure*  
 `(set-display-mode! n mode)`  
-Select off, solid-color, text, pixel or sprite for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value.
+Select off, solid-color, text, pixel, tile or sprite for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value.
 
 **`set-display-sort-by-y!`** · *procedure*  
 `(set-display-sort-by-y! handle boolean)`  
 Select stable ascending-y render order without rearranging insertion order. Strict boolean, current sprite display only. Batched; no value.
+
+**`set-display-tile-set!`** · *procedure*  
+`(set-display-tile-set! tile-handle tiles-or-false)`  
+Attach a validated live set or detach with \#f, preserving map and cell-size. Replacement retains the new dependency before dropping the old one. Clears one bounded conversion surface. Synchronous ordering barrier; no value.
 
 **`set-input-text-caret!`** · *procedure*  
 `(set-input-text-caret! x y height)`  
@@ -2307,6 +2343,14 @@ Place the native IME capture caret relative to drawable CSS page pixels, excludi
 **`set-input-text-context!`** · *procedure*  
 `(set-input-text-context! revision text start end)`  
 Install an editor-owned Unicode window of at most 3000 UTF-8 bytes and scalar selection 0\<=start\<=end\<=string-length. Requires text+replacement scope. Revision is an exact unsigned 64-bit snapshot token: initial 0 is valid; changed contexts strictly increase; exact same revision/text/selection is a no-op. Stale or same-revision changed data refuses before context/native effects. Preserves queued historical events and pending reader. A synchronous drawing/error barrier, returning unspecified. Context/selection/revision are transient, not images.
+
+**`set-odd-column-offset!`** · *procedure*  
+`(set-odd-column-offset! tile-handle fraction)`  
+Set finite real vertical fractional-cell shift within\[-1024,1024\], binary64; deferred, no value.
+
+**`set-odd-row-offset!`** · *procedure*  
+`(set-odd-row-offset! tile-handle fraction)`  
+Set finite real horizontal fractional-cell shift within\[-1024,1024\], binary64; deferred, no value.
 
 **`set-pen-color!`** · *procedure*  
 `(set-pen-color! handle color)`  
@@ -2352,6 +2396,18 @@ Set centre x, finite real within +/-1048576 CSS pixels. Serialized as binary64, 
 `(set-sprite-y! sprite y)`  
 Set centre y, finite real within +/-1048576 CSS pixels. Batched; no value.
 
+**`set-tile!`** · *procedure*  
+`(set-tile! tile-handle column row index-or-false)`  
+Set a visible grid cell to an exact nonnegative signed32 tile index, or \#f to unset. Negative/off-grid coordinates refuse. Up to16384 stored cells per reserve. Deferred owned copies;100 calls make one2400-byte worker post. Whole-envelope validation precedes all effects; no value.
+
+**`set-tile-map!`** · *procedure*  
+`(set-tile-map! tile-handle rows)`  
+Replace map at origin0/0 from rectangular proper lists/vectors of rows, with nonnegative signed32 indices or \#f empty cells. Copies/validates every row/index before staging; ragged, oversized or poisoned suffix has no map prefix effect. Empty matrices clear. At most4096 per axis and16384 cells, including empty cells. Bounded700-index chunks then atomic commit; one private transaction per Host. Synchronous ordered call, no per-cell requests, no value. Earlier delivered envelopes are not rolled back. Reference replay remains256 calls/1MiB and reserves the complete operation before staging.
+
+**`set-tile-overlap!`** · *procedure*  
+`(set-tile-overlap! tile-handle boolean)`  
+Set strict boolean native-size overlap, preserving insertion order; deferred, no value.
+
 **`sprite-bounds`** · *procedure*  
 `(sprite-bounds sprite)`  
 Native conservative radius-square as (left top right bottom), radius=hypot(image-width\*scale,image-height\*scale)/2. Unchanged by rotation, visibility, attachment or clipping; not tight rotated AABB or pixel-perfect collision. Ordered query.
@@ -2392,6 +2448,38 @@ Centre y in drawable CSS pixels. Query delivers earlier mutations/errors.
 `(sprite? value)`  
 Canonical sprite-wrapper predicate including stale/released values, not a liveness test. Same-named user record types do not qualify.
 
+**`tile`** · *procedure*  
+`(tile tile-handle column row)`  
+Stored nonnegative tile index or \#f for empty, including off-page queries. Exact signed32 cell coordinates. Indices beyond the source set remain stored but are not rendered.
+
+**`tile-dimensions`** · *procedure*  
+`(tile-dimensions tile-handle)`  
+Visible (columns rows), max(1,floor(page-axis/cell-axis)); not stored map dimensions. Renderer CSS geometry, never text cells or DPR.
+
+**`tile-overlap?`** · *procedure*  
+`(tile-overlap? tile-handle)`  
+Selected overlap flag, initially\#f. False stretches tiles to cells; true draws at native tile dimensions with row-major covering.
+
+**`tile-set-dimensions`** · *procedure*  
+`(tile-set-dimensions tiles)`  
+Fresh (columns rows) of whole tiles in the source. Each axis is max(1,floor(image-axis/tile-axis)); partial trailing tiles are omitted except that a larger-than-source tile still has index0.
+
+**`tile-set-image`** · *procedure*  
+`(tile-set-image tiles)`  
+Alias of the exact source image authority, possibly stale after release-image!. Does not grant another ownership reference.
+
+**`tile-set?`** · *procedure*  
+`(tile-set? value)`  
+Canonical tile-set wrapper predicate, including stale/released values; not liveness.
+
+**`tile-size`** · *procedure*  
+`(tile-size tiles)`  
+Fresh (width height) in source image pixels, from a live immutable tile set.
+
+**`ui-alert-dialog`** · *procedure*  
+`(ui-alert-dialog title message completion)`  
+Requires console-ui. Construct an in-loop alert with an OK button. Completion receives app and \#t on acknowledgment (including Escape), or \#f on recovery/cancellation. Message is at most2048 scalars; no browser popup or blocking reader.
+
 **`ui-application`** · *procedure*  
 `(ui-application model layout event update render cleanup)`  
 Requires console-ui. Construct a transient cell-based application with layout(app,size), event(app,event,target), update(app,now,elapsed), render(app,damage) and cleanup(app) callbacks. Construction does not draw, own input or run callbacks. Keep persistent model data separate from live UI/resources.
@@ -2406,7 +2494,11 @@ Requires console-ui. Write one raw CP437 cell only inside an effective cell clip
 
 **`ui-close-dialog!`** · *procedure*  
 `(ui-close-dialog! app result)`  
-Requires console-ui. Close the current modal, request a full uncovering repaint and invoke its completion callback with app and result.
+Requires console-ui. Close the current modal and invoke its completion callback with app and result. Standard dialogs stage their covered-area restoration; filename dialogs retain full uncovering repaint.
+
+**`ui-confirm-dialog`** · *procedure*  
+`(ui-confirm-dialog title message completion)`  
+Requires console-ui. Construct an in-loop OK/Cancel confirmation. Completion receives app and \#t for OK or \#f for Cancel/Escape/recovery. Message is at most2048 scalars; no browser popup or blocking reader.
 
 **`ui-done?`** · *procedure*  
 `(ui-done? app)`  
@@ -2419,6 +2511,10 @@ Requires console-ui. Paint a clipped bracketed button using selection/disabled c
 **`ui-draw-checkbox!`** · *procedure*  
 `(ui-draw-checkbox! rectangle label checked? enabled? theme)`  
 Requires console-ui. Paint a clipped checkbox and label; does not change model data or read input.
+
+**`ui-draw-dialog!`** · *procedure*  
+`(ui-draw-dialog! dialog size theme [damage])`  
+Requires console-ui. Paint an alert, confirm, prompt or filename modal after its background. Message text wraps to cell columns and clips on small surfaces. First paint/resize restores the frame; edits/focus paint only affected controls, and ignored motion draws nothing.
 
 **`ui-draw-file-dialog!`** · *procedure*  
 `(ui-draw-file-dialog! dialog size theme [damage])`  
@@ -2527,6 +2623,10 @@ Requires console-ui. Return application model data, not a screen receipt.
 **`ui-open-dialog!`** · *procedure*  
 `(ui-open-dialog! app dialog)`  
 Requires console-ui. Open one modal inside the existing loop, cancel capture and invalidate its bounds. Refuse nested dialogs; never start a competing reader or event loop.
+
+**`ui-prompt-dialog`** · *procedure*  
+`(ui-prompt-dialog title message initial completion)`  
+Requires console-ui. Construct an in-loop single-line prompt with initial text and OK/Cancel. Completion receives app and an accepted string (including empty), or \#f on Cancel/Escape/recovery. Text is at most512 scalars; key-driven CP437 presentation, not clipboard/IME input.
 
 **`ui-quit!`** · *procedure*  
 `(ui-quit! app)`  

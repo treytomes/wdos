@@ -433,7 +433,12 @@ export function createReplWorkerKernel(options) {
     } else if (message.type === 'debugger-snapshot') {
       options.onDebuggerSnapshot?.(message.snapshot);
     } else if (message.type === 'repl-state') {
-      if (['prompt', 'complete', 'failed'].includes(message.state)) host.cancelBitmapFiles();
+      if (['prompt', 'complete', 'failed'].includes(message.state)) {
+        host.cancelBitmapFiles();
+        // A native trap may skip Lisp unwind. Retain committed F4/F5/F6
+        // resources, but never strand an unfinished private map transaction.
+        host._graphics.tiles.transaction = null;
+      }
       if (['prompt', 'continuation', 'application-input', 'debugger-input', 'complete', 'failed'].includes(message.state))
         options.onReplState?.(message.state);
     } else if (message.type === 'graphics-batch' || message.type === 'graphics-text-batch') {

@@ -261,7 +261,7 @@ the design, and it is settled in [docs/display.md](docs/display.md) and
        retain backing until their last reference is removed. Finite quotas,
        non-reused IDs, acyclic shared dependencies and failure cleanup are
        required. F4 implements bitmap `release-image!` and lifecycle/parity paces
-       below; F5 adds release-sprite!, while F6/F7 still require their named
+       below; F5 adds release-sprite!, F6 adds release-tile-set!, while F7 still requires its named
        release APIs before shipping.
 - [x] **What an image of the session does with them — common default settled.**
        [The image contract](docs/graphics-boundary.md#settled-future-design-common-session-image-default)
@@ -575,13 +575,23 @@ These checks are not physical browser/Tauri or F6/F7/F8 certification.
 
 ### F6. Tile sets and tile maps
 
-- [ ] A tile set is an image and a tile size; a tile display takes one, with
+- [x] A tile set is an image and a tile size; a tile display takes one, with
       its cell size, and `set-tile!`, `tile`, `clear!`, the odd-row and
       odd-column offsets, `overlap`, and the scrolls.
-- [ ] **Building a tile set** from parts: draw or paste images into an
-      off-screen pixel display (F7) and take its image as the set, so a
-      program composes a set from separate files.
-- [ ] Setting a whole map from a list or a vector of rows in one call.
+- [x] **Building a tile set** from parts: `compose-image` uses a narrow bounded
+       CPU off-screen PixelDisplay and returns an owned immutable bitmap, so a
+       program composes separate loaded PNGs without exposing F7's unfinished
+       generic make-display/install-display! API. The finite composition example
+       renders the resulting set and saves/loads `/tmp/f6-composed.png`.
+- [x] Setting a whole map from a list or a vector of rows in one call.
+
+F6's frozen API/units/limits/lifetime are in manual12 and graphics-boundary.md.
+Actual reference/compiled checks cover source copies, native geometry/scroll,
+retained release, quotas, poisoned suffixes, staged16384-cell maps,100-write
+one2400-byte transport, interruption/continue/abort, session writer/reader and
+finite guarded examples. Standalone compiled readonly-PNG apps compose/save/maps
+and test fault cleanup with no REPL. Generic F7 displays and physical
+browser/Tauri/GPU/hardware certification remain pending; no native claim follows.
 
 ### F7. Off-screen displays
 

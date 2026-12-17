@@ -9,6 +9,8 @@ import { createTerminalControl } from './terminal-control.js';
 import { BITMAP, Bitmaps, bitmapSize } from './bitmap.js';
 import { SpriteDisplay } from '../display/sprite.js';
 import { SPRITE, SPRITE_MUTATIONS, Sprites } from './sprites.js';
+import { TileDisplay } from '../display/tile.js';
+import { TILE, TILE_MUTATIONS, Tiles } from './tiles.js';
 
 export const GRAPHICS = Object.freeze({
   layer: 0, mode: 1, setMode: 2, alpha: 3, setAlpha: 4, color: 5, setColor: 6,
@@ -27,6 +29,7 @@ export class Graphics {
     this.nextId = 1;
     this.bitmaps = new Bitmaps();
     this.sprites = new Sprites(this.bitmaps);
+    this.tiles = new Tiles(this.bitmaps);
     /** @type {() => void} */ this.onReset = () => {};
     /** @type {Map<number, { index: number, generation: number }>} */
     this.handles = new Map();
@@ -51,6 +54,7 @@ export class Graphics {
     if (request === GRAPHICS.batchText) {
       if (packet.length > GRAPHICS_BATCH_BYTES) return STATUS.invalid;
       /** @type {(() => void)[]} */ const effects = [];
+      this.tiles.shadow = new Map();
       try {
         for (let at = 0; at < packet.length;) {
           if (packet.length - at < 4) return STATUS.invalid;
@@ -58,13 +62,14 @@ export class Graphics {
           if (size < 8 || size > packet.length - at - 4) return STATUS.invalid;
           const bytes = packet.subarray(at + 4, at + 4 + size);
           const op = new DataView(bytes.buffer, bytes.byteOffset, bytes.length).getUint32(4, true);
-          if (![0, 5, 7, 15, 16, 17, 19, ...PIXEL_MUTATIONS, BITMAP.draw, ...SPRITE_MUTATIONS].includes(op)) return STATUS.invalid;
+          if (![0, 5, 7, 15, 16, 17, 19, ...PIXEL_MUTATIONS, BITMAP.draw, ...SPRITE_MUTATIONS, ...TILE_MUTATIONS].includes(op)) return STATUS.invalid;
           effects.push(this.prepare(GRAPHICS.text, bytes));
           at += 4 + size;
         }
         for (const effect of effects) effect();
         return 0;
       } catch { return STATUS.invalid; }
+      finally { this.tiles.shadow = null; }
     }
     if (request === GRAPHICS.reset) {
       if (packet.length !== 0) return STATUS.invalid;
@@ -109,7 +114,8 @@ export class Graphics {
       if (request === GRAPHICS.text) {
         const op = new DataView(packet.buffer, packet.byteOffset, packet.length).getUint32(4, true);
         return [1, 4, 6, 18, 20, ...PIXEL_QUERIES, 200, 201, 202, 203, 204, 205,
-          300,301,310,311,312,313,314,316,317].includes(op) ? packet.length : 0;
+          300,301,310,311,312,313,314,316,317,
+          400,401,402,403,404,405,406,407,410,412,414,417,420,421,422,423,429].includes(op) ? packet.length : 0;
       }
       return [0, 1, 3, 5, 7].includes(request) ? 16 : 0;
     } catch { return STATUS.invalid; }
@@ -122,6 +128,18 @@ export class Graphics {
       const view = new DataView(packet.buffer, packet.byteOffset, packet.length);
       const op = view.getUint32(4, true);
       const target = view.getUint32(0, true);
+      if (op >= TILE.make && op <= TILE.compose) {
+        let display = null;
+        if (![400,401,402,429].includes(op)) {
+          const entry = this.handles.get(target);
+          if (!entry || !this.manager || entry.index === 3 || this.manager.generation(entry.index) !== entry.generation)
+            throw new Error('stale tile display');
+          const layer = this.manager.display(entry.index);
+          if (!(layer instanceof TileDisplay) || layer === this.console) throw new Error('not a tile display');
+          display = layer;
+        }
+        return this.tiles.prepare(target,op,packet.subarray(8),display);
+      }
       if (op >= SPRITE.make && op <= SPRITE.clear) {
         if (this.manager === null) throw new Error('sprite renderer unavailable');
         let display = null;
@@ -140,6 +158,12 @@ export class Graphics {
       const entry = this.handles.get(view.getUint32(0, true));
       if (!entry || entry.index === 3 || this.manager.generation(entry.index) !== entry.generation) throw new Error('stale display handle');
       const display = this.manager.display(entry.index);
+      if (display instanceof TileDisplay && [100,113,114].includes(op)) {
+        if (op === 100 && (packet.length !== 16 || packet.subarray(8).some(n=>n!==0)))
+          throw new Error('tile clear takes no color');
+        return this.tiles.prepare(target,op === 100 ? TILE.clear : op === 113 ? TILE.scrollX : TILE.scrollY,
+          op === 100 ? packet.subarray(8,8) : packet.subarray(8),display);
+      }
       if (op === BITMAP.draw) {
         if (!(display instanceof PixelDisplay) || display === this.console || packet.length !== 44) throw new Error('invalid image draw');
         const image = this.bitmaps.get(view.getUint32(8, true));
@@ -190,7 +214,7 @@ export class Graphics {
       if (request === 1) return () => view.setUint32(4, manager.display(target).mode, true);
       if (request === 2) {
         const mode = view.getUint32(4, true);
-        if (mode > 3 && mode !== 5) throw new Error('mode is not implemented');
+        if (mode > 5) throw new Error('mode is not implemented');
         // Factory/layout errors occur before manager attachment changes.
         return () => {
           const display = manager.setMode(target, mode);
@@ -201,7 +225,7 @@ export class Graphics {
       const generation = manager.generation(target);
       let id = [...this.handles].find(([, entry]) => entry.index === target && entry.generation === generation)?.[0];
       if (id === undefined) {
-        if (this.nextId >= 0x40000000) throw new Error('graphics IDs exhausted');
+        if (this.nextId >= 0x20000000) throw new Error('graphics IDs exhausted');
         for (const [oldId, old] of this.handles) if (old.index === target) this.handles.delete(oldId);
         id = this.nextId++;
         this.handles.set(id, { index: target, generation });
@@ -307,8 +331,10 @@ export class Graphics {
     this.failure = 0;
     this.handles.clear(); // nextId deliberately never rewinds
     this.sprites.reset();
+    this.tiles.reset();
     if (this.manager) for (const slot of this.manager._slots)
-      for (const display of slot.reserve.values()) if (display instanceof SpriteDisplay) display.clearAssets();
+      for (const display of slot.reserve.values())
+        if (display instanceof SpriteDisplay || display instanceof TileDisplay) display.clearAssets();
     this.bitmaps.reset();
     if (this.manager !== null) {
       const backdrop = this.manager.layerCount > 7 ? this.manager.display(7) : null;

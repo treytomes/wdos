@@ -5,7 +5,8 @@ program text and native pixel drawing, in both evaluators.
 **F4:** owned immutable bitmap snapshots, PNG file loading/saving, explicit
 release and batched drawing.
 **F5:** owned sprites, retained bitmap dependencies and native SpriteDisplay.
-**Settled future design:** remaining F6–F7 owned-resource families below.
+**F6:** retained tile sets/maps and narrow CPU image composition.
+**Settled future design:** remaining F7 generic owned displays below.
 The console API in [console.md](console.md), frame/time APIs and CSS page-size
 query are already available. None of the work below blocks prompt styling,
 positioned text, raw CP437 cells or foreground/background colors.
@@ -36,7 +37,7 @@ The boot-loaded display library exposes the initial layer operations;
 Keep Lisp's existing `display` procedure unchanged. Program-owned text drawing
 uses cell coordinates and its own `display-dimensions`; `display-size` remains
 the CSS page query. F3 uses separate pixel dimensions; F4 adds bitmap images,
-and F5 adds sprites; tiles remain a later milestone.
+F5 adds sprites and F6 adds tiles; generic off-screen displays remain later work.
 
 ## Console protection is a prerequisite
 
@@ -84,8 +85,8 @@ and F5 adds sprites; tiles remain a later milestone.
 
 ## Settled future design: owned resources and release
 
-Bitmap images and sprites implement this contract in F4/F5 below.
-Remaining tile sets and off-screen displays exposed by F6–F7 will have
+Bitmap images, sprites and tile sets implement this contract in F4/F5/F6 below.
+Remaining off-screen displays exposed by F7 will have
 typed opaque handles, not page objects. Those families must adopt explicit
 release operations and the following rules before shipping. This section
 specifies semantics, **not new public procedure names for the remaining families**.
@@ -242,6 +243,74 @@ The implemented packet format and public contracts are in
 graphics families remain later milestones and must add their own implementation,
 resource-limit/lifecycle/dependency and evaluator parity paces. These headless
 checks do not establish native-browser raster or later F8 demo acceptance.
+
+## Additive tile transport (F6, ABI26 unchanged)
+
+`Tiles` owns canonical `<tile-set>` authority, not a second renderer. Native
+`TileDisplay` remains geometry, scrolling, culling, scaling and draw-order
+authority. No preexisting native `TileSet` class exists: the registry entry
+supplies its image and immutable tile size. Owned set IDs occupy
+0x20000000..0x2fffffff, separate from borrowed layers (now below0x20000000),
+sprites and bitmaps. Private map IDs occupy0x30000000..0x3fffffff.
+Owned IDs never reuse across Hosts; borrowed attachment IDs never rewind.
+
+Graphics12 retains its target/op prefix:
+
+| Op | Payload/result |
+| --- | --- |
+|400 make | target1; image ID, tile width/height, zero result ID |
+|401 state | image ID, tile width/height, source columns/rows (20 bytes) |
+|402 release | empty |
+|403 attach /404 attached | tile-display target; set ID or0 |
+|405/406 cell size query/set | u32 width/height |
+|407 offsets | two f64 row/column shifts |
+|408/409 offset setter | one f64 |
+|410/411 overlap query/set | strict u32 boolean |
+|412 cell | i32 column/row, i32 result(-1 empty) |
+|413 set cell | i32 column/row/index(-1 empty) |
+|414 clear | empty, synchronous internal operation |
+|415/416 scroll | i32 column/row shift |
+|417 visible dimensions | u32 columns/rows |
+|420 begin map | u32 columns/rows, zero result map ID |
+|421 map chunk | u32 map ID, linear offset, <=700 i32 indices |
+|422/423 commit/cancel | u32 map ID |
+|429 compose | target1; u32 width/height/count/zero result image ID, <=64 parts |
+
+Each composition part is image ID plus eight i32 full destination/source rectangle
+fields. Only408/409/411/413/415/416 defer. Cell size is synchronous so batch bounds
+cannot validate against wrong intermediate geometry. Existing pixel100/113/114
+also dispatch clear/scroll to tiles, without changing pixel payloads or IDs.
+Tile clear requires an absent color (eight zero bytes).
+
+100 set-tile! calls send one2400-byte worker post. A16384-cell matrix uses26
+synchronous bounded packets (begin,24 chunks,commit), not per-cell calls.
+Complete source copy/preflight precedes staging; only commit changes the map.
+One Host stages at most16384 indices; unwind cancels unfinished staging.
+Reference reserves whole-map capacity within the unchanged256-call/1MiB journal.
+Only421/429 admit >1100-byte private Lisp payloads, still bounded to2992.
+Batch preflight uses bounded shadow cell maps for sequential growth/scroll
+bounds; no canvas allocation. Poisoned suffixes/growth/positive coordinate
+overflow refuse before prefix effects. Native scroll drops cells crossing
+left/top edges; the former file header's negative-retention claim was incorrect.
+Out-of-source indices are stored but do not draw. Manual12 freezes the API.
+
+64 set entries include released attachments. Sets retain shared immutable bitmap
+planes; tile reserves retain sets. F4/F5's64-image/32MiB quota counts retained
+released planes once. Replacement validates/retains the new set before dropping
+the old. Clear empties cells, not attachment; mode swaps preserve reserves.
+Reset drops tile dependencies before bitmap reset; refused restore preserves
+committed resources. All live/stale wrappers refuse session writer/reader before
+file effects. Input/editor/screen/header policies are unchanged.
+
+Native conversion owns one canvas per tile reserve, <=4194304 pixels/4096-axis;
+seven slots bound backing to112MiB. Replacement/reset zeros discarded backing.
+`compose-image` uses a narrow CPU-only off-screen PixelDisplay, transferring its
+fresh RGBA plane into bitmap ownership without a second full snapshot allocation.
+Every <=64 full rectangle part validates before drawing; sources are unchanged.
+This fulfills F6 composition without F7's generic make-display/install-display!
+API. PNG export keeps F4's permissions and file-failure semantics.
+Actual evaluators/worker, native recorders and standalone readonly-PNG application
+checks are not physical browser/Tauri/GPU/hardware certification.
 
 ## Additive text transport
 

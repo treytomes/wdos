@@ -230,6 +230,12 @@ See [the manual](docs/manual/02-the-prompt.md#user-settings-homewdosjson).
 
 ## The display system
 
+Lisp tile maps, owned tile sets and CPU atlas composition are documented in
+[manual12](docs/manual/12-console-input-and-layers.md#tile-sets-and-maps).
+Finite examples are `tile-map.lisp` and `tile-composition.lisp` under
+`/usr/examples`; use a fresh unused layer0. Generic off-screen display handles
+remain a separate pending milestone.
+
 Eight layers, numbered 0 (front) to 7 (back), composited over black. Each layer
 can be `off`, `solidColor`, `text`, `pixel`, `tile` or `sprite`, and each owns a
 surface sized to the page rather than to a fixed resolution. Colors are plain

@@ -111,10 +111,11 @@ in explanations of non-obvious behavior.
   `input-read-event`, exact `input-event-matches?` and recovery handling.
   Legacy raw scopes use `console-read-event`. Never mix competing readers;
   guard `#f` timeout results and bound unattended waits/loops.
-- Public Lisp graphics expose off/solid-color/text/pixel/sprite layers; layer 3
+- Public Lisp graphics expose off/solid-color/text/pixel/tile/sprite layers; layer 3
   is protected console text. Pixel signatures and native clipping/limits are in
   manual 12; owned bitmap/sprite APIs and lifetimes are documented there too.
-  Tiles remain pending, and host demos alone do not certify Lisp APIs.
+  Tile maps/owned tile sets and narrow CPU compose-image are in manual12;
+  generic F7 make-display/install-display! remain pending. Host demos alone do not certify Lisp APIs.
   Line/debugger input suppresses program overlays, not their contents.
   General pointer/wheel and opt-in Unicode text/composition/replacement input
   are implemented. Finite audio clips and tracked voices are implemented;

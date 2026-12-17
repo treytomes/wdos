@@ -11,6 +11,12 @@ and calls a number; the host turns that number into an effect. A kernel written
 in JavaScript and cog-lisp compiled to WebAssembly make the same calls, so the
 host does not care what a kernel is written in.
 
+F6 tiles and CPU image composition extend graphics31 operations12/13/14 under
+unchanged ABI26. The [graphics boundary](graphics-boundary.md#additive-tile-transport-f6-abi26-unchanged)
+records ops400–429, owned IDs, shared dependencies, staged atomic maps and bounded
+delivery. No file device, terminal owner, renderer capability for CLI, new syscall
+or generic F7 display API is introduced.
+
 ## Compiled Node batch host
 
 `bin/wdos.mjs` and `src/node/` run a fresh compiled worker with the same

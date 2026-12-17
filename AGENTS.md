@@ -88,6 +88,34 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 ## Quirks & Gotchas
 
+- **F6 tile maps retain immutable tile sets and share bitmap backing.**
+  `make-tile-set`/`release-tile-set!`, attachment, cell size, offsets, overlap,
+  tile/set-tile!, clear/scroll and set-tile-map! are boot-loaded. Native scroll
+  drops negative-edge cells; out-of-source indices store but do not draw.
+  64 sets include released attachments; source planes share64-image/32MiB.
+  Maps limit16384 cells/4096-axis; one transaction stages700 indices/packet,
+  then commits atomically.100 writes use one2400-byte post. `compose-image`
+  validates<=64 full image rectangle parts and transfers a narrow CPU-only
+  off-screen PixelDisplay plane into bitmap ownership; generic F7 APIs stay pending.
+  Mode reserves retain dependencies; clear empties cells, not set attachment.
+  All live/stale roots refuse session writer/reader. Check graphics/application
+  `--check F6`; finite tile-map/tile-composition examples include partial-quota
+  cleanup. Actual VMs and native recorders are not physical renderer certification.
+
+- **Standard console dialogs are callback-driven, not JavaScript popups.**
+  `ui-alert-dialog`, `ui-confirm-dialog`, `ui-prompt-dialog` share the existing
+  modal loop; `ui-draw-dialog!` paints them or legacy filename dialogs.
+  Alert acknowledges with#t (Escape too), confirm returns boolean, prompt
+  returns a string including empty or#f on cancel; recovery cancels all.
+  Limits:64 title/2048 message/512 single-line prompt scalars, wrapped/clipped
+  messages, eligible focus/clicks, no clipboard/IME/selection promise.
+  Completion runs after removing the modal, once; it may open the next dialog.
+  App slot14 holds bounded standard-modal uncover damage, separate from bar7;
+  final-cell staging avoids clears on close. Legacy filename close is unchanged.
+  The guarded counter example additionally defines `ui-dialogs-application`;
+  its compiled smoke tests standard results and no clears. Check console-ui and
+  examples `--check "standard dialogs"`; physical presentation is not certified.
+
 - **F5 sprites use native geometry and retained immutable image backing.**
   Boot-loaded `make-sprite`, field getters/`set-sprite-*!`, bounds/overlap,
   `display-add/remove-sprite!`, stable y sorting, `display-clear-sprites!` and
@@ -108,6 +136,10 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 - **EDIT-style bars share the existing console UI loop.** `menu-bar.lisp` supplies
   headings, themed row0 chrome, F10/Alt mnemonic pull-downs, arrows/Enter/Escape,
   disabled actions, click/hover routing and bounded read-only Controls help.
+  Close/switch repairs stage only uncovered rectangles; game painters use the
+  private render seam so intermediate clears/fills never reach the console.
+  Same-color row runs deliver final cells, with at most65536 staging cells;
+  screen-changing bar commands also stage their final presentation.
   Applications freeze simulation and stop owned sounds on `menu-open`; closing
   resets catch-up, not model pause state. Overlay-only hover damage skips the
   background painter, so static frames do not flash. Resize/recovery closes bars;

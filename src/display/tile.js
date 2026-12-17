@@ -9,8 +9,8 @@
  * shifts every odd row right by that fraction of a cell and `oddColOffset`
  * shifts every odd column down, which is enough for the usual hex-style and
  * brick-style layouts. Scrolling moves the cells themselves, so the map can
- * hold cells at negative coordinates after a scroll to the left or up; they
- * are culled until they come back into view.
+ * hold cells beyond the right/bottom edge. Cells crossing the left/top edge
+ * are discarded by the scroll, not retained at negative coordinates.
  *
  * By default a tile is stretched to its cell, so tiles never overlap. With
  * `overlap` on, a tile is drawn at its own size at the cell's corner instead,
@@ -190,7 +190,7 @@ export class TileDisplay extends Display {
       throw new TypeError('tile set must be a canvas or { width, height, data }');
     }
     this._image = value;
-    this._surface = null;
+    this.clearAssets();
     this.markDirty();
   }
 
@@ -206,7 +206,7 @@ export class TileDisplay extends Display {
   /** @param {number | Size} value - the tile size in pixels */
   set tileSize(value) {
     this._tile = sizeOf(value, this._tile, 'tileSize');
-    this._surface = null;
+    this.clearAssets();
     this.markDirty();
   }
 
@@ -512,28 +512,39 @@ export class TileDisplay extends Display {
     if (!this._image) return null;
     if (!this._image.data) return /** @type {TileSource} */ (/** @type {unknown} */ (this._image));
     if (this._surface) return this._surface;
+    if (this._image.width > 4096 || this._image.height > 4096 ||
+        this._image.width * this._image.height > 4194304) throw new RangeError('tile conversion exceeds limits');
 
     const canvas = this._createCanvas(this._image.width, this._image.height);
-    if (!canvas || typeof canvas.getContext !== 'function') return null;
+    if (!canvas) return null;
+    if (typeof canvas.getContext !== 'function') { canvas.width = canvas.height = 0; return null; }
     canvas.width = this._image.width;
     canvas.height = this._image.height;
 
-    const context = canvas.getContext('2d');
-    if (!context || typeof context.putImageData !== 'function') return null;
+    try {
+      const context = canvas.getContext('2d');
+      if (!context || typeof context.putImageData !== 'function') { canvas.width = canvas.height = 0; return null; }
 
-    let pixels;
-    if (typeof context.createImageData === 'function') {
-      pixels = context.createImageData(this._image.width, this._image.height);
-    } else if (typeof ImageData === 'function') {
-      pixels = new ImageData(this._image.width, this._image.height);
-    } else {
-      return null;
-    }
+      let pixels;
+      if (typeof context.createImageData === 'function') {
+        pixels = context.createImageData(this._image.width, this._image.height);
+      } else if (typeof ImageData === 'function') {
+        pixels = new ImageData(this._image.width, this._image.height);
+      } else {
+        canvas.width = canvas.height = 0;
+        return null;
+      }
 
-    pixels.data.set(this._image.data);
-    context.putImageData(pixels, 0, 0);
-    this._surface = canvas;
-    return canvas;
+      pixels.data.set(this._image.data);
+      context.putImageData(pixels, 0, 0);
+      this._surface = canvas;
+      return canvas;
+    } catch (error) { canvas.width = canvas.height = 0; throw error; }
+  }
+  /** Drop the one bounded native conversion without changing map or source. */
+  clearAssets() {
+    if (this._surface) this._surface.width = this._surface.height = 0;
+    this._surface = null;
   }
 }
 

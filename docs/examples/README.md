@@ -88,6 +88,8 @@ page/frame loop; continuous animation belongs in the compiled worker.
 | [bitmap-images.lisp](bitmap-images.lisp) | Immutable filled bitmap, pixel-display snapshot, scaled drawing, two frames and explicit release; no files | [Chapter 12: bitmaps](../manual/12-console-input-and-layers.md#bitmap-images); **fresh session**, layer 0 and its reserves unused |
 | [sprite-bounds.lisp](sprite-bounds.lisp) | Finite detached sprite bounds/overlap, no page writes, explicit cleanup | [Chapter 12: sprites](../manual/12-console-input-and-layers.md#sprites); renderer-bound reference or compiled VM, not CLI |
 | [sprite-animation.lisp](sprite-animation.lisp) |100 sprites,30 frames, one move post per frame; no files/input/sound, explicit cleanup | [Chapter 12: sprites](../manual/12-console-input-and-layers.md#sprites); **fresh compiled graphical session**, layer0 and reserves unused |
+| [tile-map.lisp](tile-map.lisp) | Two finite tile frames, vector-row map, cell size, fractional offsets and scrolling; explicit cleanup, no input/audio/files | [Chapter 12: tiles](../manual/12-console-input-and-layers.md#tile-sets-and-maps); **fresh graphical session**, layer0 and reserves unused |
+| [tile-composition.lisp](tile-composition.lisp) | CPU image composition, PNG save/load and one finite tile frame; refuses an existing `/tmp/f6-composed.png` | [Chapter 12: composition](../manual/12-console-input-and-layers.md#composing-a-set-without-the-unfinished-f7-api); **fresh graphical session**, layer0 and reserves unused |
 | [bitmap-png.lisp](bitmap-png.lisp) | Finite PNG load/crop/save, transparent readback and explicit release; creates fresh `/tmp/bitmap-png-example`, refuses repeat rather than clobbering | [Chapter 12: PNG](../manual/12-console-input-and-layers.md#png-files); works in headless CLI too |
 | [bitmap-png-draw.lisp](bitmap-png-draw.lisp) | Same PNG pipeline plus scaled pixel drawing, display snapshot saved as PNG and two frames; fresh `/tmp/bitmap-png-draw-example` | [Chapter 12: PNG](../manual/12-console-input-and-layers.md#png-files); **fresh graphical session**, layer 0 and its reserves unused |
 | [keyboard-inspectors.lisp](keyboard-inspectors.lisp) | Legacy raw versus general ownership; exact Ctrl+Enter rejects Shift/repeat; recovery resynchronizes | [Chapter 12: keyboard](../manual/12-console-input-and-layers.md#general-keyboard-events); interactive, Escape/20 events/1s inactivity |
@@ -112,7 +114,7 @@ behavior remain unverified.
 loading it installs a lasting backdrop/style choice. Review it before copying
 forms into an existing init script. Never overwrite your init file to install a demo.
 
-Sprite and tile Lisp drawing APIs remain unimplemented. Pixel examples prove
+Pixel, bitmap, sprite and tile examples prove
 actual-VM/native-buffer behavior in headless paces, not physical GPU/native
 presentation. Off mode does not mean an old reserve is unused: never use these
 fresh-session demos to replace a user's existing pixel content. Mouse/wheel and

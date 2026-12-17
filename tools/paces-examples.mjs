@@ -515,6 +515,9 @@ for (const compiled of [false, true]) {
         await until(p, () => p.text.consoleInput.selection === 2 && backend.voices.size > 0);
         press('Home'); press('Enter');
         await until(p, () => !p.rows().some(row => row.includes('[Start]')));
+        const clear = p.text.clear.bind(p.text);
+        let menuClears = 0;
+        p.text.clear = () => { menuClears++; return clear(); };
         press('F10');
         await until(p, () => p.rows().some(row => /New\s+(?:match\s+)?N/u.test(row)));
         assert.equal(backend.voices.size, 0, 'opening bar must cancel owned voices');
@@ -530,6 +533,12 @@ for (const compiled of [false, true]) {
         await until(p, () => p.rows().some(row => /New\s+(?:match\s+)?N/u.test(row)));
         press('Escape');
         await until(p, () => p.text.consoleInput.selection === 2 && !p.rows().some(row => /New\s+(?:match\s+)?N/u.test(row)));
+        assert.equal(menuClears, 0, 'menu switching/help dismissal must not clear the game screen');
+        press('F10');
+        await until(p, () => p.rows().some(row => /New\s+(?:match\s+)?N/u.test(row)));
+        press('ArrowDown'); press('Enter');
+        await until(p, () => p.rows().some(row => row.includes('[Resume]')));
+        assert.equal(menuClears, 0, 'menu commands must paint their final screen without a clear');
         press('q');
         await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
         assert.equal(p.replFailures, 0, p.rows().join('\n'));
@@ -617,6 +626,41 @@ for (const compiled of [false, true]) {
       assert.ok(!p.rows().some(row => row.includes('error:')), p.rows().join('\n'));
       await p.type('(guard (e (#t #t)) bfxr #f)');
       assert.ok(p.rows().some(row => row.trim() === '#t'), p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui standard dialogs acknowledge, confirm, accept empty prompt and restore without clearing', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type('(ui-run! (ui-dialogs-application))', false);
+      await until(p, () => p.text.consoleInput.selection === 2 && p.rows().some(row => row.includes('Choose Alert')));
+      const clear = p.text.clear.bind(p.text);
+      let clears = 0;
+      p.text.clear = () => { clears++; return clear(); };
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('An informational message.')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('Result: #t')));
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Continue with this action?')));
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Result: #f')));
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Enter a name')));
+      press('Home');
+      for (let i = 0; i < 4; i++) press('Delete');
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Result: ""')));
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Enter a name')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('Result: #f')));
+      assert.equal(clears, 0, 'standard modal closes must not clear the console');
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
     } finally { p.close(); }
   });
   await check(`${evaluator}: console-ui demo owns one loop, changes focus/model and restores its screen`, async () => {

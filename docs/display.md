@@ -40,6 +40,13 @@ installs the default stack: CP437 text on layer 3 over a solid background on lay
 
 ## Modes
 
+F6's Lisp tile sets/maps and CPU composition are documented in
+[manual12](manual/12-console-input-and-layers.md#tile-sets-and-maps) and their
+bounded packets/lifetime in
+[graphics-boundary.md](graphics-boundary.md#additive-tile-transport-f6-abi26-unchanged).
+`compose-image` is a narrow CPU off-screen helper, **not** F7's pending generic
+`make-display`/`install-display!` API. Native TileDisplay remains renderer authority.
+
 ### Lisp layers (implemented F2/F3 core)
 
 The layer library is loaded at boot in both evaluators.
@@ -50,7 +57,7 @@ Standard `display`, `write` and port output keep their printing behavior.
 | --- | --- |
 | `(display-layer n)` | Borrowed opaque `#<display>` record for slot 0–7, except 3 |
 | `(display-mode n)` | Selected mode symbol; layer 3 may report `text` |
-| `(set-display-mode! n mode)` | Select `off`, `solid-color`, `text`, `pixel` or `sprite`; no value |
+| `(set-display-mode! n mode)` | Select `off`, `solid-color`, `text`, `pixel`, `tile` or `sprite`; no value |
 | `(display? value)` | Canonical wrapper predicate, true even for stale handles |
 | `(display-alpha handle)` | Selected real whole-layer alpha, 0–1 |
 | `(set-display-alpha! handle alpha)` | Select alpha without modifying contents; no value |
@@ -109,7 +116,8 @@ PNG file images, sprites, tiles, offscreen displays and graphics persistence are
 **not** implemented by the F2/F3 milestone; F4 below adds bitmap construction,
 PNG files and drawing/release. F5 adds owned sprites and retained image
 dependencies as [graphics-boundary.md](graphics-boundary.md#additive-sprite-transport-f5-abi26-unchanged)
-and manual12 specify. Tiles/offscreen displays and graphics persistence remain separate.
+and manual12 specify. F6 adds tile maps and CPU composition; generic offscreen
+display handles and graphics persistence remain separate.
 
 Borrowed wrappers do not own or free their backing displays: ordinary mode
 swaps retain manager reserves independently of Lisp reachability. There is no

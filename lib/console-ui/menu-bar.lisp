@@ -1,6 +1,6 @@
 (require "menu.lisp")
 ;; EDIT-inspired pull-downs. One application's input/render loop owns everything.
-;; Heading #(id label mnemonic items); bar #(headings theme caption active focus help damage).
+;; Heading #(id label mnemonic items); bar #(headings theme caption active focus help damage uncover).
 (define (ui-menu-heading id label mnemonic items)
   "(ui-menu-heading id label mnemonic items)
 Requires console-ui. Construct a named pull-down heading with a one-character logical Alt mnemonic and ordinary menu items. Labels carry shortcut hints; applications own command dispatch."
@@ -24,7 +24,7 @@ Requires console-ui. Construct a named pull-down heading with a one-character lo
 Requires console-ui. Construct a themed top-row menu bar with transient pull-down/help state. No drawing, reader, callback or loop is started."
   (%ui-bar-validate headings)
   (unless (string? caption) (error "ui-menu-bar: caption must be text"))
-  (vector headings theme caption #f #f #f #t))
+  (vector headings theme caption #f #f #f #t '()))
 (define (ui-menu-bar-active? bar)
   "(ui-menu-bar-active? bar)
 Requires console-ui. Whether a pull-down or help window currently owns the application's foreground input. Applications freeze simulation while true."
@@ -86,12 +86,18 @@ Requires console-ui. Whether a pull-down or help window currently owns the appli
   "(ui-menu-bar-close! app bar reason)
 Requires console-ui. Close foreground menus/help, uncover the background and signal menu-close with a reason. No native queue flush or input-ownership change."
   (when (ui-menu-bar-active? bar)
+    (%ui-bar-uncover! app bar)
     (vector-set! bar 3 #f) (vector-set! bar 4 #f) (vector-set! bar 5 #f) (vector-set! bar 6 #t)
-    (ui-input-boundary! app) (ui-invalidate! app #t)
+    (ui-input-boundary! app)
     (ui-deliver! app (ui-event 'menu-close #f #f #f '() #f #f '() #f reason) #f)))
+(define (%ui-bar-uncover! app bar)
+  (let* ((r (if (vector-ref bar 5) (%ui-bar-help-rect app bar) (%ui-bar-drop app bar)))
+         (r (and r (ui-intersection r (ui-surface app)))))
+    (when r
+      (vector-set! bar 7 (ui-damage-add (vector-ref bar 7) r (ui-surface app))))))
 (define (%ui-bar-open! app bar id)
   (let ((was-open? (ui-menu-bar-active? bar)))
-    (when (and was-open? (not (equal? id (vector-ref bar 3)))) (ui-invalidate! app #t))
+    (when (and was-open? (not (equal? id (vector-ref bar 3)))) (%ui-bar-uncover! app bar))
     (vector-set! bar 3 id) (vector-set! bar 4 #f) (vector-set! bar 5 #f) (vector-set! bar 6 #t)
     (%ui-bar-first! app bar)
     (ui-release-capture! app #t) (ui-input-boundary! app)
@@ -110,6 +116,7 @@ Requires console-ui. Attach a bar or #f to the application's existing loop. The 
 Requires console-ui. Refresh heading/item labels, values and enabled state, retaining eligible command focus. Unchanged data does not invalidate; replacing an active heading closes it."
   (%ui-bar-validate headings)
   (unless (equal? headings (vector-ref bar 0))
+    (when (vector-ref bar 3) (%ui-bar-uncover! app bar))
     (vector-set! bar 0 headings)
     (vector-set! bar 6 #t)
     (when (and (vector-ref bar 3) (not (%ui-bar-heading bar (vector-ref bar 3))))
@@ -134,7 +141,7 @@ Requires console-ui. Show a bounded read-only help window inside the existing ba
   (unless (and (string? title) (list? lines) (<= 1 (length lines) 16) (every string? lines))
     (error "ui-menu-bar-help!: invalid help"))
   (let ((was-open? (ui-menu-bar-active? bar)))
-    (when was-open? (ui-invalidate! app #t))
+    (when was-open? (%ui-bar-uncover! app bar))
     (vector-set! bar 3 #f) (vector-set! bar 4 #f)
     (vector-set! bar 5 (vector title lines)) (vector-set! bar 6 #t)
     (ui-release-capture! app #t) (ui-input-boundary! app)

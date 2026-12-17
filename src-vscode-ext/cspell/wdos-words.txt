@@ -97,6 +97,7 @@ cdddr
 cddr
 cdr
 ceiling
+cell-size
 change-directory
 char->integer
 char-alphabetic?
@@ -148,6 +149,7 @@ compile-file
 compile-file-pathname
 compiler-analyze
 complex?
+compose-image
 compute-restarts
 cond
 condition-report
@@ -217,6 +219,7 @@ display-remove-sprite!
 display-scroll!
 display-size
 display-sort-by-y?
+display-tile-set
 display-write-at!
 display?
 do
@@ -387,6 +390,7 @@ make-image
 make-parameter
 make-sprite
 make-string
+make-tile-set
 make-vector
 map
 max
@@ -403,6 +407,8 @@ null?
 number->string
 number?
 numerator
+odd-column-offset
+odd-row-offset
 odd?
 open-binary-input-file
 open-binary-output-file
@@ -444,6 +450,7 @@ reboot
 reduce
 release-image!
 release-sprite!
+release-tile-set!
 remainder
 remove
 require
@@ -463,6 +470,7 @@ set!
 set-audio-voice-gain!
 set-car!
 set-cdr!
+set-cell-size!
 set-console-cell!
 set-console-colors!
 set-console-cursor-blink!
@@ -477,8 +485,11 @@ set-display-colors!
 set-display-inverse!
 set-display-mode!
 set-display-sort-by-y!
+set-display-tile-set!
 set-input-text-caret!
 set-input-text-context!
+set-odd-column-offset!
+set-odd-row-offset!
 set-pen-color!
 set-pixel!
 set-prompt!
@@ -490,6 +501,9 @@ set-sprite-tint!
 set-sprite-visible!
 set-sprite-x!
 set-sprite-y!
+set-tile!
+set-tile-map!
+set-tile-overlap!
 setter
 sfx->clip
 sfx-load
@@ -548,17 +562,27 @@ syntax-error
 syntax-rules
 tan
 textual-port?
+tile
+tile-dimensions
+tile-overlap?
+tile-set-dimensions
+tile-set-image
+tile-set?
+tile-size
 truncate
 truncate-quotient
 truncate-remainder
 truncate/
+ui-alert-dialog
 ui-application
 ui-capture
 ui-cell!
 ui-close-dialog!
+ui-confirm-dialog
 ui-done?
 ui-draw-button!
 ui-draw-checkbox!
+ui-draw-dialog!
 ui-draw-file-dialog!
 ui-draw-menu!
 ui-draw-slider!
@@ -586,6 +610,7 @@ ui-menu-views
 ui-modal
 ui-model
 ui-open-dialog!
+ui-prompt-dialog
 ui-quit!
 ui-rectangle
 ui-release-capture!

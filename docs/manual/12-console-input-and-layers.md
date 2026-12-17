@@ -328,6 +328,19 @@ key editing and focus/accept/cancel buttons. Pass damage to
 only affected controls. This is key-driven CP437 presentation, not native
 clipboard/IME/G4 text integration.
 
+`ui-alert-dialog title message completion`, `ui-confirm-dialog title message
+completion`, and `ui-prompt-dialog title message initial completion` provide
+standard informational, OK/Cancel and single-line input dialogs. Open one with
+`ui-open-dialog!`; paint it last with `ui-draw-dialog!`, passing damage.
+Completion receives `(app result)`: alert acknowledges with `#t`, confirm
+returns a boolean, and prompt returns a string (including empty) or `#f` for
+Cancel. Escape acknowledges alert or cancels confirm/prompt; recovery cancels
+all three. Tab/Shift+Tab and clicks navigate controls; Enter activates and Space
+activates buttons or inserts into a prompt field. Messages wrap/clamp to the
+surface. Bounds are64 title,2048 message and512 prompt scalars. These are
+in-loop console dialogs, not blocking JavaScript popups or clipboard/IME fields.
+The console-ui example also defines `(ui-dialogs-application)` for a workbench.
+
 `ui-menu-heading` and `ui-menu-bar` provide EDIT-inspired pull-downs attached
 with `ui-set-menu-bar!`, inside that same loop. The themed bar owns row0.
 F10 or Alt+heading mnemonic opens it; arrows navigate enabled actions,
@@ -1217,9 +1230,9 @@ line mode with a visible cursor; screen/history/input state is not image data.
 
 The built-in display library exposes program-owned layers 0–7; **3 is protected
 console text**. Layers 0–2 are in front of it, 4–7 behind it. Use console operations for
-3. `off`, `solid-color`, `text`, `pixel` and `sprite` can be selected from Lisp.
-Bitmap images and sprites are documented below; tiles and off-screen displays
-remain future public APIs.
+3. `off`, `solid-color`, `text`, `pixel`, `tile` and `sprite` can be selected from Lisp.
+Bitmap images, sprites and tile maps are documented below; generic off-screen
+display handles remain future public APIs.
 
 ### Handles, modes and solid colors
 
@@ -1227,7 +1240,7 @@ remain future public APIs.
 | --- | --- |
 | `(display-layer n)` | Borrowed opaque `#<display>` handle; exact slot 0–7 except 3. |
 | `(display-mode n)` | Selected mode symbol; querying 3 may return `text`. |
-| `(set-display-mode! n mode)` | Select `'off`, `'solid-color`, `'text`, `'pixel` or `'sprite`, except on 3; synchronous. |
+| `(set-display-mode! n mode)` | Select `'off`, `'solid-color`, `'text`, `'pixel`, `'tile` or `'sprite`, except on 3; synchronous. |
 | `(display? value)` | Boolean wrapper predicate, true even for a stale handle; no host query. |
 | `(display-alpha d)` | Selected whole-layer real alpha 0–1. |
 | `(set-display-alpha! d alpha)` | Require real 0–1; change alpha, not contents. |
@@ -1672,6 +1685,143 @@ These quiet `main-module?`-guarded examples use local resources, explicit cleanu
 no input/audio/network/personal writes. The animation refuses a busy layer0.
 Actual evaluator/worker and native CPU/canvas recorder checks are not physical
 browser/Tauri acceptance; no new hardware, tiles or off-screen APIs are claimed.
+
+## Tile sets and maps
+
+Tile sets are immutable **owned CPU resources** made from a live bitmap and
+an exact tile width/height. A tile-mode layer retains one set. Bitmap and set
+aliases may be released independently without erasing an existing attachment.
+The boot-loaded procedures are:
+
+| Call | Result or effect |
+| --- | --- |
+| `(make-tile-set image width height)` | Owned set retaining the image; exact positive source-pixel dimensions. |
+| `(tile-set? value)` | Canonical wrapper predicate, including stale values; not liveness. |
+| `(tile-set-image tiles)` | Image authority alias, possibly stale; no new ownership. |
+| `(tile-size tiles)` | Fresh `(width height)` in source pixels. |
+| `(tile-set-dimensions tiles)` | Fresh `(columns rows)` of whole source tiles, each at least one. |
+| `(release-tile-set! tiles)` | Ordered release, invalidating every alias; no value. |
+| `(display-tile-set d)` | Attached set alias, possibly released, or `#f`. |
+| `(set-display-tile-set! d tiles-or-false)` | Attach a live set or detach with `#f`; preserve cells and cell size. |
+| `(cell-size d)` | Fresh `(width height)` in drawable CSS pixels, initially `(16 16)`. |
+| `(set-cell-size! d width height)` | Exact positive CSS cell dimensions; synchronous. |
+| `(tile-dimensions d)` | Visible `(columns rows)`, not stored map extents. |
+| `(tile d column row)` | Stored nonnegative index or `#f` for an empty cell, including off-page queries. |
+| `(set-tile! d column row index-or-false)` | Set a visible cell to a nonnegative signed32 index or unset with `#f`. |
+| `(set-tile-map! d rows)` | Replace the complete map from rectangular proper list/vector rows. |
+| `(clear! d)` | Empty the map; no color argument. |
+| `(scroll-x! d amount)` / `(scroll-y! d amount)` | Move cells right/down for positive shifts, left/up for negative shifts. |
+| `(odd-row-offset d)` / `(odd-column-offset d)` | Horizontal/vertical shift as a fraction of cell size. |
+| `(set-odd-row-offset! d fraction)` / `(set-odd-column-offset! d fraction)` | Set finite binary64 shifts in `[-1024,1024]`, initially zero. |
+| `(tile-overlap? d)` / `(set-tile-overlap! d boolean)` | Query/select strict overlap flag, initially `#f`. |
+
+All mutations above return **no value**. Display operations require a current
+tile-mode borrowed handle; layer3 stays protected. CPU set construction/queries
+and composition need no renderer. The headless CLI does **not** acquire tile
+layers, fake page dimensions or graphics capabilities.
+
+### Geometry and storage
+
+Cell coordinates and scroll amounts are exact signed32 integers, column then
+row, top-left origin. A single `set-tile!` must be inside the current visible
+grid: negative and off-grid writes refuse. Queries accept any signed coordinate.
+Whole maps start at `(0,0)` and may extend beyond the visible page. Tile indices
+are **zero-based** in source row-major order; indices beyond the set remain stored
+but are not rendered. `#f`, not `-1`, means empty on the public surface.
+Source tile dimensions and CSS cell dimensions are independent. Both use positive
+exact dimensions, at most4096/axis and4194304 area. Attachment does not silently
+change the cell size. Set dimensions are
+`max(1,floor(imageWidth/tileWidth))` and similarly for height; trailing partial
+tiles are omitted, except a larger-than-source tile still has index0. Visible
+dimensions are `max(1,floor(pageWidth/cellWidth))` and similarly for height.
+No text-grid or DPR conversion occurs.
+
+Native `TileDisplay` stretches each tile to its cell when overlap is false.
+With overlap true, it draws at the tile's natural size in ascending row/column
+order so lower/right cells cover earlier cells. Non-overlapping cells retain map
+insertion order. Odd rows shift right by `fraction*cellWidth`; odd columns shift
+down by `fraction*cellHeight`. Offsets may be negative. Smoothing is disabled;
+alpha/transparent samples use canvas compositing, not a bit-exact GPU promise.
+Cells whose drawn rectangles miss the page are culled. Resize changes visible
+grid dimensions without erasing stored cells. Scrolling moves stored coordinates,
+including beyond the right/bottom edge, but **discards cells crossing the negative
+left/top edge**. It never wraps or fills an exposed gap. Signed32 positive
+coordinate overflow refuses before any scroll effect.
+
+### Maps, delivery and lifetime
+
+Each reserve holds at most16384 stored cells. A whole map admits at most4096
+columns/rows and16384 matrix cells **including empty cells**. Empty outer rows or
+zero-width rectangular rows clear the map. Mixed lists/vectors are accepted;
+ragged rows, improper rows, wrong types and invalid invisible tails refuse.
+The caller's entire matrix is copied/validated before private staging starts.
+One per-Host transaction stages at most700 indices per bounded packet and then
+atomically replaces the map. No prefix map is visible, including on a failed
+chunk/commit. Unwinding cancels staging. This is not rollback of unrelated earlier
+delivered drawing envelopes. A16384-cell map uses one begin,24 chunks and one
+commit, not16384 blocking cell calls.
+
+`set-tile!`, offsets, overlap, clear and scroll defer owned copies through the
+existing3000-byte graphics envelope;100 actual tile writes use **one2400-byte
+worker post**. Whole-envelope preflight includes growth and sequential scroll
+bounds, so a poisoned suffix draws no prefix. Queries, attachment/cell-size,
+release, map commits, frame/input/output/mode and restore barriers drain earlier
+work and consume the first deferred error once. The unchanged reference journal
+is256 calls/1MiB; whole maps reserve their call/byte budget before staging.
+
+A Host permits64 sets, including released attached sets. Image planes share the
+existing64-image/32MiB quota, including released retained planes; no plane is
+duplicated for a set. Replacement retains the new dependency before dropping
+the old. Released set aliases cannot query/re-attach/release, but existing layer
+reserves stay renderable until `set-display-tile-set! d #f`, replacement or reset.
+`clear!` empties cells, **not** the set attachment. Mode-away/back preserves the
+reserve and invalidates borrowed handles. Native conversion owns at most one
+canvas/4194304 pixels per tile reserve; replacement/reset zeros old backing.
+No GC finalizer grants authority or frees quota.
+
+Handled errors and refused session restore preserve committed sets/maps.
+Continue retains suspended scopes; abort/reference interruption runs user cleanup.
+Halt/reboot/accepted restore drops dependencies before resetting bitmap backing.
+All set/display wrappers, live or stale, through `_`, globals, containers and
+closures refuse session save; the incoming reader rejects canonical set wrappers
+before file effects. Pure matrix data and paths are image-compatible but do not
+reconstruct graphics automatically.
+
+### Composing a set without the unfinished F7 API
+
+`(compose-image width height parts)` returns a fresh independently owned bitmap.
+It uses a narrow bounded **CPU off-screen PixelDisplay**, not a public
+`make-display`/`install-display!` handle; those generic F7 APIs remain pending.
+Each of at most64 parts is an exact list/vector:
+
+```lisp
+(image x y width height sx sy source-width source-height)
+```
+
+Units, source-over/nearest-neighbor sampling, clipping and source skip behavior
+are the same as the full `draw-image` rectangle form. Destination origins are
+signed32; source origins nonnegative signed32; positive rectangle sizes use
+the bitmap limits above. Every part/source validates before allocation or any
+drawing. Source images are unchanged; the final plane owns fresh bytes and has
+the ordinary bitmap quota/release/PNG rules. No canvas, input, network or personal
+file access is required. The CPU buffer becomes the final image plane directly,
+without a second full snapshot allocation or unbounded staging.
+
+Use a fresh session with **unused layer0, including hidden reserves**:
+
+```lisp
+(load "/usr/examples/tile-map.lisp") ; quiet, no allocation
+(run-file "/usr/examples/tile-map.lisp") ; bulk map, offsets, scroll, two frames
+(run-file "/usr/examples/tile-composition.lisp") ; compose, PNG, one frame
+```
+
+Both examples track partial allocations immediately and unwind in dependency
+order, changing only layer0. Composition writes only `/tmp/f6-composed.png`,
+refuses an existing output, and leaves the PNG for inspection; repeat only after
+explicitly removing that test file or using a fresh session. F4 `load-image` also
+allows a program to compose parts loaded from readable local/packaged PNG files.
+Headless actual-VM/worker/CPU/native-recorder evidence is **not physical
+browser/Tauri renderer or hardware certification**.
 
 ## Startup and prompts
 

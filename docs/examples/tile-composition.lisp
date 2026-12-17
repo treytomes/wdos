@@ -1,0 +1,36 @@
+;;; CPU off-screen composition, PNG roundtrip and one finite tile frame.
+;;; Only /tmp/f6-composed.png is written; existing output refuses, never truncates.
+(define (demo-tile-composition)
+  (unless (eq? (display-mode 0) 'off)
+    (error "demo-tile-composition: requires fresh unused layer 0"))
+  (when (file-exists? "/tmp/f6-composed.png")
+    (error "demo-tile-composition: output already exists"))
+  (let ((red #f) (blue #f) (atlas #f) (loaded #f) (tiles #f) (layer #f))
+    (dynamic-wind
+      (lambda () #f)
+      (lambda ()
+        ;; Track each accepted allocation before attempting the next one.
+        (set! red (make-image 4 4 (color 255 40 40 192)))
+        (set! blue (make-image 4 4 (color 40 80 255 255)))
+        (set! atlas
+          (compose-image 8 4
+            (list (list red 0 0 4 4 0 0 4 4)
+                  (list blue 4 0 4 4 0 0 4 4))))
+        (save-image atlas "/tmp/f6-composed.png")
+        (set! loaded (load-image "/tmp/f6-composed.png"))
+        (set! tiles (make-tile-set loaded 4 4))
+        (set-display-mode! 0 'tile)
+        (set! layer (display-layer 0))
+        (set-display-tile-set! layer tiles)
+        (set-cell-size! layer 16 16)
+        (set-tile-map! layer '((0 1 0 1) (1 0 1 0)))
+        (wait-frame))
+      (lambda ()
+        (when layer (clear! layer) (set-display-tile-set! layer #f))
+        (when tiles (release-tile-set! tiles))
+        (when loaded (release-image! loaded))
+        (when atlas (release-image! atlas))
+        (when blue (release-image! blue))
+        (when red (release-image! red))
+        (when layer (set-display-mode! 0 'off))))))
+(when (main-module?) (demo-tile-composition))

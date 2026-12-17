@@ -31,8 +31,8 @@ dialogs, obvious focus/selection, concise status/help bars, and mouse interactio
 that complements rather than replaces the keyboard.
 
 This is a design influence, not an EDIT compatibility promise or a fixed color
-scheme. Applications retain their own themes. Menu bars, richer text selection
-and editor controls are future work, not capabilities implied by this reference.
+scheme. Applications retain their own themes. Menu bars and standard dialogs
+are implemented; richer text selection and editor controls remain future work.
 Keep those features inside the application's one event loop and damage-aware
 renderer; do not bring back nested readers or repaint-on-mouse-motion behavior.
 
@@ -179,6 +179,14 @@ no-op; a changed hover paints only old/new rows, without painting the background
 or rebuilding the whole frame. Disabled clicks do not execute or close the menu.
 Shortcut labels are hints; applications still own shortcut/action semantics.
 
+Closing or switching a pull-down/help window repairs only its former rectangle.
+The Tetris/Pong painters and shared controls stage that rectangle's final cells,
+including any underlying window, before submitting bounded same-color row runs.
+They do not clear the console or expose an intermediate blank background.
+Commands that change the underlying screen stage its final presentation too
+(at most65536 cells); normal gameplay and hover remain incremental. This staging
+is transient CPU data, not a screen snapshot, extra layer or input owner.
+
 The component uses the **same** input and render loop, not another reader or
 native menu. It consumes foreground input, emits `menu-open`, `menu-close`
 (with reason) and `command` events to the application callback, and paints last.
@@ -197,6 +205,65 @@ Tetris and Pong supply Game/Options/Help headings, accurate shortcut hints,
 per-run sound controls, and F2 Controls help. Their game data and physics stay
 unchanged while menus are open. This is EDIT-inspired presentation/interaction,
 not MS-DOS EDIT compatibility or a text-editor implementation.
+
+## Standard alert, confirm and prompt dialogs
+
+These are console equivalents of JavaScript's familiar dialogs, **not** calls to
+`window.alert`, `window.confirm` or `window.prompt`. They use the existing modal
+event loop and a completion callback rather than blocking the VM or nesting a
+reader:
+
+```scheme
+(ui-open-dialog! app
+  (ui-alert-dialog "Notice" "The operation finished."
+    (lambda (app acknowledged?) ...)))
+(ui-open-dialog! app
+  (ui-confirm-dialog "Confirm" "Discard these changes?"
+    (lambda (app accepted?) ...)))
+(ui-open-dialog! app
+  (ui-prompt-dialog "Name" "Enter a name:" "untitled"
+    (lambda (app text-or-false) ...)))
+```
+
+Run those individually, not as three simultaneous modals. Alert has **OK**;
+Enter/Space or Escape acknowledges it with `#t`. Explicit cancellation/recovery
+returns `#f`. Confirm has **OK/Cancel**, returning `#t` or `#f`.
+Prompt returns a string on OK, including `""`; Cancel/Escape/recovery returns
+`#f`. Its initial caret is at the end of the provided text.
+
+Tab/Shift+Tab traverse visible controls; Left/Right/Home/End select buttons when
+the field does not own focus. Enter activates the focused button (or accepts a
+prompt field); Space activates buttons but inserts a space in the field.
+Mouse clicks activate buttons or position the field caret. Outside clicks do
+not dismiss a dialog. Hidden controls cannot activate on tiny surfaces, but
+Escape remains available. Resize reflows the window without discarding text;
+recovery cancels it. Ctrl/Alt/Meta combinations do not accidentally accept or
+edit. A close discards the old event-batch tail and invokes completion once,
+after removing the modal; completion may open the next dialog.
+
+Titles are bounded to64 scalars, messages to2048, and prompt text to512.
+Messages hard-wrap at cell columns, respect line breaks and clip on small
+surfaces; `...` marks omitted lines. Text values retain Unicode scalars, but
+presentation is CP437/key-driven: no selection, clipboard or IME integration
+is implied.
+
+Paint the active dialog last with
+`(ui-draw-dialog! (ui-modal app) (ui-size app) theme damage)`.
+This generic painter also accepts existing filename dialogs. Hover/no-op input
+does not repaint; edits and focus changes repaint affected controls only.
+Standard-dialog close uses the same bounded final-cell staging as menu close;
+the background painter must use the console-UI render seam for clears/raw
+drawing, as the bundled workbench and games do, rather than a direct `clear`.
+
+The existing example also defines a finite workbench:
+
+```scheme
+(load "/usr/examples/console-ui.lisp")
+(ui-run! (ui-dialogs-application))
+```
+
+Its Alert/Confirm/Prompt buttons display their callback result, including the
+difference between an accepted empty string and Cancel. Q exits outside a modal.
 
 ## In-loop filename dialog
 

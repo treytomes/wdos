@@ -830,13 +830,22 @@ export class HostFiles {
   /** @param {number} target borrowed ID @param {number} operation text/pixel operation
    * @param {import('./values.js').Value} value byte vector @returns {import('./values.js').Value} byte reply */
   graphicsTextCall(target, operation, value) {
-    if (!Array.isArray(value) || value.some((v) => typeof v !== 'bigint' || v < 0n || v > 255n) || value.length > 1100) throw new CogError('graphics: invalid text packet');
+    if (!Array.isArray(value) || value.some((v) => typeof v !== 'bigint' || v < 0n || v > 255n) ||
+        value.length > ([421,429].includes(operation) ? 2992 : 1100)) throw new CogError('graphics: invalid text packet');
     if ([207,208].includes(operation)) throw new CogError('graphics: PNG files require the bitmap file bridge');
-    const resource = (operation >= 200 && operation <= 205) || (operation >= 300 && operation <= 317);
+    const resource = (operation >= 200 && operation <= 205) || (operation >= 300 && operation <= 317) ||
+      (operation >= 400 && operation <= 429);
+    if (operation === 420 && this.#cursor >= this.#log.length) {
+      const bytes = Uint8Array.from(value.map(Number)), v = new DataView(bytes.buffer);
+      if (bytes.length !== 12) throw new CogError('tile map: invalid staging packet');
+      const count = v.getUint32(0,true)*v.getUint32(4,true);
+      if (this.#stuck || this.#log.length + 4*Math.ceil(count/700)+20 > LINE_CALLS ||
+          this.#logged + count*4+4096 > LINE_BYTES) throw new CogError('tile map: reference replay capacity exhausted');
+    }
     if (resource && (this.#stuck || (this.#cursor >= this.#log.length &&
         (this.#log.length + 4 > LINE_CALLS || this.#logged + value.length + 8 > LINE_BYTES))))
       throw new CogError('bitmap: reference replay capacity exhausted');
-    const mutation = [0, 5, 7, 15, 16, 17, 19, 100, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 206, 302,303,304,305,306,307,308,309,315].includes(operation);
+    const mutation = [0, 5, 7, 15, 16, 17, 19, 100, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 206, 302,303,304,305,306,307,308,309,315,408,409,411,413,415,416].includes(operation);
     if (!mutation) this.flushConsole();
     const packet = new Uint8Array(8 + value.length);
     const view = new DataView(packet.buffer);

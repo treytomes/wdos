@@ -16,6 +16,7 @@ import { TextDisplay } from '../src/display/text.js';
 import { SolidColorDisplay } from '../src/display/solid-color.js';
 import { PixelDisplay } from '../src/display/pixel.js';
 import { SpriteDisplay } from '../src/display/sprite.js';
+import { TileDisplay } from '../src/display/tile.js';
 import { ATLAS, check, group, report, pageOf, makeKeyboard } from './paces-fixtures.mjs';
 import { spawnNodeWorker } from './repl-worker-node.mjs';
 import { CHECKER_PNG } from './images-fixtures.mjs';
@@ -59,6 +60,7 @@ function host(bundle) {
   manager.registerType(2, options => new TextDisplay({ ...options, atlas: ATLAS, window: keyboard.window }));
   manager.registerType(3, options => new PixelDisplay(options));
   manager.registerType(5, options => new SpriteDisplay(options));
+  manager.registerType(4, options => new TileDisplay(options));
   manager.reset({3:2,7:1}); manager.layout(page);
   const text = /** @type {TextDisplay} */ (manager.display(3));
   /** @type {string[]} */ const states = [];
@@ -448,6 +450,54 @@ try {
       assert.equal(p.application.machine.host.bitmapFiles.opens,0);
       assert.equal(p.application.machine.host._graphics.bitmaps.entries.size,0);
       assert.equal(p.application.files.openHandles,0);
+      assert.ok(!p.states.includes('prompt')&&!p.states.includes('debugger-input'));
+    } finally {p.application.dispose();}
+  });
+  await check('F6 compiled readonly-PNG tile application composes/saves tmp, bulk map and100writes without REPL; cleanup',async()=>{
+    const code=`(define image (load-image "Ship.png"))
+      (define composed (compose-image 4 2 (list (list image 0 0 2 2 0 0 2 2) (list image 2 0 2 2 0 0 2 2))))
+      (save-image composed "/tmp/tile-atlas.png")
+      (define tiles (make-tile-set composed 2 2))
+      (set-display-mode! 0 'tile) (define d (display-layer 0))
+      (set-display-tile-set! d tiles) (set-cell-size! d 4 4)
+      (set-tile-map! d (make-vector 100 (make-vector 100 1)))
+      (do ((n 0 (+ n 1))) ((= n 100)) (set-tile! d (modulo n 20) (quotient n 20) 0))
+      (wait-frame)
+      (write (list (tile d 0 0) (tile d 99 99) (tile-size tiles))) (newline)
+      (write (guard (e (else 'readonly)) (save-image composed "/app/Ship.png"))) (newline)
+      (clear! d) (set-display-tile-set! d #f)
+      (release-tile-set! tiles) (release-image! composed) (release-image! image)`;
+    const imageFile={path:'Ship.png',size:CHECKER_PNG.length,base64:Buffer.from(CHECKER_PNG).toString('base64'),
+      sha256:createHash('sha256').update(CHECKER_PNG).digest('hex')};
+    const p=host(await decodeAppBundle({format:1,name:'tiles',version:'1',entry:'init.lisp',args:[],files:[data('init.lisp',code),imageFile]}));
+    try {
+      await until(p,()=>p.application.machine.host.waitingForFrame||p.application.machine.status==='halted');
+      assert.ok(p.application.machine.host.waitingForFrame,p.rows());
+      assert.equal(/** @type {TileDisplay} */(p.manager.display(0))._cells.size,10000);
+      assert.deepEqual(p.posts.filter(m=>m.type==='graphics-text-batch').map(m=>m.bytes.length),[2400]);
+      await until(p,()=>p.application.machine.status==='halted');
+      assert.equal(p.application.machine.exitCode,0,p.rows());assert.match(p.rows(),/\(0 1 \(2 2\)\)/u);assert.match(p.rows(),/readonly/u);
+      assert.equal(p.application.machine.host._graphics.tiles.entries.size,0);
+      assert.equal(p.application.machine.host._graphics.tiles.transaction,null);
+      assert.equal(p.application.machine.host._graphics.bitmaps.bytes,0);assert.equal(p.application.files.openHandles,0);
+      assert.ok(!p.states.includes('prompt')&&!p.states.includes('debugger-input'));assert.deepEqual(p.faults,[]);
+    } finally {p.application.dispose();}
+  });
+  await check('F6 tile application poisoned batch has no prefix, exits1 and drops resources/staging without REPL',async()=>{
+    const code=`(define i (make-image 1 1)) (define s (make-tile-set i 1 1))
+      (set-display-mode! 0 'tile) (define d (display-layer 0)) (set-display-tile-set! d s)
+      (set-tile! d 0 0 1)
+      (%graphics-text-call (%display-id d) 413 (vector-append (%display-i32 0) (%display-i32 0) (%display-i32 -2)))
+      (console-flush)`;
+    const p=host(await decodeAppBundle({format:1,name:'tile-denial',version:'1',entry:'init.lisp',args:[],files:[data('init.lisp',code)]}));
+    let changed=0;
+    const store=p.application.machine.host._graphics.tiles,prepare=store.prepare.bind(store);
+    store.prepare=(...args)=>{const effect=prepare(...args);return ()=>{if(args[1]===413)changed++;effect();};};
+    try {
+      await until(p,()=>p.application.machine.status==='halted');
+      assert.equal(p.application.machine.exitCode,1,p.rows());assert.equal(changed,0);
+      assert.equal(store.entries.size,0);assert.equal(store.transaction,null);
+      assert.equal(p.application.machine.host._graphics.bitmaps.bytes,0);assert.equal(p.application.files.openHandles,0);
       assert.ok(!p.states.includes('prompt')&&!p.states.includes('debugger-input'));
     } finally {p.application.dispose();}
   });

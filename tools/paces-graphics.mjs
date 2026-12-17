@@ -9,6 +9,7 @@ import { SolidColorDisplay } from '../src/display/solid-color.js';
 import { TextDisplay } from '../src/display/text.js';
 import { PixelDisplay } from '../src/display/pixel.js';
 import { Sprite, SpriteDisplay } from '../src/display/sprite.js';
+import { TileDisplay } from '../src/display/tile.js';
 import { Graphics } from '../src/os/graphics.js';
 import { rgba, color as palette } from '../src/display/color.js';
 import { createDisplaySystem, DEFAULT_STACK } from '../src/display/index.js';
@@ -52,6 +53,7 @@ function stack() {
   manager.registerType(2, (options) => new TextDisplay({ ...options, atlas: ATLAS, window: keyboard.window }));
   manager.registerType(3, (options) => new PixelDisplay(options));
   manager.registerType(5, (options) => new SpriteDisplay({ ...options, createCanvas: ()=>makeCanvas() }));
+  manager.registerType(4, (options) => new TileDisplay({ ...options, createCanvas: ()=>makeCanvas() }));
   manager.reset({ 3: 2, 7: 1 });
   manager.layout(pageOf(640, 480));
   return { manager, text: /** @type {TextDisplay} */ (manager.display(3)), keyboard };
@@ -912,7 +914,7 @@ async function prompt(compiled, options = {}) {
     for (const key of line) { keyboard.key(key); keyboard.release(key); }
     keyboard.key('Enter'); keyboard.release('Enter');
     await Promise.resolve();
-    if (settle) await wait();
+    if (settle) { try { await wait(); } catch(error) { throw new Error(`${line}: ${error}\n${output(text)}`); } }
   } };
 }
 /** @param {Machine} machine machine @param {() => boolean} predicate state @returns {Promise<void>} */
@@ -2277,5 +2279,284 @@ await check('F5 compiled: live/stale session roots and forged reader refuse befo
     await p.type('(release-sprite! s)');await p.type('(guard (e (else \'f5-stale-refused)) (save "/home/f5-no.image"))');assert.match(output(p.text),/f5-stale-refused/u);
     await p.type('(restore "/home/f5-pure.image")');assert.equal(p.machine.host._graphics.sprites.entries.size,0);assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
   }finally{p.stop();}
+});
+await check('F6 native TileDisplay: conversion, fractional offsets, overlap row order, scaling, negative queries, scrolling and culling',()=>{
+  let uploads=0;
+  /** @type {any[]} */ const canvases=[];
+  const createCanvas=/** @type {any} */((/** @type {number} */ width,/** @type {number} */ height)=>{
+    const canvas={width,height,getContext(){return {createImageData(/** @type {number} */ w,/** @type {number} */ h){return {data:new Uint8ClampedArray(w*h*4)};},putImageData(){uploads++;}};}};
+    canvases.push(canvas);return canvas;
+  });
+  const image={width:4,height:2,data:new Uint8ClampedArray(32).fill(255)};
+  const d=new TileDisplay({image,tileSize:2,cellSize:1,createCanvas});
+  d.layout(pageOf(4,3));d.setCell(1,1,1);d.setCell(0,0,0);d.setCell(3,2,99);
+  d.oddRowOffset=.5;d.oddColOffset=-.5;d.overlap=true;
+  /** @type {any[][]} */ const draws=[];
+  const ctx=/** @type {any} */({save(){},restore(){},drawImage(/** @type {any[]} */ ...args){draws.push(args);}});
+  d.render(ctx,pageOf(4,3));d.render(ctx,pageOf(4,3));
+  assert.equal(uploads,1);assert.equal(draws.length,4);
+  assert.deepEqual(draws[0]?.slice(5),[0,0,2,2]);assert.deepEqual(draws[1]?.slice(5),[1.5,.5,2,2]);
+  assert.equal(d.cell(-1,-1),null);
+  d.scrollX(-1);assert.equal(d.cell(0,1),1);assert.equal(d.cell(-1,0),null);
+  d.scrollY(10);draws.length=0;d.render(ctx,pageOf(4,3));assert.equal(d.drawn,0);assert.equal(d.culled,2);
+  d.clearAssets();assert.equal(canvases[0].width,0);
+  d.image=image;d.clear();d.setCell(0,0,0);d.overlap=false;d.cellSize={width:3,height:2};
+  draws.length=0;d.render(ctx,pageOf(4,3));assert.deepEqual(draws[0]?.slice(5),[0,0,3,2]);
+  d.clearAssets();
+});
+await check('F6 raw graphics: retained released sources, atomic suffixes, bounded staging and deterministic reset',()=>{
+  const {manager,text}=stack(),g=new Graphics(manager,text);
+  manager.setMode(0,4);
+  const h=new Uint8Array(16),hv=new DataView(h.buffer);assert.equal(g.call(0,h),16);const id=hv.getUint32(4,true);
+  const image=g.bitmaps.add({width:2,height:2,data:new Uint8ClampedArray(16)});
+  /** @param {number} target ID @param {number} op operation @param {number[]} values words */
+  const packet=(target,op,values)=>{
+    const b=new Uint8Array(8+values.length*4),v=new DataView(b.buffer);v.setUint32(0,target,true);v.setUint32(4,op,true);
+    values.forEach((n,i)=>v.setInt32(8+i*4,n,true));return b;
+  };
+  const make=packet(1,400,[image,1,1,0]);assert.equal(g.call(12,make),24);
+  const set=new DataView(make.buffer).getUint32(20,true);
+  assert.equal(g.call(12,packet(id,403,[set])),12);
+  assert.equal(g.call(12,packet(set,402,[])),8);g.bitmaps.release(image);
+  assert.equal(g.bitmaps.retained.size,1);assert.equal(g.tiles.entries.size,1);
+  const a=packet(id,413,[0,0,1]),bad=packet(id,413,[0,0,-2]);
+  const batch=new Uint8Array(48),v=new DataView(batch.buffer);v.setUint32(0,20,true);batch.set(a,4);v.setUint32(24,20,true);batch.set(bad,28);
+  assert.equal(g.call(14,batch),STATUS.invalid);assert.equal(/** @type {TileDisplay} */(manager.display(0)).cell(0,0),null);
+  const begin=packet(id,420,[2,1,0]);assert.equal(g.call(12,begin),20);const tid=new DataView(begin.buffer).getUint32(16,true);
+  assert.equal(g.call(12,packet(id,421,[tid,0,1,-2])),STATUS.invalid);
+  assert.equal(g.tiles.transaction?.values.length,0);assert.equal(g.call(12,packet(id,423,[tid])),12);
+  assert.equal(g.call(12,packet(id,403,[0])),12);assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);
+  g.reset();assert.equal(g.tiles.transaction,null);
+});
+for(const compiled of [false,true]) {
+  const label=compiled?'compiled':'reference';
+  await check(`F6 ${label}: public tile sets, map copies, indices, empty cells, offsets, resize, scrolling, reserve retention and release`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      await p.type('(define i (make-image 4 2 color:red))');
+      await p.type('(define s (make-tile-set i 2 2))');
+      await p.type("(set-display-mode! 0 'tile)");await p.type('(define d (display-layer 0))');
+      await p.type('(set-display-tile-set! d s)');await p.type('(set-cell-size! d 2 2)');
+      await p.type('(list (tile-set? s) (tile-size s) (tile-set-dimensions s) (cell-size d) (tile-overlap? d))');
+      assert.match(output(p.text),/\(#t \(2 2\) \(2 1\) \(2 2\) #f\)/u);
+      await p.type('(define rows (vector (vector 0 #f 1) (list 1 0 99)))');
+      await p.type('(set-tile-map! d rows)');await p.type('(vector-set! (vector-ref rows 0) 0 99)');
+      await p.type('(list (tile d 0 0) (tile d 1 0) (tile d 2 1) (tile d -1 -1))');
+      assert.match(output(p.text),/\(0 #f 99 #f\)/u);
+      await p.type('(set-odd-row-offset! d 1/2)');await p.type('(set-odd-column-offset! d -1/4)');await p.type('(set-tile-overlap! d #t)');
+      await p.type('(list (odd-row-offset d) (odd-column-offset d) (tile-overlap? d))');assert.match(output(p.text),/\(0.5 -0.25 #t\)/u);
+      await p.type('(scroll-x! d -1)');await p.type('(list (tile d 0 0) (tile d 0 1))');assert.match(output(p.text),/\(#f 0\)/u);
+      /** @type {TileDisplay} */(p.manager.display(0)).layout(pageOf(10,10));
+      await p.type('(tile-dimensions d)');assert.match(output(p.text),/\(5 5\)/u);
+      await p.type('(release-image! i)');await p.type('(release-tile-set! s)');
+      assert.equal(p.machine.host._graphics.bitmaps.retained.size,1);
+      await p.type("(set-display-mode! 0 'off)");await p.type("(set-display-mode! 0 'tile)");
+      await p.type('(define fresh (display-layer 0))');await p.type('(list (tile fresh 0 1) (tile-set? (display-tile-set fresh)))');
+      assert.match(output(p.text),/\(0 #t\)/u);
+      await p.type('(guard (e (else \'stale-set)) (tile-size (display-tile-set fresh)))');assert.match(output(p.text),/stale-set/u);
+      await p.type('(set-display-tile-set! fresh #f)');assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+      await p.type('(clear! fresh)');await p.type('(tile fresh 0 1)');assert.match(output(p.text),/#f/u);
+    } finally {p.stop();}
+  });
+  await check(`F6 ${label}: whole-source arity/type/ragged/bounds/poisoned suffix atomicity and first-error once`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'tile)");await p.type('(define d (display-layer 0))');
+      await p.type('(set-tile-map! d \'((7)))');
+      for(const form of ['(set-tile-map! d \'((1 2) (3)))','(set-tile-map! d \'((1 2) (3 -1)))',
+        '(set-tile-map! d (vector (vector 1) (vector color:red)))','(set-tile-map! d \'((1) (2 . 3)))',
+        '(set-tile-map! d (make-vector 4097 \'()))','(set-tile! d 0 0 2147483648)','(set-tile! d 0 0 -1)',
+        '(set-tile! d 0 0 1 2)','(tile d 1/2 0)','(set-tile-overlap! d 1)',
+        '(set-odd-row-offset! d 1025)','(set-cell-size! d 0 1)','(make-tile-set (make-image 1 1) 0 1)',
+        '(tile-size (%make-tile-set 4294967297))']) {
+        await p.type(`(guard (e (else 'f6-invalid)) ${form})`);assert.match(output(p.text),/f6-invalid/u,form);
+        assert.equal(/** @type {TileDisplay} */(p.manager.display(0)).cell(0,0),7,form);
+      }
+      await p.type("(set-display-mode! 1 'pixel)");await p.type('(define wrong (display-layer 1))');
+      await p.type("(guard (e (else 'f6-batch-refused)) (set-tile! d 0 0 2) (set-tile! wrong 0 0 3) (console-flush))");
+      assert.match(output(p.text),/f6-batch-refused/u);assert.equal(/** @type {TileDisplay} */(p.manager.display(0)).cell(0,0),7);
+      await p.type('(console-flush)');await p.type('42');await p.type('(set-tile! d 0 0 #f)');await p.type('_');
+      assert.match(output(p.text),/42/u);assert.equal(p.machine.host._graphics.tiles.transaction,null);
+    } finally {p.stop();}
+  });
+  await check(`F6 ${label}: CPU composition, full-parts preflight, independent snapshot, alpha clipping, PNG roundtrip and quotas`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      await p.type('(define a (make-image 2 2 (color 255 0 0 128)))');
+      await p.type('(define b (make-image 2 2 color:blue))');
+      await p.type('(define c (compose-image 3 2 (list (list b 0 0 3 2 0 0 2 2) (list a -1 0 2 2 0 0 2 2))))');
+      await p.type('(list (image-width c) (image-height c) (color-red (image-pixel c 0 0)) (color-blue (image-pixel c 0 0)))');
+      assert.match(output(p.text),/\(3 2 128 85\)/u);
+      const before=p.machine.host._graphics.bitmaps.entries.size;
+      await p.type("(guard (e (else 'bad-part)) (compose-image 1 1 (list (list b 0 0 1 1 0 0 1 1) (list a 0 0 1 1 -1 0 1 1))))");
+      assert.match(output(p.text),/bad-part/u);assert.equal(p.machine.host._graphics.bitmaps.entries.size,before);
+      await p.type('(release-image! a)');await p.type('(release-image! b)');
+      await p.type('(save-image c "/tmp/f6.png")');await p.type('(define loaded (load-image "/tmp/f6.png"))');
+      await p.type('(color=? (image-pixel c 0 0) (image-pixel loaded 0 0))');assert.match(output(p.text),/#t/u);
+      await p.type('(release-image! loaded)');await p.type('(release-image! c)');assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+      await p.type('(define owned (make-image 1 1))');
+      const bm=p.machine.host._graphics.bitmaps,ids=[];
+      for(let i=0;i<63;i++) ids.push(bm.add({width:1,height:1,data:new Uint8ClampedArray(4)}));
+      await p.type("(guard (e (else 'quota)) (compose-image 1 1 (list (list owned 0 0 1 1 0 0 1 1))))");
+      assert.match(output(p.text),/quota/u);assert.equal(bm.entries.size,64);
+      ids.forEach(id=>bm.release(id));
+    } finally {p.stop();}
+  });
+  await check(`F6 ${label}:100 public mutations one2400-byte worker post and16384-cell atomic map transport with replay`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'tile)");await p.type('(define d (display-layer 0))');
+      const before=p.posts.filter(m=>m.type==='graphics-text-batch').length;
+      await p.type('(do ((n 0 (+ n 1))) ((= n 100)) (set-tile! d (modulo n 20) (quotient n 20) n))');
+      if(compiled) assert.deepEqual(p.posts.filter(m=>m.type==='graphics-text-batch').slice(before).map(m=>m.bytes.length),[2400]);
+      assert.equal(/** @type {TileDisplay} */(p.manager.display(0)).cell(19,4),99);
+      const mapPosts=p.posts.length;
+      await p.type('(set-tile-map! d (make-vector 128 (make-vector 128 3)))');
+      if(compiled) {
+        const calls=p.posts.slice(mapPosts).filter(m=>m.type==='call'&&m.number===31&&m.args[0]===12&&m.payload?.length>=8);
+        assert.deepEqual(calls.map(m=>new DataView(m.payload.buffer,m.payload.byteOffset,m.payload.length).getUint32(4,true)),[420,...new Array(24).fill(421),422]);
+        assert.ok(calls.every(m=>m.payload.length<=3000));
+      }
+      const d=/** @type {TileDisplay} */(p.manager.display(0));assert.equal(d._cells.size,16384);assert.equal(d.cell(127,127),3);
+      await p.type('(begin (set-tile-map! d \'((4))) (wait-frame) (tile d 0 0))');
+      assert.equal(d._cells.size,1);assert.equal(d.cell(0,0),4);assert.equal(p.machine.host._graphics.tiles.transaction,null);
+    } finally {p.stop();}
+  });
+  await check(`F6 ${label}: guarded examples quiet-load, finite runs, busy/repeat refusal and partial quota cleanup preserve caller resources`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      for(const name of ['tile-map','tile-composition']) {
+        seedRoot(p.vfs,[[`/usr/examples/${name}.lisp`,readFileSync(join(ROOT,`docs/examples/${name}.lisp`),'utf8')]]);
+        await p.type(`(load "/usr/examples/${name}.lisp")`);
+      }
+      const g=p.machine.host._graphics;assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);
+      await p.type('(run-file "/usr/examples/tile-map.lisp")');assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);
+      await p.type('(run-file "/usr/examples/tile-composition.lisp")');assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);
+      await p.type('(guard (e (else \'repeat-refused)) (run-file "/usr/examples/tile-composition.lisp"))');assert.match(output(p.text),/repeat-refused/u);
+      await p.type("(set-display-mode! 0 'pixel)");
+      await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/tile-map.lisp"))');assert.match(output(p.text),/busy-refused/u);
+      await p.type("(set-display-mode! 0 'off)");
+      await p.type('(define owned (make-image 1 1))');
+      const image=[...g.bitmaps.entries.keys()][0],sets=[];assert.ok(image);
+      for(let n=0;n<64;n++) {
+        const b=new Uint8Array(16),v=new DataView(b.buffer);v.setUint32(0,image,true);v.setUint32(4,1,true);v.setUint32(8,1,true);
+        g.tiles.prepare(1,400,b,null)();sets.push(v.getUint32(12,true));
+      }
+      await p.type('(guard (e (else \'set-quota)) (run-file "/usr/examples/tile-map.lisp"))');assert.match(output(p.text),/set-quota/u);
+      assert.equal(g.tiles.entries.size,64);assert.equal(g.bitmaps.bytes,4);assert.equal(p.manager.display(0).mode,0);
+      sets.forEach(id=>g.tiles.prepare(id,402,new Uint8Array(),null)());
+      const ids=[];for(let n=0;n<62;n++)ids.push(g.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)}));
+      await p.type('(delete-file "/tmp/f6-composed.png")');
+      await p.type('(guard (e (else \'image-quota)) (run-file "/usr/examples/tile-composition.lisp"))');
+      assert.match(output(p.text),/image-quota/u);assert.equal(g.bitmaps.entries.size,63);
+      ids.forEach(id=>g.bitmaps.release(id));await p.type('(release-image! owned)');assert.equal(g.bitmaps.bytes,0);
+    } finally {p.stop();}
+  });
+  await check(`F6 ${label}: input interruption continue/abort and console screen/header suppression preserve ownership`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'tile)");
+      const g=p.machine.host._graphics,layer=/** @type {TileDisplay} */(p.manager.display(0));
+      const code=`(let ((image #f) (tiles #f) (d (display-layer 0)))
+        (dynamic-wind (lambda () #f)
+          (lambda () (set! image (make-image 2 2 color:red)) (set! tiles (make-tile-set image 1 1))
+            (set-display-tile-set! d tiles) (set-tile-map! d '((1)))
+            (with-console-input-mode 'raw (lambda () (console-read-event) (set-tile! d 0 0 2))))
+          (lambda () (set-display-tile-set! d #f) (release-tile-set! tiles) (release-image! image))))`;
+      await p.type(code,false);await until(p.machine,()=>p.text.consoleInput.pending!==null);
+      const ids=[...g.tiles.entries.keys()];assert.equal(layer.cell(0,0),1);
+      assert.equal(p.machine.interrupt(),true);await p.wait();
+      if(compiled) {
+        assert.deepEqual([...g.tiles.entries.keys()],ids);
+        await p.type('continue',false);await until(p.machine,()=>p.text.consoleInput.mode==='raw'&&p.text.consoleInput.pending!==null);
+        p.key('ArrowRight');await p.wait();
+        await p.type(code,false);await until(p.machine,()=>p.text.consoleInput.pending!==null);
+        assert.equal(p.machine.interrupt(),true);await p.wait();await p.type('abort');
+      }
+      assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);
+      let renders=0;layer.render=()=>{renders++;};
+      await p.type('(with-console-screen (lambda () (with-console-input-mode \'raw console-read-event)))',false);
+      await until(p.machine,()=>p.text.consoleInput.pending!==null);p.manager.render(makeContext(),pageOf(640,480));assert.equal(renders,0);
+      p.key('ArrowRight');await p.wait();
+      await p.type('(with-console-reserved-top 1 (lambda () (with-console-input-mode \'raw console-read-event)))',false);
+      await until(p.machine,()=>p.text.consoleInput.pending!==null);p.manager.render(makeContext(),pageOf(640,480));assert.equal(renders,1);
+      p.key('ArrowRight');await p.wait();
+    } finally {p.stop();}
+  });
+}
+await check('F6 CLI has CPU composition/set geometry but refuses tile layers without fake capability',()=>{
+  const cpu=spawnSync(process.execPath,['bin/wdos.mjs','tools/fixtures/tile-cpu.lisp'],{cwd:ROOT,encoding:'utf8'});
+  assert.equal(cpu.status,0,cpu.stderr);assert.equal(cpu.stdout,'(4 (2 2) (2 1))\n');
+  const root=spawnSync(process.execPath,['bin/wdos.mjs','docs/examples/tile-map.lisp'],{cwd:ROOT,encoding:'utf8'});
+  assert.equal(root.status,1);assert.match(root.stderr,/graphics/u);
+});
+await check('F6 compiled: recoverable native trap retains committed sets/maps but cancels unfinished private staging',async()=>{
+  const p=await prompt(true);
+  try {
+    await p.type('(define i (make-image 1 1))');await p.type('(define s (make-tile-set i 1 1))');
+    await p.type("(set-display-mode! 0 'tile)");await p.type('(define d (display-layer 0))');
+    await p.type('(set-display-tile-set! d s)');await p.type('(set-tile-map! d \'((7)))');
+    await p.type('(%runtime.%stack-mark 1073741823)');await p.type('(define (tile-deep n) (+ 1 (tile-deep n)))');
+    await p.type('(begin (%graphics-text-call (%display-id d) 420 (vector-append (%display-i32 2) (%display-i32 2) (make-vector 4 0))) (tile-deep 0))');
+    assert.match(output(p.text),/error: stack overflow/u);
+    const g=p.machine.host._graphics;assert.equal(g.tiles.transaction,null);assert.equal(g.tiles.entries.size,1);
+    assert.equal(/** @type {TileDisplay} */(p.manager.display(0)).cell(0,0),7);
+    await p.type('(set-tile-map! d \'((8)))');await p.type('(set-display-tile-set! d #f)');
+    await p.type('(release-tile-set! s)');await p.type('(release-image! i)');assert.equal(g.bitmaps.bytes,0);
+  } finally {p.stop();}
+});
+await check('F6 raw limits: shared quotas, released attachments, foreign IDs, map growth/scroll overflow and conversion failure cleanup',()=>{
+  const {manager,text}=stack(),g=new Graphics(manager,text);manager.setMode(0,4);
+  const query=new Uint8Array(16);g.call(0,query);const id=new DataView(query.buffer).getUint32(4,true);
+  const image=g.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)});
+  /** @type {number[]} */ const ids=[];
+  for(let n=0;n<64;n++) {
+    const b=new Uint8Array(16),v=new DataView(b.buffer);v.setUint32(0,image,true);v.setUint32(4,1,true);v.setUint32(8,1,true);
+    g.tiles.prepare(1,400,b,null)();ids.push(v.getUint32(12,true));
+  }
+  assert.equal(g.bitmaps.bytes,4);assert.equal(g.bitmaps.references.get(image),64);
+  const extra=new Uint8Array(16),ev=new DataView(extra.buffer);ev.setUint32(0,image,true);ev.setUint32(4,1,true);ev.setUint32(8,1,true);
+  assert.throws(()=>g.tiles.prepare(1,400,extra,null));assert.equal(g.tiles.entries.size,64);
+  const other=new Graphics(manager,text);assert.throws(()=>other.tiles.get(ids[0] ?? 0));
+  const d=/** @type {TileDisplay} */(manager.display(0));
+  const attach=new Uint8Array(4);new DataView(attach.buffer).setUint32(0,ids[0] ?? 0,true);
+  g.tiles.prepare(id,403,attach,d)();g.tiles.prepare(ids[0] ?? 0,402,new Uint8Array(),null)();g.bitmaps.release(image);
+  assert.equal(g.bitmaps.retained.size,1);assert.throws(()=>g.tiles.get(ids[0] ?? 0));
+  d._cells=new Map(Array.from({length:16384},(_,n)=>[`${n%4096},${Math.floor(n/4096)}`,0]));
+  const set=new Uint8Array(12),sv=new DataView(set.buffer);sv.setInt32(4,4,true);
+  assert.throws(()=>g.tiles.prepare(id,413,set,d));assert.equal(d._cells.size,16384);
+  d._cells=new Map([['2147483647,0',0]]);const scroll=new Uint8Array(4);new DataView(scroll.buffer).setInt32(0,1,true);
+  assert.throws(()=>g.tiles.prepare(id,415,scroll,d));assert.equal(d.cell(2147483647,0),0);
+  g.reset();assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);
+  const canvas={width:1,height:1,getContext(){throw new Error('injected upload');}};
+  const failing=new TileDisplay({image:{width:1,height:1,data:new Uint8ClampedArray(4)},
+    createCanvas:/** @type {any} */(()=>canvas)});
+  assert.throws(()=>failing._drawableSurface());assert.equal(canvas.width,0);assert.equal(failing._surface,null);
+});
+await check('F6 compiled: live/stale/closure/last-result roots and forged session reader refuse before file effects; restore cleans graph',async()=>{
+  const p=await prompt(true);
+  try {
+    await p.type('(save "/home/f6-pure.image")');
+    await p.type('(define holder (let ((hidden (make-tile-set (make-image 1 1) 1 1))) (lambda () hidden)))');
+    await p.type("'pure-result");
+    await p.type('(guard (e (else \'tile-captured-root)) (save "/home/no.image"))');assert.match(output(p.text),/\ntile-captured-root\n/u);
+    await p.type('(let ((hidden (holder))) (release-image! (tile-set-image hidden)) (release-tile-set! hidden))');
+    await p.type('(set! holder #f)');
+    await p.type('(define s (make-tile-set (make-image 1 1) 1 1))');
+    for(const form of ['s','(list s)','(lambda () s)']) {
+      await p.type(form);await p.type('(guard (e (else \'tile-root)) (save "/home/no.image"))');assert.match(output(p.text),/tile-root/u);
+    }
+    await p.type('(define saved %runtime.%tile-set-handle?)');await p.type('(set! %runtime.%tile-set-handle? (lambda (x) #f))');
+    await p.type('(call-with-output-file "/home/f6-side" (lambda (p) (display "forged" p)))');
+    await p.type('(save "/home/f6-forged.image")');assert.match(output(p.text),/saved \/home\/f6-forged.image/u);
+    await p.type('(set! %runtime.%tile-set-handle? saved)');
+    await p.type('(call-with-output-file "/home/f6-side" (lambda (p) (display "current" p)))');
+    await p.type('(guard (e (else \'tile-reader)) (restore "/home/f6-forged.image"))');assert.match(output(p.text),/tile-reader/u);
+    assert.equal(p.machine.host._graphics.tiles.entries.size,1);
+    await p.type('(call-with-input-file "/home/f6-side" read-line)');assert.match(output(p.text),/"current"/u);
+    await p.type('(release-tile-set! s)');await p.type('(guard (e (else \'tile-stale)) (save "/home/no.image"))');assert.match(output(p.text),/tile-stale/u);
+    await p.type('(restore "/home/f6-pure.image")');assert.equal(p.machine.host._graphics.tiles.entries.size,0);
+    assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+  } finally {p.stop();}
 });
 report();

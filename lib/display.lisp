@@ -29,9 +29,9 @@
 (define (set-display-mode! n mode)
   (%display-slot "set-display-mode!" n)
   (if (= n 3) (error "set-display-mode!: protected console layer"))
-  (if (not (memq mode '(off solid-color text pixel sprite)))
-      (error "set-display-mode!: expected off, solid-color, text, pixel or sprite"))
-  (%graphics-call 2 n (cond ((eq? mode 'off) 0) ((eq? mode 'solid-color) 1) ((eq? mode 'text) 2) ((eq? mode 'pixel) 3) (else 5))))
+  (if (not (memq mode '(off solid-color text pixel tile sprite)))
+      (error "set-display-mode!: expected off, solid-color, text, pixel, tile or sprite"))
+  (%graphics-call 2 n (cond ((eq? mode 'off) 0) ((eq? mode 'solid-color) 1) ((eq? mode 'text) 2) ((eq? mode 'pixel) 3) ((eq? mode 'tile) 4) (else 5))))
 (define (display-alpha handle)
   (%graphics-call 3 (%display-handle "display-alpha" handle) 0))
 (define (set-display-alpha! handle alpha)
@@ -444,3 +444,164 @@
   "Invalidate every alias. Existing display attachments retain backing until clear/reset; detached sprites dispose immediately."
   (%sprite-call "release-sprite!" sprite 316 (vector))
   (if #f #f))
+
+;;; F6: tile sets are immutable retained bitmap dependencies, not F7 displays.
+(define %tile-set-procedures
+  (let ()
+    (define-record-type <tile-set> (%make id) %set? (id %id))
+    (vector <tile-set> %make %set? %id)))
+(define %tile-set-type (vector-ref %tile-set-procedures 0))
+(define %make-tile-set (vector-ref %tile-set-procedures 1))
+(define %tile-set-handle? (vector-ref %tile-set-procedures 2))
+(define %tile-set-id (vector-ref %tile-set-procedures 3))
+(define (tile-set? value)
+  "Canonical tile-set wrapper predicate, including stale values; not liveness."
+  (%tile-set-handle? value))
+(define (%tile-set-handle who value)
+  (if (not (tile-set? value)) (error (string-append who ": not a tile set")))
+  (let ((id (%tile-set-id value)))
+    (if (not (and (integer? id) (exact? id) (<= 1 id 4294967295)))
+        (error (string-append who ": invalid tile set ID")))
+    id))
+(define (make-tile-set image width height)
+  "Retain a live bitmap with exact tile width/height in pixels; release explicitly."
+  (%image-size "make-tile-set" width height)
+  (let ((bytes (%graphics-text-call 1 400
+                 (vector-append (%display-i32 (%image-handle "make-tile-set" image))
+                   (%display-i32 width) (%display-i32 height) (make-vector 4 0)))))
+    (%make-tile-set (%display-u32 bytes 12))))
+(define (%tile-set-state who value)
+  (%graphics-text-call (%tile-set-handle who value) 401 (make-vector 20 0)))
+(define (tile-set-image value)
+  "Source image authority alias, possibly stale after release-image!."
+  (%make-bitmap (%display-u32 (%tile-set-state "tile-set-image" value) 0)))
+(define (tile-size value)
+  "Fresh (width height) tile size in image pixels."
+  (let ((bytes (%tile-set-state "tile-size" value)))
+    (list (%display-u32 bytes 4) (%display-u32 bytes 8))))
+(define (tile-set-dimensions value)
+  "Fresh (columns rows) of whole source tiles, each at least one."
+  (let ((bytes (%tile-set-state "tile-set-dimensions" value)))
+    (list (%display-u32 bytes 12) (%display-u32 bytes 16))))
+(define (release-tile-set! value)
+  "Invalidate aliases. Attached tile reserves retain backing until replacement/reset."
+  (%graphics-text-call (%tile-set-handle "release-tile-set!" value) 402 (vector))
+  (if #f #f))
+(define (display-tile-set handle)
+  "Alias of the attached tile set, possibly released, or #f; no new ownership."
+  (let ((id (%display-u32 (%display-text "display-tile-set" handle 404 (make-vector 4 0)) 0)))
+    (if (= id 0) #f (%make-tile-set id))))
+(define (set-display-tile-set! handle value)
+  "Attach a live set or #f, preserving cells/cell-size. Replacing drops the old dependency."
+  (%display-text "set-display-tile-set!" handle 403
+    (%display-i32 (if (eq? value #f) 0 (%tile-set-handle "set-display-tile-set!" value))))
+  (if #f #f))
+(define (cell-size handle)
+  "Fresh (width height) in drawable CSS pixels, initially (16 16)."
+  (let ((bytes (%display-text "cell-size" handle 405 (make-vector 8 0))))
+    (list (%display-u32 bytes 0) (%display-u32 bytes 4))))
+(define (set-cell-size! handle width height)
+  "Set positive exact cell dimensions, without changing tile size or map."
+  (%image-size "set-cell-size!" width height)
+  (%display-text "set-cell-size!" handle 406 (vector-append (%display-i32 width) (%display-i32 height)))
+  (if #f #f))
+(define (tile-dimensions handle)
+  "Fresh visible (columns rows), minimum (1 1); does not measure stored map extent."
+  (let ((bytes (%display-text "tile-dimensions" handle 417 (make-vector 8 0))))
+    (list (%display-u32 bytes 0) (%display-u32 bytes 4))))
+(define (odd-row-offset handle)
+  "Odd rows' horizontal shift as a fraction of cell width, initially zero."
+  (%sprite-f64 (%display-text "odd-row-offset" handle 407 (make-vector 16 0)) 0))
+(define (odd-column-offset handle)
+  "Odd columns' vertical shift as a fraction of cell height, initially zero."
+  (%sprite-f64 (%display-text "odd-column-offset" handle 407 (make-vector 16 0)) 8))
+(define (set-odd-row-offset! handle value)
+  "Set finite fractional-cell horizontal shift in [-1024,1024]."
+  (%display-text "set-odd-row-offset!" handle 408 (%sprite-number "set-odd-row-offset!" value 1024 #f)))
+(define (set-odd-column-offset! handle value)
+  "Set finite fractional-cell vertical shift in [-1024,1024]."
+  (%display-text "set-odd-column-offset!" handle 409 (%sprite-number "set-odd-column-offset!" value 1024 #f)))
+(define (tile-overlap? handle)
+  "When true draw at native tile size in row-major order, rather than stretch to cells."
+  (= 1 (%display-u32 (%display-text "tile-overlap?" handle 410 (make-vector 4 0)) 0)))
+(define (set-tile-overlap! handle value)
+  "Select strict boolean native-size overlap, initially #f."
+  (%display-text "set-tile-overlap!" handle 411 (%sprite-boolean "set-tile-overlap!" value)))
+(define (%tile-index who value)
+  (if (eq? value #f) -1
+      (begin
+        (%display-dimension who value)
+        value)))
+(define (tile handle x y)
+  "Stored tile index or #f for empty, including off-page cells; signed exact cell coordinates."
+  (let* ((bytes (%display-text "tile" handle 412
+                  (vector-append (%pixel-coordinates "tile" (list x y)) (make-vector 4 0))))
+         (n (%display-u32 bytes 8)))
+    (if (= n 4294967295) #f n)))
+(define (set-tile! handle x y index)
+  "Set a visible grid cell to a nonnegative signed32 index or #f (unset)."
+  (%display-text "set-tile!" handle 413
+    (vector-append (%pixel-coordinates "set-tile!" (list x y))
+                   (%display-i32 (%tile-index "set-tile!" index)))))
+(define (%tile-sequence who value)
+  (cond ((vector? value) (vector->list value))
+        ((list? value) value)
+        (else (error (string-append who ": expected a proper list or vector")))))
+(define (set-tile-map! handle rows)
+  "Replace the whole map from copied rectangular list/vector rows; #f cells are empty."
+  (let* ((id (%display-handle "set-tile-map!" handle))
+         (rows (%tile-sequence "set-tile-map!" rows))
+         (height (length rows))
+         (width (if (null? rows) 0 (length (%tile-sequence "set-tile-map!" (car rows))))))
+    (if (or (> height 4096) (> width 4096) (> (* width height) 16384))
+        (error "set-tile-map!: at most 4096/axis and 16384 cells"))
+    ;; Copy/validate every row and index before beginning private staging.
+    (let ((values (list->vector
+                    (apply append
+                      (map (lambda (row)
+                             (let ((row (%tile-sequence "set-tile-map!" row)))
+                               (if (not (= (length row) width)) (error "set-tile-map!: ragged rows"))
+                               (map (lambda (n) (%tile-index "set-tile-map!" n)) row)))
+                           rows))))
+          (transaction #f))
+      (dynamic-wind
+        (lambda () #f)
+        (lambda ()
+          (let ((bytes (%graphics-text-call id 420
+                         (vector-append (%display-i32 width) (%display-i32 height) (make-vector 4 0)))))
+            (set! transaction (%display-u32 bytes 8)))
+          (let loop ((at 0))
+            (if (< at (vector-length values))
+                (let* ((end (min (+ at 700) (vector-length values)))
+                       (part (vector->list (vector-copy values at end))))
+                  (%graphics-text-call id 421
+                    (vector-append (%display-i32 transaction) (%display-i32 at)
+                      (list->vector (apply append (map (lambda (n) (vector->list (%display-i32 n))) part)))))
+                  (loop end))))
+          (%graphics-text-call id 422 (%display-i32 transaction))
+          (set! transaction #f))
+        (lambda ()
+          (if transaction
+              (%graphics-text-call id 423 (%display-i32 transaction))))))))
+(define (compose-image width height parts)
+  "Fresh CPU-only bitmap made from <=64 full draw rectangles; no F7 display handle."
+  (%image-size "compose-image" width height)
+  (let* ((parts (%tile-sequence "compose-image" parts))
+         (count (length parts)))
+    (if (> count 64) (error "compose-image: at most 64 parts"))
+    (let* ((encoded
+             (map (lambda (part)
+                    (let ((part (%tile-sequence "compose-image" part)))
+                      (if (not (= (length part) 9)) (error "compose-image: each part is (image x y w h sx sy sw sh)"))
+                      (%image-size "compose-image" (list-ref part 3) (list-ref part 4))
+                      (%image-size "compose-image" (list-ref part 7) (list-ref part 8))
+                      (%display-dimension "compose-image" (list-ref part 5))
+                      (%display-dimension "compose-image" (list-ref part 6))
+                      (vector-append (%display-i32 (%image-handle "compose-image" (car part)))
+                                     (%pixel-coordinates "compose-image" (cdr part)))))
+                  parts))
+           (bytes (%graphics-text-call 1 429
+                    (apply vector-append
+                      (cons (vector-append (%display-i32 width) (%display-i32 height)
+                              (%display-i32 count) (make-vector 4 0)) encoded)))))
+      (%make-bitmap (%display-u32 bytes 12)))))

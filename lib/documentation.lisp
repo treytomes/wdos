@@ -98,7 +98,7 @@
 (ui-open-dialog! "The system" procedure "(ui-open-dialog! app dialog)"
   "Requires console-ui. Open one modal inside the existing loop, cancel capture and invalidate its bounds. Refuse nested dialogs; never start a competing reader or event loop.")
 (ui-close-dialog! "The system" procedure "(ui-close-dialog! app result)"
-  "Requires console-ui. Close the current modal, request a full uncovering repaint and invoke its completion callback with app and result.")
+  "Requires console-ui. Close the current modal and invoke its completion callback with app and result. Standard dialogs stage their covered-area restoration; filename dialogs retain full uncovering repaint.")
 (ui-step! "The system" procedure "(ui-step! app events now)"
   "Requires console-ui. Dispatch at most64 normalized events, then update/render if not done. Clamp elapsed time to0..250ms. Modal entry/exit discards the old batch tail. Oversized injected lists drop their tail; native reads remain bounded.")
 (ui-driver "The system" procedure "(ui-driver size clock read-events wait flush)"
@@ -129,6 +129,14 @@
   "Requires console-ui. Construct a single in-loop filename dialog with at most512 scalar characters. Completion receives app and filename/#f. Key-driven CP437 presentation, not a native picker or clipboard/IME text field.")
 (ui-draw-file-dialog! "The system" procedure "(ui-draw-file-dialog! dialog size theme [damage])"
   "Requires console-ui. Paint the framed64x9-cell modal, clipped on smaller surfaces. Pass #t/full damage or dirty rectangles; first paint/resize restores the frame, while edits/focus repaint affected controls. Ignored motion does not invalidate it. Paint after the background.")
+(ui-alert-dialog "The system" procedure "(ui-alert-dialog title message completion)"
+  "Requires console-ui. Construct an in-loop alert with an OK button. Completion receives app and #t on acknowledgment (including Escape), or #f on recovery/cancellation. Message is at most2048 scalars; no browser popup or blocking reader.")
+(ui-confirm-dialog "The system" procedure "(ui-confirm-dialog title message completion)"
+  "Requires console-ui. Construct an in-loop OK/Cancel confirmation. Completion receives app and #t for OK or #f for Cancel/Escape/recovery. Message is at most2048 scalars; no browser popup or blocking reader.")
+(ui-prompt-dialog "The system" procedure "(ui-prompt-dialog title message initial completion)"
+  "Requires console-ui. Construct an in-loop single-line prompt with initial text and OK/Cancel. Completion receives app and an accepted string (including empty), or #f on Cancel/Escape/recovery. Text is at most512 scalars; key-driven CP437 presentation, not clipboard/IME input.")
+(ui-draw-dialog! "The system" procedure "(ui-draw-dialog! dialog size theme [damage])"
+  "Requires console-ui. Paint an alert, confirm, prompt or filename modal after its background. Message text wraps to cell columns and clips on small surfaces. First paint/resize restores the frame; edits/focus paint only affected controls, and ignored motion draws nothing.")
 (audio-clip "Audio" procedure "(audio-clip samples rate [channels])"
   "Constructs a canonical copied finite clip from a nonempty signed16 exact-integer vector. Explicit exact rate 8000..48000, mono channels=1, at most 240000 samples and 5 seconds. Pure; never clips floats, opens audio or activates sound.")
 (audio-synth-parameters "Audio" procedure "(audio-synth-parameters overrides)"
@@ -351,7 +359,7 @@
 (display-mode "The system" procedure "(display-mode n)"
   "The selected layer mode as a symbol. Console layer 3 may report text, but has no graphics handle.")
 (set-display-mode! "The system" procedure "(set-display-mode! n mode)"
-  "Select off, solid-color, text, pixel or sprite for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value.")
+  "Select off, solid-color, text, pixel, tile or sprite for a program layer. Layer 3 is protected. A changed mode invalidates old handles; selecting the same mode preserves them. Pixel surfaces are limited to 4096 per axis and 4194304 pixels. Returns no value.")
 (display? "The system" procedure "(display? value)"
   "Whether value is a canonical display handle, including stale handles. Does not query the host.")
 (display-alpha "The system" procedure "(display-alpha handle)"
@@ -409,11 +417,11 @@
 (fill-ellipse "The system" procedure "(fill-ellipse handle x0 y0 x1 y1 [color])"
   "Native filled ellipse in clipped opposite inclusive corner bounds, either order, using the pen or optional standard color. Degenerate radii plot the rounded centre. Signed 32-bit exact coordinates. Batched; returns no value.")
 (clear! "The system" procedure "(clear! handle [color])"
-  "Replace every pixel with transparent RGBA zero by default, or an optional standard color; does not blend or change the pen. Pixel-only, not the console clear alias. Does not resize or change layer alpha. Batched; returns no value.")
+  "For pixels, replace every pixel with transparent RGBA zero by default or an optional standard color, without blending/changing pen. For tiles, empty every map cell; no color argument, and keep the attached tile set. Not the console clear alias. Does not resize or change layer alpha. Batched; returns no value.")
 (scroll-x! "The system" procedure "(scroll-x! handle amount)"
-  "Move pixel contents right for positive signed 32-bit exact amount, left for negative. Exposed pixels become transparent RGBA zero; shifts at least the width clear the buffer. Does not change the pen or layer alpha. Batched; returns no value.")
+  "Move pixel contents right/left in pixels, or tile cells right/left in columns, using signed32 exact amount. Pixel gaps become transparent RGBA zero; shifts at least width clear. Tile cells crossing the negative edge are discarded; off-right cells remain. Positive coordinate overflow refuses. Keeps pen/layer alpha. Batched; no value.")
 (scroll-y! "The system" procedure "(scroll-y! handle amount)"
-  "Move pixel contents down for positive signed 32-bit exact amount, up for negative. Exposed pixels become transparent RGBA zero; shifts at least the height clear the buffer. Does not change the pen or layer alpha. Batched; returns no value.")
+  "Move pixel contents down/up in pixels, or tile cells down/up in rows, using signed32 exact amount. Pixel gaps become transparent RGBA zero; shifts at least height clear. Tile cells crossing the negative edge are discarded; off-bottom cells remain. Positive coordinate overflow refuses. Keeps pen/layer alpha. Batched; no value.")
 (make-image "The system" procedure "(make-image width height [color])"
   "Create an immutable owned bitmap image, transparent RGBA zero by default, or filled with a standard color including hidden RGB. Exact positive dimensions, at most 4096/axis and 4194304 pixels. Per Host: 64 images and 32 MiB backing. Available without a drawing surface. Explicitly release with release-image!; live and stale wrappers refuse session images. This is not save/restore and does not read a PNG.")
 (image? "The system" procedure "(image? value)"
@@ -484,6 +492,48 @@
   "Detach all sprites and clear conversion canvases. Collects released attachments and their image references; live owned sprites remain usable/detached. Synchronous barrier; no value.")
 (release-sprite! "The system" procedure "(release-sprite! sprite)"
   "Invalidate every alias once. Detached sprites dispose immediately; existing native display attachments retain backing until display-clear-sprites!, reset or teardown. Released aliases cannot remove/re-add/query. All live/stale roots refuse session writer/reader. Successful restore/halt/reboot clean resources; ordinary errors and refused restore preserve committed state. Synchronous barrier; no value.")
+(make-tile-set "The system" procedure "(make-tile-set image width height)"
+  "Create an owned immutable tile set retaining a live same-Host bitmap. Exact positive tile width/height in source pixels, at most4096/axis and4194304 pixels. Source plane is shared, not copied; source image release invalidates image aliases but not this dependency.64 sets per Host include released attached sets. Explicit release-tile-set! required. CPU geometry needs no renderer; tile displays require one. All live/stale wrappers refuse session images.")
+(tile-set? "The system" procedure "(tile-set? value)"
+  "Canonical tile-set wrapper predicate, including stale/released values; not liveness.")
+(tile-set-image "The system" procedure "(tile-set-image tiles)"
+  "Alias of the exact source image authority, possibly stale after release-image!. Does not grant another ownership reference.")
+(tile-size "The system" procedure "(tile-size tiles)"
+  "Fresh (width height) in source image pixels, from a live immutable tile set.")
+(tile-set-dimensions "The system" procedure "(tile-set-dimensions tiles)"
+  "Fresh (columns rows) of whole tiles in the source. Each axis is max(1,floor(image-axis/tile-axis)); partial trailing tiles are omitted except that a larger-than-source tile still has index0.")
+(release-tile-set! "The system" procedure "(release-tile-set! tiles)"
+  "Drain earlier mutations/errors, invalidate all aliases once, return no value. Attached display reserves retain the set and shared image until replacement/removal/reset; detached released sets collect immediately. Same64-image/32MiB backing quota counts retained released planes. Second release refuses. No GC finalizers.")
+(display-tile-set "The system" procedure "(display-tile-set tile-handle)"
+  "Alias of the attached tile set or #f, possibly stale after release; not new ownership.")
+(set-display-tile-set! "The system" procedure "(set-display-tile-set! tile-handle tiles-or-false)"
+  "Attach a validated live set or detach with #f, preserving map and cell-size. Replacement retains the new dependency before dropping the old one. Clears one bounded conversion surface. Synchronous ordering barrier; no value.")
+(cell-size "The system" procedure "(cell-size tile-handle)"
+  "Fresh (width height) in drawable CSS pixels. Initially(16 16), independent of source tile-size.")
+(set-cell-size! "The system" procedure "(set-cell-size! tile-handle width height)"
+  "Set exact positive CSS cell dimensions, at most4096/axis and4194304 area. Keeps map/tile size. Synchronous barrier; no value.")
+(tile-dimensions "The system" procedure "(tile-dimensions tile-handle)"
+  "Visible (columns rows), max(1,floor(page-axis/cell-axis)); not stored map dimensions. Renderer CSS geometry, never text cells or DPR.")
+(tile "The system" procedure "(tile tile-handle column row)"
+  "Stored nonnegative tile index or #f for empty, including off-page queries. Exact signed32 cell coordinates. Indices beyond the source set remain stored but are not rendered.")
+(set-tile! "The system" procedure "(set-tile! tile-handle column row index-or-false)"
+  "Set a visible grid cell to an exact nonnegative signed32 tile index, or #f to unset. Negative/off-grid coordinates refuse. Up to16384 stored cells per reserve. Deferred owned copies;100 calls make one2400-byte worker post. Whole-envelope validation precedes all effects; no value.")
+(set-tile-map! "The system" procedure "(set-tile-map! tile-handle rows)"
+  "Replace map at origin0/0 from rectangular proper lists/vectors of rows, with nonnegative signed32 indices or #f empty cells. Copies/validates every row/index before staging; ragged, oversized or poisoned suffix has no map prefix effect. Empty matrices clear. At most4096 per axis and16384 cells, including empty cells. Bounded700-index chunks then atomic commit; one private transaction per Host. Synchronous ordered call, no per-cell requests, no value. Earlier delivered envelopes are not rolled back. Reference replay remains256 calls/1MiB and reserves the complete operation before staging.")
+(odd-row-offset "The system" procedure "(odd-row-offset tile-handle)"
+  "Odd rows' horizontal shift in fractions of cell width, initially0; ordered query.")
+(odd-column-offset "The system" procedure "(odd-column-offset tile-handle)"
+  "Odd columns' vertical shift in fractions of cell height, initially0; ordered query.")
+(set-odd-row-offset! "The system" procedure "(set-odd-row-offset! tile-handle fraction)"
+  "Set finite real horizontal fractional-cell shift within[-1024,1024], binary64; deferred, no value.")
+(set-odd-column-offset! "The system" procedure "(set-odd-column-offset! tile-handle fraction)"
+  "Set finite real vertical fractional-cell shift within[-1024,1024], binary64; deferred, no value.")
+(tile-overlap? "The system" procedure "(tile-overlap? tile-handle)"
+  "Selected overlap flag, initially#f. False stretches tiles to cells; true draws at native tile dimensions with row-major covering.")
+(set-tile-overlap! "The system" procedure "(set-tile-overlap! tile-handle boolean)"
+  "Set strict boolean native-size overlap, preserving insertion order; deferred, no value.")
+(compose-image "The system" procedure "(compose-image width height parts)"
+  "Create a fresh immutable CPU bitmap using a narrow off-screen PixelDisplay, not a generic F7 display handle. Explicit parts are proper lists/vectors (image x y w h sx sy sw sh), at most64. All sources/rectangles validate before allocation/drawing. Nearest-neighbor source-over in part order, destination clipping and source skip rules match draw-image. Size limits/shared bitmap quota match make-image; uses no canvas/renderer/input and keeps sources unchanged. Final plane is independently owned, release-image! required. Generic make-display/install-display! remain pending.")
 (console-position "The system" procedure "(console-position)"
   "The console caret as (column row), zero-based. A column equal to the width means the next character wraps.")
 (set-console-position! "The system" procedure "(set-console-position! column row)"
