@@ -310,8 +310,10 @@ batch CLI can use data helpers/injected drivers but cannot provide a screen.
 
 The counter also includes Alert/Confirm/Prompt and a disabled button. Its raised
 buttons use two rows for face/shadow. Hover, focus and press are distinct:
-focus shows accent `<Label>` chevrons; holding mouse/Enter/Space depresses the
-face down/right, and release activates once. Drag-out/recovery cancels presses.
+focus shows inward-facing CP43716/17 triangles (►Label◄); holding mouse/Enter/Space inverts the
+stationary face, and release activates once. Drag-out/recovery cancels presses.
+The right shadow uses lower-half220 and the bottom uses upper-half223; the
+shadow does not move or disappear on press. Quarter blocks are not in the atlas.
 For reusable buttons, explicitly `(ui-enable-button-states! app #t)` and paint
 with `(ui-draw-raised-button! rectangle label (ui-button-state app id) theme)`.
 An optional final color overrides the default black shadow. Existing compact
@@ -337,6 +339,30 @@ key editing and focus/accept/cancel buttons. Pass damage to
 only affected controls. This is key-driven CP437 presentation, not native
 clipboard/IME/G4 text integration.
 
+Dialog windows use EDIT-style flat panels and centered first-row titles on a
+header strip matching normal buttons, with no separator or double-line border.
+`ui-dialog-theme [backdrop]` supplies black text, gray content, white headers/
+buttons, red mnemonics, gray textboxes and
+black half-cell shadows. The counter and Bfxr use this preset; custom `ui-theme`
+palettes remain supported. `ui-draw-dialog-window! rectangle title theme` is the
+shared chrome painter. Its rectangle includes the right/bottom shadow, so no
+extra cells outside the owned/uncover area are touched. Ordinary window/menu
+painters remain framed.
+
+`ui-button-view id label mnemonic rectangle enabled?` adds reusable labeled
+button mnemonics to managed applications. Alt+letter activates from any owned
+view; a plain letter activates outside text/group focus. Use the painter's
+optional mnemonic/color/focus arguments to highlight the letter and retain
+triangles independently of hover. Matching release activates once.
+
+`ui-set-dialog-help! dialog message` adds a Help button with a red H and bounded
+read-only text in the same standard modal. H works outside a prompt field;
+Alt+H works inside it without inserting text. Back/B or Escape returns to the
+parent, preserving text and selections and not invoking completion. Standard
+buttons also provide O/C mnemonics; plain letters remain text in editable fields.
+Use `#f` to remove Help. The counter and dialog workbench demonstrate these
+bindings; legacy filename controls are unchanged.
+
 `ui-alert-dialog title message completion`, `ui-confirm-dialog title message
 completion`, and `ui-prompt-dialog title message initial completion` provide
 standard informational, OK/Cancel and single-line input dialogs. Open one with
@@ -351,7 +377,7 @@ in-loop console dialogs, not blocking JavaScript popups or clipboard/IME fields.
 The console-ui example also defines `(ui-dialogs-application)` for a workbench.
 
 Standard dialogs' OK/Cancel buttons now use the raised two-row style too:
-separate hover/focus, a shadow, and down/right depression while held. Matching
+separate hover/focus, a shallow half-block shadow, and stationary inverted colors while held. Matching
 mouse/Enter/Space release activates once; drag-out release cancels the click,
 and shadow cells are not click targets. Resizing cancels a pending press without
 discarding prompt text. Enter in the prompt field still accepts immediately;
@@ -377,6 +403,22 @@ control opens a reader or modal, or supplies clipboard/IME integration.
 After loading the console-ui example, `(ui-run! (ui-controls-application))`
 demonstrates both controls in a non-modal form. Prompt uses the shared textbox;
 Choice uses the shared radio group.
+
+`ui-checkbox-dialog title message choices initial completion` is the
+multi-selection counterpart. Initial is a list of supplied values or `#f`/`()`
+for none. Arrows navigate without checking; Space/Enter or click release toggles
+individual items. Tab moves between the group, raised OK and Cancel. OK returns
+a list in option order, **including `()` for zero checks**; Cancel/Escape/recovery
+returns `#f`. The counter's Checks button demonstrates the distinction.
+
+The control is reusable without a modal through `ui-checkbox-group`,
+`ui-checkbox-values`, `ui-checkbox-state`, `ui-checkbox-damage`,
+`ui-checkbox-dispatch!`, `ui-checkbox-cancel!` and `ui-draw-checkbox-group!`.
+Use one `'checklist` view as one Tab stop and pass normalized events, effective
+geometry and outer focus in the application's existing loop. Bounds and value/
+label validation match radio groups; duplicate/unknown initial checks refuse.
+`(ui-run! (ui-checkbox-application))` in the loaded console-ui example is a
+non-modal checkbox group.
 
 `ui-menu-heading` and `ui-menu-bar` provide EDIT-inspired pull-downs attached
 with `ui-set-menu-bar!`, inside that same loop. The themed bar owns row0.
@@ -2037,6 +2079,101 @@ It checks `display-slot-unused?`, refusing hidden reserves rather than destroyin
 the caller's off-mode content.
 The second captures real text/tile/sprite data without installation; missing font unwinds partial
 allocations. Neither writes files, starts audio/network or touches personal home.
+
+## The six-scene Lisp display tour
+
+For a scene that stays up with controls, use the **compiled** interactive tour:
+
+```lisp
+(run-file "/usr/examples/display-demo-ui.lisp")
+```
+
+Its console-UI panel runs until Quit/Escape, rather than counting60 frames.
+Buttons, Tab/Enter/Space, mouse release or T/X/S/L/C/A select
+Text/Pixels/Sprites/Tiles/Color/All; P toggles Pause/Play and Q exits.
+Recovery pauses. Resize relays out the panel and refreshes the selected scene
+when the window is large enough; very small windows still accept Quit/Escape.
+The panel owns foreground text0 over scene sprites1/pixels2/text4/tiles5/solid6.
+Console3/backdrop7 are untouched; these program slots/reserves must be unused.
+There is one input/driver loop and no restoring console-screen lease hiding
+the graphics. Cleanup releases all owned resources and restores input.
+This ongoing UI targets the compiled evaluator; the finite/staged reference
+tour remains available below.
+
+The shared `(ui-draw-to-display! target rectangle paint)` painter renders
+console-UI controls into a program-text display with at most65536 staged cells.
+It acquires no input or screen scope; direct `console-*` calls are not redirected.
+Normal `ui-run!` still uses its restoring console screen.
+
+[display-demo.lisp](../examples/display-demo.lisp) is an optional quiet example,
+not a standard library or boot command. On a fresh graphical session:
+
+```lisp
+(load "/usr/examples/display-demo.lisp")
+(demo-display 'text 1)
+(demo-display 'pixel 1)
+(demo-display 'sprite 1)
+(demo-display 'tile 2)
+(demo-display 'solid-color 2)
+(demo-display 'all 2) ; compiled only in one datum
+```
+
+`run-file` starts text for one frame. Mode names are exact symbols; frame counts
+are exact integers1..60, default1. Single scenes own only slot0. Combined mode owns
+sprite0/pixel1/text2/tile4/solid6, leaving console3 and managed backdrop7 untouched.
+Every chosen slot/reserve must pass `display-slot-unused?` before modification.
+Existing opaque console cells may cover the floor; no console clear/style/input
+override is used to hide that. `with-console-screen` would suppress the graphics.
+
+The reference evaluator retains its256-call/1MiB journal. Its combined tour uses
+**separate top-level datums**, not a surrounding `begin`:
+
+```lisp
+(demo-display-begin!)
+(demo-display-assets!)
+(demo-display-layer! 'solid-color)
+(demo-display-layer! 'tile)
+(demo-display-layer! 'text)
+(demo-display-layer! 'pixel)
+(demo-display-layer! 'sprite)
+(demo-display-step!)
+(demo-display-step!)
+(demo-display-finish!)
+```
+
+The same stages work compiled. F3/F7 paint the eight-tile sheet and ball/ship/star
+once, then reuse immutable snapshots. Night grid/sun/ridge/alpha, text styles,
+shoreline/scroll pattern, scaled/rotated/tinted sprites and the five-layer composite
+remain distinguishable; sprite count, scanlines, glyph strips and maps are bounded.
+Text is positioned/clipped, not JS's stream/wrap/cursor interface.
+
+After the staged pixel layer, `(demo-display-png!)` explicitly writes/loads its
+tiny PNG fixture through restricted VFS. It refuses existing `/tmp/f8-display.png`;
+ordinary loads/runs never access PNG files automatically. No remote forms, audio,
+home writes or new reader loop are used.
+
+Initial CSS pages must be at least64×48, within4096 per axis and4194304 total pixels.
+There is no1024×768 demo-only ceiling. Smaller/zero/excessive initial pages
+refuse before allocating. Reference pacing includes large desktop pages and one frame per individual
+scene. Installed displays follow resize; pixel crops are lost, text clips, staged
+steps clamp sprite centers to the current page. DPR is not a coordinate multiplier.
+CPU source captures require real atlas/image backing; Canvas edges/colors may differ.
+
+Single calls release local ownership on exit/unwind. Stages retain a private
+transient cleanup stack until finish; finish clears its root and
+uninstalls/detaches/releases in dependency order. Errors/reference interruption
+clean active stages. Compiled Ctrl+C uses the existing
+[debugger](06-errors-and-the-break-loop.md): continue retains, abort unwinds.
+Between stages call finish explicitly, especially before
+[saving a session](05-images.md#what-cannot-be-saved).
+
+The [From Lisp](../display.md#from-lisp) section records scene mapping and
+validation. `tools/browser/f8-display.html` is a reusable isolated compiled
+worker/native-canvas fixture. The user-approved connected Chromium protocol passed
+PNG/font rendering, motion, real viewport resize, semantic VM interruption,
+continue/abort and resource cleanup. That run did not inject a Ctrl+C keyboard
+chord. Exact Edge and physical native GPU/input/cross-platform acceptance remain
+unverified; the accepted Chromium software gate is complete.
 
 ## Startup and prompts
 

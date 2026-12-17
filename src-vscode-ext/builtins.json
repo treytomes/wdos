@@ -3587,6 +3587,12 @@
     "call": "(ui-button-state app id)",
     "description": "Requires console-ui. Return disabled, pressed, hovered, focus or normal for an enabled visible button, in that priority order. Press and hover are transient and separate from persistent keyboard focus; requires managed button states for hover/press."
   },
+  "ui-button-view": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-button-view id label mnemonic rectangle enabled?)",
+    "description": "Requires console-ui. Construct a button view with a label and optional one-letter mnemonic that occurs in it. Managed button routing accepts Alt+letter, or a plain letter outside text/group focus, on matching release. Disabled/clipped views do not activate; paint its label/mnemonic with ui-draw-raised-button!."
+  },
   "ui-capture": {
     "category": "The system",
     "kind": "procedure",
@@ -3598,6 +3604,48 @@
     "kind": "procedure",
     "call": "(ui-cell! clip x y glyph foreground background)",
     "description": "Requires console-ui. Write one raw CP437 cell only inside an effective cell clip; no caret movement."
+  },
+  "ui-checkbox-cancel!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-checkbox-cancel! group)",
+    "description": "Requires console-ui. Cancel checkbox hover/held press while retaining checked values and navigation. Use on ownership changes and teardown; no native queue flush."
+  },
+  "ui-checkbox-damage": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-checkbox-damage before group rectangle)",
+    "description": "Requires console-ui. Plan changed check/focus/hover/press rows from ui-checkbox-state; scrolling invalidates the viewport, unchanged state produces no damage. Outer focus changes remain owner-owned."
+  },
+  "ui-checkbox-dialog": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-checkbox-dialog title message choices initial completion)",
+    "description": "Requires console-ui. Construct a multi-selection dialog using a reusable checkbox group and raised OK/Cancel buttons. Choices follow radio-group validation; initial is a list of supplied values or #f/() for none. OK returns selected values in option order (including ()); Cancel/Escape/recovery returns #f. Item release toggles without closing; arrows navigate only."
+  },
+  "ui-checkbox-dispatch!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-checkbox-dispatch! group event rectangle focused?)",
+    "description": "Requires console-ui. Handle normalized multi-selection input in the owner's loop. Arrows/Home/End only navigate; Space/Enter or primary-click release toggles the original item once. Drag-out/cancel/modifier keys do not toggle; resize/recovery cancels presses. Return whether handled; no competing reader."
+  },
+  "ui-checkbox-group": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-checkbox-group choices initial)",
+    "description": "Requires console-ui. Construct a reusable multi-selection checkbox group from1..32 names or (value . label) pairs, using radio-group validation. Initial is a list of unique supplied values, or #f/() for none. Arrows navigate without toggling; Space/Enter and primary-click release toggle independently. No reader, modal or input ownership."
+  },
+  "ui-checkbox-state": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-checkbox-state group)",
+    "description": "Requires console-ui. Copy checked indices, navigation position, hover, press and viewport state for incremental damage comparisons. No input or image authority."
+  },
+  "ui-checkbox-values": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-checkbox-values group)",
+    "description": "Requires console-ui. Return a fresh list of selected values in original option order, regardless of toggle order. No selection returns (), not #f. Choice values use the same unique non-#f policy as radio groups."
   },
   "ui-choice-dialog": {
     "category": "The system",
@@ -3617,6 +3665,12 @@
     "call": "(ui-confirm-dialog title message completion)",
     "description": "Requires console-ui. Construct an in-loop OK/Cancel confirmation. Completion receives app and #t for OK or #f for Cancel/Escape/recovery. Message is at most2048 scalars; no browser popup or blocking reader."
   },
+  "ui-dialog-theme": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-dialog-theme [backdrop])",
+    "description": "Requires console-ui. Return a configurable EDIT-style dialog palette: black text, gray content, matching white header/buttons, gray textbox, red mnemonics and black shadows. Optional backdrop colors the shadow's uncovered halves; it defaults to panel gray. Ordinary ui-theme palettes remain supported by dialog painters."
+  },
   "ui-done?": {
     "category": "The system",
     "kind": "procedure",
@@ -3635,17 +3689,29 @@
     "call": "(ui-draw-checkbox! rectangle label checked? enabled? theme)",
     "description": "Requires console-ui. Paint a clipped checkbox and label; does not change model data or read input."
   },
+  "ui-draw-checkbox-group!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-draw-checkbox-group! group rectangle focused? theme [damage])",
+    "description": "Requires console-ui. Paint reusable [x]/[ ] checkbox rows in a clipped scrolling viewport, with independent outer focus, hover and press styles. Pass #t or ui-checkbox-damage for incremental painting; no dialog or input ownership."
+  },
   "ui-draw-dialog!": {
     "category": "The system",
     "kind": "procedure",
     "call": "(ui-draw-dialog! dialog size theme [damage])",
-    "description": "Requires console-ui. Paint an alert, confirm, prompt, choice or filename modal after its background. Standard dialogs use raised two-row OK/Cancel buttons with hover/focus/press styling. Choice dialogs add a viewport of single-selection radio rows. Message text wraps to cell columns and clips on small surfaces. First paint/resize restores the frame; edits/focus paint only affected controls, and ignored motion draws nothing."
+    "description": "Requires console-ui. Paint an EDIT-style alert, confirm, prompt, choice, checkbox or filename modal after its background. Standard dialogs use raised two-row OK/Cancel buttons with hover/focus/press styling. Choice/checkbox dialogs add a viewport of selection rows. Message text wraps to cell columns and clips on small surfaces. First paint/resize restores the flat panel/title/shadow; edits/focus paint only affected controls, and ignored motion draws nothing."
+  },
+  "ui-draw-dialog-window!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-draw-dialog-window! rectangle title theme)",
+    "description": "Requires console-ui. Paint an EDIT-style flat panel with a centered title on a button-colored first-row header strip, no border/separator, and a half-cell-offset right/bottom shadow. The supplied rectangle includes shadow ownership; all painting stays inside it. Use ui-dialog-theme or a custom ui-theme palette; ordinary window/menu painters are unchanged."
   },
   "ui-draw-file-dialog!": {
     "category": "The system",
     "kind": "procedure",
     "call": "(ui-draw-file-dialog! dialog size theme [damage])",
-    "description": "Requires console-ui. Paint the framed64x9-cell modal, clipped on smaller surfaces. Pass #t/full damage or dirty rectangles; first paint/resize restores the frame, while edits/focus repaint affected controls. Ignored motion does not invalidate it. Paint after the background."
+    "description": "Requires console-ui. Paint the EDIT-style64x9-cell filename modal, clipped on smaller surfaces. Pass #t/full damage or dirty rectangles; first paint/resize restores its flat panel/title/shadow, while edits/focus repaint affected controls. Ignored motion does not invalidate it. Paint after the background; compact filename controls keep their existing behavior."
   },
   "ui-draw-menu!": {
     "category": "The system",
@@ -3662,8 +3728,8 @@
   "ui-draw-raised-button!": {
     "category": "The system",
     "kind": "procedure",
-    "call": "(ui-draw-raised-button! rectangle label state theme [shadow])",
-    "description": "Requires console-ui. Paint a two-row raised button with a one-cell right/bottom shadow (default black, overridable color). State is normal, disabled, hovered, focus or pressed. Focus uses accent chevrons, hover changes the face, and press shifts the face down/right into its shadow. All drawing stays inside the supplied rectangle; one-row clips use compact fallback."
+    "call": "(ui-draw-raised-button! rectangle label state theme [shadow [mnemonic [mnemonic-color [focused?]]]])",
+    "description": "Requires console-ui. Paint a stationary raised button with shallow CP437220/223 shadows. Focus uses inward-facing triangle glyphs16/17; hover changes the face and press inverts colors without moving. An optional one-letter label mnemonic is colored red (or the supplied color); explicit outer focus retains triangles while hovered/pressed. All painting stays inside the rectangle; one-row clips omit the shadow."
   },
   "ui-draw-slider!": {
     "category": "The system",
@@ -3676,6 +3742,12 @@
     "kind": "procedure",
     "call": "(ui-draw-textbox! box rectangle focused? theme)",
     "description": "Requires console-ui. Paint a reusable single-line textbox and contrasting scalar caret inside its supplied rectangle. Scroll horizontally to keep the caret visible; unsupported console scalars show ? without changing the value. The owner controls damage/focus; no dialog or input ownership."
+  },
+  "ui-draw-to-display!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-draw-to-display! target rectangle paint)",
+    "description": "Requires console-ui. Stage shared UI painters into a clipped program-text display using final cell runs, without changing console cells or acquiring a screen/input scope. The rectangle is in text cells and staging is bounded to65536 cells. Direct console calls in paint are not redirected. Source/type/size validation precedes the callback; callback failure delivers no staged prefix."
   },
   "ui-draw-window!": {
     "category": "The system",
@@ -3893,6 +3965,12 @@
     "call": "(ui-run! app)",
     "description": "Requires console-ui. Run one bounded console event loop inside with-console-screen and scoped key/pointer/wheel/resize input. Cleanup precedes input/screen restoration; return final model. No pixel UI, clipboard/IME integration or image reattachment. Native engine traps can bypass Lisp cleanup."
   },
+  "ui-set-dialog-help!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-set-dialog-help! dialog message)",
+    "description": "Requires console-ui. Configure an optional Help button and read-only help text (at most2048 scalars) on a standard dialog, or #f to remove it. H/Alt+H activates Help; plain letters never steal prompt-field text. Help/Back stays in the same modal loop and preserves input/selection; no nested reader. Invalidate an already open dialog after changing its help."
+  },
   "ui-set-menu-bar!": {
     "category": "The system",
     "kind": "procedure",
@@ -3969,7 +4047,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(ui-view id kind rectangle enabled? children)",
-    "description": "Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field,radio. Radio is one focusable group viewport; its owner uses ui-radio-dispatch! and ui-draw-radio-group!. Layout clips children to ancestors; later children are on top. No drawing or input acquisition."
+    "description": "Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field,radio,checklist. Radio/checklist are one focusable group viewport each; owners use their reusable group dispatcher and painter. Layout clips children to ancestors; later children are on top. No drawing or input acquisition."
   },
   "ui-write!": {
     "category": "The system",

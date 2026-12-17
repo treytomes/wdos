@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'f96629295e24';
+const VERSION = '2dd7f66b6c68';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -108,6 +108,7 @@ const PRECACHE = [
   './lib/console-ui/application.lisp',
     './lib/console-ui/controls.lisp',
     './lib/console-ui/radio.lisp',
+    './lib/console-ui/checkbox.lisp',
     './lib/console-ui/textbox.lisp',
   './lib/console-ui/dialog.lisp',
   './lib/console-ui/events.lisp',
@@ -248,6 +249,8 @@ const PRECACHE = [
   './docs/examples/tile-composition.lisp',
   './docs/examples/offscreen-reuse.lisp',
   './docs/examples/offscreen-capture.lisp',
+  './docs/examples/display-demo.lisp',
+  './docs/examples/display-demo-ui.lisp',
   './docs/examples/keyboard-inspectors.lisp',
   './docs/examples/unicode-buffer.lisp',
   './docs/examples/input-mixed-devices.lisp',

@@ -6,10 +6,32 @@ import { fileURLToPath } from 'node:url';
 import { COG_LIBRARY, COG_EXAMPLES } from '../src/cog/kernel.js';
 import { check, group, report } from './paces-fixtures.mjs';
 import { typeLines } from './cog-transcripts.mjs';
+import { readGlyphSheet } from './glyph-sheet.mjs';
 
 const suite = readFileSync(new URL('../tests/console-ui/test.lisp', import.meta.url), 'utf8');
 const example = readFileSync(new URL('../docs/examples/console-ui.lisp', import.meta.url), 'utf8');
 group('console-ui standard library');
+await check('button shadows use the actual CP437220/223 half-block glyphs', () => {
+  const sheet = readGlyphSheet(readFileSync(new URL('../assets/fonts/oem437_12.png', import.meta.url)));
+  assert.equal(sheet.glyphWidth, 8);
+  assert.equal(sheet.glyphHeight, 12);
+  const glyph = sheet.glyphs[220];
+  assert.ok(glyph);
+  assert.ok(glyph.slice(0, 6).every(row => row.every(pixel => !pixel)));
+  assert.ok(glyph.slice(6).every(row => row.every(pixel => pixel)));
+  const upper = sheet.glyphs[223];
+  assert.ok(upper);
+  assert.ok(upper.slice(0, 6).every(row => row.every(pixel => pixel)));
+  assert.ok(upper.slice(6).every(row => row.every(pixel => !pixel)));
+  const right = sheet.glyphs[16], left = sheet.glyphs[17];
+  assert.ok(right && left);
+  assert.equal(right[1]?.[0], true);
+  assert.equal(right[1]?.[6], false);
+  assert.equal(right[5]?.[6], true);
+  assert.equal(left[1]?.[6], true);
+  assert.equal(left[1]?.[0], false);
+  assert.equal(left[5]?.[0], true);
+});
 await check('all console-ui components and guarded example ship in the library/offline inventories', () => {
   const paths = readdirSync(new URL('../lib/console-ui/', import.meta.url))
     .filter(name => name.endsWith('.lisp')).map(name => 'lib/console-ui/' + name);
@@ -58,7 +80,7 @@ for (const compiled of [false, true]) {
   await check(`${vm} console-ui procedure documentation matches the authority`, async () => {
     const source = readFileSync(new URL('../lib/documentation.lisp', import.meta.url), 'utf8');
     const entries = [...source.matchAll(/\((ui-[^ ]+) "The system" procedure "([^"]*)"\s+"(Requires console-ui\.[^"]*)"\)/gu)];
-    assert.equal(entries.length, 68);
+    assert.equal(entries.length, 81);
     const text = await typeLines(["(require 'console-ui)", ...entries.map(m =>
       `(equal? (documentation '${m[1]}) ${JSON.stringify(`${m[2]}\n${m[3]}`)})`)],
     { compiled, boot: true, lib: true });

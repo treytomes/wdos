@@ -1,16 +1,26 @@
 (require "geometry.lisp")
+(require "controls.lisp")
 ;; Views use absolute rectangles; children clip to ancestors. Last child is top.
 ;; IDs are stable data (symbols or pairs), compared with equal?, never handles.
 (define (ui-view id kind rectangle enabled? children)
   "(ui-view id kind rectangle enabled? children)
-Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field,radio. Radio is one focusable group viewport; its owner uses ui-radio-dispatch! and ui-draw-radio-group!. Layout clips children to ancestors; later children are on top. No drawing or input acquisition."
-  (unless (and (memq kind '(panel label button checkbox slider scrollbar field radio))
+Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field,radio,checklist. Radio/checklist are one focusable group viewport each; owners use their reusable group dispatcher and painter. Layout clips children to ancestors; later children are on top. No drawing or input acquisition."
+  (unless (and (memq kind '(panel label button checkbox slider scrollbar field radio checklist))
                (vector? rectangle) (= (vector-length rectangle) 4)
                (boolean? enabled?) (list? children))
     (error "ui-view: invalid descriptor"))
   (vector id kind rectangle enabled? children))
 (define (ui-interactive? view)
-  (memq (vector-ref view 1) '(button checkbox slider scrollbar field radio)))
+  (memq (vector-ref view 1) '(button checkbox slider scrollbar field radio checklist)))
+(define (ui-button-view id label mnemonic rectangle enabled?)
+  "(ui-button-view id label mnemonic rectangle enabled?)
+Requires console-ui. Construct a button view with a label and optional one-letter mnemonic that occurs in it. Managed button routing accepts Alt+letter, or a plain letter outside text/group focus, on matching release. Disabled/clipped views do not activate; paint its label/mnemonic with ui-draw-raised-button!."
+  (unless (and (string? label) (<= 1 (string-length label) 64)
+               (not (any (lambda (c) (< (char->integer c) 32)) (string->list label))))
+    (error "ui-button-view: invalid label"))
+  (%ui-button-mnemonic-index label mnemonic)
+  (vector-append (ui-view id 'button rectangle enabled? '())
+    (vector label (and mnemonic (string->symbol (string-downcase (symbol->string mnemonic)))))))
 (define (ui-visible-views views clip)
   (let ((result '()) (ids '()) (count 0))
     (define (visit view parent enabled? depth)

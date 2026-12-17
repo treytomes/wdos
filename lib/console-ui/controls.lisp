@@ -43,10 +43,15 @@
           (vector-ref r 2) (vector-ref r 3) foreground background))
       (console-clear!)))
 (define (%ui-uncover! rectangle paint)
+  (%ui-emit-stage! (%ui-paint-stage rectangle paint) set-console-cell! console-write-at!))
+(define (%ui-paint-stage rectangle paint)
   (when (> (* (vector-ref rectangle 2) (vector-ref rectangle 3)) 65536)
     (error "ui: uncover staging exceeds65536 cells"))
   (let ((stage (vector rectangle (make-vector (* (vector-ref rectangle 2) (vector-ref rectangle 3)) #f))))
     (parameterize ((%ui-repaint stage)) (paint))
+    stage))
+(define (%ui-emit-stage! stage cell! write!)
+  (let ((rectangle (vector-ref stage 0)))
     (let ((cells (vector-ref stage 1)) (width (vector-ref rectangle 2)))
       (let loop ((i 0))
         (when (< i (vector-length cells))
@@ -54,7 +59,7 @@
             (cond
               ((not cell) (loop (+ i 1)))
               ((memv (car cell) '(9 10 13))
-               (set-console-cell! (+ (vector-ref rectangle 0) (modulo i width))
+               (cell! (+ (vector-ref rectangle 0) (modulo i width))
                  (+ (vector-ref rectangle 1) (quotient i width)) (car cell) (cadr cell) (caddr cell))
                (loop (+ i 1)))
               (else
@@ -66,10 +71,25 @@
                              (equal? (cdr cell) (cdr next)))
                         (collect (+ end 1) (cons (integer->char (car next)) chars))
                         (begin
-                          (console-write-at! (+ (vector-ref rectangle 0) (modulo i width))
+                          (write! (+ (vector-ref rectangle 0) (modulo i width))
                             (+ (vector-ref rectangle 1) (quotient i width))
                             (list->string (reverse chars)) (cadr cell) (caddr cell))
-                          (loop end)))))))))))))
+                           (loop end)))))))))))))
+(define (ui-draw-to-display! target rectangle paint)
+  "(ui-draw-to-display! target rectangle paint)
+Requires console-ui. Stage shared UI painters into a clipped program-text display using final cell runs, without changing console cells or acquiring a screen/input scope. The rectangle is in text cells and staging is bounded to65536 cells. Direct console calls in paint are not redirected. Source/type/size validation precedes the callback; callback failure delivers no staged prefix."
+  (unless (procedure? paint) (error "ui-draw-to-display!: expected painter"))
+  ;; This ordered text-only query refuses pixel/wrong-kind/stale targets.
+  (display-colors target)
+  (let* ((size (display-dimensions target))
+         (clip (ui-intersection rectangle (ui-rectangle 0 0 (car size) (cadr size)))))
+    (when clip
+      (%ui-emit-stage! (%ui-paint-stage clip paint)
+        (lambda (x y glyph foreground background)
+          (set-display-cell! target x y glyph foreground background))
+        (lambda (x y text foreground background)
+          (display-write-at! target x y text foreground background)))))
+  (if #f #f))
 ;; Theme: foreground, panel, control, selected, selected-text, accent, disabled.
 (define (ui-theme foreground panel control selected selected-text accent disabled)
   "(ui-theme foreground panel control selected selected-text accent disabled)
@@ -136,34 +156,50 @@ Requires console-ui. Paint a clipped checkbox and label; does not change model d
     (string-append (if checked? "[x] " "[ ] ") label (make-string (vector-ref rectangle 2) #\space))
     (vector-ref theme (if enabled? 0 6)) (vector-ref theme 2)))
 (define (ui-draw-raised-button! rectangle label state theme . shadow)
-  "(ui-draw-raised-button! rectangle label state theme [shadow])
-Requires console-ui. Paint a two-row raised button with a one-cell right/bottom shadow (default black, overridable color). State is normal, disabled, hovered, focus or pressed. Focus uses accent chevrons, hover changes the face, and press shifts the face down/right into its shadow. All drawing stays inside the supplied rectangle; one-row clips use compact fallback."
+  "(ui-draw-raised-button! rectangle label state theme [shadow [mnemonic [mnemonic-color [focused?]]]])
+Requires console-ui. Paint a stationary raised button with shallow CP437220/223 shadows. Focus uses inward-facing triangle glyphs16/17; hover changes the face and press inverts colors without moving. An optional one-letter label mnemonic is colored red (or the supplied color); explicit outer focus retains triangles while hovered/pressed. All painting stays inside the rectangle; one-row clips omit the shadow."
   (unless (memq state '(normal disabled hovered focus pressed))
     (error "ui button: invalid state"))
-  (if (< (vector-ref rectangle 3) 2)
-      (ui-draw-button! rectangle label (memq state '(hovered pressed)) (not (eq? state 'disabled)) theme)
-      (let* ((x (vector-ref rectangle 0)) (y (vector-ref rectangle 1))
-             (width (max 0 (- (vector-ref rectangle 2) 1)))
-             (pressed? (eq? state 'pressed)) (disabled? (eq? state 'disabled))
-             (face (string-append (if (eq? state 'focus) "<" "[") label
-                                  (if (eq? state 'focus) ">" "]")))
+  (unless (<= (length shadow) 4) (error "ui button: too many style arguments"))
+  (let* ((mnemonic (if (>= (length shadow) 2) (cadr shadow) #f))
+         (letter (%ui-button-mnemonic-index label mnemonic))
+         (focused? (if (>= (length shadow) 4) (list-ref shadow 3)
+                       (if (memq state '(focus pressed)) #t #f)))
+         (mnemonic-color (if (>= (length shadow) 3) (list-ref shadow 2)
+           (if (>= (vector-length theme) 11) (vector-ref theme 10) (color 170 0 0))))
+         (x (vector-ref rectangle 0)) (y (vector-ref rectangle 1))
+         (raised? (>= (vector-ref rectangle 3) 2))
+         (width (max 0 (- (vector-ref rectangle 2) (if raised? 1 0))))
+              (disabled? (eq? state 'disabled))
+              (face (string-append (if (and focused? (not disabled?)) (string (integer->char 16)) "[") label
+                                   (if (and focused? (not disabled?)) (string (integer->char 17)) "]")))
              (padding (max 0 (- width (string-length face)))) (left (quotient padding 2))
              (text (string-append (make-string left #\space) face (make-string (- padding left) #\space)))
-             (fg (vector-ref theme (case state ((disabled) 6) ((focus) 5) ((hovered pressed) 4) (else 0))))
-             (bg (vector-ref theme (if (memq state '(hovered pressed)) 3 2)))
-             (shade (if (null? shadow) (color 0 0 0) (car shadow))))
-        (if pressed?
-            (begin
-              (ui-write! rectangle x y (make-string (+ width 1) #\space) (vector-ref theme 0) (vector-ref theme 1))
-              (ui-cell! rectangle x (+ y 1) 32 (vector-ref theme 0) (vector-ref theme 1))
-              (ui-write! rectangle (+ x 1) (+ y 1) text fg bg))
-            (begin
-              (ui-write! (ui-rectangle x y width 1) x y text fg bg)
-              (ui-cell! rectangle (+ x width) y 32 (vector-ref theme 0)
-                        (if disabled? (vector-ref theme 1) shade))
-              (ui-cell! rectangle x (+ y 1) 32 (vector-ref theme 0) (vector-ref theme 1))
-              (ui-write! rectangle (+ x 1) (+ y 1) (make-string width #\space) (vector-ref theme 0)
-                        (if disabled? (vector-ref theme 1) shade)))))))
+              (fg (vector-ref theme (case state ((disabled) 6) ((focus) 5) ((hovered) 4) ((pressed) 3) (else 0))))
+              (bg (vector-ref theme (case state ((hovered) 3) ((pressed) 4) (else 2))))
+              (shade (if (null? shadow) (color 0 0 0) (car shadow))))
+        (unless (boolean? focused?) (error "ui button: expected focus boolean"))
+        (ui-write! (ui-rectangle x y width 1) x y text fg bg)
+        (when (and letter (not disabled?))
+          (let ((glyph (char->integer (string-ref label letter))))
+            (ui-cell! (ui-rectangle x y width 1) (+ x left 1 letter) y
+              (if (> glyph 255) 63 glyph) mnemonic-color bg)))
+        (when raised?
+          (ui-cell! rectangle (+ x width) y (if disabled? 32 220) shade (vector-ref theme 1))
+          ;; The leading blank has no ink: sharing its shadow foreground lets
+          ;; one row write replace a separate cell call without changing pixels.
+          (ui-write! rectangle x (+ y 1)
+          (string-append " " (make-string width (integer->char (if disabled? 32 223))))
+          (if disabled? (vector-ref theme 0) shade) (vector-ref theme 1)))))
+(define (%ui-button-mnemonic-index label mnemonic)
+  (and mnemonic
+    (begin
+      (unless (and (symbol? mnemonic) (= (string-length (symbol->string mnemonic)) 1))
+        (error "ui button: expected a one-letter mnemonic"))
+      (let ((index (string-index (string-downcase label)
+        (string-ref (string-downcase (symbol->string mnemonic)) 0))))
+        (unless index (error "ui button: mnemonic not in label"))
+        index))))
 (define (ui-draw-slider! rectangle fraction active? theme)
   "(ui-draw-slider! rectangle fraction active? theme)
 Requires console-ui. Paint a one-row cell slider from a finite fraction clamped to0..1. Capture/value updates belong to the application."

@@ -19,7 +19,7 @@ Use a current wdos build:
 ```
 
 The counter demo shows raised buttons, independent hover/focus/press styling,
-Increment/Quit, Alert/Confirm/Prompt/Choices, a disabled button and restoring screen
+Increment/Quit, Alert/Confirm/Prompt/Choices/Checks, a disabled button and restoring screen
 ownership. Dialog results appear below the counter without resetting it.
 Bfxr adds sliders, scrolling, wheel input, captured drags, timers/audio and
 in-loop Save/Load. Native console apps run in the compiled console, not the
@@ -76,6 +76,25 @@ before image operations. Native traps can bypass Lisp cleanup. Scoped practical
 Ubuntu/Tauri/Brave acceptance is not universal hardware/IME certification;
 the migration does not require repeating the completed G5 practical profile.
 
+### Painting UI above program graphics
+
+`(ui-draw-to-display! target rectangle paint)` captures shared UI painters into
+bounded final-cell runs on a **program-text** display. Its rectangle uses text
+cells, not CSS pixels; staging is at most65536 cells. Target/type/size validation
+precedes the callback and a callback error delivers no staged prefix. The target
+is clipped to its grid. Direct `console-*` calls inside the callback are **not**
+redirected; use shared `ui-*` painters.
+
+This is painting only: it does not acquire input or a restoring screen. A
+graphics application can combine `ui-drive!`, its own `with-input-events` scope
+and a foreground text display, so other graphics stay visible. Ordinary `ui-run!`
+continues to acquire the restoring console screen and deliberately hide program
+graphics. The compiled `/usr/examples/display-demo-ui.lisp` is a complete
+scene-selection/pause/quit example with one loop and explicit resource cleanup.
+Its native Chromium key/painting evidence is recorded in
+`tools/browser/f8-ui-evidence.json`; physical hardware and Tauri/WebKit rendering
+are not certified by that run.
+
 ## View tree, focus and capture
 
 ```scheme
@@ -84,8 +103,8 @@ the migration does not require repeating the completed G5 practical profile.
 ```
 
 Kinds: `panel`, `label`, `button`, `checkbox`, `slider`, `scrollbar`, `field`,
-`radio`. A `radio` view represents a whole group viewport (one Tab stop);
-the application supplies its shared radio controller and painter.
+`radio`, `checklist`. Radio/checklist views represent a whole group viewport
+(one Tab stop); the application supplies the shared group controller and painter.
 Coordinates are **absolute console cells**, not CSS/backing pixels. Children
 clip to ancestor rectangles; later children are on top. Disabled/fully clipped
 views do not participate in focus or hits. Trees are bounded to 512 visited
@@ -222,20 +241,28 @@ Opt into release-based button behavior with
 
 Reserve **two rows**, including one cell of right/bottom shadow. The face is
 the top row excluding the right shadow cell; shadows are not click targets.
+The right shadow uses CP437 **220** (`0xDC`, lower-half block `▄`) in the shadow
+foreground color over the panel background, so only its lower six of twelve
+pixels are dark. CP437223 is the opposite upper-half block.
+The bottom now uses223 as well, making its shadow six pixels high rather than a
+full twelve-pixel cell. True quarter-block glyphs are not present in this atlas;
+this trial uses existing half blocks without inventing or replacing glyph IDs.
 The optional final painter argument overrides the default black shadow color.
 Colors otherwise come from `ui-theme`; drawing stays inside the supplied bounds.
 One-row clipped surfaces fall back to compact buttons.
 
 `ui-button-state` returns `disabled`, `pressed`, `hovered`, `focus` or `normal`,
 in that priority order. Normal buttons are raised; hover changes their face;
-keyboard focus uses accent-colored `<Label>` chevrons, **not** the pressed
+keyboard focus uses inward-facing **►Label◄** triangles (raw CP43716 and17),
+**not** the pressed
 fill; disabled buttons have muted text and no shadow. Holding a primary click,
-Enter or Space shifts the face down/right into the shadow. Releasing restores
-the raised face and generates exactly one `activate` event.
+Enter or Space inverts the face's hover colors. Neither the label nor its shadow
+moves. Releasing restores the hover/focus treatment and generates exactly one
+`activate` event.
 
 Focus remains after a click so keyboard navigation can continue, but press does
-not. Dragging out restores the raised face; returning while still held depresses
-it again. Releasing outside cancels. Blur/recovery, resize, removal/disable,
+not. Dragging out removes the pressed color; returning while still held restores
+it. Releasing outside cancels. Blur/recovery, resize, removal/disable,
 focus changes and modal/menu input boundaries clear outstanding presses.
 Unchanged hover is a no-op; state changes damage only affected button bounds.
 
@@ -249,6 +276,32 @@ Legacy filename dialogs keep their compact buttons and original behavior.
 The counter and compatibility dialog workbench use bounded final-cell staging
 for button updates, including shadow erasure, so background content is not
 cleared or painted outside the damaged rectangle.
+
+### Button mnemonics
+
+Use `ui-button-view` for a reusable labeled button with a one-character mnemonic:
+
+```scheme
+(ui-button-view 'help "Help" 'h (ui-rectangle 2 3 12 2) #t)
+(ui-enable-button-states! app #t)
+```
+
+The view participates in the existing application layout/focus loop. Alt+H
+activates it, or H/Shift+H when no text/group view owns focus. Down arms and
+matching release activates once; repeats, disabled or clipped buttons, and
+Ctrl/Meta combinations do not activate. Choose unique mnemonic letters within
+an application. Plain letters in an editable field remain text.
+
+Pass the same mnemonic to the painter to color its matching letter red:
+
+```scheme
+(ui-draw-raised-button! rectangle "Help" (ui-button-state app 'help)
+  theme (color 0 0 0) 'h (color 170 0 0) (eq? (ui-focus app) 'help))
+```
+
+The last focus argument preserves triangles independently of hover/press state;
+the mnemonic color is optional. The EDIT preset supplies red. Triangles and
+mnemonic marks occupy the same face cells, so pressed feedback remains stationary.
 
 ## Reusable radio groups and single-line textboxes
 
@@ -318,7 +371,88 @@ Tab moves radio group → textbox → Quit. Arrows change the radio selection;
 typing edits the name, including Q as ordinary text while that field is focused.
 Quit returns the form's `(selection, text)` vector.
 
+## Reusable checkbox groups and multi-selection dialogs
+
+Checkbox groups share the radio group's bounded viewport and gesture kernel,
+but have **independent checked items** rather than one selected value:
+
+```scheme
+(define options
+  (ui-checkbox-group '((bold . "Bold") (italic . "Italic")
+                       (underline . "Underline")) '(bold)))
+```
+
+Choices use the same1–32-item, unique non-`#f` value and1–64-scalar label rules as
+radio groups. Initial checks are a list of supplied values, or `#f`/`()` for none;
+unknown or duplicate initial values are rejected. `ui-checkbox-values` returns
+a new list in **original option order**, not toggle order.
+
+Embed one `(ui-view id 'checklist rectangle #t '())` and pass normalized events
+and outer focus to `ui-checkbox-dispatch!`. Arrows/Home/End move through the list
+and scroll it **without toggling**. Space/Enter or primary-click release toggles
+the original item once. Repeats, stray release, drag-out release and modifier keys
+do not toggle. Pointer capture, ownership changes and cancellation follow the
+same owner-managed rules as radio views.
+
+`ui-checkbox-state`, `ui-checkbox-damage`, `ui-checkbox-cancel!` and
+`ui-draw-checkbox-group!` mirror the radio control APIs. `[x]`/`[ ]` marks are
+independent of focus/hover/press styling. Only changed rows are painted; scrolling
+invalidates the viewport. There is no competing reader or modal dependency.
+
+The standard dialog wraps that same control:
+
+```scheme
+(ui-open-dialog! app
+  (ui-checkbox-dialog "Options" "Choose any styles:"
+    '((bold . "Bold") (italic . "Italic") (underline . "Underline"))
+    '(bold)
+    (lambda (app result)
+      ;; A list of values on OK, including ().
+      ;; #f on Cancel, Escape or recovery.
+      ...)))
+```
+
+Tab moves group → raised OK → Cancel. Item toggles do not close the dialog.
+**Accepting zero items returns `()`; cancelling returns `#f`.** They are distinct:
+only `#f` is false in cog-lisp. Initial/source selection lists are not mutated.
+Close uses the existing bounded no-flash restoration path.
+
+The counter's **Checks** button opens this dialog. A non-modal group example is:
+
+```scheme
+(load "/usr/examples/console-ui.lisp")
+(ui-run! (ui-checkbox-application))
+```
+
+Tab focuses the list; arrows navigate, Space/Enter toggle, and Tab then Enter
+activates Quit and returns the checked-value list.
+
 ## Standard alert, confirm, prompt and choice dialogs
+
+### EDIT-style window chrome
+
+All standard dialogs and filename dialogs use a **flat panel**, a centered title
+on a first-row header strip matching the **normal button background**, and a
+dark half-cell-offset shadow: no double-line border or separator.
+Ordinary `ui-draw-window!` and menu painters
+retain their existing framed styles.
+
+The main example and Bfxr's filename modals use `ui-dialog-theme`: black text,
+gray170 content, matching white header/buttons, red mnemonics, subtle hover and
+gray153 textboxes. Supply the
+application's background color so the uncovered halves of the shadow match it:
+
+```scheme
+(define dialog-colors (ui-dialog-theme application-background))
+(ui-draw-dialog! (ui-modal app) (ui-size app) dialog-colors damage)
+```
+
+Custom `ui-theme` palettes remain supported. `ui-draw-dialog-window!` is the
+reusable chrome painter. Its rectangle **includes** the shadow, so it does not
+paint beyond the application damage/uncover bounds. Right shadow uses lower-half
+CP437220, its middle uses full block219, and bottom uses upper-half223. Message,
+field and button geometry/behavior is unchanged; the drawing remains clipped
+and no-flash restoration stays inside the existing loop.
 
 These are console equivalents of JavaScript's familiar dialogs, **not** calls to
 `window.alert`, `window.confirm` or `window.prompt`. They use the existing modal
@@ -361,10 +495,10 @@ Tab/Shift+Tab traverse visible controls; Left/Right/Home/End select buttons when
 the field does not own focus. Enter activates the focused button (or accepts a
 prompt field); Space activates buttons but inserts a space in the field.
 Dialog OK/Cancel buttons have two-row bounds with right/bottom shadows, matching
-the counter buttons. Hover changes the face, focus uses accent chevrons, and
-holding Enter/Space or primary-down depresses the face until matching release.
+the counter buttons. Hover changes the face, focus uses inward-facing triangles, and
+holding Enter/Space or primary-down inverts the stationary face until matching release.
 Release over the original face activates once; shadows are not click targets.
-Dragging out raises it, returning while held depresses it again, and release
+Dragging out removes that color, returning while held restores it, and release
 outside cancels the click without closing the dialog. Resize/recovery or focus
 changes cancel outstanding presses. Prompt-field Enter still accepts on key-down;
 Space in that field still inserts text.
@@ -390,7 +524,28 @@ Standard-dialog close uses the same bounded final-cell staging as menu close;
 the background painter must use the console-UI render seam for clears/raw
 drawing, as the bundled workbench and games do, rather than a direct `clear`.
 
-The existing example also defines a finite workbench:
+### Optional in-dialog Help
+
+Standard OK/Cancel buttons highlight their O/C mnemonics in red. Add Help with:
+
+```scheme
+(ui-set-dialog-help! dialog
+  "Tab: focus; Enter/Space: choose; Esc: back; Alt+key: action")
+```
+
+This adds a red **H** in Help and a real H/Alt+H activation binding. Plain O/C/H
+work outside an editable prompt field; Alt+O/C/H also work from that field.
+Thus typing H into a prompt remains text, not an accidental Help command.
+
+Help shows bounded read-only text with a Back button, inside the **same modal**.
+Back/B or Escape returns to the original dialog without discarding input or
+checked/selected values. Help never invokes completion; recovery still cancels
+the whole dialog. Help/Back transitions discard only the old read event-batch
+tail. `#f` removes Help. Configure before opening, or invalidate an already open
+dialog after changing help. Filename dialogs retain their legacy controls.
+
+The counter has a reusable Help button, and its standard dialogs all demonstrate
+optional in-dialog Help. The existing example also defines a finite workbench:
 
 ```scheme
 (load "/usr/examples/console-ui.lisp")
@@ -412,7 +567,7 @@ difference between an accepted empty string and Cancel. Q exits outside a modal.
 ```
 
 One modal at a time, no nested loop or `read-line`. The dialog has a centered
-64-by-9-cell window (clipped on smaller surfaces), a framed title/header,
+64-by-9-cell window (clipped on smaller surfaces), a flat panel/title/shadow,
 filename label/field and action buttons. Controls clip to its interior, and
 clipped-away controls cannot receive pointer clicks. The dialog consumes background
 input, retains underlying focus, and clears capture. It edits at most 512 scalar

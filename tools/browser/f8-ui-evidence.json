@@ -1,0 +1,40 @@
+{
+  "date": "2026-12-17",
+  "result": "passed",
+  "engine": "Chrome/152.0.7977.167, connected OpenCode Chromium browser on Linux",
+  "fixture": "f8-chromium.html / f8-display.js; actual compiled worker, native canvas, fresh memory",
+  "page": [640, 480],
+  "input": "Browser-tool key presses P, X, A and Escape through the focused child canvas; no clipboard chords",
+  "initial": {
+    "selection": 2,
+    "consoleScreenLease": false,
+    "stack": [2, 5, 3, 2, 2, 4, 1, 1],
+    "displays": 7,
+    "images": 5,
+    "sprites": 3,
+    "tileSets": 1
+  },
+  "paused": {
+    "status": "all | Paused | Frame 0",
+    "motion": [[32, 120, 0], [80, 144, 37], [128, 168, 74]],
+    "nativeScreenshotObserved": true
+  },
+  "resumed": {
+    "status": "all | Running | Frame 1",
+    "motion": [[34.4, 120, 0.6], [82.4, 144, 37.6], [130.4, 168, 74.6]],
+    "consoleScreenLease": false
+  },
+  "pixelScene": {
+    "status": "pixel | Running | Frame 1",
+    "stack": [2, 0, 3, 2, 0, 0, 0, 1]
+  },
+  "allSceneAgain": [2, 5, 3, 2, 2, 4, 1, 1],
+  "escapeCleanup": {
+    "promptReady": true,
+    "selection": 0,
+    "graphicsResources": [0, 0, 0, 0],
+    "bitmapBytes": 0
+  },
+  "disposed": true,
+  "notCertified": ["Physical hardware input", "Tauri/WebKit", "Numerical frame rate or GPU performance"]
+}

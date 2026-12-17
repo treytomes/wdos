@@ -88,6 +88,70 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 ## Quirks & Gotchas
 
+- **The interactive F8 tour uses console UI without hiding program graphics.**
+  `display-demo-ui.lisp` owns text0 over sprites1/pixels2/text4/tiles5/solid6;
+  `ui-drive!` and one general-input scope run until Quit/Escape. P pauses/plays,
+  T/X/S/L/C/A choose scenes; recovery pauses. Scene changes release the old graph
+  before allocating the next, and final cleanup restores input with no image roots.
+  `ui-draw-to-display!` stages shared painters to a text target, not console3;
+  direct console calls are not redirected. Ordinary `ui-run!` screen ownership
+  is unchanged. The ongoing loop is compiled-only; finite/staged demos still
+  cover reference. Check display-demo and console-ui, including release/cancel,
+  resize, interruption/continue/abort and partial-quota cleanup.
+
+- **EDIT header/focus/mnemonics are scoped to owned console UI.**
+  Dialog header uses normal button color, content stays separate. Focus markers
+  are actual CP43716/17 inward triangles; label mnemonics are red. `ui-button-view`
+  adds label/mnemonic metadata to managed button views: Alt+letter or plain letter
+  outside text/group focus arms once, matching release activates, disabled/clipped
+  views refuse. Painter optional shadow/mnemonic/color/outer-focus args preserve
+  triangles across hover/press. The blank-led bottom shadow shares one row write.
+  Standard descriptors now14 slots: existing0..10, resource11, help-text12,
+  help-visible13. `ui-set-dialog-help!` adds Help/H; O/C/B actions use the same
+  dispatch. Plain letters never steal prompt text; Alt works inside it.
+  Help/Back uses the same modal, retains text/checks, never completes parent;
+  transitions end the current read batch, not native epochs. Main example shows
+  root/in-dialog Help. Both-VM models and compiled glyph/RGB/H/Alt+H tests pass;
+  real OS chord delivery remains separate. Filename controls/ordinary menus stay
+  unchanged. Extra preset color is mnemonic red, not new theme authority.
+
+- **F8 is an optional finite Lisp tour, not a boot or standard-library import.**
+  `docs/examples/display-demo.lisp` loads quietly. Individual modes use owned0;
+  combined sprites0/pixels1/text2/tiles4/solid6 preserve console3/backdrop7.
+  Single-datum all is compiled-only; reference uses separate begin/assets/layer/
+  step/finish datums under the unchanged256-call/1MiB budget. Its sole private
+  transient ownership root clears on finish/error/active-stage unwind. Explicit
+  PNG writes only fresh/tmp/f8-display.png and refuses repeat. Check display-demo;
+  tools/browser/f8-display.html/run-f8-display.mjs use an isolated compiled worker,
+  native canvas and explicit actual executable/fresh profile. Headless Brave
+  evidence is not actual Edge or physical GPU/input/cross-platform certification.
+
+- **Dialog chrome is EDIT-style without changing ordinary window/menu painters.**
+  `ui-dialog-theme [backdrop]` is the black/gray170/white/gray153/red preset;
+  seven-color ui-theme palettes still work. `ui-draw-dialog-window!` draws a flat
+  panel and centered first-row title on a button-colored strip, no border/separator. Its bounds
+  include shadow ownership: lower220 at right-top, full219 at right-middle,
+  upper223 at bottom, with supplied backdrop behind uncovered halves.
+  Preset extra cells are private shadow/backdrop/textbox/mnemonic colors, not new theme
+  authority. Main standard dialogs and Bfxr filename modals use it; compact
+  filename button semantics and restoring UI loop remain unchanged.
+  Both VMs and compiled RGB/glyph/no-clear checks pass; physical acceptance
+  is separate. Check console-ui and examples `--check "EDIT-style dialogs"`.
+
+- **Checkbox dialogs use a reusable multi-selection group, not radio semantics.**
+  `ui-checkbox-dialog` wraps `ui-checkbox-group`; values/state/damage/dispatch/
+  cancel/draw APIs work in one non-modal `'checklist` view too. Radio's shared
+  viewport/gesture kernel branches on a private seventh mode slot; radio keeps
+  single selection, checkbox keeps copied index lists. Arrows navigate only,
+  Space/Enter or primary release toggles once; drag-out/repeat/cancel refuses.
+  Initial supplied-value lists validate uniqueness/membership. Results are in
+  option order; OK with no checks returns(), while Cancel/Escape/recovery is#f.
+  Standard slot7 kind'checkbox is choice-like and keeps its group at11.
+  Main example adds Checks; `ui-checkbox-application` is non-modal. Both VMs and
+  compiled dialog/non-modal checks pass; no native hardware certification.
+  `checkbox.lisp` enters COG_LIBRARY/offline inventory; scalar checkbox painters,
+  compact filename behavior and game rules remain unchanged.
+
 - **F7 owned displays capture through portable CPU renderers, not canvas readback.**
   `make-display` supports all six modes; `resize-display!` sizes independent
   objects, `install-display!` follows actual page layout, `uninstall-display!`
@@ -116,7 +180,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
   stable clipped viewport; clicks must not shift the clicked row before release.
   `textbox.lisp` owns512-scalar single-line value/caret editing and painting;
   Prompt delegates to it; filename editing shares its pure edit kernel.
-  Standard descriptors are11 slots, or12 with choice-group/prompt-box at11;
+  Standard descriptors are14 slots, with choice-group/prompt-box at11;
   slot7 kind distinguishes them. One `'radio` view is one group Tab stop;
   `'field` is a textbox view. Owners dispatch normalized events, compare state,
   invalidate and cancel on ownership changes; no reader/clipboard/IME added.
@@ -129,10 +193,16 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
   avoid unnecessary geometry/tab queries under its unchanged journal budget.
 
 - **Raised console buttons opt into managed release activation.**
+  Right-edge shadows use CP437220 (lower-half block), with shade foreground
+  and panel background; upper-half is223, full block219. The font-sheet check
+  verifies220 is six clear rows then six ink rows in the actual8x12 atlas.
+  Button bottoms now use223 over panel background too. No true quarter-block
+  masks exist in the current sheet. Press feedback inverts face colors with
+  label/shadow coordinates unchanged; no full-cell movement or shadow removal.
   `ui-enable-button-states! app #t`, `ui-button-state`, and
   `ui-draw-raised-button!` separate disabled/hover/focus/press. Two-row bounds
   own shadow erasure; top-row face excludes the right shadow cell. Focus uses
-  accent chevrons, not a held fill; press shifts down/right. Mouse/key release
+  inward CP437 triangles, not a held fill; press uses stationary inverted colors. Mouse/key release
   activates once; drag-out release, recovery/resize, focus/removal and input
   boundaries cancel. App slots15/16/17 are hover/press/opt-in, not image authority.
   Legacy games/Bfxr/filename controls are unchanged. Counter now includes
@@ -158,7 +228,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
   `ui-alert-dialog`, `ui-confirm-dialog`, `ui-prompt-dialog` share the existing
   modal loop; `ui-draw-dialog!` paints them or legacy filename dialogs.
   Standard OK/Cancel buttons use two-row raised/shadowed faces and release
-  activation, with dialog-private slots9/10 for hover/press (11-slot base).
+  activation, with dialog-private slots9/10 for hover/press (14-slot standard descriptor).
   Drag-out release cancels a click; shadows do not hit. Resize/focus/recovery
   cancels presses. Prompt-field Enter remains immediate; filename controls stay
   compact. Paint/damage covers old/new button faces plus shadows, not frames.

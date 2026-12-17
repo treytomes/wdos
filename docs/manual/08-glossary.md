@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 684, in 22 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 697, in 22 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -56,7 +56,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Output](#output) — `display`, `format`, `newline`, `write`
 - [Ports](#ports) — `binary-port?`, `char-ready?`, `eof-object`, `eof-object?`, `get-output-string`, `json-read`, `json-write`, `open-input-string`, `open-output-string`, `peek-char`, `peek-u8`, `read`, `read-bytevector`, `read-bytevector!`, `read-char`, `read-line`, `read-string`, `read-u8`, `textual-port?`, `with-output-to-string`, `write-bytevector`, `write-char`, `write-string`, `write-u8`
 - [Files](#files) — `call-with-binary-input-file`, `call-with-binary-output-file`, `call-with-input-file`, `call-with-input-output-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `file-exists?`, `open-binary-input-file`, `open-binary-output-file`, `open-input-file`, `open-input-output-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
-- [The system](#the-system) — `*env*`, `cell-size`, `clear`, `clear!`, `compose-image`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-presentation-settings`, `console-read-event`, `console-release-top!`, `console-reserve-top!`, `console-reserved-top`, `console-restore-screen!`, `console-save-screen!`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-add-sprite!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-clear-sprites!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-pixel-size`, `display-remove-sprite!`, `display-scroll!`, `display-size`, `display-slot-unused?`, `display-sort-by-y?`, `display-tile-set`, `display-write-at!`, `display?`, `draw-ellipse`, `draw-image`, `draw-line`, `draw-poly`, `draw-rect`, `exit`, `fill-ellipse`, `fill-poly`, `fill-rect`, `get-internal-real-time`, `image-height`, `image-pixel`, `image-region`, `image-width`, `image?`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-pointer-action`, `input-event-pointer-button`, `input-event-pointer-buttons`, `input-event-pointer-id`, `input-event-pointer-type`, `input-event-position`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event-wheel-delta`, `input-event-wheel-unit`, `input-event?`, `input-key-down?`, `input-position->console-cell`, `input-read-event`, `install-display!`, `internal-time-units-per-second`, `load`, `load-image`, `main-module?`, `make-display`, `make-image`, `make-sprite`, `make-tile-set`, `odd-column-offset`, `odd-row-offset`, `owned-display?`, `pen-color`, `pixel`, `pixel-dimensions`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `release-display!`, `release-image!`, `release-sprite!`, `release-tile-set!`, `reset-console-presentation!`, `reset-prompt!`, `resize-display!`, `run-file`, `save-image`, `scroll-x!`, `scroll-y!`, `set-cell-size!`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-console-presentation!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-display-sort-by-y!`, `set-display-tile-set!`, `set-input-text-caret!`, `set-input-text-context!`, `set-odd-column-offset!`, `set-odd-row-offset!`, `set-pen-color!`, `set-pixel!`, `set-prompt!`, `set-sprite-image!`, `set-sprite-position!`, `set-sprite-rotation!`, `set-sprite-scale!`, `set-sprite-tint!`, `set-sprite-visible!`, `set-sprite-x!`, `set-sprite-y!`, `set-tile!`, `set-tile-map!`, `set-tile-overlap!`, `sprite-bounds`, `sprite-image`, `sprite-overlap?`, `sprite-rotation`, `sprite-scale`, `sprite-tint`, `sprite-visible?`, `sprite-x`, `sprite-y`, `sprite?`, `tile`, `tile-dimensions`, `tile-overlap?`, `tile-set-dimensions`, `tile-set-image`, `tile-set?`, `tile-size`, `ui-alert-dialog`, `ui-application`, `ui-button-state`, `ui-capture`, `ui-cell!`, `ui-choice-dialog`, `ui-close-dialog!`, `ui-confirm-dialog`, `ui-done?`, `ui-draw-button!`, `ui-draw-checkbox!`, `ui-draw-dialog!`, `ui-draw-file-dialog!`, `ui-draw-menu!`, `ui-draw-radio-group!`, `ui-draw-raised-button!`, `ui-draw-slider!`, `ui-draw-textbox!`, `ui-draw-window!`, `ui-drive!`, `ui-driver`, `ui-enable-button-states!`, `ui-file-dialog`, `ui-focus`, `ui-focus!`, `ui-input-boundary!`, `ui-invalidate!`, `ui-menu`, `ui-menu-bar`, `ui-menu-bar-active?`, `ui-menu-bar-close!`, `ui-menu-bar-help!`, `ui-menu-bar-update!`, `ui-menu-event!`, `ui-menu-focus!`, `ui-menu-heading`, `ui-menu-item`, `ui-menu-item-bounds`, `ui-menu-rectangle`, `ui-menu-views`, `ui-modal`, `ui-model`, `ui-open-dialog!`, `ui-prompt-dialog`, `ui-quit!`, `ui-radio-cancel!`, `ui-radio-damage`, `ui-radio-dispatch!`, `ui-radio-group`, `ui-radio-state`, `ui-radio-value`, `ui-rectangle`, `ui-release-capture!`, `ui-run!`, `ui-set-menu-bar!`, `ui-set-model!`, `ui-set-textbox!`, `ui-set-views!`, `ui-size`, `ui-started?`, `ui-step!`, `ui-textbox`, `ui-textbox-dispatch!`, `ui-textbox-state`, `ui-textbox-value`, `ui-theme`, `ui-view`, `ui-write!`, `uninstall-display!`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-reserved-top`, `with-console-screen`, `with-console-state`, `with-input-events`
+- [The system](#the-system) — `*env*`, `cell-size`, `clear`, `clear!`, `compose-image`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-presentation-settings`, `console-read-event`, `console-release-top!`, `console-reserve-top!`, `console-reserved-top`, `console-restore-screen!`, `console-save-screen!`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-add-sprite!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-clear-sprites!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-pixel-size`, `display-remove-sprite!`, `display-scroll!`, `display-size`, `display-slot-unused?`, `display-sort-by-y?`, `display-tile-set`, `display-write-at!`, `display?`, `draw-ellipse`, `draw-image`, `draw-line`, `draw-poly`, `draw-rect`, `exit`, `fill-ellipse`, `fill-poly`, `fill-rect`, `get-internal-real-time`, `image-height`, `image-pixel`, `image-region`, `image-width`, `image?`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-pointer-action`, `input-event-pointer-button`, `input-event-pointer-buttons`, `input-event-pointer-id`, `input-event-pointer-type`, `input-event-position`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event-wheel-delta`, `input-event-wheel-unit`, `input-event?`, `input-key-down?`, `input-position->console-cell`, `input-read-event`, `install-display!`, `internal-time-units-per-second`, `load`, `load-image`, `main-module?`, `make-display`, `make-image`, `make-sprite`, `make-tile-set`, `odd-column-offset`, `odd-row-offset`, `owned-display?`, `pen-color`, `pixel`, `pixel-dimensions`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `release-display!`, `release-image!`, `release-sprite!`, `release-tile-set!`, `reset-console-presentation!`, `reset-prompt!`, `resize-display!`, `run-file`, `save-image`, `scroll-x!`, `scroll-y!`, `set-cell-size!`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-console-presentation!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-display-sort-by-y!`, `set-display-tile-set!`, `set-input-text-caret!`, `set-input-text-context!`, `set-odd-column-offset!`, `set-odd-row-offset!`, `set-pen-color!`, `set-pixel!`, `set-prompt!`, `set-sprite-image!`, `set-sprite-position!`, `set-sprite-rotation!`, `set-sprite-scale!`, `set-sprite-tint!`, `set-sprite-visible!`, `set-sprite-x!`, `set-sprite-y!`, `set-tile!`, `set-tile-map!`, `set-tile-overlap!`, `sprite-bounds`, `sprite-image`, `sprite-overlap?`, `sprite-rotation`, `sprite-scale`, `sprite-tint`, `sprite-visible?`, `sprite-x`, `sprite-y`, `sprite?`, `tile`, `tile-dimensions`, `tile-overlap?`, `tile-set-dimensions`, `tile-set-image`, `tile-set?`, `tile-size`, `ui-alert-dialog`, `ui-application`, `ui-button-state`, `ui-button-view`, `ui-capture`, `ui-cell!`, `ui-checkbox-cancel!`, `ui-checkbox-damage`, `ui-checkbox-dialog`, `ui-checkbox-dispatch!`, `ui-checkbox-group`, `ui-checkbox-state`, `ui-checkbox-values`, `ui-choice-dialog`, `ui-close-dialog!`, `ui-confirm-dialog`, `ui-dialog-theme`, `ui-done?`, `ui-draw-button!`, `ui-draw-checkbox!`, `ui-draw-checkbox-group!`, `ui-draw-dialog!`, `ui-draw-dialog-window!`, `ui-draw-file-dialog!`, `ui-draw-menu!`, `ui-draw-radio-group!`, `ui-draw-raised-button!`, `ui-draw-slider!`, `ui-draw-textbox!`, `ui-draw-to-display!`, `ui-draw-window!`, `ui-drive!`, `ui-driver`, `ui-enable-button-states!`, `ui-file-dialog`, `ui-focus`, `ui-focus!`, `ui-input-boundary!`, `ui-invalidate!`, `ui-menu`, `ui-menu-bar`, `ui-menu-bar-active?`, `ui-menu-bar-close!`, `ui-menu-bar-help!`, `ui-menu-bar-update!`, `ui-menu-event!`, `ui-menu-focus!`, `ui-menu-heading`, `ui-menu-item`, `ui-menu-item-bounds`, `ui-menu-rectangle`, `ui-menu-views`, `ui-modal`, `ui-model`, `ui-open-dialog!`, `ui-prompt-dialog`, `ui-quit!`, `ui-radio-cancel!`, `ui-radio-damage`, `ui-radio-dispatch!`, `ui-radio-group`, `ui-radio-state`, `ui-radio-value`, `ui-rectangle`, `ui-release-capture!`, `ui-run!`, `ui-set-dialog-help!`, `ui-set-menu-bar!`, `ui-set-model!`, `ui-set-textbox!`, `ui-set-views!`, `ui-size`, `ui-started?`, `ui-step!`, `ui-textbox`, `ui-textbox-dispatch!`, `ui-textbox-state`, `ui-textbox-value`, `ui-theme`, `ui-view`, `ui-write!`, `uninstall-display!`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-reserved-top`, `with-console-screen`, `with-console-state`, `with-input-events`
 - [The compiler and reader](#the-compiler-and-reader) — `documentation`, `documentation-category`
 - [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `filesystem-safe-extraction?`, `make-directory`
 - [Compiled code](#compiled-code) — `compile-file`, `compile-file-pathname`, `compiler-analyze`
@@ -2516,6 +2516,10 @@ Requires console-ui. Construct a transient cell-based application with layout(ap
 `(ui-button-state app id)`  
 Requires console-ui. Return disabled, pressed, hovered, focus or normal for an enabled visible button, in that priority order. Press and hover are transient and separate from persistent keyboard focus; requires managed button states for hover/press.
 
+**`ui-button-view`** · *procedure*  
+`(ui-button-view id label mnemonic rectangle enabled?)`  
+Requires console-ui. Construct a button view with a label and optional one-letter mnemonic that occurs in it. Managed button routing accepts Alt+letter, or a plain letter outside text/group focus, on matching release. Disabled/clipped views do not activate; paint its label/mnemonic with ui-draw-raised-button!.
+
 **`ui-capture`** · *procedure*  
 `(ui-capture app)`  
 Requires console-ui. Return the stable pointer-captured view ID or \#f, not a native pointer handle.
@@ -2523,6 +2527,34 @@ Requires console-ui. Return the stable pointer-captured view ID or \#f, not a na
 **`ui-cell!`** · *procedure*  
 `(ui-cell! clip x y glyph foreground background)`  
 Requires console-ui. Write one raw CP437 cell only inside an effective cell clip; no caret movement.
+
+**`ui-checkbox-cancel!`** · *procedure*  
+`(ui-checkbox-cancel! group)`  
+Requires console-ui. Cancel checkbox hover/held press while retaining checked values and navigation. Use on ownership changes and teardown; no native queue flush.
+
+**`ui-checkbox-damage`** · *procedure*  
+`(ui-checkbox-damage before group rectangle)`  
+Requires console-ui. Plan changed check/focus/hover/press rows from ui-checkbox-state; scrolling invalidates the viewport, unchanged state produces no damage. Outer focus changes remain owner-owned.
+
+**`ui-checkbox-dialog`** · *procedure*  
+`(ui-checkbox-dialog title message choices initial completion)`  
+Requires console-ui. Construct a multi-selection dialog using a reusable checkbox group and raised OK/Cancel buttons. Choices follow radio-group validation; initial is a list of supplied values or \#f/() for none. OK returns selected values in option order (including ()); Cancel/Escape/recovery returns \#f. Item release toggles without closing; arrows navigate only.
+
+**`ui-checkbox-dispatch!`** · *procedure*  
+`(ui-checkbox-dispatch! group event rectangle focused?)`  
+Requires console-ui. Handle normalized multi-selection input in the owner's loop. Arrows/Home/End only navigate; Space/Enter or primary-click release toggles the original item once. Drag-out/cancel/modifier keys do not toggle; resize/recovery cancels presses. Return whether handled; no competing reader.
+
+**`ui-checkbox-group`** · *procedure*  
+`(ui-checkbox-group choices initial)`  
+Requires console-ui. Construct a reusable multi-selection checkbox group from1..32 names or (value . label) pairs, using radio-group validation. Initial is a list of unique supplied values, or \#f/() for none. Arrows navigate without toggling; Space/Enter and primary-click release toggle independently. No reader, modal or input ownership.
+
+**`ui-checkbox-state`** · *procedure*  
+`(ui-checkbox-state group)`  
+Requires console-ui. Copy checked indices, navigation position, hover, press and viewport state for incremental damage comparisons. No input or image authority.
+
+**`ui-checkbox-values`** · *procedure*  
+`(ui-checkbox-values group)`  
+Requires console-ui. Return a fresh list of selected values in original option order, regardless of toggle order. No selection returns (), not \#f. Choice values use the same unique non-\#f policy as radio groups.
 
 **`ui-choice-dialog`** · *procedure*  
 `(ui-choice-dialog title message choices initial completion)`  
@@ -2536,6 +2568,10 @@ Requires console-ui. Close the current modal and invoke its completion callback 
 `(ui-confirm-dialog title message completion)`  
 Requires console-ui. Construct an in-loop OK/Cancel confirmation. Completion receives app and \#t for OK or \#f for Cancel/Escape/recovery. Message is at most2048 scalars; no browser popup or blocking reader.
 
+**`ui-dialog-theme`** · *procedure*  
+`(ui-dialog-theme [backdrop])`  
+Requires console-ui. Return a configurable EDIT-style dialog palette: black text, gray content, matching white header/buttons, gray textbox, red mnemonics and black shadows. Optional backdrop colors the shadow's uncovered halves; it defaults to panel gray. Ordinary ui-theme palettes remain supported by dialog painters.
+
 **`ui-done?`** · *procedure*  
 `(ui-done? app)`  
 Requires console-ui. Whether the application has requested loop termination.
@@ -2548,13 +2584,21 @@ Requires console-ui. Paint a clipped bracketed button using selection/disabled c
 `(ui-draw-checkbox! rectangle label checked? enabled? theme)`  
 Requires console-ui. Paint a clipped checkbox and label; does not change model data or read input.
 
+**`ui-draw-checkbox-group!`** · *procedure*  
+`(ui-draw-checkbox-group! group rectangle focused? theme [damage])`  
+Requires console-ui. Paint reusable \[x\]/\[ \] checkbox rows in a clipped scrolling viewport, with independent outer focus, hover and press styles. Pass \#t or ui-checkbox-damage for incremental painting; no dialog or input ownership.
+
 **`ui-draw-dialog!`** · *procedure*  
 `(ui-draw-dialog! dialog size theme [damage])`  
-Requires console-ui. Paint an alert, confirm, prompt, choice or filename modal after its background. Standard dialogs use raised two-row OK/Cancel buttons with hover/focus/press styling. Choice dialogs add a viewport of single-selection radio rows. Message text wraps to cell columns and clips on small surfaces. First paint/resize restores the frame; edits/focus paint only affected controls, and ignored motion draws nothing.
+Requires console-ui. Paint an EDIT-style alert, confirm, prompt, choice, checkbox or filename modal after its background. Standard dialogs use raised two-row OK/Cancel buttons with hover/focus/press styling. Choice/checkbox dialogs add a viewport of selection rows. Message text wraps to cell columns and clips on small surfaces. First paint/resize restores the flat panel/title/shadow; edits/focus paint only affected controls, and ignored motion draws nothing.
+
+**`ui-draw-dialog-window!`** · *procedure*  
+`(ui-draw-dialog-window! rectangle title theme)`  
+Requires console-ui. Paint an EDIT-style flat panel with a centered title on a button-colored first-row header strip, no border/separator, and a half-cell-offset right/bottom shadow. The supplied rectangle includes shadow ownership; all painting stays inside it. Use ui-dialog-theme or a custom ui-theme palette; ordinary window/menu painters are unchanged.
 
 **`ui-draw-file-dialog!`** · *procedure*  
 `(ui-draw-file-dialog! dialog size theme [damage])`  
-Requires console-ui. Paint the framed64x9-cell modal, clipped on smaller surfaces. Pass \#t/full damage or dirty rectangles; first paint/resize restores the frame, while edits/focus repaint affected controls. Ignored motion does not invalidate it. Paint after the background.
+Requires console-ui. Paint the EDIT-style64x9-cell filename modal, clipped on smaller surfaces. Pass \#t/full damage or dirty rectangles; first paint/resize restores its flat panel/title/shadow, while edits/focus repaint affected controls. Ignored motion does not invalidate it. Paint after the background; compact filename controls keep their existing behavior.
 
 **`ui-draw-menu!`** · *procedure*  
 `(ui-draw-menu! app menu theme damage)`  
@@ -2565,8 +2609,8 @@ Requires console-ui. Paint a framed themed menu after its background. Full/stati
 Requires console-ui. Paint reusable single-selection radio rows in a clipped viewport, independently of any dialog. Mark selection with (\*); outer focus, hover and press have distinct theme treatments. Pass \#t or ui-radio-damage for incremental painting. No input ownership.
 
 **`ui-draw-raised-button!`** · *procedure*  
-`(ui-draw-raised-button! rectangle label state theme [shadow])`  
-Requires console-ui. Paint a two-row raised button with a one-cell right/bottom shadow (default black, overridable color). State is normal, disabled, hovered, focus or pressed. Focus uses accent chevrons, hover changes the face, and press shifts the face down/right into its shadow. All drawing stays inside the supplied rectangle; one-row clips use compact fallback.
+`(ui-draw-raised-button! rectangle label state theme [shadow [mnemonic [mnemonic-color [focused?]]]])`  
+Requires console-ui. Paint a stationary raised button with shallow CP437220/223 shadows. Focus uses inward-facing triangle glyphs16/17; hover changes the face and press inverts colors without moving. An optional one-letter label mnemonic is colored red (or the supplied color); explicit outer focus retains triangles while hovered/pressed. All painting stays inside the rectangle; one-row clips omit the shadow.
 
 **`ui-draw-slider!`** · *procedure*  
 `(ui-draw-slider! rectangle fraction active? theme)`  
@@ -2575,6 +2619,10 @@ Requires console-ui. Paint a one-row cell slider from a finite fraction clamped 
 **`ui-draw-textbox!`** · *procedure*  
 `(ui-draw-textbox! box rectangle focused? theme)`  
 Requires console-ui. Paint a reusable single-line textbox and contrasting scalar caret inside its supplied rectangle. Scroll horizontally to keep the caret visible; unsupported console scalars show ? without changing the value. The owner controls damage/focus; no dialog or input ownership.
+
+**`ui-draw-to-display!`** · *procedure*  
+`(ui-draw-to-display! target rectangle paint)`  
+Requires console-ui. Stage shared UI painters into a clipped program-text display using final cell runs, without changing console cells or acquiring a screen/input scope. The rectangle is in text cells and staging is bounded to65536 cells. Direct console calls in paint are not redirected. Source/type/size validation precedes the callback; callback failure delivers no staged prefix.
 
 **`ui-draw-window!`** · *procedure*  
 `(ui-draw-window! rectangle title theme)`  
@@ -2720,6 +2768,10 @@ Requires console-ui. Clear pointer capture; when notify? is true, deliver a synt
 `(ui-run! app)`  
 Requires console-ui. Run one bounded console event loop inside with-console-screen and scoped key/pointer/wheel/resize input. Cleanup precedes input/screen restoration; return final model. No pixel UI, clipboard/IME integration or image reattachment. Native engine traps can bypass Lisp cleanup.
 
+**`ui-set-dialog-help!`** · *procedure*  
+`(ui-set-dialog-help! dialog message)`  
+Requires console-ui. Configure an optional Help button and read-only help text (at most2048 scalars) on a standard dialog, or \#f to remove it. H/Alt+H activates Help; plain letters never steal prompt-field text. Help/Back stays in the same modal loop and preserves input/selection; no nested reader. Invalidate an already open dialog after changing its help.
+
 **`ui-set-menu-bar!`** · *procedure*  
 `(ui-set-menu-bar! app bar)`  
 Requires console-ui. Attach a bar or \#f to the application's existing loop. The bar paints last and intercepts only activation/foreground input, never creating a competing reader.
@@ -2770,7 +2822,7 @@ Requires console-ui. Return a seven-color console palette; construction does not
 
 **`ui-view`** · *procedure*  
 `(ui-view id kind rectangle enabled? children)`  
-Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field,radio. Radio is one focusable group viewport; its owner uses ui-radio-dispatch! and ui-draw-radio-group!. Layout clips children to ancestors; later children are on top. No drawing or input acquisition.
+Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field,radio,checklist. Radio/checklist are one focusable group viewport each; owners use their reusable group dispatcher and painter. Layout clips children to ancestors; later children are on top. No drawing or input acquisition.
 
 **`ui-write!`** · *procedure*  
 `(ui-write! clip x y text foreground background)`  

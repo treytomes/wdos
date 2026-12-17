@@ -41,6 +41,7 @@ const MODULES = [
   'paces-frame.mjs',
   'paces-page-size.mjs',
   'paces-graphics.mjs',
+  'paces-display-demo.mjs',
   'paces-host.mjs',
   'paces-net.mjs',
   'paces-manual-net.mjs',

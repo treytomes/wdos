@@ -7,6 +7,122 @@ conventions, and the deliberate differences from
 [Mini Micro](https://miniscript.org/wiki/Display), whose eight-layer display it
 follows in spirit.
 
+## From Lisp
+
+For an interactive tour rather than a short frame-limited run:
+
+```lisp
+(run-file "/usr/examples/display-demo-ui.lisp")
+```
+
+The **compiled** console-UI panel stays above the scene until Quit/Escape.
+Choose Text/Pixels/Sprites/Tiles/Color/All with the buttons, Tab plus Enter/Space,
+or their letter mnemonics (T/X/S/L/C/A). P toggles Pause/Play and Q exits;
+managed buttons activate on release. Mouse clicks and drag-out cancellation use
+the shared console-UI routing. Recovery pauses; resize relays out the panel and
+refreshes the selected scene when the window is large enough.
+
+The panel owns foreground text0; scene sprites1/pixels2/text4/tiles5/solid6 remain
+visible without a restoring console-screen lease. Console3/backdrop7 are untouched.
+Those slots and their hidden reserves must be unused. Cleanup releases the scene,
+overlay and input scope. The reference evaluator retains the finite/staged tours
+below; this ongoing UI loop targets the compiled VM.
+Sprite positions are cached and rotation wraps, avoiding per-property Host
+queries each frame and an eventual rotation-limit failure. Recovery ends the old
+already-read event batch so the refocusing key cannot immediately undo its pause.
+
+The optional [display-demo.lisp](examples/display-demo.lisp) ports all six
+`public/demo.js` scenes through documented F2–F7 APIs, not JS raster shortcuts.
+Boot never loads it; loading only defines procedures:
+
+```lisp
+(load "/usr/examples/display-demo.lisp")
+(demo-display 'text 1)
+(demo-display 'pixel 1)
+(demo-display 'sprite 1)
+(demo-display 'tile 2)
+(demo-display 'solid-color 2)
+(demo-display 'all 2) ; compiled worker only in a single datum
+```
+
+`run-file` starts text for one frame. Frame counts are exact1..60, default1;
+static scenes hold that many frames, tiles scroll once per subsequent frame,
+sprites move/rotate and solids recolor. Initial pages must be at least64×48
+**CSS pixels**, within the graphics limits of4096 per axis and4194304 total pixels;
+there is no1024×768 demo-only ceiling. All selected slots must pass `display-slot-unused?`, including
+hidden off-mode reserves, before allocation/installation. Use a fresh graphical
+session. Reference exercises include large desktop pages and one frame, retaining its
+256-call/1MiB per-datum budget.
+
+For combined mode in **either evaluator**, submit each line as a separate datum.
+Do not wrap these in `begin` on the reference evaluator:
+
+```lisp
+(demo-display-begin!)
+(demo-display-assets!)
+(demo-display-layer! 'solid-color)
+(demo-display-layer! 'tile)
+(demo-display-layer! 'text)
+(demo-display-layer! 'pixel)
+(demo-display-layer! 'sprite)
+(demo-display-step!)
+(demo-display-step!)
+(demo-display-finish!)
+```
+
+Optionally call `(demo-display-png!)` after installing the pixel layer. It
+explicitly writes the program's86-byte RGBA PNG fixture to **fresh**
+`/tmp/f8-display.png`, loads through restricted VFS `load-image` and draws it.
+Existing output refuses rather than overwriting; repeat requires a fresh VM or
+explicit removal of that known test file. Ordinary scene runs never access PNG
+files, home/init/settings, remote forms, network, audio or another reader.
+
+| JS scene | Lisp motif and intentional adaptation |
+| --- | --- |
+| text | Title, dimensions, CGA per-cell swatches, glyph strip and inverse card. Positioned text clips; no stream/wrap/cursor API is invented. |
+| pixel | Night grid, outlined sun, mountain ridge, cyan border, translucent scanlines and bit-coded label. Scanline density/label length are bounded. |
+| sprite | F3-painted ball, ship and star; three scaled/rotated entries with a tinted star and bounded motion. Reduced count versus JS's6..18. |
+| tile | Original eight-tile64×32 sheet: grass/brick/water/gravel/dots/stone/star/blank. Shoreline pattern and phase-row scrolling; bounded24×12 map. |
+| solid-color | Finite blue/green sine cycle on an owned layer. |
+| all | Sprites0 over translucent pixel sky1, text card2, floor4 and solid6. |
+
+Single scenes use owned slot0. The native JS page can reset its manager and use
+layer3; Lisp **cannot and must not**. The combined mapping leaves protected
+console3 and managed backdrop7 unchanged. Existing opaque console cells can
+cover the floor; that is honest caller preservation, not a reason to clear them.
+No `with-console-screen` scope is used: it intentionally hides program graphics.
+
+Text coordinates are zero-based cells; graphics use top-left CSS/logical pixels.
+Tile source pixels and CSS cell sizes differ. F3 shapes use opposite inclusive
+corners, F4 images origin/positive size. Live `display-size`/layer queries are
+used, never DPR or text-grid estimates. Installed displays follow resize and clip;
+staged steps clamp sprite centers to the current page, including zero size.
+Shrinking loses cropped pixel data; enlarging does not automatically rebuild the
+scene. Assets are painted once on explicitly sized F7 sources and reused as
+independent immutable `image-region` snapshots. Source repaint/release cannot
+mutate consumers. Text capture requires actual CPU CP437 atlas data; portable
+CPU and native Canvas antialiasing/low-alpha/color conversion can differ.
+
+Single-call ownership is local `dynamic-wind`. Stages track accepted resources
+immediately in one private transient cleanup stack. Failure/reference
+interruption unwinds it; finish drops its root and cleans all dependencies.
+Finish before session Save: even stale/released reachable handles refuse images.
+Compiled Ctrl+C enters the normal debugger: continue retains, abort unwinds the
+active stage. Between successful stages, resources remain owned until finish.
+Standard display/write/ports, console state, prompt/history, last-result mutator
+semantics and input ownership remain unchanged.
+
+`npm run paces -- --module display-demo` drives both actual evaluators and native
+display models/CPU captures. `tools/browser/f8-display.html` is a separate
+fresh-memory compiled-worker/native-canvas developer fixture, served with
+COOP/COEP; `tools/browser/run-f8-display.mjs --browser /actual/executable`
+uses a fresh profile and bounded finite protocol. The user-approved connected
+Chromium run passed PNG/font rendering, motion, resize, semantic interruption,
+continue/abort and cleanup; [recorded evidence](../tools/browser/f8-acceptance.md)
+distinguishes its VM interrupt action from a keyboard chord. Exact Microsoft Edge
+remains unverified, but is no longer required for the accepted Chromium gate.
+Neither run certifies physical GPU, keyboard, monitor, Tauri or cross-platform behavior.
+
 ## Layer model
 
 The screen is a stack of eight layers, numbered `0` (front) to `7` (back),

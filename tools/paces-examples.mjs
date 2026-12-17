@@ -455,6 +455,8 @@ async function until(p, ready) {
   }
   assert.fail(`example did not finish:\n${p.rows().join('\n')}`);
 }
+/** @param {string} label button label @returns {string} CP437 inward-triangle focus decoration */
+function focusedButton(label) { return String.fromCharCode(16) + label + String.fromCharCode(17); }
 
 group('examples / guarded F G programs');
 for (const name of ['breakout', 'jezzball', 'nibbles', 'pong', 'tetris']) {
@@ -692,6 +694,140 @@ for (const compiled of [false, true]) {
       assert.equal(p.replFailures, 0, p.rows().join('\n'));
     } finally { p.close(); }
   });
+  if (compiled) await check('compiled: console-ui EDIT mnemonics activate Help, preserve prompt text and return through the same modal', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    try {
+      await p.settle();
+      await p.type('(run-file "/usr/examples/console-ui.lisp")', false);
+      await until(p, () => p.rows()[11]?.includes('[Help]') === true);
+      assert.deepEqual(p.text.getCellColor(37, 11).fg, { r: 170, g: 0, b: 0, a: 255 });
+      p.keyboard.key('h');
+      await until(p, () => p.rows()[11]?.includes(focusedButton('Help')) === true &&
+        p.text.getCellColor(36, 11).bg?.r === 255);
+      assert.ok(!p.rows().some(row => row.includes('Use Tab, mouse')));
+      p.keyboard.release('h');
+      await until(p, () => p.rows().some(row => row.includes('Use Tab, mouse')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('Result: #t')));
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type('(ui-run! (ui-dialogs-application))', false);
+      await until(p, () => p.rows().some(row => row.includes('Choose Alert')));
+      press('Tab'); press('Tab'); press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Enter a name')));
+      press('h'); // Plain H belongs to the text field, not Help.
+      await until(p, () => p.rows().some(row => row.includes('wdosh')));
+      p.keyboard.key('h', { altKey: true }); p.keyboard.release('h', { altKey: true });
+      await until(p, () => p.rows().some(row => row.includes('Enter/Space: choose')) &&
+        p.rows().some(row => row.includes(focusedButton('Back'))));
+      assert.ok(!p.rows().some(row => row.includes('Result:')), 'Help must not complete the prompt');
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('wdosh')) &&
+        !p.rows().some(row => row.includes('Enter/Space: choose')));
+      p.keyboard.key('o', { altKey: true }); p.keyboard.release('o', { altKey: true });
+      await until(p, () => p.rows().some(row => row.includes('Result: "wdosh"')));
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui EDIT-style dialogs use gray panels, centered titles, white buttons and owned half-cell shadows', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type('(ui-run! (ui-dialogs-application))', false);
+      await until(p, () => p.rows().some(row => row.includes('Choose Alert')));
+      const clear = p.text.clear.bind(p.text);
+      let clears = 0;
+      p.text.clear = () => { clears++; return clear(); };
+      press('Tab'); press('Enter');
+      const left = Math.floor((p.text.cols - 64) / 2);
+      const top = Math.floor((p.text.rows - 8) / 2);
+      await until(p, () => p.rows()[top]?.includes('Alert') === true &&
+        p.rows()[top + 5]?.includes(focusedButton('OK')) === true &&
+        p.text.cell(left + 63, top + 7).charCodeAt(0) === 223);
+      assert.equal(p.text.cell(left, top), ' ', 'flat window has no border corner');
+      assert.equal(p.text.cell(left + 63, top).charCodeAt(0), 220);
+      assert.deepEqual(p.text.getCellColor(left, top).bg, { r: 255, g: 255, b: 255, a: 255 });
+      assert.deepEqual(p.text.getCellColor(left, top + 1).bg, { r: 170, g: 170, b: 170, a: 255 });
+      assert.deepEqual(p.text.getCellColor(left + 29, top).fg, { r: 0, g: 0, b: 0, a: 255 });
+      assert.deepEqual(p.text.getCellColor(left + 2, top + 5).bg, { r: 255, g: 255, b: 255, a: 255 });
+      assert.deepEqual(p.text.getCellColor(left + 53, top + 5).fg, { r: 170, g: 0, b: 0, a: 255 });
+      assert.deepEqual(p.text.getCellColor(left + 63, top).bg, { r: 20, g: 28, b: 40, a: 255 });
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('Result: #t')));
+      press('Tab'); press('Tab'); press('Enter'); // Prompt
+      const promptTop = Math.floor((p.text.rows - 10) / 2);
+      await until(p, () => p.rows()[promptTop]?.includes('Prompt') === true &&
+        p.rows().some(row => row.includes('Enter a name')));
+      await until(p, () => p.text.cell(left + 2, promptTop + 5) === 'w');
+      assert.deepEqual(p.text.getCellColor(left + 2, promptTop + 5).bg, { r: 153, g: 153, b: 153, a: 255 });
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('Result: #f')));
+      assert.equal(clears, 0, 'EDIT-style chrome must retain no-flash modal restoration');
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui checkbox dialog returns multiple values, empty acceptance or cancellation', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    const pointer = (/** @type {number} */ action) =>
+      p.text.consoleInput.admitDevice({ kind: 'pointer', x: 20 * 8 + 4, y: 11 * 12 + 6,
+        id: 1, pointerType: 1, action, button: 1, buttons: action === 2 ? 1 : 0, modifiers: 0 });
+    try {
+      await p.settle();
+      await p.type('(run-file "/usr/examples/console-ui.lisp")', false);
+      await until(p, () => p.rows()[11]?.includes('[Checks]') === true);
+      const clear = p.text.clear.bind(p.text);
+      let clears = 0;
+      p.text.clear = () => { clears++; return clear(); };
+      pointer(2); pointer(3);
+      await until(p, () => p.rows().some(row => row.includes('[ ] Bold')));
+      press(' ');
+      await until(p, () => p.rows().some(row => row.includes('[x] Bold')));
+      press('ArrowDown'); press(' ');
+      await until(p, () => p.rows().some(row => row.includes('[x] Italic')));
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Result: (bold italic)')));
+      assert.ok(p.rows().some(row => row.includes('Counter: 0')));
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('[ ] Bold')));
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Result: ()')));
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('[ ] Bold')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('Result: #f')));
+      assert.equal(clears, 0, 'checkbox dialog closes must preserve no-flash restoration');
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui reusable checkbox group toggles independently in a non-modal view', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type('(ui-run! (ui-checkbox-application))', false);
+      await until(p, () => p.rows().some(row => row.includes('Checked: ()')) && p.rows()[10]?.includes('[Quit]') === true);
+      press('Tab'); press(' ');
+      await until(p, () => p.rows().some(row => row.includes('Checked: (bold)')));
+      press('ArrowDown'); press(' ');
+      await until(p, () => p.rows().some(row => row.includes('Checked: (bold italic)')));
+      press('Tab'); press('Enter');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.ok(p.rows().some(row => row.includes('(bold italic)')), p.rows().join('\n'));
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
   if (compiled) await check('compiled: console-ui choice dialog returns an enumeration value or null without resetting the counter', async () => {
     const p = examplesPrompt(true);
     const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
@@ -753,23 +889,31 @@ for (const compiled of [false, true]) {
       press('Tab'); press('Enter');
       const top = Math.floor((p.text.rows - 8) / 2);
       const left = Math.floor((p.text.cols - 64) / 2);
-      await until(p, () => p.rows()[top + 5]?.includes('<OK>') === true);
+      await until(p, () => p.rows()[top + 5]?.includes(focusedButton('OK')) === true);
+      const okX = left + 2;
+      await until(p, () => p.text.cell(okX + 1, top + 6).charCodeAt(0) === 223);
       p.keyboard.key('Enter');
-      await until(p, () => p.rows()[top + 6]?.includes('[OK]') === true);
+      await until(p, () => p.rows()[top + 5]?.includes(focusedButton('OK')) === true &&
+        p.text.getCellColor(okX + 2, top + 5).bg?.r === 0);
+      assert.ok(!p.rows()[top + 6]?.includes('OK'), 'pressed OK must not move into its shadow row');
+      assert.equal(p.text.cell(okX + 1, top + 6).charCodeAt(0), 223, 'pressed shadow stays unchanged');
       assert.ok(p.rows().some(row => row.includes('An informational message.')));
       p.keyboard.release('Enter');
       await until(p, () => p.rows().some(row => row.includes('Result: #t')));
       press('Tab'); press('Enter');
       await until(p, () => p.rows()[top + 5]?.includes('[Cancel]') === true);
-      const cancelX = left + 64 - 2 - 12;
+      const cancelX = left + 26;
       pointer(2, cancelX + 2, top + 5, 1);
-      await until(p, () => p.rows()[top + 6]?.includes('[Cancel]') === true);
+      await until(p, () => p.rows()[top + 5]?.includes(focusedButton('Cancel')) === true &&
+        p.text.getCellColor(cancelX + 2, top + 5).bg?.r === 0);
       pointer(1, 0, 0, 1);
-      await until(p, () => p.rows()[top + 5]?.includes('<Cancel>') === true);
+      await until(p, () => p.rows()[top + 5]?.includes(focusedButton('Cancel')) === true &&
+        p.text.getCellColor(cancelX + 2, top + 5).bg?.r === 255);
       pointer(3, 0, 0, 0);
       pointer(2, cancelX + 2, top + 6, 1); pointer(3, cancelX + 2, top + 6, 0);
       pointer(2, cancelX + 2, top + 5, 1);
-      await until(p, () => p.rows()[top + 6]?.includes('[Cancel]') === true);
+      await until(p, () => p.rows()[top + 5]?.includes(focusedButton('Cancel')) === true &&
+        p.text.getCellColor(cancelX + 2, top + 5).bg?.r === 0);
       assert.ok(p.rows().some(row => row.includes('Continue with this action?')));
       pointer(3, cancelX + 2, top + 5, 0);
       await until(p, () => p.rows().some(row => row.includes('Result: #f')));
@@ -792,18 +936,25 @@ for (const compiled of [false, true]) {
         p.rows()[8]?.includes('[Confirm]') === true && p.rows()[8]?.includes('[Prompt]') === true);
       assert.ok(p.rows()[8]?.includes('[Alert]') && p.rows()[8]?.includes('[Confirm]') && p.rows()[8]?.includes('[Prompt]'));
       p.keyboard.key('Tab'); p.keyboard.release('Tab');
-      await until(p, () => p.rows()[3]?.includes('<Increment>') === true);
+      await until(p, () => p.rows()[3]?.includes(focusedButton('Increment')) === true);
+      await until(p, () => p.text.cell(3, 4).charCodeAt(0) === 223);
       p.keyboard.key('Enter');
-      await until(p, () => p.rows()[4]?.includes('[Increment]') === true);
+      await until(p, () => p.rows()[3]?.includes(focusedButton('Increment')) === true &&
+        p.text.getCellColor(3, 3).bg?.r === 255);
+      assert.ok(!p.rows()[4]?.includes('Increment'), 'press must not move the face down');
+      assert.equal(p.text.cell(3, 4).charCodeAt(0), 223, 'shadow remains shallow while pressed');
       assert.ok(p.rows().some(row => row.includes('Counter: 0')));
       p.keyboard.release('Enter');
-      await until(p, () => p.rows()[3]?.includes('<Increment>') === true &&
-        !p.rows()[4]?.includes('[Increment]') && p.rows().some(row => row.includes('Counter: 1')));
-      assert.ok(!p.rows()[4]?.includes('[Increment]'));
+      await until(p, () => p.rows()[3]?.includes(focusedButton('Increment')) === true &&
+        !p.rows()[4]?.includes('Increment') && p.text.getCellColor(3, 3).bg?.r === 45 &&
+        p.rows().some(row => row.includes('Counter: 1')));
+      assert.ok(!p.rows()[4]?.includes('Increment'));
       pointer(2, 3, 3, 1);
-      await until(p, () => p.rows()[4]?.includes('[Increment]') === true);
+      await until(p, () => p.rows()[3]?.includes(focusedButton('Increment')) === true &&
+        p.text.getCellColor(3, 3).bg?.r === 255);
       pointer(1, 100, 100, 1);
-      await until(p, () => p.rows()[3]?.includes('<Increment>') === true && !p.rows()[4]?.includes('[Increment]'));
+      await until(p, () => p.rows()[3]?.includes(focusedButton('Increment')) === true &&
+        !p.rows()[4]?.includes('Increment') && p.text.getCellColor(3, 3).bg?.r === 45);
       pointer(3, 100, 100, 0);
       await until(p, () => p.text.consoleInput.general.length === 0);
       assert.ok(p.rows().some(row => row.includes('Counter: 1')), 'drag-out release must not activate');

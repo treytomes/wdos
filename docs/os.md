@@ -1,5 +1,13 @@
 # The virtual machine
 
+F8's optional [Lisp display tour](display.md#from-lisp) introduces **no new call,
+syscall, graphics operation, ABI version or Wasm type**. It uses graphics31 ABI26,
+requests12/13/14: F3 ops100–114, F4 ops200–208, F5 ops300–317,
+F6 ops400–429, F7 lifecycle500–505 and preflight506/507. The reference combined
+tour separates setup/step/finish into top-level datums within its unchanged
+256-call/1MiB journal. Its isolated browser fixture uses the production compiled
+REPL worker and real page geometry, without a native/home/network/audio bridge.
+
 F7 owned displays use the existing graphics31 ABI26 boundary: operations500–505
 create/query/resize/install/uninstall/release canonical owned handles, while
 existing graphics12/13/14 drawing and image-region routes remain ordered.

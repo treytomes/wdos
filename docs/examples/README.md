@@ -21,6 +21,21 @@ To change one on the machine, copy it somewhere it will be kept, such as
 
 ## Off-screen rendering
 
+[display-demo-ui.lisp](display-demo-ui.lisp) is the **interactive compiled** tour.
+Run `(run-file "/usr/examples/display-demo-ui.lisp")` to keep the scene running
+under its console-UI panel until Quit/Escape. Scene buttons and T/X/S/L/C/A choose
+Text/Pixels/Sprites/Tiles/Color/All; P pauses/plays, Q exits. Tab/Enter/Space and
+mouse release use shared UI routing. It owns text0 over scene1/2/4/5/6 without
+hiding graphics or changing console3/backdrop7. Use fresh unused slots/reserves.
+
+[display-demo.lisp](display-demo.lisp) is the finite six-scene Lisp port of the
+native display demo. Quiet load defines single-mode and staged combined entries;
+guarded run-file shows text for one frame. Use the
+[From Lisp](../display.md#from-lisp) instructions for all six modes, the reference
+VM's separate setup/step/finish datums, fresh-slot guards, optional explicit PNG,
+resize and cleanup. The browser acceptance fixture lives in `tools/browser`,
+not this shipped example directory.
+
 [offscreen-reuse.lisp](offscreen-reuse.lisp) renders into an independently sized
 pixel display and reuses immutable captures through drawing, sprites and tile
 sets. It installs only into a fresh unused layer0 (including reserves), shows

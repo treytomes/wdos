@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-17",
+  "result": "passed",
+  "baselineCommit": "40470bb53df1d01a486da9b9d18ef4d48cae1b64",
+  "source": "Current working-tree F8 fixture and Lisp tour; no publication",
+  "engine": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.167 Safari/537.36",
+  "host": "Connected OpenCode Chromium browser; no browser security flags changed",
+  "isolation": {
+    "crossOriginIsolated": true,
+    "home": "fresh memory",
+    "nativeBridges": false,
+    "persistentStorage": false,
+    "surface": "Same-origin iframe, real child-window viewport and production canvas"
+  },
+  "individualScenes": {
+    "modes": ["text", "pixel", "sprite", "tile", "solid-color", "all"],
+    "eachReturnedToOwnedPrompt": true,
+    "eachReleasedAllGraphicsResources": true
+  },
+  "combined": {
+    "page": [640, 480],
+    "stack": [5, 3, 2, 2, 4, 0, 1, 1],
+    "displays": 6,
+    "images": 6,
+    "sprites": 3,
+    "tileSets": 1,
+    "fontBytes": 98304,
+    "pngDecodes": 1,
+    "motionBefore": [[34.4, 120, 0.6], [82.4, 144, 37.6], [130.4, 168, 74.6]],
+    "motionAfter": [[36.77555182507187, 120.25626911362608, 1.2], [84.77555182507189, 144.25626911362608, 38.2], [132.7755518250719, 168.25626911362608, 75.19999999999999]],
+    "visibleNativePngSample": [218, 2, 4, 255],
+    "sampleTakenDuringProgramFrameWait": true
+  },
+  "resize": {
+    "before": [640, 480],
+    "after": [420, 300],
+    "method": "Resize iframe CSS dimensions; actual child-window resize and production page layout",
+    "preservedResources": true
+  },
+  "interruption": {
+    "method": "Fixture action calls Machine.interrupt; no keyboard or clipboard chord injected",
+    "debuggerState": "debugger-input",
+    "debuggerLineOwned": true,
+    "ownedIds": [268435469, 268435470, 268435471, 268435472, 268435473, 268435474],
+    "continueRetainedExactOwnedIds": true,
+    "continueResumedFrameWait": true,
+    "secondInterruptionAndAbortPassed": true
+  },
+  "abortCleanup": {
+    "promptReady": true,
+    "displays": 0,
+    "images": 0,
+    "sprites": 0,
+    "tileSets": 0,
+    "bitmapBytes": 0,
+    "openFiles": 1,
+    "openFilesExplanation": "One existing private console descriptor in the running REPL, not a PNG leak"
+  },
+  "refusals": {
+    "busyScenePreservedExistingStackAndResourceCount": true,
+    "sceneRanAgainAfterAbort": true,
+    "pngRepeatRefused": true,
+    "pngRepeatResources": [0, 0, 0, 0],
+    "pngDecodeCountAfterRepeat": 1
+  },
+  "fixtureDisposed": true,
+  "notCertified": [
+    "Physical Ctrl+C or keyboard routing in this connected-browser run",
+    "Microsoft Edge",
+    "Physical GPU, monitor or other hardware",
+    "Tauri, WebKit, IME, clipboard or cross-platform behavior"
+  ]
+}

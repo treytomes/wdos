@@ -620,15 +620,36 @@ GPU/browser/Tauri certification.
 
 ### F8. The demo in Lisp, and live testing
 
-- [ ] `public/demo.js`'s scenes, rewritten as Lisp a person can load at the
+- [x] `public/demo.js`'s scenes, rewritten as Lisp a person can load at the
       prompt (each mode alone, then all together), are the acceptance test:
       they run in the compiled REPL and in the reference evaluator, and a
       pace runs them headless.
-- [ ] A live session in headless Edge, as E8's was checked: load an image,
-      plot, move sprites over a tile map across frames, resize the page, and
-      break in with Ctrl+C.
-- [ ] Documented: docs/display.md gains "From Lisp", docs/os.md the new call,
-      and the library's procedures carry documentation strings.
+- [x] A live Chromium session (user-approved replacement for unavailable Edge):
+      load an image, plot, move sprites over a tile map across frames, resize the
+      real child-page viewport, and verify interruption/continue/abort cleanup.
+      The connected browser run used semantic VM interruption, not a keyboard
+      chord; physical Ctrl+C and exact Edge remain unverified.
+- [x] Documented: docs/display.md gains "From Lisp", docs/os.md the new call,
+       and the library's procedures carry documentation strings.
+
+The optional `display-demo.lisp` uses existing ABI26 graphics operations: there
+is no new standard-library procedure/syscall to inventory. Example entries carry
+docstrings; helpers are private. Five individual modes use owned0; combined
+sprites0/pixels1/text2/tiles4/solid6 preserve console3/backdrop7. The reference
+combined tour uses separate named setup/step/finish datums within unchanged replay
+limits; a single-datum compiled entry is additionally available. Finite defaults
+reduce sprite/map/scanline counts, not renderer authority.
+
+`tools/browser/f8-display.html` and its explicit-executable CDP runner provide
+fresh memory home, actual compiled worker, native canvas/font/PNG loading,
+frames/resize/Ctrl+C and resource evidence. The available Linux headless **Brave**
+run is not Microsoft Edge. The user-approved connected Chromium protocol now
+passes; `tools/browser/f8-chromium-evidence.json` records actual PNG/font/canvas,
+motion, real viewport resize, semantic interruption/continue/abort and refusal
+cleanup without weakening browser security. Exact Edge and physical Ctrl+C are
+not certified by that run. Physical GPU/input,
+Tauri, other platforms/engines and pixel-exact native/portable equivalence remain
+uncertified. G5/H5 tested profiles are unchanged.
 
 ---
 

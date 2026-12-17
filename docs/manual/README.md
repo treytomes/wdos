@@ -51,7 +51,8 @@ there too.
       mouse/wheel coordinates and a finite mixed-device loop,
      live terminal ports, frame timing, program text/pixel layers, owned bitmap
        snapshots, PNG file loading/saving, owned sprites, tile maps, CPU tile-set
-        composition, owned off-screen displays/portable captures and startup recipes.
+         composition, owned off-screen displays/portable captures, the finite six-scene
+         Lisp display tour and startup recipes.
 13. [Network resources](13-network-resources.md): desktop HTTP requests,
     JSON and streamed model replies, connection folders, cleanup/timeouts,
      safe text downloads and current unsupported capabilities.
