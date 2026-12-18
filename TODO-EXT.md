@@ -90,12 +90,16 @@ attribution have passed actual retained-runner checks. Broader suite/unsupported
 host handling now uses explicit skipped reasons, never pass. Actual lemma,
 Expert names, VADER, POS and delivery checks pass in the selected VMs. Full
 ELIZA returned successful summaries but its207-second run is retained as failed
-because runtime/input hashes changed; no retry or override. Stable-input ELIZA
-acceptance remains pending, so phase3 is not yet fully validated.
+because runtime/input hashes changed; no retry or override. A later runtime-only
+snapshot also correctly failed when ELIZA source/docs changed. Both records are
+preserved. The explicit `test:eliza` runtime-and-selected-source snapshot then
+passed the full retained suite, CLI/console/debugger/image checks in202 seconds:
+`/tmp/opencode/wdos-eliza-acceptance-sY0DPv/records/run-sZBufo/result.json`.
+This closes phase3's practical adapter acceptance, not native OS certification.
 
 ## 4. Package, inspect, preview and publish
 
-- [ ] Add schema completion and validation for standalone application manifests.
+- [x] Add schema completion and validation for standalone application manifests.
 - [ ] Validate listed entry points, dependencies, data files and notices using
   wdos's existing exact-allowlist packager.
 - [ ] Explain missing literal dependencies without automatically broadening the

@@ -98,5 +98,18 @@ Actual retained-runner acceptance has passed lemma and focused Expert names in
 both VMs, VADER's original/trace goldens, POS and delivery in both VMs. A full
 ELIZA run returned successful suite/CLI/console/image summaries but the extension
 correctly retained it as **failed** when runtime/input hashes changed during its
-roughly207-second execution. It was not retried, and does not count as stable-
-input acceptance. Freeze/choose a stable runtime and run explicitly when ready.
+roughly207-second execution. It does not count as stable-input acceptance. A
+separate runtime-only snapshot run correctly failed when selected ELIZA source/
+docs changed. Both failed artifacts remain intact. A new explicit runtime-and-
+selected-source snapshot then passed the full retained runner in202 seconds,
+closing this practical adapter acceptance without weakening drift detection.
+
+`npm run test:eliza` is an explicit acceptance tool that makes a bounded runtime
+and selected-source snapshot before executing the retained runner. It includes
+the six required headless runtime helpers, ELIZA/VADER code/data/docs and ELIZA
+host fixtures, not personal init, images, installed datasets, hidden files or
+historical PDFs. Runtime copy:2048 files/8MiB per file/64MiB total; selected source
+hash/copy:256 files/16MiB under the same per-file read limit. Both manifests
+verify before execution, and original sources are not modified. Every new run
+retains its own stage/metadata/output; no previous failed experiment is removed
+or automatically retried. `--project-root`/`--runtime-root` select explicit roots.

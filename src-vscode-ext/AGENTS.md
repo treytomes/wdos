@@ -87,3 +87,9 @@
   literal-prefix values or bounded raw structural text. Missing evidence fails
   the benchmark, never invents zero/pass. Retained reports are plain text and
   perform no rerun/inference/automatic comparison. Preserve original evidence.
+- `test:eliza` is explicit acceptance tooling: bounded exact runtime/helper and
+  selected ELIZA/VADER source snapshots, verified before executing retained host
+  fixtures. Never copy root personal init/images/datasets/PDFs or hide drift.
+- `*.app.json` is a source-manifest JSON schema, not the encoded application.json
+  bundle. Shape completion/diagnostics do not grant filesystem or publishing
+  authority; core packager semantic/UTF-8 checks remain authoritative.

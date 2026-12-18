@@ -112,7 +112,7 @@ class PreviewPanel {
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}' ${csp}; style-src 'nonce-${nonce}'; img-src ${csp} blob: data:; connect-src ${csp};">
       <style nonce="${nonce}">html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:var(--vscode-foreground);font:12px sans-serif}canvas{position:absolute;top:0;left:0;outline:none}#toolbar{position:fixed;bottom:0;height:48px;box-sizing:border-box;left:0;right:0;background:var(--vscode-editor-background);display:flex;align-items:center;gap:6px;padding:4px;overflow:auto}button,input{font:inherit}#status{white-space:nowrap}#debug{position:fixed;right:8px;top:8px;max-height:45%;max-width:50%;overflow:auto;background:var(--vscode-editor-background);padding:8px}pre{white-space:pre-wrap}</style>
       </head><body data-instance="${this.expectedInstance}"><canvas id="screen" tabindex="0" aria-label="wdos application"></canvas>
-      <div id="toolbar"><button id="restart">Restart</button><button id="pause">Interrupt</button><button id="audio">Enable sound</button><span id="status">Starting…</span></div>
+      <div id="toolbar"><button id="restart">Restart</button><button id="pause">Interrupt</button><button id="audio">Enable sound</button><button id="host-key" disabled>Host: Right Ctrl</button><span id="status">Starting…</span></div>
       <section id="debug" hidden><div id="restarts"></div><form id="evaluate"><input id="expression" maxlength="3000" placeholder="Explicit debugger expression"><button>Evaluate</button></form><pre id="variables"></pre></section>
       <script nonce="${nonce}" src="${escape(script)}"></script></body></html>`;
   }

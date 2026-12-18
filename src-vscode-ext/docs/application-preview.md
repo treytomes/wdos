@@ -36,7 +36,11 @@ not the terminal's synthetic geometry.
 
 ## Controls
 
-Interrupt/Ctrl+C enters the existing condition/restart debugger where supported.
+Interrupt/Host+C (Right Ctrl+C by default) enters the existing condition/restart
+debugger where supported. Ordinary Ctrl+C remains application input/Copy, never
+a preview interruption shortcut; the Node terminal's Ctrl+C policy is separate.
+The Host button uses the core key learner to choose another key for this document
+(Escape keeps it); a fresh document returns to the default.
 Its overlay shows bounded shallow globals and actual restart names. Evaluate an
 explicit expression there or use **Evaluate in Preview Debugger**. Continue and
 Abort select only offered restart ordinals; partial/application input is never

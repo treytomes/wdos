@@ -91,14 +91,19 @@
     },
     "terminal": { "profiles": [{ "id": "wdos.repl", "title": "wdos REPL" }] },
     "mcpServerDefinitionProviders": [{ "id": "wdos.mcp", "label": "wdos Lisp tools" }],
-    "jsonValidation": [{ "fileMatch": "wdos.project.json", "url": "./schemas/project.schema.json" }]
+    "jsonValidation": [
+      { "fileMatch": "wdos.project.json", "url": "./schemas/project.schema.json" },
+      { "fileMatch": "*.app.json", "url": "./schemas/application.schema.json" }
+    ]
   },
   "scripts": {
     "generate": "node scripts/generate.mjs",
-    "test": "node --test test/unit.test.cjs test/runtime.test.mjs test/server.test.mjs test/features.test.mjs test/hardening.test.mjs test/project.test.mjs test/preview.test.mjs test/test-explorer.test.mjs",
+    "test": "node --test test/unit.test.cjs test/runtime.test.mjs test/server.test.mjs test/features.test.mjs test/hardening.test.mjs test/project.test.mjs test/preview.test.mjs test/test-explorer.test.mjs test/application-manifest.test.mjs test/acceptance-staging.test.mjs",
     "test:vscode": "npm run bundle && node test/integration/run.js",
     "test:preview": "npm run bundle && node test/integration/run.js --preview",
     "test:explorer": "npm run bundle && node test/integration/run.js --explorer",
+    "test:eliza": "node scripts/accept-eliza.mjs",
+    "test:manifests": "npm run bundle && node test/integration/run.js --manifests",
     "test:package": "node --test test/package.test.mjs",
     "bundle": "npm run generate && node scripts/bundle.js",
     "vscode:prepublish": "npm run bundle",

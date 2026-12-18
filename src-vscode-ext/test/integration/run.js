@@ -11,15 +11,16 @@ async function main() {
   const profile = fs.mkdtempSync(path.join(root, 'wdos-vscode-profile-'));
   const preview = process.argv.includes('--preview');
   const explorer = process.argv.includes('--explorer');
+  const manifests = process.argv.includes('--manifests');
   try {
     fs.writeFileSync(path.join(folder, 'sample.lisp'), '(define (square x)\n  "Square a number."\n  (begin (call-with-output-file "/home/value.txt" (lambda (out) (display (* x x) out))) (* x x)))\n(square 5)\n(when (main-module?) (call-with-output-file "/home/result.txt" (lambda (out) (display (square 12) out))))\n');
     fs.mkdirSync(path.join(folder, '.vscode'));
     fs.writeFileSync(path.join(folder, '.vscode/settings.json'), JSON.stringify({ 'wdos.nodePath': process.execPath }));
-    if (preview || explorer) fs.writeFileSync(path.join(folder, '.vscode/settings.json'), JSON.stringify({ 'wdos.nodePath': process.execPath, 'wdos.languageServer': false }));
+    if (preview || explorer || manifests) fs.writeFileSync(path.join(folder, '.vscode/settings.json'), JSON.stringify({ 'wdos.nodePath': process.execPath, 'wdos.languageServer': false }));
     await runTests({
       version: '1.90.0',
       extensionDevelopmentPath: path.join(__dirname, '../..'),
-      extensionTestsPath: path.join(__dirname, preview ? 'preview-suite.js' : explorer ? 'explorer-suite.js' : 'suite.js'),
+      extensionTestsPath: path.join(__dirname, preview ? 'preview-suite.js' : explorer ? 'explorer-suite.js' : manifests ? 'manifest-suite.js' : 'suite.js'),
       extensionTestsEnv: { WDOS_TEST_PROFILE: profile, WDOS_TEST_NODE: process.execPath },
       launchArgs: [folder, '--user-data-dir=' + profile, ...(preview ? ['--remote-debugging-port=0'] : []),
         '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--no-sandbox'],

@@ -10,7 +10,8 @@ const debug = document.getElementById('debug');
 const restartButton = document.getElementById('restart');
 const pauseButton = document.getElementById('pause');
 const audioButton = document.getElementById('audio');
-let configuration, modules, screen, machine, application, audio, kernel;
+const hostButton = document.getElementById('host-key');
+let configuration, modules, screen, machine, application, audio, kernel, hostKey;
 let generation = 0, frame = 0, closed = false, state = 'preparing', snapshot;
 let lastError = null;
 let previousPublication = '';
@@ -171,10 +172,10 @@ async function initialize(value) {
   if (audioButton.disabled) audioButton.title = 'Production bundles have no audible backend';
   generation = configuration.generation;
   const load = path => import(new URL(path, configuration.runtimeBase).href);
-  const [display, fs, host, worker, programs, inventory, images, sounds, utilities, games, audioModule, config, memory, app, bundle, statuses, abi] =
+  const [display, fs, host, worker, programs, inventory, images, sounds, utilities, games, audioModule, config, memory, app, bundle, statuses, abi, hostKeys] =
     await Promise.all(['src/display/index.js', 'src/fs/root.js', 'src/os/console.js', 'src/wasm/repl-worker-kernel.js', 'src/cog/programs.js',
       'src/cog/kernel.js', 'src/cog/images.js', 'src/cog/sounds.js', 'src/cog/utilities.js', 'src/cog/games.js',
-      'src/os/audio-backend.js', 'src/config.js', 'src/fs/providers/memory.js', 'src/app/machine.js', 'src/app/bundle.js', 'src/fs/status.js', 'src/os/abi.js'].map(load));
+      'src/os/audio-backend.js', 'src/config.js', 'src/fs/providers/memory.js', 'src/app/machine.js', 'src/app/bundle.js', 'src/fs/status.js', 'src/os/abi.js', 'src/os/host-key.js'].map(load));
   const { HostProvider } = await load('src/fs/providers/host.js');
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const resource = async path => {
@@ -205,6 +206,22 @@ async function initialize(value) {
   modules = loaded;
   audio = new audioModule.PageAudio(globalThis.AudioContext);
   if (closed) return;
+  // Install the core capture owner before console input exists. Ordinary Ctrl+C
+  // belongs to the application; only Host+C is the page interruption chord.
+  hostKey = hostKeys.listenForHostKey({ target: window,
+    actions: { c: () => { machine?.interrupt(); audio?.setHidden(true); } } });
+  const hostLabel = () => { hostButton.textContent = 'Host: ' + hostKeys.keyName(hostKey.code); };
+  hostButton.disabled = false;
+  hostButton.title = 'Hold this key and press C to interrupt. Click to choose another Host key for this document.';
+  hostButton.addEventListener('click', async () => {
+    hostButton.blur(); hostButton.textContent = 'Press new Host key (Escape keeps it)';
+    const choice = await hostKey.learn();
+    if (closed) return;
+    if (choice?.code) hostKey.set(choice.code);
+    else if (choice?.refused) report(choice.refused);
+    hostLabel();
+  });
+  hostLabel();
   await boot();
 }
 window.addEventListener('message', event => {
@@ -241,13 +258,8 @@ document.getElementById('evaluate').addEventListener('submit', event => {
 });
 for (const name of ['keydown', 'keyup', 'blur', 'focus'])
   window.addEventListener(name, () => queueMicrotask(sync));
-window.addEventListener('keydown', event => {
-  if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'c') {
-    event.preventDefault(); machine?.interrupt(); audio?.setHidden(true);
-  }
-});
 document.addEventListener('visibilitychange', () => { if (document.hidden) audio?.setHidden(true); });
 window.addEventListener('pagehide', () => {
-  closed = true; resourcesAbort.abort(); disposeVM(); audio?.setHidden(true); audio?.context?.close().catch(() => {});
+  closed = true; resourcesAbort.abort(); hostKey?.dispose(); disposeVM(); audio?.setHidden(true); audio?.context?.close().catch(() => {});
 });
 post({ type: 'ready' });

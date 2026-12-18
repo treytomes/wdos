@@ -38,7 +38,15 @@ try {
     } catch { /* an unrelated isolated workbench context */ }
   }
   if (!owner) throw new Error('No isolated wdos webview canvas context');
-  if (action === 'synthetic-audio') {
+  if (action === 'synthetic-ctrl-c' || action === 'synthetic-host-c') {
+    // Untrusted DOM events exercise the actual input owner without invoking
+    // browser/OS Copy or touching the real clipboard.
+    const expression = action === 'synthetic-ctrl-c'
+      ? `(()=>{const c=document.getElementById("screen");c.focus();for(const type of ["keydown","keyup"])c.dispatchEvent(new KeyboardEvent(type,{bubbles:true,key:"c",code:"KeyC",ctrlKey:true}));})()`
+      : `(()=>{const c=document.getElementById("screen");c.focus();for(const [type,key,code] of [["keydown","Control","ControlRight"],["keydown","c","KeyC"],["keyup","Control","ControlRight"],["keyup","c","KeyC"]])c.dispatchEvent(new KeyboardEvent(type,{bubbles:true,key,code,ctrlKey:true}));})()`;
+    await call('Runtime.evaluate', { contextId: owner.context.id, expression }, owner.sessionId);
+    console.log(JSON.stringify({ syntheticInput: action, osClipboard: false }));
+  } else if (action === 'synthetic-audio') {
     await call('Runtime.evaluate', { contextId: owner.context.id, expression: 'document.getElementById("audio").click()' }, owner.sessionId);
     console.log(JSON.stringify({ synthetic: true }));
   } else if (action === 'enable-audio') {

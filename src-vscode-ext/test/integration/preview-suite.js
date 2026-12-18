@@ -47,11 +47,15 @@ async function run() {
     assert.ok(restarted.generation > first.generation);
     await vscode.commands.executeCommand('wdos.closePreview');
 
-    fs.writeFileSync(file, `(with-input-events (lambda ()
+    fs.writeFileSync(file, `(define preview-copy-count 0) (with-input-events (lambda ()
       (set-display-mode! 0 'pixel)
       (fill-rect (display-layer 0) 10 10 60 60 color:light-red)
       (console-flush)
       (let loop () (let ((event (input-read-event 1000)))
+        (when (and event (input-event-matches? event 'c '(ctrl) 'down))
+          (set! preview-copy-count (+ preview-copy-count 1))
+          (fill-rect (display-layer 0) 10 10 60 60 color:light-green)
+          (console-flush))
         (unless (and event (input-event-matches? event 'q '() 'down)) (loop))))
       (set-display-mode! 0 'off)))`);
     result = await vscode.commands.executeCommand('wdos.runPreview', { file });
@@ -63,6 +67,17 @@ async function run() {
     const pixels = await inspect('pixels');
     assert.ok(pixels.width > 0 && pixels.height > 0);
     assert.deepEqual(pixels.pixel, [255, 85, 85, 255], 'the actual core renderer painted the pixel layer');
+    await inspect('synthetic-ctrl-c');
+    await until(async () => {
+      const paint = await inspect('pixels');
+      return paint.pixel.join(',') === '85,255,85,255';
+    }, 'application Ctrl+C painted acknowledgement (no OS clipboard)');
+    await inspect('synthetic-host-c');
+    await state(value => value.state === 'debugger-input' && value.input === 'line', 'core Host+C interruption');
+    await vscode.commands.executeCommand('wdos.evaluatePreview', 'preview-copy-count');
+    await state(value => value.result?.value === '1' && value.input === 'line', 'ordinary Ctrl+C application ownership');
+    await vscode.commands.executeCommand('wdos.continuePreview');
+    await state(value => value.input === 'general', 'Host+C continue');
     await inspect('synthetic-audio');
     await state(value => value.audio === 'blocked' && value.error?.includes('genuine'), 'synthetic sound activation refusal');
     await inspect('enable-audio');
