@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{Emitter, Manager, State};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tokio::sync::Notify;
 
+mod proc;
 mod sql;
 mod audio_sleep;
 use audio_sleep::{audio_sleep_ack, audio_sleep_snapshot};
@@ -1024,6 +1025,120 @@ fn sql_close(databases: State<'_, Arc<sql::Databases>>, id: u64) {
     databases.close(id);
 }
 
+/// Start the program a person has allowed as `program`, with `args`, in the
+/// folder `/home` is pointed at, for `/dev/proc` (docs/fs.md); its number.
+///
+/// The first time a name is asked for, a native dialog asks the person, and
+/// `programs.json` keeps the answer. `input` is given to the program first,
+/// and its standard input is closed after it when `close_input`. A debug build
+/// answers the dialog from `WDOS_PROC_ASK` (`allow` or `deny`) when that is
+/// set, so `tools/tauri-check.mjs` needs no person; a release build always
+/// asks.
+#[tauri::command]
+async fn proc_start(
+    window: tauri::Window,
+    programs: State<'_, Arc<proc::Programs>>,
+    runs: State<'_, Arc<proc::Runs>>,
+    home: State<'_, HomeDisk>,
+    program: String,
+    args: Vec<String>,
+    input: Vec<u8>,
+    close_input: bool,
+) -> Result<u64, proc::ProcError> {
+    let folder = home
+        .folder()
+        .map_err(|e| proc::ProcError::new("failed", e.message))?
+        .ok_or_else(|| {
+            proc::ProcError::new(
+                "folder",
+                "/home is the app's own store, not a folder on disk; point it at one (host+O) to run programs there"
+                    .to_string(),
+            )
+        })?;
+    let preset = if cfg!(debug_assertions) {
+        std::env::var("WDOS_PROC_ASK").ok()
+    } else {
+        None
+    };
+    let programs = programs.inner().clone();
+    let path = tauri::async_runtime::spawn_blocking(move || {
+        let path_var = std::env::var("PATH").unwrap_or_default();
+        let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+        programs.decide(&program, &path_var, &pathext, |name, path| match preset.as_deref() {
+            Some(answer) => answer == "allow",
+            None => window
+                .dialog()
+                .message(format!(
+                    "A program in wdos asks to run {name}:\n\n{}\n\nIt would run with your own rights, starting in the folder /home shows. wdos asks once for each program, and keeps your answer in programs.json.",
+                    path.display()
+                ))
+                .title(format!("Allow wdos to run {name}?"))
+                .kind(MessageDialogKind::Warning)
+                .buttons(MessageDialogButtons::OkCancelCustom(
+                    "Allow".to_string(),
+                    "Don't allow".to_string(),
+                ))
+                .parent(&window)
+                .blocking_show(),
+        })
+    })
+    .await
+    .map_err(|e| proc::ProcError::new("failed", e.to_string()))??;
+    runs.start(&path, &args, &folder, input, close_input)
+}
+
+/// Write `bytes` to run `id`'s standard input, waiting while it does not read.
+#[tauri::command]
+async fn proc_write(
+    runs: State<'_, Arc<proc::Runs>>,
+    id: u64,
+    bytes: Vec<u8>,
+) -> Result<(), proc::ProcError> {
+    runs.write(id, &bytes).await
+}
+
+/// Close run `id`'s standard input, so the program reads end of file.
+#[tauri::command]
+async fn proc_close_input(runs: State<'_, Arc<proc::Runs>>, id: u64) -> Result<(), proc::ProcError> {
+    runs.close_input(id).await
+}
+
+/// Up to `max` bytes of run `id`'s `stream`, as raw bytes, once there are any;
+/// none at its end.
+#[tauri::command]
+async fn proc_read(
+    runs: State<'_, Arc<proc::Runs>>,
+    id: u64,
+    stream: proc::Stream,
+    max: usize,
+) -> Result<tauri::ipc::Response, proc::ProcError> {
+    Ok(tauri::ipc::Response::new(runs.read(id, stream, max).await?))
+}
+
+/// How run `id` stands: running, exited with a code, or killed.
+#[tauri::command]
+fn proc_status(runs: State<'_, Arc<proc::Runs>>, id: u64) -> Result<proc::Status, proc::ProcError> {
+    runs.status(id)
+}
+
+/// How run `id` stands once its program has ended, waiting until it has.
+#[tauri::command]
+async fn proc_wait(runs: State<'_, Arc<proc::Runs>>, id: u64) -> Result<proc::Status, proc::ProcError> {
+    runs.wait(id).await
+}
+
+/// Kill run `id`'s program and what it started, keeping the run to read.
+#[tauri::command]
+fn proc_kill(runs: State<'_, Arc<proc::Runs>>, id: u64) -> Result<(), proc::ProcError> {
+    runs.kill(id)
+}
+
+/// Let run `id` go, killing its program if it still runs.
+#[tauri::command]
+fn proc_close(runs: State<'_, Arc<proc::Runs>>, id: u64) {
+    runs.close(id);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let http_client = reqwest::Client::builder()
@@ -1060,6 +1175,10 @@ pub fn run() {
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 window.state::<Arc<audio_sleep::Bridge>>().close();
+                // Nothing a session started outlives its window.
+                if let Some(runs) = window.try_state::<Arc<proc::Runs>>() {
+                    runs.close_all();
+                }
             }
         })
         .setup(|app| {
@@ -1084,6 +1203,20 @@ pub fn run() {
                 None => app.path().app_data_dir()?.join("sql"),
             };
             app.manage(Arc::new(sql::Databases::new(databases)));
+            // `/dev/proc`'s allowed programs are in `programs.json` beside
+            // `disks.json`. A debug build takes its folder from
+            // `WDOS_PROC_DIR` when that is set, as it does `WDOS_SQL_DIR`.
+            let preset = if cfg!(debug_assertions) {
+                std::env::var_os("WDOS_PROC_DIR").map(PathBuf::from)
+            } else {
+                None
+            };
+            let config = match preset {
+                Some(folder) => folder,
+                None => app.path().app_config_dir()?,
+            };
+            app.manage(Arc::new(proc::Programs::new(config.join("programs.json"))));
+            app.manage(Arc::new(proc::Runs::default()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1113,6 +1246,14 @@ pub fn run() {
             sql_next,
             sql_end,
             sql_close,
+            proc_start,
+            proc_write,
+            proc_close_input,
+            proc_read,
+            proc_status,
+            proc_wait,
+            proc_kill,
+            proc_close,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

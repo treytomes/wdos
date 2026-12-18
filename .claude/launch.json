@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "wdos-dist",
+      "runtimeExecutable": "C:\\Python312\\python.exe",
+      "runtimeArgs": ["-m", "http.server", "3017", "--bind", "127.0.0.1", "--directory", "dist"],
+      "port": 3017
+    }
+  ]
+}

@@ -137,6 +137,7 @@ Settled on 2026-12-10, for Track E:
 | 4 | The demo, in Lisp, and live testing | F8 | The acceptance test: `public/demo.js` rewritten at the prompt |
 | 5 | Unified keyboard, pointer and text input | G | Extend the working console event core without competing device queues |
 | 6 | Audio device, playback and procedural sound effects | H | A small PCM device underneath a deterministic bfxr-style Lisp library |
+| 7 | XML, raster drawing, and SVG files rendered to images | I | Graphics' `.sfx`: curves on pixel displays, a pure Lisp raster engine, and standard SVG drawn with it into F4 images, for game tiles and entities |
 
 Tracks A to D (Lisp at the prompt, one root, the kernel's own memory, and
 persistence) are finished, and so is Track E but for one decision. Their
@@ -1165,6 +1166,207 @@ streaming/stereo or a new sound-device protocol.
       CLI and gain0.02 single-wave audition examples are implemented.
       This last checkbox remains open until human comparisons for all eight
       new labels and native workbench rendering/listening are recorded.
+
+---
+
+## Track I — XML, raster drawing and SVG graphics
+
+Proposed and accepted 2026-12-17. What `.sfx` is to sound, SVG becomes to pictures: a
+standard SVG file, drawn in Inkscape or any editor, is read by a general XML
+library, validated into plain list data, and drawn by a pure Lisp raster
+engine into pixels that become an F4 image. The raster engine is a library in
+its own right, so a program draws paths, curves and strokes with the same
+engine an SVG file uses, and pixel displays gain curves and circles drawn
+natively. The first use is tiles and entities for a small JRPG-style game.
+The designs are [docs/xml.md](docs/xml.md), [docs/raster.md](docs/raster.md)
+and [docs/svg.md](docs/svg.md), accepted in I1.
+
+Decided with the owner: standard SVG files rather than a wdos-only format, a
+general XML reader rather than an SVG-only one, and a general raster library
+under SVG rather than a renderer only SVG can use.
+
+**Each step ships its own documentation.** A step's last box is ticked only
+when what it added is usable from the manual alone, in the same commit:
+
+- documentation strings on every new public procedure, and an entry for each
+  in `lib/documentation.lisp` under its section (XML, Raster, SVG, or Display
+  for boot-loaded names), as `sfx-load` has under Audio; a new section also
+  gets its summary line in `tools/manual-glossary.mjs`;
+- chapter 8 regenerated with `node tools/manual-glossary.mjs`, and the VS Code
+  extension's `builtins.json` and cspell words with `npm run generate` in
+  `src-vscode-ext/` (both have a `--check`);
+- the step's manual section, its examples typed into the compiled REPL, and a
+  new chapter listed in `docs/manual/README.md`;
+- its example in `docs/examples/`, listed in that folder's README and in
+  `public/sw.js`'s offline list so it is seeded at `/usr/examples`, with a
+  check in `tools/paces-examples.mjs` (printing examples end with `It prints:`;
+  drawing ones load quietly and start with `run-file`);
+- new `lib/` files in `COG_LIBRARY` and the offline cache, as `zip`'s are, and
+  a new pace module registered in `tools/paces-run.mjs`;
+- every new public name grepped against `lib/compiler/*.lisp`: a runtime name
+  the compiler also defines is overwritten in a session, and every typed line
+  then loops until the heap runs out;
+- the committed artifacts regenerated: `npm run compiler` then `npm run shell`
+  when `lib/display.lisp` changes (the compiled runtime requires it), and
+  `npm run shell` whenever `lib/`, `public/`, `src/` or `assets/` changes;
+- the step's gotchas added to `AGENTS.md`, as each F step's were.
+
+XML is manual chapter 18, raster drawing chapter 19 and SVG chapter 20, after
+chapter 17, host programs. The pixel-display helpers and `rgba->image` extend
+chapter 12.
+
+### I1. Settle the designs
+
+- [x] Accept docs/xml.md: SXML data, namespaces, refusals, bounds, writer.
+- [x] Accept docs/raster.md: the pixel-display helpers, `rgba->image`, the
+      raster API, the rendering rules (coverage, compositing, tolerance) and
+      its bounds.
+- [x] Accept docs/svg.md: the normalized form, the version 1 subset, its
+      mapping onto the raster library, and its bounds.
+- [x] Answer the open questions in raster.md (join/cap staging, translucent
+      helper curves, option spelling, large uploads in the reference
+      evaluator) and svg.md (hidden layers selected by id, a viewer,
+      reference renders).
+- [x] Set a speed budget before I6 builds against it: how long a 32×32 tile and
+      a 256×256 sheet may take to fill, anti-aliased, in each evaluator, and
+      what sizes the reference evaluator's paces use. If the compiled runtime
+      cannot meet it in Lisp, decide here whether the coverage loop gets help
+      from the runtime.
+- [x] Confirm that bytevectors and user records round-trip through session
+      images in the compiled runtime, which the raster design relies on.
+      Accepted 2026-12-17 when the owner asked for Track I to be built. The
+      decisions and the measured speed are in each doc's "Decisions" section
+      and raster.md's "Speed".
+
+### I2. Curves and circles on pixel displays
+
+Independent of the rest; it can ship before any other step.
+
+- [ ] `draw-circle`, `fill-circle`, `draw-arc`, `draw-bezier` and
+      `draw-thick-line` in the boot-loaded display library, over the existing
+      native operations, in both evaluators. Paces: flattening within half a
+      pixel, the 1024-segment bound, argument refusals before effects, and one
+      batched post for a 100-segment curve.
+- [ ] docs/display.md's "Program-owned pixel drawing (F3)" names the helpers
+      beside the native operations they draw with.
+- [ ] **Documented:** chapter 12's "Pixel drawing" gains the helpers;
+      `pixel-curves.lisp` draws circles, arcs and curves on a fresh layer,
+      quiet when loaded.
+
+### I3. `(require 'xml)`: reading
+
+- [ ] `xml-read` to SXML in both evaluators: UTF-8, the five entities and
+      character references, DOCTYPE skipped or refused, comments and
+      whitespace options, every bound, errors with line and column.
+- [ ] Namespace resolution with a caller's prefix mapping; unmapped URIs kept.
+- [ ] Node helpers (`xml-root`, `xml-name`, `xml-attribute`, `xml-children`).
+- [ ] Paces in both evaluators: well-formed and malformed documents, each
+      refusal, every bound at its limit and one past it, namespaces.
+- [ ] **Documented:** new chapter 18, "XML": reading, the SXML shape,
+      namespaces and what is refused; `xml-read.lisp` reads a small document
+      and prints its SXML.
+
+### I4. `(require 'xml)`: writing
+
+- [ ] `xml-write` from SXML, deterministic, escaping, namespace declarations;
+      round trips of real Inkscape, Illustrator and Tiled files, in both
+      evaluators.
+- [ ] **Documented:** chapter 18 gains writing and round trips;
+      `xml-roundtrip.lisp` reads a document, changes an attribute and writes it.
+
+### I5. `rgba->image`
+
+- [ ] A staged pixel upload (begin, chunks, commit/cancel) in the display
+      library, with F4's limits and quotas, unwind cancellation and the
+      session-image refusal; replay behavior settled for the reference
+      evaluator. Paces in both evaluators, and graphics-boundary.md's
+      transport table, docs/display.md and docs/os.md extended.
+- [ ] A standalone application (`tools/paces-application.mjs`) uploads an
+      image and exits cleanly, as F4–F7's checks do.
+- [ ] `tools/tauri-check.mjs` uploads an image in the real desktop window and
+      reads a pixel back.
+- [ ] **Documented:** chapter 12 gains building an image from pixels;
+      `rgba-image.lisp` draws a procedural tile on a fresh layer, quiet when
+      loaded.
+
+### I6. `(require 'raster)`: paths and fills
+
+- [ ] Rasters (`make-raster`, `raster-pixel`, `raster-clear!`,
+      `raster-rgba`, `raster->image`, `raster-draw!`), path builders and
+      transforms, in both evaluators.
+- [ ] `raster-fill!`: flattening, nonzero and even-odd rules, 4×4 coverage and
+      `'crisp`, `'opacity`, `'transform`, source-over compositing.
+- [ ] Paces in both evaluators: exactly equal drawing without rotations, skews
+      or arcs, raster.md's tolerance with them, every bound, rasters in session images
+      and handle refusal.
+- [ ] Measured against I1's speed budget: the minimum of interleaved runs, not
+      one run; the numbers recorded here.
+- [ ] **Documented:** new chapter 19, "Raster drawing": rasters, paths,
+      transforms, fills and the rendering rules; `raster-tile.lisp` draws a
+      grass tile in code and shows it as a tile map.
+
+### I7. `(require 'raster)`: strokes
+
+- [ ] `raster-stroke!`: outlines from the flattened path, with miter, round
+      and bevel joins, the miter limit, and butt, round and square caps, as I1
+      stages them; paces in both evaluators.
+- [ ] **Documented:** chapter 19 gains strokes, joins and caps;
+      `raster-strokes.lisp` draws each join and cap side by side.
+
+### I8. `(require 'svg)`: reading and validation
+
+- [ ] `svg-load`, `string->svg`, `svg-validate` to the normalized form:
+      viewBox, path data made absolute, styles merged, colors and transforms
+      parsed; every refusal in the subset, including referenced definitions.
+      Paces in both evaluators, with real Inkscape files.
+- [ ] Read-only `/usr/images` seeded at every start, as `/usr/sounds` is, from
+      one inventory every host uses (`src/cog/sounds.js` is the sounds'),
+      including the VS Code runtime's packaged assets; its first sample is a
+      JRPG tile sheet.
+- [ ] **Documented:** new chapter 20, "SVG graphics": loading, the subset,
+      the normalized form and refusals; `svg-validate.lisp` prints a normalized
+      document and a caught refusal.
+
+### I9. `(require 'svg)`: rendering
+
+- [ ] `svg-render` to a raster over the raster library: the viewBox and
+      `preserveAspectRatio` transform, inherited style, group opacity,
+      `crispEdges`, and the `'id` and `'view-box` options; `svg->image`.
+      Paces in both evaluators against rasters drawn directly.
+- [ ] A second `/usr/images` sample: an entity with walk frames as layers.
+- [ ] A standalone application requires `xml`, `raster` and `svg`, renders a
+      `/usr/images` file into a sprite and exits cleanly; `tools/tauri-check.mjs`
+      does the same in the real desktop window.
+- [ ] **Documented:** chapter 20 gains rendering, `'id` and `'view-box`, and
+      the tile-seam advice; `svg-tiles.lisp` renders the sheet into a tile set
+      and shows it as a map, and `svg-sprites.lisp` renders the entity's frames
+      by id into sprites and animates them for a few frames.
+
+### I10. The track checked as a whole
+
+- [ ] Chapters 18 to 20 and chapter 12's additions typed into the compiled REPL
+      and the reference evaluator side by side, every answer the same, as the
+      documentation refresh did for chapters 9 to 11.
+- [ ] A small JRPG scene, as F8's demo is Track F's acceptance: a tile map and
+      a walking entity, every picture drawn from `/usr/images` at load time,
+      run in both evaluators and headless by a pace.  Use `console-ui` to manage the user interface
+      and keyboard controls to move the player entity.
+- [ ] `node tools/manual-glossary.mjs --check`, the VS Code extension's
+      `--check` and every Track I example check pass in one `npm run paces` run.
+- [ ] `.opencode/skills/wdos/SKILL.md` updated, as each F step's was.
+- [ ] No open box left in I1–I9; anything deferred moved to I11 by name. The
+      track then moves to DONE.md, as finished tracks do.
+
+### I11. Later
+
+- [ ] Gradients and clipping in the raster library, then SVG's gradients,
+      `use`/`symbol` and clip paths over them.
+- [ ] `svg->sxml`, writing a normalized document back out.
+- [ ] A Tiled `.tmx`/`.tsx` loader into F6 tile maps, on top of `xml`.
+- [ ] An SVG viewer under `/usr/util`: a file rendered at several sizes, with
+      what was refused (deferred in I1).
+- [ ] Reference renders from an existing SVG renderer's test suite, once its
+      license is checked (deferred in I1).
 
 ---
 

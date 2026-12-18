@@ -61,6 +61,23 @@ copy of everything it needs. The browser may also offer to *install* wdos as an
 app (an install icon in the address bar, or **Install** in the browser menu).
 Installed, wdos opens in a window of its own, without the browser's toolbars.
 
+The installed app does a little more, in Chrome and Edge:
+
+- **Shortcuts.** Right-click its icon in the taskbar or dock for **User
+  manual** and **Glossary**, which open offline too.
+- **Opening files.** A `.lisp` or `.wdimg` file opened with wdos from your
+  computer is copied to `/tmp/opened/` and loaded (or, for an image,
+  restored), in the window already open if there is one. The browser hands
+  over the file but not its folder, so unlike the desktop app, the files
+  beside it are not there: a script that loads its neighbours needs the
+  desktop app, or its folder chosen with host+O (chapter 3).
+- **Sharing to wdos.** Where the system's **Share** menu lists wdos, text,
+  a link or a file shared with it arrives at the prompt but **waits for you
+  to press Enter**: one short line is put in the line editor as it is, and
+  anything longer, or a shared file, is saved under `/tmp/shared/` with a
+  `(load ...)` of it put there instead. Nothing another app sends runs until
+  you enter it. `/tmp` is emptied when wdos starts again.
+
 ### From a copy of the source
 
 You need Node.js 24 or later. In the repository:

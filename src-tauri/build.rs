@@ -47,6 +47,14 @@ fn main() {
             "sql_next",
             "sql_end",
             "sql_close",
+            "proc_start",
+            "proc_write",
+            "proc_close_input",
+            "proc_read",
+            "proc_status",
+            "proc_wait",
+            "proc_kill",
+            "proc_close",
         ]),
     ))
     .expect("failed to run tauri-build");

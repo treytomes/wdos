@@ -24,8 +24,19 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '2dd7f66b6c68';
+const VERSION = 'a6ccf427a3d3';
 const CACHE = `wdos-${VERSION}`;
+
+// What another app shares with the installed app (the manifest's
+// `share_target`) is posted to `./share`; the worker keeps it in a cache of its
+// own and sends the page to `./?shared`, which takes it (src/os/arrivals.js,
+// whose SHARE_CACHE, SHARE_ACTION and SHARE_WAITING these match).
+const SHARE_CACHE = 'wdos-share';
+const SHARE_ACTION = 'share';
+const SHARE_WAITING = 'shared';
+
+/** The largest shared file kept; a larger one is left out, and the page says so. */
+const SHARE_FILE_MAX = 16 * 1024 * 1024;
 
 /**
  * The shell, precached on install. Every entry is checked by tools/paces-pwa.mjs.
@@ -99,6 +110,8 @@ const PRECACHE = [
   './docs/examples/audio-extended-play.lisp',
   './docs/manual/14-finite-audio.html',
   './docs/manual/15-standalone-applications.html',
+  './docs/manual/16-databases.html',
+  './docs/manual/17-host-programs.html',
   './docs/applications/eliza.app.json',
   './lib/console-event.lisp',
   './lib/input-event.lisp',
@@ -134,6 +147,8 @@ const PRECACHE = [
   './lib/format.lisp',
   './lib/json.lisp',
   './lib/net.lisp',
+  './lib/sql.lisp',
+  './lib/proc.lisp',
   './lib/pretty.lisp',
   './lib/prompt.lisp',
   './lib/regex.lisp',
@@ -148,6 +163,8 @@ const PRECACHE = [
   './docs/examples/lists.lisp',
   './docs/examples/macros.lisp',
   './docs/examples/net.lisp',
+  './docs/examples/sql.lisp',
+  './docs/examples/proc.lisp',
   './docs/examples/numbers.lisp',
   './docs/examples/pretty.lisp',
   './docs/examples/regex.lisp',
@@ -267,6 +284,8 @@ const PRECACHE = [
   './src/fs/providers/memory.js',
   './src/fs/providers/net.js',
   './src/fs/providers/opfs.js',
+  './src/fs/providers/sql.js',
+  './src/fs/providers/proc.js',
   './src/fs/root.js',
   './src/fs/seed.js',
   './src/fs/status.js',
@@ -279,6 +298,7 @@ const PRECACHE = [
   './src/os/home.js',
   './src/os/host-key.js',
   './src/os/prompt-command.js',
+  './src/os/arrivals.js',
   './src/os/session-save.js',
   './src/os/host.js',
   './src/os/index.js',
@@ -324,7 +344,10 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       const names = await caches.keys();
-      await Promise.all(names.filter((name) => name !== CACHE).map((name) => caches.delete(name)));
+      // A share not yet taken is kept across a new version.
+      await Promise.all(
+        names.filter((name) => name !== CACHE && name !== SHARE_CACHE).map((name) => caches.delete(name)),
+      );
       await self.clients.claim();
     })(),
   );
@@ -332,13 +355,57 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') return;
-
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (request.method === 'POST' && url.href === new URL(SHARE_ACTION, self.registration.scope).href) {
+    event.respondWith(takeShare(request));
+    return;
+  }
+  if (request.method !== 'GET') return;
 
   event.respondWith((request.mode === 'navigate' ? networkFirst(request) : cacheFirst(request)).then(isolated));
 });
+
+/**
+ * Keep what was shared for the page, replacing a share it never took, and send
+ * the page to take it. `share.json` holds the title, text and link, and the
+ * names of the files, which are kept beside it in order.
+ *
+ * @param {Request} request the share's post
+ * @returns {Promise<Response>} a redirect to the page
+ */
+async function takeShare(request) {
+  const page = new URL(`./?${SHARE_WAITING}`, self.registration.scope).href;
+  /** @type {FormData} */
+  let form;
+  try {
+    form = await request.formData();
+  } catch {
+    return Response.redirect(page, 303);
+  }
+  const text = (/** @type {string} */ name) => {
+    const value = form.get(name);
+    return typeof value === 'string' ? value : '';
+  };
+  const cache = await caches.open(SHARE_CACHE);
+  await Promise.all((await cache.keys()).map((key) => cache.delete(key)));
+  /** @type {string[]} */
+  const files = [];
+  /** @type {string[]} */
+  const skipped = [];
+  for (const file of form.getAll('files')) {
+    if (typeof file === 'string') continue;
+    if (file.size > SHARE_FILE_MAX) {
+      skipped.push(file.name);
+      continue;
+    }
+    await cache.put(new URL(`${SHARE_ACTION}/file/${files.length}`, self.registration.scope).href, new Response(file));
+    files.push(file.name);
+  }
+  const held = { title: text('title'), text: text('text'), url: text('url'), files, skipped };
+  await cache.put(new URL(`${SHARE_ACTION}/share.json`, self.registration.scope).href, new Response(JSON.stringify(held)));
+  return Response.redirect(page, 303);
+}
 
 /**
  * The response with the cross-origin isolation headers added. A network error

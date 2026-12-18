@@ -3048,6 +3048,62 @@ Each ends with the output it prints, and `tools/paces-examples.mjs` loads
 every one at the compiled prompt, with `/dev/db` on a store in memory and
 `/dev/net` answered by a stand-in model server, and holds it to that output.
 
+SQLite, 2026-12-17, as `/dev/sql` in the desktop app (docs/fs.md, "The
+database device"), shaped like `/dev/net`'s connection folders so the ABI
+needed nothing new. Opening `clone` makes a connection, a `database` line
+names a database in the app's own data folder, `query` and `params` take a
+statement and its parameters as Lisp data, and opening `data` runs it and
+reads its rows, one Lisp vector a line; `columns` and `status` say what it
+did. Rust's `src-tauri/src/sql.rs` keeps each connection on a thread of its
+own with `rusqlite`'s built-in SQLite and answers in batches;
+`src/fs/providers/sql.js` is the device, which reads and writes the values
+with the reference evaluator's own reader and printer. `(require 'sql)` makes
+the files a few calls: `sql-open`, `sql-run` with bound parameters, answering
+a result record of rows beside columns, `sql-transaction`, which rolls back
+whatever way its procedure leaves, and `sql-timeout` for locks. Chapter 16 of
+the manual builds a table of notes with it. `tools/paces-sql.mjs` drives the
+device and the library, and `tools/paces-manual-sql.mjs` the chapter's
+examples, against Node's own SQLite (`tools/sql-transport.mjs`), and
+`tools/tauri-check.mjs` runs statements through the window's real SQLite, from
+the page and from the prompt.
+
+Host programs, 2026-12-17, as `/dev/proc` in the desktop app (docs/fs.md, "The
+program device"), shaped like `/dev/sql`'s connection folders. A program is
+asked for by name; the first time, Rust finds it on `PATH` and asks a person in
+a native dialog, and the answer is kept in `programs.json` beside
+`disks.json`, so it is asked once. It starts in the folder `/home` is pointed
+at, directly, with no shell, and scripts such as batch files are refused.
+Opening `clone` makes a run, `program` and `arg` lines say what to run,
+`stdin` takes its input, opening `stdout` starts it and reads its output as it
+comes, `stderr` its error output, `status` how it stands and `wait` how it
+ended; the last handle let go kills it with its process tree, and so does
+closing the window. Rust's `src-tauri/src/proc.rs` holds the runs, pulls output
+a request at a time and drains error output as it comes (up to 4 MiB), so a
+program never waits on a pipe nobody reads; `src/fs/providers/proc.js` is the
+device. `(require 'proc)` makes the files a few calls after Common Lisp's
+`uiop:run-program`: `run-program` and `run-program/input` answer a program's
+output or an error with its exit code and error output, and `process-start`
+answers a process whose input, output and error output are ports, with
+`process-wait`, `process-kill` and `process-close`. Chapter 17 of the manual
+and `docs/examples/proc.lisp` show it. Ten `cargo test`s run the system's own
+`sort`, `findstr` and `ping`; `tools/paces-proc.mjs` drives the device and the
+library, and `tools/paces-manual-proc.mjs` the chapter's examples, over Node
+run through `child_process` (`tools/proc-transport.mjs`); and
+`tools/tauri-check.mjs` runs, kills and refuses programs through the window's
+real bridge, from the page and from the prompt.
+
+The installed web app's manifest, 2026-12-17, says what wdos is, offers the
+manual and glossary as shortcuts, opens `.lisp` and `.wdimg` files
+(`file_handlers` and `launchQueue`, into the window already open) and takes
+what other apps share (`share_target`). An opened file is copied to
+`/tmp/opened/` and loaded or restored, as the desktop app does, though the
+browser gives no folder for its neighbours; what is shared is saved under
+`/tmp/shared/` and one line put at the prompt for the person to enter, never
+entered for them. `sw.js` keeps a share for the page in a cache of its own;
+`src/os/arrivals.js` decides where each thing goes, and
+`tools/paces-arrivals.mjs` holds it, with the service worker run on a real
+form post.
+
 TODO-TAURI.md holds what is open for both shells: checking the window against
 today's runtime, a build workflow, hardening, and the native features still to
 come.
