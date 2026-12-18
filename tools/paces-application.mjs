@@ -11,6 +11,7 @@ import { OPEN, STATUS } from '../src/fs/status.js';
 import { createApplication } from '../src/app/machine.js';
 import { createBootLog, BOOT_LIMITS, applicationPresented } from '../src/app/boot-log.js';
 import { COG_LIBRARY } from '../src/cog/kernel.js';
+import { COG_IMAGES, imagePath } from '../src/cog/images.js';
 import { DisplayManager } from '../src/display/manager.js';
 import { TextDisplay } from '../src/display/text.js';
 import { SolidColorDisplay } from '../src/display/solid-color.js';
@@ -69,7 +70,8 @@ function host(bundle) {
   const application = createApplication({ app: bundle, text, page,
     runtime: new Uint8Array(readFileSync(new URL('../assets/wasm/wdos-runtime.wasm', import.meta.url))),
     compiler: new Uint8Array(readFileSync(new URL('../assets/wasm/wdos-compiler.wasm', import.meta.url))),
-    library: COG_LIBRARY.map(path => /** @type {const} */ (['/'+path,readFileSync(new URL('../'+path,import.meta.url),'utf8')])),
+    library: [...COG_LIBRARY.map(path => /** @type {const} */ (['/'+path,readFileSync(new URL('../'+path,import.meta.url),'utf8')])),
+      ...COG_IMAGES.map(path => /** @type {const} */ ([imagePath(path),readFileSync(new URL('../'+path,import.meta.url),'utf8')]))],
     onFault: message => faults.push(message),
     spawn: () => {
       const port = spawnNodeWorker();
@@ -408,6 +410,72 @@ try {
       assert.deepEqual(p.posts.filter(m=>m.type==='graphics-text-batch').map(m=>m.bytes.length),[48,48]);
       assert.equal(p.application.machine.host._graphics.bitmaps.entries.size,0);
       assert.equal(p.application.machine.host._graphics.bitmaps.bytes,0);
+      assert.equal(p.application.files.openHandles,0);
+      assert.equal(p.text.inputActive,false);
+      assert.ok(!p.states.includes('prompt')&&!p.states.includes('debugger-input'));
+      assert.deepEqual(p.faults,[]);
+    } finally {p.application.dispose();}
+  });
+  await check('I5 compiled application uploads computed pixels with rgba->image, draws them and exits without REPL or retained resources',async()=>{
+    const code=`(set-display-mode! 0 'pixel)
+      (let ((bytes (make-bytevector (* 40 30 4) 0)) (d (display-layer 0)))
+        (do ((k 0 (+ k 4))) ((= k (bytevector-length bytes)))
+          (bytevector-u8-set! bytes k 11) (bytevector-u8-set! bytes (+ k 1) 22)
+          (bytevector-u8-set! bytes (+ k 2) 33) (bytevector-u8-set! bytes (+ k 3) 255))
+        (let ((image (rgba->image 40 30 bytes)))
+          (draw-image d image 5 6)
+          (wait-frame)
+          (write (list (image-width image) (color=? (pixel d 44 35) (color 11 22 33)))) (newline)
+          (release-image! image)))`;
+    const p=host(await decodeAppBundle({format:1,name:'upload',version:'1',entry:'init.lisp',args:[],files:[data('init.lisp',code)]}));
+    try {
+      await until(p,()=>p.application.machine.host.waitingForFrame||p.application.machine.status==='halted');
+      assert.ok(p.application.machine.host.waitingForFrame,p.rows());
+      const layer=/** @type {PixelDisplay} */ (p.manager.display(0));
+      assert.deepEqual(layer.pixel(5,6),{r:11,g:22,b:33,a:255});
+      assert.deepEqual(layer.pixel(4,6),{r:0,g:0,b:0,a:0});
+      await until(p,()=>p.application.machine.status==='halted');
+      assert.equal(p.application.machine.exitCode,0,p.rows());
+      assert.match(p.rows(),/\(40 #t\)/u);
+      const bitmaps=p.application.machine.host._graphics.bitmaps;
+      assert.equal(bitmaps.entries.size,0);assert.equal(bitmaps.bytes,0);assert.equal(bitmaps.upload,null);
+      assert.equal(bitmaps.reservedEntries,0);
+      assert.equal(p.application.files.openHandles,0);
+      assert.equal(p.text.inputActive,false);
+      assert.ok(!p.states.includes('prompt')&&!p.states.includes('debugger-input'));
+      assert.deepEqual(p.faults,[]);
+    } finally {p.application.dispose();}
+  });
+  await check('I9 compiled application requires xml, raster and svg, renders a /usr/images frame into a sprite and exits without REPL or retained resources',async()=>{
+    const code=`(require 'xml) (require 'raster) (require 'svg)
+      (set-display-mode! 0 'sprite)
+      (let* ((doc (svg-load "/usr/images/slime-walk.svg"))
+             (image (svg->image doc 32 32 'id "walk-2"))
+             (sprite (make-sprite image)) (d (display-layer 0)))
+        (display-add-sprite! d sprite)
+        (set-sprite-position! sprite 40 30)
+        (wait-frame)
+        (write (list (image-width image) (xml-name (xml-root (xml-read "<a/>")))
+                     (raster-width (svg-render doc 8 8))
+                     (guard (e (#t 'read-only)) (delete-file "/usr/images/slime-walk.svg") 'deleted)))
+        (newline)
+        (display-clear-sprites! d)
+        (release-sprite! sprite)
+        (release-image! image)
+        (set-display-mode! 0 'off))`;
+    const p=host(await decodeAppBundle({format:1,name:'slime',version:'1',entry:'init.lisp',args:[],files:[data('init.lisp',code)]}));
+    try {
+      await until(p,()=>p.application.machine.host.waitingForFrame||p.application.machine.status==='halted');
+      assert.ok(p.application.machine.host.waitingForFrame,p.rows());
+      const layer=/** @type {SpriteDisplay} */ (p.manager.display(0));
+      assert.equal(layer.sprites.length,1);assert.equal(layer.sprites[0]?.x,40);
+      await until(p,()=>p.application.machine.status==='halted');
+      assert.equal(p.application.machine.exitCode,0,p.rows());
+      assert.match(p.rows(),/\(32 a 8 read-only\)/u);
+      assert.equal(p.application.machine.host._graphics.sprites.entries.size,0);
+      const bitmaps=p.application.machine.host._graphics.bitmaps;
+      assert.equal(bitmaps.entries.size,0);assert.equal(bitmaps.bytes,0);assert.equal(bitmaps.upload,null);
+      assert.equal(bitmaps.reservedEntries,0);
       assert.equal(p.application.files.openHandles,0);
       assert.equal(p.text.inputActive,false);
       assert.ok(!p.states.includes('prompt')&&!p.states.includes('debugger-input'));

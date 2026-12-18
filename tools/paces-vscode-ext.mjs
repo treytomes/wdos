@@ -13,4 +13,10 @@ await check('editor metadata, compiled runtime, LSP and MCP integration', () => 
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /(?:pass|passed)/);
 });
+await check('the generated builtins and spelling words match lib/documentation.lisp', () => {
+  const result = spawnSync(process.execPath, ['scripts/generate.mjs', '--check'],
+    { cwd: fileURLToPath(new URL('../src-vscode-ext/', import.meta.url)), encoding: 'utf8', timeout: 90000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, `run npm run generate in src-vscode-ext: ${result.stderr}`);
+});
 report();

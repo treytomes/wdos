@@ -46,7 +46,7 @@ export const COG_KERNEL = Object.freeze({ name: 'cog-lisp' });
  * The language's own files, which a page serves beside its modules and hands
  * the kernel through `readLib`: the macro expander, the built-in libraries
  * loaded at boot (color and console events included), the built-ins' documentation, and the libraries `(require 'cl)`, `(require 'test)`,
- * `(require 'pretty)`, `(require 'net)`, `(require 'regex)` and `(require 'zip)` load.
+ * `(require 'pretty)`, `(require 'net)`, `(require 'regex)`, `(require 'xml)`, `(require 'raster)` and `(require 'zip)` load.
  */
 export const COG_LIBRARY = Object.freeze([
   'lib/compiler/syntax-rules.lisp',
@@ -78,6 +78,9 @@ export const COG_LIBRARY = Object.freeze([
   'lib/cl.lisp',
   'lib/test.lisp',
   'lib/pretty.lisp',
+  'lib/xml.lisp',
+  'lib/raster.lisp',
+  'lib/svg.lisp',
   'lib/net.lisp',
   'lib/sql.lisp',
   'lib/proc.lisp',
@@ -109,6 +112,14 @@ export const COG_EXAMPLES = Object.freeze([
   'docs/examples/program-text.lisp',
   'docs/examples/pixel-shapes.lisp',
   'docs/examples/pixel-points.lisp',
+  'docs/examples/pixel-curves.lisp',
+  'docs/examples/rgba-image.lisp',
+  'docs/examples/raster-tile.lisp',
+  'docs/examples/raster-strokes.lisp',
+  'docs/examples/svg-validate.lisp',
+  'docs/examples/svg-tiles.lisp',
+  'docs/examples/svg-sprites.lisp',
+  'docs/examples/jrpg-scene.lisp',
   'docs/examples/bitmap-images.lisp',
   'docs/examples/bitmap-png.lisp',
   'docs/examples/bitmap-png-draw.lisp',
@@ -160,6 +171,8 @@ export const COG_EXAMPLES = Object.freeze([
   'docs/examples/using-a-library.lisp',
   'docs/examples/testing.lisp',
   'docs/examples/pretty.lisp',
+  'docs/examples/xml-read.lisp',
+  'docs/examples/xml-roundtrip.lisp',
   'docs/examples/common-lisp.lisp',
   'docs/examples/records-db.lisp',
   'docs/examples/net.lisp',

@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'a6ccf427a3d3';
+const VERSION = '9a3522b224fd';
 const CACHE = `wdos-${VERSION}`;
 
 // What another app shares with the installed app (the manifest's
@@ -95,6 +95,8 @@ const PRECACHE = [
   './assets/sounds/score.sfx',
   './assets/sounds/victory.sfx',
   './assets/sounds/wall.sfx',
+  './assets/images/jrpg-tiles.svg',
+  './assets/images/slime-walk.svg',
   './src/fs/audio-protocol.js',
   './src/fs/providers/audio.js',
   './src/os/audio-backend.js',
@@ -112,6 +114,9 @@ const PRECACHE = [
   './docs/manual/15-standalone-applications.html',
   './docs/manual/16-databases.html',
   './docs/manual/17-host-programs.html',
+  './docs/manual/18-xml.html',
+  './docs/manual/19-raster-drawing.html',
+  './docs/manual/20-svg-graphics.html',
   './docs/applications/eliza.app.json',
   './lib/console-event.lisp',
   './lib/input-event.lisp',
@@ -150,6 +155,9 @@ const PRECACHE = [
   './lib/sql.lisp',
   './lib/proc.lisp',
   './lib/pretty.lisp',
+  './lib/xml.lisp',
+  './lib/raster.lisp',
+  './lib/svg.lisp',
   './lib/prompt.lisp',
   './lib/regex.lisp',
   './lib/test.lisp',
@@ -167,6 +175,8 @@ const PRECACHE = [
   './docs/examples/proc.lisp',
   './docs/examples/numbers.lisp',
   './docs/examples/pretty.lisp',
+  './docs/examples/xml-read.lisp',
+  './docs/examples/xml-roundtrip.lisp',
   './docs/examples/regex.lisp',
   './docs/examples/records.lisp',
   './docs/examples/records-db.lisp',
@@ -181,6 +191,7 @@ const PRECACHE = [
   './src/cog/interpreter.js',
   './src/cog/kernel.js',
   './src/cog/sounds.js',
+  './src/cog/images.js',
   './src/cog/utilities.js',
   './src/cog/games.js',
   './usr/games/common/init.lisp',
@@ -257,6 +268,14 @@ const PRECACHE = [
   './docs/examples/program-text.lisp',
   './docs/examples/pixel-shapes.lisp',
   './docs/examples/pixel-points.lisp',
+  './docs/examples/pixel-curves.lisp',
+  './docs/examples/rgba-image.lisp',
+  './docs/examples/raster-tile.lisp',
+  './docs/examples/raster-strokes.lisp',
+  './docs/examples/svg-validate.lisp',
+  './docs/examples/svg-tiles.lisp',
+  './docs/examples/svg-sprites.lisp',
+  './docs/examples/jrpg-scene.lisp',
   './docs/examples/bitmap-images.lisp',
   './docs/examples/bitmap-png.lisp',
   './docs/examples/bitmap-png-draw.lisp',

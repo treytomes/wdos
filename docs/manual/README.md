@@ -68,6 +68,16 @@ there too.
 17. [Host programs](17-host-programs.md): the computer's own programs,
     allowed once, run for their output or started and talked to through
     ports, failures, kills and the `/dev/proc` files underneath.
+18. [XML](18-xml.md): documents read as SXML lists, the helpers that take
+    them apart, writing them back, namespaces mapped to your prefixes, what
+    is refused and the bounds.
+19. [Raster drawing](19-raster-drawing.md): `(require 'raster)`, shapes
+    filled into pixel buffers in Lisp, smooth or crisp, moved by transforms,
+    and made into images and tile sets; the rendering rules, speed and
+    bounds.
+20. [SVG graphics](20-svg-graphics.md): `(require 'svg)`, standard SVG files
+    from an editor read as list data: the subset, the normalized document,
+    refusals and the sample drawings in `/usr/images`.
 
 ## Conventions
 

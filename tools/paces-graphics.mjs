@@ -31,6 +31,7 @@ import { CHECKER, CHECKER_PNG, nodePngInflate, fixturePng } from './images-fixtu
 import { createPngCodec, decodePng, encodePng, inspectPng, pngChunk, PNG_LIMITS } from '../src/os/png.js';
 import { decodePng as glyphDecodePng } from './glyph-sheet.mjs';
 import { ATLAS, check, group, makeKeyboard, makeContext, makeCanvas, makeWindow, makeDocument, pageOf, report } from './paces-fixtures.mjs';
+import { COG_IMAGES, imagePath } from '../src/cog/images.js';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 /** @param {import('../src/fs/vfs.js').Vfs} vfs trusted test tree @param {string} path path @param {Uint8Array} bytes fixture */
@@ -894,6 +895,11 @@ async function prompt(compiled, options = {}) {
   seedRoot(vfs, [
     ['/usr/examples/console-backdrop-init.lisp', readFileSync(join(ROOT, 'docs/examples/console-backdrop-init.lisp'), 'utf8')],
     ['/lib/documentation.lisp', readFileSync(join(ROOT, 'lib/documentation.lisp'), 'utf8')],
+    // The compiled VM requires libraries from the disk; the reference kernel reads them itself.
+    ['/lib/raster.lisp', readFileSync(join(ROOT, 'lib/raster.lisp'), 'utf8')],
+    ['/lib/xml.lisp', readFileSync(join(ROOT, 'lib/xml.lisp'), 'utf8')],
+    ['/lib/svg.lisp', readFileSync(join(ROOT, 'lib/svg.lisp'), 'utf8')],
+    ...COG_IMAGES.map((path) => /** @type {[string, string]} */ ([imagePath(path), readFileSync(join(ROOT, path), 'utf8')])),
   ]);
   if (options.homeInit !== undefined) seedRoot(vfs, [
     ['/home/init.lisp', options.homeInit],
@@ -1148,6 +1154,98 @@ for (const compiled of [false, true]) {
       assert.match(output(p.text), /(?:^|\n)#t\n/u);
     } finally { p.stop(); }
   });
+  await check(`I5 ${compiled ? 'compiled' : 'reference'}: rgba->image uploads computed pixels in staged chunks, published only on commit`, async () => {
+    const p = await prompt(compiled);
+    try {
+      const bitmaps = p.machine.host._graphics.bitmaps;
+      await p.type("(set-display-mode! 0 'pixel)");
+      // 64x48 is 12288 bytes: five chunks of at most 2984.
+      await p.type('(define bytes (let ((b (make-bytevector (* 64 48 4) 0))) (do ((k 0 (+ k 1))) ((= k (bytevector-length b)) b) (bytevector-u8-set! b k (modulo (+ (* k 7) 3) 256)))))');
+      await p.type('(define tile (rgba->image 64 48 bytes))');
+      await p.type('(list (image? tile) (image-width tile) (image-height tile) (let ((c (image-pixel tile 63 47))) (list (color-red c) (color-green c) (color-blue c) (color-alpha c))))');
+      const last = (64 * 48 - 1) * 4;
+      const byte = (/** @type {number} */ k) => (k * 7 + 3) % 256;
+      assert.match(output(p.text), new RegExp(`\\(#t 64 48 \\(${byte(last)} ${byte(last + 1)} ${byte(last + 2)} ${byte(last + 3)}\\)\\)`, 'u'), output(p.text));
+      assert.equal(bitmaps.entries.size, 1);
+      const image = [...bitmaps.entries.values()][0];
+      assert.ok(image);
+      assert.deepEqual([...image.data], Array.from({ length: 64 * 48 * 4 }, (_, k) => byte(k)), 'every byte, in order, straight alpha');
+      assert.equal(bitmaps.upload, null); assert.equal(bitmaps.reservedEntries, 0); assert.equal(bitmaps.reservedBytes, 0);
+      // It draws as any image does.
+      await p.type('(begin (draw-image (display-layer 0) tile 3 5) (console-flush))');
+      const expected = new PixelDisplay(); expected.layout(pageOf(640, 480));
+      expected.drawImage({ width: 64, height: 48, data: Uint8ClampedArray.from(image.data) }, 3, 5);
+      assert.deepEqual(/** @type {PixelDisplay} */ (p.manager.display(0))._data, expected._data, 'it draws as any image does');
+      await p.type('(release-image! tile)');
+      // A failure between begin and commit unwinds into cancel: nothing published, nothing reserved.
+      const open = bitmaps.open.bind(bitmaps);
+      let calls = 0;
+      bitmaps.open = (/** @type {number} */ id) => { calls += 1; if (calls === 3) throw new Error('injected'); return open(id); };
+      try {
+        await p.type("(guard (e (#t 'unwound)) (rgba->image 64 48 bytes) 'made)");
+      } finally { bitmaps.open = open; }
+      assert.match(output(p.text), /(?:^|\n)unwound\n/u, output(p.text));
+      assert.ok(calls >= 4, 'the third chunk failed and cancel ran');
+      assert.equal(bitmaps.upload, null); assert.equal(bitmaps.entries.size, 0);
+      assert.equal(bitmaps.reservedEntries, 0); assert.equal(bitmaps.reservedBytes, 0);
+      assert.equal(bitmaps.entries.size, 0); assert.equal(bitmaps.bytes, 0);
+      // Refusals before anything is staged.
+      for (const bad of ['(rgba->image 2 2 (make-vector 16 0))', '(rgba->image 2 2 (make-bytevector 15 0))',
+        '(rgba->image 0 1 (make-bytevector 0 0))', '(rgba->image 4097 1 (make-bytevector 16388 0))', '(rgba->image 2.0 2 (make-bytevector 16 0))',
+        '(rgba->image 2 2)']) {
+        await p.type(`(guard (e (#t 'refused)) ${bad} 'drawn)`);
+        assert.match(output(p.text), /(?:^|\n)refused\n/u, bad);
+      }
+      assert.equal(bitmaps.entries.size, 0); assert.equal(bitmaps.upload, null); assert.equal(bitmaps.reservedEntries, 0);
+      // The quota counts uploads as make-image's: the 65th image is refused and leaves nothing open.
+      // Sixteen a line: each upload is three journaled calls in the reference evaluator.
+      await p.type('(define (sixteen) (let loop ((k 0) (out (quote ()))) (if (= k 16) out (loop (+ k 1) (cons (rgba->image 1 1 (make-bytevector 4 255)) out)))))');
+      await p.type('(define many (sixteen))');
+      for (let k = 0; k < 3; k += 1) await p.type('(set! many (append (sixteen) many))');
+      await p.type("(guard (e (#t 'quota)) (rgba->image 1 1 (make-bytevector 4 0)) 'made)");
+      assert.match(output(p.text), /(?:^|\n)quota\n/u, output(p.text));
+      assert.equal(bitmaps.entries.size, 64); assert.equal(bitmaps.upload, null); assert.equal(bitmaps.reservedEntries, 0);
+      await p.type('(for-each release-image! many)');
+      assert.equal(bitmaps.entries.size, 0);
+      // An upload left open is refused by the next begin, and cancel ends it unpublished.
+      await p.type('(define open (%display-u32 (%graphics-text-call 1 209 (vector-append (%display-i32 1) (%display-i32 1) (make-vector 4 0))) 8))');
+      assert.ok(bitmaps.upload !== null);
+      await p.type("(guard (e (#t 'busy)) (rgba->image 1 1 (make-bytevector 4 0)) 'made)");
+      assert.match(output(p.text), /(?:^|\n)busy\n/u);
+      await p.type("(guard (e (#t 'early)) (%graphics-text-call 1 211 (%display-i32 open)) 'committed)");
+      assert.match(output(p.text), /(?:^|\n)early\n/u, 'an incomplete upload does not commit');
+      await p.type('(%graphics-text-call 1 212 (%display-i32 open))');
+      assert.equal(bitmaps.upload, null); assert.equal(bitmaps.entries.size, 0); assert.equal(bitmaps.reservedEntries, 0);
+      await p.type("(guard (e (#t 'stale)) (%graphics-text-call 1 210 (vector-append (%display-i32 open) (%display-i32 0) (make-vector 4 0))) 'appended)");
+      assert.match(output(p.text), /(?:^|\n)stale\n/u);
+      await p.type("(every (lambda (name) (string? (documentation name))) '(rgba->image))");
+      assert.match(output(p.text), /(?:^|\n)#t\n/u);
+    } finally { p.stop(); }
+  });
+  await check(`I5 ${compiled ? 'compiled' : 'reference'}: large uploads, and the reference evaluator's replay limit`, async () => {
+    const p = await prompt(compiled);
+    try {
+      const bitmaps = p.machine.host._graphics.bitmaps;
+      if (compiled) {
+        await p.type('(define big (rgba->image 256 256 (make-bytevector (* 256 256 4) 200)))');
+        await p.type('(list (image-width big) (color-alpha (image-pixel big 255 255)))');
+        assert.match(output(p.text), /\(256 200\)/u, output(p.text));
+        await p.type('(release-image! big)');
+      } else {
+        // 512x512 is a megabyte: more than one datum's replay journal holds.
+        await p.type("(guard (e (#t (error-object-message e))) (rgba->image 512 512 (make-bytevector (* 512 512 4) 0)))");
+        assert.match(output(p.text), /rgba->image: reference replay capacity exhausted/u, output(p.text));
+        // The manual's figures: 240x240 fits one fresh line, 256x256 does not.
+        await p.type("(guard (e (#t (error-object-message e))) (rgba->image 256 256 (make-bytevector (* 256 256 4) 0)))");
+        assert.match(output(p.text).split('256 256 4) 0)))').at(-1) ?? '', /rgba->image: reference replay capacity exhausted/u, output(p.text));
+        await p.type('(define fits (rgba->image 240 240 (make-bytevector (* 240 240 4) 9)))');
+        await p.type('(image-width fits)');
+        assert.match(output(p.text), /(?:^|\n)240\n/u, output(p.text));
+        await p.type('(release-image! fits)');
+      }
+      assert.equal(bitmaps.entries.size, 0); assert.equal(bitmaps.upload, null); assert.equal(bitmaps.reservedEntries, 0);
+    } finally { p.stop(); }
+  });
   await check(`F4 ${compiled ? 'compiled' : 'reference'}: strict public validation and atomic stale-image suffix`, async () => {
     const p = await prompt(compiled);
     try {
@@ -1400,20 +1498,172 @@ for (const compiled of [false, true]) {
       assert.equal(p.machine.host._fds.size, descriptors, 'graphics does not create additional terminal ports');
     } finally { p.stop(); }
   });
+  await check(`I2 ${compiled ? 'compiled' : 'reference'}: circles, arcs, curves and thick lines send each pixel once and keep their shape across edges`, async () => {
+    const p = await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'pixel)");
+      const layer = /** @type {PixelDisplay} */ (p.manager.display(0));
+      const ink = rgba(31, 57, 89, 128);
+      const once = new PixelDisplay();
+      once.layout(pageOf(640, 480));
+      once.setPixel(0, 0, ink);
+      const single = once.pixel(0, 0);
+      /** @returns {Set<string>} every touched pixel, each blended exactly once */
+      const touched = () => {
+        const set = new Set();
+        for (let y = 0; y < 480; y += 1) for (let x = 0; x < 640; x += 1) {
+          const pixel = layer.pixel(x, y);
+          if (pixel === null || pixel.a === 0) continue;
+          assert.deepEqual(pixel, single, `pixel ${x},${y} blended once`);
+          set.add(`${x},${y}`);
+        }
+        return set;
+      };
+      /** @param {string} source drawing, with d bound @returns {Promise<Set<string>>} its pixels */
+      const draw = async (source) => {
+        await p.type(`(let ((d (display-layer 0))) (clear! d) ${source} (console-flush) 'drawn)`);
+        const tail = output(p.text).split('\n').filter((line) => line !== '').slice(-2).join('\n') + '\n';
+        assert.match(tail, /(?:^|\n)drawn\n/u, `${source}\n${tail}`);
+        return touched();
+      };
+      /** @param {Set<string>} set pixels @param {number} dx shift @param {number} dy shift @returns {Set<string>} clipped shift */
+      const shift = (set, dx, dy) => new Set([...set].map((k) => {
+        const [x = 0, y = 0] = k.split(',').map(Number);
+        return [x + dx, y + dy];
+      }).filter(([x = -1, y = -1]) => x >= 0 && y >= 0 && x < 640 && y < 480).map(([x, y]) => `${x},${y}`));
+      const color = '(color 31 57 89 128)';
+      await p.type("(every (lambda (name) (and (string? (documentation name)) (string=? (documentation-category name) \"The system\"))) '(draw-circle fill-circle draw-arc draw-bezier draw-thick-line))");
+      assert.match(output(p.text), /(?:^|\n)#t\n/u);
+
+      // Circles: symmetric about the centre, within half a pixel of the radius, and
+      // the same set when the circle crosses the buffer's edge.
+      assert.deepEqual([...(await draw(`(draw-circle d 5 5 0 ${color})`))], ['5,5']);
+      const circle = await draw(`(draw-circle d 40 40 10 ${color})`);
+      for (const key of circle) {
+        const [x, y] = key.split(',').map(Number);
+        const dx = /** @type {number} */ (x) - 40, dy = /** @type {number} */ (y) - 40;
+        for (const [sx, sy] of [[dx, dy], [dy, dx], [-dx, dy], [dx, -dy]]) assert.ok(circle.has(`${40 + /** @type {number} */ (sx)},${40 + /** @type {number} */ (sy)}`), `symmetric ${key}`);
+        assert.ok(Math.abs(Math.hypot(dx, dy) - 10) <= 0.5 + 1e-9, `on the circle ${key}`);
+      }
+      for (const key of ['50,40', '30,40', '40,50', '40,30']) assert.ok(circle.has(key), key);
+      assert.deepEqual(await draw(`(draw-circle d 2 3 10 ${color})`), shift(circle, -38, -37), 'edge keeps the outline');
+      const disc = await draw(`(fill-circle d 40 40 10 ${color})`);
+      for (const key of circle) assert.ok(disc.has(key), `fill covers outline ${key}`);
+      for (const key of disc) {
+        const [x, y] = key.split(',').map(Number);
+        assert.ok(Math.hypot(/** @type {number} */ (x) - 40, /** @type {number} */ (y) - 40) <= 10.5, `inside ${key}`);
+      }
+      assert.ok(disc.has('40,40') && disc.has('33,45'));
+      assert.deepEqual(await draw(`(fill-circle d -3 470 10 ${color})`), shift(disc, -43, 430), 'edge keeps the disc');
+
+      // Arcs: clockwise from +x in a y-down buffer, so 0 to 90 runs right then down.
+      const arc = await draw(`(draw-arc d 40 40 10 0 90 ${color})`);
+      assert.ok(arc.has('50,40') && arc.has('40,50'), 'quarter arc ends');
+      for (const key of arc) {
+        const [x, y] = key.split(',').map(Number);
+        assert.ok(/** @type {number} */ (x) >= 40 && /** @type {number} */ (y) >= 40, `lower right ${key}`);
+        assert.ok(Math.abs(Math.hypot(/** @type {number} */ (x) - 40, /** @type {number} */ (y) - 40) - 10) <= 1, `near the circle ${key}`);
+      }
+      assert.deepEqual(await draw(`(draw-arc d 40 40 10 350 10 ${color})`), await draw(`(draw-arc d 40 40 10 -10 10 ${color})`), 'end before start wraps once');
+      const whole = await draw(`(draw-arc d 40 40 10 0 720 ${color})`);
+      assert.ok(whole.has('30,40') && whole.has('40,30') && whole.size > 40, 'a sweep of 360 or more is the whole circle');
+
+      // Curves: the ends, 8-connected pixels and closeness to the true curve.
+      /** @param {Set<string>} set pixels @param {(t: number) => number[]} at curve */
+      const nearCurve = (set, at) => {
+        for (const key of set) {
+          const [x, y] = key.split(',').map(Number);
+          let best = Infinity;
+          for (let i = 0; i <= 2000; i += 1) {
+            const [cx, cy] = at(i / 2000);
+            best = Math.min(best, Math.hypot(/** @type {number} */ (x) - /** @type {number} */ (cx), /** @type {number} */ (y) - /** @type {number} */ (cy)));
+          }
+          assert.ok(best <= 1.25, `${key} within ${best}`);
+        }
+      };
+      const quadratic = await draw(`(draw-bezier d 10 100 60 20 110 100 ${color})`);
+      assert.ok(quadratic.has('10,100') && quadratic.has('110,100'));
+      nearCurve(quadratic, (t) => [(1 - t) ** 2 * 10 + 2 * (1 - t) * t * 60 + t * t * 110, (1 - t) ** 2 * 100 + 2 * (1 - t) * t * 20 + t * t * 100]);
+      const cubic = await draw(`(draw-bezier d 10 10 200 10 -100 150 150 150 ${color})`);
+      for (const key of cubic) {
+        const [x, y] = key.split(',').map(Number);
+        const neighbours = [-1, 0, 1].flatMap((a) => [-1, 0, 1].map((b) => `${/** @type {number} */ (x) + a},${/** @type {number} */ (y) + b}`)).filter((k) => k !== key && cubic.has(k));
+        assert.ok(neighbours.length >= 1, `connected ${key}`);
+      }
+      nearCurve(cubic, (t) => {
+        const u = 1 - t;
+        return [u ** 3 * 10 + 3 * u * u * t * 200 + 3 * u * t * t * -100 + t ** 3 * 150, u ** 3 * 10 + 3 * u * u * t * 10 + 3 * u * t * t * 150 + t ** 3 * 150];
+      });
+
+      // Thick lines: square ends between pixel centres; width 1 is draw-line.
+      const band = await draw(`(draw-thick-line d -5 5 10 5 3 ${color})`);
+      const expected = new Set();
+      for (let y = 4; y <= 6; y += 1) for (let x = 0; x <= 10; x += 1) expected.add(`${x},${y}`);
+      assert.deepEqual(band, expected);
+      const square = await draw(`(draw-thick-line d 20 20 20 20 4 ${color})`);
+      assert.equal(square.size, 16, 'a zero-length line is a width-sided square');
+      const thin = await draw(`(draw-thick-line d 3 4 30 17 1 ${color})`);
+      assert.deepEqual(thin, await draw(`(draw-line d 3 4 30 17 ${color})`));
+      const diagonal = await draw(`(draw-thick-line d 100 100 140 130 5 ${color})`);
+      assert.ok(diagonal.has('100,100') && diagonal.has('140,130') && diagonal.has('120,115'));
+
+      // Batching: a long curve's pixels go in bounded posts, never one call a pixel.
+      const start = p.posts.length;
+      const big = await draw(`(draw-circle d 300 240 200 ${color})`);
+      if (compiled) {
+        const messages = p.posts.slice(start);
+        const batches = messages.filter((m) => m.type === 'graphics-text-batch').length;
+        assert.ok(batches <= Math.ceil(big.size / 100) + 2, `${batches} posts for ${big.size} pixels`);
+        assert.equal(messages.filter((m) => m.type === 'call' && m.number === 31 && m.args[0] === 13).length, 0, 'no per-pixel blocking calls');
+      }
+    } finally { p.stop(); }
+  });
+  await check(`I2 ${compiled ? 'compiled' : 'reference'}: helper arities, types and bounds refuse before drawing`, async () => {
+    const p = await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'pixel)");
+      await p.type('(define pd (display-layer 0))');
+      const layer = /** @type {PixelDisplay} */ (p.manager.display(0));
+      layer.setPixel(0, 0, palette.green);
+      const bad = [
+        '(draw-circle pd 0 0)', '(draw-circle pd 0 0 -1)', '(draw-circle pd 0 0 1.5)', '(draw-circle pd 0 0 65537)',
+        '(draw-circle pd 0 0 2 color:red color:blue)', '(fill-circle pd 0.0 0 2)', '(fill-circle pd 0 0 2 #f)',
+        '(draw-arc pd 0 0 2 0)', '(draw-arc pd 0 0 2 0 +inf.0)', '(draw-arc pd 0 0 2 "0" 90)',
+        '(draw-bezier pd 0 0 1 1 2)', '(draw-bezier pd 0 0 1 1 2 2 3)', '(draw-bezier pd 0 0 1 1 2 2.5)',
+        '(draw-bezier pd 0 0 70000 0 2 2)', '(draw-bezier pd 0 0 1 1 2 2 3 3 color:red color:blue)',
+        '(draw-thick-line pd 0 0 1 1)', '(draw-thick-line pd 0 0 1 1 0)', '(draw-thick-line pd 0 0 1 1 65537)',
+        '(draw-thick-line pd 0 0 70000 0 2)', '(draw-thick-line pd 0 0 1 1 2.0)',
+        '(draw-circle (display-layer 7) 0 0 1)', '(draw-circle #f 0 0 1)',
+      ];
+      for (let i = 0; i < bad.length; i += 6) {
+        const guards = bad.slice(i, i + 6).map((call) => `(guard (e (#t #t)) ${call} (console-flush) #f)`).join(' ');
+        await p.type(`(if (and ${guards}) 'helpers-validated 'failed)`);
+        assert.match(output(p.text), /(?:^|\n)helpers-validated\n/u);
+        assert.deepEqual(layer.pixel(0, 0), palette.green);
+      }
+      await p.type('(let ((d (display-layer 0))) (draw-circle d -2147483648 -2147483648 65536) (fill-circle d 2147483647 2147483647 65536) (draw-arc d -2147483648 0 65536 0 360) (draw-thick-line d -2147483648 0 -2147418112 0 65536) (console-flush) (color=? (pixel d 0 0) color:green))');
+      assert.match(output(p.text), /(?:^|\n)#t\n/u, output(p.text));
+    } finally { p.stop(); }
+  });
   await check(`F3 ${compiled ? 'compiled' : 'reference'}: finite guarded examples run quiet, detach only their layer and refuse busy slots`, async () => {
     const p = await prompt(compiled);
     try {
-      for (const name of ['pixel-shapes', 'pixel-points']) {
+      for (const name of ['pixel-shapes', 'pixel-points', 'pixel-curves', 'rgba-image']) {
         seedRoot(p.vfs, [[`/usr/examples/${name}.lisp`, readFileSync(join(ROOT, `docs/examples/${name}.lisp`), 'utf8')]]);
         await p.type(`(load "/usr/examples/${name}.lisp")`);
         assert.equal(p.manager.display(0).mode, 0, 'load is quiet and does not select pixel mode');
         const console = p.manager.display(3), backdrop = p.manager.display(7);
-        const start = p.posts.length;
+        const start = p.posts.length, from = output(p.text).length;
         await p.type(`(run-file "/usr/examples/${name}.lisp")`);
+        const own = output(p.text).slice(from);
         assert.equal(p.manager.display(0).mode, 0);
         assert.equal(p.manager.display(3), console);
         assert.equal(p.manager.display(7), backdrop);
-        assert.doesNotMatch(output(p.text), /error:|break>|1>/u, output(p.text));
+        if (!compiled && name === 'pixel-curves') {
+          // Each reference pixel call is logged for replay; a datum that waits a
+          // frame may make 256, so the example's frames are refused there.
+          assert.match(own, /wait-frame: reference datum replay budget exhausted/u, own);
+        } else assert.doesNotMatch(own, /error:|break>|1>/u, own);
         if (compiled && name === 'pixel-points') {
           assert.deepEqual(p.posts.slice(start).filter((m) => m.type === 'graphics-text-batch' && m.bytes.length === 2800).map((m) => m.bytes.length), [2800, 2800]);
         }
@@ -2454,6 +2704,101 @@ for(const compiled of [false,true]) {
       ids.forEach(id=>g.bitmaps.release(id));await p.type('(release-image! owned)');assert.equal(g.bitmaps.bytes,0);
     } finally {p.stop();}
   });
+  await check(`I7 ${label}: raster-strokes.lisp quiet-loads, draws each join and cap, and releases everything`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      seedRoot(p.vfs,[['/usr/examples/raster-strokes.lisp',readFileSync(join(ROOT,'docs/examples/raster-strokes.lisp'),'utf8')]]);
+      await p.type('(load "/usr/examples/raster-strokes.lisp")');
+      const g=p.machine.host._graphics;assert.equal(p.manager.display(0).mode,0);assert.equal(g.bitmaps.bytes,0);
+      // The miter's tip is above the round and bevel joins' tops; the square
+      // cap reaches past the butt cap's end.
+      await p.type("(let ((r (stroke-sheet))) (map (lambda (xy) (color-blue (raster-pixel r (car xy) (cadr xy)))) '((26 3) (74 3) (122 3) (21 48) (21 72))))");
+      assert.match(output(p.text),/\(200 40 40 40 200\)\n/u,output(p.text));
+      const from=output(p.text).length;
+      await p.type('(run-file "/usr/examples/raster-strokes.lisp")');
+      assert.doesNotMatch(output(p.text).slice(from),/error:|break>|1>/u,output(p.text).slice(from));
+      assert.equal(g.bitmaps.bytes,0);assert.equal(p.manager.display(0).mode,0);
+      await p.type("(set-display-mode! 0 'solid-color)");
+      await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/raster-strokes.lisp"))');assert.match(output(p.text),/busy-refused/u);
+      await p.type("(set-display-mode! 0 'off)");
+    } finally {p.stop();}
+  });
+  await check(`I6 ${label}: raster-tile.lisp draws its sheet in code, quiet-loads, runs finitely and releases everything`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      seedRoot(p.vfs,[['/usr/examples/raster-tile.lisp',readFileSync(join(ROOT,'docs/examples/raster-tile.lisp'),'utf8')]]);
+      await p.type('(load "/usr/examples/raster-tile.lisp")');
+      const g=p.machine.host._graphics;assert.equal(p.manager.display(0).mode,0);assert.equal(g.bitmaps.bytes,0);
+      // Grass, a flower's hard centre, the path's sand and the stone's body.
+      await p.type("(let ((r (tile-sheet))) (map (lambda (xy) (let ((c (raster-pixel r (car xy) (cadr xy)))) (list (color-red c) (color-green c) (color-blue c) (color-alpha c)))) '((0 0) (27 9) (36 10) (55 10))))");
+      assert.match(output(p.text),/\(\(68 170 34 255\) \(250 210 40 255\) \(190 150 90 255\) \(140 140 150 255\)\)\n/u,output(p.text));
+      const from=output(p.text).length;
+      await p.type('(run-file "/usr/examples/raster-tile.lisp")');
+      assert.doesNotMatch(output(p.text).slice(from),/error:|break>|1>/u,output(p.text).slice(from));
+      assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);assert.equal(p.manager.display(0).mode,0);
+      await p.type("(set-display-mode! 0 'pixel)");
+      await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/raster-tile.lisp"))');assert.match(output(p.text),/busy-refused/u);
+      await p.type("(set-display-mode! 0 'off)");
+    } finally {p.stop();}
+  });
+  await check(`I9 ${label}: svg-tiles.lisp renders the SVG sheet into a tile set, shows its map and releases everything`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      seedRoot(p.vfs,[['/usr/examples/svg-tiles.lisp',readFileSync(join(ROOT,'docs/examples/svg-tiles.lisp'),'utf8')]]);
+      await p.type('(load "/usr/examples/svg-tiles.lisp")');
+      const g=p.machine.host._graphics;assert.equal(p.manager.display(0).mode,0);assert.equal(g.bitmaps.bytes,0);
+      const from=output(p.text).length;
+      await p.type('(run-file "/usr/examples/svg-tiles.lisp")');
+      assert.doesNotMatch(output(p.text).slice(from),/error:|break>|1>/u,output(p.text).slice(from));
+      assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);assert.equal(p.manager.display(0).mode,0);
+      await p.type("(set-display-mode! 0 'pixel)");
+      await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/svg-tiles.lisp"))');assert.match(output(p.text),/busy-refused/u);
+      await p.type("(set-display-mode! 0 'off)");
+    } finally {p.stop();}
+  });
+  await check(`I10 ${label}: jrpg-scene.lisp renders every picture from /usr/images, walks the slime over the map and releases everything`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      seedRoot(p.vfs,[['/usr/examples/jrpg-scene.lisp',readFileSync(join(ROOT,'docs/examples/jrpg-scene.lisp'),'utf8')]]);
+      await p.type('(load "/usr/examples/jrpg-scene.lisp")');
+      const g=p.machine.host._graphics;
+      assert.equal(p.manager.display(0).mode,0);assert.equal(p.manager.display(1).mode,0);assert.equal(g.bitmaps.bytes,0);
+      // The sprite layer is in front of the map: the slime walks on layer 0.
+      /** @type {number[]} */ const placed=[];
+      const from=output(p.text).length;
+      const run=p.type('(run-file "/usr/examples/jrpg-scene.lisp")');
+      for(let k=0;k<200&&placed.length<3;k++){
+        await new Promise(r=>setTimeout(r,5));
+        const s=/** @type {any} */ (p.manager.display(0)).sprites?.[1];if(s&&!placed.includes(s.x))placed.push(s.x);
+      }
+      await run;
+      assert.ok(placed.length>=2&&placed.every(x=>x%28===0),`the slime walked the path: ${placed}`);
+      assert.doesNotMatch(output(p.text).slice(from),/error:|break>|1>/u,output(p.text).slice(from));
+      assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);assert.equal(g.sprites.entries.size,0);
+      assert.equal(p.manager.display(0).mode,0);assert.equal(p.manager.display(1).mode,0);
+      await p.type("(set-display-mode! 1 'pixel)");
+      await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/jrpg-scene.lisp"))');assert.match(output(p.text),/busy-refused/u);
+      await p.type("(set-display-mode! 1 'off)");
+    } finally {p.stop();}
+  });
+  await check(`I9 ${label}: svg-sprites.lisp renders walk frames by id into sprites, animates them and releases everything`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      seedRoot(p.vfs,[['/usr/examples/svg-sprites.lisp',readFileSync(join(ROOT,'docs/examples/svg-sprites.lisp'),'utf8')]]);
+      await p.type('(load "/usr/examples/svg-sprites.lisp")');
+      const g=p.machine.host._graphics;assert.equal(p.manager.display(0).mode,0);assert.equal(g.bitmaps.bytes,0);
+      // Each frame differs from the others: rendering by id picks the layer.
+      await p.type('(let ((d (svg-load "/usr/images/slime-walk.svg"))) (let ((f (map (lambda (id) (raster-rgba (svg-render d 32 32 \'id id))) \'("walk-1" "walk-2" "walk-3" "walk-4")))) (list (equal? (car f) (cadr f)) (equal? (car f) (caddr f)) (equal? (cadr f) (cadddr f)))))');
+      assert.match(output(p.text),/\(#f #f #f\)\n/u,output(p.text));
+      const from=output(p.text).length;
+      await p.type('(run-file "/usr/examples/svg-sprites.lisp")');
+      assert.doesNotMatch(output(p.text).slice(from),/error:|break>|1>/u,output(p.text).slice(from));
+      assert.equal(g.bitmaps.bytes,0);assert.equal(p.manager.display(0).mode,0);
+      await p.type("(set-display-mode! 0 'tile)");
+      await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/svg-sprites.lisp"))');assert.match(output(p.text),/busy-refused/u);
+      await p.type("(set-display-mode! 0 'off)");
+    } finally {p.stop();}
+  });
   await check(`F6 ${label}: input interruption continue/abort and console screen/header suppression preserve ownership`,async()=>{
     const p=await prompt(compiled);
     try {
@@ -2486,6 +2831,43 @@ for(const compiled of [false,true]) {
     } finally {p.stop();}
   });
 }
+// I10: chapter 12's Track I sections, typed into both evaluators: the
+// pixel layer each leaves must be the same, byte for byte.
+await check('I10: chapter 12\'s circles-to-thick-lines and rgba->image examples draw the same pixels in both evaluators', async () => {
+  const chapter = readFileSync(join(ROOT, 'docs/manual/12-console-input-and-layers.md'), 'utf8');
+  /** @param {string} heading @returns {string[]} the top-level forms of the section's first lisp block */
+  const forms = (heading) => {
+    const section = chapter.slice(chapter.indexOf(heading));
+    const block = /** @type {string} */ (/```lisp\n([\s\S]*?)\n```/u.exec(section)?.[1]);
+    const text = block.split('\n').map((line) => line.replace(/;.*$/u, '')).join(' ');
+    /** @type {string[]} */ const out = [];
+    let depth = 0, start = -1;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === '(') { if (depth === 0) start = i; depth++; }
+      else if (text[i] === ')' && --depth === 0) out.push(text.slice(start, i + 1).replace(/\s+/gu, ' '));
+    }
+    return out;
+  };
+  const typed = [...forms('### Circles, arcs, curves and thick lines'), ...forms('### Building an image from pixels')];
+  assert.ok(typed.length >= 5, typed.join('\n'));
+  /** @type {Buffer[]} */ const layers = [];
+  for (const compiled of [false, true]) {
+    const p = await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'pixel)");
+      for (const form of typed) await p.type(form);
+      await p.type('(console-flush)');
+      assert.doesNotMatch(output(p.text), /error:|break>|1>/u, output(p.text));
+      const layer = /** @type {any} */ (p.manager.display(0));
+      layers.push(Buffer.from(layer._data));
+      await p.type("(set-display-mode! 0 'off)");
+    } finally { p.stop(); }
+  }
+  const [reference, compiled] = /** @type {[Buffer, Buffer]} */ (layers);
+  assert.ok(reference.some((byte) => byte !== 0), 'the examples drew something');
+  assert.equal(reference.length, compiled.length);
+  assert.ok(reference.equals(compiled), 'the reference and compiled layers differ');
+});
 await check('F6 CLI has CPU composition/set geometry but refuses tile layers without fake capability',()=>{
   const cpu=spawnSync(process.execPath,['bin/wdos.mjs','tools/fixtures/tile-cpu.lisp'],{cwd:ROOT,encoding:'utf8'});
   assert.equal(cpu.status,0,cpu.stderr);assert.equal(cpu.stdout,'(4 (2 2) (2 1))\n');

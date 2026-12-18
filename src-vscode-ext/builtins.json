@@ -2717,6 +2717,24 @@
     "call": "(display? value)",
     "description": "Whether value is a canonical display handle, including stale handles. Does not query the host."
   },
+  "draw-arc": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(draw-arc handle cx cy r start end [color])",
+    "description": "Part of a circle of exact radius 0 to 65536, clockwise from start to end degrees measured from +x (y grows down, as sprite rotation does). Angles are finite reals; end before start wraps once, a sweep of 360 or more is the whole circle. Within half a pixel of the true arc, each pixel blended once, clipped. Batched; returns no value."
+  },
+  "draw-bezier": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(draw-bezier handle x0 y0 x1 y1 x2 y2 [x3 y3] [color])",
+    "description": "A quadratic Bezier curve through three control points, or a cubic through four, with the pen or optional standard color. Points are computed exactly and rounded halves up; the drawn polyline stays within half a pixel of the curve, at most 1024 segments. The control points span at most 65536 pixels on each axis. Each pixel blended once, clipped. Batched; returns no value."
+  },
+  "draw-circle": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(draw-circle handle cx cy r [color])",
+    "description": "Midpoint circle outline of exact radius 0 to 65536 around (cx, cy), with the pen or optional standard color. Rasterized in Lisp and clipped to the buffer, so each pixel blends once and a circle crossing an edge keeps its shape. Signed 32-bit exact coordinates. Batched; returns no value."
+  },
   "draw-ellipse": {
     "category": "The system",
     "kind": "procedure",
@@ -2747,11 +2765,23 @@
     "call": "(draw-rect handle x0 y0 x1 y1 [color])",
     "description": "Native rectangle outline between opposite inclusive corners in either order, not width/height. Bounds clip before outlining, so crossing an edge outlines the clipped rectangle. Repeated corner visits blend repeatedly. Signed 32-bit exact coordinates, pen or optional standard color. Batched; returns no value."
   },
+  "draw-thick-line": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(draw-thick-line handle x0 y0 x1 y1 width [color])",
+    "description": "A line width pixels wide, exact 1 to 65536, its square ends half a pixel past the endpoints' centres, so the endpoint pixels draw as draw-line's do; a pixel is drawn when its centre is inside. Width 1 is draw-line, and a zero-length line is a width-sided square. One draw-line span a row, clipped, each pixel blended once. Axis spans at most 65536 pixels. Batched; returns no value."
+  },
   "exit": {
     "category": "The system",
     "kind": "procedure",
     "call": "(exit [code])",
     "description": "Ends the program: (exit) and (exit #t) succeed, (exit #f) fails, (exit n) exits with n."
+  },
+  "fill-circle": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(fill-circle handle cx cy r [color])",
+    "description": "The circle draw-circle outlines, with its inside, as one draw-line span a row. Exact radius 0 to 65536, clipped to the buffer, each pixel blended once. Signed 32-bit exact coordinates, pen or optional standard color. Batched; returns no value."
   },
   "fill-ellipse": {
     "category": "The system",
@@ -3238,6 +3268,12 @@
     "kind": "procedure",
     "call": "(resize-display! d width height)",
     "description": "Resize an independent owned display, positive exact dimensions at most4096/axis and4194304 pixels. Installed or hidden-reserved displays must be uninstalled first. Pixels retain overlap and lose cropped pixels; text keeps bounded hidden cells, tile maps and sprites retain model data. Returns no value."
+  },
+  "rgba->image": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(rgba->image width height bytes)",
+    "description": "Owned immutable bitmap made from a bytevector of exactly width*height*4 straight-alpha RGBA bytes, row by row from the top left; the bytes are copied. Same limits and 64-image/32 MiB quota as make-image; release with release-image!. Sent as a staged upload that publishes only when complete, so an error or unwind leaves no image. In the reference evaluator one datum uploads at most about 240 KB (240x240). Session images refuse reachable bitmaps."
   },
   "run-file": {
     "category": "The system",
@@ -4180,5 +4216,227 @@
     "kind": "procedure",
     "call": "(save path)",
     "description": "Writes the session to an image at path: its compiled code, every value its variables hold, its macros and libraries, the current directory and the machine's files. Says how many bytes it wrote."
+  },
+  "xml-attribute": {
+    "category": "XML",
+    "kind": "procedure",
+    "call": "(xml-attribute element name [default])",
+    "description": "The string value of the element's attribute name, a symbol, or default, #f when not given, when it has none. Load with (require 'xml)."
+  },
+  "xml-attributes": {
+    "category": "XML",
+    "kind": "procedure",
+    "call": "(xml-attributes element)",
+    "description": "The element's attributes in document order, a list of (name \"value\"), or () when it has none. Load with (require 'xml)."
+  },
+  "xml-children": {
+    "category": "XML",
+    "kind": "procedure",
+    "call": "(xml-children node [name])",
+    "description": "A document's or element's children in order, without the attribute list: elements, strings, and *PI* and *COMMENT* nodes. With name, a symbol, only the child elements of that name. Load with (require 'xml)."
+  },
+  "xml-name": {
+    "category": "XML",
+    "kind": "procedure",
+    "call": "(xml-name element)",
+    "description": "The element's name, a symbol. Load with (require 'xml)."
+  },
+  "xml-read": {
+    "category": "XML",
+    "kind": "procedure",
+    "call": "(xml-read text [namespaces] [option ...])",
+    "description": "The SXML for the XML document in the string text: (*TOP* node ...), an element as (name (@ (attribute \"value\") ...) child ...), text as strings, processing instructions as (*PI* target \"data\"). namespaces is a list of (prefix . \"URI\"): a name in that namespace reads as prefix:local, one in another namespace as URI:local. The options 'trim, which drops whitespace-only text, and 'comments, which keeps comments as (*COMMENT* \"text\"), follow it. UTF-8 only, the five entities and character references; a DOCTYPE with an internal subset is refused. At most 1048576 characters, 64 levels, 65536 nodes, 256 attributes an element, 256-character names and 262144-character values. Signals an error naming the line and column for text that is not well-formed XML. Load with (require 'xml)."
+  },
+  "xml-root": {
+    "category": "XML",
+    "kind": "procedure",
+    "call": "(xml-root document)",
+    "description": "The root element of a document xml-read returned. Load with (require 'xml)."
+  },
+  "xml-write": {
+    "category": "XML",
+    "kind": "procedure",
+    "call": "(xml-write node [port] [namespaces])",
+    "description": "Writes a document or node xml-read could have returned as XML text, to port or the current output. The same node always writes the same text: attributes in their order, values in double quotes, & < > and \" escaped, and tab, line feed and carriage return as character references where reading would change them. namespaces is xml-read's list of (prefix . \"URI\"): a prefix:local name is written in that namespace, and a URI:local name in its URI's. The root element's namespace is the default; the others are declared on the root, with their prefix or a generated ns1, ns2 .... A malformed node is an error before anything is written. Reading the text with the same namespaces gives back the same node. Load with (require 'xml)."
+  },
+  "circle-path": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(circle-path cx cy r)",
+    "description": "A circle's path around cx, cy: ellipse-path with both radii r. Load with (require 'raster)."
+  },
+  "ellipse-path": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(ellipse-path cx cy rx ry)",
+    "description": "An ellipse's path around cx, cy, clockwise from its right-hand point, as two arcs. A zero radius is the empty path. Load with (require 'raster)."
+  },
+  "make-raster": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(make-raster width height [color])",
+    "description": "A fresh raster of width by height pixels, transparent, or filled with color. At most 4096 pixels on each side and 4194304 in all. Load with (require 'raster)."
+  },
+  "path-append": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(path-append path ...)",
+    "description": "One path holding each path's commands in turn. Load with (require 'raster)."
+  },
+  "polygon-path": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(polygon-path points)",
+    "description": "A closed path through points, a list of (x y): polyline-path's, then (Z). Load with (require 'raster)."
+  },
+  "polyline-path": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(polyline-path points)",
+    "description": "A path through points, a list of (x y), unclosed: (M ...) then (L ...) for each further point. Load with (require 'raster)."
+  },
+  "raster->image": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(raster->image raster)",
+    "description": "An owned image of the raster's pixels, for draw-image, sprites and tile sets: rgba->image of raster-rgba. Release it with release-image!; the raster is unchanged. Load with (require 'raster)."
+  },
+  "raster-clear!": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(raster-clear! raster [color])",
+    "description": "Replaces every pixel with color, or with transparent. Load with (require 'raster)."
+  },
+  "raster-draw!": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(raster-draw! dest src x y [opacity])",
+    "description": "Composites the raster src onto dest with its top left at x, y, source-over, its alpha multiplied by opacity (0 to 1, default 1). The parts outside dest are left out. Load with (require 'raster)."
+  },
+  "raster-fill!": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(raster-fill! raster path color ['rule 'nonzero] ['transform m] ['opacity o] ['crisp #t])",
+    "description": "Fills path's inside with color, source-over. rule is nonzero, the default, or evenodd; transform maps path units to pixels; opacity, 0 to 1, multiplies the color's alpha; crisp takes one sample a pixel instead of 16, for hard pixel-art edges. Every argument is checked before anything is drawn. Load with (require 'raster)."
+  },
+  "raster-height": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(raster-height raster)",
+    "description": "The raster's height in pixels. Load with (require 'raster)."
+  },
+  "raster-pixel": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(raster-pixel raster x y)",
+    "description": "A fresh color for the pixel at x, y, straight alpha, or #f outside the raster. Load with (require 'raster)."
+  },
+  "raster-rgba": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(raster-rgba raster)",
+    "description": "A fresh bytevector of the raster's pixels as straight-alpha RGBA, four bytes a pixel, row by row from the top left: what rgba->image takes. Load with (require 'raster)."
+  },
+  "raster-stroke!": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(raster-stroke! raster path color width ['join 'miter] ['cap 'butt] ['miter-limit 4] ['transform m] ['opacity o] ['crisp #t])",
+    "description": "Paints a line width wide along path, centred on it, source-over. join, where segments meet, is miter (the default), round or bevel, and a miter longer than miter-limit (at least 1, default 4) times the width becomes a bevel, as SVG's; cap, at the ends of an open subpath, is butt (the default), round or square. width is in path units, so the transform scales it with the shape. opacity and crisp are as for raster-fill!. Where the line overlaps itself it is painted once. Every argument is checked before anything is drawn. Load with (require 'raster)."
+  },
+  "raster-width": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(raster-width raster)",
+    "description": "The raster's width in pixels. Load with (require 'raster)."
+  },
+  "raster?": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(raster? value)",
+    "description": "Whether value is a raster made by make-raster. Load with (require 'raster)."
+  },
+  "rect-path": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(rect-path x y w h [rx [ry]])",
+    "description": "A rectangle's path from x, y, w wide and h high, clockwise, with corners rounded by rx and ry as SVG's rect: one radius serves for both, and each is at most half the side. A zero width or height is the empty path. Load with (require 'raster)."
+  },
+  "transform-identity": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(transform-identity)",
+    "description": "The transform that changes nothing, #(1 0 0 1 0 0). Load with (require 'raster)."
+  },
+  "transform-multiply": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(transform-multiply a b)",
+    "description": "The transform that applies b, then a: the matrix product a times b. Load with (require 'raster)."
+  },
+  "transform-point": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(transform-point m x y)",
+    "description": "The point x, y moved by the transform m, as a list (x y). Load with (require 'raster)."
+  },
+  "transform-rotate": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(transform-rotate m degrees [cx cy])",
+    "description": "m, then a rotation by degrees about the origin or cx, cy, clockwise on the screen because y grows down, as SVG's rotate(). Load with (require 'raster)."
+  },
+  "transform-scale": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(transform-scale m sx [sy])",
+    "description": "m, then a scale by sx and sy (sy defaults to sx), as SVG's scale(). Load with (require 'raster)."
+  },
+  "transform-skew-x": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(transform-skew-x m degrees)",
+    "description": "m, then a horizontal skew by degrees, as SVG's skewX(). Load with (require 'raster)."
+  },
+  "transform-skew-y": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(transform-skew-y m degrees)",
+    "description": "m, then a vertical skew by degrees, as SVG's skewY(). Load with (require 'raster)."
+  },
+  "transform-translate": {
+    "category": "Raster drawing",
+    "kind": "procedure",
+    "call": "(transform-translate m tx ty)",
+    "description": "m, then a move by tx, ty in m's coordinates, as SVG's translate(). Load with (require 'raster)."
+  },
+  "string->svg": {
+    "category": "SVG graphics",
+    "kind": "procedure",
+    "call": "(string->svg text)",
+    "description": "The normalized document for SVG text: xml-read with the SVG namespace, then svg-validate. Load with (require 'svg)."
+  },
+  "svg->image": {
+    "category": "SVG graphics",
+    "kind": "procedure",
+    "call": "(svg->image doc width height ['id \"name\"] ['view-box x y w h])",
+    "description": "An owned image of svg-render's raster, for draw-image, sprites and tile sets; release it with release-image!. Load with (require 'svg)."
+  },
+  "svg-load": {
+    "category": "SVG graphics",
+    "kind": "procedure",
+    "call": "(svg-load path)",
+    "description": "The normalized document for the SVG file at path, read as string->svg reads text. The file is read whole, up to the XML library's 1048576 characters, and closed on return or unwind. Load with (require 'svg)."
+  },
+  "svg-render": {
+    "category": "SVG graphics",
+    "kind": "procedure",
+    "call": "(svg-render doc width height ['id \"name\"] ['view-box x y w h])",
+    "description": "A fresh raster of width by height pixels holding the validated document doc drawn by the raster library: its viewBox mapped onto the pixels as preserveAspectRatio says, styles inherited, group opacity composited, crispEdges drawn hard. 'id draws only the element with that id, under its ancestors' transforms and styles, shown even if hidden; 'view-box draws that region instead of the document's. Touches no device. Load with (require 'svg)."
+  },
+  "svg-validate": {
+    "category": "SVG graphics",
+    "kind": "procedure",
+    "call": "(svg-validate sxml)",
+    "description": "A fresh normalized document for an SVG document read with xml-read: (wdos-svg (format . 1) (view-box x y width height) (preserve-aspect-ratio ...) node ...), each node (kind fields child ...) with path data absolute, styles merged into one style alist, colors as color records and transforms as six-number matrices. Signals an error naming the element for anything outside the subset (chapter 20 of the manual); the input is not changed. Read with the namespace list ((svg . \"http://www.w3.org/2000/svg\")), as string->svg does. Load with (require 'svg)."
   }
 }

@@ -17,6 +17,11 @@ input or session-image authority. Explicit dimensions are independent from
 display-size page CSS geometry. Full ownership/quota/raster/replay contracts:
 [manual12](manual/12-console-input-and-layers.md#owned-off-screen-displays).
 
+Track I's `rgba->image` adds operations 209–212 on the same graphics 12 route:
+a staged pixel upload into `src/os/bitmap.js`'s `Bitmaps`, which reserves the
+image's quota and ID at begin and publishes it only at commit, with at most one
+upload open per Host ([graphics-boundary.md](graphics-boundary.md#computed-pixels-rgba-image-track-i-i5)).
+
 wdos boots a kernel into the display layer. `src/display/` is the machine's
 screen; `src/os/` is the machine itself: paged linear memory, a syscall host, and
 a kernel image that runs on both. This document covers that boundary, and the

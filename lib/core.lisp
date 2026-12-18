@@ -467,7 +467,7 @@ The sections of the reference of the built-ins, in its order: the ones documenta
   '("Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Audio" "Lists"
     "Characters" "Strings" "Vectors" "Hash tables" "Control"
     "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files"
-    "The system" "The compiler and reader" "Directories" "Compiled code" "Images"))
+    "The system" "The compiler and reader" "Directories" "Compiled code" "Images" "XML" "Raster drawing" "SVG graphics"))
 ;; wdos: the category is documentation.lisp's (TODO.md, E10): [documentation-categories category: "Evaluation and macros"]
 
 ;; wdos: the category is documentation.lisp's (TODO.md, E10):

@@ -90,6 +90,8 @@ export async function packageApplication({ source, manifest, out }) {
     }
   }
   await tree(join(ROOT, 'src'), 'src'); await tree(join(ROOT, 'lib'), 'lib');
+  // /usr/images, read-only to the application as to a session (src/cog/images.js).
+  await tree(join(ROOT, 'assets/images'), 'assets/images');
   for (const path of ['assets/fonts/cp437-8x12.atlas.png','assets/fonts/cp437-8x12.atlas.json',
     'assets/wasm/wdos-runtime.wasm','assets/wasm/wdos-compiler.wasm',
     'public/icons/icon-192.png','public/icons/icon-512.png'])

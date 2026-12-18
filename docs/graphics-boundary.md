@@ -457,6 +457,34 @@ does not reallocate, resnapshot, redraw or release twice. No larger reply budget
 or per-pixel worker call is introduced. Explicit60 full-rectangle draw calls
 occupy one2880-byte post; F3's100-point2800-byte post remains unchanged.
 
+## Computed pixels: `rgba->image` (Track I, I5)
+
+`rgba->image` uploads a program's own RGBA bytes as a staged transaction on
+graphics 12, target exactly 1, like the tile map's 420–423:
+
+| Operation | Payload |
+| --- | --- |
+| 209 begin | u32 width/height, zero u32 replaced with a reserved ID; quota and the entry are reserved, nothing is published |
+| 210 chunk | u32 ID, u32 byte offset (the next unfilled byte), then 4 to 2984 pixel bytes, whole pixels |
+| 211 commit | u32 ID; refused unless every byte arrived; publishes the image under the reserved ID |
+| 212 cancel | u32 ID; drops the upload and its reservation |
+
+210 joins 421 and 429 in the 2992-byte payload bound (both evaluators'
+`graphicsTextCall`/`%graphics-text-call`), so a chunk fills one 3000-byte
+packet. One upload is open per Host: another begin refuses until it ends, and
+a chunk, commit or cancel naming another ID is stale. The library runs begin
+to commit inside `dynamic-wind`, so an error or unwind cancels. Halt, reboot
+and accepted restore reset the open upload with the bitmaps. The F4 limits
+apply unchanged: 4096 per axis, 4194304 pixels, 64 images and 32 MiB per Host,
+counting the reservation.
+
+The reference evaluator journals each call for datum replay. Before begin it
+checks that the whole upload fits the journal (calls and bytes, as 420 does)
+and otherwise refuses with `rgba->image: reference replay capacity exhausted`,
+before anything is staged: about 240 KB of pixels (a 240×240 image) in one
+typed datum, at three journaled calls a chunk, less what the datum already
+journaled. The compiled worker has no such limit.
+
 Operations207/208 use graphics12 with target/op/zero-u32 result plus <=1000 UTF-8
 bytes of absolute VM path. Load uses target1; save uses an exact validated bitmap
 ID. The runtime resolves active-file-relative/cwd/leading~ paths before staging.

@@ -24,6 +24,10 @@ This map is a routing aid, not a second API reference.
 | Terminal ports/controls, layer handles/modes/text, startup recipes | Chapter 12: “Live terminal ports”, “Program layers”, “Startup and prompts” |
 | HTTP, text downloads, JSON/model streams, timeouts, cleanup, unsupported network features | `docs/manual/13-network-resources.md` |
 | Finite audio clips, tracked voices, activation, limits and image restrictions | `docs/manual/14-finite-audio.md` |
+| Circles, arcs, Bézier curves, thick lines on pixel layers; images from computed RGBA bytes | Chapter 12: “Circles, arcs, curves and thick lines”, “Building an image from pixels” |
+| Reading and writing XML as SXML lists, namespaces, bounds | `docs/manual/18-xml.md` |
+| Off-screen rasters: paths, transforms, fills, strokes, rendering rules | `docs/manual/19-raster-drawing.md` |
+| SVG files: the subset, refusals, rendering to images, `'id` frames, tile seams | `docs/manual/20-svg-graphics.md` |
 
 ## When more evidence is needed
 

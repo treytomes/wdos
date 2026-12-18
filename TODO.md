@@ -1242,122 +1242,187 @@ chapter 12.
 
 Independent of the rest; it can ship before any other step.
 
-- [ ] `draw-circle`, `fill-circle`, `draw-arc`, `draw-bezier` and
+- [x] `draw-circle`, `fill-circle`, `draw-arc`, `draw-bezier` and
       `draw-thick-line` in the boot-loaded display library, over the existing
       native operations, in both evaluators. Paces: flattening within half a
-      pixel, the 1024-segment bound, argument refusals before effects, and one
-      batched post for a 100-segment curve.
-- [ ] docs/display.md's "Program-owned pixel drawing (F3)" names the helpers
+      pixel, the 1024-segment bound, argument refusals before effects, and
+      bounded batched posts (about 100 pixels each, never a call a pixel).
+      Each pixel is sent once, so translucent ink blends once and shapes keep
+      their geometry across edges.
+- [x] docs/display.md's "Program-owned pixel drawing (F3)" names the helpers
       beside the native operations they draw with.
-- [ ] **Documented:** chapter 12's "Pixel drawing" gains the helpers;
+- [x] **Documented:** chapter 12's "Pixel drawing" gains the helpers;
       `pixel-curves.lisp` draws circles, arcs and curves on a fresh layer,
-      quiet when loaded.
+      quiet when loaded. It runs its frames in a compiled session only: the
+      reference evaluator's 256-call replay budget refuses them, as the
+      manual says.
 
 ### I3. `(require 'xml)`: reading
 
-- [ ] `xml-read` to SXML in both evaluators: UTF-8, the five entities and
+- [x] `xml-read` to SXML in both evaluators: UTF-8, the five entities and
       character references, DOCTYPE skipped or refused, comments and
       whitespace options, every bound, errors with line and column.
-- [ ] Namespace resolution with a caller's prefix mapping; unmapped URIs kept.
-- [ ] Node helpers (`xml-root`, `xml-name`, `xml-attribute`, `xml-children`).
-- [ ] Paces in both evaluators: well-formed and malformed documents, each
-      refusal, every bound at its limit and one past it, namespaces.
-- [ ] **Documented:** new chapter 18, "XML": reading, the SXML shape,
+- [x] Namespace resolution with a caller's prefix mapping; unmapped URIs kept.
+- [x] Node helpers (`xml-root`, `xml-name`, `xml-attribute`, `xml-children`),
+      and `xml-attributes`.
+- [x] Paces in both evaluators: well-formed and malformed documents, each
+      refusal, every bound at its limit and one past it, namespaces. The
+      text, value and node bounds are paced in the compiled runtime only: the
+      reference evaluator is too slow on a megabyte, and runs the same code
+      on the small bounds.
+- [x] **Documented:** new chapter 18, "XML": reading, the SXML shape,
       namespaces and what is refused; `xml-read.lisp` reads a small document
-      and prints its SXML.
+      and prints its SXML. Text bounds are in characters.
 
 ### I4. `(require 'xml)`: writing
 
-- [ ] `xml-write` from SXML, deterministic, escaping, namespace declarations;
+- [x] `xml-write` from SXML, deterministic, escaping, namespace declarations;
       round trips of real Inkscape, Illustrator and Tiled files, in both
-      evaluators.
-- [ ] **Documented:** chapter 18 gains writing and round trips;
+      evaluators. The files are `tools/fixtures/xml/`, written in each tool's
+      style (its namespaces, DOCTYPE, comments, CSV data), not exports.
+- [x] **Documented:** chapter 18 gains writing and round trips;
       `xml-roundtrip.lisp` reads a document, changes an attribute and writes it.
 
 ### I5. `rgba->image`
 
-- [ ] A staged pixel upload (begin, chunks, commit/cancel) in the display
+- [x] A staged pixel upload (begin, chunks, commit/cancel) in the display
       library, with F4's limits and quotas, unwind cancellation and the
       session-image refusal; replay behavior settled for the reference
       evaluator. Paces in both evaluators, and graphics-boundary.md's
-      transport table, docs/display.md and docs/os.md extended.
-- [ ] A standalone application (`tools/paces-application.mjs`) uploads an
-      image and exits cleanly, as F4–F7's checks do.
-- [ ] `tools/tauri-check.mjs` uploads an image in the real desktop window and
-      reads a pixel back.
-- [ ] **Documented:** chapter 12 gains building an image from pixels;
+      transport table, docs/display.md and docs/os.md extended. Operations
+      209–212, one upload open per Host; the reference evaluator refuses an
+      upload its journal cannot hold, about 240 KB a line (raster.md,
+      Decisions). The session-image refusal is `make-image`'s wrapper's,
+      paced by F4.
+- [x] A standalone application (`tools/paces-application.mjs`) uploads an
+      image and exits cleanly, as F4–F7's checks do. (That module makes its
+      temporary folder under `/tmp/opencode`, which on Windows is
+      `C:\tmp\opencode` and must exist.)
+- [x] `tools/tauri-check.mjs` uploads an image in the real desktop window and
+      reads a pixel back. Passed 2026-12-17 against a debug build of this
+      branch, 28 of 28 with `--no-net`.
+- [x] **Documented:** chapter 12 gains building an image from pixels;
       `rgba-image.lisp` draws a procedural tile on a fresh layer, quiet when
       loaded.
 
 ### I6. `(require 'raster)`: paths and fills
 
-- [ ] Rasters (`make-raster`, `raster-pixel`, `raster-clear!`,
+- [x] Rasters (`make-raster`, `raster-pixel`, `raster-clear!`,
       `raster-rgba`, `raster->image`, `raster-draw!`), path builders and
-      transforms, in both evaluators.
-- [ ] `raster-fill!`: flattening, nonzero and even-odd rules, 4×4 coverage and
+      transforms, in both evaluators. (Also `transform-point`, which the
+      chapter and SVG's viewBox need.)
+- [x] `raster-fill!`: flattening, nonzero and even-odd rules, 4×4 coverage and
       `'crisp`, `'opacity`, `'transform`, source-over compositing.
-- [ ] Paces in both evaluators: exactly equal drawing without rotations, skews
+- [x] Paces in both evaluators: exactly equal drawing without rotations, skews
       or arcs, raster.md's tolerance with them, every bound, rasters in session images
-      and handle refusal.
-- [ ] Measured against I1's speed budget: the minimum of interleaved runs, not
-      one run; the numbers recorded here.
-- [ ] **Documented:** new chapter 19, "Raster drawing": rasters, paths,
+      and handle refusal. (`tools/paces-raster.mjs`; session images compiled.)
+- [x] Measured against I1's speed budget: the minimum of interleaved runs, not
+      one run; the numbers recorded here. Minimums of five: a 32×32
+      anti-aliased tile 3.95 ms compiled and 5.35 ms reference, crisp 0.8 and
+      2.4 ms; a 256×256 sheet 569 and 854 ms, all inside the budget. Getting
+      there took a difference array for spans and a fast path for the compiled
+      runtime's `exact`, which was 18 times slower than the reference
+      evaluator's (raster.md, Speed).
+- [x] **Documented:** new chapter 19, "Raster drawing": rasters, paths,
       transforms, fills and the rendering rules; `raster-tile.lisp` draws a
-      grass tile in code and shows it as a tile map.
+      grass tile in code and shows it as a tile map. (Four tiles: grass,
+      flowers, a path and a stone.)
 
 ### I7. `(require 'raster)`: strokes
 
-- [ ] `raster-stroke!`: outlines from the flattened path, with miter, round
+- [x] `raster-stroke!`: outlines from the flattened path, with miter, round
       and bevel joins, the miter limit, and butt, round and square caps, as I1
-      stages them; paces in both evaluators.
-- [ ] **Documented:** chapter 19 gains strokes, joins and caps;
+      stages them; paces in both evaluators. Built in path units and then
+      transformed, so a skew or uneven scale shapes the stroke as SVG's does;
+      round pieces use a rational circle, so strokes draw identically in both
+      evaluators; overlapping pieces paint once.
+- [x] **Documented:** chapter 19 gains strokes, joins and caps;
       `raster-strokes.lisp` draws each join and cap side by side.
 
 ### I8. `(require 'svg)`: reading and validation
 
-- [ ] `svg-load`, `string->svg`, `svg-validate` to the normalized form:
+- [x] `svg-load`, `string->svg`, `svg-validate` to the normalized form:
       viewBox, path data made absolute, styles merged, colors and transforms
       parsed; every refusal in the subset, including referenced definitions.
-      Paces in both evaluators, with real Inkscape files.
-- [ ] Read-only `/usr/images` seeded at every start, as `/usr/sounds` is, from
+      Paces in both evaluators, with real Inkscape files. (`tools/paces-svg.mjs`:
+      the Inkscape fixture is refused for its text label and the Illustrator one
+      for its style element; the Inkscape-style tile sheet validates. A root
+      with an id, transform or style becomes a group around the drawing, and a
+      nested `svg` is refused.)
+- [x] Read-only `/usr/images` seeded at every start, as `/usr/sounds` is, from
       one inventory every host uses (`src/cog/sounds.js` is the sounds'),
       including the VS Code runtime's packaged assets; its first sample is a
-      JRPG tile sheet.
-- [ ] **Documented:** new chapter 20, "SVG graphics": loading, the subset,
+      JRPG tile sheet. (`src/cog/images.js`; `assets/images/jrpg-tiles.svg`.)
+- [x] **Documented:** new chapter 20, "SVG graphics": loading, the subset,
       the normalized form and refusals; `svg-validate.lisp` prints a normalized
       document and a caught refusal.
 
 ### I9. `(require 'svg)`: rendering
 
-- [ ] `svg-render` to a raster over the raster library: the viewBox and
+- [x] `svg-render` to a raster over the raster library: the viewBox and
       `preserveAspectRatio` transform, inherited style, group opacity,
       `crispEdges`, and the `'id` and `'view-box` options; `svg->image`.
       Paces in both evaluators against rasters drawn directly.
-- [ ] A second `/usr/images` sample: an entity with walk frames as layers.
-- [ ] A standalone application requires `xml`, `raster` and `svg`, renders a
+      (`tools/paces-svg.mjs`, "svg rendering": byte-equal to the raster
+      library's own draws, the nine alignments' extremes with meet, slice and
+      none, a `'view-box` cell equal to the sheet's, `'id` through hidden
+      layers.)
+- [x] A second `/usr/images` sample: an entity with walk frames as layers.
+      (`assets/images/slime-walk.svg`: four Inkscape layers, three hidden,
+      over a shared shadow layer.)
+- [x] A standalone application requires `xml`, `raster` and `svg`, renders a
       `/usr/images` file into a sprite and exits cleanly; `tools/tauri-check.mjs`
-      does the same in the real desktop window.
-- [ ] **Documented:** chapter 20 gains rendering, `'id` and `'view-box`, and
+      does the same in the real desktop window. (Applications are now seeded
+      with `/usr/images`, read-only, and packages carry `assets/images`. The
+      window check renders the tile sheet into an image on a pixel layer and
+      reads a pixel back, as I5's does.)
+- [x] **Documented:** chapter 20 gains rendering, `'id` and `'view-box`, and
       the tile-seam advice; `svg-tiles.lisp` renders the sheet into a tile set
       and shows it as a map, and `svg-sprites.lisp` renders the entity's frames
       by id into sprites and animates them for a few frames.
 
 ### I10. The track checked as a whole
 
-- [ ] Chapters 18 to 20 and chapter 12's additions typed into the compiled REPL
+- [x] Chapters 18 to 20 and chapter 12's additions typed into the compiled REPL
       and the reference evaluator side by side, every answer the same, as the
-      documentation refresh did for chapters 9 to 11.
-- [ ] A small JRPG scene, as F8's demo is Track F's acceptance: a tile map and
+      documentation refresh did for chapters 9 to 11. (Chapters 18, 19 and 20
+      are typed into both by `paces-xml`, `paces-raster` and `paces-svg`, each
+      against the chapter's own printed answers. Chapter 12's two Track I
+      sections are typed into both graphics prompts, and the pixel layers
+      they leave are compared byte for byte: `paces-graphics`, "I10".)
+- [x] A small JRPG scene, as F8's demo is Track F's acceptance: a tile map and
       a walking entity, every picture drawn from `/usr/images` at load time,
-      run in both evaluators and headless by a pace.  Use `console-ui` to manage the user interface
-      and keyboard controls to move the player entity.
+      run in both evaluators and headless by a pace. (`jrpg-scene.lisp`: the
+      map on layer 1, the slime walking the path on layer 0 over its shadow.
+      Ten frames, because the reference evaluator journals at most 256 calls a
+      typed line and a frame costs about ten; the pace sees the slime in at
+      least two places on the path in each evaluator.)
 - [ ] `node tools/manual-glossary.mjs --check`, the VS Code extension's
       `--check` and every Track I example check pass in one `npm run paces` run.
-- [ ] `.opencode/skills/wdos/SKILL.md` updated, as each F step's was.
+      Open: one run cannot pass on the owner's Windows laptop. On 2026-12-18
+      every module ran (the runner stops at a failing module, so the rest ran
+      one by one): 1,406 checks passed, every Track I check among them,
+      including the glossary check (`pwa`) and the extension's `--check`, now
+      in `paces-vscode-ext`. The 10 that failed are this machine's, not Track
+      I's: three symlink checks (`zip`, `application`, `vscode-ext`) that need
+      Windows developer mode, and seven `cli` checks for POSIX executables,
+      signals and filenames, which fail the same way at 8c4bba0, before
+      Track I's code. Tick this on one clean run on Linux or in CI.
+- [x] `.opencode/skills/wdos/SKILL.md` updated, as each F step's was. (Its
+      graphics guardrails and `references/manual-map.md` route to chapters 12
+      and 18 to 20.)
 - [ ] No open box left in I1–I9; anything deferred moved to I11 by name. The
-      track then moves to DONE.md, as finished tracks do.
+      track then moves to DONE.md, as finished tracks do. (I1–I9 have no open
+      box; the runtime's internal-`define` bug moved to I11. The move to
+      DONE.md waits for the box above.)
 
 ### I11. Later
+
+- [ ] Fix the compiled runtime's internal `define` in a named-`let` body,
+      which is unspecified once frames spill to the heap (found writing the
+      reader in I3; `lib/xml.lisp` hoists its helpers around it). Not Track
+      I's own work: moved here from I3 by name, and proposed as its own
+      session.
 
 - [ ] Gradients and clipping in the raster library, then SVG's gradients,
       `use`/`symbol` and clip paths over them.

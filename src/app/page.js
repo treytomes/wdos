@@ -1,5 +1,6 @@
 /** Browser-only application shell. It never imports the general wdos page. */
 import { COG_LIBRARY } from '../cog/kernel.js';
+import { COG_IMAGES, imagePath } from '../cog/images.js';
 import { createDisplaySystem, loadFontAtlas } from '../display/index.js';
 import { canRunInWorker } from '../wasm/repl-worker-kernel.js';
 import { listenForHostKey } from '../os/host-key.js';
@@ -135,7 +136,8 @@ export async function startApplicationPage() {
         const value = decoder.decode(await downloaded(path, 4 * 1024 * 1024));
         boot.activity(`Standard libraries loaded: ${++loaded}/${COG_LIBRARY.length}`);
         return /** @type {const} */ (['/' + path, value]);
-      })),
+      })).then(async files => [...files, ...await Promise.all(COG_IMAGES.map(async path =>
+        /** @type {const} */ ([imagePath(path), decoder.decode(await downloaded(path, 4 * 1024 * 1024))])))]),
     ]);
     if (closed) return;
     name = bundle.name; document.title = name;
