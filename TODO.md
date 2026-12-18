@@ -1150,7 +1150,7 @@ streaming/stereo or a new sound-device protocol.
 
 ## Track I — XML, raster drawing and SVG graphics
 
-Proposed 2026-12-17. What `.sfx` is to sound, SVG becomes to pictures: a
+Proposed and accepted 2026-12-17. What `.sfx` is to sound, SVG becomes to pictures: a
 standard SVG file, drawn in Inkscape or any editor, is read by a general XML
 library, validated into plain list data, and drawn by a pure Lisp raster
 engine into pixels that become an F4 image. The raster engine is a library in
@@ -1158,7 +1158,7 @@ its own right, so a program draws paths, curves and strokes with the same
 engine an SVG file uses, and pixel displays gain curves and circles drawn
 natively. The first use is tiles and entities for a small JRPG-style game.
 The designs are [docs/xml.md](docs/xml.md), [docs/raster.md](docs/raster.md)
-and [docs/svg.md](docs/svg.md); all three are proposals until I1 accepts them.
+and [docs/svg.md](docs/svg.md), accepted in I1.
 
 Decided with the owner: standard SVG files rather than a wdos-only format, a
 general XML reader rather than an SVG-only one, and a general raster library
@@ -1196,23 +1196,26 @@ chapter 12.
 
 ### I1. Settle the designs
 
-- [ ] Accept docs/xml.md: SXML data, namespaces, refusals, bounds, writer.
-- [ ] Accept docs/raster.md: the pixel-display helpers, `rgba->image`, the
+- [x] Accept docs/xml.md: SXML data, namespaces, refusals, bounds, writer.
+- [x] Accept docs/raster.md: the pixel-display helpers, `rgba->image`, the
       raster API, the rendering rules (coverage, compositing, tolerance) and
       its bounds.
-- [ ] Accept docs/svg.md: the normalized form, the version 1 subset, its
+- [x] Accept docs/svg.md: the normalized form, the version 1 subset, its
       mapping onto the raster library, and its bounds.
-- [ ] Answer the open questions in raster.md (join/cap staging, translucent
+- [x] Answer the open questions in raster.md (join/cap staging, translucent
       helper curves, option spelling, large uploads in the reference
       evaluator) and svg.md (hidden layers selected by id, a viewer,
       reference renders).
-- [ ] Set a speed budget before I6 builds against it: how long a 32×32 tile and
+- [x] Set a speed budget before I6 builds against it: how long a 32×32 tile and
       a 256×256 sheet may take to fill, anti-aliased, in each evaluator, and
       what sizes the reference evaluator's paces use. If the compiled runtime
       cannot meet it in Lisp, decide here whether the coverage loop gets help
       from the runtime.
-- [ ] Confirm that bytevectors and user records round-trip through session
+- [x] Confirm that bytevectors and user records round-trip through session
       images in the compiled runtime, which the raster design relies on.
+      Accepted 2026-12-17 when the owner asked for Track I to be built. The
+      decisions and the measured speed are in each doc's "Decisions" section
+      and raster.md's "Speed".
 
 ### I2. Curves and circles on pixel displays
 
@@ -1338,6 +1341,10 @@ Independent of the rest; it can ship before any other step.
       `use`/`symbol` and clip paths over them.
 - [ ] `svg->sxml`, writing a normalized document back out.
 - [ ] A Tiled `.tmx`/`.tsx` loader into F6 tile maps, on top of `xml`.
+- [ ] An SVG viewer under `/usr/util`: a file rendered at several sizes, with
+      what was refused (deferred in I1).
+- [ ] Reference renders from an existing SVG renderer's test suite, once its
+      licence is checked (deferred in I1).
 
 ---
 

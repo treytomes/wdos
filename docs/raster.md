@@ -1,11 +1,12 @@
-# Raster drawing (proposed)
+# Raster drawing
 
-**Status: proposed 2026-12-17, not yet accepted.** Track I in [TODO.md](../TODO.md)
-settles and builds it. It comes in two parts:
+**Status: accepted 2026-12-17** (TODO.md, Track I, I1). Track I in
+[TODO.md](../TODO.md) builds it. It comes in two parts:
 
 - **Pixel-display helpers:** curves, arcs, circles and thick lines added to the
-  boot-loaded display library, drawn with the existing native operations. They
-  draw straight onto a pixel display, hard-edged, as the rest of that layer does.
+  boot-loaded display library, rasterized in Lisp and sent as ordinary pixel
+  calls. They draw straight onto a pixel display, hard-edged, as the rest of
+  that layer does.
 - **`(require 'raster)`:** a pure Lisp drawing engine over an RGBA buffer, with
   paths, Bézier curves, anti-aliasing, both fill rules and real strokes. Its
   result becomes an F4 image. [svg.md](svg.md) renders through it, so a program
@@ -18,26 +19,32 @@ which turns computed pixels into an image.
 
 F3 already gives a pixel display `draw-line`, `draw-rect`/`fill-rect`,
 `draw-ellipse`/`fill-ellipse` and `draw-poly`/`fill-poly` (manual chapter 12,
-"Pixel drawing"). These add what is missing, in Lisp, over those operations:
+"Pixel drawing"). These add what is missing:
 
-| Call | Drawn with |
+| Call | Shape |
 | --- | --- |
-| `(draw-circle d cx cy r [color])`, `(fill-circle d cx cy r [color])` | the ellipse operations, corners `cx±r`, `cy±r` |
-| `(draw-arc d cx cy r start end [color])` | `draw-line` segments; angles in degrees clockwise from +x, as sprite rotation is |
-| `(draw-bezier d x0 y0 x1 y1 x2 y2 [x3 y3] [color])` | `draw-line` segments; three points draw a quadratic curve, four a cubic |
-| `(draw-thick-line d x0 y0 x1 y1 width [color])` | one `fill-poly` quad; width 1 is `draw-line` |
+| `(draw-circle d cx cy r [color])` | midpoint circle outline, radius `r` |
+| `(fill-circle d cx cy r [color])` | the same circle with its inside |
+| `(draw-arc d cx cy r start end [color])` | part of that circle, clockwise from `start` to `end` degrees, measured from +x as sprite rotation is |
+| `(draw-bezier d x0 y0 x1 y1 x2 y2 [x3 y3] [color])` | three points draw a quadratic curve, four a cubic |
+| `(draw-thick-line d x0 y0 x1 y1 width [color])` | a line `width` pixels wide with square ends; width 1 is `draw-line` |
 
 - Arguments follow chapter 12: exact integers, top-left origin, handle first,
-  an optional color, the pen otherwise.
-- Curves are flattened in Lisp so no point strays more than half a pixel from
-  the true curve, at most 1024 segments a curve. Segment ends are rounded to
-  whole pixels.
-- No new transport: the segments are ordinary batched `draw-line` calls, so a
-  100-segment curve costs about one worker post, as F3's 100 points do.
-- **Known limit:** consecutive segments share an endpoint, so a translucent
-  color blends twice there and shows dots. Opaque colors are exact. A native
-  open-polyline operation would remove this; whether it is worth one is an
-  open question below.
+  an optional color, the pen otherwise. Arc angles are any finite reals.
+- **Rasterized in Lisp, each pixel sent once.** The helpers work out their own
+  pixels, clip them to the buffer, and send each one once: outlines and curves
+  as `set-pixel!` calls, filled rows as one `draw-line` span a row. So a
+  translucent color blends exactly once everywhere, and a shape crossing an
+  edge keeps its geometry. (The native ellipse and polygon operations clip
+  their corners or vertices first, which changes a shape that crosses an edge.)
+- Curves are flattened so the polyline strays at most half a pixel from the
+  true curve (Wang's bound for Béziers, the sagitta for arcs), at most 1024
+  segments a curve; Bézier points are computed exactly, then rounded to whole
+  pixels, halves up.
+- Bounds: a radius or a curve's control-point box spans at most 65536 pixels,
+  as `draw-line`'s span does; width is 1 to 65536.
+- No new transport: the calls are ordinary batched pixel calls, about 100 to a
+  worker post, as F3's points are.
 
 These suit what is drawn every frame: HUDs, debug overlays, a path on a map.
 
@@ -228,13 +235,28 @@ Gradients and patterns (the likely next slice, shared with SVG), clipping,
 dashes, text, blend modes other than source-over, and drawing a raster
 directly onto a display without going through an image.
 
-## Open questions
+## Decisions (I1, 2026-12-17)
 
-1. **Joins and caps:** ship all three of each at once, or miter/butt first with
-   the others refused until done.
-2. **Translucent helper curves:** accept Part 1's doubled endpoints, or add a
-   native open-polyline operation to the pixel transport.
-3. **Option spelling:** keyword-style symbol pairs, as proposed, or an alist of
-   options as `audio-synth-parameters` takes.
-4. **Large uploads in the reference evaluator:** give `rgba->image` a smaller
-   documented limit there, or reserve its upload outside the replay journal.
+1. **Joins and caps ship together:** miter, round and bevel joins and butt,
+   round and square caps all arrive in I7; none is refused for being unbuilt.
+2. **The helpers send each pixel once** (Part 1), so translucent curves need no
+   native open-polyline operation.
+3. **Options are keyword-style symbol pairs**, as Common Lisp's keyword
+   arguments are (`'rule 'evenodd`), not an alist.
+4. **Large uploads in the reference evaluator** are settled in I5, once the
+   staging code shows what its replay journal can reserve.
+
+## Speed (I1, 2026-12-17)
+
+Measured at the start of Track I with a loop of bytevector writes and float
+arithmetic, a step cost about 1.7 µs compiled and 3.3 µs in the reference
+evaluator: the reference evaluator is only about twice as slow here. Budget
+for an anti-aliased fill, checked in I6:
+
+| | Compiled | Reference |
+| --- | --- | --- |
+| 32×32 tile | under 0.1 s | under 0.25 s |
+| 256×256 sheet | under 3 s | not paced; under 10 s |
+
+Paces in the reference evaluator draw at most 64×64. Records, bytevectors and
+colors were checked to survive a session image in the compiled runtime.

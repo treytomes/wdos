@@ -1,7 +1,7 @@
-# SVG graphics (proposed)
+# SVG graphics
 
-**Status: proposed 2026-12-17, not yet accepted.** Track I in [TODO.md](../TODO.md)
-settles and builds it.
+**Status: accepted 2026-12-17** (TODO.md, Track I, I1). Track I in
+[TODO.md](../TODO.md) builds it.
 
 `.sfx` made sound effects into small validated data that a pure library renders
 into an immutable clip. This does the same for pictures: a **standard SVG
@@ -188,21 +188,19 @@ images, CSS stylesheets and selectors, animation and scripts. Gradients,
 added to the raster library first. Text could later draw with the CP437 atlas,
 which would not match what an editor shows.
 
-## Open questions
+## Decisions (I1, 2026-12-17)
 
-1. **Hidden layers selected by id.** Inkscape hides all but one layer with
-   `display:none`. Should `'id` override `display` on the selected element and
-   its ancestors, so hidden frames still render? Proposed: yes, for those
-   elements only; their descendants keep their own `display`.
-2. **A viewer.** A small `/usr/util` program that renders a file at several
-   sizes and shows what was refused, in the role `/usr/util/bfxr` plays for
-   sound. It doubles as the manual acceptance check.
-3. **Reference renders.** An existing SVG renderer's test suite (resvg's, for
-   example, once its licence is checked) could supply reference pictures to
-   compare against within the raster library's tolerance.
+1. **Hidden layers selected by id render.** Inkscape hides all but one layer
+   with `display:none`. `'id` overrides `display` and `visibility` on the
+   selected element and its ancestors only; their descendants keep their own.
+2. **A viewer is later work** (TODO.md, I11): a small `/usr/util` program that
+   renders a file at several sizes and shows what was refused.
+3. **Reference renders are later work** (I11). Version 1's checks compare
+   `svg-render` with the same drawing made directly with the raster library,
+   and with small hand-checked pictures.
 
-The raster questions (join and cap staging, large uploads in the reference
-evaluator) are in [raster.md](raster.md).
+The raster decisions (joins and caps, the helpers, option spelling, uploads in
+the reference evaluator) are in [raster.md](raster.md).
 
 ## Later, enabled by the same libraries
 

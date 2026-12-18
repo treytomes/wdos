@@ -1,7 +1,7 @@
-# XML: reading and writing (proposed)
+# XML: reading and writing
 
-**Status: proposed 2026-12-17, not yet accepted.** Track I in [TODO.md](../TODO.md)
-settles and builds it. The first consumer is [svg.md](svg.md); the library is
+**Status: accepted 2026-12-17** (TODO.md, Track I, I1). Track I in
+[TODO.md](../TODO.md) builds it. The first consumer is [svg.md](svg.md); the library is
 general on purpose, so Tiled maps (`.tmx`, `.tsx`) and other XML formats can
 use it later.
 
