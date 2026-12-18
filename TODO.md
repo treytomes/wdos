@@ -1290,39 +1290,53 @@ Independent of the rest; it can ship before any other step.
 
 ### I6. `(require 'raster)`: paths and fills
 
-- [ ] Rasters (`make-raster`, `raster-pixel`, `raster-clear!`,
+- [x] Rasters (`make-raster`, `raster-pixel`, `raster-clear!`,
       `raster-rgba`, `raster->image`, `raster-draw!`), path builders and
-      transforms, in both evaluators.
-- [ ] `raster-fill!`: flattening, nonzero and even-odd rules, 4×4 coverage and
+      transforms, in both evaluators. (Also `transform-point`, which the
+      chapter and SVG's viewBox need.)
+- [x] `raster-fill!`: flattening, nonzero and even-odd rules, 4×4 coverage and
       `'crisp`, `'opacity`, `'transform`, source-over compositing.
-- [ ] Paces in both evaluators: exactly equal drawing without rotations, skews
+- [x] Paces in both evaluators: exactly equal drawing without rotations, skews
       or arcs, raster.md's tolerance with them, every bound, rasters in session images
-      and handle refusal.
-- [ ] Measured against I1's speed budget: the minimum of interleaved runs, not
-      one run; the numbers recorded here.
-- [ ] **Documented:** new chapter 19, "Raster drawing": rasters, paths,
+      and handle refusal. (`tools/paces-raster.mjs`; session images compiled.)
+- [x] Measured against I1's speed budget: the minimum of interleaved runs, not
+      one run; the numbers recorded here. Minimums of five: a 32×32
+      anti-aliased tile 3.95 ms compiled and 5.35 ms reference, crisp 0.8 and
+      2.4 ms; a 256×256 sheet 569 and 854 ms, all inside the budget. Getting
+      there took a difference array for spans and a fast path for the compiled
+      runtime's `exact`, which was 18 times slower than the reference
+      evaluator's (raster.md, Speed).
+- [x] **Documented:** new chapter 19, "Raster drawing": rasters, paths,
       transforms, fills and the rendering rules; `raster-tile.lisp` draws a
-      grass tile in code and shows it as a tile map.
+      grass tile in code and shows it as a tile map. (Four tiles: grass,
+      flowers, a path and a stone.)
 
 ### I7. `(require 'raster)`: strokes
 
-- [ ] `raster-stroke!`: outlines from the flattened path, with miter, round
+- [x] `raster-stroke!`: outlines from the flattened path, with miter, round
       and bevel joins, the miter limit, and butt, round and square caps, as I1
-      stages them; paces in both evaluators.
-- [ ] **Documented:** chapter 19 gains strokes, joins and caps;
+      stages them; paces in both evaluators. Built in path units and then
+      transformed, so a skew or uneven scale shapes the stroke as SVG's does;
+      round pieces use a rational circle, so strokes draw identically in both
+      evaluators; overlapping pieces paint once.
+- [x] **Documented:** chapter 19 gains strokes, joins and caps;
       `raster-strokes.lisp` draws each join and cap side by side.
 
 ### I8. `(require 'svg)`: reading and validation
 
-- [ ] `svg-load`, `string->svg`, `svg-validate` to the normalized form:
+- [x] `svg-load`, `string->svg`, `svg-validate` to the normalized form:
       viewBox, path data made absolute, styles merged, colors and transforms
       parsed; every refusal in the subset, including referenced definitions.
-      Paces in both evaluators, with real Inkscape files.
-- [ ] Read-only `/usr/images` seeded at every start, as `/usr/sounds` is, from
+      Paces in both evaluators, with real Inkscape files. (`tools/paces-svg.mjs`:
+      the Inkscape fixture is refused for its text label and the Illustrator one
+      for its style element; the Inkscape-style tile sheet validates. A root
+      with an id, transform or style becomes a group around the drawing, and a
+      nested `svg` is refused.)
+- [x] Read-only `/usr/images` seeded at every start, as `/usr/sounds` is, from
       one inventory every host uses (`src/cog/sounds.js` is the sounds'),
       including the VS Code runtime's packaged assets; its first sample is a
-      JRPG tile sheet.
-- [ ] **Documented:** new chapter 20, "SVG graphics": loading, the subset,
+      JRPG tile sheet. (`src/cog/images.js`; `assets/images/jrpg-tiles.svg`.)
+- [x] **Documented:** new chapter 20, "SVG graphics": loading, the subset,
       the normalized form and refusals; `svg-validate.lisp` prints a normalized
       document and a caught refusal.
 

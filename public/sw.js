@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '8376d6a09e4f';
+const VERSION = '96a91419e3c7';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -84,6 +84,7 @@ const PRECACHE = [
   './assets/sounds/score.sfx',
   './assets/sounds/victory.sfx',
   './assets/sounds/wall.sfx',
+  './assets/images/jrpg-tiles.svg',
   './src/fs/audio-protocol.js',
   './src/fs/providers/audio.js',
   './src/os/audio-backend.js',
@@ -102,6 +103,8 @@ const PRECACHE = [
   './docs/manual/16-databases.html',
   './docs/manual/17-host-programs.html',
   './docs/manual/18-xml.html',
+  './docs/manual/19-raster-drawing.html',
+  './docs/manual/20-svg-graphics.html',
   './docs/applications/eliza.app.json',
   './lib/console-event.lisp',
   './lib/input-event.lisp',
@@ -140,6 +143,8 @@ const PRECACHE = [
   './lib/proc.lisp',
   './lib/pretty.lisp',
   './lib/xml.lisp',
+  './lib/raster.lisp',
+  './lib/svg.lisp',
   './lib/prompt.lisp',
   './lib/regex.lisp',
   './lib/test.lisp',
@@ -173,6 +178,7 @@ const PRECACHE = [
   './src/cog/interpreter.js',
   './src/cog/kernel.js',
   './src/cog/sounds.js',
+  './src/cog/images.js',
   './src/cog/utilities.js',
   './src/cog/games.js',
   './usr/games/common/init.lisp',
@@ -251,6 +257,9 @@ const PRECACHE = [
   './docs/examples/pixel-points.lisp',
   './docs/examples/pixel-curves.lisp',
   './docs/examples/rgba-image.lisp',
+  './docs/examples/raster-tile.lisp',
+  './docs/examples/raster-strokes.lisp',
+  './docs/examples/svg-validate.lisp',
   './docs/examples/bitmap-images.lisp',
   './docs/examples/bitmap-png.lisp',
   './docs/examples/bitmap-png-draw.lisp',

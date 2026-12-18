@@ -265,3 +265,21 @@ for an anti-aliased fill, checked in I6:
 
 Paces in the reference evaluator draw at most 64×64. Records, bytevectors and
 colors were checked to survive a session image in the compiled runtime.
+
+**Measured in I6 (2026-12-17),** the minimum of five interleaved runs, with a
+tile timed as 20 in a loop because the compiled clock advances about every
+16 ms:
+
+| | Compiled | Reference |
+| --- | --- | --- |
+| 32×32 tile, anti-aliased (a curved body, two circles) | 3.95 ms | 5.35 ms |
+| 32×32 tile, crisp | 0.8 ms | 2.4 ms |
+| 256×256 sheet (a circle, a rounded rectangle) | 569 ms | 854 ms |
+
+Two changes got there. The first draft spent 3.8 s compiled on the sheet:
+- a sample row now adds whole-pixel spans to a difference array, summed once
+  per pixel row, instead of touching every pixel it crosses;
+- the compiled runtime's `exact` converts an integral float under 2^26 with one
+  truncation. It used to split every float into mantissa and exponent and
+  multiply them out, at about 6 µs a call, 18 times the reference
+  evaluator's.

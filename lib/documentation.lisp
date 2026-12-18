@@ -1682,7 +1682,7 @@
 ;;; Written for wdos, by hand: its own names, and sections of its own. An entry
 ;;; here for a name above replaces cog-lisp's, where wdos's does otherwise.
 
-(categories "Directories" "Compiled code" "Images" "XML")
+(categories "Directories" "Compiled code" "Images" "XML" "Raster drawing" "SVG graphics")
 
 ;; Derived forms
 (define-record-type "Derived forms" macro
@@ -1781,3 +1781,59 @@
   "The string value of the element's attribute name, a symbol, or default, #f when not given, when it has none. Load with (require 'xml).")
 (xml-children "XML" procedure "(xml-children node [name])"
   "A document's or element's children in order, without the attribute list: elements, strings, and *PI* and *COMMENT* nodes. With name, a symbol, only the child elements of that name. Load with (require 'xml).")
+(make-raster "Raster drawing" procedure "(make-raster width height [color])"
+  "A fresh raster of width by height pixels, transparent, or filled with color. At most 4096 pixels on each side and 4194304 in all. Load with (require 'raster).")
+(raster? "Raster drawing" procedure "(raster? value)"
+  "Whether value is a raster made by make-raster. Load with (require 'raster).")
+(raster-width "Raster drawing" procedure "(raster-width raster)"
+  "The raster's width in pixels. Load with (require 'raster).")
+(raster-height "Raster drawing" procedure "(raster-height raster)"
+  "The raster's height in pixels. Load with (require 'raster).")
+(raster-pixel "Raster drawing" procedure "(raster-pixel raster x y)"
+  "A fresh color for the pixel at x, y, straight alpha, or #f outside the raster. Load with (require 'raster).")
+(raster-clear! "Raster drawing" procedure "(raster-clear! raster [color])"
+  "Replaces every pixel with color, or with transparent. Load with (require 'raster).")
+(raster-rgba "Raster drawing" procedure "(raster-rgba raster)"
+  "A fresh bytevector of the raster's pixels as straight-alpha RGBA, four bytes a pixel, row by row from the top left: what rgba->image takes. Load with (require 'raster).")
+(raster->image "Raster drawing" procedure "(raster->image raster)"
+  "An owned image of the raster's pixels, for draw-image, sprites and tile sets: rgba->image of raster-rgba. Release it with release-image!; the raster is unchanged. Load with (require 'raster).")
+(raster-draw! "Raster drawing" procedure "(raster-draw! dest src x y [opacity])"
+  "Composites the raster src onto dest with its top left at x, y, source-over, its alpha multiplied by opacity (0 to 1, default 1). The parts outside dest are left out. Load with (require 'raster).")
+(raster-fill! "Raster drawing" procedure "(raster-fill! raster path color ['rule 'nonzero] ['transform m] ['opacity o] ['crisp #t])"
+  "Fills path's inside with color, source-over. rule is nonzero, the default, or evenodd; transform maps path units to pixels; opacity, 0 to 1, multiplies the color's alpha; crisp takes one sample a pixel instead of 16, for hard pixel-art edges. Every argument is checked before anything is drawn. Load with (require 'raster).")
+(raster-stroke! "Raster drawing" procedure "(raster-stroke! raster path color width ['join 'miter] ['cap 'butt] ['miter-limit 4] ['transform m] ['opacity o] ['crisp #t])"
+  "Paints a line width wide along path, centred on it, source-over. join, where segments meet, is miter (the default), round or bevel, and a miter longer than miter-limit (at least 1, default 4) times the width becomes a bevel, as SVG's; cap, at the ends of an open subpath, is butt (the default), round or square. width is in path units, so the transform scales it with the shape. opacity and crisp are as for raster-fill!. Where the line overlaps itself it is painted once. Every argument is checked before anything is drawn. Load with (require 'raster).")
+(rect-path "Raster drawing" procedure "(rect-path x y w h [rx [ry]])"
+  "A rectangle's path from x, y, w wide and h high, clockwise, with corners rounded by rx and ry as SVG's rect: one radius serves for both, and each is at most half the side. A zero width or height is the empty path. Load with (require 'raster).")
+(circle-path "Raster drawing" procedure "(circle-path cx cy r)"
+  "A circle's path around cx, cy: ellipse-path with both radii r. Load with (require 'raster).")
+(ellipse-path "Raster drawing" procedure "(ellipse-path cx cy rx ry)"
+  "An ellipse's path around cx, cy, clockwise from its right-hand point, as two arcs. A zero radius is the empty path. Load with (require 'raster).")
+(polyline-path "Raster drawing" procedure "(polyline-path points)"
+  "A path through points, a list of (x y), unclosed: (M ...) then (L ...) for each further point. Load with (require 'raster).")
+(polygon-path "Raster drawing" procedure "(polygon-path points)"
+  "A closed path through points, a list of (x y): polyline-path's, then (Z). Load with (require 'raster).")
+(path-append "Raster drawing" procedure "(path-append path ...)"
+  "One path holding each path's commands in turn. Load with (require 'raster).")
+(transform-identity "Raster drawing" procedure "(transform-identity)"
+  "The transform that changes nothing, #(1 0 0 1 0 0). Load with (require 'raster).")
+(transform-translate "Raster drawing" procedure "(transform-translate m tx ty)"
+  "m, then a move by tx, ty in m's coordinates, as SVG's translate(). Load with (require 'raster).")
+(transform-scale "Raster drawing" procedure "(transform-scale m sx [sy])"
+  "m, then a scale by sx and sy (sy defaults to sx), as SVG's scale(). Load with (require 'raster).")
+(transform-rotate "Raster drawing" procedure "(transform-rotate m degrees [cx cy])"
+  "m, then a rotation by degrees about the origin or cx, cy, clockwise on the screen because y grows down, as SVG's rotate(). Load with (require 'raster).")
+(transform-skew-x "Raster drawing" procedure "(transform-skew-x m degrees)"
+  "m, then a horizontal skew by degrees, as SVG's skewX(). Load with (require 'raster).")
+(transform-skew-y "Raster drawing" procedure "(transform-skew-y m degrees)"
+  "m, then a vertical skew by degrees, as SVG's skewY(). Load with (require 'raster).")
+(transform-multiply "Raster drawing" procedure "(transform-multiply a b)"
+  "The transform that applies b, then a: the matrix product a times b. Load with (require 'raster).")
+(transform-point "Raster drawing" procedure "(transform-point m x y)"
+  "The point x, y moved by the transform m, as a list (x y). Load with (require 'raster).")
+(svg-load "SVG graphics" procedure "(svg-load path)"
+  "The normalized document for the SVG file at path, read as string->svg reads text. The file is read whole, up to the XML library's 1048576 characters, and closed on return or unwind. Load with (require 'svg).")
+(string->svg "SVG graphics" procedure "(string->svg text)"
+  "The normalized document for SVG text: xml-read with the SVG namespace, then svg-validate. Load with (require 'svg).")
+(svg-validate "SVG graphics" procedure "(svg-validate sxml)"
+  "A fresh normalized document for an SVG document read with xml-read: (wdos-svg (format . 1) (view-box x y width height) (preserve-aspect-ratio ...) node ...), each node (kind fields child ...) with path data absolute, styles merged into one style alist, colors as color records and transforms as six-number matrices. Signals an error naming the element for anything outside the subset (chapter 20 of the manual); the input is not changed. Read with the namespace list ((svg . \"http://www.w3.org/2000/svg\")), as string->svg does. Load with (require 'svg).")

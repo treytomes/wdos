@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 
 import { COG_EXAMPLES, COG_LIBRARY, createCogKernel, examplePath } from '../src/cog/kernel.js';
 import { COG_SOUNDS, soundPath } from '../src/cog/sounds.js';
+import { COG_IMAGES, imagePath } from '../src/cog/images.js';
 import { COG_UTILITIES, utilityPath } from '../src/cog/utilities.js';
 import { COG_GAMES, gamePath } from '../src/cog/games.js';
 import { RecordingAudioBackend } from '../src/os/audio-backend.js';
@@ -102,6 +103,7 @@ const SEED = /** @type {ReadonlyArray<readonly [string, string]>} */ ([
   ...COG_LIBRARY.map((path) => /** @type {const} */ ([`/${path}`, readFileSync(join(ROOT, path), 'utf8')])),
   ...COG_EXAMPLES.map((path) => /** @type {const} */ ([examplePath(path), readFileSync(join(ROOT, path), 'utf8')])),
   ...COG_SOUNDS.map((path) => /** @type {const} */ ([soundPath(path), readFileSync(join(ROOT, path), 'utf8')])),
+  ...COG_IMAGES.map((path) => /** @type {const} */ ([imagePath(path), readFileSync(join(ROOT, path), 'utf8')])),
   ...COG_UTILITIES.map((path) => /** @type {const} */ ([utilityPath(path), readFileSync(join(ROOT, path), 'utf8')])),
   ...COG_GAMES.map((path) => /** @type {const} */ ([gamePath(path), readFileSync(join(ROOT, path), 'utf8')])),
 ]);

@@ -162,6 +162,8 @@ const SECTION_CHAPTER = {
   'Audio': 'Chapter 14 of the manual, [Finite audio](14-finite-audio.md), covers genuine activation, immutable clips, bounded playback, readiness, cleanup and examples.',
   'Hash tables': 'Chapter 10 of the manual, [Hash tables](10-hash-tables.md), explains them and follows an example.',
   'XML': 'Chapter 18 of the manual, [XML](18-xml.md), covers reading documents as SXML, namespaces, what is refused and the bounds.',
+  'Raster drawing': 'Chapter 19 of the manual, [Raster drawing](19-raster-drawing.md), covers rasters, paths, transforms, fills, strokes and the rendering rules.',
+  'SVG graphics': 'Chapter 20 of the manual, [SVG graphics](20-svg-graphics.md), covers loading, the subset, the normalized document and refusals.',
   'The system': 'Chapter 12 of the manual, [Console, input and program text layers](12-console-input-and-layers.md), gives the full console, layer, timing and prompt reference. [General keyboard events](12-console-input-and-layers.md#general-keyboard-events) covers input-* procedures, exact shortcuts and recovery alongside legacy raw input.',
 };
 

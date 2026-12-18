@@ -29,6 +29,7 @@
 
 import { COG_EXAMPLES, COG_LIBRARY, createCogKernel, examplePath } from './src/cog/kernel.js';
 import { COG_SOUNDS, soundPath } from './src/cog/sounds.js';
+import { COG_IMAGES, imagePath } from './src/cog/images.js';
 import { COG_UTILITIES, utilityPath } from './src/cog/utilities.js';
 import { COG_GAMES, gamePath } from './src/cog/games.js';
 import { fetchAppConfig } from './src/config.js';
@@ -263,6 +264,7 @@ async function main() {
   // (load "/usr/examples/...").
   const examples = await fetchTexts(COG_EXAMPLES);
   const sounds = await fetchTexts(COG_SOUNDS);
+  const images = await fetchTexts(COG_IMAGES);
   const utilities = await fetchTexts(COG_UTILITIES);
   const games = await fetchTexts(COG_GAMES);
   const atlas = await loadFontAtlas();
@@ -367,6 +369,7 @@ async function main() {
       ...[...library].map(([path, text]) => /** @type {const} */ ([`/${path}`, text])),
       ...[...examples].map(([path, text]) => /** @type {const} */ ([examplePath(path), text])),
       ...[...sounds].map(([path, text]) => /** @type {const} */ ([soundPath(path), text])),
+      ...[...images].map(([path, text]) => /** @type {const} */ ([imagePath(path), text])),
       ...[...utilities].map(([path, text]) => /** @type {const} */ ([utilityPath(path), text])),
       ...[...games].map(([path, text]) => /** @type {const} */ ([gamePath(path), text])),
     ],

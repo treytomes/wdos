@@ -894,6 +894,8 @@ async function prompt(compiled, options = {}) {
   seedRoot(vfs, [
     ['/usr/examples/console-backdrop-init.lisp', readFileSync(join(ROOT, 'docs/examples/console-backdrop-init.lisp'), 'utf8')],
     ['/lib/documentation.lisp', readFileSync(join(ROOT, 'lib/documentation.lisp'), 'utf8')],
+    // The compiled VM requires libraries from the disk; the reference kernel reads them itself.
+    ['/lib/raster.lisp', readFileSync(join(ROOT, 'lib/raster.lisp'), 'utf8')],
   ]);
   if (options.homeInit !== undefined) seedRoot(vfs, [
     ['/home/init.lisp', options.homeInit],
@@ -2696,6 +2698,43 @@ for(const compiled of [false,true]) {
       await p.type('(guard (e (else \'image-quota)) (run-file "/usr/examples/tile-composition.lisp"))');
       assert.match(output(p.text),/image-quota/u);assert.equal(g.bitmaps.entries.size,63);
       ids.forEach(id=>g.bitmaps.release(id));await p.type('(release-image! owned)');assert.equal(g.bitmaps.bytes,0);
+    } finally {p.stop();}
+  });
+  await check(`I7 ${label}: raster-strokes.lisp quiet-loads, draws each join and cap, and releases everything`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      seedRoot(p.vfs,[['/usr/examples/raster-strokes.lisp',readFileSync(join(ROOT,'docs/examples/raster-strokes.lisp'),'utf8')]]);
+      await p.type('(load "/usr/examples/raster-strokes.lisp")');
+      const g=p.machine.host._graphics;assert.equal(p.manager.display(0).mode,0);assert.equal(g.bitmaps.bytes,0);
+      // The miter's tip is above the round and bevel joins' tops; the square
+      // cap reaches past the butt cap's end.
+      await p.type("(let ((r (stroke-sheet))) (map (lambda (xy) (color-blue (raster-pixel r (car xy) (cadr xy)))) '((26 3) (74 3) (122 3) (21 48) (21 72))))");
+      assert.match(output(p.text),/\(200 40 40 40 200\)\n/u,output(p.text));
+      const from=output(p.text).length;
+      await p.type('(run-file "/usr/examples/raster-strokes.lisp")');
+      assert.doesNotMatch(output(p.text).slice(from),/error:|break>|1>/u,output(p.text).slice(from));
+      assert.equal(g.bitmaps.bytes,0);assert.equal(p.manager.display(0).mode,0);
+      await p.type("(set-display-mode! 0 'solid-color)");
+      await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/raster-strokes.lisp"))');assert.match(output(p.text),/busy-refused/u);
+      await p.type("(set-display-mode! 0 'off)");
+    } finally {p.stop();}
+  });
+  await check(`I6 ${label}: raster-tile.lisp draws its sheet in code, quiet-loads, runs finitely and releases everything`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      seedRoot(p.vfs,[['/usr/examples/raster-tile.lisp',readFileSync(join(ROOT,'docs/examples/raster-tile.lisp'),'utf8')]]);
+      await p.type('(load "/usr/examples/raster-tile.lisp")');
+      const g=p.machine.host._graphics;assert.equal(p.manager.display(0).mode,0);assert.equal(g.bitmaps.bytes,0);
+      // Grass, a flower's hard centre, the path's sand and the stone's body.
+      await p.type("(let ((r (tile-sheet))) (map (lambda (xy) (let ((c (raster-pixel r (car xy) (cadr xy)))) (list (color-red c) (color-green c) (color-blue c) (color-alpha c)))) '((0 0) (27 9) (36 10) (55 10))))");
+      assert.match(output(p.text),/\(\(68 170 34 255\) \(250 210 40 255\) \(190 150 90 255\) \(140 140 150 255\)\)\n/u,output(p.text));
+      const from=output(p.text).length;
+      await p.type('(run-file "/usr/examples/raster-tile.lisp")');
+      assert.doesNotMatch(output(p.text).slice(from),/error:|break>|1>/u,output(p.text).slice(from));
+      assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);assert.equal(p.manager.display(0).mode,0);
+      await p.type("(set-display-mode! 0 'pixel)");
+      await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/raster-tile.lisp"))');assert.match(output(p.text),/busy-refused/u);
+      await p.type("(set-display-mode! 0 'off)");
     } finally {p.stop();}
   });
   await check(`F6 ${label}: input interruption continue/abort and console screen/header suppression preserve ownership`,async()=>{

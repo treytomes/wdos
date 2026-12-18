@@ -115,6 +115,7 @@ char=?
 char>=?
 char>?
 char?
+circle-path
 clear
 clear!
 close-input-port
@@ -238,6 +239,7 @@ draw-poly
 draw-rect
 draw-thick-line
 dynamic-wind
+ellipse-path
 eof-object
 eof-object?
 eq?
@@ -397,6 +399,7 @@ make-display
 make-hash-table
 make-image
 make-parameter
+make-raster
 make-sprite
 make-string
 make-tile-set
@@ -430,11 +433,14 @@ or
 owned-display?
 pair?
 parameterize
+path-append
 peek-char
 peek-u8
 pen-color
 pixel
 pixel-dimensions
+polygon-path
+polyline-path
 positive?
 procedure-documentation
 procedure?
@@ -445,6 +451,16 @@ quote
 quotient
 raise
 raise-continuable
+raster->image
+raster-clear!
+raster-draw!
+raster-fill!
+raster-height
+raster-pixel
+raster-rgba
+raster-stroke!
+raster-width
+raster?
 rational?
 rationalize
 read
@@ -457,6 +473,7 @@ read-string
 read-u8
 real?
 reboot
+rect-path
 reduce
 release-display!
 release-image!
@@ -543,6 +560,7 @@ string
 string->list
 string->number
 string->sfx
+string->svg
 string->symbol
 string-append
 string-ci=?
@@ -569,6 +587,8 @@ string>?
 string?
 substring
 subvector
+svg-load
+svg-validate
 symbol->string
 symbol?
 syntax-error
@@ -582,6 +602,14 @@ tile-set-dimensions
 tile-set-image
 tile-set?
 tile-size
+transform-identity
+transform-multiply
+transform-point
+transform-rotate
+transform-scale
+transform-skew-x
+transform-skew-y
+transform-translate
 truncate
 truncate-quotient
 truncate-remainder

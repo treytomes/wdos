@@ -1174,6 +1174,9 @@
   (cond ((not (%fl-finite? x))
          (%fail (string-append (if who (string-append who ": ") "") "no exact value for " (%fl->string x))))
         ((%fl= x %fl-zero) 0)
+        ;; The common case, an integral float well inside the fixnums, in
+        ;; one truncation instead of a mantissa times a power of two.
+        ((if (%fl< (%fl-abs x) %fl-2^26) (%fl= (%fl-floor x) x) #f) (%flonum->fixnum x))
         (else
          (let* ((parts (%fl-parts (%fl-abs x)))
                 (v (%mul (%car parts) (%exact-pow2 (%cdr parts)))))
@@ -5405,7 +5408,7 @@
   (list "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Audio" "Lists"
         "Characters" "Strings" "Vectors" "Hash tables" "Control"
         "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files"
-        "The system" "The compiler and reader" "Directories" "Compiled code" "Images" "XML"))
+        "The system" "The compiler and reader" "Directories" "Compiled code" "Images" "XML" "Raster drawing" "SVG graphics"))
 
 (define (%path-folder path)
   (let loop ((i (%fx- (%string-length path) 1)))

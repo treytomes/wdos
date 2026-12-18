@@ -67,6 +67,8 @@ const MODULES = [
   'paces-color.mjs',
   'paces-pretty.mjs',
   'paces-xml.mjs',
+  'paces-raster.mjs',
+  'paces-svg.mjs',
   'paces-main-module.mjs',
   'paces-directory-entry.mjs',
   'paces-tilde-home.mjs',

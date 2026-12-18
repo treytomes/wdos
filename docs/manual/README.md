@@ -70,6 +70,13 @@ there too.
 18. [XML](18-xml.md): documents read as SXML lists, the helpers that take
     them apart, writing them back, namespaces mapped to your prefixes, what
     is refused and the bounds.
+19. [Raster drawing](19-raster-drawing.md): `(require 'raster)`, shapes
+    filled into pixel buffers in Lisp, smooth or crisp, moved by transforms,
+    and made into images and tile sets; the rendering rules, speed and
+    bounds.
+20. [SVG graphics](20-svg-graphics.md): `(require 'svg)`, standard SVG files
+    from an editor read as list data: the subset, the normalized document,
+    refusals and the sample drawings in `/usr/images`.
 
 ## Conventions
 
