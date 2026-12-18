@@ -12,6 +12,7 @@ import * as semantics from './semantics.mjs';
 const require = createRequire(import.meta.url);
 const { format } = require('./forms.js');
 const { hoverMarkdown } = require('./builtins.js');
+const { roleFor, packageFor } = require('./project.js');
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 const cancelled = () => Object.assign(new Error('analysis cancelled'), { name: 'AbortError' });
 export function positionAt(text, offset) {
@@ -30,7 +31,7 @@ function flatten(nodes) {
 function allNodes(nodes) { return nodes.flatMap((node) => [node, ...allNodes(node.children)]); }
 
 export class Language {
-  constructor({ root = defaultRoot, workspaces = [], builtins, timeout = 10000, mode = 'source' } = {}) {
+  constructor({ root = defaultRoot, workspaces = [], builtins, timeout = 10000, mode = 'source', project } = {}) {
     this.root = root;
     this.workspaces = workspaces.map((root) => resolve(root));
     this.builtins = builtins ?? JSON.parse(readFileSync(new URL('../builtins.json', import.meta.url), 'utf8'));
@@ -47,6 +48,10 @@ export class Language {
     this.jobs = new AnalysisQueue();
     this.revision = 0;
     this.definitions = [];
+    this.project = project;
+    this.catalog = new Map();
+    this.coverageReasons = [];
+    this.maxDocuments = project ? 512 : 200;
   }
   allowed(uri) {
     try { return uri.startsWith('untitled:') || this.workspaces.some((root) => inside(root, fileURLToPath(uri))); }
@@ -89,8 +94,8 @@ export class Language {
       const current = collection.get(uri);
       const size = [...collection.values()].reduce((total, doc) => total + Buffer.byteLength(doc.text), 0)
         - (current ? Buffer.byteLength(current.text) : 0);
-      if ((!current && collection.size >= 200) || size + Buffer.byteLength(text) > MAX_BYTES)
-        throw new Error('source index exceeds 200 files or 4 MiB');
+      if ((!current && collection.size >= this.maxDocuments) || size + Buffer.byteLength(text) > MAX_BYTES)
+        throw new Error(`source index exceeds ${this.maxDocuments} files or 4 MiB`);
     };
     checkQuota();
     const parsed = await this.reader.parse(text, { signal });
@@ -116,20 +121,27 @@ export class Language {
     let count = seen.size;
     let bytes = [...seen].reduce((sum, uri) => sum + Buffer.byteLength(this.documents.get(uri).text), 0);
     let complete = true;
+    const catalog = new Map();
+    const reasons = new Set();
     for (const root of this.workspaces) {
       const bridge = diskBridge(root);
       const visit = async (folder, depth) => {
         if (signal?.aborted) throw cancelled();
-        if (depth > 8) { complete = false; return; }
+        if (depth > 8) { complete = false; reasons.add('directory depth limit'); return; }
         let entries;
-        try { entries = await bridge.list(folder); } catch { complete = false; return; }
+        try { entries = await bridge.list(folder); } catch { complete = false; reasons.add('unreadable directory'); return; }
         for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-          if (count >= 200 || bytes >= MAX_BYTES) { complete = false; break; }
+          if ((!this.project && (count >= this.maxDocuments || bytes >= MAX_BYTES)) || catalog.size >= 512) {
+            complete = false; reasons.add('source index limit'); break;
+          }
           if (entry.name.startsWith('.') || ['node_modules', 'dist', 'build', 'out', 'target', 'runtime'].includes(entry.name)) continue;
           const name = folder ? folder + '/' + entry.name : entry.name;
           if (entry.kind === 'dir') await visit(name, depth + 1);
           else if (entry.name.endsWith('.lisp')) {
             const uri = pathToFileURL(resolve(root, name)).href;
+            catalog.set(uri, { path: name, role: this.project ? roleFor(this.project, name) : 'code',
+              package: this.project ? packageFor(this.project, name) : name.split('/')[0] });
+            if (this.project) continue; // Metadata catalog only; opening/analysis acquires source.
             if (seen.has(uri)) continue;
             try {
               const source = (await bridge.read(name, { signal })).toString('utf8');
@@ -137,14 +149,40 @@ export class Language {
               if (bytes > MAX_BYTES) { complete = false; break; }
               await this.store(uri, source, -1, false, this.documents, signal);
               seen.add(uri); count++;
-            } catch (error) { if (error.name === 'AbortError') throw error; complete = false; }
+            } catch (error) { if (error.name === 'AbortError') throw error; complete = false; reasons.add('unreadable/oversized source'); }
           }
         }
       };
       await visit('', 0);
     }
-    if (complete) for (const [uri, doc] of this.documents) if (!doc.open && !seen.has(uri)) this.forget(uri);
+    if (complete) for (const [uri, doc] of this.documents) if (!doc.open && !(this.project ? catalog.has(uri) : seen.has(uri))) this.forget(uri);
+    this.catalog = catalog;
+    this.coverageReasons = [...reasons];
     this.scanComplete = complete;
+  }
+  async materialize(signal) {
+    if (!this.project) return;
+    for (const uri of this.catalog.keys()) {
+      if (signal?.aborted) throw cancelled();
+      if (this.documents.get(uri)?.open) continue;
+      const file = fileURLToPath(uri), root = this.workspaces.find(root => inside(root, file));
+      try {
+        const text = (await diskBridge(root).read(relative(root, file).split(sep).join('/'), { signal })).toString('utf8');
+        await this.store(uri, text, -1, false, this.documents, signal);
+      } catch (error) {
+        if (error.name === 'AbortError') throw error;
+        this.scanComplete = false;
+        this.coverageReasons = [...new Set([...this.coverageReasons, 'unreadable/oversized source or parsed-source budget'])];
+        throw new Error('Workspace source coverage is incomplete: ' + error.message);
+      }
+    }
+  }
+  indexStatus() {
+    const roles = { code: 0, fixtures: 0, data: 0, other: 0 };
+    for (const entry of this.catalog.values()) roles[entry.role]++;
+    return { complete: this.scanComplete === true, reasons: this.coverageReasons, catalogued: this.catalog.size,
+      parsed: this.documents.size, roles, lazy: Boolean(this.project), sourceRoots: this.workspaces,
+      limits: { catalogueFiles: this.project ? 512 : 200, parsedBytes: MAX_BYTES, dependencyFiles: 200, dependencyBytes: MAX_BYTES } };
   }
   document(uri) {
     const doc = this.documents.get(uri) ?? this.libraries.get(uri);
@@ -176,6 +214,10 @@ export class Language {
       if (!inside(root, file)) throw new Error('dependency escapes its source root');
     }
     let uri = pathToFileURL(file).href;
+    // A runtime checkout can also be the editable project (wdos itself).
+    // Its library imports must see workspace overlays, not a second readonly
+    // copy. Libraries outside source roots retain their protected classification.
+    if (collection === this.libraries && this.allowed(uri)) collection = this.documents;
     const old = collection.get(uri);
     if (old?.open) return uri;
     const bridge = diskBridge(root);
@@ -185,6 +227,7 @@ export class Language {
       file = resolve(file, 'init.lisp');
       name = relative(root, file).split(sep).join('/');
       uri = pathToFileURL(file).href;
+      if (collection === this.libraries && this.allowed(uri)) collection = this.documents;
       if ((await bridge.stat(name)).kind !== 'file') throw new Error('directory entry init.lisp must be a file');
       if (collection.get(uri)?.open) return uri;
     } else if (info.kind !== 'file') throw new Error('dependency must be a file; only load selects a directory initializer');
@@ -355,5 +398,6 @@ export class Language {
     for (const job of this.pending.values()) job.controller.abort();
     this.jobs.close(); this.reader.close();
     this.documents.clear(); this.libraries.clear(); this.cache.clear(); this.dependants.clear();
+    this.catalog.clear();
   }
 }

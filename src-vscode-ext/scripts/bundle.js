@@ -9,7 +9,7 @@ const { fileManifest, sha256 } = require('../src/toolchain.mjs');
 const { analyzeSnapshot } = require('../src/runtime.mjs');
 const root = path.resolve(__dirname, '..');
 const repository = path.resolve(root, '..');
-const inputs = ['src', 'lib', 'usr/util', 'usr/games', 'assets/wasm', 'assets/sounds', 'assets/images', 'LICENSES', 'docs/examples'];
+const inputs = ['src', 'lib', 'usr/util', 'usr/games', 'assets/wasm', 'assets/fonts', 'assets/sounds', 'assets/images', 'LICENSES', 'docs/examples'];
 function inputManifest() {
   const files = { 'package.json': sha256(fs.readFileSync(path.join(repository, 'package.json'))) };
   for (const name of inputs) for (const [file, hash] of Object.entries(fileManifest(path.join(repository, name))))
@@ -25,6 +25,8 @@ async function main() {
   if (generated.error || generated.status !== 0) throw new Error('Editor metadata is stale; run npm run generate.\n' + generated.stderr);
   const checked = cp.spawnSync(process.execPath, [path.join(repository, 'tools/build-compiler.mjs'), '--check'], { cwd: repository, encoding: 'utf8' });
   if (checked.error || checked.status !== 0) throw new Error('Compiler seed is stale; run npm run compiler.\n' + checked.stdout + checked.stderr);
+  const atlas = cp.spawnSync(process.execPath, [path.join(repository, 'tools/make-font-atlas.mjs')], { cwd: repository, encoding: 'utf8' });
+  if (atlas.error || atlas.status !== 0) throw new Error('Font atlas generation failed.\n' + atlas.stderr);
   const stage = fs.mkdtempSync(path.join(root, '.wdos-extension-build-'));
   const installed = [];
   try {
@@ -47,7 +49,7 @@ async function main() {
     fs.cpSync(path.join(repository, 'docs/manual'), path.join(stage, 'manual'), { recursive: true });
     const checkedMetadata = cp.spawnSync(process.execPath, [path.join(root, 'scripts/generate.mjs'), '--check'], { cwd: root, encoding: 'utf8' });
     if (checkedMetadata.error || checkedMetadata.status !== 0) throw new Error('Documentation changed while packaging; retry the build.');
-    for (const name of ['runtime.mjs', 'node-worker.mjs', 'language.mjs', 'semantics.mjs', 'server.mjs', 'debug-session.mjs', 'debug-server.mjs', 'source-worker.mjs', 'source-pool.mjs', 'analysis-queue.mjs', 'toolchain.mjs', 'memory-quota.mjs', 'builtins.js'])
+    for (const name of ['test-runner.cjs', 'preview-server.mjs', 'preview-wire.js', 'project.js', 'project-execution.mjs', 'runtime.mjs', 'node-worker.mjs', 'language.mjs', 'semantics.mjs', 'server.mjs', 'debug-session.mjs', 'debug-server.mjs', 'source-worker.mjs', 'source-pool.mjs', 'analysis-queue.mjs', 'toolchain.mjs', 'memory-quota.mjs', 'builtins.js'])
       fs.copyFileSync(path.join(root, 'src', name), path.join(dist, name));
     // Shared Node helpers live in the verified runtime tree in a package.
     const hostFile = path.join(dist, 'runtime.mjs');
@@ -56,6 +58,8 @@ async function main() {
       .replace('../../src/fs/path.js', '../runtime/src/fs/path.js'));
     await esbuild.build({ absWorkingDir: root, entryPoints: ['src/forms.js'], outfile: path.join(dist, 'forms.js'),
       bundle: true, platform: 'node', format: 'cjs', target: 'node24' });
+    await esbuild.build({ absWorkingDir: root, entryPoints: ['src/preview-page.js'], outfile: path.join(dist, 'preview-page.js'),
+      bundle: true, platform: 'browser', format: 'iife', target: 'chrome124' });
     const result = await esbuild.build({ absWorkingDir: root, entryPoints: ['src/extension.js'],
       outfile: path.join(dist, 'extension.js'), bundle: true, platform: 'node', format: 'cjs', target: 'node20',
       external: ['vscode'], metafile: true, logLevel: 'warning' });

@@ -86,6 +86,11 @@ const PENDING = Symbol('pending');
  * @property {(snapshot: unknown) => void} [onDebuggerSnapshot] bounded protected runtime metadata, never session evaluation
  * @property {Uint8Array} [script] fresh batch-entry data; no banner or REPL
  * @property {(message: string) => void} [onFault] batch host diagnostic sink
+ * @property {{buffer:(size:number)=>ArrayBufferLike,
+ * wake:(state:{answer:number,identity:number,data:Uint8Array})=>void,
+ * sync:(state:{keys:Int32Array,clock:BigInt64Array})=>void,
+ * interrupt:()=>void}} [transport] host-owned relay for an external compiled worker;
+ * ordinary browser/Node workers retain the existing shared-buffer path
  */
 
 /**
@@ -167,10 +172,18 @@ export function createReplWorkerKernel(options) {
   }
   const header = bannerLine(options.config);
   // 0: an answer is ready; 1: the answer; 2: Ctrl+C was pressed.
-  const control = new Int32Array(new SharedArrayBuffer(16));
-  const data = new Uint8Array(new SharedArrayBuffer(Math.max(LINE_CAPACITY, DATA_ROOM)));
-  const keys = new Int32Array(new SharedArrayBuffer(CONSOLE_KEY_WORDS * 4));
-  const clock = new BigInt64Array(new SharedArrayBuffer(8));
+  const buffer = options.transport?.buffer ?? (size => new SharedArrayBuffer(size));
+  const control = new Int32Array(buffer(16));
+  const data = new Uint8Array(buffer(Math.max(LINE_CAPACITY, DATA_ROOM)));
+  const keys = new Int32Array(buffer(CONSOLE_KEY_WORDS * 4));
+  const clock = new BigInt64Array(buffer(8));
+  const synchronize = () => options.transport?.sync({ keys, clock });
+  const wake = () => {
+    if (options.transport) {
+      options.transport.wake({ answer: control[1] ?? 0, identity: control[3] ?? 0, data: data.slice() });
+      Atomics.store(control, 0, 0);
+    } else Atomics.notify(control, 0);
+  };
   let releaseKeys = () => {};
   const output = new TextDecoder();
   let consoleFailure = 0;
@@ -397,7 +410,7 @@ export function createReplWorkerKernel(options) {
     waiting = null;
     Atomics.store(control, 1, answer);
     Atomics.store(control, 0, 1);
-    Atomics.notify(control, 0);
+    wake();
     return true;
   };
 
@@ -425,6 +438,7 @@ export function createReplWorkerKernel(options) {
     const host = machine;
     if (host === null || host.halted) return;
     Atomics.store(clock, 0, host.realTime());
+    synchronize();
     if (message.type === 'prompt-symbols') {
       promptNames = symbolSnapshot(message.symbols);
       options.onPromptSymbols?.(promptNames);
@@ -499,6 +513,7 @@ export function createReplWorkerKernel(options) {
     boot(host) {
       machine = host;
       Atomics.store(clock, 0, host.realTime());
+      synchronize();
       releaseKeys = host.mirrorConsoleKeys(keys);
       host.syscall(SYSCALL.clear);
       // The app's header, from its config: the runtime names no app.
@@ -527,6 +542,7 @@ export function createReplWorkerKernel(options) {
         return 0;
       }
       Atomics.store(clock, 0, host.realTime());
+      synchronize();
       return settle(host) ? 1 : 0;
     },
     interrupt(host) {
@@ -538,6 +554,7 @@ export function createReplWorkerKernel(options) {
       const stoppingRead = waiting?.number === SYSCALL.read_line && (waiting.args?.[1] ?? 0) === 1;
       if (waiting?.number === SYSCALL.read_line && !stoppingRead) return false;
       Atomics.store(control, 2, 1);
+      if (options.transport) { options.transport.interrupt(); Atomics.store(control, 2, 0); }
       // A read waiting on a file that answers late, such as a `/dev/net` body
       // whose server is still thinking, would hold the worker until it
       // answered, and the flag above is polled only while code runs. So the
@@ -552,20 +569,20 @@ export function createReplWorkerKernel(options) {
         waiting = null;
         Atomics.store(control, 1, STATUS.busy);
         Atomics.store(control, 0, 1);
-        Atomics.notify(control, 0);
+        wake();
       } else if (waiting?.number === SYSCALL.wait_frame) {
         waiting = null;
         host.cancelFrameWait();
         Atomics.store(control, 1, STATUS.busy);
         Atomics.store(control, 0, 1);
-        Atomics.notify(control, 0);
+        wake();
       } else if (waiting?.number === SYSCALL.control && host.fdDeviceIdentity(waiting.args[0] ?? -1) === 'terminal' &&
           (waiting.args[1] === CONSOLE_CONTROL.readEvent || waiting.args[1] === CONSOLE_CONTROL.readInputEvent)) {
         waiting = null;
         host.cancelConsoleEventRead();
         Atomics.store(control, 1, STATUS.busy);
         Atomics.store(control, 0, 1);
-        Atomics.notify(control, 0);
+        wake();
       } else if (stoppingRead) {
         // The waiting read is answered `busy`, which no line ever is: the
         // runtime, seeing a failed read with the flag set, enters the break
@@ -574,7 +591,7 @@ export function createReplWorkerKernel(options) {
         host.cancelRead();
         Atomics.store(control, 1, STATUS.busy);
         Atomics.store(control, 0, 1);
-        Atomics.notify(control, 0);
+        wake();
       }
       return true;
     },

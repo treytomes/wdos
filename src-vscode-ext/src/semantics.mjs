@@ -20,6 +20,8 @@ async function contexts(language, uri, target, signal) {
   const first = await language.analysis(uri, { signal });
   if (!target.id?.startsWith('global:')) return [first];
   await language.scan(signal);
+  await language.materialize(signal);
+  if (language.project && !language.scanComplete) throw new Error('Workspace source coverage is incomplete; global references/rename cannot omit files.');
   const results = [first];
   for (const [candidate, doc] of language.documents) {
     if (candidate === uri || !nodes(doc.parsed.nodes).some((node) => node.kind === 'symbol' && node.name === target.name)) continue;

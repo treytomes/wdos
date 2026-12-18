@@ -34,6 +34,16 @@ start Pharo, use a cog-lisp image, or depend on the cog-lisp checkout.
   `lisp_completion`, `lisp_expand_macro`, `lisp_format`, `lisp_references`,
   `lisp_rename`, `lisp_signature`.
 - **Rebuild Compiled Runtime** when `wdos.runtimeRoot` points to a wdos checkout.
+- **[Run in wdos Preview](docs/application-preview.md)** uses the actual canvas
+  Host/input owner and the unchanged compiled Node worker. Fresh read-only
+  development and exact production modes are separate; debugger and audio
+  activation are explicit.
+- **[Configured Test Explorer suites](docs/test-explorer.md)** discover explicit
+  Node runner invocations without executing them, serialize selected runs and
+  retain bounded output, failure locations, hashes and runtime context.
+- Explicit [project configuration](docs/project-configuration.md), named
+  applications, fresh execution profiles, lazy512-file source catalogues and
+  visible index/runtime/host status. The compiler's dependency budgets are unchanged.
 
 ## Requirements and setup
 
@@ -85,7 +95,8 @@ runtime. Restart discards unsaved definitions and `/tmp`, not workspace files.
 
 ## Host differences and limits
 
-This is a **text terminal host**, not the browser canvas or Tauri desktop:
+The Run File/REPL surface is a **text terminal host**, distinct from the canvas
+preview and Tauri desktop:
 
 - Ordinary output and console state/cell operations run against wdos's text
   display. Program layers are available to Lisp, but browser-style composited
@@ -100,8 +111,10 @@ This is a **text terminal host**, not the browser canvas or Tauri desktop:
 - Reader occurrences and compiler failures carry source spans, converted from
   scalar offsets to VS Code's UTF-16 coordinates. Macro-produced syntax inherits
   its use site's provenance; generated identifiers may not have a literal token.
-- Workspace indexing is bounded to 200 Lisp files, 4 MiB total and eight
+- Legacy workspace indexing is bounded to 200 Lisp files, 4 MiB total and eight
   directory levels, excluding hidden/generated/dependency directories.
+  An explicit project config enables a lazy512-file catalogue with bounded
+  parsed sources and visible incomplete-coverage refusals.
 - Reflection, dynamic imports and macro-generated lexical bindings cannot always
   be resolved statically. Navigation does not guess unknown local identities.
   Formatting remains a conservative, token-preserving editor operation.
@@ -178,7 +191,7 @@ code --install-extension wdos.vsix
 package run it automatically, verify the compiler fixpoint, and include the
 current Wasm seed. Clean staging avoids stale files; a manifest fingerprints
 every bundled runtime file and is verified before boot.
-No font atlas/site build is needed for this terminal host. Changes to
+Bundle generates/includes the atlas for preview; no site build is required. Changes to
 `lib/compiler/` still need `npm run compiler` in the wdos root before packaging.
 
 `npm test` runs editor, compiled runtime, LSP and MCP checks without VS Code.
@@ -187,6 +200,8 @@ the extension's npm dependencies.
 `npm run test:vscode` additionally downloads/runs VS Code for extension-host
 checks (a display or Xvfb is needed). Generated `dist/`, `runtime/`, `manual/`,
 dependencies and the VSIX are not committed.
+`npm run test:preview` independently validates the real webview with a fresh
+profile; physical/native qualification remains separate.
 
 `.github/workflows/vscode.yml` builds/tests/packages a clean checkout separately
 from Pages, uploading a downloadable `wdos.vsix` artifact. A `vscode-v<version>`

@@ -12,6 +12,9 @@ const { registerSpelling } = require('./spelling');
 const { tokenCursor, completeSymbol, symbolSnapshot } = require('../../src/input/editor-tokens.js');
 const { readToolchain } = require('./toolchain.mjs');
 const { ToolWatchers } = require('./tool-watchers');
+const { loadProject, inside } = require('./project');
+const { PreviewPanel } = require('./preview');
+const { registerTestExplorer } = require('./test-explorer');
 
 let client = null;
 let serverActive = false;
@@ -20,16 +23,32 @@ let terminal = null;
 let context;
 let output;
 let toolWatchers;
+let status;
+let projectWatcher;
+let testExplorer;
+const previews = new Set();
 const processes = new Set();
-const config = () => vscode.workspace.getConfiguration('wdos');
+const config = (uri) => vscode.workspace.getConfiguration('wdos', uri);
 const serverPath = () => context.asAbsolutePath('dist/server.mjs');
-function argumentsFor(mode, folder) {
+function projectFor(uri) {
+  const folder = folderFor(uri);
+  if (!folder) return null;
+  const settings = config(vscode.Uri.file(folder));
+  return loadProject(folder, settings.get('runtimeRoot') || context.asAbsolutePath('runtime'), settings.get('projectFile', 'wdos.project.json'));
+}
+function argumentsFor(mode, folder, profile = 'interactive', application) {
   const args = [serverPath(), mode];
-  const root = config().get('runtimeRoot');
-  if (root) args.push('--runtime-root', root);
+  const settings = config(folder ? vscode.Uri.file(folder) : undefined);
+  const root = settings.get('runtimeRoot');
+  if (root) args.push('--runtime-root', path.resolve(folder || context.extensionPath, root));
   if (folder) args.push('--workspace', folder);
-  args.push('--timeout', String(config().get('checkTimeout', 10000)));
-  args.push('--analysis-mode', config().get('analysisMode', 'source'));
+  args.push('--project-file', settings.get('projectFile', 'wdos.project.json'));
+  if (mode === '--bridge') {
+    args.push('--profile', profile);
+    if (application) args.push('--application', application);
+  }
+  args.push('--timeout', String(settings.get('checkTimeout', 10000)));
+  args.push('--analysis-mode', settings.get('analysisMode', 'source'));
   return args;
 }
 function folderFor(uri) {
@@ -43,14 +62,14 @@ function trusted() {
 function log(text) { output.appendLine(text); }
 function terminalText(text) {
   // Lisp output is data, never arbitrary terminal escape instructions.
-  return text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '?').replace(/\r?\n/g, '\r\n');
+  return text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '?').replace(/\r?\n/g, '\r\n');
 }
 class Bridge {
-  constructor(folder, onEvent) {
+  constructor(folder, onEvent, profile, application) {
     this.folder = folder;
     this.next = 0;
     this.pending = new Map();
-    this.child = cp.spawn(config().get('nodePath', 'node'), argumentsFor('--bridge', folder),
+    this.child = cp.spawn(config(folder ? vscode.Uri.file(folder) : undefined).get('nodePath', 'node'), argumentsFor('--bridge', folder, profile, application),
       { cwd: folder || context.extensionPath, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     processes.add(this.child);
     const lines = readline.createInterface({ input: this.child.stdout });
@@ -94,7 +113,8 @@ class Bridge {
   }
   dispose() { this.fail(new Error('wdos REPL closed')); this.child.stdin.end(); this.child.kill(); }
 }
-function createRepl(folder) {
+function createRepl(folder, profile = 'interactive', application) {
+  const project = folder ? projectFor(vscode.Uri.file(folder)) : null;
   const write = new vscode.EventEmitter();
   const close = new vscode.EventEmitter();
   let buffer = '';
@@ -112,12 +132,16 @@ function createRepl(folder) {
   let inputKind = 'prompt';
   let symbols = [];
   let bridge;
+  let closed = false, didOpen;
+  const opened = new Promise(resolve => { didOpen = resolve; });
   const pty = {
     onDidWrite: write.event,
     onDidClose: close.event,
     open(dimensions) {
-      write.fire('wdos compiled WebAssembly REPL\r\n/home is ' + (folder || 'memory') + '.\r\n');
+      if (closed) return;
+      write.fire(terminalText(`wdos ${profile} — Node text host\r\nSource root: ${project?.sourceRoot || 'memory'}.\r\n`));
       bridge = new Bridge(folder, (event) => {
+        if (closed) return;
         if (event.type === 'output') {
           lastLine = (lastLine + event.text).split(/\r?\n/).at(-1);
           write.fire(terminalText(event.text));
@@ -127,19 +151,29 @@ function createRepl(folder) {
           symbols = symbolSnapshot((event.symbols || []).filter((name) => [...name].every((char) => char.codePointAt(0) <= 255)));
         }
         if (event.type === 'toolchain') log('REPL runtime/compiler: ' + event.toolchain.fingerprint);
+        if (event.type === 'project') {
+          log(JSON.stringify(event));
+          write.fire(`Policy: ${event.policy.initialization} init, ${event.policy.writableHome ? 'writable' : 'read-only'} source, ${event.policy.lifetime} VM.\r\n`);
+        }
+        if (event.type === 'profile-complete') { waiting = false; write.fire(`\r\nFresh run finished (status ${event.exit ?? 1}). Close this terminal or launch another fresh run.\r\n`); }
         if (event.type === 'busy') waiting = false;
         if (event.type === 'fault') write.fire('\r\nwdos: ' + terminalText(event.text) + '\r\n');
         if (event.type === 'halted') write.fire('\r\nVM halted; restart the REPL to start a fresh session.\r\n');
         if (event.type === 'stopped') close.fire();
-      });
+      }, profile, application);
+      didOpen(bridge);
       bridge.request('wdos/start').then(() => {
         if (dimensions) bridge.notify('wdos/resize', dimensions);
       }).catch((error) => write.fire(terminalText(error.message) + '\r\n'));
     },
-    close() { bridge?.dispose(); write.dispose(); close.dispose(); },
+    close() {
+      if (closed) return;
+      closed = true; didOpen(null);
+      bridge?.dispose(); write.dispose(); close.dispose();
+    },
     setDimensions(dimensions) { bridge?.notify('wdos/resize', dimensions); },
     handleInput(data) {
-      if (!bridge) return;
+      if (!bridge || closed) return;
       // Terminal/RPC input may coalesce text and control sequences. Preserve
       // controls as tokens rather than silently dropping embedded Ctrl+Space.
       const parts = data.match(/\x1b\[[0-9;]*[A-Za-z~]|\r\n|[\x00-\x1f\x7f]|[^\x00-\x1f\x7f]+/g) || [];
@@ -147,6 +181,7 @@ function createRepl(folder) {
       if (data === '\x03') {
         buffer = ''; cursor = 0; write.fire('^C\r\n'); bridge.notify('wdos/interrupt'); return;
       }
+      if (data === '\x04' && profile === 'clean-test') { bridge.notify('wdos/eof'); return; }
       // Terminal emulators do not supply physical key releases. General raw
       // events are synthesized down/up; browser held-key behavior is not claimed.
       if (!waiting) {
@@ -208,11 +243,19 @@ function createRepl(folder) {
     },
   };
   return {
-    pty, folder,
+    pty, folder, projectKey: JSON.stringify([project?.sourceRoot, project?.runtimeRoot, project?.fingerprint]),
     async request(method, params) {
-      // VS Code opens the pty asynchronously after createTerminal.
-      for (let n = 0; !bridge && n < 100; n++) await new Promise((resolve) => setTimeout(resolve, 10));
-      if (!bridge) throw new Error('wdos terminal did not open');
+      // Join the actual PTY open callback, not a fixed-delay polling window.
+      // Slow window/extension-host scheduling must not lose a selected run.
+      let timer;
+      try {
+        const ready = await Promise.race([opened, new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('wdos terminal did not open within 10 seconds')), 10000);
+        })]);
+        if (!ready || closed) throw new Error('wdos terminal was closed before the request');
+      } catch (error) {
+        close.fire(); pty.close(); throw error;
+      } finally { clearTimeout(timer); }
       waiting = false;
       buffer = ''; cursor = 0;
       return bridge.request(method, params);
@@ -222,6 +265,9 @@ function createRepl(folder) {
 function ensureRepl(uri) {
   if (!trusted()) return null;
   const folder = folderFor(uri);
+  const project = projectFor(uri);
+  if (uri?.scheme === 'file' && project && !inside(project.sourceRoot, uri.fsPath))
+    throw new Error('This file is outside the configured project sourceRoot.');
   if (!repl) {
     repl = createRepl(folder);
     terminal = vscode.window.createTerminal({ name: 'wdos REPL', pty: repl.pty });
@@ -229,6 +275,8 @@ function ensureRepl(uri) {
     throw new Error('This REPL belongs to another workspace folder. Restart it before running this file.');
   }
   terminal.show(true);
+  if (repl.projectKey !== JSON.stringify([project?.sourceRoot, project?.runtimeRoot, project?.fingerprint]))
+    throw new Error('Project settings changed. Restart the REPL explicitly before using the new configuration.');
   return repl;
 }
 async function runFile() {
@@ -236,10 +284,111 @@ async function runFile() {
   if (!editor || !trusted()) return;
   const doc = editor.document;
   if (doc.isUntitled || doc.uri.scheme !== 'file') throw new Error('Save the Lisp file in a local workspace before running it.');
+  const project = projectFor(doc.uri);
+  if (!project || !inside(project.sourceRoot, doc.uri.fsPath)) throw new Error('Open a workspace with this file inside its configured sourceRoot.');
   if (doc.isDirty && !await doc.save()) return;
-  const session = ensureRepl(doc.uri);
+  const profile = config(doc.uri).get('executionProfile', 'interactive');
+  const session = profile === 'interactive' ? ensureRepl(doc.uri) : freshSession(doc.uri, profile);
   if (!session) return;
-  await session.request('wdos/run', { file: doc.uri.fsPath });
+  return session.request('wdos/run', { file: doc.uri.fsPath });
+}
+function freshSession(uri, profile, application) {
+  const folder = folderFor(uri), project = projectFor(uri);
+  if (!project || uri?.scheme === 'file' && !inside(project.sourceRoot, uri.fsPath))
+    throw new Error('Fresh execution requires a file inside the configured sourceRoot.');
+  const session = createRepl(folder, profile, application);
+  vscode.window.createTerminal({ name: 'wdos ' + (application || profile), pty: session.pty }).show(true);
+  return session;
+}
+async function runProject(name) {
+  if (!trusted()) return;
+  const project = projectFor(vscode.window.activeTextEditor?.document.uri);
+  if (!project?.applications.length) throw new Error('Declare applications in wdos.project.json first.');
+  if (name !== undefined && typeof name !== 'string') throw new Error('Application name must be a string');
+  const selected = name === undefined ? await vscode.window.showQuickPick(project.applications.map(app => ({ label: app.name, description: `${app.profile}: ${app.entry}`, app })),
+    { placeHolder: 'Run a configured wdos application (Node text host)' }) : { app: project.applications.find(app => app.name === name) };
+  if (!selected) return;
+  if (!selected.app) throw new Error('Unknown configured application: ' + name);
+  const dirty = vscode.workspace.textDocuments.filter(doc => doc.uri.scheme === 'file' && doc.isDirty && inside(project.sourceRoot, doc.uri.fsPath));
+  log(`Project run: ${selected.app.name}; ${selected.app.profile}; ${dirty.length} modified source documents.`);
+  if (dirty.length) {
+    if (name !== undefined) throw new Error('Save modified project documents before a programmatic application run.');
+    const choice = await vscode.window.showWarningMessage('Application runs use saved files. Save modified project files first?', 'Save and Run', 'Run Saved Files');
+    if (!choice) return;
+    if (choice === 'Save and Run') for (const doc of dirty) if (!await doc.save()) return;
+  }
+  const current = projectFor(vscode.Uri.file(project.workspace));
+  if (JSON.stringify([current.sourceRoot, current.runtimeRoot, current.fingerprint]) !==
+      JSON.stringify([project.sourceRoot, project.runtimeRoot, project.fingerprint]))
+    throw new Error('Project configuration changed while choosing/saving. Choose the application again.');
+  const app = selected.app, source = vscode.Uri.file(path.join(project.sourceRoot, app.entry));
+  const session = app.profile === 'interactive' ? ensureRepl(source) : freshSession(source, app.profile, app.name);
+  return session.request('wdos/run', { file: source.fsPath });
+}
+async function showProjectInfo() {
+  if (!trusted()) return;
+  if (!client || !serverActive) throw new Error('Start the language server to inspect project status.');
+  const info = await client.sendRequest('wdos/projectInfo');
+  log(JSON.stringify(info, null, 2)); output.show(true);
+  return info;
+}
+async function runPreview(options = {}) {
+  if (!trusted()) return;
+  if (!options || typeof options !== 'object') throw new Error('Preview options must be data');
+  const editor = vscode.window.activeTextEditor;
+  const project = projectFor(editor?.document.uri);
+  if (!project) throw new Error('Open a local workspace with a configured source root first');
+  let application, entry, mode = options.mode || 'development';
+  if (!['development', 'production'].includes(mode)) throw new Error('Unknown preview mode');
+  if (typeof options.application === 'string') application = project.applications.find(app => app.name === options.application);
+  else if ((!editor && !options.file) || mode === 'production') {
+    const choices = project.applications.filter(app => mode !== 'production' || app.profile === 'packaged-application');
+    const selected = await vscode.window.showQuickPick(choices.map(app => ({ label: app.name, description: app.entry, app })),
+      { placeHolder: mode === 'production' ? 'Preview an existing exact application bundle' : 'Run an application in the real wdos canvas' });
+    if (!selected) return;
+    application = selected.app;
+  }
+  if (options.application && !application) throw new Error('Unknown configured preview application');
+  if (mode === 'production' && (!application || application.profile !== 'packaged-application'))
+    throw new Error('Production preview requires a configured existing application.json bundle');
+  if (mode === 'development' && application?.args.length) throw new Error('Development run-file is path-only; use a packaged bundle for argument-driven startup');
+  entry = application ? path.join(project.sourceRoot, application.entry) : options.file || editor.document.uri.fsPath;
+  entry = path.resolve(entry);
+  if (!inside(project.sourceRoot, entry)) throw new Error('Preview entry is outside sourceRoot');
+  const dirty = vscode.workspace.textDocuments.filter(doc => doc.isDirty && doc.uri.scheme === 'file' && inside(project.sourceRoot, doc.uri.fsPath));
+  if (dirty.length) {
+    const choice = await vscode.window.showWarningMessage('Preview uses saved source. Save modified project files first?', 'Save and Preview', 'Preview Saved Files');
+    if (!choice) return;
+    if (choice === 'Save and Preview') for (const doc of dirty) if (!await doc.save()) return;
+  }
+  const current = projectFor(vscode.Uri.file(project.workspace));
+  if (JSON.stringify([current.sourceRoot, current.runtimeRoot, current.fingerprint]) !== JSON.stringify([project.sourceRoot, project.runtimeRoot, project.fingerprint]))
+    throw new Error('Project configuration changed; choose the preview again');
+  const preview = new PreviewPanel({ vscode, context, project, entry, mode, application,
+    nodePath: config(vscode.Uri.file(project.workspace)).get('nodePath', 'node'), log,
+    onDispose: value => previews.delete(value) });
+  previews.add(preview);
+  await preview.start();
+  return { mode, entry, writableSource: false };
+}
+function selectedPreview() {
+  return [...previews].find(preview => preview.panel.active) || [...previews].at(-1);
+}
+async function evaluatePreview(line) {
+  if (!trusted()) return;
+  const preview = selectedPreview();
+  if (!preview || preview.state.state !== 'debugger-input') throw new Error('Pause a development preview at its debugger first');
+  if (line === undefined) line = await vscode.window.showInputBox({ prompt: 'Explicit Lisp evaluation in the paused wdos preview' });
+  if (line === undefined) return;
+  if (typeof line !== 'string' || Buffer.byteLength(line) >= 4096) throw new Error('Preview debugger input must fit one line');
+  preview.evaluate(line);
+}
+function restartPreviewComputation(name) {
+  if (!trusted()) return;
+  const preview = selectedPreview();
+  const index = preview?.state.restarts?.indexOf(name) ?? -1;
+  if (!preview || preview.state.state !== 'debugger-input' || index < 0) throw new Error('No active preview restart named ' + name);
+  preview.invokeRestart(index);
 }
 async function sendToRepl() {
   const editor = vscode.window.activeTextEditor;
@@ -265,10 +414,15 @@ async function restartRepl() {
 }
 function registerBuiltins() {
   const builtins = loadBuiltins(context.asAbsolutePath('builtins.json'));
+  const serverOwns = uri => {
+    if (!serverActive) return false;
+    try { const project = projectFor(uri); return !project || uri.scheme === 'file' && inside(project.sourceRoot, uri.fsPath); }
+    catch { return false; }
+  };
   context.subscriptions.push(
     vscode.languages.registerHoverProvider('wdos', {
       provideHover(doc, pos) {
-        if (serverActive) return;
+        if (serverOwns(doc.uri)) return;
         const found = symbolAt(doc.lineAt(pos.line).text, pos.character);
         if (!found || !Object.hasOwn(builtins, found.name)) return;
         return new vscode.Hover(new vscode.MarkdownString(hoverMarkdown(found.name, builtins[found.name])));
@@ -276,7 +430,7 @@ function registerBuiltins() {
     }),
     vscode.languages.registerCompletionItemProvider('wdos', {
       provideCompletionItems(doc, pos) {
-        if (serverActive) return;
+        if (serverOwns(doc.uri)) return;
         const line = doc.lineAt(pos.line).text;
         const found = symbolAt(line, pos.character);
         return completions(builtins, found ? line.slice(found.start, pos.character) : '').map((name) => {
@@ -294,14 +448,14 @@ async function startLanguageServer() {
   if (client || toolWatchers.closed || !vscode.workspace.isTrusted || !config().get('languageServer', true)) return;
   const watcher = toolWatchers.startLanguage();
   const owned = new lc.LanguageClient('wdos', 'wdos language server',
-    { command: config().get('nodePath', 'node'), args: argumentsFor('--lsp'), options: { windowsHide: true } },
+    { command: config().get('nodePath', 'node'), args: argumentsFor('--lsp', folderFor()), options: { windowsHide: true } },
     { documentSelector: [{ language: 'wdos', scheme: 'file' }, { language: 'wdos', scheme: 'untitled' }],
       synchronize: { fileEvents: watcher },
       outputChannelName: 'wdos language server',
       errorHandler: {
         error: () => ({ action: lc.ErrorAction.Continue }),
         closed: () => {
-          if (client === owned) { serverActive = false; client = null; }
+          if (client === owned) { serverActive = false; client = null; if (status) status.text = 'wdos: offline'; }
           toolWatchers.clearLanguage(watcher);
           log('Language server stopped. Offline built-in help remains available.');
           return { action: lc.CloseAction.DoNotRestart, handled: true };
@@ -312,17 +466,27 @@ async function startLanguageServer() {
   try {
     await owned.start();
     if (client === owned) serverActive = true;
+    const update = info => {
+      status.text = `wdos ${info.parsed}/${info.catalogued}${info.complete ? '' : ' ⚠'}`;
+      status.tooltip = `Parsed/catalogued source files. ${info.lazy ? 'Lazy project index' : 'Legacy index'}.\n`
+        + `Coverage: ${info.complete ? 'complete eligible-source catalog' : info.reasons.join(', ') || 'not scanned'}.\n`
+        + `Runtime: ${owned.initializeResult?.capabilities?.experimental?.wdos?.fingerprint || 'unknown'}.\nNode text host: no canvas, native networking or audible backend.`;
+    };
+    owned.onNotification('wdos/indexStatus', update);
+    update(await owned.sendRequest('wdos/indexStatus'));
     log('Language tools runtime/compiler: ' + owned.initializeResult?.capabilities?.experimental?.wdos?.fingerprint);
   }
   catch (error) {
     toolWatchers.clearLanguage(watcher);
     if (client === owned) { client = null; serverActive = false; }
+    if (status) { status.text = 'wdos: project/server error'; status.tooltip = error.message; }
     try { await owned.stop(); } catch { /* startup may not have acquired a server */ }
     log('Language server could not start: ' + error.message);
   }
 }
 function watchRuntime() {
-  toolWatchers.watchRuntime(config().get('runtimeRoot') || null);
+  try { toolWatchers.watchRuntime(vscode.workspace.isTrusted ? projectFor()?.runtimeRoot || config().get('runtimeRoot') || null : null); }
+  catch (error) { toolWatchers.watchRuntime(null); status.text = 'wdos: project error'; status.tooltip = error.message; log(error.message); }
 }
 async function expandMacro() {
   const editor = vscode.window.activeTextEditor;
@@ -350,13 +514,12 @@ function registerMcp() {
   context.subscriptions.push(vscode.lm.registerMcpServerDefinitionProvider('wdos.mcp', {
     provideMcpServerDefinitions() {
       if (!vscode.workspace.isTrusted) return [];
-      const folder = folderFor();
-      const root = config().get('runtimeRoot') || context.asAbsolutePath('runtime');
-      const info = readToolchain(root);
-      const definition = new vscode.McpStdioServerDefinition('wdos Lisp tools', config().get('nodePath', 'node'),
-        argumentsFor('--mcp', folder), {}, info.fingerprint);
-      definition.cwd = vscode.Uri.file(folder || context.extensionPath);
-      return [definition];
+      return (vscode.workspace.workspaceFolders || []).map(folder => {
+        const project = projectFor(folder.uri), info = readToolchain(project.runtimeRoot);
+        const definition = new vscode.McpStdioServerDefinition('wdos Lisp tools: ' + folder.name, config(folder.uri).get('nodePath', 'node'),
+          argumentsFor('--mcp', folder.uri.fsPath), {}, info.fingerprint + '-' + project.fingerprint);
+        definition.cwd = folder.uri; return definition;
+      });
     },
     onDidChangeMcpServerDefinitions: mcpChanged.event,
   }));
@@ -444,6 +607,14 @@ function registerDebug() {
           workspace: settings.workspace || folder?.uri.fsPath,
           runtimeRoot: config().get('runtimeRoot') || context.asAbsolutePath('runtime') };
       },
+      resolveDebugConfigurationWithSubstitutedVariables(folder, settings) {
+        if (!trusted()) return undefined;
+        if (settings.profile && settings.profile !== 'interactive') throw new Error('Fresh profiles have no DAP debugger; use Run Project Application.');
+        const project = projectFor(vscode.Uri.file(settings.program));
+        if (project && !inside(project.sourceRoot, settings.program)) throw new Error('Debug program is outside sourceRoot.');
+        return { ...settings, workspace: project?.sourceRoot || settings.workspace,
+          runtimeRoot: project?.runtimeRoot || settings.runtimeRoot };
+      },
     }),
   );
 }
@@ -460,6 +631,7 @@ function refreshTools() {
     toolWatchers.clearLanguage();
     watchRuntime();
     await startLanguageServer(); mcpChanged.fire();
+    await testExplorer?.refresh();
     if (repl) log('Runtime/settings changed. Restart the REPL explicitly to use the new toolchain.');
   });
   return refreshQueue;
@@ -469,6 +641,17 @@ function activate(extensionContext) {
   output = vscode.window.createOutputChannel('wdos');
   context.subscriptions.push(output);
   context.subscriptions.push(mcpChanged);
+  status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 10);
+  status.text = 'wdos: offline'; status.command = 'wdos.showProjectInfo'; status.show();
+  context.subscriptions.push(status);
+  projectWatcher = vscode.workspace.createFileSystemWatcher('**/*.json');
+  const changedProject = uri => {
+    const file = config(uri).get('projectFile', 'wdos.project.json').split('/').join(path.sep);
+    if (uri.fsPath.endsWith(path.sep + file) && vscode.workspace.isTrusted)
+      refreshTools().catch(error => log(error.message));
+  };
+  projectWatcher.onDidChange(changedProject); projectWatcher.onDidCreate(changedProject); projectWatcher.onDidDelete(changedProject);
+  context.subscriptions.push(projectWatcher);
   toolWatchers = new ToolWatchers({
     createLanguage: () => vscode.workspace.createFileSystemWatcher('**/*.lisp'),
     createRuntime: (root) => vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, 'assets/wasm/*.wasm')),
@@ -479,8 +662,22 @@ function activate(extensionContext) {
   registerSpelling(context, vscode, log);
   registerMcp();
   registerDebug();
+  testExplorer = registerTestExplorer({ vscode, context, projectFor,
+    nodePath: uri => config(uri).get('nodePath', 'node'), trusted, log });
   const commands = {
-    runFile, sendToRepl, restartRepl, expandMacro, rebuildRuntime,
+    runFile, runProject, runPreview, showProjectInfo, reloadProject: refreshTools, sendToRepl, restartRepl, expandMacro, rebuildRuntime,
+    previewPackaged: () => runPreview({ mode: 'production' }),
+    restartPreview: () => selectedPreview()?.restart(),
+    interruptPreview: () => selectedPreview()?.interrupt(),
+    evaluatePreview,
+    abortPreview: () => restartPreviewComputation('abort'),
+    continuePreview: () => restartPreviewComputation('continue'),
+    previewStatus: () => selectedPreview()?.state || { state: 'closed' },
+    closePreview: () => selectedPreview()?.dispose(),
+    refreshTests: () => testExplorer.refresh(),
+    testStatus: () => testExplorer.status(),
+    runConfiguredTests: names => testExplorer.runConfigured(names),
+    cancelTests: () => testExplorer.cancel(),
     debugAbort: () => debugRequest('wdos/invokeRestart', { name: 'abort' }),
     debugInput: async () => {
       const text = await vscode.window.showInputBox({ prompt: 'Application input line (not debugger evaluation)' });
@@ -491,8 +688,9 @@ function activate(extensionContext) {
     openManual: () => vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.file(context.asAbsolutePath('manual/README.md'))),
   };
   for (const [name, command] of Object.entries(commands))
-    context.subscriptions.push(vscode.commands.registerCommand('wdos.' + name, async () => {
-      try { return await command(); } catch (error) { vscode.window.showErrorMessage(error.message); }
+    context.subscriptions.push(vscode.commands.registerCommand('wdos.' + name, async (...args) => {
+      try { return await command(...args); }
+      catch (error) { log(error.message); vscode.window.showErrorMessage(error.message); return { error: error.message }; }
     }));
   context.subscriptions.push(
     vscode.window.onDidCloseTerminal((closed) => { if (closed === terminal) { terminal = null; repl = null; } }),
@@ -503,7 +701,8 @@ function activate(extensionContext) {
         return new vscode.TerminalProfile({ name: 'wdos REPL', pty: session.pty });
       },
     }),
-    vscode.workspace.onDidGrantWorkspaceTrust(() => startLanguageServer()),
+    vscode.workspace.onDidGrantWorkspaceTrust(() => { void startLanguageServer(); void testExplorer.refresh(); }),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => testExplorer.refresh()),
     vscode.workspace.onDidChangeConfiguration(async (event) => {
       if (!event.affectsConfiguration('wdos')) return;
       await refreshTools();
@@ -517,6 +716,8 @@ function activate(extensionContext) {
   log('wdos Lisp extension ' + context.extension.packageJSON.version + '; compiler tooling API 1; external Node.js 24+.');
 }
 async function deactivate() {
+  await testExplorer?.dispose();
+  await Promise.all([...previews].map(preview => preview.dispose()));
   toolWatchers?.dispose();
   repl?.pty.close();
   if (client) { try { await client.stop(); } catch { /* already stopped */ } }

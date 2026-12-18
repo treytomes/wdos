@@ -1,18 +1,36 @@
 // LSP (Content-Length), MCP (JSON lines) and REPL bridge (JSON lines).
 // Protocol stdout contains only frames; Lisp output is carried in messages.
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { Language } from './language.mjs';
 import { Runtime, analyzeSnapshot, defaultRoot, MAX_BYTES } from './runtime.mjs';
 import { readToolchain } from './toolchain.mjs';
+import projectModule from './project.js';
+import { ProjectScript, PackagedExecution, hostCapabilities } from './project-execution.mjs';
+const { loadProject, PROFILES } = projectModule;
 
 const args = process.argv.slice(2);
-const option = (name, fallback) => args.includes(name) ? args[args.indexOf(name) + 1] : fallback;
-const root = resolve(option('--runtime-root', defaultRoot));
+const options = new Map(), modes = new Set();
+const valueFlags = new Set(['--runtime-root', '--workspace', '--timeout', '--analysis-mode', '--project-file', '--profile', '--application']);
+for (let i = 0; i < args.length; i++) {
+  const flag = args[i];
+  if (['--lsp', '--mcp', '--bridge'].includes(flag)) modes.add(flag);
+  else if (valueFlags.has(flag) && i + 1 < args.length) options.set(flag, args[++i]);
+  else throw new Error('Unknown or incomplete server option: ' + flag);
+}
+if (modes.size > 1) throw new Error('Choose one server protocol');
+const option = (name, fallback) => options.get(name) ?? fallback;
 const workspace = option('--workspace', null);
+const project = workspace ? loadProject(workspace, resolve(option('--runtime-root', defaultRoot)), option('--project-file', 'wdos.project.json')) : null;
+const root = project?.runtimeRoot ?? resolve(option('--runtime-root', defaultRoot));
+const profile = option('--profile', 'interactive');
+if (!Object.hasOwn(PROFILES, profile)) throw new Error('Unknown execution profile');
+const application = project?.applications.find(app => app.name === option('--application', ''));
 const timeout = Number(option('--timeout', '10000'));
-const mode = args.includes('--lsp') ? 'lsp' : args.includes('--mcp') ? 'mcp' : 'bridge';
-const language = new Language({ root, workspaces: workspace ? [workspace] : [], timeout, mode: option('--analysis-mode', 'source') });
+if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 60000) throw new Error('Analysis timeout must be 1000–60000 milliseconds');
+const mode = modes.has('--lsp') ? 'lsp' : modes.has('--mcp') ? 'mcp' : 'bridge';
+const language = new Language({ root, workspaces: project ? [project.sourceRoot] : [], timeout, mode: option('--analysis-mode', 'source'),
+  project: project?.configured ? project : undefined });
 const requests = new Map();
 let capabilities = null;
 async function toolchainCapabilities() {
@@ -53,10 +71,17 @@ async function ensureRuntime() {
   if (runtime && (runtime.closed || runtime.machine?.status === 'halted'))
     throw new Error('wdos VM is stopped; explicitly restart the REPL to start a fresh session.');
   if (!runtime) {
-    runtime = new Runtime({ root, workspace, writable: true, interactive: true,
-      onEvent: (event) => send({ jsonrpc: '2.0', method: 'wdos/event', params: event }) });
+    const onEvent = event => send({ jsonrpc: '2.0', method: 'wdos/event', params: event });
+    const options = { root, workspace: project?.sourceRoot ?? workspace, onEvent };
+    if (profile === 'packaged-application' && !application) throw new Error('Choose a configured packaged application');
+    runtime = profile === 'interactive' ? new Runtime({ ...options, writable: true, interactive: true })
+      : profile === 'clean-test' ? new ProjectScript({ ...options, args: application?.args ?? [] })
+      : new PackagedExecution({ ...options, application, projectWorkspace: workspace });
+    onEvent({ type: 'project', profile, policy: PROFILES[profile], host: hostCapabilities(profile), sourceRoot: options.workspace, toolchain: readToolchain(root) });
     starting = runtime.boot(timeout);
-    try { await starting; } finally { starting = null; }
+    try { await starting; }
+    catch (error) { await runtime.close(); throw error; }
+    finally { starting = null; }
   }
   return runtime;
 }
@@ -107,11 +132,11 @@ async function handle(message, signal) {
       await toolchainCapabilities();
       if (mode === 'mcp') return { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'wdos', version: readToolchain(root).version }, _meta: { 'wdos/toolchain': readToolchain(root).fingerprint } };
       if (mode === 'bridge') return { runtime: 'compiled WebAssembly', toolchain: readToolchain(root) };
-      language.workspaces = (params.workspaceFolders ?? (params.rootUri ? [{ uri: params.rootUri }] : [])).map((folder) => fileURLToPath(folder.uri));
+      language.workspaces = project?.configured ? [project.sourceRoot] : (params.workspaceFolders ?? (params.rootUri ? [{ uri: params.rootUri }] : project ? [{ uri: pathToFileURL(project.sourceRoot).href }] : [])).map((folder) => fileURLToPath(folder.uri));
       return { capabilities: { textDocumentSync: 1, hoverProvider: true, completionProvider: {}, definitionProvider: true, documentFormattingProvider: true,
         referencesProvider: true, renameProvider: { prepareProvider: true }, signatureHelpProvider: { triggerCharacters: ['(', ' '] },
         experimental: { wdos: readToolchain(root) } }, serverInfo: { name: 'wdos', version: readToolchain(root).version } };
-    case 'initialized': language.scan().catch((error) => console.error(error.message)); return null;
+    case 'initialized': language.scan().then(() => send({ jsonrpc: '2.0', method: 'wdos/indexStatus', params: language.indexStatus() })).catch((error) => console.error(error.message)); return null;
     case 'notifications/initialized': return null;
     case 'shutdown': shutdown = true; return null;
     case 'exit': await runtime?.close(); process.exit(shutdown ? 0 : 1); break;
@@ -145,9 +170,17 @@ async function handle(message, signal) {
     case 'textDocument/rename': return language.rename(params.textDocument.uri, params.position, params.newName, { signal });
     case 'textDocument/signatureHelp': return language.signatureHelp(params.textDocument.uri, params.position, { signal });
     case 'wdos/expand': return language.expandMacro(params.textDocument.uri, params.position, { signal });
+    case 'wdos/projectInfo':
+      return { project, profile, profiles: PROFILES, host: hostCapabilities(profile), toolchain: readToolchain(root), index: language.indexStatus() };
+    case 'wdos/indexStatus': await language.scan(signal); return language.indexStatus();
     case 'wdos/start': await ensureRuntime(); return true;
     case 'wdos/eval': return (await ensureRuntime()).evaluate(params.source, 0);
-    case 'wdos/run': return (await ensureRuntime()).runFile(params.file, 0);
+    case 'wdos/run': {
+      const result = await (await ensureRuntime()).runFile(params.file, 0);
+      if (profile !== 'interactive') send({ jsonrpc: '2.0', method: 'wdos/event', params: { type: 'profile-complete', exit: result.exit } });
+      return result;
+    }
+    case 'wdos/eof': (await ensureRuntime()).eof?.(); return true;
     case 'wdos/line': (await ensureRuntime()).line(params.text); return true;
     case 'wdos/key': (await ensureRuntime()).key(params.key, params); return true;
     case 'wdos/resize': (await ensureRuntime()).resize(params.columns, params.rows); return true;
@@ -196,8 +229,10 @@ function dispatch(message, bytes) {
   if (message.id !== undefined) requests.set(message.id, controller);
   const execute = async () => {
     try {
-      if (mode !== 'bridge' && message.method?.startsWith('wdos/') && message.method !== 'wdos/expand') throw new Error('execution is not exposed by the editor-tools server');
+      if (mode !== 'bridge' && message.method?.startsWith('wdos/') && !['wdos/expand', 'wdos/projectInfo', 'wdos/indexStatus'].includes(message.method)) throw new Error('execution is not exposed by the editor-tools server');
       const result = await handle(message, controller.signal);
+      if (mode === 'lsp' && message.method.startsWith('textDocument/'))
+        send({ jsonrpc: '2.0', method: 'wdos/indexStatus', params: language.indexStatus() });
       if (message.id !== undefined) send({ jsonrpc: '2.0', id: message.id, result: result ?? null });
     } catch (error) {
       if (message.id !== undefined) send({ jsonrpc: '2.0', id: message.id, error: { code: error.name === 'AbortError' ? -32800 : error.code ?? -32603, message: error.message } });

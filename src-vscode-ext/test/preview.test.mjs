@@ -1,0 +1,108 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { PreviewVM } from '../src/preview-server.mjs';
+import { defaultRoot } from '../src/runtime.mjs';
+import { createRoot } from '../../src/fs/root.js';
+import { Machine } from '../../src/os/index.js';
+import { createReplWorkerKernel } from '../../src/wasm/repl-worker-kernel.js';
+import { TextDisplay } from '../../src/display/text.js';
+import { DisplayManager } from '../../src/display/manager.js';
+import { SolidColorDisplay } from '../../src/display/solid-color.js';
+import { readAppConfig } from '../../src/config.js';
+import { temporaryDirectory } from './fixtures.mjs';
+const require = createRequire(import.meta.url);
+const wire = require('../src/preview-wire.js');
+const { PreviewPanel } = require('../src/preview.js');
+
+test('preview controller rejects retired documents and stale generation state', () => {
+  const panel = Object.create(PreviewPanel.prototype);
+  Object.assign(panel, { expectedInstance: 'new', instance: 'new', generation: 3,
+    mode: 'development', state: { state: 'running' }, initialized: true });
+  panel.send = () => { throw new Error('Retired document must not reach the VM'); };
+  panel.fail = message => { throw new Error(message); };
+  panel.receive({ type: 'ready', instance: 'retired' });
+  panel.receive({ type: 'start', instance: 'retired', generation: 4 });
+  panel.receive({ type: 'state', instance: 'new', state: { generation: 2, state: 'failed' } });
+  assert.equal(panel.instance, 'new');
+  assert.equal(panel.generation, 3);
+  assert.equal(panel.state.state, 'running');
+  panel.receive({ type: 'state', instance: 'new', state: { generation: 3, state: 'prompt' } });
+  assert.equal(panel.state.state, 'prompt');
+  panel.expectedInstance = null;
+  panel.receive({ type: 'ready', instance: 'new' });
+  assert.equal(panel.instance, 'new');
+});
+
+test('preview wire owns binary copies and rejects malformed/unbounded packets', () => {
+  const value = { payload: new Uint8Array([0, 128, 255]), keys: new Int32Array([-1, 0]), clock: new BigInt64Array([42n]) };
+  const copy = wire.decode(JSON.parse(wire.packet(value)));
+  assert.deepEqual(copy.payload, value.payload); copy.payload[0] = 9; assert.equal(value.payload[0], 0);
+  assert.deepEqual(copy.keys, [-1, 0]); assert.deepEqual(copy.clock, ['42']);
+  assert.throws(() => wire.decode({ $wdosBytes: 'not base64' }), /Invalid/);
+  assert.throws(() => wire.encode(new Uint8Array(4 * 1024 * 1024 + 1)), /4 MiB/);
+  assert.throws(() => wire.decode(JSON.parse('{"__proto__":{}}')), /Invalid/);
+});
+
+test('external compiled worker uses core Host through owned buffers, pauses and inspects without browser SAB', async () => {
+  const manager = new DisplayManager();
+  manager.registerType(1, options => new SolidColorDisplay(options));
+  manager.registerType(2, options => new TextDisplay({ ...options, window: new EventTarget() }));
+  manager.reset({ 3: 2, 7: 1 });
+  const page = { width: 640, height: 300 }; manager.layout(page);
+  const text = manager.display(3);
+  let accept, ready, state, snapshot, listener, output = '';
+  const waiting = new Promise(resolve => { ready = resolve; });
+  const print = text.print.bind(text);
+  text.print = value => { print(value); output += value; };
+  text.input = () => new Promise(resolve => { accept = resolve; ready(); });
+  const vm = new PreviewVM({ root: defaultRoot, source: defaultRoot, send: message => listener?.(message.body) });
+  const kernel = createReplWorkerKernel({
+    runtime: new Uint8Array(0), compiler: new Uint8Array(0), init: '/etc/preview-entry.lisp', interactive: true,
+    config: readAppConfig(JSON.parse(readFileSync(resolve(defaultRoot, 'package.json')))),
+    onReplState: value => { state = value; }, onDebuggerSnapshot: value => { snapshot = value; },
+    transport: {
+      buffer: size => new ArrayBuffer(size),
+      sync: ({ keys, clock }) => vm.sync({ generation: 1, keys: Array.from(keys), clock: clock[0].toString() }),
+      wake: value => vm.wake({ generation: 1, ...value }),
+      interrupt: () => vm.interrupt({ generation: 1 }),
+    },
+    spawn: () => ({ post: () => { vm.start({ generation: 1 }); }, listen: callback => { listener = callback; }, terminate: () => { vm.stop(); } }),
+  });
+  const files = createRoot({ seed: [
+    ['/etc/preview-entry.lisp', '(run-file "/home/main.lisp")'],
+    ['/home/main.lisp', '(define answer 42) (error "preview break")'],
+  ] });
+  const machine = new Machine({ terminal: text, kernel, vfs: files, page });
+  machine.boot();
+  const timer = setInterval(() => { if (machine.status === 'running') machine.tick(); }, 16);
+  try {
+    await waiting;
+    assert.equal(state, 'debugger-input');
+    assert.equal(snapshot.condition.message, 'preview break');
+    assert.equal(snapshot.variables.find(value => value.name === 'answer').value, '42');
+    assert.match(output, /preview break/);
+    assert.throws(() => vm.wake({ generation: 1, answer: 0, identity: 9, data: new Uint8Array(0) }), /Invalid/);
+    accept('abort');
+  } finally { clearInterval(timer); machine.host.closeFiles(); await vm.stop(); text.consoleInput.dispose(); }
+});
+
+test('preview filesystem is read-only, confined and production-denied', async () => {
+  const folder = await temporaryDirectory('wdos-preview-fs-');
+  await fs.writeFile(resolve(folder, 'data.txt'), 'data');
+  const messages = [];
+  const vm = new PreviewVM({ root: defaultRoot, source: folder, send: message => messages.push(message) });
+  vm.generation = 1;
+  try {
+    await vm.fs({ type: 'fs', generation: 1, id: 1, path: 'data.txt', operation: 'read' });
+    assert.equal(new TextDecoder().decode(messages[0].result), 'data');
+    await assert.rejects(vm.fs({ generation: 1, id: 2, path: '../outside', operation: 'read' }), /escapes/);
+    await assert.rejects(vm.fs({ generation: 1, id: 3, path: 'data.txt', operation: 'write' }), /refused/);
+    vm.mode = 'production';
+    await assert.rejects(vm.fs({ generation: 1, id: 4, path: 'data.txt', operation: 'read' }), /refused/);
+    assert.equal(await fs.readFile(resolve(folder, 'data.txt'), 'utf8'), 'data');
+  } finally { await vm.stop(); await fs.rm(folder, { recursive: true }); }
+});

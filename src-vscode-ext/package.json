@@ -10,7 +10,7 @@
   "engines": { "vscode": "^1.90.0" },
   "categories": ["Programming Languages"],
   "main": "./dist/extension.js",
-  "activationEvents": ["onLanguage:wdos", "onDebug:wdos"],
+  "activationEvents": ["onLanguage:wdos", "onDebug:wdos", "workspaceContains:wdos.project.json"],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
@@ -51,7 +51,23 @@
       { "command": "wdos.openManual", "title": "Open User Manual", "category": "wdos" },
       { "command": "wdos.rebuildRuntime", "title": "Rebuild Compiled Runtime", "category": "wdos" },
       { "command": "wdos.debugAbort", "title": "Abort Paused Computation", "category": "wdos" },
-      { "command": "wdos.debugInput", "title": "Send Debug Input", "category": "wdos" }
+      { "command": "wdos.debugInput", "title": "Send Debug Input", "category": "wdos" },
+      { "command": "wdos.runProject", "title": "Run Project Application", "category": "wdos" },
+      { "command": "wdos.showProjectInfo", "title": "Show Project and Runtime Status", "category": "wdos" },
+      { "command": "wdos.reloadProject", "title": "Reload Project Configuration", "category": "wdos" },
+      { "command": "wdos.runPreview", "title": "Run in wdos Preview", "category": "wdos" },
+      { "command": "wdos.previewPackaged", "title": "Preview Packaged Application", "category": "wdos" },
+      { "command": "wdos.restartPreview", "title": "Restart wdos Preview", "category": "wdos" },
+      { "command": "wdos.interruptPreview", "title": "Interrupt wdos Preview", "category": "wdos" },
+      { "command": "wdos.evaluatePreview", "title": "Evaluate in Preview Debugger", "category": "wdos" },
+      { "command": "wdos.abortPreview", "title": "Abort Preview Computation", "category": "wdos" },
+      { "command": "wdos.continuePreview", "title": "Continue Preview Computation", "category": "wdos" },
+      { "command": "wdos.previewStatus", "title": "Show wdos Preview State", "category": "wdos" },
+      { "command": "wdos.closePreview", "title": "Close wdos Preview", "category": "wdos" },
+      { "command": "wdos.refreshTests", "title": "Refresh Configured Test Suites", "category": "wdos" },
+      { "command": "wdos.testStatus", "title": "Show Configured Test Run Records", "category": "wdos" },
+      { "command": "wdos.runConfiguredTests", "title": "Run Configured Test Suites", "category": "wdos" },
+      { "command": "wdos.cancelTests", "title": "Cancel Configured Test Suites", "category": "wdos" }
     ],
     "keybindings": [
       { "command": "wdos.sendToRepl", "key": "ctrl+enter", "when": "editorTextFocus && editorLangId == wdos" }
@@ -64,18 +80,23 @@
       "properties": {
         "wdos.nodePath": { "type": "string", "default": "node", "description": "Node.js 24+ executable for the compiled runtime, language server and MCP server." },
         "wdos.runtimeRoot": { "type": "string", "default": "", "description": "Optional wdos checkout containing src/, lib/ and assets/wasm/. Empty uses the runtime bundled with this extension." },
+        "wdos.projectFile": { "type": "string", "default": "wdos.project.json", "description": "Workspace-relative project configuration. Source/runtime roots and named entries are used only in trusted workspaces." },
+        "wdos.executionProfile": { "type": "string", "enum": ["interactive", "clean-test"], "default": "interactive", "description": "Run File uses a persistent initialized REPL or a fresh read-only compiled script with no personal initialization." },
         "wdos.languageServer": { "type": "boolean", "default": true, "description": "Enable workspace navigation, formatting, macro expansion and isolated compiled-runtime diagnostics." },
         "wdos.checkTimeout": { "type": "integer", "default": 10000, "minimum": 1000, "maximum": 60000, "description": "Maximum milliseconds for each isolated compiler check or macro expansion." },
         "wdos.analysisMode": { "type": "string", "enum": ["source", "module"], "default": "source", "description": "source models sequential source loading with safe compile-time declarations; module models compile-file without running declarations. Neither mode executes ordinary program forms." }
       }
     },
     "terminal": { "profiles": [{ "id": "wdos.repl", "title": "wdos REPL" }] },
-    "mcpServerDefinitionProviders": [{ "id": "wdos.mcp", "label": "wdos Lisp tools" }]
+    "mcpServerDefinitionProviders": [{ "id": "wdos.mcp", "label": "wdos Lisp tools" }],
+    "jsonValidation": [{ "fileMatch": "wdos.project.json", "url": "./schemas/project.schema.json" }]
   },
   "scripts": {
     "generate": "node scripts/generate.mjs",
-    "test": "node --test test/unit.test.cjs test/runtime.test.mjs test/server.test.mjs test/features.test.mjs test/hardening.test.mjs",
+    "test": "node --test test/unit.test.cjs test/runtime.test.mjs test/server.test.mjs test/features.test.mjs test/hardening.test.mjs test/project.test.mjs test/preview.test.mjs test/test-explorer.test.mjs",
     "test:vscode": "npm run bundle && node test/integration/run.js",
+    "test:preview": "npm run bundle && node test/integration/run.js --preview",
+    "test:explorer": "npm run bundle && node test/integration/run.js --explorer",
     "test:package": "node --test test/package.test.mjs",
     "bundle": "npm run generate && node scripts/bundle.js",
     "vscode:prepublish": "npm run bundle",

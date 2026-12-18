@@ -14,6 +14,7 @@ import { readAppConfig } from '../config.js';
  * text:import('../display/text.js').TextDisplay,
  * page:Pick<import('../display/page.js').PageLike,'width'|'height'>,
  * spawn?:()=>import('../wasm/repl-worker-kernel.js').WorkerPort,
+ * transport?:import('../wasm/repl-worker-kernel.js').ReplWorkerKernelOptions['transport'],
  * onFault?:(message:string)=>void}} options */
 export function createApplication(options) {
   const files = createRoot({ seed: [...SEED_FILES, ...options.library] });
@@ -58,7 +59,7 @@ export function createApplication(options) {
   };
   const kernel = createReplWorkerKernel({ runtime: options.runtime, compiler: options.compiler,
     config: readAppConfig(options.app), init: null, interactive: false,
-    script: options.app.script, spawn, onFault: options.onFault });
+    script: options.app.script, spawn, onFault: options.onFault, transport: options.transport });
   const console = createConsole({ text: options.text, page: options.page, kernel, vfs: files });
   return { ...console, files, dispose() {
     for (const port of ports) port.terminate();

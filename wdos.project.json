@@ -1,0 +1,41 @@
+{
+  "format": 1,
+  "sourceRoot": ".",
+  "runtimeRoot": ".",
+  "applications": [
+    {
+      "name": "CLI argument demo",
+      "entry": "docs/examples/cli-arguments.lisp",
+      "profile": "clean-test",
+      "args": ["wdos", "λ"]
+    },
+    {
+      "name": "CLI input demo",
+      "entry": "docs/examples/cli-stdin.lisp",
+      "profile": "clean-test"
+    },
+    {
+      "name": "Seeded audio summary (no device)",
+      "entry": "docs/examples/audio-seeded.lisp",
+      "profile": "clean-test"
+    }
+  ],
+  "testRunners": [
+    "tools/paces-run.mjs",
+    "tools/paces-vscode-ext.mjs",
+    "tools/paces-cli.mjs",
+    "tools/paces-graphics.mjs",
+    "tools/paces-xml.mjs",
+    "tools/paces-raster.mjs",
+    "tools/paces-svg.mjs"
+  ],
+  "inventory": {
+    "code": ["lib/**", "usr/**", "docs/examples/**"],
+    "fixtures": ["tests/**", "tools/fixtures/**", "**/*fixtures*"],
+    "data": ["assets/**", "**/data/**", "**/*-data.lisp"]
+  },
+  "testSuites": [
+    { "name": "XML actual evaluators", "runner": "tools/paces-run.mjs", "args": ["--module", "xml"], "vm": "mixed", "files": ["lib/xml.lisp", "tools/paces-xml.mjs"] },
+    { "name": "Extension headless tests", "runner": "tools/paces-run.mjs", "args": ["--module", "vscode-ext"], "vm": "host", "timeoutMs": 180000, "files": ["tools/paces-vscode-ext.mjs"] }
+  ]
+}

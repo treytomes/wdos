@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "sourceRoot": ".",
+  "runtimeRoot": "../wdos",
+  "applications": [
+    { "name": "ELIZA", "entry": "nlp/eliza", "profile": "interactive" },
+    { "name": "Expert", "entry": "nlp/expert", "profile": "interactive" },
+    { "name": "Word bag", "entry": "nlp/word-bag.lisp", "profile": "interactive" },
+    { "name": "ELIZA finite example", "entry": "nlp/eliza/example.lisp", "profile": "clean-test" }
+  ],
+  "testRunners": ["dev/nlp/run-eliza-tests.mjs", "dev/nlp/run-expert-tests.mjs", "dev/nlp/lemma/run-tests.mjs"],
+  "testSuites": [
+    { "name": "ELIZA full host acceptance", "runner": "dev/nlp/run-eliza-tests.mjs", "vm": "mixed", "timeoutMs": 1800000, "files": ["nlp/eliza/tests.lisp"] },
+    { "name": "VADER retained goldens", "runner": "dev/nlp/run-vader-tests.mjs", "vm": "mixed", "timeoutMs": 600000, "files": ["nlp/vader/tests.lisp", "nlp/vader/trace-tests.lisp", "nlp/vader/vader_lexicon.txt"] },
+    { "name": "Lemma compiled", "runner": "dev/nlp/lemma/run-tests.mjs", "args": ["--compiled"], "vm": "compiled", "files": ["nlp/lemma/tests/lemma-tests.lisp"] },
+    { "name": "Lemma reference", "runner": "dev/nlp/lemma/run-tests.mjs", "args": ["--reference"], "vm": "reference", "files": ["nlp/lemma/tests/lemma-tests.lisp"] },
+    { "name": "POS compiled", "runner": "dev/nlp/lemma/run-tests.mjs", "args": ["--compiled", "--pos"], "vm": "compiled", "files": ["nlp/lemma/pos/tests/pos-tests.lisp"] },
+    { "name": "POS reference", "runner": "dev/nlp/lemma/run-tests.mjs", "args": ["--reference", "--pos"], "vm": "reference", "files": ["nlp/lemma/pos/tests/pos-tests.lisp"] },
+    { "name": "Delivery host acceptance", "runner": "dev/nlp/run-delivery-tests.mjs", "vm": "mixed", "timeoutMs": 600000 },
+    { "name": "Expert names compiled", "runner": "dev/nlp/run-expert-tests.mjs", "args": ["--suite", "names", "--vm", "compiled"], "vm": "compiled", "files": ["nlp/expert/test/test-names.lisp"] },
+    { "name": "Expert names reference", "runner": "dev/nlp/run-expert-tests.mjs", "args": ["--suite", "names", "--vm", "reference"], "vm": "reference", "files": ["nlp/expert/test/test-names.lisp"] }
+  ],
+  "inventory": {
+    "code": ["**/*.lisp"],
+    "fixtures": ["**/tests/**", "**/test/**", "**/*fixtures*", "**/fixtures.lisp"],
+    "data": ["**/data/**", "**/*-data.lisp", "**/*-vocabulary.lisp"]
+  }
+}

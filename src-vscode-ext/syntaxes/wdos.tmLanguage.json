@@ -126,7 +126,7 @@
     },
     "macro": {
       "comment": "Generated from wdos lib/documentation.lisp.",
-      "match": "(\\()\\s*(and|case|cond|define-record-type|do|guard|let\\*|let\\*-values|let-values|letrec|letrec\\*|library|or|parameterize|restart-case|unless|when)(?=[\\s()]|$)",
+      "match": "(\\()\\s*(and|case|cond|define-record-type|do|guard|let\\*|let\\*-values|let-values|letrec|letrec\\*|library|or|parameterize|restart-case|unless|when|more)(?=[\\s()]|$)",
       "captures": {
         "1": {
           "name": "punctuation.section.parens.begin.wdos"

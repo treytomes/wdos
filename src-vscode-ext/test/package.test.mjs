@@ -9,6 +9,7 @@ import { temporaryDirectory } from './fixtures.mjs';
 
 test('bundled MCP launcher works outside the extension cwd and returns semantic tools', async () => {
   const folder = await temporaryDirectory('wdos-packaged-mcp-');
+  await fs.writeFile(resolve(folder, 'wdos.project.json'), JSON.stringify({ format: 1 }));
   const child = spawn(process.execPath, [fileURLToPath(new URL('../bin/wdos-mcp.mjs', import.meta.url)), '--workspace', folder],
     { cwd: folder, stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map();
@@ -34,6 +35,11 @@ test('bundled MCP launcher works outside the extension cwd and returns semantic 
   try {
     assert.equal((await request('initialize', { protocolVersion: '2025-03-26' })).serverInfo.name, 'wdos');
     assert.equal((await request('tools/list')).tools.length, 9);
+    const info = await request('wdos/projectInfo');
+    assert.equal(info.project.sourceRoot, folder);
+    assert.equal(info.index.lazy, true);
+    assert.equal(info.profiles['clean-test'].writableHome, false);
+    assert.equal(info.host.canvas, false);
     const result = await request('tools/call', { name: 'lisp_signature', arguments: {
       uri: pathToFileURL(resolve(folder, 'main.lisp')).href,
       text: '(define (square x) (* x x))\n(square 5)', position: { line: 1, character: 9 },

@@ -3,6 +3,7 @@ test/**
 *.vsix.version
 .vscodeignore
 package-lock.json
+.vscode-test
 .vscode-test/**
 # the bundle holds the code (specs/31-vsix-bundle.md R-3)
 node_modules/**

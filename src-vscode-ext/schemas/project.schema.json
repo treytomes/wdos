@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "wdos project",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format"],
+  "properties": {
+    "format": { "const": 1 },
+    "sourceRoot": { "type": "string", "default": ".", "description": "Workspace-relative root mounted as /home for interactive/clean runs." },
+    "runtimeRoot": { "type": "string", "description": "Explicit trusted runtime checkout, relative to workspace or absolute. Defaults to wdos.runtimeRoot/bundled runtime." },
+    "applications": {
+      "type": "array", "maxItems": 64,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "entry"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "entry": { "type": "string", "description": "Source-root-relative file or directory with init.lisp." },
+          "profile": { "enum": ["interactive", "clean-test", "packaged-application"], "default": "interactive" },
+          "args": { "type": "array", "maxItems": 128, "items": { "type": "string" }, "description": "Clean-test command-line data. Interactive run-file is path-only; packaged bundles own their args." },
+          "bundle": { "type": "string", "description": "Workspace-relative existing application.json for a packaged text-host smoke run, not a canvas preview." }
+        },
+        "allOf": [
+          { "if": { "properties": { "profile": { "const": "packaged-application" } }, "required": ["profile"] }, "then": { "required": ["bundle"] } },
+          { "if": { "properties": { "profile": { "const": "clean-test" } }, "required": ["profile"] }, "else": { "properties": { "args": { "maxItems": 0 } } } }
+        ]
+      }
+    },
+    "testRunners": { "type": "array", "maxItems": 64, "items": { "type": "string" }, "description": "Workspace-relative runner inventory; declaring runners does not execute them." },
+    "testSuites": {
+      "type": "array", "maxItems": 128,
+      "description": "Explicit trusted Node runner invocations exposed in Test Explorer. Discovery never imports runner code.",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "runner"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "runner": { "type": "string", "description": "Workspace-relative .mjs/.cjs/.js runner, invoked without a shell." },
+          "args": { "type": "array", "maxItems": 128, "items": { "type": "string" } },
+          "vm": { "enum": ["compiled", "reference", "mixed", "host"], "default": "host", "description": "Runner's declared host; mixed retains separate labeled evidence, never implies parity." },
+          "files": { "type": "array", "maxItems": 256, "items": { "type": "string" }, "description": "Explicit workspace-relative source/fixture files to hash before and after execution, in addition to the runner." },
+          "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 3600000, "default": 120000 }
+        }
+      }
+    },
+    "inventory": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "code": { "$ref": "#/definitions/patterns" },
+        "fixtures": { "$ref": "#/definitions/patterns" },
+        "data": { "$ref": "#/definitions/patterns" }
+      },
+      "description": "Relative *, ** and ? patterns classify Lisp source; they do not exclude references or copy data."
+    }
+  },
+  "definitions": { "patterns": { "type": "array", "maxItems": 128, "items": { "type": "string", "minLength": 1 } } }
+}
