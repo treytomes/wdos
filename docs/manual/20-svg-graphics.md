@@ -24,8 +24,9 @@ here.
   `string->svg` does: `'((svg . "http://www.w3.org/2000/svg"))`.
 
 `/usr/images` holds sample drawings, read-only, as `/usr/sounds` holds sounds.
-Its first is `jrpg-tiles.svg`: four 16×16 ground tiles, grass, water, a path
-and a tree, saved as Inkscape saves.
+`jrpg-tiles.svg` holds four 16×16 ground tiles, grass, water, a path and a
+tree, saved as Inkscape saves; `slime-walk.svg` holds a slime's four walk
+frames as layers, over a shared shadow.
 
 ## The normalized document
 
@@ -141,6 +142,104 @@ before saving, and keep fills to flat colors.
 
 The example [`svg-validate.lisp`](../examples/svg-validate.lisp) prints a
 normalized tile and a caught refusal.
+
+## Drawing
+
+`(svg-render doc width height option ...)` draws a validated document into a
+fresh raster of width by height pixels, with the raster library (chapter 19).
+`(svg->image doc width height option ...)` makes an image of it, for
+`draw-image`, sprites and tile sets. Release that image with `release-image!`.
+
+```lisp
+> (require 'svg)
+> (define (rgba c) (list (color-red c) (color-green c) (color-blue c) (color-alpha c)))
+> (define sheet (svg-load "/usr/images/jrpg-tiles.svg"))
+> (define r (svg-render sheet 64 16))
+> (rgba (raster-pixel r 0 0))
+(68 170 34 255)
+> (rgba (raster-pixel r 17 1))
+(42 111 219 255)
+```
+
+Drawing is load-time work, like the raster library's: render a sheet or a
+character's frames once when a program starts, keep the images, and draw
+those each frame.
+
+- **The viewBox fills the pixels** as `preserveAspectRatio` says. With the
+  default, `xMidYMid meet`, a drawing keeps its shape and is centred, leaving
+  transparent bands at the sides if the shapes differ; `slice` fills and cuts
+  off the overflow, and `none` stretches.
+- **Styles pass down.** A group's `fill`, `stroke` and the other inherited
+  properties apply to what is in it unless a child sets its own, and
+  `currentColor` is the `color` the element has.
+- **Group opacity** draws the group on its own and then blends it once, as
+  SVG says, so shapes inside a half-transparent group do not show through
+  each other.
+- **`crispEdges`** draws an element with hard edges and exact colors, as
+  `'crisp #t` does.
+- Fill is drawn before stroke, and elements in document order.
+
+### One element: `'id`
+
+`'id "name"` draws only the element with that id: the groups around it still
+apply their transforms and styles, and everything beside it is left out. An
+Inkscape layer is a group with an id, so one file can hold a character's
+frames as layers. Inkscape hides all layers but one with `display:none`;
+`'id` shows the element it picks, and the groups around it, even when hidden.
+What is inside it keeps its own `display` and `visibility`.
+
+```lisp
+> (require 'svg)
+> (define slime (svg-load "/usr/images/slime-walk.svg"))
+> (define (drawn? r x y) (> (color-alpha (raster-pixel r x y)) 0))
+> (define whole (svg-render slime 16 16))
+> (define walk-3 (svg-render slime 16 16 'id "walk-3"))
+> (list (drawn? whole 8 3) (drawn? whole 8 15))
+(#f #t)
+> (list (drawn? walk-3 8 3) (drawn? walk-3 8 15))
+(#t #f)
+```
+
+The whole drawing shows walk 1 over the shadow. Walk 3 alone, though hidden
+in the file, stands a pixel taller, and has no shadow under it.
+
+### One region: `'view-box`
+
+`'view-box x y width height` draws that region instead of the document's
+viewBox, for a sheet laid out on a grid:
+
+```lisp
+(svg->image sheet 32 32 'view-box 16 0 16 16)   ; the water tile, at 32x32
+```
+
+A whole sheet rendered once suits a tile set as it is: `make-tile-set` takes
+the image and the tile size.
+
+### Tile seams
+
+An edge that falls part way across a pixel leaves that pixel part covered,
+and tiles laid side by side then show faint lines where they meet. To keep
+ground tiles seamless:
+
+- render at a whole multiple of the viewBox, so 16 user units become 16, 32
+  or 48 pixels and tile edges stay on pixel edges;
+- give each ground tile a background that fills it edge to edge;
+- or draw the tile with `shape-rendering="crispEdges"`.
+
+Each tile in `jrpg-tiles.svg` has a full background drawn with `crispEdges`,
+and the examples render it at twice its size. The examples
+[`svg-tiles.lisp`](../examples/svg-tiles.lisp), which renders the sheet into a
+tile set and shows it as a map, and
+[`svg-sprites.lisp`](../examples/svg-sprites.lisp), which renders the slime's
+frames by id into sprites and walks them across the screen, show them at
+work.
+
+### Same pixels everywhere
+
+Rendering is the raster library's, so its rules hold here: without rotations,
+skews or arcs both evaluators draw exactly the same pixels, and with them a
+channel may differ by one. A `circle`, an `ellipse` and a rounded `rect` are
+drawn with arcs.
 
 ## Bounds
 

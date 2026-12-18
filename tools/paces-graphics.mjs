@@ -31,6 +31,7 @@ import { CHECKER, CHECKER_PNG, nodePngInflate, fixturePng } from './images-fixtu
 import { createPngCodec, decodePng, encodePng, inspectPng, pngChunk, PNG_LIMITS } from '../src/os/png.js';
 import { decodePng as glyphDecodePng } from './glyph-sheet.mjs';
 import { ATLAS, check, group, makeKeyboard, makeContext, makeCanvas, makeWindow, makeDocument, pageOf, report } from './paces-fixtures.mjs';
+import { COG_IMAGES, imagePath } from '../src/cog/images.js';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 /** @param {import('../src/fs/vfs.js').Vfs} vfs trusted test tree @param {string} path path @param {Uint8Array} bytes fixture */
@@ -896,6 +897,9 @@ async function prompt(compiled, options = {}) {
     ['/lib/documentation.lisp', readFileSync(join(ROOT, 'lib/documentation.lisp'), 'utf8')],
     // The compiled VM requires libraries from the disk; the reference kernel reads them itself.
     ['/lib/raster.lisp', readFileSync(join(ROOT, 'lib/raster.lisp'), 'utf8')],
+    ['/lib/xml.lisp', readFileSync(join(ROOT, 'lib/xml.lisp'), 'utf8')],
+    ['/lib/svg.lisp', readFileSync(join(ROOT, 'lib/svg.lisp'), 'utf8')],
+    ...COG_IMAGES.map((path) => /** @type {[string, string]} */ ([imagePath(path), readFileSync(join(ROOT, path), 'utf8')])),
   ]);
   if (options.homeInit !== undefined) seedRoot(vfs, [
     ['/home/init.lisp', options.homeInit],
@@ -2734,6 +2738,39 @@ for(const compiled of [false,true]) {
       assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);assert.equal(p.manager.display(0).mode,0);
       await p.type("(set-display-mode! 0 'pixel)");
       await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/raster-tile.lisp"))');assert.match(output(p.text),/busy-refused/u);
+      await p.type("(set-display-mode! 0 'off)");
+    } finally {p.stop();}
+  });
+  await check(`I9 ${label}: svg-tiles.lisp renders the SVG sheet into a tile set, shows its map and releases everything`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      seedRoot(p.vfs,[['/usr/examples/svg-tiles.lisp',readFileSync(join(ROOT,'docs/examples/svg-tiles.lisp'),'utf8')]]);
+      await p.type('(load "/usr/examples/svg-tiles.lisp")');
+      const g=p.machine.host._graphics;assert.equal(p.manager.display(0).mode,0);assert.equal(g.bitmaps.bytes,0);
+      const from=output(p.text).length;
+      await p.type('(run-file "/usr/examples/svg-tiles.lisp")');
+      assert.doesNotMatch(output(p.text).slice(from),/error:|break>|1>/u,output(p.text).slice(from));
+      assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);assert.equal(p.manager.display(0).mode,0);
+      await p.type("(set-display-mode! 0 'pixel)");
+      await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/svg-tiles.lisp"))');assert.match(output(p.text),/busy-refused/u);
+      await p.type("(set-display-mode! 0 'off)");
+    } finally {p.stop();}
+  });
+  await check(`I9 ${label}: svg-sprites.lisp renders walk frames by id into sprites, animates them and releases everything`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      seedRoot(p.vfs,[['/usr/examples/svg-sprites.lisp',readFileSync(join(ROOT,'docs/examples/svg-sprites.lisp'),'utf8')]]);
+      await p.type('(load "/usr/examples/svg-sprites.lisp")');
+      const g=p.machine.host._graphics;assert.equal(p.manager.display(0).mode,0);assert.equal(g.bitmaps.bytes,0);
+      // Each frame differs from the others: rendering by id picks the layer.
+      await p.type('(let ((d (svg-load "/usr/images/slime-walk.svg"))) (let ((f (map (lambda (id) (raster-rgba (svg-render d 32 32 \'id id))) \'("walk-1" "walk-2" "walk-3" "walk-4")))) (list (equal? (car f) (cadr f)) (equal? (car f) (caddr f)) (equal? (cadr f) (cadddr f)))))');
+      assert.match(output(p.text),/\(#f #f #f\)\n/u,output(p.text));
+      const from=output(p.text).length;
+      await p.type('(run-file "/usr/examples/svg-sprites.lisp")');
+      assert.doesNotMatch(output(p.text).slice(from),/error:|break>|1>/u,output(p.text).slice(from));
+      assert.equal(g.bitmaps.bytes,0);assert.equal(p.manager.display(0).mode,0);
+      await p.type("(set-display-mode! 0 'tile)");
+      await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/svg-sprites.lisp"))');assert.match(output(p.text),/busy-refused/u);
       await p.type("(set-display-mode! 0 'off)");
     } finally {p.stop();}
   });

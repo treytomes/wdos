@@ -11,7 +11,7 @@
 ;;; each is also svg:name everywhere, and the names not exported are private.
 
 (library svg
-  (export svg-load string->svg svg-validate))
+  (export svg-load string->svg svg-validate svg-render svg->image))
 
 (require 'xml)
 (require 'raster)
@@ -593,3 +593,161 @@ The normalized document for the SVG file at path, read as string->svg reads text
           (cond ((eof-object? part) (string->svg (apply string-append (reverse parts))))
                 ((> (+ size (string-length part)) 1048576) (error "svg-load: more than 1048576 characters" path))
                 (else (loop (cons part parts) (+ size (string-length part))))))))))
+
+;;; Rendering: the normalized tree drawn with the raster library (I9).
+
+;; What the root inherits, SVG's initial values.
+(define %svg-initial-style
+  (list (cons 'fill (color 0 0 0)) '(fill-opacity . 1) '(fill-rule . nonzero)
+        '(stroke . none) '(stroke-opacity . 1) '(stroke-width . 1) '(stroke-linejoin . miter)
+        '(stroke-linecap . butt) '(stroke-miterlimit . 4) '(visibility . visible)
+        '(shape-rendering . auto) (cons 'color (color 0 0 0))))
+
+;; The properties that pass to children; opacity and display do not.
+(define %svg-inherited
+  '(fill fill-opacity fill-rule stroke stroke-opacity stroke-width stroke-linejoin stroke-linecap
+    stroke-miterlimit visibility shape-rendering color))
+
+(define (%svg-field node key default)
+  (let ((f (assq key (cadr node)))) (if f (cdr f) default)))
+(define (%svg-own node key)
+  (let ((s (assq key (%svg-field node 'style '())))) (and s (cdr s))))
+(define (%svg-get style key) (cdr (assq key style)))
+
+;; The inherited style with a node's own inherited properties over it.
+(define (%svg-cascade inherited node)
+  (let loop ((own (%svg-field node 'style '())) (out inherited))
+    (cond ((null? own) out)
+          ((memq (car (car own)) %svg-inherited) (loop (cdr own) (%svg-put (car own) out)))
+          (else (loop (cdr own) out)))))
+
+;; A shape's outline as a raster path, or #f when it draws nothing.
+(define (%svg-outline node)
+  (let ((f (lambda (key) (%svg-field node key 0))))
+    (case (car node)
+      ((path) (%svg-field node 'd '()))
+      ((rect) (and (> (f 'width) 0) (> (f 'height) 0)
+                   (if (assq 'rx (cadr node))
+                       (rect-path (f 'x) (f 'y) (f 'width) (f 'height) (f 'rx) (f 'ry))
+                       (rect-path (f 'x) (f 'y) (f 'width) (f 'height)))))
+      ((circle) (and (> (f 'r) 0) (circle-path (f 'cx) (f 'cy) (f 'r))))
+      ((ellipse) (and (> (f 'rx) 0) (> (f 'ry) 0) (ellipse-path (f 'cx) (f 'cy) (f 'rx) (f 'ry))))
+      ((line) (list (list 'M (f 'x1) (f 'y1)) (list 'L (f 'x2) (f 'y2))))
+      ((polyline polygon)
+       ;; Fewer than two points draw nothing, as SVG says.
+       (let ((points (%svg-field node 'points '())))
+         (and (pair? points) (pair? (cdr points))
+              (if (eq? (car node) 'polygon) (polygon-path points) (polyline-path points)))))
+      (else #f))))
+
+;; A paint as a color, or #f for none.
+(define (%svg-paint-color paint style)
+  (cond ((eq? paint 'none) #f)
+        ((eq? paint 'current-color) (%svg-get style 'color))
+        (else paint)))
+
+;; A shape's fill, then its stroke; extra multiplies both opacities (an
+;; element opacity folded in where that is exact: one paint).
+(define (%svg-draw-shape! r node m style extra)
+  (let ((path (%svg-outline node))
+        (crisp (eq? (%svg-get style 'shape-rendering) 'crisp-edges)))
+    (if (and path (pair? path) (eq? (%svg-get style 'visibility) 'visible))
+        (let ((fill (and (not (eq? (car node) 'line)) (%svg-paint-color (%svg-get style 'fill) style)))
+              (stroke (%svg-paint-color (%svg-get style 'stroke) style))
+              (width (%svg-get style 'stroke-width)))
+          (if fill
+              (raster-fill! r path fill 'rule (%svg-get style 'fill-rule) 'transform m
+                            'opacity (* extra (%svg-get style 'fill-opacity)) 'crisp crisp))
+          (if (and stroke (> width 0))
+              (raster-stroke! r path stroke width
+                              'join (%svg-get style 'stroke-linejoin) 'cap (%svg-get style 'stroke-linecap)
+                              'miter-limit (%svg-get style 'stroke-miterlimit) 'transform m
+                              'opacity (* extra (%svg-get style 'stroke-opacity)) 'crisp crisp))))))
+
+;; Draws node onto r. line is #f to draw everything, or the nodes from this
+;; one down to the one 'id chose: along it display and visibility are
+;; overridden and siblings left out (svg.md, Decision 1).
+(define (%svg-draw! r node m inherited line)
+  (if (or line (not (eq? (%svg-own node 'display) 'none)))
+      (let* ((m (let ((t (%svg-field node 'transform #f))) (if t (transform-multiply m t) m)))
+             (style (%svg-cascade inherited node))
+             (style (if line (%svg-put '(visibility . visible) style) style))
+             (opacity (or (%svg-own node 'opacity) 1))
+             (one-paint (and (not (eq? (car node) 'g))
+                             (or (eq? (car node) 'line)
+                                 (not (%svg-paint-color (%svg-get style 'fill) style))
+                                 (not (%svg-paint-color (%svg-get style 'stroke) style))))))
+        (cond ((= opacity 0) #f)
+              ((or (= opacity 1) one-paint) (%svg-draw-body! r node m style line opacity))
+              (else
+               ;; Drawn on its own, then blended once: SVG's group opacity.
+               (let ((layer (make-raster (raster-width r) (raster-height r))))
+                 (%svg-draw-body! layer node m style line 1)
+                 (raster-draw! r layer 0 0 opacity)))))))
+
+(define (%svg-draw-body! r node m style line extra)
+  (if (eq? (car node) 'g)
+      (let ((rest (and line (cdr line))))
+        (for-each (lambda (child)
+                    (cond ((or (not rest) (null? rest)) (%svg-draw! r child m style #f))
+                          ((eq? child (car rest)) (%svg-draw! r child m style rest))))
+                  (cddr node)))
+      (%svg-draw-shape! r node m style extra)))
+
+;; The nodes from one of nodes down to the one whose id is id, or #f.
+(define (%svg-line nodes id)
+  (let loop ((n nodes))
+    (cond ((null? n) #f)
+          ((equal? (%svg-field (car n) 'id #f) id) (list (car n)))
+          ((eq? (car (car n)) 'g)
+           (let ((below (%svg-line (cddr (car n)) id)))
+             (if below (cons (car n) below) (loop (cdr n)))))
+          (else (loop (cdr n))))))
+
+;; The viewBox onto width by height pixels, as preserveAspectRatio says.
+(define (%svg-viewport view aspect width height)
+  (let* ((vx (car view)) (vy (cadr view)) (vw (caddr view)) (vh (cadddr view))
+         (sx (/ width vw)) (sy (/ height vh)))
+    (if (eq? (cadr aspect) 'none)
+        (vector sx 0 0 sy (- (* vx sx)) (- (* vy sy)))
+        (let* ((s (if (eq? (cadddr aspect) 'slice) (max sx sy) (min sx sy)))
+               (spare-x (- width (* vw s))) (spare-y (- height (* vh s)))
+               (ax (case (cadr aspect) ((x-min) 0) ((x-mid) (/ spare-x 2)) (else spare-x)))
+               (ay (case (caddr aspect) ((y-min) 0) ((y-mid) (/ spare-y 2)) (else spare-y))))
+          (vector s 0 0 s (+ ax (- (* vx s))) (+ ay (- (* vy s))))))))
+
+(define (%svg-document who doc)
+  (if (not (and (pair? doc) (eq? (car doc) 'wdos-svg) (list? doc) (>= (length doc) 4)
+                (equal? (cadr doc) '(format . 1))))
+      (error (string-append who ": not a document svg-validate returned") doc))
+  doc)
+
+(define (svg-render doc width height . options)
+  "(svg-render doc width height ['id \"name\"] ['view-box x y w h])
+A fresh raster of width by height pixels holding the validated document doc drawn by the raster library: its viewBox mapped onto the pixels as preserveAspectRatio says, styles inherited, group opacity composited, crispEdges drawn hard. 'id draws only the element with that id, under its ancestors' transforms and styles, shown even if hidden; 'view-box draws that region instead of the document's. Touches no device."
+  (%svg-document "svg-render" doc)
+  (let loop ((o options) (id #f) (view #f))
+    (cond ((null? o)
+           (let* ((r (make-raster width height))
+                  (view (or view (cdr (list-ref doc 2))))
+                  (m (%svg-viewport view (list-ref doc 3) width height))
+                  (nodes (list-tail doc 4))
+                  (line (and id (or (%svg-line nodes id) (error "svg-render: no element has the id" id)))))
+             (for-each (lambda (node)
+                         (cond ((not line) (%svg-draw! r node m %svg-initial-style #f))
+                               ((eq? node (car line)) (%svg-draw! r node m %svg-initial-style line))))
+                       nodes)
+             r))
+          ((and (eq? (car o) 'id) (pair? (cdr o)) (string? (cadr o)) (not id))
+           (loop (cddr o) (cadr o) view))
+          ((and (eq? (car o) 'view-box) (not view) (list? o) (>= (length o) 5)
+                (let ((v (list (list-ref o 1) (list-ref o 2) (list-ref o 3) (list-ref o 4))))
+                  (and (let ok ((v v)) (or (null? v) (and (real? (car v)) (finite? (car v)) (ok (cdr v)))))
+                       (> (list-ref o 3) 0) (> (list-ref o 4) 0))))
+           (loop (list-tail o 5) id (list (list-ref o 1) (list-ref o 2) (list-ref o 3) (list-ref o 4))))
+          (else (error "svg-render: options are 'id \"name\" and 'view-box x y width height, each once" options)))))
+
+(define (svg->image doc width height . options)
+  "(svg->image doc width height ['id \"name\"] ['view-box x y w h])
+An owned image of svg-render's raster, for draw-image, sprites and tile sets; release it with release-image!."
+  (raster->image (apply svg-render (append (list doc width height) options))))

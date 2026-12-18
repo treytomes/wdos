@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '96a91419e3c7';
+const VERSION = 'd14b21e5f77a';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -85,6 +85,7 @@ const PRECACHE = [
   './assets/sounds/victory.sfx',
   './assets/sounds/wall.sfx',
   './assets/images/jrpg-tiles.svg',
+  './assets/images/slime-walk.svg',
   './src/fs/audio-protocol.js',
   './src/fs/providers/audio.js',
   './src/os/audio-backend.js',
@@ -260,6 +261,8 @@ const PRECACHE = [
   './docs/examples/raster-tile.lisp',
   './docs/examples/raster-strokes.lisp',
   './docs/examples/svg-validate.lisp',
+  './docs/examples/svg-tiles.lisp',
+  './docs/examples/svg-sprites.lisp',
   './docs/examples/bitmap-images.lisp',
   './docs/examples/bitmap-png.lisp',
   './docs/examples/bitmap-png-draw.lisp',

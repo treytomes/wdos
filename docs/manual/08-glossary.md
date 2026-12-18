@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 725, in 25 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 727, in 25 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -65,7 +65,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Images](#images) — `restore`, `save`
 - [XML](#xml) — `xml-attribute`, `xml-attributes`, `xml-children`, `xml-name`, `xml-read`, `xml-root`, `xml-write`
 - [Raster drawing](#raster-drawing) — `circle-path`, `ellipse-path`, `make-raster`, `path-append`, `polygon-path`, `polyline-path`, `raster->image`, `raster-clear!`, `raster-draw!`, `raster-fill!`, `raster-height`, `raster-pixel`, `raster-rgba`, `raster-stroke!`, `raster-width`, `raster?`, `rect-path`, `transform-identity`, `transform-multiply`, `transform-point`, `transform-rotate`, `transform-scale`, `transform-skew-x`, `transform-skew-y`, `transform-translate`
-- [SVG graphics](#svg-graphics) — `string->svg`, `svg-load`, `svg-validate`
+- [SVG graphics](#svg-graphics) — `string->svg`, `svg->image`, `svg-load`, `svg-render`, `svg-validate`
 
 ## Special forms
 
@@ -3042,15 +3042,23 @@ m, then a move by tx, ty in m's coordinates, as SVG's translate(). Load with (re
 
 ## SVG graphics
 
-Chapter 20 of the manual, [SVG graphics](20-svg-graphics.md), covers loading, the subset, the normalized document and refusals.
+Chapter 20 of the manual, [SVG graphics](20-svg-graphics.md), covers loading, the subset, the normalized document, refusals and drawing.
 
 **`string->svg`** · *procedure*  
 `(string->svg text)`  
 The normalized document for SVG text: xml-read with the SVG namespace, then svg-validate. Load with (require 'svg).
 
+**`svg->image`** · *procedure*  
+`(svg->image doc width height ['id "name"] ['view-box x y w h])`  
+An owned image of svg-render's raster, for draw-image, sprites and tile sets; release it with release-image!. Load with (require 'svg).
+
 **`svg-load`** · *procedure*  
 `(svg-load path)`  
 The normalized document for the SVG file at path, read as string-\>svg reads text. The file is read whole, up to the XML library's 1048576 characters, and closed on return or unwind. Load with (require 'svg).
+
+**`svg-render`** · *procedure*  
+`(svg-render doc width height ['id "name"] ['view-box x y w h])`  
+A fresh raster of width by height pixels holding the validated document doc drawn by the raster library: its viewBox mapped onto the pixels as preserveAspectRatio says, styles inherited, group opacity composited, crispEdges drawn hard. 'id draws only the element with that id, under its ancestors' transforms and styles, shown even if hidden; 'view-box draws that region instead of the document's. Touches no device. Load with (require 'svg).
 
 **`svg-validate`** · *procedure*  
 `(svg-validate sxml)`  

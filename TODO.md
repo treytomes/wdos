@@ -1342,15 +1342,24 @@ Independent of the rest; it can ship before any other step.
 
 ### I9. `(require 'svg)`: rendering
 
-- [ ] `svg-render` to a raster over the raster library: the viewBox and
+- [x] `svg-render` to a raster over the raster library: the viewBox and
       `preserveAspectRatio` transform, inherited style, group opacity,
       `crispEdges`, and the `'id` and `'view-box` options; `svg->image`.
       Paces in both evaluators against rasters drawn directly.
-- [ ] A second `/usr/images` sample: an entity with walk frames as layers.
-- [ ] A standalone application requires `xml`, `raster` and `svg`, renders a
+      (`tools/paces-svg.mjs`, "svg rendering": byte-equal to the raster
+      library's own draws, the nine alignments' extremes with meet, slice and
+      none, a `'view-box` cell equal to the sheet's, `'id` through hidden
+      layers.)
+- [x] A second `/usr/images` sample: an entity with walk frames as layers.
+      (`assets/images/slime-walk.svg`: four Inkscape layers, three hidden,
+      over a shared shadow layer.)
+- [x] A standalone application requires `xml`, `raster` and `svg`, renders a
       `/usr/images` file into a sprite and exits cleanly; `tools/tauri-check.mjs`
-      does the same in the real desktop window.
-- [ ] **Documented:** chapter 20 gains rendering, `'id` and `'view-box`, and
+      does the same in the real desktop window. (Applications are now seeded
+      with `/usr/images`, read-only, and packages carry `assets/images`. The
+      window check renders the tile sheet into an image on a pixel layer and
+      reads a pixel back, as I5's does.)
+- [x] **Documented:** chapter 20 gains rendering, `'id` and `'view-box`, and
       the tile-seam advice; `svg-tiles.lisp` renders the sheet into a tile set
       and shows it as a map, and `svg-sprites.lisp` renders the entity's frames
       by id into sprites and animates them for a few frames.

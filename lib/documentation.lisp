@@ -1837,3 +1837,7 @@
   "The normalized document for SVG text: xml-read with the SVG namespace, then svg-validate. Load with (require 'svg).")
 (svg-validate "SVG graphics" procedure "(svg-validate sxml)"
   "A fresh normalized document for an SVG document read with xml-read: (wdos-svg (format . 1) (view-box x y width height) (preserve-aspect-ratio ...) node ...), each node (kind fields child ...) with path data absolute, styles merged into one style alist, colors as color records and transforms as six-number matrices. Signals an error naming the element for anything outside the subset (chapter 20 of the manual); the input is not changed. Read with the namespace list ((svg . \"http://www.w3.org/2000/svg\")), as string->svg does. Load with (require 'svg).")
+(svg-render "SVG graphics" procedure "(svg-render doc width height ['id \"name\"] ['view-box x y w h])"
+  "A fresh raster of width by height pixels holding the validated document doc drawn by the raster library: its viewBox mapped onto the pixels as preserveAspectRatio says, styles inherited, group opacity composited, crispEdges drawn hard. 'id draws only the element with that id, under its ancestors' transforms and styles, shown even if hidden; 'view-box draws that region instead of the document's. Touches no device. Load with (require 'svg).")
+(svg->image "SVG graphics" procedure "(svg->image doc width height ['id \"name\"] ['view-box x y w h])"
+  "An owned image of svg-render's raster, for draw-image, sprites and tile sets; release it with release-image!. Load with (require 'svg).")

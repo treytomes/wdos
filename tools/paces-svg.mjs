@@ -223,6 +223,97 @@ await check('I8 compiled: the path-command bound, and a document in a session im
   assert.match(text, /\n> \(wdos-svg 5\)\n/u, text);
 });
 
+group('svg rendering');
+
+// Helpers typed after (require 'svg): a raster's bytes as a list, and a
+// document from a body with a viewBox.
+const R_HELPERS = [
+  '(define (bytes r) (let ((b (raster-rgba r))) (let loop ((k (- (bytevector-length b) 1)) (out (quote ()))) (if (< k 0) out (loop (- k 1) (cons (bytevector-u8-ref b k) out))))))',
+  '(define (px r x y) (let ((c (raster-pixel r x y))) (list (color-red c) (color-green c) (color-blue c) (color-alpha c))))',
+  "(define (svg body . view) (string->svg (string-append \"<svg xmlns='http://www.w3.org/2000/svg' viewBox='\" (if (pair? view) (car view) \"0 0 16 16\") \"'>\" body \"</svg>\")))",
+];
+
+/**
+ * Each expression's written value after the render helpers, or (error "message").
+ * @param {[string, string][]} cases expressions and what each prints
+ * @param {boolean} compiled which evaluator
+ */
+async function rendered(cases, compiled) {
+  const lines = ["(require 'svg)", ...R_HELPERS, ...cases.map(([e]) =>
+    `(begin (display "\u0002") (write (guard (e (#t (list 'error (error-object-message e)))) ${e})) (display "\u0001"))`)];
+  const printed = await typeLines(lines, { compiled, lib: true });
+  const parts = printed.split('\u0001').slice(0, -1).map((p) => p.slice(p.indexOf('\u0002') + 1));
+  assert.equal(parts.length, cases.length, printed);
+  cases.forEach(([e, want], k) => assert.equal(parts[k], want, e));
+}
+
+for (const compiled of [false, true]) {
+  const vm = compiled ? 'compiled' : 'reference';
+
+  await check(`I9 ${vm}: svg-render draws what the raster library draws directly`, async () => {
+    await rendered([
+      // The viewBox scales by 2; fill, stroke and crisp map straight across.
+      [`(let ((a (svg-render (svg "<rect x='1' y='2' width='6' height='4' fill='#f80' stroke='#008' stroke-width='1.5' stroke-linejoin='bevel'/><circle cx='11' cy='11' r='3' fill='green' shape-rendering='crispEdges'/><polygon points='1,10 6,15 1,15' fill='blue' fill-rule='evenodd'/>") 32 32))
+            (b (make-raster 32 32)) (m (transform-scale (transform-identity) 2)))
+         (raster-fill! b (rect-path 1 2 6 4) (color 255 136 0) 'transform m)
+         (raster-stroke! b (rect-path 1 2 6 4) (color 0 0 136) 1.5 'join 'bevel 'transform m)
+         (raster-fill! b (circle-path 11 11 3) (color 0 128 0) 'transform m 'crisp #t)
+         (raster-fill! b (polygon-path '((1 10) (6 15) (1 15))) (color 0 0 255) 'rule 'evenodd 'transform m)
+         (equal? (bytes a) (bytes b)))`, '#t'],
+      // Group transforms compose with the viewBox; line and polyline stroke; a line never fills.
+      [`(let ((a (svg-render (svg "<g transform='translate(2 3)'><g transform='scale(2)'><line x1='0' y1='0' x2='4' y2='0' stroke='red'/><polyline points='0,2 2,4 4,2' fill='none' stroke='#0f0' stroke-linecap='round'/></g></g>") 16 16))
+            (b (make-raster 16 16)) (m (transform-scale (transform-translate (transform-identity) 2 3) 2)))
+         (raster-stroke! b '((M 0 0) (L 4 0)) (color 255 0 0) 1 'transform m)
+         (raster-stroke! b (polyline-path '((0 2) (2 4) (4 2))) (color 0 255 0) 1 'cap 'round 'transform m)
+         (equal? (bytes a) (bytes b)))`, '#t'],
+      // Style is inherited, a child's own wins, and currentColor takes color.
+      ["(let ((r (svg-render (svg \"<g fill='red' color='blue'><rect width='4' height='4'/><rect x='4' width='4' height='4' fill='currentColor'/><rect x='8' width='4' height='4' fill='#0f0'/></g><rect x='12' width='4' height='4'/>\") 16 16))) (list (px r 1 1) (px r 5 1) (px r 9 1) (px r 13 1)))",
+        '((255 0 0 255) (0 0 255 255) (0 255 0 255) (0 0 0 255))'],
+      // Group opacity blends the group once; one paint folds into the paint's opacity.
+      [`(let ((a (svg-render (svg "<g opacity='0.5'><rect width='8' height='8' fill='red'/><rect x='4' width='8' height='8' fill='blue'/></g><rect y='10' width='8' height='4' fill='red' opacity='0.5'/>") 16 16))
+            (b (make-raster 16 16)) (layer (make-raster 16 16)))
+         (raster-fill! layer (rect-path 0 0 8 8) (color 255 0 0))
+         (raster-fill! layer (rect-path 4 0 8 8) (color 0 0 255))
+         (raster-draw! b layer 0 0 0.5)
+         (raster-fill! b (rect-path 0 10 8 4) (color 255 0 0) 'opacity 0.5)
+         (list (equal? (bytes a) (bytes b)) (px a 5 2)))`, '(#t (0 0 255 128))'],
+      // display none hides a subtree; visibility hidden hides a shape but not a visible child.
+      ["(let ((r (svg-render (svg \"<g display='none'><rect width='16' height='16'/></g><g visibility='hidden'><rect width='4' height='4'/><rect x='4' width='4' height='4' visibility='visible'/></g>\") 16 16))) (list (px r 1 1) (px r 5 1) (px r 9 9)))",
+        '((0 0 0 0) (0 0 0 255) (0 0 0 0))'],
+      // fill-opacity, stroke-opacity, fill none, stroke-width zero.
+      ["(let ((r (svg-render (svg \"<rect width='4' height='4' fill='red' fill-opacity='0.5'/><rect x='6' width='4' height='4' fill='none' stroke='blue' stroke-width='0'/>\") 16 16))) (list (px r 1 1) (px r 8 0)))",
+        '((255 0 0 128) (0 0 0 0))'],
+    ], compiled);
+  });
+
+  await check(`I9 ${vm}: the viewBox, preserveAspectRatio, 'view-box and 'id`, async () => {
+    const wide = (/** @type {string} */ aspect) =>
+      `(let ((r (svg-render (string->svg "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 5' preserveAspectRatio='${aspect}'><rect width='10' height='5' fill='red'/></svg>") 20 20))) (list (px r 10 4) (px r 10 5) (px r 10 14) (px r 10 15) (px r 0 19)))`;
+    await rendered([
+      // meet: 20 wide, 10 high, centred; xMinYMin at the top; slice and none fill it.
+      [wide('xMidYMid meet'), '((0 0 0 0) (255 0 0 255) (255 0 0 255) (0 0 0 0) (0 0 0 0))'],
+      [wide('xMinYMin'), '((255 0 0 255) (255 0 0 255) (0 0 0 0) (0 0 0 0) (0 0 0 0))'],
+      [wide('xMidYMax'), '((0 0 0 0) (0 0 0 0) (255 0 0 255) (255 0 0 255) (255 0 0 255))'],
+      [wide('xMidYMid slice'), '((255 0 0 255) (255 0 0 255) (255 0 0 255) (255 0 0 255) (255 0 0 255))'],
+      [wide('none'), '((255 0 0 255) (255 0 0 255) (255 0 0 255) (255 0 0 255) (255 0 0 255))'],
+      // 'view-box draws one cell of a sheet: the same pixels as the sheet's cell.
+      [`(let* ((d (svg-load "/usr/images/jrpg-tiles.svg")) (sheet (svg-render d 64 16)) (cell (svg-render d 16 16 'view-box 16 0 16 16)))
+         (let loop ((y 0) (x 0)) (cond ((= y 16) #t) ((= x 16) (loop (+ y 1) 0)) ((equal? (px sheet (+ 16 x) y) (px cell x y)) (loop y (+ x 1))) (else (list x y)))))`, '#t'],
+      // 'id draws one layer: hidden ones shown, siblings left out, ancestors' style and transform kept.
+      ["(let ((r (svg-render (svg \"<g fill='red' transform='translate(4 0)'><rect id='a' width='2' height='2'/><g id='b' display='none'><rect y='4' width='2' height='2'/></g></g><rect id='c' x='10' width='2' height='2'/>\") 16 16 'id \"b\"))) (list (px r 4 0) (px r 4 4) (px r 10 0)))",
+        '((0 0 0 0) (255 0 0 255) (0 0 0 0))'],
+      ["(let ((r (svg-render (svg \"<g id='b' visibility='hidden'><rect width='2' height='2'/><rect x='4' width='2' height='2' visibility='hidden'/></g>\") 16 16 'id \"b\"))) (list (px r 0 0) (px r 4 0)))",
+        '((0 0 0 255) (0 0 0 0))'],
+      // Refusals.
+      ["(svg-render (svg \"\") 16 16 'id \"nobody\")", '(error "svg-render: no element has the id")'],
+      ["(svg-render (svg \"\") 16 16 'zoom 2)", '(error "svg-render: options are \'id \\"name\\" and \'view-box x y width height, each once")'],
+      ["(svg-render (svg \"\") 16 16 'view-box 0 0 0 16)", '(error "svg-render: options are \'id \\"name\\" and \'view-box x y width height, each once")'],
+      ["(svg-render '(wdos-svg) 16 16)", '(error "svg-render: not a document svg-validate returned")'],
+      ["(svg-render (svg \"\") 0 16)", '(error "make-raster: at most 4096 pixels on each side and 4194304 in all")'],
+    ], compiled);
+  });
+}
+
 // Chapter 20's typed examples: each ```lisp block with "> " lines is one
 // session, and what follows each typed line is what the prompt prints.
 const chapter = readFileSync(join(ROOT, 'docs/manual/20-svg-graphics.md'), 'utf8');
@@ -230,7 +321,7 @@ const sessions = [...chapter.matchAll(/```lisp\n([\s\S]*?)\n```/gu)]
   .map((m) => /** @type {string} */ (m[1]).split('\n'))
   .filter((lines) => lines[0]?.startsWith('> '));
 for (const compiled of [false, true]) {
-  await check(`I8 ${compiled ? 'compiled' : 'reference'}: chapter 20's examples print what the chapter shows`, async () => {
+  await check(`I8–I9 ${compiled ? 'compiled' : 'reference'}: chapter 20's examples print what the chapter shows`, async () => {
     assert.ok(sessions.length >= 3, 'the chapter has its typed examples');
     for (const lines of sessions) {
       assert.equal(lines[0], "> (require 'svg)", 'each session starts by requiring the library');

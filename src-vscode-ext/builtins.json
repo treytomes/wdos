@@ -4337,11 +4337,23 @@
     "call": "(string->svg text)",
     "description": "The normalized document for SVG text: xml-read with the SVG namespace, then svg-validate. Load with (require 'svg)."
   },
+  "svg->image": {
+    "category": "SVG graphics",
+    "kind": "procedure",
+    "call": "(svg->image doc width height ['id \"name\"] ['view-box x y w h])",
+    "description": "An owned image of svg-render's raster, for draw-image, sprites and tile sets; release it with release-image!. Load with (require 'svg)."
+  },
   "svg-load": {
     "category": "SVG graphics",
     "kind": "procedure",
     "call": "(svg-load path)",
     "description": "The normalized document for the SVG file at path, read as string->svg reads text. The file is read whole, up to the XML library's 1048576 characters, and closed on return or unwind. Load with (require 'svg)."
+  },
+  "svg-render": {
+    "category": "SVG graphics",
+    "kind": "procedure",
+    "call": "(svg-render doc width height ['id \"name\"] ['view-box x y w h])",
+    "description": "A fresh raster of width by height pixels holding the validated document doc drawn by the raster library: its viewBox mapped onto the pixels as preserveAspectRatio says, styles inherited, group opacity composited, crispEdges drawn hard. 'id draws only the element with that id, under its ancestors' transforms and styles, shown even if hidden; 'view-box draws that region instead of the document's. Touches no device. Load with (require 'svg)."
   },
   "svg-validate": {
     "category": "SVG graphics",

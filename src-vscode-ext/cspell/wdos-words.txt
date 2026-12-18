@@ -587,7 +587,9 @@ string>?
 string?
 substring
 subvector
+svg->image
 svg-load
+svg-render
 svg-validate
 symbol->string
 symbol?
