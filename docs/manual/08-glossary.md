@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 689, in 22 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 695, in 23 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -63,6 +63,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `filesystem-safe-extraction?`, `make-directory`
 - [Compiled code](#compiled-code) — `compile-file`, `compile-file-pathname`, `compiler-analyze`
 - [Images](#images) — `restore`, `save`
+- [XML](#xml) — `xml-attribute`, `xml-attributes`, `xml-children`, `xml-name`, `xml-read`, `xml-root`
 
 ## Special forms
 
@@ -2893,3 +2894,32 @@ Puts back the session saved in the image at path, in place of this one: every va
 **`save`** · *procedure*  
 `(save path)`  
 Writes the session to an image at path: its compiled code, every value its variables hold, its macros and libraries, the current directory and the machine's files. Says how many bytes it wrote.
+
+
+## XML
+
+Chapter 18 of the manual, [XML](18-xml.md), covers reading documents as SXML, namespaces, what is refused and the bounds.
+
+**`xml-attribute`** · *procedure*  
+`(xml-attribute element name [default])`  
+The string value of the element's attribute name, a symbol, or default, \#f when not given, when it has none. Load with (require 'xml).
+
+**`xml-attributes`** · *procedure*  
+`(xml-attributes element)`  
+The element's attributes in document order, a list of (name "value"), or () when it has none. Load with (require 'xml).
+
+**`xml-children`** · *procedure*  
+`(xml-children node [name])`  
+A document's or element's children in order, without the attribute list: elements, strings, and \*PI\* and \*COMMENT\* nodes. With name, a symbol, only the child elements of that name. Load with (require 'xml).
+
+**`xml-name`** · *procedure*  
+`(xml-name element)`  
+The element's name, a symbol. Load with (require 'xml).
+
+**`xml-read`** · *procedure*  
+`(xml-read text [namespaces] [option ...])`  
+The SXML for the XML document in the string text: (\*TOP\* node ...), an element as (name (@ (attribute "value") ...) child ...), text as strings, processing instructions as (\*PI\* target "data"). namespaces is a list of (prefix . "URI"): a name in that namespace reads as prefix:local, one in another namespace as URI:local. The options 'trim, which drops whitespace-only text, and 'comments, which keeps comments as (\*COMMENT\* "text"), follow it. UTF-8 only, the five entities and character references; a DOCTYPE with an internal subset is refused. At most 1048576 characters, 64 levels, 65536 nodes, 256 attributes an element, 256-character names and 262144-character values. Signals an error naming the line and column for text that is not well-formed XML. Load with (require 'xml).
+
+**`xml-root`** · *procedure*  
+`(xml-root document)`  
+The root element of a document xml-read returned. Load with (require 'xml).

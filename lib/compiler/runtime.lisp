@@ -5405,7 +5405,7 @@
   (list "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Audio" "Lists"
         "Characters" "Strings" "Vectors" "Hash tables" "Control"
         "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files"
-        "The system" "The compiler and reader" "Directories" "Compiled code" "Images"))
+        "The system" "The compiler and reader" "Directories" "Compiled code" "Images" "XML"))
 
 (define (%path-folder path)
   (let loop ((i (%fx- (%string-length path) 1)))

@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '1ade03ff6069';
+const VERSION = '064673a2eb59';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -101,6 +101,7 @@ const PRECACHE = [
   './docs/manual/15-standalone-applications.html',
   './docs/manual/16-databases.html',
   './docs/manual/17-host-programs.html',
+  './docs/manual/18-xml.html',
   './docs/applications/eliza.app.json',
   './lib/console-event.lisp',
   './lib/input-event.lisp',
@@ -138,6 +139,7 @@ const PRECACHE = [
   './lib/sql.lisp',
   './lib/proc.lisp',
   './lib/pretty.lisp',
+  './lib/xml.lisp',
   './lib/prompt.lisp',
   './lib/regex.lisp',
   './lib/test.lisp',
@@ -155,6 +157,7 @@ const PRECACHE = [
   './docs/examples/proc.lisp',
   './docs/examples/numbers.lisp',
   './docs/examples/pretty.lisp',
+  './docs/examples/xml-read.lisp',
   './docs/examples/regex.lisp',
   './docs/examples/records.lisp',
   './docs/examples/records-db.lisp',

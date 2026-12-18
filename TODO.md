@@ -1238,16 +1238,24 @@ Independent of the rest; it can ship before any other step.
 
 ### I3. `(require 'xml)`: reading
 
-- [ ] `xml-read` to SXML in both evaluators: UTF-8, the five entities and
+- [x] `xml-read` to SXML in both evaluators: UTF-8, the five entities and
       character references, DOCTYPE skipped or refused, comments and
       whitespace options, every bound, errors with line and column.
-- [ ] Namespace resolution with a caller's prefix mapping; unmapped URIs kept.
-- [ ] Node helpers (`xml-root`, `xml-name`, `xml-attribute`, `xml-children`).
-- [ ] Paces in both evaluators: well-formed and malformed documents, each
-      refusal, every bound at its limit and one past it, namespaces.
-- [ ] **Documented:** new chapter 18, "XML": reading, the SXML shape,
+- [x] Namespace resolution with a caller's prefix mapping; unmapped URIs kept.
+- [x] Node helpers (`xml-root`, `xml-name`, `xml-attribute`, `xml-children`),
+      and `xml-attributes`.
+- [x] Paces in both evaluators: well-formed and malformed documents, each
+      refusal, every bound at its limit and one past it, namespaces. The
+      text, value and node bounds are paced in the compiled runtime only: the
+      reference evaluator is too slow on a megabyte, and runs the same code
+      on the small bounds.
+- [x] **Documented:** new chapter 18, "XML": reading, the SXML shape,
       namespaces and what is refused; `xml-read.lisp` reads a small document
-      and prints its SXML.
+      and prints its SXML. Text bounds are in characters.
+- [ ] Fix the compiled runtime's internal `define` in a named-`let` body,
+      which is unspecified once frames spill to the heap (found writing the
+      reader; `lib/xml.lisp` hoists its helpers around it). Not Track I's:
+      proposed as its own session.
 
 ### I4. `(require 'xml)`: writing
 

@@ -687,4 +687,10 @@ write-char
 write-shared
 write-string
 write-u8
+xml-attribute
+xml-attributes
+xml-children
+xml-name
+xml-read
+xml-root
 zero?

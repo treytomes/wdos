@@ -1680,7 +1680,7 @@
 ;;; Written for wdos, by hand: its own names, and sections of its own. An entry
 ;;; here for a name above replaces cog-lisp's, where wdos's does otherwise.
 
-(categories "Directories" "Compiled code" "Images")
+(categories "Directories" "Compiled code" "Images" "XML")
 
 ;; Derived forms
 (define-record-type "Derived forms" macro
@@ -1763,3 +1763,17 @@
   "Requires sfx. Explicitly load a filename or validate a recipe, render it, then call audio-play! with its stored gain unless overridden by finite0..1. Returns unspecified. No automatic activation, readiness wait, retries or deferred playback; device refusal raises normally. Use sfx->clip and audio-play! to pre-render/reuse hot-path clips.")
 (sfx-play-voice! "Audio" procedure "(sfx-play-voice! source [gain])"
   "Requires sfx. Like sfx-play!, but return the canonical tracked audio voice. The caller owns state queries and audio-stop! cleanup; no global voice bank, implicit cancellation or activation. Never save reachable voice tokens in images.")
+
+;;; XML (TODO.md, Track I, I3; docs/xml.md): (require 'xml).
+(xml-read "XML" procedure "(xml-read text [namespaces] [option ...])"
+  "The SXML for the XML document in the string text: (*TOP* node ...), an element as (name (@ (attribute \"value\") ...) child ...), text as strings, processing instructions as (*PI* target \"data\"). namespaces is a list of (prefix . \"URI\"): a name in that namespace reads as prefix:local, one in another namespace as URI:local. The options 'trim, which drops whitespace-only text, and 'comments, which keeps comments as (*COMMENT* \"text\"), follow it. UTF-8 only, the five entities and character references; a DOCTYPE with an internal subset is refused. At most 1048576 characters, 64 levels, 65536 nodes, 256 attributes an element, 256-character names and 262144-character values. Signals an error naming the line and column for text that is not well-formed XML. Load with (require 'xml).")
+(xml-root "XML" procedure "(xml-root document)"
+  "The root element of a document xml-read returned. Load with (require 'xml).")
+(xml-name "XML" procedure "(xml-name element)"
+  "The element's name, a symbol. Load with (require 'xml).")
+(xml-attributes "XML" procedure "(xml-attributes element)"
+  "The element's attributes in document order, a list of (name \"value\"), or () when it has none. Load with (require 'xml).")
+(xml-attribute "XML" procedure "(xml-attribute element name [default])"
+  "The string value of the element's attribute name, a symbol, or default, #f when not given, when it has none. Load with (require 'xml).")
+(xml-children "XML" procedure "(xml-children node [name])"
+  "A document's or element's children in order, without the attribute list: elements, strings, and *PI* and *COMMENT* nodes. With name, a symbol, only the child elements of that name. Load with (require 'xml).")
