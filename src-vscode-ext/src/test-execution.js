@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const cp = require('node:child_process');
 const { diskBridge } = require('../../src/node/disk.mjs');
 const { readToolchain } = require('./toolchain.mjs');
+const { captureBenchmark } = require('./benchmark-evidence');
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const OUTPUT_LIMIT = 4 * 1024 * 1024;
 
@@ -31,7 +32,7 @@ function stopTree(child, force = false) {
     catch (error) { if (error.code !== 'ESRCH') child.kill(force ? 'SIGKILL' : 'SIGTERM'); }
   }
 }
-async function reserveArtifact(storage) {
+async function reserveArtifact(storage, report = false) {
   await fs.mkdir(storage, { recursive: true });
   const entries = await fs.readdir(storage, { withFileTypes: true });
   let total = 0;
@@ -44,15 +45,18 @@ async function reserveArtifact(storage) {
       total += stat.size;
     }
   }
-  if (total + OUTPUT_LIMIT + 1024 * 1024 > 64 * 1024 * 1024)
+  if (total + OUTPUT_LIMIT + (report ? OUTPUT_LIMIT : 0) + 1024 * 1024 > 64 * 1024 * 1024)
     throw new Error('Test artifacts exceed 64 MiB budget; archive/remove runs explicitly');
   return fs.mkdtemp(path.join(storage, 'run-'));
 }
 async function executeSuite({ project, suite, nodePath, storage, signal, onOutput = () => {} }) {
-  if (signal?.aborted) return { outcome: 'cancelled', message: 'Cancelled before execution' };
-  const directory = await reserveArtifact(storage);
+  if (suite.unsupportedReason) return { suite: suite.name, vm: suite.vm, outcome: 'unsupported',
+    message: suite.unsupportedReason };
+  if (signal?.aborted) return { suite: suite.name, vm: suite.vm, kind: suite.kind,
+    workload: suite.workload, methodology: suite.methodology, outcome: 'cancelled', message: 'Cancelled before execution' };
+  const directory = await reserveArtifact(storage, Boolean(suite.report));
   const record = { format: 1, suite: suite.name, vm: suite.vm, runner: suite.runner, args: suite.args,
-    workspace: project.workspace, runtimeRoot: project.runtimeRoot, nodePath,
+    workspace: project.workspace, projectFingerprint: project.fingerprint, runtimeRoot: project.runtimeRoot, nodePath,
     started: new Date().toISOString(), timeoutMs: suite.timeoutMs, directory,
     host: 'explicit Node runner (not a sandbox)', outcome: 'failed', evidence: [] };
   const started = performance.now();
@@ -123,6 +127,7 @@ async function executeSuite({ project, suite, nodePath, storage, signal, onOutpu
     const stderr = await fs.readFile(path.join(directory, 'stderr.txt'), 'utf8').catch(() => '');
     record.evidence = evaluatorEvidence(stdout);
     record.location = assertionLocation(stderr, project.workspace) ?? assertionLocation(stdout, project.workspace);
+    await captureBenchmark(record, suite, { stdout, stderr });
     await fs.writeFile(path.join(directory, 'result.json'), JSON.stringify(record, null, 2) + '\n');
   }
   return record;

@@ -80,4 +80,10 @@
   evidence, never independent per-VM pass verdicts. Hash coverage is explicit
   files, not an invented whole dependency snapshot. No silent retry or deletion.
 - `test:explorer` independently exercises the actual VS Code Testing API in a
-  fresh profile. Benchmark/workload/counter views remain separate pending work.
+  fresh profile. Benchmark actions share the same queue but never run via Test
+  Explorer Run All. Only configured generated report roots/prefixes/listed files
+  are copied, bounded and hashed; printed paths are data, not general authority.
+- Benchmark values are explicitly scoped runner evidence: finite numeric JSON/
+  literal-prefix values or bounded raw structural text. Missing evidence fails
+  the benchmark, never invents zero/pass. Retained reports are plain text and
+  perform no rerun/inference/automatic comparison. Preserve original evidence.

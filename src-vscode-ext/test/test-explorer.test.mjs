@@ -8,6 +8,7 @@ import { defaultRoot } from '../src/runtime.mjs';
 const require = createRequire(import.meta.url);
 const { normalizeProject } = require('../src/project.js');
 const { executeSuite, SuiteQueue, evaluatorEvidence, assertionLocation } = require('../src/test-execution.js');
+const { reportDirectory, benchmarkSummary } = require('../src/benchmark-evidence.js');
 
 test('suite configuration is explicit bounded data, with no invented runner flags', () => {
   const project = normalizeProject({ format: 1, testSuites: [
@@ -118,4 +119,82 @@ test('Node preflight preserves CJS main identity and flag-shaped runner argument
     assert.equal(result.outcome, 'passed', result.message);
     assert.equal(await fs.readFile(resolve(result.directory, 'stdout.txt'), 'utf8'), 'native runner main\n');
   } finally { await fs.rm(folder, { recursive: true }); }
+});
+
+test('controlled benchmark snapshots listed evidence and preserves scoped measurements', async () => {
+  const folder = await temporaryDirectory('wdos-benchmark-');
+  try {
+    await fs.writeFile(resolve(folder, 'run.mjs'), `import fs from 'node:fs';import path from 'node:path';
+      const dir=fs.mkdtempSync(path.join(process.cwd(),'evidence-'));
+      fs.writeFileSync(path.join(dir,'sample.stdout'),'PHASE_MS 8\\nPHASE_MS 16\\nSTRUCTURAL_PROFILE (pairs 23)\\n'+JSON.stringify({maxRSSKiB:1234})+'\\n');
+      console.log('Evidence: '+dir+'; 1/1 workloads pass');`);
+    const project = normalizeProject({ format: 1, benchmarks: [{
+      name: 'Controlled fixture', runner: 'run.mjs', vm: 'compiled', workload: 'finite test fixture',
+      methodology: 'Synthetic evidence parser fixture, not a performance measurement',
+      report: { root: folder, directoryPrefix: 'evidence-', files: ['sample.stdout'] },
+      measurements: [
+        { name: 'Phase time', source: 'report:sample.stdout', kind: 'number', prefix: 'PHASE_MS ', unit: 'ms', scope: 'runner phase clock' },
+        { name: 'RSS', source: 'report:sample.stdout', kind: 'json-field', field: 'maxRSSKiB', unit: 'KiB', scope: 'child high-water RSS, not Lisp allocation' },
+        { name: 'Structure', source: 'report:sample.stdout', kind: 'text', prefix: 'STRUCTURAL_PROFILE ', unit: 'raw counters', scope: 'instrumented public comparisons' },
+      ],
+    }] }, folder, defaultRoot);
+    const record = await executeSuite({ project, suite: project.benchmarks[0], nodePath: process.execPath, storage: resolve(folder, 'records') });
+    assert.equal(record.outcome, 'passed', record.message);
+    assert.deepEqual(record.measurements[0].values, [8, 16]);
+    assert.deepEqual(record.measurements[1].values, [1234]);
+    assert.deepEqual(record.measurements[2].values, ['(pairs 23)']);
+    const snapshot = resolve(record.directory, record.report.files[0].local);
+    await fs.writeFile(resolve(record.report.source, 'sample.stdout'), 'modified after capture');
+    assert.match(await fs.readFile(snapshot, 'utf8'), /PHASE_MS 8/);
+    assert.match(benchmarkSummary(record), /not Lisp allocation/);
+    assert.match(record.report.files[0].sha256, /^[a-f0-9]{64}$/);
+    assert.throws(() => reportDirectory('Evidence: '+folder+'/evidence-a/../secret', project.benchmarks[0].report));
+    assert.throws(() => reportDirectory(folder+'/evidence-a '+folder+'/evidence-b', project.benchmarks[0].report));
+  } finally { await fs.rm(folder, { recursive: true }); }
+});
+
+test('missing benchmark metrics and report symlinks fail without inventing results', async () => {
+  const folder = await temporaryDirectory('wdos-benchmark-refuse-');
+  try {
+    await fs.writeFile(resolve(folder, 'run.mjs'), 'console.log("runner succeeded but no measurement");');
+    const project = normalizeProject({ format: 1, benchmarks: [{
+      name: 'Missing evidence', runner: 'run.mjs', workload: 'one explicit run', methodology: 'finite fixture',
+      measurements: [{ name: 'RSS', kind: 'json-field', field: 'maxRSSKiB', unit: 'KiB', scope: 'child RSS' }],
+    }] }, folder, defaultRoot);
+    const options = { project, suite: project.benchmarks[0], nodePath: process.execPath, storage: resolve(folder, 'records') };
+    const record = await executeSuite(options);
+    assert.equal(record.status, 0); assert.equal(record.outcome, 'failed');
+    assert.equal(record.measurements[0].available, false);
+    assert.deepEqual(record.measurements[0].values, []);
+    await fs.mkdir(resolve(folder, 'evidence-real'));
+    await fs.writeFile(resolve(folder, 'evidence-real/data.json'), '{}');
+    await fs.symlink('evidence-real', resolve(folder, 'evidence-link'));
+    await fs.writeFile(resolve(folder, 'run.mjs'), "console.log('Evidence: '+process.cwd()+'/evidence-link');");
+    options.suite = { ...options.suite, report: { root: folder, directoryPrefix: 'evidence-', files: ['data.json'] } };
+    const refused = await executeSuite(options);
+    assert.equal(refused.outcome, 'failed'); assert.match(refused.report.errors.join(' '), /symlink/i);
+  } finally { await fs.rm(folder, { recursive: true }); }
+});
+
+test('explicit unsupported host cases stay separate and never launch a runner', async () => {
+  const project = normalizeProject({ format: 1, testSuites: [{
+    name: 'Reference CLI', runner: 'missing.mjs', vm: 'reference', unsupportedReason: 'Runner CLI coverage is compiled-only',
+  }] }, '/no-workspace', defaultRoot);
+  const result = await executeSuite({ project, suite: project.testSuites[0],
+    nodePath: '/must-not-launch', storage: '/must-not-create' });
+  assert.equal(result.outcome, 'unsupported');
+  assert.match(result.message, /compiled-only/);
+  assert.equal(result.directory, undefined);
+});
+
+test('benchmark configuration refuses unbounded, ambiguous or undeclared evidence', () => {
+  const base = { name: 'Controlled', runner: 'run.mjs', workload: 'one', methodology: 'finite' };
+  for (const changes of [
+    { measurements: null }, { vm: null }, { args: null }, { files: null },
+    { report: { root: '.', directoryPrefix: 'evidence-', files: ['out.txt'] } },
+    { report: { root: '/tmp', directoryPrefix: '../', files: ['out.txt'] } },
+    { report: { root: '/tmp', directoryPrefix: 'evidence-', files: ['../out.txt'] } },
+    { measurements: [{ name: 'x', source: 'report:secret', kind: 'text', unit: 'raw', scope: 'fixture' }] },
+    { measurements: [{ name: 'x', kind: 'text', prefix: Array(9).fill('x'), unit: 'raw', scope: 'fixture' }] },
+  ]) assert.throws(() => normalizeProject({ format: 1, benchmarks: [{ ...base, ...changes }] }, '/project', defaultRoot));
 });

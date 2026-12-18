@@ -37,7 +37,7 @@ function matchPattern(name, pattern) {
   return new RegExp('^' + expression + '$').test(name);
 }
 function normalizeProject(input, workspace, fallbackRuntime) {
-  fields(input, ['format', 'sourceRoot', 'runtimeRoot', 'applications', 'testRunners', 'testSuites', 'inventory'], 'project');
+  fields(input, ['format', 'sourceRoot', 'runtimeRoot', 'applications', 'testRunners', 'testSuites', 'benchmarks', 'inventory'], 'project');
   if (input.format !== 1) throw new Error('wdos project format must be 1');
   workspace = path.resolve(workspace);
   const sourceRoot = path.resolve(workspace, relativeName(input.sourceRoot === undefined ? '.' : input.sourceRoot, 'sourceRoot', true));
@@ -77,32 +77,90 @@ function normalizeProject(input, workspace, fallbackRuntime) {
   });
   const testRunners = input.testRunners === undefined ? [] : input.testRunners;
   if (!Array.isArray(testRunners) || testRunners.length > 64) throw new Error('testRunners must be at most 64 entries');
-  const suites = input.testSuites === undefined ? [] : input.testSuites;
-  if (!Array.isArray(suites) || suites.length > 128) throw new Error('testSuites must be at most 128 entries');
-  const suiteNames = new Set();
-  const testSuites = suites.map(suite => {
-    fields(suite, ['name', 'runner', 'args', 'vm', 'files', 'timeoutMs'], 'test suite');
+  const normalizeRuns = (suites, benchmark) => {
+    if (!Array.isArray(suites) || suites.length > 128) throw new Error('Configured runs must be at most 128 entries');
+    const suiteNames = new Set();
+    return suites.map(suite => {
+    fields(suite, ['name', 'runner', 'args', 'vm', 'files', 'timeoutMs',
+      ...(!benchmark ? ['unsupportedReason'] : []),
+      ...(benchmark ? ['workload', 'methodology', 'report', 'measurements'] : [])], 'configured run');
     if (typeof suite.name !== 'string' || !suite.name.trim() || suite.name.length > 80 ||
         /[\x00-\x1f\x7f]/.test(suite.name) || suiteNames.has(suite.name))
       throw new Error('Test suite names must be unique non-empty strings');
     suiteNames.add(suite.name);
     const runner = relativeName(suite.runner, 'suite runner');
     if (!/\.(mjs|cjs|js)$/.test(runner)) throw new Error('Suite runner must be an explicit Node JavaScript file');
-    const vm = suite.vm ?? 'host';
+    const vm = suite.vm === undefined ? 'host' : suite.vm;
     if (!['compiled', 'reference', 'mixed', 'host'].includes(vm)) throw new Error('Unknown test suite VM');
-    const args = suite.args ?? [];
+    const args = suite.args === undefined ? [] : suite.args;
     if (!Array.isArray(args) || args.length > 128 || args.some(arg => typeof arg !== 'string' ||
         arg.includes('\0') || [...arg].some(char => char.codePointAt(0) >= 0xd800 && char.codePointAt(0) <= 0xdfff)) ||
         Buffer.byteLength(JSON.stringify(args)) > 65536) throw new Error('Suite arguments must be at most 128 scalar strings / 64 KiB');
-    const files = suite.files ?? [];
+    const files = suite.files === undefined ? [] : suite.files;
     if (!Array.isArray(files) || files.length > 256) throw new Error('Suite files must be at most 256 explicit paths');
-    const timeoutMs = suite.timeoutMs ?? 120000;
+    const timeoutMs = suite.timeoutMs === undefined ? 120000 : suite.timeoutMs;
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 3600000) throw new Error('Suite timeout must be 1000..3600000 milliseconds');
-    return { name: suite.name, runner, vm, args: [...args],
+    const result = { name: suite.name, runner, vm, args: [...args],
       files: [...new Set([runner, ...files.map(file => relativeName(file, 'suite file'))])], timeoutMs };
-  });
+    if (suite.unsupportedReason !== undefined) {
+      const reason = suite.unsupportedReason;
+      if (typeof reason !== 'string' || !reason.trim() || reason.length > 512 || /[\x00-\x1f\x7f]/.test(reason) ||
+          [...reason].some(char => char.codePointAt(0) >= 0xd800 && char.codePointAt(0) <= 0xdfff))
+        throw new Error('Unsupported reason must be bounded scalar text');
+      result.unsupportedReason = reason;
+    }
+    if (benchmark) {
+      const text = (value, label, limit) => {
+        if (typeof value !== 'string' || !value.trim() || value.length > limit || /[\x00-\x1f\x7f]/.test(value) ||
+            [...value].some(char => char.codePointAt(0) >= 0xd800 && char.codePointAt(0) <= 0xdfff))
+          throw new Error(label + ' must be bounded scalar text');
+        return value;
+      };
+      result.kind = 'benchmark';
+      result.workload = text(suite.workload, 'Benchmark workload', 256);
+      result.methodology = text(suite.methodology, 'Benchmark methodology', 2048);
+      if (suite.report !== undefined) {
+        fields(suite.report, ['root', 'directoryPrefix', 'files'], 'benchmark report');
+        const root = text(suite.report.root, 'Report root', 1024);
+        if (!path.isAbsolute(root)) throw new Error('Benchmark report root must be an explicit absolute directory');
+        const prefix = suite.report.directoryPrefix;
+        if (typeof prefix !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(prefix))
+          throw new Error('Report directoryPrefix must be a literal generated-directory prefix');
+        const files = suite.report.files;
+        if (!Array.isArray(files) || !files.length || files.length > 64) throw new Error('Report needs 1..64 explicit files');
+        result.report = { root: path.resolve(root), directoryPrefix: prefix,
+          files: [...new Set(files.map(file => relativeName(file, 'report file')))] };
+      }
+      const metrics = suite.measurements === undefined ? [] : suite.measurements;
+      if (!Array.isArray(metrics) || metrics.length > 32) throw new Error('At most 32 benchmark measurements');
+      const names = new Set();
+      result.measurements = metrics.map(metric => {
+        fields(metric, ['name', 'source', 'kind', 'prefix', 'field', 'unit', 'scope'], 'benchmark measurement');
+        const name = text(metric.name, 'Measurement name', 80);
+        if (names.has(name)) throw new Error('Measurement names must be unique');
+        names.add(name);
+        const source = metric.source === undefined ? 'stdout' : metric.source;
+        if (!['stdout', 'stderr'].includes(source) &&
+            !result.report?.files.some(file => source === 'report:' + file))
+          throw new Error('Measurement source must be a stream or an explicitly listed report file');
+        if (!['number', 'json-field', 'text'].includes(metric.kind)) throw new Error('Unknown measurement kind');
+        const prefix = metric.prefix === undefined ? '' : metric.prefix;
+        const prefixes = Array.isArray(prefix) ? prefix : [prefix];
+        if (!prefixes.length || prefixes.length > 8 || prefixes.some(prefix => typeof prefix !== 'string' ||
+            prefix.length > 256 || /[\x00-\x1f\x7f]/.test(prefix) ||
+            [...prefix].some(char => char.codePointAt(0) >= 0xd800 && char.codePointAt(0) <= 0xdfff)))
+          throw new Error('Measurement prefix must be bounded literal text');
+        const field = metric.kind === 'json-field' ? text(metric.field, 'JSON field', 80) : undefined;
+        return { name, source, kind: metric.kind, prefix, field,
+          unit: text(metric.unit, 'Measurement unit', 80), scope: text(metric.scope, 'Measurement scope', 512) };
+      });
+    }
+    return result;
+  }); };
+  const testSuites = normalizeRuns(input.testSuites === undefined ? [] : input.testSuites, false);
+  const benchmarks = normalizeRuns(input.benchmarks === undefined ? [] : input.benchmarks, true);
   return { format: 1, workspace, sourceRoot, runtimeRoot, applications,
-    testSuites,
+    testSuites, benchmarks,
     testRunners: testRunners.map(file => relativeName(file, 'test runner')), inventory: roles,
     configured: true, fingerprint: createHash('sha256').update(JSON.stringify(input)).digest('hex') };
 }

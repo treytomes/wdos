@@ -15,6 +15,7 @@ const { ToolWatchers } = require('./tool-watchers');
 const { loadProject, inside } = require('./project');
 const { PreviewPanel } = require('./preview');
 const { registerTestExplorer } = require('./test-explorer');
+const { benchmarkSummary } = require('./benchmark-evidence');
 
 let client = null;
 let serverActive = false;
@@ -624,6 +625,32 @@ async function debugRequest(method, args) {
   return session.customRequest(method, args);
 }
 const mcpChanged = new vscode.EventEmitter();
+async function runBenchmarks(names) {
+  if (!trusted()) return;
+  if (names === undefined) {
+    await testExplorer.refresh();
+    const choice = await vscode.window.showQuickPick(testExplorer.status().benchmarks.map(suite => ({
+      label: suite.name, detail: suite.vm + ' — ' + suite.workload,
+    })), { placeHolder: 'Choose an explicit benchmark (no automatic comparisons or retries)' });
+    if (!choice) return;
+    names = [choice.label];
+  }
+  const info = await testExplorer.runBenchmarks(names, ({ category, text }) => log('[' + category + '] ' + terminalText(text)));
+  const record = info.benchmarkRecords.at(-1);
+  if (record) {
+    const document = await vscode.workspace.openTextDocument({ language: 'plaintext', content: benchmarkSummary(record) });
+    await vscode.window.showTextDocument(document, { preview: true, viewColumn: vscode.ViewColumn.Beside });
+  }
+  return info;
+}
+async function showBenchmarkReport(name) {
+  const records = testExplorer.status().benchmarkRecords;
+  let record = name === undefined ? records.at(-1) : records.find(record => record.suite === name);
+  if (!record) throw new Error('No retained benchmark record; run a configured benchmark explicitly first');
+  const document = await vscode.workspace.openTextDocument({ language: 'plaintext', content: benchmarkSummary(record) });
+  await vscode.window.showTextDocument(document, { preview: true });
+  return record;
+}
 let refreshQueue = Promise.resolve();
 function refreshTools() {
   refreshQueue = refreshQueue.catch((error) => log(error.message)).then(async () => {
@@ -678,6 +705,7 @@ function activate(extensionContext) {
     testStatus: () => testExplorer.status(),
     runConfiguredTests: names => testExplorer.runConfigured(names),
     cancelTests: () => testExplorer.cancel(),
+    runBenchmarks, showBenchmarkReport,
     debugAbort: () => debugRequest('wdos/invokeRestart', { name: 'abort' }),
     debugInput: async () => {
       const text = await vscode.window.showInputBox({ prompt: 'Application input line (not debugger evaluation)' });

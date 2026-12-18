@@ -66,14 +66,14 @@ and interactive debugger actions retain20-second deadlines.
   VS Code's Test Explorer; do not replace their independent reference fixtures.
 - [x] Discover explicitly configured suites/files and support selected runs.
   Start with ELIZA, VADER, lemma/POS, delivery and Expert.
-- [ ] Present compiled and reference evaluator results separately, including
+- [x] Present compiled and reference evaluator results separately, including
   unsupported cases and failures rather than treating them as equivalent hosts.
-- [ ] Report assertion locations when available, and retain runner output,
+- [x] Report assertion locations when available, and retain runner output,
   runtime fingerprints and source hashes.
 - [x] Serialize expensive suites and provide bounded cancellation/cleanup.
-- [ ] Add benchmark actions around existing controlled runners, showing timing,
+- [x] Add benchmark actions around existing controlled runners, showing timing,
   memory and structural counters with their workload and runtime context.
-- [ ] Preserve failed experiments; never retry silently or turn a scoped
+- [x] Preserve failed experiments; never retry silently or turn a scoped
   improvement into a general performance/native-certification claim.
 
 Initial slice: `testSuites` exposes explicit Node invocations in Testing,
@@ -82,8 +82,16 @@ status, wall time, explicit file hashes and runtime fingerprint; failure locatio
 are attached when present. Mixed runner summaries remain labeled evidence,
 not independent VM verdicts. `test:explorer` independently checks the real VS
 Code API. The lisp-wdos example declares existing ELIZA/VADER/lemma/POS/delivery/
-Expert runners. Controlled benchmark actions and broader acceptance remain
-pending; phase3 is not yet complete.
+Expert runners. Controlled benchmark actions now share the bounded queue but
+never run in Test Explorer Run All. They retain original/copied report evidence
+and declared measurement scope; missing metrics fail, with no retry or general
+performance claim. Backward-8 compiled/reference and compiled rete-8 structural
+attribution have passed actual retained-runner checks. Broader suite/unsupported-
+host handling now uses explicit skipped reasons, never pass. Actual lemma,
+Expert names, VADER, POS and delivery checks pass in the selected VMs. Full
+ELIZA returned successful summaries but its207-second run is retained as failed
+because runtime/input hashes changed; no retry or override. Stable-input ELIZA
+acceptance remains pending, so phase3 is not yet fully validated.
 
 ## 4. Package, inspect, preview and publish
 

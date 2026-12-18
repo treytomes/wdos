@@ -41,6 +41,9 @@ start Pharo, use a cog-lisp image, or depend on the cog-lisp checkout.
 - **[Configured Test Explorer suites](docs/test-explorer.md)** discover explicit
   Node runner invocations without executing them, serialize selected runs and
   retain bounded output, failure locations, hashes and runtime context.
+- **[Controlled benchmarks](docs/benchmarks.md)** reuse explicitly configured
+  runners, preserve copied evidence and show measurement scopes without
+  automatic retries, comparisons or generalized performance claims.
 - Explicit [project configuration](docs/project-configuration.md), named
   applications, fresh execution profiles, lazy512-file source catalogues and
   visible index/runtime/host status. The compiler's dependency budgets are unchanged.

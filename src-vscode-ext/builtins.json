@@ -2961,7 +2961,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(input-event-matches? event key modifiers action)",
-    "description": "Match a key event's stable key, exact modifier set and explicit down/up/repeat action. Modifier order does not matter; unknown or duplicate modifiers and malformed arguments are errors. Modifiers are shift, ctrl, alt, meta. A valid non-key event returns #f. Ctrl+C and the host key remain system controls; browser/OS-reserved shortcuts are not guaranteed."
+    "description": "Match a key event's stable key, exact modifier set and explicit down/up/repeat action. Modifier order does not matter; unknown or duplicate modifiers and malformed arguments are errors. Modifiers are shift, ctrl, alt, meta. A valid non-key event returns #f. Host chords remain system controls; ordinary Ctrl+C/Ctrl+Z are application keys. Browser/OS-reserved shortcuts are not guaranteed."
   },
   "input-event-modifiers": {
     "category": "The system",
@@ -4095,7 +4095,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(ui-run! app)",
-    "description": "Requires console-ui. Run one bounded console event loop inside with-console-screen and scoped key/pointer/wheel/resize input. Cleanup precedes input/screen restoration; return final model. No pixel UI, clipboard/IME integration or image reattachment. Native engine traps can bypass Lisp cleanup."
+    "description": "Requires console-ui. Run one bounded console event loop inside with-console-screen and scoped key/pointer/wheel/resize input. A ui-text-input adapter explicitly adds TEXT/composition/replacement within that same owner; Undo/Redo stays key-owned and native history intentions are not selected. Injected adapters may consume edit intentions instead. Cleanup precedes input/screen restoration; return final model. Legacy apps remain key-only. No pixel UI or image reattachment; native engine traps can bypass Lisp cleanup."
   },
   "ui-set-dialog-help!": {
     "category": "The system",
@@ -4120,6 +4120,12 @@
     "kind": "procedure",
     "call": "(ui-set-text-editor! editor text)",
     "description": "Requires console-ui. Validate before replacing copied text under the document's limits. Reset caret, selection, scrolling and undo/redo; establish a clean saved checkpoint. The owner invalidates its view."
+  },
+  "ui-set-text-input!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-set-text-input! app adapter)",
+    "description": "Requires console-ui. Attach a ui-text-input adapter before running, or #f to retain legacy key-only UI behavior. ui-run! then selects one TEXT/composition/replacement scope with key-owned history and preserves modal priority. Refuse changes during a running loop; no native access on attachment."
   },
   "ui-set-textbox!": {
     "category": "The system",
@@ -4168,6 +4174,12 @@
     "kind": "procedure",
     "call": "(ui-text-editor-can-undo? editor)",
     "description": "Requires console-ui. Whether a retained edit can be undone, without changing the document."
+  },
+  "ui-text-editor-clipboard!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-editor-clipboard! editor action)",
+    "description": "Requires console-ui. Explicit copy/cut/paste using the clipboard library, loaded only on invocation. Empty selection Copy/Cut and empty clipboard Paste are no-ops. Cut deletes only after successful copy; Paste normalizes CRLF/CR to LF and applies one bounded undoable edit. Refusal or target change preserves text/selection. Browser operations still need genuine external actions; no polling or automatic clipboard access."
   },
   "ui-text-editor-dirty?": {
     "category": "The system",
@@ -4235,6 +4247,18 @@
     "call": "(ui-text-editor-value editor)",
     "description": "Requires console-ui. Return a copy of the multi-line editor's text, without console glyph folding or I/O."
   },
+  "ui-text-input": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-input target apply-edit report)",
+    "description": "Requires console-ui. Construct an opt-in native text adapter. target(app) returns #f or #(identity text start end version console-cell editor/field); apply-edit(app,target,operation,start,end,text) applies replace/typing/undo/redo; report(app,message) displays refusals/preedit status. Typing is a single-character collapsed native insertion; paste/composition/replacement is atomic replace. Owns bounded transaction/context data only, no input scope or clipboard access."
+  },
+  "ui-text-input-preedit": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-input-preedit adapter)",
+    "description": "Requires console-ui. Copy composition preview text without inserting it. Recovery/focus changes/completion clear the preview; physical IME support remains host-dependent."
+  },
   "ui-textbox": {
     "category": "The system",
     "kind": "procedure",
@@ -4299,7 +4323,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(wait-frame)",
-    "description": "Delivers pending drawing and waits for one page frame after the request. Returns no value and does not replace the last printed result. Repeated polls and unrelated I/O do not grant a frame. Ctrl+C interrupts the wait; compiled continue waits for a fresh frame. A host without a frame loop refuses the call rather than busy-looping."
+    "description": "Delivers pending drawing and waits for one page frame after the request. Returns no value and does not replace the last printed result. Repeated polls and unrelated I/O do not grant a frame. Host+C interrupts the wait; compiled continue waits for a fresh frame. A host without a frame loop refuses the call rather than busy-looping."
   },
   "wget": {
     "category": "The system",

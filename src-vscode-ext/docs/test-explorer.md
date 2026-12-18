@@ -42,6 +42,11 @@ runner always exercises both, use `mixed`; its labeled Compiled/Reference output
 is preserved separately as evidence in the artifact, not promoted to independent
 per-VM pass verdicts. Unlabeled output remains output. `host` denotes host-only
 validation. A successful runner exit certifies only that configured invocation.
+An explicit `unsupportedReason` declares a known host limitation: that entry is
+skipped with its reason and never launches a runner or becomes a passing test.
+The companion config uses this for Expert's reference CLI case, because the
+retained runner supports CLI only in the compiled host. This is declared policy,
+not a speculative capability probe during discovery.
 
 The [lisp-wdos example](../examples/lisp-wdos.project.json) includes ELIZA,
 VADER, lemma/POS, delivery and selected Expert suites using their existing
@@ -82,7 +87,16 @@ combined language/PTY/DAP suite. It checks discovery without execution, selected
 mixed/compiled invocations, failure locations, retained artifacts and cancellation.
 Headless tests cover serialization, queued cancellation, timeout and output bounds.
 
-Controlled benchmark actions, workload/memory/structural-counter views, deeper
-runner-supported discovery and broader real-suite acceptance are still pending.
+Separate [controlled benchmark actions](benchmarks.md) now share the bounded
+execution queue and retain workload/memory/structural evidence. They never run
+as part of Test Explorer Run All. Deeper runner-supported discovery and broader
+real-suite acceptance remain separate work.
 Wall time here is process-adapter wall time, not a VM-only benchmark, memory
 measurement or general performance/native-certification claim.
+
+Actual retained-runner acceptance has passed lemma and focused Expert names in
+both VMs, VADER's original/trace goldens, POS and delivery in both VMs. A full
+ELIZA run returned successful suite/CLI/console/image summaries but the extension
+correctly retained it as **failed** when runtime/input hashes changed during its
+roughly207-second execution. It was not retried, and does not count as stable-
+input acceptance. Freeze/choose a stable runtime and run explicitly when ready.

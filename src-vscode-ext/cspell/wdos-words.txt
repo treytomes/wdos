@@ -702,6 +702,7 @@ ui-set-dialog-help!
 ui-set-menu-bar!
 ui-set-model!
 ui-set-text-editor!
+ui-set-text-input!
 ui-set-textbox!
 ui-set-views!
 ui-size
@@ -710,6 +711,7 @@ ui-step!
 ui-text-editor
 ui-text-editor-can-redo?
 ui-text-editor-can-undo?
+ui-text-editor-clipboard!
 ui-text-editor-dirty?
 ui-text-editor-dispatch!
 ui-text-editor-mark-saved!
@@ -721,6 +723,8 @@ ui-text-editor-selection
 ui-text-editor-state
 ui-text-editor-undo!
 ui-text-editor-value
+ui-text-input
+ui-text-input-preedit
 ui-textbox
 ui-textbox-dispatch!
 ui-textbox-state

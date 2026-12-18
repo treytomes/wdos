@@ -18,7 +18,49 @@
     { "name": "POS reference", "runner": "dev/nlp/lemma/run-tests.mjs", "args": ["--reference", "--pos"], "vm": "reference", "files": ["nlp/lemma/pos/tests/pos-tests.lisp"] },
     { "name": "Delivery host acceptance", "runner": "dev/nlp/run-delivery-tests.mjs", "vm": "mixed", "timeoutMs": 600000 },
     { "name": "Expert names compiled", "runner": "dev/nlp/run-expert-tests.mjs", "args": ["--suite", "names", "--vm", "compiled"], "vm": "compiled", "files": ["nlp/expert/test/test-names.lisp"] },
-    { "name": "Expert names reference", "runner": "dev/nlp/run-expert-tests.mjs", "args": ["--suite", "names", "--vm", "reference"], "vm": "reference", "files": ["nlp/expert/test/test-names.lisp"] }
+    { "name": "Expert names reference", "runner": "dev/nlp/run-expert-tests.mjs", "args": ["--suite", "names", "--vm", "reference"], "vm": "reference", "files": ["nlp/expert/test/test-names.lisp"] },
+    { "name": "Expert CLI reference (unsupported)", "runner": "dev/nlp/run-expert-tests.mjs", "args": ["--suite", "cli", "--vm", "reference"], "vm": "reference", "unsupportedReason": "The retained runner's CLI cases are compiled-only; reference CLI coverage is not supported." }
+  ],
+  "benchmarks": [
+    {
+      "name": "Expert backward-8 compiled",
+      "runner": "dev/nlp/expert/benchmark.mjs",
+      "args": ["--vm", "compiled", "--workload", "backward-8", "--diagnostics", "off"],
+      "vm": "compiled", "workload": "backward-8; current implementation; diagnostics off",
+      "methodology": "Existing runner, one fresh child/VM and sample. Cold setup, cold query and warm query are separate Lisp clock phases. MaxRSS includes host/worker/compilation, not Lisp allocation. No GC forcing or automatic comparison.",
+      "files": ["nlp/expert/backward-chaining.lisp", "nlp/expert/forward-chaining.lisp", "nlp/expert/inference-core.lisp", "nlp/expert/domain/init.lisp", "nlp/expert/domain/forward.lisp", "nlp/expert/domain/goals.lisp"],
+      "report": { "root": "/tmp/opencode", "directoryPrefix": "expert-benchmark-", "files": ["metadata.json", "results.json", "after-sha.json", "compiled-backward-8.stdout", "compiled-backward-8.stderr"] },
+      "measurements": [
+        { "name": "Cold setup / cold query / warm query", "source": "report:compiled-backward-8.stdout", "kind": "number", "prefix": ["PHASE_MS ", "> PHASE_MS ", "> > PHASE_MS "], "unit": "ms", "scope": "Lisp monotonic phase clock; values in emitted order" },
+        { "name": "Child high-water RSS", "source": "report:compiled-backward-8.stdout", "kind": "json-field", "prefix": ["", "> "], "field": "maxRSSKiB", "unit": "KiB", "scope": "Whole benchmark child including worker, host and compilation; not Lisp allocation" }
+      ]
+    },
+    {
+      "name": "Expert backward-8 reference",
+      "runner": "dev/nlp/expert/benchmark.mjs",
+      "args": ["--vm", "reference", "--workload", "backward-8", "--diagnostics", "off"],
+      "vm": "reference", "workload": "backward-8; current implementation; diagnostics off",
+      "methodology": "Existing runner, one fresh child/VM and sample. Cold setup, cold query and warm query are separate Lisp clock phases. MaxRSS includes host and compilation, not Lisp allocation. No GC forcing or automatic comparison.",
+      "files": ["nlp/expert/backward-chaining.lisp", "nlp/expert/forward-chaining.lisp", "nlp/expert/inference-core.lisp", "nlp/expert/domain/init.lisp", "nlp/expert/domain/forward.lisp", "nlp/expert/domain/goals.lisp"],
+      "report": { "root": "/tmp/opencode", "directoryPrefix": "expert-benchmark-", "files": ["metadata.json", "results.json", "after-sha.json", "reference-backward-8.stdout", "reference-backward-8.stderr"] },
+      "measurements": [
+        { "name": "Cold setup / cold query / warm query", "source": "report:reference-backward-8.stdout", "kind": "number", "prefix": ["PHASE_MS ", "> PHASE_MS ", "> > PHASE_MS "], "unit": "ms", "scope": "Lisp monotonic phase clock; values in emitted order" },
+        { "name": "Child high-water RSS", "source": "report:reference-backward-8.stdout", "kind": "json-field", "prefix": ["", "> "], "field": "maxRSSKiB", "unit": "KiB", "scope": "Whole benchmark child including host; not Lisp allocation" }
+      ]
+    },
+    {
+      "name": "Expert rete-8 structural attribution",
+      "runner": "dev/nlp/expert/profile-indexing.mjs",
+      "args": ["--vm", "compiled", "--workload", "rete-8"],
+      "vm": "compiled", "workload": "rete-8; current port; targeted structural instrumentation",
+      "methodology": "Existing profile runner in one fresh VM. Targeted actual public comparisons/hash API counters, not VM-internal totals. Instrumented wall/RSS are not query speed or Lisp allocation.",
+      "files": ["dev/nlp/expert/profile-indexing.lisp", "nlp/expert/forward-chaining.lisp", "nlp/expert/backward-chaining.lisp", "nlp/expert/inference-core.lisp", "nlp/expert/domain/goals.lisp"],
+      "report": { "root": "/tmp/opencode", "directoryPrefix": "expert-structural-profile-", "files": ["metadata.json", "after-sha.json", "compiled.stdout", "compiled.stderr", "compiled.status.json"] },
+      "measurements": [
+        { "name": "Structural counters", "source": "report:compiled.stdout", "kind": "text", "prefix": ["STRUCTURAL_PROFILE ", "> STRUCTURAL_PROFILE ", "> > STRUCTURAL_PROFILE ", "> > > STRUCTURAL_PROFILE ", "> > > > STRUCTURAL_PROFILE "], "unit": "raw labeled counters", "scope": "Instrumented comparison and public hash API counts only" },
+        { "name": "Instrumented child high-water RSS", "source": "report:compiled.stdout", "kind": "json-field", "field": "maxRSSKiB", "unit": "KiB", "scope": "Whole instrumented VM; not query latency or Lisp allocation" }
+      ]
+    }
   ],
   "inventory": {
     "code": ["**/*.lisp"],

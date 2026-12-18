@@ -67,7 +67,9 @@
       { "command": "wdos.refreshTests", "title": "Refresh Configured Test Suites", "category": "wdos" },
       { "command": "wdos.testStatus", "title": "Show Configured Test Run Records", "category": "wdos" },
       { "command": "wdos.runConfiguredTests", "title": "Run Configured Test Suites", "category": "wdos" },
-      { "command": "wdos.cancelTests", "title": "Cancel Configured Test Suites", "category": "wdos" }
+      { "command": "wdos.cancelTests", "title": "Cancel Configured Tests or Benchmarks", "category": "wdos" },
+      { "command": "wdos.runBenchmarks", "title": "Run Configured Benchmark", "category": "wdos" },
+      { "command": "wdos.showBenchmarkReport", "title": "Show Retained Benchmark Report", "category": "wdos" }
     ],
     "keybindings": [
       { "command": "wdos.sendToRepl", "key": "ctrl+enter", "when": "editorTextFocus && editorLangId == wdos" }
