@@ -526,6 +526,41 @@
                    (if (null? colors) (make-vector 4 0) (%display-color-bytes "make-image" (car colors)))
                    (make-vector 4 0)))))
     (%make-bitmap (%display-u32 bytes 12))))
+(define (rgba->image width height bytes)
+  "Create an immutable owned bitmap from a bytevector of width*height*4 straight-alpha RGBA bytes, row by row from the top left. Same limits and quota as make-image; release with release-image!."
+  (%image-size "rgba->image" width height)
+  (if (not (bytevector? bytes)) (error "rgba->image: expected a bytevector" bytes))
+  (if (not (= (bytevector-length bytes) (* width height 4)))
+      (error "rgba->image: expected width*height*4 bytes"))
+  ;; Staged upload (TODO.md, Track I, I5): begin reserves the quota and an ID,
+  ;; chunks of up to 2984 bytes copy the pixels, and only commit publishes the
+  ;; image; an error or unwind in between cancels it.
+  (let ((size (bytevector-length bytes)) (upload #f))
+    (dynamic-wind
+      (lambda () #f)
+      (lambda ()
+        (let ((reply (%graphics-text-call 1 209
+                       (vector-append (%display-i32 width) (%display-i32 height) (make-vector 4 0)))))
+          (set! upload (%display-u32 reply 8)))
+        (let loop ((at 0))
+          (if (< at size)
+              (let* ((end (min size (+ at 2984)))
+                     (chunk (make-vector (+ 8 (- end at)) 0)))
+                (let ((header (vector-append (%display-i32 upload) (%display-i32 at))))
+                  (do ((k 0 (+ k 1))) ((= k 8)) (vector-set! chunk k (vector-ref header k))))
+                (do ((k at (+ k 1))) ((= k end))
+                  (vector-set! chunk (+ 8 (- k at)) (bytevector-u8-ref bytes k)))
+                (%graphics-text-call 1 210 chunk)
+                (loop end))))
+        (%graphics-text-call 1 211 (%display-i32 upload))
+        (let ((id upload))
+          (set! upload #f)
+          (%make-bitmap id)))
+      (lambda ()
+        (if upload
+            (let ((id upload))
+              (set! upload #f)
+              (%graphics-text-call 1 212 (%display-i32 id))))))))
 (define (%image-dimensions who image)
   (if (owned-display? image) (display-pixel-size image)
       (let ((bytes (%graphics-text-call (%image-handle who image) 201 (make-vector 8 0))))

@@ -3269,6 +3269,12 @@
     "call": "(resize-display! d width height)",
     "description": "Resize an independent owned display, positive exact dimensions at most4096/axis and4194304 pixels. Installed or hidden-reserved displays must be uninstalled first. Pixels retain overlap and lose cropped pixels; text keeps bounded hidden cells, tile maps and sprites retain model data. Returns no value."
   },
+  "rgba->image": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(rgba->image width height bytes)",
+    "description": "Owned immutable bitmap made from a bytevector of exactly width*height*4 straight-alpha RGBA bytes, row by row from the top left; the bytes are copied. Same limits and 64-image/32 MiB quota as make-image; release with release-image!. Sent as a staged upload that publishes only when complete, so an error or unwind leaves no image. In the reference evaluator one datum uploads at most about 240 KB (240x240). Session images refuse reachable bitmaps."
+  },
   "run-file": {
     "category": "The system",
     "kind": "procedure",

@@ -466,6 +466,8 @@
   "Native ellipse outline in clipped opposite inclusive corner bounds, either order. Clipping changes the ellipse bounds, not just visibility. Degenerate radii plot the rounded centre; repeated outline visits blend repeatedly. Signed 32-bit exact coordinates and pen or optional standard color. Batched; returns no value.")
 (fill-ellipse "The system" procedure "(fill-ellipse handle x0 y0 x1 y1 [color])"
   "Native filled ellipse in clipped opposite inclusive corner bounds, either order, using the pen or optional standard color. Degenerate radii plot the rounded centre. Signed 32-bit exact coordinates. Batched; returns no value.")
+(rgba->image "The system" procedure "(rgba->image width height bytes)"
+  "Owned immutable bitmap made from a bytevector of exactly width*height*4 straight-alpha RGBA bytes, row by row from the top left; the bytes are copied. Same limits and 64-image/32 MiB quota as make-image; release with release-image!. Sent as a staged upload that publishes only when complete, so an error or unwind leaves no image. In the reference evaluator one datum uploads at most about 240 KB (240x240). Session images refuse reachable bitmaps.")
 (draw-circle "The system" procedure "(draw-circle handle cx cy r [color])"
   "Midpoint circle outline of exact radius 0 to 65536 around (cx, cy), with the pen or optional standard color. Rasterized in Lisp and clipped to the buffer, so each pixel blends once and a circle crossing an edge keeps its shape. Signed 32-bit exact coordinates. Batched; returns no value.")
 (fill-circle "The system" procedure "(fill-circle handle cx cy r [color])"

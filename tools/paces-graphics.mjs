@@ -1148,6 +1148,98 @@ for (const compiled of [false, true]) {
       assert.match(output(p.text), /(?:^|\n)#t\n/u);
     } finally { p.stop(); }
   });
+  await check(`I5 ${compiled ? 'compiled' : 'reference'}: rgba->image uploads computed pixels in staged chunks, published only on commit`, async () => {
+    const p = await prompt(compiled);
+    try {
+      const bitmaps = p.machine.host._graphics.bitmaps;
+      await p.type("(set-display-mode! 0 'pixel)");
+      // 64x48 is 12288 bytes: five chunks of at most 2984.
+      await p.type('(define bytes (let ((b (make-bytevector (* 64 48 4) 0))) (do ((k 0 (+ k 1))) ((= k (bytevector-length b)) b) (bytevector-u8-set! b k (modulo (+ (* k 7) 3) 256)))))');
+      await p.type('(define tile (rgba->image 64 48 bytes))');
+      await p.type('(list (image? tile) (image-width tile) (image-height tile) (let ((c (image-pixel tile 63 47))) (list (color-red c) (color-green c) (color-blue c) (color-alpha c))))');
+      const last = (64 * 48 - 1) * 4;
+      const byte = (/** @type {number} */ k) => (k * 7 + 3) % 256;
+      assert.match(output(p.text), new RegExp(`\\(#t 64 48 \\(${byte(last)} ${byte(last + 1)} ${byte(last + 2)} ${byte(last + 3)}\\)\\)`, 'u'), output(p.text));
+      assert.equal(bitmaps.entries.size, 1);
+      const image = [...bitmaps.entries.values()][0];
+      assert.ok(image);
+      assert.deepEqual([...image.data], Array.from({ length: 64 * 48 * 4 }, (_, k) => byte(k)), 'every byte, in order, straight alpha');
+      assert.equal(bitmaps.upload, null); assert.equal(bitmaps.reservedEntries, 0); assert.equal(bitmaps.reservedBytes, 0);
+      // It draws as any image does.
+      await p.type('(begin (draw-image (display-layer 0) tile 3 5) (console-flush))');
+      const expected = new PixelDisplay(); expected.layout(pageOf(640, 480));
+      expected.drawImage({ width: 64, height: 48, data: Uint8ClampedArray.from(image.data) }, 3, 5);
+      assert.deepEqual(/** @type {PixelDisplay} */ (p.manager.display(0))._data, expected._data, 'it draws as any image does');
+      await p.type('(release-image! tile)');
+      // A failure between begin and commit unwinds into cancel: nothing published, nothing reserved.
+      const open = bitmaps.open.bind(bitmaps);
+      let calls = 0;
+      bitmaps.open = (/** @type {number} */ id) => { calls += 1; if (calls === 3) throw new Error('injected'); return open(id); };
+      try {
+        await p.type("(guard (e (#t 'unwound)) (rgba->image 64 48 bytes) 'made)");
+      } finally { bitmaps.open = open; }
+      assert.match(output(p.text), /(?:^|\n)unwound\n/u, output(p.text));
+      assert.ok(calls >= 4, 'the third chunk failed and cancel ran');
+      assert.equal(bitmaps.upload, null); assert.equal(bitmaps.entries.size, 0);
+      assert.equal(bitmaps.reservedEntries, 0); assert.equal(bitmaps.reservedBytes, 0);
+      assert.equal(bitmaps.entries.size, 0); assert.equal(bitmaps.bytes, 0);
+      // Refusals before anything is staged.
+      for (const bad of ['(rgba->image 2 2 (make-vector 16 0))', '(rgba->image 2 2 (make-bytevector 15 0))',
+        '(rgba->image 0 1 (make-bytevector 0 0))', '(rgba->image 4097 1 (make-bytevector 16388 0))', '(rgba->image 2.0 2 (make-bytevector 16 0))',
+        '(rgba->image 2 2)']) {
+        await p.type(`(guard (e (#t 'refused)) ${bad} 'drawn)`);
+        assert.match(output(p.text), /(?:^|\n)refused\n/u, bad);
+      }
+      assert.equal(bitmaps.entries.size, 0); assert.equal(bitmaps.upload, null); assert.equal(bitmaps.reservedEntries, 0);
+      // The quota counts uploads as make-image's: the 65th image is refused and leaves nothing open.
+      // Sixteen a line: each upload is three journaled calls in the reference evaluator.
+      await p.type('(define (sixteen) (let loop ((k 0) (out (quote ()))) (if (= k 16) out (loop (+ k 1) (cons (rgba->image 1 1 (make-bytevector 4 255)) out)))))');
+      await p.type('(define many (sixteen))');
+      for (let k = 0; k < 3; k += 1) await p.type('(set! many (append (sixteen) many))');
+      await p.type("(guard (e (#t 'quota)) (rgba->image 1 1 (make-bytevector 4 0)) 'made)");
+      assert.match(output(p.text), /(?:^|\n)quota\n/u, output(p.text));
+      assert.equal(bitmaps.entries.size, 64); assert.equal(bitmaps.upload, null); assert.equal(bitmaps.reservedEntries, 0);
+      await p.type('(for-each release-image! many)');
+      assert.equal(bitmaps.entries.size, 0);
+      // An upload left open is refused by the next begin, and cancel ends it unpublished.
+      await p.type('(define open (%display-u32 (%graphics-text-call 1 209 (vector-append (%display-i32 1) (%display-i32 1) (make-vector 4 0))) 8))');
+      assert.ok(bitmaps.upload !== null);
+      await p.type("(guard (e (#t 'busy)) (rgba->image 1 1 (make-bytevector 4 0)) 'made)");
+      assert.match(output(p.text), /(?:^|\n)busy\n/u);
+      await p.type("(guard (e (#t 'early)) (%graphics-text-call 1 211 (%display-i32 open)) 'committed)");
+      assert.match(output(p.text), /(?:^|\n)early\n/u, 'an incomplete upload does not commit');
+      await p.type('(%graphics-text-call 1 212 (%display-i32 open))');
+      assert.equal(bitmaps.upload, null); assert.equal(bitmaps.entries.size, 0); assert.equal(bitmaps.reservedEntries, 0);
+      await p.type("(guard (e (#t 'stale)) (%graphics-text-call 1 210 (vector-append (%display-i32 open) (%display-i32 0) (make-vector 4 0))) 'appended)");
+      assert.match(output(p.text), /(?:^|\n)stale\n/u);
+      await p.type("(every (lambda (name) (string? (documentation name))) '(rgba->image))");
+      assert.match(output(p.text), /(?:^|\n)#t\n/u);
+    } finally { p.stop(); }
+  });
+  await check(`I5 ${compiled ? 'compiled' : 'reference'}: large uploads, and the reference evaluator's replay limit`, async () => {
+    const p = await prompt(compiled);
+    try {
+      const bitmaps = p.machine.host._graphics.bitmaps;
+      if (compiled) {
+        await p.type('(define big (rgba->image 256 256 (make-bytevector (* 256 256 4) 200)))');
+        await p.type('(list (image-width big) (color-alpha (image-pixel big 255 255)))');
+        assert.match(output(p.text), /\(256 200\)/u, output(p.text));
+        await p.type('(release-image! big)');
+      } else {
+        // 512x512 is a megabyte: more than one datum's replay journal holds.
+        await p.type("(guard (e (#t (error-object-message e))) (rgba->image 512 512 (make-bytevector (* 512 512 4) 0)))");
+        assert.match(output(p.text), /rgba->image: reference replay capacity exhausted/u, output(p.text));
+        // The manual's figures: 240x240 fits one fresh line, 256x256 does not.
+        await p.type("(guard (e (#t (error-object-message e))) (rgba->image 256 256 (make-bytevector (* 256 256 4) 0)))");
+        assert.match(output(p.text).split('256 256 4) 0)))').at(-1) ?? '', /rgba->image: reference replay capacity exhausted/u, output(p.text));
+        await p.type('(define fits (rgba->image 240 240 (make-bytevector (* 240 240 4) 9)))');
+        await p.type('(image-width fits)');
+        assert.match(output(p.text), /(?:^|\n)240\n/u, output(p.text));
+        await p.type('(release-image! fits)');
+      }
+      assert.equal(bitmaps.entries.size, 0); assert.equal(bitmaps.upload, null); assert.equal(bitmaps.reservedEntries, 0);
+    } finally { p.stop(); }
+  });
   await check(`F4 ${compiled ? 'compiled' : 'reference'}: strict public validation and atomic stale-image suffix`, async () => {
     const p = await prompt(compiled);
     try {
@@ -1550,22 +1642,22 @@ for (const compiled of [false, true]) {
   await check(`F3 ${compiled ? 'compiled' : 'reference'}: finite guarded examples run quiet, detach only their layer and refuse busy slots`, async () => {
     const p = await prompt(compiled);
     try {
-      for (const name of ['pixel-shapes', 'pixel-points', 'pixel-curves']) {
+      for (const name of ['pixel-shapes', 'pixel-points', 'pixel-curves', 'rgba-image']) {
         seedRoot(p.vfs, [[`/usr/examples/${name}.lisp`, readFileSync(join(ROOT, `docs/examples/${name}.lisp`), 'utf8')]]);
         await p.type(`(load "/usr/examples/${name}.lisp")`);
         assert.equal(p.manager.display(0).mode, 0, 'load is quiet and does not select pixel mode');
         const console = p.manager.display(3), backdrop = p.manager.display(7);
-        const start = p.posts.length;
+        const start = p.posts.length, from = output(p.text).length;
         await p.type(`(run-file "/usr/examples/${name}.lisp")`);
+        const own = output(p.text).slice(from);
         assert.equal(p.manager.display(0).mode, 0);
         assert.equal(p.manager.display(3), console);
         assert.equal(p.manager.display(7), backdrop);
         if (!compiled && name === 'pixel-curves') {
           // Each reference pixel call is logged for replay; a datum that waits a
           // frame may make 256, so the example's frames are refused there.
-          assert.match(output(p.text), /wait-frame: reference datum replay budget exhausted/u, output(p.text));
-          await p.type('abort');
-        } else assert.doesNotMatch(output(p.text), /error:|break>|1>/u, output(p.text));
+          assert.match(own, /wait-frame: reference datum replay budget exhausted/u, own);
+        } else assert.doesNotMatch(own, /error:|break>|1>/u, own);
         if (compiled && name === 'pixel-points') {
           assert.deepEqual(p.posts.slice(start).filter((m) => m.type === 'graphics-text-batch' && m.bytes.length === 2800).map((m) => m.bytes.length), [2800, 2800]);
         }

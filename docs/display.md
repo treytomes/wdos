@@ -533,7 +533,10 @@ loop; `asleep` reports whether it is running with no callbacks pending.
 ## Owned bitmap images and PNG files from Lisp (F4)
 
 The complete signatures are in
-[manual12](manual/12-console-input-and-layers.md#bitmap-images). `make-image`,
+[manual12](manual/12-console-input-and-layers.md#bitmap-images). `rgba->image`
+(Track I, I5) builds an image from a bytevector of straight RGBA bytes through a
+staged upload, operations 209–212 in
+[graphics-boundary.md](graphics-boundary.md#computed-pixels-rgba-image-track-i-i5). `make-image`,
 `image?`, `image-width`, `image-height`, `image-pixel`, `image-region`,
 `draw-image`, `load-image`, `save-image` and `release-image!` use immutable CPU backing owned by one Host.
 Bitmap rectangles are origin/positive-size, distinct from F3 shape corners.

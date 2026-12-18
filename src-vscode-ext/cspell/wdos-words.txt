@@ -472,6 +472,7 @@ restart-case
 restart-name
 restore
 reverse
+rgba->image
 round
 run-file
 save

@@ -6256,7 +6256,7 @@
                 (integer? operation) (exact? operation) (<= 0 operation 4294967295)))
       (%fail "graphics: invalid drawing target or operation"))
   (if (memv operation '(207 208)) (%fail "graphics: PNG files require the bitmap file bridge"))
-  (if (not (and (vector? bytes) (<= (vector-length bytes) (if (memv operation '(421 429)) 2992 1100))))
+  (if (not (and (vector? bytes) (<= (vector-length bytes) (if (memv operation '(210 421 429)) 2992 1100))))
       (%fail "graphics: invalid drawing packet"))
   (let validate ((i 0))
     (if (< i (vector-length bytes))

@@ -110,6 +110,7 @@ export const COG_EXAMPLES = Object.freeze([
   'docs/examples/pixel-shapes.lisp',
   'docs/examples/pixel-points.lisp',
   'docs/examples/pixel-curves.lisp',
+  'docs/examples/rgba-image.lisp',
   'docs/examples/bitmap-images.lisp',
   'docs/examples/bitmap-png.lisp',
   'docs/examples/bitmap-png-draw.lisp',

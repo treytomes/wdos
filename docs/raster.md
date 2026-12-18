@@ -70,8 +70,8 @@ refusal.
 The chunk operation joins 421 and 429 in the larger payload bound, so a chunk
 carries up to about 2976 bytes: a 128×128 sheet is 23 packets and a 512×512
 one 353. **The reference evaluator's 256-call/1 MiB replay journal cannot hold
-the larger uploads;** whether it gets a smaller documented limit or a different
-reservation is open (below).
+the larger uploads:** there, one datum uploads at most about 240 KB, and a
+larger upload is refused before it starts (Decisions, below).
 
 ## Part 2: `(require 'raster)`
 
@@ -243,8 +243,13 @@ directly onto a display without going through an image.
    native open-polyline operation.
 3. **Options are keyword-style symbol pairs**, as Common Lisp's keyword
    arguments are (`'rule 'evenodd`), not an alist.
-4. **Large uploads in the reference evaluator** are settled in I5, once the
-   staging code shows what its replay journal can reserve.
+4. **Large uploads in the reference evaluator** (settled in I5): the journal
+   cannot be given a larger reservation without changing replay for every
+   device, so an upload that would not fit one datum's journal is refused
+   before begin, with `rgba->image: reference replay capacity exhausted`.
+   Measured, a chunk journals about three calls, so one fresh line uploads
+   about 240 KB, a 240×240 image. The compiled worker has no such limit, and
+   I6's reference paces stay at 64×64 or less.
 
 ## Speed (I1, 2026-12-17)
 

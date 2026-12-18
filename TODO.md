@@ -1268,16 +1268,23 @@ Independent of the rest; it can ship before any other step.
 
 ### I5. `rgba->image`
 
-- [ ] A staged pixel upload (begin, chunks, commit/cancel) in the display
+- [x] A staged pixel upload (begin, chunks, commit/cancel) in the display
       library, with F4's limits and quotas, unwind cancellation and the
       session-image refusal; replay behavior settled for the reference
       evaluator. Paces in both evaluators, and graphics-boundary.md's
-      transport table, docs/display.md and docs/os.md extended.
-- [ ] A standalone application (`tools/paces-application.mjs`) uploads an
-      image and exits cleanly, as F4–F7's checks do.
-- [ ] `tools/tauri-check.mjs` uploads an image in the real desktop window and
-      reads a pixel back.
-- [ ] **Documented:** chapter 12 gains building an image from pixels;
+      transport table, docs/display.md and docs/os.md extended. Operations
+      209–212, one upload open per Host; the reference evaluator refuses an
+      upload its journal cannot hold, about 240 KB a line (raster.md,
+      Decisions). The session-image refusal is `make-image`'s wrapper's,
+      paced by F4.
+- [x] A standalone application (`tools/paces-application.mjs`) uploads an
+      image and exits cleanly, as F4–F7's checks do. (That module makes its
+      temporary folder under `/tmp/opencode`, which on Windows is
+      `C:\tmp\opencode` and must exist.)
+- [x] `tools/tauri-check.mjs` uploads an image in the real desktop window and
+      reads a pixel back. Passed 2026-12-17 against a debug build of this
+      branch, 28 of 28 with `--no-net`.
+- [x] **Documented:** chapter 12 gains building an image from pixels;
       `rgba-image.lisp` draws a procedural tile on a fresh layer, quiet when
       loaded.
 

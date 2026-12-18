@@ -1536,6 +1536,7 @@ GPU authority enters Lisp. The boot-loaded display library supplies:
 | Call | Result or effect |
 | --- | --- |
 | `(make-image width height [color])` | Owned bitmap, transparent RGBA zero by default, or filled with a standard color. |
+| `(rgba->image width height bytes)` | Owned bitmap made from a bytevector of `width`×`height`×4 straight RGBA bytes; see [building an image from pixels](#building-an-image-from-pixels). |
 | `(image? value)` | Canonical bitmap-wrapper predicate, including stale/released values; not a liveness test. |
 | `(image-width image)` / `(image-height image)` | Dimensions in bitmap pixels. |
 | `(image-pixel image x y)` | Fresh standard color, or `#f` outside the bitmap. |
@@ -1590,6 +1591,51 @@ The example creates/fills, snapshots, scales and releases only its own images.
 It does not touch files, sound, personal settings or other layers. Headless tests
 exercise actual reference/compiled evaluators and worker/Host CPU buffers, not
 physical browser/Tauri rendering.
+
+### Building an image from pixels
+
+`rgba->image` turns pixels your program computed into an image. Give it the
+size and a **bytevector** of red, green, blue and alpha bytes, four per pixel,
+row by row from the top left. Alpha is straight, not premultiplied: `(255 0 0
+128)` is half-transparent red.
+
+```lisp
+(define (checker size)
+  (let ((bytes (make-bytevector (* size size 4) 0)))
+    (do ((y 0 (+ y 1))) ((= y size) bytes)
+      (do ((x 0 (+ x 1))) ((= x size))
+        (let ((at (* 4 (+ x (* y size))))
+              (light (even? (+ (quotient x 4) (quotient y 4)))))
+          (bytevector-u8-set! bytes at (if light 220 60))
+          (bytevector-u8-set! bytes (+ at 1) (if light 200 90))
+          (bytevector-u8-set! bytes (+ at 2) 40)
+          (bytevector-u8-set! bytes (+ at 3) 255))))))
+
+(define tile (rgba->image 16 16 (checker 16)))
+(draw-image (display-layer 0) tile 0 0 64 64)   ; scaled four times
+(release-image! tile)
+```
+
+The result is an ordinary image: it draws, crops, makes sprites and tile sets,
+saves as PNG and must be released, as `make-image`'s does, and it counts
+against the same 64-image, 32 MiB quota. The bytes are copied, so changing
+the bytevector afterwards does not change the image.
+
+- The bytevector must hold exactly `width`×`height`×4 bytes; a vector of
+  numbers, or the wrong length, is an error before anything is sent.
+- The pixels travel in pieces of about 3 KB, but the image appears only when
+  the last piece has arrived. An error or Ctrl+C part way through leaves no
+  image and frees its place in the quota.
+- **In the reference evaluator,** one typed line can upload about 240 KB of
+  pixels, a 240×240 image, because the evaluator records each call to
+  replay the line. A larger upload is refused before it starts with
+  `rgba->image: reference replay capacity exhausted`. The compiled prompt has
+  no such limit; for large images, use it.
+
+```lisp
+(load "/usr/examples/rgba-image.lisp")     ; quiet definitions
+(run-file "/usr/examples/rgba-image.lisp") ; a procedural tile, two frames
+```
 
 ### PNG files
 

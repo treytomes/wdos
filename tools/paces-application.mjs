@@ -414,6 +414,36 @@ try {
       assert.deepEqual(p.faults,[]);
     } finally {p.application.dispose();}
   });
+  await check('I5 compiled application uploads computed pixels with rgba->image, draws them and exits without REPL or retained resources',async()=>{
+    const code=`(set-display-mode! 0 'pixel)
+      (let ((bytes (make-bytevector (* 40 30 4) 0)) (d (display-layer 0)))
+        (do ((k 0 (+ k 4))) ((= k (bytevector-length bytes)))
+          (bytevector-u8-set! bytes k 11) (bytevector-u8-set! bytes (+ k 1) 22)
+          (bytevector-u8-set! bytes (+ k 2) 33) (bytevector-u8-set! bytes (+ k 3) 255))
+        (let ((image (rgba->image 40 30 bytes)))
+          (draw-image d image 5 6)
+          (wait-frame)
+          (write (list (image-width image) (color=? (pixel d 44 35) (color 11 22 33)))) (newline)
+          (release-image! image)))`;
+    const p=host(await decodeAppBundle({format:1,name:'upload',version:'1',entry:'init.lisp',args:[],files:[data('init.lisp',code)]}));
+    try {
+      await until(p,()=>p.application.machine.host.waitingForFrame||p.application.machine.status==='halted');
+      assert.ok(p.application.machine.host.waitingForFrame,p.rows());
+      const layer=/** @type {PixelDisplay} */ (p.manager.display(0));
+      assert.deepEqual(layer.pixel(5,6),{r:11,g:22,b:33,a:255});
+      assert.deepEqual(layer.pixel(4,6),{r:0,g:0,b:0,a:0});
+      await until(p,()=>p.application.machine.status==='halted');
+      assert.equal(p.application.machine.exitCode,0,p.rows());
+      assert.match(p.rows(),/\(40 #t\)/u);
+      const bitmaps=p.application.machine.host._graphics.bitmaps;
+      assert.equal(bitmaps.entries.size,0);assert.equal(bitmaps.bytes,0);assert.equal(bitmaps.upload,null);
+      assert.equal(bitmaps.reservedEntries,0);
+      assert.equal(p.application.files.openHandles,0);
+      assert.equal(p.text.inputActive,false);
+      assert.ok(!p.states.includes('prompt')&&!p.states.includes('debugger-input'));
+      assert.deepEqual(p.faults,[]);
+    } finally {p.application.dispose();}
+  });
   await check('F4 PNG declared readonly app image loads, draws and saves to tmp with no REPL or leaked resources',async()=>{
     const code=`(set-display-mode! 0 'pixel)
       (let ((image (load-image "Ship.png")) (d (display-layer 0)))

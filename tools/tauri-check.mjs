@@ -400,6 +400,26 @@ try {
     results.push({ name: '/dev/net reads https://example.com', status: 'skip', detail: '--no-net' });
   }
 
+  // Track I, I5: computed pixels reach an image through rgba->image's staged
+  // upload, draw on a pixel layer, and read back from the window's own display.
+  await check('rgba->image uploads computed pixels that draw and read back', async () => {
+    // Short lines: the screen wraps a long one, and answer finds a line's echo.
+    const steps = /** @type {[string, string][]} */ ([
+      ["(set-display-mode! 0 'pixel)", '>'],
+      ['(define up (rgba->image 64 64 (make-bytevector 16384 77)))', '>'],
+      ['(begin (draw-image (display-layer 0) up 2 3) (console-flush))', '>'],
+    ]);
+    for (const [line, expected] of steps) {
+      const { ok, text } = await answer(line, expected);
+      if (!ok) return `${line}: ${tail(text)}`;
+    }
+    const { ok, text } = await answer("(let ((c (pixel (display-layer 0) 65 66))) (list 'up (color-red c) (color-alpha c)))", '(up 77 77)');
+    // A session image refuses any reachable image, even a released one, and
+    // the next check saves one: drop the global too.
+    await answer("(begin (release-image! up) (set! up #f) (set-display-mode! 0 'off) 'clean)", 'clean');
+    return ok || tail(text);
+  });
+
   await check('an image saves and restores', async () => {
     const steps = /** @type {[string, string][]} */ ([
       ['(define kept (* 101 42))', '>'],
