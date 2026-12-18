@@ -228,11 +228,15 @@ do
 documentation
 documentation-categories
 documentation-category
+draw-arc
+draw-bezier
+draw-circle
 draw-ellipse
 draw-image
 draw-line
 draw-poly
 draw-rect
+draw-thick-line
 dynamic-wind
 eof-object
 eof-object?
@@ -258,6 +262,7 @@ expt
 file-error?
 file-exists?
 filesystem-safe-extraction?
+fill-circle
 fill-ellipse
 fill-poly
 fill-rect

@@ -220,6 +220,10 @@ All these operations are handle-first, pixel-only and boot-loaded in both VMs:
 | `(draw-ellipse d x0 y0 x1 y1 [color])` / `(fill-ellipse d x0 y0 x1 y1 [color])` | Ellipse in opposite-corner bounds |
 | `(clear! d [color])` | Replace pixels, transparent RGBA zero default; never console clear |
 | `(scroll-x! d amount)` / `(scroll-y! d amount)` | Signed right/down movement; exposed bytes zero |
+| `(draw-circle d cx cy r [color])` / `(fill-circle d cx cy r [color])` | Midpoint circle outline/disc, radius 0–65536 (Track I, I2) |
+| `(draw-arc d cx cy r start end [color])` | Clockwise arc in degrees from +x (I2) |
+| `(draw-bezier d x0 y0 x1 y1 x2 y2 [x3 y3] [color])` | Quadratic or cubic Bézier curve (I2) |
+| `(draw-thick-line d x0 y0 x1 y1 width [color])` | Square-ended line, width 1–65536; width 1 is `draw-line` (I2) |
 
 Coordinates are exact signed 32-bit integers; line spans at most 65536 per axis,
 polygons at most 128 vertices. Native surfaces are at most 4096 per axis and
@@ -250,7 +254,14 @@ restore/halt/reboot discards reserves; refused restore does not. Colors/pure
 vertices can be saved; reachable handles cannot, even stale. Solid backdrop 7's
 restore exception remains unchanged.
 
-The finite `pixel-shapes.lisp` and `pixel-points.lisp` demos require a **fresh
+The five I2 helpers are not host operations: `lib/display.lisp` rasterizes them
+in Lisp, clips to `pixel-dimensions` and sends each pixel once, outlines and
+curves as operation 105 (`set-pixel!`) and filled rows as one operation 106
+(`draw-line`) span a row. They add no transport, so the batching above applies
+unchanged; unlike the native ellipse and polygon, a shape crossing an edge keeps
+its geometry and a translucent color blends once.
+
+The finite `pixel-shapes.lisp`, `pixel-points.lisp` and `pixel-curves.lisp` demos require a **fresh
 session**, unused layer 0 including reserves, local handles and only their slot's
 cleanup. Headless buffer/actual-VM checks do not certify native GPU/browser/Tauri
 presentation.

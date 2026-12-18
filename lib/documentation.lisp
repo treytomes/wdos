@@ -466,6 +466,16 @@
   "Native ellipse outline in clipped opposite inclusive corner bounds, either order. Clipping changes the ellipse bounds, not just visibility. Degenerate radii plot the rounded centre; repeated outline visits blend repeatedly. Signed 32-bit exact coordinates and pen or optional standard color. Batched; returns no value.")
 (fill-ellipse "The system" procedure "(fill-ellipse handle x0 y0 x1 y1 [color])"
   "Native filled ellipse in clipped opposite inclusive corner bounds, either order, using the pen or optional standard color. Degenerate radii plot the rounded centre. Signed 32-bit exact coordinates. Batched; returns no value.")
+(draw-circle "The system" procedure "(draw-circle handle cx cy r [color])"
+  "Midpoint circle outline of exact radius 0 to 65536 around (cx, cy), with the pen or optional standard color. Rasterized in Lisp and clipped to the buffer, so each pixel blends once and a circle crossing an edge keeps its shape. Signed 32-bit exact coordinates. Batched; returns no value.")
+(fill-circle "The system" procedure "(fill-circle handle cx cy r [color])"
+  "The circle draw-circle outlines, with its inside, as one draw-line span a row. Exact radius 0 to 65536, clipped to the buffer, each pixel blended once. Signed 32-bit exact coordinates, pen or optional standard color. Batched; returns no value.")
+(draw-arc "The system" procedure "(draw-arc handle cx cy r start end [color])"
+  "Part of a circle of exact radius 0 to 65536, clockwise from start to end degrees measured from +x (y grows down, as sprite rotation does). Angles are finite reals; end before start wraps once, a sweep of 360 or more is the whole circle. Within half a pixel of the true arc, each pixel blended once, clipped. Batched; returns no value.")
+(draw-bezier "The system" procedure "(draw-bezier handle x0 y0 x1 y1 x2 y2 [x3 y3] [color])"
+  "A quadratic Bezier curve through three control points, or a cubic through four, with the pen or optional standard color. Points are computed exactly and rounded halves up; the drawn polyline stays within half a pixel of the curve, at most 1024 segments. The control points span at most 65536 pixels on each axis. Each pixel blended once, clipped. Batched; returns no value.")
+(draw-thick-line "The system" procedure "(draw-thick-line handle x0 y0 x1 y1 width [color])"
+  "A line width pixels wide, exact 1 to 65536, its square ends half a pixel past the endpoints' centres, so the endpoint pixels draw as draw-line's do; a pixel is drawn when its centre is inside. Width 1 is draw-line, and a zero-length line is a width-sided square. One draw-line span a row, clipped, each pixel blended once. Axis spans at most 65536 pixels. Batched; returns no value.")
 (clear! "The system" procedure "(clear! handle [color])"
   "For pixels, replace every pixel with transparent RGBA zero by default or an optional standard color, without blending/changing pen. For tiles, empty every map cell; no color argument, and keep the attached tile set. Not the console clear alias. Does not resize or change layer alpha. Batched; returns no value.")
 (scroll-x! "The system" procedure "(scroll-x! handle amount)"

@@ -1400,10 +1400,157 @@ for (const compiled of [false, true]) {
       assert.equal(p.machine.host._fds.size, descriptors, 'graphics does not create additional terminal ports');
     } finally { p.stop(); }
   });
+  await check(`I2 ${compiled ? 'compiled' : 'reference'}: circles, arcs, curves and thick lines send each pixel once and keep their shape across edges`, async () => {
+    const p = await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'pixel)");
+      const layer = /** @type {PixelDisplay} */ (p.manager.display(0));
+      const ink = rgba(31, 57, 89, 128);
+      const once = new PixelDisplay();
+      once.layout(pageOf(640, 480));
+      once.setPixel(0, 0, ink);
+      const single = once.pixel(0, 0);
+      /** @returns {Set<string>} every touched pixel, each blended exactly once */
+      const touched = () => {
+        const set = new Set();
+        for (let y = 0; y < 480; y += 1) for (let x = 0; x < 640; x += 1) {
+          const pixel = layer.pixel(x, y);
+          if (pixel === null || pixel.a === 0) continue;
+          assert.deepEqual(pixel, single, `pixel ${x},${y} blended once`);
+          set.add(`${x},${y}`);
+        }
+        return set;
+      };
+      /** @param {string} source drawing, with d bound @returns {Promise<Set<string>>} its pixels */
+      const draw = async (source) => {
+        await p.type(`(let ((d (display-layer 0))) (clear! d) ${source} (console-flush) 'drawn)`);
+        const tail = output(p.text).split('\n').filter((line) => line !== '').slice(-2).join('\n') + '\n';
+        assert.match(tail, /(?:^|\n)drawn\n/u, `${source}\n${tail}`);
+        return touched();
+      };
+      /** @param {Set<string>} set pixels @param {number} dx shift @param {number} dy shift @returns {Set<string>} clipped shift */
+      const shift = (set, dx, dy) => new Set([...set].map((k) => {
+        const [x = 0, y = 0] = k.split(',').map(Number);
+        return [x + dx, y + dy];
+      }).filter(([x = -1, y = -1]) => x >= 0 && y >= 0 && x < 640 && y < 480).map(([x, y]) => `${x},${y}`));
+      const color = '(color 31 57 89 128)';
+      await p.type("(every (lambda (name) (and (string? (documentation name)) (string=? (documentation-category name) \"The system\"))) '(draw-circle fill-circle draw-arc draw-bezier draw-thick-line))");
+      assert.match(output(p.text), /(?:^|\n)#t\n/u);
+
+      // Circles: symmetric about the centre, within half a pixel of the radius, and
+      // the same set when the circle crosses the buffer's edge.
+      assert.deepEqual([...(await draw(`(draw-circle d 5 5 0 ${color})`))], ['5,5']);
+      const circle = await draw(`(draw-circle d 40 40 10 ${color})`);
+      for (const key of circle) {
+        const [x, y] = key.split(',').map(Number);
+        const dx = /** @type {number} */ (x) - 40, dy = /** @type {number} */ (y) - 40;
+        for (const [sx, sy] of [[dx, dy], [dy, dx], [-dx, dy], [dx, -dy]]) assert.ok(circle.has(`${40 + /** @type {number} */ (sx)},${40 + /** @type {number} */ (sy)}`), `symmetric ${key}`);
+        assert.ok(Math.abs(Math.hypot(dx, dy) - 10) <= 0.5 + 1e-9, `on the circle ${key}`);
+      }
+      for (const key of ['50,40', '30,40', '40,50', '40,30']) assert.ok(circle.has(key), key);
+      assert.deepEqual(await draw(`(draw-circle d 2 3 10 ${color})`), shift(circle, -38, -37), 'edge keeps the outline');
+      const disc = await draw(`(fill-circle d 40 40 10 ${color})`);
+      for (const key of circle) assert.ok(disc.has(key), `fill covers outline ${key}`);
+      for (const key of disc) {
+        const [x, y] = key.split(',').map(Number);
+        assert.ok(Math.hypot(/** @type {number} */ (x) - 40, /** @type {number} */ (y) - 40) <= 10.5, `inside ${key}`);
+      }
+      assert.ok(disc.has('40,40') && disc.has('33,45'));
+      assert.deepEqual(await draw(`(fill-circle d -3 470 10 ${color})`), shift(disc, -43, 430), 'edge keeps the disc');
+
+      // Arcs: clockwise from +x in a y-down buffer, so 0 to 90 runs right then down.
+      const arc = await draw(`(draw-arc d 40 40 10 0 90 ${color})`);
+      assert.ok(arc.has('50,40') && arc.has('40,50'), 'quarter arc ends');
+      for (const key of arc) {
+        const [x, y] = key.split(',').map(Number);
+        assert.ok(/** @type {number} */ (x) >= 40 && /** @type {number} */ (y) >= 40, `lower right ${key}`);
+        assert.ok(Math.abs(Math.hypot(/** @type {number} */ (x) - 40, /** @type {number} */ (y) - 40) - 10) <= 1, `near the circle ${key}`);
+      }
+      assert.deepEqual(await draw(`(draw-arc d 40 40 10 350 10 ${color})`), await draw(`(draw-arc d 40 40 10 -10 10 ${color})`), 'end before start wraps once');
+      const whole = await draw(`(draw-arc d 40 40 10 0 720 ${color})`);
+      assert.ok(whole.has('30,40') && whole.has('40,30') && whole.size > 40, 'a sweep of 360 or more is the whole circle');
+
+      // Curves: the ends, 8-connected pixels and closeness to the true curve.
+      /** @param {Set<string>} set pixels @param {(t: number) => number[]} at curve */
+      const nearCurve = (set, at) => {
+        for (const key of set) {
+          const [x, y] = key.split(',').map(Number);
+          let best = Infinity;
+          for (let i = 0; i <= 2000; i += 1) {
+            const [cx, cy] = at(i / 2000);
+            best = Math.min(best, Math.hypot(/** @type {number} */ (x) - /** @type {number} */ (cx), /** @type {number} */ (y) - /** @type {number} */ (cy)));
+          }
+          assert.ok(best <= 1.25, `${key} within ${best}`);
+        }
+      };
+      const quadratic = await draw(`(draw-bezier d 10 100 60 20 110 100 ${color})`);
+      assert.ok(quadratic.has('10,100') && quadratic.has('110,100'));
+      nearCurve(quadratic, (t) => [(1 - t) ** 2 * 10 + 2 * (1 - t) * t * 60 + t * t * 110, (1 - t) ** 2 * 100 + 2 * (1 - t) * t * 20 + t * t * 100]);
+      const cubic = await draw(`(draw-bezier d 10 10 200 10 -100 150 150 150 ${color})`);
+      for (const key of cubic) {
+        const [x, y] = key.split(',').map(Number);
+        const neighbours = [-1, 0, 1].flatMap((a) => [-1, 0, 1].map((b) => `${/** @type {number} */ (x) + a},${/** @type {number} */ (y) + b}`)).filter((k) => k !== key && cubic.has(k));
+        assert.ok(neighbours.length >= 1, `connected ${key}`);
+      }
+      nearCurve(cubic, (t) => {
+        const u = 1 - t;
+        return [u ** 3 * 10 + 3 * u * u * t * 200 + 3 * u * t * t * -100 + t ** 3 * 150, u ** 3 * 10 + 3 * u * u * t * 10 + 3 * u * t * t * 150 + t ** 3 * 150];
+      });
+
+      // Thick lines: square ends between pixel centres; width 1 is draw-line.
+      const band = await draw(`(draw-thick-line d -5 5 10 5 3 ${color})`);
+      const expected = new Set();
+      for (let y = 4; y <= 6; y += 1) for (let x = 0; x <= 10; x += 1) expected.add(`${x},${y}`);
+      assert.deepEqual(band, expected);
+      const square = await draw(`(draw-thick-line d 20 20 20 20 4 ${color})`);
+      assert.equal(square.size, 16, 'a zero-length line is a width-sided square');
+      const thin = await draw(`(draw-thick-line d 3 4 30 17 1 ${color})`);
+      assert.deepEqual(thin, await draw(`(draw-line d 3 4 30 17 ${color})`));
+      const diagonal = await draw(`(draw-thick-line d 100 100 140 130 5 ${color})`);
+      assert.ok(diagonal.has('100,100') && diagonal.has('140,130') && diagonal.has('120,115'));
+
+      // Batching: a long curve's pixels go in bounded posts, never one call a pixel.
+      const start = p.posts.length;
+      const big = await draw(`(draw-circle d 300 240 200 ${color})`);
+      if (compiled) {
+        const messages = p.posts.slice(start);
+        const batches = messages.filter((m) => m.type === 'graphics-text-batch').length;
+        assert.ok(batches <= Math.ceil(big.size / 100) + 2, `${batches} posts for ${big.size} pixels`);
+        assert.equal(messages.filter((m) => m.type === 'call' && m.number === 31 && m.args[0] === 13).length, 0, 'no per-pixel blocking calls');
+      }
+    } finally { p.stop(); }
+  });
+  await check(`I2 ${compiled ? 'compiled' : 'reference'}: helper arities, types and bounds refuse before drawing`, async () => {
+    const p = await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'pixel)");
+      await p.type('(define pd (display-layer 0))');
+      const layer = /** @type {PixelDisplay} */ (p.manager.display(0));
+      layer.setPixel(0, 0, palette.green);
+      const bad = [
+        '(draw-circle pd 0 0)', '(draw-circle pd 0 0 -1)', '(draw-circle pd 0 0 1.5)', '(draw-circle pd 0 0 65537)',
+        '(draw-circle pd 0 0 2 color:red color:blue)', '(fill-circle pd 0.0 0 2)', '(fill-circle pd 0 0 2 #f)',
+        '(draw-arc pd 0 0 2 0)', '(draw-arc pd 0 0 2 0 +inf.0)', '(draw-arc pd 0 0 2 "0" 90)',
+        '(draw-bezier pd 0 0 1 1 2)', '(draw-bezier pd 0 0 1 1 2 2 3)', '(draw-bezier pd 0 0 1 1 2 2.5)',
+        '(draw-bezier pd 0 0 70000 0 2 2)', '(draw-bezier pd 0 0 1 1 2 2 3 3 color:red color:blue)',
+        '(draw-thick-line pd 0 0 1 1)', '(draw-thick-line pd 0 0 1 1 0)', '(draw-thick-line pd 0 0 1 1 65537)',
+        '(draw-thick-line pd 0 0 70000 0 2)', '(draw-thick-line pd 0 0 1 1 2.0)',
+        '(draw-circle (display-layer 7) 0 0 1)', '(draw-circle #f 0 0 1)',
+      ];
+      for (let i = 0; i < bad.length; i += 6) {
+        const guards = bad.slice(i, i + 6).map((call) => `(guard (e (#t #t)) ${call} (console-flush) #f)`).join(' ');
+        await p.type(`(if (and ${guards}) 'helpers-validated 'failed)`);
+        assert.match(output(p.text), /(?:^|\n)helpers-validated\n/u);
+        assert.deepEqual(layer.pixel(0, 0), palette.green);
+      }
+      await p.type('(let ((d (display-layer 0))) (draw-circle d -2147483648 -2147483648 65536) (fill-circle d 2147483647 2147483647 65536) (draw-arc d -2147483648 0 65536 0 360) (draw-thick-line d -2147483648 0 -2147418112 0 65536) (console-flush) (color=? (pixel d 0 0) color:green))');
+      assert.match(output(p.text), /(?:^|\n)#t\n/u, output(p.text));
+    } finally { p.stop(); }
+  });
   await check(`F3 ${compiled ? 'compiled' : 'reference'}: finite guarded examples run quiet, detach only their layer and refuse busy slots`, async () => {
     const p = await prompt(compiled);
     try {
-      for (const name of ['pixel-shapes', 'pixel-points']) {
+      for (const name of ['pixel-shapes', 'pixel-points', 'pixel-curves']) {
         seedRoot(p.vfs, [[`/usr/examples/${name}.lisp`, readFileSync(join(ROOT, `docs/examples/${name}.lisp`), 'utf8')]]);
         await p.type(`(load "/usr/examples/${name}.lisp")`);
         assert.equal(p.manager.display(0).mode, 0, 'load is quiet and does not select pixel mode');
@@ -1413,7 +1560,12 @@ for (const compiled of [false, true]) {
         assert.equal(p.manager.display(0).mode, 0);
         assert.equal(p.manager.display(3), console);
         assert.equal(p.manager.display(7), backdrop);
-        assert.doesNotMatch(output(p.text), /error:|break>|1>/u, output(p.text));
+        if (!compiled && name === 'pixel-curves') {
+          // Each reference pixel call is logged for replay; a datum that waits a
+          // frame may make 256, so the example's frames are refused there.
+          assert.match(output(p.text), /wait-frame: reference datum replay budget exhausted/u, output(p.text));
+          await p.type('abort');
+        } else assert.doesNotMatch(output(p.text), /error:|break>|1>/u, output(p.text));
         if (compiled && name === 'pixel-points') {
           assert.deepEqual(p.posts.slice(start).filter((m) => m.type === 'graphics-text-batch' && m.bytes.length === 2800).map((m) => m.bytes.length), [2800, 2800]);
         }

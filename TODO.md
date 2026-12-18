@@ -1221,16 +1221,20 @@ chapter 12.
 
 Independent of the rest; it can ship before any other step.
 
-- [ ] `draw-circle`, `fill-circle`, `draw-arc`, `draw-bezier` and
+- [x] `draw-circle`, `fill-circle`, `draw-arc`, `draw-bezier` and
       `draw-thick-line` in the boot-loaded display library, over the existing
       native operations, in both evaluators. Paces: flattening within half a
-      pixel, the 1024-segment bound, argument refusals before effects, and one
-      batched post for a 100-segment curve.
-- [ ] docs/display.md's "Program-owned pixel drawing (F3)" names the helpers
+      pixel, the 1024-segment bound, argument refusals before effects, and
+      bounded batched posts (about 100 pixels each, never a call a pixel).
+      Each pixel is sent once, so translucent ink blends once and shapes keep
+      their geometry across edges.
+- [x] docs/display.md's "Program-owned pixel drawing (F3)" names the helpers
       beside the native operations they draw with.
-- [ ] **Documented:** chapter 12's "Pixel drawing" gains the helpers;
+- [x] **Documented:** chapter 12's "Pixel drawing" gains the helpers;
       `pixel-curves.lisp` draws circles, arcs and curves on a fresh layer,
-      quiet when loaded.
+      quiet when loaded. It runs its frames in a compiled session only: the
+      reference evaluator's 256-call replay budget refuses them, as the
+      manual says.
 
 ### I3. `(require 'xml)`: reading
 
