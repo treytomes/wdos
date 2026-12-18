@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 695, in 23 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 696, in 23 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -63,7 +63,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `filesystem-safe-extraction?`, `make-directory`
 - [Compiled code](#compiled-code) — `compile-file`, `compile-file-pathname`, `compiler-analyze`
 - [Images](#images) — `restore`, `save`
-- [XML](#xml) — `xml-attribute`, `xml-attributes`, `xml-children`, `xml-name`, `xml-read`, `xml-root`
+- [XML](#xml) — `xml-attribute`, `xml-attributes`, `xml-children`, `xml-name`, `xml-read`, `xml-root`, `xml-write`
 
 ## Special forms
 
@@ -2923,3 +2923,7 @@ The SXML for the XML document in the string text: (\*TOP\* node ...), an element
 **`xml-root`** · *procedure*  
 `(xml-root document)`  
 The root element of a document xml-read returned. Load with (require 'xml).
+
+**`xml-write`** · *procedure*  
+`(xml-write node [port] [namespaces])`  
+Writes a document or node xml-read could have returned as XML text, to port or the current output. The same node always writes the same text: attributes in their order, values in double quotes, & \< \> and " escaped, and tab, line feed and carriage return as character references where reading would change them. namespaces is xml-read's list of (prefix . "URI"): a prefix:local name is written in that namespace, and a URI:local name in its URI's. The root element's namespace is the default; the others are declared on the root, with their prefix or a generated ns1, ns2 .... A malformed node is an error before anything is written. Reading the text with the same namespaces gives back the same node. Load with (require 'xml).

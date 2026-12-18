@@ -160,6 +160,7 @@ export const COG_EXAMPLES = Object.freeze([
   'docs/examples/testing.lisp',
   'docs/examples/pretty.lisp',
   'docs/examples/xml-read.lisp',
+  'docs/examples/xml-roundtrip.lisp',
   'docs/examples/common-lisp.lisp',
   'docs/examples/records-db.lisp',
   'docs/examples/net.lisp',

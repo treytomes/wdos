@@ -1259,10 +1259,11 @@ Independent of the rest; it can ship before any other step.
 
 ### I4. `(require 'xml)`: writing
 
-- [ ] `xml-write` from SXML, deterministic, escaping, namespace declarations;
+- [x] `xml-write` from SXML, deterministic, escaping, namespace declarations;
       round trips of real Inkscape, Illustrator and Tiled files, in both
-      evaluators.
-- [ ] **Documented:** chapter 18 gains writing and round trips;
+      evaluators. The files are `tools/fixtures/xml/`, written in each tool's
+      style (its namespaces, DOCTYPE, comments, CSV data), not exports.
+- [x] **Documented:** chapter 18 gains writing and round trips;
       `xml-roundtrip.lisp` reads a document, changes an attribute and writes it.
 
 ### I5. `rgba->image`

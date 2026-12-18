@@ -3,8 +3,8 @@
 XML is the text format underneath SVG drawings, Tiled maps and much else.
 The `xml` library reads it into **ordinary lists**: no objects to learn, just
 `car`, `cdr`, `assq` and the few helpers here. This chapter reads a small
-document, then covers the shape of what you get back, namespaces, options,
-what is refused and the bounds.
+document, then covers the shape of what you get back, writing it back out,
+namespaces, options, what is refused and the bounds.
 
 ## What you need
 
@@ -81,6 +81,40 @@ map
 
 The attribute values stay strings: `(string->number (xml-attribute ...))`
 when you want a number.
+
+## Writing XML
+
+`xml-write` turns the lists back into text, to a port or the current output.
+Give it the same namespace list you read with:
+
+```lisp
+> (define ns '((svg . "http://www.w3.org/2000/svg")))
+> (xml-write '(svg:svg (@ (viewBox "0 0 16 16")) (svg:rect (@ (width "16")))) ns)
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16"/></svg>
+> (xml-write '(note (@ (to "Ada & Bo")) "1 < 2"))
+<note to="Ada &amp; Bo">1 &lt; 2</note>
+```
+
+- **The same lists always write the same text.** Attributes keep their order,
+  values go in double quotes, and `& < >` are escaped, with `"` in values.
+  Nothing is indented or reflowed: the strings are the text.
+- **Namespaces.** The root element's namespace becomes the default, so an SVG
+  writes as `<svg xmlns="...">` with plain element names. Every other
+  namespace in use is declared on the root, with your prefix, or `ns1`,
+  `ns2` and so on for a name in its `URI:local` form. `xml:lang` needs no
+  declaration.
+- **Round trips.** Reading what was written, with the same namespaces, gives
+  back lists `equal?` to the ones written. Tabs, line breaks and carriage
+  returns are written as character references wherever reading would change
+  them.
+- **Checked first.** A malformed node, such as an attribute value that is
+  not a string, a prefix not in your list, two root elements or a comment
+  holding `--`, is an error before anything reaches the port.
+
+An element without children is written `<name/>`. A document,
+`(*TOP* ...)`, writes its XML declaration, comments and processing
+instructions around the root element. To get the text as a string, write it
+inside `with-output-to-string`.
 
 ## Whitespace
 
@@ -160,13 +194,15 @@ document passes:
 
 ## What is not here
 
-Writing XML back out is not in this release. Neither are validation against
-a DTD or schema, external entities, XPath, XSLT, XML 1.1, other encodings,
+Not here: validation against a DTD or schema, external entities, XPath, XSLT, XML 1.1, other encodings,
 or reading a document a piece at a time.
 
-[docs/xml.md](../xml.md) is the design, and
-[`xml-read.lisp`](../examples/xml-read.lisp) reads a small SVG tile:
+[docs/xml.md](../xml.md) is the design.
+[`xml-read.lisp`](../examples/xml-read.lisp) reads a small SVG tile, and
+[`xml-roundtrip.lisp`](../examples/xml-roundtrip.lisp) changes a color in one
+and writes it back:
 
 ```lisp
 (load "/usr/examples/xml-read.lisp")
+(load "/usr/examples/xml-roundtrip.lisp")
 ```

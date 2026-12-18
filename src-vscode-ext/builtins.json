@@ -4168,5 +4168,11 @@
     "kind": "procedure",
     "call": "(xml-root document)",
     "description": "The root element of a document xml-read returned. Load with (require 'xml)."
+  },
+  "xml-write": {
+    "category": "XML",
+    "kind": "procedure",
+    "call": "(xml-write node [port] [namespaces])",
+    "description": "Writes a document or node xml-read could have returned as XML text, to port or the current output. The same node always writes the same text: attributes in their order, values in double quotes, & < > and \" escaped, and tab, line feed and carriage return as character references where reading would change them. namespaces is xml-read's list of (prefix . \"URI\"): a prefix:local name is written in that namespace, and a URI:local name in its URI's. The root element's namespace is the default; the others are declared on the root, with their prefix or a generated ns1, ns2 .... A malformed node is an error before anything is written. Reading the text with the same namespaces gives back the same node. Load with (require 'xml)."
   }
 }

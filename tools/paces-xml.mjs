@@ -16,10 +16,10 @@ const SVG = 'http://www.w3.org/2000/svg';
  * @param {string[]} [setup] lines typed first
  * @returns {Promise<string[]>} one printed result each
  */
-async function values(expressions, compiled, setup = []) {
+async function values(expressions, compiled, setup = [], files = {}) {
   const lines = ["(require 'xml)", ...setup, ...expressions.map((e) =>
     `(begin (display "\u0002") (write (guard (e (#t (list 'error (error-object-message e)))) ${e})) (display "\u0001"))`)];
-  const printed = await typeLines(lines, { compiled, lib: true });
+  const printed = await typeLines(lines, { compiled, lib: true, files });
   const parts = printed.split('\u0001').slice(0, -1).map((p) => p.slice(p.indexOf('\u0002') + 1));
   assert.equal(parts.length, expressions.length, printed);
   return parts;
@@ -31,8 +31,8 @@ async function values(expressions, compiled, setup = []) {
  * @param {boolean} compiled which evaluator
  * @param {string[]} [setup] lines typed first
  */
-async function expect(cases, compiled, setup = []) {
-  const got = await values(cases.map(([e]) => e), compiled, setup);
+async function expect(cases, compiled, setup = [], files = {}) {
+  const got = await values(cases.map(([e]) => e), compiled, setup, files);
   cases.forEach(([e, want], k) => assert.equal(got[k], want, e));
 }
 
@@ -191,6 +191,69 @@ await check('I3 compiled: bounds on text, values and nodes, at the limit and one
   ], true, setup);
 });
 
+group('xml writing');
+
+const FIXTURES = ['inkscape-slime.svg', 'illustrator-grass.svg', 'tiled-meadow.tmx'];
+const fixtureFiles = Object.fromEntries(FIXTURES.map((name) =>
+  [`/home/${name}`, readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures/xml', name), 'utf8')]));
+const WRITE_NS = `'((svg . ${lit(SVG)}) (xlink . "http://www.w3.org/1999/xlink") (inkscape . "http://www.inkscape.org/namespaces/inkscape"))`;
+
+for (const compiled of [false, true]) {
+  const vm = compiled ? 'compiled' : 'reference';
+
+  await check(`I4 ${vm}: Inkscape, Illustrator and Tiled files round trip, the same text every time`, async () => {
+    const setup = [
+      `(define ns ${WRITE_NS})`,
+      '(define (slurp path) (call-with-input-file path (lambda (port) (read-string 1048577 port))))',
+      '(define (text doc ns) (with-output-to-string (lambda () (xml-write doc ns))))',
+      "(define (trip path ns . options) (let* ((doc (apply xml-read (cons (slurp path) (cons ns options)))) (once (text doc ns)) (back (apply xml-read (cons once (cons ns options))))) (list (equal? doc back) (string=? once (text back ns)))))",
+    ];
+    const cases = /** @type {[string, string][]} */ ([]);
+    for (const name of FIXTURES) {
+      cases.push([`(trip "/home/${name}" ns)`, '(#t #t)']);
+      cases.push([`(trip "/home/${name}" ns 'comments)`, '(#t #t)']);
+      cases.push([`(trip "/home/${name}" '() 'trim)`, '(#t #t)']);
+    }
+    cases.push(['(xml-attribute (car (xml-children (xml-root (xml-read (slurp "/home/inkscape-slime.svg") ns \'trim)) \'svg:g)) \'inkscape:label)', '"Slime"']);
+    cases.push(['(text (xml-read "<svg xmlns=\'http://www.w3.org/2000/svg\' xmlns:inkscape=\'http://www.inkscape.org/namespaces/inkscape\'><g inkscape:label=\'S\'/></svg>" ns) ns)',
+      '"<svg xmlns=\\"http://www.w3.org/2000/svg\\" xmlns:inkscape=\\"http://www.inkscape.org/namespaces/inkscape\\"><g inkscape:label=\\"S\\"/></svg>"']);
+    await expect(cases, compiled, setup, fixtureFiles);
+  });
+
+  await check(`I4 ${vm}: escaping, namespaces and refusals before anything is written`, async () => {
+    const setup = [
+      `(define ns ${WRITE_NS})`,
+      '(define (text node . ns) (with-output-to-string (lambda () (if (null? ns) (xml-write node) (xml-write node (car ns))))))',
+      "(define (nothing node) (let ((out (open-output-string))) (guard (e (#t (list (error-object-message e) (get-output-string out)))) (xml-write node out) 'wrote)))",
+    ];
+    await expect([
+      ['(text \'(a (@ (q "1 \\" & < > \' \\t\\n\\r")) "x & < > \\" \' \\r"))', '"<a q=\\"1 &quot; &amp; &lt; &gt; \' &#9;&#10;&#13;\\">x &amp; &lt; &gt; \\" \' &#13;</a>"'],
+      ['(let ((n \'(a (@ (q " \\t\\n\\r ")) "\\r\\n"))) (equal? (list \'*TOP* n) (xml-read (text n))))', '#t'],
+      ['(text \'(a (b) "" (c (@ (d "")))))', '"<a><b/><c d=\\"\\"/></a>"'],
+      ['(text \'(*TOP* (*PI* xml "version=\\"1.0\\"") (*COMMENT* " hi ") (a (*PI* go "now") (*PI* p ""))))', '"<?xml version=\\"1.0\\"?><!-- hi --><a><?go now?><?p?></a>"'],
+      ['(text \'(svg:svg (@ (svg:x "1") (y "2")) (svg:g) (g (svg:p))) ns)', '"<svg xmlns=\\"http://www.w3.org/2000/svg\\" xmlns:svg=\\"http://www.w3.org/2000/svg\\" svg:x=\\"1\\" y=\\"2\\"><g/><g xmlns=\\"\\"><p xmlns=\\"http://www.w3.org/2000/svg\\"/></g></svg>"'],
+      ['(nothing \'(urn:a:root (urn:b:x) (@ (urn:b:y "1"))))', '("xml-write: not an element" "")'],
+      ['(text \'(urn:a:root (@ (urn:b:y "1")) (urn:b:x)) \'((ns1 . "urn:z")))', '"<root xmlns=\\"urn:a\\" xmlns:ns2=\\"urn:b\\" ns2:y=\\"1\\"><ns2:x/></root>"'],
+      ['(text \'(a (@ (xml:lang "en"))))', '"<a xml:lang=\\"en\\"/>"'],
+      ['(nothing \'(a "ok" (b (@ (c 1)))))', '("xml-write: an attribute is not (name \\"value\\")" "")'],
+      ['(nothing \'(a (@ (b "1") (b "2"))))', '("xml-write: duplicate attribute" "")'],
+      ['(nothing \'(a (*COMMENT* "x -- y")))', '("xml-write: not a comment" "")'],
+      ['(nothing \'(a (*PI* p "?>")))', '("xml-write: not a processing instruction" "")'],
+      ['(nothing \'(a (*PI* xml "v")))', '("xml-write: not a processing instruction" "")'],
+      ['(nothing \'(*TOP* (a) (b)))', '("xml-write: a document needs exactly one root element" "")'],
+      ['(nothing \'(*TOP* "x" (a)))', '("xml-write: text outside the root element" "")'],
+      ['(nothing \'(|1a|))', '("xml-write: not an XML name" "")'],
+      ['(nothing \'(foo:a))', '("xml-write: prefix foo is not in the namespace list" "")'],
+      ['(nothing (list \'a (string (integer->char 1))))', '("xml-write: a character XML does not allow" "")'],
+      ['(nothing (let nest ((k 65)) (if (= k 0) \'(e) (list \'e (nest (- k 1))))))', '("xml-write: elements are nested deeper than 64" "")'],
+      ['(nothing 42)', '("xml-write: not an element" "")'],
+      ['(guard (e (#t (error-object-message e))) (xml-write \'(a) \'((svg . 1))))', '"xml-write: namespaces must be a list of (prefix . \\"URI\\") pairs"'],
+    ], compiled, setup);
+  });
+}
+
+group('xml manual');
+
 // Chapter 18's typed examples: each ```lisp block with "> " lines is one
 // session, and what follows each typed line is what the prompt prints.
 const chapter = readFileSync(join(dirname(dirname(fileURLToPath(import.meta.url))), 'docs/manual/18-xml.md'), 'utf8');
@@ -198,13 +261,16 @@ const sessions = [...chapter.matchAll(/```lisp\n([\s\S]*?)\n```/gu)]
   .map((m) => /** @type {string} */ (m[1]).split('\n'))
   .filter((lines) => lines[0]?.startsWith('> '));
 for (const compiled of [false, true]) {
-  await check(`I3 ${compiled ? 'compiled' : 'reference'}: chapter 18's examples print what the chapter shows`, async () => {
+  await check(`XML ${compiled ? 'compiled' : 'reference'}: chapter 18's examples print what the chapter shows`, async () => {
     assert.ok(sessions.length >= 5, 'the chapter has its typed examples');
     for (const lines of sessions) {
       const typed = lines.filter((l) => l.startsWith('> ')).map((l) => l.slice(2));
       const printed = await typeLines(lines[0] === "> (require 'xml)" ? typed : ["(require 'xml)", ...typed], { compiled, lib: true });
       const expected = (lines[0] === "> (require 'xml)" ? '' : '> ') + lines.map((l) => (l.startsWith('> ') ? '> ' : `${l}\n`)).join('') + '> ';
-      assert.equal(printed, expected, typed.join('\n'));
+      // A procedure that writes, such as xml-write, prints no line break of its
+      // own before the next prompt; a value the prompt prints does.
+      const flat = (/** @type {string} */ s) => s.replace(/\n> /gu, '> ');
+      assert.equal(flat(printed), flat(expected), typed.join('\n'));
     }
   });
 }

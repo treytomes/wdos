@@ -68,8 +68,8 @@ there too.
     allowed once, run for their output or started and talked to through
     ports, failures, kills and the `/dev/proc` files underneath.
 18. [XML](18-xml.md): documents read as SXML lists, the helpers that take
-    them apart, namespaces mapped to your prefixes, what is refused and the
-    bounds.
+    them apart, writing them back, namespaces mapped to your prefixes, what
+    is refused and the bounds.
 
 ## Conventions
 

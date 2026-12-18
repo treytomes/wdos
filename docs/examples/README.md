@@ -216,6 +216,7 @@ example unlocks sound, waits indefinitely or promises physical audibility.
 | [using-a-library.lisp](using-a-library.lisp) | `require`-ing shapes.lisp, and the documentation it brings | [Source files](../manual/04-source-files.md) |
 | [testing.lisp](testing.lisp) | `(require 'test)`: `define-test`, the checks, and a report | [Source files](../manual/04-source-files.md) |
 | [pretty.lisp](pretty.lisp) | `(require 'pretty)`: data printed as indented text | [Source files](../manual/04-source-files.md) |
+| [xml-roundtrip.lisp](xml-roundtrip.lisp) | `(require 'xml)`: a document read, one attribute changed and written back, reading what was written gives the same lists | [Chapter 18: writing](../manual/18-xml.md#writing-xml) |
 | [xml-read.lisp](xml-read.lisp) | `(require 'xml)`: a small SVG read as SXML, its namespace mapped, its elements and attributes read with the helpers | [Chapter 18: XML](../manual/18-xml.md) |
 | [common-lisp.lisp](common-lisp.lisp) | `(require 'cl)`: Common Lisp's names, and where they differ | [Source files](../manual/04-source-files.md) |
 | [records-db.lisp](records-db.lisp) | `/dev/db`: keeping a value between visits | [Files and directories](../manual/03-files-and-directories.md) |

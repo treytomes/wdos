@@ -693,4 +693,5 @@ xml-children
 xml-name
 xml-read
 xml-root
+xml-write
 zero?
