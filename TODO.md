@@ -1328,7 +1328,8 @@ Independent of the rest; it can ship before any other step.
       documentation refresh did for chapters 9 to 11.
 - [ ] A small JRPG scene, as F8's demo is Track F's acceptance: a tile map and
       a walking entity, every picture drawn from `/usr/images` at load time,
-      run in both evaluators and headless by a pace.
+      run in both evaluators and headless by a pace.  Use `console-ui` to manage the user interface
+      and keyboard controls to move the player entity.
 - [ ] `node tools/manual-glossary.mjs --check`, the VS Code extension's
       `--check` and every Track I example check pass in one `npm run paces` run.
 - [ ] `.opencode/skills/wdos/SKILL.md` updated, as each F step's was.
@@ -1344,7 +1345,7 @@ Independent of the rest; it can ship before any other step.
 - [ ] An SVG viewer under `/usr/util`: a file rendered at several sizes, with
       what was refused (deferred in I1).
 - [ ] Reference renders from an existing SVG renderer's test suite, once its
-      licence is checked (deferred in I1).
+      license is checked (deferred in I1).
 
 ---
 
