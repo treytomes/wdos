@@ -9,3 +9,5 @@
 - [TODO.md is the dashboard](todo-is-the-dashboard.md) — the owner monitors wdos through TODO.md; keep every box's state true, move deferred work explicitly
 - [Compiler state is re-entrant](compiler-state-reentrant.md) — expansion can re-enter compile-program in the compiled compiler; save/restore per-compile globals
 - [Benchmarks are noisy](bench-noise.md) — compare minimums of interleaved runs, not single runs
+- [Reference apply/map arity](reference-apply-map-arity.md) — reference evaluator's apply takes 2 args and map 1 list; compiled accepts more
+- [Compiled inner-define bug](compiled-heap-frame-inner-define.md) — define inside a named-let body breaks once frames spill to the heap; hoist it
