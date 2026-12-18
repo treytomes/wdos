@@ -2756,6 +2756,31 @@ for(const compiled of [false,true]) {
       await p.type("(set-display-mode! 0 'off)");
     } finally {p.stop();}
   });
+  await check(`I10 ${label}: jrpg-scene.lisp renders every picture from /usr/images, walks the slime over the map and releases everything`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      seedRoot(p.vfs,[['/usr/examples/jrpg-scene.lisp',readFileSync(join(ROOT,'docs/examples/jrpg-scene.lisp'),'utf8')]]);
+      await p.type('(load "/usr/examples/jrpg-scene.lisp")');
+      const g=p.machine.host._graphics;
+      assert.equal(p.manager.display(0).mode,0);assert.equal(p.manager.display(1).mode,0);assert.equal(g.bitmaps.bytes,0);
+      // The sprite layer is in front of the map: the slime walks on layer 0.
+      /** @type {number[]} */ const placed=[];
+      const from=output(p.text).length;
+      const run=p.type('(run-file "/usr/examples/jrpg-scene.lisp")');
+      for(let k=0;k<200&&placed.length<3;k++){
+        await new Promise(r=>setTimeout(r,5));
+        const s=/** @type {any} */ (p.manager.display(0)).sprites?.[1];if(s&&!placed.includes(s.x))placed.push(s.x);
+      }
+      await run;
+      assert.ok(placed.length>=2&&placed.every(x=>x%28===0),`the slime walked the path: ${placed}`);
+      assert.doesNotMatch(output(p.text).slice(from),/error:|break>|1>/u,output(p.text).slice(from));
+      assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);assert.equal(g.sprites.entries.size,0);
+      assert.equal(p.manager.display(0).mode,0);assert.equal(p.manager.display(1).mode,0);
+      await p.type("(set-display-mode! 1 'pixel)");
+      await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/jrpg-scene.lisp"))');assert.match(output(p.text),/busy-refused/u);
+      await p.type("(set-display-mode! 1 'off)");
+    } finally {p.stop();}
+  });
   await check(`I9 ${label}: svg-sprites.lisp renders walk frames by id into sprites, animates them and releases everything`,async()=>{
     const p=await prompt(compiled);
     try {
@@ -2806,6 +2831,43 @@ for(const compiled of [false,true]) {
     } finally {p.stop();}
   });
 }
+// I10: chapter 12's Track I sections, typed into both evaluators: the
+// pixel layer each leaves must be the same, byte for byte.
+await check('I10: chapter 12\'s circles-to-thick-lines and rgba->image examples draw the same pixels in both evaluators', async () => {
+  const chapter = readFileSync(join(ROOT, 'docs/manual/12-console-input-and-layers.md'), 'utf8');
+  /** @param {string} heading @returns {string[]} the top-level forms of the section's first lisp block */
+  const forms = (heading) => {
+    const section = chapter.slice(chapter.indexOf(heading));
+    const block = /** @type {string} */ (/```lisp\n([\s\S]*?)\n```/u.exec(section)?.[1]);
+    const text = block.split('\n').map((line) => line.replace(/;.*$/u, '')).join(' ');
+    /** @type {string[]} */ const out = [];
+    let depth = 0, start = -1;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === '(') { if (depth === 0) start = i; depth++; }
+      else if (text[i] === ')' && --depth === 0) out.push(text.slice(start, i + 1).replace(/\s+/gu, ' '));
+    }
+    return out;
+  };
+  const typed = [...forms('### Circles, arcs, curves and thick lines'), ...forms('### Building an image from pixels')];
+  assert.ok(typed.length >= 5, typed.join('\n'));
+  /** @type {Buffer[]} */ const layers = [];
+  for (const compiled of [false, true]) {
+    const p = await prompt(compiled);
+    try {
+      await p.type("(set-display-mode! 0 'pixel)");
+      for (const form of typed) await p.type(form);
+      await p.type('(console-flush)');
+      assert.doesNotMatch(output(p.text), /error:|break>|1>/u, output(p.text));
+      const layer = /** @type {any} */ (p.manager.display(0));
+      layers.push(Buffer.from(layer._data));
+      await p.type("(set-display-mode! 0 'off)");
+    } finally { p.stop(); }
+  }
+  const [reference, compiled] = /** @type {[Buffer, Buffer]} */ (layers);
+  assert.ok(reference.some((byte) => byte !== 0), 'the examples drew something');
+  assert.equal(reference.length, compiled.length);
+  assert.ok(reference.equals(compiled), 'the reference and compiled layers differ');
+});
 await check('F6 CLI has CPU composition/set geometry but refuses tile layers without fake capability',()=>{
   const cpu=spawnSync(process.execPath,['bin/wdos.mjs','tools/fixtures/tile-cpu.lisp'],{cwd:ROOT,encoding:'utf8'});
   assert.equal(cpu.status,0,cpu.stderr);assert.equal(cpu.stdout,'(4 (2 2) (2 1))\n');

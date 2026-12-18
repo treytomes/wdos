@@ -118,6 +118,7 @@ export const COG_EXAMPLES = Object.freeze([
   'docs/examples/svg-validate.lisp',
   'docs/examples/svg-tiles.lisp',
   'docs/examples/svg-sprites.lisp',
+  'docs/examples/jrpg-scene.lisp',
   'docs/examples/bitmap-images.lisp',
   'docs/examples/bitmap-png.lisp',
   'docs/examples/bitmap-png-draw.lisp',

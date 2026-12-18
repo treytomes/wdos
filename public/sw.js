@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = 'd14b21e5f77a';
+const VERSION = '1a6300b7b554';
 const CACHE = `wdos-${VERSION}`;
 
 /**
@@ -263,6 +263,7 @@ const PRECACHE = [
   './docs/examples/svg-validate.lisp',
   './docs/examples/svg-tiles.lisp',
   './docs/examples/svg-sprites.lisp',
+  './docs/examples/jrpg-scene.lisp',
   './docs/examples/bitmap-images.lisp',
   './docs/examples/bitmap-png.lisp',
   './docs/examples/bitmap-png-draw.lisp',

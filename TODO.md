@@ -1252,10 +1252,6 @@ Independent of the rest; it can ship before any other step.
 - [x] **Documented:** new chapter 18, "XML": reading, the SXML shape,
       namespaces and what is refused; `xml-read.lisp` reads a small document
       and prints its SXML. Text bounds are in characters.
-- [ ] Fix the compiled runtime's internal `define` in a named-`let` body,
-      which is unspecified once frames spill to the heap (found writing the
-      reader; `lib/xml.lisp` hoists its helpers around it). Not Track I's:
-      proposed as its own session.
 
 ### I4. `(require 'xml)`: writing
 
@@ -1366,19 +1362,46 @@ Independent of the rest; it can ship before any other step.
 
 ### I10. The track checked as a whole
 
-- [ ] Chapters 18 to 20 and chapter 12's additions typed into the compiled REPL
+- [x] Chapters 18 to 20 and chapter 12's additions typed into the compiled REPL
       and the reference evaluator side by side, every answer the same, as the
-      documentation refresh did for chapters 9 to 11.
-- [ ] A small JRPG scene, as F8's demo is Track F's acceptance: a tile map and
+      documentation refresh did for chapters 9 to 11. (Chapters 18, 19 and 20
+      are typed into both by `paces-xml`, `paces-raster` and `paces-svg`, each
+      against the chapter's own printed answers. Chapter 12's two Track I
+      sections are typed into both graphics prompts, and the pixel layers
+      they leave are compared byte for byte: `paces-graphics`, "I10".)
+- [x] A small JRPG scene, as F8's demo is Track F's acceptance: a tile map and
       a walking entity, every picture drawn from `/usr/images` at load time,
-      run in both evaluators and headless by a pace.
+      run in both evaluators and headless by a pace. (`jrpg-scene.lisp`: the
+      map on layer 1, the slime walking the path on layer 0 over its shadow.
+      Ten frames, because the reference evaluator journals at most 256 calls a
+      typed line and a frame costs about ten; the pace sees the slime in at
+      least two places on the path in each evaluator.)
 - [ ] `node tools/manual-glossary.mjs --check`, the VS Code extension's
       `--check` and every Track I example check pass in one `npm run paces` run.
-- [ ] `.opencode/skills/wdos/SKILL.md` updated, as each F step's was.
+      Open: one run cannot pass on the owner's Windows laptop. On 2026-12-18
+      every module ran (the runner stops at a failing module, so the rest ran
+      one by one): 1,406 checks passed, every Track I check among them,
+      including the glossary check (`pwa`) and the extension's `--check`, now
+      in `paces-vscode-ext`. The 10 that failed are this machine's, not Track
+      I's: three symlink checks (`zip`, `application`, `vscode-ext`) that need
+      Windows developer mode, and seven `cli` checks for POSIX executables,
+      signals and filenames, which fail the same way at 8c4bba0, before
+      Track I's code. Tick this on one clean run on Linux or in CI.
+- [x] `.opencode/skills/wdos/SKILL.md` updated, as each F step's was. (Its
+      graphics guardrails and `references/manual-map.md` route to chapters 12
+      and 18 to 20.)
 - [ ] No open box left in I1–I9; anything deferred moved to I11 by name. The
-      track then moves to DONE.md, as finished tracks do.
+      track then moves to DONE.md, as finished tracks do. (I1–I9 have no open
+      box; the runtime's internal-`define` bug moved to I11. The move to
+      DONE.md waits for the box above.)
 
 ### I11. Later
+
+- [ ] Fix the compiled runtime's internal `define` in a named-`let` body,
+      which is unspecified once frames spill to the heap (found writing the
+      reader in I3; `lib/xml.lisp` hoists its helpers around it). Not Track
+      I's own work: moved here from I3 by name, and proposed as its own
+      session.
 
 - [ ] Gradients and clipping in the raster library, then SVG's gradients,
       `use`/`symbol` and clip paths over them.

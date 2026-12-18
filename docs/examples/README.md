@@ -224,6 +224,7 @@ example unlocks sound, waits indefinitely or promises physical audibility.
 | [svg-validate.lisp](svg-validate.lisp) | `(require 'svg)`: an SVG tile validated into list data, its path made absolute and its styles merged, then a file outside the subset refused | [Chapter 20: SVG graphics](../manual/20-svg-graphics.md) |
 | [svg-tiles.lisp](svg-tiles.lisp) | `(require 'svg)`: `/usr/images/jrpg-tiles.svg` rendered at twice its size into a tile set and shown as a map, seamless | [Chapter 20: SVG graphics](../manual/20-svg-graphics.md) |
 | [svg-sprites.lisp](svg-sprites.lisp) | `(require 'svg)`: a slime's walk frames, Inkscape layers, rendered by id into sprites over a shared shadow and walked across the screen | [Chapter 20: SVG graphics](../manual/20-svg-graphics.md) |
+| [jrpg-scene.lisp](jrpg-scene.lisp) | `(require 'svg)`: a small JRPG scene, every picture rendered from `/usr/images` at load time: a tile map behind and a slime walking the path in front, over its shadow | [Chapter 20: SVG graphics](../manual/20-svg-graphics.md) |
 | [common-lisp.lisp](common-lisp.lisp) | `(require 'cl)`: Common Lisp's names, and where they differ | [Source files](../manual/04-source-files.md) |
 | [records-db.lisp](records-db.lisp) | `/dev/db`: keeping a value between visits | [Files and directories](../manual/03-files-and-directories.md) |
 | [net.lisp](net.lisp) | `(require 'net)`: asking a model on this computer, reading the reply as it comes (the desktop app only) | [Network resources](../manual/13-network-resources.md) |

@@ -232,7 +232,9 @@ and the examples render it at twice its size. The examples
 tile set and shows it as a map, and
 [`svg-sprites.lisp`](../examples/svg-sprites.lisp), which renders the slime's
 frames by id into sprites and walks them across the screen, show them at
-work.
+work. [`jrpg-scene.lisp`](../examples/jrpg-scene.lisp) puts the two together:
+the map on layer 1 and the slime walking the path on layer 0, in front, every
+picture rendered once before the first frame.
 
 ### Same pixels everywhere
 

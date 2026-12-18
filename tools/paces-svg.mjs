@@ -1,4 +1,4 @@
-/** (require 'svg): reading and validation in both evaluators (TODO.md, Track I, I8; docs/svg.md). */
+/** (require 'svg): reading, validation and rendering in both evaluators (TODO.md, Track I, I8 and I9; docs/svg.md). */
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
