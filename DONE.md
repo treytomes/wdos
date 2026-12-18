@@ -3092,6 +3092,18 @@ run through `child_process` (`tools/proc-transport.mjs`); and
 `tools/tauri-check.mjs` runs, kills and refuses programs through the window's
 real bridge, from the page and from the prompt.
 
+The installed web app's manifest, 2026-12-17, says what wdos is, offers the
+manual and glossary as shortcuts, opens `.lisp` and `.wdimg` files
+(`file_handlers` and `launchQueue`, into the window already open) and takes
+what other apps share (`share_target`). An opened file is copied to
+`/tmp/opened/` and loaded or restored, as the desktop app does, though the
+browser gives no folder for its neighbours; what is shared is saved under
+`/tmp/shared/` and one line put at the prompt for the person to enter, never
+entered for them. `sw.js` keeps a share for the page in a cache of its own;
+`src/os/arrivals.js` decides where each thing goes, and
+`tools/paces-arrivals.mjs` holds it, with the service worker run on a real
+form post.
+
 TODO-TAURI.md holds what is open for both shells: checking the window against
 today's runtime, a build workflow, hardening, and the native features still to
 come.

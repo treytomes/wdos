@@ -44,6 +44,7 @@ import { environmentSource, loadUserConfig } from './src/os/user-config.js';
 import { browserFolders, createHomeDisk, desktopFolders, indexedDbKeys } from './src/os/disk.js';
 import { keyName, listenForHostKey, saveHostKey, savedHostKey } from './src/os/host-key.js';
 import { createPromptCommand } from './src/os/prompt-command.js';
+import { OPENED, SHARED, SHARE_ACTION, SHARE_CACHE, SHARE_WAITING, openedPlan, sharedPlan } from './src/os/arrivals.js';
 import { createSessionSave } from './src/os/session-save.js';
 import { pageStore } from './src/os/store.js';
 import { OPEN, SEEK } from './src/fs/status.js';
@@ -978,6 +979,95 @@ async function main() {
   if (native.isTauri()) {
     void native.onOpened(openFiles);
     openFiles();
+  }
+
+  /**
+   * Write a file into the tree, making its folder first.
+   *
+   * @param {string} path where, under `/tmp`
+   * @param {Uint8Array} bytes what it holds
+   * @returns {Promise<void>} resolves once it is written
+   * @throws {Error} when it could not be
+   */
+  const writeTreeFile = async (path, bytes) => {
+    await files.mkdir(path.slice(0, path.lastIndexOf('/')));
+    const fd = await files.open(path, OPEN.write | OPEN.create | OPEN.truncate);
+    if (typeof fd !== 'number' || fd < 0) throw new Error(`${path}: ${String(fd)}`);
+    const wrote = await files.write(fd, bytes);
+    await files.close(fd);
+    if (wrote !== bytes.length) throw new Error(`${path}: ${String(wrote)}`);
+  };
+
+  // A `.lisp` or `.wdimg` file opened with the installed web app (the
+  // manifest's `file_handlers`): the browser hands over the file, not its
+  // folder, so it is copied to /tmp/opened/ and loaded or restored there, as
+  // the desktop app loads a file it is opened with (src/os/arrivals.js). A
+  // launch into a window already open arrives here too.
+  const launchQueue = /** @type {{ launchQueue?: { setConsumer(consumer: (params: { files?: readonly FileSystemFileHandle[] }) => void): void } }} */ (
+    /** @type {unknown} */ (globalThis)
+  ).launchQueue;
+  launchQueue?.setConsumer((params) => {
+    const handles = [...(params.files ?? [])];
+    if (handles.length === 0) return;
+    opening = opening.then(async () => {
+      try {
+        const arrived = await Promise.all(
+          handles.map(async (handle) => {
+            const file = await handle.getFile();
+            return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
+          }),
+        );
+        for (const step of openedPlan(arrived)) {
+          try {
+            await writeTreeFile(step.path, step.bytes);
+            await promptReady();
+            if (step.line === null) await say(`${step.path}: saved; wdos opens .lisp and .wdimg files`);
+            else await typeLine(step.line);
+          } catch (error) {
+            await sayFailure(`open ${step.path.slice(OPENED.length + 1)}`, error);
+          }
+        }
+      } catch (error) {
+        await sayFailure('open the files', error);
+      }
+    });
+  });
+
+  // What another app shared with the installed web app (the manifest's
+  // `share_target`): sw.js kept it and sent the page here with ?shared. It is
+  // saved under /tmp/shared/ and one line is put at the prompt, never
+  // entered, so nothing another app sends runs until a person presses Enter.
+  if (new URLSearchParams(globalThis.location.search).has(SHARE_WAITING) && 'caches' in globalThis) {
+    const here = new URL(globalThis.location.href);
+    here.searchParams.delete(SHARE_WAITING);
+    globalThis.history.replaceState(globalThis.history.state, '', here.href);
+    opening = opening.then(async () => {
+      try {
+        const cache = await caches.open(SHARE_CACHE);
+        const base = new URL(`${SHARE_ACTION}/`, here.href);
+        const held = await cache.match(new URL('share.json', base).href);
+        if (held === undefined) return;
+        /** @type {{ title?: string, text?: string, url?: string, files?: string[], skipped?: string[] }} */
+        const share = await held.json();
+        const names = share.files ?? [];
+        const arrived = [];
+        for (const [index, name] of names.entries()) {
+          const file = await cache.match(new URL(`file/${index}`, base).href);
+          if (file !== undefined) arrived.push({ name, bytes: new Uint8Array(await file.arrayBuffer()) });
+        }
+        await caches.delete(SHARE_CACHE);
+        await promptReady();
+        const plan = sharedPlan({ ...share, files: arrived }, (line) => text.fitsHostLine(line));
+        for (const write of plan.writes) {
+          await writeTreeFile(write.path, write.bytes);
+          await say(`shared: ${write.path}`);
+        }
+        for (const name of share.skipped ?? []) await say(`shared: ${name} left out, larger than 16 MiB`);
+        if (plan.offer !== null) text.offerHostLine(plan.offer);
+      } catch (error) {
+        await sayFailure(`take what was shared into ${SHARED}`, error);
+      }
+    });
   }
 
   // Handy when poking at the console from the browser console.

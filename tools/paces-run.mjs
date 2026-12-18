@@ -61,6 +61,7 @@ const MODULES = [
   'paces-db.mjs',
   'paces-sql.mjs',
   'paces-proc.mjs',
+  'paces-arrivals.mjs',
   'paces-disk.mjs',
   'paces-opfs.mjs',
   'paces-cog.mjs',

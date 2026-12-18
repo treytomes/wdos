@@ -1570,6 +1570,44 @@ export class TextDisplay extends Display {
   }
 
   /**
+   * Put a line at an empty prompt for a person to read, edit and enter, or
+   * not: what another app shared waits for Enter (src/os/arrivals.js). Unlike
+   * {@link submitHostLine} it finishes nothing, so the line is the person's.
+   *
+   * @param {string} line the line
+   * @returns {void}
+   * @throws {Error} when the prompt is not empty, or the line does not fit it
+   */
+  offerHostLine(line) {
+    const state = this._input;
+    const chars = Array.from(line);
+    if (state === null || this.consoleInput.selection !== 0 || state.text.length !== 0)
+      throw new Error('busy: return to an empty top-level prompt');
+    if (!this.fitsHostLine(line)) throw new Error('the line does not fit the prompt');
+    state.text = chars;
+    state.cursor = chars.length;
+    this._drawInput(state);
+    this.markDirty();
+  }
+
+  /**
+   * Whether a line could be put at the prompt in progress as it is.
+   *
+   * @param {string} line the line
+   * @returns {boolean} whether it fits: no line breaks, and room for it
+   */
+  fitsHostLine(line) {
+    const state = this._input;
+    const chars = Array.from(line);
+    return (
+      state !== null &&
+      chars.length <= state.limit &&
+      chars.every((char) => char === TAB || isInputChar(char)) &&
+      this._fitInput(state, chars).length === chars.length
+    );
+  }
+
+  /**
    * Detaching cancels an open line editor, so its promise never hangs.
    *
    * @returns {void}

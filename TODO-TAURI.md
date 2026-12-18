@@ -553,11 +553,22 @@ look like a plain call from Lisp. Section 2, its prerequisite, is done.
 
 ## 6. The installed web app
 
-- [ ] The manifest: a description that is true (it still says "a
+- [x] The manifest: a description that is true (it still says "a
       browser-hosted DOS environment compiled to WebAssembly"), `shortcuts`,
       `file_handlers` with `launchQueue` for `.lisp` and `.wdimg` files (section
       3's associations, in the browser), and a `share_target` that hands text
-      or a script to the prompt.
+      or a script to the prompt. Done 2026-12-17. Settled with it: **an opened
+      file runs**, as on the desktop, but the browser gives no folder, so it
+      is copied to `/tmp/opened/` and its neighbours are not there; **what is
+      shared waits for Enter**, put in the line editor (`offerHostLine`) and
+      never entered, a long text or a file saved under `/tmp/shared/` with a
+      `load` offered. `launch_handler` `focus-existing` sends a file to the
+      window already open; `sw.js` keeps a share in a cache of its own, which
+      a new version keeps, and sends the page to `./?shared`.
+      `src/os/arrivals.js` decides; `tools/paces-arrivals.mjs` holds the
+      manifest, the plans, the worker taking a real form post and the editor
+      (8 checks). Not yet tried by hand in an installed Chrome, since
+      installing and the Share menu need a person.
 - [ ] The clipboard, in both shells: paste into the line editor, and copy from
       the screen. Nothing in `src/` uses the clipboard yet.
 - [ ] Keyboard Lock in fullscreen, so chords such as Ctrl+W reach the console
