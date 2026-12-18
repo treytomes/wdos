@@ -466,6 +466,18 @@
   "Native ellipse outline in clipped opposite inclusive corner bounds, either order. Clipping changes the ellipse bounds, not just visibility. Degenerate radii plot the rounded centre; repeated outline visits blend repeatedly. Signed 32-bit exact coordinates and pen or optional standard color. Batched; returns no value.")
 (fill-ellipse "The system" procedure "(fill-ellipse handle x0 y0 x1 y1 [color])"
   "Native filled ellipse in clipped opposite inclusive corner bounds, either order, using the pen or optional standard color. Degenerate radii plot the rounded centre. Signed 32-bit exact coordinates. Batched; returns no value.")
+(rgba->image "The system" procedure "(rgba->image width height bytes)"
+  "Owned immutable bitmap made from a bytevector of exactly width*height*4 straight-alpha RGBA bytes, row by row from the top left; the bytes are copied. Same limits and 64-image/32 MiB quota as make-image; release with release-image!. Sent as a staged upload that publishes only when complete, so an error or unwind leaves no image. In the reference evaluator one datum uploads at most about 240 KB (240x240). Session images refuse reachable bitmaps.")
+(draw-circle "The system" procedure "(draw-circle handle cx cy r [color])"
+  "Midpoint circle outline of exact radius 0 to 65536 around (cx, cy), with the pen or optional standard color. Rasterized in Lisp and clipped to the buffer, so each pixel blends once and a circle crossing an edge keeps its shape. Signed 32-bit exact coordinates. Batched; returns no value.")
+(fill-circle "The system" procedure "(fill-circle handle cx cy r [color])"
+  "The circle draw-circle outlines, with its inside, as one draw-line span a row. Exact radius 0 to 65536, clipped to the buffer, each pixel blended once. Signed 32-bit exact coordinates, pen or optional standard color. Batched; returns no value.")
+(draw-arc "The system" procedure "(draw-arc handle cx cy r start end [color])"
+  "Part of a circle of exact radius 0 to 65536, clockwise from start to end degrees measured from +x (y grows down, as sprite rotation does). Angles are finite reals; end before start wraps once, a sweep of 360 or more is the whole circle. Within half a pixel of the true arc, each pixel blended once, clipped. Batched; returns no value.")
+(draw-bezier "The system" procedure "(draw-bezier handle x0 y0 x1 y1 x2 y2 [x3 y3] [color])"
+  "A quadratic Bezier curve through three control points, or a cubic through four, with the pen or optional standard color. Points are computed exactly and rounded halves up; the drawn polyline stays within half a pixel of the curve, at most 1024 segments. The control points span at most 65536 pixels on each axis. Each pixel blended once, clipped. Batched; returns no value.")
+(draw-thick-line "The system" procedure "(draw-thick-line handle x0 y0 x1 y1 width [color])"
+  "A line width pixels wide, exact 1 to 65536, its square ends half a pixel past the endpoints' centres, so the endpoint pixels draw as draw-line's do; a pixel is drawn when its centre is inside. Width 1 is draw-line, and a zero-length line is a width-sided square. One draw-line span a row, clipped, each pixel blended once. Axis spans at most 65536 pixels. Batched; returns no value.")
 (clear! "The system" procedure "(clear! handle [color])"
   "For pixels, replace every pixel with transparent RGBA zero by default or an optional standard color, without blending/changing pen. For tiles, empty every map cell; no color argument, and keep the attached tile set. Not the console clear alias. Does not resize or change layer alpha. Batched; returns no value.")
 (scroll-x! "The system" procedure "(scroll-x! handle amount)"
@@ -1670,7 +1682,7 @@
 ;;; Written for wdos, by hand: its own names, and sections of its own. An entry
 ;;; here for a name above replaces cog-lisp's, where wdos's does otherwise.
 
-(categories "Directories" "Compiled code" "Images")
+(categories "Directories" "Compiled code" "Images" "XML" "Raster drawing" "SVG graphics")
 
 ;; Derived forms
 (define-record-type "Derived forms" macro
@@ -1753,3 +1765,79 @@
   "Requires sfx. Explicitly load a filename or validate a recipe, render it, then call audio-play! with its stored gain unless overridden by finite0..1. Returns unspecified. No automatic activation, readiness wait, retries or deferred playback; device refusal raises normally. Use sfx->clip and audio-play! to pre-render/reuse hot-path clips.")
 (sfx-play-voice! "Audio" procedure "(sfx-play-voice! source [gain])"
   "Requires sfx. Like sfx-play!, but return the canonical tracked audio voice. The caller owns state queries and audio-stop! cleanup; no global voice bank, implicit cancellation or activation. Never save reachable voice tokens in images.")
+
+;;; XML (TODO.md, Track I, I3; docs/xml.md): (require 'xml).
+(xml-read "XML" procedure "(xml-read text [namespaces] [option ...])"
+  "The SXML for the XML document in the string text: (*TOP* node ...), an element as (name (@ (attribute \"value\") ...) child ...), text as strings, processing instructions as (*PI* target \"data\"). namespaces is a list of (prefix . \"URI\"): a name in that namespace reads as prefix:local, one in another namespace as URI:local. The options 'trim, which drops whitespace-only text, and 'comments, which keeps comments as (*COMMENT* \"text\"), follow it. UTF-8 only, the five entities and character references; a DOCTYPE with an internal subset is refused. At most 1048576 characters, 64 levels, 65536 nodes, 256 attributes an element, 256-character names and 262144-character values. Signals an error naming the line and column for text that is not well-formed XML. Load with (require 'xml).")
+(xml-write "XML" procedure "(xml-write node [port] [namespaces])"
+  "Writes a document or node xml-read could have returned as XML text, to port or the current output. The same node always writes the same text: attributes in their order, values in double quotes, & < > and \" escaped, and tab, line feed and carriage return as character references where reading would change them. namespaces is xml-read's list of (prefix . \"URI\"): a prefix:local name is written in that namespace, and a URI:local name in its URI's. The root element's namespace is the default; the others are declared on the root, with their prefix or a generated ns1, ns2 .... A malformed node is an error before anything is written. Reading the text with the same namespaces gives back the same node. Load with (require 'xml).")
+(xml-root "XML" procedure "(xml-root document)"
+  "The root element of a document xml-read returned. Load with (require 'xml).")
+(xml-name "XML" procedure "(xml-name element)"
+  "The element's name, a symbol. Load with (require 'xml).")
+(xml-attributes "XML" procedure "(xml-attributes element)"
+  "The element's attributes in document order, a list of (name \"value\"), or () when it has none. Load with (require 'xml).")
+(xml-attribute "XML" procedure "(xml-attribute element name [default])"
+  "The string value of the element's attribute name, a symbol, or default, #f when not given, when it has none. Load with (require 'xml).")
+(xml-children "XML" procedure "(xml-children node [name])"
+  "A document's or element's children in order, without the attribute list: elements, strings, and *PI* and *COMMENT* nodes. With name, a symbol, only the child elements of that name. Load with (require 'xml).")
+(make-raster "Raster drawing" procedure "(make-raster width height [color])"
+  "A fresh raster of width by height pixels, transparent, or filled with color. At most 4096 pixels on each side and 4194304 in all. Load with (require 'raster).")
+(raster? "Raster drawing" procedure "(raster? value)"
+  "Whether value is a raster made by make-raster. Load with (require 'raster).")
+(raster-width "Raster drawing" procedure "(raster-width raster)"
+  "The raster's width in pixels. Load with (require 'raster).")
+(raster-height "Raster drawing" procedure "(raster-height raster)"
+  "The raster's height in pixels. Load with (require 'raster).")
+(raster-pixel "Raster drawing" procedure "(raster-pixel raster x y)"
+  "A fresh color for the pixel at x, y, straight alpha, or #f outside the raster. Load with (require 'raster).")
+(raster-clear! "Raster drawing" procedure "(raster-clear! raster [color])"
+  "Replaces every pixel with color, or with transparent. Load with (require 'raster).")
+(raster-rgba "Raster drawing" procedure "(raster-rgba raster)"
+  "A fresh bytevector of the raster's pixels as straight-alpha RGBA, four bytes a pixel, row by row from the top left: what rgba->image takes. Load with (require 'raster).")
+(raster->image "Raster drawing" procedure "(raster->image raster)"
+  "An owned image of the raster's pixels, for draw-image, sprites and tile sets: rgba->image of raster-rgba. Release it with release-image!; the raster is unchanged. Load with (require 'raster).")
+(raster-draw! "Raster drawing" procedure "(raster-draw! dest src x y [opacity])"
+  "Composites the raster src onto dest with its top left at x, y, source-over, its alpha multiplied by opacity (0 to 1, default 1). The parts outside dest are left out. Load with (require 'raster).")
+(raster-fill! "Raster drawing" procedure "(raster-fill! raster path color ['rule 'nonzero] ['transform m] ['opacity o] ['crisp #t])"
+  "Fills path's inside with color, source-over. rule is nonzero, the default, or evenodd; transform maps path units to pixels; opacity, 0 to 1, multiplies the color's alpha; crisp takes one sample a pixel instead of 16, for hard pixel-art edges. Every argument is checked before anything is drawn. Load with (require 'raster).")
+(raster-stroke! "Raster drawing" procedure "(raster-stroke! raster path color width ['join 'miter] ['cap 'butt] ['miter-limit 4] ['transform m] ['opacity o] ['crisp #t])"
+  "Paints a line width wide along path, centred on it, source-over. join, where segments meet, is miter (the default), round or bevel, and a miter longer than miter-limit (at least 1, default 4) times the width becomes a bevel, as SVG's; cap, at the ends of an open subpath, is butt (the default), round or square. width is in path units, so the transform scales it with the shape. opacity and crisp are as for raster-fill!. Where the line overlaps itself it is painted once. Every argument is checked before anything is drawn. Load with (require 'raster).")
+(rect-path "Raster drawing" procedure "(rect-path x y w h [rx [ry]])"
+  "A rectangle's path from x, y, w wide and h high, clockwise, with corners rounded by rx and ry as SVG's rect: one radius serves for both, and each is at most half the side. A zero width or height is the empty path. Load with (require 'raster).")
+(circle-path "Raster drawing" procedure "(circle-path cx cy r)"
+  "A circle's path around cx, cy: ellipse-path with both radii r. Load with (require 'raster).")
+(ellipse-path "Raster drawing" procedure "(ellipse-path cx cy rx ry)"
+  "An ellipse's path around cx, cy, clockwise from its right-hand point, as two arcs. A zero radius is the empty path. Load with (require 'raster).")
+(polyline-path "Raster drawing" procedure "(polyline-path points)"
+  "A path through points, a list of (x y), unclosed: (M ...) then (L ...) for each further point. Load with (require 'raster).")
+(polygon-path "Raster drawing" procedure "(polygon-path points)"
+  "A closed path through points, a list of (x y): polyline-path's, then (Z). Load with (require 'raster).")
+(path-append "Raster drawing" procedure "(path-append path ...)"
+  "One path holding each path's commands in turn. Load with (require 'raster).")
+(transform-identity "Raster drawing" procedure "(transform-identity)"
+  "The transform that changes nothing, #(1 0 0 1 0 0). Load with (require 'raster).")
+(transform-translate "Raster drawing" procedure "(transform-translate m tx ty)"
+  "m, then a move by tx, ty in m's coordinates, as SVG's translate(). Load with (require 'raster).")
+(transform-scale "Raster drawing" procedure "(transform-scale m sx [sy])"
+  "m, then a scale by sx and sy (sy defaults to sx), as SVG's scale(). Load with (require 'raster).")
+(transform-rotate "Raster drawing" procedure "(transform-rotate m degrees [cx cy])"
+  "m, then a rotation by degrees about the origin or cx, cy, clockwise on the screen because y grows down, as SVG's rotate(). Load with (require 'raster).")
+(transform-skew-x "Raster drawing" procedure "(transform-skew-x m degrees)"
+  "m, then a horizontal skew by degrees, as SVG's skewX(). Load with (require 'raster).")
+(transform-skew-y "Raster drawing" procedure "(transform-skew-y m degrees)"
+  "m, then a vertical skew by degrees, as SVG's skewY(). Load with (require 'raster).")
+(transform-multiply "Raster drawing" procedure "(transform-multiply a b)"
+  "The transform that applies b, then a: the matrix product a times b. Load with (require 'raster).")
+(transform-point "Raster drawing" procedure "(transform-point m x y)"
+  "The point x, y moved by the transform m, as a list (x y). Load with (require 'raster).")
+(svg-load "SVG graphics" procedure "(svg-load path)"
+  "The normalized document for the SVG file at path, read as string->svg reads text. The file is read whole, up to the XML library's 1048576 characters, and closed on return or unwind. Load with (require 'svg).")
+(string->svg "SVG graphics" procedure "(string->svg text)"
+  "The normalized document for SVG text: xml-read with the SVG namespace, then svg-validate. Load with (require 'svg).")
+(svg-validate "SVG graphics" procedure "(svg-validate sxml)"
+  "A fresh normalized document for an SVG document read with xml-read: (wdos-svg (format . 1) (view-box x y width height) (preserve-aspect-ratio ...) node ...), each node (kind fields child ...) with path data absolute, styles merged into one style alist, colors as color records and transforms as six-number matrices. Signals an error naming the element for anything outside the subset (chapter 20 of the manual); the input is not changed. Read with the namespace list ((svg . \"http://www.w3.org/2000/svg\")), as string->svg does. Load with (require 'svg).")
+(svg-render "SVG graphics" procedure "(svg-render doc width height ['id \"name\"] ['view-box x y w h])"
+  "A fresh raster of width by height pixels holding the validated document doc drawn by the raster library: its viewBox mapped onto the pixels as preserveAspectRatio says, styles inherited, group opacity composited, crispEdges drawn hard. 'id draws only the element with that id, under its ancestors' transforms and styles, shown even if hidden; 'view-box draws that region instead of the document's. Touches no device. Load with (require 'svg).")
+(svg->image "SVG graphics" procedure "(svg->image doc width height ['id \"name\"] ['view-box x y w h])"
+  "An owned image of svg-render's raster, for draw-image, sprites and tile sets; release it with release-image!. Load with (require 'svg).")

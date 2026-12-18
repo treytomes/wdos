@@ -6,7 +6,7 @@ import { PixelDisplay } from '../display/pixel.js';
 import { preparePixel, PIXEL_MUTATIONS, PIXEL_QUERIES } from './pixel-control.js';
 import { rgba } from '../display/color.js';
 import { createTerminalControl } from './terminal-control.js';
-import { BITMAP, Bitmaps, bitmapSize } from './bitmap.js';
+import { BITMAP, Bitmaps, UPLOAD_CHUNK, bitmapSize } from './bitmap.js';
 import { SpriteDisplay } from '../display/sprite.js';
 import { SPRITE, SPRITE_MUTATIONS, Sprites } from './sprites.js';
 import { TileDisplay } from '../display/tile.js';
@@ -115,7 +115,7 @@ export class Graphics {
       effect();
       if (request === GRAPHICS.text) {
         const op = new DataView(packet.buffer, packet.byteOffset, packet.length).getUint32(4, true);
-        return [1, 4, 6, 18, 20, ...PIXEL_QUERIES, 200, 201, 202, 203, 204, 205,
+        return [1, 4, 6, 18, 20, ...PIXEL_QUERIES, 200, 201, 202, 203, 204, 205, 209, 210, 211, 212,
           300,301,310,311,312,313,314,316,317,
           400,401,402,403,404,405,406,407,410,412,414,417,420,421,422,423,429,
           500,501,502,503,504,505,506,507].includes(op) ? packet.length : 0;
@@ -151,7 +151,8 @@ export class Graphics {
         }
         return this.sprites.prepare(target, op, packet.subarray(8), display);
       }
-      if (op >= BITMAP.make && op <= BITMAP.release) return this.prepareBitmap(target, op, packet.subarray(8));
+      if ((op >= BITMAP.make && op <= BITMAP.release) || (op >= BITMAP.begin && op <= BITMAP.cancel))
+        return this.prepareBitmap(target, op, packet.subarray(8));
       if (this.manager === null) throw new Error('graphics unavailable');
       const display = this.resolve(target);
       if (display instanceof TileDisplay && [100,113,114].includes(op)) {
@@ -263,6 +264,27 @@ export class Graphics {
         for (let at = 0; at < data.length; at += 4) data.set(color, at);
         view.setUint32(12, this.bitmaps.add({ width, height, data }), true);
       };
+    }
+    if (op === BITMAP.begin) {
+      if (target !== 1 || packet.length !== 12 || view.getUint32(8, true) !== 0) throw new Error('invalid image upload');
+      const width = view.getUint32(0, true), height = view.getUint32(4, true);
+      this.bitmaps.room(width, height);
+      if (this.bitmaps.upload) throw new Error('an image upload is already open');
+      return () => { view.setUint32(8, this.bitmaps.begin(width, height), true); };
+    }
+    if (op === BITMAP.append) {
+      if (target !== 1 || packet.length < 12 || (packet.length - 8) % 4 !== 0 || packet.length - 8 > UPLOAD_CHUNK)
+        throw new Error('invalid image upload chunk');
+      const upload = this.bitmaps.open(view.getUint32(0, true));
+      const at = view.getUint32(4, true), bytes = packet.slice(8);
+      if (at !== upload.filled || at + bytes.length > upload.data.length) throw new Error('image upload chunk out of order');
+      return () => { upload.data.set(bytes, at); upload.filled += bytes.length; };
+    }
+    if (op === BITMAP.commit || op === BITMAP.cancel) {
+      if (target !== 1 || packet.length !== 4) throw new Error('invalid image upload end');
+      const id = view.getUint32(0, true), upload = this.bitmaps.open(id);
+      if (op === BITMAP.commit && upload.filled !== upload.data.length) throw new Error('incomplete image upload');
+      return () => { this.bitmaps.finish(id, op === BITMAP.commit); };
     }
     if (op === BITMAP.screenRegion || op === BITMAP.region) {
       if (packet.length !== 20 || view.getUint32(16, true) !== 0) throw new Error('invalid image region');

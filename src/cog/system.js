@@ -831,10 +831,20 @@ export class HostFiles {
    * @param {import('./values.js').Value} value byte vector @returns {import('./values.js').Value} byte reply */
   graphicsTextCall(target, operation, value) {
     if (!Array.isArray(value) || value.some((v) => typeof v !== 'bigint' || v < 0n || v > 255n) ||
-        value.length > ([421,429].includes(operation) ? 2992 : 1100)) throw new CogError('graphics: invalid text packet');
+        value.length > ([210,421,429].includes(operation) ? 2992 : 1100)) throw new CogError('graphics: invalid text packet');
     if ([207,208].includes(operation)) throw new CogError('graphics: PNG files require the bitmap file bridge');
-    const resource = (operation >= 200 && operation <= 205) || (operation >= 300 && operation <= 317) ||
+    const resource = (operation >= 200 && operation <= 205) || (operation >= 209 && operation <= 212) || (operation >= 300 && operation <= 317) ||
       (operation >= 400 && operation <= 429) || (operation >= 500 && operation <= 507);
+    // rgba->image (I5): an upload the replay journal cannot hold is refused
+    // before anything is staged, as a tile map's is.
+    if (operation === 209 && this.#cursor >= this.#log.length) {
+      const bytes = Uint8Array.from(value.map(Number)), v = new DataView(bytes.buffer);
+      if (bytes.length !== 12) throw new CogError('rgba->image: invalid staging packet');
+      const size = v.getUint32(0,true)*v.getUint32(4,true)*4;
+      // A chunk journals about three calls (measured: 22 chunks, 69 calls).
+      if (this.#stuck || this.#log.length + 3*Math.ceil(size/2984)+8 > LINE_CALLS ||
+          this.#logged + size + 4096 > LINE_BYTES) throw new CogError('rgba->image: reference replay capacity exhausted');
+    }
     if (operation === 420 && this.#cursor >= this.#log.length) {
       const bytes = Uint8Array.from(value.map(Number)), v = new DataView(bytes.buffer);
       if (bytes.length !== 12) throw new CogError('tile map: invalid staging packet');

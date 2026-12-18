@@ -32,6 +32,7 @@ import { fileURLToPath } from 'node:url';
 
 import { COG_LIBRARY, createCogKernel } from '../src/cog/kernel.js';
 import { COG_SOUNDS, soundPath } from '../src/cog/sounds.js';
+import { COG_IMAGES, imagePath } from '../src/cog/images.js';
 import { COG_UTILITIES, utilityPath } from '../src/cog/utilities.js';
 import { COG_GAMES, gamePath } from '../src/cog/games.js';
 import { SEED_FILES } from '../src/cog/programs.js';
@@ -162,6 +163,7 @@ export async function typeLines(typed, options = {}) {
     ...(options.lib
       ? { seed: [...SEED_FILES, ...COG_LIBRARY.map((path) => /** @type {const} */ ([`/${path}`, readFileSync(join(ROOT, path), 'utf8')])),
         ...COG_SOUNDS.map((path) => /** @type {const} */ ([soundPath(path), readFileSync(join(ROOT, path), 'utf8')])),
+        ...COG_IMAGES.map((path) => /** @type {const} */ ([imagePath(path), readFileSync(join(ROOT, path), 'utf8')])),
         ...COG_UTILITIES.map((path) => /** @type {const} */ ([utilityPath(path), readFileSync(join(ROOT, path), 'utf8')])),
         ...COG_GAMES.map((path) => /** @type {const} */ ([gamePath(path), readFileSync(join(ROOT, path), 'utf8')]))] }
       : {}),

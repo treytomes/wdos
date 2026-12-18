@@ -1,5 +1,9 @@
 /** Immutable, owned CPU snapshots. Never serialize these IDs as session data. */
-export const BITMAP = Object.freeze({ make: 200, size: 201, pixel: 202, region: 203, screenRegion: 204, release: 205, draw: 206 });
+export const BITMAP = Object.freeze({ make: 200, size: 201, pixel: 202, region: 203, screenRegion: 204, release: 205, draw: 206,
+  // rgba->image's staged upload (TODO.md, Track I, I5; docs/raster.md).
+  begin: 209, append: 210, commit: 211, cancel: 212 });
+/** Pixel bytes in one 210 chunk: the 2992-byte payload less its 8-byte header, whole pixels. */
+export const UPLOAD_CHUNK = 2984;
 export const BITMAP_LIMITS = Object.freeze({ axis: 4096, pixels: 4194304, entries: 64, bytes: 33554432 });
 // Separate from borrowed layer IDs, and never reused across Host bindings.
 let nextBitmapId = 0x80000000;
@@ -22,6 +26,8 @@ export class Bitmaps {
     this.bytes = 0;
     this.reservedEntries = 0;
     this.reservedBytes = 0;
+    /** rgba->image's one open upload. @type {{id:number,width:number,height:number,data:Uint8ClampedArray,filled:number}|null} */
+    this.upload = null;
   }
   /** @param {number} id opaque ID */
   get(id) {
@@ -80,7 +86,32 @@ export class Bitmaps {
       if (image) { this.retained.delete(id); this.bytes -= image.data.byteLength; }
     }
   }
-  reset() { this.entries.clear(); this.retained.clear(); this.references.clear(); this.bytes = 0; }
+  reset() {
+    this.entries.clear(); this.retained.clear(); this.references.clear(); this.bytes = 0;
+    this.upload = null; this.reservedEntries = 0; this.reservedBytes = 0;
+  }
+  /** Begin rgba->image's upload: quota reserved now, the ID published only by commit.
+   * At most one upload is open; another begin is refused until it commits or cancels.
+   * @param {number} width width @param {number} height height @returns {number} the reserved ID */
+  begin(width, height) {
+    if (this.upload) throw new Error('an image upload is already open');
+    this.room(width, height);
+    const id = this.reserveID();
+    this.upload = { id, width, height, data: new Uint8ClampedArray(width * height * 4), filled: 0 };
+    this.reservedEntries += 1; this.reservedBytes += width * height * 4;
+    return id;
+  }
+  /** The open upload for id, or an error. @param {number} id reserved ID */
+  open(id) {
+    if (!this.upload || this.upload.id !== id) throw new Error('stale image upload');
+    return this.upload;
+  }
+  /** End the open upload, publishing it when commit. @param {number} id reserved ID @param {boolean} commit publish */
+  finish(id, commit) {
+    const upload = this.open(id);
+    this.upload = null; this.reservedEntries -= 1; this.reservedBytes -= upload.data.length;
+    if (commit) this.commit({ width: upload.width, height: upload.height, data: upload.data }, id);
+  }
   /** Transparent padding outside source, no aliasing.
    * @param {{width:number,height:number,data:Uint8ClampedArray}} source source
    * @param {number} x origin @param {number} y origin @param {number} width width @param {number} height height */

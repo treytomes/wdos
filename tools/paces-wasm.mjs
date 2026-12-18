@@ -898,7 +898,7 @@ group('compiler / documentation');
     .filter((name) => name !== 'categories');
   const documented = new Set(entries);
   // Optional modules belong in documentation parity, not in boot/device setup.
-  const optional = ['lib/audio-synth.lisp', 'lib/sfx.lisp', 'lib/console-ui.lisp'];
+  const optional = ['lib/audio-synth.lisp', 'lib/sfx.lisp', 'lib/console-ui.lisp', 'lib/xml.lisp', 'lib/raster.lisp', 'lib/svg.lisp'];
   const uiFiles = readdirSync(join(ROOT, 'lib/console-ui')).filter((name) => name.endsWith('.lisp')).sort()
     .map((name) => `lib/console-ui/${name}`);
   /** The built-in libraries' definitions the reference has no section for: their helpers. */
@@ -914,7 +914,10 @@ group('compiler / documentation');
   }
   // Internal dynamic loop-ownership parameter, not an exported UI operation.
   helpers.add('ui-current-application');
+  // A required library's names are bound again as library:name in the
+  // reference evaluator, and a record type's name is <name>: neither is public.
   const isPublic = (/** @type {string} */ name) =>
+    !/^(xml|raster|svg):/u.test(name) && !/^<.+>$/u.test(name) &&
     !name.startsWith('%') && !name.includes('.') && !/^(sr|lc|wasm)-/u.test(name) && !compilerOwn.has(name) && !helpers.has(name);
 
   // With the machine's directory procedures, as the prompt adds them
@@ -938,6 +941,9 @@ group('compiler / documentation');
     ...defined('lib/audio.lisp'),
     ...defined('lib/audio-synth.lisp'),
     ...defined('lib/sfx.lisp'),
+    ...defined('lib/xml.lisp'),
+    ...defined('lib/raster.lisp'),
+    ...defined('lib/svg.lisp'),
     ...uiFiles.flatMap(defined),
     ...defined('lib/console-event.lisp'),
     ...defined('lib/input-event.lisp'),

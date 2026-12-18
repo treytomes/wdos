@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- A 16x16 slime with four walk frames, each an Inkscape layer. As Inkscape
+     saves an animation drawn in layers, every layer but the first is hidden
+     with display:none; render one frame with 'id "walk-1" .. "walk-4", which
+     shows it even when hidden. The frames squash and stretch the body and
+     shift the eyes, and the shadow layer under them is shared. -->
+<svg
+   width="16"
+   height="16"
+   viewBox="0 0 16 16"
+   version="1.1"
+   id="slime"
+   inkscape:version="1.3 (0e150ed6c4, 2023-07-21)"
+   sodipodi:docname="slime-walk.svg"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#ffffff"
+     inkscape:zoom="40"
+     inkscape:current-layer="walk-1" />
+  <g
+     inkscape:label="Shadow"
+     inkscape:groupmode="layer"
+     id="shadow">
+    <ellipse
+       style="fill:#000000;fill-opacity:0.3;stroke:none"
+       cx="8"
+       cy="14.5"
+       rx="5.5"
+       ry="1.25"
+       id="shadow-ellipse" />
+  </g>
+  <g
+     inkscape:label="Walk 1"
+     inkscape:groupmode="layer"
+     id="walk-1"
+     style="fill:#33cc66;stroke:#116633;stroke-width:1;stroke-linejoin:round">
+    <path
+       d="M 2.5,14 C 2.5,8 5,5 8,5 c 3,0 5.5,3 5.5,9 z"
+       id="body-1" />
+    <g
+       id="eyes-1"
+       style="fill:#000000;stroke:none">
+      <circle cx="6.5" cy="9.5" r="1" id="eye-1l" />
+      <circle cx="9.5" cy="9.5" r="1" id="eye-1r" />
+    </g>
+  </g>
+  <g
+     inkscape:label="Walk 2"
+     inkscape:groupmode="layer"
+     id="walk-2"
+     style="display:none;fill:#33cc66;stroke:#116633;stroke-width:1;stroke-linejoin:round">
+    <path
+       d="M 2,14 C 2,9 5,6.5 8,6.5 c 3,0 6,2.5 6,7.5 z"
+       id="body-2" />
+    <g
+       id="eyes-2"
+       style="fill:#000000;stroke:none"
+       transform="translate(0.5,1)">
+      <circle cx="6.5" cy="9.5" r="1" id="eye-2l" />
+      <circle cx="9.5" cy="9.5" r="1" id="eye-2r" />
+    </g>
+  </g>
+  <g
+     inkscape:label="Walk 3"
+     inkscape:groupmode="layer"
+     id="walk-3"
+     style="display:none;fill:#33cc66;stroke:#116633;stroke-width:1;stroke-linejoin:round">
+    <path
+       d="M 3,14 C 3,7 5.5,4 8,4 c 2.5,0 5,3 5,10 z"
+       id="body-3" />
+    <g
+       id="eyes-3"
+       style="fill:#000000;stroke:none"
+       transform="translate(0,-1)">
+      <circle cx="6.5" cy="9.5" r="1" id="eye-3l" />
+      <circle cx="9.5" cy="9.5" r="1" id="eye-3r" />
+    </g>
+  </g>
+  <g
+     inkscape:label="Walk 4"
+     inkscape:groupmode="layer"
+     id="walk-4"
+     style="display:none;fill:#33cc66;stroke:#116633;stroke-width:1;stroke-linejoin:round">
+    <path
+       d="M 2,14 C 2,9 5,6.5 8,6.5 c 3,0 6,2.5 6,7.5 z"
+       id="body-4" />
+    <g
+       id="eyes-4"
+       style="fill:#000000;stroke:none"
+       transform="translate(-0.5,1)">
+      <circle cx="6.5" cy="9.5" r="1" id="eye-4l" />
+      <circle cx="9.5" cy="9.5" r="1" id="eye-4r" />
+    </g>
+  </g>
+</svg>

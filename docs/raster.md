@@ -70,8 +70,8 @@ refusal.
 The chunk operation joins 421 and 429 in the larger payload bound, so a chunk
 carries up to about 2976 bytes: a 128×128 sheet is 23 packets and a 512×512
 one 353. **The reference evaluator's 256-call/1 MiB replay journal cannot hold
-the larger uploads;** whether it gets a smaller documented limit or a different
-reservation is open (below).
+the larger uploads:** there, one datum uploads at most about 240 KB, and a
+larger upload is refused before it starts (Decisions, below).
 
 ## Part 2: `(require 'raster)`
 
@@ -243,8 +243,13 @@ directly onto a display without going through an image.
    native open-polyline operation.
 3. **Options are keyword-style symbol pairs**, as Common Lisp's keyword
    arguments are (`'rule 'evenodd`), not an alist.
-4. **Large uploads in the reference evaluator** are settled in I5, once the
-   staging code shows what its replay journal can reserve.
+4. **Large uploads in the reference evaluator** (settled in I5): the journal
+   cannot be given a larger reservation without changing replay for every
+   device, so an upload that would not fit one datum's journal is refused
+   before begin, with `rgba->image: reference replay capacity exhausted`.
+   Measured, a chunk journals about three calls, so one fresh line uploads
+   about 240 KB, a 240×240 image. The compiled worker has no such limit, and
+   I6's reference paces stay at 64×64 or less.
 
 ## Speed (I1, 2026-12-17)
 
@@ -260,3 +265,21 @@ for an anti-aliased fill, checked in I6:
 
 Paces in the reference evaluator draw at most 64×64. Records, bytevectors and
 colors were checked to survive a session image in the compiled runtime.
+
+**Measured in I6 (2026-12-17),** the minimum of five interleaved runs, with a
+tile timed as 20 in a loop because the compiled clock advances about every
+16 ms:
+
+| | Compiled | Reference |
+| --- | --- | --- |
+| 32×32 tile, anti-aliased (a curved body, two circles) | 3.95 ms | 5.35 ms |
+| 32×32 tile, crisp | 0.8 ms | 2.4 ms |
+| 256×256 sheet (a circle, a rounded rectangle) | 569 ms | 854 ms |
+
+Two changes got there. The first draft spent 3.8 s compiled on the sheet:
+- a sample row now adds whole-pixel spans to a difference array, summed once
+  per pixel row, instead of touching every pixel it crosses;
+- the compiled runtime's `exact` converts an integral float under 2^26 with one
+  truncation. It used to split every float into mantissa and exponent and
+  multiply them out, at about 6 µs a call, 18 times the reference
+  evaluator's.

@@ -1464,6 +1464,69 @@ continuous animation belongs in the compiled worker. Headless actual-VM/native
 buffer checks prove ordering and raster bytes, **not physical GPU/browser/Tauri
 presentation or native certification**.
 
+### Circles, arcs, curves and thick lines
+
+Five more boot-loaded procedures draw what the native operations above do not.
+They take the same handle, exact signed 32-bit coordinates and optional color as
+`draw-line`, and return no value:
+
+| Call | Result or effect |
+| --- | --- |
+| `(draw-circle d cx cy r [color])` | Midpoint circle outline of radius `r` around `(cx, cy)`. |
+| `(fill-circle d cx cy r [color])` | The same circle with its inside. |
+| `(draw-arc d cx cy r start end [color])` | Part of that circle, clockwise from `start` to `end` degrees. |
+| `(draw-bezier d x0 y0 x1 y1 x2 y2 [x3 y3] [color])` | Quadratic Bézier curve through three control points, or cubic through four. |
+| `(draw-thick-line d x0 y0 x1 y1 width [color])` | A line `width` pixels wide with square ends. |
+
+Unlike the native shapes, these are **rasterized in Lisp**. Each works out its
+own pixels, clips them to the buffer and sends each pixel **once**: outlines and
+curves as `set-pixel!` calls, filled rows as one `draw-line` span a row. So a
+translucent color blends exactly once everywhere, and a circle crossing an edge
+keeps its shape, where `draw-ellipse` would redraw it inside its clipped bounds:
+
+```lisp
+(let ((d (display-layer 0)) (ink (color 255 255 0 160)))
+  (draw-circle d 0 100 30 ink)                ; half off the left edge, still round
+  (draw-arc d 100 100 40 180 360 ink)         ; the top half
+  (draw-bezier d 20 200 120 100 220 200 ink)  ; quadratic
+  (draw-thick-line d 240 40 340 120 7 ink)
+  (console-flush))
+```
+
+- **Radius** is an exact integer from 0 to 65536; radius 0 is one pixel.
+  `fill-circle` covers exactly the pixels `draw-circle` outlines, and what they
+  enclose, one row at a time.
+- **Angles** are finite real degrees measured from +x, clockwise on the screen
+  because y grows down (sprite rotation turns the same way): 0 to 90 runs from
+  the right-hand point down to the bottom one. An end before the start wraps
+  once (350 to 10 is a 20-degree arc); a sweep of 360 or more is the whole
+  circle.
+- **Curves** are evaluated exactly from their control points, rounded to whole
+  pixels with halves up, and joined by straight runs that stay within half a
+  pixel of the true curve: at most 1024 runs a curve. A cubic needs both `x3`
+  and `y3`; with three points the next argument, if any, is the color.
+- **Thick lines** take an exact width from 1 to 65536. A pixel is drawn when its
+  centre lies inside a rectangle around the line, whose square ends reach half
+  a pixel past each endpoint's centre, so the endpoint pixels draw as
+  `draw-line`'s do. Width 1 *is* `draw-line`; a zero-length line is a square
+  `width` pixels on a side.
+- **Bounds:** a radius, or a curve's control points or line's endpoints on each
+  axis, span at most 65536 pixels, as `draw-line`'s span does. A shape wholly
+  off the buffer costs no drawing calls.
+
+Every argument is checked before anything is drawn. Delivery is the batching
+above: in the compiled worker, about a hundred calls to a post, never one
+blocking call a pixel. The reference evaluator logs each pixel call for replay,
+and a datum that waits for a frame may make at most 256 calls, so a large
+shape followed by `wait-frame` is refused there; draw it in the compiled
+prompt.
+Shapes compute their pixels in exact arithmetic except arcs, which use `sin` and
+`cos`.
+
+```lisp
+(run-file "/usr/examples/pixel-curves.lisp") ; five frames, fresh compiled session
+```
+
 ## Bitmap images
 
 Bitmap images here are **graphics resources**, not the saved Wasm sessions in
@@ -1473,6 +1536,7 @@ GPU authority enters Lisp. The boot-loaded display library supplies:
 | Call | Result or effect |
 | --- | --- |
 | `(make-image width height [color])` | Owned bitmap, transparent RGBA zero by default, or filled with a standard color. |
+| `(rgba->image width height bytes)` | Owned bitmap made from a bytevector of `width`×`height`×4 straight RGBA bytes; see [building an image from pixels](#building-an-image-from-pixels). |
 | `(image? value)` | Canonical bitmap-wrapper predicate, including stale/released values; not a liveness test. |
 | `(image-width image)` / `(image-height image)` | Dimensions in bitmap pixels. |
 | `(image-pixel image x y)` | Fresh standard color, or `#f` outside the bitmap. |
@@ -1527,6 +1591,51 @@ The example creates/fills, snapshots, scales and releases only its own images.
 It does not touch files, sound, personal settings or other layers. Headless tests
 exercise actual reference/compiled evaluators and worker/Host CPU buffers, not
 physical browser/Tauri rendering.
+
+### Building an image from pixels
+
+`rgba->image` turns pixels your program computed into an image. Give it the
+size and a **bytevector** of red, green, blue and alpha bytes, four per pixel,
+row by row from the top left. Alpha is straight, not premultiplied: `(255 0 0
+128)` is half-transparent red.
+
+```lisp
+(define (checker size)
+  (let ((bytes (make-bytevector (* size size 4) 0)))
+    (do ((y 0 (+ y 1))) ((= y size) bytes)
+      (do ((x 0 (+ x 1))) ((= x size))
+        (let ((at (* 4 (+ x (* y size))))
+              (light (even? (+ (quotient x 4) (quotient y 4)))))
+          (bytevector-u8-set! bytes at (if light 220 60))
+          (bytevector-u8-set! bytes (+ at 1) (if light 200 90))
+          (bytevector-u8-set! bytes (+ at 2) 40)
+          (bytevector-u8-set! bytes (+ at 3) 255))))))
+
+(define tile (rgba->image 16 16 (checker 16)))
+(draw-image (display-layer 0) tile 0 0 64 64)   ; scaled four times
+(release-image! tile)
+```
+
+The result is an ordinary image: it draws, crops, makes sprites and tile sets,
+saves as PNG and must be released, as `make-image`'s does, and it counts
+against the same 64-image, 32 MiB quota. The bytes are copied, so changing
+the bytevector afterwards does not change the image.
+
+- The bytevector must hold exactly `width`×`height`×4 bytes; a vector of
+  numbers, or the wrong length, is an error before anything is sent.
+- The pixels travel in pieces of about 3 KB, but the image appears only when
+  the last piece has arrived. An error or Ctrl+C part way through leaves no
+  image and frees its place in the quota.
+- **In the reference evaluator,** one typed line can upload about 240 KB of
+  pixels, a 240×240 image, because the evaluator records each call to
+  replay the line. A larger upload is refused before it starts with
+  `rgba->image: reference replay capacity exhausted`. The compiled prompt has
+  no such limit; for large images, use it.
+
+```lisp
+(load "/usr/examples/rgba-image.lisp")     ; quiet definitions
+(run-file "/usr/examples/rgba-image.lisp") ; a procedural tile, two frames
+```
 
 ### PNG files
 

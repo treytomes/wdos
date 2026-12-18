@@ -400,6 +400,45 @@ try {
     results.push({ name: '/dev/net reads https://example.com', status: 'skip', detail: '--no-net' });
   }
 
+  // Track I, I5: computed pixels reach an image through rgba->image's staged
+  // upload, draw on a pixel layer, and read back from the window's own display.
+  await check('rgba->image uploads computed pixels that draw and read back', async () => {
+    // Short lines: the screen wraps a long one, and answer finds a line's echo.
+    const steps = /** @type {[string, string][]} */ ([
+      ["(set-display-mode! 0 'pixel)", '>'],
+      ['(define up (rgba->image 64 64 (make-bytevector 16384 77)))', '>'],
+      ['(begin (draw-image (display-layer 0) up 2 3) (console-flush))', '>'],
+    ]);
+    for (const [line, expected] of steps) {
+      const { ok, text } = await answer(line, expected);
+      if (!ok) return `${line}: ${tail(text)}`;
+    }
+    const { ok, text } = await answer("(let ((c (pixel (display-layer 0) 65 66))) (list 'up (color-red c) (color-alpha c)))", '(up 77 77)');
+    // A session image refuses any reachable image, even a released one, and
+    // the next check saves one: drop the global too.
+    await answer("(begin (release-image! up) (set! up #f) (set-display-mode! 0 'off) 'clean)", 'clean');
+    return ok || tail(text);
+  });
+
+  // Track I, I9: the window's /usr/images holds the sample sheet, and svg
+  // renders it through the raster library into an image that draws.
+  await check('svg renders a /usr/images sheet into an image that draws and reads back', async () => {
+    const steps = /** @type {[string, string][]} */ ([
+      ["(require 'svg)", '>'],
+      ['(define sheet (svg-load "/usr/images/jrpg-tiles.svg"))', '>'],
+      ["(set-display-mode! 0 'pixel)", '>'],
+      ['(define tiles (svg->image sheet 64 16))', '>'],
+      ['(begin (draw-image (display-layer 0) tiles 2 3) (console-flush))', '>'],
+    ]);
+    for (const [line, expected] of steps) {
+      const { ok, text } = await answer(line, expected);
+      if (!ok) return `${line}: ${tail(text)}`;
+    }
+    const { ok, text } = await answer("(let ((c (pixel (display-layer 0) 2 3))) (list 'svg (color-red c) (color-green c)))", '(svg 68 170)');
+    await answer("(begin (release-image! tiles) (set! tiles #f) (set-display-mode! 0 'off) 'clean)", 'clean');
+    return ok || tail(text);
+  });
+
   await check('an image saves and restores', async () => {
     const steps = /** @type {[string, string][]} */ ([
       ['(define kept (* 101 42))', '>'],

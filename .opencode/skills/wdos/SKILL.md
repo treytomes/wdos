@@ -124,6 +124,18 @@ in explanations of non-obvious behavior.
   are implemented. Finite audio clips and tracked voices are implemented;
   pure seeded synthesis requires `(require 'audio-synth)`. OS clipboard
   query/read/write APIs remain pending.
+- Drawing beyond the native shapes: pixel layers also have `draw-circle`,
+  `fill-circle`, `draw-arc`, `draw-bezier` and `draw-thick-line`, and
+  `rgba->image` makes an owned image from computed RGBA bytes (manual 12).
+  `(require 'raster)` draws anti-aliased paths, fills and strokes into
+  off-screen rasters, then `raster->image` (manual 19). `(require 'svg)` reads
+  standard SVG files, such as `/usr/images/*.svg`, within a stated subset and
+  refuses anything else at load; `svg-render` and `svg->image` draw them, with
+  `'id` for one layer or frame and `'view-box` for one cell (manual 20).
+  `(require 'xml)` reads any XML into SXML lists (manual 18). Render at load
+  time, keep the images, and release them; in the reference evaluator one
+  typed line journals at most 256 calls, so long animations belong in the
+  compiled prompt.
 - Supported networking requires Tauri and the compiled evaluator, plus
   `(require 'net)`. Use `net-request`, not the currently problematic URL
   shorthand through ordinary Lisp ports. Check HTTP status, bound buffering,

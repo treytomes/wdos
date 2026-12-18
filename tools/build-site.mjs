@@ -65,6 +65,10 @@ async function main() {
     recursive: true,
     filter: (source) => !source.endsWith('.md'),
   });
+  await cp(join(root, 'assets', 'images'), join(dist, 'assets', 'images'), {
+    recursive: true,
+    filter: (source) => !source.endsWith('.md'),
+  });
   await cp(wasm, join(dist, 'assets/wasm'), { recursive: true });
   // The manual's pages, from the Markdown a person edits.
   await writeManual(join(dist, 'docs', 'manual'));

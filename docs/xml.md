@@ -107,8 +107,12 @@ before reading further, as `sfx-load` stops at 4096 characters.
 
 - Same input, same text: attributes in their list order, `"` around values,
   `& < >` (and `"` in attributes) escaped, nothing reformatted.
-- Mapped prefixes are declared on the root element from the namespace list;
-  URI-form names get a generated prefix.
+- The root element's namespace is the default namespace, so its elements
+  are written without a prefix (an element in no namespace beneath it gets
+  `xmlns=""`). Every other namespace in use is declared on the root, with the
+  caller's prefix, or a generated `ns1`, `ns2` ... for URI-form names; a
+  prefix not in the list is an error. Tab, line feed and carriage return are
+  written as character references where reading would normalize them.
 - `*PI*` and `*COMMENT*` nodes are written; a malformed node is an error before
   any text is written to the port.
 
