@@ -3043,24 +3043,95 @@ for(const compiled of [false,true]) {
           }
         };
       };
-      const from = output(p.text).length;
-      await p.type('(run-file "/usr/examples/tiled-map.lisp")');
-      assert.doesNotMatch(output(p.text).slice(from), /error:|break>|1>/u, output(p.text).slice(from));
-      assert.deepEqual(maps, [[0,0,1,0,0,2,0,1,0,0,3]], 'actual native tile map must contain converted cells');
+      const unused = async () => {
+        await p.type('(begin (console-clear!) (display-slot-unused? 0))');
+        assert.match(output(p.text), /#t\n/u);
+      };
+      const empty = async () => {
+        assert.equal(g.displays.entries.size, 0);
+        assert.equal(g.tiles.entries.size, 0);
+        assert.equal(g.bitmaps.entries.size, 0);
+        assert.equal(g.bitmaps.bytes, 0);
+        await unused();
+      };
+      await empty();
+      for (let run = 0; run < 2; run++) {
+        await p.type('(begin (console-clear!) (run-file "/usr/examples/tiled-map.lisp"))');
+        assert.doesNotMatch(output(p.text), /error:|break>|1>/u, output(p.text));
+        assert.deepEqual(maps[run], [0,0,1,0,0,2,0,1,0,0,3], 'actual native tile map must contain converted cells');
+        await empty();
+      }
+      await p.type("(define caller (make-display 'pixel))");
+      await p.type('(install-display! caller 0)');
+      await p.type('(fill-rect caller 0 0 2 2 color:red)');
+      const callerPlane = /** @type {PixelDisplay} */ (p.manager.display(0));
+      const callerEntries = [...g.displays.entries.entries()];
+      const callerPixels = new Uint8ClampedArray(callerPlane._data);
+      const callerSize = [callerPlane.width, callerPlane.height];
+      await p.type('(begin (console-clear!) (guard (e (else \'busy-refused)) (run-file "/usr/examples/tiled-map.lisp")))');
+      assert.match(output(p.text), /busy-refused/u);
+      assert.equal(p.manager.display(0), callerPlane);
+      assert.deepEqual([...g.displays.entries.entries()], callerEntries);
+      assert.ok([...g.displays.entries.values()].every(entry => entry.owned), 'caller ownership stays live');
+      assert.deepEqual(callerPlane._data, callerPixels, 'caller pixels remain unchanged');
+      assert.deepEqual([callerPlane.width, callerPlane.height], callerSize);
       assert.equal(g.tiles.entries.size, 0);
       assert.equal(g.bitmaps.bytes, 0);
-      assert.equal(p.manager.display(0).mode, 0);
-      await p.type("(set-display-mode! 0 'pixel)");
-      await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/tiled-map.lisp"))');
-      assert.match(output(p.text), /busy-refused/u);
-      await p.type("(set-display-mode! 0 'off)");
-      const owned = Array.from({length:64}, () => g.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)}));
-      await p.type('(guard (e (else \'image-quota)) (run-file "/usr/examples/tiled-map.lisp"))');
+      await p.type('(uninstall-display! caller)');
+      await p.type('(release-display! caller)');
+      await p.type('(set! caller #f)');
+      await empty();
+      const owned = Array.from({length:64}, (_,i) => g.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray([i,255-i,30,255])}));
+      const callerImages = [...g.bitmaps.entries.entries()];
+      const callerImagePixels = callerImages.map(([id,image]) => [id, [...image.data]]);
+      await unused();
+      let quotaAttempted = false, quotaRefused = false;
+      const room = g.bitmaps.room.bind(g.bitmaps);
+      g.bitmaps.room = (width, height) => {
+        if (width === 64 && height === 16) quotaAttempted = true;
+        try { return room(width, height); }
+        catch (error) {
+          if (width === 64 && height === 16 && error instanceof Error && error.message === 'bitmap quota exhausted')
+            quotaRefused = true;
+          throw error;
+        }
+      };
+      await p.type('(begin (console-clear!) (guard (e (else \'image-quota)) (run-file "/usr/examples/tiled-map.lisp")))');
+      g.bitmaps.room = room;
       assert.match(output(p.text), /image-quota/u);
+      assert.ok(quotaAttempted, 'example must reach actual atlas bitmap quota preflight');
+      assert.ok(quotaRefused, 'the actual bitmap quota code must refuse the atlas');
+      assert.deepEqual([...g.bitmaps.entries.entries()], callerImages);
+      assert.deepEqual([...g.bitmaps.entries.entries()].map(([id,image]) => [id, [...image.data]]), callerImagePixels);
       assert.equal(g.bitmaps.bytes, 256);
       assert.equal(g.tiles.entries.size, 0);
-      assert.equal(p.manager.display(0).mode, 0);
+      assert.equal(g.displays.entries.size, 0);
+      await unused();
       owned.forEach(id => g.bitmaps.release(id));
+      await empty();
+      // Fail after all resources are acquired but before installation.
+      const prepare = g.displays.prepare.bind(g.displays);
+      let installAttempted = false;
+      g.displays.prepare = (...args) => {
+        if (args[1] === 503) { installAttempted = true; throw new Error('injected Tiled install refusal'); }
+        return prepare(...args);
+      };
+      await p.type('(begin (console-clear!) (guard (e (else \'install-refused)) (run-file "/usr/examples/tiled-map.lisp")))');
+      g.displays.prepare = prepare;
+      assert.ok(installAttempted);
+      assert.match(output(p.text), /install-refused/u);
+      await empty();
+      // One failed uninstall is reported after retry and all dependency cleanup.
+      let uninstallAttempts = 0;
+      g.displays.prepare = (...args) => {
+        if (args[1] === 504 && ++uninstallAttempts === 1) throw new Error('injected Tiled cleanup refusal');
+        return prepare(...args);
+      };
+      await p.type('(begin (console-clear!) (guard (e (else \'cleanup-refused)) (run-file "/usr/examples/tiled-map.lisp")))');
+      g.displays.prepare = prepare;
+      assert.equal(uninstallAttempts, 2);
+      assert.match(output(p.text), /cleanup-refused/u);
+      await empty();
     } finally { p.stop(); }
   });
   await check(`I10 ${label}: jrpg-scene.lisp renders every picture from /usr/images, walks the slime over the map and releases everything`,async()=>{

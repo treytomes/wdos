@@ -114,7 +114,9 @@ I1–I10 and the completed internal-`define` compiler fix are archived in
       explicit unsupported-feature refusals, no parse-time graphics/writes/cwd
       changes. Evidence: `tiled`15 checks (both actual VMs; largest bounds
       compiled), `graphics`152, `xml`17, `application`25, `pwa`31; dedicated
-      compiled I11 example/native-map/cleanup check, Wasm documentation5 and
+      compiled I11 example/native-map/cleanup check (parent-review correction:
+      owned plane, twice-successful runs, unused slot, caller busy preservation,
+      instrumented actual bitmap quota and install/cleanup refusals), Wasm documentation5 and
       heap5, console scratch1, VS Code metadata/integration2, compiler rebuild/
       check, glossary/metadata checks, typecheck, atlas/shell/site passed.
       The full68-module I10 run remains historical baseline evidence, not a

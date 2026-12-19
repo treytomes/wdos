@@ -1,6 +1,17 @@
 ;;; Finite XML-backed F6 example. Loading is quiet; explicit execution owns layer0.
 (require 'tiled)
 (require 'svg)
+(define (%tiled-demo-drop-display! plane)
+  ;; Like the finite display tour: a deferred refusal can stop the first
+  ;; cleanup barrier. Retry uninstall once, release, then report that refusal.
+  (let ((failure #f))
+    (dynamic-wind
+      (lambda () #f)
+      (lambda ()
+        (guard (e (else (set! failure e) (uninstall-display! plane)))
+          (uninstall-display! plane)))
+      (lambda () (release-display! plane)))
+    (when failure (raise failure))))
 (define (demo-tiled-map)
   (unless (display-slot-unused? 0) (error "demo-tiled-map: needs unused layer0"))
   (let* ((map (string->tiled
@@ -20,15 +31,20 @@
                      (= (image-height image) (tiled-ref set 'image-height)))
           (error "demo-tiled-map: actual atlas size differs"))
         (set! tiles (make-tile-set image 16 16))
-        (set-display-mode! 0 'tile)
-        (set! layer (display-layer 0))
+        (set! layer (make-display 'tile))
         (set-display-tile-set! layer tiles)
         (set-cell-size! layer 32 32)
         (set-tile-map! layer (tiled-layer-matrix (car (tiled-ref map 'layers))))
+        (install-display! layer 0)
         (wait-frame))
       (lambda ()
-        (when layer (clear! layer) (set-display-tile-set! layer #f))
-        (when tiles (release-tile-set! tiles))
-        (when image (release-image! image))
-        (when layer (set-display-mode! 0 'off))))))
+        ;; Attempt every owned dependency's cleanup even if an earlier one
+        ;; refuses. Persistent host refusals are reported, not called atomic.
+        (let ((failure #f))
+          (let ((clean (lambda (f)
+                         (guard (e (else (unless failure (set! failure e)))) (f)))))
+            (when layer (clean (lambda () (%tiled-demo-drop-display! layer))))
+            (when tiles (clean (lambda () (release-tile-set! tiles))))
+            (when image (clean (lambda () (release-image! image)))))
+          (when failure (raise failure)))))))
 (when (main-module?) (demo-tiled-map))

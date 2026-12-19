@@ -74,7 +74,12 @@ ignored metadata contract; no arbitrary unknown child is silently discarded.
 
 The guarded `tiled-map.lisp` example separates loading from rendering and feeds
 the copied matrix to existing F6 `set-tile-map!`. Caller owns image/set/display
-lifetimes. F6's individual map transaction is atomic; setup and cleanup are not
+lifetimes. The example owns a `make-display 'tile` plane, installs it in unused
+slot0, then uninstalls/releases it and its image/set; no borrowed mode reserve
+is left behind. Caller reserves are refused, never erased. Cleanup attempts
+every owned dependency, retries uninstall once for a one-shot refusal, and
+reports failures; persistent host refusal cannot guarantee cleanup.
+F6's individual map transaction is atomic; setup and cleanup are not
 a multi-operation transaction. Tests: `npm run paces -- --module tiled`.
 The largest bounds are paced in the compiled VM; the reference evaluator's
 unchanged time/replay budgets may refuse long work below the data maxima.
@@ -88,7 +93,7 @@ Isolated branch based on exact validated I10 commit
 | --- | --- |
 | `npm run paces -- --module tiled` | 15 passed, both actual VMs; compiled large bounds/image roundtrip |
 | Full `graphics`, `xml`, `application` modules | 152 / 17 / 25 passed, no skips |
-| `graphics --check I11` | 1 passed: actual converted native map, quiet load, busy/quota cleanup |
+| `graphics --check I11` | 1 passed: twice-successful owned native map, unused slot/no resources, caller-owned busy preservation, actual bitmap quota, install/cleanup refusal |
 | `pwa` | 31 passed |
 | `wasm --check documentation`, `wasm --check heap` | 5 / 5 passed |
 | `cog-kernel --check "console staging scratch"` | 1 passed |
@@ -108,3 +113,23 @@ One concurrent development run returned an incomplete compiled transcript for
 the relative-path check. The focused reproduction and final serial15-check
 suite passed unchanged; the cause was not established. There are no automatic
 retries or widened budgets/assertions in this suite.
+
+### Parent-review lifecycle correction
+
+The first commit's example used a borrowed tile display and set its mode off.
+That retained a hidden reserve: a second run refused, and the old quota check
+could mislabel that busy refusal as quota. Parent review identified this defect;
+the original lifecycle assertion was not adequate evidence.
+
+The separate fix uses owned display installation/uninstallation/release.
+The corrected compiled check runs twice and checks `display-slot-unused? 0`
+and zero display/image/set entries after each run. A caller-owned installed
+pixel plane survives the busy refusal and is explicitly cleaned up by its
+caller. Bitmap `room` instrumentation proves the atlas allocation actually
+reaches quota from an unused slot and preserves all64 caller images. Injected
+install refusal and one-shot uninstall refusal verify partial-resource cleanup
+and failure reporting. Assertions and VM/replay/fuel budgets were not widened.
+
+Correction validation: full graphics152, latest focused I11 graphics1,
+Tiled15 (both actual evaluators), PWA31, typecheck, atlas, shell and site passed.
+No second unfiltered suite was run for this narrow lifecycle correction.

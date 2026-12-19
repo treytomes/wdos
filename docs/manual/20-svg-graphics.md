@@ -68,13 +68,19 @@ backslashes, drive/UNC names, colons/URLs, queries/fragments and canonical
 `(load "/usr/examples/tiled-map.lisp")` is quiet;
 `(run-file "/usr/examples/tiled-map.lisp")` explicitly runs one finite frame on
 unused layer0, loading the owned SVG atlas and applying the copied matrix to a
-real F6 map. It releases owned images/sets and restores layer0 to off on unwind.
+real F6 map. It creates an owned tile display, installs it in slot0, then
+uninstalls/releases that plane and releases its image/set on return or unwind.
+The slot is unused afterward, including hidden reserves, so repeated runs work.
+It refuses caller-owned active/hidden reserves without clearing or releasing them.
 Caller owns lifetimes; F6 map commit is individually atomic, not the whole
 setup/cleanup. The compiled native graphics harness verifies the example;
 physical rendering is not certified. Tests: `npm run paces -- --module tiled`
 and `npm run paces -- --module graphics --check I11`.
 The largest data bounds are tested in the compiled VM; reference time/replay
 limits remain unchanged and can refuse long work below those maxima.
+Cleanup attempts all owned dependencies even after an earlier refusal. It
+retries an uninstall once to handle a one-shot deferred cleanup barrier, then
+reports the first refusal. Persistent host failures cannot guarantee cleanup.
 
 `(require 'svg)` reads standard SVG files, as Inkscape and other editors save
 them, and checks them against a stated subset of SVG. What it gives back is

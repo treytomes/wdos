@@ -98,6 +98,10 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
   are image data; copied matrices feed F6 explicitly. Layer/object ids use separate
   namespaces. Check tiled (both VMs) and graphics `--check I11`; finite SVG-backed
   example is compiled graphics evidence, not physical rendering certification.
+  The example must make/install/uninstall/release an owned tile plane: merely
+  setting a borrowed mode off retains reserves and breaks repeat execution.
+  Quota checks must instrument actual bitmap preflight from an unused slot,
+  not label every refusal as quota; caller-owned busy planes remain untouched.
 
 - **System toasts use an isolated Lisp service and a ninth, private compositor plane.**
   `(require 'toast)` is quiet; `toast! text [level [ms]]` posts1..256 scalars,
