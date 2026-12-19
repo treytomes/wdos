@@ -1,7 +1,7 @@
 (require "editor-model.lisp")
 (define (ui-text-editor-presentation-state editor)
   "(ui-text-editor-presentation-state editor)
-Requires console-ui. Return a lightweight immutable-data vector for painting: mutation,caret,anchor,top,left,caret-row,selection-first/last-row,line-count,limit,dragging,length. No text/buffer copies or native access; use with ui-text-editor-damage."
+Requires console-ui. Return a lightweight copied-data vector for painting: mutation,caret,anchor,top,left,caret-row,selection-first/last-row,line-count,limit,dragging,length. No text/buffer copies or native access; use with ui-text-editor-damage."
   (let* ((lines (vector-ref editor 15)) (range (ui-text-editor-selection editor)))
     (vector (vector-ref editor 21) (vector-ref editor 1) (vector-ref editor 6)
       (vector-ref editor 2) (vector-ref editor 3) (%ui-editor-row lines (vector-ref editor 1))

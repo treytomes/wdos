@@ -63,6 +63,23 @@
         }
       }
     },
+    "publishers": {
+      "type": "array", "maxItems": 64,
+      "description": "Explicit trusted standalone generic publish-app CLI runners. No default repository or automatic publication.",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["name", "runner", "package", "repository", "appName"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "runner": { "type": "string", "description": "Workspace-relative standalone .mjs generic publisher, snapshotted without execution during local preparation." },
+          "package": { "type": "string", "description": "An explicitly configured packages name; requires its last accepted build." },
+          "repository": { "type": "string", "maxLength": 180, "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$", "description": "Explicit OWNER/REPO, never a URL or inferred Git remote." },
+          "appName": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Explicit application URL component name; generic publisher slug validation applies." },
+          "wait": { "type": "boolean", "default": false, "description": "Live mode only: ask the existing publisher to wait for Pages deployment." },
+          "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 900000, "default": 900000 }
+        }
+      }
+    },
     "benchmarks": {
       "type": "array", "maxItems": 128,
       "description": "Explicit controlled runner actions, never included in Test Explorer Run All.",

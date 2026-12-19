@@ -17,6 +17,8 @@ const { PreviewPanel } = require('./preview');
 const { registerTestExplorer } = require('./test-explorer');
 const { benchmarkSummary } = require('./benchmark-evidence');
 const { PackageManager, packageSummary } = require('./package');
+const { PublisherManager, publisherSummary } = require('./publisher');
+const { confirmPublisher } = require('./publisher-confirm');
 
 let client = null;
 let serverActive = false;
@@ -29,6 +31,7 @@ let status;
 let projectWatcher;
 let testExplorer;
 let packageManager;
+let publisherManager;
 const previews = new Set();
 const processes = new Set();
 const config = (uri) => vscode.workspace.getConfiguration('wdos', uri);
@@ -454,6 +457,72 @@ async function previewBuiltPackage(name) {
     return { state: preview.state, bundle: application.bundle };
   } finally { await lease.release(); }
 }
+async function choosePublisher(options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options) || Object.keys(options).some(key => key !== 'publisher'))
+    throw new Error('Publisher options select only an explicitly configured publisher');
+  const built = packageManager.built;
+  if (!built) throw new Error('Build the configured package explicitly before preparing publication');
+  const project = projectFor(vscode.Uri.file(built.project.workspace));
+  if (!project || project.workspace !== built.project.workspace) throw new Error('The accepted build workspace is no longer selected');
+  if (!project.publishers.length) throw new Error('Configure publishers with an explicit runner, package, repository and appName; no default deployment exists');
+  let publisher;
+  if (options.publisher !== undefined) publisher = project.publishers.find(item => item.name === options.publisher);
+  else {
+    const choice = await vscode.window.showQuickPick(project.publishers.map(item => ({
+      label: item.name, detail: item.repository + '/' + item.slug + ' — ' + item.package, publisher: item,
+    })), { placeHolder: 'Choose an explicit publisher; dry-run uses GitHub and a fresh clone' });
+    if (!choice) return;
+    publisher = choice.publisher;
+  }
+  if (!publisher) throw new Error('Unknown configured publisher');
+  const entry = project.packages.find(item => item.name === publisher.package);
+  if (built.record.package !== publisher.package || built.project.sourceRoot !== project.sourceRoot ||
+      built.project.runtimeRoot !== project.runtimeRoot || built.record.manifest !== entry.manifest ||
+      built.record.manifestBase !== entry.manifestBase)
+    throw new Error('The last accepted build does not match this publisher/package configuration');
+  return { project, publisher, built: built.record };
+}
+async function showPublisherPlan(plan, record) {
+  const document = await vscode.workspace.openTextDocument({ language: 'plaintext', content: publisherSummary(plan, record) });
+  await vscode.window.showTextDocument(document, { preview: true, viewColumn: vscode.ViewColumn.One });
+}
+async function publisherDryRun(options = {}) {
+  if (!trusted()) return;
+  const selected = await choosePublisher(options);
+  if (!selected) return;
+  const { project, publisher, built } = selected;
+  const key = require('node:crypto').createHash('sha256').update(project.workspace).digest('hex').slice(0, 16);
+  const plan = await publisherManager.prepare({ project, publisher, built,
+    storage: path.join((context.storageUri ?? context.globalStorageUri).fsPath, 'publisher-plans', key) });
+  await showPublisherPlan(plan);
+  if (plan.outcome !== 'prepared') return JSON.parse(JSON.stringify({ plan }));
+  if (!await confirmPublisher(vscode, plan, 'dry-run')) return { cancelled: true, directory: plan.directory };
+  if (projectFor(vscode.Uri.file(project.workspace)).fingerprint !== project.fingerprint || packageManager.built?.record.directory !== built.directory)
+    throw new Error('Build or project changed while confirming; prepare the publisher again');
+  const result = await publisherManager.run({ plan, mode: 'dry-run', nodePath: config(vscode.Uri.file(project.workspace)).get('nodePath', 'node') });
+  await showPublisherPlan(result.plan, result.record);
+  return JSON.parse(JSON.stringify(result));
+}
+async function publisherLive(options = {}) {
+  if (!trusted()) return;
+  const selected = await choosePublisher(options);
+  if (!selected) return;
+  const { project, publisher, built } = selected;
+  const plan = publisherManager.ready(project, publisher, built);
+  await showPublisherPlan(plan);
+  if (!await confirmPublisher(vscode, plan, 'live')) return { cancelled: true, directory: plan.directory };
+  if (projectFor(vscode.Uri.file(project.workspace)).fingerprint !== project.fingerprint || packageManager.built?.record.directory !== built.directory)
+    throw new Error('Build or project changed while confirming; run a new publisher dry-run');
+  const grant = publisherManager.authorize(plan);
+  const result = await publisherManager.run({ plan, mode: 'live', grant, nodePath: config(vscode.Uri.file(project.workspace)).get('nodePath', 'node') });
+  await showPublisherPlan(result.plan, result.record);
+  return JSON.parse(JSON.stringify(result));
+}
+async function showPublisherReport() {
+  const plan = publisherManager.status().plans.at(-1);
+  if (!plan) throw new Error('No retained publisher plan; choose a configured dry-run explicitly first');
+  await showPublisherPlan(plan); return plan;
+}
 async function evaluatePreview(line) {
   if (!trusted()) return;
   const preview = selectedPreview();
@@ -768,11 +837,13 @@ function activate(extensionContext) {
   registerSpelling(context, vscode, log);
   registerMcp();
   registerDebug();
+  publisherManager = new PublisherManager({ busy: () => Boolean(packageManager?.active || testExplorer?.status().active) });
+  context.subscriptions.push({ dispose: () => { void publisherManager.dispose(); } });
   packageManager = new PackageManager({ server: context.asAbsolutePath('dist/package-server.mjs'),
-    busy: () => Boolean(testExplorer?.status().active) });
+    busy: () => Boolean(testExplorer?.status().active || publisherManager.active) });
   context.subscriptions.push({ dispose: () => { void packageManager.dispose(); } });
   testExplorer = registerTestExplorer({ vscode, context, projectFor,
-    nodePath: uri => config(uri).get('nodePath', 'node'), trusted, log, busy: () => packageManager.active });
+    nodePath: uri => config(uri).get('nodePath', 'node'), trusted, log, busy: () => packageManager.active || publisherManager.active });
   const commands = {
     runFile, runProject, runPreview, showProjectInfo, reloadProject: refreshTools, sendToRepl, restartRepl, expandMacro, rebuildRuntime,
     previewPackaged: () => runPreview({ mode: 'production' }),
@@ -793,6 +864,9 @@ function activate(extensionContext) {
     previewBuiltPackage,
     cancelPackaging: () => packageManager.cancel(),
     packageStatus: () => packageManager.status(),
+    publisherDryRun, publishPackage: publisherLive, showPublisherReport,
+    publisherStatus: () => publisherManager.status(),
+    cancelPublisher: () => publisherManager.cancel(),
     debugAbort: () => debugRequest('wdos/invokeRestart', { name: 'abort' }),
     debugInput: async () => {
       const text = await vscode.window.showInputBox({ prompt: 'Application input line (not debugger evaluation)' });
@@ -831,6 +905,7 @@ function activate(extensionContext) {
   log('wdos Lisp extension ' + context.extension.packageJSON.version + '; compiler tooling API 1; external Node.js 24+.');
 }
 async function deactivate() {
+  await publisherManager?.dispose();
   await testExplorer?.dispose();
   await Promise.all([...previews].map(preview => preview.dispose()));
   await packageManager?.dispose();

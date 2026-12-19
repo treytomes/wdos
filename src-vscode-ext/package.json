@@ -74,7 +74,12 @@
       { "command": "wdos.buildPackage", "title": "Build Exact Application Package", "category": "wdos" },
       { "command": "wdos.previewBuiltPackage", "title": "Preview Last Accepted Package", "category": "wdos" },
       { "command": "wdos.cancelPackaging", "title": "Cancel Packaging Job", "category": "wdos" },
-      { "command": "wdos.packageStatus", "title": "Show Packaging Records", "category": "wdos" }
+      { "command": "wdos.packageStatus", "title": "Show Packaging Records", "category": "wdos" },
+      { "command": "wdos.publisherDryRun", "title": "Run Configured Publisher Dry-run (Uses GitHub)", "category": "wdos" },
+      { "command": "wdos.publishPackage", "title": "Publish Reviewed Package (Confirm Commit/Push)", "category": "wdos" },
+      { "command": "wdos.showPublisherReport", "title": "Show Retained Publisher Report", "category": "wdos" },
+      { "command": "wdos.publisherStatus", "title": "Get Publisher Records", "category": "wdos" },
+      { "command": "wdos.cancelPublisher", "title": "Cancel Publisher (No Remote Rollback)", "category": "wdos" }
     ],
     "keybindings": [
       { "command": "wdos.sendToRepl", "key": "ctrl+enter", "when": "editorTextFocus && editorLangId == wdos" }
@@ -103,7 +108,7 @@
   },
   "scripts": {
     "generate": "node scripts/generate.mjs",
-    "test": "node --test test/unit.test.cjs test/runtime.test.mjs test/server.test.mjs test/features.test.mjs test/hardening.test.mjs test/project.test.mjs test/preview.test.mjs test/test-explorer.test.mjs test/application-manifest.test.mjs test/acceptance-staging.test.mjs test/application-packaging.test.mjs",
+    "test": "node --test test/unit.test.cjs test/runtime.test.mjs test/server.test.mjs test/features.test.mjs test/hardening.test.mjs test/project.test.mjs test/preview.test.mjs test/test-explorer.test.mjs test/application-manifest.test.mjs test/acceptance-staging.test.mjs test/application-packaging.test.mjs test/publisher.test.mjs",
     "test:vscode": "npm run bundle && node test/integration/run.js",
     "test:preview": "npm run bundle && node test/integration/run.js --preview",
     "test:explorer": "npm run bundle && node test/integration/run.js --explorer",
@@ -111,6 +116,7 @@
     "test:manifests": "npm run bundle && node test/integration/run.js --manifests",
     "test:packaging": "npm run bundle && node test/integration/run.js --packaging",
     "test:package-eliza": "npm run bundle && node test/integration/run.js --packaging-eliza",
+    "test:publisher": "npm run bundle && node test/integration/run.js --publishing",
     "test:package": "node --test test/package.test.mjs",
     "bundle": "npm run generate && node scripts/bundle.js",
     "vscode:prepublish": "npm run bundle",

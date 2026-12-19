@@ -37,7 +37,7 @@ function matchPattern(name, pattern) {
   return new RegExp('^' + expression + '$').test(name);
 }
 function normalizeProject(input, workspace, fallbackRuntime) {
-  fields(input, ['format', 'sourceRoot', 'runtimeRoot', 'applications', 'testRunners', 'testSuites', 'benchmarks', 'packages', 'inventory'], 'project');
+  fields(input, ['format', 'sourceRoot', 'runtimeRoot', 'applications', 'testRunners', 'testSuites', 'benchmarks', 'packages', 'publishers', 'inventory'], 'project');
   if (input.format !== 1) throw new Error('wdos project format must be 1');
   workspace = path.resolve(workspace);
   const sourceRoot = path.resolve(workspace, relativeName(input.sourceRoot === undefined ? '.' : input.sourceRoot, 'sourceRoot', true));
@@ -173,8 +173,35 @@ function normalizeProject(input, workspace, fallbackRuntime) {
     return { name: entry.name, manifest: relativeName(entry.manifest, 'package manifest'), manifestBase,
       outputRoot: relativeName(entry.outputRoot === undefined ? 'build/apps' : entry.outputRoot, 'package outputRoot', true) };
   });
+  const configuredPublishers = input.publishers === undefined ? [] : input.publishers, publisherNames = new Set();
+  if (!Array.isArray(configuredPublishers) || configuredPublishers.length > 64) throw new Error('publishers must be at most 64 entries');
+  const publishers = configuredPublishers.map(entry => {
+    fields(entry, ['name', 'runner', 'package', 'repository', 'appName', 'wait', 'timeoutMs'], 'publisher');
+    if (typeof entry.name !== 'string' || !entry.name.trim() || entry.name.length > 80 ||
+        /[\x00-\x1f\x7f]/.test(entry.name) || publisherNames.has(entry.name) ||
+        [...entry.name].some(c => c.codePointAt(0) >= 0xd800 && c.codePointAt(0) <= 0xdfff))
+      throw new Error('Publisher names must be unique scalar text');
+    publisherNames.add(entry.name);
+    if (!packages.some(item => item.name === entry.package)) throw new Error('Publisher must select a configured package');
+    if (typeof entry.repository !== 'string' || entry.repository.length > 180 ||
+        !/^[a-z0-9][a-z0-9-]*\/[a-z0-9_][a-z0-9_.-]*$/i.test(entry.repository) ||
+        entry.repository.includes('..') || entry.repository.endsWith('.git'))
+      throw new Error('Publisher requires an explicit OWNER/REPO, never a URL or inferred remote');
+    const appName = entry.appName;
+    if (typeof appName !== 'string' || !appName.trim() || appName.length > 80 || /[/\\\x00-\x1f\x7f]/.test(appName))
+      throw new Error('Publisher requires an explicit application name');
+    const slug = appName.trim().toLowerCase().replace(/\s+/g, '-');
+    if (!/^[a-z0-9][a-z0-9_-]{0,79}$/.test(slug)) throw new Error('Publisher application name must form a safe ASCII URL component');
+    const runner = relativeName(entry.runner, 'publisher runner');
+    if (!runner.endsWith('.mjs')) throw new Error('Publisher runner must be an explicit standalone .mjs generic publisher');
+    const wait = entry.wait === undefined ? false : entry.wait;
+    const timeoutMs = entry.timeoutMs === undefined ? 900000 : entry.timeoutMs;
+    if (typeof wait !== 'boolean' || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 900000)
+      throw new Error('Publisher wait must be boolean; timeout must be 1000..900000 ms');
+    return { name: entry.name, runner, package: entry.package, repository: entry.repository, appName, slug, wait, timeoutMs };
+  });
   return { format: 1, workspace, sourceRoot, runtimeRoot, applications,
-    testSuites, benchmarks, packages,
+    testSuites, benchmarks, packages, publishers,
     testRunners: testRunners.map(file => relativeName(file, 'test runner')), inventory: roles,
     configured: true, fingerprint: createHash('sha256').update(JSON.stringify(input)).digest('hex') };
 }

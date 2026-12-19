@@ -127,14 +127,23 @@ cover60K/64K buffers,4096-line limits, lazy paint/context, and a65536-scalar,
 repair one/two72-column rows rather than the864-cell viewport; no-op movement and
 over-limit native input write zero editor cells. File safety remains unchanged.
 
-## 5. Navigation, search and presentation — next
+## 5. Navigation, search and presentation — implemented
 
-- [ ] Vertical/horizontal scrollbars and line/column status.
-- [ ] Find/Find Next/Replace using callback dialogs; replacements are undoable.
-- [ ] Cached source-preserving Lisp highlighting using existing lexical APIs,
+- [x] Vertical/horizontal scrollbars and line/column status.
+- [x] Find/Find Next/Replace using callback dialogs; replacements are undoable.
+- [x] Cached source-preserving Lisp highlighting using existing lexical APIs,
       without reader/eval or per-frame reparsing.
-- [ ] A short editor-specific Ubuntu/Tauri keyboard/mouse/text/clipboard
+- [x] A short editor-specific Ubuntu/Tauri keyboard/mouse/text/clipboard
       acceptance card, with explicit consent for real clipboard access.
+
+Find uses bounded literal patterns and indexed scalar scans; Replace All is one
+preflighted undoable edit. Dialog callbacks reject changed document targets.
+Width caches and lexical row checkpoints update per mutation, not per frame.
+Syntax uses bounded4096-scalar `pretty-syntax` chunks and stops downstream repair
+when unchanged lexical state rejoins; overlong words use symbol/literal fallback.
+Compiled host fixtures exercise native search dialogs, scrollbar clicks,
+actual token colors and multiline-state repair without source evaluation.
+`tools/browser/editor-acceptance.md` is a pending human checklist, not sign-off.
 
 There is no requirement for a pixel UI or a new VM/input ABI. Broader platform,
 IME/font and OS certification stays separate from these implementation stages.

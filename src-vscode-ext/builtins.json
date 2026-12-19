@@ -3890,8 +3890,14 @@
   "ui-draw-text-editor!": {
     "category": "The system",
     "kind": "procedure",
-    "call": "(ui-draw-text-editor! editor rectangle focused? theme)",
+    "call": "(ui-draw-text-editor! editor rectangle focused? theme [syntax?])",
     "description": "Requires console-ui. Paint only the viewport's intersection with current shared staging damage, using bounded visible line slices from the gap buffer. Selection/caret and four-cell tabs retain scalar offsets; unsupported glyphs show ? without changing data. Never materialize full text or expand offscreen line tails. Owner controls focus/damage; no screen/input ownership."
+  },
+  "ui-draw-text-editor-scrollbars!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-draw-text-editor-scrollbars! editor viewport theme)",
+    "description": "Requires console-ui. Paint one-cell vertical/right and horizontal/bottom scrollbars outside the supplied viewport, honoring shared staging clips. CP437 arrows, shaded track and one-cell proportional thumb; zero ranges stay disabled. No text mutation, screen lease or input owner."
   },
   "ui-draw-textbox!": {
     "category": "The system",
@@ -4235,6 +4241,12 @@
     "call": "(ui-text-editor-dispatch! editor event rectangle focused?)",
     "description": "Requires console-ui. Handle normalized editing in the owner's loop: Shift+navigation selects, Ctrl+A selects all, Ctrl+Z/Y or Ctrl+Shift+Z undo/redo. Enter/Tab replace selection with LF/indent; Shift+Tab unindents lines. Arrows/Home/End/PageUp/PageDown and Ctrl+Home/End navigate. Primary press/drag selects with edge autoscroll; recovery cancels drag, not selection. Printable typing/deletion runs group for bounded undo. Use an editor view for captured drag and Tab indentation; Ctrl+Tab traverses focus. No reader, clipboard or native text integration here."
   },
+  "ui-text-editor-find!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-editor-find! editor pattern [case-sensitive?])",
+    "description": "Requires console-ui. Find literal scalar text from selection end/caret, wrapping once. Pattern1..512 scalars; default case-sensitive, optional Unicode char-ci matching. Select a found range and return copied (start end), or #f without changing selection/history. No regex, reader/eval, full text copy or I/O."
+  },
   "ui-text-editor-length": {
     "category": "The system",
     "kind": "procedure",
@@ -4253,6 +4265,12 @@
     "call": "(ui-text-editor-native-target editor console-cell)",
     "description": "Requires console-ui. Return a windowed ui-text-input target with identity, at most750 copied scalars, global selection, mutation version, supplied cell, editor kind, origin and document length. Wide selections use range-only context. No full text materialization or native access."
   },
+  "ui-text-editor-position": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-editor-position editor)",
+    "description": "Requires console-ui. Return copied one-based (line visual-column) coordinates, using indexed lines and four-cell tab stops. No text copies, caret movement or I/O."
+  },
   "ui-text-editor-presentation-state": {
     "category": "The system",
     "kind": "procedure",
@@ -4265,11 +4283,41 @@
     "call": "(ui-text-editor-redo! editor)",
     "description": "Requires console-ui. Redo one retained patch/group, restoring caret/selection/revision. Return whether changed; new editing invalidates the redo branch. No I/O."
   },
+  "ui-text-editor-replace-all!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-editor-replace-all! editor pattern replacement [case-sensitive?])",
+    "description": "Requires console-ui. Replace all non-overlapping literal matches as one bounded undoable operation. Return replacement count (0 for no content change), or #f on scalar/line-limit refusal with text/selection/history intact. Validate/preflight output size before building it. Default case-sensitive; no regex/eval or I/O."
+  },
+  "ui-text-editor-replace-match!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-editor-replace-match! editor pattern replacement [case-sensitive?])",
+    "description": "Requires console-ui. Replace only a currently selected literal match as one undoable edit; return content-change boolean. Validate first, retain selection on mismatch/limit refusal, and never search or perform partial replacement. Default case-sensitive. No I/O or regex."
+  },
   "ui-text-editor-replace-selection!": {
     "category": "The system",
     "kind": "procedure",
     "call": "(ui-text-editor-replace-selection! editor insertion)",
     "description": "Requires console-ui. Replace the current scalar selection with validated text as one undoable edit; collapse at its end. Refuse document limits atomically, set limit state and return #f. Return #t on content change. No clipboard/file access."
+  },
+  "ui-text-editor-scroll!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-editor-scroll! editor left top viewport)",
+    "description": "Requires console-ui. Clamp exact signed viewport offsets to the current scroll range, preserving text/caret/selection. Break typing grouping; return whether scrolling changed. No input reader or automatic caret-follow."
+  },
+  "ui-text-editor-scroll-range": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-editor-scroll-range editor viewport)",
+    "description": "Requires console-ui. Return copied (max-left max-top) offsets, including an end-of-line caret cell. Cache indexed visual line widths per mutation; no text copies or native access."
+  },
+  "ui-text-editor-scrollbar-dispatch!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-editor-scrollbar-dispatch! editor event bar vertical? viewport gesture)",
+    "description": "Requires console-ui. Route normalized primary press/drag/release on a supplied scrollbar. Arrow cells step one; track positions jump; thumb drag uses captured owner events and clamps outside release. Return the next gesture or #f. Owner keeps capture/focus/damage; cancellation/recovery/resize clears gestures, not selection."
   },
   "ui-text-editor-select!": {
     "category": "The system",
@@ -4294,6 +4342,12 @@
     "kind": "procedure",
     "call": "(ui-text-editor-state editor)",
     "description": "Requires console-ui. Copy (text caret top left goal limit-refused? anchor revision can-undo? can-redo? dragging?) for damage comparisons. History itself is private, bounded to128 edits and262144 retained patch scalars; no input/file authority."
+  },
+  "ui-text-editor-syntax-damage": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-editor-syntax-damage before editor viewport)",
+    "description": "Requires console-ui. Cache source-preserving pretty-syntax row checkpoints and plan repaint through changed lexical state. Repair one mutation from the changed line until unchanged tail state rejoins; otherwise rebuild once. Bounded4096-scalar chunks preserve strings/quoted symbols/comments across boundaries; overlong words use symbol/literal color. No read/eval, full document copy, I/O or per-frame reparsing."
   },
   "ui-text-editor-undo!": {
     "category": "The system",

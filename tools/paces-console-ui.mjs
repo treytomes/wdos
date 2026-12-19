@@ -17,6 +17,7 @@ const fileSuite = readFileSync(new URL('../tests/editor-file/test.lisp', import.
 const documentSuite = readFileSync(new URL('../tests/console-ui/editor-document.lisp', import.meta.url), 'utf8');
 const bufferSuite = readFileSync(new URL('../tests/console-ui/editor-buffer.lisp', import.meta.url), 'utf8');
 const largeSuite = readFileSync(new URL('../tests/console-ui/editor-large.lisp', import.meta.url), 'utf8');
+const finishingSuite = readFileSync(new URL('../tests/console-ui/editor-finishing.lisp', import.meta.url), 'utf8');
 group('console-ui standard library');
 await check('editor-file import is quiet, shipped offline and never creates a backup or device operation',async()=>{
   assert.ok(COG_LIBRARY.includes('lib/editor-file.lisp'));
@@ -67,6 +68,44 @@ await check('batch CLI imports console-ui and drives data without claiming nativ
 });
 for (const compiled of [false, true]) {
   const vm = compiled ? 'compiled' : 'reference';
+  await check(`${vm} editor finishing search, scrollbars, status and cached syntax`,async()=>{
+    const text=await typeLines(['(load "/home/finishing-tests.lisp")','(define result (run-tests/report))',
+      '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
+      {compiled,boot:true,lib:true,files:{'/home/finishing-tests.lisp':finishingSuite}});
+    assert.doesNotMatch(text,/error:|FAIL/u);assert.ok(text.endsWith('#t\n> '),text);
+  });
+  await check(`${vm} editor finishing dialogs search/replace and guarded target changes`,async()=>{
+    const text=await typeLines([
+      '(load "/home/demo.lisp")',
+      '(define app (ui-editor-text-application "/tmp"))',
+      '(ui-layout! app \'(80 24))',
+      '(define editor (vector-ref (ui-model app) 0))',
+      '(ui-text-editor-replace-selection! editor "one two one")',
+      '(ui-dispatch! app (ui-key-event \'f7 #f \'() \'down))',
+      '(ui-close-dialog! app "one")',
+      '(unless (equal? (ui-text-editor-selection editor) \'(0 3)) (error "Find dialog"))',
+      '(ui-dispatch! app (ui-key-event \'f8 #f \'() \'down))',
+      '(unless (equal? (ui-text-editor-selection editor) \'(8 11)) (error "Find next"))',
+      '(ui-dispatch! app (ui-key-event \'f9 #f \'() \'down))',
+      '(ui-close-dialog! app "one")',
+      '(ui-close-dialog! app "X")',
+      '(ui-close-dialog! app \'all)',
+      '(unless (equal? (ui-editor-application-text app) "X two X") (error "Replace dialogs"))',
+      '(ui-dispatch! app (ui-key-event \'z #f \'(ctrl) \'down))',
+      '(unless (equal? (ui-editor-application-text app) "one two one") (error "Replace all undo"))',
+      '(ui-dispatch! app (ui-key-event \'f9 #f \'() \'down))',
+      '(ui-close-dialog! app "one")',
+      '(ui-text-editor-replace-selection! editor "changed")',
+      '(define retained (ui-editor-application-text app))',
+      '(ui-close-dialog! app "Y")',
+      '(unless (and (not (ui-modal app)) (equal? retained (ui-editor-application-text app)) (string-search (vector-ref (ui-model app) 3) "target changed")) (error "stale replacement target"))',
+      '(ui-dispatch! app (ui-key-event \'f7 #f \'() \'down))',
+      '(ui-close-dialog! app #f)',
+      '(unless (equal? retained (ui-editor-application-text app)) (error "Search cancel"))',
+      '(display "FINISHING_DIALOGS_OK")',
+    ],{compiled,boot:true,lib:true,files:{'/home/demo.lisp':example}});
+    assert.doesNotMatch(text,/error:/u);assert.match(text,/FINISHING_DIALOGS_OK/u);
+  });
   await check(`${vm} gap buffer and incremental indexes match oracle with line-local painting`,async()=>{
     const text=await typeLines(['(load "/home/buffer-tests.lisp")','(define result (run-tests/report))',
       '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
@@ -222,7 +261,7 @@ for (const compiled of [false, true]) {
   await check(`${vm} console-ui procedure documentation matches the authority`, async () => {
     const source = readFileSync(new URL('../lib/documentation.lisp', import.meta.url), 'utf8');
     const entries = [...source.matchAll(/\((ui-[^ ]+) "The system" procedure "([^"]*)"\s+"(Requires console-ui\.[^"]*)"\)/gu)];
-    assert.equal(entries.length, 106);
+    assert.equal(entries.length, 115);
     const text = await typeLines(["(require 'console-ui)", ...entries.map(m =>
       `(equal? (documentation '${m[1]}) ${JSON.stringify(`${m[2]}\n${m[3]}`)})`)],
     { compiled, boot: true, lib: true });
@@ -230,6 +269,16 @@ for (const compiled of [false, true]) {
     assert.equal(text.match(/#t\n/gu)?.length, entries.length, text);
   });
 }
+await check('compiled editor Replace All handles 65536 matches as one undoable edit',async()=>{
+  const text=await typeLines(["(require 'console-ui)",
+    '(define editor (ui-text-editor (make-string 65536 #\\a) 65536 4096))',
+    '(= (ui-text-editor-replace-all! editor "a" "b") 65536)',
+    '(string=? (ui-text-editor-value editor) (make-string 65536 #\\b))',
+    '(ui-text-editor-undo! editor)',
+    '(and (string=? (ui-text-editor-value editor) (make-string 65536 #\\a)) (not (ui-text-editor-can-undo? editor)))'],
+    {compiled:true,boot:true,lib:true});
+  assert.doesNotMatch(text,/error:|#f\n/u);assert.equal(text.match(/#t\n/gu)?.length,4,text);
+});
 await check('compiled large gap buffer keeps editing/paint/context lazy and refuses exact limits atomically',async()=>{
   const text=await typeLines(['(load "/home/large-buffer-tests.lisp")','(define result (run-tests/report))',
     '(and (> (cadr result) 0) (= (car result) (cadr result)))'],

@@ -494,6 +494,24 @@ explicitly defaulting to Cancel. Failed/cancelled Open preserves text/caret.
 Named Save is direct; unnamed Save and Save As use the existing picker, with
 existing-target confirmation. The legacy path-only workbench above never writes.
 
+The right/bottom scrollbars step with arrows, jump on track clicks and drag the
+thumb; scrolling preserves caret/selection. The bottom status reports one-based
+line and visual column (four-cell tab stops).
+**Ctrl+F/F7** opens Find, **F8** finds the next match and wraps once, and
+**Ctrl+H/F9** opens Replace. Enter literal text, then replacement text (empty
+deletes), then choose Replace next or Replace all. Edit/Match case toggles
+case-sensitive matching; no regular expressions are interpreted.
+Replacement is undoable, with Replace all recorded as one operation.
+Cancel, missing matches, stale document targets and limit refusal retain text.
+
+View/Lisp syntax colors toggles lexical coloring, enabled automatically for
+opened `.lisp`/`.scm` files. It never reads or evaluates the source.
+Cached row checkpoints carry strings/comments/quoted symbols across bounded
+chunks and repair downstream rows only until their lexical state rejoins.
+Overlong words use symbol/literal coloring; this is not syntax validation.
+Selection/caret colors take precedence. Physical acceptance is tracked separately
+in `tools/browser/editor-acceptance.md`.
+
 The optional `(require 'editor-file)` service owns explicit binary file I/O.
 It strictly decodes UTF-8, retains the initial BOM and LF/CRLF/CR convention,
 and preserves missing final newlines. Malformed UTF-8, unsupported controls or
@@ -548,6 +566,14 @@ line-level invalidation. The full-text state/value APIs remain explicit copies.
 The painter skips unrelated shared staging damage and renders visible line
 slices only. Scroll/layout/focus, replacement or untracked edits can require
 a viewport repaint.
+
+Reusable navigation/search APIs are `ui-text-editor-position`,
+`ui-text-editor-scroll-range`, `ui-text-editor-scroll!`,
+`ui-text-editor-scrollbar-dispatch!`, `ui-draw-text-editor-scrollbars!`,
+`ui-text-editor-find!`, `ui-text-editor-replace-match!` and
+`ui-text-editor-replace-all!`. Owners retain capture, callbacks and input routing.
+The optional final boolean on `ui-draw-text-editor!` enables syntax colors;
+`ui-text-editor-syntax-damage` extends line damage through changed lexical state.
 
 The live example model holds the document in slot0; use
 `(ui-editor-application-text app)` for a copied live/final query. Cleanup

@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '1357fa558d84';
+const VERSION = '049a2651dd38';
 const CACHE = `wdos-${VERSION}`;
 
 // What another app shares with the installed app (the manifest's
@@ -131,6 +131,9 @@ const PRECACHE = [
     './lib/console-ui/editor-model.lisp',
     './lib/console-ui/editor-buffer.lisp',
     './lib/console-ui/editor-view.lisp',
+    './lib/console-ui/editor-navigation.lisp',
+    './lib/console-ui/editor-search.lisp',
+    './lib/console-ui/editor-syntax.lisp',
     './lib/console-ui/text-input.lisp',
     './lib/console-ui/editor-clipboard.lisp',
     './lib/console-ui/radio.lisp',

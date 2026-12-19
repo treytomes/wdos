@@ -81,7 +81,7 @@ class PackageManager {
       const key = project.workspace + ':' + entry.name; this.records.delete(key); this.records.set(key, record);
       if (this.records.size > 128) this.records.delete(this.records.keys().next().value);
     }
-    return record;
+    return JSON.parse(JSON.stringify(record));
   }
   child(nodePath, args, cwd, signal) {
     return new Promise(resolve => {
@@ -131,7 +131,7 @@ class PackageManager {
     } };
   }
   cancel() { this.abort?.abort(); }
-  status() { return { active: this.active, records: [...this.records.values()] }; }
+  status() { return { active: this.active, records: JSON.parse(JSON.stringify([...this.records.values()])) }; }
   async dispose() {
     this.closed = true; this.cancel(); await this.current?.catch(() => {});
     if (this.built && !this.built.leases) await fs.rm(this.built.runtime.directory, { recursive: true, force: true });

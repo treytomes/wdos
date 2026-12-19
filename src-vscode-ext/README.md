@@ -47,7 +47,11 @@ start Pharo, use a cog-lisp image, or depend on the cog-lisp checkout.
 - **[Inspect/build/preview exact applications](docs/application-packaging.md)**:
   shared authoritative packager preflight, advisory literal dependencies, fresh
   output, complete shipping inventories and captured production previews.
-  JSON tooling alone never builds; publishing remains separate and unimplemented.
+  JSON tooling alone never builds; publishing remains separate and explicitly gated.
+- **[Publisher dry-run/live confirmation](docs/publishing.md)** freezes accepted
+  shipping files and the configured generic runner. No repository is inferred;
+  successful dry-run and separate modal approval gate one live attempt.
+  Cancellation cannot roll back an issued remote operation.
 - Explicit [project configuration](docs/project-configuration.md), named
   applications, fresh execution profiles, lazy512-file source catalogues and
   visible index/runtime/host status. The compiler's dependency budgets are unchanged.

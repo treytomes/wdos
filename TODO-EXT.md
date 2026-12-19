@@ -106,9 +106,9 @@ This closes phase3's practical adapter acceptance, not native OS certification.
   allowlist or copying the whole project/personal home.
 - [x] Build into a fresh output directory and offer local packaged-app preview.
 - [x] Show the exact shipping inventory, runtime fingerprint and license notices.
-- [ ] Integrate lisp-wdos's generic publisher as an explicitly configured action.
+- [x] Integrate lisp-wdos's generic publisher as an explicitly configured action.
   Keep publishing dry-run separate from packaging/local preview.
-- [ ] Require explicit confirmation for commit/push, with an explicit repository
+- [x] Require explicit confirmation for commit/push, with an explicit repository
   and the publisher's existing destination/concurrency safety checks.
 - [x] Demonstrate the complete ELIZA edit/test/package/preview workflow without
   publishing anything automatically.
@@ -121,7 +121,15 @@ cancellable and serialized against tests/benchmarks; no publisher is called.
 scratch comment, runs compiled EOF, preserves ELIZA/VADER allowlist/notices and
 reaches real chat with observed page ticks. Reports/preview use fixed columns;
 the former endless Beside layout suppressed rAF and stalled the app.
-Publisher dry-run/live confirmation integration remains pending.
+Publisher integration now uses explicit runner/package/repository/appName data,
+local exact shipping/runner snapshots, modal dry-run network consent and a recent
+successful dry-run plus one-use live commit/push grant. Generic destination/Pages/
+concurrency checks are unchanged. No default repo, no automatic retry/rollback.
+VS Code1.90 extension tests refuse dialogs: preserve/test that boundary, never
+bypass it. Synthetic approval/routing/cancel and seven original generic offline
+safety tests make no real GitHub calls/commits/pushes. Authenticated deployment
+and actual modal approval remain explicit user operations, not certification.
+Phase4 implementation is complete with these limits.
 
 ## 5. Domain-specific authoring and inspection
 

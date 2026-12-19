@@ -14,11 +14,12 @@ async function main() {
   const manifests = process.argv.includes('--manifests');
   const elizaPackage = process.argv.includes('--packaging-eliza');
   const packaging = process.argv.includes('--packaging') || elizaPackage;
+  const publishing = process.argv.includes('--publishing');
   try {
     fs.writeFileSync(path.join(folder, 'sample.lisp'), '(define (square x)\n  "Square a number."\n  (begin (call-with-output-file "/home/value.txt" (lambda (out) (display (* x x) out))) (* x x)))\n(square 5)\n(when (main-module?) (call-with-output-file "/home/result.txt" (lambda (out) (display (square 12) out))))\n');
     fs.mkdirSync(path.join(folder, '.vscode'));
     fs.writeFileSync(path.join(folder, '.vscode/settings.json'), JSON.stringify({ 'wdos.nodePath': process.execPath }));
-    if (preview || explorer || manifests || packaging) fs.writeFileSync(path.join(folder, '.vscode/settings.json'), JSON.stringify({ 'wdos.nodePath': process.execPath, 'wdos.languageServer': false }));
+    if (preview || explorer || manifests || packaging || publishing) fs.writeFileSync(path.join(folder, '.vscode/settings.json'), JSON.stringify({ 'wdos.nodePath': process.execPath, 'wdos.languageServer': false }));
     if (elizaPackage) {
       const repository = path.resolve(__dirname, '../../..'), source = path.resolve(repository, '../lisp-wdos');
       const manifest = JSON.parse(fs.readFileSync(path.join(repository, 'docs/applications/eliza.app.json'), 'utf8'));
@@ -42,7 +43,7 @@ async function main() {
     await runTests({
       version: '1.90.0',
       extensionDevelopmentPath: path.join(__dirname, '../..'),
-      extensionTestsPath: path.join(__dirname, preview ? 'preview-suite.js' : explorer ? 'explorer-suite.js' : manifests ? 'manifest-suite.js' : packaging ? 'packaging-suite.js' : 'suite.js'),
+      extensionTestsPath: path.join(__dirname, preview ? 'preview-suite.js' : explorer ? 'explorer-suite.js' : manifests ? 'manifest-suite.js' : packaging ? 'packaging-suite.js' : publishing ? 'publisher-suite.js' : 'suite.js'),
       extensionTestsEnv: { WDOS_TEST_PROFILE: profile, WDOS_TEST_NODE: process.execPath, WDOS_TEST_ELIZA_PACKAGE: elizaPackage ? '1' : '' },
       launchArgs: [folder, '--user-data-dir=' + profile, ...(preview ? ['--remote-debugging-port=0'] : []),
         '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--no-sandbox'],

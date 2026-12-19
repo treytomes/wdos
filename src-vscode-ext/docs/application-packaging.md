@@ -103,7 +103,8 @@ init, native source mount, network or audible backend in production preview.
   Original app/init/data and independent fixtures are unchanged; no publishing.
 - `npm run test:manifests`: real JSON completion/diagnostics, no build on open.
 
-Publisher configuration, dry-run and live commit/push confirmation remain pending.
-Packaging and local preview never call the publisher or infer a repository.
+Separate [publisher configuration/dry-run/live confirmation](publishing.md) is now
+available only when explicitly configured. Packaging and local preview never call
+the publisher or infer a repository.
 Physical browser/OS/input/audio and universal performance certification remain
 separate from these scoped real-runtime/webview checks.

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Isolated editor acceptance</title>
+<style>
+body { margin:0; background:#182030; color:white; font:14px monospace }
+#controls { position:fixed; bottom:0; padding:8px; height:110px; box-sizing:border-box; width:100%; overflow:auto }
+#screen { position:absolute; top:0; left:0 }
+</style>
+<canvas id="screen" role="img" aria-label="Isolated editor console"></canvas>
+<div id="controls">
+  <strong>Fresh memory filesystem only. No personal home, native bridge or OS clipboard.</strong>
+  <button id="start" disabled>Start editor</button>
+  <button id="stop">Dispose</button>
+  <div id="status" role="status">Starting…</div>
+</div>
+<script type="module" src="editor-acceptance.js"></script>
+</html>

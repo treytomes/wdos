@@ -976,7 +976,7 @@ for (const compiled of [false, true]) {
       for (const c of 'draft') press(c);
       press('Enter');
       for (const c of 'text') press(c);
-      await until(p, () => p.rows()[7]?.trim() === 'draft' && p.rows()[8]?.trim().startsWith('text') === true);
+      await until(p, () => p.rows()[7]?.slice(2,74).trim() === 'draft' && p.rows()[8]?.trim().startsWith('text') === true);
       const clear = p.text.clear.bind(p.text);
       let clears = 0;
       p.text.clear = () => { clears++; return clear(); };
@@ -994,9 +994,9 @@ for (const compiled of [false, true]) {
       await until(p, () => p.text.getCellColor(left + 3, top + 8).bg?.r === 255);
       pointer(2); pointer(3);
       await until(p, () => p.rows().some(row => row.includes(`Loaded: ${root}/input.txt`)) &&
-        p.rows()[7]?.trim() === 'opened' && p.rows()[8]?.trim() === 'text');
-      assert.equal(p.rows()[7]?.trim(), 'opened');
-      assert.equal(p.rows()[8]?.trim(), 'text');
+        p.rows()[7]?.slice(2,74).trim() === 'opened' && p.rows()[8]?.slice(2,74).trim() === 'text');
+      assert.equal(p.rows()[7]?.slice(2,74).trim(), 'opened');
+      assert.equal(p.rows()[8]?.slice(2,74).trim(), 'text');
       p.keyboard.key('End', {ctrlKey:true}); p.keyboard.release('End', {ctrlKey:true});
       press('!');
       await until(p, () => p.rows()[8]?.trim().startsWith('text!') === true);
@@ -1019,6 +1019,61 @@ for (const compiled of [false, true]) {
       assert.equal(p.replFailures, 0, p.rows().join('\n'));
     } finally { p.close(); }
   });
+  if (compiled) await check('compiled: console-ui editor finishing uses native search dialogs, scrollbars and cached Lisp colors',async()=>{
+    const p=examplesPrompt(true);
+    const press=(/** @type {string} */ key)=>{p.keyboard.key(key);p.keyboard.release(key);};
+    const chord=(/** @type {string} */ key,/** @type {Partial<KeyboardEvent>} */ mods)=>{
+      p.keyboard.key(key,mods);p.keyboard.release(key,mods);
+    };
+    const owner=p.text.consoleInput,root='/tmp/ui-editor-finishing',source=`${root}/source.lisp`;
+    const text='(list "one" 2)\n; one\n(list "one" #t)\n(set! syntax-eval-probe 99)\n; '+'x'.repeat(100)+'\n'+
+      Array.from({length:20},(_,i)=>`; extra ${i}\n`).join('');
+    const context=()=>{assert.ok(owner.text.context);return /** @type {NonNullable<typeof owner.text.context>} */(owner.text.context);};
+    const pointer=(/** @type {number} */ action,/** @type {number} */ x,/** @type {number} */ y)=>
+      owner.admitDevice({kind:'pointer',x:x*8+4,y:y*12+6,id:1,pointerType:1,action,button:1,buttons:action===2?1:0,modifiers:0});
+    try {
+      await p.settle();await p.type(`(make-directory "${root}")`);
+      const fd=/** @type {number} */(p.vfs.open(source,14));p.vfs.write(fd,new TextEncoder().encode(text));p.vfs.close(fd);
+      await p.type('(define syntax-eval-probe 0)');await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type(`(begin (ui-run! (ui-editor-text-application "${root}")) (if #f #f))`,false);
+      await until(p,()=>owner.text.context?.text===''&&p.rows()[1]?.includes('Text editor:')===true);
+      press('F2');await until(p,()=>owner.text.context?.text==='*');
+      owner.replaceText(context(),0,1,'source.lisp',3);await until(p,()=>owner.text.context?.text==='source.lisp');
+      press('Enter');await until(p,()=>owner.text.context?.text===text&&p.rows()[7]?.includes('(list "one" 2)')===true);
+      assert.deepEqual(p.text.getCellColor(14,7).fg,{r:255,g:85,b:255,a:255},'loaded numeric token color');
+      assert.deepEqual(p.text.getCellColor(14,7).fg,{r:255,g:85,b:255,a:255});
+      assert.deepEqual(p.text.getCellColor(8,7).fg,{r:85,g:255,b:85,a:255});
+      assert.ok(p.rows().some(row=>row.includes('Ln 1 Col 1')));
+      press('F7');await until(p,()=>p.rows().some(row=>row.includes('Literal text to find'))&&owner.text.context?.text==='');
+      owner.text.commit('one',3);await until(p,()=>owner.text.context?.text==='one');
+      press('Enter');await until(p,()=>owner.text.context?.text===text&&owner.text.context.start===7&&owner.text.context.end===10);
+      press('F8');await until(p,()=>owner.text.context?.start===17&&owner.text.context.end===20);
+      press('F9');await until(p,()=>p.rows().some(row=>row.includes('Replace: Find'))&&owner.text.context?.text==='one');
+      press('Enter');await until(p,()=>p.rows().some(row=>row.includes('Replace: Text'))&&owner.text.context?.text==='');
+      owner.text.commit('two',3);await until(p,()=>owner.text.context?.text==='two');
+      press('Enter');await until(p,()=>p.rows().some(row=>row.includes('Replace all'))&&owner.text.context?.text==='');
+      press('ArrowDown');press('Tab');press('Enter');
+      const replaced=text.replaceAll('one','two');
+      await until(p,()=>owner.text.context?.text===replaced&&p.rows().some(row=>row.includes('Replaced 3')));
+      chord('z',{ctrlKey:true});await until(p,()=>owner.text.context?.text===text);
+      chord('Home',{ctrlKey:true});await until(p,()=>owner.text.context?.start===0&&p.rows()[7]?.includes('(list "one" 2)')===true);
+      pointer(2,74,18);pointer(3,74,18);
+      await until(p,()=>p.rows()[7]?.includes('; one')===true);
+      pointer(2,73,19);pointer(3,73,19);
+      await until(p,()=>p.text.cell(2,7)===' '&&p.text.cell(3,7)==='o');
+      chord('Home',{ctrlKey:true});await until(p,()=>p.rows()[7]?.includes('(list "one" 2)')===true&&owner.text.context?.start===0);
+      owner.replaceText(context(),6,7,'',1);
+      const broken=text.slice(0,6)+text.slice(7);
+      await until(p,()=>owner.text.context?.text===broken&&p.text.getCellColor(2,8).fg.g===255);
+      assert.deepEqual(p.text.getCellColor(2,8).fg,{r:85,g:255,b:85,a:255},'lexical repair propagates into unchanged next line');
+      chord('z',{ctrlKey:true});await until(p,()=>owner.text.context?.text===text&&p.text.getCellColor(2,8).fg.g===85);
+      assert.deepEqual(p.text.getCellColor(2,8).fg,{r:85,g:85,b:85,a:255});
+      press('Escape');await until(p,()=>p.text.inputActive&&owner.selection===0);
+      await p.type('(= syntax-eval-probe 0)');
+      assert.ok(p.rows().includes('#t'),p.rows().join('\n'));
+      assert.equal(p.replFailures,0,p.rows().join('\n'));
+    } finally {p.close();}
+  });
   if (compiled) await check('compiled: console-ui large editor uses bounded native windows and line-local cell writes', async () => {
     const p=examplesPrompt(true);
     const press=(/** @type {string} */ key)=>{p.keyboard.key(key);p.keyboard.release(key);};
@@ -1037,6 +1092,7 @@ for (const compiled of [false, true]) {
       await p.type('(load "/usr/examples/console-ui.lisp")');
       await p.type(`(define large-editor-app (ui-editor-text-application "${root}"))`);
       await p.type('(define large-editor-materialized? #f)');
+      await p.type('(define large-editor-pointer-count 0)');
       await p.type(`(let* ((callbacks (vector-ref large-editor-app 9)) (paint (vector-ref callbacks 3)) (event (vector-ref callbacks 1)))
         (vector-set! callbacks 3 (lambda (app damage)
           (paint app damage)
@@ -1045,15 +1101,27 @@ for (const compiled of [false, true]) {
               (set! large-editor-materialized? #t)))))
         (vector-set! callbacks 1 (lambda (app input target)
           (event app input target)
-          (when (eq? (vector-ref input 0) 'pointer) (console-write-at! 0 23 "POINTER_READY")))))`);
+          (when (eq? (vector-ref input 0) 'pointer)
+            (set! large-editor-pointer-count (+ large-editor-pointer-count 1))))))`);
+      // Observe a completed production render, not a partially received row.
+      await p.type(`(define large-editor-render ui-render!)
+        (set! ui-render! (lambda (app)
+          (large-editor-render app)
+          (let ((editor (vector-ref (ui-model app) 0)))
+            (when (vector? editor)
+              (console-write-at! 0 24 (string-append
+                (number->string (vector-ref editor 21)) "/" (number->string (vector-ref editor 1)) "/"
+                (number->string (vector-ref editor 2)) "/" (number->string large-editor-pointer-count) "/"
+                (if (vector-ref editor 5) "1" "0") (make-string 64 #\\space)))
+              (console-flush))))))`);
       await p.type('(begin (ui-run! large-editor-app) (if #f #f))',false);
       await until(p,()=>owner.text.context?.text===''&&p.rows()[1]?.includes('Text editor:')===true);
       press('F2');await until(p,()=>owner.text.context?.text==='*');
       owner.replaceText(context(),0,1,'large.txt',3);await until(p,()=>owner.text.context?.text==='large.txt');
       press('Enter');
-      await until(p,()=>p.rows().some(row=>row.includes(`Loaded: ${source}`))&&p.rows()[7]?.trim().startsWith('row0000')===true);
+      await until(p,()=>p.rows().some(row=>row.includes(`Loaded: ${source}`))&&p.rows()[24]?.trim()==='1/0/0/0/0');
       chord('End',{ctrlKey:true});
-      await until(p,()=>owner.text.context?.text.endsWith('TAIL')===true&&p.rows()[18]?.trim()==='TAIL_');
+      await until(p,()=>owner.text.context?.text.endsWith('TAIL')===true&&p.rows()[24]?.trim()===`1/${data.length}/4084/0/0`);
       assert.equal(context().text.length,750,'only the bounded context is published');
       const draw=p.text.setConsoleCell.bind(p.text);
       let cells=0;const rows=new Set();
@@ -1062,20 +1130,20 @@ for (const compiled of [false, true]) {
         return draw(x,y,glyph,fg,bg);
       };
       owner.text.commit('!',1);
-      await until(p,()=>owner.text.context?.text.endsWith('TAIL!')===true&&p.rows()[18]?.trim()==='TAIL!_');
+      await until(p,()=>owner.text.context?.text.endsWith('TAIL!')===true&&p.rows()[24]?.trim()===`2/${data.length+1}/4084/0/0`);
       assert.equal(cells,72,'one edit repairs one line, not the 864-cell viewport');
       assert.deepEqual([...rows],[18]);
       cells=0;rows.clear();owner.text.commit('OVER',3);
-      await until(p,()=>p.rows().some(row=>row.includes('Editor limit:65536')));
+      await until(p,()=>p.rows()[24]?.trim()===`2/${data.length+1}/4084/0/1`);
       assert.equal(context().text.endsWith('TAIL!'),true);
       assert.equal(cells,0,'over-limit native input changes no editor cells');
       cells=0;rows.clear();press('ArrowUp');
-      await until(p,()=>p.rows()[18]?.trim()==='TAIL!'&&p.text.getCellColor(7,17).bg?.r===65);
+      await until(p,()=>p.rows()[24]?.trim()===`2/${data.length-7}/4084/0/0`);
       assert.equal(cells,144,'caret movement repairs old/new lines only');
       assert.deepEqual([...rows].sort((a,b)=>a-b),[17,18]);
       cells=0;rows.clear();
       owner.admitDevice({kind:'pointer',x:3*8+4,y:17*12+6,id:1,pointerType:1,action:1,button:0,buttons:0,modifiers:0});
-      await until(p,()=>p.rows()[23]?.startsWith('POINTER_READY')===true);
+      await until(p,()=>p.rows()[24]?.trim()===`2/${data.length-7}/4084/1/0`);
       assert.equal(cells,0,'no-op pointer movement draws no editor cells');
       press('F3');await until(p,()=>p.rows().some(row=>row.includes(`Saved: ${source}`)));
       press('Escape');await until(p,()=>p.text.inputActive&&owner.selection===0);
@@ -1141,7 +1209,7 @@ for (const compiled of [false, true]) {
       await until(p,()=>p.rows().some(row=>row.includes('New (Ctrl+N)'))&&owner.text.context?.text==='');
       press('ArrowRight');
       await until(p,()=>p.rows().some(row=>row.includes('Select All (Ctrl+A)')));
-      press('End');press('Enter'); // Edit / Select All
+      press('Home');press('ArrowDown');press('ArrowDown');press('Enter'); // Undo, Paste, Select All
       await until(p,()=>owner.text.context?.start===0&&owner.text.context?.end===3&&owner.text.context.text==='xyz');
       assert.equal(clears,0,'document/menu/IO transitions never clear the console');
       press('Escape');
@@ -1173,7 +1241,7 @@ for (const compiled of [false, true]) {
       for (const c of 'abc') press(c);
       await until(p, () => p.rows()[7]?.trim().startsWith('abc') === true);
       chord('z', {ctrlKey:true});
-      await until(p, () => p.rows()[7]?.trim() === '_');
+      await until(p, () => p.rows()[7]?.slice(2,74).trim() === '_');
       chord('y', {ctrlKey:true});
       await until(p, () => p.rows()[7]?.trim().startsWith('abc') === true);
       chord('ArrowLeft', {shiftKey:true}); chord('ArrowLeft', {shiftKey:true});
@@ -1187,7 +1255,7 @@ for (const compiled of [false, true]) {
       press('Enter');
       await until(p, () => p.rows().some(row => row.includes(`Saved: ${root}/untitled.txt`)));
       chord('z', {ctrlKey:true});
-      await until(p, () => p.rows()[7]?.trim() === '_' && p.rows()[1]?.endsWith(' *') === true);
+      await until(p, () => p.rows()[7]?.slice(2,74).trim() === '_' && p.rows()[1]?.endsWith(' *') === true);
       chord('y', {ctrlKey:true});
       await until(p, () => p.rows()[7]?.trim().startsWith('abc') === true && !p.rows()[1]?.endsWith(' *'));
       const pointer = (/** @type {number} */ action, /** @type {number} */ x) =>

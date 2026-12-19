@@ -258,8 +258,26 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
   "Requires console-ui. Copy (text caret top left goal limit-refused? anchor revision can-undo? can-redo? dragging?) for damage comparisons. History itself is private, bounded to128 edits and262144 retained patch scalars; no input/file authority.")
 (ui-text-editor-dispatch! "The system" procedure "(ui-text-editor-dispatch! editor event rectangle focused?)"
   "Requires console-ui. Handle normalized editing in the owner's loop: Shift+navigation selects, Ctrl+A selects all, Ctrl+Z/Y or Ctrl+Shift+Z undo/redo. Enter/Tab replace selection with LF/indent; Shift+Tab unindents lines. Arrows/Home/End/PageUp/PageDown and Ctrl+Home/End navigate. Primary press/drag selects with edge autoscroll; recovery cancels drag, not selection. Printable typing/deletion runs group for bounded undo. Use an editor view for captured drag and Tab indentation; Ctrl+Tab traverses focus. No reader, clipboard or native text integration here.")
-(ui-draw-text-editor! "The system" procedure "(ui-draw-text-editor! editor rectangle focused? theme)"
+(ui-draw-text-editor! "The system" procedure "(ui-draw-text-editor! editor rectangle focused? theme [syntax?])"
   "Requires console-ui. Paint only the viewport's intersection with current shared staging damage, using bounded visible line slices from the gap buffer. Selection/caret and four-cell tabs retain scalar offsets; unsupported glyphs show ? without changing data. Never materialize full text or expand offscreen line tails. Owner controls focus/damage; no screen/input ownership.")
+(ui-text-editor-position "The system" procedure "(ui-text-editor-position editor)"
+  "Requires console-ui. Return copied one-based (line visual-column) coordinates, using indexed lines and four-cell tab stops. No text copies, caret movement or I/O.")
+(ui-text-editor-scroll-range "The system" procedure "(ui-text-editor-scroll-range editor viewport)"
+  "Requires console-ui. Return copied (max-left max-top) offsets, including an end-of-line caret cell. Cache indexed visual line widths per mutation; no text copies or native access.")
+(ui-text-editor-scroll! "The system" procedure "(ui-text-editor-scroll! editor left top viewport)"
+  "Requires console-ui. Clamp exact signed viewport offsets to the current scroll range, preserving text/caret/selection. Break typing grouping; return whether scrolling changed. No input reader or automatic caret-follow.")
+(ui-text-editor-scrollbar-dispatch! "The system" procedure "(ui-text-editor-scrollbar-dispatch! editor event bar vertical? viewport gesture)"
+  "Requires console-ui. Route normalized primary press/drag/release on a supplied scrollbar. Arrow cells step one; track positions jump; thumb drag uses captured owner events and clamps outside release. Return the next gesture or #f. Owner keeps capture/focus/damage; cancellation/recovery/resize clears gestures, not selection.")
+(ui-draw-text-editor-scrollbars! "The system" procedure "(ui-draw-text-editor-scrollbars! editor viewport theme)"
+  "Requires console-ui. Paint one-cell vertical/right and horizontal/bottom scrollbars outside the supplied viewport, honoring shared staging clips. CP437 arrows, shaded track and one-cell proportional thumb; zero ranges stay disabled. No text mutation, screen lease or input owner.")
+(ui-text-editor-find! "The system" procedure "(ui-text-editor-find! editor pattern [case-sensitive?])"
+  "Requires console-ui. Find literal scalar text from selection end/caret, wrapping once. Pattern1..512 scalars; default case-sensitive, optional Unicode char-ci matching. Select a found range and return copied (start end), or #f without changing selection/history. No regex, reader/eval, full text copy or I/O.")
+(ui-text-editor-replace-match! "The system" procedure "(ui-text-editor-replace-match! editor pattern replacement [case-sensitive?])"
+  "Requires console-ui. Replace only a currently selected literal match as one undoable edit; return content-change boolean. Validate first, retain selection on mismatch/limit refusal, and never search or perform partial replacement. Default case-sensitive. No I/O or regex.")
+(ui-text-editor-replace-all! "The system" procedure "(ui-text-editor-replace-all! editor pattern replacement [case-sensitive?])"
+  "Requires console-ui. Replace all non-overlapping literal matches as one bounded undoable operation. Return replacement count (0 for no content change), or #f on scalar/line-limit refusal with text/selection/history intact. Validate/preflight output size before building it. Default case-sensitive; no regex/eval or I/O.")
+(ui-text-editor-syntax-damage "The system" procedure "(ui-text-editor-syntax-damage before editor viewport)"
+  "Requires console-ui. Cache source-preserving pretty-syntax row checkpoints and plan repaint through changed lexical state. Repair one mutation from the changed line until unchanged tail state rejoins; otherwise rebuild once. Bounded4096-scalar chunks preserve strings/quoted symbols/comments across boundaries; overlong words use symbol/literal color. No read/eval, full document copy, I/O or per-frame reparsing.")
 (ui-text-editor-selection "The system" procedure "(ui-text-editor-selection editor)"
   "Requires console-ui. Return copied ordered scalar (start end) offsets. A collapsed selection returns (caret caret).")
 (ui-text-editor-selected-text "The system" procedure "(ui-text-editor-selected-text editor)"
@@ -291,7 +309,7 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 (ui-text-editor-length "The system" procedure "(ui-text-editor-length editor)"
   "Requires console-ui. Return the scalar document length without copying or materializing its bounded gap buffer.")
 (ui-text-editor-presentation-state "The system" procedure "(ui-text-editor-presentation-state editor)"
-  "Requires console-ui. Return a lightweight immutable-data vector for painting: mutation,caret,anchor,top,left,caret-row,selection-first/last-row,line-count,limit,dragging,length. No text/buffer copies or native access; use with ui-text-editor-damage.")
+  "Requires console-ui. Return a lightweight copied-data vector for painting: mutation,caret,anchor,top,left,caret-row,selection-first/last-row,line-count,limit,dragging,length. No text/buffer copies or native access; use with ui-text-editor-damage.")
 (ui-text-editor-damage "The system" procedure "(ui-text-editor-damage before editor rectangle)"
   "Requires console-ui. Plan bounded line damage from a presentation snapshot. A single edit repairs affected lines; line insertion/deletion repairs the shifted visible tail. Caret/selection changes repair only their changed rows. Scroll, replacement or untracked multiple edits use the viewport; no-op returns (). No drawing/text copies.")
 (ui-text-editor-native-target "The system" procedure "(ui-text-editor-native-target editor console-cell)"

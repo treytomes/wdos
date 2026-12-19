@@ -104,3 +104,15 @@
 - Packaging reports use column1, accepted previews column2; endlessly opening
   Beside groups can suppress canvas rAF and leave real apps waiting for frames.
   Progress/frame readiness is copied metadata, not automatic VM evaluation.
+- `publishers` explicitly names a workspace-relative standalone generic runner,
+  package, OWNER/REPO and appName. No default endpoint; local preparation never
+  executes code or contacts GitHub. Freeze/verify exact accepted shipping files
+  and runner bytes; return copied status DTOs, not mutable owned plans.
+- Live needs a recent successful dry-run and one-use internal grant after
+  target-bearing modal confirmation. No public confirmed flag/MCP/app action.
+  Every live attempt needs a new dry-run afterward. Retain generic destination/
+  Pages/concurrency checks; never add force-push, Pages changes or rollback.
+- `test:publisher`: VS Code1.90 test mode refuses dialogs. Assert refusal before
+  issue, never add a production bypass. Approval/routing/cancel use synthetic
+  local runners; original generic tests use command doubles. No real GitHub
+  requests/commits/pushes or actual native approval are certified.

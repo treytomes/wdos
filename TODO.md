@@ -101,6 +101,15 @@ I1–I10 and the completed internal-`define` compiler fix are archived in
 [DONE.md](DONE.md#track-i--xml-raster-drawing-and-svg-graphics), including the
 2026-12-18 full unfiltered Linux run. Only the enhancements below remain open.
 
+### I10. Completed integration validation
+
+- [x] Completed and archived, not abandoned or deleted. The frozen
+      `77d9b9f` checkpoint plus fixture corrections passed all68 modules with
+      zero failures,1895 checks and751 cog assertions (three documented skips).
+      Closeout was integrated as `6e0bea6`; the full implementation/validation
+      evidence is in DONE.md. Later changes, including Tiled, have their own
+      scoped validation rather than inheriting that full-suite claim.
+
 ### I11. Later
 
 - [ ] Gradients and clipping in the raster library, then SVG's gradients,
