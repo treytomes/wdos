@@ -7,7 +7,7 @@ This task implements **only this subset**, not a general Tiled importer/editor.
 | Finite orthogonal maps, right-down order | Infinite/chunks, other orientations/orders |
 | One inline atlas or one relative external TSX | Multiple sets, nested external references, image collections |
 | CSV tile layers, rectangular matrices; GID 0 becomes `#f` | Base64/compression, every transform bit, invalid GIDs |
-| One full rectangular atlas, matching map tile size | Margin/spacing, partial atlas, animation, per-tile features |
+| One full rectangular atlas, matching map tile size; per-tile class and typed properties | Margin/spacing, partial atlas, animation, per-tile images/collision shapes/probability |
 | Map/layer/object ids, names, class (or legacy type), rectangular coordinates | Groups, image layers, shapes, tile objects, rotation, templates |
 | String/int/float/bool properties | File/object/color/class properties |
 | Explicit harmless editor/version metadata | Unknown elements/attributes, unsupported visible effects |
@@ -24,7 +24,17 @@ Map fields: `kind` = `map`, `format` = 1, `source`, `id` (default 0),
 `name`, `class`, `properties`, `width`, `height`, `tilewidth`, `tileheight`,
 `tileset`, `layers`. Tileset fields: `kind`, `source`, `firstgid`, `name`,
 `class`, `properties`, `tilewidth`, `tileheight`, `tilecount`, `columns`,
-`image`, `image-width`, `image-height`. Layers retain source order and common
+`image`, `image-width`, `image-height`, `tiles`.
+`tiles` is a list of descriptors with `kind: tile`, local zero-based `id`,
+`class` and `properties`; tiles without explicit metadata are absent. Duplicate
+or out-of-range ids, conflicting class/type, unknown attributes and visual
+children are refused. Collision booleans are application-defined properties,
+not automatic graphics colliders. The independent `lisp-wdos/games/jrpg` project
+uses `solid` and `water` booleans, plus rectangular sign/spawn object tags.
+Per-tile metadata is bounded by the declared tilecount and the existing
+64-properties-per-owner, name/value and XML/file budgets.
+
+Layers retain source order and common
 `kind` (`layer` or `objectgroup`), `id`, `name`, `class`, `properties`,
 `x`, `y`, `offsetx`, `offsety` (the supported values are zero).
 Tile layers add `width`, `height`, `matrix`; object layers add `objects` and
@@ -85,6 +95,19 @@ The largest bounds are paced in the compiled VM; the reference evaluator's
 unchanged time/replay budgets may refuse long work below the data maxima.
 
 ## Validation (2026-12-18)
+
+### JRPG per-tile metadata extension
+
+The later per-tile class/properties extension passed all 17 `tiled` checks
+(both evaluators), the compiled `graphics --check I11` example, all 31 `pwa`
+checks, typecheck and regenerated glossary/extension metadata, shell and site.
+The independent JRPG additionally passed 41/41 model/asset checks in the CLI and
+both evaluators. Its compiled synthetic-canvas/keyboard test installed 1024 cells,
+opened the tagged sign/message, moved/restarted at the tagged spawn and verified
+two clean runs. These are scoped tests, not a new unfiltered full-suite run or
+physical input/rendering/audio acceptance.
+
+### Original loader integration
 
 Isolated branch based on exact validated I10 commit
 `6ca7e533947097362777e326e427e88cf4f41109`.

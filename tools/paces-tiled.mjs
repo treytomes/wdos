@@ -86,6 +86,30 @@ await check('I11: optional library and guarded example are inventoried, not boot
 });
 for (const compiled of [false, true]) {
   const vm = compiled ? 'compiled' : 'reference';
+  await check(`I11 ${vm}: per-tile class and typed properties use local ids in inline and external sets`, async () => {
+    const tile = "<tile id='1' class='water'><properties><property name='solid' type='bool' value='true'/><property name='depth' type='int' value='2'/></properties></tile>";
+    const text = doc(layer).replace('</tileset>', `${tile}</tileset>`);
+    const got = await values([
+      `(tiled-ref (tiled-ref ${parse(text)} 'tileset) 'tiles)`,
+      "(tiled-ref (tiled-ref (tiled-load \"/home/Maps/Meadow.tmx\") 'tileset) 'tiles)",
+      `(tiled-ref (tiled-ref ${parse(doc(layer))} 'tileset) 'tiles)`,
+    ], compiled, {'/home/Maps/meadow.tsx': tsx.replace('</tileset>', `${tile}</tileset>`)});
+    const expected = '(((kind . tile) (id . 1) (class . "water") (properties ("solid" bool #t) ("depth" int 2))))';
+    assert.equal(got[0], expected);
+    assert.equal(got[1], expected);
+    assert.equal(got[2], '()');
+    await refused([
+      ...['-1', '4', '1.5'].map(id => text.replace("id='1' class", `id='${id}' class`)),
+      text.replace('</tileset>', `${tile}</tileset>`),
+      text.replace("class='water'", "class='water' type='grass'"),
+      text.replace("class='water'", "class='water' probability='0.5'"),
+      text.replace("value='true'", "value='yes'"),
+      text.replace('</tile>', '<objectgroup/></tile>'),
+      text.replace('</tile>', '<animation/></tile>'),
+      text.replace('</tile>', '<image source="one.svg"/></tile>'),
+      text.replace('</properties>', "<property name='solid' type='bool' value='false'/></properties>"),
+    ], compiled);
+  });
   await check(`I11 ${vm}: quiet require, data API, CSV conversion, copied rectangular matrices, properties and objects`, async () => {
     const printed = await typeLines(["(require 'tiled)"], { compiled, lib: true });
     assert.equal(printed, '> > ');

@@ -4797,6 +4797,6 @@
     "category": "Tiled maps",
     "kind": "procedure",
     "call": "(tiled-ref datum key [default])",
-    "description": "Read a normalized plain-data alist field; absent fields return default or #f. See manual20, Tiled maps. Requires tiled."
+    "description": "Read a normalized plain-data alist field; absent fields return default or #f. Tilesets include tiles with local id, class and typed properties for application-defined collision metadata. See manual20, Tiled maps. Requires tiled."
   }
 }

@@ -2009,6 +2009,6 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 (string->tiled "Tiled maps" procedure "(string->tiled text [source-path])"
   "Validate an inline finite orthogonal/right-down CSV TMX into caller-owned plain alists/vectors. Optional virtual source path resolves image metadata; default is map.tmx in cwd. No I/O or graphics; external TSX is refused. 262144-scalar text, 4096-axis/16384-total-cell bounds; all unsupported visual features/transform bits fail. See manual20. Requires tiled.")
 (tiled-ref "Tiled maps" procedure "(tiled-ref datum key [default])"
-  "Read a normalized plain-data alist field; absent fields return default or #f. See manual20, Tiled maps. Requires tiled.")
+  "Read a normalized plain-data alist field; absent fields return default or #f. Tilesets include tiles with local id, class and typed properties for application-defined collision metadata. See manual20, Tiled maps. Requires tiled.")
 (tiled-layer-matrix "Tiled maps" procedure "(tiled-layer-matrix layer)"
   "Return a fresh copied vector of row vectors from a normalized tile layer for F6 set-tile-map!. Object layers fail. No graphics effects; callers own and must not corrupt normalized data. Requires tiled.")

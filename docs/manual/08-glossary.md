@@ -3396,4 +3396,4 @@ Read a TMX and optionally one external TSX, each \<=262144 UTF8 bytes, using ord
 
 **`tiled-ref`** · *procedure*  
 `(tiled-ref datum key [default])`  
-Read a normalized plain-data alist field; absent fields return default or \#f. See manual20, Tiled maps. Requires tiled.
+Read a normalized plain-data alist field; absent fields return default or \#f. Tilesets include tiles with local id, class and typed properties for application-defined collision metadata. See manual20, Tiled maps. Requires tiled.

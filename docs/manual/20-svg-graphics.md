@@ -30,7 +30,12 @@ Data is caller-owned and mutable; mutation does not preserve validation.
 It contains no live resources and can be image data.
 Tileset fields are `kind` (`tileset`), `source` (TMX or TSX), `firstgid`,
 `name`, `class`, `properties`, `tilewidth`, `tileheight`, `tilecount`, `columns`,
-`image` (resolved virtual path), `image-width`, `image-height`.
+`image` (resolved virtual path), `image-width`, `image-height`, `tiles`.
+`tiles` contains explicit per-tile descriptors (`kind` = `tile`, local
+zero-based `id`, `class`, `properties`). Typed booleans such as `solid` may
+drive game collision; the loader only returns metadata, not colliders.
+Duplicate/out-of-range tile ids and conflicting class/type are refused.
+Per-tile images, animation, collision shapes and probability remain unsupported.
 Layer ids and object ids have separate uniqueness namespaces. Object coordinates
 are source pixels, not tile indices; this loader performs no screen scaling.
 
