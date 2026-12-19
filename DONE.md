@@ -1,5 +1,156 @@
 # What wdos has built
 
+## Track I — XML, raster drawing and SVG graphics
+
+Accepted 2026-12-17; I1–I10 closed 2026-12-18 after a full unfiltered Linux
+validation of the integrated checkpoint `77d9b9f`, with narrow fixture corrections.
+Standard SVG artwork is read through a general XML/SXML library and rendered by
+a reusable pure Lisp raster library into owned images, tiles and sprites.
+The accepted contracts remain in `docs/xml.md`, `docs/raster.md`, `docs/svg.md`
+and manual chapters12/18–20, rather than a completed TODO checklist.
+
+### I1–I9 implementation and documentation evidence
+
+- **I1 — designs:** XML data/namespaces/refusals/bounds/writer, raster coverage/
+  compositing/tolerance and speed budgets, and SVG's normalized v1 subset were
+  accepted. Join/cap staging, translucent helpers, option spelling, reference
+  uploads and hidden-layer selection were settled. Bytevectors/user records
+  round-trip through compiled session images. Viewer/reference renders remain
+  explicitly deferred.
+- **I2 — pixel curves:** boot-loaded `draw-circle`, `fill-circle`, `draw-arc`,
+  `draw-bezier` and `draw-thick-line` work in both evaluators, validate before
+  effects, preserve edge-crossing geometry and blend each pixel once. Paces cover
+  half-pixel flattening,1024-segment bounds and bounded posts. Manual12 and
+  `docs/display.md` document them; `pixel-curves.lisp` loads quietly and animates
+  compiled-only under the unchanged reference256-call replay limit.
+- **I3 — XML reading:** `xml-read` produces SXML with UTF8/entities/references,
+  caller namespace mappings, retained unmapped URIs, whitespace/comments options,
+  DOCTYPE refusal/skipping, line/column errors and bounded node helpers.
+  Small cases run in both VMs;1MiB text/65536-node/256KiB-value bounds are compiled
+  checks, not a claim of reference large-document performance. Manual18 and
+  `xml-read.lisp` provide runnable examples.
+- **I4 — XML writing:** `xml-write` escapes deterministically and declares
+  namespaces; both VMs round-trip Inkscape-, Illustrator- and Tiled-style fixtures
+  in `tools/fixtures/xml/` (authored fixtures, not editor-export certification).
+  Manual18 and `xml-roundtrip.lisp` cover editing/writing SXML.
+- **I5 — RGBA images:** `rgba->image` uses staged operations209–212 with F4 quotas,
+  cancellation, replay and session-image refusal, one upload per Host. Reference
+  preflight refuses uploads beyond its unchanged journal capacity (about240KiB
+  per line). Graphics/application checks cover upload/cleanup; manual12,
+  graphics-boundary/display/OS docs and `rgba-image.lisp` describe the API.
+  Historical desktop evidence: the I5 debug-window check passed28/28 with
+  `--no-net` on2026-12-17; the Linux closeout did not repeat physical acceptance.
+- **I6 — rasters/fills:** rasters, paths, transforms, nonzero/even-odd fills,
+  4×4 anti-aliasing/crisp coverage, opacity and source-over work in both VMs.
+  Paces compare exact bytes without transcendental transforms and the documented
+  tolerance otherwise, validate limits and compiled image data/refused handles.
+  Five interleaved-run minimums recorded at implementation:32×32 anti-aliased
+  tile3.95ms compiled/5.35ms reference, crisp0.8/2.4ms;256×256 sheet569/854ms.
+  Difference-array spans and a fast integral-float `exact` path met the accepted
+  budget. These are historical measurements, not fresh closeout benchmarks.
+  Manual19 and `raster-tile.lisp` demonstrate four tile types.
+- **I7 — strokes:** transformed path-unit outlines implement miter/round/bevel
+  joins and butt/round/square caps, bounded miters and rational round pieces.
+  One nonzero pass avoids overlap repainting; both-VM checks pass. Manual19 and
+  `raster-strokes.lisp` document/show each join and cap.
+- **I8 — SVG validation:** `svg-load`, `string->svg` and `svg-validate` normalize
+  viewBox, absolute path data, styles, colors, transforms and referenced-definition
+  refusals. Both VMs validate the supported tile sheet; text/style-element fixtures
+  and nested SVG are explicitly refused. Root id/style/transform become a group.
+  `src/cog/images.js` seeds readonly `/usr/images` in all relevant hosts, including
+  packaged editor assets. Manual20 and `svg-validate.lisp` explain the subset.
+- **I9 — SVG rendering:** `svg-render`/`svg->image` traverse normalized data,
+  implement viewBox/preserveAspectRatio, inherited style/group opacity,
+  crispEdges and id/view-box selection. Both-VM checks compare direct rasters,
+  nine alignments, meet/slice/none and hidden-layer paths. `jrpg-tiles.svg` and
+  four-layer `slime-walk.svg` supply tiles/entity frames. Standalone applications
+  carry readonly image assets, require XML/raster/SVG and render/clean up.
+  The existing desktop fixture renders the sheet and reads a pixel; closeout used
+  headless backends only. Manual20, `svg-tiles.lisp` and `svg-sprites.lisp` cover
+  rendering, frame selection and tile seams.
+
+Each step includes public documentation strings/generated glossary/editor
+metadata, library/example inventories and offline cache entries. The wdos skill
+and manual map route to chapters12/18–20. Chapter18–20 printed transcripts run in
+both evaluators in XML/raster/SVG paces; graphics I10 checks compare chapter12
+addition results and pixel planes byte-for-byte.
+
+### I10 — integrated JRPG and full validation
+
+`jrpg-scene.lisp` owns text0/sprites1/tiles2, with one general-input scope and
+`ui-drive!`, no console screen lease. SVG artwork is prepared once at64px for a
+20×10 world; finite `(demo-jrpg-scene 10)` retains lower-resolution reference
+artwork at the same geometry. Smooth160ms motion caps40ms/frame and immediately
+continues held arrows. The CSS-pixel camera follows interpolated feet, clamps at
+world edges and pins oversized viewports to zero. Deferred tile origins430/431
+translate the whole map; sprites use the same offset. No runtime asset uploads.
+
+Ground-footprint sweeps prevent tunneling through the sign post while allowing
+overhead overlap; stable native Y sorting handles front/back order. Space touches
+only while standing in reach. Cached full-world water maps alternate every400ms;
+horizontal path edging avoids brown seams. Damage-only owned text painting,
+menus/modals/Pause, resize/recovery and partial-quota/Abort cleanup are paced.
+The twelve-line loading tail paints before heavy imports/preparation and yields
+fresh frames; Escape cancels through the same sequential input scope.
+
+Help/F1 uses the standard alert; Restart/F2 resets motion/camera/time/pause while
+retaining assets/grid/sound preferences and requiring fresh held-key edges.
+Facing/context hints and120ms blocked tint give feedback. Cached optional quiet
+SFX use readiness checks and one owned tracked voice; M/View mutes. Cleanup never
+stops caller voices, and refusal remains visible without preventing gameplay.
+Both-VM finite/model and compiled native-layer/input/recording-backend checks pass.
+`tools/browser/jrpg-acceptance.md` remains an unchecked physical acceptance card.
+
+**Authoritative closeout,2026-12-18:** `npm run paces` with no filters passed all
+68 modules on Linux7.0.0-43-generic x86_64, Node25.8.2, in3106.92s (51m46.92s),
+exit0. Module summaries report1895 passing checks,0 failures and3 documented
+skips; the separate cog module reports751/751 Lisp suite assertions (nested suite
+assertions are not added to that module-summary count). XML17/raster19/SVG18,
+graphics151/examples147/PWA31/extension2 all pass together. The three skips are
+the visible browser pacing page and two previously declared cross-REPL transcript
+differences, not omitted Track I examples.
+
+`npm run typecheck`, `npm run compiler -- --check`,
+`node tools/manual-glossary.mjs --check`, extension
+`node src-vscode-ext/scripts/generate.mjs --check` (787 entries),
+`npm run atlas -- --check` (256 glyphs), `npm run shell -- --check`
+(960e26d93954) and `npm run site` also pass, with atlas generated before testing/
+site assembly. Evidence: `/tmp/opencode/wdos-i10-full-3.log` and
+`/tmp/opencode/wdos-i10-site.log`; earlier full-run failures are retained in
+`wdos-i10-full-1.log`/`wdos-i10-full-2.log` in the same directory.
+
+The failures were stale exact `/dev` inventories in VFS/network/database/SQL/
+process fixtures after clipboard/toast implementation. Expected lists now include
+both real devices, retaining exact order/content assertions. The runner's failure
+was propagation of its selected VFS subprocess, not a runner defect. No VM/replay/
+fuel/geometry budgets, test deadlines or production sources changed.
+This integrated run also closes the duplicated correctness milestone validation.
+No OS clipboard/audio access, personal browser/Tauri profile, publishing or push
+occurred. Windows EPERM/POSIX limitations from earlier validation are not claimed
+fixed; broader physical/platform coverage stays separate.
+
+Earlier Windows evidence (2026-12-18) ran modules individually after failures:
+1406 checks passed, including Track I, while three symlink-permission checks and
+seven POSIX CLI checks failed there as at pre-Track-I8c4bba0. That was not a single
+green unfiltered run; the Linux run above supplies the missing I10 evidence.
+
+### Completed internal-define heap-frame compiler fix
+
+Fixed2026-12-18 before checkpoint77d9b9f: heap-frame rewind reran stable
+initializers even when unboxed bindings were assigned, overwriting saved
+procedures with unspecified. `lib/compiler/compile.lisp` now also requires an
+unassigned binding. Shallow/deep/repeated internal definitions, captured locals,
+scalar assignments, mutual/self recursion and mutable `let` match the reference
+at default/forced-low depth marks. Heap handlers, all17 XML checks, the actual
+worker depth2000 reproduction and debugger scratch-preservation regression pass.
+Both artifacts were rebuilt from scratch to a byte-for-byte fixpoint; closeout
+rechecks that fixpoint and the full Wasm/kernel suites. XML helper hoisting remains
+harmless; no budgets were widened. `AGENTS.md` retains the compiler gotcha.
+
+I11 remains open in TODO: gradients/clipping and SVG use/symbol/clip paths,
+`svg->sxml`, a bounded Tiled TMX/TSX loader, an SVG viewer, and licensed external
+reference-render fixtures. None was implemented or implicitly accepted here.
+
 ## System toast notifications inside wdos
 
 `(require 'toast)` quietly supplies `toast! text [level [milliseconds]]`.

@@ -134,12 +134,12 @@ await check('the network is at /dev/net, and /dev lists it', async () => {
   assert.ok(vfs.mounts.includes('/dev/net'), 'the device is a mount');
 
   const devices = await list(vfs, '/dev');
-  assert.deepEqual(devices, [...DEVICES, 'snd', 'hash', 'inflate', 'net'], 'and `dir /dev` shows it beside the devices');
+  assert.deepEqual(devices, [...DEVICES, 'snd', 'clipboard', 'toast', 'hash', 'inflate', 'net'], 'and `dir /dev` shows it beside the devices');
 
   assert.deepEqual(await list(vfs, '/dev/net'), ['clone'], 'the root lists clone and no host: a host is a URL, not a name');
 
   const bare = createRoot();
-  assert.deepEqual(await list(bare, '/dev'), [...DEVICES, 'snd', 'hash', 'inflate'], 'a machine without a bridge lists only its devices');
+  assert.deepEqual(await list(bare, '/dev'), [...DEVICES, 'snd', 'clipboard', 'toast', 'hash', 'inflate'], 'a machine without a bridge lists only its devices');
   assert.equal(await bare.open('/dev/net/example.com', OPEN.read), STATUS.notFound, 'and has no network at all');
 });
 

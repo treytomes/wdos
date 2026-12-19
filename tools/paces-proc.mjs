@@ -183,7 +183,7 @@ group('proc');
 await check('the device is at /dev/proc where a transport is given, and only there', async () => {
   const proc = nodeProc({ node: process.execPath }, folder());
   const vfs = createRoot({ seed: false, proc });
-  assert.deepEqual(await listed(vfs, '/dev'), [...DEVICES, 'snd', 'hash', 'inflate', 'proc']);
+  assert.deepEqual(await listed(vfs, '/dev'), [...DEVICES, 'snd', 'clipboard', 'toast', 'hash', 'inflate', 'proc']);
   assert.deepEqual(await listed(vfs, '/dev/proc'), ['clone']);
   const without = createRoot({ seed: false });
   assert.ok(!(await listed(without, '/dev')).includes('proc'));

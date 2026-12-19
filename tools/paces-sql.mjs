@@ -192,7 +192,7 @@ await check('the device is at /dev/sql where a transport is given, and only ther
   const sql = nodeSql(folder());
   const vfs = createRoot({ sql });
   assert.ok(vfs.mounts.includes('/dev/sql'), 'the device is a mount');
-  assert.deepEqual(await list(vfs, '/dev'), [...DEVICES, 'snd', 'hash', 'inflate', 'sql'], '`dir /dev` shows it');
+  assert.deepEqual(await list(vfs, '/dev'), [...DEVICES, 'snd', 'clipboard', 'toast', 'hash', 'inflate', 'sql'], '`dir /dev` shows it');
   assert.deepEqual(await list(vfs, '/dev/sql'), ['clone'], 'the root lists clone and no database');
   const browser = createRoot();
   assert.ok(!browser.mounts.includes('/dev/sql'), 'a browser has no /dev/sql');
