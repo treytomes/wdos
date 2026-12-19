@@ -6,7 +6,7 @@ This task implements **only this subset**, not a general Tiled importer/editor.
 | --- | --- |
 | Finite orthogonal maps, right-down order | Infinite/chunks, other orientations/orders |
 | One inline atlas or one relative external TSX | Multiple sets, nested external references, image collections |
-| CSV tile layers, rectangular matrices; GID 0 becomes `#f` | Base64/compression, every transform bit, invalid GIDs |
+| CSV tile layers, base-id matrices and separate H/V/D flags; GID 0 becomes `#f` | Base64/compression, hexagonal rotation bit, transformed empty/invalid GIDs; diagonal transforms on nonsquare tiles |
 | One full rectangular atlas, matching map tile size; per-tile class and typed properties | Margin/spacing, partial atlas, animation, per-tile images/collision shapes/probability |
 | Map/layer/object ids, names, class (or legacy type), rectangular coordinates | Groups, image layers, shapes, tile objects, rotation, templates |
 | String/int/float/bool properties | File/object/color/class properties |
@@ -37,11 +37,22 @@ Per-tile metadata is bounded by the declared tilecount and the existing
 Layers retain source order and common
 `kind` (`layer` or `objectgroup`), `id`, `name`, `class`, `properties`,
 `x`, `y`, `offsetx`, `offsety` (the supported values are zero).
-Tile layers add `width`, `height`, `matrix`; object layers add `objects` and
+Tile layers add `width`, `height`, `matrix`, `transforms`; object layers add `objects` and
 `draworder` (`topdown`).
 Objects retain `kind`, `id`, `name`, `class`, `properties`, `x`, `y`,
 `width`, `height`. Properties are `(name type value)` triples, in source order,
 with type symbols `string`, `int`, `float`, `bool`; names are unique per owner.
+
+`matrix` contains local zero-based base ids (or `#f`). `transforms` is a matching
+row-vector matrix of masks 0..7: horizontal=4, vertical=2, diagonal=1.
+TMX GID bits 0x80000000/0x40000000/0x20000000 encode these; strip them before
+checking the base GID. Apply the diagonal x/y swap first, then H/V. Clockwise
+quarter-turns are masks 5/6/3 for 90°/180°/270°. The 0x10000000 hexagonal bit,
+transformed empty cells and nonsquare diagonal transforms are refused.
+`tiled-layer-matrix` copies base ids only. F6 does not apply transforms; consumers
+must build oriented images/render indices rather than silently drop flags.
+The independent JRPG caches all eight orientations and uses base ids for
+collision. Object `rotation` remains zero-only; this is tile-layer support.
 
 Bounds: 262144 Unicode scalars for string input; **262144 UTF8 bytes per file**.
 Ordinary binary input ports read at most4096 bytes per call, at most262145 bytes
@@ -58,8 +69,9 @@ Coordinates must be finite; rectangle sizes nonnegative. Ids are positive
 (optional map id defaults 0); layer ids and object ids are separately unique across the map.
 Tile axes 1..4096; atlas axes 1..4096, <=4194304 pixels and <=16384 tiles.
 The full atlas dimensions must divide by tile size and exactly match columns
-and tilecount. Global ids/firstgid stay below 268435456; all four high transform
-flags are refused. Tile-layer dimensions must equal the map.
+and tilecount. Base global ids/firstgid stay below 268435456; H/V/D flags
+are stored separately and the fourth (hexagonal) flag is refused.
+Tile-layer dimensions must equal the map.
 
 Paths: max 512 scalars, each original component <=255 UTF8 bytes, validated
 **before** dropping dot components. Case and literal embedded `~` are retained;
@@ -95,6 +107,16 @@ The largest bounds are paced in the compiled VM; the reference evaluator's
 unchanged time/replay budgets may refuse long work below the data maxima.
 
 ## Validation (2026-12-18)
+
+### JRPG tile rotation extension
+
+The standard H/V/D extension passed 19 `tiled` checks in both evaluators.
+The independent JRPG passed 53/53 CLI and both-evaluator model/asset checks;
+its compiled synthetic-host test verified rotated path and junction edge
+pixels, all 1024 cells, tagged sign, movement/restart and two clean runs.
+The compiled `graphics --check I11` example, all 31 `pwa` checks, typecheck
+and regenerated glossary/extension metadata, shell and site also passed.
+This does not certify physical rendering/input/audio or a new full suite.
 
 ### JRPG per-tile metadata extension
 

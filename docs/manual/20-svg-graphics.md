@@ -16,12 +16,12 @@ Neither entry changes cwd, writes, decodes images or acquires graphics.
 ```
 
 Global GID 0 becomes `#f`; valid nonzero GIDs become zero-based local atlas
-indices after subtracting `firstgid`. Every flip/rotation flag fails. Layer
+indices after stripping H/V/D flags and subtracting `firstgid`. Layer
 dimensions must equal the map. `tiled-ref` reads plain alist fields (missing
 fields return `#f` or an optional default). Map fields include `width`,
 `height`, `tilewidth`, `tileheight`, `tileset`, `layers`, `name`, `class`,
 `id`, `source`, `properties`, `kind` and `format` (1). Tile layers carry
-`matrix`; object layers carry `objects` and `draworder` (`topdown`).
+`matrix` and `transforms`; object layers carry `objects` and `draworder` (`topdown`).
 Layers retain supported zero `x`, `y`, `offsetx`, `offsety`.
 Rectangular objects carry ids/names,
 class or legacy type, x/y/width/height and properties. Properties are ordered
@@ -36,6 +36,16 @@ zero-based `id`, `class`, `properties`). Typed booleans such as `solid` may
 drive game collision; the loader only returns metadata, not colliders.
 Duplicate/out-of-range tile ids and conflicting class/type are refused.
 Per-tile images, animation, collision shapes and probability remain unsupported.
+The `transforms` field is a row-vector matrix of flag masks 0..7:
+horizontal = 4, vertical = 2, diagonal x/y swap = 1. Apply diagonal first,
+then horizontal and vertical. For square tiles, clockwise quarter-turns use
+flags 5 (90°), 6 (180°), 3 (270°). The TMX stores these as the standard high
+GID bits, not an object `rotation` or custom tile property. Diagonal transforms
+on nonsquare tiles, transformed empty GIDs and the hexagonal rotation bit fail.
+The base matrix deliberately remains suitable for collision/property lookup.
+`tiled-layer-matrix` copies base ids only; F6 does not interpret `transforms`.
+Callers must build transformed artwork and render indices, as the independent
+JRPG does with a cached atlas. The finite `tiled-map` example uses no transforms.
 Layer ids and object ids have separate uniqueness namespaces. Object coordinates
 are source pixels, not tile indices; this loader performs no screen scaling.
 

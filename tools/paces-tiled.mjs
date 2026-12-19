@@ -86,6 +86,25 @@ await check('I11: optional library and guarded example are inventoried, not boot
 });
 for (const compiled of [false, true]) {
   const vm = compiled ? 'compiled' : 'reference';
+  await check(`I11 ${vm}: standard orthogonal H/V/D flags preserve local ids and carry per-cell transforms`, async () => {
+    const texts = Array.from({length: 8}, (_, flags) =>
+      doc(layer.replace('0,7,10,8,9,7', `${flags * 536870912 + 9},7,10,8,9,7`)));
+    const got = await values(texts.flatMap(text => [
+      `(begin (set! m ${parse(text)}) (tiled-layer-matrix (car (tiled-ref m 'layers))))`,
+      "(tiled-ref (car (tiled-ref m 'layers)) 'transforms)",
+    ]), compiled);
+    for (let flags = 0; flags < 8; flags++) {
+      assert.equal(got[flags * 2], '#(#(2 0 3) #(1 2 0))');
+      assert.equal(got[flags * 2 + 1], `#(#(${flags} 0 0) #(0 0 0))`);
+    }
+    await refused([
+      doc(layer.replace('0,7,10,8,9,7', '268435465,7,10,8,9,7')),
+      doc(layer.replace('0,7,10,8,9,7', '2684354566,7,10,8,9,7')),
+      doc(layer.replace('0,7,10,8,9,7', '2684354571,7,10,8,9,7')),
+      doc(layer.replace('0,7,10,8,9,7', '536870921,7,10,8,9,7'))
+        .replaceAll("tileheight='16'", "tileheight='8'").replace("height='16'", "height='8'"),
+    ], compiled);
+  });
   await check(`I11 ${vm}: per-tile class and typed properties use local ids in inline and external sets`, async () => {
     const tile = "<tile id='1' class='water'><properties><property name='solid' type='bool' value='true'/><property name='depth' type='int' value='2'/></properties></tile>";
     const text = doc(layer).replace('</tileset>', `${tile}</tileset>`);

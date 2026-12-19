@@ -3384,11 +3384,11 @@ Chapter 20, [Tiled maps](20-svg-graphics.md#tiled-maps), covers the strict TMX/T
 
 **`string->tiled`** · *procedure*  
 `(string->tiled text [source-path])`  
-Validate an inline finite orthogonal/right-down CSV TMX into caller-owned plain alists/vectors. Optional virtual source path resolves image metadata; default is map.tmx in cwd. No I/O or graphics; external TSX is refused. 262144-scalar text, 4096-axis/16384-total-cell bounds; all unsupported visual features/transform bits fail. See manual20. Requires tiled.
+Validate an inline finite orthogonal/right-down CSV TMX into caller-owned plain alists/vectors. Optional virtual source path resolves image metadata; default is map.tmx in cwd. No I/O or graphics; external TSX is refused. 262144-scalar text, 4096-axis/16384-total-cell bounds. Standard H/V/D GID flags are returned separately in each layer's transforms matrix; diagonal transforms require square tiles. Unsupported visual features and hexagonal rotation bits fail. See manual20. Requires tiled.
 
 **`tiled-layer-matrix`** · *procedure*  
 `(tiled-layer-matrix layer)`  
-Return a fresh copied vector of row vectors from a normalized tile layer for F6 set-tile-map!. Object layers fail. No graphics effects; callers own and must not corrupt normalized data. Requires tiled.
+Return a fresh copied vector of row vectors of local base tile ids from a normalized tile layer. Object layers fail. The separate transforms field carries H/V/D flags; F6 does not apply them automatically, so callers must prepare oriented artwork/indices. No graphics effects; callers own and must not corrupt normalized data. Requires tiled.
 
 **`tiled-load`** · *procedure*  
 `(tiled-load path)`  
