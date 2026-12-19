@@ -10,6 +10,7 @@
     "nlp/eliza/core/eliza.lisp",
     "nlp/eliza/core/choice.lisp",
     "nlp/eliza/core/rules.lisp",
+    "nlp/eliza/profiles/original.lisp",
     "nlp/eliza/core/validation.lisp",
     "nlp/eliza/core/matcher.lisp",
     "nlp/eliza/core/profile.lisp",
