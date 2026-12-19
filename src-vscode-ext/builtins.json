@@ -4257,7 +4257,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(ui-text-editor-presentation-state editor)",
-    "description": "Requires console-ui. Return a lightweight immutable-data vector for painting: mutation,caret,anchor,top,left,caret-row,selection-first/last-row,line-count,limit,dragging,length. No text/buffer copies or native access; use with ui-text-editor-damage."
+    "description": "Requires console-ui. Return a lightweight copied-data vector for painting: mutation,caret,anchor,top,left,caret-row,selection-first/last-row,line-count,limit,dragging,length. No text/buffer copies or native access; use with ui-text-editor-damage."
   },
   "ui-text-editor-redo!": {
     "category": "The system",
