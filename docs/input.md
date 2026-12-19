@@ -1,5 +1,10 @@
 # Unified input — Track G1 design contract
 
+G6 explicit OS text access is now a **separate optional library/device**, not
+native paste ingress. See [clipboard design](clipboard.md) and
+[manual12](manual/12-console-input-and-layers.md#os-clipboard-text). No keyboard
+shortcut, TEXT-proxy normalization, reader or input ABI changes.
+
 **Accepted G1 design; G2/G3 integrated; G4 text amendment, 2026-12-15.**
 The general `key`, `resize` and `recovery` interface, scopes, held-key queries
 and exact shortcut matcher are implemented in both evaluators under ABI 24.
@@ -49,12 +54,22 @@ that means native input invalidation, not necessarily a lexical scope change.
 Without installed context, nonempty target ranges remain unsupported.
 
 `(set-input-text-caret! x y height)` uses terminal 32: three f64 values at
-0/8/16 and eight reserved zeros at 24. Signed x/y are finite drawable CSS page
+0/8/16, a coordinate-space u32 at24, and a reserved-zero u32 at28.
+Space0 retains the original CSS contract. Signed x/y are finite drawable CSS page
 coordinates; finite height must be positive. Active text subscription required,
 write-authorized terminal and synchronous drawing/error barrier. Proxy placement
 clips to current page bounds; resize reclips, zero pages hide and cancel drafts.
 It never polls DOM geometry, scales by DPR or moves document/console caret.
 Geometry is transient.
+
+`(set-input-text-cell-caret! column row)` additively uses space1 on that same
+request32: x/y are exact nonnegative console coordinates and height must be1.
+The host validates a complete cell and maps through `ConsoleInput.cell`'s actual
+measured CSS width/height; missing/invalid geometry refuses before positioning.
+No page/grid-ratio inference, fixed-font assumption, DPR multiplication, new
+syscall, input owner or ABI version. The compiled/reference entry points only
+encode the flag; native placement still adds the bound canvas viewport origin
+once. Old space0 payloads and validation remain unchanged.
 
 The single owner creates a labelled, laid-out native textarea only in a text
 scope. That exact internal proxy is exempt from editable exclusion; arbitrary
@@ -210,7 +225,7 @@ DOM prevention cannot establish that an intercepting container's chrome is bypas
 With owned TEXT proxy focus, exact Ctrl+V, Meta+V or Shift+Insert preserves native
 paste defaults even when KEY is selected. Keys remain ordinary data with no char;
 the existing supplied ClipboardEvent text/replacement ingress alone inserts.
-Host capture runs first, Ctrl+C retains interruption, and no clipboard polling,
+Host capture runs first, Host+C provides interruption, and no clipboard polling,
 permission bypass, OS clipboard API or G6 editor model is added.
 The source policy tests are synthetic, not physical clipboard/context-menu proof.
 See the finite [native acceptance matrix](../tools/browser/README.md).
@@ -364,7 +379,7 @@ the application **after** one read, never by broadcast host queues.
 | Window/app blur | Clear logical/physical keys and mouse buttons, release capture and discard stale events. General raw gets one priority `blur` recovery with cleared state, waking a pending read; legacy retains current queue-clear behavior and its read waits/times out normally. |
 | Focus return | Remain in the selected scope; no invented key/button downs. General raw gets `focus-return` recovery before new ordinary input. User must press again to establish unknown physical state. |
 | Pointer capture loss/native pointer cancellation | If a mouse interaction is active, clear its buttons and enqueue `pointer/cancel` with the last known position; do not clear unrelated keys or synthesize a sequence of button ups. Blur supersedes this with its whole-owner recovery. |
-| Compiled interrupt/debugger | Ctrl+C/host controls do not enter the queue. Cancel raw wait; debugger acquires line selection; continue restores saved subscription/mask, empty queue and a general `scope-return` snapshot. |
+| Compiled interrupt/debugger | Host chords do not enter the queue. Ordinary Ctrl+C/Ctrl+Z remain application keys. Cancel raw wait; debugger acquires line selection; continue restores saved subscription/mask, empty queue and a general `scope-return` snapshot. |
 | Compiled abort/native engine trap | Restore line ownership and release capture/waits; do not leave raw selection armed at the prompt. |
 | Reference interruption | Preserve its existing non-resumable pending-scope unwind, not an invented compiled-style debugger; cleanup restores ownership. |
 | Halt/reboot/successful image restore | Cancel waits, discard queues and selection, release capture, clear held mirrors and enter normal line input. |
@@ -730,7 +745,7 @@ evaluators, and through the worker/page bridge where applicable.
 | Ownership/filtering | Legacy pointer flood cannot block key/resize or fill queue; wrong API consumes nothing; all aliases reject competing reads; same-mask nesting vs changed-mask clearing; timeout validation/deadline | Toolbar/dialog/editable focus excluded; app focus routes to one owner; no layer-owned listeners |
 | Ordering | Interleaved key/button/move/wheel/resize; coalesce only adjacent compatible tail moves; no coalesced key/repeat/wheel; masks affect delivery not held state | Native captured drag/up outside app, capture loss and cancellation |
 | Recovery | 255 ordinary limit, reserved notice, repeated loss replaces snapshot and accumulates count, no stale suffix before notice, dropped ups leave mirror correct, counters never imply clock time | Blur/tab switch while keys/buttons held, zero-size capture cancellation, re-focus without phantom presses |
-| Scope/debugger | Errors/unwind, raw→line→raw, cancellation races/timers, compiled continue/abort/trap, reference interrupted pending scope | Ctrl+C and configured host key, browser-reserved shortcuts explicitly not guaranteed |
+| Scope/debugger | Errors/unwind, raw→line→raw, cancellation races/timers, compiled continue/abort/trap, reference interrupted pending scope | Host+C with configured host key, browser-reserved shortcuts explicitly not guaranteed |
 | Coordinates/wheel | Fractional/outside CSS points, partial cells, zero pages, live conversion, CSS-only resize, DPR-only silence, exact three wheel units | Toolbar inset, browser zoom/DPR, actual wheel deltaMode and cancelable default suppression |
 | Transport/replay | Malformed/truncated/oversized envelopes and capability failure have no partial effects; too-small buffer preserves event; owned bytes; pending replay consumes once; draw/error ordering; mirror reads no per-key messages | Worker isolation/bridge and focus/capture ownership on the page |
 | Images | Same-runtime legacy identity and wrapper/payload sharing survive; no queue/held/mode/capture survives; runtime/compiler-stamp mismatch refused; live-port refusal retained | Restore with different page size starts line input and fresh input state |

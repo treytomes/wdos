@@ -15,7 +15,7 @@ and [status](examples/audio-status.lisp) examples, plus
 The remainder retains the accepted design contract; H2/H3 device and token
 policies below are implemented. PROPOSED/UNIMPLEMENTED labels apply only to
 future H4 synthesis. The remaining implementation milestones are in
-[Track H](../TODO.md#track-h--sound-device-and-lisp-audio-api).
+[Track H](../DONE.md#track-h--sound-device-and-lisp-audio-api).
 Headless recording checks prove acceptance, not autoplay permission or speakers.
 Native Chromium now verifies genuine activation with no autoplay, one finite
 clip's completion, eight overlapping voices, owner stop and bounded accounting.

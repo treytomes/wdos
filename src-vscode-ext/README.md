@@ -44,8 +44,10 @@ start Pharo, use a cog-lisp image, or depend on the cog-lisp checkout.
 - **[Controlled benchmarks](docs/benchmarks.md)** reuse explicitly configured
   runners, preserve copied evidence and show measurement scopes without
   automatic retries, comparisons or generalized performance claims.
-- **[Standalone application manifests](docs/application-packaging.md)** get JSON
-  completion/shape validation for `*.app.json`, without building or publishing.
+- **[Inspect/build/preview exact applications](docs/application-packaging.md)**:
+  shared authoritative packager preflight, advisory literal dependencies, fresh
+  output, complete shipping inventories and captured production previews.
+  JSON tooling alone never builds; publishing remains separate and unimplemented.
 - Explicit [project configuration](docs/project-configuration.md), named
   applications, fresh execution profiles, lazy512-file source catalogues and
   visible index/runtime/host status. The compiler's dependency budgets are unchanged.

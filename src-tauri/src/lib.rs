@@ -13,6 +13,8 @@ use tokio::sync::Notify;
 mod proc;
 mod sql;
 mod audio_sleep;
+mod clipboard;
+use clipboard::{clipboard_read_text, clipboard_write_text};
 use audio_sleep::{audio_sleep_ack, audio_sleep_snapshot};
 
 /// Root directory that all `fs_*` commands are confined to.
@@ -1171,6 +1173,7 @@ pub fn run() {
         .manage(FsScope::new())
         .manage(http_client)
         .manage(Streams::default())
+        .manage(Arc::new(clipboard::Bridge::default()))
         .manage(audio_sleep::Bridge::new())
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
@@ -1221,6 +1224,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             host_info,
+            clipboard_read_text,
+            clipboard_write_text,
             audio_sleep_snapshot,
             audio_sleep_ack,
             fs_get_root,

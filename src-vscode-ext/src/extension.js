@@ -16,6 +16,7 @@ const { loadProject, inside } = require('./project');
 const { PreviewPanel } = require('./preview');
 const { registerTestExplorer } = require('./test-explorer');
 const { benchmarkSummary } = require('./benchmark-evidence');
+const { PackageManager, packageSummary } = require('./package');
 
 let client = null;
 let serverActive = false;
@@ -27,6 +28,7 @@ let toolWatchers;
 let status;
 let projectWatcher;
 let testExplorer;
+let packageManager;
 const previews = new Set();
 const processes = new Set();
 const config = (uri) => vscode.workspace.getConfiguration('wdos', uri);
@@ -375,6 +377,83 @@ async function runPreview(options = {}) {
 function selectedPreview() {
   return [...previews].find(preview => preview.panel.active) || [...previews].at(-1);
 }
+async function choosePackage(options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options) ||
+      Object.keys(options).some(key => !['package', 'file', 'allowWarnings'].includes(key)))
+    throw new Error('Package options must be explicit data');
+  const uri = options.file && path.isAbsolute(options.file) ? vscode.Uri.file(options.file) : vscode.window.activeTextEditor?.document.uri;
+  const project = projectFor(uri);
+  if (!project) throw new Error('Open a trusted local workspace first');
+  let entry;
+  if (options.package !== undefined) {
+    entry = project.packages.find(entry => entry.name === options.package);
+    if (!entry) throw new Error('Unknown configured package');
+  } else if (options.file || vscode.window.activeTextEditor?.document.uri.scheme === 'file' &&
+      vscode.window.activeTextEditor.document.uri.fsPath.endsWith('.app.json')) {
+    const file = path.resolve(project.workspace, options.file || vscode.window.activeTextEditor.document.uri.fsPath);
+    if (!inside(project.workspace, file)) throw new Error('Manifest must be in the workspace; configure manifestBase: runtime for runtime examples');
+    entry = { name: path.basename(file), manifest: path.relative(project.workspace, file).split(path.sep).join('/'),
+      manifestBase: 'workspace', outputRoot: 'build/apps' };
+  } else {
+    const selected = await vscode.window.showQuickPick(project.packages.map(entry => ({ label: entry.name, detail: entry.manifest, entry })),
+      { placeHolder: 'Choose an exact application manifest (no automatic publishing)' });
+    if (!selected) return;
+    entry = selected.entry;
+  }
+  const dirty = vscode.workspace.textDocuments.filter(doc => doc.isDirty && doc.uri.scheme === 'file' &&
+    (inside(project.sourceRoot, doc.uri.fsPath) || doc.uri.fsPath === path.resolve(entry.manifestBase === 'runtime' ? project.runtimeRoot : project.workspace, entry.manifest)));
+  if (dirty.length) {
+    const choice = await vscode.window.showWarningMessage('Packaging uses saved files. Save modified sources first?', 'Save Selected Files', 'Use Saved Files');
+    if (!choice) return;
+    if (choice === 'Save Selected Files') for (const doc of dirty) if (!await doc.save()) return;
+  }
+  if (projectFor(vscode.Uri.file(project.workspace)).fingerprint !== project.fingerprint)
+    throw new Error('Project configuration changed; choose the package again');
+  return { project, entry };
+}
+async function showPackageRecord(record) {
+  const doc = await vscode.workspace.openTextDocument({ language: 'plaintext', content: packageSummary(record) });
+  await vscode.window.showTextDocument(doc, { preview: true, viewColumn: vscode.ViewColumn.One });
+}
+async function packageJob(mode, options = {}) {
+  if (!trusted()) return;
+  const selected = await choosePackage(options);
+  if (!selected) return;
+  const { project, entry } = selected;
+  const key = require('node:crypto').createHash('sha256').update(project.workspace).digest('hex').slice(0, 16);
+  const parameters = { project, entry, nodePath: config(vscode.Uri.file(project.workspace)).get('nodePath', 'node'),
+    storage: path.join((context.storageUri ?? context.globalStorageUri).fsPath, 'package-runs', key) };
+  const inspected = await packageManager.run({ ...parameters, mode: 'inspect' });
+  if (mode === 'inspect' || inspected.outcome !== 'passed') { await showPackageRecord(inspected); return inspected; }
+  if (inspected.result.warnings.length && options.allowWarnings !== true) {
+    await showPackageRecord(inspected);
+    const choice = await vscode.window.showWarningMessage('Literal analysis has advisory warnings. Review the report; no files will be added automatically.',
+      { modal: true }, 'Build Exact Allowlist');
+    if (choice !== 'Build Exact Allowlist') return inspected;
+  }
+  const built = await packageManager.run({ ...parameters, mode: 'build', expected: inspected });
+  await showPackageRecord(built);
+  return built;
+}
+async function previewBuiltPackage(name) {
+  if (!trusted()) return;
+  const lease = packageManager.leaseBuilt(name);
+  try {
+    const { record, project } = lease;
+    const { diskBridge } = require('../../src/node/disk.mjs');
+    const bytes = await diskBridge(record.directory).read('accepted-application.json');
+    if (require('node:crypto').createHash('sha256').update(bytes).digest('hex') !== record.bundleSha256)
+      throw new Error('Accepted preview bundle snapshot was modified');
+    const application = { name: record.result.name, entry: record.result.entry, args: [], profile: 'packaged-application',
+      bundle: 'accepted-application.json' };
+    const preview = new PreviewPanel({ vscode, context, project: { ...project, workspace: record.directory, runtimeRoot: lease.runtime.directory },
+      entry: path.join(project.sourceRoot, application.entry), mode: 'production', application,
+      column: vscode.ViewColumn.Two,
+      nodePath: config(vscode.Uri.file(project.workspace)).get('nodePath', 'node'), log, onDispose: value => previews.delete(value) });
+    previews.add(preview); await preview.start();
+    return { state: preview.state, bundle: application.bundle };
+  } finally { await lease.release(); }
+}
 async function evaluatePreview(line) {
   if (!trusted()) return;
   const preview = selectedPreview();
@@ -689,8 +768,11 @@ function activate(extensionContext) {
   registerSpelling(context, vscode, log);
   registerMcp();
   registerDebug();
+  packageManager = new PackageManager({ server: context.asAbsolutePath('dist/package-server.mjs'),
+    busy: () => Boolean(testExplorer?.status().active) });
+  context.subscriptions.push({ dispose: () => { void packageManager.dispose(); } });
   testExplorer = registerTestExplorer({ vscode, context, projectFor,
-    nodePath: uri => config(uri).get('nodePath', 'node'), trusted, log });
+    nodePath: uri => config(uri).get('nodePath', 'node'), trusted, log, busy: () => packageManager.active });
   const commands = {
     runFile, runProject, runPreview, showProjectInfo, reloadProject: refreshTools, sendToRepl, restartRepl, expandMacro, rebuildRuntime,
     previewPackaged: () => runPreview({ mode: 'production' }),
@@ -706,6 +788,11 @@ function activate(extensionContext) {
     runConfiguredTests: names => testExplorer.runConfigured(names),
     cancelTests: () => testExplorer.cancel(),
     runBenchmarks, showBenchmarkReport,
+    inspectPackage: options => packageJob('inspect', options),
+    buildPackage: options => packageJob('build', options),
+    previewBuiltPackage,
+    cancelPackaging: () => packageManager.cancel(),
+    packageStatus: () => packageManager.status(),
     debugAbort: () => debugRequest('wdos/invokeRestart', { name: 'abort' }),
     debugInput: async () => {
       const text = await vscode.window.showInputBox({ prompt: 'Application input line (not debugger evaluation)' });
@@ -746,6 +833,7 @@ function activate(extensionContext) {
 async function deactivate() {
   await testExplorer?.dispose();
   await Promise.all([...previews].map(preview => preview.dispose()));
+  await packageManager?.dispose();
   toolWatchers?.dispose();
   repl?.pty.close();
   if (client) { try { await client.stop(); } catch { /* already stopped */ } }

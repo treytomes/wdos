@@ -12,10 +12,13 @@ await check('minimal worker hosts fall back to ordinary reads without a prompt m
   /** @type {any} */ let start;
   /** @type {(message: any) => void} */ let receive = () => {};
   const memory = new Memory();
-  let reads = 0;
+  let reads = 0, cancelled = 0;
   /** @type {any} */
   const host = {
     halted: false, memory, realTime: () => 0n, mirrorConsoleKeys: () => () => {},
+    cancelBitmapFiles: () => { cancelled++; return false; },
+    finishClipboard: () => {},
+    _graphics: { tiles: { transaction: /** @type {unknown} */ (null) } },
     /** @param {number} number syscall @param {number} address buffer */
     syscall(number, address) {
       if (number === SYSCALL.read_line) { reads++; memory.writeU8(address, 65); return 1; }
@@ -30,6 +33,12 @@ await check('minimal worker hosts fall back to ordinary reads without a prompt m
   assert.equal(reads, 1);
   assert.equal(Atomics.load(start.control, 1), 1);
   assert.equal(start.data[0], 65);
+  for (const state of ['prompt','complete','failed']) {
+    host._graphics.tiles.transaction = { fixture: true };
+    receive({ type:'repl-state', state });
+    assert.equal(host._graphics.tiles.transaction, null);
+  }
+  assert.equal(cancelled, 3);
   host.halted = true; kernel.tick(host);
 });
 await check('lexical spans protect strings, escaped quotes, comments, characters and quoted names', () => {

@@ -161,6 +161,8 @@ export class TileDisplay extends Display {
     this._cell = sizeOf(cellSize, this._tile, 'cellSize');
     this._oddRowOffset = 0;
     this._oddColOffset = 0;
+    this._originX = 0;
+    this._originY = 0;
     this._overlap = false;
     this._cells = new Map();
     /** @type {TileSource | null} the tile set, once it has been uploaded to a canvas */
@@ -218,6 +220,20 @@ export class TileDisplay extends Display {
   /** @returns {number} tile height in the image, in pixels */
   get tileHeight() {
     return this._tile.height;
+  }
+
+  /** @returns {number} global horizontal translation in drawable CSS pixels */
+  get originX() { return this._originX; }
+  /** @returns {number} global vertical translation in drawable CSS pixels */
+  get originY() { return this._originY; }
+  /** Translate drawing without changing stored cells or tile geometry.
+   * @param {number} x CSS pixels @param {number} y CSS pixels */
+  setOrigin(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y) ||
+        Math.abs(x) > 1048576 || Math.abs(y) > 1048576)
+      throw new RangeError('tile origin exceeds finite CSS pixel limits');
+    if (x === this._originX && y === this._originY) return;
+    this._originX = x; this._originY = y; this.markDirty();
   }
 
   /**
@@ -468,8 +484,8 @@ export class TileDisplay extends Display {
       const oddRow = Math.abs(y % 2) === 1;
       const oddCol = Math.abs(x % 2) === 1;
 
-      const left = x * cellWidth + (oddRow ? this._oddRowOffset * cellWidth : 0);
-      const top = y * cellHeight + (oddCol ? this._oddColOffset * cellHeight : 0);
+      const left = this._originX + x * cellWidth + (oddRow ? this._oddRowOffset * cellWidth : 0);
+      const top = this._originY + y * cellHeight + (oddCol ? this._oddColOffset * cellHeight : 0);
 
       if (left + drawWidth <= 0 || top + drawHeight <= 0) {
         this._culled += 1;

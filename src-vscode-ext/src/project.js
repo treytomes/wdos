@@ -37,7 +37,7 @@ function matchPattern(name, pattern) {
   return new RegExp('^' + expression + '$').test(name);
 }
 function normalizeProject(input, workspace, fallbackRuntime) {
-  fields(input, ['format', 'sourceRoot', 'runtimeRoot', 'applications', 'testRunners', 'testSuites', 'benchmarks', 'inventory'], 'project');
+  fields(input, ['format', 'sourceRoot', 'runtimeRoot', 'applications', 'testRunners', 'testSuites', 'benchmarks', 'packages', 'inventory'], 'project');
   if (input.format !== 1) throw new Error('wdos project format must be 1');
   workspace = path.resolve(workspace);
   const sourceRoot = path.resolve(workspace, relativeName(input.sourceRoot === undefined ? '.' : input.sourceRoot, 'sourceRoot', true));
@@ -159,8 +159,22 @@ function normalizeProject(input, workspace, fallbackRuntime) {
   }); };
   const testSuites = normalizeRuns(input.testSuites === undefined ? [] : input.testSuites, false);
   const benchmarks = normalizeRuns(input.benchmarks === undefined ? [] : input.benchmarks, true);
+  const packageNames = new Set(), configuredPackages = input.packages === undefined ? [] : input.packages;
+  if (!Array.isArray(configuredPackages) || configuredPackages.length > 64) throw new Error('packages must be at most 64 entries');
+  const packages = configuredPackages.map(entry => {
+    fields(entry, ['name', 'manifest', 'manifestBase', 'outputRoot'], 'package');
+    if (typeof entry.name !== 'string' || !entry.name.trim() || entry.name.length > 80 ||
+        /[\x00-\x1f\x7f]/.test(entry.name) || packageNames.has(entry.name) ||
+        [...entry.name].some(c => c.codePointAt(0) >= 0xd800 && c.codePointAt(0) <= 0xdfff))
+      throw new Error('Package names must be unique scalar text');
+    packageNames.add(entry.name);
+    const manifestBase = entry.manifestBase === undefined ? 'workspace' : entry.manifestBase;
+    if (!['workspace', 'runtime'].includes(manifestBase)) throw new Error('Unknown package manifestBase');
+    return { name: entry.name, manifest: relativeName(entry.manifest, 'package manifest'), manifestBase,
+      outputRoot: relativeName(entry.outputRoot === undefined ? 'build/apps' : entry.outputRoot, 'package outputRoot', true) };
+  });
   return { format: 1, workspace, sourceRoot, runtimeRoot, applications,
-    testSuites, benchmarks,
+    testSuites, benchmarks, packages,
     testRunners: testRunners.map(file => relativeName(file, 'test runner')), inventory: roles,
     configured: true, fingerprint: createHash('sha256').update(JSON.stringify(input)).digest('hex') };
 }

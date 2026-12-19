@@ -2369,6 +2369,36 @@
     "call": "(delete-file path)",
     "description": "Deletes the file at path."
   },
+  "editor-document-bytes": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(editor-document-bytes text newline-style bom?)",
+    "description": "Requires editor-file. Validate LF-normalized Unicode text and encode fresh UTF-8 bytes with chosen lf/crlf/cr endings and optional initial BOM. At most65536 scalars; preserve tabs and missing final newline. Reject NUL/control/invalid scalars and raw CR before effects. No I/O."
+  },
+  "editor-file-io-ready?": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(editor-file-io-ready?)",
+    "description": "Requires editor-file. Whether this file service has observed no refused close. Pure query; a refused close blocks further service I/O until a fresh Host/reboot, without pretending an inaccessible descriptor closed or retrying writes."
+  },
+  "editor-file-snapshot": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(editor-file-snapshot path [byte-limit])",
+    "description": "Requires editor-file. Read copied raw bytes through a scoped binary port and return #(canonical-path bytes). Default32771 bytes, explicit0..262147; refuse overflow without truncation. No UTF-8 decoding, timestamp inference, snapshot lock or writes. Device/noncanonical paths refuse."
+  },
+  "editor-read-document": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(editor-read-document path [max-scalars])",
+    "description": "Requires editor-file. Strictly decode UTF-8, strip only an initial BOM, normalize logical newlines to LF, and return #(text newline-style bom? mixed? raw-snapshot). Preserve LF/CRLF/CR convention and missing final newline. Mixed endings are flagged, never silently authorized for rewriting. Default8192 scalars, explicit1..65536. Invalid UTF-8, unsupported controls and overflow refuse before caller replacement; scopes close ports and refused closes block further service I/O."
+  },
+  "editor-save-document!": {
+    "category": "Files",
+    "kind": "procedure",
+    "call": "(editor-save-document! path text newline-style bom? expected [backup-notice])",
+    "description": "Requires editor-file. Explicit non-atomic save: pre-encode, compare expected raw snapshot (#f requires absence), reserve a fresh sibling .wdos-editor-backup-1..32 directory for existing data, copy/verify original bytes and target manifest, recheck target, then write/close/readback-verify. Return #(new-snapshot backup-directory/#f). Notice(path,reserved/ready) must be idempotent and runs before target writes. Never overwrite/prune known backups or roll back automatically. Failures retain backup/possible partial target; conflicts refuse. Callers must not run competing backup writers; no exclusive-create/CAS, filesystem lock, hostile-concurrency or crash guarantee."
+  },
   "file-exists?": {
     "category": "Files",
     "kind": "procedure",
@@ -3677,6 +3707,12 @@
     "call": "(tile-size tiles)",
     "description": "Fresh (width height) in source image pixels, from a live immutable tile set."
   },
+  "toast!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(toast! text [level [milliseconds]])",
+    "description": "Requires toast. Post a transient noninteractive system toast inside the canvas.\nText1..256 Unicode scalars; level info/warning/error, default info; duration250..10000ms, default2000. Three visible/eight queued, identical text+level coalesces. Returns unspecified; refusal raises an error. No console/caret/input changes, sound, HTML or OS notifications. Headless/no-service hosts refuse."
+  },
   "ui-alert-dialog": {
     "category": "The system",
     "kind": "procedure",
@@ -3855,7 +3891,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(ui-draw-text-editor! editor rectangle focused? theme)",
-    "description": "Requires console-ui. Paint a clipped multi-line viewport, selected cells and contrasting caret. Tabs use four-cell stops; unsupported glyphs show ? without altering text. Selection retains scalar offsets across scrolling. Owner controls focus/damage; no screen/input ownership."
+    "description": "Requires console-ui. Paint only the viewport's intersection with current shared staging damage, using bounded visible line slices from the gap buffer. Selection/caret and four-cell tabs retain scalar offsets; unsupported glyphs show ? without changing data. Never materialize full text or expand offscreen line tails. Owner controls focus/damage; no screen/input ownership."
   },
   "ui-draw-textbox!": {
     "category": "The system",
@@ -4161,7 +4197,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(ui-text-editor text [max-scalars max-lines])",
-    "description": "Requires console-ui. Construct a copied multi-line document with selection, bounded undo/redo and a saved-revision checkpoint. Defaults8192 scalars/256 lines; explicit limits1..65536 and1..4096. Retains printable Unicode, LF and tabs; caret starts at0. No input reader, file I/O or OS clipboard access."
+    "description": "Requires console-ui. Construct a fixed-capacity scalar gap buffer with indexed lines/tabs, selection, bounded undo/redo and a saved-revision checkpoint. Defaults8192 scalars/256 lines; explicit limits1..65536 and1..4096. Retains printable Unicode, LF and tabs; caret starts at0. Text snapshots materialize on demand, not per edit. No input reader, file I/O or OS clipboard access."
   },
   "ui-text-editor-can-redo?": {
     "category": "The system",
@@ -4181,6 +4217,12 @@
     "call": "(ui-text-editor-clipboard! editor action)",
     "description": "Requires console-ui. Explicit copy/cut/paste using the clipboard library, loaded only on invocation. Empty selection Copy/Cut and empty clipboard Paste are no-ops. Cut deletes only after successful copy; Paste normalizes CRLF/CR to LF and applies one bounded undoable edit. Refusal or target change preserves text/selection. Browser operations still need genuine external actions; no polling or automatic clipboard access."
   },
+  "ui-text-editor-damage": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-editor-damage before editor rectangle)",
+    "description": "Requires console-ui. Plan bounded line damage from a presentation snapshot. A single edit repairs affected lines; line insertion/deletion repairs the shifted visible tail. Caret/selection changes repair only their changed rows. Scroll, replacement or untracked multiple edits use the viewport; no-op returns (). No drawing/text copies."
+  },
   "ui-text-editor-dirty?": {
     "category": "The system",
     "kind": "procedure",
@@ -4193,11 +4235,29 @@
     "call": "(ui-text-editor-dispatch! editor event rectangle focused?)",
     "description": "Requires console-ui. Handle normalized editing in the owner's loop: Shift+navigation selects, Ctrl+A selects all, Ctrl+Z/Y or Ctrl+Shift+Z undo/redo. Enter/Tab replace selection with LF/indent; Shift+Tab unindents lines. Arrows/Home/End/PageUp/PageDown and Ctrl+Home/End navigate. Primary press/drag selects with edge autoscroll; recovery cancels drag, not selection. Printable typing/deletion runs group for bounded undo. Use an editor view for captured drag and Tab indentation; Ctrl+Tab traverses focus. No reader, clipboard or native text integration here."
   },
+  "ui-text-editor-length": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-editor-length editor)",
+    "description": "Requires console-ui. Return the scalar document length without copying or materializing its bounded gap buffer."
+  },
   "ui-text-editor-mark-saved!": {
     "category": "The system",
     "kind": "procedure",
-    "call": "(ui-text-editor-mark-saved! editor)",
-    "description": "Requires console-ui. Mark the current revision saved and break typing grouping. Undo/redo retains this checkpoint; no file is written."
+    "call": "(ui-text-editor-mark-saved! editor [revision])",
+    "description": "Requires console-ui. Mark the current or an explicitly captured prior revision saved and break typing grouping. Validate0..document serial before changes; useful when an asynchronous save wrote an earlier revision. Undo/redo retains this checkpoint; no file is written."
+  },
+  "ui-text-editor-native-target": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-editor-native-target editor console-cell)",
+    "description": "Requires console-ui. Return a windowed ui-text-input target with identity, at most750 copied scalars, global selection, mutation version, supplied cell, editor kind, origin and document length. Wide selections use range-only context. No full text materialization or native access."
+  },
+  "ui-text-editor-presentation-state": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(ui-text-editor-presentation-state editor)",
+    "description": "Requires console-ui. Return a lightweight immutable-data vector for painting: mutation,caret,anchor,top,left,caret-row,selection-first/last-row,line-count,limit,dragging,length. No text/buffer copies or native access; use with ui-text-editor-damage."
   },
   "ui-text-editor-redo!": {
     "category": "The system",
@@ -4251,7 +4311,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(ui-text-input target apply-edit report)",
-    "description": "Requires console-ui. Construct an opt-in native text adapter. target(app) returns #f or #(identity text start end version console-cell editor/field); apply-edit(app,target,operation,start,end,text) applies replace/typing/undo/redo; report(app,message) displays refusals/preedit status. Typing is a single-character collapsed native insertion; paste/composition/replacement is atomic replace. Owns bounded transaction/context data only, no input scope or clipboard access."
+    "description": "Requires console-ui. Construct an opt-in native text adapter. target(app) returns #f or #(identity text start end version console-cell editor/field); append origin/document-length for an already bounded window with global selection. Seven-slot targets remain compatible. apply-edit(app,target,operation,start,end,text) uses global offsets for replace/typing/undo/redo; report(app,message) displays refusals/preedit status. Typing is a single-character collapsed native insertion; paste/composition/replacement is atomic replace. Owns bounded transaction/context data only, no input scope or clipboard access."
   },
   "ui-text-input-preedit": {
     "category": "The system",

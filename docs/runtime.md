@@ -593,15 +593,15 @@ Three kinds of failure are not Lisp conditions, and no Lisp handler sees them:
     this covers every loop; the compiler's own Wasm loops are all bounded.
   - When the fuel is spent, every 100,000 entries, the support function
     `%f-poll` fills it again and asks the host, in syscall 24 (`interrupted`,
-    ABI 17), whether Ctrl+C was pressed. A host with no console answers 0.
-  - Ctrl+C on the page calls the machine's `interrupt`. While a line runs,
+    ABI 17), whether an interrupt was requested (Host+C on the page). A host with no console answers 0.
+  - Host+C on the page calls the machine's `interrupt`. While a line runs,
     the worker kernel sets a flag in shared memory (`control[2]`), which the
-    worker reads and clears when asked. At the prompt Ctrl+C does nothing.
+    worker reads and clears when asked. At the prompt Host+C does nothing.
   - When it was pressed, the runtime's `%interrupt` runs where the
     computation stands. It enters the break loop with a `continue` restart,
     which returns there so the computation goes on, as SBCL's interactive
     interrupt does. The report reads as cog-lisp's: `error: interrupted`.
-    At a break's prompt there is nothing running, and Ctrl+C does nothing.
+    At a break's prompt there is nothing running, and Host+C does nothing.
   - No handler sees it: `guard` and `with-exception-handler` do not.
     `abort` unwinds as it does from any break, so after thunks run and
     parameters are put back.
@@ -843,7 +843,7 @@ compiler emits it.
   trampolines. With the mark at 30, `tools/paces-cog-kernel.mjs` checks each
   in a worker:
 
-  - Ctrl+C. The fuel poll is at a procedure's entry, before a resume's
+  - Host+C. The fuel poll is at a procedure's entry, before a resume's
     test, and `%f-poll` enters Lisp through `%call-runtime`. So an
     interrupt breaks into a recursion that keeps spilling, the break's
     lines can recurse deep themselves, and `continue` and `abort` leave
@@ -1224,7 +1224,7 @@ while text is waiting, and the console's pending output is shown before the
 next read, which may wait. A file on the disk always fills the room, so its
 `read-string` still answers exactly k characters. A file is closed at its end,
 by `close-input-port` or `close-port`, and by `call-with-input-file` as it
-returns or unwinds, which is what stops a request a program left early. Ctrl+C
+returns or unwinds, which is what stops a request a program left early. Host+C
 reaches a read that is waiting: the page answers it busy, and the runtime,
 seeing the interrupt, enters the break loop, whose continue reads again. An
 open that is waiting, such as `/dev/net`'s `body` awaiting a server's head, is

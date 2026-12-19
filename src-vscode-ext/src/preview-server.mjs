@@ -33,17 +33,27 @@ export class PreviewVM {
       workerData: { root: this.root }, resourceLimits: { maxOldGenerationSizeMb: 256 },
     });
     const generation = this.generation;
+    worker.on('online', () => {
+      if (this.worker === worker) this.send({ type: 'service', generation, online: true });
+    });
     worker.on('message', body => {
       if (this.worker === worker) this.send({ type: 'vm', generation, body });
     });
     worker.on('error', error => {
       if (this.worker === worker) this.send({ type: 'vm', generation, body: { type: 'fault', message: error.message } });
     });
+    worker.on('exit', status => {
+      if (this.worker === worker) {
+        this.worker = null;
+        this.send({ type: 'vm', generation, body: { type: 'fault', message: 'Preview worker exited unexpectedly (status ' + status + ')' } });
+      }
+    });
     worker.postMessage({ type: 'start', runtime: this.runtime, compiler: this.compiler,
       control: this.control, data: this.data, keys: this.keys, clock: this.clock,
       room: 3840, init: this.mode === 'development' ? '/etc/preview-entry.lisp' : null, interactive: this.mode === 'development',
       homeSource: this.mode === 'development' ? 'read-only preview source' : 'preview memory',
       script: this.mode === 'production' ? this.script : undefined });
+    this.send({ type: 'service', generation, created: true });
   }
   sync(message) {
     if (message.generation !== this.generation || !this.worker) return;

@@ -40,6 +40,9 @@ import { AudioProvider } from './providers/audio.js';
 import { unavailableAudioBackend } from '../os/audio-backend.js';
 import { HashProvider } from './providers/hash.js';
 import { InflateProvider } from './providers/inflate.js';
+import { ClipboardProvider } from './providers/clipboard.js';
+import { unavailableClipboard } from './clipboard.js';
+import { ToastProvider } from './providers/toast.js';
 
 /**
  * @param {object} [options] what the tree is made of
@@ -56,6 +59,8 @@ import { InflateProvider } from './providers/inflate.js';
  * @param {() => import('../os/audio-backend.js').AudioBackend} [options.audio] fresh per-Host backend
  * @param {boolean} [options.hash=true] ephemeral host SHA-256 device; false for portability tests
  * @param {boolean} [options.inflate=true] bounded raw DEFLATE/CRC device
+ * @param {()=>import('./clipboard.js').ClipboardBackend} [options.clipboard] explicit trusted backend injection
+ * @param {()=>import('./toast.js').ToastBackend|null} [options.toasts] fresh system-toast owner per Host
  * @returns {Vfs} a fresh table with `/`, `/home`, `/tmp` and `/dev` mounted
  */
 export function createRoot({
@@ -71,10 +76,14 @@ export function createRoot({
   audio = () => unavailableAudioBackend,
   hash = true,
   inflate = true,
+  clipboard = () => unavailableClipboard,
+  toasts = () => null,
 } = {}) {
   /** @type {string[]} */
   const devices = [...DEVICES];
   devices.push('snd');
+  devices.push('clipboard');
+  devices.push('toast');
   if (hash) devices.push('hash');
   if (inflate) devices.push('inflate');
   if (net !== null) devices.push('net');
@@ -97,6 +106,8 @@ export function createRoot({
     .mount('/tmp', new MemoryProvider({ now }))
     .mount('/dev', new ConsoleProvider({ sink, names: devices }));
   vfs.mount('/dev/snd', new AudioProvider(audio, unavailableAudioBackend));
+  vfs.mount('/dev/clipboard', new ClipboardProvider(clipboard));
+  vfs.mount('/dev/toast',new ToastProvider(toasts));
   if (hash) vfs.mount('/dev/hash', new HashProvider());
   if (inflate) vfs.mount('/dev/inflate', new InflateProvider());
 

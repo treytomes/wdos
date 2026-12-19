@@ -1777,7 +1777,9 @@
        (list (car args) ((caddr entry) (cdr args) fn tail?))))
     ((let)
      ;; Each init into its variable's local, in order. One before a call site
-     ;; is not computed again on a resume, unless it is stable.
+     ;; is not computed again on a resume, unless both the init and its
+     ;; unboxed binding are stable. An assigned binding's saved value may
+     ;; differ from its init (internal definitions start as unspecified).
      (let loop ((vs (cadr x)) (inits (caddr x)) (out '()))
        (if (null? vs)
            (list (reverse out) (%gen (cadddr x) fn tail?))
@@ -1789,7 +1791,7 @@
              (loop (cdr vs) (cdr inits)
                    (cons (if (and (%rewinds? fn)
                                   (or (%any-site? (cdr inits)) (%site? (cadddr x)))
-                                  (not (and (%stable? init) (not (%var-boxed? v)))))
+                                  (not (and (%stable? init) (not (%var-assigned? v)))))
                              (%unless-past store %site-count fn)
                              store)
                          out))))))

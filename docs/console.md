@@ -241,13 +241,15 @@ Blur also discards stale queued events. The queue holds at most 256 events;
 overflow drops the oldest while held-key state remains current. Both physical
 Shift keys contribute to the logical `shift` held-key query.
 
-The host key and Ctrl+C remain system controls. Ctrl+C interrupts a computation
+Host chords remain system controls. Host+C interrupts a computation
 or input wait, not a raw event the application must remember to handle.
 The compiled debugger temporarily acquires line input and restores raw mode
 on a continue restart; abort and native engine-trap recovery restore line
 ownership. The reference prompt, which has no resumable compiled debugger,
 interrupts a pending raw read by unwinding its scoped mode without invoking
-Lisp condition handlers. In both, Ctrl+C is not delivered as an input event.
+Lisp condition handlers. In both, Host+C is not delivered as an input event.
+Ordinary Ctrl+C and Ctrl+Z are delivered to application input for Copy/Undo;
+this does not implement selection or clipboard actions for the application.
 
 The record type is the boot-loaded `lib/console-event.lisp` type, with a private
 canonical `%console-event-type` anchor for images. It has no field setters.

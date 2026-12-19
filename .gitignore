@@ -32,6 +32,7 @@ npm-debug.log*
 .DS_Store
 .idea/
 .vscode/
+/.vscode-test/
 
 # local screenshots and scratch output
 artifacts/

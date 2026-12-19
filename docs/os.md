@@ -161,7 +161,7 @@ argument carrying the capacity for `scan` or the buffer length for `control`.
 | 18 | `image_files` | `stage`, `capacity`, `path` | the section's byte count, or a negative status |
 | 19 | `image_apply` | `stage`, `length` | `0`, or a negative status |
 | 23 | `math` | `op`, `at` | `0` |
-| 24 | `interrupted` | — | `1` once after Ctrl+C, else `0` |
+| 24 | `interrupted` | — | `1` once after an interrupt request (page Host+C), else `0` |
 | 25 | `reboot` | — | `0`, and the page restarts the machine |
 | 26 | `console_env` | `tab-width` | `0`, or `invalid` for a non-positive interval |
 | 27 | `control` | `fd`, `request`, `address`, `length` | `0` for mutation, reply length for query, or a negative status |
@@ -200,7 +200,7 @@ mount points/device entries cannot be deleted. Refused mutations return
   5 `asin`, 6 `acos`, 7 `atan`, 8 `atan2` and 9 `pow`, each JavaScript's
   `Math`, as the reference evaluator computes them (`src/wasm/math.js`). The
   runtime stages its operands at 4096.
-- `interrupted` answers whether Ctrl+C was pressed since it was last asked:
+- `interrupted` answers whether an interrupt was requested since it was last asked:
   `1` once, then `0`. Compiled cog-lisp asks every 100,000 procedure entries,
   and on `1` enters the top level where it stands (docs/runtime.md,
   "Conditions"). A host with no console to interrupt answers `0`.
@@ -221,7 +221,7 @@ mount points/device entries cannot be deleted. Refused mutations return
   host frame before ticking the kernel; the browser calls it from its animation
   frame loop, while checks drive it explicitly. Polling and unrelated callbacks
   cannot release a wait. Lisp `wait-frame` calls `console-flush` first and returns
-  no value. Ctrl+C cancels the pending wait; compiled continue requests a fresh
+  no value. Host+C cancels the pending wait; compiled continue requests a fresh
   frame, and abort restores enclosing scopes. Halt/reboot discard pending waits.
 - `display_size` reads the live committed page surface, falling back only to an
   actual terminal layout supplied by a headless host. It returns whole CSS
@@ -262,7 +262,11 @@ mount points/device entries cannot be deleted. Refused mutations return
   the editor opens where the console's caret already is: `write_cells` owns the
   caret, so such a kernel never learns — or needs — the grid. A caret with no
   cell after it (a prompt that filled the last row of a very narrow grid) answers
-  `0`, and the next poll tries again once the grid has room.
+   `0`, and the next poll tries again once the grid has room.
+  The private trusted `Host.readPromptLine` path used by both Lisp REPLs instead
+  carries UTF-8 and optionally enables native REPL clipboard events at top-level/
+  continuation reads. Debugger reads use UTF-8 without paste. Ordinary syscall6
+  and application/terminal reads keep the byte contract above; no new ABI is added.
 - `write_cells` prints `length` cells at the console's caret — the same CP437
   encoding `read_line` hands back, so a program's output lands where its prompt
   is and reads back exactly what was written. Nothing is decoded: a cell byte is
@@ -382,7 +386,7 @@ run for 5 seconds before it is interrupted (`Interrupt`, which no handler catche
 either), because a browser tab cannot preempt a loop. The budget is kept on
 purpose: this prompt is the oracle the compiled runtime is held to, it runs on
 the page's thread, and a budget is the only way to interrupt it there. The
-compiled REPL, in its worker, has none: Ctrl+C interrupts it (docs/runtime.md).
+compiled REPL, in its worker, has none: Host+C interrupts it (docs/runtime.md).
 `(exit n)` halts the machine with status `n`.
 
 ## Lisp, compiled
@@ -443,6 +447,15 @@ The compiled REPL's own paces are `tools/paces-wasm.mjs` and
 
 ## Next
 
-[TODO.md](TODO.md) carries the sequence from here.
+[TODO.md](../TODO.md) carries the remaining work; [DONE.md](../DONE.md) records
+the completed system and its scoped evidence.
 [core.md](core.md) is the design note for the core this stage built, and for the
 timer and input signals the shell inherits.
+
+## G6 clipboard boundary
+
+Explicit optional clipboard text uses the existing ABI26 file/control transport,
+not graphics31 or terminal-only operations. Host owns joined copied replies and
+per-Host provider identity; native commands are automatic under main-window app
+permissions. Browser actions relay real gestures. See [clipboard.md](clipboard.md)
+for budgets, statuses, cancellation and image policy. No boot access/polling.

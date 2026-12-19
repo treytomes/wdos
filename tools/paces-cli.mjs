@@ -380,6 +380,14 @@ try {
     const error = new Writable({ write(_bytes, _encoding, callback) { callback(); } });
     const onError = () => {};
     output.on('error', onError); error.on('error', onError);
+    // Establish a genuinely blocked caller-owned write independently of worker
+    // startup. A valid600ms deadline can expire before the VM writes anything.
+    // All cancelled runs must share (not multiply/remove) this pending guard.
+    const caller = new StreamProvider({output});
+    const pending = caller.write(caller.open('/', OPEN.write), Buffer.from('caller'));
+    caller.dispose();
+    assert.equal(await pending, -7);
+    assert.ok(output.writableLength > 0);
     for (let n = 0; n < 3; n++) {
       const result = await runScript(file, [], { timeout: 600, output, error, input: Readable.from([]) });
       assert.equal(result.status, 124, result.diagnostic);

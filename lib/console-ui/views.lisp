@@ -4,14 +4,14 @@
 ;; IDs are stable data (symbols or pairs), compared with equal?, never handles.
 (define (ui-view id kind rectangle enabled? children)
   "(ui-view id kind rectangle enabled? children)
-Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field,radio,checklist. Radio/checklist are one focusable group viewport each; owners use their reusable group dispatcher and painter. Layout clips children to ancestors; later children are on top. No drawing or input acquisition."
-  (unless (and (memq kind '(panel label button checkbox slider scrollbar field radio checklist))
+Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field,editor,radio,checklist. Editor opts into captured primary drag and Tab indentation; Ctrl+Tab traverses focus. Field retains ordinary Tab behavior. Radio/checklist are one focusable group viewport each. Layout clips children to ancestors; later children are on top. No drawing or input acquisition."
+   (unless (and (memq kind '(panel label button checkbox slider scrollbar field editor radio checklist))
                (vector? rectangle) (= (vector-length rectangle) 4)
                (boolean? enabled?) (list? children))
     (error "ui-view: invalid descriptor"))
   (vector id kind rectangle enabled? children))
 (define (ui-interactive? view)
-  (memq (vector-ref view 1) '(button checkbox slider scrollbar field radio checklist)))
+  (memq (vector-ref view 1) '(button checkbox slider scrollbar field editor radio checklist)))
 (define (ui-button-view id label mnemonic rectangle enabled?)
   "(ui-button-view id label mnemonic rectangle enabled?)
 Requires console-ui. Construct a button view with a label and optional one-letter mnemonic that occurs in it. Managed button routing accepts Alt+letter, or a plain letter outside text/group focus, on matching release. Disabled/clipped views do not activate; paint its label/mnemonic with ui-draw-raised-button!."

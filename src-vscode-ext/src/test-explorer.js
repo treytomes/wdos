@@ -3,7 +3,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { SuiteQueue } = require('./test-execution');
 
-function registerTestExplorer({ vscode, context, projectFor, nodePath, trusted, log }) {
+function registerTestExplorer({ vscode, context, projectFor, nodePath, trusted, log, busy = () => false }) {
   const controller = vscode.tests.createTestController('wdos.suites', 'wdos configured suites');
   const queue = new SuiteQueue(), entries = new Map(), latest = new Map(), benchmarkEntries = new Map(), benchmarkLatest = new Map();
   let closed = false, active = 0, current;
@@ -33,7 +33,7 @@ function registerTestExplorer({ vscode, context, projectFor, nodePath, trusted, 
   }
   async function run(request, token) {
     if (!trusted() || closed) return;
-    if (active) throw new Error('A wdos test request is already active; cancel it before starting another');
+    if (active || busy()) throw new Error('A wdos execution request is already active; cancel it before starting another');
     const chosen = new Map(), excluded = new Set();
     const collect = (item, destination) => {
       if (entries.has(item.id)) destination.set(item.id, entries.get(item.id));
@@ -105,11 +105,11 @@ function registerTestExplorer({ vscode, context, projectFor, nodePath, trusted, 
     },
     async runBenchmarks(names, onOutput = () => {}) {
       if (!trusted() || closed) return manager.status();
-      if (active) throw new Error('A wdos test/benchmark request is already active');
+      if (active || busy()) throw new Error('A wdos execution request is already active');
       if (!Array.isArray(names) || !names.length || names.length > 128 || names.some(name => typeof name !== 'string'))
         throw new Error('Select 1..128 exact configured benchmark names');
       await refresh();
-      if (active || closed) throw new Error('A wdos test/benchmark request started during discovery');
+      if (active || busy() || closed) throw new Error('A wdos execution request started during discovery');
       const selected = [...benchmarkEntries.values()].filter(entry => names.includes(entry.suite.name));
       if (names.some(name => !selected.some(entry => entry.suite.name === name))) throw new Error('No matching configured benchmark');
       current = new AbortController(); active++;

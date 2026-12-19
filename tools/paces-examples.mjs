@@ -114,8 +114,9 @@ const SEED = /** @type {ReadonlyArray<readonly [string, string]>} */ ([
  *
  * @param {boolean} [compiled] use the worker rather than reference evaluator
  * @param {import('../src/os/audio-backend.js').AudioBackend} [audio] injected device
+ * @param {import('../src/fs/clipboard.js').ClipboardBackend} [clipboard] injected text service, never OS access
  */
-function examplesPrompt(compiled = true, audio) {
+function examplesPrompt(compiled = true, audio, clipboard) {
   const keyboard = makeKeyboard();
   const manager = new DisplayManager();
   manager.registerType(1, (options) => new SolidColorDisplay(options));
@@ -127,6 +128,7 @@ function examplesPrompt(compiled = true, audio) {
   let held = null;
   const vfs = createRoot({
     ...(audio === undefined ? {} : { audio: () => audio }),
+    ...(clipboard === undefined ? {} : { clipboard: () => clipboard }),
     sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes),
     seed: SEED,
     net: modelServer,
@@ -704,6 +706,638 @@ for (const compiled of [false, true]) {
       await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
       assert.equal(p.replFailures, 0, p.rows().join('\n'));
     } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui dialog survives window blur with filename and Help intact and no stale Save release', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    const root = '/tmp/ui-picker-blur';
+    try {
+      await p.settle();
+      await p.type(`(make-directory "${root}")`);
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      // Observe production recovery completion, rather than racing queued keys
+      // against the focus boundary. The marker is outside the modal rectangle.
+      await p.type('(define file-focus-events 0)');
+      await p.type('(define original-focus-app ui-file-selection-application)');
+      await p.type(`(set! ui-file-selection-application (lambda args
+        (let* ((app (apply original-focus-app args)) (callbacks (vector-ref app 9)) (event (vector-ref callbacks 1)))
+          (vector-set! callbacks 1 (lambda (app input target)
+            (when (eq? (vector-ref input 0) 'recovery)
+              (set! file-focus-events (+ file-focus-events 1))
+              (console-write-at! 0 18 (number->string file-focus-events)))
+            (event app input target)))
+          app)))`);
+      await p.type(`(ui-run! (ui-file-selection-application "${root}"))`, false);
+      await until(p, () => p.rows()[3]?.includes('[Save]') === true);
+      press('Tab'); press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('untitled.lisp')));
+      press('Home');
+      for (let i = 0; i < 'untitled.lisp'.length; i++) press('Delete');
+      for (const char of 'kept.lisp') press(char);
+      const left = Math.floor((p.text.cols - 76) / 2), top = Math.floor((p.text.rows - 22) / 2);
+      p.keyboard.key('s', { altKey: true });
+      await until(p, () => p.text.getCellColor(left + 3, top + 19).bg?.r === 0);
+      p.keyboard.blur();
+      await until(p, () => p.text.getCellColor(left + 3, top + 19).bg?.r === 255 &&
+        p.rows().some(row => row.includes('kept.lisp')));
+      assert.equal(p.text.consoleInput.selection, 2);
+      assert.ok(!p.rows().some(row => row.includes('Selected:')));
+      let recovered = Number(p.rows()[18] ?? 0);
+      p.keyboard.focus();
+      await until(p, () => Number(p.rows()[18] ?? 0) > recovered);
+      p.keyboard.release('s', { altKey: true });
+      press('h');
+      await until(p, () => p.rows().some(row => row.includes('Your application writes it')));
+      p.keyboard.key('Enter'); // Hold Back, then blur: do not auto-return on release.
+      await until(p, () => p.text.getCellColor(left + 33, top + 19).bg?.r === 0);
+      p.keyboard.blur();
+      await until(p, () => p.text.getCellColor(left + 33, top + 19).bg?.r === 255 &&
+        p.rows().some(row => row.includes('Your application writes it')));
+      recovered = Number(p.rows()[18] ?? 0);
+      p.keyboard.focus();
+      await until(p, () => Number(p.rows()[18] ?? 0) > recovered);
+      p.keyboard.release('Enter');
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('kept.lisp')) &&
+        !p.rows().some(row => row.includes('Your application writes it')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('Cancelled.')));
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      await p.type(`(not (file-exists? "${root}/kept.lisp"))`);
+      assert.ok(p.rows().includes('#t'), p.rows().join('\n'));
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui folder double-click refreshes both panes and Enter navigates the parent', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    const root = '/tmp/ui-picker-double';
+    const pointer = (/** @type {number} */ action, /** @type {number} */ x, /** @type {number} */ y) =>
+      p.text.consoleInput.admitDevice({ kind: 'pointer', x: x * 8 + 4, y: y * 12 + 6,
+        id: 1, pointerType: 1, action, button: 1, buttons: action === 2 ? 1 : 0, modifiers: 0 });
+    try {
+      await p.settle();
+      await p.type(`(make-directory "${root}")`);
+      await p.type(`(make-directory "${root}/sub")`);
+      await p.type(`(make-directory "${root}/sub/child-dir")`);
+      await p.type(`(call-with-output-file "${root}/parent.txt" (lambda (port) (display "fixture" port)))`);
+      await p.type(`(call-with-output-file "${root}/sub/inside.lisp" (lambda (port) (display "fixture" port)))`);
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type(`(ui-run! (ui-file-selection-application "${root}"))`, false);
+      await until(p, () => p.rows()[3]?.includes('[Open]') === true);
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('parent.txt')));
+      const left = Math.floor((p.text.cols - 76) / 2), top = Math.floor((p.text.rows - 22) / 2);
+      pointer(2, left + 53, top + 9); pointer(3, left + 53, top + 9); // sub, after ..
+      await until(p, () => p.text.getCellColor(left + 53, top + 9).bg?.r === 255);
+      assert.ok(p.rows().some(row => row.includes('parent.txt')), 'single click must not navigate');
+      pointer(2, left + 53, top + 9); pointer(3, left + 53, top + 9);
+      await until(p, () => p.rows().some(row => row.includes('inside.lisp')) &&
+        p.rows().some(row => row.includes(`${root}/sub`)) &&
+        p.rows().some(row => row.includes('child-dir')));
+      assert.ok(!p.rows().some(row => row.includes('parent.txt')));
+      // Enter on .. returns to the parent (keyboard navigation remains supported).
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('parent.txt')) &&
+        !p.rows().some(row => row.includes('inside.lisp')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('Cancelled.')));
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui file double-click accepts Open and preserves Save overwrite confirmation', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    const root = '/tmp/ui-picker-file-double';
+    const pointer = (/** @type {number} */ action, /** @type {number} */ x, /** @type {number} */ y) =>
+      p.text.consoleInput.admitDevice({kind:'pointer', x:x * 8 + 4, y:y * 12 + 6,
+        id:1, pointerType:1, action, button:1, buttons:action === 2 ? 1 : 0, modifiers:0});
+    try {
+      await p.settle();
+      await p.type(`(make-directory "${root}")`);
+      await p.type(`(call-with-output-file "${root}/a.txt" (lambda (out) (write-string "unchanged" out)))`);
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type(`(ui-run! (ui-file-selection-application "${root}"))`, false);
+      await until(p, () => p.rows()[3]?.includes('[Open]') === true);
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('a.txt')));
+      const left = Math.floor((p.text.cols - 76) / 2), top = Math.floor((p.text.rows - 22) / 2);
+      pointer(2, left + 3, top + 8); pointer(3, left + 3, top + 8);
+      await until(p, () => p.text.getCellColor(left + 3, top + 8).bg?.r === 255);
+      assert.ok(!p.rows().some(row => row.includes('Selected:')), 'single click selects without completing');
+      pointer(2, left + 3, top + 8); pointer(3, left + 3, top + 8);
+      await until(p, () => p.rows().some(row => row.includes(`Selected: ${root}/a.txt`)));
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('untitled.lisp')));
+      pointer(2, left + 3, top + 8); pointer(3, left + 3, top + 8);
+      await until(p, () => p.text.getCellColor(left + 3, top + 8).bg?.r === 255);
+      assert.ok(!p.rows().some(row => row.includes('Confirm overwrite')));
+      pointer(2, left + 3, top + 8); pointer(3, left + 3, top + 8);
+      await until(p, () => p.rows().some(row => row.includes('Confirm overwrite')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('Overwrite cancelled.')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('Cancelled.')));
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      await p.type(`(call-with-input-file "${root}/a.txt" read-line)`);
+      assert.ok(p.rows().includes('"unchanged"'), p.rows().join('\n'));
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui file selection filters and opens, then returns a new Save path without writing', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    const root = '/tmp/ui-picker-smoke';
+    try {
+      await p.settle();
+      await p.type(`(make-directory "${root}")`);
+      await p.type(`(call-with-output-file "${root}/a.lisp" (lambda (port) (display "alpha" port)))`);
+      await p.type(`(call-with-output-file "${root}/b.txt" (lambda (port) (display "beta" port)))`);
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type(`(ui-run! (ui-file-selection-application "${root}"))`, false);
+      await until(p, () => p.rows()[3]?.includes('[Open]') === true);
+      const clear = p.text.clear.bind(p.text);
+      let clears = 0;
+      p.text.clear = () => { clears++; return clear(); };
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Folders / mounts')) &&
+        p.rows().some(row => row.includes('b.txt')));
+      press('Home'); press('Delete');
+      for (const key of '*.lisp') press(key);
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Filter: *.lisp')) &&
+        !p.rows().some(row => row.includes('b.txt')));
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes(`Selected: ${root}/a.lisp`)));
+      press('Tab'); press('Enter'); // Save
+      await until(p, () => p.rows().some(row => row.includes('untitled.lisp')));
+      press('Home');
+      for (let i = 0; i < 'untitled.lisp'.length; i++) press('Delete');
+      for (const key of 'new.lisp') press(key);
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes(`Selected: ${root}/new.lisp`)));
+      assert.equal(clears, 0, 'file selection closes must retain no-flash restoration');
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      await p.type(`(not (file-exists? "${root}/new.lisp"))`);
+      assert.ok(p.rows().includes('#t'), p.rows().join('\n'));
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui file-list scrollbar changes the selected row without reading file content', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    const root = '/tmp/ui-picker-scroll', prefix = 'long-' + 'x'.repeat(120) + '-';
+    const pointer = (/** @type {number} */ action, /** @type {number} */ x, /** @type {number} */ y) =>
+      p.text.consoleInput.admitDevice({ kind: 'pointer', x: x * 8 + 4, y: y * 12 + 6,
+        id: 1, pointerType: 1, action, button: 1, buttons: action === 2 ? 1 : 0, modifiers: 0 });
+    try {
+      await p.settle();
+      await p.type(`(make-directory "${root}")`);
+      await p.type(`(do ((i 0 (+ i 1))) ((= i 20))
+        (call-with-output-file (string-append "${root}/${prefix}" (number->string i) ".lisp")
+          (lambda (port) (display "not read by the selector" port))))`);
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type(`(ui-run! (ui-file-selection-application "${root}"))`, false);
+      await until(p, () => p.rows()[3]?.includes('[Open]') === true);
+      press('Tab'); press('Enter');
+      const left = Math.floor((p.text.cols - 76) / 2), top = Math.floor((p.text.rows - 22) / 2);
+      await until(p, () => p.text.cell(left + 49, top + 15).charCodeAt(0) === 25);
+      pointer(2, left + 49, top + 15); pointer(3, left + 49, top + 15);
+      pointer(2, left + 3, top + 8); pointer(3, left + 3, top + 8);
+      await until(p, () => p.rows().some(row => row.includes('-1.lisp')));
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes(`Selected: ${root}/${prefix}1.lisp`)));
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui Save confirms replacement and preserves filename through folders and Help', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    const root = '/tmp/ui-picker-replace';
+    try {
+      await p.settle();
+      await p.type(`(make-directory "${root}")`);
+      await p.type(`(make-directory "${root}/sub")`);
+      await p.type(`(call-with-output-file "${root}/exists.lisp" (lambda (port) (display "unchanged" port)))`);
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type(`(ui-run! (ui-file-selection-application "${root}"))`, false);
+      await until(p, () => p.rows()[3]?.includes('[Save]') === true);
+      press('Tab'); press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('untitled.lisp')));
+      press('Home');
+      for (let i = 0; i < 'untitled.lisp'.length; i++) press('Delete');
+      for (const key of 'exists.lisp') press(key);
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Confirm overwrite')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('Overwrite cancelled.')) &&
+        !p.rows().some(row => row.includes('Confirm overwrite')));
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Confirm overwrite')));
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes(`Selected: ${root}/exists.lisp`)));
+      press('Enter'); // Save again
+      await until(p, () => p.rows().some(row => row.includes('untitled.lisp')));
+      press('Tab'); press('Tab'); press('ArrowDown'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes(`${root}/sub`)) &&
+        p.rows().some(row => row.includes('untitled.lisp')));
+      press('h');
+      await until(p, () => p.rows().some(row => row.includes('Your application writes it')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes(`${root}/sub`)) &&
+        !p.rows().some(row => row.includes('Your application writes it')));
+      p.keyboard.key('s', { altKey: true }); p.keyboard.release('s', { altKey: true });
+      await until(p, () => p.rows().some(row => row.includes(`Selected: ${root}/sub/untitled.lisp`)));
+      press('q');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      await p.type(`(list (call-with-input-file "${root}/exists.lisp" read-line) (file-exists? "${root}/sub/untitled.lisp") (current-directory))`);
+      assert.ok(p.rows().includes('("unchanged" #f "/home")'), p.rows().join('\n'));
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui multi-line editor types, opens and saves through production dialogs', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    const root = '/tmp/ui-editor-smoke';
+    try {
+      await p.settle();
+      await p.type(`(make-directory "${root}")`);
+      await p.type(`(call-with-output-file "${root}/input.txt" (lambda (out) (write-string "opened\\ntext" out)))`);
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type(`(ui-run! (ui-editor-application "${root}"))`, false);
+      await until(p, () => p.rows().some(row => row.includes('Text editor: untitled')) && p.text.consoleInput.selection === 2);
+      for (const c of 'draft') press(c);
+      press('Enter');
+      for (const c of 'text') press(c);
+      await until(p, () => p.rows()[7]?.trim() === 'draft' && p.rows()[8]?.trim().startsWith('text') === true);
+      const clear = p.text.clear.bind(p.text);
+      let clears = 0;
+      p.text.clear = () => { clears++; return clear(); };
+      press('F3');
+      await until(p, () => p.rows().some(row => row.includes('untitled.txt')));
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes(`Saved: ${root}/untitled.txt`)));
+      press('F2');
+      await until(p, () => p.rows().some(row => row.includes('Open text')));
+      const left = Math.floor((p.text.cols - 76) / 2), top = Math.floor((p.text.rows - 22) / 2);
+      const pointer = (/** @type {number} */ action) =>
+        p.text.consoleInput.admitDevice({kind:'pointer', x:(left + 3) * 8 + 4, y:(top + 8) * 12 + 6,
+          id:1, pointerType:1, action, button:1, buttons:action === 2 ? 1 : 0, modifiers:0});
+      pointer(2); pointer(3);
+      await until(p, () => p.text.getCellColor(left + 3, top + 8).bg?.r === 255);
+      pointer(2); pointer(3);
+      await until(p, () => p.rows().some(row => row.includes(`Loaded: ${root}/input.txt`)) &&
+        p.rows()[7]?.trim() === 'opened' && p.rows()[8]?.trim() === 'text');
+      assert.equal(p.rows()[7]?.trim(), 'opened');
+      assert.equal(p.rows()[8]?.trim(), 'text');
+      p.keyboard.key('End', {ctrlKey:true}); p.keyboard.release('End', {ctrlKey:true});
+      press('!');
+      await until(p, () => p.rows()[8]?.trim().startsWith('text!') === true);
+      press('F2');
+      await until(p, () => p.rows().some(row => row.includes('Discard unsaved edits?')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('unsaved text retained')));
+      assert.match(p.rows()[8]?.trim() ?? '', /^text!/u);
+      p.keyboard.key('F3',{shiftKey:true});p.keyboard.release('F3',{shiftKey:true});
+      await until(p, () => p.rows().some(row => row.includes('Save text')));
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Confirm overwrite')));
+      press('Tab'); press('Enter');
+      await until(p, () => p.rows().some(row => row.includes(`Saved: ${root}/input.txt`)));
+      assert.equal(clears, 0, 'editor/modal damage must not clear the console');
+      press('Escape');
+      await until(p, () => p.text.consoleInput.selection === 0 && p.text.inputActive);
+      await p.type(`(list (call-with-input-file "${root}/untitled.txt" (lambda (in) (read-string 256 in))) (call-with-input-file "${root}/input.txt" (lambda (in) (read-string 256 in))))`);
+      assert.ok(p.rows().includes('("draft\\ntext" "opened\\ntext!")'), p.rows().join('\n'));
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui large editor uses bounded native windows and line-local cell writes', async () => {
+    const p=examplesPrompt(true);
+    const press=(/** @type {string} */ key)=>{p.keyboard.key(key);p.keyboard.release(key);};
+    const chord=(/** @type {string} */ key,/** @type {Partial<KeyboardEvent>} */ mods)=>{
+      p.keyboard.key(key,mods);p.keyboard.release(key,mods);
+    };
+    const owner=p.text.consoleInput,root='/tmp/ui-editor-large',source=`${root}/large.txt`;
+    const lines=Array.from({length:4095},(_,i)=>`row${String(i).padStart(4,'0')}\n`);
+    lines[0]=`row0000${'x'.repeat(32771)}\n`;
+    const data=lines.join('')+'TAIL';
+    assert.equal(data.length,65535);
+    const context=()=>{assert.ok(owner.text.context);return /** @type {NonNullable<typeof owner.text.context>} */(owner.text.context);};
+    try {
+      await p.settle();await p.type(`(make-directory "${root}")`);
+      const fd=/** @type {number} */(p.vfs.open(source,14));p.vfs.write(fd,new TextEncoder().encode(data));p.vfs.close(fd);
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type(`(define large-editor-app (ui-editor-text-application "${root}"))`);
+      await p.type('(define large-editor-materialized? #f)');
+      await p.type(`(let* ((callbacks (vector-ref large-editor-app 9)) (paint (vector-ref callbacks 3)) (event (vector-ref callbacks 1)))
+        (vector-set! callbacks 3 (lambda (app damage)
+          (paint app damage)
+          (let ((editor (vector-ref (ui-model app) 0)))
+            (when (and (vector? editor) (ui-text-editor-dirty? editor) (string? (vector-ref editor 0)))
+              (set! large-editor-materialized? #t)))))
+        (vector-set! callbacks 1 (lambda (app input target)
+          (event app input target)
+          (when (eq? (vector-ref input 0) 'pointer) (console-write-at! 0 23 "POINTER_READY")))))`);
+      await p.type('(begin (ui-run! large-editor-app) (if #f #f))',false);
+      await until(p,()=>owner.text.context?.text===''&&p.rows()[1]?.includes('Text editor:')===true);
+      press('F2');await until(p,()=>owner.text.context?.text==='*');
+      owner.replaceText(context(),0,1,'large.txt',3);await until(p,()=>owner.text.context?.text==='large.txt');
+      press('Enter');
+      await until(p,()=>p.rows().some(row=>row.includes(`Loaded: ${source}`))&&p.rows()[7]?.trim().startsWith('row0000')===true);
+      chord('End',{ctrlKey:true});
+      await until(p,()=>owner.text.context?.text.endsWith('TAIL')===true&&p.rows()[18]?.trim()==='TAIL_');
+      assert.equal(context().text.length,750,'only the bounded context is published');
+      const draw=p.text.setConsoleCell.bind(p.text);
+      let cells=0;const rows=new Set();
+      p.text.setConsoleCell=(x,y,glyph,fg,bg)=>{
+        if(owner.selection===2&&x>=2&&x<74&&y>=7&&y<19){cells++;rows.add(y);}
+        return draw(x,y,glyph,fg,bg);
+      };
+      owner.text.commit('!',1);
+      await until(p,()=>owner.text.context?.text.endsWith('TAIL!')===true&&p.rows()[18]?.trim()==='TAIL!_');
+      assert.equal(cells,72,'one edit repairs one line, not the 864-cell viewport');
+      assert.deepEqual([...rows],[18]);
+      cells=0;rows.clear();owner.text.commit('OVER',3);
+      await until(p,()=>p.rows().some(row=>row.includes('Editor limit:65536')));
+      assert.equal(context().text.endsWith('TAIL!'),true);
+      assert.equal(cells,0,'over-limit native input changes no editor cells');
+      cells=0;rows.clear();press('ArrowUp');
+      await until(p,()=>p.rows()[18]?.trim()==='TAIL!'&&p.text.getCellColor(7,17).bg?.r===65);
+      assert.equal(cells,144,'caret movement repairs old/new lines only');
+      assert.deepEqual([...rows].sort((a,b)=>a-b),[17,18]);
+      cells=0;rows.clear();
+      owner.admitDevice({kind:'pointer',x:3*8+4,y:17*12+6,id:1,pointerType:1,action:1,button:0,buttons:0,modifiers:0});
+      await until(p,()=>p.rows()[23]?.startsWith('POINTER_READY')===true);
+      assert.equal(cells,0,'no-op pointer movement draws no editor cells');
+      press('F3');await until(p,()=>p.rows().some(row=>row.includes(`Saved: ${source}`)));
+      press('Escape');await until(p,()=>p.text.inputActive&&owner.selection===0);
+      await p.type(`(and (not large-editor-materialized?) (= (string-length (ui-editor-application-text large-editor-app)) ${data.length+1})
+        (string-suffix? "TAIL!" (ui-editor-application-text large-editor-app))
+        (%editor-bytes=? (vector-ref (editor-file-snapshot "${source}" 262147) 1)
+          (editor-document-bytes (ui-editor-application-text large-editor-app) 'lf #f)))`);
+      assert.ok(p.rows().includes('#t'),p.rows().join('\n'));
+      assert.equal(p.replFailures,0,p.rows().join('\n'));
+    } finally {p.close();}
+  });
+  if (compiled) await check('compiled: console-ui editor document menus preserve BOM/endings, backups and external edits', async () => {
+    const p=examplesPrompt(true);
+    const press=(/** @type {string} */ key)=>{p.keyboard.key(key);p.keyboard.release(key);};
+    const chord=(/** @type {string} */ key,/** @type {Partial<KeyboardEvent>} */ mods)=>{
+      p.keyboard.key(key,mods);p.keyboard.release(key,mods);
+    };
+    const owner=p.text.consoleInput,root='/tmp/ui-editor-documents',source=`${root}/source.txt`;
+    const context=()=>{assert.ok(owner.text.context);return /** @type {NonNullable<typeof owner.text.context>} */(owner.text.context);};
+    try {
+      await p.settle();
+      await p.type("(require 'editor-file)");
+      await p.type(`(make-directory "${root}")`);
+      await p.type(`(%editor-write-bytes "${source}" (editor-document-bytes "original\\nbody" 'crlf #t))`);
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type(`(ui-run! (ui-editor-text-application "${root}"))`,false);
+      await until(p,()=>owner.text.context?.text===''&&p.rows()[1]?.includes('Text editor:')===true);
+      press('F2');
+      await until(p,()=>owner.text.context?.text==='*');
+      owner.replaceText(context(),0,1,'source.txt',3);
+      await until(p,()=>owner.text.context?.text==='source.txt');
+      press('Enter');
+      await until(p,()=>owner.text.context?.text==='original\nbody'&&p.rows().some(row=>row.includes('UTF-8+BOM / CRLF')));
+      const clear=p.text.clear.bind(p.text);let clears=0;
+      p.text.clear=()=>{clears++;return clear();};
+      chord('End',{ctrlKey:true});
+      await until(p,()=>owner.text.context?.start===13);
+      owner.text.commit('!',1);
+      await until(p,()=>owner.text.context?.text==='original\nbody!');
+      press('F3');
+      await until(p,()=>p.rows().some(row=>row.includes(`Saved: ${source}`))&&p.rows().some(row=>row.includes('.wdos-editor-backup-1')));
+      assert.ok(!p.rows().some(row=>row.includes('Save text')),'named Save is direct');
+      const fd=/** @type {number} */(p.vfs.open(source,14));
+      p.vfs.write(fd,new TextEncoder().encode('external\r\nbytes'));p.vfs.close(fd);
+      owner.text.commit('?',1);
+      await until(p,()=>owner.text.context?.text==='original\nbody!?');
+      press('F3');
+      await until(p,()=>p.rows().some(row=>row.includes('Save failed')&&row.includes('changed')));
+      assert.equal(context().text,'original\nbody!?');
+      chord('F3',{shiftKey:true});
+      await until(p,()=>owner.text.context?.text==='source.txt'&&p.rows().some(row=>row.includes('Save text')));
+      owner.replaceText(context(),0,context().text.length,'recovered.txt',3);
+      await until(p,()=>owner.text.context?.text==='recovered.txt');
+      press('Enter');
+      await until(p,()=>p.rows().some(row=>row.includes(`Saved: ${root}/recovered.txt`))&&owner.text.context?.text==='original\nbody!?');
+      press('F10');
+      await until(p,()=>p.rows().some(row=>row.includes('New (Ctrl+N)'))&&owner.text.context?.text==='');
+      press('Enter'); // File / New, with a clean saved document
+      await until(p,()=>owner.text.context?.text===''&&p.rows().some(row=>row.includes('New document.')));
+      owner.text.commit('xyz',3);
+      await until(p,()=>owner.text.context?.text==='xyz');
+      press('F10');
+      await until(p,()=>p.rows().some(row=>row.includes('New (Ctrl+N)'))&&owner.text.context?.text==='');
+      press('ArrowRight');
+      await until(p,()=>p.rows().some(row=>row.includes('Select All (Ctrl+A)')));
+      press('End');press('Enter'); // Edit / Select All
+      await until(p,()=>owner.text.context?.start===0&&owner.text.context?.end===3&&owner.text.context.text==='xyz');
+      assert.equal(clears,0,'document/menu/IO transitions never clear the console');
+      press('Escape');
+      await until(p,()=>p.rows().some(row=>row.includes('Discard unsaved edits?')));
+      press('Enter'); // default Cancel
+      await until(p,()=>owner.text.context?.text==='xyz'&&p.rows().some(row=>row.includes('unsaved text retained')));
+      press('Escape');
+      await until(p,()=>p.rows().some(row=>row.includes('Discard unsaved edits?')));
+      press('Tab');press('Enter'); // explicitly discard and quit
+      await until(p,()=>p.text.inputActive&&owner.selection===0);
+      await p.type(`(and (%editor-bytes=? (vector-ref (editor-file-snapshot "${source}") 1) (editor-document-bytes "external\\nbytes" 'crlf #f)) (%editor-bytes=? (vector-ref (editor-file-snapshot "${root}/recovered.txt") 1) (editor-document-bytes "original\\nbody!?" 'crlf #t)) (%editor-bytes=? (vector-ref (editor-file-snapshot "${root}/.wdos-editor-backup-1/original") 1) (editor-document-bytes "original\\nbody" 'crlf #t)))`);
+      assert.ok(p.rows().includes('#t'),p.rows().join('\n'));
+      assert.equal(p.replFailures,0,p.rows().join('\n'));
+    } finally {p.close();}
+  });
+  if (compiled) await check('compiled: console-ui editor selection, grouped undo and saved checkpoint use one owner', async () => {
+    const p = examplesPrompt(true);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    const chord = (/** @type {string} */ key, /** @type {Partial<KeyboardEvent>} */ mods) => {
+      p.keyboard.key(key, mods); p.keyboard.release(key, mods);
+    };
+    const root = '/tmp/ui-editor-history';
+    try {
+      await p.settle();
+      await p.type(`(make-directory "${root}")`);
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type(`(ui-run! (ui-editor-application "${root}"))`, false);
+      await until(p, () => p.rows().some(row => row.includes('Text editor: untitled')) && p.text.consoleInput.selection === 2);
+      for (const c of 'abc') press(c);
+      await until(p, () => p.rows()[7]?.trim().startsWith('abc') === true);
+      chord('z', {ctrlKey:true});
+      await until(p, () => p.rows()[7]?.trim() === '_');
+      chord('y', {ctrlKey:true});
+      await until(p, () => p.rows()[7]?.trim().startsWith('abc') === true);
+      chord('ArrowLeft', {shiftKey:true}); chord('ArrowLeft', {shiftKey:true});
+      await until(p, () => p.text.getCellColor(4, 7).bg?.r === 65);
+      press('x');
+      await until(p, () => p.rows()[7]?.trim().startsWith('ax') === true);
+      chord('z', {ctrlKey:true});
+      await until(p, () => p.rows()[7]?.trim().startsWith('abc') === true);
+      press('F3');
+      await until(p, () => p.rows().some(row => row.includes('untitled.txt')));
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes(`Saved: ${root}/untitled.txt`)));
+      chord('z', {ctrlKey:true});
+      await until(p, () => p.rows()[7]?.trim() === '_' && p.rows()[1]?.endsWith(' *') === true);
+      chord('y', {ctrlKey:true});
+      await until(p, () => p.rows()[7]?.trim().startsWith('abc') === true && !p.rows()[1]?.endsWith(' *'));
+      const pointer = (/** @type {number} */ action, /** @type {number} */ x) =>
+        p.text.consoleInput.admitDevice({kind:'pointer', x:x * 8 + 4, y:7 * 12 + 6,
+          id:1, pointerType:1, action, button:action === 1 ? 0 : 1, buttons:action === 3 ? 0 : 1, modifiers:0});
+      pointer(2, 2); pointer(1, 4); pointer(3, 4);
+      await until(p, () => p.text.getCellColor(2, 7).bg?.r === 65);
+      press('Delete');
+      await until(p, () => p.rows()[7]?.trim().startsWith('c') === true);
+      chord('z', {ctrlKey:true});
+      await until(p, () => p.rows()[7]?.trim().startsWith('abc') === true);
+      chord('Tab', {ctrlKey:true});
+      press('Enter');
+      await until(p, () => p.rows().some(row => row.includes('Open text')));
+      press('Escape');
+      await until(p, () => p.rows().some(row => row.includes('Open cancelled')));
+      press('Escape');
+      await until(p, () => p.text.inputActive && p.text.consoleInput.selection === 0);
+      await p.type(`(call-with-input-file "${root}/untitled.txt" read-line)`);
+      assert.ok(p.rows().includes('"abc"'), p.rows().join('\n'));
+      assert.equal(p.replFailures, 0, p.rows().join('\n'));
+    } finally { p.close(); }
+  });
+  if (compiled) await check('compiled: console-ui native text editor keeps modal typing, Unicode and injected clipboard on one owner', async () => {
+    let shared='',reads=0,writes=0;
+    const backend={available:true,read:async()=>{reads++;return shared;},
+      write:async(/** @type {string} */ text)=>{writes++;shared=text;}};
+    const p = examplesPrompt(true, undefined, backend);
+    const press = (/** @type {string} */ key) => { p.keyboard.key(key); p.keyboard.release(key); };
+    const chord = (/** @type {string} */ key, /** @type {Partial<KeyboardEvent>} */ mods) => {
+      p.keyboard.key(key, mods);p.keyboard.release(key, mods);
+    };
+    const owner=p.text.consoleInput;
+    const context=()=>{assert.ok(owner.text.context);return /** @type {NonNullable<typeof owner.text.context>} */(owner.text.context);};
+    const commit=(/** @type {string} */ text, source=1)=>owner.text.commit(text,source);
+    const root='/tmp/ui-editor-native-text';
+    let stage='startup';
+    try {
+      await p.settle();
+      await p.type(`(make-directory "${root}")`);
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type(`(ui-run! (ui-editor-text-application "${root}"))`, false);
+      await until(p,()=>owner.selection===2&&owner.text.context?.text===''&&p.rows()[1]?.includes('Text editor:')===true);
+      assert.ok(owner.mask&32);
+      assert.equal(owner.mask&128,0,'history is key-owned, not native-proxy undo');
+      assert.deepEqual(owner.text.caret,{x:2*(owner.cell?.width??0),y:7*(owner.cell?.height??0),height:owner.cell?.height});
+      for(const c of 'abc') {
+        const revision=context().revision;
+        press(c); commit(c);
+        await until(p,()=>owner.text.context!==null&&owner.text.context.revision>revision);
+      }
+      stage='newline and undo';
+      assert.equal(context().text,'abc');
+      press('Enter');commit('\n');
+      await until(p,()=>owner.text.context?.text==='abc\n');
+      chord('z',{ctrlKey:true});
+      owner.edit(owner.textOrdinal(),9);
+      await until(p,()=>owner.text.context?.text==='abc');
+      assert.equal(context().text,'abc','native key did not also undo the typing group');
+      chord('a',{ctrlKey:true});
+      await until(p,()=>owner.text.context?.start===0&&owner.text.context?.end===3);
+      const composition=owner.textOrdinal();
+      owner.preview(composition,1,'draft');
+      await until(p,()=>p.rows().some(row=>row.includes('Composing text')));
+      assert.equal(context().text,'abc');
+      commit('🙂\nB',2);
+      await until(p,()=>owner.text.context?.text==='🙂\nB');
+      stage='select composition result';
+      chord('a',{ctrlKey:true});
+      await until(p,()=>owner.text.context?.start===0&&owner.text.context?.end===3);
+      chord('c',{ctrlKey:true});
+      stage='copy';
+      await until(p,()=>writes===1);
+      assert.equal(shared,'🙂\nB');
+      assert.equal(p.replFailures,0,'ordinary Ctrl+C copied without opening the debugger');
+      chord('x',{ctrlKey:true});
+      stage='cut';
+      await until(p,()=>writes===2&&owner.text.context?.text==='');
+      press('F6');
+      stage='paste';
+      await until(p,()=>reads===1&&owner.text.context?.text==='🙂\nB');
+      chord('v',{ctrlKey:true});commit('NATIVE',3);
+      await until(p,()=>owner.text.context?.text==='🙂\nBNATIVE');
+      assert.equal(reads,1,'native paste never separately reads OS clipboard');
+      press('F3');
+      stage='save dialog';
+      await until(p,()=>p.rows().some(row=>row.includes('Save text'))&&owner.text.context?.text==='untitled.txt');
+      press('Home');
+      await until(p,()=>owner.text.context?.start===0);
+      const field=context();
+      owner.replaceText(field,0,field.text.length,'native.txt',3);
+      await until(p,()=>owner.text.context?.text==='native.txt');
+      press('Enter');
+      await until(p,()=>p.rows().some(row=>row.includes(`Saved: ${root}/native.txt`))&&owner.text.context?.text==='🙂\nBNATIVE');
+      press('F2');
+      await until(p,()=>p.rows().some(row=>row.includes('Open text'))&&owner.text.context?.text==='*');
+      const old=context();
+      owner.replaceText(old,0,1,'native.txt',3);
+      await until(p,()=>owner.text.context?.text==='native.txt');
+      press('Enter');
+      await until(p,()=>p.rows().some(row=>row.includes(`Loaded: ${root}/native.txt`))&&owner.text.context?.text==='🙂\nBNATIVE');
+      owner.replaceText(old,0,1,'STALE',3);
+      await until(p,()=>p.rows().some(row=>row.includes('Stale/incomplete')));
+      assert.equal(context().text,'🙂\nBNATIVE');
+      owner.commitText('UNVERSIONED',3);
+      press('F2');
+      await until(p,()=>owner.text.context?.text==='*');
+      const current=context();
+      owner.replaceText(current,0,1,'bad\nname',3);
+      await until(p,()=>p.rows().some(row=>row.includes('Native text refused')));
+      assert.equal(context().text,'*','multiline paste did not corrupt filename');
+      press('Escape');
+      await until(p,()=>owner.text.context?.text==='🙂\nBNATIVE'&&p.rows().some(row=>row.includes('Open cancelled')));
+      press('Escape');
+      await until(p,()=>p.text.inputActive&&owner.selection===0);
+      assert.equal(owner.text.context,null);
+      assert.equal(owner.text.proxy,null);
+      await p.type(`(equal? (call-with-input-file "${root}/native.txt" (lambda (in) (read-string 256 in))) (string-append (string (integer->char 128578)) "\\nBNATIVE"))`);
+      assert.ok(p.rows().includes('#t'),p.rows().join('\n'));
+      assert.equal(p.replFailures,0,p.rows().join('\n'));
+    } catch(error) {
+      throw new Error(`${stage}: context=${JSON.stringify(owner.text.context,(_key,value)=>typeof value==='bigint'?String(value):value)} reads=${reads} writes=${writes}\n${String(error)}`);
+    } finally {p.close();}
+  });
+  if (compiled) await check('compiled: console-ui native text editor continue/abort restores input/proxy and retains document data', async () => {
+    const p=examplesPrompt(true);
+    try {
+      await p.settle();
+      await p.type('(load "/usr/examples/console-ui.lisp")');
+      await p.type('(define native-editor-app (ui-editor-text-application "/tmp"))');
+      await p.type('(ui-run! native-editor-app)',false);
+      await until(p,()=>p.text.consoleInput.text.context?.text==='');
+      p.text.consoleInput.text.commit('kept',3);
+      await until(p,()=>p.text.consoleInput.text.context?.text==='kept');
+      assert.equal(p.machine.interrupt(),true);
+      await until(p,()=>p.text.inputActive&&p.text.consoleInput.selection===0);
+      await p.type('continue',false);
+      await until(p,()=>p.text.consoleInput.selection===2&&p.text.consoleInput.text.context?.text==='kept');
+      p.text.consoleInput.text.commit('X',3);
+      await until(p,()=>p.text.consoleInput.text.context?.text==='keptX');
+      assert.equal(p.machine.interrupt(),true);
+      await until(p,()=>p.text.inputActive&&p.text.consoleInput.selection===0);
+      await p.type('abort');
+      await until(p,()=>p.text.inputActive&&p.text.consoleInput.selection===0);
+      assert.equal(p.text.consoleInput.text.context,null);
+      assert.equal(p.text.consoleInput.text.proxy,null);
+      assert.equal(p.text.consoleScreenActive,false);
+      await p.type('(and (equal? (vector-ref (ui-model native-editor-app) 0) "keptX") (not (ui-current-application)) (not (vector-ref (vector-ref native-editor-app 18) 9)) (not (vector-ref (vector-ref native-editor-app 18) 4)))');
+      assert.ok(p.rows().includes('#t'),p.rows().join('\n'));
+    } finally {p.close();}
   });
   if (compiled) await check('compiled: console-ui EDIT mnemonics activate Help, preserve prompt text and return through the same modal', async () => {
     const p = examplesPrompt(true);

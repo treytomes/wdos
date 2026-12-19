@@ -5,6 +5,8 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "allow-clipboard-read-text",
+    "allow-clipboard-write-text",
     "allow-audio-sleep-snapshot",
     "allow-audio-sleep-ack",
     "allow-fs-stat",

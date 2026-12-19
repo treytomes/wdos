@@ -1,5 +1,198 @@
 # What wdos has built
 
+## System toast notifications inside wdos
+
+`(require 'toast)` quietly supplies `toast! text [level [milliseconds]]`.
+The system-owned canvas plane is above all eight application layers, including
+REPL/debugger input and restoring console screen scopes. It takes no application
+slot, changes no console cells/caret/style/input, and has no buttons, keys,
+sounds, HTML overlay or OS notification integration. The old REPL paste banner
+is removed; its native Paste/Copy feedback uses the same service as Lisp callers.
+
+Queue/coalescing/promotion/expiry and final styled row layout are implemented in
+`lib/system/toast-service.lisp`, evaluated in an isolated bare reference context,
+not the user's suspended evaluator. The host supplies literal copied inputs and
+schedules/composites it. No user macros, Host I/O, application callbacks or
+message evaluation enter that context. This is not a separate OS thread; a
+blocked page thread still delays rendering. Timers wake the normal compositor
+and it sleeps after expiration, including with no console or active application.
+
+Eight queued/three visible messages,256 Unicode scalars,250..10000ms,48-cell
+panels/three body rows and2048-byte request packets bound the service. Same-Host
+identical text/level coalesces. Pending duration begins on promotion; overflow
+refuses. Tiny surfaces hide painting, unsupported glyphs project to `?`.
+`/dev/toast` validates one complete JSON+LF record before committing; partial
+close only cancels. It uses existing fd I/O and HostFiles replay, not new syscalls,
+ABI or widened journal budgets. Owner tokens, queue and service VM are outside
+session images. Teardown/accepted restore clear only that Host's messages and
+descriptors; forged device image writes/refused restore have no effects.
+
+The isolated service, provider, native compositor, timer scheduler, native REPL
+bridge and both actual user VMs are covered in `tools/paces-toast.mjs`, alongside
+the repl-clipboard and display/input/application regressions. The guarded
+`system-toasts.lisp` example loads quietly and posts only on explicit execution.
+No OS notification/clipboard APIs or physical app launches were used.
+Logs: `/tmp/opencode/toast-tests.log`, `toast-regressions.log` and
+`toast-documentation.log` in that directory. A concurrent editor-file addition
+required the documentation fixture to load/list its real optional definitions
+on both sides; no public names were filtered out to hide them.
+
+Final focused results:17 toast checks and15 REPL clipboard checks pass;
+layers28/compositing7/console45/input-integration7/application25/clipboard31
+pass together. Five documentation-parity checks, typecheck, compiler fixedpoint,
+31 PWA/two extension checks and site assembly pass. The headless CLI example
+explicitly refuses the unavailable toast service. No full-unfiltered or physical
+platform certification is claimed. Final logs are
+`/tmp/opencode/toast-tests-final.log`, `toast-pwa-editor.log` and `toast-site.log`
+alongside the regression logs above.
+
+## Native multiline REPL clipboard staging
+
+The top-level/continuation REPL now accepts supplied native plain-text paste
+events at the caret through a transient proxy on its existing console owner.
+No OS clipboard API is invoked automatically. Enter submits the reviewed block,
+Shift+Enter inserts LF and Escape cancels it. Native Copy exports the whole
+editable block, leaving the clipboard untouched when input is empty; output copy/
+selection/IME editing are not added. External controls, debugger/application
+reads and raw/TEXT scopes cannot inherit the REPL proxy.
+
+Complete preflight bounds merged input to4096 UTF8 bytes and65536 visual cells;
+CRLF/CR normalize to LF while Unicode/scalar data and tabs survive font fallback.
+Invalid Unicode/NUL/control data and oversized edits refuse visibly and atomically.
+A clipped viewport retains offscreen source/caret; one submitted block is one
+history entry. Paste never executes or queues answers for a later program read.
+Both readers process complete datums normally, preserving incomplete forms,
+comments, string newlines, `_`, ordinary printing and syntax presentation.
+
+The existing private trusted prompt path carries UTF8 to both actual REPLs and
+compiled debugger reads; ordinary syscall6/application byte semantics and ABI26
+remain unchanged. The runtime seed is rebuilt. Fifteen supplied-event/actual-VM
+checks pass, including exact bounds, Unicode, history, input isolation, debugger/
+stale proxies and cancellation. Input21, editor-token10, presentation27, console45,
+text23 and both Host+C VM checks pass. Typecheck passes. Evidence is in
+`/tmp/opencode/repl-clipboard-tests.log` and
+`/tmp/opencode/repl-clipboard-input-regressions.log`.
+Real OS clipboard acceptance remains the G6 consent gate; no such access occurred.
+
+The clipboard31/application25/CLI21 integration batch also passes, as do the
+compiler fixedpoint and five documentation-parity checks. The fifteenth REPL
+check additionally covers a one-cell viewport without losing source or producing
+an invalid caret. Native clipboard format/gesture behavior still needs the
+separate human acceptance card, not inference from these fixtures.
+
+The last-interactive-result regressions also pass in both evaluators, along with
+31 PWA and two extension checks; site assembly succeeds after atlas/cache refresh.
+These focused results do not certify the newer full concurrent parent tree.
+
+A later PWA run caught a cache hash changed by concurrent source edits; no check
+was suppressed. Regenerating the cache from the then-current tree and rerunning
+passes all31 checks, and the site is rebuilt with that version. The initial
+failure and rerun remain in `/tmp/opencode/repl-clipboard-pwa-final.log` and
+`/tmp/opencode/repl-clipboard-pwa-rerun.log`.
+
+## Host+C interruption and application Copy/Undo
+
+The page and standalone application shell now interrupt only through the
+configured Host+C chord (Right Ctrl+C by default). Ordinary Ctrl+C is no longer
+intercepted globally or discarded by the console input owner; raw/general/TEXT
+applications can receive Copy and Ctrl+Z Undo keys. The editor workbench's
+existing explicit clipboard Copy action also accepts Ctrl+C, keeping F4 and
+Ctrl+Shift+C aliases. This does not create selection/copy support in other apps
+or perform automatic OS clipboard access. Terminal CLI Ctrl+C/SIGINT is unchanged.
+
+The shared Host capture still owns repeated/down/up edges, including a C release
+after Host release. Page fixtures and the Windows developer checker use that
+same routing; the obsolete Ctrl+C predicate is removed. Current manual and
+documentation entries distinguish Host interruption from application shortcuts.
+Historical acceptance notes remain records of their original bindings.
+
+Validation: both actual VM shortcut checks pass (compiled read/continue and
+reference frame interruption), alongside45 console,7 input-integration and29
+disk checks. The two compiled native-text editor example checks pass with
+injected clipboard Copy on Ctrl+C and no debugger entry. Five documentation
+parity checks, two manual-network checks,21 CLI checks, typecheck, the31-check
+PWA suite and site assembly pass. These are synthetic/injected host checks,
+not new physical keyboard/OS clipboard acceptance or a full unfiltered run.
+Evidence logs are `/tmp/opencode/host-c-vms.log`,
+`host-c-input-console-disk.log`, `host-c-editor-example.log`,
+`host-c-documentation.log`, `host-c-manual-cli.log` and `host-c-pwa.log`
+in the same directory.
+
+The remaining integration batch also passes:25 console-ui,23 text,31 clipboard
+and25 application checks (119s); see
+`/tmp/opencode/host-c-app-clipboard-text-ui.log`.
+
+## G6 — explicit OS clipboard text (implementation, not physical acceptance)
+
+`(require 'clipboard)` quietly provides `clipboard-available?`,
+`clipboard-has-text?`, `clipboard-read-text` and `clipboard-write-text!`.
+Capability never reads/prompts; content calls take independent authorized
+snapshots, preserve copied Unicode/empty text, and never consume the clipboard.
+Write validates the complete scalar/UTF8 value before effects; empty explicitly
+clears. Errors carry unavailable/permission-required/refused/busy/limit/invalid/
+cancelled symbols, never empty-content or silent-success substitutes.
+
+The trusted per-Host clipboard provider uses existing ABI26 fd/control27,
+3072-byte packets and explicit commit/cancel, not terminal or graphics operations.
+Text is at most64KiB UTF8; eight handles/one pending job per Host and four unfinished
+realm jobs bound staging. Reference operations reserve the unchanged256-call/
+1MiB journal before irreversible effects; read/write acceptance replays once.
+Compiled interruption/continue rejoins the original job. Abort/halt/reboot/accepted
+restore cancel unissued work; late issued writes may finish, without rollback or
+covert previous-content reads. Returned strings are image data, not authority.
+
+Tauri automatically registers text-only arboard3.6.1 native commands under
+main-window/local-asset or configured-development-origin permissions. No Enable,
+opt-in or per-call app confirmation. Its retained service is lazy (no startup
+access); atomic admission precedes native scheduling. Browser/PWA content requests
+publish external genuine-action buttons that invoke readText/writeText directly
+in the real gesture; engine permissions still apply. Node/editor/initial standalone
+hosts have no OS backend. Existing paste/shortcuts, input ownership, modal/editor
+values, graphics and sound are unchanged.
+
+Validation in the isolated worktree:31 clipboard checks pass, using both actual
+VMs/worker, provider/codec/Host and injected backends; three native unit tests pass
+without opening an OS service. Typecheck, compiler rebuild/fixedpoint, five
+documentation-parity checks, generated metadata/glossary checks and31 PWA checks
+pass. Full graphics142, CLI21, application25, audio63 and console-view21 checks
+pass; input21, permissions15, console44, text23, pointer11, input-integration6,
+editor-token10 and extension2 checks pass. Focused settings replay11, screen
+scopes2, quiet clipboard examples2 and G5 examples18 pass.
+
+The full console-ui module has19 passes and two documentation failures
+(`ui-file-selection-dialog`, both VMs), reproduced against the immutable source baseline;
+these predate G6. On integration into the newer parent, all21 console-ui checks
+and all31 clipboard checks pass; the five documentation-parity checks, typecheck
+and compiler fixedpoint pass too. The merged parent also passes all three injected
+Rust clipboard tests and builds the site after atlas regeneration; no native app
+was launched. This is not a full-parent/unfiltered validation
+claim. Documentation parity also
+now loads the actual lazy view/more declarations on both sides; more's missing
+macro docstring was supplied without changing paging semantics.
+
+Merged-parent integration also passes the11-module input/permissions/console/
+text/pointer/input-integration/CLI/application/PWA/extension/Tauri-launcher batch
+(71s), and all21 console-view checks on rerun. The first console-view run overlapped
+the concurrent Markdown parser split: two checks reported the missing new parser
+and an interruption check timed out. The isolated interruption rerun and complete
+pager rerun pass without G6 source changes; retain the initial failure evidence
+rather than treating it as an unfiltered clean run. Logs are
+`/tmp/opencode/g6-parent-integration-regressions.log`,
+`/tmp/opencode/g6-parent-graphics-audio-view.log` and
+`/tmp/opencode/g6-parent-console-view-rerun.log`.
+
+The merged-parent graphics suite passes all142 checks (110s). The combined
+graphics/audio command reached its120s tool limit during audio, not a reported
+test failure; audio rerun alone passes all63 checks (26s). Evidence:
+`/tmp/opencode/g6-parent-graphics-audio.log` and
+`/tmp/opencode/g6-parent-audio-final.log`. These are module-level results, not
+a new full unfiltered current-tree run.
+
+No real OS clipboard read/write/paste has been consented or performed. The
+fake-only developer fixture and separate consent card live under `tools/browser`;
+broader native/platform acceptance remains explicitly open in TODO. Public
+contracts and cancellation/format limits are in manual12 and `docs/clipboard.md`.
+
 This is the record of finished work: what exists, what it does, and how it is
 checked. [TODO.md](TODO.md) carries what is still open; the design notes live in
 [docs/display.md](docs/display.md), [docs/core.md](docs/core.md) and
@@ -3108,23 +3301,393 @@ TODO-TAURI.md holds what is open for both shells: checking the window against
 today's runtime, a build workflow, hardening, and the native features still to
 come.
 
+## The manual and the modern prompt
+
+The post-E documentation refresh reconciled the manual with both actual evaluators,
+rather than preserving example answers from an earlier runtime. `load` returns its
+supplied argument path, nested loads resolve relative to the active source, and the
+record/hash-table/regular-expression chapters were exercised at both prompts.
+The glossary is generated from `lib/documentation.lisp`; PWA checks compare that
+authority with the shipped HTML and verify navigation, examples and offline inventory.
+Manual changes participate in the shell-cache hash.
+
+Unicode classification and case conversion were subsequently brought into line:
+`tools/unicode-tables.mjs` generates the compiled tables from V8's data, covering
+letters, decimal-digit classes, whitespace and case across scripts. The reference
+and compiled runtime use the same classifications; `digit-value` remains the
+documented ASCII-ten operation. This removed the old Latin-1/Greek/Cyrillic-only
+limitation without claiming a Unicode console font.
+
+The prompt is now data-driven. `prompt-segment`, `set-prompt!` and copied settings
+support directory/home-source accents while preserving caret/style, tabs and history.
+`/home/.wdos.json` supplies validated persistent settings, and `/home/init.lisp`
+loads after system initialization and successful safe warm mounts. Boot enters an
+available `/home`; warm mounting does not force the current directory or interrupt
+an active program. Home labels distinguish native paths, picked folders and memory/
+origin storage honestly.
+
+The environmental questions are settled: cog-lisp is the one dialect, keywords
+evaluate to themselves, and `(exit)` halts the machine rather than revealing a
+second shell. The compiled prompt has no application step budget; genuine
+interruption enters its nested blocking debugger with continue/abort. The reference
+keeps its deliberate per-datum budget. Core/format/json/pretty are already vendored;
+whether additional portable suites form a new phase remains a separate decision.
+
+Ctrl+Left/Right traverse Lisp tokens; Ctrl+Space uses a bounded trusted symbol
+snapshot for completion. Tab still inserts. Syntax/diagnostic colors are classified
+at their source and configured as data, not guessed from user output. Application,
+masked/raw and arbitrary text input do not acquire prompt completion or highlighting.
+The compiled debugger retains its real nested restarts; the reference reports and
+unwinds rather than pretending to preserve a suspended Wasm stack.
+
+Directory `load`/`run-file` selects the actual `init.lisp`, and only leading `~`
+or `~/` expands to virtual `/home`. `run-file` marks the active main-module frame;
+`require` stays cached while explicit runs execute again. Restricted VFS views
+preserve case and refuse system-tree writes and mount-root removal before effects.
+Reference pending-datum replay now checkpoints the builtin settings entries as
+described below; arbitrary environment data is still not transactional.
+
+### Settings replay, path cases and CLI deadlines
+
+The original reproduction restored temporary tab/prompt/presentation values after
+a pending frame only in the reference evaluator. The kernel now checkpoints the
+`*env*` binding and its three builtin slots (`tab-width`, `prompt`, `presentation`)
+at datum entry and restores those entries before replay. It preserves absence
+versus false. The logical tab-width tracker also rewinds, while existing
+`console_env` delivery uses the same bounded I/O journal: earlier host changes
+and output prefixes are not delivered again. No new syscall or widened journal
+budget is introduced. The checkpoint is discarded
+on completion/abort, so successful persistent changes remain.
+
+This is a shallow, constant-entry checkpoint, not a deep copy of arbitrary mutable
+values or a transaction over custom environment keys. Standard prompt/presentation
+setters already install copied data. Actual-evaluator checks cover the original
+frame failure, nested waits, absent entries, successful changes and whole-binding
+replacement, asynchronous file input, reference interruption and multiple
+environment changes without repeated output; eleven focused
+checks pass, along with existing prompt regressions.
+
+`tools/path-cases.mjs` is the shared source for44 namespace normalization/validation
+goldens, used by JavaScript and the actual compiled `%validate-path`/`%normal-path`
+boundary. They cover root/dot/parent/case/relative paths, Unicode byte limits and
+NUL/invalid components before normalization can discard them. The test adapter
+only supplies raw absolute input from cwd, not another normalizer. The five
+provider-local floor cases remain explicitly host-only because the compiled
+normalizer has no provider-root parameter. All eight path checks pass.
+
+The CLI repeated-deadline test now establishes a genuinely blocked caller-owned
+write before starting workers. This exercises the shared guard/drain case even
+when a valid600ms deadline expires before VM output. Its deadline, stream ownership,
+listener/cleanup assertions and VM limits remain unchanged; no failure is hidden.
+The frozen correctness snapshot subsequently passed the full unfiltered suite.
+The newer current tree retains its separate integration-validation gate in TODO.
+
+The isolated whole-suite run also exposed an outdated nongraphical stack-depth
+host fixture: top-level worker lifecycle messages now cancel bitmap work and clear
+private tile staging. The fixture supplies those no-op capabilities, and the
+minimal-host test verifies all three prompt/complete/failed transitions. Production
+cleanup was not made optional. The targeted compiled depth measurement passes.
+
+Whole-suite validation also caught missing public Pretty/console-Markdown entries
+and a parity inventory that loaded Pretty only indirectly on the reference side.
+The seven public entries now match their procedure docstrings; Pretty is explicitly
+loaded/listed for both evaluators. Reference-only aliases are excluded by actual
+library declarations, preserving canonical public names such as `color:black`.
+All five focused documentation-parity checks pass.
+
+The corrected isolated snapshot passed all64 unfiltered pacing modules in2687s
+on2026-12-18, including the final WASM, VS Code extension and Tauri-launcher
+modules. All748 recorded source hashes were unchanged through the run. Evidence:
+`/tmp/opencode/correctness-isolated-full-suite.log` and
+`/tmp/opencode/correctness-isolated-suite-start.json`. This closes that frozen
+correctness-validation run; it does not certify later concurrent parent changes
+or G6, whose focused integration evidence is recorded separately above.
+
+## Track F — The display from Lisp
+
+The original native display experiment became a complete Lisp graphics boundary.
+ABI26 retains graphics syscall31 and its bounded request families; no emulated
+hardware, ANSI renderer or parallel input owner was introduced. Ordinary `display`,
+`write`, ports, `_`, history and debugger behavior keep their Lisp meanings.
+
+### F1. Console and delivery
+
+Console3 is protected: layers0–2 are in front and4–7 behind, and a program cannot
+replace or borrow the console through the graphics API. `console-*` operations use
+a writable terminal handle under control27. Colors are canonical immutable records,
+including the CGA palette; positioned text/raw cells, clipped regions, signed scroll,
+caret/style queries and scoped restoration use the same validated control boundary.
+Live console/tty ports share one line editor and their actual handle dispatcher.
+
+Default console mutations use3072-byte envelopes; graphics use3000-byte envelopes.
+Both own their request bytes, preflight whole batches and report the first deferred
+refusal once at a delivery barrier. Queries, input waits, output, frame waits and
+completion flush earlier drawing without a per-cell worker round trip.
+
+`wait-frame` waits for a genuinely later machine frame. The monotonic real-time
+clock is in milliseconds and mirrored to the worker; neither pending waits nor
+clock authority becomes image state. `display-size` measures drawable CSS page
+geometry, not text cells, canvas backing pixels or a DPR-scaled estimate.
+
+Reserved console headers and restoring application screens preserve bounded backing,
+caret and style through resize/unwind. A screen lease deliberately hides other
+program graphics for presentation only; input ownership is a separate scope.
+The interactive graphics tour therefore does not use that lease.
+
+### F2–F3. Layers and pixels
+
+Borrowed layer handles are generation-bound. Mode changes detach old handles;
+solid colors/alpha and program text expose ordered handle-first operations without
+changing console state. Backdrop7 shows through transparent console cells, not
+opaque backgrounds. Successful session restoration preserves its current solid
+color/alpha while invalidating graphics handles and resetting program reserves;
+refused restoration leaves presentation/resources intact.
+
+Pixels add pen/per-call colors, point readback, lines, rectangles, polygons,
+ellipses, transparent clears and scrolling over native `PixelDisplay` rasterization.
+Shapes use opposite inclusive corners, signed32 coordinates and bounded clipping/
+source-over rules. The actual100-point loop delivers one2800-byte worker post;
+the earlier text100-cell/two-post behavior remains unchanged.
+
+### F4. Bitmaps and PNG files
+
+Immutable Host-owned CPU RGBA bitmaps can be filled, inspected, cropped and drawn
+with explicit source/destination rectangles. Regions own independent copies with
+transparent padding. `release-image!` invalidates aliases; retained sprite/tile
+dependencies keep backing quota-counted until their last reference is removed.
+The Host bounds image entries/backing rather than relying on finalizers.
+
+PNG load/save uses the owning restricted VFS, not browser fetch of a VM filename
+or privileged filesystem access. A bounded portable parser/DEFLATE/CRC/Adler pipeline
+preflights supported PNG8 noninterlaced data before optional native decoding.
+Encoding validates the complete PNG before opening/truncating output; a subsequent
+provider write/close failure can still leave a prefix, so this is not atomic replace.
+Private I/O and accepted ID/count replies join once across replay and cancellation.
+Late descriptors/native results close without resurrecting a halted Host.
+
+Image drawing reuses native nearest-neighbor/source-over semantics. Sixty explicit
+draws fit one2880-byte worker post. Pure fills/crops preserve hidden RGB under alpha0;
+native decoding may normalize it. The manual distinguishes those backend policies
+and PNG-file limits from the larger in-memory bitmap limit.
+
+### F5–F6. Sprites and tile maps
+
+Sprites retain immutable image planes and expose center coordinates, uniform scale,
+clockwise rotation, tint, visibility, image replacement, attachment/removal and
+stable y sorting. Bounds/overlap deliberately use the existing conservative
+radius-square, not a tight rotated or pixel-perfect collision test.
+Released attached sprites remain bounded dependencies until cleared/reset;
+detached release disposes immediately. One hundred position updates fit one
+2800-byte post.
+
+Tile sets retain an image and source tile size; tile displays independently control
+cell size, offsets, overlap, cell contents and scrolling. Out-of-source indices
+store but do not draw; negative-edge scroll discards cells without wrapping.
+Whole list/vector-row maps validate and copy before staged atomic replacement,
+with at most16384 cells and700 indices per chunk. One hundred cell writes deliver
+one2400-byte post. `compose-image` uses a bounded private CPU pixel surface to build
+an independent immutable image from parts, usable as a tile sheet or PNG output.
+
+Sprite/set/display dependencies are acyclic, explicitly released and shared under
+the image quota. Replacement validates the new source before dropping the old;
+mode-away/back retains reserves without reviving borrowed handles. Live, stale and
+released canonical wrappers refuse both session writing and forged incoming graphs.
+
+### F7. Owned off-screen displays
+
+All six modes can be made without a slot, sized independently, installed,
+uninstalled and released. Owned identity is distinct from borrowed generation
+handles. Installation follows actual page layout and prevalidates quota/geometry;
+failure preserves the old slot and committed model. Hidden reserves retain backing,
+and explicit detached displays do not silently follow page resizes.
+
+The user's chosen portable CPU capture path covers text, tile and sprite as well
+as pixels/off/solid. Text needs actual authorized CP4378×12 atlas bytes. Capture
+contains the source's content only, not other layers, a caret, suppression or
+whole-layer alpha; pixel-center sampling and integer source-over have explicit
+limits. Consumers retain immutable snapshots, so later edits, resize or release
+cannot mutate existing sprites, tile sets or draws. Native on-screen renderers
+remain separate, with no universal Canvas/CPU/GPU bit-exactness promise.
+
+Owned displays, raster visits, native backing and tint caches are bounded.
+Data-only owned text creates no second keyboard reader. Teardown drops dependencies
+before backing, and accepted/refused image restoration preserves the same authority
+boundary as earlier graphics.
+
+### F8. Lisp tour and accepted Chromium evidence
+
+`display-demo.lisp` ports text, pixels, sprites, tiles, solid color and their
+five-layer composite into finite Lisp examples. The reference combined tour uses
+separate begin/assets/layer/step/finish datums within its unchanged replay budget;
+the compiled worker also supports a single-datum entry.
+
+`display-demo-ui.lisp` adds an ongoing console-UI panel on text0, above scene
+sprites1/pixels2/text4/tiles5/solid6. Buttons, letter mnemonics, Tab/Enter/Space and
+mouse release select scenes, pause/play or quit. There is one driver/input loop,
+not a console-screen lease hiding the scene. Recovery pauses and ends the old
+already-read event batch; scene changes and final exit clean their owned graph.
+Sprite positions are cached and rotation wraps for long runs.
+
+The arbitrary1024×768 demo ceiling was removed. Both evaluators exercise larger
+desktop sizes such as1366×900 and1920×1080, while real graphics axis/pixel limits
+still refuse before allocation. CPU/native-model checks cover partial quotas,
+poisoned batches, resize, source copies, interruption/continue/abort and image roots.
+
+The user accepted connected Chromium evidence in place of unavailable Microsoft
+Edge. The isolated fresh-memory compiled-worker fixture passed all scenes, PNG/font/
+native-canvas rendering, motion, actual child-viewport resize, semantic interruption,
+continued identical owned IDs, abort cleanup and busy/repeat refusals. The overlay
+also passed native Chromium P/X/A/Escape routing and painting; the user reported it
+working in Tauri. Records are in `tools/browser/f8-chromium-evidence.json` and
+`f8-ui-evidence.json`. Exact Edge, physical Ctrl+C in that fixture, GPU/monitor and
+broader engine/platform certification remain unverified. The sandboxed standalone
+Brave launch limitation is recorded, not bypassed.
+
+## Track G — Unified input and practical acceptance
+
+G1–G4 extend one console input owner rather than creating competing device queues.
+Canonical immutable events cover keys, pointer, wheel, resize, recovery, text,
+composition/edit and revision-tagged replacement. Held state, physical modifier
+counts, bounded chronology, adjacent compatible move coalescing and priority
+recovery survive drop/focus/capture boundaries. Legacy console events remain a
+compatible projection, not another reader.
+
+Pointer geometry is drawable CSS pixels with explicit complete-cell conversion;
+wheel units retain pixel/line/page identity. Captured outside release, blur/cancel
+and canvas-only secondary context-menu suppression preserve external UI.
+General keyboard matching uses exact modifier sets and explicit down/up/repeat;
+OS-reserved chords are limitations rather than invented VM keys.
+
+G4 text is explicit opt-in. Committed/replacement text is the insertion path;
+preedit is not inserted. Bounded scalar selection/context and atomic multi-part
+commits protect Unicode data without claiming a Unicode console font.
+Native Ctrl+V/Meta+V/Shift+Insert defaults pass only to the owned TEXT proxy;
+paste events do not implement OS clipboard querying/writing. That is the separate
+G6 work remaining in TODO.
+
+Host+S and the toolbar share serialized semantic session Save at an empty
+top-level compiled prompt. They never inject commands into application/raw/text/
+debugger input; ordinary Ctrl+S remains application key data. Host releases stay
+consumed in either release order, and the startup Save constructor safely defers
+its later-declared menu callback.
+
+G5 has practical acceptance for Ubuntu/Tauri and standalone Brave, standard QWERTY
+and a Bluetooth trackball. The user passed the documented Save/download/repeat/
+release/custom-host/refusal groups, resize/zoom, pointer/menu/focus recovery,
+zero/restore and contextless/selected Ctrl+V. Tauri also passed busy Save refusal
+and the observed pointer/resize/paste subsets. Chromium152 DOM/actual-VM checks
+provide additional software evidence, not substitutes for real IME or hardware.
+The remaining matrix is deferred: monitor/DPR, real IME/dead keys/autocorrect,
+unused buttons/wheel variants, unobserved native download details and other targets.
+These are not a requirement to repeat the accepted practical profile.
+
+## Track H — Sound device and Lisp audio API
+
+### H1–H3. Finite playback and tracked voices
+
+`/dev/snd/default` is a bounded signed16 mono clip device, not ALSA emulation.
+Provider-aware control dispatch distinguishes sound from terminal operations;
+owned uploads and accepted receipts avoid per-sample worker traffic and duplicate
+playback on reference replay. Finite clips, eight overlapping voices, bounded media
+and terminal descriptors have explicit overload/refusal behavior.
+
+`audio-clip`, readiness/capabilities, playback/stop and tracked voice state/gain
+operations are implemented in both evaluators. Tokens carry private session/owner
+identity; stale queries do not acquire new writers. Every reachable canonical
+voice token, including stale/terminal tokens, refuses session images. Halt,
+reboot and accepted restore cancel resources; refused restore preserves them.
+
+Browser activation requires a genuine gesture and running context. Tauri enables
+its context before user init under native policy, without a test tone or queued
+autoplay, and normally hides the activation UI; refusal exposes bounded manual
+recovery. Pending or timed-out activation never authorizes late playback.
+
+### H4–H5. Pure synthesis and tested lifecycle
+
+`audio-synth` is explicitly required and pure: parameter/rate/duration/seed in,
+bounded samples/immutable clip out, with no device or automatic playback.
+Units, envelopes, filtering, clipping/normalization and Park–Miller draws are
+frozen and tested across both actual evaluators. Presets/randomization/mutation
+remain deterministic; “bfxr-style” is not file-format or algorithm compatibility.
+
+Recording backends and worker tests cover validation, overlap, cancellation,
+replay, owner identity and media/image limits. Human Linux Chromium152 and Ubuntu/
+Tauri runs passed audible playback, tracked controls/completion, automatic native
+activation, minimize/restore and fresh playback without restarting old voices.
+
+The initial sleep/wake run exposed resumed old sound. The fixed Linux path uses
+logind PrepareForSleep with its delay inhibitor and exact-generation cancellation
+ACK, bounded by750ms/half the configured maximum. The user retested old-tone silence,
+zero active voices and fresh playback without the warning. Stop latency was
+reported as not noticeable on built-in speakers, not numerically measured.
+Other routes/engines/platforms remain outside that H5 acceptance.
+
+### H7. Extended synthesis
+
+White, Breaker, Tan, Whistle, Voice, Bitnoise, Rasp and FMSyn are original bounded
+v2 oscillator kernels alongside unchanged v1 square/saw/sine/triangle. Harmonics,
+held-noise periods, tangent-pole handling and intrinsic/blend noise correlation
+are documented; all continue one seeded draw per sample.
+
+The workbench queries fresh availability/version pairs and enables only real
+generators. Both evaluators have golden/tolerance/corner/seed/sample tests, and
+the v1 transcripts remain unchanged. `audio-extended.lisp` is device-free;
+`audio-extended-play.lisp` explicitly auditions one wave at gain0.02 and cleans its
+tracked voice. On2026-12-18 the user confirmed that all eight auditions passed,
+along with native Bfxr selection, PCM preview updates and Play/Stop. This completes
+H7 for that reported setup; it is human sign-off, not an inference from synthetic
+tests. The exact app version/output route were not separately recorded, and other
+engines/platforms, measured latency and bfxr algorithm/file compatibility are not
+certified. `tools/browser/h7-acceptance.md` records the scoped result.
+
+## Optional applications, shared UI and packaged resources
+
+Console UI is a quiet optional standard library with one application/input loop,
+bounded damage, focus/capture and callback-driven dialogs. Menus, EDIT-style bars,
+raised release-activated buttons, radio/textbox/checkbox groups and Help preserve
+legacy filename/game behavior. Shared painters stage final cell runs rather than
+flashing intermediate clears. `ui-draw-to-display!` supports a foreground program
+text target without silently redirecting direct console calls or acquiring a lease.
+
+Tetris and Pong use the shared loop/menus while their rules and physics remain
+unchanged; the other packaged games retain their own loops. All five are optional
+read-only apps under `/usr/games`, not boot commands. Bfxr lives under `/usr/util/bfxr`
+with private support names and no auto-load or replacement of home launchers.
+`sfx` is the independent bounded codec/pure renderer/playback library, and the15
+canonical `/usr/sounds` assets are read-only system data, not personal-home effects.
+
+Standalone app packaging uses explicit file allowlists, size/SHA verification and
+the compiled script entry. It seeds readonly `/app` and fresh memory `/home`/`/tmp`,
+without personal init/storage/native/network/audio/session-image UI. Return/fault
+ends without a general REPL; Restart reloads a fresh VM. Its bounded scrolling
+boot log is host-only, never conversation output, and the isolation handoff waits
+for its own worker activation before one bounded reload. ELIZA/VADER has an explicit
+manifest; packaging never copies an entire personal home or grants distribution rights.
+
+The Node script runner emits faithful stdout/stderr, stdin EOF and exit status
+without banners/REPL filtering. Home mounts are read-only unless explicitly enabled;
+timeouts/output limits and late cleanup are bounded. Editor metadata, language-server
+and compiler analysis use isolated Wasm tooling rather than per-key live-REPL queries.
+
 ## How it is checked
 
-`npm run typecheck` runs `tsc --noEmit` over every `src/` and `tools/` module with
-`checkJs` in full `strict` mode and `noUncheckedIndexedAccess`: no `any`, no
-`@ts-ignore`, and `@ts-expect-error` only where a test deliberately passes an
-invalid argument to prove a runtime guard.
+`npm run typecheck` runs `tsc --noEmit` over `src/` and `tools/` with `checkJs`,
+`strict` and `noUncheckedIndexedAccess`. Compiler changes also require rebuilding
+the committed Wasm seed and proving its fixed point; atlas/glossary/cache checks
+verify generated sources and shipped inventory.
 
-`npm run paces` runs the pacing modules headlessly — the display checks, the
-layers, compositing, reactivity, the line editor, the glyph sheet, tiles, the
-installed app, the path tables, the VFS and its provider, and the OS: memory and
-its bounds, the boot path, the syscalls, the clock gate, every step's cells and
-colors, both kernels painting the same screen, the loader's ABI window,
-`read_line` and `write_cells`, and the shell's `cd` and `dir` in both kernels. Each check reports pass or fail and the command exits
-non-zero on failure. `npm run paces -- --browser` serves the browser-only checks:
-real raster output, a glyph in its device-pixel cell at the current DPR, the 256
-glyphs with their joins and blocks tiling seamlessly, and real keydown events in
-the editor.
+`npm run paces` runs registered modules headlessly and fails on the first failed
+module. They cover both actual evaluators, the compiled worker, VFS/permissions,
+console/input/graphics/audio, examples, optional apps, editor tooling and packaging,
+alongside native display models and injected providers. Module/check filters must
+match; an empty selection never silently passes. Historical Rust-kernel/evaluator
+work above is history, not a second current Lisp implementation.
+
+Browser fixtures add real engine/DOM/canvas evidence. Recording backends and CPU
+goldens are not physical keyboard, IME, audio-route or GPU proof. G5/H5 acceptance
+is scoped to the documented tested profiles; F8 records the accepted Chromium
+software gate separately. The full current unfiltered suite and the known
+cold-start-sensitive CLI assertion are explicit follow-up work in TODO.
 
 The published site is the same code path: the workflow runs the paces before it
 uploads, so a deployment cannot ship a console the checks would reject.

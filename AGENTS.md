@@ -88,6 +88,253 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 ## Quirks & Gotchas
 
+- **System toasts use an isolated Lisp service and a ninth, private compositor plane.**
+  `(require 'toast)` is quiet; `toast! text [level [ms]]` posts1..256 scalars,
+  info/warning/error and250..10000ms. `lib/system/toast-service.lisp` owns bounded
+  eight/three queue, same-Host coalescing, promotion/expiry and final cell rows.
+  It runs in a bare reference evaluator with no user globals, syscalls or I/O,
+  never evals message text, and is scheduled by the display loop's deadlines.
+  The plane is not a user layer/index/handle; it stays above0..7 through REPL/
+  debugger/screen leases, without cell/caret/input changes. `/dev/toast` commits
+  one copied <=2048-byte JSON+LF packet; close cancels incomplete staging.
+  Existing HostFiles replay delivers once, no new ABI/budgets. Native REPL
+  Paste/Copy calls the same per-Host backend; its HTML status banner is gone.
+  Clear only its owner's messages/fds on teardown/accepted restore, never refused
+  restore or another Host. Check `--module toast` and repl-clipboard; headless
+  service-less hosts refuse, no OS notification/clipboard APIs.
+
+- **JRPG preparation has a bounded loading log, not another input loop.**
+  Direct run allocates text0 early, then paints the latest12 stage messages
+  before sound and SVG work, flushing and waiting a fresh frame before CPU work.
+  SVG/SFX imports are deferred on main entry; explicit quiet load prepares
+  finite/reference helpers. Sound loading is inside the visible preparation
+  scope, not a let initializer before the UI exists. Normal layout clears the
+  loading plane; all partial resources share unwind cleanup. One general input
+  scope now spans preparation and gameplay: stage-boundary reads consume Escape
+  cancellation, then yield ownership to the sequential `ui-drive!` reader.
+  A private cancellation token unwinds cleanup without becoming an error or
+  future key. Finite smoke has no panel/extra frame waits. Graphics `--check "JRPG loading"` covers cold
+  entry; `--check jrpg-scene` observes actual native layer presentation before
+  bitmap allocation and loading Abort cleanup. No console/screen lease or
+  competing reader. `--check "JRPG finishing"` covers early/partial Escape.
+
+- **JRPG finishing stays inside one UI loop and reuses its assets.**
+  F1/Help opens a standard Controls alert. F2/File resets player/camera/time/
+  water/pause/motion, preserving grid and sound preferences and all image/set IDs.
+  Old held-arrow repeats are blocked until release/fresh down. Face:L/R/U/D is
+  status data, not new directional artwork; touch hints require standing/in-reach.
+  Failed movement tints the body briefly (120ms), using bounded native caches.
+  Modal completion repairs the owned text target, not console uncover.
+  Graphics `--check "JRPG finishing"` verifies these; the actual-app card
+  `tools/browser/jrpg-acceptance.md` remains a human checklist, not certification.
+
+- **JRPG sound is a per-run optional SFX bank, not Bfxr or startup audio.**
+  `sfx-load`/`sfx->clip` cache wall/pickup/rotate once; quiet low-gain step/bump,
+  sign-touch and UI cues reuse clips. View/Sound effects or M mutes. Check
+  readiness per explicit event; no activation, queued replay or hover sounds.
+  One canonical tracked voice is local to the run. Stop only that voice on
+  menu/pause/recovery/mute/exit, never audio-stop-all/caller voices. Keep failed
+  stop tokens for final cleanup retry; failure is visible, and final refused
+  cleanup reports after graphics release. Asset/start refusals disable effects,
+  not gameplay. Six-row menu damage covers the third View item. Graphics
+  `--check "JRPG sounds"` uses both VMs/recording backends and compiled UI, not
+  actual OS audio. Tauri startup/browser Enable policy remains unchanged.
+
+- **Native REPL paste stages one block, not synthetic keys or future input.**
+  Top-level/continuation `Host.readPromptLine` opts into a transient native-event
+  proxy on the one ConsoleInput; debugger/application/raw/TEXT reads do not.
+  Enter submits, Shift+Enter adds LF, Escape cancels; Copy exports editable input,
+  not output/selection. Complete4096-UTF8-byte/65536-visual-cell preflight refuses
+  controls/NUL/invalid Unicode, normalizes CRLF/CR and retains unsupported glyph
+  data. A viewport preserves offscreen text/history. Trusted REPL/debugger replies
+  now decode UTF8 in both VMs; ordinary syscall6/application bytes stay unchanged.
+  Check `--module repl-clipboard`; no automated tests access real OS clipboard.
+
+- **Page interruption belongs to Host+C, not ordinary Ctrl+C.** Host defaults
+  to Right Ctrl and is configurable. Capture it before creating console input;
+  repeat/release stays private even after Host up. Ordinary Ctrl+C/Ctrl+Z are
+  application Copy/Undo keys in raw/general/TEXT scopes; clipboard actions stay
+  application-owned. The headless CLI's Ctrl+C/SIGINT remains cancellation.
+  Check input-integration/console/disk and cog-kernel `--check "Host+C"`.
+
+- **Tile drawing origin is a pixel translation, not map scroll.**
+  `tile-origin`/`set-tile-origin!` use graphics430/431, two f64 CSS pixels within
+  +/-1048576, with431 deferred in reference/runtime/worker/page preflight.
+  Native TileDisplay placement/culling and portable capture share originX/Y;
+  cells, dimensions, dependencies and map transactions remain unchanged.
+  100 setters use one2800-byte worker post. No syscall/ABI/journal-limit change.
+  Changing `lib/display.lisp` requires compiler rebuild plus metadata/glossary/
+  shell refresh. Check graphics `--check "tile origin"` for both VMs, native/
+  capture parity, fractional/negative origins and poisoned suffix refusal.
+
+- **JRPG sign collision uses ground footprints, not sprite radius bounds.**
+  Entity descriptors carry id/tile position/local collider; the sign's padded
+  post is `(26,48,12,10)` within its64px cell. Slime feet are at tile
+  `(x*64+32,y*64+26)` with a20×12 footprint. Sweep the whole axis-aligned step
+  before starting motion, so clear endpoints cannot tunnel through the post.
+  The overhead board can overlap the slime standing behind it; native stable
+  Y sorting puts the sign above a rear slime and below a front slime.
+  Space touches from nearby cardinal positions or clear space behind the board,
+  only while standing. Graphics `--check jrpg-scene` covers both-VM pure sweeps
+  and actual compiled approach/block/walk-around/touch plus native draw order.
+
+- **G6 is explicit shared OS text, not paste ingress.** `(require 'clipboard)`
+  is quiet; capability never reads/prompts, has/read are separate snapshots,
+  write validates all scalar/UTF8 data before effects and empty explicitly clears.
+  Tauri custom commands are automatic under main-window/local-origin permissions,
+  with lazy retained arboard3.6.1 text service (Wayland/X11), no Enable/opt-in/app
+  confirmation. Browser pending operation buttons call APIs directly in real
+  clicks; no manufactured activation, polling, key or TEXT-proxy changes. Node/
+  editor/initial app hosts have no backend. Provider identity, private per-call
+  fds/control27, 64KiB text, eight handles/one job per Host/four late realm jobs;
+  close cancels, only explicit commit writes. Compiled continue joins; abort/
+  halt/reboot/accepted restore cancel unissued work; issued writes can finish
+  after cancellation, no rollback. Returned strings are image data, not authority.
+  Check `--module clipboard`, both VMs and injected backends; native unit tests
+  never open OS clipboard. Physical tests still need explicit consent/card.
+  Reference preflight is a private host primitive so64KiB fits its unchanged
+  time budget. Per-request AbortSignals isolate shared browser actions; a
+  cancelled late job stays charged but cannot claim a later unrelated interrupt.
+
+- **The console demo's editor is a reusable bounded control, not a full editor app.**
+  `editor-model.lisp` owns copied text, selection, patch history and saved revision;
+  `text-editor.lisp` owns dispatch/painting and cached line indexes. Defaults are
+  8192 scalars/256 lines, with explicit limits up to65536/4096.
+  tabs render at four-cell stops, unsupported glyphs do not alter data.
+  The opt-in `'editor` view captures drag and routes Tab/Shift+Tab to indentation;
+  Ctrl+Tab traverses focus. Legacy fields retain normal Tab. Shift navigation/
+  Ctrl+A select; Ctrl+Z/Y/Shift+Z undo/redo. History128/262144 patch scalars groups
+  typing/deletion and drops redo on edits; saved revision survives undo/redo.
+  `ui-editor-application` stays key-only; `ui-editor-text-application` opts into
+  `ui-text-input` on app18. One general scope adds TEXT/composition/replacement.
+  Snapshots distinguish editor/modal fields; monotonic750-scalar contexts and
+  bounded64KiB multipart jobs reject stale/partial text. Native Enter/deletion
+  key edges never also edit; Undo/Redo is key-owned with native history intentions
+  unselected (the recreated proxy cannot own document undo). Injected adapters
+  can consume edit intentions instead. Help/overwrite/buttons have no text target.
+  `set-input-text-cell-caret!` additively flags terminal32 space1, mapping through
+  actual measured cells (no ABI/syscall/DPR/font inference); rebuild compiler.
+  Clipboard actions are explicit F4 Copy/F5 Cut/F6 Paste (Ctrl+Shift+C/Ctrl+X);
+  Ctrl+C copies, Host+C interrupts and native Ctrl+V never also reads the clipboard API.
+  Cut deletes only after accepted copy/matching snapshot. No automated OS access.
+  The example is a
+  guarded-example workbench; F2/F3 open/save through existing path-only dialogs
+  and explicit callback VFS I/O. Open stages/validates before replacement;
+  Open/Quit confirm dirty edits; cancel/refusal preserves text. Save confirms
+  overwrite but is not atomic and can leave a partial file on failure. Legacy
+  `ui-file-selection-application` remains path-only. Check console-ui `--check
+  editor` (both VMs) and examples `--check "multi-line editor"` (compiled native
+  console/input recorder), examples `--check "native text editor"` and console
+  `--check "text cell caret"`. Native Continue/Abort and model/cleanup faults
+  preserve document data and restore input/proxy; physical IME/clipboard remains
+  separate.
+  `docs/editor-roadmap.md` records remaining stages; file lists now accept native
+  `page-up`/`page-down` names (legacy aliases retained).
+  Stage3 uses optional `lib/editor-file.lisp` for strict binary UTF8/BOM/EOL
+  snapshots and verified non-atomic saves. New/Open/Quit and mixed-EOL Save
+  confirmations explicitly focus Cancel. Named F3/Ctrl+S saves directly;
+  Shift+F3/Ctrl+Shift+S asks Save As. File/Edit bars stay on the same loop.
+  Raw snapshots are compared before backup/write and again before writing;
+  fresh sibling .wdos-editor-backup-1..32 directories keep original/target.txt,
+  never prune/overwrite known entries. No competing backup writers, atomic
+  replace/CAS/lock/rollback/crash guarantee. Close refusal latches file I/O off
+  until a fresh Host/reboot (editing/clipboard remain); no unsafe descriptor retry.
+  Mark the captured saved revision, not later edits; a New/Open generation
+  survives late completion. Model5 holds text/path/dirty/status/format-info,
+  with EOL/BOM/mixed/last-backup/state in the final vector. Check console-ui
+  `--check "editor file service"`/`"editor document lifecycle"` and examples
+  `--check "editor document menus"`. Physical filesystem proof remains separate.
+  Stage4 workbenches use65536 scalars/4096 lines. `editor-buffer.lisp` owns a
+  fixed-capacity scalar gap plus incrementally spliced line/tab vectors; avoid
+  reading private cached text0 (it may be#f). Public value/state deliberately
+  materialize copies; presentation-state/damage/native-target stay lightweight.
+  Native nine-slot targets carry a750-scalar window/origin/document-length and
+  mutation version (seven-slot targets still work). The live example model0
+  holds the editor; use `ui-editor-application-text`. Cleanup materializes the
+  original final text/path/dirty/status/format-info vector. Painter skips unrelated
+  staging damage and offscreen tails; caret/selection repair rows, line-count
+  changes repair visible tails. Focus changes/replacement/untracked edits may
+  need full viewport. History cost updates incrementally; groups cap256 scalars.
+  Check console-ui `--check "match oracle"`/`"compiled large gap"` and examples
+  `--check "large editor"`:64K/4096-line Open/Edit/Save,72/144-cell line repairs,
+  zero-cell no-ops/refusal. No ABI/budget or physical latency/RSS claim.
+
+- **`view`/`more` are lazy `/bin` commands, not a general output pipe.**
+  `lib/console-view.lisp` supplies the styled-row sink; `more` is a macro so its
+  context precedes producer evaluation. Markdown/Lisp use the existing bounded
+  renderers. Markdown streams by physical line/complete bounded fence, never
+  downgrading an entire document merely because it exceeds8192 scalars. Oversized
+  lines/fences visibly fall back locally; oversized Lisp source uses plain text.
+  Prefix collection spans short reads, with at most256 scalars per read to avoid
+  the compiled text-port multi-refill issue observed with8193-scalar reads.
+  One general keyboard scope reserves the bottom status row; Enter/Down line,
+  Space page, Q/Escape quit. Restore input/style, never screen/caret; EOF has no
+  extra pause. Redirected/headless output never waits. Existing raw owners and
+  nested pagers refuse; arbitrary `display`/`cat` output is not intercepted.
+  Check `--module console-view`: both actual VMs, batch CLI, compiled resize/
+  recovery and large-file completion. No physical OS input/rendering certification.
+
+- **Reference replay checkpoints builtin settings entries, not arbitrary data.**
+  `src/cog/kernel.js` saves the `*env*` binding plus tab-width/prompt/presentation
+  at datum entry, restores before retry, and drops the checkpoint on completion/
+  abort. Standard setters already copy prompt/presentation data; custom keys and
+  mutable value graphs are not transactional. Logical envWidth rewinds, while
+  existing console_env uses the bounded I/O journal so output/host changes do not
+  repeat across multiple waits. No new syscall/journal-limit change. Check
+  cog-kernel `--check "settings snapshot replay"`.
+  `tools/path-cases.mjs` shares44 namespace goldens with the compiled boundary;
+  provider-root floors stay host-only. The600ms CLI deadline test seeds an actual
+  blocked caller write so it does not require cold workers to reach stdout.
+
+- **Recovery preserves modal dialogs; it is not Cancel.**
+  `ui-dispatch!` clears root capture/menu/button gestures and
+  `%ui-dialog-recover!` clears modal hover/press/click chains and forces repaint,
+  retaining text/caret, focus, selections, Help and overwrite state. Completion
+  is only on explicit action/Cancel (owners can still close intentionally).
+  Fresh same-stream keys after focus-return remain valid; stale releases have
+  no armed action. Window-focus fixtures observe production recovery callbacks,
+  not a sleep/poll delay or an invented pending read.
+  File/folder double-click requires two completed primary clicks on the same
+  pane/directory/path/row index within500 UI-observed ms, including the second
+  release (a long second hold does not activate). Browser17 holds press/last
+  click at15/16; namespace/filter/confirmation changes, layout, keyboard/wheel,
+  pointer cancellation/drag-out, Help and recovery clear the pair. Single click
+  selects; second release navigates folders and atomically refreshes both lists,
+  or activates files through normal Open validation/Save overwrite confirmation.
+  Typed Save names on navigation and VM cwd remain intact. No new ABI/event
+  reader or filesystem writes.
+  Both VMs and compiled blur/focus/double-click fixtures pass; hardware/OS
+  double-click settings and broader native qualification remain separate.
+
+- **Open/Save file selection is a VFS browser, never a native picker or writer.**
+  `ui-file-selection-dialog title mode directory initial completion` is a
+  standard14-slot modal with browser17 at11: mode/dir/box/filter/files/folders/
+  cursors/offsets/status/pending/revision/horizontal columns. Files/Folders panes,
+  parent/available-root shortcuts, keyboard/scrollbar/wheel navigation and F5
+  use metadata only (never file-exists?, which opens a read handle). Paths retain
+  case, expand leading~ and validate all UTF-8 components before normalization;
+  no cwd mutation, content read, create or truncate. Open validates presence;
+  Save permits new names and confirms existing ones, default Cancel; returning
+  a path is not write permission or an atomic snapshot. Caller owns I/O/races.
+  Catalog256/filter128/field512 limits refuse visibly; tiny controls cannot accept.
+  Revision boundaries drop only old already-read tails on navigation/filter/
+  confirmation changes. Standard Help and no-flash repair remain shared.
+  `ui-file-selection-application` is an optional path-only workbench; legacy
+  filename dialog unchanged. Both actual VMs and compiled filter/Open/new-Save/
+  Replace/cancel/Help/folder/scrollbar fixtures pass, not physical OS certification.
+  Add file-selection.lisp to COG_LIBRARY/offline inventory and rebuild the shell.
+
+- **Compiled debugger entry preserves console control scratch.** A fuel interrupt
+  can pause `%console-call` during byte staging/reply copying at32768. Debugger
+  colors/input controls reuse that window, so `%break` saves/restores its3072
+  bytes around all reporting and restart unwinding; interrupt-style recovery
+  must run inside that protection too. Do not "fix" corrupted resumed packets by
+  reopening fds, swallowing refusals or replaying drawing. The opt-in Node worker
+  scratch fixture is test instrumentation only, with unchanged VM/fuel budgets.
+  Check `--module cog-kernel --check "console staging scratch"`. The former ELIZA
+  modal-uncover/continue `/dev/console` refusal has four targeted Chromium152
+  browser retests; broader OS/Tauri chord qualification is separate.
+
 - **The interactive F8 tour uses console UI without hiding program graphics.**
   `display-demo-ui.lisp` owns text0 over sprites1/pixels2/text4/tiles5/solid6;
   `ui-drive!` and one general-input scope run until Quit/Escape. P pauses/plays,
@@ -145,7 +392,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
   single selection, checkbox keeps copied index lists. Arrows navigate only,
   Space/Enter or primary release toggles once; drag-out/repeat/cancel refuses.
   Initial supplied-value lists validate uniqueness/membership. Results are in
-  option order; OK with no checks returns(), while Cancel/Escape/recovery is#f.
+  option order; OK with no checks returns(), while Cancel/Escape is#f; recovery preserves.
   Standard slot7 kind'checkbox is choice-like and keeps its group at11.
   Main example adds Checks; `ui-checkbox-application` is non-modal. Both VMs and
   compiled dialog/non-modal checks pass; no native hardware certification.
@@ -233,7 +480,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
   cancels presses. Prompt-field Enter remains immediate; filename controls stay
   compact. Paint/damage covers old/new button faces plus shadows, not frames.
   Alert acknowledges with#t (Escape too), confirm returns boolean, prompt
-  returns a string including empty or#f on cancel; recovery cancels all.
+  returns a string including empty or#f on cancel; recovery clears gestures and preserves all.
   Limits:64 title/2048 message/512 single-line prompt scalars, wrapped/clipped
   messages, eligible focus/clicks, no clipboard/IME/selection promise.
   Completion runs after removing the modal, once; it may open the next dialog.
@@ -502,7 +749,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 - **`rgba->image` is a staged upload, operations 209–212** (`src/os/bitmap.js` `begin/open/finish`, `src/os/graphics.js` `prepareBitmap`; `lib/display.lisp`). 210 is in the 2992-byte payload bound with 421/429 in **both** `src/cog/system.js` and `lib/compiler/runtime.lisp`. One upload is open per Host and `Bitmaps.reset` drops it. The reference evaluator journals about three calls a chunk, so `system.js` refuses an upload that would overflow one datum's journal before begin (about 240 KB). A test that leaves an image handle in a global, even released, makes the next `save` refuse: clear it. Check with `--module graphics --check I5`, `--module application --check I5` and `node tools/tauri-check.mjs`.
 
-- **`(require 'xml)` is plain Lisp, and its documentation section is the glossary's.** `lib/xml.lisp` reads XML text into SXML and `xml-write` writes it back (the root's namespace as the default, others declared on the root) in both evaluators; `tools/fixtures/xml/` holds the round-trip files; `docs/xml.md` is the design and chapter 18 the manual, whose `> ` examples `tools/paces-xml.mjs` types into both REPLs. Its `"XML"` section in `lib/documentation.lisp` must also be in `documentation-categories` in `lib/core.lisp` **and** `lib/compiler/runtime.lisp` (so a new section needs `npm run compiler`); a required library's procedures answer `documentation` from their own strings, and `documentation-category` gives `#f` for them, as for `sql` and `proc`. In the compiled runtime, a `define` inside a named-`let` body is unspecified once deep recursion spills frames to the heap: hoist such helpers (the reader's 64-deep paces caught it). Large bounds (1 MiB text, 65536 nodes, 256 KiB values) are paced in the compiled runtime only, because the reference evaluator takes too long on them.
+- **`(require 'xml)` is plain Lisp, and its documentation section is the glossary's.** `lib/xml.lisp` reads XML text into SXML and `xml-write` writes it back (the root's namespace as the default, others declared on the root) in both evaluators; `tools/fixtures/xml/` holds the round-trip files; `docs/xml.md` is the design and chapter 18 the manual, whose `> ` examples `tools/paces-xml.mjs` types into both REPLs. Its `"XML"` section in `lib/documentation.lisp` must also be in `documentation-categories` in `lib/core.lisp` **and** `lib/compiler/runtime.lisp` (so a new section needs `npm run compiler`); a required library's procedures answer `documentation` from their own strings, and `documentation-category` gives `#f` for them, as for `sql` and `proc`. The former internal-`define` heap-frame bug is fixed: `%gen` may rerun a stable `let` initializer on rewind only for an unassigned binding, never merely an unboxed one. Otherwise it overwrites the saved procedure/value and skips its assignment. Check `--module wasm --check heap`; the XML helper-hoisting workaround remains harmless. Large bounds (1 MiB text, 65536 nodes, 256 KiB values) are paced in the compiled runtime only, because the reference evaluator takes too long on them.
 
 - **`(require 'raster)` is plain Lisp over premultiplied bytevectors.** `lib/raster.lisp` flattens paths after the transform (Wang's formula, 1/8 px), fills by scanline with 4×4 samples or one (`'crisp`), sample columns half-open on the right, whole-pixel spans in a difference array, and composites source-over. Its `"Raster drawing"` documentation entries are generated from the library's docstrings: regenerate them rather than editing by hand, and keep the section in `documentation-categories` in **both** `lib/core.lisp` and `lib/compiler/runtime.lisp`. Without `sin`/`cos`/`atan` the two evaluators draw identical pixels; paces compare the bytes. The graphics paces' compiled prompt seeds `/lib/raster.lisp` for `raster-tile.lisp`. Speed is load-time; time with `get-internal-real-time` (the compiled clock steps about 16 ms) over repeated draws, minimum of interleaved runs. `(exact x)` for an integral float under 2^26 is a fast path in `%fl->exact`; the old path cost about 6 µs a call. `raster-stroke!` outlines in path units (the path flattened there, to 1/8 px over the transform's largest stretch), one rectangle a segment and one piece a join or cap, then transforms each piece, orients it to positive area and fills them all in one nonzero pass, so overlap paints once. Round joins and caps use a rational circle (no `sin`/`cos`), keeping strokes identical in both evaluators. The flattener returns `(closed? . points)`, keeping one-point subpaths (M then Z) for caps; fills take only those with two or more points. Library code must not use multi-list `map`/`for-each` (neither evaluator takes them). Check with `--module raster` and `--module graphics --check I6`/`I7`.
 
@@ -510,7 +757,7 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 - **`svg-render` walks the normalized tree; it never reparses.** Style cascades as an alist through `%svg-cascade` (only the properties in `%svg-inherited`); `opacity` and `display` stay on their element. An element with opacity below 1 is drawn on its own full-size raster and blended with `raster-draw!`, except a shape with one paint, whose opacity folds into the paint's. `'id` finds the line of nodes from the root down (`%svg-line`) and draws only along it, forcing `display` and `visibility` there and nowhere below. Applications get `/usr/images` too: `src/app/page.js` downloads `COG_IMAGES` with the library, and `tools/package-app.mjs` ships `assets/images`. The wasm documentation-parity check loads xml, raster and svg and skips `library:name` and `<record>` names, which only the reference binds.
 
-- **Track I's whole-track checks (I10).** `paces-graphics` types chapter 12's two Track I sections into both evaluators and compares the pixel layers byte for byte, and runs `jrpg-scene.lisp` in both, watching the slime's sprite move. A demo for both evaluators must fit the reference's 256 journaled calls per typed line: in `jrpg-scene.lisp` a frame costs about ten, so it runs ten. `paces-vscode-ext` also runs `scripts/generate.mjs --check`. `npm run paces` stops at the first failing module, and on a Windows machine without developer mode the symlink checks in `zip`, `application` and `vscode-ext` fail with EPERM: run the modules after one of those with `--module` to cover the rest.
+- **Track I's JRPG workbench owns text0, sprites1 and tiles2.** One key/pointer/wheel/resize scope and `ui-drive!` keep graphics visible without a console screen lease. Motion interpolates160ms steps, caps advancement40ms/frame, checks ground/entity collision and immediately continues held keys (no OS-repeat delay or clock reset). Camera follows interpolated feet in CSS pixels, clamps to world size minus actual `display-size`, and pins larger viewports to zero. `set-tile-origin!` translates the full map, with the same offset on sprites; no camera-window rebuild. Water switches cached full-world maps (indices1/5) every400ms. Path horizontal edging avoids brown water spill. UI paints only damaged rectangles (movement/camera footer, top6/menu and modal regions); layout clear removes hidden footers. Alert completion clears app14 console-uncover and repairs its target. Menus/modals/Pause freeze both animations and movement; no runtime image allocation/upload. Graphics `--check jrpg-scene` covers pure/finite both-VM checks plus compiled smooth movement/pixel camera, edge/oversized viewport clamps, sign collision/touch/draw order, water/seam, View, resize/recovery/abort/quota cleanup. Protect caller reserves with `display-slot-unused?`, uninstall/release owned resources. `(demo-jrpg-scene 10)` stays a32px finite path-animation smoke at64px geometry; normal20×10 exploration is compiled-only.
 
 - **`(console-clear!)` / `(clear)` use terminal-handle control, not command text.** Both flush earlier output, acquire a private cached `/dev/console` descriptor, and issue ABI 20 control (27), request 0 with an empty buffer. `/dev/console-ctl` and `/dev/tty-ctl` are removed. Each Host binds its user view's `ConsoleProvider` to its own terminal. The reference keeps private acquisition outside the replay log and discards an already-delivered output prefix when replaying a control; otherwise a later pending file call could resurrect cleared text. Host control replies must use `_join`'s `entry.deliver` so a retry/restaged input cannot overwrite the reply. Check `--module cog-kernel --check "clear"` and `--module permissions`. Definitions, files, history and `*env*` are untouched.
 

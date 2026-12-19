@@ -500,7 +500,7 @@ Type a line and press Enter; the call returns that string. `read-char` and
 `open-input-output-file` opens one terminal handle for both directions.
 Closing any of these user ports leaves the default console alive. The
 `call-with-*` and redirection scopes close terminal ports even on an error.
-At a compiled Ctrl+C break, continue resumes a waiting read; abort closes
+At a compiled Host+C break, continue resumes a waiting read; abort closes
 the enclosing scope. Close live terminal ports before saving an image.
 
 ### Delivering queued drawing
@@ -541,7 +541,7 @@ the request. It returns no value, so it does not replace `_`.
 ```
 
 A frame is not a fixed 16-millisecond sleep; it follows the page's frame loop.
-Ctrl+C can interrupt a frame wait. In the compiled debugger, continue waits
+Host+C can interrupt a frame wait. In the compiled debugger, continue waits
 for a fresh frame and abort restores the enclosing scopes. The reference
 prompt unwinds a suspended wait on interruption and retains its bounded
 datum-replay budget; use the default compiled prompt for continuous animation.
@@ -613,7 +613,8 @@ in raw mode raises a condition; ordinary file and string ports are unaffected.
 The queue holds at most 256 events, dropping the oldest on overflow. Changing
 modes clears the queue; losing window focus clears queued events and held keys.
 
-The host key and Ctrl+C remain system controls, not raw events. In the compiled
+Host chords remain system controls, not raw events. Ordinary Ctrl+C and Ctrl+Z
+are application keys, available for Copy and Undo. In the compiled
 debugger, line input temporarily replaces raw input: continue restores raw mode,
 and abort or an engine trap restores line ownership. The reference prompt
 unwinds a pending raw scope on interruption rather than offering that debugger.
@@ -749,14 +750,16 @@ the screen; use `set-console-colors!` for future output, or the
 | **←**, **→**, **Home**, **End** | Move within the line |
 | **Tab** | Insert a tab and advance to the next configured stop (eight columns by default). The console keeps the focus, so Tab never moves to the buttons on the page |
 | **↑**, **↓** | Go back and forward through the last 64 lines you typed |
-| **Ctrl+C** | Interrupt the form that is running, or leave a read that waits for a line ([Chapter 6](06-errors-and-the-break-loop.md#interrupting-with-ctrlc)) |
+| **Ctrl+C**, **Meta+C** | Copy the editable REPL block; applications own their own Copy behavior |
+| **Ctrl+V**, **Meta+V**, **Shift+Insert** | Stage native plain-text paste at a top-level/continuation REPL prompt; Enter executes |
+| **Shift+Enter** | Insert a newline in a REPL block without submitting |
 | **Host+O** | Choose/reconnect a folder on your computer for `/home` ([Chapter 3](03-files-and-directories.md#mounting-a-folder-from-your-computer)) |
-| **Host+C** | Interrupt, as Ctrl+C does |
+| **Host+C** | Interrupt the running form or a waiting read ([Chapter 6](06-errors-and-the-break-loop.md#interrupting-with-hostc)) |
 | **Host+S** | Save the compiled session image and download a copy at an empty top-level prompt; busy input is untouched ([Chapter 5](05-images.md#the-buttons-on-the-page)) |
 
 **Right Ctrl** is the *host key*. While you hold it, the key you press goes to
 the page, not to the program that is running, so every other Ctrl key stays
-free for programs. **Host+C** interrupts, as **Ctrl+C** does. Host is configurable;
+free for programs. **Host+C** interrupts; ordinary **Ctrl+C** does not. Host is configurable;
 these commands use your chosen physical key, not always Right Ctrl.
 
 If your keyboard has no Right Ctrl, choose another host key. Click **host
@@ -772,8 +775,54 @@ works even while a program is running. Its **shut down** item types `(exit)` at
 the prompt, as the image buttons type their calls, so the console shows the line
 that stopped the machine. [Ending a session](#ending-a-session) explains both.
 
-You can't paste into the console yet. To bring in a long piece of code, put it
-in a file and `load` it ([Chapter 4](04-source-files.md)).
+## Copying and pasting at the REPL
+
+At a top-level or continuation prompt, **Ctrl+V**, **Meta+V** or **Shift+Insert**
+uses the native plain-text paste event. The entire block is staged at the caret,
+including multiple lines. **Nothing runs until you press Enter.** Review and edit
+it first; **Shift+Enter** inserts a newline and **Escape** cancels the staged input
+without adding it to history. Escape at a continuation keeps the REPL's already
+submitted incomplete form, just as cancelling an ordinary continuation line does.
+**Host+C**, not ordinary Ctrl+C, is interruption.
+
+For example, copy these forms as one block, paste, then press Enter:
+
+```lisp
+(define paste-count 0)
+; this comment keeps its newline
+(set! paste-count (+ paste-count 1))
+(display "PASTE_ONCE")
+(+ 2 3)
+```
+
+The last result is `5`, and `(list paste-count _)` then returns `(1 5)`.
+Each datum runs once through the normal reader; incomplete forms wait at a
+continuation prompt. Newlines inside strings and after comments are retained.
+Pasted trailing forms never become answers to a running program's `read-line`.
+Paste is not available in application line/raw input or the debugger.
+
+The complete editable block is limited to **4096 UTF-8 bytes** and **65536 visual
+cells**, including any existing typed text. CRLF and lone CR become LF; tabs and
+valid Unicode are retained. NUL, invalid Unicode and other control characters
+refuse atomically with a visible status, never a truncated prefix. Unsupported
+font glyphs display as `?` without changing the Lisp data. Large blocks scroll
+through a bounded viewport: Left/Right edit across lines, Home/End reach the
+block's ends, and Up/Down recall accepted blocks as one history entry.
+
+**Ctrl+C/Meta+C** copies the whole editable REPL block, not printed canvas output
+or a selected region. Empty input leaves the clipboard unchanged. These shortcuts
+use supplied native clipboard events, not background clipboard reads or the
+browser API's separate permission/action relay. Other editable page controls
+retain their normal copy/paste behavior. No REPL IME or selection editor is implied.
+
+The block is transient: closing the read, resizing, rebooting or halting discards
+unsubmitted input under the existing line-input rules. Blur/focus alone preserves
+the draft. For longer code, use a file and `load` it
+([Chapter 4](04-source-files.md)).
+
+Paste/Copy feedback now uses timed
+[system toasts](12-console-input-and-layers.md#system-toasts) inside the canvas,
+not a REPL-specific HTML banner. It does not change your input or take focus.
 
 ## Definitions last for the whole session
 

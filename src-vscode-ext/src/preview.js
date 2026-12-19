@@ -12,14 +12,18 @@ const wire = require('./preview-wire');
 
 const INPUTS = ['src', 'lib', 'usr/util', 'usr/games', 'assets/wasm', 'assets/fonts', 'assets/sounds', 'assets/images', 'LICENSES', 'docs/examples'];
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-async function snapshotRuntime(root) {
-  let files = 0, total = 0;
+async function snapshotRuntime(root, { packaging = false } = {}) {
+  const extraFiles = packaging ? ['tools/package-app.mjs', 'public/icons/icon-192.png', 'public/icons/icon-512.png'] : [];
+  let files = 0, total = 0, directories = 0;
   const bound = async (name, depth = 0) => {
     if (depth > 16) throw new Error('Preview runtime directory depth exceeds its limit');
     const stat = await fsp.lstat(name);
     if (stat.isSymbolicLink()) throw new Error('Preview runtime symlinks are refused');
     if (stat.isDirectory()) {
-      for (const entry of await fsp.readdir(name)) await bound(path.join(name, entry), depth + 1);
+      if (++directories > 2048) throw new Error('Preview runtime directory count exceeds its limit');
+      const entries = await fsp.readdir(name);
+      if (entries.length > 2048) throw new Error('Preview runtime directory entries exceed their limit');
+      for (const entry of entries) await bound(path.join(name, entry), depth + 1);
     } else if (stat.isFile()) {
       files++; total += stat.size;
       if (files > 2048 || stat.size > 8 * 1024 * 1024 || total > 64 * 1024 * 1024)
@@ -28,15 +32,28 @@ async function snapshotRuntime(root) {
   };
   await bound(path.join(root, 'package.json'));
   for (const name of INPUTS) await bound(path.join(root, name));
+  for (const name of extraFiles) {
+    let current = root;
+    for (const part of name.split('/')) {
+      current = path.join(current, part);
+      if ((await fsp.lstat(current)).isSymbolicLink()) throw new Error('Packager runtime symlinks are refused');
+    }
+    await bound(current);
+  }
   readToolchain(root);
   if (!fs.existsSync(path.join(root, 'assets/fonts/cp437-8x12.atlas.png'))) throw new Error('Generate the selected runtime font atlas before previewing (npm run atlas).');
   const expected = { 'package.json': sha256(fs.readFileSync(path.join(root, 'package.json'))) };
   for (const name of INPUTS) for (const [file, hash] of Object.entries(fileManifest(path.join(root, name)))) expected[name + '/' + file] = hash;
+  for (const name of extraFiles) expected[name] = sha256(fs.readFileSync(path.join(root, name)));
   const base = process.env.OPENCODE_SESSION_ID ? '/tmp/opencode' : os.tmpdir();
   const directory = await fsp.mkdtemp(path.join(base, 'wdos-preview-'));
   try {
     for (const name of INPUTS) await fsp.cp(path.join(root, name), path.join(directory, name), { recursive: true });
     await fsp.copyFile(path.join(root, 'package.json'), path.join(directory, 'package.json'));
+    for (const name of extraFiles) {
+      await fsp.mkdir(path.dirname(path.join(directory, name)), { recursive: true });
+      await fsp.copyFile(path.join(root, name), path.join(directory, name));
+    }
     const files = fileManifest(directory);
     const ordered = value => JSON.stringify(Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))));
     if (ordered(files) !== ordered(expected)) throw new Error('Runtime changed while preparing preview; retry.');
@@ -49,10 +66,12 @@ async function snapshotRuntime(root) {
 }
 
 class PreviewPanel {
-  constructor({ vscode, context, project, entry, mode, application, nodePath, log, onDispose }) {
+  constructor({ vscode, context, project, entry, mode, application, nodePath, log, onDispose, column }) {
     Object.assign(this, { vscode, context, project, entry, mode, application, nodePath, log, onDispose });
+    this.column = column ?? vscode.ViewColumn.Beside;
     this.generation = 0; this.disposed = false; this.activeVM = false; this.state = { state: 'preparing', mode };
-    this.panel = vscode.window.createWebviewPanel('wdos.preview', 'wdos Preview', vscode.ViewColumn.Beside,
+    this.transportState = { sent: 0, received: 0, lastSent: null, lastReceived: null };
+    this.panel = vscode.window.createWebviewPanel('wdos.preview', 'wdos Preview', this.column,
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] });
     this.panel.onDidDispose(() => this.dispose());
     this.panel.onDidChangeViewState(event => {
@@ -83,6 +102,12 @@ class PreviewPanel {
         try {
           if (Buffer.byteLength(line) > wire.LIMIT) throw new Error('Preview response exceeds its limit');
           const message = JSON.parse(line);
+          this.transportState.received++; this.transportState.lastReceived = message.type;
+          this.transportState.lastGeneration = message.generation ?? null;
+          if (message.type === 'vm') {
+            this.transportState.lastVmType = message.body?.type ?? null;
+            this.transportState.lastFault = message.body?.type === 'fault' ? String(message.body.message).slice(0, 512) : null;
+          }
           if (message.type === 'hello') { this.hello = message; this.initialize(); }
           else if (this.activeVM && message.generation === this.generation) this.panel.webview.postMessage(message);
           else if (message.type === 'error') this.fail(message.message);
@@ -126,6 +151,7 @@ class PreviewPanel {
     const text = wire.packet(message) + '\n';
     if (this.child.stdin.writableLength + Buffer.byteLength(text) > wire.LIMIT * 2) throw new Error('Preview request queue exceeds its limit');
     this.child.stdin.write(text);
+    this.transportState.sent++; this.transportState.lastSent = message.type;
   }
   receive(message) {
     try {
@@ -137,7 +163,8 @@ class PreviewPanel {
       if (message.instance !== this.instance) return;
       if (message.type === 'state') {
         if (message.state?.generation !== this.generation) return;
-        this.state = { ...message.state, mode: this.mode, fingerprint: this.snapshot?.toolchain.fingerprint }; return;
+        this.state = { ...message.state, mode: this.mode, fingerprint: this.snapshot?.toolchain.fingerprint,
+          transport: this.transportState }; return;
       }
       if (message.type === 'error') { this.log(message.message); return; }
       if (!['start', 'wake', 'sync', 'interrupt', 'stop', 'fs'].includes(message.type)) throw new Error('Unsupported preview request');
@@ -160,7 +187,7 @@ class PreviewPanel {
   restart() {
     if (this.disposed || !this.snapshot) return;
     if (this.child?.stdin.writable) this.send({ type: 'stop', generation: this.generation });
-    this.showPage(); this.panel.reveal(this.vscode.ViewColumn.Beside);
+    this.showPage(); this.panel.reveal(this.column);
   }
   interrupt() { this.panel.webview.postMessage({ type: 'control', action: 'interrupt' }); }
   evaluate(line) { this.panel.webview.postMessage({ type: 'control', action: 'evaluate', line }); }
@@ -170,6 +197,7 @@ class PreviewPanel {
     this.log(message); this.state = { state: 'failed', error: message, mode: this.mode };
     this.activeVM = false;
     try { if (this.child?.stdin.writable) this.send({ type: 'stop', generation: this.generation }); } catch {}
+    this.instance = null; this.expectedInstance = null;
     this.panel.webview.html = '<!doctype html><h3>wdos preview could not run</h3><pre>' + escape(message) + '</pre>';
   }
   async dispose() {

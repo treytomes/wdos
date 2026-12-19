@@ -48,7 +48,7 @@ failure cleanup and metric emission.
 
 `ZIP_INTERRUPT_METRICS` measures debugger entry and continue/abort completion
 in a synthetically paused binary read. It does not certify physical/native UI
-latency. Reference ordinary-file-wait Ctrl+C remains unsupported.
+latency. Reference ordinary-file-wait Host+C remains unsupported.
 
 ## Current evidence
 

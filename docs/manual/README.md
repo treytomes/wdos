@@ -19,6 +19,7 @@ there too.
 1. [Getting started](01-getting-started.md): what wdos is, how to launch it,
    and a first session that covers everything else briefly.
 2. [The prompt](02-the-prompt.md): typing forms, what gets printed, the keys,
+    native multiline Copy/Paste with staged Enter execution,
    and how to look up documentation.
 3. [Files and directories](03-files-and-directories.md): the tree under `/`,
    what survives a reload, the programs in `/bin`, and reading and writing
@@ -29,7 +30,7 @@ there too.
 5. [Images](05-images.md): what an image is, `save` and `restore`, the buttons
    on the page, and what an image does and does not carry.
 6. [Errors, the break loop and interrupting](06-errors-and-the-break-loop.md):
-   reading an error, choosing a restart, Ctrl+C, and handling errors in your
+   reading an error, choosing a restart, Host+C, and handling errors in your
    own code.
 7. [When something goes wrong](07-when-something-goes-wrong.md): the page will
    not start, `home: memory only`, a browser without the folder picker, and a
@@ -49,7 +50,7 @@ there too.
      with exact shortcuts and recovery, opt-in Unicode text/composition/native
       replacement, bounded context and selection,
       mouse/wheel coordinates and a finite mixed-device loop,
-     live terminal ports, frame timing, program text/pixel layers, owned bitmap
+      explicit OS clipboard text/permissions/browser actions, live terminal ports, frame timing, program text/pixel layers, owned bitmap
        snapshots, PNG file loading/saving, owned sprites, tile maps, CPU tile-set
          composition, owned off-screen displays/portable captures, the finite six-scene
          Lisp display tour and startup recipes.

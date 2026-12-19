@@ -63,6 +63,31 @@ Writes each file to the current output, one after another."
   (if #f #f))
 `,
 
+  'view.lisp': String.raw`;; Import the renderer only on explicit use, not at system boot.
+(define %bin-view-output (current-output-port))
+(define (view filename)
+  "(view filename)
+Displays text without evaluating it: Markdown for .md/.markdown, lexical
+syntax colors for .lisp, plain text otherwise. Use (more (view filename)) to
+page console output. Markdown streams regardless of document size; oversized
+lines/fences and oversized Lisp source use visible bounded fallbacks."
+  (require 'console-view)
+  (view-file! filename (eq? (current-output-port) %bin-view-output)))
+`,
+
+  'more.lisp': String.raw`;; A macro installs paging BEFORE its producer is evaluated.
+(define %bin-more-output (current-output-port))
+(define-syntax more
+  "(more expression ...)
+Establishes a cooperative console pager before evaluating expressions. Use with view or emit-view-row!: Enter/Down reveals one line, Space a page, Q/Escape quits. Leaves output visible and restores input/colors. Redirected/headless output never waits. Does not intercept arbitrary display/cat output or return values; nested/raw-owned pagers refuse."
+  (syntax-rules ()
+    ((_ expression ...)
+      (begin
+        (require 'console-view)
+        (call-with-pager (lambda () expression ...)
+          (eq? (current-output-port) %bin-more-output))))))
+`,
+
   'cp.lisp': String.raw`;; (cp "/a" "/b") copies a file, making or replacing the target.
 (define (cp from to)
   "(cp from to)

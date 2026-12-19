@@ -243,6 +243,11 @@ draw-poly
 draw-rect
 draw-thick-line
 dynamic-wind
+editor-document-bytes
+editor-file-io-ready?
+editor-file-snapshot
+editor-read-document
+editor-save-document!
 ellipse-path
 eof-object
 eof-object?
@@ -616,6 +621,7 @@ tile-set-dimensions
 tile-set-image
 tile-set?
 tile-size
+toast!
 transform-identity
 transform-multiply
 transform-point
@@ -712,9 +718,13 @@ ui-text-editor
 ui-text-editor-can-redo?
 ui-text-editor-can-undo?
 ui-text-editor-clipboard!
+ui-text-editor-damage
 ui-text-editor-dirty?
 ui-text-editor-dispatch!
+ui-text-editor-length
 ui-text-editor-mark-saved!
+ui-text-editor-native-target
+ui-text-editor-presentation-state
 ui-text-editor-redo!
 ui-text-editor-replace-selection!
 ui-text-editor-select!

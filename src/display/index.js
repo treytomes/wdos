@@ -16,6 +16,7 @@ import { SolidColorDisplay } from './solid-color.js';
 import { SpriteDisplay } from './sprite.js';
 import { TextDisplay } from './text.js';
 import { TileDisplay } from './tile.js';
+import { ToastDisplay } from './toasts.js';
 
 export { color, equals, isColor, lerp, rgb, rgba, toCss, withAlpha } from './color.js';
 export { Display, displayMode, displayModeName, isDisplayMode } from './display.js';
@@ -54,6 +55,7 @@ export const BACKGROUND_ONLY = Object.freeze({ 7: displayMode.solidColor });
  * @typedef {object} DisplaySystem
  * @property {import('./page.js').Page} page - the measured viewport
  * @property {import('./manager.js').DisplayManager} manager - the eight layer slots
+ * @property {import('./toasts.js').ToastDisplay|null} toasts system-owned notification plane
  * @property {(index?: number) => import('./display.js').Display} display - the display installed in one slot
  * @property {import('./text.js').TextDisplay | null} text - the frontmost text layer
  * @property {import('./pixel.js').PixelDisplay | null} gfx - the frontmost pixel layer
@@ -110,6 +112,7 @@ function getOrCreateCanvas(doc) {
  *   bottom, such as the toolbar, that the display leaves clear
  * @param {number} [options.frameBudget=16] - milliseconds a paint may take before it is counted and warned about
  * @param {(message: string) => void} [options.warn] - where over-budget warnings go, `console.warn` by default
+ * @param {string} [options.toastSource] trusted isolated Lisp service source; requires atlas
  * @returns {DisplaySystem} the running system
  * @throws {Error} when no window is available
  * @throws {RangeError} when `frameBudget` is not a non-negative number
@@ -126,6 +129,7 @@ export function createDisplaySystem({
   insetBottom,
   frameBudget = 16,
   warn,
+  toastSource,
 } = {}) {
   if (!win) throw new Error('createDisplaySystem needs a window');
   if (typeof frameBudget !== 'number' || !Number.isFinite(frameBudget) || frameBudget < 0) {
@@ -144,6 +148,7 @@ export function createDisplaySystem({
   const page = createPage({ canvas: target, window: win, document: doc, maxDpr, insetBottom });
 
   const manager = new DisplayManager();
+  if(toastSource && atlas) manager.toasts=new ToastDisplay({source:toastSource,atlas,now:clock,wake:()=>manager._noteDirty()});
   manager.registerType(displayMode.solidColor, (options) => new SolidColorDisplay(options));
   manager.registerType(
     displayMode.pixel,
@@ -319,6 +324,7 @@ export function createDisplaySystem({
   return {
     page,
     manager,
+    toasts:manager.toasts,
     /** @param {number} [index=0] - the layer slot, 0 frontmost @returns {import('./display.js').Display} the display in that slot */
     display: (index = 0) => manager.display(index),
     /** @returns {import('./text.js').TextDisplay | null} the frontmost text layer */
@@ -377,6 +383,7 @@ export function createDisplaySystem({
     /** Stop the loop and release the page's listeners. */
     dispose() {
       stop();
+      manager.toasts?.dispose();
       page.dispose();
     },
   };

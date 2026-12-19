@@ -90,10 +90,17 @@
        x="0"
        y="0"
        shape-rendering="crispEdges" />
-    <path
-       style="fill:#c29a5b;stroke:#8a6a3a;stroke-width:0.5"
-       d="M 0,4 H 16 V 12 H 0 Z"
-       id="path-sand" />
+     <!-- Only horizontal edging: a closed stroked rectangle leaked brown ink
+          left into the neighbouring water tile when the whole sheet rendered. -->
+     <path
+        style="fill:#c29a5b;stroke:none"
+        shape-rendering="crispEdges"
+        d="M 0,4 H 16 V 12 H 0 Z"
+        id="path-sand" />
+     <path
+        style="fill:none;stroke:#8a6a3a;stroke-width:0.5"
+        d="M 0,4 H 16 M 0,12 H 16"
+        id="path-horizontal-edge" />
     <circle
        style="fill:#7a6a55"
        id="pebble-1"

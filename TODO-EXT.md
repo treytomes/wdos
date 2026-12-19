@@ -100,18 +100,28 @@ This closes phase3's practical adapter acceptance, not native OS certification.
 ## 4. Package, inspect, preview and publish
 
 - [x] Add schema completion and validation for standalone application manifests.
-- [ ] Validate listed entry points, dependencies, data files and notices using
+- [x] Validate listed entry points, dependencies, data files and notices using
   wdos's existing exact-allowlist packager.
-- [ ] Explain missing literal dependencies without automatically broadening the
+- [x] Explain missing literal dependencies without automatically broadening the
   allowlist or copying the whole project/personal home.
-- [ ] Build into a fresh output directory and offer local packaged-app preview.
-- [ ] Show the exact shipping inventory, runtime fingerprint and license notices.
+- [x] Build into a fresh output directory and offer local packaged-app preview.
+- [x] Show the exact shipping inventory, runtime fingerprint and license notices.
 - [ ] Integrate lisp-wdos's generic publisher as an explicitly configured action.
   Keep publishing dry-run separate from packaging/local preview.
 - [ ] Require explicit confirmation for commit/push, with an explicit repository
   and the publisher's existing destination/concurrency safety checks.
-- [ ] Demonstrate the complete ELIZA edit/test/package/preview workflow without
+- [x] Demonstrate the complete ELIZA edit/test/package/preview workflow without
   publishing anything automatically.
+
+`packages` now exposes shared core prepareApplication inspection, real-reader
+literal advisories, fresh exact packaging, complete inventories/notices and
+captured-bundle/frozen-runtime production preview. Node jobs are bounded,
+cancellable and serialized against tests/benchmarks; no publisher is called.
+`test:packaging` and actual `test:package-eliza` pass. The latter edits only a
+scratch comment, runs compiled EOF, preserves ELIZA/VADER allowlist/notices and
+reaches real chat with observed page ticks. Reports/preview use fixed columns;
+the former endless Beside layout suppressed rAF and stalled the app.
+Publisher dry-run/live confirmation integration remains pending.
 
 ## 5. Domain-specific authoring and inspection
 

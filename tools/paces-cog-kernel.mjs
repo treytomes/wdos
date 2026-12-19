@@ -22,6 +22,7 @@ import { createRoot } from '../src/fs/root.js';
 import { seedRoot } from '../src/fs/seed.js';
 import { OPEN } from '../src/fs/status.js';
 import { Machine, READ_LINE, SYSCALL } from '../src/os/index.js';
+import { listenForHostKey } from '../src/os/host-key.js';
 import { createReplWorkerKernel } from '../src/wasm/repl-worker-kernel.js';
 import { APP_BANNER, APP_CONFIG } from './app-config.mjs';
 import { COMPILED_ONLY, cogTranscript, sessions, typeLines, wdosTranscript } from './cog-transcripts.mjs';
@@ -82,10 +83,13 @@ function executionRows(rows) {
  * @param {Pick<import('../src/display/page.js').PageLike, 'width' | 'height'>} [options.page] explicit live page source
  * @param {number[]} [options.backdrop] actual managed solid layer 7 RGB
  * @param {string} [options.homeSource] actual mounted source
- * @returns {{ vfs: import('../src/fs/vfs.js').Vfs, machine: Machine, text: TextDisplay, type: (line: string) => Promise<void>, key: (key: string, options?: Partial<KeyboardEvent>) => void, release: (key: string, options?: Partial<KeyboardEvent>) => void, blur: () => void, rows: () => string[], promptRows: () => string[] }} the prompt
+ * @returns {{ vfs: import('../src/fs/vfs.js').Vfs, machine: Machine, hostKey: import('../src/os/host-key.js').HostKey, text: TextDisplay, type: (line: string) => Promise<void>, key: (key: string, options?: Partial<KeyboardEvent>) => void, release: (key: string, options?: Partial<KeyboardEvent>) => void, blur: () => void, rows: () => string[], promptRows: () => string[] }} the prompt
  */
 function prompt({ home = null, timeBudgetMs, init, environment, now, page, backdrop, homeSource } = {}) {
   const keyboard = makeKeyboard();
+  /** @type {Machine | null} */
+  let held = null;
+  const hostKey = listenForHostKey({ target: keyboard.window, actions: { c: () => { held?.interrupt(); } } });
   const text = new TextDisplay({ atlas: ATLAS, window: keyboard.window });
   text.layout(pageOf(640, 240));
   if (backdrop !== undefined) {
@@ -96,8 +100,6 @@ function prompt({ home = null, timeBudgetMs, init, environment, now, page, backd
     manager.layout(pageOf(640, 240));
     /** @type {SolidColorDisplay} */ (manager.display(7)).color = rgba(backdrop[0] ?? 0, backdrop[1] ?? 0, backdrop[2] ?? 0);
   }
-  /** @type {Machine | null} */
-  let held = null;
   const vfs = createRoot({ sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes), home });
   if (environment !== undefined) seedRoot(vfs, [['/etc/environment.lisp', environment]]);
   const kernel = createCogKernel({
@@ -125,6 +127,7 @@ function prompt({ home = null, timeBudgetMs, init, environment, now, page, backd
   return {
     vfs,
     machine,
+    hostKey,
     text,
     key: (key, options) => { keyboard.key(key, options); },
     release: (key, options) => { keyboard.release(key, options); },
@@ -997,14 +1000,18 @@ group('cog kernel / compiled, in a worker');
  * @param {string} [options.environment] the generated VM environment file
  * @param {boolean} [options.lib=false] seed the page's Lisp libraries at /lib
  * @param {(message: any) => void} [options.observe] inspect worker transport for focused checks
+ * @param {boolean} [options.stageConsoleScratch] instrument the scratch continuation regression
  * @param {() => number} [options.now] controlled host clock
  * @param {Pick<import('../src/display/page.js').PageLike, 'width' | 'height'>} [options.page] explicit live page source
  * @param {number[]} [options.backdrop] actual managed solid layer 7 RGB
  * @param {string} [options.homeSource] actual mounted source
  * @returns {{ vfs: import('../src/fs/vfs.js').Vfs, machine: Machine, text: TextDisplay, type: (line: string, wait?: boolean) => Promise<void>, press: (key: string, options?: Partial<KeyboardEvent>) => void, release: (key: string, options?: Partial<KeyboardEvent>) => void, blur: () => void, settle: () => Promise<void>, rows: () => string[], promptRows: () => string[], close: () => void }} the prompt
  */
-function workerPrompt({ home = null, init = null, environment, lib = false, observe, now, page, backdrop, homeSource } = {}) {
+function workerPrompt({ home = null, init = null, environment, lib = false, observe, now, page, backdrop, homeSource, stageConsoleScratch = false } = {}) {
   const keyboard = makeKeyboard();
+  /** @type {Machine | null} */
+  let held = null;
+  const hostKey = listenForHostKey({ target: keyboard.window, actions: { c: () => { held?.interrupt(); } } });
   const text = new TextDisplay({ atlas: ATLAS, window: keyboard.window });
   text.layout(pageOf(640, 240));
   if (backdrop !== undefined) {
@@ -1015,8 +1022,6 @@ function workerPrompt({ home = null, init = null, environment, lib = false, obse
     manager.layout(pageOf(640, 240));
     /** @type {SolidColorDisplay} */ (manager.display(7)).color = rgba(backdrop[0] ?? 0, backdrop[1] ?? 0, backdrop[2] ?? 0);
   }
-  /** @type {Machine | null} */
-  let held = null;
   const vfs = createRoot({ sink: (bytes) => /** @type {Machine} */ (held).host.printCells(bytes), home });
   if (environment !== undefined) seedRoot(vfs, [['/etc/environment.lisp', environment]]);
   if (lib) seedRoot(vfs, COG_LIBRARY.map((path) => /** @type {const} */ ([`/${path}`, readFileSync(join(ROOT, path), 'utf8')])));
@@ -1030,7 +1035,7 @@ function workerPrompt({ home = null, init = null, environment, lib = false, obse
     init,
     homeSource,
     spawn: () => {
-      const port = spawnNodeWorker();
+      const port = spawnNodeWorker({ stageConsoleScratch });
       /** @type {import('../src/wasm/repl-worker-kernel.js').WorkerPort} */
       const wrapped = {
         post: (message) => port.post(message),
@@ -1107,12 +1112,35 @@ function workerPrompt({ home = null, init = null, environment, lib = false, obse
       keyboard.key(key, options);
     },
     close() {
+      hostKey.dispose();
       machine.host.closeFiles();
       text.consoleInput.dispose();
       for (const port of ports) port.terminate();
     },
   };
 }
+
+await check('compiled: console staging scratch survives debugger continuation', async () => {
+  /** @type {{firstMismatch:number,prefix:number[]} | null} */
+  let result = null;
+  const p = workerPrompt({ stageConsoleScratch: true, observe: message => {
+    if (message.type === 'test-console-scratch') result = message;
+  } });
+  try {
+    await p.settle();
+    // The test worker stages a deterministic packet in the real memory before
+    // this module. Debugger console controls must not overwrite suspended data.
+    await p.type('(restart-case (error "console staging scratch fixture") (continue () (display "CONSOLE-SCRATCH-RESUMED") (newline) (console-flush)))', false);
+    assert.equal(await waitFor(p.machine, () => p.text.inputActive && p.rows().some(row => row.includes('console staging scratch fixture'))), true, p.rows().join('\n'));
+    await p.type('continue');
+    assert.ok(result !== null, 'worker did not report scratch evidence');
+    assert.equal(/** @type {{firstMismatch:number,prefix:number[]}} */ (result).firstMismatch, -1, JSON.stringify(result));
+    await p.type('(begin (console-write-at! 0 1 "AFTER CONTINUE") (console-flush) (if #f #f))');
+    assert.equal(p.text.cell(0, 1), 'A', 'continued drawing remains usable');
+  } finally {
+    p.close();
+  }
+});
 
 await check('compiled: symbol completion refreshes restored cells and keeps snapshots out of images', async () => {
   const root = store();
@@ -1454,6 +1482,160 @@ await check('compiled: prompt backdrop contrast distinguishes debugger accents o
 for (const compiled of [false, true]) {
   const hook = (/** @type {string} */ name) => compiled ? `%runtime.${name}` : name;
   const styled = `(set-prompt! (list (prompt-segment 'home-source color:light-green) (prompt-segment ":" color:white) (prompt-segment 'home-relative-directory color:light-blue)))`;
+  await check(`${compiled ? 'compiled' : 'reference'}: settings snapshot replay restores tab, prompt and presentation after a frame`, async () => {
+    const p = compiled ? workerPrompt() : prompt({init:null});
+    try {
+      if ('settle' in p) await p.settle();
+      await p.type("(hash-table-set! *env* 'tab-width 8)");
+      await p.type('(set-prompt! (list (prompt-segment "original:" color:cyan)) "> ")');
+      await p.type("(set-console-presentation! '((diagnostics . #t)))");
+      await p.type(`(let ((tab (hash-table-ref *env* 'tab-width))
+        (saved (prompt-settings)) (presentation (console-presentation-settings)))
+        (dynamic-wind (lambda () #f)
+          (lambda () (display "settings-once\\n")
+            (hash-table-set! *env* 'tab-width 4)
+            (set-prompt! (list (prompt-segment "temporary:" color:green)) "$ ")
+            (set-console-presentation! '((diagnostics . #f)))
+            (wait-frame)
+            (list (console-tab-width) (cadr (prompt-settings))
+              (cdr (assq 'diagnostics (console-presentation-settings)))))
+          (lambda () (hash-table-set! *env* 'tab-width tab)
+            (set-prompt! (car saved) (cadr saved))
+            (set-console-presentation! presentation))))`);
+      if (!compiled) assert.equal(await waitFor(p.machine,()=>p.text.inputActive),true);
+      assert.equal(p.promptRows().at(-1),'original:>',p.promptRows().join('\n'));
+      assert.equal(p.text.tabWidth,8);
+      assert.equal(p.promptRows().filter(row=>row==='settings-once').length,1);
+      await p.type("(list (hash-table-ref *env* 'tab-width) (cadr (prompt-settings)) (cdr (assq 'diagnostics (console-presentation-settings))))");
+      assert.deepEqual(p.promptRows().slice(-2),['(8 "> " #t)','original:>']);
+    } finally {
+      if ('close' in p) p.close();
+      else {p.machine.host.closeFiles();p.text.consoleInput.dispose();}
+    }
+  });
+  await check(`${compiled ? 'compiled' : 'reference'}: settings snapshot replay preserves absent entries, nested scopes and successful changes`, async () => {
+    const p = compiled ? workerPrompt() : prompt({init:null});
+    try {
+      if ('settle' in p) await p.settle();
+      await p.type("(for-each (lambda (key) (hash-table-delete! *env* key)) '(tab-width prompt presentation))");
+      await p.type(`(let ((tab? (hash-table-contains? *env* 'tab-width))
+        (tab (hash-table-ref/default *env* 'tab-width #f))
+        (prompt? (hash-table-contains? *env* 'prompt))
+        (saved (hash-table-ref/default *env* 'prompt #f))
+        (presentation? (hash-table-contains? *env* 'presentation))
+        (style (hash-table-ref/default *env* 'presentation #f)))
+        (dynamic-wind (lambda () #f)
+          (lambda () (hash-table-set! *env* 'tab-width 4)
+            (hash-table-set! *env* 'custom-setting 99)
+            (set-prompt! (list (prompt-segment "outer" color:cyan)) "$ ")
+            (wait-frame)
+            (let ((outer (prompt-settings)))
+              (dynamic-wind (lambda () #f)
+                (lambda () (set-prompt! (list (prompt-segment "inner" color:cyan)) "! ")
+                  (set-console-presentation! '((syntax . #f))) (wait-frame))
+                (lambda () (set-prompt! (car outer) (cadr outer))))))
+          (lambda ()
+            (if tab? (hash-table-set! *env* 'tab-width tab) (hash-table-delete! *env* 'tab-width))
+            (if prompt? (hash-table-set! *env* 'prompt saved) (hash-table-delete! *env* 'prompt))
+            (if presentation? (hash-table-set! *env* 'presentation style) (hash-table-delete! *env* 'presentation)))))`);
+      if (!compiled) assert.equal(await waitFor(p.machine,()=>p.text.inputActive),true);
+      await p.type("(list (hash-table-contains? *env* 'tab-width) (hash-table-contains? *env* 'prompt) (hash-table-contains? *env* 'presentation) (hash-table-ref *env* 'custom-setting))");
+      assert.ok(p.rows().includes('(#f #f #f 99)'),p.promptRows().join('\n'));
+      await p.type("(begin (hash-table-set! *env* 'tab-width 7) (wait-frame))");
+      if (!compiled) assert.equal(await waitFor(p.machine,()=>p.text.inputActive),true);
+      await p.type("(hash-table-ref *env* 'tab-width)");
+      assert.equal(p.text.tabWidth,7);
+      assert.ok(p.rows().includes('7'),p.promptRows().join('\n'));
+    } finally {
+      if ('close' in p) p.close();
+      else {p.machine.host.closeFiles();p.text.consoleInput.dispose();}
+    }
+  });
+  await check(`${compiled ? 'compiled' : 'reference'}: settings snapshot replay does not redeliver environment/output across multiple frames`,async()=>{
+    const p=compiled?workerPrompt():prompt({init:null});
+    try {
+      if('settle' in p)await p.settle();
+      await p.type("(hash-table-set! *env* 'tab-width 8)");
+      await p.type(`(let ((saved (hash-table-ref *env* 'tab-width)))
+        (dynamic-wind (lambda () #f)
+          (lambda () (console-clear!) (display "before-four\\n")
+            (hash-table-set! *env* 'tab-width 4) (wait-frame)
+            (display "before-six\\n") (hash-table-set! *env* 'tab-width 6)
+            (wait-frame) 'settings-finished)
+          (lambda () (hash-table-set! *env* 'tab-width saved))))`);
+      if(!compiled)assert.equal(await waitFor(p.machine,()=>p.text.inputActive),true);
+      assert.equal(p.promptRows().filter(row=>row==='before-four').length,1,p.promptRows().join('\n'));
+      assert.equal(p.promptRows().filter(row=>row==='before-six').length,1,p.promptRows().join('\n'));
+      assert.equal(p.text.tabWidth,8);
+      assert.ok(p.rows().includes('settings-finished'),p.promptRows().join('\n'));
+    }finally{
+      if('close' in p)p.close();
+      else {p.machine.host.closeFiles();p.text.consoleInput.dispose();}
+    }
+  });
+  await check(`${compiled ? 'compiled' : 'reference'}: settings snapshot replay restores the original environment binding after replacement`, async () => {
+    const p = compiled ? workerPrompt() : prompt({init:null});
+    try {
+      if ('settle' in p) await p.settle();
+      await p.type('(define original-environment *env*)');
+      await p.type(`(let ((saved *env*))
+        (dynamic-wind (lambda () #f)
+          (lambda () (set! *env* (make-hash-table eq?))
+            (hash-table-set! *env* 'tab-width 4) (wait-frame))
+          (lambda () (set! *env* saved))))`);
+      if (!compiled) assert.equal(await waitFor(p.machine,()=>p.text.inputActive),true);
+      await p.type('(eq? *env* original-environment)');
+      assert.ok(p.rows().includes('#t'),p.promptRows().join('\n'));
+    } finally {
+      if ('close' in p) p.close();
+      else {p.machine.host.closeFiles();p.text.consoleInput.dispose();}
+    }
+  });
+  await check(`${compiled ? 'compiled' : 'reference'}: settings snapshot replay restores after asynchronous file input`, async () => {
+    const root=store();
+    addFile(root,'settings.txt').data=new TextEncoder().encode('settings-file\n');
+    const home=new OpfsProvider({root});
+    const p=compiled?workerPrompt({home}):prompt({home,init:null});
+    try {
+      if ('settle' in p) await p.settle();
+      await p.type("(hash-table-set! *env* 'tab-width 8)");
+      await p.type('(set-prompt! (list (prompt-segment "original:" color:cyan)) "> ")');
+      await p.type(`(let ((tab (hash-table-ref *env* 'tab-width)) (saved (prompt-settings)))
+        (dynamic-wind (lambda () #f)
+          (lambda () (hash-table-set! *env* 'tab-width 4)
+            (set-prompt! (list (prompt-segment "temporary:" color:green)) "$ ")
+            (call-with-input-file "/home/settings.txt" read-line))
+          (lambda () (hash-table-set! *env* 'tab-width tab)
+            (set-prompt! (car saved) (cadr saved)))))`);
+      if (!compiled) assert.equal(await waitFor(p.machine,()=>p.text.inputActive),true);
+      assert.equal(p.promptRows().at(-1),'original:>',p.promptRows().join('\n'));
+      assert.equal(p.text.tabWidth,8);
+      assert.ok(p.rows().includes('"settings-file"'),p.promptRows().join('\n'));
+    } finally {
+      if ('close' in p) p.close();
+      else {p.machine.host.closeFiles();p.text.consoleInput.dispose();}
+    }
+  });
+  if(!compiled) await check('reference: settings snapshot replay restores on interruption instead of retrying the modified snapshot',async()=>{
+    const p=prompt({init:null});
+    try {
+      await p.type("(hash-table-set! *env* 'tab-width 8)");
+      await p.type('(set-prompt! (list (prompt-segment "original:" color:cyan)) "> ")');
+      await p.type(`(let ((tab (hash-table-ref *env* 'tab-width)) (saved (prompt-settings)))
+        (dynamic-wind (lambda () #f)
+          (lambda () (hash-table-set! *env* 'tab-width 4)
+            (set-prompt! (list (prompt-segment "temporary:" color:green)) "$ ") (wait-frame))
+          (lambda () (hash-table-set! *env* 'tab-width tab)
+            (set-prompt! (car saved) (cadr saved)))))`);
+      assert.equal(p.machine.host.waitingForFrame,true);
+      assert.equal(p.machine.interrupt(),true);
+      assert.equal(await waitFor(p.machine,()=>p.text.inputActive),true);
+      assert.equal(p.promptRows().at(-1),'original:>',p.promptRows().join('\n'));
+      assert.equal(p.text.tabWidth,8);
+      await p.type("(hash-table-ref *env* 'tab-width)");
+      assert.ok(p.rows().includes('8'),p.promptRows().join('\n'));
+    } finally {p.machine.host.closeFiles();p.text.consoleInput.dispose();}
+  });
   await check(`${compiled ? 'compiled' : 'reference'}: prompt templates render dynamic source/cwd segments and preserve style and last result`, async () => {
     const p = compiled ? workerPrompt() : prompt({ init: null });
     try {
@@ -3743,17 +3925,26 @@ await check('in a worker, the compiled REPL reads, runs and prints a session at 
   }
 });
 
-// Ctrl+C leaves a read that waits the way it leaves a long-running form: the
+// Host+C leaves a read that waits the way it leaves a long-running form: the
 // break loop opens where the read stood, with the line half typed on screen and
 // the editor closed, and its continue reads the line again.
-await check('in a worker, Ctrl+C leaves a read that waits for a line, and continue reads it', async () => {
+await check('in a worker, Host+C leaves a read that waits for a line, and continue reads it', async () => {
   const p = workerPrompt();
   try {
     await p.settle();
     await p.type('(display "Name? ") (read-line)', false);
     assert.equal(await waitFor(p.machine, () => p.text.typing !== null), true, 'the editor opens while the form waits');
+    for (const key of ['c','z']) {
+      p.press(key, { code: `Key${key.toUpperCase()}`, ctrlKey: true });
+      p.release(key, { code: `Key${key.toUpperCase()}`, ctrlKey: true });
+    }
+    assert.equal(p.text.typing, '');
+    assert.doesNotMatch(p.rows().join('\n'), /error: interrupted/u);
     for (const key of 'ada') p.press(key);
-    assert.equal(p.machine.interrupt(), true, 'a waiting read can be stopped');
+    p.press('Control', { code: 'ControlRight', ctrlKey: true });
+    p.press('c', { code: 'KeyC', ctrlKey: true });
+    p.release('Control', { code: 'ControlRight' });
+    p.release('c', { code: 'KeyC' });
     await p.settle();
     assert.equal(p.text.typing, '', 'the half-typed line is left, and the break prompt reads a fresh one');
     await p.type('continue');
@@ -3772,6 +3963,28 @@ await check('in a worker, Ctrl+C leaves a read that waits for a line, and contin
   } finally {
     p.close();
   }
+});
+
+await check('reference Host+C interrupts a frame wait; ordinary Ctrl+C and Ctrl+Z do not', async () => {
+  const p = prompt({ init: null });
+  try {
+    assert.equal(await waitFor(p.machine, () => p.text.inputActive), true);
+    await p.type("(with-console-input-mode 'raw (lambda () (wait-frame)))");
+    assert.equal(p.machine.host.waitingForFrame, true);
+    for (const key of ['c','z']) {
+      p.key(key, { code: `Key${key.toUpperCase()}`, ctrlKey: true });
+      p.release(key, { code: `Key${key.toUpperCase()}`, ctrlKey: true });
+    }
+    assert.equal(p.machine.host.waitingForFrame, true);
+    assert.doesNotMatch(p.rows().join('\n'), /error: interrupted/u);
+    p.key('Control', { code: 'ControlRight', ctrlKey: true });
+    p.key('c', { code: 'KeyC', ctrlKey: true });
+    p.release('Control', { code: 'ControlRight' });
+    p.release('c', { code: 'KeyC' });
+    p.machine.tick();
+    assert.equal(p.rows().some(row => row.includes('error: interrupted')), true);
+    assert.equal(p.text.consoleInput.held.size, 0);
+  } finally { p.hostKey.dispose(); p.machine.host.closeFiles(); p.text.consoleInput.dispose(); }
 });
 
 // The same, in the worker: the compiled runtime's console input is the line

@@ -120,7 +120,7 @@ has come: method is a string such as \"POST\", url a full URL, headers a list
 of (name . value) strings, and body a string sent as UTF-8, or #f for none.
 Read the answer from (net-response-body response) as it arrives, and close
 that port when done. Any status is a response. The head may take as long as
-(net-timeout) says, five minutes unless parameterized; Ctrl+C stops the wait."
+(net-timeout) says, five minutes unless parameterized; Host+C stops the wait."
   (when (> (length options) 2) (error "net-request: too many arguments"))
   (let ((headers (if (pair? options) (car options) '()))
         (body (if (and (pair? options) (pair? (cdr options))) (cadr options) #f)))

@@ -3,7 +3,8 @@ import { createDisplaySystem, loadFontAtlas, TextDisplay } from '../../src/displ
 import { createRoot } from '../../src/fs/root.js';
 import { COG_LIBRARY } from '../../src/cog/kernel.js';
 import { readAppConfig } from '../../src/config.js';
-import { createConsole, isInterruptKey } from '../../src/os/console.js';
+import { createConsole } from '../../src/os/console.js';
+import { listenForHostKey } from '../../src/os/host-key.js';
 import { createReplWorkerKernel } from '../../src/wasm/repl-worker-kernel.js';
 import { createPromptCommand } from '../../src/os/prompt-command.js';
 
@@ -22,6 +23,7 @@ async function main() {
   const uiExample=await(await resource('docs/examples/display-demo-ui.lisp')).text();
   const [runtime,compiler]=await Promise.all(['wdos-runtime','wdos-compiler'].map(async name=>
     new Uint8Array(await(await resource(`assets/wasm/${name}.wasm`)).arrayBuffer())));
+  const host=listenForHostKey({target:window,actions:{c:()=>{machine.interrupt();}}});
   const screen=createDisplaySystem({atlas});
   if(!screen.text)throw new Error('No text plane');
   const text=screen.text;
@@ -47,10 +49,6 @@ async function main() {
   const command=createPromptCommand({state:()=>state,status:()=>disposed?'halted':machine.status,
     typing:()=>text.typing,supported:()=>!disposed,failureVersion:()=>failures,
     submit:line=>{text.submitHostLine(line);state='executing';}});
-  const interrupt=(/** @type {KeyboardEvent} */e)=>{
-    if(isInterruptKey(e)){e.preventDefault();machine.interrupt();}
-  };
-  window.addEventListener('keydown',interrupt);
   const snapshot=()=>{
     const g=machine.host._graphics;
     const front=screen.manager.display(0);
@@ -82,13 +80,13 @@ async function main() {
   function dispose() {
     if(disposed)return;disposed=true;cancelAnimationFrame(frame);clearTimeout(expiry);
     for(const w of workers)w.terminate();machine.host.closeFiles();text.consoleInput.dispose();
-    screen.dispose();window.removeEventListener('keydown',interrupt);
+    screen.dispose();host.dispose();
   }
   function tick(){if(disposed)return;console.tick();status.textContent=`F8 ${state}; fresh memory only`;frame=requestAnimationFrame(tick);}
   Object.assign(globalThis,{f8Display:{snapshot,command,dispose,
     // Semantic VM interruption for browser tools that prohibit clipboard chords.
     interrupt:()=>machine.interrupt(),
-    // The finite long command is a real trusted submission; Ctrl+C uses production routing.
+    // The finite long command is a real trusted submission; Host+C uses production routing.
     async animate(){return command("(do ((i 0 (+ i 1))) ((= i 120)) (demo-display-step!))");},
     async restart(){await command('(demo-display-finish!)');},
     async debugger(/** @type {'continue'|'abort'} */choice){

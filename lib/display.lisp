@@ -879,7 +879,16 @@
 (define (tile-dimensions handle)
   "Fresh visible (columns rows), minimum (1 1); does not measure stored map extent."
   (let ((bytes (%display-text "tile-dimensions" handle 417 (make-vector 8 0))))
-    (list (%display-u32 bytes 0) (%display-u32 bytes 4))))
+     (list (%display-u32 bytes 0) (%display-u32 bytes 4))))
+(define (tile-origin handle)
+  "Fresh (x y) global tile drawing translation in drawable CSS pixels, initially zero."
+  (let ((bytes (%display-text "tile-origin" handle 430 (make-vector 16 0))))
+    (list (%sprite-f64 bytes 0) (%sprite-f64 bytes 8))))
+(define (set-tile-origin! handle x y)
+  "Translate all tile drawing in CSS pixels, finite reals within +/-1048576. Deferred; stored cells remain unchanged."
+  (%display-text "set-tile-origin!" handle 431
+    (vector-append (%sprite-number "set-tile-origin!" x 1048576 #f)
+                   (%sprite-number "set-tile-origin!" y 1048576 #f))))
 (define (odd-row-offset handle)
   "Odd rows' horizontal shift as a fraction of cell width, initially zero."
   (%sprite-f64 (%display-text "odd-row-offset" handle 407 (make-vector 16 0)) 0))

@@ -79,6 +79,35 @@ await check('configured Host+S never enters general/raw/text queues, while ordin
     owner.dispose();host.dispose();
   }
 });
+await check('Host+C alone interrupts; Ctrl+C and Ctrl+Z remain application keys in general, text and raw scopes',()=>{
+  for(const code of ['ControlRight','Insert']) {
+    const keyboard=makeKeyboard();let interrupts=0;
+    const host=listenForHostKey({target:keyboard.window,code,actions:{c:()=>{interrupts++;}}});
+    const owner=new ConsoleInput(keyboard.window);
+    owner.resize(80,20,640,240);
+    try {
+      for(const selection of [1,2]) for(const mask of selection===1 ? [3] : [31,511]) {
+        owner.setSubscription(selection,mask);
+        if(selection===2) drain(owner);
+        for(const key of ['c','z']) {
+          keyboard.key(key,{code:`Key${key.toUpperCase()}`,ctrlKey:true});
+          keyboard.release(key,{code:`Key${key.toUpperCase()}`,ctrlKey:true});
+        }
+        const events=selection===1 ? owner.events.splice(0) : drain(owner).map(e=>e.console);
+        assert.deepEqual(events.map(e=>[e?.key,e?.action,e?.modifiers]),[[99,1,2],[99,2,2],[122,1,2],[122,2,2]]);
+        assert.equal(interrupts,selection===1 ? 0 : mask===31 ? 1 : 2);
+        keyboard.key('Control',{code});
+        keyboard.key('c',{code:'KeyC',ctrlKey:true});
+        keyboard.key('c',{code:'KeyC',ctrlKey:true,repeat:true});
+        keyboard.release('Control',{code});
+        keyboard.release('c',{code:'KeyC',ctrlKey:true});
+        assert.equal(owner.held.size,0);
+        assert.deepEqual(selection===1 ? owner.events : drain(owner),[]);
+      }
+      assert.equal(interrupts,3);
+    } finally {owner.dispose();host.dispose();}
+  }
+});
 await check('all nine wire tags share chronology; text and replacement parts are indivisible move barriers', () => {
   const {owner,keyboard} = fixture();
   try {

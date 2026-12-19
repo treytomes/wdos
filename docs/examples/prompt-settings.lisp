@@ -24,8 +24,8 @@
                     (prompt-segment 'home-relative-directory color:light-blue))
               "$ ")
             (console-write-at! 0 0 "tab\t4")
-            ; Keep this settings transaction synchronous: reference pending-datum
-            ; replay cannot snapshot the original arbitrary *env* edits again.
+            ; This recipe stays synchronous. Reference replay now checkpoints
+            ; builtin settings entries, not arbitrary mutable *env* data.
             (console-flush)
             (list (console-tab-width) (cadr (prompt-settings))
                   (color=? (display-color (display-layer 7)) (color 24 36 56))))

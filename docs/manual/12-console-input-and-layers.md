@@ -122,6 +122,17 @@ The tab interval is the symbol `'tab-width` in `*env*`, not a separate console
 setting. Positive exact settings up to 9007199254740991 are supported; absent
 or invalid values fall back to 8 without rewriting the table. The persistent
 JSON spelling is `"tab-width"`; see [user settings](02-the-prompt.md#user-settings-homewdosjson).
+
+In the reference evaluator, pending-datum replay checkpoints the `*env*` binding
+and its builtin `tab-width`, `prompt` and `presentation` entries. Before a retry,
+those entries return to their datum-entry values, so standard copied settings
+snapshots can restore the original state after a frame/I/O wait. The logical
+tab-width tracker replays alongside journaled environment delivery, without
+repeating earlier host changes or output prefixes. Accepted host effects are
+not rolled back, and successful final changes persist. This is a
+shallow builtin-settings checkpoint: arbitrary custom keys and mutable values
+are **not** environment transactions. The compiled evaluator resumes its stack
+directly and does not need this replay checkpoint.
 Stops are absolute columns 8, 16, … by default, not measured from the start of
 a positioned string.
 
@@ -332,6 +343,27 @@ and removal cancel captures. `ui-draw-window!`, button/checkbox/slider painters
 use console colors and raw CP437 cells, not another program display layer.
 Dirty regions are bounded; more than32 disjoint regions request a full repaint.
 
+For reusable **Markdown text**, `(require 'console-ui/markdown)` loads only
+the parser/painter and its quiet dependencies; full `console-ui` includes it too.
+Parser-only consumers can `(require 'console-ui/markdown-rows)` instead: it
+loads `pretty` but no geometry, controls, painter or input-owner plumbing.
+
+| API | Behavior |
+| --- | --- |
+| `(ui-markdown-rows text width)` | Fresh `(body/heading/code text [spans])` rows; no drawing |
+| `(ui-write-markdown-row! rectangle row [foreground [background]])` | Paint one prepared row, preserving cell clipping and UI staging |
+| `(ui-draw-markdown! rectangle text [offset])` | Parse/paint a row window, repair unused cells, return total visual rows |
+
+Source is at most8192 scalars, width1..512; drawing rectangles are at most65536
+cells. Supported headings, paragraph breaks, flat lists, emphasis, inline code
+and fences are a small console subset, not HTML/CommonMark or active links.
+Lisp fences use `pretty-syntax`/`pretty-text-rows` from `(require 'pretty)`;
+syntax colors persist across wraps and multi-line strings, without evaluation.
+The caller owns screen/input, damage and scroll state. These methods never
+start another application or reader. The same staging seam works with
+`ui-draw-to-display!` on text displays. The library's procedure documentation
+gives exact parser limits and color behavior.
+
 `ui-file-dialog`/`ui-open-dialog!` provide a framed filename modal in the **same
 loop**, not `read-line` or a nested reader. It supports512 scalar characters,
 key editing and focus/accept/cancel buttons. Pass damage to
@@ -369,8 +401,9 @@ standard informational, OK/Cancel and single-line input dialogs. Open one with
 `ui-open-dialog!`; paint it last with `ui-draw-dialog!`, passing damage.
 Completion receives `(app result)`: alert acknowledges with `#t`, confirm
 returns a boolean, and prompt returns a string (including empty) or `#f` for
-Cancel. Escape acknowledges alert or cancels confirm/prompt; recovery cancels
-all three. Tab/Shift+Tab and clicks navigate controls; Enter activates and Space
+Cancel. Escape acknowledges alert or cancels confirm/prompt. Focus loss/recovery
+clears gestures but preserves all modals and values, without invoking completion.
+Fresh input after focus return is not discarded. Tab/Shift+Tab and clicks navigate controls; Enter activates and Space
 activates buttons or inserts into a prompt field. Messages wrap/clamp to the
 surface. Bounds are64 title,2048 message and512 prompt scalars. These are
 in-loop console dialogs, not blocking JavaScript popups or clipboard/IME fields.
@@ -388,7 +421,7 @@ radio dialog. Choices are1–32 names (symbols/strings/integers) or `(value . la
 pairs with unique non-`#f` values and1–64-scalar labels. Initial is a supplied
 value or `#f` for no selection. Arrows select/scroll; Space/Enter/click release
 selects a radio without closing. Tab moves through the group, OK and Cancel.
-OK returns the selected value; no selection, Cancel/Escape/recovery returns
+OK returns the selected value; no selection or Cancel/Escape returns
 `#f`, the null sentinel. The counter example includes a Choices button.
 
 Radio and textbox controls are reusable outside dialogs: `ui-radio-group`,
@@ -408,7 +441,7 @@ Choice uses the shared radio group.
 multi-selection counterpart. Initial is a list of supplied values or `#f`/`()`
 for none. Arrows navigate without checking; Space/Enter or click release toggles
 individual items. Tab moves between the group, raised OK and Cancel. OK returns
-a list in option order, **including `()` for zero checks**; Cancel/Escape/recovery
+a list in option order, **including `()` for zero checks**; Cancel/Escape
 returns `#f`. The counter's Checks button demonstrates the distinction.
 
 The control is reusable without a modal through `ui-checkbox-group`,
@@ -419,6 +452,149 @@ geometry and outer focus in the application's existing loop. Bounds and value/
 label validation match radio groups; duplicate/unknown initial checks refuse.
 `(ui-run! (ui-checkbox-application))` in the loaded console-ui example is a
 non-modal checkbox group.
+
+`ui-file-selection-dialog title mode directory initial completion` adds an
+EDIT-style VFS browser for `'open` or `'save`. It has a filename/filter field,
+separate Files and Folders/mounts panes, parent/root shortcuts and scrollbars.
+Tab changes focus; arrows/Page keys select; Enter or double-click on a folder navigates, and
+Enter or double-click on a file activates it, preserving Save overwrite
+confirmation. Left/Right, scrollbars and wheel scroll
+names; F5 refreshes. `*`/`?` basename filters are case-sensitive; `*.*` means all.
+Relative paths resolve in the dialog, leading `~` means `/home`, and the global
+cwd is never changed. There are no DOS drives or native picker permission grants.
+Double-click requires two completed primary clicks on the same pane/path/row
+within500 UI-observed milliseconds. A single click only selects; drag-out,
+intervening keys/scrolling, resize or recovery clears the chain. Navigation
+refreshes both panes together. Blur/recovery preserves filename/filter, directory,
+scroll position, Help and any overwrite question, while cancelling held actions.
+
+Completion receives a canonical absolute path or `#f` for Cancel. Open requires
+an existing entry; Save allows a new name and confirms existing targets, with
+Cancel/Escape on confirmation returning to browsing. **No file is read, created
+or truncated by selection.** The caller performs actual I/O and handles VFS/
+provider permissions and races; confirmation is not a snapshot or write receipt.
+Directory catalogs limit256 entries, filters128 scalars and input512; invalid/
+oversized listings show status rather than silently truncate.
+After loading the console-ui example, `(ui-run! (ui-file-selection-application))`
+demonstrates Open/Save path selection without writing a file. The older
+`ui-file-dialog` remains the lightweight filename-only control.
+
+The same example also defines a small multi-line editor workbench:
+
+```lisp
+(load "/usr/examples/console-ui.lisp")
+(ui-run! (ui-editor-application "/tmp"))
+```
+
+`/tmp` already exists and is ephemeral; use `/home` for persistent text.
+Type into the editor; **Ctrl+N/New**, **F2/Ctrl+O/Open**, **F3/Ctrl+S/Save**,
+**Shift+F3/Ctrl+Shift+S/Save As**, and **Escape/Quit** use that same loop.
+F10/Alt+F/Alt+E open shared File/Edit menus. New/Open/Quit confirm unsaved edits,
+explicitly defaulting to Cancel. Failed/cancelled Open preserves text/caret.
+Named Save is direct; unnamed Save and Save As use the existing picker, with
+existing-target confirmation. The legacy path-only workbench above never writes.
+
+The optional `(require 'editor-file)` service owns explicit binary file I/O.
+It strictly decodes UTF-8, retains the initial BOM and LF/CRLF/CR convention,
+and preserves missing final newlines. Malformed UTF-8, unsupported controls or
+overflow refuse before buffer replacement. Mixed endings may be opened, but
+saving edits requires a default-Cancel confirmation to normalize to the first
+detected convention. New resets to LF/no BOM.
+
+Before writing, saves compare raw opened/last-saved bytes. External changes or a
+new destination appearing refuse without truncation; use Save As to a different
+path. Existing bytes and a target manifest are copied/verified in a fresh sibling
+`.wdos-editor-backup-1..32` directory, then the target is rechecked, written,
+closed and readback-verified. Known backups are never overwritten or pruned.
+Callers must not run competing backup writers: these are ordinary checks, not
+exclusive creation, a filesystem lock or CAS. A failed write can leave a partial
+file; there is no automatic rollback, atomic replace or crash guarantee.
+The model's fifth slot contains `(ending bom? mixed? last-backup backup-state)`
+as a vector, retaining the last backup for the run across New/Open.
+
+Saved-state checkpoints mark the captured revision, not edits made during
+asynchronous saving; a late save cannot replace a newer New/Open document.
+A refused binary close blocks further file-service I/O until a fresh Host/reboot,
+without pretending a descriptor closed. Preserve the buffer before rebooting.
+Editing and clipboard remain available. No init/settings file is written
+automatically; physical filesystem qualification is separate from mock tests.
+
+Reusable APIs are `ui-text-editor`, `ui-text-editor-value`,
+`ui-set-text-editor!`, `ui-text-editor-state`, `ui-text-editor-dispatch!`, and
+`ui-draw-text-editor!`. Embed an `'editor` view and compare snapshots
+to invalidate its viewport. The control keeps copied text, scalar caret and
+horizontal/vertical scrolling. Standalone controls default to8192 scalars/256
+lines; explicit limits and the workbench permit65536 scalars/4096 lines, including
+Open, with visible overflow refusal and no truncation. Enter inserts LF and
+typing/deletion replace selected text. Arrows/Home/End/PageUp/PageDown navigate;
+Shift extends selection, Ctrl+A selects all and Ctrl+Home/End move document-wide.
+Tab/Shift+Tab indent/unindent; Ctrl+Tab/Ctrl+Shift+Tab traverse focus. Legacy
+`'field` views retain ordinary Tab traversal. Click/drag select with capture and
+edge autoscroll; wheel scrolls. Tabs use four-cell stops. Unsupported glyphs
+paint `?` without changing text.
+
+`ui-text-editor-selection`, `ui-text-editor-selected-text` and
+`ui-text-editor-select!` expose scalar selection data without clipboard access.
+`ui-text-editor-replace-selection!` validates a single undoable replacement.
+Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z undo/redo; history is bounded to128 patch entries and
+262144 retained patch scalars, with contiguous typing/deletion grouping.
+`ui-text-editor-mark-saved!` and `ui-text-editor-dirty?` track a saved revision:
+undo/redo back to it becomes clean. Recovery retains text/selection but cancels
+drag/grouping. The model uses a fixed-capacity gap buffer and incrementally
+spliced line/tab vectors; local editing does not concatenate full text.
+`ui-text-editor-length` queries length without copying; use
+`ui-text-editor-presentation-state` and `ui-text-editor-damage` for lightweight
+line-level invalidation. The full-text state/value APIs remain explicit copies.
+The painter skips unrelated shared staging damage and renders visible line
+slices only. Scroll/layout/focus, replacement or untracked edits can require
+a viewport repaint.
+
+The live example model holds the document in slot0; use
+`(ui-editor-application-text app)` for a copied live/final query. Cleanup
+materializes the same final text/path/dirty/status/format-info return vector.
+
+The pure control has no file I/O or input reader. An opt-in text workbench adds
+revision-tagged native text and explicit clipboard operations:
+
+```lisp
+(ui-run! (ui-editor-text-application "/tmp"))
+```
+
+`ui-text-input` and `ui-set-text-input!` attach callbacks for the current editable
+target, applying a replacement/history operation, and displaying status.
+`ui-run!` then uses **one** general scope with TEXT/composition/replacement.
+Editor and modal filename/prompt fields have distinct targets; Help, overwrite
+confirmation and buttons do not accept document text. Existing applications and
+`ui-editor-application` retain key-only input.
+
+`ui-text-editor-native-target` supplies an already bounded window with origin
+and document length, rather than copying full text. Both nine-slot windowed and
+legacy seven-slot targets work; apply callbacks receive global document offsets.
+The adapter publishes bounded750-scalar native windows and a monotonic context
+revision, assembles at most64KiB UTF8 transaction data, and applies only complete
+matching id/epoch/source/revision/range/part sequences. Wide selections use a
+range-only context; native out-of-window edits refuse, never guess.
+Stale/partial text cannot move into a new document or modal. Preedit is available
+via `ui-text-input-preedit` but never inserts. Native Enter/deletion key edges
+do not also perform the corresponding replacement. Undo/Redo remains key-owned,
+with native history intentions unselected; injected adapters may consume edit
+intentions instead.
+Candidate caret geometry uses the host's actual measured console cells.
+
+Both workbenches offer **F4 Copy**, **F5/Ctrl+X Cut** and **F6 Clipboard Paste**
+through `ui-text-editor-clipboard!`; Ctrl+C and Ctrl+Shift+C also copy.
+**Host+C interrupts.** Copy/Cut without selection and Paste with an
+empty clipboard do nothing. Cut deletes only after accepted copying and a
+matching document/selection snapshot; refusal preserves edits. Browser APIs keep
+their genuine external-action/permission requirements; Tauri uses its native
+policy. No background clipboard access.
+
+**Ctrl+V in the native TEXT workbench is native paste**, never an extra clipboard
+API read; the key-only workbench uses it as an explicit clipboard operation.
+Clipboard/native ingress remains text-only and never executes source.
+Cleanup restores input/proxy/screen ownership; compiled Continue rejoins the
+scope and Abort unwinds it. Physical IME/chord/clipboard qualification is separate
+from the VM and injected-backend checks.
 
 `ui-menu-heading` and `ui-menu-bar` provide EDIT-inspired pull-downs attached
 with `ui-set-menu-bar!`, inside that same loop. The themed bar owns row0.
@@ -494,7 +670,7 @@ delivery does not print its result or replace `_`.
 Call `console-flush` **before a non-yielding computation** if earlier drawing
 must already be visible; selecting a style alone does not guarantee delivery.
 `wait-frame` is useful for animation, not a fixed-duration sleep or a repeated
-poll. Ctrl+C interrupts it. Compiled continue waits for a fresh frame; the
+poll. Host+C interrupts it. Compiled continue waits for a fresh frame; the
 reference evaluator unwinds and has a bounded datum-replay budget, so use the
 compiled prompt for continuous animation. Hosts without a frame loop refuse
 the wait rather than spin.
@@ -546,7 +722,7 @@ Either physical Shift contributes to logical `'shift` until both are released.
 For a line within a raw program, use
 `(with-console-input-mode 'line read-line)`. It restores raw afterwards.
 Direct terminal line reads in raw mode raise a condition; file/string input is
-unaffected. The host key and Ctrl+C remain reserved system controls, never
+unaffected. Host chords remain reserved system controls, never
 application events. A compiled debugger acquires line mode temporarily;
 continue restores raw, abort/native engine-trap recovery restores line.
 The reference evaluator instead unwinds a pending raw scope on interruption,
@@ -735,7 +911,7 @@ Reads, including polls, and ownership changes deliver earlier drawing/errors.
 Held-key queries remain non-barriers. Errors/unwinding restore scopes; a
 cancelled read is an error, not a timeout. Compiled debugger continue restores
 the saved general subscription with recovery; abort/native traps restore line
-ownership. Reference interruption unwinds its scope. Ctrl+C and the host key
+ownership. Reference interruption unwinds its scope. Host chords
 remain reserved; browser/OS shortcuts may never reach the VM.
 
 This finite inspector distinguishes Ctrl+Enter from Ctrl+Shift+Enter and exits on
@@ -933,6 +1109,7 @@ queue and reader, with no input listeners on program text layers.
 | `(input-event-edit-id event)` | Exact unsigned 64-bit native intention identity for edit. |
 | `(input-event-edit-action event)` | Native deletion/history action symbol for edit. |
 | `(set-input-text-caret! x y height)` | Unspecified; place the native candidate caret, not document/console caret. |
+| `(set-input-text-cell-caret! column row)` | Place that candidate caret at a complete console cell using the host's actual measured CSS glyph geometry. Exact nonnegative cell coordinates; unavailable/out-of-range geometry refuses. |
 | `(set-input-text-context! revision text start end)` | Unspecified; install a bounded editor-owned window/selection snapshot. |
 | `(input-event-replacement-id event)` | Exact unsigned 64-bit replacement transaction identity. |
 | `(input-event-replacement-revision event)` | Exact installed context revision snapshot. |
@@ -1003,7 +1180,8 @@ is never stolen. On the owned TEXT proxy, Ctrl+V, Meta+V and Shift+Insert retain
 their native paste default even when key events are selected. Their key records
 have character `#f`; the supplied paste event is the sole insertion path, not a
 second application key handler. The configured Host gate runs first (even if
-Host is Insert). Ctrl+C remains reserved for interruption; this adds no OS
+Host is Insert). Host+C is reserved for interruption; ordinary Ctrl+C and Ctrl+Z
+remain application Copy/Undo keys. This adds no OS
 clipboard read/write API or editor clipboard model. Human non-sensitive
 multiline/non-BMP/combining paste and actual IME/autocorrect remain native gates.
 External editable focus
@@ -1242,6 +1420,134 @@ only; browser-tool page keys do not prove OS/Host shortcuts. Never open the
 personal Tauri session automatically: distinct identity/data/single-instance
 isolation must be proved before a separate automated native launch. Human runs
 of the finite Lisp inspector are separate from launching or restoring a session.
+
+## System toasts
+
+```lisp
+(require 'toast)
+(toast! "File saved." 'info 2000)
+```
+
+`toast! text [level [milliseconds]]` posts a small **wdos canvas notification**,
+not an OS popup or an HTML banner. Level is `info` (default), `warning` or `error`.
+Duration is an exact250..10000ms, default2000; text is1..256 Unicode scalars.
+Newlines/tabs are allowed, not NUL, invalid Unicode or other controls.
+It returns unspecified, leaving `_` unchanged. Headless/no-service hosts refuse.
+
+The system plane is above the eight application layers, even during REPL/
+debugger input or an application screen scope. It takes no layer from your app,
+does not change console cells/caret/colors, and never takes focus or input.
+Eight queued messages/three visible are bounded; identical text+level from your
+Host coalesces, pending duration starts when promoted, and a full queue refuses.
+Panels hard-wrap/clip to three body rows; unavailable font glyphs display as `?`.
+Too-small windows hide the panels instead of acquiring a screen or input reader.
+
+The queue and painter are Lisp in an isolated trusted service, not calls into
+your suspended REPL or application. Timers run with the display loop, with no
+application polling. Notifications disappear on timeout, Host teardown or
+accepted restore; they are not saved in images. The REPL's native Paste/Copy
+feedback uses this same service. There are no buttons, dismissal keys, sounds,
+HTML, OS notifications or callback hooks.
+
+For a finite example, explicitly run:
+
+```lisp
+(run-file "/usr/examples/system-toasts.lisp")
+```
+
+Loading that file is quiet. The maintainer design note is `docs/notifications.md`
+in the source checkout.
+
+## OS clipboard text
+
+For native **REPL** Copy/Paste, including multiline staging before Enter, see
+[Copying and pasting at the REPL](02-the-prompt.md#copying-and-pasting-at-the-repl).
+That uses supplied native clipboard events and is separate from the explicit
+application clipboard APIs below. Application TEXT-proxy paste remains unchanged.
+
+`(require 'clipboard)` loads this optional library quietly. Loading a library or
+example never reads or modifies the clipboard. These are explicit accesses to
+**persistent shared OS state**, not native paste events:
+
+| Call | Result |
+| --- | --- |
+| `(clipboard-available?)` | Backend capability only; no permission prompt or content read. |
+| `(clipboard-has-text?)` | One authorized snapshot: `#t` for nonempty text, `#f` for empty/no text. |
+| `(clipboard-read-text)` | A copied Unicode string, including `""`; does not consume or clear. |
+| `(clipboard-write-text! text)` | Replace OS plain text; unspecified result, `_` unchanged. `""` explicitly clears. |
+
+**Tauri just works:** the native backend is available automatically and explicit
+application calls use the app's native permissions. There is no Enable button,
+session opt-in, fake activation requirement or per-call app confirmation. OS
+permission, service or resource failures are errors, never empty content or
+successful writes. Trust applications you run: they can explicitly read and replace
+shared text. No automatic polling, startup read, clipboard cache or restoration
+of previous content occurs.
+
+**Browsers/PWAs:** a secure context and `navigator.clipboard.readText/writeText`
+are required for capability. Each explicit content operation publishes an
+external **Read/Write OS clipboard for application** button and Cancel button.
+Clicking the action calls the browser API directly in that genuine user gesture,
+before awaiting or posting to the worker. The engine still decides permission and
+transient activation; the VM cannot manufacture them. The buttons are not an
+Enable/session grant and do not inject keys or Lisp lines. External focus may
+recover input gestures; existing editor/modal values are preserved. The backend
+does not intercept Ctrl+C/Ctrl+V/Meta+V/Shift+Insert. Host+C interrupts; ordinary
+Ctrl+C is application-owned Copy. Supplied TEXT-proxy paste is
+still its separate, unchanged insertion path.
+
+Headless Node/CLI, editor runtime, and the initial standalone-application host
+have **no OS backend**: capability returns `#f`; content calls raise unavailable.
+Trusted tests can inject an in-memory backend, but that is not OS acceptance.
+
+Checks and reads are **separate raced snapshots**. When a stable value matters,
+read once and inspect that string instead of checking and then reading.
+Permission/refusal is never reported as `#f` by `clipboard-has-text?`.
+Only plain text is supported, not images, HTML/rich formats, files or microphones.
+The maximum is **65536 UTF-8 bytes**, at most 65536 Unicode scalars. Complete type,
+scalar and UTF-8 validation precedes any write effect. NUL and unpaired surrogates
+are refused, because native text formats cannot preserve them reliably. Multiline,
+CR/LF/CRLF, non-BMP, combining characters and BOM from a backend are copied without
+CP437 folding or Unicode normalization. The OS/browser's own format conversion
+may normalize line endings or omit other formats; exact foreign-format conversion
+is not promised. CP437 drawing still cannot display every returned character.
+
+Ordinary errors carry a status symbol in `error-object-irritants`:
+`unavailable`, `permission-required`, `refused`, `busy`, `limit`, `invalid`,
+or `cancelled`. Native services that do not distinguish permission from another
+failure report `refused`. These use the normal error/debugger/guard behavior,
+without silent stale-data fallback.
+
+Pending native content calls are interruptible: compiled **continue** joins the
+original operation/snapshot, never starts another access. Abort, halt, reboot and
+accepted image restoration cancel unissued browser actions and discard authority.
+The reference evaluator unwinds on interruption, not resumable continuation.
+An **already-issued native/browser write may finish after cancellation**; it
+cannot be rolled back without reading previous shared content, which wdos never
+does automatically. Late jobs stay quota-counted and cannot target a new Host.
+Eight private descriptors, one pending job per Host and four unfinished jobs per
+page realm bound staging; native commands admit one job before scheduling it.
+Reference operations reserve their finite plan under the unchanged 256-call/
+1-MiB journal and refuse before irreversible effects when replay cannot fit.
+
+There are no public clipboard ports/session tokens. Internal descriptors, pending
+actions, snapshots and native handles are not image state. Explicitly returned
+strings are ordinary user data and **can** travel in a session image; restoring
+them does not read or restore the OS clipboard. Do not execute/load clipboard text.
+Ordinary ports are not a raw clipboard interface; close does not commit a write.
+
+The finite examples [clipboard-copy.lisp](../examples/clipboard-copy.lisp) and
+[clipboard-read.lisp](../examples/clipboard-read.lisp) load quietly. **Only after
+consenting** to the shared-state effects, explicitly run one:
+
+```lisp
+(run-file "/usr/examples/clipboard-copy.lisp") ; overwrites shared text
+(run-file "/usr/examples/clipboard-read.lisp") ; copies text, prints only length
+```
+
+Real OS read/write/paste tests have not been consented or performed. The developer
+fake-gesture fixture and human consent card are in `tools/browser/g6-clipboard.html`
+and `tools/browser/g6-clipboard-acceptance.md`.
 
 ## Live terminal ports
 
@@ -1666,7 +1972,7 @@ the bytevector afterwards does not change the image.
 - The bytevector must hold exactly `width`×`height`×4 bytes; a vector of
   numbers, or the wrong length, is an error before anything is sent.
 - The pixels travel in pieces of about 3 KB, but the image appears only when
-  the last piece has arrived. An error or Ctrl+C part way through leaves no
+  the last piece has arrived. An error or Host+C part way through leaves no
   image and frees its place in the quota.
 - **In the reference evaluator,** one typed line can upload about 240 KB of
   pixels, a 240×240 image, because the evaluator records each call to
@@ -1893,6 +2199,8 @@ The boot-loaded procedures are:
 | `(cell-size d)` | Fresh `(width height)` in drawable CSS pixels, initially `(16 16)`. |
 | `(set-cell-size! d width height)` | Exact positive CSS cell dimensions; synchronous. |
 | `(tile-dimensions d)` | Visible `(columns rows)`, not stored map extents. |
+| `(tile-origin d)` | Global drawing translation `(x y)` in drawable CSS pixels, initially `(0 0)`; ordered query. |
+| `(set-tile-origin! d x y)` | Translate all drawing by finite real CSS pixels in `[-1048576,1048576]`, including fractions and negative origins. Deferred; stored cells and cell geometry are unchanged. |
 | `(tile d column row)` | Stored nonnegative index or `#f` for an empty cell, including off-page queries. |
 | `(set-tile! d column row index-or-false)` | Set a visible cell to a nonnegative signed32 index or unset with `#f`. |
 | `(set-tile-map! d rows)` | Replace the complete map from rectangular proper list/vector rows. |
@@ -1908,6 +2216,12 @@ and composition need no renderer. The headless CLI does **not** acquire tile
 layers, fake page dimensions or graphics capabilities.
 
 ### Geometry and storage
+
+`tile-origin` is drawing translation only: clearing/replacing the map and scrolling
+stored cells do not reset it. Negative and fractional origins apply before native
+placement/culling and portable capture. Queries flush earlier drawing, and a
+batch of100 origin updates uses one2800-byte worker post. It does not change the
+visible-grid contract of `tile-dimensions` or `set-tile!`.
 
 Cell coordinates and scroll amounts are exact signed32 integers, column then
 row, top-left origin. A single `set-tile!` must be inside the current visible
@@ -2271,7 +2585,7 @@ CPU source captures require real atlas/image backing; Canvas edges/colors may di
 Single calls release local ownership on exit/unwind. Stages retain a private
 transient cleanup stack until finish; finish clears its root and
 uninstalls/detaches/releases in dependency order. Errors/reference interruption
-clean active stages. Compiled Ctrl+C uses the existing
+clean active stages. Compiled Host+C uses the existing
 [debugger](06-errors-and-the-break-loop.md): continue retains, abort unwinds.
 Between stages call finish explicitly, especially before
 [saving a session](05-images.md#what-cannot-be-saved).

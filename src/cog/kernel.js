@@ -49,6 +49,8 @@ export const COG_KERNEL = Object.freeze({ name: 'cog-lisp' });
  * `(require 'pretty)`, `(require 'net)`, `(require 'regex)`, `(require 'xml)`, `(require 'raster)` and `(require 'zip)` load.
  */
 export const COG_LIBRARY = Object.freeze([
+  'lib/console-view.lisp',
+  'lib/editor-file.lisp',
   'lib/compiler/syntax-rules.lisp',
   'lib/core.lisp',
   'lib/format.lisp',
@@ -65,10 +67,19 @@ export const COG_LIBRARY = Object.freeze([
   'lib/console-ui/init.lisp',
   'lib/console-ui/application.lisp',
   'lib/console-ui/controls.lisp',
+  'lib/console-ui/markdown.lisp',
+  'lib/console-ui/markdown-rows.lisp',
   'lib/console-ui/radio.lisp',
   'lib/console-ui/checkbox.lisp',
   'lib/console-ui/textbox.lisp',
+  'lib/console-ui/text-editor.lisp',
+  'lib/console-ui/editor-model.lisp',
+  'lib/console-ui/editor-buffer.lisp',
+  'lib/console-ui/editor-view.lisp',
+  'lib/console-ui/text-input.lisp',
+  'lib/console-ui/editor-clipboard.lisp',
   'lib/console-ui/dialog.lisp',
+  'lib/console-ui/file-selection.lisp',
   'lib/console-ui/events.lisp',
   'lib/console-ui/geometry.lisp',
   'lib/console-ui/views.lisp',
@@ -81,6 +92,9 @@ export const COG_LIBRARY = Object.freeze([
   'lib/xml.lisp',
   'lib/raster.lisp',
   'lib/svg.lisp',
+  'lib/clipboard.lisp',
+  'lib/toast.lisp',
+  'lib/system/toast-service.lisp',
   'lib/net.lisp',
   'lib/sql.lisp',
   'lib/proc.lisp',
@@ -119,6 +133,9 @@ export const COG_EXAMPLES = Object.freeze([
   'docs/examples/svg-validate.lisp',
   'docs/examples/svg-tiles.lisp',
   'docs/examples/svg-sprites.lisp',
+  'docs/examples/clipboard-copy.lisp',
+  'docs/examples/clipboard-read.lisp',
+  'docs/examples/system-toasts.lisp',
   'docs/examples/jrpg-scene.lisp',
   'docs/examples/bitmap-images.lisp',
   'docs/examples/bitmap-png.lisp',
@@ -236,7 +253,8 @@ const TIME_BUDGET_MS = 5000;
  * @property {boolean} headless whether the console has no line editor
  * @property {boolean} prompted whether the prompt for the next line is printed
  * @property {readonly string[]} symbols transient trusted completion snapshot
- * @property {number} envWidth last width delivered to the host
+ * @property {number} envWidth logical width at this point in the datum/journal
+ * @property {(() => void) | null} settingsReplay restore builtin environment slots before replay, never host presentation
  * @property {Procedure} promptPlan trusted bounded built-in template planner
  * @property {Procedure} promptSettings trusted current-environment accessor
  * @property {Procedure} promptHomeSource trusted transient home-source accessor
@@ -316,14 +334,45 @@ export function createCogKernel(options = {}) {
     const value = entry?.value;
     const width = typeof value === 'bigint' && value > 0n ? Number(value > 1073741823n ? 1073741823n : value) : 8;
     if (width === s.envWidth) return;
-    // Output already accumulated belongs to the old environment. Deliver it
-    // before changing the console, as the compiled runtime flushes its buffer.
-    if (s.printed.length > 0) {
-      print(host, s.printed.join(''));
+    // A replay must neither change an already-delivered host environment nor
+    // print its old prefix again. New delivery still flushes before the change.
+    s.files.syncEnvironment(width, (replayed) => {
+      if (!replayed && s.printed.length > 0) print(host, s.printed.join(''));
       s.printed = [];
-    }
-    host.syscall(SYSCALL.console_env, width);
+    });
     s.envWidth = width;
+  };
+
+  /** Snapshot only the three builtin data-settings slots, not arbitrary heap
+   * mutations. Standard setters replace their copied data; this is a shallow
+   * entry/binding checkpoint, not an environment transaction or a deep copy.
+   * @param {PromptState} s current reference session @returns {()=>void} retry undo */
+  const checkpointSettings = (s) => {
+    const name = sym('*env*'), binding = s.interp.globals.get(name);
+    const initialWidth=s.envWidth;
+    const value = binding?.value, bound = binding?.bound ?? false, macro = binding?.macro ?? null;
+    const table = value instanceof HashTable ? value : null;
+    const keys = [sym('tab-width'), sym('prompt'), sym('presentation')];
+    /** @type {Array<readonly [unknown, {key:unknown,value:unknown}]>} */
+    const entries = [];
+    if (table) for (const [key, entry] of table.map) {
+      if (keys.includes(entry.key)) entries.push([key, {key:entry.key,value:entry.value}]);
+      if (entries.length === keys.length) break;
+    }
+    return () => {
+      if (binding) {
+        binding.value = value; binding.bound = bound;
+        binding.macro = macro;
+        s.interp.globals.set(name, binding);
+      } else s.interp.globals.delete(name);
+      if (table) {
+        for (const [key, entry] of table.map) if (keys.includes(entry.key)) table.map.delete(key);
+        for (const [key, entry] of entries) table.map.set(key, {key:entry.key,value:entry.value});
+      }
+      // Rewind the logical tracker, not host presentation. The shared syscall
+      // journal prevents repeated delivery while replay visits each old change.
+      s.envWidth=initialWidth;
+    };
   };
 
   /**
@@ -499,8 +548,13 @@ export function createCogKernel(options = {}) {
         return;
       }
 
-      if (s.waiting) s.files.retryLine();
-      else s.files.beginLine();
+      if (s.waiting) {
+        s.settingsReplay?.();
+        s.files.retryLine();
+      } else {
+        s.files.beginLine();
+        s.settingsReplay = checkpointSettings(s);
+      }
       s.printed = [];
       s.interp.deadline = s.interp.now() + budget;
       s.interp.calls = 0;
@@ -552,9 +606,11 @@ export function createCogKernel(options = {}) {
         }
       } finally {
         s.interp.deadline = null;
+        if (!s.waiting) s.settingsReplay = null;
       }
       s.files.finishAudioDatum();
       host.cancelBitmapFiles();
+      host.finishClipboard();
       s.buffer = s.buffer.slice(port.pos);
     }
   };
@@ -604,6 +660,7 @@ export function createCogKernel(options = {}) {
         prompted: false,
         symbols: [],
         envWidth: 0,
+        settingsReplay: null,
         promptPlan: /** @type {any} */ (null),
         promptSettings: /** @type {any} */ (null),
         promptHomeSource: /** @type {any} */ (null),
@@ -684,7 +741,7 @@ export function createCogKernel(options = {}) {
         serviceHomeInit(host, s);
         if (s.waiting || host.halted) break;
         if (!s.prompted) prompt(host, s);
-        const count = host.readPromptLine(LINE_AT, LINE_CAPACITY, CARET_ORIGIN, s.symbols, s.presentationMetadata);
+        const count = host.readPromptLine(LINE_AT, LINE_CAPACITY, CARET_ORIGIN, s.symbols, s.presentationMetadata, true);
         if (count === READ_LINE.waiting) break;
         if (count === READ_LINE.unavailable) {
           s.headless = true;
@@ -693,8 +750,7 @@ export function createCogKernel(options = {}) {
         lines += 1;
         s.prompted = false;
         if (count > 0) {
-          let line = '';
-          for (const byte of host.memory.readBytes(LINE_AT, count)) line += String.fromCharCode(byte);
+          const line = new TextDecoder('utf-8', {fatal:true,ignoreBOM:true}).decode(host.memory.readBytes(LINE_AT, count));
           s.buffer += `${line}\n`;
         } else if (s.buffer !== '') {
           s.buffer += '\n';
@@ -708,6 +764,7 @@ export function createCogKernel(options = {}) {
       if (host.cancelFrameWait()) { state.files.interruptFrame(); return true; }
       if (host.cancelConsoleEventRead()) { state.files.interruptEvent(); return true; }
       if (host.cancelBitmapFiles()) { state.files.interruptBitmap(); return true; }
+      if (host.cancelClipboard()) { state.files.interruptClipboard(); return true; }
       return false;
     },
   };

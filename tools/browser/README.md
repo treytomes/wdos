@@ -242,3 +242,10 @@ focus behavior. This establishes native DOM dispatch/cancellation, **not**
 physical host-chrome interception, outside-secondary/hardware chords,
 WebKit/Tauri, Host+S downloads, clipboard or IME certification. Those manual
 gates remain open.
+
+## G6 clipboard (fake only)
+
+`g6-clipboard.html` tests the genuine-action relay against an injected in-memory
+backend, never the OS clipboard. Physical read/write/paste is still gated by
+explicit human consent; see `g6-clipboard-acceptance.md`. Do not use browser
+clipboard tooling or launch a personal Tauri/home/profile for automated tests.

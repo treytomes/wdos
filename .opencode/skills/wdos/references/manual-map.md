@@ -21,6 +21,8 @@ This map is a routing aid, not a second API reference.
 | Regex text/data syntax, match groups, replacement, limits | `docs/manual/11-regular-expressions.md` |
 | Console state/drawing, RGBA, batching, frame/time, CSS page size | `docs/manual/12-console-input-and-layers.md` |
 | Keyboard event signatures, exact shortcuts, recovery, focus, held keys | Chapter 12: “General keyboard events”; “Raw input” for legacy code |
+| Explicit shared OS clipboard text, Tauri automatic permissions, browser genuine actions, races/cancellation | Chapter 12: “OS clipboard text”; `docs/clipboard.md` |
+| Noninteractive system toast notifications in the canvas, Lisp queue/painter and lifetime bounds | Chapter 12: “System toasts”; `docs/notifications.md` |
 | Terminal ports/controls, layer handles/modes/text, startup recipes | Chapter 12: “Live terminal ports”, “Program layers”, “Startup and prompts” |
 | HTTP, text downloads, JSON/model streams, timeouts, cleanup, unsupported network features | `docs/manual/13-network-resources.md` |
 | Finite audio clips, tracked voices, activation, limits and image restrictions | `docs/manual/14-finite-audio.md` |

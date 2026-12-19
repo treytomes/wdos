@@ -288,6 +288,15 @@ try {
     await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   };
 
+  /** Page interruption is a reserved physical Host chord, never ordinary Copy. */
+  const interrupt = async () => {
+    const code = String(await evaluate("localStorage.getItem('wdos.host-key') || 'ControlRight'"));
+    await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: code, code });
+    await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67 });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67 });
+    await call('Input.dispatchKeyEvent', { type: 'keyUp', key: code, code });
+  };
+
   /** The text after the last echo of a typed line. */
   const after = (/** @type {string} */ text, /** @type {string} */ line) => {
     const at = text.lastIndexOf(line);
@@ -929,13 +938,13 @@ try {
     return rest.includes('"second piece"') || tail(rest);
   });
 
-  await check('Ctrl+C stops a net-request still waiting for its head, and abort lets it go', async () => {
+  await check('Host+C stops a net-request still waiting for its head, and abort lets it go', async () => {
     const line = `(net-request "GET" "http://127.0.0.1:${serverPort}/nohead")`;
     await type(line);
     await sleep(1500);
-    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67, modifiers: 2 });
+    await interrupt();
     const stopped = await until((t) => after(t, line).includes('error: interrupted'), 10000);
-    if (!after(stopped, line).includes('error: interrupted')) return `Ctrl+C did not reach the waiting open: ${tail(stopped)}`;
+    if (!after(stopped, line).includes('error: interrupted')) return `Host+C did not reach the waiting open: ${tail(stopped)}`;
     await type('abort');
     const back = await until((t) => promptOf(t) === '>', 5000);
     if (promptOf(back) !== '>') return tail(back);
@@ -943,13 +952,13 @@ try {
     return noheadClosed || 'the request was left open after abort let the connection go';
   });
 
-  await check('Ctrl+C stops a read that waits on a silent server, and abort closes its request', async () => {
+  await check('Host+C stops a read that waits on a silent server, and abort closes its request', async () => {
     const line = `(cat "/dev/net/127.0.0.1:${serverPort}/silent")`;
     await type(line);
     await sleep(1500);
-    await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67, modifiers: 2 });
+    await interrupt();
     const stopped = await until((t) => after(t, line).includes('error: interrupted'), 10000);
-    if (!after(stopped, line).includes('error: interrupted')) return `Ctrl+C did not reach the waiting read: ${tail(stopped)}`;
+    if (!after(stopped, line).includes('error: interrupted')) return `Host+C did not reach the waiting read: ${tail(stopped)}`;
     await type('abort');
     const back = await until((t) => promptOf(t) === '>', 5000);
     if (promptOf(back) !== '>') return tail(back);
@@ -957,17 +966,11 @@ try {
     return silentClosed || 'the request was left open after the program let the file go';
   });
 
-  await check('Ctrl+C interrupts a runaway loop, and abort returns to the prompt', async () => {
+  await check('Host+C interrupts a runaway loop, and abort returns to the prompt', async () => {
     const loop = '(let spin () (spin))';
     await type(loop);
     await sleep(1000);
-    await call('Input.dispatchKeyEvent', {
-      type: 'keyDown',
-      key: 'c',
-      code: 'KeyC',
-      windowsVirtualKeyCode: 67,
-      modifiers: 2,
-    });
+    await interrupt();
     const text = await until((t) => after(t, loop).includes('error: interrupted'), 10000);
     if (!after(text, loop).includes('error: interrupted')) return tail(text);
     await type('abort');

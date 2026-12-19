@@ -310,12 +310,19 @@ Graphics12 retains its target/op prefix:
 |421 map chunk | u32 map ID, linear offset, <=700 i32 indices |
 |422/423 commit/cancel | u32 map ID |
 |429 compose | target1; u32 width/height/count/zero result image ID, <=64 parts |
+|430 origin | tile target; two f64 drawable CSS pixel origins as a 16-byte reply |
+|431 set origin | tile target; two finite f64 CSS pixel translations within +/-1048576; deferred mutation |
 
 Each composition part is image ID plus eight i32 full destination/source rectangle
-fields. Only408/409/411/413/415/416 defer. Cell size is synchronous so batch bounds
+fields. Only408/409/411/413/415/416/431 defer. Cell size is synchronous so batch bounds
 cannot validate against wrong intermediate geometry. Existing pixel100/113/114
 also dispatch clear/scroll to tiles, without changing pixel payloads or IDs.
 Tile clear requires an absent color (eight zero bytes).
+Origin translation is additive drawing state, not destructive scrolling:
+stored indices, cell sizes, dependencies and map transactions are unchanged.
+Both native placement/culling and portable CPU capture add the same CSS-pixel
+origin before clipping. Whole-envelope validation precedes effects;100 origin
+updates cost one2800-byte post. Existing syscall31 and ABI26 remain unchanged.
 
 100 set-tile! calls send one2400-byte worker post. A16384-cell matrix uses26
 synchronous bounded packets (begin,24 chunks,commit), not per-cell calls.

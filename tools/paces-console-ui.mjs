@@ -10,7 +10,21 @@ import { readGlyphSheet } from './glyph-sheet.mjs';
 
 const suite = readFileSync(new URL('../tests/console-ui/test.lisp', import.meta.url), 'utf8');
 const example = readFileSync(new URL('../docs/examples/console-ui.lisp', import.meta.url), 'utf8');
+const editorSuite = readFileSync(new URL('../tests/console-ui/editor.lisp', import.meta.url), 'utf8');
+const fileClickSuite = readFileSync(new URL('../tests/console-ui/file-double-click.lisp', import.meta.url), 'utf8');
+const textSuite = readFileSync(new URL('../tests/console-ui/text-input.lisp', import.meta.url), 'utf8');
+const fileSuite = readFileSync(new URL('../tests/editor-file/test.lisp', import.meta.url), 'utf8');
+const documentSuite = readFileSync(new URL('../tests/console-ui/editor-document.lisp', import.meta.url), 'utf8');
+const bufferSuite = readFileSync(new URL('../tests/console-ui/editor-buffer.lisp', import.meta.url), 'utf8');
+const largeSuite = readFileSync(new URL('../tests/console-ui/editor-large.lisp', import.meta.url), 'utf8');
 group('console-ui standard library');
+await check('editor-file import is quiet, shipped offline and never creates a backup or device operation',async()=>{
+  assert.ok(COG_LIBRARY.includes('lib/editor-file.lisp'));
+  assert.ok(readFileSync(new URL('../public/sw.js',import.meta.url),'utf8').includes("'./lib/editor-file.lisp'"));
+  const text=await typeLines(["(require 'editor-file)", '(and (editor-file-io-ready?) (null? (directory-list "/tmp")))'],
+    {compiled:true,boot:true,lib:true});
+  assert.doesNotMatch(text,/error:/u);assert.ok(text.endsWith('#t\n> '),text);
+});
 await check('button shadows use the actual CP437220/223 half-block glyphs', () => {
   const sheet = readGlyphSheet(readFileSync(new URL('../assets/fonts/oem437_12.png', import.meta.url)));
   assert.equal(sheet.glyphWidth, 8);
@@ -53,6 +67,134 @@ await check('batch CLI imports console-ui and drives data without claiming nativ
 });
 for (const compiled of [false, true]) {
   const vm = compiled ? 'compiled' : 'reference';
+  await check(`${vm} gap buffer and incremental indexes match oracle with line-local painting`,async()=>{
+    const text=await typeLines(['(load "/home/buffer-tests.lisp")','(define result (run-tests/report))',
+      '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
+      {compiled,boot:true,lib:true,files:{'/home/buffer-tests.lisp':bufferSuite}});
+    assert.doesNotMatch(text,/error:|FAIL/u);assert.ok(text.endsWith('#t\n> '),text);
+  });
+  await check(`${vm} editor document lifecycle preserves formats, conflicts and captured save revisions`, async () => {
+    const text=await typeLines(['(load "/home/document-tests.lisp")',
+      '(define result (run-tests/report))', '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
+      {compiled,boot:true,lib:true,files:{'/home/document-tests.lisp':documentSuite,'/home/editor-demo.lisp':example}});
+    assert.doesNotMatch(text,/error:|FAIL/u);assert.ok(text.endsWith('#t\n> '),text);
+  });
+  await check(`${vm} editor file service preserves UTF-8/endings and backups under conflict/write/close failures`, async () => {
+    const text=await typeLines(['(load "/home/editor-file-tests.lisp")',
+      '(define result (run-tests/report))', '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
+      {compiled,boot:true,lib:true,files:{'/home/editor-file-tests.lisp':fileSuite}});
+    assert.doesNotMatch(text,/error:|FAIL/u);assert.ok(text.endsWith('#t\n> '),text);
+  });
+  await check(`${vm} native text adapter assembles revisioned edits and clipboard mocks preserve failures`, async () => {
+    const text = await typeLines(['(load "/home/text-ui-tests.lisp")',
+      '(define result (run-tests/report))', '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
+      {compiled, boot:true, lib:true, files:{'/home/text-ui-tests.lisp':textSuite}});
+    assert.doesNotMatch(text, /error:|FAIL/u);
+    assert.ok(text.endsWith('#t\n> '), text);
+  });
+  await check(`${vm} native text demo routes modal fields and rejects prior-owner text`, async () => {
+    const text=await typeLines([
+      '(load "/home/demo.lisp")',
+      '(define app (ui-editor-text-application "/home"))',
+      '(ui-layout! app \'(80 24))',
+      '(define revision (vector-ref (vector-ref app 18) 3))',
+      '(ui-dispatch! app (ui-replacement-event 1 8 revision 0 0 \'paste 0 #t "root"))',
+      '(define editor (vector-ref (vector-ref (vector-ref app 18) 4) 0))',
+      '(ui-text-editor-mark-saved! editor)',
+      '(set! revision (vector-ref (vector-ref app 18) 3))',
+      '(ui-dispatch! app (ui-key-event \'f2 #f \'() \'down))',
+      '(ui-dispatch! app (ui-replacement-event 2 8 revision 0 0 \'paste 0 #t "STALE"))',
+      '(unless (and (equal? (vector-ref (ui-modal app) 1) "*") (equal? (ui-text-editor-value editor) "root")) (error "prior owner text leaked"))',
+      '(set! revision (vector-ref (vector-ref app 18) 3))',
+      '(ui-dispatch! app (ui-replacement-event 3 8 revision 0 1 \'paste 0 #t "choice.txt"))',
+      '(unless (equal? (vector-ref (ui-modal app) 1) "choice.txt") (error "modal native typing"))',
+      '(ui-dispatch! app (ui-key-event \'enter #f \'() \'down))',
+      '(unless (equal? (ui-text-editor-value editor) "file") (error "modal Open"))',
+      '(define prompt-result #f)',
+      '(ui-open-dialog! app (ui-prompt-dialog "Prompt" "Type:" "X" (lambda (app value) (set! prompt-result value))))',
+      '(%ui-text-refresh! app #f)',
+      '(set! revision (vector-ref (vector-ref app 18) 3))',
+      '(ui-dispatch! app (ui-replacement-event 4 8 revision 0 1 \'typing 0 #t "typed"))',
+      '(ui-dispatch! app (ui-key-event \'enter #f \'() \'down))',
+      '(unless (and (equal? prompt-result "typed") (equal? (ui-text-editor-value editor) "file")) (error "prompt native typing"))',
+      '(display "MODAL_TEXT_OK")',
+    ], {compiled,boot:true,lib:true,files:{'/home/demo.lisp':example,'/home/choice.txt':'file'}});
+    assert.doesNotMatch(text,/error:/u);assert.match(text,/MODAL_TEXT_OK/u);
+  });
+  await check(`${vm} file double-click accepts completed clicks and preserves overwrite/boundary safety`, async () => {
+    const text = await typeLines(['(load "/home/file-click-tests.lisp")',
+      '(define result (run-tests/report))', '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
+      {compiled, boot:true, lib:true, files:{'/home/file-click-tests.lisp':fileClickSuite}});
+    assert.doesNotMatch(text, /error:|FAIL/u);
+    assert.ok(text.endsWith('#t\n> '), text);
+  });
+  await check(`${vm} reusable multi-line editor navigation, bounds, viewport and painter`, async () => {
+    const text = await typeLines(['(load "/home/editor-tests.lisp")',
+      '(define result (run-tests/report))', '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
+      {compiled, boot:true, lib:true, files:{'/home/editor-tests.lisp':editorSuite}});
+    assert.doesNotMatch(text, /error:|FAIL/u);
+    assert.ok(text.endsWith('#t\n> '), text);
+  });
+  await check(`${vm} editor demo Open/Save callbacks preserve edits on cancel/refusal and perform explicit I/O`, async () => {
+    const text = await typeLines([
+      '(load "/home/demo.lisp")',
+      '(define editor-app (ui-editor-application "/home"))',
+      '(ui-layout! editor-app \'(80 24))',
+      '(ui-dispatch! editor-app (ui-key-event \'f2 #f \'() \'down))',
+      '(ui-close-dialog! editor-app "/home/input.txt")',
+      '(unless (equal? (ui-editor-application-text editor-app) "first\\nsecond\\n") (error "editor Open"))',
+      '(ui-dispatch! editor-app (ui-key-event \'end #f \'(ctrl) \'down))',
+      '(ui-dispatch! editor-app (ui-key-event \'x #\\x \'() \'down))',
+      '(unless (and (vector-ref (ui-model editor-app) 2) (equal? (ui-editor-application-text editor-app) "first\\nsecond\\nx")) (error "editor edit/dirty"))',
+      '(ui-dispatch! editor-app (ui-key-event \'f2 #f \'() \'down))',
+      '(unless (eq? (vector-ref (ui-modal editor-app) 7) \'confirm) (error "discard confirmation"))',
+      '(ui-close-dialog! editor-app #f)',
+      '(unless (equal? (ui-editor-application-text editor-app) "first\\nsecond\\nx") (error "cancel lost text"))',
+      '(ui-dispatch! editor-app (ui-key-event \'f3 #f \'(shift) \'down))',
+      '(ui-close-dialog! editor-app #f)',
+      '(unless (vector-ref (ui-model editor-app) 2) (error "Save cancel cleared dirty"))',
+      '(ui-dispatch! editor-app (ui-key-event \'f3 #f \'(shift) \'down))',
+      '(ui-close-dialog! editor-app "/etc/editor-denied.txt")',
+      '(unless (and (vector-ref (ui-model editor-app) 2) (string-prefix? "Save failed" (vector-ref (ui-model editor-app) 3))) (error "Save refusal"))',
+      '(ui-dispatch! editor-app (ui-key-event \'f3 #f \'(shift) \'down))',
+      '(ui-close-dialog! editor-app "/home/output.txt")',
+      '(unless (and (not (vector-ref (ui-model editor-app) 2)) (equal? (call-with-input-file "/home/output.txt" (lambda (in) (read-string 256 in))) "first\\r\\nsecond\\r\\nx")) (error "saved bytes"))',
+      '(ui-dispatch! editor-app (ui-key-event \'f2 #f \'() \'down))',
+      '(ui-close-dialog! editor-app "/home/missing.txt")',
+      '(unless (and (string-prefix? "Open failed" (vector-ref (ui-model editor-app) 3)) (equal? (ui-editor-application-text editor-app) "first\\nsecond\\nx")) (error "failed Open replaced text"))',
+      '(ui-dispatch! editor-app (ui-key-event \'f2 #f \'() \'down))',
+      '(ui-close-dialog! editor-app "/home/large.txt")',
+      '(unless (and (string-prefix? "Open failed" (vector-ref (ui-model editor-app) 3)) (equal? (ui-editor-application-text editor-app) "first\\nsecond\\nx")) (error "oversized Open replaced text"))',
+      '(display "EDITOR_IO_OK")',
+    ], {compiled, boot:true, lib:true, files:{'/home/demo.lisp':example,
+      '/home/input.txt':'first\r\nsecond\r\n', '/home/large.txt':'x'.repeat(262148)}});
+    assert.doesNotMatch(text, /error:/u);
+    assert.match(text, /EDITOR_IO_OK/u);
+  });
+  await check(`${vm} independently loaded Markdown parses bounded rows without an application`, async () => {
+    const text=await typeLines([
+      "(require 'console-ui/markdown)",
+      '(unless (equal? (ui-markdown-rows "# Header\\n\\n- **bold** and `(+ 2 3)`" 30) \'((heading "Header" ((0 6 strong))) (body "") (body "- bold and (+ 2 3)" ((2 6 strong) (11 18 code))))) (error "Markdown rows"))',
+      '(unless (guard (e ((error-object? e) #t)) ui-run! #f) (error "Markdown started/imported an application"))',
+      '(unless (guard (e ((error-object? e) #t)) (ui-markdown-rows "x" 0) #f) (error "Markdown width"))',
+      '(display "MARKDOWN_MODULE_OK")',
+    ],{compiled,boot:true,lib:true});
+    assert.doesNotMatch(text,/error:/u);assert.match(text,/MARKDOWN_MODULE_OK/u);
+  });
+  await check(`${vm} Markdown and pretty rows share clipping/staging and syntax colors`, async () => {
+    const text=await typeLines([
+      "(require 'console-ui/markdown)",
+      '(define md-stage (%ui-paint-stage (ui-rectangle 0 0 12 1) (lambda () (ui-write-markdown-row! (ui-rectangle 0 0 12 1) (cons \'body (car (pretty-text-rows "(+ 2 \\"hi\\")" 12)))))))',
+      '(unless (and (= (car (vector-ref (vector-ref md-stage 1) 3)) 50) (color=? (cadr (vector-ref (vector-ref md-stage 1) 3)) color:light-magenta) (color=? (cadr (vector-ref (vector-ref md-stage 1) 6)) color:light-green)) (error "Markdown syntax colors"))',
+      '(define md-repair (%ui-paint-stage (ui-rectangle 0 0 12 4) (lambda () (unless (= (ui-draw-markdown! (ui-rectangle 0 0 12 4) "# H\\n\\ntext") 3) (error "Markdown total rows")))))',
+      '(unless (every (lambda (cell) cell) (vector->list (vector-ref md-repair 1))) (error "Markdown blank repair"))',
+      '(define md-empty (vector (ui-rectangle 0 0 12 1) (make-vector 12 #f)))',
+      '(unless (parameterize ((%ui-repaint md-empty)) (guard (e ((error-object? e) #t)) (ui-write-markdown-row! (ui-rectangle 0 0 12 1) \'(body "x" ((0 2 code)))) #f)) (error "bad Markdown span"))',
+      '(unless (every not (vector->list (vector-ref md-empty 1))) (error "invalid span drew pixels"))',
+      '(display "MARKDOWN_STAGE_OK")',
+    ],{compiled,boot:true,lib:true});
+    assert.doesNotMatch(text,/error:/u);assert.match(text,/MARKDOWN_STAGE_OK/u);
+  });
   await check(`${vm} console-ui regression suite without any games checkout`, async () => {
     const text = await typeLines([
       '(load "/home/console-ui-tests.lisp")',
@@ -80,7 +222,7 @@ for (const compiled of [false, true]) {
   await check(`${vm} console-ui procedure documentation matches the authority`, async () => {
     const source = readFileSync(new URL('../lib/documentation.lisp', import.meta.url), 'utf8');
     const entries = [...source.matchAll(/\((ui-[^ ]+) "The system" procedure "([^"]*)"\s+"(Requires console-ui\.[^"]*)"\)/gu)];
-    assert.equal(entries.length, 81);
+    assert.equal(entries.length, 106);
     const text = await typeLines(["(require 'console-ui)", ...entries.map(m =>
       `(equal? (documentation '${m[1]}) ${JSON.stringify(`${m[2]}\n${m[3]}`)})`)],
     { compiled, boot: true, lib: true });
@@ -88,4 +230,10 @@ for (const compiled of [false, true]) {
     assert.equal(text.match(/#t\n/gu)?.length, entries.length, text);
   });
 }
+await check('compiled large gap buffer keeps editing/paint/context lazy and refuses exact limits atomically',async()=>{
+  const text=await typeLines(['(load "/home/large-buffer-tests.lisp")','(define result (run-tests/report))',
+    '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
+    {compiled:true,boot:true,lib:true,files:{'/home/large-buffer-tests.lisp':largeSuite}});
+  assert.doesNotMatch(text,/error:|FAIL/u);assert.ok(text.endsWith('#t\n> '),text);
+});
 report();

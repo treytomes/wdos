@@ -173,6 +173,9 @@ await check('page / host+O chooses the folder /home shows, and says so through t
     'the host key listens before the console, so no program sees its chords',
   );
   assert.doesNotMatch(script, /picker\.js|isPickKey/, "Ctrl+O is retired: the chord is the programs' again");
+  assert.match(script, /c: \(\) => void wdos\.machine\.interrupt\(\)/, 'Host+C is the page interrupt');
+  assert.doesNotMatch(script, /isInterruptKey/, 'ordinary Ctrl+C is not a page interrupt');
+  assert.doesNotMatch(await read('src/app/page.js'), /isInterruptKey/, 'standalone applications also leave Ctrl+C to their input');
   assert.match(script, /native\.onOpened\(openFiles\)/, 'a second launch hands its files to the window');
   assert.match(script, /await native\.openNext\(\)/, 'and the page takes each opened file from Rust');
   assert.match(script, /disk\.adopt\(next\.folder\.name, next\.folder\.path\)/, 'whose folder /home then shows, with honest native path metadata');

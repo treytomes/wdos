@@ -27,13 +27,13 @@ async function selectedFile(root, path) {
   return bytes;
 }
 
-/** @param {{source:string,manifest:string,out:string}} options */
-export async function packageApplication({ source, manifest, out }) {
-  source = resolve(source); out = resolve(out);
+/** Exact source preflight shared with editor tooling. Reads only selected files;
+ * never evaluates Lisp or creates an output directory.
+ * @param {{source:string,manifest:string}} options */
+export async function prepareApplication({ source, manifest }) {
+  source = resolve(source);
   if ((await lstat(source)).isSymbolicLink() || !(await lstat(source)).isDirectory())
     throw new Error('Application source must be an actual directory');
-  if ([source, ROOT].some(root => root === out || root.startsWith(out + sep)))
-    throw new Error('Output cannot replace a source root or its ancestor');
   const manifestFile = resolve(manifest), manifestInfo = await lstat(manifestFile);
   if (!manifestInfo.isFile() || manifestInfo.isSymbolicLink() || manifestInfo.size > APP_LIMITS.file)
     throw new Error('Application manifest must be a regular file of at most 4 MiB');
@@ -69,14 +69,26 @@ export async function packageApplication({ source, manifest, out }) {
     for (let i = 1; i < parts.length; i++)
       if (seen.has(parts.slice(0, i).join('/'))) throw new Error('Application file/directory collision');
   }
-  const notices = [{ path: 'wdos third-party/project notices', text: await readFile(join(ROOT, 'LICENSES/README.md'), 'utf8') }];
+  const projectNotice = await readFile(join(ROOT, 'LICENSES/README.md'), 'utf8');
+  const notices = [{ path: 'wdos third-party/project notices', text: projectNotice,
+    size: Buffer.byteLength(projectNotice), sha256: hash(projectNotice) }];
   if ((spec.notices ?? []).length > 64) throw new Error('Too many application notices');
   for (const value of spec.notices ?? []) {
     const path = appPath(value), bytes = await selectedFile(source, path);
     total += bytes.length;
     if (total > APP_LIMITS.total) throw new Error('Application files/notices exceed 16 MiB');
-    notices.push({ path, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) });
+    notices.push({ path, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), size: bytes.length, sha256: hash(bytes) });
   }
+  return { source, name: spec.name, version: spec.version, entry, args, files, notices, total };
+}
+
+/** @param {{source:string,manifest:string,out:string}} options */
+export async function packageApplication({ source, manifest, out }) {
+  source = resolve(source); out = resolve(out);
+  if ([source, ROOT].some(root => root === out || root.startsWith(out + sep)))
+    throw new Error('Output cannot replace a source root or its ancestor');
+  const { name, version: appVersion, entry, args, files, notices, total } = await prepareApplication({ source, manifest });
+  const spec = { name, version: appVersion };
   /** @type {Map<string,Uint8Array|string>} */
   const output = new Map();
   /** @param {string} directory @param {string} target */
@@ -120,7 +132,12 @@ self.addEventListener('fetch',event=>{const url=new URL(event.request.url);if(ev
     await mkdir(dirname(join(out, path)), { recursive: true });
     await writeFile(join(out, path), bytes);
   }
-  return { out, name: spec.name, files: files.length, bytes: total, version };
+  return { out, name: spec.name, files: files.length, bytes: total, version,
+    inventory: files.map(({ path, size, sha256 }) => ({ path, size, sha256 })),
+    notices: notices.map(({ path, size, sha256 }) => ({ path, size, sha256 })),
+    shipping: [...output].map(([path, bytes]) => ({ path,
+      size: typeof bytes === 'string' ? Buffer.byteLength(bytes) : bytes.byteLength, sha256: hash(bytes) }))
+      .sort((a, b) => a.path.localeCompare(b.path)) };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -9,8 +9,9 @@ export const TILE = Object.freeze({
   overlap:410, setOverlap:411, cell:412, setCell:413, clear:414,
   scrollX:415, scrollY:416, dimensions:417,
   begin:420, append:421, commit:422, cancel:423, compose:429,
+  origin:430, setOrigin:431,
 });
-export const TILE_MUTATIONS = [408,409,411,413,415,416];
+export const TILE_MUTATIONS = [408,409,411,413,415,416,431];
 export const TILE_LIMITS = Object.freeze({ entries:64, cells:16384, axis:4096, offset:1024, chunk:700 });
 let nextSet = 0x20000000, nextTransaction = 0x30000000;
 /** @typedef {{imageId:number,image:import('../display/tile.js').TileImage,width:number,height:number,owned:boolean,displays:Set<TileDisplay>}} Entry */
@@ -120,6 +121,15 @@ export class Tiles {
     }
     if (op === TILE.offsets) {
       size(16); return () => { v.setFloat64(0,display.oddRowOffset,true); v.setFloat64(8,display.oddColOffset,true); };
+    }
+    if (op === TILE.origin) {
+      size(16); return () => { v.setFloat64(0,display.originX,true); v.setFloat64(8,display.originY,true); };
+    }
+    if (op === TILE.setOrigin) {
+      size(16); const x=v.getFloat64(0,true),y=v.getFloat64(8,true);
+      if (!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(x)>1048576||Math.abs(y)>1048576)
+        throw new Error('tile origin exceeds finite CSS pixel limits');
+      return () => { display.setOrigin(x,y); };
     }
     if (op === TILE.rowOffset || op === TILE.colOffset) {
       size(8); const n = offset(0); return () => { if (op === TILE.rowOffset) display.oddRowOffset = n; else display.oddColOffset = n; };

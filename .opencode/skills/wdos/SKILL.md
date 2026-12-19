@@ -123,7 +123,13 @@ in explanations of non-obvious behavior.
   General pointer/wheel and opt-in Unicode text/composition/replacement input
   are implemented. Finite audio clips and tracked voices are implemented;
   pure seeded synthesis requires `(require 'audio-synth)`. OS clipboard
-  query/read/write APIs remain pending.
+  query/read/write APIs require explicit `(require 'clipboard)`; see manual12
+  "OS clipboard text". Tauri is automatic, browsers need a genuine external
+  operation action and engine permission. Real OS tests require separate consent.
+  Native REPL Ctrl+V/Meta+V/Shift+Insert stages one bounded multiline block until
+  Enter (Shift+Enter adds LF). Ctrl+C/Meta+C copies editable input, not output;
+  4096 UTF8 bytes/65536 visual cells, no application/debugger paste or IME editor.
+  See manual2 "Copying and pasting at the REPL". Never simulate pasted key events.
 - Drawing beyond the native shapes: pixel layers also have `draw-circle`,
   `fill-circle`, `draw-arc`, `draw-bezier` and `draw-thick-line`, and
   `rgba->image` makes an owned image from computed RGBA bytes (manual 12).
@@ -142,7 +148,9 @@ in explanations of non-obvious behavior.
   close response bodies on unwind, and distinguish JSON/NDJSON/SSE framing.
   It is text-oriented, bounded HTTP I/O, not raw sockets or a binary downloader.
   Keep downloaded data untrusted; never automatically `load` a remote reply.
-- No built-in text editor is available yet. Native paste ingress belongs to
+- No full built-in text editor is available yet; the console-ui demo has a
+  bounded multi-line `ui-text-editor` control and explicit Open/Save workbench.
+  Native paste ingress belongs to
   opted-in application TEXT scopes, not the ordinary CP437 prompt. For
   substantial code, edit a host file and mount its folder rather than simulating
   paste or assuming the agent's filesystem is already visible inside the VM.
@@ -154,7 +162,8 @@ unfinished form, pending input/frame/network read, paused break loop, and an
 intentionally halted VM. The compiled prompt offers resumable restarts; the
 reference evaluator does not retain the same nested debugger. Choose from the
 restarts actually offered. `continue` retains suspended scopes; `abort` unwinds
-cleanup. A `guard` does not swallow Ctrl+C.
+cleanup. A `guard` does not swallow Host+C (Right Ctrl+C by default). Ordinary
+Ctrl+C/Ctrl+Z remain application Copy/Undo keys; terminal CLI SIGINT is unchanged.
 
 Do not apply generic browser-cache deletion or session restore as the first
 fix. Protect persistent files and unsaved definitions, and reproduce with a

@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 740, in 25 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 787, in 26 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -29,7 +29,10 @@ Procedures you define yourself can be documented the same way: a string as the f
 Eight libraries ship in `/lib` but are loaded on request, so their names are not built in:
 
 - `(require 'cl)` — Common Lisp names over the same language: `defun`, `defmacro`, `defvar`, `defparameter`, `setq`, `setf`, `progn`, `prog1`, `labels`, `flet`, `dolist`, `dotimes`, `first` to `tenth`, `rest`, `nth`, `last`, `mapcar`, `funcall`, `push`, `pop`, `handler-case`, `handler-bind`, `ignore-errors`, `unwind-protect`, `t`, `nil` and Common Lisp's predicates (`consp`, `null`, `zerop` and the rest).
-- `(require 'pretty)` — `pretty-string`, a value written over indented lines.
+- `(require 'pretty)` — `pretty-string`, plus `pretty-syntax`, `pretty-text-rows` and `pretty-rows` for display-only Lisp syntax coloring.
+- `(require 'console-ui/markdown)` — reusable `ui-markdown-rows`, `ui-write-markdown-row!` and `ui-draw-markdown!`, with no input/application loop on import.
+- `(require 'console-view)` — `view-file!`, `emit-view-row!`, `view-output-width` and `call-with-pager`; `/bin` supplies `(view filename)` and the `(more expression ...)` macro.
+- `(require 'editor-file)` — `editor-file-snapshot`, `editor-read-document`, `editor-document-bytes`, `editor-save-document!` and `editor-file-io-ready?`: UTF-8/BOM/line-ending preservation and verified non-atomic saves with fresh backups; no UI or automatic file access on import.
 - `(require 'test)` — a small test framework: `define-test`, `check`, `check-true`, `check-false`, `check-error`, `run-tests`.
 - `(require 'net)` — requests over `/dev/net`: `net-request`, `net-request/binary`, `net-download`, `net-progress`, `net-timeout`, `net-limit`, `net-response?`, `net-response-status`, `net-response-headers`, `net-response-body` and `net-header`. `wget`, built in, loads it on first use.
 - `(require 'sql)` — SQLite databases over `/dev/sql`, in the desktop app: `sql-open`, `sql-close`, `call-with-sql-connection`, `sql-run`, `sql-transaction`, `sql-timeout`, `sql-connection?`, `sql-connection-name`, `sql-result?`, `sql-result-columns`, `sql-result-rows`, `sql-result-changes` and `sql-result-rowid`.
@@ -47,6 +50,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Numbers](#numbers) — `*`, `+`, `-`, `/`, `<`, `<=`, `=`, `>`, `>=`, `abs`, `acos`, `asin`, `atan`, `ceiling`, `complex?`, `cos`, `denominator`, `even?`, `exact`, `exact->inexact`, `exact-integer-sqrt`, `exact-integer?`, `exact-rational?`, `exact?`, `exp`, `expt`, `finite?`, `floor`, `floor-quotient`, `floor-remainder`, `floor/`, `gcd`, `inexact`, `inexact->exact`, `inexact?`, `infinite?`, `lcm`, `log`, `magnitude`, `max`, `min`, `modulo`, `nan?`, `negative?`, `numerator`, `odd?`, `positive?`, `quotient`, `rational?`, `rationalize`, `real?`, `remainder`, `round`, `sin`, `sqrt`, `square`, `tan`, `truncate`, `truncate-quotient`, `truncate-remainder`, `truncate/`, `zero?`
 - [Colors](#colors) — `color`, `color-alpha`, `color-blue`, `color-green`, `color-red`, `color:black`, `color:blue`, `color:brown`, `color:cyan`, `color:dark-gray`, `color:green`, `color:light-blue`, `color:light-cyan`, `color:light-gray`, `color:light-green`, `color:light-magenta`, `color:light-red`, `color:magenta`, `color:red`, `color:transparent`, `color:white`, `color:yellow`, `color=?`, `color?`
 - [Audio](#audio) — `audio-capabilities`, `audio-clip`, `audio-clip-channels`, `audio-clip-duration`, `audio-clip-sample`, `audio-clip-sample-count`, `audio-clip-sample-rate`, `audio-clip-samples`, `audio-clip?`, `audio-float->signed16`, `audio-floats->clip`, `audio-normalize-samples`, `audio-play!`, `audio-play-voice!`, `audio-ready?`, `audio-state`, `audio-stop!`, `audio-stop-all!`, `audio-synth-mutate`, `audio-synth-parameters`, `audio-synth-preset`, `audio-synth-randomize`, `audio-synth-samples`, `audio-synth-waveforms`, `audio-synthesize`, `audio-voice-state`, `audio-voice?`, `set-audio-voice-gain!`, `sfx->clip`, `sfx-load`, `sfx-play!`, `sfx-play-voice!`, `sfx-ref`, `sfx-validate`, `string->sfx`
+- [Clipboard](#clipboard) — `clipboard-available?`, `clipboard-has-text?`, `clipboard-read-text`, `clipboard-write-text!`
 - [Lists](#lists) — `alist-delete`, `any`, `append`, `append-map`, `assoc`, `assq`, `assv`, `caaaar`, `caaadr`, `caaar`, `caadar`, `caaddr`, `caadr`, `caar`, `cadaar`, `cadadr`, `cadar`, `caddar`, `cadddr`, `caddr`, `cadr`, `car`, `cdaaar`, `cdaadr`, `cdaar`, `cdadar`, `cdaddr`, `cdadr`, `cdar`, `cddaar`, `cddadr`, `cddar`, `cdddar`, `cddddr`, `cdddr`, `cddr`, `cdr`, `cons`, `delete`, `delete-duplicates`, `every`, `filter`, `filter-map`, `find`, `fold`, `for-each`, `iota`, `length`, `list`, `list-ref`, `list-tail`, `list?`, `map`, `member`, `memq`, `memv`, `null?`, `pair?`, `reduce`, `remove`, `reverse`, `set-car!`, `set-cdr!`, `sort`
 - [Characters](#characters) — `char->integer`, `char-alphabetic?`, `char-ci=?`, `char-downcase`, `char-lower-case?`, `char-numeric?`, `char-upcase`, `char-upper-case?`, `char-whitespace?`, `char<=?`, `char<?`, `char=?`, `char>=?`, `char>?`, `digit-value`, `integer->char`
 - [Strings](#strings) — `list->string`, `make-string`, `number->string`, `string`, `string->list`, `string->number`, `string->symbol`, `string-append`, `string-ci=?`, `string-copy`, `string-copy!`, `string-downcase`, `string-fill!`, `string-index`, `string-join`, `string-length`, `string-prefix?`, `string-ref`, `string-search`, `string-set!`, `string-split`, `string-suffix?`, `string-trim`, `string-upcase`, `string<=?`, `string<?`, `string=?`, `string>=?`, `string>?`, `substring`, `symbol->string`
@@ -55,10 +59,10 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [Control](#control) — `apply`, `call-with-values`, `getter-with-setter`, `make-parameter`, `setter`, `values`
 - [Conditions and restarts](#conditions-and-restarts) — `abort`, `compute-restarts`, `condition-report`, `condition?`, `dynamic-wind`, `error`, `error-object-irritants`, `error-object-message`, `error-object?`, `file-error?`, `find-restart`, `invoke-restart`, `raise`, `raise-continuable`, `read-error?`, `restart-name`, `store-value`, `use-value`, `with-exception-handler`
 - [Evaluation and macros](#evaluation-and-macros) — `documentation-categories`, `eval`, `gensym`, `macroexpand`, `macroexpand-1`
-- [Output](#output) — `display`, `format`, `newline`, `write`
+- [Output](#output) — `display`, `format`, `newline`, `pretty-rows`, `pretty-string`, `pretty-syntax`, `pretty-text-rows`, `write`
 - [Ports](#ports) — `binary-port?`, `char-ready?`, `eof-object`, `eof-object?`, `get-output-string`, `json-read`, `json-write`, `open-input-string`, `open-output-string`, `peek-char`, `peek-u8`, `read`, `read-bytevector`, `read-bytevector!`, `read-char`, `read-line`, `read-string`, `read-u8`, `textual-port?`, `with-output-to-string`, `write-bytevector`, `write-char`, `write-string`, `write-u8`
-- [Files](#files) — `call-with-binary-input-file`, `call-with-binary-output-file`, `call-with-input-file`, `call-with-input-output-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `file-exists?`, `open-binary-input-file`, `open-binary-output-file`, `open-input-file`, `open-input-output-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
-- [The system](#the-system) — `*env*`, `cell-size`, `clear`, `clear!`, `compose-image`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-presentation-settings`, `console-read-event`, `console-release-top!`, `console-reserve-top!`, `console-reserved-top`, `console-restore-screen!`, `console-save-screen!`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-add-sprite!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-clear-sprites!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-pixel-size`, `display-remove-sprite!`, `display-scroll!`, `display-size`, `display-slot-unused?`, `display-sort-by-y?`, `display-tile-set`, `display-write-at!`, `display?`, `draw-arc`, `draw-bezier`, `draw-circle`, `draw-ellipse`, `draw-image`, `draw-line`, `draw-poly`, `draw-rect`, `draw-thick-line`, `exit`, `fill-circle`, `fill-ellipse`, `fill-poly`, `fill-rect`, `get-internal-real-time`, `image-height`, `image-pixel`, `image-region`, `image-width`, `image?`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-pointer-action`, `input-event-pointer-button`, `input-event-pointer-buttons`, `input-event-pointer-id`, `input-event-pointer-type`, `input-event-position`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event-wheel-delta`, `input-event-wheel-unit`, `input-event?`, `input-key-down?`, `input-position->console-cell`, `input-read-event`, `install-display!`, `internal-time-units-per-second`, `load`, `load-image`, `main-module?`, `make-display`, `make-image`, `make-sprite`, `make-tile-set`, `odd-column-offset`, `odd-row-offset`, `owned-display?`, `pen-color`, `pixel`, `pixel-dimensions`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `release-display!`, `release-image!`, `release-sprite!`, `release-tile-set!`, `reset-console-presentation!`, `reset-prompt!`, `resize-display!`, `rgba->image`, `run-file`, `save-image`, `scroll-x!`, `scroll-y!`, `set-cell-size!`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-console-presentation!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-display-sort-by-y!`, `set-display-tile-set!`, `set-input-text-caret!`, `set-input-text-context!`, `set-odd-column-offset!`, `set-odd-row-offset!`, `set-pen-color!`, `set-pixel!`, `set-prompt!`, `set-sprite-image!`, `set-sprite-position!`, `set-sprite-rotation!`, `set-sprite-scale!`, `set-sprite-tint!`, `set-sprite-visible!`, `set-sprite-x!`, `set-sprite-y!`, `set-tile!`, `set-tile-map!`, `set-tile-overlap!`, `sprite-bounds`, `sprite-image`, `sprite-overlap?`, `sprite-rotation`, `sprite-scale`, `sprite-tint`, `sprite-visible?`, `sprite-x`, `sprite-y`, `sprite?`, `tile`, `tile-dimensions`, `tile-overlap?`, `tile-set-dimensions`, `tile-set-image`, `tile-set?`, `tile-size`, `ui-alert-dialog`, `ui-application`, `ui-button-state`, `ui-button-view`, `ui-capture`, `ui-cell!`, `ui-checkbox-cancel!`, `ui-checkbox-damage`, `ui-checkbox-dialog`, `ui-checkbox-dispatch!`, `ui-checkbox-group`, `ui-checkbox-state`, `ui-checkbox-values`, `ui-choice-dialog`, `ui-close-dialog!`, `ui-confirm-dialog`, `ui-dialog-theme`, `ui-done?`, `ui-draw-button!`, `ui-draw-checkbox!`, `ui-draw-checkbox-group!`, `ui-draw-dialog!`, `ui-draw-dialog-window!`, `ui-draw-file-dialog!`, `ui-draw-menu!`, `ui-draw-radio-group!`, `ui-draw-raised-button!`, `ui-draw-slider!`, `ui-draw-textbox!`, `ui-draw-to-display!`, `ui-draw-window!`, `ui-drive!`, `ui-driver`, `ui-enable-button-states!`, `ui-file-dialog`, `ui-focus`, `ui-focus!`, `ui-input-boundary!`, `ui-invalidate!`, `ui-menu`, `ui-menu-bar`, `ui-menu-bar-active?`, `ui-menu-bar-close!`, `ui-menu-bar-help!`, `ui-menu-bar-update!`, `ui-menu-event!`, `ui-menu-focus!`, `ui-menu-heading`, `ui-menu-item`, `ui-menu-item-bounds`, `ui-menu-rectangle`, `ui-menu-views`, `ui-modal`, `ui-model`, `ui-open-dialog!`, `ui-prompt-dialog`, `ui-quit!`, `ui-radio-cancel!`, `ui-radio-damage`, `ui-radio-dispatch!`, `ui-radio-group`, `ui-radio-state`, `ui-radio-value`, `ui-rectangle`, `ui-release-capture!`, `ui-run!`, `ui-set-dialog-help!`, `ui-set-menu-bar!`, `ui-set-model!`, `ui-set-textbox!`, `ui-set-views!`, `ui-size`, `ui-started?`, `ui-step!`, `ui-textbox`, `ui-textbox-dispatch!`, `ui-textbox-state`, `ui-textbox-value`, `ui-theme`, `ui-view`, `ui-write!`, `uninstall-display!`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-reserved-top`, `with-console-screen`, `with-console-state`, `with-input-events`
+- [Files](#files) — `call-with-binary-input-file`, `call-with-binary-output-file`, `call-with-input-file`, `call-with-input-output-file`, `call-with-output-file`, `close-input-port`, `close-output-port`, `close-port`, `command-line`, `current-error-port`, `current-input-port`, `current-load-path`, `current-output-port`, `delete-file`, `editor-document-bytes`, `editor-file-io-ready?`, `editor-file-snapshot`, `editor-read-document`, `editor-save-document!`, `file-exists?`, `open-binary-input-file`, `open-binary-output-file`, `open-input-file`, `open-input-output-file`, `open-output-file`, `require`, `with-input-from-file`, `with-output-to-file`, `write-shared`
+- [The system](#the-system) — `*env*`, `cell-size`, `clear`, `clear!`, `compose-image`, `console-cell`, `console-clear!`, `console-clear-region!`, `console-colors`, `console-control`, `console-cursor-blink?`, `console-cursor-visible?`, `console-event-action`, `console-event-char`, `console-event-key`, `console-event-kind`, `console-event-modifiers`, `console-event-size`, `console-event?`, `console-flush`, `console-input-mode`, `console-inverse?`, `console-key-down?`, `console-position`, `console-presentation-settings`, `console-read-event`, `console-release-top!`, `console-reserve-top!`, `console-reserved-top`, `console-restore-screen!`, `console-save-screen!`, `console-scroll!`, `console-size`, `console-tab-width`, `console-write-at!`, `display-add-sprite!`, `display-alpha`, `display-cell`, `display-clear!`, `display-clear-region!`, `display-clear-sprites!`, `display-color`, `display-colors`, `display-dimensions`, `display-inverse?`, `display-layer`, `display-mode`, `display-pixel-size`, `display-remove-sprite!`, `display-scroll!`, `display-size`, `display-slot-unused?`, `display-sort-by-y?`, `display-tile-set`, `display-write-at!`, `display?`, `draw-arc`, `draw-bezier`, `draw-circle`, `draw-ellipse`, `draw-image`, `draw-line`, `draw-poly`, `draw-rect`, `draw-thick-line`, `exit`, `fill-circle`, `fill-ellipse`, `fill-poly`, `fill-rect`, `get-internal-real-time`, `image-height`, `image-pixel`, `image-region`, `image-width`, `image?`, `input-event-composition-action`, `input-event-composition-id`, `input-event-composition-text`, `input-event-console-event`, `input-event-console-size`, `input-event-edit-action`, `input-event-edit-id`, `input-event-epoch`, `input-event-key`, `input-event-key-action`, `input-event-key-char`, `input-event-kind`, `input-event-matches?`, `input-event-modifiers`, `input-event-page-size`, `input-event-pointer-action`, `input-event-pointer-button`, `input-event-pointer-buttons`, `input-event-pointer-id`, `input-event-pointer-type`, `input-event-position`, `input-event-recovery-buttons`, `input-event-recovery-dropped`, `input-event-recovery-keys`, `input-event-recovery-position`, `input-event-recovery-reason`, `input-event-replacement-end`, `input-event-replacement-final?`, `input-event-replacement-id`, `input-event-replacement-part`, `input-event-replacement-revision`, `input-event-replacement-source`, `input-event-replacement-start`, `input-event-replacement-text`, `input-event-sequence`, `input-event-text`, `input-event-text-commit`, `input-event-text-final?`, `input-event-text-part`, `input-event-text-source`, `input-event-wheel-delta`, `input-event-wheel-unit`, `input-event?`, `input-key-down?`, `input-position->console-cell`, `input-read-event`, `install-display!`, `internal-time-units-per-second`, `load`, `load-image`, `main-module?`, `make-display`, `make-image`, `make-sprite`, `make-tile-set`, `more`, `odd-column-offset`, `odd-row-offset`, `owned-display?`, `pen-color`, `pixel`, `pixel-dimensions`, `procedure-documentation`, `prompt-segment`, `prompt-settings`, `reboot`, `release-display!`, `release-image!`, `release-sprite!`, `release-tile-set!`, `reset-console-presentation!`, `reset-prompt!`, `resize-display!`, `rgba->image`, `run-file`, `save-image`, `scroll-x!`, `scroll-y!`, `set-cell-size!`, `set-console-cell!`, `set-console-colors!`, `set-console-cursor-blink!`, `set-console-cursor-visible!`, `set-console-inverse!`, `set-console-position!`, `set-console-presentation!`, `set-display-alpha!`, `set-display-cell!`, `set-display-color!`, `set-display-colors!`, `set-display-inverse!`, `set-display-mode!`, `set-display-sort-by-y!`, `set-display-tile-set!`, `set-input-text-caret!`, `set-input-text-cell-caret!`, `set-input-text-context!`, `set-odd-column-offset!`, `set-odd-row-offset!`, `set-pen-color!`, `set-pixel!`, `set-prompt!`, `set-sprite-image!`, `set-sprite-position!`, `set-sprite-rotation!`, `set-sprite-scale!`, `set-sprite-tint!`, `set-sprite-visible!`, `set-sprite-x!`, `set-sprite-y!`, `set-tile!`, `set-tile-map!`, `set-tile-origin!`, `set-tile-overlap!`, `sprite-bounds`, `sprite-image`, `sprite-overlap?`, `sprite-rotation`, `sprite-scale`, `sprite-tint`, `sprite-visible?`, `sprite-x`, `sprite-y`, `sprite?`, `tile`, `tile-dimensions`, `tile-origin`, `tile-overlap?`, `tile-set-dimensions`, `tile-set-image`, `tile-set?`, `tile-size`, `toast!`, `ui-alert-dialog`, `ui-application`, `ui-button-state`, `ui-button-view`, `ui-capture`, `ui-cell!`, `ui-checkbox-cancel!`, `ui-checkbox-damage`, `ui-checkbox-dialog`, `ui-checkbox-dispatch!`, `ui-checkbox-group`, `ui-checkbox-state`, `ui-checkbox-values`, `ui-choice-dialog`, `ui-close-dialog!`, `ui-confirm-dialog`, `ui-dialog-theme`, `ui-done?`, `ui-draw-button!`, `ui-draw-checkbox!`, `ui-draw-checkbox-group!`, `ui-draw-dialog!`, `ui-draw-dialog-window!`, `ui-draw-file-dialog!`, `ui-draw-markdown!`, `ui-draw-menu!`, `ui-draw-radio-group!`, `ui-draw-raised-button!`, `ui-draw-slider!`, `ui-draw-text-editor!`, `ui-draw-textbox!`, `ui-draw-to-display!`, `ui-draw-window!`, `ui-drive!`, `ui-driver`, `ui-enable-button-states!`, `ui-file-dialog`, `ui-file-selection-dialog`, `ui-focus`, `ui-focus!`, `ui-input-boundary!`, `ui-invalidate!`, `ui-markdown-rows`, `ui-menu`, `ui-menu-bar`, `ui-menu-bar-active?`, `ui-menu-bar-close!`, `ui-menu-bar-help!`, `ui-menu-bar-update!`, `ui-menu-event!`, `ui-menu-focus!`, `ui-menu-heading`, `ui-menu-item`, `ui-menu-item-bounds`, `ui-menu-rectangle`, `ui-menu-views`, `ui-modal`, `ui-model`, `ui-open-dialog!`, `ui-prompt-dialog`, `ui-quit!`, `ui-radio-cancel!`, `ui-radio-damage`, `ui-radio-dispatch!`, `ui-radio-group`, `ui-radio-state`, `ui-radio-value`, `ui-rectangle`, `ui-release-capture!`, `ui-run!`, `ui-set-dialog-help!`, `ui-set-menu-bar!`, `ui-set-model!`, `ui-set-text-editor!`, `ui-set-text-input!`, `ui-set-textbox!`, `ui-set-views!`, `ui-size`, `ui-started?`, `ui-step!`, `ui-text-editor`, `ui-text-editor-can-redo?`, `ui-text-editor-can-undo?`, `ui-text-editor-clipboard!`, `ui-text-editor-damage`, `ui-text-editor-dirty?`, `ui-text-editor-dispatch!`, `ui-text-editor-length`, `ui-text-editor-mark-saved!`, `ui-text-editor-native-target`, `ui-text-editor-presentation-state`, `ui-text-editor-redo!`, `ui-text-editor-replace-selection!`, `ui-text-editor-select!`, `ui-text-editor-selected-text`, `ui-text-editor-selection`, `ui-text-editor-state`, `ui-text-editor-undo!`, `ui-text-editor-value`, `ui-text-input`, `ui-text-input-preedit`, `ui-textbox`, `ui-textbox-dispatch!`, `ui-textbox-state`, `ui-textbox-value`, `ui-theme`, `ui-view`, `ui-write!`, `ui-write-markdown-row!`, `uninstall-display!`, `view`, `wait-frame`, `wget`, `with-console-input-mode`, `with-console-reserved-top`, `with-console-screen`, `with-console-state`, `with-input-events`
 - [The compiler and reader](#the-compiler-and-reader) — `documentation`, `documentation-category`
 - [Directories](#directories) — `change-directory`, `current-directory`, `directory-list`, `directory?`, `filesystem-safe-extraction?`, `make-directory`
 - [Compiled code](#compiled-code) — `compile-file`, `compile-file-pathname`, `compiler-analyze`
@@ -744,6 +748,27 @@ Requires sfx. Validate and return a fresh complete wdos-sfx format1 recipe; synt
 **`string->sfx`** · *procedure*  
 `(string->sfx text)`  
 Requires sfx. Read exactly one unquoted wdos-sfx data recipe from 1..4096 ASCII characters, with nesting at most16. Reject reader extensions, strings, trailing data, malformed fields and unsupported versions before rendering/playback. Never eval or load file contents.
+
+
+## Clipboard
+
+Chapter 12, [OS clipboard text](12-console-input-and-layers.md#os-clipboard-text), covers explicit shared text access, permissions, browser actions and cancellation.
+
+**`clipboard-available?`** · *procedure*  
+`(clipboard-available?)`  
+Requires clipboard. Pure backend capability, not permission/content; never reads or prompts. Headless/initial standalone hosts return \#f; native Tauri is automatic.
+
+**`clipboard-has-text?`** · *procedure*  
+`(clipboard-has-text?)`  
+Requires clipboard. One authorized nonempty-text snapshot, \#f for empty/no text; refusal raises an error. Checking and reading are separate raced snapshots.
+
+**`clipboard-read-text`** · *procedure*  
+`(clipboard-read-text)`  
+Requires clipboard. Copied Unicode plain text, including empty, up to 65536 UTF-8 bytes; never clears/consumes or executes it. NUL and invalid Unicode refuse. Tauri uses app permissions automatically; browser requires a genuine external action.
+
+**`clipboard-write-text!`** · *procedure*  
+`(clipboard-write-text! text)`  
+Requires clipboard. Complete scalar/UTF-8 validation before replacing shared OS text; empty explicitly clears. Unspecified result, unchanged \_. Refusal errors; issued native writes may finish after cancellation, with no rollback.
 
 
 ## Lists
@@ -1510,6 +1535,31 @@ Writes control with its ~ directives filled in from the arguments. destination i
 `(newline [port])`  
 Writes a line break.
 
+**`pretty-rows`** · *procedure*  
+`(pretty-rows value [width [indent]])`  
+Format with pretty-string, then return pretty-text-rows with syntax spans.
+Default width80, indent0; width1..512, indent0..128. Inherits pretty-string's
+value traversal; callers must bound hostile/cyclic values before formatting.
+Rendered text over8192 scalars refuses; no printing, ANSI or evaluation.
+
+**`pretty-string`** · *procedure*  
+`(pretty-string value [indent])`  
+value as a readable string: a list one element a line, a hash table as \#hash( key: value, ... ) with its keys sorted, a record as \#type( field: value, ... ), nested values indented, the rest as display shows them (strings as write does). indent, 0 by default, is the column the value starts at.
+
+**`pretty-syntax`** · *procedure*  
+`(pretty-syntax text)`  
+Return scalar (start end kind) spans for at most8192 scalars of displayed wdos
+Lisp. Kinds: paren,string,number,symbol,literal,comment. Handles escaped strings,
+quoted symbols, character literals and multi-line strings. No read/eval, I/O,
+ANSI or renderer dependency. This is lexical coloring, not syntax validation.
+
+**`pretty-text-rows`** · *procedure*  
+`(pretty-text-rows text width)`  
+Return fresh (text spans) rows of already-rendered wdos Lisp. Text at most8192
+scalars, width1..512. Preserve spaces/newlines; hard-wrap physical lines and
+project pretty-syntax spans in one forward pass, including multi-line strings.
+No value evaluation, output or font mapping. Hosts choose colors for token kinds.
+
 **`write`** · *procedure*  
 `(write x [port])`  
 Writes x so that read reads it back: strings in quotes, characters as \#\\x.
@@ -1671,6 +1721,26 @@ The port display and write write to by default.
 **`delete-file`** · *procedure*  
 `(delete-file path)`  
 Deletes the file at path.
+
+**`editor-document-bytes`** · *procedure*  
+`(editor-document-bytes text newline-style bom?)`  
+Requires editor-file. Validate LF-normalized Unicode text and encode fresh UTF-8 bytes with chosen lf/crlf/cr endings and optional initial BOM. At most65536 scalars; preserve tabs and missing final newline. Reject NUL/control/invalid scalars and raw CR before effects. No I/O.
+
+**`editor-file-io-ready?`** · *procedure*  
+`(editor-file-io-ready?)`  
+Requires editor-file. Whether this file service has observed no refused close. Pure query; a refused close blocks further service I/O until a fresh Host/reboot, without pretending an inaccessible descriptor closed or retrying writes.
+
+**`editor-file-snapshot`** · *procedure*  
+`(editor-file-snapshot path [byte-limit])`  
+Requires editor-file. Read copied raw bytes through a scoped binary port and return \#(canonical-path bytes). Default32771 bytes, explicit0..262147; refuse overflow without truncation. No UTF-8 decoding, timestamp inference, snapshot lock or writes. Device/noncanonical paths refuse.
+
+**`editor-read-document`** · *procedure*  
+`(editor-read-document path [max-scalars])`  
+Requires editor-file. Strictly decode UTF-8, strip only an initial BOM, normalize logical newlines to LF, and return \#(text newline-style bom? mixed? raw-snapshot). Preserve LF/CRLF/CR convention and missing final newline. Mixed endings are flagged, never silently authorized for rewriting. Default8192 scalars, explicit1..65536. Invalid UTF-8, unsupported controls and overflow refuse before caller replacement; scopes close ports and refused closes block further service I/O.
+
+**`editor-save-document!`** · *procedure*  
+`(editor-save-document! path text newline-style bom? expected [backup-notice])`  
+Requires editor-file. Explicit non-atomic save: pre-encode, compare expected raw snapshot (\#f requires absence), reserve a fresh sibling .wdos-editor-backup-1..32 directory for existing data, copy/verify original bytes and target manifest, recheck target, then write/close/readback-verify. Return \#(new-snapshot backup-directory/\#f). Notice(path,reserved/ready) must be idempotent and runs before target writes. Never overwrite/prune known backups or roll back automatically. Failures retain backup/possible partial target; conflicts refuse. Callers must not run competing backup writers; no exclusive-create/CAS, filesystem lock, hostile-concurrency or crash guarantee.
 
 **`file-exists?`** · *procedure*  
 `(file-exists? path)`  
@@ -2071,7 +2141,7 @@ Return key, pointer, wheel, resize, recovery, text, composition, edit or replace
 
 **`input-event-matches?`** · *procedure*  
 `(input-event-matches? event key modifiers action)`  
-Match a key event's stable key, exact modifier set and explicit down/up/repeat action. Modifier order does not matter; unknown or duplicate modifiers and malformed arguments are errors. Modifiers are shift, ctrl, alt, meta. A valid non-key event returns \#f. Ctrl+C and the host key remain system controls; browser/OS-reserved shortcuts are not guaranteed.
+Match a key event's stable key, exact modifier set and explicit down/up/repeat action. Modifier order does not matter; unknown or duplicate modifiers and malformed arguments are errors. Modifiers are shift, ctrl, alt, meta. A valid non-key event returns \#f. Host chords remain system controls; ordinary Ctrl+C/Ctrl+Z are application keys. Browser/OS-reserved shortcuts are not guaranteed.
 
 **`input-event-modifiers`** · *procedure*  
 `(input-event-modifiers event)`  
@@ -2241,6 +2311,10 @@ Create a detached owned sprite from a live bitmap (shared plane) or portable imm
 `(make-tile-set image width height)`  
 Create an owned tile set retaining a shared live bitmap or immutable portable snapshot of an owned display. Exact positive source tile dimensions, at most4096/axis and4194304 pixels. Later source display edits/release do not change the set; implicit snapshot aliases are stale after temporary release.64 sets include released attachments and share64-image/32MiB retained backing quota. Explicit release-tile-set!; bitmap-only CPU geometry needs no renderer. All live/stale wrappers refuse session images.
 
+**`more`** · *macro*  
+`(more expression ...)`  
+Establishes a cooperative console pager before evaluating expressions. Use with view or emit-view-row!: Enter/Down reveals one line, Space a page, Q/Escape quits. Leaves output visible and restores input/colors. Redirected/headless output never waits. Does not intercept arbitrary display/cat output or return values; nested/raw-owned pagers refuse.
+
 **`odd-column-offset`** · *procedure*  
 `(odd-column-offset tile-handle)`  
 Odd columns' vertical shift in fractions of cell height, initially0; ordered query.
@@ -2397,6 +2471,10 @@ Attach a validated live set or detach with \#f, preserving map and cell-size. Re
 `(set-input-text-caret! x y height)`  
 Place the native IME capture caret relative to drawable CSS page pixels, excluding toolbar/DPR. Finite signed real x/y and finite positive real height; active text scope required. Proxy placement clips to the current page, with zero pages hidden. Synchronous drawing/error barrier; does not move document or console caret, acquire external focus or persist in images.
 
+**`set-input-text-cell-caret!`** · *procedure*  
+`(set-input-text-cell-caret! column row)`  
+In a TEXT scope, place the native candidate caret at a complete console cell using the input owner's actual measured CSS glyph geometry. Exact nonnegative coordinates; missing geometry or an out-of-range cell refuses. No DOM polling, DPR multiplication, new input owner or text mutation.
+
 **`set-input-text-context!`** · *procedure*  
 `(set-input-text-context! revision text start end)`  
 Install an editor-owned Unicode window of at most 3000 UTF-8 bytes and scalar selection 0\<=start\<=end\<=string-length. Requires text+replacement scope. Revision is an exact unsigned 64-bit snapshot token: initial 0 is valid; changed contexts strictly increase; exact same revision/text/selection is a no-op. Stale or same-revision changed data refuses before context/native effects. Preserves queued historical events and pending reader. A synchronous drawing/error barrier, returning unspecified. Context/selection/revision are transient, not images.
@@ -2461,6 +2539,10 @@ Set a visible grid cell to an exact nonnegative signed32 tile index, or \#f to u
 `(set-tile-map! tile-handle rows)`  
 Replace map at origin0/0 from rectangular proper lists/vectors of rows, with nonnegative signed32 indices or \#f empty cells. Copies/validates every row/index before staging; ragged, oversized or poisoned suffix has no map prefix effect. Empty matrices clear. At most4096 per axis and16384 cells, including empty cells. Bounded700-index chunks then atomic commit; one private transaction per Host. Synchronous ordered call, no per-cell requests, no value. Earlier delivered envelopes are not rolled back. Reference replay remains256 calls/1MiB and reserves the complete operation before staging.
 
+**`set-tile-origin!`** · *procedure*  
+`(set-tile-origin! tile-handle x y)`  
+Translate every tile by finite real CSS pixels within\[-1048576,1048576\], including fractional or negative origins. Keeps stored cells, dependencies and cell sizes unchanged; native drawing/culling and portable captures honor the origin. Deferred validated drawing;100 calls use one2800-byte worker post. No value.
+
 **`set-tile-overlap!`** · *procedure*  
 `(set-tile-overlap! tile-handle boolean)`  
 Set strict boolean native-size overlap, preserving insertion order; deferred, no value.
@@ -2513,6 +2595,10 @@ Stored nonnegative tile index or \#f for empty, including off-page queries. Exac
 `(tile-dimensions tile-handle)`  
 Visible (columns rows), max(1,floor(page-axis/cell-axis)); not stored map dimensions. Renderer CSS geometry, never text cells or DPR.
 
+**`tile-origin`** · *procedure*  
+`(tile-origin tile-handle)`  
+Fresh global drawing translation (x y) in drawable CSS pixels, initially(0 0). Ordered query; independent of cell geometry and stored map coordinates.
+
 **`tile-overlap?`** · *procedure*  
 `(tile-overlap? tile-handle)`  
 Selected overlap flag, initially\#f. False stretches tiles to cells; true draws at native tile dimensions with row-major covering.
@@ -2533,9 +2619,14 @@ Canonical tile-set wrapper predicate, including stale/released values; not liven
 `(tile-size tiles)`  
 Fresh (width height) in source image pixels, from a live immutable tile set.
 
+**`toast!`** · *procedure*  
+`(toast! text [level [milliseconds]])`  
+Requires toast. Post a transient noninteractive system toast inside the canvas.
+Text1..256 Unicode scalars; level info/warning/error, default info; duration250..10000ms, default2000. Three visible/eight queued, identical text+level coalesces. Returns unspecified; refusal raises an error. No console/caret/input changes, sound, HTML or OS notifications. Headless/no-service hosts refuse.
+
 **`ui-alert-dialog`** · *procedure*  
 `(ui-alert-dialog title message completion)`  
-Requires console-ui. Construct an in-loop alert with an OK button. Completion receives app and \#t on acknowledgment (including Escape), or \#f on recovery/cancellation. Message is at most2048 scalars; no browser popup or blocking reader.
+Requires console-ui. Construct an in-loop alert with an OK button. Completion receives app and \#t on acknowledgment (including Escape), or \#f on explicit cancellation. Focus loss/recovery clears gestures but preserves the modal. Message is at most2048 scalars; no browser popup or blocking reader.
 
 **`ui-application`** · *procedure*  
 `(ui-application model layout event update render cleanup)`  
@@ -2567,7 +2658,7 @@ Requires console-ui. Plan changed check/focus/hover/press rows from ui-checkbox-
 
 **`ui-checkbox-dialog`** · *procedure*  
 `(ui-checkbox-dialog title message choices initial completion)`  
-Requires console-ui. Construct a multi-selection dialog using a reusable checkbox group and raised OK/Cancel buttons. Choices follow radio-group validation; initial is a list of supplied values or \#f/() for none. OK returns selected values in option order (including ()); Cancel/Escape/recovery returns \#f. Item release toggles without closing; arrows navigate only.
+Requires console-ui. Construct a multi-selection dialog using a reusable checkbox group and raised OK/Cancel buttons. Choices follow radio-group validation; initial is a list of supplied values or \#f/() for none. OK returns selected values in option order (including ()); Cancel/Escape returns \#f. Focus loss/recovery clears gestures but retains checks and the modal. Item release toggles without closing; arrows navigate only.
 
 **`ui-checkbox-dispatch!`** · *procedure*  
 `(ui-checkbox-dispatch! group event rectangle focused?)`  
@@ -2587,7 +2678,7 @@ Requires console-ui. Return a fresh list of selected values in original option o
 
 **`ui-choice-dialog`** · *procedure*  
 `(ui-choice-dialog title message choices initial completion)`  
-Requires console-ui. Construct a single-selection radio dialog from1..32 names (symbols/strings/integers) or (value . label) pairs with unique non-\#f values and1..64-scalar labels. Initial is a supplied value or \#f for no selection. Completion receives app and the selected value on OK, or \#f for Cancel/Escape/recovery/no selection. Arrows select, Space/Enter or clicks select on release; raised OK/Cancel completes separately.
+Requires console-ui. Construct a single-selection radio dialog from1..32 names (symbols/strings/integers) or (value . label) pairs with unique non-\#f values and1..64-scalar labels. Initial is a supplied value or \#f for no selection. Completion receives app and the selected value on OK, or \#f for Cancel/Escape/no selection. Focus loss/recovery clears gestures but retains selection and the modal. Arrows select, Space/Enter or clicks select on release; raised OK/Cancel completes separately.
 
 **`ui-close-dialog!`** · *procedure*  
 `(ui-close-dialog! app result)`  
@@ -2595,7 +2686,7 @@ Requires console-ui. Close the current modal and invoke its completion callback 
 
 **`ui-confirm-dialog`** · *procedure*  
 `(ui-confirm-dialog title message completion)`  
-Requires console-ui. Construct an in-loop OK/Cancel confirmation. Completion receives app and \#t for OK or \#f for Cancel/Escape/recovery. Message is at most2048 scalars; no browser popup or blocking reader.
+Requires console-ui. Construct an in-loop OK/Cancel confirmation. Completion receives app and \#t for OK or \#f for Cancel/Escape. Focus loss/recovery clears gestures but preserves the modal. Message is at most2048 scalars; no browser popup or blocking reader.
 
 **`ui-dialog-theme`** · *procedure*  
 `(ui-dialog-theme [backdrop])`  
@@ -2629,6 +2720,13 @@ Requires console-ui. Paint an EDIT-style flat panel with a centered title on a b
 `(ui-draw-file-dialog! dialog size theme [damage])`  
 Requires console-ui. Paint the EDIT-style64x9-cell filename modal, clipped on smaller surfaces. Pass \#t/full damage or dirty rectangles; first paint/resize restores its flat panel/title/shadow, while edits/focus repaint affected controls. Ignored motion does not invalidate it. Paint after the background; compact filename controls keep their existing behavior.
 
+**`ui-draw-markdown!`** · *procedure*  
+`(ui-draw-markdown! rectangle text [offset])`  
+Requires console-ui/markdown. Parse once at rectangle width1..512, paint a clipped
+row window, and return total visual rows. Offset is nonnegative (default0);
+blank/unused rows are repaired. Caller owns screen/input/damage/staging, no loop
+or scrolling authority is created. Existing CP437 and parser limits apply.
+
 **`ui-draw-menu!`** · *procedure*  
 `(ui-draw-menu! app menu theme damage)`  
 Requires console-ui. Paint a framed themed menu after its background. Full/static damage restores frame/footer; focus/value damage repaints only affected controls. Choice values display a marker distinct from focus. No input acquisition.
@@ -2644,6 +2742,10 @@ Requires console-ui. Paint a stationary raised button with shallow CP437220/223 
 **`ui-draw-slider!`** · *procedure*  
 `(ui-draw-slider! rectangle fraction active? theme)`  
 Requires console-ui. Paint a one-row cell slider from a finite fraction clamped to0..1. Capture/value updates belong to the application.
+
+**`ui-draw-text-editor!`** · *procedure*  
+`(ui-draw-text-editor! editor rectangle focused? theme)`  
+Requires console-ui. Paint only the viewport's intersection with current shared staging damage, using bounded visible line slices from the gap buffer. Selection/caret and four-cell tabs retain scalar offsets; unsupported glyphs show ? without changing data. Never materialize full text or expand offscreen line tails. Owner controls focus/damage; no screen/input ownership.
 
 **`ui-draw-textbox!`** · *procedure*  
 `(ui-draw-textbox! box rectangle focused? theme)`  
@@ -2673,6 +2775,10 @@ Requires console-ui. Opt into managed button hover/press state and release activ
 `(ui-file-dialog title completion action-label)`  
 Requires console-ui. Construct a single in-loop filename dialog with at most512 scalar characters. Completion receives app and filename/\#f. Key-driven CP437 presentation, not a native picker or clipboard/IME text field.
 
+**`ui-file-selection-dialog`** · *procedure*  
+`(ui-file-selection-dialog title mode directory initial completion)`  
+Requires console-ui. Construct a reusable VFS file browser for mode open/save, with a starting directory and filename or wildcard field. Separate Files/Folders lists include parent and available mount shortcuts. Enter or two completed primary clicks within500 UI-observed milliseconds activates a file or navigates a folder and refreshes both panes. Single click selects; file activation uses normal Open validation or Save overwrite confirmation. Focus loss/recovery preserves browsing, input and overwrite state but cancels gestures. Return a canonical absolute path or \#f on Cancel; Save confirms an existing name without creating/truncating it. Listings are bounded to256 entries, filters128 scalars and input512; case-sensitive \*/? filters, no cwd mutation or file-content I/O. Caller owns actual open/save, permission errors and races.
+
 **`ui-focus`** · *procedure*  
 `(ui-focus app)`  
 Requires console-ui. Return the stable focused view ID or \#f.
@@ -2688,6 +2794,16 @@ Requires console-ui. End the current injected/native event batch after a screen-
 **`ui-invalidate!`** · *procedure*  
 `(ui-invalidate! app rectangle)`  
 Requires console-ui. Mark clipped cell damage, or \#t for a full repaint. Merge intersecting regions; more than32 disjoint regions becomes full damage. Invalidations during rendering survive for the next frame.
+
+**`ui-markdown-rows`** · *procedure*  
+`(ui-markdown-rows text width)`  
+Return fresh (role text \[spans\]) console rows.
+Requires console-ui/markdown or console-ui. Roles: body,heading,code.
+8192 input scalars, width1..512; CP437 display mapping only. Supports \#/\#\#/\#\#\#
+headings, blank paragraphs, flat -/\*/numbered lists, fenced code, inline backticks,
+\*\*strong\*\*, \*emphasis\* and escaped punctuation. Physical newlines remain breaks.
+No CommonMark claim, nested markup, HTML, link actions, syntax evaluation or I/O.
+Malformed markup is literal; an unclosed fence is literal. No persistent cache.
 
 **`ui-menu`** · *procedure*  
 `(ui-menu title rectangle items footer)`  
@@ -2755,7 +2871,7 @@ Requires console-ui. Open one modal inside the existing loop, cancel capture and
 
 **`ui-prompt-dialog`** · *procedure*  
 `(ui-prompt-dialog title message initial completion)`  
-Requires console-ui. Construct an in-loop single-line prompt with initial text and OK/Cancel. Completion receives app and an accepted string (including empty), or \#f on Cancel/Escape/recovery. Text is at most512 scalars; key-driven CP437 presentation, not clipboard/IME input.
+Requires console-ui. Construct an in-loop single-line prompt with initial text and OK/Cancel. Completion receives app and an accepted string (including empty), or \#f on Cancel/Escape. Focus loss/recovery clears gestures but preserves text/caret and the modal. Text is at most512 scalars; key-driven CP437 presentation, not clipboard/IME input.
 
 **`ui-quit!`** · *procedure*  
 `(ui-quit! app)`  
@@ -2795,7 +2911,7 @@ Requires console-ui. Clear pointer capture; when notify? is true, deliver a synt
 
 **`ui-run!`** · *procedure*  
 `(ui-run! app)`  
-Requires console-ui. Run one bounded console event loop inside with-console-screen and scoped key/pointer/wheel/resize input. Cleanup precedes input/screen restoration; return final model. No pixel UI, clipboard/IME integration or image reattachment. Native engine traps can bypass Lisp cleanup.
+Requires console-ui. Run one bounded console event loop inside with-console-screen and scoped key/pointer/wheel/resize input. A ui-text-input adapter explicitly adds TEXT/composition/replacement within that same owner; Undo/Redo stays key-owned and native history intentions are not selected. Injected adapters may consume edit intentions instead. Cleanup precedes input/screen restoration; return final model. Legacy apps remain key-only. No pixel UI or image reattachment; native engine traps can bypass Lisp cleanup.
 
 **`ui-set-dialog-help!`** · *procedure*  
 `(ui-set-dialog-help! dialog message)`  
@@ -2808,6 +2924,14 @@ Requires console-ui. Attach a bar or \#f to the application's existing loop. The
 **`ui-set-model!`** · *procedure*  
 `(ui-set-model! app model)`  
 Requires console-ui. Replace model data without automatically invalidating the screen; call ui-invalidate! for changed regions.
+
+**`ui-set-text-editor!`** · *procedure*  
+`(ui-set-text-editor! editor text)`  
+Requires console-ui. Validate before replacing copied text under the document's limits. Reset caret, selection, scrolling and undo/redo; establish a clean saved checkpoint. The owner invalidates its view.
+
+**`ui-set-text-input!`** · *procedure*  
+`(ui-set-text-input! app adapter)`  
+Requires console-ui. Attach a ui-text-input adapter before running, or \#f to retain legacy key-only UI behavior. ui-run! then selects one TEXT/composition/replacement scope with key-owned history and preserves modal priority. Refuse changes during a running loop; no native access on attachment.
 
 **`ui-set-textbox!`** · *procedure*  
 `(ui-set-textbox! box text)`  
@@ -2828,6 +2952,90 @@ Requires console-ui. Whether the application driver was entered in this run. Fal
 **`ui-step!`** · *procedure*  
 `(ui-step! app events now)`  
 Requires console-ui. Dispatch at most64 normalized events, then update/render if not done. Clamp elapsed time to0..250ms. Modal entry/exit discards the old batch tail. Oversized injected lists drop their tail; native reads remain bounded.
+
+**`ui-text-editor`** · *procedure*  
+`(ui-text-editor text [max-scalars max-lines])`  
+Requires console-ui. Construct a fixed-capacity scalar gap buffer with indexed lines/tabs, selection, bounded undo/redo and a saved-revision checkpoint. Defaults8192 scalars/256 lines; explicit limits1..65536 and1..4096. Retains printable Unicode, LF and tabs; caret starts at0. Text snapshots materialize on demand, not per edit. No input reader, file I/O or OS clipboard access.
+
+**`ui-text-editor-can-redo?`** · *procedure*  
+`(ui-text-editor-can-redo? editor)`  
+Requires console-ui. Whether a retained edit can be redone; a new content edit drops the redo branch.
+
+**`ui-text-editor-can-undo?`** · *procedure*  
+`(ui-text-editor-can-undo? editor)`  
+Requires console-ui. Whether a retained edit can be undone, without changing the document.
+
+**`ui-text-editor-clipboard!`** · *procedure*  
+`(ui-text-editor-clipboard! editor action)`  
+Requires console-ui. Explicit copy/cut/paste using the clipboard library, loaded only on invocation. Empty selection Copy/Cut and empty clipboard Paste are no-ops. Cut deletes only after successful copy; Paste normalizes CRLF/CR to LF and applies one bounded undoable edit. Refusal or target change preserves text/selection. Browser operations still need genuine external actions; no polling or automatic clipboard access.
+
+**`ui-text-editor-damage`** · *procedure*  
+`(ui-text-editor-damage before editor rectangle)`  
+Requires console-ui. Plan bounded line damage from a presentation snapshot. A single edit repairs affected lines; line insertion/deletion repairs the shifted visible tail. Caret/selection changes repair only their changed rows. Scroll, replacement or untracked multiple edits use the viewport; no-op returns (). No drawing/text copies.
+
+**`ui-text-editor-dirty?`** · *procedure*  
+`(ui-text-editor-dirty? editor)`  
+Requires console-ui. Whether current and saved revisions differ; undo/redo back to the saved checkpoint becomes clean.
+
+**`ui-text-editor-dispatch!`** · *procedure*  
+`(ui-text-editor-dispatch! editor event rectangle focused?)`  
+Requires console-ui. Handle normalized editing in the owner's loop: Shift+navigation selects, Ctrl+A selects all, Ctrl+Z/Y or Ctrl+Shift+Z undo/redo. Enter/Tab replace selection with LF/indent; Shift+Tab unindents lines. Arrows/Home/End/PageUp/PageDown and Ctrl+Home/End navigate. Primary press/drag selects with edge autoscroll; recovery cancels drag, not selection. Printable typing/deletion runs group for bounded undo. Use an editor view for captured drag and Tab indentation; Ctrl+Tab traverses focus. No reader, clipboard or native text integration here.
+
+**`ui-text-editor-length`** · *procedure*  
+`(ui-text-editor-length editor)`  
+Requires console-ui. Return the scalar document length without copying or materializing its bounded gap buffer.
+
+**`ui-text-editor-mark-saved!`** · *procedure*  
+`(ui-text-editor-mark-saved! editor [revision])`  
+Requires console-ui. Mark the current or an explicitly captured prior revision saved and break typing grouping. Validate0..document serial before changes; useful when an asynchronous save wrote an earlier revision. Undo/redo retains this checkpoint; no file is written.
+
+**`ui-text-editor-native-target`** · *procedure*  
+`(ui-text-editor-native-target editor console-cell)`  
+Requires console-ui. Return a windowed ui-text-input target with identity, at most750 copied scalars, global selection, mutation version, supplied cell, editor kind, origin and document length. Wide selections use range-only context. No full text materialization or native access.
+
+**`ui-text-editor-presentation-state`** · *procedure*  
+`(ui-text-editor-presentation-state editor)`  
+Requires console-ui. Return a lightweight immutable-data vector for painting: mutation,caret,anchor,top,left,caret-row,selection-first/last-row,line-count,limit,dragging,length. No text/buffer copies or native access; use with ui-text-editor-damage.
+
+**`ui-text-editor-redo!`** · *procedure*  
+`(ui-text-editor-redo! editor)`  
+Requires console-ui. Redo one retained patch/group, restoring caret/selection/revision. Return whether changed; new editing invalidates the redo branch. No I/O.
+
+**`ui-text-editor-replace-selection!`** · *procedure*  
+`(ui-text-editor-replace-selection! editor insertion)`  
+Requires console-ui. Replace the current scalar selection with validated text as one undoable edit; collapse at its end. Refuse document limits atomically, set limit state and return \#f. Return \#t on content change. No clipboard/file access.
+
+**`ui-text-editor-select!`** · *procedure*  
+`(ui-text-editor-select! editor anchor caret)`  
+Requires console-ui. Validate scalar anchor/caret before selecting a range, retaining its direction. Equal offsets collapse; reset typing grouping, preferred column and drag state. The owner follows the caret and invalidates damage.
+
+**`ui-text-editor-selected-text`** · *procedure*  
+`(ui-text-editor-selected-text editor)`  
+Requires console-ui. Return copied selected text, or an empty string for a collapsed selection. Does not read or write the OS clipboard.
+
+**`ui-text-editor-selection`** · *procedure*  
+`(ui-text-editor-selection editor)`  
+Requires console-ui. Return copied ordered scalar (start end) offsets. A collapsed selection returns (caret caret).
+
+**`ui-text-editor-state`** · *procedure*  
+`(ui-text-editor-state editor)`  
+Requires console-ui. Copy (text caret top left goal limit-refused? anchor revision can-undo? can-redo? dragging?) for damage comparisons. History itself is private, bounded to128 edits and262144 retained patch scalars; no input/file authority.
+
+**`ui-text-editor-undo!`** · *procedure*  
+`(ui-text-editor-undo! editor)`  
+Requires console-ui. Undo one bounded patch or typing/deletion group, restoring caret/selection/revision. Return whether changed; preserve the saved checkpoint. No I/O.
+
+**`ui-text-editor-value`** · *procedure*  
+`(ui-text-editor-value editor)`  
+Requires console-ui. Return a copy of the multi-line editor's text, without console glyph folding or I/O.
+
+**`ui-text-input`** · *procedure*  
+`(ui-text-input target apply-edit report)`  
+Requires console-ui. Construct an opt-in native text adapter. target(app) returns \#f or \#(identity text start end version console-cell editor/field); append origin/document-length for an already bounded window with global selection. Seven-slot targets remain compatible. apply-edit(app,target,operation,start,end,text) uses global offsets for replace/typing/undo/redo; report(app,message) displays refusals/preedit status. Typing is a single-character collapsed native insertion; paste/composition/replacement is atomic replace. Owns bounded transaction/context data only, no input scope or clipboard access.
+
+**`ui-text-input-preedit`** · *procedure*  
+`(ui-text-input-preedit adapter)`  
+Requires console-ui. Copy composition preview text without inserting it. Recovery/focus changes/completion clear the preview; physical IME support remains host-dependent.
 
 **`ui-textbox`** · *procedure*  
 `(ui-textbox text)`  
@@ -2851,19 +3059,35 @@ Requires console-ui. Return a seven-color console palette; construction does not
 
 **`ui-view`** · *procedure*  
 `(ui-view id kind rectangle enabled? children)`  
-Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field,radio,checklist. Radio/checklist are one focusable group viewport each; owners use their reusable group dispatcher and painter. Layout clips children to ancestors; later children are on top. No drawing or input acquisition.
+Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field,editor,radio,checklist. Editor opts into captured primary drag and Tab indentation; Ctrl+Tab traverses focus. Field retains ordinary Tab behavior. Radio/checklist are one focusable group viewport each. Layout clips children to ancestors; later children are on top. No drawing or input acquisition.
 
 **`ui-write!`** · *procedure*  
 `(ui-write! clip x y text foreground background)`  
 Requires console-ui. Write positioned text clipped to absolute cell columns and rows. Supply an effective view/screen clip, never pixel coordinates.
 
+**`ui-write-markdown-row!`** · *procedure*  
+`(ui-write-markdown-row! rectangle row [foreground [background]])`  
+Requires console-ui/markdown. Paint one prepared (body/heading/code text \[spans\])
+row through ui-write!, clipping to rectangle and honoring existing UI staging.
+Defaults light-gray/transparent. Code token colors use the standard CGA palette;
+headings/strong are white, inline code green, emphasis cyan. No reader or screen
+acquisition. Validate all spans/colors before effects; unsupported glyphs map to?.
+Use rows from ui-markdown-rows or prepared single-line pretty-text-rows data.
+
 **`uninstall-display!`** · *procedure*  
 `(uninstall-display! d)`  
 Remove a live owned display from its active or hidden reserve; active slot becomes off. Preserve last explicit size/content and ownership. Detached use continues; independent resize becomes legal. Does not release or remove other mode reserves. Returns no value.
 
+**`view`** · *procedure*  
+`(view filename)`  
+Displays text without evaluating it: Markdown for .md/.markdown, lexical
+syntax colors for .lisp, plain text otherwise. Use (more (view filename)) to
+page console output. Markdown streams regardless of document size; oversized
+lines/fences and oversized Lisp source use visible bounded fallbacks.
+
 **`wait-frame`** · *procedure*  
 `(wait-frame)`  
-Delivers pending drawing and waits for one page frame after the request. Returns no value and does not replace the last printed result. Repeated polls and unrelated I/O do not grant a frame. Ctrl+C interrupts the wait; compiled continue waits for a fresh frame. A host without a frame loop refuses the call rather than busy-looping.
+Delivers pending drawing and waits for one page frame after the request. Returns no value and does not replace the last printed result. Repeated polls and unrelated I/O do not grant a frame. Host+C interrupts the wait; compiled continue waits for a fresh frame. A host without a frame loop refuses the call rather than busy-looping.
 
 **`wget`** · *procedure*  
 `(wget url [destination])`  

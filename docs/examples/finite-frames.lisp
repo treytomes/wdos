@@ -16,4 +16,4 @@
 (when (main-module?)
   (write (demo-finite-frames))
   (newline))
-;;; Loading is quiet. Elapsed milliseconds vary; Ctrl+C interrupts the wait.
+;;; Loading is quiet. Elapsed milliseconds vary; Host+C interrupts the wait.

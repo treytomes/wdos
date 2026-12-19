@@ -10,10 +10,19 @@ const { analyzeSnapshot } = require('../src/runtime.mjs');
 const root = path.resolve(__dirname, '..');
 const repository = path.resolve(root, '..');
 const inputs = ['src', 'lib', 'usr/util', 'usr/games', 'assets/wasm', 'assets/fonts', 'assets/sounds', 'assets/images', 'LICENSES', 'docs/examples'];
+const extraFiles = ['tools/package-app.mjs', 'public/icons/icon-192.png', 'public/icons/icon-512.png'];
 function inputManifest() {
   const files = { 'package.json': sha256(fs.readFileSync(path.join(repository, 'package.json'))) };
   for (const name of inputs) for (const [file, hash] of Object.entries(fileManifest(path.join(repository, name))))
     files[name + '/' + file] = hash;
+  for (const name of extraFiles) {
+    let current = repository;
+    for (const part of name.split('/')) {
+      current = path.join(current, part);
+      if (fs.lstatSync(current).isSymbolicLink()) throw new Error('Packager runtime symlink refused: ' + name);
+    }
+    files[name] = sha256(fs.readFileSync(current));
+  }
   return Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
 }
 function packageOf(input) {
@@ -35,6 +44,10 @@ async function main() {
     fs.mkdirSync(runtime); fs.mkdirSync(dist);
     for (const name of inputs) fs.cpSync(path.join(repository, name), path.join(runtime, name), { recursive: true });
     fs.copyFileSync(path.join(repository, 'package.json'), path.join(runtime, 'package.json'));
+    for (const name of extraFiles) {
+      fs.mkdirSync(path.dirname(path.join(runtime, name)), { recursive: true });
+      fs.copyFileSync(path.join(repository, name), path.join(runtime, name));
+    }
     const files = fileManifest(runtime);
     if (JSON.stringify(expected) !== JSON.stringify(files) || JSON.stringify(expected) !== JSON.stringify(inputManifest()))
       throw new Error('Runtime sources changed while packaging; retry the build.');
@@ -49,7 +62,7 @@ async function main() {
     fs.cpSync(path.join(repository, 'docs/manual'), path.join(stage, 'manual'), { recursive: true });
     const checkedMetadata = cp.spawnSync(process.execPath, [path.join(root, 'scripts/generate.mjs'), '--check'], { cwd: root, encoding: 'utf8' });
     if (checkedMetadata.error || checkedMetadata.status !== 0) throw new Error('Documentation changed while packaging; retry the build.');
-    for (const name of ['test-runner.cjs', 'preview-server.mjs', 'preview-wire.js', 'project.js', 'project-execution.mjs', 'runtime.mjs', 'node-worker.mjs', 'language.mjs', 'semantics.mjs', 'server.mjs', 'debug-session.mjs', 'debug-server.mjs', 'source-worker.mjs', 'source-pool.mjs', 'analysis-queue.mjs', 'toolchain.mjs', 'memory-quota.mjs', 'builtins.js'])
+    for (const name of ['package-server.mjs', 'package-analysis.mjs', 'test-runner.cjs', 'preview-server.mjs', 'preview-wire.js', 'project.js', 'project-execution.mjs', 'runtime.mjs', 'node-worker.mjs', 'language.mjs', 'semantics.mjs', 'server.mjs', 'debug-session.mjs', 'debug-server.mjs', 'source-worker.mjs', 'source-pool.mjs', 'analysis-queue.mjs', 'toolchain.mjs', 'memory-quota.mjs', 'builtins.js'])
       fs.copyFileSync(path.join(root, 'src', name), path.join(dist, name));
     // Shared Node helpers live in the verified runtime tree in a package.
     const hostFile = path.join(dist, 'runtime.mjs');

@@ -19,6 +19,8 @@ import { AudioProvider } from './providers/audio.js';
 import { EXTRACTION_SAFE_QUERY } from './extraction.js';
 import { HashProvider } from './providers/hash.js';
 import { InflateProvider } from './providers/inflate.js';
+import { ClipboardProvider } from './providers/clipboard.js';
+import { ToastProvider } from './providers/toast.js';
 
 /**
  * What a provider must offer. Buffers are plain `Uint8Array`s: `capacity` is
@@ -78,6 +80,8 @@ export class Vfs {
     this._mounts = [];
     /** @type {WeakMap<HashProvider, HashProvider>} */ this._hashes = new WeakMap();
     /** @type {WeakMap<InflateProvider, InflateProvider>} */ this._inflaters = new WeakMap();
+    /** @type {WeakMap<ClipboardProvider, ClipboardProvider>} */ this._clipboards = new WeakMap();
+    /** @type {WeakMap<ToastProvider,ToastProvider>} */ this._toasts=new WeakMap();
     /** @type {Map<number, { mount: Mount, handle: number, flags: number, writable: boolean }>} */
     this._handles = new Map();
     this._handleCount = { value: 0 };
@@ -324,6 +328,13 @@ export class Vfs {
       if (!provider) { provider = mount.provider.forHost(); this._inflaters.set(mount.provider, provider); }
       mount = { path: mount.path, provider };
     }
+    if (this._restricted && mount.provider instanceof ClipboardProvider) {
+      let provider=this._clipboards.get(mount.provider);
+      if (!provider) { provider=mount.provider.forHost(); this._clipboards.set(mount.provider,provider); }
+      mount={path:mount.path,provider};
+    }
+    if(this._restricted && mount.provider instanceof ToastProvider)
+      mount={path:mount.path,provider:this.toastProvider(mount.provider)};
     if (this._restricted && mount.provider instanceof AudioProvider) {
       let provider = this._audio.get(mount.provider);
       if (provider === undefined) {
@@ -429,18 +440,18 @@ export class Vfs {
       return 1;
     }
     // Controls are not a back door into ordinary read-only files or devices.
-    if (this._restricted && !(provider instanceof ConsoleProvider) && !(provider instanceof AudioProvider)) return STATUS.invalid;
+    if (this._restricted && !(provider instanceof ConsoleProvider) && !(provider instanceof AudioProvider) && !(provider instanceof ClipboardProvider)) return STATUS.invalid;
     if (provider.control === undefined) return STATUS.invalid;
     return provider.control(open.handle, request, buffer);
   }
 
   /** Provider identity is trusted, never inferred from path/request/fd number.
-   * @param {number} handle VFS handle @returns {'terminal'|'audio'|null} device */
+    * @param {number} handle VFS handle @returns {'terminal'|'audio'|'clipboard'|'toast'|null} device */
   deviceIdentity(handle) {
     const open = this._handles.get(handle);
     if (!open) return null;
     const provider = open.mount.provider;
-    if (!(provider instanceof ConsoleProvider) && !(provider instanceof AudioProvider)) return null;
+    if (!(provider instanceof ConsoleProvider) && !(provider instanceof AudioProvider) && !(provider instanceof ClipboardProvider) && !(provider instanceof ToastProvider)) return null;
     return provider.deviceIdentity(open.handle);
   }
 
@@ -459,6 +470,20 @@ export class Vfs {
       }
     }
     for (const provider of providers) provider.dispose();
+  }
+  /** Cancel pending clipboard authority without affecting other devices. */
+  cancelClipboard() {
+    let active=false;
+    for (const mount of this._mounts) if (mount.provider instanceof ClipboardProvider)
+      active=(this._clipboards.get(mount.provider) ?? mount.provider).cancel() || active;
+    return active;
+  }
+  resetClipboard() {
+    this.cancelClipboard();
+    for (const [id,open] of [...this._handles]) if (open.mount.provider instanceof ClipboardProvider) this.close(id);
+    for (const mount of this._mounts) if (mount.provider instanceof ClipboardProvider) {
+      this._clipboards.get(mount.provider)?.dispose(); this._clipboards.delete(mount.provider);
+    }
   }
 
   /**
@@ -514,5 +539,21 @@ export class Vfs {
     for (const [, open] of this._handles) open.mount.provider.close(open.handle);
     this._handleCount.value -= this._handles.size;
     this._handles.clear();
+  }
+  /** @param {ToastProvider} source */
+  toastProvider(source){
+    let provider=this._toasts.get(source);
+    if(!provider){provider=source.forHost();this._toasts.set(source,provider);}
+    return provider;
+  }
+  /** Trusted native notifications use the same per-Host provider as Lisp. */
+  postToast(/** @type {string} */text,/** @type {number} */level,/** @type {number} */duration){
+    for(const mount of this._mounts)if(mount.provider instanceof ToastProvider)
+      return (this._restricted?this.toastProvider(mount.provider):mount.provider).post(text,level,duration);
+    return STATUS.notFound;
+  }
+  resetToasts(){
+    for(const mount of this._mounts)if(mount.provider instanceof ToastProvider)
+      (this._restricted?this._toasts.get(mount.provider):mount.provider)?.reset();
   }
 }

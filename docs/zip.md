@@ -218,10 +218,10 @@ quiet. To opt out:
   (unzip "/home/wordnet.zip" "/home/wordnet-source"))
 ```
 
-Compiled Ctrl+C enters the debugger: `continue` resumes the existing read/scope
+Compiled Host+C enters the debugger: `continue` resumes the existing read/scope
 without duplicate writes; `abort` closes extraction ports and retains partial
 output/marker. Both paths are tested during a suspended binary read. The reference
-kernel has no resumable debugger and does **not** support Ctrl+C cancellation of
+kernel has no resumable debugger and does **not** support Host+C cancellation of
 an ordinary pending file read. Use the compiled evaluator for interruptible
 native/large extraction; reference time/replay limits remain relevant.
 

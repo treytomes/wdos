@@ -90,8 +90,8 @@ export function prepareCapture(display,width,height) {
       for(const {p,index} of cells){
         if(index<0||index>=columns*rows)continue;
         const col=p[0]??0,row=p[1]??0;
-        const x=col*cw+(row%2!==0?display.oddRowOffset*cw:0);
-        const y=row*ch+(col%2!==0?display.oddColOffset*ch:0);
+        const x=display.originX+col*cw+(row%2!==0?display.oddRowOffset*cw:0);
+        const y=display.originY+row*ch+(col%2!==0?display.oddColOffset*ch:0);
         rectangle(source,x,y,display.overlap?tw:cw,display.overlap?th:ch,(index%columns)*tw,Math.floor(index/columns)*th,tw,th);
       }
     }

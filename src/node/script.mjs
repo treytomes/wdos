@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { dirname, resolve, basename } from 'node:path';
+import { dirname, resolve, basename, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { createRoot } from '../fs/root.js';
@@ -12,7 +12,7 @@ import { COG_IMAGES, imagePath } from '../cog/images.js';
 import { COG_UTILITIES, utilityPath } from '../cog/utilities.js';
 import { COG_GAMES, gamePath } from '../cog/games.js';
 import { readAppConfig } from '../config.js';
-import { diskBridge, MAX_BYTES, ScopedHostProvider } from './disk.mjs';
+import { diskBridge, inside, MAX_BYTES, ScopedHostProvider } from './disk.mjs';
 import { StreamProvider } from './stdio.mjs';
 import { TemporaryMemory } from './memory.mjs';
 import { ConsoleProvider, DEVICES } from '../fs/providers/console.js';
@@ -24,11 +24,11 @@ const quoted = (/** @type {string} */ text) => '"' + Array.from(text, (c) => {
 
 /** @param {string} file @param {string[]} args
  * @param {{writable?:boolean, timeout?:number, maxOutput?:number,
- * input?:import('node:stream').Readable, output?:import('node:stream').Writable,
- * error?:import('node:stream').Writable, signal?:AbortSignal}} [options] */
+  * workspace?:string, input?:import('node:stream').Readable, output?:import('node:stream').Writable,
+  * error?:import('node:stream').Writable, signal?:AbortSignal, onInputWait?:()=>void}} [options] */
 export async function runScript(file, args, {
   writable = false, timeout = 30000, maxOutput = MAX_BYTES,
-  input = process.stdin, output = process.stdout, error = process.stderr, signal,
+   workspace: sourceRoot, input = process.stdin, output = process.stdout, error = process.stderr, signal, onInputWait,
 } = {}) {
   if (Number(process.versions.node.split('.')[0]) < 24) throw new Error('wdos requires Node.js 24 or later');
   file = resolve(file);
@@ -36,8 +36,10 @@ export async function runScript(file, args, {
   const parent = dirname(file);
   const probe = diskBridge(parent);
   const info = await probe.stat(basename(file));
-  const workspace = info.kind === 'dir' ? file : parent;
-  const entry = info.kind === 'dir' ? '/home' : '/home/' + basename(file);
+  const workspace = sourceRoot ? resolve(sourceRoot) : info.kind === 'dir' ? file : parent;
+  if (!inside(workspace, file)) throw new Error('Script entry is outside its selected source root');
+  const suffix = relative(workspace, file).split(sep).join('/');
+  const entry = '/home' + (suffix ? '/' + suffix : '');
   const script = new TextEncoder().encode('(' + [entry, ...args].map(quoted).join(' ') + ')');
   if (script.length > 65536) throw new Error('script arguments exceed 64 KiB');
   let bytes = 0;
@@ -63,7 +65,7 @@ export async function runScript(file, args, {
     bytes += count;
   };
   const providers = [
-    new StreamProvider({ input, failed: fail }),
+    new StreamProvider({ input, failed: fail, onInputWait }),
     new StreamProvider({ output, account, failed: fail }),
     new StreamProvider({ output: error, account, failed: fail }),
   ];

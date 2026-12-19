@@ -194,7 +194,7 @@ them.
 Failures are conditions. One nobody handles prints `error: <words>` and the
 restarts that were on offer, and the prompt returns at a break level where the
 session can be looked at and resumed or left ([runtime.md](runtime.md),
-"Conditions"). In the compiled REPL Ctrl+C breaks into a form that runs away;
+"Conditions"). In the compiled REPL Host+C breaks into a form that runs away;
 the reference prompt interrupts one after 5 seconds. Nothing halts the
 machine but `(exit)`, so a typo costs a line and not the session.
 
@@ -220,7 +220,7 @@ something the paces assert, not something a visitor watches.
   `tools/paces-wasm.mjs` the compiler and the programs it compiles.
   `tools/paces-cog-kernel.mjs` boots both prompts at a console: a session read,
   run and printed, conditions and restarts, the files through the syscalls,
-  `/etc/init.lisp` and `/bin`, the worker waiting on a late file, Ctrl+C, and
+  `/etc/init.lisp` and `/bin`, the worker waiting on a late file, Host+C, and
   images saved and restored. `tools/cog-transcripts.mjs` compares both prompts
   with what cog-lisp itself printed for the same sessions.
 - No new `any`, no suppression; `npm run typecheck` covers `src/core/`,

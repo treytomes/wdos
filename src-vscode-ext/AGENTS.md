@@ -93,3 +93,14 @@
 - `*.app.json` is a source-manifest JSON schema, not the encoded application.json
   bundle. Shape completion/diagnostics do not grant filesystem or publishing
   authority; core packager semantic/UTF-8 checks remain authoritative.
+- `packages` selects manifests against workspace/runtime and sourceRoot, never
+  arbitrary shell commands. Package jobs reuse core prepareApplication and its
+  exact packager in a fingerprinted owned snapshot; tools/package-app and two
+  icons are explicit bundled runtime inputs. No publisher/network is invoked.
+- Literal dependencies are bounded real-reader advisories, not compiler binding/
+  reachability proof or permission to expand an allowlist. Warn visibly for
+  computed/macro/template cases. Successful builds preserve complete inventories
+  and accepted bundle receipts; preview uses those with the frozen runtime.
+- Packaging reports use column1, accepted previews column2; endlessly opening
+  Beside groups can suppress canvas rAF and leave real apps waiting for frames.
+  Progress/frame readiness is copied metadata, not automatic VM evaluation.

@@ -12,6 +12,8 @@ import assert from 'node:assert/strict';
 import { beginCheck } from './paces-control.mjs';
 
 import { expandHome, isAbsolute, MAX_COMPONENT_BYTES, normalize } from '../src/fs/path.js';
+import { BYTE_LIMIT_CASES, INVALID_NAMESPACE_CASES, NAMESPACE_CASES, PROVIDER_ROOT_CASES } from './path-cases.mjs';
+import { typeLines } from './cog-transcripts.mjs';
 
 /** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} one entry per check */
 const results = [];
@@ -40,60 +42,7 @@ async function check(name, fn) {
   }
 }
 
-/**
- * One row in a normalization table.
- *
- * @typedef {object} PathCase
- * @property {string} path the input, absolute or relative
- * @property {string} [cwd] current directory, default `/`
- * @property {string} [root] mount root / floor for `..`, default `/`
- * @property {string} expected the normalized absolute path
- */
-
-/** @type {PathCase[]} */
-const NORMALIZE_CASES = [
-  // Root, doubled and trailing separators collapse to a single form.
-  { path: '/', expected: '/' },
-  { path: '//', expected: '/' },
-  { path: '///', expected: '/' },
-  { path: '/a', expected: '/a' },
-  { path: '/a/b', expected: '/a/b' },
-  { path: '/a/b/', expected: '/a/b' },
-  { path: '/a//b/', expected: '/a/b' },
-  { path: '/a/./b', expected: '/a/b' },
-  { path: '/a/./b/../b', expected: '/a/b' },
-  { path: '/a/b/..', expected: '/a' },
-  { path: '/a/b/../..', expected: '/' },
-  // `..` clamps at `/`; it never walks above the namespace root.
-  { path: '/..', expected: '/' },
-  { path: '/../../a', expected: '/a' },
-  { path: '/../a/../../..', expected: '/' },
-  // Names are case-sensitive and stored as typed.
-  { path: '/Case/Sensitive', expected: '/Case/Sensitive' },
-  { path: '/a/../A', expected: '/A' },
-  // Relative paths resolve against cwd.
-  { path: '', cwd: '/a/b', expected: '/a/b' },
-  { path: '.', cwd: '/a/b', expected: '/a/b' },
-  { path: './x', cwd: '/a/b', expected: '/a/b/x' },
-  { path: '..', cwd: '/a/b', expected: '/a' },
-  { path: '../..', cwd: '/a/b', expected: '/' },
-  { path: '../../..', cwd: '/a/b', expected: '/' },
-  { path: 'x/../y', cwd: '/a', expected: '/a/y' },
-  { path: '', expected: '/' },
-  { path: 'x', expected: '/x' },
-  // A mount root is a floor for `..`, as it is for the global `/`.
-  { path: '/x', cwd: '/', root: '/dev', expected: '/dev/x' },
-  { path: '..', cwd: '/', root: '/dev', expected: '/dev' },
-  { path: '../../x', cwd: '/dev', root: '/dev', expected: '/dev/x' },
-  { path: '/../x', cwd: '/home', root: '/dev', expected: '/dev/x' },
-  { path: '/a/b', cwd: '/', root: '/dev/console', expected: '/dev/console/a/b' },
-];
-
-/** @type {PathCase[]} a name at the byte limit is accepted, one over is not */
-const BYTE_LIMIT_CASES = [
-  { path: `/${'é'.repeat(MAX_COMPONENT_BYTES / 2)}`, expected: `/${'é'.repeat(MAX_COMPONENT_BYTES / 2)}` },
-  { path: `/a/${'x'.repeat(MAX_COMPONENT_BYTES)}`, expected: `/a/${'x'.repeat(MAX_COMPONENT_BYTES)}` },
-];
+const NORMALIZE_CASES = [...NAMESPACE_CASES, ...PROVIDER_ROOT_CASES];
 
 /* -------------------------------------------------------------- table: paths */
 
@@ -102,6 +51,44 @@ await check('normalization tables collapse separators, dots and .. at /', () => 
     const actual = normalize(path, cwd, root);
     assert.equal(actual, expected, `normalize(${JSON.stringify(path)}, ${JSON.stringify(cwd)}, ${JSON.stringify(root)})`);
   }
+});
+
+await check('shared namespace rejection cases validate before discarded components', () => {
+  for (const {path,cwd='/'} of INVALID_NAMESPACE_CASES)
+    assert.throws(()=>normalize(path,cwd),RangeError,JSON.stringify({path,cwd}));
+});
+
+/** ASCII source literals keep NUL/Unicode exact across both file readers.
+ * @param {string} value string @returns {string} R7RS literal */
+function literal(value) {
+  return '"'+Array.from(value,character=>{
+    const code=character.codePointAt(0)??0;
+    return character==='"'?'\\"':character==='\\'?'\\\\':
+      code<32||code>126?`\\x${code.toString(16)};`:character;
+  }).join('')+'"';
+}
+await check('compiled runtime validates and normalizes the shared namespace goldens', async () => {
+  const cases=[...NAMESPACE_CASES,...BYTE_LIMIT_CASES,...INVALID_NAMESPACE_CASES];
+  const expressions=cases.map(({path,cwd='/',expected})=>{
+    // Concatenation supplies the runtime's already-absolute input, not a second
+    // normalizer. Validate cwd/path before normalization drops any component.
+    const full=path.startsWith('/')?path:`${cwd}/${path}`;
+    const body=`(begin (unless (%runtime.%absolute-path? ${literal(cwd)}) (error "relative cwd"))
+      (%runtime.%validate-path ${literal(cwd)}) (%runtime.%validate-path ${literal(path)})
+      (%runtime.%normal-path ${literal(full)}))`;
+    return expected===null?`(guard (e (else #t)) ${body} #f)`:
+      `(guard (e (else #f)) (string=? ${body} ${literal(expected)}))`;
+  });
+  const text=await typeLines(['(load "/home/shared-path-cases.lisp")'],{
+    compiled:true,boot:true,lib:true,
+    files:{'/home/shared-path-cases.lisp':`(write (list ${expressions.join('\n')})) (newline)`},
+  });
+  const result=text.split('\n').find(line=>/^(?:> )?\((?:#t|#f)(?: (?:#t|#f))*\)$/u.test(line));
+  assert.ok(result,text);
+  const values=result.match(/#t|#f/gu)??[];
+  assert.equal(values.length,cases.length,text);
+  for(let i=0;i<cases.length;i++)assert.equal(values[i],'#t',JSON.stringify(cases[i]));
+  assert.doesNotMatch(text,/error:/u);
 });
 
 await check('isAbsolute distinguishes rooted paths from relative ones', () => {
@@ -127,6 +114,7 @@ await check('tilde home expansion precedes normalization and preserves literal c
 /* ------------------------------------------------------------- table: errors */
 
 await check('components at the byte limit pass and one over is rejected', () => {
+  assert.equal(MAX_COMPONENT_BYTES,255,'shared namespace contract');
   for (const { path, expected } of BYTE_LIMIT_CASES) {
     assert.equal(normalize(path), expected, `normalize(${JSON.stringify(path)})`);
   }

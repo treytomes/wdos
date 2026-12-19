@@ -521,7 +521,7 @@ export function report() {
  * A window stub with a keyboard, so the console's line editor can attach without
  * a browser.
  *
- * @returns {{ window: Window, key: (key: string, options?: Partial<KeyboardEvent>) => KeyboardEvent, release: (key: string, options?: Partial<KeyboardEvent>) => KeyboardEvent, blur: () => void }} the stub and keyboard
+ * @returns {{ window: Window, key: (key: string, options?: Partial<KeyboardEvent>) => KeyboardEvent, release: (key: string, options?: Partial<KeyboardEvent>) => KeyboardEvent, blur: () => void, focus: () => void }} the stub and keyboard
  */
 export function makeKeyboard() {
   /** @type {Map<string, Set<(event: KeyboardEvent) => void>>} */
@@ -564,5 +564,6 @@ export function makeKeyboard() {
     key: (key, options) => send('keydown', key, options),
     release: (key, options) => send('keyup', key, options),
     blur: () => { send('blur', ''); },
+    focus: () => { send('focus', ''); },
   };
 }

@@ -29,7 +29,7 @@ export { Memory } from './memory.js';
  * @property {string} [name] the kernel's name, for a banner or a log line
  * @property {(host: Host) => void} boot bring the machine up
  * @property {(host: Host) => number} tick advance one unit of machine time
- * @property {(host: Host) => boolean} [interrupt] Ctrl+C: stop what is running
+ * @property {(host: Host) => boolean} [interrupt] Host+C on the page: stop what is running
  * @property {(source?: string) => void} [requestHomeInit] queue the current home's optional initialization and cached source at a safe top level
  *   where it stands; whether anything was running to stop
  * @property {{ need: () => number, save: () => number, load: (length: number) => number, resume?: (length: number) => number, session?: (length: number) => number } | null} [image] the calls that
@@ -143,7 +143,7 @@ export class Machine {
   }
 
   /**
-   * Interrupt what the kernel is running, as Ctrl+C at a console does, when the
+   * Interrupt what the kernel is running, as Host+C on the page does, when the
    * kernel can be interrupted.
    *
    * @returns {boolean} whether something was running to interrupt

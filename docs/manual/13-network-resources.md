@@ -361,7 +361,7 @@ error, after the helper has unwound and closed its body:
   (network-get-json "http://127.0.0.1:8080/missing.json"))
 ```
 
-**Ctrl+C** interrupts a pending read and enters the break loop
+**Host+C** interrupts a pending read and enters the break loop
 ([Chapter 6](06-errors-and-the-break-loop.md)). Choose `abort` to leave the
 program and unwind its cleanup. `continue` keeps the suspended program's scope;
 it is not the same operation as closing the port.

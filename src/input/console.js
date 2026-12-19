@@ -2,6 +2,7 @@
 import { INPUT_MASK, INPUT_MAX_BYTES, INPUT_TEXT_LIMIT, INPUT_ORDINARY_LIMIT, INPUT_U64_MAX, encodeInputEvent, scalarText } from './events.js';
 import { TextCapture } from './text.js';
 import { PointerInput } from './pointer.js';
+import { PromptClipboard } from './prompt-clipboard.js';
 export const CONSOLE_KEY_WORDS = 10;
 export const CONSOLE_EVENT_BYTES = 32;
 export const CONSOLE_EVENT_LIMIT = 256;
@@ -82,6 +83,7 @@ export class ConsoleInput {
     this.sequence = 0n;
     this.textSequence = 0n;
     this.text = new TextCapture(this);
+    this.promptClipboard = new PromptClipboard(this);
     this.pointer = new PointerInput(this);
     /** @type {{width:number,height:number}|null} actual measured glyph geometry */
     this.cell = null;
@@ -131,6 +133,7 @@ export class ConsoleInput {
       this.target.removeEventListener('focusout', this.focusOut);
     }
     this.text.close();
+    this.promptClipboard.close();
     this.pointer.clear(false);
     this.target = target;
     this.focusCheck = null;
@@ -146,7 +149,7 @@ export class ConsoleInput {
   }
   /** @param {EventTarget | null} target native focus target @returns {boolean} browser UI */
   excluded(target) {
-    if (target !== null && target === this.text.proxy) return false;
+    if (target !== null && (target === this.text.proxy || target === this.promptClipboard.proxy)) return false;
     return Boolean(/** @type {Element | null} */ (target)?.closest?.(
       'input, textarea, select, button, a, [contenteditable], [role="dialog"], dialog, #toolbar, .toolbar'));
   }
@@ -171,6 +174,7 @@ export class ConsoleInput {
       this.appFocused = true;
       if (this.selection === 2) this.recover(3);
       this.text.focus();
+      this.promptClipboard.focus();
     }
   }
   /** @param {KeyboardEvent} event browser event @param {boolean} release keyup */
@@ -183,7 +187,6 @@ export class ConsoleInput {
     this.windowFocused = doc?.hasFocus ? doc.hasFocus() : true;
     this.syncFocus(event.target);
     if (!this.appFocused) return;
-    if (event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'c') return;
     const physical = event.code || event.key.toLowerCase();
     const previous = this.pressed.get(physical);
     const key = release && previous !== undefined ? previous : keyOf(event);
@@ -237,6 +240,7 @@ export class ConsoleInput {
         (selection === 2 && ((mask & 16) === 0 || ((mask & 448) !== 0 && (mask & 32) === 0)))) throw new TypeError('invalid input subscription');
     if (selection === this.selection && mask === this.mask) return;
     if (selection !== 0 && (this.target === null || this.line !== null)) throw new Error('raw input is unavailable or a line is active');
+    this.promptClipboard.close();
     this.cancel();
     this.pointer.clear(false);
     this.text.close();
@@ -379,6 +383,16 @@ export class ConsoleInput {
       (column+1)*width<=this.width && (row+1)*height<=this.height &&
       column<this.cols && row<this.rows ? [column,row] : null;
   }
+  /** Place a native candidate caret using this owner's actual measured cells.
+   * @param {number} column console column @param {number} row console row */
+  setTextCellCaret(column,row) {
+    if(!Number.isInteger(column)||!Number.isInteger(row)||column<0||row<0) throw new TypeError('invalid text cell caret');
+    if(this.cell===null) throw new Error('console cell geometry unavailable');
+    const {width,height}=this.cell;
+    if(![width,height].every(n=>Number.isFinite(n)&&n>0)) throw new TypeError('invalid measured cell geometry');
+    if(column>=this.cols||row>=this.rows||(column+1)*width>this.width||(row+1)*height>this.height) throw new TypeError('text cell caret is outside complete cells');
+    this.text.setCaret(column*width,row*height,height);
+  }
   /** @param {ConsoleEvent} event queued immutable data */
   push(event) {
     if (this.selection === 2) {
@@ -462,6 +476,7 @@ export class ConsoleInput {
   /** @param {() => void} observer held-key mirror @returns {() => void} unsubscribe */
   observe(observer) { this.observers.add(observer); observer(); return () => { this.observers.delete(observer); }; }
   reset() {
+    this.promptClipboard.close();
     this.cancel();
     this.pointer.clear(false);
     this.pointer.position = null;
@@ -485,7 +500,7 @@ export class ConsoleInput {
     this.held.clear();
     this.changed();
   }
-  dispose() { this.reset(); this.pointer.bind(null); this.line = null; this.attach(null); }
+  dispose() { this.promptClipboard.close(); this.reset(); this.pointer.bind(null); this.line = null; this.attach(null); }
 }
 
 /** @param {ConsoleEvent} event data @param {Uint8Array} buffer fixed reply */

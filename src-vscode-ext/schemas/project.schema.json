@@ -51,6 +51,18 @@
       },
       "description": "Relative *, ** and ? patterns classify Lisp source; they do not exclude references or copy data."
     },
+    "packages": {
+      "type": "array", "maxItems": 64,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "manifest"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "manifest": { "type": "string", "description": "Explicit relative source-manifest file; never an encoded application.json bundle." },
+          "manifestBase": { "enum": ["workspace", "runtime"], "default": "workspace" },
+          "outputRoot": { "type": "string", "default": "build/apps", "description": "Workspace-relative parent for an exclusively new generated build directory." }
+        }
+      }
+    },
     "benchmarks": {
       "type": "array", "maxItems": 128,
       "description": "Explicit controlled runner actions, never included in Test Explorer Run All.",

@@ -232,7 +232,7 @@ export class ProcProvider {
     if (kind === 'wait') return this.#waitHandle(run, flags);
 
     // `stdout` starts the program; `stderr` waits for the start. The open
-    // holds the run while it waits, so a folder let go meanwhile — Ctrl+C and
+    // holds the run while it waits, so a folder let go meanwhile — Host+C and
     // abort, say, while a program is found and allowed — is let go after it.
     if (kind === 'stderr' && run.starting === null) return this.#waitForStart(run, flags);
     const held = this.#handle(kind, run, flags);

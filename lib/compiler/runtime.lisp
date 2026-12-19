@@ -5405,7 +5405,7 @@
 (define (documentation-categories)
   ;; The sections of lib/documentation.lisp, in its order, as lib/core.lisp's
   ;; answers them in the reference evaluator (TODO.md, E10).
-  (list "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Audio" "Lists"
+  (list "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Audio" "Clipboard" "Lists"
         "Characters" "Strings" "Vectors" "Hash tables" "Control"
         "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files"
         "The system" "The compiler and reader" "Directories" "Compiled code" "Images" "XML" "Raster drawing" "SVG graphics"))
@@ -5756,6 +5756,85 @@
 ;;; Binary ports use the existing port type, kinds 3/4. Live descriptors are
 ;;; transient roots; closed ports retain their kind but cannot be reused.
 (define %binary-ports '())
+;;; Clipboard has no public port/token or persistent fd. Each finite call
+;;; owns one descriptor, explicit commit, and cancellation on unwind.
+(define (%clipboard-preflight text)
+  (unless (string? text) (error "clipboard-write-text!: expected a string" 'invalid))
+  (when (> (string-length text) 65536) (error "clipboard-write-text!: clipboard limit" 'limit))
+  (let loop ((i 0) (bytes 0))
+    (when (> bytes 65536) (error "clipboard-write-text!: clipboard limit" 'limit))
+    (when (< i (string-length text))
+      (let ((c (char->integer (string-ref text i))))
+        (when (or (= c 0) (<= 55296 c 57343) (> c 1114111))
+          (error "clipboard-write-text!: clipboard invalid Unicode or NUL" 'invalid))
+        (loop (+ i 1) (+ bytes (cond ((< c 128) 1) ((< c 2048) 2) ((< c 65536) 3) (else 4))))))))
+(define (%clipboard-control fd operation body length pull)
+  (let ((size (if pull 3072 (+ 8 (vector-length body)))))
+    (%memory-room (+ %read-at size))
+    (do ((i 0 (+ i 1))) ((= i size)) (%store-byte (+ %read-at i) 0))
+    (%store-byte %read-at 1)
+    (do ((i 0 (+ i 1)) (n length (quotient n 256))) ((= i 4))
+      (%store-byte (+ %read-at 4 i) (modulo n 256)))
+    (do ((i 0 (+ i 1))) ((= i (vector-length body)))
+      (%store-byte (+ %read-at 8 i) (vector-ref body i)))
+    (let ((count (%syscall 27 fd operation %read-at size)))
+      (if (< count 8)
+          (if (= (%syscall 24 0 0 0 0) 1)
+              (begin (%interrupt) (%clipboard-control fd operation body length pull))
+              (vector (cond ((or (= count -8) (= count -5)) 4)
+                            ((= count -6) 7) ((or (= count -7) (>= count 0)) 6)
+                            ((= count -2) 1) (else 3)) 0 0 0 0 0 0 0))
+          (list->vector (%bytes-at %read-at count))))))
+(define (%clipboard-status packet)
+  (+ (vector-ref packet 0) (* 256 (vector-ref packet 1))
+     (* 65536 (vector-ref packet 2)) (* 16777216 (vector-ref packet 3))))
+(define (%clipboard-length packet)
+  (+ (vector-ref packet 4) (* 256 (vector-ref packet 5))
+     (* 65536 (vector-ref packet 6)) (* 16777216 (vector-ref packet 7))))
+(define (%clipboard-exchange operation text)
+  (unless (and (exact-integer? operation) (<= 0 operation 3) (string? text) (<= (string-length text) 65536))
+    (%fail "clipboard: invalid operation"))
+  (%clipboard-preflight text)
+  (console-flush)
+  (let ((fd (%open-or-interrupt "/dev/clipboard/text" 3)))
+    (if (< fd 0) (if (= fd -5) 4 1)
+        (%protect
+          (lambda ()
+            (define (control op body length pull) (%clipboard-control fd op body length pull))
+            (define (simple op) (control op (vector) 0 #f))
+            (cond
+              ((= operation 0)
+               (let ((p (simple 0))) (if (= (%clipboard-status p) 0) (not (= (%clipboard-length p) 0)) (%clipboard-status p))))
+              ((= operation 3)
+               ;; Public wrapper preflights all scalars/bytes before this point.
+               (%memory-room (+ %read-at 65536))
+               (let* ((n (%stage-utf8 text %read-at)) (bytes (list->vector (%bytes-at %read-at n)))
+                      (p (control 2 (vector) n #f)))
+                 (if (not (= (%clipboard-status p) 0)) (%clipboard-status p)
+                     (let loop ((at 0))
+                       (if (= at n)
+                           (let ((p (simple 4))) (if (= (%clipboard-status p) 0) #t (%clipboard-status p)))
+                           (let* ((end (min n (+ at 3064))) (part (vector-copy bytes at end))
+                                  (p (control 3 part (- end at) #f)))
+                             (if (= (%clipboard-status p) 0) (loop end) (%clipboard-status p))))))))
+              (else
+               (let* ((p (simple 1)) (n (%clipboard-length p)))
+                 (cond ((not (= (%clipboard-status p) 0)) (%clipboard-status p))
+                       ((= operation 1) (not (= n 0)))
+                       (else
+                        (let ((out (make-vector n 0)))
+                          (let loop ((at 0))
+                            (if (= at n)
+                                (begin
+                                  (%memory-room (+ %read-at n))
+                                  (do ((i 0 (+ i 1))) ((= i n)) (%store-byte (+ %read-at i) (vector-ref out i)))
+                                  (%memory-utf8 %read-at n))
+                                (let* ((p (control 5 (vector) 0 #t)) (count (%clipboard-length p)))
+                                  (unless (and (= (%clipboard-status p) 0) (> count 0) (<= (+ at count) n))
+                                    (%fail "clipboard: invalid snapshot"))
+                                  (do ((i 0 (+ i 1))) ((= i count)) (vector-set! out (+ at i) (vector-ref p (+ 8 i))))
+                                  (loop (+ at count))))))))))))
+          (lambda () (%syscall 9 fd 0 0 0))))))
 (define (binary-port? p)
   (if (%port? p) (or (= (%port-kind p) 3) (= (%port-kind p) 4)) #f))
 (define (textual-port? p) (if (%port? p) (not (binary-port? p)) #f))
@@ -6143,6 +6222,17 @@
       (vector-append (list->vector (%bytes-at %console-at 24)) (make-vector 8 0)))
     (if #f #f)))
 
+(define (set-input-text-cell-caret! column row)
+  (if (not (and (exact-integer? column) (exact-integer? row)
+                (<= 0 column 2147483647) (<= 0 row 2147483647)))
+      (%fail "set-input-text-cell-caret!: expected nonnegative console coordinates"))
+  (%store-f64 %console-at (inexact column))
+  (%store-f64 (+ %console-at 8) (inexact row))
+  (%store-f64 (+ %console-at 16) 1.0)
+  (%console-call "set-input-text-cell-caret!" 32
+    (vector-append (list->vector (%bytes-at %console-at 24)) (%console-i32 1) (%console-i32 0)))
+  (if #f #f))
+
 (define (input-position->console-cell x y)
   (let ((x (inexact (%real "input-position->console-cell" x)))
         (y (inexact (%real "input-position->console-cell" y))))
@@ -6267,7 +6357,7 @@
           (if (not (and (integer? v) (exact? v) (<= 0 v 255)))
               (%fail "graphics: invalid drawing byte"))
           (validate (+ i 1)))))
-  (let ((mutation (memv operation '(0 5 7 15 16 17 19 100 103 105 106 107 108 109 110 111 112 113 114 206 302 303 304 305 306 307 308 309 315 408 409 411 413 415 416))))
+  (let ((mutation (memv operation '(0 5 7 15 16 17 19 100 103 105 106 107 108 109 110 111 112 113 114 206 302 303 304 305 306 307 308 309 315 408 409 411 413 415 416 431))))
     (if mutation (%flush) (console-flush))
     (let ((packet (vector-append (%console-i32 target) (%console-i32 operation) bytes)))
       (%memory-room (+ %console-at (vector-length packet)))
@@ -7361,8 +7451,8 @@
              (%sync-environment)
              (hash-table-set! (%cell-value (%session-cell "*env*")) 'tab-width 8)
              (if (%fx< length -1) (%repl-boot (%memory-utf8 address (%fx- -1 length)))))
-        (else
-         (set! %repl-buffer (string-append %repl-buffer (%memory-string address length) (string #\newline)))
+         (else
+          (set! %repl-buffer (string-append %repl-buffer (%memory-utf8 address length) (string #\newline)))
          (%repl-run %repl-eval)))
   (if (%repl-open?) 1 (begin (%prompt 0) 0)))
 
@@ -7474,7 +7564,13 @@
 (define (%break report)
   ;; Report, then the break loop here, until a restart leaves it. What it
   ;; changes is put back however it is left.
-  (let ((output %output) (level %level) (buffer %repl-buffer) (levels %presentation-levels))
+  ;; A fuel interrupt may arrive inside %console-call's byte-staging/copy loop.
+  ;; Debugger presentation and input-mode controls use the same fixed scratch
+  ;; window. Preserve it before ANY reporting, restoring on continue or unwind;
+  ;; otherwise the suspended control resumes with a corrupted packet prefix.
+  ;; This is transient memory only, not a replay, fd reset or extra syscall.
+  (let ((output %output) (level %level) (buffer %repl-buffer) (levels %presentation-levels)
+        (console-scratch (%bytes-at %console-at 3072)))
     (%protect
      (lambda ()
        (set! %output %console)
@@ -7497,8 +7593,9 @@
              (begin
                (%show-restarts offered #f)
                (%to-top)))))
-     (lambda ()
-        (set! %output output) (set! %level level) (set! %repl-buffer buffer)
+      (lambda ()
+        (%stage-bytes console-scratch %console-at)
+         (set! %output output) (set! %level level) (set! %repl-buffer buffer)
         (set! %presentation-levels levels)))))
 
 (define (%to-top)
@@ -7527,7 +7624,7 @@
   (if (and let-stop (not (%fx< %console-fd 0)) (eq? (console-input-mode) 'raw))
       (%fail "read-line: terminal line input requires line mode"))
   (let ((count (%syscall 6 %line-at 4096 (if let-stop 1 0) 0)))
-    (cond ((%fx< 0 count) (%memory-string %line-at count))
+    (cond ((%fx< 0 count) (if let-stop (%memory-string %line-at count) (%memory-utf8 %line-at count)))
           ((%eq? count -2) "")
           ((if let-stop (%eq? (%syscall 24 0 0 0 0) 1) #f) 'interrupted)
           (else #f))))
@@ -7601,10 +7698,11 @@
   ;; top level to enter, and the computation goes on.
   (if (and (not %report-recovering?) (%find-restart 'abort))
       (begin
-        (%recover-report-style)
       (restart-case
           (%with-debug-restart 'continue
-            (lambda () (%break (lambda () (%system-span 'warning "error: interrupted") (newline)))))
+            (lambda () (%break (lambda ()
+                                  (%recover-report-style)
+                                  (%system-span 'warning "error: interrupted") (newline)))))
         (continue () (if #f #f))))))
 
 (define (%repl-reset address length)

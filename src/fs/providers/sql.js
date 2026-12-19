@@ -384,7 +384,7 @@ export class SqlProvider {
     if (kind === 'columns') return connection.columns === null ? STATUS.invalid : this.#handle(kind, connection, flags);
 
     // `data`: the open runs the statement. It holds nothing while it waits:
-    // a program that lets the folder go meanwhile — Ctrl+C and abort, say,
+    // a program that lets the folder go meanwhile — Host+C and abort, say,
     // during a long query — closes the connection, which interrupts it.
     if (connection.running) return STATUS.invalid;
     return this.#run(connection).then((status) => {

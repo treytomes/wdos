@@ -33,7 +33,50 @@
 ;;;   reader-next reader-position reader-range-of reader-source-for
 ;;;   special-form-names
 
-(categories "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Audio" "Lists" "Characters" "Strings" "Vectors" "Hash tables" "Control" "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files" "The system" "The compiler and reader")
+(categories "Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Audio" "Clipboard" "Lists" "Characters" "Strings" "Vectors" "Hash tables" "Control" "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files" "The system" "The compiler and reader")
+(toast! "The system" procedure "(toast! text [level [milliseconds]])"
+ "Requires toast. Post a transient noninteractive system toast inside the canvas.
+Text1..256 Unicode scalars; level info/warning/error, default info; duration250..10000ms, default2000. Three visible/eight queued, identical text+level coalesces. Returns unspecified; refusal raises an error. No console/caret/input changes, sound, HTML or OS notifications. Headless/no-service hosts refuse.")
+(clipboard-available? "Clipboard" procedure "(clipboard-available?)" "Requires clipboard. Pure backend capability, not permission/content; never reads or prompts. Headless/initial standalone hosts return #f; native Tauri is automatic.")
+(clipboard-has-text? "Clipboard" procedure "(clipboard-has-text?)" "Requires clipboard. One authorized nonempty-text snapshot, #f for empty/no text; refusal raises an error. Checking and reading are separate raced snapshots.")
+(clipboard-read-text "Clipboard" procedure "(clipboard-read-text)" "Requires clipboard. Copied Unicode plain text, including empty, up to 65536 UTF-8 bytes; never clears/consumes or executes it. NUL and invalid Unicode refuse. Tauri uses app permissions automatically; browser requires a genuine external action.")
+(clipboard-write-text! "Clipboard" procedure "(clipboard-write-text! text)" "Requires clipboard. Complete scalar/UTF-8 validation before replacing shared OS text; empty explicitly clears. Unspecified result, unchanged _. Refusal errors; issued native writes may finish after cancellation, with no rollback.")
+
+(view "The system" procedure "(view filename)"
+  "Displays text without evaluating it: Markdown for .md/.markdown, lexical
+syntax colors for .lisp, plain text otherwise. Use (more (view filename)) to
+page console output. Markdown streams regardless of document size; oversized
+lines/fences and oversized Lisp source use visible bounded fallbacks.")
+(more "The system" macro "(more expression ...)"
+  "Establishes a cooperative console pager before evaluating expressions. Use with view or emit-view-row!: Enter/Down reveals one line, Space a page, Q/Escape quits. Leaves output visible and restores input/colors. Redirected/headless output never waits. Does not intercept arbitrary display/cat output or return values; nested/raw-owned pagers refuse.")
+(editor-file-snapshot "Files" procedure "(editor-file-snapshot path [byte-limit])"
+  "Requires editor-file. Read copied raw bytes through a scoped binary port and return #(canonical-path bytes). Default32771 bytes, explicit0..262147; refuse overflow without truncation. No UTF-8 decoding, timestamp inference, snapshot lock or writes. Device/noncanonical paths refuse.")
+(editor-read-document "Files" procedure "(editor-read-document path [max-scalars])"
+  "Requires editor-file. Strictly decode UTF-8, strip only an initial BOM, normalize logical newlines to LF, and return #(text newline-style bom? mixed? raw-snapshot). Preserve LF/CRLF/CR convention and missing final newline. Mixed endings are flagged, never silently authorized for rewriting. Default8192 scalars, explicit1..65536. Invalid UTF-8, unsupported controls and overflow refuse before caller replacement; scopes close ports and refused closes block further service I/O.")
+(editor-document-bytes "Files" procedure "(editor-document-bytes text newline-style bom?)"
+  "Requires editor-file. Validate LF-normalized Unicode text and encode fresh UTF-8 bytes with chosen lf/crlf/cr endings and optional initial BOM. At most65536 scalars; preserve tabs and missing final newline. Reject NUL/control/invalid scalars and raw CR before effects. No I/O.")
+(editor-save-document! "Files" procedure "(editor-save-document! path text newline-style bom? expected [backup-notice])"
+  "Requires editor-file. Explicit non-atomic save: pre-encode, compare expected raw snapshot (#f requires absence), reserve a fresh sibling .wdos-editor-backup-1..32 directory for existing data, copy/verify original bytes and target manifest, recheck target, then write/close/readback-verify. Return #(new-snapshot backup-directory/#f). Notice(path,reserved/ready) must be idempotent and runs before target writes. Never overwrite/prune known backups or roll back automatically. Failures retain backup/possible partial target; conflicts refuse. Callers must not run competing backup writers; no exclusive-create/CAS, filesystem lock, hostile-concurrency or crash guarantee.")
+(editor-file-io-ready? "Files" procedure "(editor-file-io-ready?)"
+  "Requires editor-file. Whether this file service has observed no refused close. Pure query; a refused close blocks further service I/O until a fresh Host/reboot, without pretending an inaccessible descriptor closed or retrying writes.")
+
+(pretty-string "Output" procedure "(pretty-string value [indent])"
+ "value as a readable string: a list one element a line, a hash table as #hash( key: value, ... ) with its keys sorted, a record as #type( field: value, ... ), nested values indented, the rest as display shows them (strings as write does). indent, 0 by default, is the column the value starts at.")
+(pretty-syntax "Output" procedure "(pretty-syntax text)"
+ "Return scalar (start end kind) spans for at most8192 scalars of displayed wdos
+Lisp. Kinds: paren,string,number,symbol,literal,comment. Handles escaped strings,
+quoted symbols, character literals and multi-line strings. No read/eval, I/O,
+ANSI or renderer dependency. This is lexical coloring, not syntax validation.")
+(pretty-text-rows "Output" procedure "(pretty-text-rows text width)"
+ "Return fresh (text spans) rows of already-rendered wdos Lisp. Text at most8192
+scalars, width1..512. Preserve spaces/newlines; hard-wrap physical lines and
+project pretty-syntax spans in one forward pass, including multi-line strings.
+No value evaluation, output or font mapping. Hosts choose colors for token kinds.")
+(pretty-rows "Output" procedure "(pretty-rows value [width [indent]])"
+ "Format with pretty-string, then return pretty-text-rows with syntax spans.
+Default width80, indent0; width1..512, indent0..128. Inherits pretty-string's
+value traversal; callers must bound hostile/cyclic values before formatting.
+Rendered text over8192 scalars refuses; no printing, ANSI or evaluation.")
 
 (ui-application "The system" procedure "(ui-application model layout event update render cleanup)"
   "Requires console-ui. Construct a transient cell-based application with layout(app,size), event(app,event,target), update(app,now,elapsed), render(app,damage) and cleanup(app) callbacks. Construction does not draw, own input or run callbacks. Keep persistent model data separate from live UI/resources.")
@@ -106,13 +149,33 @@
 (ui-drive! "The system" procedure "(ui-drive! app driver)"
   "Requires console-ui. Run a finite/injected application driver, flushing before waits and cleaning resources on return/unwind. Return the final model. Refuse nested loops. Does not acquire native screen/input; ui-run! supplies those scopes.")
 (ui-run! "The system" procedure "(ui-run! app)"
-  "Requires console-ui. Run one bounded console event loop inside with-console-screen and scoped key/pointer/wheel/resize input. Cleanup precedes input/screen restoration; return final model. No pixel UI, clipboard/IME integration or image reattachment. Native engine traps can bypass Lisp cleanup.")
+  "Requires console-ui. Run one bounded console event loop inside with-console-screen and scoped key/pointer/wheel/resize input. A ui-text-input adapter explicitly adds TEXT/composition/replacement within that same owner; Undo/Redo stays key-owned and native history intentions are not selected. Injected adapters may consume edit intentions instead. Cleanup precedes input/screen restoration; return final model. Legacy apps remain key-only. No pixel UI or image reattachment; native engine traps can bypass Lisp cleanup.")
 (ui-theme "The system" procedure "(ui-theme foreground panel control selected selected-text accent disabled)"
   "Requires console-ui. Return a seven-color console palette; construction does not draw. Console primitives validate colors when used.")
 (ui-write! "The system" procedure "(ui-write! clip x y text foreground background)"
  "Requires console-ui. Write positioned text clipped to absolute cell columns and rows. Supply an effective view/screen clip, never pixel coordinates.")
 (ui-draw-to-display! "The system" procedure "(ui-draw-to-display! target rectangle paint)"
- "Requires console-ui. Stage shared UI painters into a clipped program-text display using final cell runs, without changing console cells or acquiring a screen/input scope. The rectangle is in text cells and staging is bounded to65536 cells. Direct console calls in paint are not redirected. Source/type/size validation precedes the callback; callback failure delivers no staged prefix.")
+  "Requires console-ui. Stage shared UI painters into a clipped program-text display using final cell runs, without changing console cells or acquiring a screen/input scope. The rectangle is in text cells and staging is bounded to65536 cells. Direct console calls in paint are not redirected. Source/type/size validation precedes the callback; callback failure delivers no staged prefix.")
+(ui-markdown-rows "The system" procedure "(ui-markdown-rows text width)"
+ "Return fresh (role text [spans]) console rows.
+Requires console-ui/markdown or console-ui. Roles: body,heading,code.
+8192 input scalars, width1..512; CP437 display mapping only. Supports #/##/###
+headings, blank paragraphs, flat -/*/numbered lists, fenced code, inline backticks,
+**strong**, *emphasis* and escaped punctuation. Physical newlines remain breaks.
+No CommonMark claim, nested markup, HTML, link actions, syntax evaluation or I/O.
+Malformed markup is literal; an unclosed fence is literal. No persistent cache.")
+(ui-write-markdown-row! "The system" procedure "(ui-write-markdown-row! rectangle row [foreground [background]])"
+ "Requires console-ui/markdown. Paint one prepared (body/heading/code text [spans])
+row through ui-write!, clipping to rectangle and honoring existing UI staging.
+Defaults light-gray/transparent. Code token colors use the standard CGA palette;
+headings/strong are white, inline code green, emphasis cyan. No reader or screen
+acquisition. Validate all spans/colors before effects; unsupported glyphs map to?.
+Use rows from ui-markdown-rows or prepared single-line pretty-text-rows data.")
+(ui-draw-markdown! "The system" procedure "(ui-draw-markdown! rectangle text [offset])"
+ "Requires console-ui/markdown. Parse once at rectangle width1..512, paint a clipped
+row window, and return total visual rows. Offset is nonnegative (default0);
+blank/unused rows are repaired. Caller owns screen/input/damage/staging, no loop
+or scrolling authority is created. Existing CP437 and parser limits apply.")
 (ui-cell! "The system" procedure "(ui-cell! clip x y glyph foreground background)"
   "Requires console-ui. Write one raw CP437 cell only inside an effective cell clip; no caret movement.")
 (ui-draw-window! "The system" procedure "(ui-draw-window! rectangle title theme)"
@@ -132,11 +195,13 @@
 (ui-rectangle "The system" procedure "(ui-rectangle x y width height)"
   "Requires console-ui. Construct absolute console-cell geometry with exact coordinates and width/height0..65536. Pure data; not a pixel rectangle or display capability.")
 (ui-view "The system" procedure "(ui-view id kind rectangle enabled? children)"
-  "Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field,radio,checklist. Radio/checklist are one focusable group viewport each; owners use their reusable group dispatcher and painter. Layout clips children to ancestors; later children are on top. No drawing or input acquisition.")
+  "Requires console-ui. Construct a cell-view descriptor with a stable data ID, absolute rectangle and children. Kinds: panel,label,button,checkbox,slider,scrollbar,field,editor,radio,checklist. Editor opts into captured primary drag and Tab indentation; Ctrl+Tab traverses focus. Field retains ordinary Tab behavior. Radio/checklist are one focusable group viewport each. Layout clips children to ancestors; later children are on top. No drawing or input acquisition.")
 (ui-button-view "The system" procedure "(ui-button-view id label mnemonic rectangle enabled?)"
   "Requires console-ui. Construct a button view with a label and optional one-letter mnemonic that occurs in it. Managed button routing accepts Alt+letter, or a plain letter outside text/group focus, on matching release. Disabled/clipped views do not activate; paint its label/mnemonic with ui-draw-raised-button!.")
 (ui-file-dialog "The system" procedure "(ui-file-dialog title completion action-label)"
   "Requires console-ui. Construct a single in-loop filename dialog with at most512 scalar characters. Completion receives app and filename/#f. Key-driven CP437 presentation, not a native picker or clipboard/IME text field.")
+(ui-file-selection-dialog "The system" procedure "(ui-file-selection-dialog title mode directory initial completion)"
+  "Requires console-ui. Construct a reusable VFS file browser for mode open/save, with a starting directory and filename or wildcard field. Separate Files/Folders lists include parent and available mount shortcuts. Enter or two completed primary clicks within500 UI-observed milliseconds activates a file or navigates a folder and refreshes both panes. Single click selects; file activation uses normal Open validation or Save overwrite confirmation. Focus loss/recovery preserves browsing, input and overwrite state but cancels gestures. Return a canonical absolute path or #f on Cancel; Save confirms an existing name without creating/truncating it. Listings are bounded to256 entries, filters128 scalars and input512; case-sensitive */? filters, no cwd mutation or file-content I/O. Caller owns actual open/save, permission errors and races.")
 (ui-draw-file-dialog! "The system" procedure "(ui-draw-file-dialog! dialog size theme [damage])"
   "Requires console-ui. Paint the EDIT-style64x9-cell filename modal, clipped on smaller surfaces. Pass #t/full damage or dirty rectangles; first paint/resize restores its flat panel/title/shadow, while edits/focus repaint affected controls. Ignored motion does not invalidate it. Paint after the background; compact filename controls keep their existing behavior.")
 (ui-dialog-theme "The system" procedure "(ui-dialog-theme [backdrop])"
@@ -146,15 +211,15 @@
 (ui-set-dialog-help! "The system" procedure "(ui-set-dialog-help! dialog message)"
   "Requires console-ui. Configure an optional Help button and read-only help text (at most2048 scalars) on a standard dialog, or #f to remove it. H/Alt+H activates Help; plain letters never steal prompt-field text. Help/Back stays in the same modal loop and preserves input/selection; no nested reader. Invalidate an already open dialog after changing its help.")
 (ui-alert-dialog "The system" procedure "(ui-alert-dialog title message completion)"
-  "Requires console-ui. Construct an in-loop alert with an OK button. Completion receives app and #t on acknowledgment (including Escape), or #f on recovery/cancellation. Message is at most2048 scalars; no browser popup or blocking reader.")
+  "Requires console-ui. Construct an in-loop alert with an OK button. Completion receives app and #t on acknowledgment (including Escape), or #f on explicit cancellation. Focus loss/recovery clears gestures but preserves the modal. Message is at most2048 scalars; no browser popup or blocking reader.")
 (ui-confirm-dialog "The system" procedure "(ui-confirm-dialog title message completion)"
-  "Requires console-ui. Construct an in-loop OK/Cancel confirmation. Completion receives app and #t for OK or #f for Cancel/Escape/recovery. Message is at most2048 scalars; no browser popup or blocking reader.")
+  "Requires console-ui. Construct an in-loop OK/Cancel confirmation. Completion receives app and #t for OK or #f for Cancel/Escape. Focus loss/recovery clears gestures but preserves the modal. Message is at most2048 scalars; no browser popup or blocking reader.")
 (ui-prompt-dialog "The system" procedure "(ui-prompt-dialog title message initial completion)"
-  "Requires console-ui. Construct an in-loop single-line prompt with initial text and OK/Cancel. Completion receives app and an accepted string (including empty), or #f on Cancel/Escape/recovery. Text is at most512 scalars; key-driven CP437 presentation, not clipboard/IME input.")
+  "Requires console-ui. Construct an in-loop single-line prompt with initial text and OK/Cancel. Completion receives app and an accepted string (including empty), or #f on Cancel/Escape. Focus loss/recovery clears gestures but preserves text/caret and the modal. Text is at most512 scalars; key-driven CP437 presentation, not clipboard/IME input.")
 (ui-choice-dialog "The system" procedure "(ui-choice-dialog title message choices initial completion)"
-  "Requires console-ui. Construct a single-selection radio dialog from1..32 names (symbols/strings/integers) or (value . label) pairs with unique non-#f values and1..64-scalar labels. Initial is a supplied value or #f for no selection. Completion receives app and the selected value on OK, or #f for Cancel/Escape/recovery/no selection. Arrows select, Space/Enter or clicks select on release; raised OK/Cancel completes separately.")
+  "Requires console-ui. Construct a single-selection radio dialog from1..32 names (symbols/strings/integers) or (value . label) pairs with unique non-#f values and1..64-scalar labels. Initial is a supplied value or #f for no selection. Completion receives app and the selected value on OK, or #f for Cancel/Escape/no selection. Focus loss/recovery clears gestures but retains selection and the modal. Arrows select, Space/Enter or clicks select on release; raised OK/Cancel completes separately.")
 (ui-checkbox-dialog "The system" procedure "(ui-checkbox-dialog title message choices initial completion)"
-  "Requires console-ui. Construct a multi-selection dialog using a reusable checkbox group and raised OK/Cancel buttons. Choices follow radio-group validation; initial is a list of supplied values or #f/() for none. OK returns selected values in option order (including ()); Cancel/Escape/recovery returns #f. Item release toggles without closing; arrows navigate only.")
+  "Requires console-ui. Construct a multi-selection dialog using a reusable checkbox group and raised OK/Cancel buttons. Choices follow radio-group validation; initial is a list of supplied values or #f/() for none. OK returns selected values in option order (including ()); Cancel/Escape returns #f. Focus loss/recovery clears gestures but retains checks and the modal. Item release toggles without closing; arrows navigate only.")
 (ui-checkbox-group "The system" procedure "(ui-checkbox-group choices initial)"
   "Requires console-ui. Construct a reusable multi-selection checkbox group from1..32 names or (value . label) pairs, using radio-group validation. Initial is a list of unique supplied values, or #f/() for none. Arrows navigate without toggling; Space/Enter and primary-click release toggle independently. No reader, modal or input ownership.")
 (ui-checkbox-values "The system" procedure "(ui-checkbox-values group)"
@@ -183,6 +248,54 @@
   "Requires console-ui. Handle normalized radio input inside the owner's existing loop; return whether handled. Focused arrows/Home/End navigate/select and keep a bounded viewport visible. Space/Enter and primary clicks select on matching release; drag-out/cancel does not select. Resize/recovery cancels presses. Pass outer focus explicitly; no reader, activation callback or modal is created.")
 (ui-draw-radio-group! "The system" procedure "(ui-draw-radio-group! group rectangle focused? theme [damage])"
   "Requires console-ui. Paint reusable single-selection radio rows in a clipped viewport, independently of any dialog. Mark selection with (*); outer focus, hover and press have distinct theme treatments. Pass #t or ui-radio-damage for incremental painting. No input ownership.")
+(ui-text-editor "The system" procedure "(ui-text-editor text [max-scalars max-lines])"
+  "Requires console-ui. Construct a fixed-capacity scalar gap buffer with indexed lines/tabs, selection, bounded undo/redo and a saved-revision checkpoint. Defaults8192 scalars/256 lines; explicit limits1..65536 and1..4096. Retains printable Unicode, LF and tabs; caret starts at0. Text snapshots materialize on demand, not per edit. No input reader, file I/O or OS clipboard access.")
+(ui-text-editor-value "The system" procedure "(ui-text-editor-value editor)"
+  "Requires console-ui. Return a copy of the multi-line editor's text, without console glyph folding or I/O.")
+(ui-set-text-editor! "The system" procedure "(ui-set-text-editor! editor text)"
+  "Requires console-ui. Validate before replacing copied text under the document's limits. Reset caret, selection, scrolling and undo/redo; establish a clean saved checkpoint. The owner invalidates its view.")
+(ui-text-editor-state "The system" procedure "(ui-text-editor-state editor)"
+  "Requires console-ui. Copy (text caret top left goal limit-refused? anchor revision can-undo? can-redo? dragging?) for damage comparisons. History itself is private, bounded to128 edits and262144 retained patch scalars; no input/file authority.")
+(ui-text-editor-dispatch! "The system" procedure "(ui-text-editor-dispatch! editor event rectangle focused?)"
+  "Requires console-ui. Handle normalized editing in the owner's loop: Shift+navigation selects, Ctrl+A selects all, Ctrl+Z/Y or Ctrl+Shift+Z undo/redo. Enter/Tab replace selection with LF/indent; Shift+Tab unindents lines. Arrows/Home/End/PageUp/PageDown and Ctrl+Home/End navigate. Primary press/drag selects with edge autoscroll; recovery cancels drag, not selection. Printable typing/deletion runs group for bounded undo. Use an editor view for captured drag and Tab indentation; Ctrl+Tab traverses focus. No reader, clipboard or native text integration here.")
+(ui-draw-text-editor! "The system" procedure "(ui-draw-text-editor! editor rectangle focused? theme)"
+  "Requires console-ui. Paint only the viewport's intersection with current shared staging damage, using bounded visible line slices from the gap buffer. Selection/caret and four-cell tabs retain scalar offsets; unsupported glyphs show ? without changing data. Never materialize full text or expand offscreen line tails. Owner controls focus/damage; no screen/input ownership.")
+(ui-text-editor-selection "The system" procedure "(ui-text-editor-selection editor)"
+  "Requires console-ui. Return copied ordered scalar (start end) offsets. A collapsed selection returns (caret caret).")
+(ui-text-editor-selected-text "The system" procedure "(ui-text-editor-selected-text editor)"
+  "Requires console-ui. Return copied selected text, or an empty string for a collapsed selection. Does not read or write the OS clipboard.")
+(ui-text-editor-select! "The system" procedure "(ui-text-editor-select! editor anchor caret)"
+  "Requires console-ui. Validate scalar anchor/caret before selecting a range, retaining its direction. Equal offsets collapse; reset typing grouping, preferred column and drag state. The owner follows the caret and invalidates damage.")
+(ui-text-editor-mark-saved! "The system" procedure "(ui-text-editor-mark-saved! editor [revision])"
+  "Requires console-ui. Mark the current or an explicitly captured prior revision saved and break typing grouping. Validate0..document serial before changes; useful when an asynchronous save wrote an earlier revision. Undo/redo retains this checkpoint; no file is written.")
+(ui-text-editor-dirty? "The system" procedure "(ui-text-editor-dirty? editor)"
+  "Requires console-ui. Whether current and saved revisions differ; undo/redo back to the saved checkpoint becomes clean.")
+(ui-text-editor-can-undo? "The system" procedure "(ui-text-editor-can-undo? editor)"
+  "Requires console-ui. Whether a retained edit can be undone, without changing the document.")
+(ui-text-editor-can-redo? "The system" procedure "(ui-text-editor-can-redo? editor)"
+  "Requires console-ui. Whether a retained edit can be redone; a new content edit drops the redo branch.")
+(ui-text-editor-replace-selection! "The system" procedure "(ui-text-editor-replace-selection! editor insertion)"
+  "Requires console-ui. Replace the current scalar selection with validated text as one undoable edit; collapse at its end. Refuse document limits atomically, set limit state and return #f. Return #t on content change. No clipboard/file access.")
+(ui-text-editor-undo! "The system" procedure "(ui-text-editor-undo! editor)"
+  "Requires console-ui. Undo one bounded patch or typing/deletion group, restoring caret/selection/revision. Return whether changed; preserve the saved checkpoint. No I/O.")
+(ui-text-editor-redo! "The system" procedure "(ui-text-editor-redo! editor)"
+  "Requires console-ui. Redo one retained patch/group, restoring caret/selection/revision. Return whether changed; new editing invalidates the redo branch. No I/O.")
+(ui-text-input "The system" procedure "(ui-text-input target apply-edit report)"
+  "Requires console-ui. Construct an opt-in native text adapter. target(app) returns #f or #(identity text start end version console-cell editor/field); append origin/document-length for an already bounded window with global selection. Seven-slot targets remain compatible. apply-edit(app,target,operation,start,end,text) uses global offsets for replace/typing/undo/redo; report(app,message) displays refusals/preedit status. Typing is a single-character collapsed native insertion; paste/composition/replacement is atomic replace. Owns bounded transaction/context data only, no input scope or clipboard access.")
+(ui-set-text-input! "The system" procedure "(ui-set-text-input! app adapter)"
+  "Requires console-ui. Attach a ui-text-input adapter before running, or #f to retain legacy key-only UI behavior. ui-run! then selects one TEXT/composition/replacement scope with key-owned history and preserves modal priority. Refuse changes during a running loop; no native access on attachment.")
+(ui-text-input-preedit "The system" procedure "(ui-text-input-preedit adapter)"
+  "Requires console-ui. Copy composition preview text without inserting it. Recovery/focus changes/completion clear the preview; physical IME support remains host-dependent.")
+(ui-text-editor-clipboard! "The system" procedure "(ui-text-editor-clipboard! editor action)"
+  "Requires console-ui. Explicit copy/cut/paste using the clipboard library, loaded only on invocation. Empty selection Copy/Cut and empty clipboard Paste are no-ops. Cut deletes only after successful copy; Paste normalizes CRLF/CR to LF and applies one bounded undoable edit. Refusal or target change preserves text/selection. Browser operations still need genuine external actions; no polling or automatic clipboard access.")
+(ui-text-editor-length "The system" procedure "(ui-text-editor-length editor)"
+  "Requires console-ui. Return the scalar document length without copying or materializing its bounded gap buffer.")
+(ui-text-editor-presentation-state "The system" procedure "(ui-text-editor-presentation-state editor)"
+  "Requires console-ui. Return a lightweight immutable-data vector for painting: mutation,caret,anchor,top,left,caret-row,selection-first/last-row,line-count,limit,dragging,length. No text/buffer copies or native access; use with ui-text-editor-damage.")
+(ui-text-editor-damage "The system" procedure "(ui-text-editor-damage before editor rectangle)"
+  "Requires console-ui. Plan bounded line damage from a presentation snapshot. A single edit repairs affected lines; line insertion/deletion repairs the shifted visible tail. Caret/selection changes repair only their changed rows. Scroll, replacement or untracked multiple edits use the viewport; no-op returns (). No drawing/text copies.")
+(ui-text-editor-native-target "The system" procedure "(ui-text-editor-native-target editor console-cell)"
+  "Requires console-ui. Return a windowed ui-text-input target with identity, at most750 copied scalars, global selection, mutation version, supplied cell, editor kind, origin and document length. Wide selections use range-only context. No full text materialization or native access.")
 (ui-textbox "The system" procedure "(ui-textbox text)"
   "Requires console-ui. Construct a reusable single-line textbox from at most512 printable Unicode scalars, with the caret initially at the end. Owns text/caret data only; no dialog, input reader, clipboard, selection or IME integration.")
 (ui-textbox-value "The system" procedure "(ui-textbox-value box)"
@@ -244,7 +357,7 @@
 (input-key-down? "The system" procedure "(input-key-down? key)"
   "Query the existing logical held-key mirror without consuming events, a drawing barrier or per-key worker round trips. Physical modifier sides combine until both release. Key must be a known stable symbol. Held state updates even when key events are not subscribed.")
 (input-event-matches? "The system" procedure "(input-event-matches? event key modifiers action)"
-  "Match a key event's stable key, exact modifier set and explicit down/up/repeat action. Modifier order does not matter; unknown or duplicate modifiers and malformed arguments are errors. Modifiers are shift, ctrl, alt, meta. A valid non-key event returns #f. Ctrl+C and the host key remain system controls; browser/OS-reserved shortcuts are not guaranteed.")
+  "Match a key event's stable key, exact modifier set and explicit down/up/repeat action. Modifier order does not matter; unknown or duplicate modifiers and malformed arguments are errors. Modifiers are shift, ctrl, alt, meta. A valid non-key event returns #f. Host chords remain system controls; ordinary Ctrl+C/Ctrl+Z are application keys. Browser/OS-reserved shortcuts are not guaranteed.")
 (input-event? "The system" procedure "(input-event? value)"
   "Whether value is a canonical general event wrapper. Bare legacy console events return #f. Events are immutable historical records, not device handles.")
 (input-event-kind "The system" procedure "(input-event-kind event)"
@@ -317,6 +430,8 @@
   "Return delete-backward/forward, delete-word-backward/forward, delete-soft-line-backward/forward, delete-hard-line-backward/forward, undo or redo for edit, otherwise #f. Apply in the editor, not also from key events. With installed replacement context, known native deletion instead produces replacement; unsupported intentions recover rather than guess offsets.")
 (set-input-text-caret! "The system" procedure "(set-input-text-caret! x y height)"
   "Place the native IME capture caret relative to drawable CSS page pixels, excluding toolbar/DPR. Finite signed real x/y and finite positive real height; active text scope required. Proxy placement clips to the current page, with zero pages hidden. Synchronous drawing/error barrier; does not move document or console caret, acquire external focus or persist in images.")
+(set-input-text-cell-caret! "The system" procedure "(set-input-text-cell-caret! column row)"
+  "In a TEXT scope, place the native candidate caret at a complete console cell using the input owner's actual measured CSS glyph geometry. Exact nonnegative coordinates; missing geometry or an out-of-range cell refuses. No DOM polling, DPR multiplication, new input owner or text mutation.")
 (set-input-text-context! "The system" procedure "(set-input-text-context! revision text start end)"
   "Install an editor-owned Unicode window of at most 3000 UTF-8 bytes and scalar selection 0<=start<=end<=string-length. Requires text+replacement scope. Revision is an exact unsigned 64-bit snapshot token: initial 0 is valid; changed contexts strictly increase; exact same revision/text/selection is a no-op. Stale or same-revision changed data refuses before context/native effects. Preserves queued historical events and pending reader. A synchronous drawing/error barrier, returning unspecified. Context/selection/revision are transient, not images.")
 (input-event-replacement-id "The system" procedure "(input-event-replacement-id event)"
@@ -602,6 +717,10 @@
   "Set exact positive CSS cell dimensions, at most4096/axis and4194304 area. Keeps map/tile size. Synchronous barrier; no value.")
 (tile-dimensions "The system" procedure "(tile-dimensions tile-handle)"
   "Visible (columns rows), max(1,floor(page-axis/cell-axis)); not stored map dimensions. Renderer CSS geometry, never text cells or DPR.")
+(tile-origin "The system" procedure "(tile-origin tile-handle)"
+  "Fresh global drawing translation (x y) in drawable CSS pixels, initially(0 0). Ordered query; independent of cell geometry and stored map coordinates.")
+(set-tile-origin! "The system" procedure "(set-tile-origin! tile-handle x y)"
+  "Translate every tile by finite real CSS pixels within[-1048576,1048576], including fractional or negative origins. Keeps stored cells, dependencies and cell sizes unchanged; native drawing/culling and portable captures honor the origin. Deferred validated drawing;100 calls use one2800-byte worker post. No value.")
 (tile "The system" procedure "(tile tile-handle column row)"
   "Stored nonnegative tile index or #f for empty, including off-page queries. Exact signed32 cell coordinates. Indices beyond the source set remain stored but are not rendered.")
 (set-tile! "The system" procedure "(set-tile! tile-handle column row index-or-false)"
@@ -662,7 +781,7 @@
 (console-flush "The system" procedure "(console-flush)"
   "Delivers default-console output and queued mutations, reporting the first refused batch as a condition once. Returns no value. Console queries except mirrored held-key reads, input waits, batch-buffer exhaustion and datum completion are implicit barriers. Use before a long computation when drawing must already be visible. Explicit terminal-port controls remain synchronous.")
 (wait-frame "The system" procedure "(wait-frame)"
-  "Delivers pending drawing and waits for one page frame after the request. Returns no value and does not replace the last printed result. Repeated polls and unrelated I/O do not grant a frame. Ctrl+C interrupts the wait; compiled continue waits for a fresh frame. A host without a frame loop refuses the call rather than busy-looping.")
+  "Delivers pending drawing and waits for one page frame after the request. Returns no value and does not replace the last printed result. Repeated polls and unrelated I/O do not grant a frame. Host+C interrupts the wait; compiled continue waits for a fresh frame. A host without a frame loop refuses the call rather than busy-looping.")
 (get-internal-real-time "The system" procedure "(get-internal-real-time)"
   "Monotonic whole elapsed milliseconds for this VM, as an exact integer without signed-fixnum or 32-bit wraparound. The worker reads a shared page-sampled clock without a round trip. Resolution follows page sampling; this is elapsed time, not CPU time. Does not deliver queued drawing. A fresh VM starts a fresh clock.")
 (internal-time-units-per-second "The system" value "internal-time-units-per-second"

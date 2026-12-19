@@ -15,6 +15,7 @@ let configuration, modules, screen, machine, application, audio, kernel, hostKey
 let generation = 0, frame = 0, closed = false, state = 'preparing', snapshot;
 let lastError = null;
 let previousPublication = '';
+let progress = { frameTicks: 0, starts: 0, messages: 0, calls: 0, replies: 0, lastType: null, lastSyscall: null, lastReply: null };
 let receiveWorker, mirror, nextRequest = 0;
 const resourcesAbort = new AbortController();
 const pending = new Map();
@@ -29,6 +30,8 @@ function publish() {
     input: screen?.text?.consoleInput.selection === 2 ? 'general' : screen?.text?.inputActive ? 'line' : 'none',
     debugger: snapshot?.level ?? 0, condition: snapshot?.condition, result: snapshot?.result, restarts: snapshot?.restarts ?? [], error: lastError,
     audio: configuration?.mode === 'production' ? 'unavailable' : audio?.state() ?? 'unavailable',
+    progress,
+    machine: machine ? { status: machine.status, halted: machine.host.halted } : null,
     capabilities: { canvas: true, physicalKeys: true, nativeNetworking: false, personalInit: false, writableSource: false } };
   const signature = JSON.stringify(value);
   if (signature !== previousPublication) { previousPublication = signature; post({ type: 'state', state: value }); }
@@ -41,7 +44,10 @@ function transportOptions(ticket) {
   return {
     buffer: size => new ArrayBuffer(size),
     sync: value => { if (ticket === generation) { mirror = value; sync(); } },
-    wake: value => { if (ticket === generation) post({ type: 'wake', generation: ticket, ...value }); },
+    wake: value => { if (ticket === generation) {
+      progress.replies++; progress.lastReply = value.answer;
+      post({ type: 'wake', generation: ticket, ...value });
+    } },
     interrupt: () => { if (ticket === generation) post({ type: 'interrupt', generation: ticket }); },
   };
 }
@@ -49,9 +55,15 @@ function spawn(ticket) {
   return {
     post: message => {
       if (message.type !== 'start') throw new Error('Unexpected compiled worker startup');
+      progress.starts++;
       post({ type: 'start', generation: ticket }); // Server pins modules/init/script; never accepts guest Wasm.
     },
-    listen: callback => { receiveWorker = message => { if (ticket === generation) callback(message); }; },
+    listen: callback => { receiveWorker = message => { if (ticket === generation) {
+      progress.messages++; progress.lastType = message.type;
+      if (message.type === 'call') { progress.calls++; progress.lastSyscall = message.number; }
+      callback(message);
+      publish();
+    } }; },
     terminate: () => { post({ type: 'stop', generation: ticket }); if (ticket === generation) receiveWorker = null; },
   };
 }
@@ -101,6 +113,7 @@ function disposeVM() {
 async function boot() {
   if (closed || !modules) return;
   disposeVM(); const ticket = ++generation; snapshot = null; lastError = null; state = 'starting';
+  progress = { frameTicks: 0, starts: 0, messages: 0, calls: 0, replies: 0, lastType: null, lastSyscall: null, lastReply: null };
   const m = modules;
   audio.setHidden(false);
   const atlas = await m.loadFontAtlas();
@@ -113,6 +126,7 @@ async function boot() {
   if (configuration.mode === 'production') {
     application = m.createApplication({ app, library: m.library, runtime: new Uint8Array(0), compiler: new Uint8Array(0),
       text: screen.text, page: screen.page, spawn: () => spawn(ticket), transport: transportOptions(ticket),
+      toasts: screen.toasts,
       onFault: message => { state = 'failed'; report(message); } });
     machine = application.machine;
     application.files.remount('/home', temporary()); application.files.remount('/tmp', temporary());
@@ -122,6 +136,7 @@ async function boot() {
       read: path => filesystem('read', path), write: refuse, mkdir: refuse, remove: refuse };
     const entry = '/home' + (configuration.entry === '.' ? '' : '/' + configuration.entry);
     const files = m.createRoot({ home: new m.HostProvider(bridge), audio: () => audio.backend(),
+      toasts: () => screen.toasts?.backend() ?? null,
       seed: [...m.SEED_FILES, ...m.library,
         ...m.examples, ...m.sounds, ...m.utilities, ...m.games,
         ['/etc/preview-entry.lisp', '(run-file ' + quote(entry) + ')']] });
@@ -155,6 +170,8 @@ async function boot() {
         status.textContent = 'Application stopped (status ' + (machine.exitCode ?? 1) + '). Restart starts a fresh VM.';
         audio.setHidden(true); return;
       }
+      // Readiness observation only, capped at two; not a frame-rate benchmark.
+      progress.frameTicks = Math.min(2, progress.frameTicks + 1);
       if (configuration.mode === 'production' && screen.text.consoleInput.selection === 2) state = 'running';
       else if (configuration.mode === 'production' && screen.text.inputActive) state = 'application-input';
       else if (configuration.mode === 'development' && state === 'starting' && screen.text.consoleInput.selection === 2) state = 'running';
@@ -237,6 +254,10 @@ window.addEventListener('message', event => {
     }
     if (value.generation !== generation) return;
     if (value.type === 'vm') receiveWorker?.(value.body);
+    else if (value.type === 'service') {
+      if (value.created) progress.created = true;
+      if (value.online) progress.online = true;
+    }
     else if (value.type === 'fs-result') {
       const wait = pending.get(value.id);
       if (!wait || wait.generation !== generation) return;

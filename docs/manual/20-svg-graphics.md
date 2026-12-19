@@ -233,8 +233,121 @@ tile set and shows it as a map, and
 [`svg-sprites.lisp`](../examples/svg-sprites.lisp), which renders the slime's
 frames by id into sprites and walks them across the screen, show them at
 work. [`jrpg-scene.lisp`](../examples/jrpg-scene.lisp) puts the two together:
-the map on layer 1 and the slime walking the path on layer 0, in front, every
-picture rendered once before the first frame.
+the map on layer 2, the slime walking the path on layer 1, and a transparent
+console-UI text plane on layer 0, in front, every
+picture rendered once before the first frame. Its 20×10 map uses 64×64 tiles
+rendered directly from SVG, with a matching 64×64 slime. The full map is
+1280×640 pixels. A smooth pixel camera follows the interpolated player position,
+clamped to the exact map edges. A viewport larger than the map pins that axis
+to zero. Tiles are neither scaled down nor removed from the stored world.
+
+In a fresh compiled session with layers 0, 1 and 2 unused, run:
+
+```lisp
+(run-file "/usr/examples/jrpg-scene.lisp")
+```
+
+A **Loading JRPG scene** panel appears before sound/SVG preparation. It keeps
+the latest twelve stage messages: sound recipes, graphics library, terrain,
+water/grid, four slime frames, shadow, sign and scene installation. Each update
+is flushed and gets a display frame before the next expensive step. It uses the
+owned text layer, not the caller's console or a second event reader.
+The normal menu/status UI replaces it when ready. **Escape cancels loading at a
+stage boundary** and releases partial resources; it does not queue an exit into
+the next run. Host+C can interrupt the current CPU stage, and Abort also cleans up.
+Quiet `load` remains silent; the finite smoke test has no loading panel.
+
+Use the **arrow keys** to move in smooth 160ms tile steps. Holding a key continues
+immediately into the next step without waiting for operating-system repeat;
+releasing it finishes the current step. Slime animation continues through moves.
+Grass and paths are walkable; water, trees and map edges block movement.
+The camera follows horizontally and vertically in drawable CSS pixels, without
+tile-sized jumps. The bottom status bar shows zero-based world tile position,
+rounded camera pixel origin and a controls hint.
+The slime animates in place when idle; it no longer walks automatically.
+The footer's **Face:L/R/U/D** indicator follows move/blocked attempts. The slime
+briefly flashes a warm tint on blocked movement. Interaction hints appear only
+when standing in reach, not while stepping or far from the sign.
+Water alternates normal and horizontally reflected tiles every 400ms from a
+cached two-row atlas. No new image is rendered or uploaded during play.
+The dirt path has only horizontal edging, so its outline no longer spills
+brown ink into the neighbouring water tile.
+
+A wooden sign is one tile below the starting position. It is a solid entity
+with a small ground collider around its post, not an impassable whole tile.
+The slime can stand behind its overhead board, as well as beside or in front
+of it, but a step that crosses the post is blocked—even if both tile endpoints
+are clear. Walk around it instead. Sprite Y sorting gives the correct overlap
+when standing behind or in front.
+
+Press **Space** while standing nearby to **touch** the sign and open the shared
+**Trail sign** dialog. Cardinal neighboring tiles and the clear space behind
+the board are in reach; diagonal or distant positions are not. Finish a step
+before touching. Escape or OK dismisses the
+dialog without quitting; movement and animation pause while it is open.
+
+**View → Pause animation** (or **P**) pauses animation and movement.
+**View → Tile grid** (or **G**) switches to an already-rendered gridded tile set;
+it does not modify collision or allocate new images during play.
+
+Click **File**
+then **Exit**, or press **F10** (or **Alt+F**) followed by **Enter**, to quit.
+**Alt+V** opens View. Opening any menu pauses movement and animation; closing
+it resumes without catching up, respecting the separate pause setting.
+Pause freezes water as well as the slime. Ordinary steps repaint only the
+status row; menus and dialogs repaint their own damaged rectangles rather than
+restaging the whole text plane. Layout clears old hidden footer backing only on
+initialization/resize. The map uses `set-tile-origin!` with the negative camera
+offset, and every entity uses the same offset. Camera motion does not rebuild
+the map; only the cached water phase changes its stored tile indices.
+
+**F1** or **Help → Controls** opens a small controls dialog in the existing loop.
+It freezes play and Escape closes Help without exiting the scene.
+**F2** or **File → Restart** resets the player, camera, animation, water phase
+and gameplay pause without reloading SVGs, images or sound clips. Grid and sound
+preferences are kept. Old held-arrow repeats cannot resume movement until a
+release or fresh press.
+
+The repository's `tools/browser/jrpg-acceptance.md` is a short actual-app check
+card. Automated worker/native-renderer/recording-audio checks are not a claim
+that physical app, keyboard or speaker acceptance has been performed.
+**Escape** closes an open menu, or exits the scene when no menu is open.
+The shared `console-ui` loop owns keyboard/pointer input without acquiring a
+restoring console screen, so the graphics remain visible. Resize and recovery
+dismiss the menu. Exit restores input and releases all three owned display planes
+and their graphics. Loading the file alone is quiet. For a short
+test in either evaluator, load it and call `(demo-jrpg-scene 10)`; this finite
+mode runs the original finite path animation with 32-pixel artwork scaled to
+the same 64-pixel geometry, without interactive UI. The reference
+evaluator's replay journal cannot sustain the full-resolution continuous version.
+
+### Optional sound feedback
+
+The demo quietly prepares three bundled `.sfx` recipes with `sfx-load` and
+`sfx->clip` once per run. Frequent events reuse these immutable clips rather
+than reading or synthesizing in the animation loop:
+
+| Event | Recipe | Playback gain |
+| --- | --- | --- |
+| Accepted step | `/usr/sounds/wall.sfx` | 0.004 |
+| Blocked movement | `/usr/sounds/wall.sfx` | 0.012 |
+| Touch the sign | `/usr/sounds/pickup.sfx` | 0.02 |
+| Pause/grid/unmute command | `/usr/sounds/rotate.sfx` | 0.006 |
+
+**View → Sound effects** or **M** mutes this run. In a browser, genuinely click
+**Enable sound** before playing; Tauri normally enables sound at startup.
+The demo never enables sound or plays a startup test. Blocked/suspended/missing
+audio skips the current cue, with no queue or later replay. The footer shows
+`Sound on/off/locked/sleep/n/a`; missing recipes show `assets` and a refused
+device shows `error`. Refusal disables effects, not gameplay.
+
+One tracked voice belongs to the demo. New cues replace only that voice; rapid
+step/bump events are throttled to100ms, while explicit sign/UI actions have
+priority. Menus, pause, recovery, mute and exit stop owned playback; pause/grid
+commands can then acknowledge the action with their short UI cue. Other
+programs' voices are not stopped. The finite smoke test stays silent.
+See [chapter 14](14-finite-audio.md#playing-sfx-files) for the data format and
+custom authoring; Bfxr is optional and is not a playback dependency.
 
 ### Same pixels everywhere
 

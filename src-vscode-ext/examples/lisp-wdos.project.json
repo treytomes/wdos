@@ -9,6 +9,9 @@
     { "name": "ELIZA finite example", "entry": "nlp/eliza/example.lisp", "profile": "clean-test" }
   ],
   "testRunners": ["dev/nlp/run-eliza-tests.mjs", "dev/nlp/run-expert-tests.mjs", "dev/nlp/lemma/run-tests.mjs"],
+  "packages": [
+    { "name": "ELIZA standalone", "manifest": "docs/applications/eliza.app.json", "manifestBase": "runtime", "outputRoot": "build/apps" }
+  ],
   "testSuites": [
     { "name": "ELIZA full host acceptance", "runner": "dev/nlp/run-eliza-tests.mjs", "vm": "mixed", "timeoutMs": 1800000, "files": ["nlp/eliza/tests.lisp"] },
     { "name": "VADER retained goldens", "runner": "dev/nlp/run-vader-tests.mjs", "vm": "mixed", "timeoutMs": 600000, "files": ["nlp/vader/tests.lisp", "nlp/vader/trace-tests.lisp", "nlp/vader/vader_lexicon.txt"] },

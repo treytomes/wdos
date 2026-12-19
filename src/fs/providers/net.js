@@ -533,7 +533,7 @@ export class NetProvider {
 
     // `body`: the first open sends the request. The open holds nothing while
     // it waits for the head: a program that lets the folder go meanwhile —
-    // Ctrl+C and abort, say, while a model loads — stops the request.
+    // Host+C and abort, say, while a model loads — stops the request.
     if (connection.sent || connection.url === null) return STATUS.invalid;
     return this.#send(connection).then((status) => {
       if (status !== STATUS.ok) {

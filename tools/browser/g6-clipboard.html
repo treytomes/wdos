@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>G6 clipboard — injected fake only</title>
+<h1>G6 clipboard — no OS access</h1>
+<p>This fixture never uses navigator.clipboard or native commands. All contents are in memory.</p>
+<button id="request">Queue application read</button>
+<button id="write">Queue application write</button>
+<span id="action"></span>
+<pre id="log"></pre>
+<script type="module">
+import { browserClipboard } from '../../src/os/clipboard-browser.js';
+const log=document.querySelector('#log'),panel=document.querySelector('#action');
+let direct=false,reads=0,writes=0,text='fake\r\n🦊é';
+const say=s=>{log.textContent+=s+'\n';};
+const backend=browserClipboard({
+  secure:true,
+  clipboard:{
+    readText(){if(!direct)throw Error('not called directly in click');reads++;say(`direct read ${reads}`);return Promise.resolve(text);},
+    writeText(value){if(!direct)throw Error('not called directly in click');writes++;text=value;say(`direct write ${writes}`);return Promise.resolve();},
+  },
+  show(action){
+    panel.replaceChildren();
+    if(!action)return;
+    const button=document.createElement('button');button.textContent=action.label;
+    button.onclick=e=>{direct=true;try{action.run(e);}finally{direct=false;}};
+    const cancel=document.createElement('button');cancel.textContent='Cancel';
+    cancel.onclick=()=>action.cancel();panel.append(button,cancel);
+  },
+});
+document.querySelector('#request').onclick=()=>{
+  const n=reads;
+  backend.read().then(value=>say(`snapshot ${JSON.stringify(value)}`),e=>say(`error ${e.kind||e.name}`));
+  if(reads!==n)throw Error('VM manufactured activation');
+  say('queued: zero backend reads until separate genuine action');
+};
+document.querySelector('#write').onclick=()=>{
+  const n=writes;
+  backend.write('fake replacement\r\n🦊').then(()=>say('accepted'),e=>say(`error ${e.kind||e.name}`));
+  if(writes!==n)throw Error('VM manufactured activation');
+  say('queued: zero backend writes until separate genuine action');
+};
+say('No polling, startup clipboard access or key handlers installed.');
+</script>

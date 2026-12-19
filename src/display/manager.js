@@ -48,6 +48,8 @@ export class DisplayManager {
     this._types = new Map();
     /** @type {boolean} true while the whole stack needs a redraw */
     this._dirty = true;
+    /** @type {import('./toasts.js').ToastDisplay|null} */
+    this.toasts = null;
     /** @type {import('./page.js').PageLike | null} the size every display is laid out for */
     this._page = null;
     /** @type {(() => void) | null} the render loop's wake-up, if one is attached */
@@ -81,6 +83,7 @@ export class DisplayManager {
    */
   get dirty() {
     if (this._dirty) return true;
+    if(this.toasts?.dirty)return true;
     for (const slot of this._slots) {
       if (slot.mode === displayMode.off) continue;
       if (slot.display.dirty) return true;
@@ -125,6 +128,7 @@ export class DisplayManager {
    * @returns {boolean} true when any layer's contents changed
    */
   tick(page) {
+    let systemChanged=this.toasts?.tick()??false;
     let changed = false;
     for (const slot of this._slots) {
       if (slot.mode === displayMode.off) continue;
@@ -134,7 +138,7 @@ export class DisplayManager {
       this._dirty = true;
       this._noteDirty();
     }
-    return changed;
+    return changed || systemChanged;
   }
 
   /**
@@ -145,6 +149,7 @@ export class DisplayManager {
    */
   nextWakeDelay() {
     if (this._dirty) return 0;
+    if(this.toasts?.dirty)return 0;
     let delay = Infinity;
     for (const slot of this._slots) {
       if (slot.mode === displayMode.off) continue;
@@ -152,6 +157,7 @@ export class DisplayManager {
       const next = slot.display.nextWakeDelay();
       if (next < delay) delay = next;
     }
+    if(this.toasts) delay=Math.min(delay,this.toasts.nextWakeDelay());
     return delay;
   }
 
@@ -343,6 +349,7 @@ export class DisplayManager {
    */
   layout(page) {
     this._page = page;
+    this.toasts?.layout(page);
     const seen = new Set();
     for (const slot of this._slots) {
       for (const display of slot.reserve.values()) {
@@ -404,6 +411,11 @@ export class DisplayManager {
       display.render(ctx, page);
     }
 
+    if(this.toasts){
+      if (typeof ctx.setTransform === 'function') ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';ctx.imageSmoothingEnabled=false;
+      this.toasts.render(ctx,page);drew=true;
+    }
     if (!drew) return;
 
     if (typeof ctx.setTransform === 'function') ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -415,6 +427,7 @@ export class DisplayManager {
   /** Record that the whole stack has just been drawn. */
   clearDirty() {
     this._dirty = false;
+    this.toasts?.clearDirty();
     const seen = new Set();
     for (const slot of this._slots) {
       for (const display of slot.reserve.values()) {

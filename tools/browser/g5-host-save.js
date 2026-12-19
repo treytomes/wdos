@@ -4,7 +4,7 @@ import { createRoot } from '../../src/fs/root.js';
 import { COG_LIBRARY } from '../../src/cog/kernel.js';
 import { SEED_FILES } from '../../src/cog/programs.js';
 import { readAppConfig } from '../../src/config.js';
-import { createConsole, isInterruptKey } from '../../src/os/console.js';
+import { createConsole } from '../../src/os/console.js';
 import { createReplWorkerKernel, canRunInWorker } from '../../src/wasm/repl-worker-kernel.js';
 import { listenForHostKey, keyName } from '../../src/os/host-key.js';
 import { createPromptCommand } from '../../src/os/prompt-command.js';
@@ -142,7 +142,7 @@ async function main() {
     if (state !== 'prompt' || text.typing !== '') { submit('(read-line)'); return; }
     submit('(read-line)');
     timer = window.setTimeout(() => { if (state === 'application-input') machine.interrupt(); }, 10000);
-    note('Application line read: Host+S must refuse. Ordinary s belongs to this read. Ctrl+C interrupts; automatic interrupt in 10s.');
+    note('Application line read: Host+S must refuse. Ordinary s belongs to this read. Host+C interrupts; automatic interrupt in 10s.');
   });
   button('raw', () => submit("(with-input-events '(key) (lambda () (do ((i 0 (+ i 1))) ((= i 10)) (let ((e (input-read-event 1000))) (when e (write e) (newline))))))"));
   button('text', () => submit("(with-input-events '(key text) (lambda () (do ((i 0 (+ i 1))) ((= i 10)) (let ((e (input-read-event 1000))) (when e (write e) (newline))))))"));
@@ -158,10 +158,6 @@ async function main() {
       note(answer && 'refused' in answer ? answer.refused : 'Choice applies to this fixture only.');
     });
   });
-  const interrupt = (/** @type {KeyboardEvent} */ event) => {
-    if (isInterruptKey(event)) { event.preventDefault(); machine.interrupt(); }
-  };
-  window.addEventListener('keydown', interrupt);
   function tick() {
     if (disposed) return;
     console?.tick();
@@ -183,7 +179,7 @@ async function main() {
     disposed = true; cancelAnimationFrame(frame); clearTimeout(timer); clearTimeout(expiry);
     for (const worker of workers) worker.terminate();
     machine.host.closeFiles(); host.dispose(); text?.consoleInput.dispose(); screen.dispose();
-    window.removeEventListener('keydown', interrupt); window.removeEventListener('pagehide', dispose);
+    window.removeEventListener('pagehide', dispose);
     note('Disposed. Reload creates a fresh empty memory home.');
   }
   button('stop', dispose); window.addEventListener('pagehide', dispose, { once: true });

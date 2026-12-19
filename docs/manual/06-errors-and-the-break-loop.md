@@ -123,8 +123,8 @@ restarts: [0] continue [1] abort
 >
 ```
 
-Here the loop was interrupted with **Ctrl+C** and inspected. `continue` let it
-run on, and after a second Ctrl+C, `abort` stopped it.
+Here the loop was interrupted with **Host+C** and inspected. `continue` let it
+run on, and after a second Host+C, `abort` stopped it.
 
 ## Errors inside errors
 
@@ -147,12 +147,19 @@ restarts: [0] abort [1] abort
 Typing `(abort)` as a form ends just that form and keeps you at the same
 level.
 
-## Interrupting with Ctrl+C
+## Interrupting with Host+C
+
+**Host** is Right Ctrl by default, so the default interrupt is **Right Ctrl+C**.
+If your keyboard lacks that key, choose another using the page's **host key**
+control (for example Menu or Insert). The chosen physical Host key is reserved
+for the page; ordinary **Ctrl+C** and **Ctrl+Z** remain application Copy/Undo keys.
+This does not create selection or clipboard behavior in applications that lack it.
+The headless command-line runner still uses terminal **Ctrl+C/SIGINT** to cancel.
 
 wdos does not stop a loop for you: one that never ends runs until you stop it.
 A recursion stops only when it runs out of room, as
 [the next section](#deep-recursion-and-stack-overflow) describes. Press
-**Ctrl+C** while a form is running:
+**Host+C** while a form is running:
 
 ```
 error: interrupted
@@ -164,7 +171,7 @@ restarts: [0] continue [1] abort
 - **`abort`** abandons it. Cleanup code (the *after* part of `dynamic-wind`)
   still runs on the way out.
 
-Ctrl+C also stops a form that waits for a line. The break loop opens where the
+Host+C also stops a form that waits for a line. The break loop opens where the
 read stands, and `continue` reads a line again ([Chapter 3](03-files-and-directories.md#writing-to-the-screen)).
 
 It also interrupts raw event and frame waits. The compiled debugger temporarily
@@ -175,8 +182,8 @@ evaluator instead unwinds a pending input scope without a resumable debugger.
 See [input recovery](12-console-input-and-layers.md#recovery-focus-and-interruption)
 and [frame waits](12-console-input-and-layers.md#delivery-frames-and-page-size).
 
-Ctrl+C does nothing at an idle prompt, and it doesn't interfere with copying
-text you have selected. Your own error handlers never see an interrupt, so a
+Host+C does nothing at an idle prompt. Ordinary Ctrl+C does not interrupt, and
+browser-selected text retains its normal Copy shortcut. Your own error handlers never see an interrupt, so a
 `guard` can't swallow it.
 
 ## Deep recursion and stack overflow
@@ -316,5 +323,5 @@ wdos uses the same wording as cog-lisp, so errors are predictable:
 | `car: not a pair: 5` | A procedure was given a value of the wrong kind |
 | `vector-ref: index 5 out of range for a vector of length 2` | An index past the end |
 | `file not found: /path` | No such file or directory |
-| `interrupted` | You pressed Ctrl+C |
+| `interrupted` | You pressed Host+C |
 | `stack overflow` | Recursion too deep; see above |

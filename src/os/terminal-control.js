@@ -300,9 +300,15 @@ export function createTerminalControl(terminal) {
     }
     if (request === OP.setInputTextCaret) {
       submit();
-      if (buffer.length !== 32 || buffer.subarray(24).some(n => n !== 0) || terminal.consoleInput === undefined) return STATUS.invalid;
+      if (buffer.length !== 32 || buffer.subarray(28).some(n => n !== 0) || terminal.consoleInput === undefined) return STATUS.invalid;
       const v = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-      try { terminal.consoleInput.text.setCaret(v.getFloat64(0,true), v.getFloat64(8,true), v.getFloat64(16,true)); return 0; }
+      const space=v.getUint32(24,true);
+      if(space>1||(space===1&&v.getFloat64(16,true)!==1)) return STATUS.invalid;
+      try {
+        if(space===1) terminal.consoleInput.setTextCellCaret(v.getFloat64(0,true),v.getFloat64(8,true));
+        else terminal.consoleInput.text.setCaret(v.getFloat64(0,true), v.getFloat64(8,true), v.getFloat64(16,true));
+        return 0;
+      }
       catch (error) { return error instanceof TypeError ? STATUS.invalid : STATUS.busy; }
     }
     if (request >= OP.inputCapabilities && request <= OP.readInputEvent) {

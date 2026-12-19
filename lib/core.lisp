@@ -464,7 +464,7 @@ The sections of the reference of the built-ins, in its order: the ones documenta
   ;;   "Characters" "Strings" "Vectors" "Hash tables" "Control"
   ;;   "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files" "Network"
   ;;   "The system" "Smalltalk interop" "Language server" "The compiler and reader")
-  '("Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Audio" "Lists"
+  '("Special forms" "Derived forms" "Equality and types" "Numbers" "Colors" "Audio" "Clipboard" "Lists"
     "Characters" "Strings" "Vectors" "Hash tables" "Control"
     "Conditions and restarts" "Evaluation and macros" "Output" "Ports" "Files"
     "The system" "The compiler and reader" "Directories" "Compiled code" "Images" "XML" "Raster drawing" "SVG graphics"))

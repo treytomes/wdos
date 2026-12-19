@@ -147,6 +147,11 @@ export async function measure({ runtime, compiler, config, spawn, timeout = 1200
       return halted;
     },
     realTime: () => BigInt(Math.floor(performance.now() - bootTime)),
+    // This nongraphical measurement owns no bitmap jobs or tile map staging,
+    // but must satisfy the worker bridge's top-level lifecycle cleanup contract.
+    cancelBitmapFiles: () => false,
+    finishClipboard: () => {},
+    _graphics: { tiles: { transaction: null } },
     mirrorConsoleKeys: (/** @type {Int32Array} */ keys) => {
       keys.fill(0); // This non-interactive measurement has no physical keyboard.
       return () => {};

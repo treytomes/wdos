@@ -57,7 +57,7 @@ is in its comment.
 (define kept 0)
 (restore "/home/t.wdimg")
 kept                             ; 4242
-(let spin () (spin))             ; then Ctrl+C: "error: interrupted"; type abort
+(let spin () (spin))             ; then Host+C: "error: interrupted"; type abort
 ```
 
 Then the file associations, with wdos closed:

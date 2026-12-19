@@ -32,6 +32,9 @@ import { createPngCodec, decodePng, encodePng, inspectPng, pngChunk, PNG_LIMITS 
 import { decodePng as glyphDecodePng } from './glyph-sheet.mjs';
 import { ATLAS, check, group, makeKeyboard, makeContext, makeCanvas, makeWindow, makeDocument, pageOf, report } from './paces-fixtures.mjs';
 import { COG_IMAGES, imagePath } from '../src/cog/images.js';
+import { COG_LIBRARY } from '../src/cog/kernel.js';
+import { COG_SOUNDS, soundPath } from '../src/cog/sounds.js';
+import { RecordingAudioBackend } from '../src/os/audio-backend.js';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 /** @param {import('../src/fs/vfs.js').Vfs} vfs trusted test tree @param {string} path path @param {Uint8Array} bytes fixture */
@@ -74,6 +77,48 @@ function request(host, op, target, value = 0) {
   return { status, packet, view };
 }
 group('graphics layers');
+await check('tile origin: fractional native drawing/culling and portable capture share translation',()=>{
+  const display=new TileDisplay({tileSize:1,cellSize:2,createCanvas:()=>makeCanvas(),
+    image:{width:2,height:1,data:new Uint8ClampedArray([255,0,0,255,0,0,255,255])}});
+  display.layout(pageOf(4,2));display.setCell(0,0,0);display.setCell(1,0,1);
+  display.setOrigin(-0.5,0.25);
+  const context=makeContext();
+  /** @type {number[][]} */const rectangles=[];
+  /** @param {unknown[]} args native draw arguments */
+  const draw=(...args)=>{rectangles.push(args.slice(5).map(Number));};
+  context.drawImage=draw;
+  display.render(context,pageOf(4,2));
+  assert.deepEqual(rectangles,[[-0.5,0.25,2,2],[1.5,0.25,2,2]]);
+  const capture=prepareCapture(display,4,2);
+  display.setOrigin(3,0);
+  const expected=[255,0,0,255,0,0,255,255,0,0,255,255,0,0,0,0];
+  assert.deepEqual([...capture().data],[...expected,...expected],'prepared capture retains the translated snapshot');
+  display.render(makeContext(),pageOf(4,2));
+  assert.equal(display.drawn,1);assert.equal(display.culled,1);
+  assert.throws(()=>display.setOrigin(NaN,0));assert.throws(()=>display.setOrigin(0,1048577));
+  assert.equal(display.originX,3);assert.equal(display.originY,0);
+});
+await check('tile origin: malformed packets and poisoned batch suffixes refuse before effects',()=>{
+  const {manager,text}=stack(),g=new Graphics(manager,text);
+  manager.setMode(0,4);
+  const h=new Uint8Array(16),hv=new DataView(h.buffer);
+  assert.equal(g.call(0,h),16);const id=hv.getUint32(4,true);
+  /** @param {number} op operation @param {number} x origin @param {number} y origin */
+  const packet=(op,x,y)=>{
+    const bytes=new Uint8Array(24),v=new DataView(bytes.buffer);
+    v.setUint32(0,id,true);v.setUint32(4,op,true);v.setFloat64(8,x,true);v.setFloat64(16,y,true);return bytes;
+  };
+  const d=/** @type {TileDisplay} */(manager.display(0));d.setCell(0,0,3);
+  assert.equal(g.call(12,packet(431,-1.25,0.5)),0);
+  const query=packet(430,0,0);assert.equal(g.call(12,query),24);
+  assert.equal(new DataView(query.buffer).getFloat64(8,true),-1.25);
+  const batch=new Uint8Array(56),v=new DataView(batch.buffer);
+  v.setUint32(0,24,true);batch.set(packet(431,8,9),4);
+  v.setUint32(28,24,true);batch.set(packet(431,Infinity,0),32);
+  assert.equal(g.call(14,batch),STATUS.invalid);
+  assert.equal(d.originX,-1.25);assert.equal(d.originY,0.5);assert.equal(d.cell(0,0),3);
+  assert.equal(g.call(12,packet(431,0,0).subarray(0,23)),STATUS.invalid);
+});
 await check('F4 PNG codec: real Node PNG fixtures, deterministic writer, supported transparency and bounded malformed input', async () => {
   assert.deepEqual(readFileSync(join(ROOT,'tools/fixtures/images/checker.png')), Buffer.from(CHECKER_PNG));
   assert.deepEqual(await decodePng(CHECKER_PNG,nodePngInflate), CHECKER);
@@ -874,8 +919,8 @@ await check('backdrop setters affect transparent cells, not opaque cells or sele
 });
 
 /** @param {boolean} compiled evaluator
- * @param {{ homeSource?: string, homeInit?: string }} [options] actual boot integration
-  * @returns {Promise<{ vfs: import('../src/fs/vfs.js').Vfs, manager: DisplayManager, text: TextDisplay, machine: Machine, posts: any[], type: (line: string, settle?: boolean) => Promise<void>, wait: () => Promise<void>, key: (key: string) => void, stop: () => void }>} prompt */
+ * @param {{ homeSource?: string, homeInit?: string, audio?: () => import('../src/os/audio-backend.js').AudioBackend }} [options] actual boot integration
+  * @returns {Promise<{ vfs: import('../src/fs/vfs.js').Vfs, manager: DisplayManager, text: TextDisplay, machine: Machine, posts: any[], type: (line: string, settle?: boolean) => Promise<void>, wait: () => Promise<void>, key: (key: string, options?: Partial<KeyboardEvent>) => void, down: (key: string) => void, up: (key: string) => void, stop: () => void }>} prompt */
 async function prompt(compiled, options = {}) {
   const { manager, text, keyboard } = stack();
   /** @type {any[]} */ const posts = [];
@@ -891,7 +936,7 @@ async function prompt(compiled, options = {}) {
     },
   }) : createCogKernel({ config: APP_CONFIG, init: options.homeInit === undefined ? null : '/etc/init.lisp', homeSource: options.homeSource,
     readLib: (path) => readFileSync(join(ROOT, path), 'utf8') });
-  const vfs = createRoot();
+  const vfs = createRoot({...(options.audio ? {audio:options.audio} : {})});
   seedRoot(vfs, [
     ['/usr/examples/console-backdrop-init.lisp', readFileSync(join(ROOT, 'docs/examples/console-backdrop-init.lisp'), 'utf8')],
     ['/lib/documentation.lisp', readFileSync(join(ROOT, 'lib/documentation.lisp'), 'utf8')],
@@ -900,6 +945,9 @@ async function prompt(compiled, options = {}) {
     ['/lib/xml.lisp', readFileSync(join(ROOT, 'lib/xml.lisp'), 'utf8')],
     ['/lib/svg.lisp', readFileSync(join(ROOT, 'lib/svg.lisp'), 'utf8')],
     ...COG_IMAGES.map((path) => /** @type {[string, string]} */ ([imagePath(path), readFileSync(join(ROOT, path), 'utf8')])),
+    ...COG_LIBRARY.filter(path=>['lib/pretty.lisp','lib/sfx.lisp','lib/audio-synth.lisp','lib/console-ui.lisp'].includes(path)||path.startsWith('lib/console-ui/'))
+      .map(path=>/** @type {[string,string]} */([`/${path}`,readFileSync(join(ROOT,path),'utf8')])),
+    ...COG_SOUNDS.map(path=>/** @type {[string,string]} */([soundPath(path),readFileSync(join(ROOT,path),'utf8')])),
   ]);
   if (options.homeInit !== undefined) seedRoot(vfs, [
     ['/home/init.lisp', options.homeInit],
@@ -917,7 +965,8 @@ async function prompt(compiled, options = {}) {
     throw new Error('prompt did not return');
   };
   await wait();
-  return { vfs, manager, text, machine, posts, wait, key(key) { keyboard.key(key); keyboard.release(key); },
+  return { vfs, manager, text, machine, posts, wait, key(key, options) { keyboard.key(key, options); keyboard.release(key, options); },
+    down(key) {keyboard.key(key);}, up(key) {keyboard.release(key);},
     stop() { for (const port of ports) port.terminate(); if (!machine.host.halted) machine.host.syscall(SYSCALL.exit, 0); }, async type(line, settle = true) {
     for (const key of line) { keyboard.key(key); keyboard.release(key); }
     keyboard.key('Enter'); keyboard.release('Enter');
@@ -2556,6 +2605,146 @@ await check('F6 native TileDisplay: conversion, fractional offsets, overlap row 
   draws.length=0;d.render(ctx,pageOf(4,3));assert.deepEqual(draws[0]?.slice(5),[0,0,3,2]);
   d.clearAssets();
 });
+await check('JRPG loading compiled: cold run shows library/asset stages before handing over to the UI',async()=>{
+  const p=await prompt(true);
+  try {
+    seedRoot(p.vfs,[['/usr/examples/jrpg-scene.lisp',readFileSync(join(ROOT,'docs/examples/jrpg-scene.lisp'),'utf8')]]);
+    const seen=new Set();
+    p.text.setCell(0,0,75);
+    await p.type('(run-file "/usr/examples/jrpg-scene.lisp")',false);
+    await until(p.machine,()=>{
+      const plane=p.manager.display(0);
+      if(!(plane instanceof TextDisplay))return false;
+      const panel=output(plane);
+      for(const label of ['Preparing demo','Loading sound recipes','Loading graphics library','Rendering terrain SVG','Ready - arrows move'])
+        if(panel.includes(label))seen.add(label);
+      return panel.includes('File')&&panel.includes('Pos: 1,2')&&p.text.consoleInput.selection===2;
+    });
+    for(const label of ['Preparing demo','Loading sound recipes','Loading graphics library','Rendering terrain SVG','Ready - arrows move'])
+      assert.ok(seen.has(label),`visible cold loading stage: ${label}`);
+    assert.equal(p.text.cell(0,0),'K');
+    p.key('Escape');await p.wait();
+    assert.equal(p.machine.host._graphics.displays.entries.size,0);
+    assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+  } finally {p.stop();}
+});
+await check('JRPG finishing compiled: Escape cancels early/partial loading and a fresh run remains usable',async()=>{
+  const p=await prompt(true);
+  try {
+    seedRoot(p.vfs,[['/usr/examples/jrpg-scene.lisp',readFileSync(join(ROOT,'docs/examples/jrpg-scene.lisp'),'utf8')]]);
+    const panel=()=>p.manager.display(0) instanceof TextDisplay
+      ? output(/** @type {TextDisplay} */(p.manager.display(0))) : '';
+    for(const stage of ['Preparing demo','Rendering slime walk-3']){
+      await p.type('(run-file "/usr/examples/jrpg-scene.lisp")',false);
+      await until(p.machine,()=>panel().includes(stage)&&p.text.consoleInput.selection===2);
+      if(stage.includes('walk'))assert.ok(p.machine.host._graphics.bitmaps.bytes>0,'partial graphics exist before cancellation');
+      p.key('Escape');await p.wait();
+      const g=p.machine.host._graphics;
+      assert.equal(g.displays.entries.size,0);assert.equal(g.bitmaps.bytes,0);
+      assert.equal(g.sprites.entries.size,0);assert.equal(g.tiles.entries.size,0);
+      assert.equal(p.text.consoleInput.selection,0);
+      assert.doesNotMatch(output(p.text),/error:/u);
+    }
+    await p.type('(run-file "/usr/examples/jrpg-scene.lisp")',false);
+    await until(p.machine,()=>panel().includes('File')&&panel().includes('Pos: 1,2'));
+    p.key('ArrowRight');await until(p.machine,()=>panel().includes('Pos: 2,2'));
+    assert.ok(panel().includes('Face:R'));
+    p.key('ArrowUp');await until(p.machine,()=>panel().includes('Blocked at 2,1'));
+    const sprite=/** @type {SpriteDisplay} */(p.manager.display(1)).sprites[1];
+    assert.ok(sprite?.tint,'blocked movement has visible transient feedback');
+    await until(p.machine,()=>sprite.tint===null);
+    assert.ok(!panel().includes('Space: touch sign'),'interaction hint appears only in reach');
+    p.key('F1');await until(p.machine,()=>panel().includes('Controls')&&panel().includes('F2'));
+    const position=[sprite.x,sprite.y];
+    p.key('ArrowRight');
+    for(let n=0;n<20;n++){p.machine.tick();await new Promise(r=>setTimeout(r,2));}
+    assert.deepEqual([sprite.x,sprite.y],position,'Help owns input and freezes movement');
+    p.key('Escape');await until(p.machine,()=>!panel().includes('Controls'));
+    assert.equal(p.text.consoleInput.selection,2,'closing Help does not exit');
+    const ground=/** @type {TileDisplay} */(p.manager.display(2)),plain=ground.image;
+    p.key('g');await until(p.machine,()=>ground.image!==plain);
+    const gridded=ground.image;
+    p.key('p');await until(p.machine,()=>panel().includes('Paused:'));
+    const g=p.machine.host._graphics,images=[...g.bitmaps.entries.keys()],sets=[...g.tiles.entries.keys()];
+    p.key('F2');await until(p.machine,()=>panel().includes('Pos: 1,2')&&panel().includes('Face:D')&&sprite.x===96);
+    assert.deepEqual([...g.bitmaps.entries.keys()],images,'restart reuses all images');
+    assert.deepEqual([...g.tiles.entries.keys()],sets,'restart reuses tile sets');
+    assert.equal(ground.image,gridded,'restart keeps grid preference');
+    assert.ok(!panel().includes('Paused:'),'restart resets gameplay pause');
+    assert.equal(ground.originX,0);assert.equal(ground.originY,0);
+    p.key('ArrowRight');await until(p.machine,()=>panel().includes('Pos: 2,2'));
+    p.key('F10');await until(p.machine,()=>panel().includes('Restart (F2)'));
+    p.key('ArrowDown');p.key('Enter');
+    await until(p.machine,()=>panel().includes('Pos: 1,2')&&sprite.x===96);
+    p.key('ArrowRight');await until(p.machine,()=>panel().includes('Pos: 2,2'));
+    p.down('ArrowRight');p.key('F2');
+    await until(p.machine,()=>panel().includes('Pos: 1,2')&&sprite.x===96);
+    p.key('ArrowRight',{repeat:true});
+    for(let n=0;n<100;n++){p.machine.tick();await new Promise(r=>setTimeout(r,2));}
+    assert.equal(sprite.x,96,'restart refuses the old held arrow until release');
+    p.key('ArrowRight');await until(p.machine,()=>panel().includes('Pos: 2,2'));
+    p.key('h',{altKey:true});await until(p.machine,()=>panel().includes('Controls (F1)'));
+    p.key('Enter');await until(p.machine,()=>panel().includes('Controls')&&panel().includes('Browser audio'));
+    p.key('Escape');await until(p.machine,()=>!panel().includes('Controls'));
+    p.key('Escape');await p.wait();
+    assert.equal(g.displays.entries.size,0);assert.equal(g.bitmaps.bytes,0);
+    assert.equal(g.sprites.entries.size,0);assert.equal(g.tiles.entries.size,0);
+  } finally {p.stop();}
+});
+await check('JRPG sounds compiled: gameplay cues, menu mute, recovery, refusal and exit without OS audio',async()=>{
+  const backend=new RecordingAudioBackend(),p=await prompt(true,{audio:()=>backend});
+  try {
+    seedRoot(p.vfs,[['/usr/examples/jrpg-scene.lisp',readFileSync(join(ROOT,'docs/examples/jrpg-scene.lisp'),'utf8')]]);
+    await p.type('(load "/usr/examples/jrpg-scene.lisp")');
+    assert.equal(backend.events.length,0);
+    const panel=()=>output(/** @type {TextDisplay} */(p.manager.display(0)));
+    await p.type('(run-file "/usr/examples/jrpg-scene.lisp")',false);
+    await until(p.machine,()=>p.manager.display(0).mode===2&&panel().includes('Pos: 1,2'));
+    assert.equal(backend.events.length,0,'startup is silent');
+    p.key('ArrowRight');await until(p.machine,()=>panel().includes('Pos: 2,2'));
+    assert.equal(backend.events.at(-1)?.gain,0.004);
+    p.key('ArrowUp');await until(p.machine,()=>panel().includes('Blocked at 2,1'));
+    assert.equal(backend.events.at(-1)?.gain,0.012);
+    p.key('F10');await until(p.machine,()=>panel().includes('Exit'));
+    assert.equal(backend.voices.size,0,'opening a menu stops owned cues');
+    p.key('Escape');await until(p.machine,()=>!panel().includes('Exit'));
+    p.key('ArrowLeft');await until(p.machine,()=>panel().includes('Pos: 1,2'));
+    p.key(' ');await until(p.machine,()=>panel().includes('Trail sign'));
+    assert.equal(backend.events.at(-1)?.gain,0.02);
+    p.key('Escape');await until(p.machine,()=>!panel().includes('Trail sign'));
+    p.key('v',{altKey:true});await until(p.machine,()=>panel().includes('Sound effects (M)'));
+    p.key('ArrowDown');p.key('ArrowDown');p.key('Enter');
+    await until(p.machine,()=>panel().includes('Sound off'));
+    assert.equal(backend.voices.size,0);
+    const starts=backend.events.filter(e=>e.kind==='start').length;
+    p.key('ArrowRight');await until(p.machine,()=>panel().includes('Pos: 2,2'));
+    assert.equal(backend.events.filter(e=>e.kind==='start').length,starts,'muted motion is silent');
+    backend.setState('blocked');p.key('m');
+    await until(p.machine,()=>panel().includes('Sound locked'));
+    backend.setState('ready');
+    for(let n=0;n<30;n++){p.machine.tick();await new Promise(r=>setTimeout(r,2));}
+    assert.equal(backend.events.filter(e=>e.kind==='start').length,starts,'activation does not replay skipped cues');
+    p.key('g');await until(p.machine,()=>backend.voices.size===1);
+    assert.equal(backend.events.at(-1)?.gain,0.006);
+    p.text.consoleInput.recover(3);
+    await until(p.machine,()=>backend.voices.size===0&&p.machine.host.waitingForFrame);
+    for(let n=0;n<60;n++){p.machine.tick();await new Promise(r=>setTimeout(r,2));}
+    p.key('ArrowLeft');await until(p.machine,()=>panel().includes('Pos: 1,2'));
+    assert.equal(backend.voices.size,1,'a fresh step after recovery plays its own cue');
+    p.key('Escape');await p.wait();
+    assert.equal(backend.voices.size,0,'exit stops this run voice');
+    assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+    assert.equal(p.machine.host._graphics.displays.entries.size,0);
+    backend.start=()=>{throw new Error('recording refusal');};
+    await p.type('(run-file "/usr/examples/jrpg-scene.lisp")',false);
+    await until(p.machine,()=>p.manager.display(0).mode===2&&panel().includes('Pos: 1,2'));
+    p.key('ArrowRight');await until(p.machine,()=>panel().includes('Pos: 2,2')&&panel().includes('Sound error'));
+    assert.equal(backend.voices.size,0,'refused sound does not stop gameplay or retry');
+    p.key('Escape');await p.wait();
+    assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+    assert.equal(p.machine.host._graphics.displays.entries.size,0);
+  } finally {p.stop();}
+});
 await check('F6 raw graphics: retained released sources, atomic suffixes, bounded staging and deterministic reset',()=>{
   const {manager,text}=stack(),g=new Graphics(manager,text);
   manager.setMode(0,4);
@@ -2582,6 +2771,83 @@ await check('F6 raw graphics: retained released sources, atomic suffixes, bounde
 });
 for(const compiled of [false,true]) {
   const label=compiled?'compiled':'reference';
+  await check(`JRPG sounds ${label}: quiet preparation, bounded cues, mute/readiness and owned-voice cleanup`,async()=>{
+    const backend=new RecordingAudioBackend(),p=await prompt(compiled,{audio:()=>backend});
+    try {
+      seedRoot(p.vfs,[['/usr/examples/jrpg-scene.lisp',readFileSync(join(ROOT,'docs/examples/jrpg-scene.lisp'),'utf8')]]);
+      await p.type('(load "/usr/examples/jrpg-scene.lisp")');
+      await p.type('(define sound-bank (%jrpg-make-sounds))');
+      assert.equal(backend.events.length,0,'load/render never plays or activates sound');
+      await p.type('(define caller-voice (audio-play-voice! (audio-clip #(1000 0 -1000 0) 8000) 0.01))');
+      await p.type("(%jrpg-play-sound! sound-bank 'step 1000)");
+      assert.equal(backend.voices.size,2);assert.equal(backend.events.at(-1)?.gain,0.004);
+      assert.ok([...backend.voices].some(v=>v.buffer.length===360),'step uses the cached wall recipe');
+      const starts=backend.events.filter(e=>e.kind==='start').length;
+      await p.type("(%jrpg-play-sound! sound-bank 'blocked 1001)");
+      assert.equal(backend.events.filter(e=>e.kind==='start').length,starts,'repeated bumps are throttled');
+      await p.type("(%jrpg-play-sound! sound-bank 'touch 1002)");
+      assert.equal(backend.voices.size,2,'replace only this bank voice, never the caller voice');
+      assert.equal(backend.events.at(-1)?.gain,0.02);
+      assert.ok([...backend.voices].some(v=>v.buffer.length===960),'touch uses pickup');
+      await p.type('(vector-set! sound-bank 2 #f)');
+      await p.type('(%jrpg-stop-sounds! sound-bank)');
+      assert.equal(backend.voices.size,1);
+      await p.type("(list (audio-voice-state caller-voice) (vector-ref sound-bank 1))");
+      assert.match(output(p.text),/\(playing #f\)/u);
+      await p.type('(audio-stop! caller-voice)');
+      await p.type('(vector-set! sound-bank 2 #t)');
+      backend.setState('blocked');
+      const before=backend.events.filter(e=>e.kind==='start').length;
+      await p.type("(%jrpg-play-sound! sound-bank 'step 1500)");
+      backend.setState('ready');
+      assert.equal(backend.events.filter(e=>e.kind==='start').length,before,'not-ready cues are never replayed');
+      await p.type("(%jrpg-play-sound! sound-bank 'ui 1501)");
+      assert.equal(backend.voices.size,1);assert.equal(backend.events.at(-1)?.gain,0.006);
+      assert.equal([...backend.voices][0]?.buffer.length,320);
+      backend.setState('suspended');
+      await p.type('(%jrpg-stop-sounds! sound-bank)');
+      assert.equal(backend.voices.size,0);
+      await p.type('(vector-ref sound-bank 1)');assert.match(output(p.text),/#f/u);
+      // Corrupt only this isolated fixture's trusted seed, never a user VFS.
+      const fd=await p.vfs.open('/usr/sounds/pickup.sfx',OPEN.write|OPEN.truncate);
+      assert.ok(fd>=0);await p.vfs.write(fd,new TextEncoder().encode('(invalid-recipe)'));await p.vfs.close(fd);
+      const beforeBadAssets=backend.events.filter(e=>e.kind==='start').length;
+      await p.type('(define bad-sound-bank (%jrpg-make-sounds))');
+      await p.type('(list (vector-ref bad-sound-bank 2) (vector-ref bad-sound-bank 4))');
+      assert.match(output(p.text),/\(#f assets-refused\)/u);
+      assert.equal(backend.events.filter(e=>e.kind==='start').length,beforeBadAssets,'corrupt optional assets do not play');
+    } finally {p.stop();}
+  });
+  await check(`tile origin ${label}: public translation preserves cells, captures and batches 100 changes`,async()=>{
+    const p=await prompt(compiled);
+    try {
+      await p.type("(define origin-display (make-display 'tile))");
+      await p.type('(resize-display! origin-display 4 2)');
+      await p.type('(define origin-image (make-image 2 1 color:red))');
+      await p.type('(define origin-set (make-tile-set origin-image 1 1))');
+      await p.type('(set-display-tile-set! origin-display origin-set)');
+      await p.type('(set-cell-size! origin-display 2 2)');
+      await p.type('(set-tile-map! origin-display #(#(0 1)))');
+      await p.type('(set-tile-origin! origin-display -0.5 0.25)');
+      await p.type('(define origin-snapshot (image-region origin-display 0 0 4 2))');
+      await p.type('(list (= (car (tile-origin origin-display)) -0.5) (tile origin-display 1 0) (color-alpha (image-pixel origin-snapshot 3 0)))');
+      assert.match(output(p.text),/\(#t 1 0\)/u);
+      const before=p.posts.length;
+      await p.type('(do ((n 0 (+ n 1))) ((= n 100)) (set-tile-origin! origin-display (- n) (/ n 2)))');
+      if(compiled)assert.deepEqual(p.posts.slice(before).filter(m=>m.type==='graphics-text-batch').map(m=>m.bytes.length),[2800]);
+      await p.type('(list (= (car (tile-origin origin-display)) -99) (= (cadr (tile-origin origin-display)) 49.5) (tile origin-display 1 0))');
+      assert.match(output(p.text),/\(#t #t 1\)/u);
+      await p.type("(guard (e (else 'origin-refused)) (set-tile-origin! origin-display 0 1048577))");
+      assert.match(output(p.text),/origin-refused/u);
+      await p.type('(set-display-tile-set! origin-display #f)');
+      await p.type('(release-display! origin-display)');
+      await p.type('(release-tile-set! origin-set)');
+      await p.type('(release-image! origin-image)');
+      await p.type('(release-image! origin-snapshot)');
+      assert.equal(p.machine.host._graphics.displays.entries.size,0);
+      assert.equal(p.machine.host._graphics.bitmaps.bytes,0);
+    } finally {p.stop();}
+  });
   await check(`F6 ${label}: public tile sets, map copies, indices, empty cells, offsets, resize, scrolling, reserve retention and release`,async()=>{
     const p=await prompt(compiled);
     try {
@@ -2762,23 +3028,369 @@ for(const compiled of [false,true]) {
       seedRoot(p.vfs,[['/usr/examples/jrpg-scene.lisp',readFileSync(join(ROOT,'docs/examples/jrpg-scene.lisp'),'utf8')]]);
       await p.type('(load "/usr/examples/jrpg-scene.lisp")');
       const g=p.machine.host._graphics;
-      assert.equal(p.manager.display(0).mode,0);assert.equal(p.manager.display(1).mode,0);assert.equal(g.bitmaps.bytes,0);
-      // The sprite layer is in front of the map: the slime walks on layer 0.
+       for(const slot of [0,1,2])assert.equal(p.manager.display(slot).mode,0);
+       assert.equal(g.bitmaps.bytes,0);
+       await p.type('(list jrpg-scene-cell (vector-length jrpg-scene-map) (vector-length (vector-ref jrpg-scene-map 0)))');
+        assert.match(output(p.text),/\(64 10 20\)/u);
+        await p.type('(list (%jrpg-passable? -1 2) (%jrpg-passable? 2 1) (%jrpg-passable? 0 0) (%jrpg-passable? 1 1) (%jrpg-passable? 1 2))');
+        assert.match(output(p.text),/\(#f #f #f #t #t\)/u);
+        await p.type('(list (%jrpg-camera 19 9 640 480) (%jrpg-camera 1 2 1600 960) (%jrpg-near-sign? 1 2) (%jrpg-near-sign? 4 2))');
+        assert.match(output(p.text),/\(\(640 160\) \(0 0\) #t #f\)/u);
+        await p.type('(list (and (%jrpg-blocking-entity 1 2 1 3) #t) (and (%jrpg-blocking-entity 1 3 1 4) #t) (and (%jrpg-blocking-entity 1 4 1 3) #t) (and (%jrpg-blocking-entity 0 3 1 3) #t) (and (%jrpg-blocking-entity 0 4 1 4) #t))');
+        assert.match(output(p.text),/\(#f #t #t #f #f\)/u);
+        await p.type('(list (%jrpg-near-sign? 1 3) (%jrpg-near-sign? 0 3) (%jrpg-near-sign? 2 3) (%jrpg-near-sign? 1 4) (%jrpg-near-sign? 0 2))');
+        assert.match(output(p.text),/\(#t #t #t #t #f\)/u);
+       // Layer 0 is the foreground UI; the slime walks on layer 1 above map 2.
       /** @type {number[]} */ const placed=[];
       const from=output(p.text).length;
-      const run=p.type('(run-file "/usr/examples/jrpg-scene.lisp")');
-      for(let k=0;k<200&&placed.length<3;k++){
+       let finished=false;
+       const run=p.type('(demo-jrpg-scene 10)').then(()=>{finished=true;});
+       // SVG rasterization at 64px takes longer than the old 32px setup.
+       for(let k=0;k<3000&&!finished&&placed.length<3;k++){
         await new Promise(r=>setTimeout(r,5));
-        const s=/** @type {any} */ (p.manager.display(0)).sprites?.[1];if(s&&!placed.includes(s.x))placed.push(s.x);
+         const s=/** @type {any} */ (p.manager.display(1)).sprites?.[1];if(s&&!placed.includes(s.x))placed.push(s.x);
       }
-      await run;
-      assert.ok(placed.length>=2&&placed.every(x=>x%28===0),`the slime walked the path: ${placed}`);
-      assert.doesNotMatch(output(p.text).slice(from),/error:|break>|1>/u,output(p.text).slice(from));
+       await run;
+       assert.doesNotMatch(output(p.text),/error:|break>|1>/u,output(p.text));
+       assert.ok(placed.length>=2&&placed.every(x=>x>=32&&x<=1248),`the slime walked the expanded path: ${placed}`);
       assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);assert.equal(g.sprites.entries.size,0);
-      assert.equal(p.manager.display(0).mode,0);assert.equal(p.manager.display(1).mode,0);
-      await p.type("(set-display-mode! 1 'pixel)");
+       for(const slot of [0,1,2])assert.equal(p.manager.display(slot).mode,0);
+       await p.type("(define busy-jrpg (make-display 'pixel))");
+       await p.type('(install-display! busy-jrpg 1)');
       await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/jrpg-scene.lisp"))');assert.match(output(p.text),/busy-refused/u);
-      await p.type("(set-display-mode! 1 'off)");
+       await p.type('(uninstall-display! busy-jrpg)');
+       await p.type('(release-display! busy-jrpg)');
+       await p.type('(set! busy-jrpg #f)');
+       await p.type("(guard (e (else 'limit-refused)) (demo-jrpg-scene 11))");
+       assert.match(output(p.text),/limit-refused/u);assert.equal(g.bitmaps.bytes,0);
+        if(compiled){
+          /** @param {() => boolean} predicate state @param {string} label stage */
+          const sceneUntil=async(predicate,label)=>{
+            try {await until(p.machine,predicate);}
+            catch(error){throw new Error(`${label}: ${error}\n${output(p.text)}\n${output(/** @type {TextDisplay} */(p.manager.display(0)))}`);}
+          };
+           const continuousFrom=output(p.text).length;
+           await p.type('42');
+           p.text.setCell(0,0,75);
+           /** @type {Set<string>} */const loadingSnapshots=new Set();
+           let earlyLoading=false,renderedLoading=false;
+          await p.type('(run-file "/usr/examples/jrpg-scene.lisp")',false);
+            await sceneUntil(()=>{
+              const plane=p.manager.display(0);
+              if(plane instanceof TextDisplay){
+                const text=output(plane);
+                if(text.includes('Loading JRPG scene')){
+                  if(loadingSnapshots.size<64)loadingSnapshots.add(text);
+                  if(g.bitmaps.bytes===0&&text.includes('Preparing demo'))earlyLoading=true;
+                  if(!renderedLoading){
+                    const render=plane.render.bind(plane);let paints=0;
+                    plane.render=(ctx,page)=>{paints++;render(ctx,page);};
+                    p.manager.render(makeContext(),pageOf(640,480));
+                    plane.render=render;
+                    assert.equal(paints,1,'loading layer is actually presented without a screen/input lease');
+                    renderedLoading=true;
+                  }
+                }
+                return p.text.consoleInput.selection===2&&text.includes('File')&&text.includes('Pos: 1,2')&&
+                  /** @type {SpriteDisplay} */(p.manager.display(1)).sprites?.length===3;
+              }
+              return false;
+            },'initial UI and loading log');
+           assert.ok(earlyLoading&&renderedLoading,'loading appears before graphics allocation');
+           assert.ok([...loadingSnapshots].some(text=>text.includes('Rendering terrain SVG')));
+           assert.ok([...loadingSnapshots].some(text=>text.includes('Rendering slime walk-4')));
+           assert.ok([...loadingSnapshots].some(text=>text.includes('Ready - arrows move')));
+          const overlay=/** @type {TextDisplay} */(p.manager.display(0));
+          const sprite=/** @type {SpriteDisplay} */(p.manager.display(1)).sprites[1];
+          assert.ok(sprite);
+          assert.equal(p.text.cell(0,0),'K','the UI never paints the caller console');
+          const ground=/** @type {TileDisplay} */(p.manager.display(2));
+          assert.equal(ground.tileWidth,64);assert.equal(ground.tileHeight,64);
+          assert.equal(ground.cellWidth,64);assert.equal(ground.cellHeight,64);
+          assert.equal(ground._cells.size,200);
+          assert.equal(ground.cell(19,9),3,'the expanded map retains its far corner offscreen');
+          assert.ok(sprite.image);
+          assert.equal(sprite.image.width,64);assert.equal(sprite.image.height,64);
+          await sceneUntil(()=>sprite.x===96&&sprite.y===128,'initial player position');
+          assert.equal(ground.image?.width,256);assert.equal(ground.image?.height,128,'two cached water phases');
+          const atlas=ground.image?.data;
+          assert.ok(atlas);
+          for(let y=0;y<64;y++){
+            assert.deepEqual([...atlas.slice((y*256+127)*4,(y*256+127)*4+4)],[42,111,219,255],'no brown water seam');
+            for(let x=0;x<64;x++){
+              const original=(y*256+64+x)*4, flipped=((y+64)*256+64+63-x)*4;
+              assert.deepEqual(atlas.slice(original,original+4),atlas.slice(flipped,flipped+4),'water phase is an exact horizontal reflection');
+            }
+          }
+          const initial=sprite.x;
+          const cellWrite=overlay.setConsoleCell.bind(overlay);
+          let paintedCells=0;const paintedRows=new Set();
+          overlay.setConsoleCell=(...args)=>{paintedCells++;paintedRows.add(args[1]);cellWrite(...args);};
+          /** @type {number[]} */ const travel=[];
+          const travelFrames=new Set();
+          p.key('ArrowRight');
+          await sceneUntil(()=>{
+            if(!travel.includes(sprite.x))travel.push(sprite.x);
+            travelFrames.add(sprite.image);
+            return output(overlay).includes('Pos: 2,2');
+          },'smooth arrow movement');
+          overlay.setConsoleCell=cellWrite;
+          assert.ok(travel.some(x=>x>initial&&x<initial+64),`intermediate positions: ${travel}`);
+          assert.ok(travelFrames.size>=2,'slime animation continues while moving');
+          assert.ok(paintedCells<=160,`movement paints a footer, not a whole screen: ${paintedCells} cells`);
+          assert.deepEqual([...paintedRows],[overlay.rows-1]);
+          assert.equal(sprite.x,initial+64);
+          const waterBytes=g.bitmaps.bytes;
+          const waterImages=[...g.bitmaps.entries.keys()];
+          const waterPhase=ground.cell(2,1);
+          await sceneUntil(()=>ground.cell(2,1)!==waterPhase,'water animation');
+          assert.ok([1,5].includes(ground.cell(2,1)??-1));
+          assert.equal(g.bitmaps.bytes,waterBytes);
+          assert.deepEqual([...g.bitmaps.entries.keys()],waterImages,'water never allocates/uploads new images while running');
+          const atWater=sprite.x;
+          p.key('ArrowUp');
+          await sceneUntil(()=>output(overlay).includes('Blocked at 2,1'),'water collision');
+          assert.equal(sprite.x,atWater);
+          assert.ok(output(overlay).includes('Pos: 2,2'));
+          p.key('ArrowLeft');
+          await sceneUntil(()=>output(overlay).includes('Pos: 1,2'),'return to sign');
+          p.key(' ');
+          await sceneUntil(()=>output(overlay).includes('Trail sign'),'sign dialog');
+          const dialogImage=sprite.image;
+          for(let n=0;n<80;n++){p.machine.tick();await new Promise(r=>setTimeout(r,2));}
+          assert.equal(sprite.image,dialogImage,'dialogs freeze animation');
+          p.key('Escape');
+          await sceneUntil(()=>!output(overlay).includes('Trail sign')&&output(overlay).includes('Sign touched'),'close sign dialog');
+          assert.equal(p.text.cell(0,0),'K','modal uncover never paints the caller console');
+          const actors=/** @type {SpriteDisplay} */(p.manager.display(1));
+          const sign=actors.sprites[2];
+          assert.ok(sign);assert.equal(actors.sortByY,true,'entities use native Y sorting');
+          /** Record the production renderer's actual sprite transforms. */
+          const entityOrder=()=>{
+            /** @type {number[]} */ const ys=[];
+            const context=makeContext();
+            context.translate=(x,y)=>{ys.push(y);};
+            actors.render(context,pageOf(640,480));
+            assert.equal(actors.drawn,3);
+            return ys;
+          };
+          p.key('ArrowDown');
+          await sceneUntil(()=>output(overlay).includes('Pos: 1,3'),'stand behind sign');
+          assert.equal(sprite.y,192);
+          assert.equal(entityOrder().at(-1),sign.y,'the sign draws over the slime standing behind it');
+          p.key('ArrowDown');
+          await sceneUntil(()=>output(overlay).includes('Blocked by sign at 1,4'),'sign swept collision from behind');
+          assert.equal(sprite.y,192);assert.ok(output(overlay).includes('Pos: 1,3'));
+          p.key(' ');
+          await sceneUntil(()=>output(overlay).includes('Trail sign')&&output(overlay).includes('You touch'),'touch from behind');
+          p.key('Escape');
+          await sceneUntil(()=>!output(overlay).includes('Trail sign'),'dismiss touch');
+          /** @type {Array<[string,number,number]>} */ const route=[
+            ['ArrowRight',2,3],['ArrowRight',3,3],['ArrowRight',4,3],
+            ['ArrowDown',4,4],['ArrowDown',4,5],['ArrowDown',4,6],
+            ['ArrowDown',4,7],['ArrowLeft',3,7],['ArrowLeft',2,7],
+            ['ArrowLeft',1,7],['ArrowLeft',0,7],['ArrowUp',0,6],
+            ['ArrowUp',0,5],['ArrowRight',1,5],['ArrowUp',1,4],
+          ];
+          for(const [key,x,y] of route){
+            p.key(/** @type {string} */(key));
+            await sceneUntil(()=>output(overlay).includes(`Pos: ${x},${y}`),'walk around sign');
+          }
+          assert.equal(entityOrder().at(-1),sprite.y,'the slime draws over the sign when standing in front');
+          p.key('ArrowUp');
+          await sceneUntil(()=>output(overlay).includes('Blocked by sign at 1,3'),'sign swept collision from front');
+          assert.ok(output(overlay).includes('Pos: 1,4'));
+          p.key(' ');
+          await sceneUntil(()=>output(overlay).includes('Trail sign'),'touch from front');
+          p.key('Escape');await sceneUntil(()=>!output(overlay).includes('Trail sign'),'dismiss front touch');
+          /** @type {Array<[string,number,number]>} */ const back=[
+            ['ArrowDown',1,5],['ArrowLeft',0,5],['ArrowDown',0,6],
+            ['ArrowDown',0,7],['ArrowRight',1,7],['ArrowRight',2,7],
+            ['ArrowRight',3,7],['ArrowRight',4,7],['ArrowUp',4,6],['ArrowUp',4,5],
+            ['ArrowUp',4,4],['ArrowUp',4,3],['ArrowLeft',3,3],
+            ['ArrowLeft',2,3],['ArrowLeft',1,3],['ArrowUp',1,2],
+          ];
+          for(const [key,x,y] of back){
+            p.key(/** @type {string} */(key));
+            await sceneUntil(()=>output(overlay).includes(`Pos: ${x},${y}`),'return around sign');
+          }
+          p.down('ArrowRight');
+          await sceneUntil(()=>output(overlay).includes('Pos: 3,2'),'held movement without OS repeat');
+          p.up('ArrowRight');
+          await sceneUntil(()=>output(overlay).includes('Pos: 4,2'),'finish held step after release');
+          const releasedX=sprite.x;
+          for(let n=0;n<100;n++){p.machine.tick();await new Promise(r=>setTimeout(r,2));}
+          assert.equal(sprite.x,releasedX,'releasing an arrow stops at the next tile');
+          for(let column=3;column>=1;column--){
+            p.key('ArrowLeft');await sceneUntil(()=>output(overlay).includes(`Pos: ${column},2`),'return after held movement');
+          }
+          p.key('p');
+          await sceneUntil(()=>output(overlay).includes('Paused:'),'pause toggle');
+          const frozenImage=sprite.image, frozenX=sprite.x, frozenWater=ground.cell(2,1);
+          p.key('ArrowRight');
+          for(let n=0;n<220;n++){p.machine.tick();await new Promise(r=>setTimeout(r,2));}
+          assert.equal(sprite.image,frozenImage);assert.equal(sprite.x,frozenX);
+          assert.equal(ground.cell(2,1),frozenWater,'Pause freezes water too');
+          p.key('p');
+          await sceneUntil(()=>!output(overlay).includes('Paused:'),'resume toggle');
+          const plainImage=ground.image;
+          p.key('g');await sceneUntil(()=>ground.image!==plainImage,'grid toggle');
+          const gridImage=ground.image;
+          assert.ok(gridImage?.data&&plainImage?.data);
+          assert.notDeepEqual(gridImage.data.slice(0,4),plainImage.data.slice(0,4),'grid adds actual tile-edge ink');
+          p.key('g');await sceneUntil(()=>ground.image===plainImage,'grid restore');
+          p.key('v',{altKey:true});
+          await sceneUntil(()=>output(overlay).includes('Pause animation (P)'),'View menu');
+          p.key('Enter');
+          await sceneUntil(()=>output(overlay).includes('Paused:'),'View pause command');
+          p.key('v',{altKey:true});
+          await sceneUntil(()=>output(overlay).includes('[x] Pause animation'),'View check mark');
+          p.key('ArrowDown');p.key('Enter');
+          await sceneUntil(()=>ground.image!==plainImage,'View grid command');
+          p.key('p');p.key('g');
+          await sceneUntil(()=>!output(overlay).includes('Paused:')&&ground.image===plainImage,'restore View settings');
+          p.key('ArrowLeft');
+          await sceneUntil(()=>output(overlay).includes('Pos: 0,2'),'left path edge');
+          p.key('ArrowUp');
+          await sceneUntil(()=>output(overlay).includes('Pos: 0,1'),'grass movement');
+          p.key('ArrowUp');
+          await sceneUntil(()=>output(overlay).includes('Blocked at 0,0'),'tree collision');
+          assert.ok(output(overlay).includes('Pos: 0,1'));
+          p.key('ArrowLeft');
+          await sceneUntil(()=>output(overlay).includes('Blocked at -1,1'),'world boundary');
+          assert.ok(output(overlay).includes('Pos: 0,1'));
+          p.key('ArrowDown');
+          await sceneUntil(()=>output(overlay).includes('Pos: 0,2'),'back to path');
+          p.key('ArrowRight');
+          await sceneUntil(()=>output(overlay).includes('Pos: 1,2'),'back to starting tile');
+          for(let column=2;column<=13;column++){
+            p.key('ArrowRight');
+            await sceneUntil(()=>output(overlay).includes(`Pos: ${column},2`),'walk along path');
+          }
+          assert.ok(output(overlay).includes('Camera: 544,0'),'pixel camera follows across the world');
+          assert.equal(ground._cells.size,200,'camera translates the full world without changing cells');
+          assert.equal(ground.originX,-544);assert.equal(ground.originY,0);
+          assert.ok(sprite.x<640,'the camera keeps the player onscreen');
+          for(let column=14;column<=19;column++){
+            p.key('ArrowRight');await sceneUntil(()=>output(overlay).includes(`Pos: ${column},2`),'walk to right edge');
+          }
+          assert.equal(ground.originX,-640,'camera clamps at exact map width minus viewport width');
+          assert.equal(sprite.x,608,'player can reach the right edge without overscrolling');
+          for(let column=18;column>=13;column--){
+            p.key('ArrowLeft');await sceneUntil(()=>output(overlay).includes(`Pos: ${column},2`),'return from right edge');
+          }
+          for(let column=12;column>=10;column--){
+            p.key('ArrowLeft');await sceneUntil(()=>output(overlay).includes(`Pos: ${column},2`),'vertical route');
+          }
+          for(let row=3;row<=9;row++){
+            p.key('ArrowDown');await sceneUntil(()=>output(overlay).includes(`Pos: 10,${row}`),'walk down world');
+          }
+          assert.ok(output(overlay).includes('Camera: 352,160'),'pixel camera follows vertically and clamps at the exact bottom');
+          assert.equal(ground.originY,-160);assert.equal(ground.cell(19,9),3);
+          assert.ok(sprite.y<456,'player stays above the status bar');
+          for(let row=8;row>=2;row--){
+            p.key('ArrowUp');await sceneUntil(()=>output(overlay).includes(`Pos: 10,${row}`),'return up world');
+          }
+          for(let column=11;column<=13;column++){
+            p.key('ArrowRight');await sceneUntil(()=>output(overlay).includes(`Pos: ${column},2`),'return along path');
+          }
+          p.key(' ');
+          await sceneUntil(()=>output(overlay).includes('No sign nearby'),'interaction requires proximity');
+         p.key('a');
+         for(let n=0;n<20;n++){p.machine.tick();await new Promise(r=>setTimeout(r,2));}
+         assert.equal(p.text.consoleInput.selection,2,'unrelated key must not exit');
+          assert.equal(p.manager.display(2).mode,4);
+          assert.equal(p.text.consoleScreenActive,false,'general input keeps the graphics visible');
+          assert.equal(overlay.cell(2,5),' ','the overlay stays transparent below the menu');
+          assert.equal(overlay.getCellColor(2,5).bg?.a??0,0);
+          p.key('F10');
+          await sceneUntil(()=>output(overlay).includes('Exit'),'open File');
+          const paused=sprite.x;
+          for(let n=0;n<20;n++){p.machine.tick();await new Promise(r=>setTimeout(r,2));}
+          assert.equal(sprite.x,paused,'the menu pauses the scene');
+          p.key('Escape');
+          await sceneUntil(()=>!output(overlay).includes('Exit'),'close File');
+          assert.equal(p.text.consoleInput.selection,2,'Escape first dismisses an open menu');
+          assert.equal(overlay.cell(3,2),' ','dismissed menus uncover the tile map');
+          assert.equal(overlay.getCellColor(3,2).bg?.a??0,0);
+           p.key('ArrowLeft');
+           /** @type {number[]} */const cameraTravel=[];
+           await sceneUntil(()=>{
+             if(!cameraTravel.includes(ground.originX))cameraTravel.push(ground.originX);
+             return output(overlay).includes('Pos: 12,2');
+           },'smooth camera movement');
+           assert.ok(cameraTravel.some(x=>x>-544&&x<-480),`camera traverses intermediate pixel origins: ${cameraTravel}`);
+           assert.equal(sprite.x,320,'player remains centered while the camera follows');
+          p.key('f',{altKey:true});
+          await sceneUntil(()=>output(overlay).includes('Exit'),'Alt+F before resize');
+          p.manager.layout(pageOf(800,360));
+          await sceneUntil(()=>!output(overlay).includes('Exit')&&overlay.cols===100&&output(overlay).includes('File'),'resize closes File');
+          assert.ok(output(overlay).includes('File'));
+          await sceneUntil(()=>output(overlay).includes('Camera: 400,0'),'resize recomputes pixel camera');
+          assert.equal(ground.originX,-400);
+          p.manager.layout(pageOf(1600,960));
+          await sceneUntil(()=>overlay.cols===200&&output(overlay).includes('Camera: 0,0')&&output(overlay).includes('File'),'viewport larger than world');
+          assert.equal(ground.originX,0);assert.equal(ground.originY,0);
+          p.manager.layout(pageOf(800,360));
+          await sceneUntil(()=>overlay.cols===100&&output(overlay).includes('Camera: 400,0')&&output(overlay).includes('File'),'restore viewport');
+          assert.equal(overlay.getCellColor(3,2).bg?.a??0,0);
+          p.key('F10');
+          await sceneUntil(()=>output(overlay).includes('Exit'),'open before recovery');
+          p.text.consoleInput.recover(3);
+          await until(p.machine,()=>p.text.consoleInput.recovery===null&&p.machine.host.waitingForFrame);
+          assert.ok(!output(overlay).includes('Exit'),'recovery dismisses the menu, not the scene');
+         p.key('Escape');await p.wait();
+         assert.equal(p.text.consoleInput.selection,0,'Escape restores line input');
+          assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);assert.equal(g.sprites.entries.size,0);
+          assert.equal(g.displays.entries.size,0,'the owned UI plane is released');
+          for(const slot of [0,1,2])assert.equal(p.manager.display(slot).mode,0);
+         assert.doesNotMatch(output(p.text).slice(continuousFrom),/error:|break>|1>/u,output(p.text).slice(continuousFrom));
+          await p.type('_');assert.match(output(p.text),/_\n"\/usr\/examples\/jrpg-scene\.lisp"\n/u);
+          await p.type('(run-file "/usr/examples/jrpg-scene.lisp")',false);
+          await until(p.machine,()=>p.text.consoleInput.selection===2&&p.manager.display(2).mode===4&&
+            output(/** @type {TextDisplay} */(p.manager.display(0))).includes('File'));
+          p.key('F10');
+          await until(p.machine,()=>output(/** @type {TextDisplay} */(p.manager.display(0))).includes('Exit'));
+          p.key('Enter');await p.wait();
+          assert.equal(p.text.consoleInput.selection,0,'File > Exit restores line input');
+          assert.equal(g.displays.entries.size,0);assert.equal(g.bitmaps.bytes,0);assert.equal(g.sprites.entries.size,0);assert.equal(g.tiles.entries.size,0);
+          for(const slot of [0,1,2])assert.equal(p.manager.display(slot).mode,0);
+          await p.type('(run-file "/usr/examples/jrpg-scene.lisp")',false);
+          await until(p.machine,()=>p.text.consoleInput.selection===2&&p.manager.display(0).mode===2&&
+            output(/** @type {TextDisplay} */(p.manager.display(0))).includes('File'));
+          const pointer=(/** @type {number} */ action,/** @type {number} */ x,/** @type {number} */ y,/** @type {number} */ buttons)=>
+            p.text.consoleInput.admitDevice({kind:'pointer',x:x*8+4,y:y*12+6,id:1,pointerType:1,
+              action,button:1,buttons,modifiers:0});
+          pointer(2,2,0,1);pointer(3,2,0,0);
+          await until(p.machine,()=>output(/** @type {TextDisplay} */(p.manager.display(0))).includes('Exit'));
+          pointer(2,3,2,1);pointer(3,3,2,0);await p.wait();
+          assert.equal(p.text.consoleInput.selection,0,'mouse File > Exit restores line input');
+          assert.equal(g.displays.entries.size,0);assert.equal(g.bitmaps.bytes,0);assert.equal(g.sprites.entries.size,0);assert.equal(g.tiles.entries.size,0);
+          await p.type('(run-file "/usr/examples/jrpg-scene.lisp")',false);
+          await until(p.machine,()=>p.text.consoleInput.selection===2&&p.manager.display(2).mode===4);
+         assert.equal(p.machine.interrupt(),true);await p.wait();
+         await p.type('abort');
+         assert.equal(p.text.consoleInput.selection,0,'abort restores line input');
+         assert.equal(g.tiles.entries.size,0);assert.equal(g.bitmaps.bytes,0);assert.equal(g.sprites.entries.size,0);
+           assert.equal(g.displays.entries.size,0);
+           for(const slot of [0,1,2])assert.equal(p.manager.display(slot).mode,0);
+           await p.type('(run-file "/usr/examples/jrpg-scene.lisp")',false);
+           await sceneUntil(()=>p.manager.display(0).mode===2&&
+             output(/** @type {TextDisplay} */(p.manager.display(0))).includes('Rendering terrain SVG'),'loading interruption');
+           assert.equal(p.machine.interrupt(),true);await p.wait();await p.type('abort');
+           assert.equal(g.displays.entries.size,0,'abort releases the early loading plane');
+           assert.equal(g.bitmaps.bytes,0);assert.equal(g.sprites.entries.size,0);assert.equal(g.tiles.entries.size,0);
+           assert.equal(p.text.consoleInput.selection,0);
+           await p.type("(define reserved-jrpg (map (lambda (n) (make-display 'off)) (iota 14)))");
+          await p.type("(guard (e (else 'ui-quota-refused)) (run-file \"/usr/examples/jrpg-scene.lisp\"))");
+          assert.match(output(p.text),/ui-quota-refused/u);
+          assert.equal(g.displays.entries.size,14,'failed UI allocation retains only caller-owned displays');
+          assert.equal(p.text.consoleInput.selection,0);assert.equal(g.bitmaps.bytes,0);
+          assert.equal(g.sprites.entries.size,0);assert.equal(g.tiles.entries.size,0);
+          for(const slot of [0,1,2])assert.equal(p.manager.display(slot).mode,0);
+          await p.type('(for-each release-display! reserved-jrpg)');
+          await p.type('(set! reserved-jrpg #f)');
+       }
     } finally {p.stop();}
   });
   await check(`I9 ${label}: svg-sprites.lisp renders walk frames by id into sprites, animates them and releases everything`,async()=>{

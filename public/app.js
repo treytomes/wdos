@@ -38,6 +38,7 @@ import { canRunInWorker, createReplWorkerKernel } from './src/wasm/repl-worker-k
 import { missingLine, probe } from './src/wasm/probe.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
 import { createRoot } from './src/fs/root.js';
+import { pageClipboard } from './src/os/clipboard-browser.js';
 import { PageAudio } from './src/os/audio-backend.js';
 import { connectAudioSleep } from './src/os/audio-sleep.js';
 import { openHome, writeNote } from './src/os/home.js';
@@ -49,7 +50,7 @@ import { OPENED, SHARED, SHARE_ACTION, SHARE_CACHE, SHARE_WAITING, openedPlan, s
 import { createSessionSave } from './src/os/session-save.js';
 import { pageStore } from './src/os/store.js';
 import { OPEN, SEEK } from './src/fs/status.js';
-import { createConsole, isInterruptKey } from './src/os/console.js';
+import { createConsole } from './src/os/console.js';
 import * as native from './src/os/native.js';
 import { RequestQueue } from './src/os/requests.js';
 
@@ -345,7 +346,7 @@ async function main() {
     }
   }
   const insetBottom = toolbar === null ? 0 : Math.round(toolbar.getBoundingClientRect().height);
-  const screen = createDisplaySystem({ atlas, insetBottom });
+  const screen = createDisplaySystem({ atlas, insetBottom, toastSource:library.get('lib/system/toast-service.lisp') });
   const text = screen.text;
 
   // What `/home` is comes back with the line that says so: the origin, the room
@@ -359,7 +360,10 @@ async function main() {
    * tree seeds itself. `/home` is the browser's own store when it has one, and a
    * memory tree when it does not.
    */
+  const clipboardBackend=native.isTauri() ? native.nativeClipboard : pageClipboard(toolbar ?? document.body);
   const files = createRoot({
+    toasts:()=>screen.toasts?.backend()??null,
+    clipboard:()=>clipboardBackend,
     audio: () => pageAudio.backend(),
     sink: (bytes) => wdos.machine.host.printCells(bytes),
     // The system's files, then the language's own at /lib and the examples
@@ -470,7 +474,7 @@ async function main() {
   // page's and never a program's. It is Right Ctrl unless the person chose
   // another with the control's button, which the page's storage keeps.
   // Host+O chooses the folder for `/home`, or reconnects the one waiting for a
-  // click; host+C interrupts, as Ctrl+C does, since the host key keeps every
+  // click; host+C interrupts, since the host key keeps every
   // chord from the console. Host+S shares toolbar session-image Save at an
   // empty compiled top-level prompt, never editor-document Save.
   // Registered before the console boots, so its
@@ -897,20 +901,6 @@ async function main() {
   };
   screen.page.onResize(title);
   title();
-
-  // Ctrl+C interrupts the line that is running, as at a terminal, and enters
-  // the top level where it stands. At the prompt, or with text selected to
-  // copy, it is left to the browser.
-  window.addEventListener(
-    'keydown',
-    (event) => {
-      if (!isInterruptKey(event) || (globalThis.getSelection?.()?.toString() ?? '') !== '') return;
-      if (!wdos.machine.interrupt()) return;
-      event.preventDefault();
-      event.stopImmediatePropagation?.();
-    },
-    true,
-  );
 
   // One unit of machine time per frame. A tick that paints marks the text layer
   // dirty, and the display system's own loop renders it. A machine that stopped

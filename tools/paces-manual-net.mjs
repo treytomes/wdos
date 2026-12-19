@@ -27,7 +27,7 @@ await check('all Lisp examples parse and every net export is explained', () => {
   assert.ok(exported.length > 0);
   for (const name of exported) assert.ok(chapter.includes(name), `chapter documents ${name}`);
   for (const text of ['compiled', 'reference evaluator', 'browser/PWA', '4 MiB', 'sixteen',
-                     'UTF-8', 'ZIP', 'WebSocket', 'Buffered uploads', 'retry', 'Ctrl+C'])
+                     'UTF-8', 'ZIP', 'WebSocket', 'Buffered uploads', 'retry', 'Host+C'])
     assert.ok(chapter.includes(text), `chapter explains ${text}`);
   assert.ok(readFileSync(join(ROOT, 'docs/manual/README.md'), 'utf8').includes('(13-network-resources.md)'));
   assert.ok(readFileSync(join(ROOT, 'docs/manual/03-files-and-directories.md'), 'utf8').includes('(13-network-resources.md)'));

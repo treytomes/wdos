@@ -18,7 +18,7 @@
  * buffer on itself (`src-tauri/src/main.rs`). `canRunInWorker` says whether the
  * page has it, and stays strict for every page that is not the window.
  *
- * `interrupt` is Ctrl+C: while a line runs, it sets a flag the worker's
+ * `interrupt` is Host+C on the page: while a line runs, it sets a flag the worker's
  * compiled code polls (`interrupted`, 24), and the line enters the top level
  * where it stands.
  */
@@ -171,7 +171,7 @@ export function createReplWorkerKernel(options) {
     throw new Error("createReplWorkerKernel needs options.config: the app's name and version");
   }
   const header = bannerLine(options.config);
-  // 0: an answer is ready; 1: the answer; 2: Ctrl+C was pressed.
+  // 0: an answer is ready; 1: the answer; 2: an interrupt was requested.
   const buffer = options.transport?.buffer ?? (size => new SharedArrayBuffer(size));
   const control = new Int32Array(buffer(16));
   const data = new Uint8Array(buffer(Math.max(LINE_CAPACITY, DATA_ROOM)));
@@ -284,7 +284,8 @@ export function createReplWorkerKernel(options) {
         // Recording/minimal hosts may implement only the syscall surface.
         // They get ordinary line input, never an invented completion owner.
         const count = trustedPrompt && typeof host.readPromptLine === 'function'
-          ? host.readPromptLine(LINE_AT, LINE_CAPACITY, CARET_ORIGIN, promptNames, promptPresentation)
+          ? host.readPromptLine(LINE_AT, LINE_CAPACITY, CARET_ORIGIN, promptNames, promptPresentation,
+            args.length === 0 || args[0] === -1)
           : host.syscall(SYSCALL.read_line, LINE_AT, LINE_CAPACITY, CARET_ORIGIN);
         if (count === READ_LINE.waiting) return PENDING;
         if (count > 0) data.set(host.memory.readBytes(LINE_AT, count));
@@ -449,6 +450,7 @@ export function createReplWorkerKernel(options) {
     } else if (message.type === 'repl-state') {
       if (['prompt', 'complete', 'failed'].includes(message.state)) {
         host.cancelBitmapFiles();
+        host.finishClipboard();
         // A native trap may skip Lisp unwind. Retain committed F4/F5/F6
         // resources, but never strand an unfinished private map transaction.
         host._graphics.tiles.transaction = null;
@@ -548,7 +550,7 @@ export function createReplWorkerKernel(options) {
     interrupt(host) {
       if (worker === null || host.halted) return false;
       // The prompt's own read is made with no arguments, and at its prompt
-      // there is nothing running to interrupt. A program's read says Ctrl+C may
+      // there is nothing running to interrupt. A program's read says Host+C may
       // leave it, and then the line it was waiting for goes: the editor closes
       // where it stands, as Escape leaves a line.
       const stoppingRead = waiting?.number === SYSCALL.read_line && (waiting.args?.[1] ?? 0) === 1;
@@ -564,7 +566,8 @@ export function createReplWorkerKernel(options) {
       // is answered the same way: a local model may load for a minute before
       // it answers, and the host still has the open in flight, so the
       // `continue` joins it rather than opening twice.
-      if (waiting?.number === SYSCALL.read || waiting?.number === SYSCALL.open || waiting?.number === SYSCALL.graphics) {
+       if (waiting?.number === SYSCALL.read || waiting?.number === SYSCALL.open || waiting?.number === SYSCALL.graphics ||
+           (waiting?.number===SYSCALL.control && host.fdDeviceIdentity(waiting.args[0] ?? -1)==='clipboard')) {
         if (waiting.number === SYSCALL.read) host.cancelTerminalRead();
         waiting = null;
         Atomics.store(control, 1, STATUS.busy);

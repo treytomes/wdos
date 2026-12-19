@@ -445,7 +445,7 @@ next read on. A body that goes quiet for five minutes (`idle`) answers a read
 `-8`, and the next read waits again; the desktop gives the request up after
 the same five minutes of quiet (`idle_ms`). Closing a handle before the body
 has ended cancels the request (`http_cancel`), so a program that read the line
-it wanted stops the download. Ctrl+C reaches a read that is waiting: the
+it wanted stops the download. Host+C reaches a read that is waiting: the
 kernel answers it busy, and the runtime enters the break loop.
 
 A response's status is the file's status: 2xx is the body, 404 and 410 are `-2`
@@ -823,7 +823,7 @@ inside a string, so a row is always one line, and a program reads rows with
 returns no rows, an `INSERT` or a `CREATE TABLE`, reads as an empty file.
 Rows are stepped as the program reads, a batch at a time, so a large result
 costs what has been read and not more; closing `data` before its end ends the
-statement, and its remaining rows are never fetched. Ctrl+C reaches an open or
+statement, and its remaining rows are never fetched. Host+C reaches an open or
 a read that is waiting, as it does a request's, and the folder's last handle
 closing interrupts a statement that is still running (SQLite's
 `sqlite3_interrupt`), so a long query a program gave up on stops.
@@ -952,7 +952,7 @@ the device asks Rust to start it, and the open answers when it has started, or
 `status` saying why. `stdout` and `stderr` read what the program has written
 and not yet been read, and a read with nothing to give waits, as a read of a
 streamed body does, until there is output or the program has exited; at exit,
-end of file. Ctrl+C reaches a read that waits, and abort lets the folder go,
+end of file. Host+C reaches a read that waits, and abort lets the folder go,
 which kills the program. Opening `stderr` before `stdout` waits for the start.
 Output is read from Rust a request at a time, so a program that writes more
 than is read waits on its pipe rather than filling the page's memory. Error
@@ -1244,8 +1244,8 @@ lets the same code run in Node for the paces and in the page for the shell.
 
 ## Order of work
 
-The full sequence, its reasoning, and what each step is checked by live in
-[TODO.md](TODO.md). In short:
+This design-stage sequence is historical. Its results and checks live in
+[DONE.md](../DONE.md); [TODO.md](../TODO.md) keeps the remaining work. In short:
 
 1. Path resolution, the mount table and the memory provider. **Done.**
 2. The synthetic `/dev` provider, so `cd /dev` and `dir /dev` are real before

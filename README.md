@@ -77,6 +77,9 @@ and the [ELIZA manifest](docs/applications/eliza.app.json).
 
 ## VS Code extension
 
+This checkout includes project configuration, extension recommendations and
+explicit validation/build tasks. See [the extension workflow](docs/extension-workflow.md).
+
 [`src-vscode-ext/`](src-vscode-ext/README.md) contains the wdos Lisp extension:
 documentation and completion, signatures, references, conservative rename,
 compiler diagnostics, macro expansion, a persistent compiled WebAssembly REPL,

@@ -109,6 +109,12 @@ Stored gain is 0.02. The latest power-on recipe is one second long, starts at
 independent. It is not an upstream machine emulation and may fall outside a
 particular editor's slider limits. Other palette clips are at most0.55 seconds.
 
+The compiled [JRPG demo](../examples/jrpg-scene.lisp) reuses `wall`, `pickup`
+and `rotate` for quiet step/bump, sign-touch and UI cues. It pre-renders clips
+once, gates each event on readiness, owns one tracked voice and provides
+View/Sound effects or M to mute. It never activates sound or replays skipped
+cues; see [chapter 20](20-svg-graphics.md#optional-sound-feedback).
+
 Load bundled defaults freely; save personal edits under `/home/sounds` or another
 writable home path, never over `/usr/sounds`. Missing assets are not silently
 replaced from an old home folder. Startup playback remains an explicit user-init

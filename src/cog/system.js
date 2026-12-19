@@ -26,6 +26,7 @@ import { EOF, HashTable, InputPort, OutputPort, TerminalPort, MString, Procedure
 import { isNumber, toFloat } from './numbers.js';
 import { AUDIO_CONTROL, parseAudioEnvelope } from '../fs/audio-protocol.js';
 import { EXTRACTION_SAFE_QUERY } from '../fs/extraction.js';
+import { clipboardBytes, clipboardFailure, CLIPBOARD_CONTROL as CLIP, CLIPBOARD_STATUS as CS } from '../fs/clipboard.js';
 
 /** Where paths and byte runs are staged in the machine's memory. */
 export const ARENA_BASE = 0x2000;
@@ -122,6 +123,8 @@ export class HostFiles {
    */
   #stuck = false;
   #audioLocked = false;
+  #clipboardLocked = false;
+  #clipboardInterrupted = false;
   #audioRemaining = 0;
   #audioFd = -1;
   #audioQueryFd = -1;
@@ -205,6 +208,8 @@ export class HostFiles {
     this.#logged = 0;
     this.#stuck = false;
     this.#audioLocked = false;
+    this.#clipboardLocked = false;
+    this.#clipboardInterrupted = false;
     this.#audioRemaining = 0;
     this.#audioUploads.clear();
     this.#audioPlans = []; this.#audioPlanCursor = 0;
@@ -225,6 +230,18 @@ export class HostFiles {
     this.#cursor = 0;
     this.#lineCursor = 0;
     this.#cwd = this.#lineCwd;
+  }
+
+  /** Keep builtin environment delivery in the same bounded datum journal as
+   * drawing/I/O. The callback flushes or discards output without recursively
+   * asking for another environment synchronization.
+   * @param {number} width logical tab width @param {(replayed:boolean)=>void} before */
+  syncEnvironment(width, before) {
+    const entry=this.#log[this.#cursor];
+    const replayed=!this.#stuck&&entry?.number===SYSCALL.console_env&&entry.args[0]===width;
+    before(replayed);
+    const status=this.#call(SYSCALL.console_env,width);
+    if(status!==0)throw new CogError('environment: console synchronization refused');
   }
 
   /**
@@ -306,6 +323,14 @@ export class HostFiles {
        third >= 12 && [207, 208].includes(new DataView(this.#host.memory.readBytes(second, third).slice().buffer).getUint32(4, true))
        ? this.#host.memory.readBytes(second, third).slice() : null;
     const old = this.#log[this.#cursor];
+    if (this.#clipboardLocked) {
+      if (old && (old.number!==number || !old.args.every((v,i)=>v===args[i]) ||
+          (old.input!==null && (input===null || old.input.length!==input.length || old.input.some((v,i)=>Number(v)!==Number(input[i]))))))
+        throw new CogError('clipboard: reference replay diverged','LispError',[sym('invalid')]);
+      const room=number===SYSCALL.control ? fourth : number===SYSCALL.read ? third : number===SYSCALL.scan ? fourth : 0;
+      if (!old && (this.#stuck || this.#log.length>=LINE_CALLS || this.#logged+room>LINE_BYTES))
+        throw new CogError('clipboard: reference replay capacity exhausted','LispError',[sym('busy')]);
+    }
     if (old && (this.#audioLocked || this.#audioDiverged) && (old.number !== number || !old.args.every((v,i) => v === args[i]) ||
         (old.input !== null && (input === null || old.input.length !== input.length || old.input.some((v,i) => Number(v) !== Number(input[i])))) ||
         (old.pcm !== null && (pcm === null || old.pcm.clip !== pcm.clip || old.pcm.offset !== pcm.offset || old.pcm.length !== pcm.length))))
@@ -706,6 +731,73 @@ export class HostFiles {
   clearConsole() {
     this.consoleControl(CONSOLE_CONTROL.clear, new Uint8Array(0));
   }
+  interruptClipboard() { this.#clipboardInterrupted=true; }
+  /** Entire finite operation reserves before effects; ordinary reply journal,
+   * no clipboard cache, private fd or authority escapes into Lisp.
+   * @param {number} operation @param {string} text */
+  clipboardExchange(operation,text) {
+    if (this.#clipboardInterrupted) { this.#clipboardInterrupted=false; throw new Interrupt('interrupted'); }
+    const bytes=clipboardBytes(text);
+    if (this.#stuck || this.#cursor+32>LINE_CALLS || this.#logged+66000>LINE_BYTES)
+      throw new CogError('clipboard: reference replay capacity exhausted','LispError',[sym('busy')]);
+    this.#clipboardLocked=true;
+    this.flushConsole();
+    const fd=this.#call(SYSCALL.open,this.#stagePath('/dev/clipboard/text'),OPEN.read|OPEN.write);
+    if (fd<0) return fd===STATUS.noSpace ? CS.busy : CS.unavailable;
+    /** @param {number} op @param {Uint8Array} [body] @param {number} [length] @param {boolean} [pull] */
+    const exchange=(op,body=new Uint8Array(),length=body.length,pull=false) => {
+      if (this.#clipboardInterrupted) { this.#clipboardInterrupted=false; throw new Interrupt('interrupted'); }
+      const packet=new Uint8Array(pull ? 3072 : 8+body.length), view=new DataView(packet.buffer);
+      view.setUint32(0,1,true); view.setUint32(4,length,true); packet.set(body,8);
+      this.#host.memory.writeBytes(this.#dataAt,packet);
+      const n=this.#call(SYSCALL.control,fd,op,this.#dataAt,packet.length);
+      if (n<8) {
+        const refused=new Uint8Array(8);
+        new DataView(refused.buffer).setUint32(0,
+          n===STATUS.busy || n===STATUS.noSpace ? CS.busy :
+          n===STATUS.badHandle ? CS.cancelled : n===STATUS.invalid || n>=0 ? CS.invalid :
+          n===STATUS.notFound ? CS.unavailable : CS.refused,true);
+        return refused;
+      }
+      return this.#host.memory.readBytes(this.#dataAt,n).slice();
+    };
+    /** @param {Uint8Array} packet */
+    const status=packet=>new DataView(packet.buffer).getUint32(0,true);
+    let result;
+    try {
+      if (operation===0) {
+        const p=exchange(CLIP.available); result=status(p) || (new DataView(p.buffer).getUint32(4,true)!==0);
+      } else if (operation===3) {
+        let p=exchange(CLIP.begin,new Uint8Array(),bytes.length);
+        if (status(p)) result=status(p);
+        else {
+          for (let at=0;at<bytes.length;at+=3064) {
+            p=exchange(CLIP.chunk,bytes.subarray(at,at+3064)); if (status(p)) break;
+          }
+          if (!status(p)) p=exchange(CLIP.commit);
+          result=status(p) || true;
+        }
+      } else {
+        const p=exchange(CLIP.snapshot), n=new DataView(p.buffer).getUint32(4,true);
+        if (status(p)) result=status(p);
+        else if (operation===1) result=n!==0;
+        else {
+          const out=new Uint8Array(n);
+          for (let at=0;at<n;) {
+            const part=exchange(CLIP.pull,new Uint8Array(),0,true);
+            if (status(part) || part.length<=8 || at+part.length-8>n) throw new CogError('clipboard: invalid snapshot');
+            out.set(part.subarray(8),at); at+=part.length-8;
+          }
+          result=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(out);
+        }
+      }
+    } catch (error) {
+      if (error instanceof Pending) throw error;
+      this.#call(SYSCALL.close,fd); throw error;
+    }
+    this.#call(SYSCALL.close,fd);
+    return result;
+  }
 
   /**
    * @param {number} request operation
@@ -834,7 +926,7 @@ export class HostFiles {
         value.length > ([210,421,429].includes(operation) ? 2992 : 1100)) throw new CogError('graphics: invalid text packet');
     if ([207,208].includes(operation)) throw new CogError('graphics: PNG files require the bitmap file bridge');
     const resource = (operation >= 200 && operation <= 205) || (operation >= 209 && operation <= 212) || (operation >= 300 && operation <= 317) ||
-      (operation >= 400 && operation <= 429) || (operation >= 500 && operation <= 507);
+      (operation >= 400 && operation <= 431) || (operation >= 500 && operation <= 507);
     // rgba->image (I5): an upload the replay journal cannot hold is refused
     // before anything is staged, as a tile map's is.
     if (operation === 209 && this.#cursor >= this.#log.length) {
@@ -855,7 +947,7 @@ export class HostFiles {
     if (resource && (this.#stuck || (this.#cursor >= this.#log.length &&
         (this.#log.length + 4 > LINE_CALLS || this.#logged + value.length + 8 > LINE_BYTES))))
       throw new CogError('bitmap: reference replay capacity exhausted');
-    const mutation = [0, 5, 7, 15, 16, 17, 19, 100, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 206, 302,303,304,305,306,307,308,309,315,408,409,411,413,415,416].includes(operation);
+    const mutation = [0, 5, 7, 15, 16, 17, 19, 100, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 206, 302,303,304,305,306,307,308,309,315,408,409,411,413,415,416,431].includes(operation);
     if (!mutation) this.flushConsole();
     const packet = new Uint8Array(8 + value.length);
     const view = new DataView(packet.buffer);
@@ -1178,6 +1270,20 @@ export function installSystem(interp, files) {
     return new DataView(data.buffer).getFloat64(Number(at),true);
   });
   interp.primitive('%audio-reserve', 1, 1, ([calls]) => { files.reserveAudioPlan(Number(calls)); return UNSPECIFIED; });
+  interp.primitive('%clipboard-exchange', 2, 2, ([op,text]) => {
+    if (typeof op!=='bigint' || op<0n || op>3n || !(text instanceof MString)) throw new CogError('clipboard: invalid operation');
+    const result=files.clipboardExchange(Number(op),text.text);
+    return typeof result==='number' ? BigInt(result) : typeof result==='string' ? new MString(result) : result;
+  });
+  interp.primitive('%clipboard-preflight', 1, 1, ([text]) => {
+    if (!(text instanceof MString)) throw new CogError('clipboard-write-text!: expected a string','LispError',[sym('invalid')]);
+    try { clipboardBytes(text.text); }
+    catch (error) {
+      const reason=clipboardFailure(error)===CS.limit ? 'limit' : 'invalid';
+      throw new CogError(`clipboard-write-text!: clipboard ${reason}`,'LispError',[sym(reason)]);
+    }
+    return UNSPECIFIED;
+  });
   interp.primitive('%audio-control', 2, 2, ([request,data]) => {
     if (typeof request !== 'bigint' || !Array.isArray(data) || data.length > 128 ||
         data.some(v => typeof v !== 'bigint' || v < 0n || v > 255n)) throw new CogError('audio: invalid packet');
@@ -1536,6 +1642,14 @@ export function installSystem(interp, files) {
     if ((values[2] ?? 0) <= 0) throw new CogError('set-input-text-caret!: height must be positive');
     const packet = new Uint8Array(32);
     values.forEach((n,i) => view(packet).setFloat64(i*8,n,true));
+    files.consoleControl(CONSOLE_CONTROL.setInputTextCaret,packet);
+    return UNSPECIFIED;
+  }));
+  interp.primitive('set-input-text-cell-caret!', 2, 2, ([column,row]) => guarded('set-input-text-cell-caret!', () => {
+    if(typeof column!=='bigint'||typeof row!=='bigint'||column<0n||row<0n||column>2147483647n||row>2147483647n)
+      throw new CogError('set-input-text-cell-caret!: expected nonnegative console coordinates');
+    const packet=new Uint8Array(32),v=view(packet);
+    v.setFloat64(0,Number(column),true);v.setFloat64(8,Number(row),true);v.setFloat64(16,1,true);v.setUint32(24,1,true);
     files.consoleControl(CONSOLE_CONTROL.setInputTextCaret,packet);
     return UNSPECIFIED;
   }));

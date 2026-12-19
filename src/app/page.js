@@ -4,7 +4,6 @@ import { COG_IMAGES, imagePath } from '../cog/images.js';
 import { createDisplaySystem, loadFontAtlas } from '../display/index.js';
 import { canRunInWorker } from '../wasm/repl-worker-kernel.js';
 import { listenForHostKey } from '../os/host-key.js';
-import { isInterruptKey } from '../os/console.js';
 import { decodeAppBundle } from './bundle.js';
 import { createApplication } from './machine.js';
 import { createBootLog, applicationPresented } from './boot-log.js';
@@ -104,15 +103,11 @@ export async function startApplicationPage() {
   /** @type {ReturnType<typeof listenForHostKey>|null} */
   let hostKey = null;
   let frame = 0, closed = false, fault = '';
-  const interrupt = (/** @type {KeyboardEvent} */ event) => {
-    if (isInterruptKey(event)) { event.preventDefault(); app?.machine.interrupt(); }
-  };
   const dispose = () => {
     if (closed) return;
     closed = true; cancelAnimationFrame(frame);
     boot.dispose();
     hostKey?.dispose(); app?.dispose(); screen?.dispose();
-    window.removeEventListener('keydown', interrupt);
   };
   window.addEventListener('pagehide', dispose, { once: true });
   try {
@@ -144,14 +139,13 @@ export async function startApplicationPage() {
     boot.log('Preparing display and readonly application filesystem');
     // Reserved Host chords never enter application input; no session Save action.
     hostKey = listenForHostKey({ target: window, actions: { c: () => { app?.machine.interrupt(); } } });
-    screen = createDisplaySystem({ atlas });
+    screen = createDisplaySystem({ atlas, toastSource:library.find(([path])=>path==='/lib/system/toast-service.lisp')?.[1] });
     if (!screen.text) throw new Error('The text display is unavailable');
     screen.text.consoleInput.pointer.bind(screen.page.canvas);
-    app = createApplication({ app: bundle, library, runtime, compiler, text: screen.text, page: screen.page,
+    app = createApplication({ app: bundle, library, runtime, compiler, text: screen.text, page: screen.page, toasts:screen.toasts,
       onFault: message => { fault = message; } });
     boot.log('Application files mounted; compiled worker launched','ok');
     boot.activity(`Initializing ${name} modules and data…`);
-    window.addEventListener('keydown', interrupt);
     screen.start();
     status.hidden = true; document.body.dataset.appState = 'starting';
     const tick = () => {
@@ -164,7 +158,6 @@ export async function startApplicationPage() {
         if (fault || app.machine.exitCode !== 0) boot.fail(fault || `${name} exited with status ${app.machine.exitCode ?? 1}`);
         else boot.finish('Application completed');
         app.dispose(); hostKey?.dispose(); screen.text && (screen.text.cursorVisible = false);
-        window.removeEventListener('keydown', interrupt);
         document.body.dataset.appState = fault || app.machine.exitCode !== 0 ? 'failed' : 'complete';
         status.textContent = fault ? `${name} stopped: ${fault}` : `${name} finished (status ${app.machine.exitCode ?? 1}).`;
         status.hidden = false; restart.hidden = false; return;

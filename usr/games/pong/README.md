@@ -99,7 +99,7 @@ accumulate simulation time, and resize/resume reset catch-up.
 
 Normal exit and errors restore console colors, inverse setting, cursor settings
 and input ownership, then call `(clear)`. The final score summary prints at the
-top of the clean screen. Ctrl+C uses the compiled debugger as usual; aborting
+top of the clean screen. Host+C uses the compiled debugger as usual; aborting
 unwinds the scopes and clears the console.
 
 ## Tests

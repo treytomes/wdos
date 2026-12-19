@@ -208,7 +208,7 @@ Name? ada
 `read-char` and `peek-char` take their characters from the same line, one at a
 time, and `(char-ready?)` is false at the prompt until a line is typed.
 
-Press **Ctrl+C** to stop waiting for a line: the break loop opens where the read
+Press **Host+C** to stop waiting for a line: the break loop opens where the read
 stands, and `continue` reads a line again.
 
 For individual key presses/releases/repeats and held keys, select a scoped raw
@@ -245,7 +245,7 @@ built on.
 
 ## The programs in `/bin`
 
-These are ordinary Lisp procedures. `/etc/init.lisp` loads them before the
+These are ordinary Lisp procedures, except for the `more` macro. `/etc/init.lisp` loads them before the
 first prompt. Each one has documentation: try `(documentation 'cp)`.
 
 | Program | What it does |
@@ -254,12 +254,14 @@ first prompt. Each one has documentation: try `(documentation 'cp)`.
 | `(cd)`, `(cd dir)` | Makes `dir` (or `/`) the current directory and answers it |
 | `(pwd)` | Displays the current directory |
 | `(cat path ...)` | Writes each file to the screen, one after another |
+| `(view filename)` | Displays Markdown, syntax-colored Lisp source, or plain text without evaluating it |
+| `(more expression ...)` | Pages cooperating `view` output; establishes paging before evaluating its expressions |
 | `(cp from to)` | Copies a file. The target is created or replaced |
 | `(rm path ...)` | Removes files, and directories that are empty |
 | `(mkdir path ...)` | Makes directories. The parent must already exist |
 | `(echo item ...)` | Displays its items separated by spaces, then ends the line |
 
-`/bin` holds seven files. `cd.lisp` defines both `cd` and `pwd`, so
+`/bin` holds nine files. `cd.lisp` defines both `cd` and `pwd`, so
 `(ls "/bin")` does not show a `pwd.lisp`.
 
 Arguments are Lisp values, so paths go in double quotes: `(cat "notes.txt")`,
@@ -274,6 +276,8 @@ with the rest of the language:
 echo.lisp
 ls.lisp
 cat.lisp
+view.lisp
+more.lisp
 cp.lisp
 rm.lisp
 mkdir.lisp
@@ -284,6 +288,40 @@ The names come back relative to the current directory, so make `/bin` current
 first; `cp` then finds each file and writes its copy into `/tmp`.
 
 To read how a program works, `cat` it: `(cat "/bin/ls.lisp")`.
+
+### Styled viewing and paging
+
+```lisp
+(view "/home/notes.md")
+(view "/bin/ls.lisp")
+(more (view "/home/notes.md"))
+```
+
+`view` preserves Lisp source and comments, without reading forms or evaluating
+them. `.md` and `.markdown` use the console Markdown renderer; other extensions
+stream as plain text. CRLF and tabs are normalized, control characters are
+sanitized, and unsupported display glyphs become `?` in the compiled console.
+The reference evaluator retains its existing byte-oriented file-text limitation.
+Markdown renders incrementally regardless of document size. Only an individual
+line or pending fenced block is bounded to 8,192 source/display scalars:
+oversized lines show a plain-text fallback notice, and oversized fences retain
+code color without whole-block syntax coloring. Later Markdown still renders.
+Oversized `.lisp` source retains its visible plain-text fallback. No file is
+silently truncated.
+
+`more` starts at the current caret and pauses before filling the bottom status
+row. **Enter/Down** reveals one more line; **Space** reveals another page;
+**Q/Escape** quits. EOF finishes without an extra pause. Resize and focus
+recovery retain the next source row; narrowing rewraps buffered rows. Exit
+restores input and colors but leaves the viewed text visible.
+
+The pager uses one general-input scope and refuses nested pagers or an existing
+raw-input owner. It needs at least two console rows. On headless hosts or inside
+`with-output-to-string`/`with-output-to-file`, output is plain and never waits.
+`more` cooperates with `view` and the `console-view` library's `emit-view-row!`;
+it does **not** intercept arbitrary `display`/`cat` output or page return values.
+For example, `(more (cat "notes.txt"))` still prints without paging.
+The renderer is imported only on use, not at boot.
 
 ## Directories from Lisp
 
@@ -577,7 +615,7 @@ question:
 
 `net-request` returns once the server has started answering. The first time you
 ask, the model may take a minute or more to load before it does; `net-request`
-waits up to five minutes, and Ctrl+C stops the wait. To wait a different time,
+waits up to five minutes, and Host+C stops the wait. To wait a different time,
 give `net-timeout` a number of milliseconds:
 `(parameterize ((net-timeout 30000)) (net-request ...))`.
 

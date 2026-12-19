@@ -15,9 +15,11 @@ import { readAppConfig } from '../config.js';
  * page:Pick<import('../display/page.js').PageLike,'width'|'height'>,
  * spawn?:()=>import('../wasm/repl-worker-kernel.js').WorkerPort,
  * transport?:import('../wasm/repl-worker-kernel.js').ReplWorkerKernelOptions['transport'],
+ * toasts?:import('../display/toasts.js').ToastDisplay|null,
  * onFault?:(message:string)=>void}} options */
 export function createApplication(options) {
-  const files = createRoot({ seed: [...SEED_FILES, ...options.library] });
+  const files = createRoot({ seed: [...SEED_FILES, ...options.library],
+    toasts:()=>options.toasts?.backend()??null });
   const directories = new Set(['/app']);
   for (const [path] of options.app.files) {
     const parts = path.split('/');
@@ -34,7 +36,7 @@ export function createApplication(options) {
       if (files.write(fd, bytes) !== bytes.length) throw new Error(`Application write refused: ${path}`);
     } finally { files.close(fd); }
   }
-  files.remount('/dev', new ConsoleProvider({ names: [...DEVICES, 'snd', 'hash', 'inflate', 'stdin', 'stdout', 'stderr'] }));
+  files.remount('/dev', new ConsoleProvider({ names: [...DEVICES, 'snd', 'hash', 'inflate', 'clipboard', 'toast', 'stdin', 'stdout', 'stderr'] }));
   for (const [name, mode] of [['stdin', OPEN.read], ['stdout', OPEN.write], ['stderr', OPEN.write]]) {
     files.mount('/dev/' + name, new ConsoleAliasProvider(/** @type {number} */ (mode)));
   }

@@ -59,7 +59,9 @@ test('external compiled worker uses core Host through owned buffers, pauses and 
   const print = text.print.bind(text);
   text.print = value => { print(value); output += value; };
   text.input = () => new Promise(resolve => { accept = resolve; ready(); });
-  const vm = new PreviewVM({ root: defaultRoot, source: defaultRoot, send: message => listener?.(message.body) });
+  const vm = new PreviewVM({ root: defaultRoot, source: defaultRoot, send: message => {
+    if (message.type === 'vm') listener?.(message.body);
+  } });
   const kernel = createReplWorkerKernel({
     runtime: new Uint8Array(0), compiler: new Uint8Array(0), init: '/etc/preview-entry.lisp', interactive: true,
     config: readAppConfig(JSON.parse(readFileSync(resolve(defaultRoot, 'package.json')))),

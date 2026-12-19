@@ -41,12 +41,13 @@ function retainWrite(stream) {
 // Output copies cross the async provider boundary before the VM can reuse memory.
 export class StreamProvider {
   /** @param {{input?: import('node:stream').Readable|null, output?: import('node:stream').Writable|null,
-   * account?: (count:number)=>void, failed?: (error:unknown)=>void}} [options] */
-  constructor({ input = null, output = null, account = () => {}, failed = () => {} } = {}) {
+   * account?: (count:number)=>void, failed?: (error:unknown)=>void, onInputWait?:()=>void}} [options] */
+  constructor({ input = null, output = null, account = () => {}, failed = () => {}, onInputWait = () => {} } = {}) {
     this.input = input;
     this.output = output;
     this.account = account;
     this.failed = failed;
+    this.onInputWait = onInputWait;
     this.disposed = false;
     /** @type {Set<WriteWait>} */ this.writes = new Set();
     this.handles = new Map();
@@ -81,7 +82,10 @@ export class StreamProvider {
     if (!this.handles.has(fd)) return STATUS.badHandle;
     if (!this.input || this.pending) return STATUS.invalid;
     if (!buffer.length) return 0;
-    return new Promise((resolve) => { this.pending = { buffer, resolve }; this.settle(); });
+    return new Promise((resolve) => {
+      this.pending = { buffer, resolve }; this.settle();
+      if (this.pending) this.onInputWait();
+    });
   }
   settle() {
     if (!this.pending || !this.input) return;
@@ -149,5 +153,6 @@ export class StreamProvider {
     this.writes.clear();
     this.input = null; this.output = null;
     this.failed = () => {}; this.account = () => {};
+    this.onInputWait = () => {};
   }
 }

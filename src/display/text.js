@@ -102,8 +102,9 @@ function layoutChars(chars, column, cols, width) {
   const cells = [];
   const offsets = [0];
   for (const char of chars) {
-    const padding = char === TAB ? tabPadding((column + cells.length) % cols, cols, width) : 1;
-    for (let i = 0; i < padding; i += 1) cells.push(char === TAB ? ' ' : char);
+    const padding = char === '\n' ? cols - (column + cells.length) % cols :
+      char === TAB ? tabPadding((column + cells.length) % cols, cols, width) : 1;
+    for (let i = 0; i < padding; i += 1) cells.push(char === TAB || char === '\n' ? ' ' : char);
     offsets.push(cells.length);
   }
   return { cells, offsets };
@@ -155,6 +156,9 @@ function glyphCode(char) {
  * @property {import('../input/presentation.js').Presentation | null} presentation trusted Lisp input metadata
  * @property {string | null} syntaxText last scanned editable text
  * @property {import('../input/editor-tokens.js').Token[]} syntaxTokens cached scalar spans
+ * @property {boolean} clipboard trusted top-level/continuation REPL clipboard owner
+ * @property {number|null} byteLimit trusted UTF-8 transport bound
+ * @property {number} view visual offset of the bounded REPL viewport
  */
 
 /**
@@ -167,6 +171,9 @@ function glyphCode(char) {
  * @property {Window} [window] window to listen on; defaults to the display's own
  * @property {readonly string[]} [symbols] private trusted REPL snapshot; absent for application reads
  * @property {unknown} [presentation] private trusted Lisp snapshot; absent for application reads
+ * @property {boolean} [clipboard=false] private REPL native clipboard-event capability
+ * @property {number} [byteLimit] private trusted UTF-8 reply capacity
+ * @property {(text:string,level:number,duration:number)=>boolean} [notify] trusted shared system-toast dispatcher
  */
 
 /**
@@ -509,7 +516,7 @@ export class TextDisplay extends Display {
 
   /**
    * End the input in progress where it stands, as Escape does, keeping what was
-   * typed on screen: a read the console was waiting for is stopped by Ctrl+C.
+   * typed on screen: a read the console was waiting for is stopped by Host+C.
    *
    * @returns {boolean} whether an input was in progress
    */
@@ -693,7 +700,7 @@ export class TextDisplay extends Display {
    *   column on the top row and the bottom-right cell
    * @throws {TypeError} when the mask is neither one CP437 character nor null
    */
-  input({ prompt = '', value = '', mask = null, window: win, symbols = [], presentation } = {}) {
+  input({ prompt = '', value = '', mask = null, window: win, symbols = [], presentation, clipboard = false, byteLimit, notify } = {}) {
     if (this._input) throw new Error('text input is already in progress');
     if (this.consoleInput.mode !== 'line') throw new Error('line input needs line mode');
 
@@ -716,7 +723,10 @@ export class TextDisplay extends Display {
       throw new TypeError('mask must be one CP437 character or null');
     }
 
-    const limit = capacity - promptWidth;
+    if (byteLimit !== undefined && (!Number.isInteger(byteLimit) || byteLimit < 1 || byteLimit > PROMPT_BYTES))
+      throw new RangeError('invalid trusted prompt byte limit');
+    const nativeClipboard = clipboard && mask === null && byteLimit !== undefined;
+    const limit = nativeClipboard ? byteLimit : capacity - promptWidth;
     const initial = [...String(value)].filter(editable).slice(0, limit);
     /** @type {InputState} */
     const state = {
@@ -739,6 +749,9 @@ export class TextDisplay extends Display {
       presentation: mask === null ? presentationSnapshot(presentation) : null,
       syntaxText: null,
       syntaxTokens: [],
+      clipboard: nativeClipboard,
+      byteLimit: byteLimit ?? null,
+      view: 0,
     };
     state.text = this._fitInput(state, initial);
     state.cursor = state.text.length;
@@ -750,6 +763,11 @@ export class TextDisplay extends Display {
     state.listener = (event) => this._inputKey(state, event);
     this.consoleInput.attach(target);
     this.consoleInput.line = state.listener;
+    if (nativeClipboard) this.consoleInput.promptClipboard.open({
+      paste: text => this.pastePromptText(text),
+      copy: () => this._input === state ? state.text.join('') : null,
+      notify,
+    });
 
     this._cursorVisible = true;
     this._drawInput(state);
@@ -1261,6 +1279,13 @@ export class TextDisplay extends Display {
     // The cell after the last character, where the cursor rests, must be on
     // screen too, unless the line fills the screen.
     this._scrollForInput(state, Math.min(chars.length, state.capacity - 1));
+    if (state.clipboard) {
+      if (chars.length <= state.capacity) state.view = 0;
+      const cursor = offsets[state.prompt.length + state.cursor] ?? 0;
+      if (cursor < state.view) state.view = Math.floor(cursor / this._cols) * this._cols;
+      if (cursor >= state.view + state.capacity)
+        state.view = Math.min(cursor, Math.ceil((cursor - state.capacity + 1) / this._cols) * this._cols);
+    }
 
     let foreground = this._color;
     let background = this._backgroundColor;
@@ -1270,7 +1295,8 @@ export class TextDisplay extends Display {
       foreground = swapped;
     }
 
-    const total = Math.max(state.drawn, chars.length);
+    const visible = Math.min(state.capacity, Math.max(0, chars.length - state.view));
+    const total = Math.max(state.drawn, visible);
     const settings = state.presentation;
     if (settings?.syntax && settings.prefix !== null) {
       const text = state.text.join('');
@@ -1287,19 +1313,21 @@ export class TextDisplay extends Display {
       const cell = this._inputCell(state, index);
       if (!cell) break;
       const at = cell.row * this._backingCols + cell.column;
-      const char = chars[index];
+      const sourceIndex = index + state.view;
+      const char = chars[sourceIndex];
       this._cells[at] = char === undefined ? SPACE : glyphCode(char);
       while (tokenIndex < spans.length &&
-          (offsets[state.prompt.length + /** @type {import('../input/editor-tokens.js').Token} */ (spans[tokenIndex]).end] ?? 0) <= index) tokenIndex++;
+          (offsets[state.prompt.length + /** @type {import('../input/editor-tokens.js').Token} */ (spans[tokenIndex]).end] ?? 0) <= sourceIndex) tokenIndex++;
       const token = spans[tokenIndex];
-      const styled = token && index < chars.length &&
-        index >= (offsets[state.prompt.length + token.start] ?? Infinity);
+      const styled = token && sourceIndex < chars.length &&
+        sourceIndex >= (offsets[state.prompt.length + token.start] ?? Infinity);
       this._fg[at] = styled && settings ? presentationColor(settings, token.kind, background) ?? foreground : foreground;
       this._bg[at] = background;
     }
-    state.drawn = chars.length;
+    state.drawn = visible;
 
     this._placeInputCursor(state);
+    if (state.clipboard) this.consoleInput.promptClipboard.clear();
     this.markDirty();
   }
 
@@ -1314,6 +1342,7 @@ export class TextDisplay extends Display {
 
   /** @param {InputState} state editor @param {string[]} chars recalled or initial text @returns {string[]} the longest prefix that fits */
   _fitInput(state, chars) {
+    if (state.clipboard) return this._validPromptEdit(state, chars) ? chars.slice() : [];
     const { offsets } = this._inputLayout(state, chars);
     let length = chars.length;
     while (length > 0 && (offsets[state.prompt.length + length] ?? Infinity) > state.capacity) length -= 1;
@@ -1325,10 +1354,39 @@ export class TextDisplay extends Display {
     if (state.text.length >= state.limit) return false;
     const text = [...state.text];
     text.splice(state.cursor, 0, char);
-    if (this._inputLayout(state, text).cells.length > state.capacity) return false;
+    if (state.clipboard ? !this._validPromptEdit(state, text) : this._inputLayout(state, text).cells.length > state.capacity) return false;
+    if (state.byteLimit !== null && new TextEncoder().encode(text.join('')).length > state.byteLimit) return false;
     state.text = text;
     state.cursor += 1;
     return true;
+  }
+
+  /** Validate without constructing an unbounded newline-padding layout.
+   * @param {InputState} state @param {string[]} chars */
+  _validPromptEdit(state, chars) {
+    try { promptText(chars.join(''), state.byteLimit ?? PROMPT_BYTES); } catch { return false; }
+    let cells = 0;
+    for (const char of [...state.prompt, ...chars]) {
+      const column = (state.originColumn + cells) % this._cols;
+      cells += char === '\n' ? this._cols - column : char === TAB ? tabPadding(column, this._cols, this._tabWidth) : 1;
+      if (cells > PROMPT_CELLS) return false;
+    }
+    return true;
+  }
+
+  /** One staged native paste. No submission, key injection or app-input queue.
+   * @param {string} text @returns {string} visible native status */
+  pastePromptText(text) {
+    const state = this._input;
+    if (!state?.clipboard || this.consoleInput.selection !== 0 || !this.consoleInput.appFocused)
+      throw new Error('Paste refused: a trusted REPL prompt must own input.');
+    const value = promptText(text, state.byteLimit ?? PROMPT_BYTES);
+    const chars = [...state.text.slice(0, state.cursor), ...value, ...state.text.slice(state.cursor)];
+    if (!this._validPromptEdit(state, chars))
+      throw new Error('Paste refused: complete input exceeds the byte or visual limit; input unchanged.');
+    state.text = chars; state.cursor += [...value].length; state.history = -1;
+    this._drawInput(state);
+    return 'Pasted into REPL. Enter executes; Shift+Enter adds a line; Escape cancels.';
   }
 
   /**
@@ -1374,7 +1432,7 @@ export class TextDisplay extends Display {
    */
   _placeInputCursor(state) {
     const { offsets } = this._inputLayout(state);
-    const index = Math.min(offsets[state.prompt.length + state.cursor] ?? 0, state.capacity - 1);
+    const index = Math.min(Math.max(0,(offsets[state.prompt.length + state.cursor] ?? 0) - state.view), state.capacity - 1);
     const cell = this._inputCell(state, index);
     if (!cell) return;
     this._column = cell.column;
@@ -1420,6 +1478,10 @@ export class TextDisplay extends Display {
     switch (key) {
       case 'Enter':
         event.preventDefault?.();
+        if (state.clipboard && event.shiftKey) {
+          if (this._insertInput(state, '\n')) this._drawInput(state);
+          return;
+        }
         this._remember(state.text.join(''));
         this._finishInput(state, state.text.join(''));
         return;
@@ -1509,7 +1571,7 @@ export class TextDisplay extends Display {
     if (state.history === -1) state.draft = state.text.join('').slice(0, state.limit);
 
     const line = next === -1 ? state.draft : (this._history[size - 1 - next] ?? '');
-    const chars = this._fitInput(state, [...line].filter((char) => char === TAB || isInputChar(char)).slice(0, state.limit));
+    const chars = this._fitInput(state, state.clipboard ? [...line] : [...line].filter((char) => char === TAB || isInputChar(char)).slice(0, state.limit));
     state.text = chars;
     state.cursor = chars.length;
     state.history = next;
@@ -1531,6 +1593,7 @@ export class TextDisplay extends Display {
   _finishInput(state, result, { newline = true } = {}) {
     if (this._input !== state) return;
     this._input = null;
+    if (state.clipboard) this.consoleInput.promptClipboard.close();
     if (this.consoleInput.line === state.listener) this.consoleInput.line = null;
     this._cursorVisible = state.wasVisible;
 
@@ -1538,7 +1601,7 @@ export class TextDisplay extends Display {
       const end =
         state.originRow * this._cols +
         state.originColumn +
-        this._inputLayout(state).cells.length;
+        Math.max(0,Math.min(this._inputLayout(state).cells.length - state.view, state.capacity));
       this._row = Math.min(this._rows - 1, Math.floor(end / this._cols));
       this._column = 0;
       this._newline();
@@ -1703,3 +1766,4 @@ export class TextDisplay extends Display {
     this.markDirty();
   }
 }
+import { promptText, PROMPT_BYTES, PROMPT_CELLS } from '../input/prompt-clipboard.js';

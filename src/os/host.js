@@ -56,7 +56,7 @@ const MAX_IN_FLIGHT = 32;
  * @property {number} row caret row; setting it places the editor
  * @property {number} [cols] columns in the grid, when the console reports them
  * @property {number} [rows] rows in the grid, when the console reports them
- * @property {(options?: { prompt?: string, symbols?: readonly string[], presentation?: unknown }) => Promise<string | null>} input read one line at the caret
+ * @property {(options?: { prompt?: string, symbols?: readonly string[], presentation?: unknown, clipboard?:boolean, byteLimit?:number, notify?:(text:string,level:number,duration:number)=>boolean }) => Promise<string | null>} input read one line at the caret
  * @property {() => boolean} [cancelInput] leave the line being typed where it
  *   stands, as Escape does, so a read can be stopped
  */
@@ -176,7 +176,7 @@ export class Host {
      * The line being read: `line` is undefined while the user is still typing,
      * null when the editor cancelled, and the line once it is ready.
      *
-     * @type {{ buffer: number, capacity: number, line: string | null | undefined } | null}
+     * @type {{ buffer: number, capacity: number, line: string | null | undefined, utf8:boolean } | null}
      */
     this._read = null;
     /**
@@ -254,7 +254,7 @@ export class Host {
         if (first === 12 && packet.length >= 12 && [207, 208].includes(new DataView(packet.buffer).getUint32(4, true)))
           return this._bitmapFile(second, packet);
         const status = this._graphics.call(first, packet);
-        if (first === 11 && status === 0) this.resetAudio();
+        if (first === 11 && status === 0) { this.resetAudio(); this.resetClipboard(); this.resetToasts(); }
         if (status > 0) this._memory.writeBytes(second, packet);
         return status;
       }
@@ -409,10 +409,13 @@ export class Host {
         console.row = (origin >>> 16) & 0xffff;
       }
 
-      /** @type {{ buffer: number, capacity: number, line: string | null | undefined }} */
-      const read = { buffer, capacity: size, line: undefined };
+      const utf8 = this._promptUtf8 === true;
+      /** @type {{ buffer: number, capacity: number, line: string | null | undefined, utf8:boolean }} */
+      const read = { buffer, capacity: size, line: undefined, utf8 };
       this._read = read;
-      console.input({ symbols: this._promptSymbols, presentation: this._promptPresentation }).then((line) => {
+      console.input({ symbols: this._promptSymbols, presentation: this._promptPresentation,
+        ...(utf8 ? {byteLimit: Math.min(size,4096), clipboard:this._promptClipboard === true,
+          notify:(text,level,duration)=>this._vfs?.postToast(text,level,duration)===STATUS.ok} : {}) }).then((line) => {
         read.line = line;
       });
       return READ_LINE.waiting;
@@ -423,6 +426,12 @@ export class Host {
 
     this._read = null;
     if (read.line === null || read.line.length === 0) return READ_LINE.empty;
+    if (read.utf8) {
+      const bytes = new TextEncoder().encode(read.line);
+      if (bytes.length > read.capacity) return STATUS.noSpace;
+      this._memory.writeBytes(read.buffer, bytes);
+      return bytes.length;
+    }
 
     const count = Math.min(read.line.length, read.capacity);
     for (let index = 0; index < count; index += 1) {
@@ -433,12 +442,15 @@ export class Host {
 
   /** Private kernel entry; ordinary syscalls and terminal ports never inherit completion.
    * @param {number} buffer output @param {number} capacity size @param {number} origin caret
-   * @param {readonly string[]} symbols trusted snapshot @param {unknown} [presentation] Lisp styling snapshot @returns {number} normal read_line reply */
-  readPromptLine(buffer, capacity, origin, symbols, presentation) {
+   * @param {readonly string[]} symbols trusted snapshot @param {unknown} [presentation] Lisp styling snapshot
+   * @param {boolean} [clipboard=false] top-level/continuation only, never debugger/app @returns {number} trusted UTF-8 read_line reply */
+  readPromptLine(buffer, capacity, origin, symbols, presentation, clipboard = false) {
     this._promptSymbols = symbols;
     this._promptPresentation = presentation;
+    this._promptUtf8 = true;
+    this._promptClipboard = clipboard;
     try { return this.syscall(SYSCALL.read_line, buffer, capacity, origin); }
-    finally { this._promptSymbols = []; this._promptPresentation = undefined; }
+    finally { this._promptSymbols = []; this._promptPresentation = undefined; this._promptUtf8 = false; this._promptClipboard = false; }
   }
 
   /** Last-resort worker fault presentation, no VM/user callback or live handle.
@@ -475,7 +487,7 @@ export class Host {
   }
 
   /**
-   * Leave the line the console is reading where it stands: Ctrl+C stopped the
+   * Leave the line the console is reading where it stands: an interrupt stopped the
    * read that waited for it, so no line of it is handed over, and the next read
    * opens a fresh editor.
    *
@@ -746,7 +758,7 @@ export class Host {
     return fd;
   }
 
-  /** @param {number} fd VM fd @returns {'terminal'|'audio'|null} actual provider identity */
+  /** @param {number} fd VM fd @returns {'terminal'|'audio'|'clipboard'|'toast'|null} actual provider identity */
   fdDeviceIdentity(fd) {
     const open = this._fds.get(fd);
     return open ? this._vfs?.deviceIdentity(open.handle) ?? null : null;
@@ -926,7 +938,7 @@ export class Host {
       await vfs.close(open.handle);
     }
     const status = await applyFiles(vfs, bytes);
-    if (status === STATUS.ok) { this._graphics.reset(true); this.resetAudio(); }
+    if (status === STATUS.ok) { this._graphics.reset(true); this.resetAudio(); this.resetClipboard(); this.resetToasts(); }
     return status;
   }
 
@@ -1081,7 +1093,7 @@ export class Host {
     if (!Number.isSafeInteger(request) || request < 0 || !Number.isSafeInteger(length) || length < 0 ||
       !Number.isSafeInteger(address) || address < 0 || address + length > this._memory.byteLength) return STATUS.invalid;
     // Sound is an ordered device boundary, never terminal deferral by number.
-    if (this.fdDeviceIdentity(fd) === 'audio') this._terminalControl.submit();
+    if (['audio','clipboard'].includes(this.fdDeviceIdentity(fd) ?? '')) this._terminalControl.submit();
     const key = `${SYSCALL.control}:${fd}:${request}:${address}:${length}`;
     return this._join(key, (entry) => {
       const buffer = this._memory.readBytes(address, length).slice();
@@ -1260,6 +1272,8 @@ export class Host {
 
   /** CLOSE every file this machine opened: a halted machine holds nothing open. */
   closeFiles() {
+    this.resetToasts();
+    this.resetClipboard();
     this._graphics.reset();
     this.cancelFrameWait();
     for (const release of this._consoleMirrors) release();
@@ -1283,5 +1297,29 @@ export class Host {
       this._vfs?.close(open.handle); this._fds.delete(fd);
     }
     this._vfs?.resetAudio();
+  }
+  cancelClipboard() { return this._vfs?.cancelClipboard() ?? false; }
+  /** Datum/trap boundary: close private duplex operations, not ordinary
+   * read-only ports (which retain their normal explicit close semantics). */
+  finishClipboard() {
+    this.cancelClipboard();
+    for (const [fd,open] of [...this._fds]) if (open.flags===3 && this.fdDeviceIdentity(fd)==='clipboard') {
+      this._close(fd);
+      for (const key of this._inFlight.keys()) if (key.startsWith(`${SYSCALL.control}:${fd}:`)) this._inFlight.delete(key);
+    }
+  }
+  resetClipboard() {
+    const fds=new Set([...this._fds.keys()].filter(fd=>this.fdDeviceIdentity(fd)==='clipboard'));
+    this._vfs?.resetClipboard();
+    for (const fd of fds) {
+      this._fds.delete(fd);
+      for (const key of this._inFlight.keys()) if ([`${SYSCALL.control}:${fd}:`,`${SYSCALL.close}:${fd}`].some(prefix=>key.startsWith(prefix))) this._inFlight.delete(key);
+    }
+  }
+  resetToasts(){
+    for(const [fd,open] of this._fds)if(this._vfs?.deviceIdentity(open.handle)==='toast') {
+      this._close(fd);
+    }
+    this._vfs?.resetToasts();
   }
 }

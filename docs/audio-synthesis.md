@@ -44,7 +44,10 @@ anti-aliasing, sfxr/bfxr algorithm/file fidelity or perceptual equivalence claim
 All kernels are finite and bounded before filtering, O(count), with constant
 work per sample (at most three sine evaluations for an oscillator, plus the
 existing vibrato sine). No growing harmonic sums, feedback, resources or host
-callbacks. Human listening comparisons for every extended label remain pending.
+callbacks. On2026-12-18 the user confirmed all eight low-gain auditions and native
+Bfxr selection/preview/Play/Stop passed; [the H7 sign-off card](../tools/browser/h7-acceptance.md)
+records that scoped result. This does not certify other targets, measured latency
+or another Bfxr implementation's algorithm/file compatibility.
 
 ## API and bounds
 

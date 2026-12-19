@@ -107,7 +107,7 @@ Single-call ownership is local `dynamic-wind`. Stages track accepted resources
 immediately in one private transient cleanup stack. Failure/reference
 interruption unwinds it; finish drops its root and cleans all dependencies.
 Finish before session Save: even stale/released reachable handles refuse images.
-Compiled Ctrl+C enters the normal debugger: continue retains, abort unwinds the
+Compiled Host+C enters the normal debugger: continue retains, abort unwinds the
 active stage. Between successful stages, resources remain owned until finish.
 Standard display/write/ports, console state, prompt/history, last-result mutator
 semantics and input ownership remain unchanged.
@@ -478,7 +478,10 @@ example uses those methods, local borrowed handles and fresh frame waits.
 - **Tile.** A tile set image plus `tileSize` and `cellSize` (defaults to the tile
   size), `setCell`/`setCellTileIndex`, `cell`, `clear`, and scrolling. Cells are
   keyed by coordinate, so a resize keeps them; `oddRowOffset` and `oddColOffset`
-  shift alternate rows and columns by fractions of a cell. Rendering culls cells
+   shift alternate rows and columns by fractions of a cell. `setOrigin(x,y)`
+   applies a global finite CSS-pixel translation (queried as `originX`/`originY`)
+   without changing stored cells; native drawing/culling and portable capture
+   share that origin. Rendering culls cells
   outside the page and reports `drawn`/`culled` counts. A tile is stretched to
   its cell by default; with `overlap` on it is drawn at its own size at the cell's
   corner instead, so a tile larger than its cell spills into its neighbours, and

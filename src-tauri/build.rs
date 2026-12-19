@@ -22,6 +22,8 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "host_info",
+            "clipboard_read_text",
+            "clipboard_write_text",
             "audio_sleep_snapshot",
             "audio_sleep_ack",
             "fs_get_root",

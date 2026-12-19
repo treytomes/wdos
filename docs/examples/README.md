@@ -1,5 +1,14 @@
 # Example programs
 
+`system-toasts.lisp` quietly defines `demo-system-toasts`; explicit `run-file`
+posts three internal canvas notifications via `(require 'toast)`, with no input
+reader, console writes, OS popup or clipboard access.
+
+For a native multiline REPL paste smoke, copy the finite block in
+[manual2](../manual/02-the-prompt.md#copying-and-pasting-at-the-repl).
+Paste stages it; Enter executes. The supplied-event tests run that block in both
+actual evaluators without accessing the OS clipboard.
+
 Short, complete programs for the language and its libraries, each one a topic.
 Each is on the machine too: wdos copies this folder to `/usr/examples` every
 time it starts, so you can run any of them at the prompt:
@@ -47,6 +56,15 @@ refusal. Both load quietly; explicit `run-file` runs the finite guarded example.
 See [manual12](../manual/12-console-input-and-layers.md#owned-off-screen-displays).
 These are not physical GPU/native acceptance.
 
+## Explicit OS clipboard examples
+
+[clipboard-copy.lisp](clipboard-copy.lisp) and [clipboard-read.lisp](clipboard-read.lisp)
+load quietly. Explicit `run-file` accesses persistent **shared OS state**:
+copy overwrites it, read copies it and prints only the length. Consent to that
+effect first, with non-sensitive text. Tauri is automatic; browsers require the
+external per-operation gesture and engine permission. No example harness accesses
+the real clipboard. See [manual12](../manual/12-console-input-and-layers.md#os-clipboard-text).
+
 ## Console UI counter
 
 [console-ui.lisp](console-ui.lisp) uses `(require 'console-ui)` and a single
@@ -55,6 +73,42 @@ ownership. Load/require are quiet; run `(run-file "/usr/examples/console-ui.lisp
 to interact. Tab/Shift+Tab focus, Enter/Space activate and Q exits.
 The example runs in the console, not the headless CLI. Its finite host checks
 exercise both evaluators without claiming additional hardware/IME certification.
+
+The same file defines a small editor workbench:
+
+```lisp
+(load "/usr/examples/console-ui.lisp")
+(ui-run! (ui-editor-application "/tmp"))
+```
+
+Type multiple lines; F2 opens, F3 saves, Shift+F3 saves as, Ctrl+N creates New and
+Escape quits. New/Open/Quit confirm unsaved edits, default Cancel. F10/Alt+F/Alt+E
+open File/Edit menus. Save preserves UTF-8 BOM/line endings and creates a fresh
+verified backup for existing data; external changes refuse. Mixed endings need
+normalization confirmation. A failed write may leave a prefix, with no atomic
+replace or automatic rollback. A refused close blocks file-service I/O until a
+fresh Host/reboot; preserve the buffer first. The workbench's65536-scalar/4096-line control supports
+arrows, line joining, scrolling, selection and bounded undo/redo.
+Shift+arrows/Ctrl+A select; Ctrl+Z/Y undo/redo; Tab/Shift+Tab indent and Ctrl+Tab
+traverses focus. F4 Copy, F5/Ctrl+X Cut and F6 Clipboard Paste are explicit
+clipboard operations; Ctrl+C copies and Host+C interrupts.
+File I/O is explicit in the example callbacks, not in the picker or control.
+
+For native text/Unicode/paste/composition and editable modal fields:
+
+```lisp
+(ui-run! (ui-editor-text-application "/tmp"))
+```
+
+This opt-in variant uses the same single owner with revision-tagged replacement.
+Ctrl+V is native paste, not an extra clipboard API read. Refusals retain edits.
+No automated fixture accesses the real OS clipboard or certifies physical IME.
+
+Editing uses a bounded gap buffer and incremental line/tab indexes. Ordinary
+changes repaint affected rows, not the whole viewport. Native context is a
+bounded750-scalar window, not a full document copy. The live model holds the
+document in slot0; `(ui-editor-application-text app)` explicitly copies its text.
+On exit the return model still contains text/path/dirty/status/format-info.
 
 ## Command-line capture examples
 
@@ -239,7 +293,7 @@ example unlocks sound, waits indefinitely or promises physical audibility.
 | [svg-validate.lisp](svg-validate.lisp) | `(require 'svg)`: an SVG tile validated into list data, its path made absolute and its styles merged, then a file outside the subset refused | [Chapter 20: SVG graphics](../manual/20-svg-graphics.md) |
 | [svg-tiles.lisp](svg-tiles.lisp) | `(require 'svg)`: `/usr/images/jrpg-tiles.svg` rendered at twice its size into a tile set and shown as a map, seamless | [Chapter 20: SVG graphics](../manual/20-svg-graphics.md) |
 | [svg-sprites.lisp](svg-sprites.lisp) | `(require 'svg)`: a slime's walk frames, Inkscape layers, rendered by id into sprites over a shared shadow and walked across the screen | [Chapter 20: SVG graphics](../manual/20-svg-graphics.md) |
-| [jrpg-scene.lisp](jrpg-scene.lisp) | `(require 'svg)`: a small JRPG scene, every picture rendered from `/usr/images` at load time: a tile map behind and a slime walking the path in front, over its shadow | [Chapter 20: SVG graphics](../manual/20-svg-graphics.md) |
+| [jrpg-scene.lisp](jrpg-scene.lisp) | Escape-cancellable loading precedes the 20×10 SVG scene: smooth motion/camera, animated water, collision, facing/hints and blocked feedback. Space touches the sign. F1/Help shows controls; F2/File restarts without reloading assets. View/P/G toggle pause/grid; View/M mutes cached sounds (browser needs Enable sound). File/Exit or Escape cleans up. `(demo-jrpg-scene 10)` is a silent finite smoke test. Requires unused layers 0/1/2. | [Chapter 20: SVG graphics](../manual/20-svg-graphics.md) |
 | [common-lisp.lisp](common-lisp.lisp) | `(require 'cl)`: Common Lisp's names, and where they differ | [Source files](../manual/04-source-files.md) |
 | [records-db.lisp](records-db.lisp) | `/dev/db`: keeping a value between visits | [Files and directories](../manual/03-files-and-directories.md) |
 | [net.lisp](net.lisp) | `(require 'net)`: asking a model on this computer, reading the reply as it comes (the desktop app only) | [Network resources](../manual/13-network-resources.md) |

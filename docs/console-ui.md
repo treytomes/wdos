@@ -91,7 +91,42 @@ and a foreground text display, so other graphics stay visible. Ordinary `ui-run!
 continues to acquire the restoring console screen and deliberately hide program
 graphics. The compiled `/usr/examples/display-demo-ui.lisp` is a complete
 scene-selection/pause/quit example with one loop and explicit resource cleanup.
-Its native Chromium key/painting evidence is recorded in
+`/usr/examples/jrpg-scene.lisp` combines owned foreground text0, slime sprites1
+and tiles2: one `ui-drive!` loop paints shared File/Exit and View pause/grid menus,
+a position/status footer and one standard signpost alert into the text target.
+Arrows move with tile collision and a smooth, edge-clamped pixel camera; menus,
+the alert and explicit pause freeze movement/animation. Its application-owned bar
+uses the shared dispatcher/painter inside its target-aware render callback,
+rather than attaching the automatic console-targeted bar painter. Bounded
+transparent damage stages repair menu/dialog uncover; movement updates only the
+footer, not the whole text plane. Full invalidation stages the top six rows,
+footer and any modal separately. Layout alone clears old hidden footer backing.
+The dialog completion clears the default console
+uncover damage because this owner redraws its own text target instead.
+The slime interpolates 160ms tile steps with immediate held-key continuation;
+its animation clock never resets at a step boundary. Water changes cached map
+world maps between atlas indices1/5 every400ms, without runtime image allocation.
+Camera updates use deferred `set-tile-origin!` and the same pixel offset on
+entities, preserving the full map rather than rebuilding cropped windows.
+The sign is a scene entity: a small swept ground/post collider blocks passage,
+not the whole overhead board. Native Y sorting lets the slime stand behind or
+in front with correct overlap. Space while standing in reach touches it and
+opens the same standard alert; terrain/entity collision remains application-owned.
+Optional JRPG sound feedback is also application-owned: a per-run pre-rendered
+SFX bank, readiness-gated explicit cues, one tracked voice and View/M mute.
+Menus/recovery/quit stop only that voice, never the caller's other audio.
+Sound failure is visible and leaves the graphics/UI usable; requiring the
+library or drawing a menu never activates audio.
+Direct JRPG startup first uses the same owned text plane for a bounded loading
+window. Its twelve-message tail is painted with shared UI painters and flushed
+before a fresh frame, before sound/graphics-library/SVG work. Preparation and
+gameplay share one general-input scope: stage-boundary reads consume Escape
+cancellation sequentially before `ui-drive!` starts, never as competing readers.
+The normal layout clears the panel on handoff; cancellation/abort releases all
+partial resources. F1/Help uses a standard alert; F2/File resets run state while
+keeping assets and grid/sound preferences. Facing/hints and a brief blocked tint
+provide lightweight feedback without another display plane.
+The F8 display tour's native Chromium key/painting evidence is recorded in
 `tools/browser/f8-ui-evidence.json`; physical hardware and Tauri/WebKit rendering
 are not certified by that run.
 
@@ -408,7 +443,7 @@ The standard dialog wraps that same control:
     '(bold)
     (lambda (app result)
       ;; A list of values on OK, including ().
-      ;; #f on Cancel, Escape or recovery.
+      ;; #f on Cancel or Escape; recovery preserves the dialog.
       ...)))
 ```
 
@@ -459,6 +494,14 @@ These are console equivalents of JavaScript's familiar dialogs, **not** calls to
 event loop and a completion callback rather than blocking the VM or nesting a
 reader:
 
+**Losing focus does not cancel a dialog.** Recovery (blur, focus return, overflow,
+or scope return) clears hover, held/click state and pointer capture, and repaints
+the modal, but preserves its values, focus, Help view and pending overwrite
+confirmation. It does not invoke completion. Fresh input after focus return is
+valid; stale releases cannot activate a cancelled press. The owning application
+still receives recovery and may explicitly close a modal if its own policy
+requires it. Menus retain their ordinary close-on-recovery behavior.
+
 ```scheme
 (ui-open-dialog! app
   (ui-alert-dialog "Notice" "The operation finished."
@@ -475,16 +518,16 @@ reader:
 ```
 
 Run those individually, not as simultaneous modals. Alert has **OK**;
-Enter/Space or Escape acknowledges it with `#t`. Explicit cancellation/recovery
+Enter/Space or Escape acknowledges it with `#t`. Explicit cancellation
 returns `#f`. Confirm has **OK/Cancel**, returning `#t` or `#f`.
-Prompt returns a string on OK, including `""`; Cancel/Escape/recovery returns
+Prompt returns a string on OK, including `""`; Cancel/Escape returns
 `#f`. Its initial caret is at the end of the provided text.
 
 Choice renders a single-selection radio group plus raised OK/Cancel buttons.
 Its initial argument is a supplied value or `#f` for **no initial selection**.
 Radio Space/Enter/click release selects without closing; arrows select/navigate,
 and Tab moves between the whole group, OK and Cancel. OK returns the selected
-value; no selection, Cancel, Escape or recovery returns `#f` (the null sentinel).
+value; no selection, Cancel or Escape returns `#f` (the null sentinel).
 Zero and explicitly labeled empty-string values are not null. `#f` itself cannot
 be a choice value because it is reserved for null. Long lists use a bounded
 viewport that follows navigation without shifting a clicked row before release.
@@ -506,7 +549,7 @@ Space in that field still inserts text.
 Mouse clicks activate buttons on release or position the field caret. Outside clicks do
 not dismiss a dialog. Hidden controls cannot activate on tiny surfaces, but
 Escape remains available. Resize reflows the window without discarding text;
-recovery cancels it. Ctrl/Alt/Meta combinations do not accidentally accept or
+recovery clears gestures but preserves it. Ctrl/Alt/Meta combinations do not accidentally accept or
 edit. A close discards the old event-batch tail and invokes completion once,
 after removing the modal; completion may open the next dialog.
 
@@ -539,8 +582,8 @@ Thus typing H into a prompt remains text, not an accidental Help command.
 
 Help shows bounded read-only text with a Back button, inside the **same modal**.
 Back/B or Escape returns to the original dialog without discarding input or
-checked/selected values. Help never invokes completion; recovery still cancels
-the whole dialog. Help/Back transitions discard only the old read event-batch
+checked/selected values. Help never invokes completion; recovery preserves even
+an open Help view. Help/Back transitions discard only the old read event-batch
 tail. `#f` removes Help. Configure before opening, or invalidate an already open
 dialog after changing help. Filename dialogs retain their legacy controls.
 
@@ -555,13 +598,254 @@ optional in-dialog Help. The existing example also defines a finite workbench:
 Its Alert/Confirm/Prompt buttons display their callback result, including the
 difference between an accepted empty string and Cancel. Q exits outside a modal.
 
+## Open/Save file-selection dialog
+
+The EDIT-style browser is separate from the older filename-only dialog:
+
+```scheme
+(ui-open-dialog! app
+  (ui-file-selection-dialog "Open file" 'open "/home" "*.lisp"
+    (lambda (app path-or-false) ...)))
+(ui-open-dialog! app
+  (ui-file-selection-dialog "Save file" 'save "/home" "untitled.lisp"
+    (lambda (app path-or-false) ...)))
+```
+
+Run those individually. One constructor and painter serve both modes.
+The filename/filter field sits beside its label; separate **Files** and
+**Folders / mounts** panes have single-line frames and bounded scrollbars.
+Folders include `..` and shortcuts to `/`, `/home`, `/tmp`, and `/mnt/host`
+when those directories exist. These are VFS roots, **not DOS drive letters**
+or an OS/browser picker.
+
+Tab/Shift+Tab traverse the field, visible panes and raised buttons. In Files,
+Up/Down/Home/End/Page keys select and copy a filename into the field; Enter
+accepts it. A primary click selects a file or folder. **Double-clicking a file
+activates it**, using the same Open validation or Save overwrite confirmation
+as Enter; it never skips Replace/Cancel. **Double-clicking a folder navigates**,
+publishing its refreshed Files/Folders views together. It requires two completed
+primary clicks on the same pane/path/row within500 UI-observed milliseconds;
+a lone click never navigates or completes the dialog.
+Drag-out, intervening keys/scrolling, resize, recovery or a namespace change
+breaks that click chain. This is a bounded UI gesture, not an OS double-click
+setting or a separate browser `dblclick` listener.
+Save retains a concrete typed basename across folder navigation.
+Left/Right scroll long names horizontally; scrollbar arrows/tracks and wheel
+scroll the panes without changing the typed name. F5 explicitly refreshes.
+Unchanged hover does not list directories or repaint. Help/Back preserves the
+current directory, filter and filename in the same modal.
+
+Enter on a field containing `*`/`?` applies a **case-sensitive basename filter**;
+`*.*` means all files, including extensionless names. Wildcards in directory
+components of typed input refuse; explicitly listed names are literal when
+activated with Enter. No extension is guessed or added. Leading `~`/`~/` resolves
+to `/home`; relative input resolves against the dialog's directory. Paths are
+validated before normalization (including255-byte UTF-8 components and control
+characters), returned canonical/absolute, and **never change the VM's cwd**.
+
+Open requires an existing listed non-directory entry. Save permits a new name
+in an existing parent; an existing name opens **Confirm overwrite**, defaulting
+to Cancel. Cancel/Escape there returns to browsing; Replace returns that same
+target after checking that it is not now a directory. Cancel/Escape in the
+browser returns `#f`. Navigation/filter/confirmation transitions discard the
+old already-read batch tail, not the native queue or device epoch.
+
+**This is selection, not file I/O or permission authority.** The dialog neither
+reads file contents nor creates/truncates a target—even after Replace. The
+application callback owns actual reading/writing, permission errors, close/
+unwind handling and concurrent filesystem changes. Listing/confirmation is not
+an atomic snapshot, and Save does not prove provider/OS writability. Device
+entries are not granted any special privilege. Application document Save remains
+distinct from Host+S session-image Save.
+
+Catalogs refuse more than256 directory entries rather than silently truncate.
+Blur/focus recovery preserves the directory, filter, typed filename, offsets and
+overwrite question; it clears pending double-clicks and button presses without
+reading the filesystem again. Use F5 if an external program changed the tree.
+The field is512 scalars, filters128 scalars; unsupported/control-bearing names
+or listing failures show status and keep the dialog open. Hidden controls cannot
+accept on tiny surfaces. The window owns at most76×22 cells including its shadow,
+uses the existing restoring UI loop and paints only damaged parts.
+
+A path-only workbench (no automatic file writes) is available:
+
+```scheme
+(load "/usr/examples/console-ui.lisp")
+(ui-run! (ui-file-selection-application))
+;; Or an explicit starting folder:
+(ui-run! (ui-file-selection-application "/tmp"))
+```
+
+## Reusable multi-line text editor
+
+`ui-text-editor`, `ui-text-editor-value`, `ui-set-text-editor!` and
+`ui-text-editor-state` own scalar text, caret and viewport data. The
+control defaults to **8192 scalars and 256 lines**, retaining Unicode, LF and
+tabs. Explicit `(ui-text-editor text max-scalars max-lines)` limits permit up
+to65536 scalars/4096 lines. Invalid replacement validates before any state change.
+Snapshot field5 reports a refused insertion at the size/line limit.
+
+Embed it in one `'editor` view. Call `ui-text-editor-dispatch!` with
+normalized events, the clipped rectangle and outer focus; compare state before/
+after and invalidate that rectangle. `ui-draw-text-editor!` paints the viewport
+with the owner's theme. For normal updates, capture
+`ui-text-editor-presentation-state` and invalidate the rectangles returned by
+`ui-text-editor-damage`, rather than copying text snapshots. The older
+`ui-text-editor-state` remains an explicit full-text/debugging snapshot.
+No second reader, modal or application loop is created.
+
+Arrows/Home/End/PageUp/PageDown navigate; Ctrl+Home/End move document-wide.
+Shift extends selection and Ctrl+A selects all. Enter/typing/deletion replace
+selected text. Tab inserts a tab or indents selected lines; Shift+Tab unindents.
+The `'editor` kind captures primary drag with event-driven edge autoscroll and
+routes Tab to the control; **Ctrl+Tab/Ctrl+Shift+Tab** traverse focus. Legacy
+`'field` and other controls retain ordinary Tab traversal. Primary click positions
+the caret, Shift+click extends selection, and wheel scrolls the viewport.
+Vertical movement retains the preferred column.
+Four-cell tab stops and horizontal/vertical scrolling keep edits visible.
+Unsupported console glyphs paint as `?` without changing stored text.
+Resize/recovery retain edits and selection but cancel drag and typing grouping.
+Selection paints with the theme's focus colors, including selected newlines.
+
+`ui-text-editor-selection` returns ordered scalar offsets;
+`ui-text-editor-selected-text` returns a copy without touching the clipboard.
+`ui-text-editor-select!` preserves anchor direction, and
+`ui-text-editor-replace-selection!` applies one validated, undoable replacement.
+Ctrl+Z/Ctrl+Y/Ctrl+Shift+Z call `ui-text-editor-undo!`/`ui-text-editor-redo!`.
+Contiguous typing/deletion runs group; movement, selection, recovery, focus/modal
+changes and Save break groups. History retains at most128 entries/262144 patch
+scalars. New edits invalidate redo; refusal does not add an edit. The saved
+revision checkpoint (`ui-text-editor-mark-saved!`/`ui-text-editor-dirty?`) survives
+undo/redo, so returning to the saved revision becomes clean.
+
+The model uses a fixed-capacity scalar gap buffer. Local insertion/deletion does
+not concatenate the document; moving the gap costs its distance. Line/tab vectors
+are incrementally spliced from changed offsets, with binary-search navigation.
+Ordinary typing/deletion groups cap at256 scalars and history accounting is
+incremental. `ui-text-editor-length` is constant-time.
+Text is materialized only for an explicit value/full-state copy, Save or final
+return, not for normal editing/rendering/context.
+
+The painter honors the shared staging clip, skips unrelated rows and builds only
+visible line slices (including tab stops), never a complete expanded offscreen
+line. Damage repairs edited/caret/selection rows; changed line counts repair the
+shifted visible tail. Scroll/layout, focus changes, whole replacement or
+untracked multiple edits can require the viewport. These are bounded algorithms,
+not physical frame-latency/RSS certification.
+The pure control does not access native input/clipboard by itself. Opt-in
+integration is described below; the remaining staged implementation is in
+[the editor roadmap](editor-roadmap.md).
+
+The example adds a separate **editor/file-I/O workbench**, retaining the legacy
+path-only file-selection example:
+
+```lisp
+(load "/usr/examples/console-ui.lisp")
+(ui-run! (ui-editor-application))
+;; Or use a scratch directory that already exists:
+(ui-run! (ui-editor-application "/tmp"))
+```
+
+**F2/Ctrl+O/Open** reads the chosen file; **F3/Ctrl+S/Save** saves directly to a
+named document, or asks for a path if unnamed. **Shift+F3/Ctrl+Shift+S/Save As**
+always asks for a path. **Ctrl+N/New** resets to an empty LF/no-BOM document;
+**Escape/Quit** exits. Q is ordinary text while editing. File/Edit pull-downs
+use the existing bar (F10/Alt+F/Alt+E) and include Undo/Redo/Copy/Cut/Paste/Select All.
+New/Open/Quit confirm unsaved edits, explicitly defaulting to Cancel.
+Failed/cancelled Open preserves text/caret. The optional `editor-file` service
+reads raw binary snapshots, strictly decodes UTF-8 and normalizes logical text
+to LF while retaining the detected BOM and LF/CRLF/CR convention. Invalid UTF-8,
+unsupported controls and overflow refuse before replacement. Missing final
+newlines remain missing. Mixed endings are flagged on Open; saving edits requires
+a default-Cancel confirmation to normalize to the first detected convention.
+Save As uses the picker’s existing-target confirmation.
+
+Saves compare the opened/last-saved raw bytes before any backup/write. A new
+destination appearing unexpectedly refuses. Existing bytes and the target path
+manifest are copied and verified in a fresh sibling `.wdos-editor-backup-1..32`
+directory; known backup entries are never overwritten or pruned. The target is
+checked again before writing, then closed and readback-verified. A failed write
+may leave a partial file; no automatic rollback, atomic replace, filesystem lock,
+crash/power-loss or hostile-concurrency guarantee. Do not run competing writers
+in the backup namespace. No init/settings file is touched automatically.
+
+Save success marks the captured editor revision, not edits made during the save.
+A newer New/Open generation is never replaced by a late save completion.
+A refused close blocks further file-service I/O until a fresh Host/reboot; it does
+not pretend a lost descriptor closed. Preserve buffer data before rebooting.
+The optional service import is quiet and has no UI/input ownership.
+
+Both workbenches now allow **65536 scalars and4096 lines**, including Open.
+Overflow refuses visibly; no file is silently truncated.
+The workbench returns a final model vector `(text path dirty? status format-info)`,
+where format-info is `(newline-style bom? mixed? last-backup backup-state)` in a
+vector. Last backup remains available for the run, including across New/Open;
+state is reserved or ready. During the live loop slot0 is the document holder,
+avoiding a full text copy on every event. `(ui-editor-application-text app)` makes
+an explicit copied live/final text query. Cleanup materializes the same final
+return model as before. File paths
+remain selector results only until the caller explicitly performs this I/O.
+Incremental repaint and modal uncover repair remain on the one restoring
+console UI loop.
+
+### Native text and explicit clipboard
+
+```lisp
+(load "/usr/examples/console-ui.lisp")
+(ui-run! (ui-editor-text-application "/tmp"))
+```
+
+This separate workbench opts into `ui-text-input` with `ui-set-text-input!`.
+`ui-run!` adds TEXT/composition/replacement to its **one** general-input
+scope; existing applications and the legacy editor remain key-only. Target
+snapshots bind identity, text, scalar selection, document version and cell caret.
+The adapter follows focused editor or modal filename/prompt fields; menus, Help,
+overwrite confirmation and other controls have no editable text target.
+
+`ui-text-editor-native-target` supplies window/origin/document-length data, so
+native publication never copies the whole document. Nine-slot windowed targets
+and legacy seven-slot full-text targets both work; apply callbacks use global
+document offsets. 750-scalar windows fit the3000-byte native-context budget for any Unicode.
+Wide selections use an empty range-only context for replacing the complete
+selection; native out-of-window editing is refused rather than inferred.
+Context revisions are monotonic even when document Undo rewinds its revision.
+Parts validate id/epoch/source/revision/range/order and at most64KiB UTF8 before
+applying once. Recovery/target changes discard partials and preedit; repeated
+transactions cannot insert or undo twice. Unversioned text queued in a native
+context is refused visibly. Preedit is available through `ui-text-input-preedit`
+but never changes the document. Native Enter/deletion key edges do not also
+perform the ensuing replacement. Undo/Redo is key-owned: native history
+intentions are not selected, avoiding reliance on the recreated proxy's undo
+stack. Injected adapters can consume edit/history intentions instead.
+
+`set-input-text-cell-caret!` places candidate geometry using the host's actual
+measured console cells, never a guessed font size, page/grid ratio or DPR.
+Cleanup discards adapter state and restores input/proxy/screen ownership.
+Filename fields retain their single-line validation: a multiline paste refuses
+as a whole, rather than corrupting or truncating the name.
+
+Both workbenches support **F4 Copy**, **F5/Ctrl+X Cut**, and **F6 Clipboard
+Paste**. Ctrl+C and Ctrl+Shift+C also copy; **Host+C interrupts**.
+`ui-text-editor-clipboard!` lazily requires the clipboard library only on an
+explicit action. Copy/Cut with no selection and Paste with empty clipboard
+are no-ops. Cut deletes only after successful copying and a matching document/
+selection snapshot; Paste applies one normalized, bounded undoable replacement.
+Failure preserves edits and reports a status. No background clipboard access.
+Browser API operations retain the service's genuine external-action/permission
+requirements; Tauri uses its native policy.
+
+In the native TEXT workbench, **Ctrl+V is native paste ingress** and is never
+also an OS clipboard API read. The legacy key-only workbench uses Ctrl+V as an
+explicit clipboard operation. Physical OS IME/chord/clipboard qualification is
+not inferred from the VM and injected-backend fixtures.
+
 ## In-loop filename dialog
 
 ```scheme
 (ui-open-dialog! app
   (ui-file-dialog "Save effect"
     (lambda (app filename)
-      ;; filename is a string, or #f on cancel/empty/recovery
+      ;; filename is a string, or #f on cancel/empty
       ...)
     "Save"))
 ```
@@ -573,7 +857,7 @@ clipped-away controls cannot receive pointer clicks. The dialog consumes backgro
 input, retains underlying focus, and clears capture. It edits at most 512 scalar
 characters, with Left/Right/Home/End/Backspace/Delete. Tab/Shift+Tab move between
 field/accept/cancel; Enter accepts, Escape cancels, and buttons accept pointer
-clicks. Resize reflows it; recovery cancels it. The completion callback validates
+clicks. Resize reflows it; recovery preserves it and its edits. The completion callback validates
 and performs file operations; the UI itself does not grant filesystem permission.
 
 The client paints it last with `ui-draw-file-dialog!`; pass the render callback's

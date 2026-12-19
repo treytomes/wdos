@@ -72,7 +72,7 @@ export const INITIAL_PAGES = 16;
  *
  * Version 17 added one call, for compiled cog-lisp:
  *
- * - `interrupted()` whether Ctrl+C was pressed since the last time it was
+ * - `interrupted()` whether an interrupt was requested since the last time it was
  *   asked: 1 once, then 0. Compiled code asks every so many procedure entries
  *   and, on 1, enters the top level where it stands (docs/runtime.md,
  *   "Conditions"). A host with no console to interrupt answers 0.

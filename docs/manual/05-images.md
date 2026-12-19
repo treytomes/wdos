@@ -37,6 +37,11 @@ already built. You need both:
 
 An image doesn't hold the screen's contents, your command history, or a
 computation that is still in progress.
+It does not hold OS clipboard authority, native handles, pending actions or
+private snapshots. An explicitly returned clipboard string is ordinary data and
+can be saved; restoring it never changes shared OS clipboard text. Accepted
+restoration cancels unissued clipboard jobs; a refused restore preserves current
+unrelated resources. Already-issued OS writes may still finish, without rollback.
 The image procedures described here are supported by the compiled prompt,
 not the reference (`?kernel=cog`) evaluator.
 

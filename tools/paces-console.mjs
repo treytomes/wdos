@@ -40,6 +40,28 @@ function words(packet) {
 
 group('console state controls');
 
+await check('native text cell caret uses measured CSS geometry and validates before effects',()=>{
+  const keyboard=makeKeyboard(),text=new TextDisplay({atlas:ATLAS,window:keyboard.window});
+  text.layout(pageOf(640,240));
+  const owner=text.consoleInput,control=createTerminalControl(text);
+  owner.setSubscription(2,1|32|256|16);
+  owner.cell={width:7.5,height:13.25};
+  const packet=new Uint8Array(32),v=new DataView(packet.buffer);
+  v.setFloat64(0,2,true);v.setFloat64(8,3,true);v.setFloat64(16,1,true);v.setUint32(24,1,true);
+  assert.equal(control(OP.setInputTextCaret,packet),0);
+  assert.deepEqual(owner.text.caret,{x:15,y:39.75,height:13.25});
+  const before=owner.text.caret;
+  for(const [offset,value] of [[0,-1],[0,2.5],[8,99],[16,2]]) {
+    const bad=packet.slice();new DataView(bad.buffer).setFloat64(/** @type {number} */(offset),/** @type {number} */(value),true);
+    assert.equal(control(OP.setInputTextCaret,bad),STATUS.invalid);
+    assert.equal(owner.text.caret,before);
+  }
+  owner.cell=null;
+  assert.ok(/** @type {number} */(control(OP.setInputTextCaret,packet))<0);
+  assert.equal(owner.text.caret,before);
+  owner.dispose();
+});
+
 await check('application screen scopes restore cells, style and clipped backing without resetting program input', () => {
   const text = grid(12, 8), control = createTerminalControl(text);
   text.print('ORIGINAL');
@@ -636,8 +658,10 @@ await check('raw/line transitions discard old queues, preserve held keys and rej
   assert.equal(owner.held.has(256), false);
   owner.setMode('raw');
   keyboard.key('c', { ctrlKey: true });
+  keyboard.release('c', { ctrlKey: true });
   keyboard.key('o', { defaultPrevented: true });
-  assert.equal(owner.events.length, 0, 'Ctrl+C and host-consumed keys are not raw events');
+  assert.deepEqual(owner.events.map(e => [e.key,e.action,e.modifiers]), [[99,1,2],[99,2,2]],
+    'Ctrl+C is application data; host-consumed keys are not raw events');
   owner.dispose();
 });
 
@@ -820,9 +844,11 @@ await check('blur wakes general read, clears keys and suffix; focus and scope re
   const recovery = await pending;
   assert.equal(recovery?.reason,2); assert.deepEqual(recovery?.keys,[]);
   owner.focus(); keyboard.key('c',{ctrlKey:true}); keyboard.key('o',{defaultPrevented:true});
-  assert.equal(owner.general.length,0);
+  assert.equal(owner.general.length,1, 'ordinary Ctrl+C follows focus recovery as application data');
   const focus = owner.readGeneral(0,3072);
   assert.ok(focus && !(focus instanceof Promise)); assert.equal(focus.reason,3);
+  const copy = owner.readGeneral(0,3072);
+  assert.ok(copy && !(copy instanceof Promise)); assert.equal(copy.console?.key,99);
   owner.setMode('line'); owner.setSubscription(2,19);
   const restored = owner.readGeneral(0,3072);
   assert.ok(restored && !(restored instanceof Promise)); assert.equal(restored.reason,4);

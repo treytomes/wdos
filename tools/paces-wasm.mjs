@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { createCog, evaluate } from '../src/cog/index.js';
 import { readAll } from '../src/cog/reader.js';
 import { installSystem } from '../src/cog/system.js';
+import { PROGRAMS } from '../src/cog/programs.js';
 import { MString, Pair } from '../src/cog/values.js';
 import { FEATURES, MODULES, missingLine, probe, stackDepth } from '../src/wasm/probe.js';
 import { rebuild, seed } from './build-compiler.mjs';
@@ -332,6 +333,15 @@ group('compiler / the compiler in the session');
   // between the frames sees a raise, an unwinding, a restart and a parameter
   // as it would on the stack. An error no handler takes still ends the line,
   // and the mark comes back.
+  await check('inner define and mutable let bindings survive shallow and deep heap-frame rewind (I11)', () => {
+    const lines = readFileSync(join(ROOT, 'tests/compiler/sessions/heap-inner-define.lisp'), 'utf8')
+      .split('\n').filter((line) => line.trim() !== '' && !line.startsWith(';'));
+    const expected = '(1 11 77 33 11 33)(1 2001 14007 6003 2001 6003)(1 11 6003)';
+    assert.equal(referenceSession(lines), expected);
+    assert.equal(typeAll(selfHosted(), lines), expected);
+    // Force spills even at shallow depths; this is test-only, not a budget change.
+    assert.equal(typeAll(selfHosted(), ['(%runtime.%stack-mark 30)', ...lines]), `16000\n${expected}`);
+  });
   await check('past the depth mark frames go to the heap and resume, and handlers among them see what they would on the stack', () => {
     const printed = typeAll(selfHosted(), [
       '(define default-mark (%runtime.%stack-mark 30))',
@@ -898,7 +908,10 @@ group('compiler / documentation');
     .filter((name) => name !== 'categories');
   const documented = new Set(entries);
   // Optional modules belong in documentation parity, not in boot/device setup.
-  const optional = ['lib/audio-synth.lisp', 'lib/sfx.lisp', 'lib/console-ui.lisp', 'lib/xml.lisp', 'lib/raster.lisp', 'lib/svg.lisp'];
+  const optional = ['lib/audio-synth.lisp', 'lib/sfx.lisp', 'lib/pretty.lisp', 'lib/console-ui.lisp', 'lib/xml.lisp', 'lib/raster.lisp', 'lib/svg.lisp', 'lib/clipboard.lisp', 'lib/toast.lisp', 'lib/editor-file.lisp'];
+  // These new lazy /bin declarations are source, not runtime boot bindings.
+  // Load their real declarations on both sides; never hide documented names.
+  const programs=[PROGRAMS['view.lisp'],PROGRAMS['more.lisp']].map(s=>/** @type {string} */ (s));
   const uiFiles = readdirSync(join(ROOT, 'lib/console-ui')).filter((name) => name.endsWith('.lisp')).sort()
     .map((name) => `lib/console-ui/${name}`);
   /** The built-in libraries' definitions the reference has no section for: their helpers. */
@@ -916,8 +929,10 @@ group('compiler / documentation');
   helpers.add('ui-current-application');
   // A required library's names are bound again as library:name in the
   // reference evaluator, and a record type's name is <name>: neither is public.
+  const libraryAliases=[...new Set([...optional,...uiFiles].flatMap(path=>
+    [...source(path).matchAll(/^\(library\s+([^\s()]+)/gmu)].map(match=>`${match[1]}:`)))];
   const isPublic = (/** @type {string} */ name) =>
-    !/^(xml|raster|svg):/u.test(name) && !/^<.+>$/u.test(name) &&
+    !libraryAliases.some(prefix=>name.startsWith(prefix)) && !/^<.+>$/u.test(name) &&
     !name.startsWith('%') && !name.includes('.') && !/^(sr|lc|wasm)-/u.test(name) && !compilerOwn.has(name) && !helpers.has(name);
 
   // With the machine's directory procedures, as the prompt adds them
@@ -928,6 +943,7 @@ group('compiler / documentation');
     extend: (cog) => installSystem(cog, /** @type {any} */ ({})),
   });
   for (const path of optional) interp.loadFile(path, false, false, null);
+  for (const program of programs) evaluate(interp,program);
   /** @type {Set<string>} */
   const referenceNames = new Set(interp.specials.keys());
   for (const [symbol, cell] of interp.globals) if (cell.bound || cell.macro !== null) referenceNames.add(symbol.name);
@@ -941,9 +957,14 @@ group('compiler / documentation');
     ...defined('lib/audio.lisp'),
     ...defined('lib/audio-synth.lisp'),
     ...defined('lib/sfx.lisp'),
+    ...defined('lib/pretty.lisp'),
     ...defined('lib/xml.lisp'),
     ...defined('lib/raster.lisp'),
     ...defined('lib/svg.lisp'),
+    ...defined('lib/clipboard.lisp'),
+    ...defined('lib/toast.lisp'),
+    ...defined('lib/editor-file.lisp'),
+    ...programs.flatMap(s=>[...s.matchAll(/^\(define(?:-syntax|-macro)? \(?([^\s()]+)/gmu)].map(m=>/** @type {string} */ (m[1]))),
     ...uiFiles.flatMap(defined),
     ...defined('lib/console-event.lisp'),
     ...defined('lib/input-event.lisp'),
@@ -998,6 +1019,7 @@ group('compiler / documentation');
     const session = startSession(seeded.runtime);
     assert.equal(session.link(seeded.compiler), 0, `the compiler did not link: ${session.output()}`);
     for (const path of optional) session.type(`(load "${path}")`);
+    for (const program of programs) session.type(`(begin ${program})`);
     const before = session.output().length;
     session.type(
       `(for-each (lambda (n) (write (list (documentation n) (documentation-category n))) (newline)) '(${quoted}))`,

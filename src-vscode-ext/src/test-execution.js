@@ -32,7 +32,8 @@ function stopTree(child, force = false) {
     catch (error) { if (error.code !== 'ESRCH') child.kill(force ? 'SIGKILL' : 'SIGTERM'); }
   }
 }
-async function reserveArtifact(storage, report = false) {
+async function reserveArtifact(storage, report = false, extraBytes = 0) {
+  if (!Number.isSafeInteger(extraBytes) || extraBytes < 0 || extraBytes > 16 * 1024 * 1024) throw new Error('Invalid artifact reservation');
   await fs.mkdir(storage, { recursive: true });
   const entries = await fs.readdir(storage, { withFileTypes: true });
   let total = 0;
@@ -45,7 +46,7 @@ async function reserveArtifact(storage, report = false) {
       total += stat.size;
     }
   }
-  if (total + OUTPUT_LIMIT + (report ? OUTPUT_LIMIT : 0) + 1024 * 1024 > 64 * 1024 * 1024)
+  if (total + OUTPUT_LIMIT + (report ? OUTPUT_LIMIT : 0) + 1024 * 1024 + extraBytes > 64 * 1024 * 1024)
     throw new Error('Test artifacts exceed 64 MiB budget; archive/remove runs explicitly');
   return fs.mkdtemp(path.join(storage, 'run-'));
 }
@@ -163,4 +164,4 @@ class SuiteQueue {
   }
   async dispose() { this.closed = true; for (const controller of this.controllers) controller.abort(); await this.tail.catch(() => {}); }
 }
-module.exports = { executeSuite, SuiteQueue, sourceHashes, evaluatorEvidence, assertionLocation };
+module.exports = { executeSuite, SuiteQueue, sourceHashes, evaluatorEvidence, assertionLocation, reserveArtifact, stopTree };

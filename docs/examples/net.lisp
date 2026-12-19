@@ -3,7 +3,7 @@
 ;;; The desktop app only: the browser has no /dev/net. Start a model server
 ;;; such as Ollama on this computer, with a model pulled, then load it at the
 ;;; prompt with (run-file "/usr/examples/net.lisp"). The first question to a model
-;;; can take a minute while it loads; Ctrl+C stops the wait. Chapter 13 of the
+;;; can take a minute while it loads; Host+C stops the wait. Chapter 13 of the
 ;;; manual covers requests, response cleanup and current gaps; docs/fs.md, "Any request:
 ;;; connection folders", how it travels.
 

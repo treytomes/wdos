@@ -43,7 +43,7 @@
  * is interactive, as the page's is, and -1 when it is not, as typed
  * transcripts are, which then have no break loop.
  *
- * Nor does `interrupted` (24): the page sets `control[2]` when Ctrl+C is
+ * Nor does `interrupted` (24): the page sets `control[2]` when Host+C is
  * pressed while a line runs, and the worker reads it and clears it, without
  * waiting. A trap (a stack overflow, or a bug the compiler let through) ends
  * the call into the runtime with a JavaScript error. The worker stages its
@@ -78,7 +78,7 @@ const INVALID = -7;
  * @property {string | null} init the file to load at boot, or null
  * @property {string} [homeSource] cached mounted source (UTF-8, not a typed line)
  * @property {Int32Array<SharedArrayBuffer>} control 0: answer ready; 1: answer; 3: page-attested open identity (1 terminal, 2 sound, 0 other);
- *   2: set by the page when Ctrl+C is pressed
+ *   2: set by the page when Host+C is pressed
  * @property {Uint8Array<SharedArrayBuffer>} data bytes the page delivers with an answer
  * @property {number} room the most file bytes one call carries either way
  * @property {Int32Array<SharedArrayBuffer>} [keys] held-key bitset mirrored by the page
@@ -264,7 +264,7 @@ function run(start) {
             b + c > /** @type {WebAssembly.Memory} */ (memory).buffer.byteLength) return INVALID;
         const packet = bytes(b, c).slice();
         if (a === 13) {
-          if (c < 8 || c + 4 > 3000 || ![0, 5, 7, 15, 16, 17, 19, 100, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 206, 302,303,304,305,306,307,308,309,315,408,409,411,413,415,416].includes(new DataView(packet.buffer).getUint32(4, true))) return INVALID;
+          if (c < 8 || c + 4 > 3000 || ![0, 5, 7, 15, 16, 17, 19, 100, 103, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 206, 302,303,304,305,306,307,308,309,315,408,409,411,413,415,416,431].includes(new DataView(packet.buffer).getUint32(4, true))) return INVALID;
           submitConsole();
           if (graphicsCommands.length !== 0) submitGraphics();
           if (graphicsTextBytes + c + 4 > 3000) {
@@ -469,7 +469,7 @@ function run(start) {
         }
         // read_line(address, capacity, stop): a line for compiled code, for the
         // break loop or for a program's read. `stop` says a program's read may
-        // be left by Ctrl+C, which the page needs to tell it from the prompt's
+        // be left by Host+C, which the page needs to tell it from the prompt's
         // own read: that one is made by the loop below, with no arguments.
         if (start.interactive === false) return READ_LINE.unavailable;
         if (b === 0) return 0;
@@ -603,7 +603,7 @@ function run(start) {
       going = repl(count);
       continue;
     }
-    // A Ctrl+C the last line finished before seeing is not this line's.
+    // An interrupt the last line finished before seeing is not this line's.
     Atomics.store(control, 2, 0);
     // An emptied line (Escape) runs as an empty one.
     const length = Math.max(count, 0);

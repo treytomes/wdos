@@ -118,7 +118,7 @@ desktop app, which chooses folders with its own dialog
 The `>` prompt does not come back. wdos is still computing, and it does not stop
 a loop by itself.
 
-Press **Ctrl+C**. wdos stops where the computation stands and prints:
+Press **Host+C** (Right Ctrl+C by default). wdos stops where the computation stands and prints:
 
 ```
 error: interrupted
@@ -141,20 +141,20 @@ traps return to the top prompt rather than preserving the suspended computation;
 worker faults can stop the machine entirely. Presentation cannot recover a
 failed worker or promise OS input-method/clipboard behavior.
 
-A form that waits for a line keeps the prompt away too. Press **Ctrl+C** in the
+A form that waits for a line keeps the prompt away too. Press **Host+C** in the
 same way, and `continue` reads a line again.
 
-Ctrl+C does nothing at an empty `>` prompt, because nothing is running. If you
+Host+C does nothing at an empty `>` prompt, because nothing is running. If you
 have selected text to copy, Ctrl+C copies it, as usual.
 
-If the page itself does not answer, even after Ctrl+C, reload it. A reload
+If the page itself does not answer, even after Host+C, reload it. A reload
 keeps your `/home` files and your images, but it loses what you defined in the
 session.
 
 ### A form with no closing parenthesis
 
 A form that is missing its `)` also keeps the prompt away, but nothing is
-running. Ctrl+C does not help. Type the missing `)` and press **Enter**, as
+running. Host+C does not help. Type the missing `)` and press **Enter**, as
 [Chapter 2](02-the-prompt.md#if-a-form-is-left-unfinished) describes.
 
 ## When something looks wrong but is not

@@ -142,6 +142,14 @@
 export function isTauri() {
   return typeof globalThis !== 'undefined' && '__TAURI_INTERNALS__' in globalThis;
 }
+/** Native app permissions, automatic availability, no enable/activation gate.
+ * Commands acquire the OS service lazily on explicit access only.
+ * @type {import('../fs/clipboard.js').ClipboardBackend} */
+export const nativeClipboard = {
+  available:true,
+  read:()=>invokeNative('clipboard_read_text'),
+  write:text=>invokeNative('clipboard_write_text',{text}),
+};
 
 /**
  * Invoke a Tauri backend command by name.
