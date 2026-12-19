@@ -1,9 +1,17 @@
 # VS Code extension roadmap
 
-Evolve `src-vscode-ext/` into a wdos development workbench, using the current
-`../lisp-wdos` applications and validation workflows as practical examples.
+Evolve `src-vscode-ext/` into a **generic wdos/Lisp development workbench**.
+`../lisp-wdos` applications and validation workflows are practical examples,
+not built-in feature contracts or required project dependencies.
 wdos remains the single runtime authority: no parallel interpreter, renderer,
 NLP engine or domain-validation implementation.
+
+Core features are Lisp editing/compiler tools, runtime/debugger/value inspection,
+console/graphics preview and configurable test/build/publish workflows. Application
+names, file types, validators, reports, datasets and domain policies belong to
+project configuration or separate optional integrations. Do not build ELIZA,
+VADER or Expert commands, grammars, scoring, inference or authoring models into
+the extension. Existing app fixtures remain useful acceptance examples.
 
 ## 1. Project configuration, execution and indexing
 
@@ -131,48 +139,65 @@ safety tests make no real GitHub calls/commits/pushes. Authenticated deployment
 and actual modal approval remain explicit user operations, not certification.
 Phase4 implementation is complete with these limits.
 
-## 5. Domain-specific authoring and inspection
+## 5. Generic Lisp authoring and inspection
 
-### ELIZA profiles
+- [ ] Improve compiler-owned authoring tools for ordinary Lisp projects:
+  source spans, lexical bindings, macro provenance and dependency diagnostics,
+  retaining conservative rename and unsaved-source overlay guarantees.
+- [ ] Add read-only bounded inspection of standard Lisp values: scalars, lists,
+  vectors, records and hash tables, with cycle/truncation/opaque-value markers.
+  Use protected copied snapshots; never invoke user printers/getters to paint.
+- [ ] Keep explicit evaluation separate from inspection. Fresh isolated runs or
+  semantic idle REPL/debugger boundaries must not steal application/partial input.
+  No invented source stepping, breakpoints or lexical-local inspection.
+- [ ] Define a generic, versioned project action/result protocol for explicitly
+  configured validators and inspectors. Results carry bounded diagnostics with
+  source locations and optional structured report sections, not executable UI.
+- [ ] Reuse existing bounded execution/lifecycle policies for selected actions:
+  trust checks, cancellation, serialization, source/runtime hashes and retained
+  failures. Discovery/open/refresh never executes project validators or programs.
+- [ ] Present structured diagnostics, tables, trees and trace data without
+  rescoring, inference, installation or model changes merely to refresh a view.
+  Domain meaning and computation remain the configured project's responsibility.
+- [ ] Leave non-Lisp syntax support to optional project/companion integrations;
+  do not automatically claim `.kb` or other app-specific file types as Lisp.
+- [ ] Establish a small shared execution/diagnostic integration surface when
+  concrete companion extensions need it; do not expose private extension
+  internals or impose the generic extension as a mandatory UI dependency.
+- [ ] Keep project notebook formats, serializers/kernels, cell/ask protocols
+  and domain-specific renderers in their owning extensions. Share lower-level
+  host lifecycle utilities, not knowledge-specific notebook semantics.
+- [ ] Validate the core with small independent generic Lisp fixtures. Optional
+  applications may exercise the same protocol, without becoming hard-coded
+  commands, grammars or dependencies of extension activation/CI.
 
-- [ ] Use existing ELIZA validators to report capture-reference, group, template
-  and version errors with source locations where available.
-- [ ] Preview a short conversation through the real engine in an isolated
-  session, without installing a profile or altering a live conversation.
-- [ ] Display matching, reflection, response rotation and existing trace evidence.
-- [ ] Display VADER's existing per-message scoring evidence without rescoring
-  merely to paint a view or inventing psychological interpretations.
-- [ ] Keep preview, profile installation and session reset distinct, following
-  `nlp/eliza/docs/AUTHORING.md`.
+App-specific profile authoring, conversation/scoring analysis, KB validation and
+proof/inference viewers are deliberately removed from the core roadmap. A project
+can later expose them through the generic protocol or a separate extension.
+Expert's Phase13/14 `.kbnb` protocol/editor goals are a concrete companion-
+extension use case, not a reason to make knowledge notebooks a core feature.
+Larger projects can maintain their own extensions and use wdos as a backend.
 
-### Expert `.kb` domains
+## 6. Generic artifact and session visibility
 
-- [ ] Add dedicated `.kb` syntax support; these documents are not Lisp source.
-- [ ] Use existing Expert parsers/validators for location-bearing diagnostics
-  and schema/predicate navigation.
-- [ ] Add read-only proof, provenance, confidence and temporal-evidence viewers.
-  Preserve the selected engine's documented aggregation and inference policies.
-- [ ] Make queries and forward inference explicit actions. Opening a file or
-  refreshing a view must not load/mutate a KB or trigger inference.
-- [ ] Keep editor adapters separate from the core engine and its ongoing
-  redesign/acceptance work; do not imply broader parity from adapter tests.
-
-## 6. Dataset and session visibility
-
-- [ ] Show active WordNet/POS release metadata and bundled-fallback status.
-- [ ] Distinguish a loaded model snapshot from newer activation receipts.
-- [ ] Offer explicit verification using the existing dataset verification API.
+- [ ] Show project-declared artifact/release metadata, hashes and provenance
+  using a generic data model, not built-in WordNet/POS/dataset knowledge.
+- [ ] Distinguish an explicitly reported in-memory snapshot from newer on-disk
+  receipts; do not assume that opening a view reloads a program or model.
+- [ ] Offer explicit project-configured verification actions through the same
+  generic protocol, preserving their host requirements and existing semantics.
 - [ ] Show runtime version/fingerprint, host capabilities and current VM/input
   state, including application reads and debugger suspension.
 - [ ] Route network-dependent operations only to a supported, explicitly chosen
   host; do not pretend the extension's Node terminal supplies Tauri networking.
-- [ ] Never automatically download/activate datasets, clean staging directories,
-  replace loaded models or invent a trusted publishing endpoint.
+- [ ] Never automatically download/activate project data, clean staging directories,
+  replace loaded state or invent a trusted publishing endpoint.
 
 ## Delivery order and foundations
 
 Recommended order: project configuration/indexing → real preview → Test
-Explorer → package/preview workflow → domain tools → dataset/session visibility.
+Explorer → package/preview workflow → generic Lisp inspection/project actions →
+generic artifact/session visibility.
 
 - [ ] Consolidate shared Node-host lifecycle and capability policies where
   appropriate, retaining distinct batch and interactive behavior.

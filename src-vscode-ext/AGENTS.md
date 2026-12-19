@@ -1,5 +1,16 @@
 # wdos VS Code extension
 
+- Core scope is generic wdos/Lisp tooling. App names, validators, domain reports,
+  datasets and specialized grammars belong to project configuration or optional
+  companion extensions, never built-in ELIZA/VADER/Expert features or required
+  sibling dependencies. App fixtures are examples, not core feature contracts.
+- Phase5 targets generic compiler authoring/value inspection and a bounded,
+  versioned project action/result protocol. Do not execute project code, printers,
+  scoring/inference or validators merely to open/refresh an editor or view.
+- Project-specific notebook formats, serializers/kernels, cell/ask protocols
+  and renderers belong to companion extensions. Expert's `.kbnb` plans are not
+  generic wdos features. Share minimal supported host/lifecycle APIs as needed,
+  not private extension internals or a premature universal notebook framework.
 - This is a fork of `cog-lisp/vscode`, but execution must use wdos's compiled
   runtime in `assets/wasm/`, not Pharo or a standalone cog-lisp launcher.
 - `src/extension.js` runs in VS Code's older embedded Node. The ESM server,

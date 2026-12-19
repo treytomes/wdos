@@ -3,6 +3,14 @@
 A fork of `cog-lisp/vscode` (MIT, Trey Tomes), rebuilt for **wdos**. It does not
 start Pharo, use a cog-lisp image, or depend on the cog-lisp checkout.
 
+This is a **generic wdos/Lisp extension**, not an ELIZA, VADER or Expert editor.
+Application examples exercise the runtime and configurable workflows; names,
+validators, domain reports and specialized formats belong to projects or optional
+companion integrations. See [core scope and phase5 direction](docs/core-scope.md).
+Larger projects can own separate extensions and notebook formats/controllers,
+reusing supported wdos host facilities without putting their domain semantics
+into the generic Lisp extension.
+
 ## Features
 
 - `.lisp` syntax highlighting, parentheses, comments, built-in hover and
