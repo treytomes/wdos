@@ -78,7 +78,8 @@ there too.
     bounds.
 20. [SVG graphics](20-svg-graphics.md): `(require 'svg)`, standard SVG files
     from an editor read as list data: the subset, the normalized document,
-    refusals and the sample drawings in `/usr/images`.
+    refusals and the sample drawings in `/usr/images`; optional strict Tiled
+    TMX/TSX map data and an explicit F6 example.
 
 ## Conventions
 

@@ -75,6 +75,7 @@ const MODULES = [
   'paces-xml.mjs',
   'paces-raster.mjs',
   'paces-svg.mjs',
+  'paces-tiled.mjs',
   'paces-main-module.mjs',
   'paces-directory-entry.mjs',
   'paces-tilde-home.mjs',

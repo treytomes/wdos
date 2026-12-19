@@ -106,7 +106,19 @@ I1–I10 and the completed internal-`define` compiler fix are archived in
 - [ ] Gradients and clipping in the raster library, then SVG's gradients,
       `use`/`symbol` and clip paths over them.
 - [ ] `svg->sxml`, writing a normalized document back out.
-- [ ] A Tiled `.tmx`/`.tsx` loader into F6 tile maps, on top of `xml`.
+- [x] Tiled `.tmx`/`.tsx` loader on top of `xml` — **COMPLETE FOR THE
+      EXPLICIT SUBSET** in [docs/tiled.md](docs/tiled.md), not all Tiled formats.
+      Quiet optional `tiled` returns plain data and copied F6 matrices; one
+      inline/external atlas, finite orthogonal/right-down CSV maps, rectangular
+      object metadata and typed properties. Strict UTF8/bounded VFS reads,
+      explicit unsupported-feature refusals, no parse-time graphics/writes/cwd
+      changes. Evidence: `tiled`15 checks (both actual VMs; largest bounds
+      compiled), `graphics`152, `xml`17, `application`25, `pwa`31; dedicated
+      compiled I11 example/native-map/cleanup check, Wasm documentation5 and
+      heap5, console scratch1, VS Code metadata/integration2, compiler rebuild/
+      check, glossary/metadata checks, typecheck, atlas/shell/site passed.
+      The full68-module I10 run remains historical baseline evidence, not a
+      claim that this new tree passed the unfiltered suite.
 - [ ] An SVG viewer under `/usr/util`: a file rendered at several sizes, with
       what was refused (deferred in I1).
 - [ ] Reference renders from an existing SVG renderer's test suite, once its

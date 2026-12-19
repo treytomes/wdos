@@ -908,7 +908,7 @@ group('compiler / documentation');
     .filter((name) => name !== 'categories');
   const documented = new Set(entries);
   // Optional modules belong in documentation parity, not in boot/device setup.
-  const optional = ['lib/audio-synth.lisp', 'lib/sfx.lisp', 'lib/pretty.lisp', 'lib/console-ui.lisp', 'lib/xml.lisp', 'lib/raster.lisp', 'lib/svg.lisp', 'lib/clipboard.lisp', 'lib/toast.lisp', 'lib/editor-file.lisp'];
+  const optional = ['lib/audio-synth.lisp', 'lib/sfx.lisp', 'lib/pretty.lisp', 'lib/console-ui.lisp', 'lib/xml.lisp', 'lib/raster.lisp', 'lib/svg.lisp', 'lib/tiled.lisp', 'lib/clipboard.lisp', 'lib/toast.lisp', 'lib/editor-file.lisp'];
   // These new lazy /bin declarations are source, not runtime boot bindings.
   // Load their real declarations on both sides; never hide documented names.
   const programs=[PROGRAMS['view.lisp'],PROGRAMS['more.lisp']].map(s=>/** @type {string} */ (s));
@@ -961,6 +961,7 @@ group('compiler / documentation');
     ...defined('lib/xml.lisp'),
     ...defined('lib/raster.lisp'),
     ...defined('lib/svg.lisp'),
+    ...defined('lib/tiled.lisp'),
     ...defined('lib/clipboard.lisp'),
     ...defined('lib/toast.lisp'),
     ...defined('lib/editor-file.lisp'),

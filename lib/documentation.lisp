@@ -1827,7 +1827,7 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 ;;; Written for wdos, by hand: its own names, and sections of its own. An entry
 ;;; here for a name above replaces cog-lisp's, where wdos's does otherwise.
 
-(categories "Directories" "Compiled code" "Images" "XML" "Raster drawing" "SVG graphics")
+(categories "Directories" "Compiled code" "Images" "XML" "Raster drawing" "SVG graphics" "Tiled maps")
 
 ;; Derived forms
 (define-record-type "Derived forms" macro
@@ -1986,3 +1986,11 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
   "A fresh raster of width by height pixels holding the validated document doc drawn by the raster library: its viewBox mapped onto the pixels as preserveAspectRatio says, styles inherited, group opacity composited, crispEdges drawn hard. 'id draws only the element with that id, under its ancestors' transforms and styles, shown even if hidden; 'view-box draws that region instead of the document's. Touches no device. Load with (require 'svg).")
 (svg->image "SVG graphics" procedure "(svg->image doc width height ['id \"name\"] ['view-box x y w h])"
   "An owned image of svg-render's raster, for draw-image, sprites and tile sets; release it with release-image!. Load with (require 'svg).")
+(tiled-load "Tiled maps" procedure "(tiled-load path)"
+  "Read a TMX and optionally one external TSX, each <=262144 UTF8 bytes, using ordinary VFS binary input ports with strict decoding, closed on return/unwind. Relative metadata references resolve from their containing file, preserving case and leading~; devices/native paths/URLs/unsafe Unicode fail. Never changes cwd, writes, reads images or acquires graphics. Returns the same plain data as string->tiled; files are not an atomic snapshot. Requires tiled.")
+(string->tiled "Tiled maps" procedure "(string->tiled text [source-path])"
+  "Validate an inline finite orthogonal/right-down CSV TMX into caller-owned plain alists/vectors. Optional virtual source path resolves image metadata; default is map.tmx in cwd. No I/O or graphics; external TSX is refused. 262144-scalar text, 4096-axis/16384-total-cell bounds; all unsupported visual features/transform bits fail. See manual20. Requires tiled.")
+(tiled-ref "Tiled maps" procedure "(tiled-ref datum key [default])"
+  "Read a normalized plain-data alist field; absent fields return default or #f. See manual20, Tiled maps. Requires tiled.")
+(tiled-layer-matrix "Tiled maps" procedure "(tiled-layer-matrix layer)"
+  "Return a fresh copied vector of row vectors from a normalized tile layer for F6 set-tile-map!. Object layers fail. No graphics effects; callers own and must not corrupt normalized data. Requires tiled.")

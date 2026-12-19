@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '960e26d93954';
+const VERSION = '3d58fbfbad56';
 const CACHE = `wdos-${VERSION}`;
 
 // What another app shares with the installed app (the manifest's
@@ -169,6 +169,8 @@ const PRECACHE = [
   './lib/xml.lisp',
   './lib/raster.lisp',
   './lib/svg.lisp',
+  './lib/tiled.lisp',
+  './docs/examples/tiled-map.lisp',
   './lib/clipboard.lisp',
   './lib/toast.lisp',
   './lib/system/toast-service.lisp',

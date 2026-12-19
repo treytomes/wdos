@@ -2,7 +2,7 @@
 
 # 8. Glossary of built-in forms
 
-Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 787, in 26 sections. The text is the same text the machine gives you, so you can always ask it instead:
+Every name below is built in: it is there at the first `>` prompt, with no `require`. There are 791, in 27 sections. The text is the same text the machine gives you, so you can always ask it instead:
 
 ```lisp
 > (display (documentation 'map))
@@ -70,6 +70,7 @@ The programs in `/bin` (`ls`, `cat`, `cp`, `rm`, `mkdir`, `echo` and `cd`, which
 - [XML](#xml) — `xml-attribute`, `xml-attributes`, `xml-children`, `xml-name`, `xml-read`, `xml-root`, `xml-write`
 - [Raster drawing](#raster-drawing) — `circle-path`, `ellipse-path`, `make-raster`, `path-append`, `polygon-path`, `polyline-path`, `raster->image`, `raster-clear!`, `raster-draw!`, `raster-fill!`, `raster-height`, `raster-pixel`, `raster-rgba`, `raster-stroke!`, `raster-width`, `raster?`, `rect-path`, `transform-identity`, `transform-multiply`, `transform-point`, `transform-rotate`, `transform-scale`, `transform-skew-x`, `transform-skew-y`, `transform-translate`
 - [SVG graphics](#svg-graphics) — `string->svg`, `svg->image`, `svg-load`, `svg-render`, `svg-validate`
+- [Tiled maps](#tiled-maps) — `string->tiled`, `tiled-layer-matrix`, `tiled-load`, `tiled-ref`
 
 ## Special forms
 
@@ -3339,3 +3340,24 @@ A fresh raster of width by height pixels holding the validated document doc draw
 **`svg-validate`** · *procedure*  
 `(svg-validate sxml)`  
 A fresh normalized document for an SVG document read with xml-read: (wdos-svg (format . 1) (view-box x y width height) (preserve-aspect-ratio ...) node ...), each node (kind fields child ...) with path data absolute, styles merged into one style alist, colors as color records and transforms as six-number matrices. Signals an error naming the element for anything outside the subset (chapter 20 of the manual); the input is not changed. Read with the namespace list ((svg . "http://www.w3.org/2000/svg")), as string-\>svg does. Load with (require 'svg).
+
+
+## Tiled maps
+
+Chapter 20, [Tiled maps](20-svg-graphics.md#tiled-maps), covers the strict TMX/TSX subset, data API and explicit F6 example.
+
+**`string->tiled`** · *procedure*  
+`(string->tiled text [source-path])`  
+Validate an inline finite orthogonal/right-down CSV TMX into caller-owned plain alists/vectors. Optional virtual source path resolves image metadata; default is map.tmx in cwd. No I/O or graphics; external TSX is refused. 262144-scalar text, 4096-axis/16384-total-cell bounds; all unsupported visual features/transform bits fail. See manual20. Requires tiled.
+
+**`tiled-layer-matrix`** · *procedure*  
+`(tiled-layer-matrix layer)`  
+Return a fresh copied vector of row vectors from a normalized tile layer for F6 set-tile-map!. Object layers fail. No graphics effects; callers own and must not corrupt normalized data. Requires tiled.
+
+**`tiled-load`** · *procedure*  
+`(tiled-load path)`  
+Read a TMX and optionally one external TSX, each \<=262144 UTF8 bytes, using ordinary VFS binary input ports with strict decoding, closed on return/unwind. Relative metadata references resolve from their containing file, preserving case and leading~; devices/native paths/URLs/unsafe Unicode fail. Never changes cwd, writes, reads images or acquires graphics. Returns the same plain data as string-\>tiled; files are not an atomic snapshot. Requires tiled.
+
+**`tiled-ref`** · *procedure*  
+`(tiled-ref datum key [default])`  
+Read a normalized plain-data alist field; absent fields return default or \#f. See manual20, Tiled maps. Requires tiled.

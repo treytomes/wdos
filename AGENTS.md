@@ -88,6 +88,17 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 ## Quirks & Gotchas
 
+- **I11 Tiled is a strict optional data loader, not an editor/graphics importer.**
+  `(require 'tiled)` uses XML and ordinary VFS reads only; `tiled-load` follows
+  one TSX, `string->tiled` is inline-only. `docs/tiled.md` freezes refusals and
+  bounds (262144 UTF8 bytes/file,16384 total cells,4096 axes). Binary ports
+  avoid reference eager text I/O; decode strictly and keep unchanged budgets. Preserve case/~,
+  validate original components before normalization and refuse canonical devices.
+  No image reads/cwd changes/writes/display acquisition. Plain alists/matrices
+  are image data; copied matrices feed F6 explicitly. Layer/object ids use separate
+  namespaces. Check tiled (both VMs) and graphics `--check I11`; finite SVG-backed
+  example is compiled graphics evidence, not physical rendering certification.
+
 - **System toasts use an isolated Lisp service and a ninth, private compositor plane.**
   `(require 'toast)` is quiet; `toast! text [level [ms]]` posts1..256 scalars,
   info/warning/error and250..10000ms. `lib/system/toast-service.lisp` owns bounded

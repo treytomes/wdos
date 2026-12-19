@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<map name="Clearing" class="overworld" orientation="orthogonal" renderorder="right-down" width="3" height="2" tilewidth="16" tileheight="16">
+ <properties><property name="title" value="Meadow"/><property name="level" type="int" value="-2"/><property name="speed" type="float" value="1.5"/><property name="safe" type="bool" value="false"/></properties>
+ <tileset firstgid="7" name="Atlas" tilewidth="16" tileheight="16" tilecount="4" columns="4"><image source="../Art/Atlas.svg" width="64" height="16"/></tileset>
+ <layer id="1" name="Ground" class="walkable" width="3" height="2"><data encoding="csv">0,7,10,8,9,7</data></layer>
+ <objectgroup id="2" name="Triggers"><object id="1" name="Door" type="portal" x="-1.5" y="32" width="12" height="16"><properties><property name="destination">Village</property></properties></object></objectgroup>
+</map>

@@ -165,6 +165,7 @@ const SECTION_CHAPTER = {
   'Clipboard': 'Chapter 12, [OS clipboard text](12-console-input-and-layers.md#os-clipboard-text), covers explicit shared text access, permissions, browser actions and cancellation.',
   'Raster drawing': 'Chapter 19 of the manual, [Raster drawing](19-raster-drawing.md), covers rasters, paths, transforms, fills, strokes and the rendering rules.',
   'SVG graphics': 'Chapter 20 of the manual, [SVG graphics](20-svg-graphics.md), covers loading, the subset, the normalized document, refusals and drawing.',
+  'Tiled maps': 'Chapter 20, [Tiled maps](20-svg-graphics.md#tiled-maps), covers the strict TMX/TSX subset, data API and explicit F6 example.',
   'The system': 'Chapter 12 of the manual, [Console, input and program text layers](12-console-input-and-layers.md), gives the full console, layer, timing and prompt reference. [General keyboard events](12-console-input-and-layers.md#general-keyboard-events) covers input-* procedures, exact shortcuts and recovery alongside legacy raw input.',
 };
 

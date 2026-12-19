@@ -578,6 +578,7 @@ string->number
 string->sfx
 string->svg
 string->symbol
+string->tiled
 string-append
 string-ci=?
 string-copy
@@ -621,6 +622,9 @@ tile-set-dimensions
 tile-set-image
 tile-set?
 tile-size
+tiled-layer-matrix
+tiled-load
+tiled-ref
 toast!
 transform-identity
 transform-multiply

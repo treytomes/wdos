@@ -1,5 +1,81 @@
 # 20. SVG graphics
 
+## Tiled maps
+
+`(require 'tiled)` quietly adds an XML-backed TMX/TSX **data** loader.
+`(tiled-load "/home/Maps/World.tmx")` reads a finite orthogonal/right-down map
+with CSV tile layers and one atlas tileset, inline or one external TSX.
+`(string->tiled text [source-path])` accepts inline sets only, without I/O.
+Neither entry changes cwd, writes, decodes images or acquires graphics.
+
+```lisp
+(require 'tiled)
+(define world (tiled-load "~/Maps/World.tmx"))
+(define ground (car (tiled-ref world 'layers)))
+(tiled-layer-matrix ground) ; fresh copied vectors, ready for set-tile-map!
+```
+
+Global GID 0 becomes `#f`; valid nonzero GIDs become zero-based local atlas
+indices after subtracting `firstgid`. Every flip/rotation flag fails. Layer
+dimensions must equal the map. `tiled-ref` reads plain alist fields (missing
+fields return `#f` or an optional default). Map fields include `width`,
+`height`, `tilewidth`, `tileheight`, `tileset`, `layers`, `name`, `class`,
+`id`, `source`, `properties`, `kind` and `format` (1). Tile layers carry
+`matrix`; object layers carry `objects` and `draworder` (`topdown`).
+Layers retain supported zero `x`, `y`, `offsetx`, `offsety`.
+Rectangular objects carry ids/names,
+class or legacy type, x/y/width/height and properties. Properties are ordered
+`(name type value)` triples; types are `string`, `int`, `float`, `bool`.
+Data is caller-owned and mutable; mutation does not preserve validation.
+It contains no live resources and can be image data.
+Tileset fields are `kind` (`tileset`), `source` (TMX or TSX), `firstgid`,
+`name`, `class`, `properties`, `tilewidth`, `tileheight`, `tilecount`, `columns`,
+`image` (resolved virtual path), `image-width`, `image-height`.
+Layer ids and object ids have separate uniqueness namespaces. Object coordinates
+are source pixels, not tile indices; this loader performs no screen scaling.
+
+Supported atlases have zero margin/spacing, matching tile sizes, exact full
+rectangular tilecount/columns and declared image dimensions. Image paths are
+metadata only: the caller must check actual loaded dimensions. Infinite maps,
+chunks, base64/compression, other orientations/orders, multiple sets, image
+collections, animation, groups/image layers, shapes, tile objects, templates,
+rotation, nondefault visibility/opacity/offset/parallax, tint and background
+are explicitly refused. Unknown features fail; only stated editor metadata is
+ignored. See the complete accepted feature matrix and field schema in
+[`docs/tiled.md`](https://github.com/treytomes/wdos/blob/main/docs/tiled.md).
+Ignored metadata is limited to version/tiledversion, next ids,
+`editorsettings` with `chunksize` (width/height) and `export` (target/format),
+and tileset `objectalignment="unspecified"`. These do not cause exports or reads.
+
+Bounds: 262144 scalars for string input, 262144 UTF8 bytes per file (strict
+incremental binary-port decoding, <=4096 bytes/read and one overflow probe),
+at most two files, 32 layers, axes <=4096,
+16384 **total** tile cells, 256 objects, 64 properties per owner, 256-scalar
+names/classes and 2048-scalar string values. Decimal integer properties are
+within +/-2147483647; decimal float/coordinates within +/-1048576 (no exponent).
+Atlas axes <=4096, <=4194304 pixels, <=16384 tiles. Ports close on return/unwind.
+A provider close refusal propagates; the loader does not retry it. Ordinary Host
+teardown may close remaining descriptors; there is no atomic snapshot promise.
+
+Entry paths resolve from cwd; TSX and image metadata resolve from the file
+containing the reference. Paths keep case and leading `~` semantics, use
+ordinary VFS `.`/`..`/root-clamping rules, and may be absolute virtual paths.
+This is not a project sandbox. Before effects, paths are limited to 512 scalars
+and original components to 255 UTF8 bytes; controls/NUL/invalid Unicode,
+backslashes, drive/UNC names, colons/URLs, queries/fragments and canonical
+`/dev` aliases are refused. No XML entity/network fetch occurs.
+
+`(load "/usr/examples/tiled-map.lisp")` is quiet;
+`(run-file "/usr/examples/tiled-map.lisp")` explicitly runs one finite frame on
+unused layer0, loading the owned SVG atlas and applying the copied matrix to a
+real F6 map. It releases owned images/sets and restores layer0 to off on unwind.
+Caller owns lifetimes; F6 map commit is individually atomic, not the whole
+setup/cleanup. The compiled native graphics harness verifies the example;
+physical rendering is not certified. Tests: `npm run paces -- --module tiled`
+and `npm run paces -- --module graphics --check I11`.
+The largest data bounds are tested in the compiled VM; reference time/replay
+limits remain unchanged and can refuse long work below those maxima.
+
 `(require 'svg)` reads standard SVG files, as Inkscape and other editors save
 them, and checks them against a stated subset of SVG. What it gives back is
 ordinary list data, as `(require 'sfx)` does for sound effects (chapter 14).

@@ -944,6 +944,7 @@ async function prompt(compiled, options = {}) {
     ['/lib/raster.lisp', readFileSync(join(ROOT, 'lib/raster.lisp'), 'utf8')],
     ['/lib/xml.lisp', readFileSync(join(ROOT, 'lib/xml.lisp'), 'utf8')],
     ['/lib/svg.lisp', readFileSync(join(ROOT, 'lib/svg.lisp'), 'utf8')],
+    ['/lib/tiled.lisp', readFileSync(join(ROOT, 'lib/tiled.lisp'), 'utf8')],
     ...COG_IMAGES.map((path) => /** @type {[string, string]} */ ([imagePath(path), readFileSync(join(ROOT, path), 'utf8')])),
     ...COG_LIBRARY.filter(path=>['lib/pretty.lisp','lib/sfx.lisp','lib/audio-synth.lisp','lib/console-ui.lisp'].includes(path)||path.startsWith('lib/console-ui/'))
       .map(path=>/** @type {[string,string]} */([`/${path}`,readFileSync(join(ROOT,path),'utf8')])),
@@ -3021,6 +3022,46 @@ for(const compiled of [false,true]) {
       await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/svg-tiles.lisp"))');assert.match(output(p.text),/busy-refused/u);
       await p.type("(set-display-mode! 0 'off)");
     } finally {p.stop();}
+  });
+  if (compiled) await check('I11 compiled: guarded Tiled example feeds a real F6 map and cleans up owned resources', async () => {
+    const p = await prompt(true);
+    try {
+      seedRoot(p.vfs, [['/usr/examples/tiled-map.lisp', readFileSync(join(ROOT, 'docs/examples/tiled-map.lisp'), 'utf8')]]);
+      await p.type('(load "/usr/examples/tiled-map.lisp")');
+      const g = p.machine.host._graphics;
+      assert.equal(g.bitmaps.bytes, 0);
+      assert.equal(p.manager.display(0).mode, 0);
+      /** @type {number[][]} */ const maps = [];
+      const original = g.tiles.prepare.bind(g.tiles);
+      g.tiles.prepare = (...args) => {
+        const effect = original(...args);
+        return () => {
+          effect();
+          if (args[1] === 422) {
+            assert.ok(args[3]);
+            maps.push([...args[3]._cells.values()]);
+          }
+        };
+      };
+      const from = output(p.text).length;
+      await p.type('(run-file "/usr/examples/tiled-map.lisp")');
+      assert.doesNotMatch(output(p.text).slice(from), /error:|break>|1>/u, output(p.text).slice(from));
+      assert.deepEqual(maps, [[0,0,1,0,0,2,0,1,0,0,3]], 'actual native tile map must contain converted cells');
+      assert.equal(g.tiles.entries.size, 0);
+      assert.equal(g.bitmaps.bytes, 0);
+      assert.equal(p.manager.display(0).mode, 0);
+      await p.type("(set-display-mode! 0 'pixel)");
+      await p.type('(guard (e (else \'busy-refused)) (run-file "/usr/examples/tiled-map.lisp"))');
+      assert.match(output(p.text), /busy-refused/u);
+      await p.type("(set-display-mode! 0 'off)");
+      const owned = Array.from({length:64}, () => g.bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)}));
+      await p.type('(guard (e (else \'image-quota)) (run-file "/usr/examples/tiled-map.lisp"))');
+      assert.match(output(p.text), /image-quota/u);
+      assert.equal(g.bitmaps.bytes, 256);
+      assert.equal(g.tiles.entries.size, 0);
+      assert.equal(p.manager.display(0).mode, 0);
+      owned.forEach(id => g.bitmaps.release(id));
+    } finally { p.stop(); }
   });
   await check(`I10 ${label}: jrpg-scene.lisp renders every picture from /usr/images, walks the slime over the map and releases everything`,async()=>{
     const p=await prompt(compiled);
