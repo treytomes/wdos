@@ -6,6 +6,7 @@
   "args": [],
   "files": [
     "nlp/eliza/init.lisp",
+    "nlp/eliza/app/loading.lisp",
     "nlp/eliza/core/eliza.lisp",
     "nlp/eliza/core/choice.lisp",
     "nlp/eliza/core/rules.lisp",
