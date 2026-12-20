@@ -69,8 +69,16 @@ The trusted editable REPL block is preserved and reflows into its viewport.
 leave it. Tauri uses its native window fullscreen toggle. The button follows the
 actual state, and is disabled when fullscreen is unsupported; refusals appear as
 an in-VM notification. It never runs a Lisp command, interrupts or reboots the VM.
-Use the button again to exit Tauri fullscreen. Zoom remains selected across the
-toggle; it resets to1x on a fresh page load, with no personal settings file writes.
+Use the button again to exit Tauri fullscreen. Zoom and the actual fullscreen
+state are saved in this app/origin's local storage, not `/home/.wdos.json`.
+Zoom restores automatically on the next start; Tauri also restores fullscreen
+or windowed mode automatically. A browser generally requires a user gesture:
+if fullscreen was saved, wdos remembers it and asks you to click **fullscreen**
+to restore it. Initial windowed startup does not erase that preference.
+Explicit exit (including browser Escape) saves windowed mode. Invalid or
+unavailable storage falls back safely; if saving is refused, controls still
+work and a notification reports it. Storage is local to this app/browser origin,
+not synced between hosts; clearing it restores the1x/windowed defaults.
 
 ### In the browser
 

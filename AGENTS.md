@@ -96,7 +96,11 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
   native caret offsets/heights multiply once, never DPR. Trusted REPL blocks
   reflow without completing their pending reader; ordinary line resize behavior
   is unchanged. `view-controls.js` targets the whole browser document or actual
-  Tauri window and follows real state/refusals. Check view-controls plus display,
+  Tauri window and follows real state/refusals. `wdos.view.zoom`/`fullscreen`
+  localStorage preferences restore integer zoom/native fullscreen at startup;
+  browser fullscreen requires a real click and retains intent until then.
+  Initial observations/close teardown never erase it; storage refusal is safe.
+  Check view-controls plus display,
   pointer/text/repl-clipboard. Isolated browser fixture is not physical/Tauri
   certification; never launch the personal app automatically.
 

@@ -7,7 +7,12 @@ by an accessible1x..16x integer zoom slider. All installed and hidden-reserve
 displays relayout against the chrome-free viewport divided by zoom; enlarged
 rendering uses one backing pixel per logical pixel, smoothing off and pixelated
 integer CSS blocks. Residual edge space stays black. Returning to1x restores
-normal capped DPR; zoom is page-local and never writes personal settings.
+normal capped DPR. Zoom/fullscreen preferences persist in app/origin localStorage,
+never personal VFS settings. Zoom and native fullscreen/windowed mode restore
+automatically; browser fullscreen remembers intent but still needs a real click.
+Initial observation/close teardown preserve intent, invalid storage defaults and
+write refusal does not block controls. Persistence has four focused fixture
+checks for reload/native success/refusal/storage failure/close behavior.
 
 Pointer positions/pixel wheel deltas divide once by zoom; cell hit testing stays
 logical and native candidate carets multiply once, with canvas origin and no DPR.
@@ -17,7 +22,7 @@ Fullscreen targets the whole browser document including toolbar, or the actual
 Tauri window with a main-window-only setter permission. Actual state drives the
 button; clicks serialize and refusals notify without commands/reboot/interruption.
 
-Validation: view-controls9, display35 (one existing skip), pointer23,
+Validation: view-controls13 (including persistence), display35 (one existing skip), pointer23,
 REPL-clipboard15, text11, layers31, compositing7, console45,
 console-ui40, page-size7, input-integration7 and PWA31 passed. Focused compiled
 kernel last-result2, debugger scratch1 and Host+C2 checks passed; typecheck,

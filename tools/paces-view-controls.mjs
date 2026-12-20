@@ -137,6 +137,72 @@ await check('native fullscreen toggles actual window state and cleans late subsc
   const unavailable=bindViewControls({page:f.page,document:/** @type {Document} */(/** @type {unknown} */(f.doc))});
   assert.equal(f.button.disabled,true);unavailable.dispose();f.page.dispose();
 });
+function storedView(){
+  const values=new Map();
+  return {values,getItem:(/** @type {string} */key)=>values.get(key)??null,
+    setItem:(/** @type {string} */key,/** @type {string} */value)=>{values.set(key,value);}};
+}
+await check('zoom persists across page starts and browser fullscreen remembers intent without fabricating activation',async()=>{
+  const storage=storedView(),f=controlsFixture();
+  const options=(/** @type {ReturnType<typeof controlsFixture>} */fixture)=>({
+    page:fixture.page,document:/** @type {Document} */(/** @type {unknown} */(fixture.doc)),storage,notify:(/** @type {string} */m)=>fixture.errors.push(m)});
+  const first=bindViewControls(options(f));await first.ready;
+  f.slider.value='7';f.slider.dispatchEvent(new Event('input'));
+  f.button.dispatchEvent(new Event('click'));await settle();
+  assert.equal(storage.values.get('wdos.view.zoom'),'7');assert.equal(storage.values.get('wdos.view.fullscreen'),'true');
+  first.dispose();f.page.dispose();
+  const next=controlsFixture();let requests=0;
+  const request=next.root.requestFullscreen;next.root.requestFullscreen=()=>{requests++;return request();};
+  const second=bindViewControls(options(next));await second.ready;
+  assert.equal(next.page.zoom,7);assert.equal(next.slider.value,'7');assert.equal(next.output.textContent,'7x');
+  assert.equal(requests,0);assert.equal(next.button.attributes.get('aria-pressed'),'false');
+  assert.match(next.button.title,/requires a click/u);assert.match(next.errors[0]??'',/user gesture/u);
+  assert.equal(storage.values.get('wdos.view.fullscreen'),'true','initial nonfullscreen observation preserves preference');
+  next.button.dispatchEvent(new Event('click'));assert.equal(requests,1);await settle();
+  next.doc.fullscreenElement=null;next.doc.dispatchEvent(new Event('fullscreenchange'));await settle();
+  assert.equal(storage.values.get('wdos.view.fullscreen'),'false','actual browser exit updates preference');
+  second.dispose();next.page.dispose();
+});
+await check('native startup restores both fullscreen and windowed preferences; refusal retains saved intent',async()=>{
+  for(const desired of [true,false]){
+    const f=controlsFixture(),storage=storedView();storage.values.set('wdos.view.fullscreen',String(desired));
+    let active=!desired,sets=0;
+    const native={available:()=>true,state:async()=>active,set:async(/** @type {boolean} */value)=>{sets++;active=value;}};
+    const controls=bindViewControls({page:f.page,document:/** @type {Document} */(/** @type {unknown} */(f.doc)),storage,nativeFullscreen:native});
+    await controls.ready;assert.equal(active,desired);assert.equal(sets,1);
+    assert.equal(f.button.attributes.get('aria-pressed'),String(desired));assert.equal(f.button.disabled,false);
+    controls.dispose();f.page.dispose();
+  }
+  const f=controlsFixture(),storage=storedView();storage.values.set('wdos.view.fullscreen','true');let changed=()=>{};
+  const controls=bindViewControls({page:f.page,document:/** @type {Document} */(/** @type {unknown} */(f.doc)),storage,
+    nativeFullscreen:{available:()=>true,state:async()=>false,set:async()=>{throw new Error('refused');},
+      onChange:async(fn)=>{changed=fn;return()=>{};}},notify:m=>f.errors.push(m)});
+  await controls.ready;changed();await settle();
+  assert.equal(storage.values.get('wdos.view.fullscreen'),'true');
+  assert.equal(f.button.attributes.get('aria-pressed'),'false');assert.match(f.errors[0]??'',/restore refused/u);
+  controls.dispose();f.page.dispose();
+});
+await check('invalid/unavailable storage cannot block startup or controls and write refusal warns only once',async()=>{
+  for(const value of ['0','17','1.5','NaN','Infinity','04','{}']){
+    const f=controlsFixture(),storage=storedView();storage.values.set('wdos.view.zoom',value);storage.values.set('wdos.view.fullscreen',value);
+    const controls=bindViewControls({page:f.page,document:/** @type {Document} */(/** @type {unknown} */(f.doc)),storage});
+    await controls.ready;assert.equal(f.page.zoom,1);assert.equal(f.errors.length,0);controls.dispose();f.page.dispose();
+  }
+  const f=controlsFixture(),storage={getItem(){throw new Error('denied');},setItem(){throw new Error('denied');}};
+  const controls=bindViewControls({page:f.page,document:/** @type {Document} */(/** @type {unknown} */(f.doc)),storage,notify:m=>f.errors.push(m)});
+  await controls.ready;
+  for(const value of ['4','8']){f.slider.value=value;f.slider.dispatchEvent(new Event('input'));}
+  assert.equal(f.page.zoom,8);assert.equal(f.errors.length,1);assert.match(f.errors[0]??'',/could not be saved/u);
+  controls.dispose();f.page.dispose();
+});
+await check('page close does not overwrite fullscreen preference with automatic teardown',async()=>{
+  const f=controlsFixture(),storage=storedView(),window=new EventTarget();
+  const doc=Object.assign(f.doc,{defaultView:window});
+  const controls=bindViewControls({page:f.page,document:/** @type {Document} */(/** @type {unknown} */(doc)),storage});
+  await controls.ready;f.button.dispatchEvent(new Event('click'));await settle();
+  window.dispatchEvent(new Event('pagehide'));f.doc.fullscreenElement=null;f.doc.dispatchEvent(new Event('fullscreenchange'));await settle();
+  assert.equal(storage.values.get('wdos.view.fullscreen'),'true');controls.dispose();f.page.dispose();
+});
 await check('Tauri grants only the main window fullscreen setter and production page wires controls without demo commands',()=>{
   const caps=JSON.parse(readFileSync(new URL('../src-tauri/capabilities/default.json',import.meta.url),'utf8'));
   assert.deepEqual(caps.windows,['main']);assert.ok(caps.permissions.includes('core:window:allow-set-fullscreen'));

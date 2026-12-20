@@ -28,7 +28,9 @@ screen.page.canvas.tabIndex=0;screen.page.canvas.setAttribute('aria-label','isol
 const input=screen.display(3).consoleInput;
 input.pointer.bind(screen.page.canvas);input.setSubscription(2,31);
 const errors=[];
-bindViewControls({page:screen.page,document,notify:message=>{if(errors.length<32)errors.push(message);}});
+// Explicit persistence mode uses only this fresh loopback origin's storage.
+bindViewControls({page:screen.page,document,storage:new URL(location.href).searchParams.has('persist')?localStorage:null,
+  notify:message=>{if(errors.length<32)errors.push(message);}});
 window.viewFixture={screen,errors,drain(){
   const events=[];for(;;){const event=input.readGeneral(0,3072);if(!event)break;events.push(event);}return events;
 },snapshot(){
