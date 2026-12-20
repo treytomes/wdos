@@ -3,7 +3,8 @@
  * keeps along the bottom, such as its toolbar (`insetBottom`).
  *
  * The canvas backing store follows the viewport size, the device pixel ratio
- * and browser zoom. Sizes are in CSS pixels; `canvas.width`/`height` are the
+ * and browser zoom. At VM zoom1 sizes are CSS pixels; magnification divides
+ * that viewport into logical pixels for every layer. `canvas.width`/`height` are the
  * device-pixel backing store. Nothing here draws — it only measures, resizes
  * and announces changes.
  */
@@ -11,14 +12,17 @@
 /**
  * The measured page: the size and ratio every display lays itself out against.
  *
- * Sizes are whole CSS pixels. `dpr` is the device pixel ratio the backing store
- * uses, already capped. A width or height of 0 is a real size — a hidden tab or
+ * Sizes are whole logical pixels, equal to CSS pixels at VM zoom1. `dpr` is the
+ * backing ratio: capped device DPR at1x, one at enlarged zoom. A width or height
+ * of 0 is a real size — a hidden tab or
  * a minimised window — and the display system skips the paint for it.
  *
  * @typedef {object} Page
- * @property {number} width viewport width in CSS pixels
- * @property {number} height viewport height in CSS pixels, less the bottom inset
+ * @property {number} width logical viewport width (CSS width divided by VM zoom)
+ * @property {number} height logical viewport height (chrome excluded before dividing)
  * @property {number} dpr device pixel ratio, from 1 to the cap
+ * @property {number} zoom integer VM presentation scale1..16; distinct from browser zoom/DPR
+ * @property {(zoom:number)=>void} setZoom commit VM zoom and relayout listeners
  * @property {HTMLCanvasElement} canvas the canvas the displays draw into
  * @property {CanvasRenderingContext2D} context its 2D context, smoothing off
  * @property {boolean} pending true while a resize may be waiting for a poll
@@ -37,14 +41,15 @@
 const MAX_DPR = 2;
 
 /**
- * The part of the page a layer needs: its CSS size and pixel ratio. Layers
+ * The part of the page a layer needs: its logical size and backing ratio. Layers
  * that only size themselves, or position what they draw, take this instead of a
  * whole `Page`, so a bare `{ width, height, dpr }` is enough.
  *
  * @typedef {object} PageLike
- * @property {number} width - viewport width in CSS pixels
- * @property {number} height - viewport height in CSS pixels
+ * @property {number} width - logical viewport width, CSS pixels at VM zoom1
+ * @property {number} height - logical viewport height, CSS pixels at VM zoom1
  * @property {number} dpr - device pixel ratio the canvas is scaled by
+ * @property {number} [zoom] - integer presentation magnification; defaults1
  */
 
 /**
@@ -137,6 +142,8 @@ export function createPage({
     width: 0,
     height: 0,
     dpr: 1,
+    zoom: 1,
+    setZoom,
     canvas,
     context,
     /** @type {boolean} true until the first poll has measured the page */
@@ -166,6 +173,18 @@ export function createPage({
     },
     dispose,
   };
+  let committedZoom = 1;
+
+  /** @param {number} zoom integer presentation magnification */
+  function setZoom(zoom) {
+    if (!Number.isInteger(zoom) || zoom < 1 || zoom > 16) throw new RangeError('VM zoom must be an integer1..16');
+    if (zoom === page.zoom) return;
+    page.zoom = zoom;
+    // Invalidate also wakes a sleeping display loop. Its poll commits the new
+    // logical geometry before applications or pointer ingress can observe it.
+    invalidate();
+    poll();
+  }
 
   /**
    * A viewport dimension in whole CSS pixels. Zero is a real size — a hidden
@@ -188,11 +207,13 @@ export function createPage({
    */
   function measure() {
     const viewport = win.visualViewport;
-    const width = dimension(viewport ? viewport.width : win.innerWidth);
+    const width = Math.floor(dimension(viewport ? viewport.width : win.innerWidth) / page.zoom);
     // The chrome along the bottom is not the display's: rows lay out above it.
-    const height = Math.max(0, dimension(viewport ? viewport.height : win.innerHeight) - insetBottom);
+    const height = Math.floor(Math.max(0, dimension(viewport ? viewport.height : win.innerHeight) - insetBottom) / page.zoom);
     const raw = Number.isFinite(win.devicePixelRatio) ? win.devicePixelRatio : 1;
-    const dpr = Math.min(maxDpr, Math.max(1, Math.round(raw * 100) / 100));
+    // Magnification uses one backing pixel per logical pixel, then nearest-
+    // neighbour CSS enlargement; do not spend DPR on smoothing enlarged art.
+    const dpr = page.zoom === 1 ? Math.min(maxDpr, Math.max(1, Math.round(raw * 100) / 100)) : 1;
     return { width, height, dpr };
   }
 
@@ -205,13 +226,18 @@ export function createPage({
     const next = measure();
     page.pending = false;
 
-    if (next.width === page.width && next.height === page.height && next.dpr === page.dpr) {
+    if (next.width === page.width && next.height === page.height && next.dpr === page.dpr && committedZoom === page.zoom) {
       return false;
     }
 
     page.width = next.width;
     page.height = next.height;
     page.dpr = next.dpr;
+    committedZoom = page.zoom;
+    // Whole logical pixels enlarge to exact integer CSS blocks. Remainders
+    // under one block stay black rather than stretching the last row/column.
+    element.style.width = page.zoom === 1 ? '100%' : `${next.width * page.zoom}px`;
+    element.style.height = page.zoom === 1 ? (insetBottom > 0 ? `calc(100% - ${insetBottom}px)` : '100%') : `${next.height * page.zoom}px`;
 
     element.width = Math.round(next.width * next.dpr);
     element.height = Math.round(next.height * next.dpr);

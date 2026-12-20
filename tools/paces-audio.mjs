@@ -15,6 +15,7 @@ import { MemoryProvider } from '../src/fs/providers/memory.js';
 import { STATUS } from '../src/fs/status.js';
 import { check, group, report } from './paces-fixtures.mjs';
 import { typeLines } from './cog-transcripts.mjs';
+import { audioTestSession } from './audio-test-session.mjs';
 
 /** @param {AudioProvider} p provider @param {number} fd owner @param {number} count samples @param {number} rate rate */
 function upload(p,fd,count=4,rate=8000) {
@@ -40,12 +41,115 @@ function voicePacket(p,fd,voice,request,length) {
   v.setUint32(8,fd,true);v.setUint32(12,voice,true);
   return {bytes,v,status:p.control(fd,request,bytes)};
 }
+/** @param {Host} host actual compiled/ABI Host */
+function ownedAudioProviders(host){
+  const providers=new Set();
+  for(const fd of host._fds.values()){
+    const provider=host._vfs?._handles.get(fd.handle)?.mount.provider;
+    if(provider instanceof AudioProvider)providers.add(provider);
+  }
+  return [...providers];
+}
 
 group('finite audio provider');
+await check('master volume preflights0..16, applies before clamp to all voices, and never starts/stops them',()=>{
+  const backend=new RecordingAudioBackend(),p=new AudioProvider(()=>backend),fd=p.open('/default',3),reader=p.open('/default',1);
+  const get=()=>{const b=audioPacket(16);assert.equal(p.control(reader,C.masterGain,b),16);return new DataView(b.buffer).getFloat64(8,true);};
+  const set=(/** @type {number} */gain)=>{const b=audioPacket(16);new DataView(b.buffer).setFloat64(8,gain,true);return p.control(fd,C.setMasterGain,b);};
+  assert.equal(get(),1);assert.equal(set(4),16);assert.equal(get(),4);
+  assert.equal(backend.voices.size,0);
+  const g=upload(p,fd);start(p,fd,g,0.1);assert.ok(Math.abs(backend.mix(0)-4*32767/32768*0.1)<1e-6);
+  assert.equal(set(0),16);assert.equal(backend.mix(0),0);assert.equal(p.active(),1);
+  assert.equal(set(16),16);assert.equal(backend.mix(0),1);
+  for(const value of [-1,17,NaN,Infinity])assert.equal(set(value),STATUS.invalid);
+  assert.equal(get(),16);
+  const denied=audioPacket(16);new DataView(denied.buffer).setFloat64(8,2,true);
+  assert.equal(p.control(reader,C.setMasterGain,denied),STATUS.invalid);assert.equal(get(),16);
+  assert.equal(backend.events.filter(e=>e.kind==='start').length,1);
+  assert.equal(backend.events.filter(e=>e.kind==='stop').length,0);
+  p.dispose();
+});
+await check('master volume attenuation precedes saturation and preserves per-voice gains',()=>{
+  const backend=new RecordingAudioBackend(),p=new AudioProvider(()=>backend),fd=p.open('/default',3),g=upload(p,fd);
+  for(let i=0;i<3;i++)start(p,fd,g,0.5);
+  const set=audioPacket(16);new DataView(set.buffer).setFloat64(8,0.5,true);
+  assert.equal(p.control(fd,C.setMasterGain,set),16);
+  assert.ok(Math.abs(backend.mix(0)-3*32767/32768*0.5*0.5)<1e-6);
+  assert.ok([...backend.voices].every(v=>v.gain===0.5));p.dispose();
+});
+await check('master volume getter never creates a writer to escape a full reader table',()=>{
+  const vfs=createRoot({audio:()=>new RecordingAudioBackend()});
+  const host=new Host({memory:new Memory({pages:16}),terminal:{print(){},clear(){}},vfs});
+  const view=host._vfs;assert.ok(view);
+  for(let i=0;i<8;i++)assert.ok(Number(view.open('/dev/snd/default',1))>=0);
+  const files=new HostFiles({host});files.beginLine();
+  assert.equal(files.audioControl(C.masterGain,audioPacket(16)),STATUS.noSpace);
+  assert.equal([...host._fds.keys()].filter(fd=>host.fdDeviceIdentity(fd)==='audio').length,0);
+  files.beginLine();
+  const packet=audioPacket(16);new DataView(packet.buffer).setFloat64(8,2,true);
+  assert.ok(files.audioControl(C.setMasterGain,packet,true) instanceof Uint8Array);
+  files.beginLine();
+  const reply=files.audioControl(C.masterGain,audioPacket(16));assert.ok(reply instanceof Uint8Array);
+  assert.equal(new DataView(reply.buffer).getFloat64(8,true),2);
+  assert.equal([...host._fds.keys()].filter(fd=>host.fdDeviceIdentity(fd)==='audio').length,1);
+  host.closeFiles();
+});
+await check('page master volume works before activation, updates the existing mixer, and survives mixer disposal',async()=>{
+  let constructions=0,starts=0;
+  /** @type {Array<{gain:{value:number,setValueAtTime:(v:number,t:number)=>void},connect:()=>void,disconnect:()=>void}>} */
+  const gains=[];
+  class Context{
+    state='running';sampleRate=48000;currentTime=0;destination={};
+    constructor(){constructions++;}
+    addEventListener(){}resume(){return Promise.resolve();}
+    createGain(){const n={gain:{value:1,setValueAtTime(/** @type {number} */v,/** @type {number} */t){this.value=v;}},connect(){},disconnect(){}};gains.push(n);return n;}
+    createWaveShaper(){return {curve:null,oversample:'none',connect(){},disconnect(){}};}
+    createBuffer(){return {copyToChannel(){}};}
+    createBufferSource(){return {buffer:null,onended:null,connect(){},disconnect(){},start(){starts++;},stop(){}};}
+  }
+  const page=new PageAudio(/** @type {typeof AudioContext} */(/** @type {unknown} */(Context))),backend=page.backend();
+  assert.ok(backend.setMasterGain);backend.setMasterGain(4);
+  assert.equal(constructions+starts+gains.length,0);assert.equal(page.state(),'blocked');
+  await page.enable();
+  const clip=backend.decode(new Uint8Array(8),8000),voice=backend.start(clip,0.1,()=>{});
+  assert.equal(gains[0]?.gain.value,0.5);assert.equal(gains[1]?.gain.value,0.1);
+  backend.setMasterGain(2);assert.equal(gains[0]?.gain.value,0.25);assert.equal(starts,1);
+  voice.stop();backend.close();
+  const next=backend.start(clip,0.1,()=>{});assert.equal(gains[2]?.gain.value,0.25);
+  next.stop();backend.close();
+});
+for(const compiled of [false,true])await check(`${compiled?'compiled':'reference'} master volume is Lisp-configurable, quiet and replay-safe`,async()=>{
+  const backend=new RecordingAudioBackend();
+  const output=await typeLines([
+    '(unless (= (audio-master-volume) 1) (error "initial master volume"))',
+    '42','(set-audio-master-volume! 4)','(list _ (audio-master-volume))',
+    '(begin (set-audio-master-volume! 2) (wait-frame))',
+    '(unless (= (audio-master-volume) 2) (error "master volume"))',
+    '(guard (e (#t (display "MASTER_REFUSED"))) (set-audio-master-volume! +inf.0))',
+  ],{compiled,boot:true,lib:true,audio:()=>backend});
+  assert.match(output,/\(42 4(?:\.0)?\)/u);assert.match(output,/MASTER_REFUSED/u);
+  assert.doesNotMatch(output,/error:/u);
+  assert.deepEqual(backend.events.filter(e=>e.kind==='master-gain').map(e=>e.gain),[4,2]);
+  assert.equal(backend.events.filter(e=>e.kind==='start').length,0);
+});
+for(const compiled of [false,true])await check(`${compiled?'compiled':'reference'} master volume example loads quietly and changes gain only on run-file`,async()=>{
+  const backend=new RecordingAudioBackend();
+  const output=await typeLines([
+    '(load "/home/master-volume.lisp")',
+    '(unless (= (audio-master-volume) 1) (error "example load changed gain"))',
+    '(run-file "/home/master-volume.lisp")',
+    '(unless (= (audio-master-volume) 4) (error "example run gain"))',
+    '(display "MASTER_EXAMPLE_OK")',
+  ],{compiled,boot:true,lib:true,audio:()=>backend,
+     files:{'/home/master-volume.lisp':readFileSync(new URL('../docs/examples/audio-master-volume.lisp',import.meta.url),'utf8')}});
+  assert.doesNotMatch(output,/error:/u);assert.match(output,/MASTER_EXAMPLE_OK/u);
+  assert.deepEqual(backend.events.filter(e=>e.kind==='master-gain').map(e=>e.gain),[4]);
+  assert.equal(backend.events.filter(e=>e.kind==='start').length,0);
+});
 await check('signed16 endpoints decode exactly, chunk/envelope limits and whole writes',()=>{
   assert.deepEqual([...decodeAudioPCM(new Uint8Array([0,128,255,127,0,0]))],[-1,32767/32768,0]);
   const backend=new RecordingAudioBackend(),p=new AudioProvider(()=>backend),fd=p.open('/default',3);
-  for(const [rate,count] of /** @type {[number,number][]} */ ([[7999,1],[48001,1],[8000,40001],[48000,240001],[8000,0]])) {
+  for(const [rate,count] of /** @type {[number,number][]} */ ([[7999,1],[48001,1],[8000,L.frames+1],[48000,L.frames+1],[8000,0]])) {
     assert.equal(p.control(fd,C.begin,audioEnvelope(rate,count)),STATUS.invalid);
     assert.equal(p.charged,0);
   }
@@ -65,7 +169,7 @@ await check('signed16 endpoints decode exactly, chunk/envelope limits and whole 
   assert.equal(p.control(fd,C.commit,audioPacket(16)),16);
   p.dispose();assert.equal(p.charged,0);
 });
-await check('maximum PCM uses 125 raw writes, never UTF8 or an audible upload prefix',()=>{
+await check('legacy five-second PCM still uses 125 raw writes, never UTF8 or an audible upload prefix',()=>{
   const backend=new RecordingAudioBackend(),p=new AudioProvider(()=>backend),fd=p.open('/default',3);
   let writes=0;
   const original=p.write.bind(p);
@@ -73,6 +177,51 @@ await check('maximum PCM uses 125 raw writes, never UTF8 or an audible upload pr
   upload(p,fd,240000,48000);
   assert.equal(writes,125);assert.equal(backend.events.length,0);
   p.dispose();assert.equal(p.charged,0);
+});
+await check('long-form finite audio sample cap derives from unchanged media budget and capabilities',()=>{
+  assert.equal(L.frames,1179647);
+  assert.ok(14*L.frames+L.mixer<=L.media);
+  assert.ok(14*(L.frames+1)+L.mixer>L.media);
+  const backend=new RecordingAudioBackend(),p=new AudioProvider(()=>backend),fd=p.open('/default',3);
+  const caps=audioPacket(128);assert.equal(p.control(fd,C.capabilities,caps),128);
+  const v=new DataView(caps.buffer);
+  assert.equal(v.getUint32(28,true),Math.floor(1000*L.frames/8000));
+  assert.equal(v.getUint32(32,true),L.frames);assert.equal(v.getUint32(36,true),L.bytes);
+  for(const rate of [8000,48000]){
+    assert.equal(p.control(fd,C.begin,audioEnvelope(rate,L.frames)),0);
+    assert.equal(p.charged,L.bytes);
+    assert.equal(p.control(fd,C.abort,audioPacket(8)),0);assert.equal(p.charged,0);
+  }
+  p.dispose();
+});
+await check('long-form maximum finite audio commits, starts and completes under existing media accounting',()=>{
+  const backend=new RecordingAudioBackend(),p=new AudioProvider(()=>backend),fd=p.open('/default',3);
+  let writes=0;const write=p.write.bind(p);
+  p.write=(owner,bytes)=>{writes++;return write(owner,bytes);};
+  const gen=upload(p,fd,L.frames,48000);
+  assert.equal(writes,Math.ceil(L.bytes/L.write));
+  assert.equal(backend.events.length,0);assert.equal(p.charged,10*L.frames);
+  const voice=start(p,fd,gen);assert.equal(voice.status,32);
+  assert.ok(p.charged<=L.media);
+  backend.advance(6);assert.equal(p.active(),1,'no five-second completion cutoff');
+  backend.advance(L.frames/48000);assert.equal(p.active(),0);
+  assert.equal(voicePacket(p,fd,voice.id,C.voiceState,24).v.getUint32(16,true),2);
+  p.dispose();assert.equal(p.charged,0);
+});
+await check('long-form finite audio stop, suspension and close preserve other owners and release charges',()=>{
+  for(const action of ['stop','suspend','close']){
+    const backend=new RecordingAudioBackend(),p=new AudioProvider(()=>backend);
+    const fd=p.open('/default',3),other=p.open('/default',3);
+    const id=start(p,fd,upload(p,fd,48000*6,48000)).id;
+    start(p,other,upload(p,other,8000*10,8000));
+    const late=[...backend.voices][0]?.ended;
+    if(action==='stop')assert.equal(voicePacket(p,fd,id,C.stop,16).status,0);
+    if(action==='close')assert.equal(p.close(fd),0);
+    if(action==='suspend'){backend.setState('suspended');backend.setState('ready');}
+    assert.equal(p.active(),action==='suspend'?0:1);
+    late?.();assert.equal(p.active(),action==='suspend'?0:1);
+    p.dispose();assert.equal(p.charged,0);assert.equal(backend.voices.size,0);
+  }
 });
 await check('eight owners/readers/voices; ninth refuses without stealing; close isolates owners',()=>{
   const backend=new RecordingAudioBackend(),p=new AudioProvider(()=>backend);
@@ -206,7 +355,7 @@ await check('Tauri startup never claims ready for suspended or late timed-out ac
   context.resume=()=>Promise.resolve();
   await page.enable();assert.equal(page.state(),'ready');
 });
-await check('native adapter construction/order/buffer sharing/clamp/background cleanup (mock, not speakers)',async()=>{
+await check('long-form native adapter construction/order/buffer sharing/clamp/background cleanup (mock, not speakers)',async()=>{
   /** @type {any[]} */
   const nodes=[];
   /** @type {any[]} */
@@ -234,7 +383,7 @@ await check('native adapter construction/order/buffer sharing/clamp/background c
   };
   function Context(){contexts++;return context;}
   const page=new PageAudio(/** @type {typeof AudioContext} */ (/** @type {unknown} */ (Context)));
-  const p=new AudioProvider(()=>page.backend()),fd=p.open('/default',3),gen=upload(p,fd,4410,22050);
+  const p=new AudioProvider(()=>page.backend()),fd=p.open('/default',3),gen=upload(p,fd,132300,22050);
   assert.equal(page.state(),'blocked');assert.equal(contexts,0);assert.equal(nodes.length,0);
   assert.equal(start(p,fd,gen).status,STATUS.busy);
   await page.enable();assert.equal(contexts,1);assert.equal(page.state(),'ready');
@@ -242,6 +391,7 @@ await check('native adapter construction/order/buffer sharing/clamp/background c
   for(let i=0;i<8;i++) assert.equal(start(p,fd,gen,0.1).status,32);
   assert.equal(start(p,fd,gen).status,STATUS.noSpace);
   assert.equal(buffers.length,1);assert.equal(buffers[0].rate,22050);assert.equal(buffers[0].channels,1);
+  assert.equal(buffers[0].count,132300,'six-second native buffer is not truncated');
   assert.equal(nodes.filter(n=>n.kind==='source').length,8);
   assert.equal(nodes.filter(n=>n.kind==='gain').length,9);
   const clamp=nodes.find(n=>n.kind==='clamp');
@@ -270,8 +420,12 @@ await check('native adapter construction/order/buffer sharing/clamp/background c
   assert.equal(p.active(),0);assert.ok(nodes.every(n=>n.disconnected>0));
   page.setHidden(false);assert.equal(page.state(),'ready');assert.equal(nodes.filter(n=>n.kind==='source').length,9);
   const other=new AudioProvider(()=>page.backend()),otherFd=other.open('/default',3);
-  const otherGen=upload(other,otherFd);assert.equal(start(other,otherFd,otherGen).status,32);
+  const otherGen=upload(other,otherFd,96000,8000);assert.equal(start(other,otherFd,otherGen).status,32);
   assert.equal(start(p,fd,gen).status,32);p.dispose();assert.equal(other.active(),1);
+  const hiddenCallback=nodes.filter(n=>n.kind==='source').at(-2)?.onended;
+  page.setHidden(true);assert.equal(other.active(),0);
+  page.setHidden(false);hiddenCallback?.();assert.equal(other.active(),0,'return does not restart hidden long audio');
+  assert.equal(start(other,otherFd,otherGen).status,32,'fresh long START after return works');
   assert.equal(context.state,'running');other.dispose();assert.equal(page.listeners.size,0);
 });
 await check('system sleep supersedes pending activation and native wake needs a fresh START (mock)',async()=>{
@@ -561,6 +715,166 @@ await check('shared VFS isolates owners; refused permission/apply preserve sound
 });
 
 group('minimal audio Lisp');
+await check('long-form listening fixture loads quietly and refuses unavailable playback',async()=>{
+  const source=readFileSync(new URL('../docs/examples/audio-longform.lisp',import.meta.url),'utf8');
+  const output=await typeLines([
+    '(load "/home/longform.lisp")',
+    '(display "QUIET_LOAD_OK")',
+    '(audio-longform-test \'complete)',
+  ],{compiled:true,files:{'/home/longform.lisp':source}});
+  assert.doesNotMatch(output,/error:|Preparing second|Playing 15/u);
+  assert.match(output,/QUIET_LOAD_OK/u);assert.match(output,/not-ready unavailable/u);
+});
+for(const restart of ['abort','continue'])await check(`long-form compiled renderer interruption/${restart} preserves data and produces no audio`,async()=>{
+  const backend=new RecordingAudioBackend(),p=audioTestSession({audio:()=>backend});
+  try{
+    await p.until(p.idle);await p.type('(load "/home/longform.lisp")');
+    await p.type('(define generated #f)');
+    await p.type('(begin (set! generated (audio-longform-clip)) (display "RENDER_DONE"))',false);
+    await p.until(()=>p.output().includes('Preparing second 9/15') && p.machine.host.waitingForFrame);
+    assert.equal(backend.events.length,0);
+    assert.equal(p.machine.interrupt(),true);
+    await p.until(()=>p.text.inputActive && p.output().includes('restarts:'));
+    await p.type(restart);
+    assert.equal(backend.events.length,0);
+    await p.type(restart==='continue'
+      ? '(unless (and (audio-clip? generated) (= (audio-clip-duration generated) 15)) (error "render result"))'
+      : '(unless (eq? generated #f) (error "partial render published"))');
+    assert.doesNotMatch(p.output().replace('error: interrupted','expected interruption'),/error:/u);
+    assert.equal(/(?:^|\n)RENDER_DONE/u.test(p.output()),restart==='continue');
+  }finally{p.close();}
+});
+for(const restart of ['abort','continue'])await check(`long-form compiled upload interruption/${restart} cleans staging and preserves earlier voice`,async()=>{
+  const backend=new RecordingAudioBackend();
+  let armed=false,writes=0,interrupted=false;
+  /** @type {ReturnType<typeof audioTestSession>} */
+  let p;
+  p=audioTestSession({audio:()=>backend,observe:message=>{
+    if(armed && message.type==='call' && message.number===SYSCALL.write_file && ++writes===20){
+      interrupted=p.machine.interrupt();
+    }
+  }});
+  try{
+    await p.until(p.idle);
+    await p.type('(define old (audio-clip (make-vector 96000 1) 8000))');
+    await p.type('(audio-play! old 0)');
+    const earlier=[...backend.voices][0];assert.ok(earlier);
+    await p.type('(define long (audio-clip (make-vector 288000 2) 48000))');
+    armed=true;
+    await p.type('(begin (audio-play! long 0) (display "UPLOAD_DONE"))',false);
+    await p.until(()=>p.text.inputActive && p.output().includes('restarts:'));
+    assert.equal(interrupted,true);assert.equal(writes,20);
+    assert.equal(backend.voices.size,1);assert.ok(backend.voices.has(earlier));
+    armed=false;await p.type(restart);
+    for(const provider of ownedAudioProviders(p.machine.host)){
+      assert.ok([...provider.handles.values()].every(owner=>owner.staging===null));
+    }
+    assert.equal(backend.voices.size,restart==='continue'?2:1);
+    assert.ok(backend.voices.has(earlier));
+    await p.type('(audio-play! long 0)');
+    assert.equal(backend.events.filter(e=>e.kind==='start').length,restart==='continue'?3:2);
+    assert.ok([...backend.voices].filter(voice=>voice!==earlier)
+      .every(voice=>voice.buffer.length===288000 && voice.buffer.every(sample=>sample===2/32768)),
+      'debugger did not corrupt resumed PCM staging');
+    await p.type('(audio-stop-all!)');assert.equal(backend.voices.size,0);
+    assert.doesNotMatch(p.output().replace('error: interrupted','expected interruption'),/error:/u);
+    assert.equal(/(?:^|\n)UPLOAD_DONE/u.test(p.output()),restart==='continue');
+  }finally{p.close();}
+});
+await check('long-form compiled restore refusal preserves playback; accepted restore resets sound and permits fresh play',async()=>{
+  const backend=new RecordingAudioBackend();
+  const output=await typeLines([
+    '(define clip (audio-clip (make-vector 288000 0) 48000))',
+    '(define alias clip)',
+    '(save "/tmp/long.image")',
+    '(audio-play! clip 0)',
+    '(guard (e (#t (display "REFUSED_RESTORE"))) (restore "/home/bad.image"))',
+    '(unless (= (cdr (assq \'active-voices (audio-capabilities))) 1) (error "refusal stopped voice"))',
+    '(restore "/tmp/long.image")',
+    '(unless (and (eq? clip alias) (= (audio-clip-duration clip) 6) (= (cdr (assq \'active-voices (audio-capabilities))) 0)) (error "restore state"))',
+    '(audio-play! clip 0)',
+    '(audio-stop-all!)',
+    '(display "LONG_RESTORE_OK")',
+  ],{compiled:true,audio:()=>backend,files:{'/home/bad.image':'not an image'}});
+  assert.doesNotMatch(output,/error:/u);assert.match(output,/LONG_RESTORE_OK/u);
+  assert.equal(backend.events.filter(e=>e.kind==='start').length,2);
+  assert.equal(backend.events.filter(e=>e.kind==='stop').length,2);
+  assert.equal(backend.voices.size,0);
+});
+for(const action of ['exit','reboot'])await check(`long-form compiled ${action} releases active audio and partial upload without late resurrection`,async()=>{
+  const backend=new RecordingAudioBackend(),p=audioTestSession({audio:()=>backend});
+  try{
+    await p.until(p.idle);
+    await p.type('(define clip (audio-clip (make-vector 288000 0) 48000))');
+    await p.type('(audio-play! clip 0)');
+    const late=[...backend.voices][0]?.ended;assert.ok(late);
+    // Actual compiled control starts a second, incomplete long upload.
+    await p.type(`(%audio-control 23 (vector-append '#(87 68 65 49 1 0 32 0) (%audio-u32 48000) '#(1 0 1 0) (%audio-u32 288000) (%audio-u32 576000) (make-vector 8 0)))`);
+    await p.type('(%audio-write #(0 0))');
+    const providers=ownedAudioProviders(p.machine.host);assert.equal(providers.length,1);
+    assert.ok((providers[0]?.charged??0)>0);
+    await p.type(`(${action})`,false);
+    await p.until(()=>p.machine.status!=='running');
+    assert.equal(p.machine.host.rebooted,action==='reboot');
+    assert.equal(backend.voices.size,0);late();assert.equal(backend.voices.size,0);
+    for(const provider of providers){assert.equal(provider.charged,0);assert.equal(provider.handles.size,0);}
+    if(action==='reboot'){
+      // As on the page, reboot ends the old Machine and boots a fresh one.
+      const fresh=audioTestSession({audio:()=>backend});
+      try{
+        await fresh.until(fresh.idle);
+        await fresh.type('(audio-play! (audio-clip #(1 -1) 8000) 0)');
+        await fresh.type('(audio-stop-all!)');
+        assert.doesNotMatch(fresh.output(),/error:/u);
+      }finally{fresh.close();}
+    }
+    assert.doesNotMatch(p.output(),/error:/u);
+  }finally{p.close();assert.equal(backend.listeners.size,0);}
+});
+await check('long-form finite media exhaustion refuses decode and retains another owner voice and accounting',()=>{
+  const backend=new RecordingAudioBackend(),p=new AudioProvider(()=>backend);
+  const old=p.open('/default',3),newOwner=p.open('/default',3);
+  const id=start(p,old,upload(p,old,288000,48000)).id;
+  const charge=p.charged;
+  assert.equal(p.control(newOwner,C.begin,audioEnvelope(48000,L.frames)),0);
+  for(let at=0;at<L.bytes;at+=L.write)
+    assert.equal(p.write(newOwner,new Uint8Array(Math.min(L.write,L.bytes-at))),Math.min(L.write,L.bytes-at));
+  let decodes=0;const decode=backend.decode.bind(backend);
+  backend.decode=(bytes,rate)=>{decodes++;return decode(bytes,rate);};
+  assert.equal(p.control(newOwner,C.commit,audioPacket(16)),STATUS.noSpace);
+  assert.equal(decodes,0);assert.equal(p.active(),1);
+  assert.equal(voicePacket(p,old,id,C.voiceState,24).v.getUint32(16,true),1);
+  assert.equal(p.control(newOwner,C.abort,audioPacket(8)),0);assert.equal(p.charged,charge);
+  p.dispose();assert.equal(p.charged,0);
+});
+for(const mode of ['complete','stop','background','sleep','escape','deadline'])await check(`long-form compiled listening fixture ${mode} uses one voice and restores input`,async()=>{
+  const backend=new RecordingAudioBackend();
+  let clock=0;
+  const p=audioTestSession({audio:()=>backend,now:()=>clock});
+  try{
+    await p.until(p.idle);await p.type('(load "/home/longform.lisp")');
+    await p.type(`(write (audio-longform-test '${mode==='escape'||mode==='deadline'?'complete':mode}))`,false);
+    await p.until(()=>backend.voices.size===1 && p.machine.host.waitingForFrame);
+    const late=[...backend.voices][0]?.ended;assert.ok(late);
+    if(mode==='complete')backend.advance(16);
+    if(mode==='stop')clock=4000;
+    if(mode==='deadline')clock=26000;
+    if(mode==='escape')p.key('Escape');
+    if(mode==='background'||mode==='sleep'){
+      // Production PageAudio policy is tested separately below; this recorder
+      // exercises the actual compiled caller's cancelled result and unwind.
+      backend.setState('suspended');backend.setState('ready');
+    }
+    await p.until(p.idle);
+    assert.equal(backend.voices.size,0);late();assert.equal(backend.voices.size,0);
+    assert.equal(backend.events.filter(e=>e.kind==='start').length,1);
+    assert.match(p.output(),mode==='complete'?/observed completed/u:
+      mode==='stop'?/automatic-stop stopped/u:mode==='escape'?/escape stopped/u:
+        mode==='deadline'?/deadline stopped/u:/observed cancelled/u);
+    assert.equal(p.text.consoleInput.mode,'line');
+    assert.doesNotMatch(p.output(),/error:/u);
+  }finally{p.close();}
+});
 for(const compiled of [false,true]) {
   await check(`${compiled?'compiled':'reference'} pre-acquisition stop-all remains a no-op after later play and pending read`,async()=>{
     const backend=new RecordingAudioBackend();
@@ -709,24 +1023,50 @@ await check('compiled native trap aborts only unfinished upload and preserves ea
   assert.equal(backend.events.filter(e=>e.kind==='start').length,2,result);
   assert.equal(backend.events.filter(e=>e.kind==='stop').length,2,result);
 });
-await check('compiled maximum public clip passes the actual worker binary bridge',async()=>{
+await check('compiled long-form maximum public clip passes the actual worker binary bridge',async()=>{
   const backend=new RecordingAudioBackend();
   let writes=0;
   const write=AudioProvider.prototype.write;
   AudioProvider.prototype.write=function(handle,bytes){writes++;return write.call(this,handle,bytes);};
   let result;
   try { result=await typeLines([
-    '(define clip (audio-clip (make-vector 240000 0) 48000))',
+    `(define clip (audio-clip (make-vector ${L.frames} 0) 48000))`,
     '(audio-play! clip 0)',
     '(audio-stop-all!)',
-    '(audio-clip-duration clip)',
+    `(unless (= (audio-clip-duration clip) ${L.frames}/48000) (error "long duration"))`,
+    '(display "LONG_AUDIO_OK")',
   ],{compiled:true,audio:()=>backend}); }
   finally { AudioProvider.prototype.write=write; }
-  assert.ok(result.includes('> 5\n'),result);
+  assert.doesNotMatch(result,/error:/u);assert.ok(result.includes('LONG_AUDIO_OK'),result);
   assert.equal(backend.events.filter(e=>e.kind==='start').length,1,result);
-  assert.equal(writes,125);
+  assert.equal(writes,Math.ceil(L.bytes/L.write));
 });
-await check('reference maximum clip: cold plus seven cached plays fit one datum and share one decoded buffer',async()=>{
+await check('reference long-form cold upload refuses before device effects without widening replay budget',async()=>{
+  const backend=new RecordingAudioBackend();
+  const result=await typeLines([
+    '(define clip (audio-clip (make-vector 480000 0) 48000))',
+    '(guard (e (#t (display (error-object-message e)))) (audio-play! clip 0))',
+    '(display "LONG_REFERENCE_OK")',
+  ],{audio:()=>backend});
+  assert.match(result,/audio transport-busy/u);assert.match(result,/LONG_REFERENCE_OK/u);
+  assert.equal(backend.events.length,0);assert.equal(backend.voices.size,0);
+});
+for(const compiled of [false,true])await check(`${compiled?'compiled':'reference'} long-form six-second clip plays and stops one tracked voice`,async()=>{
+  const backend=new RecordingAudioBackend();
+  const result=await typeLines([
+    '(define clip (audio-clip (make-vector 48000 0) 8000))',
+    '(define voice (audio-play-voice! clip 0))',
+    '(unless (and (= (audio-clip-duration clip) 6) (eq? (audio-voice-state voice) \'playing)) (error "long voice"))',
+    '(audio-stop! voice)',
+    '(unless (eq? (audio-voice-state voice) \'stopped) (error "long stop"))',
+    '(display "LONG_TRACKED_OK")',
+  ],{compiled,audio:()=>backend});
+  assert.doesNotMatch(result,/error:/u);assert.match(result,/LONG_TRACKED_OK/u);
+  assert.equal(backend.events.filter(e=>e.kind==='start').length,1);
+  assert.equal(backend.events.filter(e=>e.kind==='stop').length,1);
+  assert.equal(backend.voices.size,0);
+});
+await check('reference legacy 240000-sample clip: cold plus seven cached plays fit one datum and share one decoded buffer',async()=>{
   const backend=new RecordingAudioBackend(),original=AudioProvider.prototype.write;
   let writes=0;
   AudioProvider.prototype.write=function(fd,bytes){writes++;return original.call(this,fd,bytes);};
@@ -741,7 +1081,7 @@ await check('reference maximum clip: cold plus seven cached plays fit one datum 
   assert.equal(writes,125,result);assert.equal(backend.events.filter(e=>e.kind==='start').length,8,result);
   assert.ok(result.includes('> 8\n'),result);
 });
-await check('reference second cold maximum refuses before upload and preserves first accepted voice',async()=>{
+await check('reference second cold legacy 240000-sample clip refuses before upload and preserves first accepted voice',async()=>{
   const backend=new RecordingAudioBackend(),original=AudioProvider.prototype.write;
   let writes=0;
   AudioProvider.prototype.write=function(fd,bytes){writes++;return original.call(this,fd,bytes);};

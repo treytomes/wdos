@@ -16,6 +16,7 @@
  */
 
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import { DEVICES } from '../src/fs/providers/console.js';
 import { beginCheck } from './paces-control.mjs';
 
@@ -25,7 +26,7 @@ import { createRoot } from '../src/fs/root.js';
 import { Vfs } from '../src/fs/vfs.js';
 import { OPEN, SEEK, STATUS } from '../src/fs/status.js';
 import { Host, Memory, SYSCALL } from '../src/os/index.js';
-import { httpFailure } from '../src/os/native.js';
+import { httpFailure, httpRequest, httpStream } from '../src/os/native.js';
 
 /** @type {{ name: string, status: 'ok' | 'fail', error?: Error }[]} one entry per check */
 const results = [];
@@ -932,6 +933,211 @@ await check('a connection is made and read through a machine\'s own syscalls', a
 });
 
 /* ------------------------------------------------------------------ report */
+await check('native body idle failures preserve busy classification and never masquerade as EOF', async () => {
+  for(const timedOut of [true,false]) {
+    let chunks=0,cancelled=0;
+    const provider=new NetProvider({stream:()=>({
+      head:Promise.resolve({status:200}),
+      next:async()=>{
+        if(chunks++===0)return bytes('partial');
+        throw httpFailure({timed_out:timedOut,message:'canned native body failure'});
+      },
+      cancel:()=>{cancelled++;},
+    })});
+    const ctl=/** @type {number} */(provider.open('/clone',BOTH));
+    assert.ok(provider.write(ctl,bytes('url https://example.com/\n'))>0);
+    const body=await provider.open('/1/body',OPEN.read);assert.ok(body>=0);
+    await quiet();
+    const buffer=new Uint8Array(32);
+    assert.equal(await provider.read(body,buffer),7);
+    assert.equal(text(buffer.subarray(0,7)),'partial');
+    const expected=timedOut?STATUS.busy:STATUS.invalid;
+    assert.equal(await provider.read(body,buffer),expected);
+    assert.equal(await provider.read(body,buffer),expected,'terminal native failure is not EOF or a transient local idle wait');
+    assert.equal(await provider.seek(body,0,SEEK.end),expected);
+    provider.close(body);provider.close(ctl);
+    assert.equal(cancelled,1);assert.equal(provider.openConnections,0);assert.equal(provider.openHandles,0);
+  }
+});
+
+await check('redirect controls are opt-in, atomic and forwarded to trusted transports', async () => {
+  /** @type {import('../src/fs/providers/net.js').NetRequest[]} */
+  const asked = [];
+  const provider = new NetProvider({ request: Object.assign(async (/** @type {import('../src/fs/providers/net.js').NetRequest} */ request) => {
+    asked.push(request); return { status: 200, body: 'ok' };
+  }, {redirectError:true}) });
+  for (const mode of ['default', 'error', 'follow']) {
+    const ctl = /** @type {number} */ (provider.open('/clone', BOTH));
+    const id = new Uint8Array(32), n = provider.read(ctl, id);
+    const folder = '/'+text(id.subarray(0, /** @type {number} */ (n)));
+    assert.ok(provider.write(ctl, bytes('url https://example.com/old\n')) > 0);
+    assert.equal(provider.write(ctl, bytes('url https://example.com/wrong\nredirect invalid\n')), STATUS.invalid);
+    if (mode !== 'default') {
+      assert.ok(provider.write(ctl, bytes('redirect error\n')) > 0);
+      if (mode === 'follow') assert.ok(provider.write(ctl, bytes('redirect follow\n')) > 0);
+    }
+    const body = await provider.open(folder+'/body', OPEN.read);
+    assert.ok(body >= 0);
+    assert.equal(asked.at(-1)?.url, 'https://example.com/old');
+    assert.equal(asked.at(-1)?.redirect, mode === 'error' ? 'error' : undefined);
+    assert.equal(provider.write(ctl, bytes('redirect follow\n')), STATUS.invalid, 'sent requests cannot change policy');
+    provider.close(body); provider.close(ctl);
+  }
+  assert.equal(provider.openConnections, 0);
+  assert.equal(provider.openHandles, 0);
+});
+
+await check('redirect refusal rejects redirect heads without exposing bodies and preserves ordinary status handling', async () => {
+  for (const code of [301, 302, 303, 307, 308, 304, 404]) {
+    for (const refuse of [false, true]) {
+      let cancelled = 0;
+      const provider = new NetProvider({ stream: Object.assign((/** @type {import('../src/fs/providers/net.js').NetRequest} */ request) => {
+        assert.equal(request.redirect, refuse ? 'error' : undefined);
+        return { head: Promise.resolve({status:code}), next: async () => null, cancel: () => {cancelled++;} };
+      }, {redirectError:true}) });
+      const ctl = /** @type {number} */ (provider.open('/clone', BOTH));
+      assert.ok(provider.write(ctl, bytes('url https://example.com/\n'+(refuse?'redirect error\n':''))) > 0);
+      const body = await provider.open('/1/body', OPEN.read);
+      const redirect = [301,302,303,307,308].includes(code);
+      if (refuse && redirect) {
+        assert.equal(body, STATUS.invalid);
+        assert.equal(cancelled, 1);
+      } else { assert.ok(body >= 0); provider.close(body); }
+      provider.close(ctl);
+      assert.equal(provider.openConnections, 0);
+      assert.equal(provider.openHandles, 0);
+    }
+  }
+});
+
+await check('redirect native commands fail closed on old backends without ordinary-command fallback', async () => {
+  let dispatched = 0;
+  const old = new NetProvider({request:async()=>{dispatched++;return {status:200,body:'ok'};}});
+  const ctl = /** @type {number} */ (old.open('/clone',BOTH));
+  assert.equal(old.write(ctl,bytes('url https://example.com/\nredirect error\n')),STATUS.invalid);
+  assert.equal(await old.open('/1/body',OPEN.read),STATUS.invalid);
+  old.close(ctl);
+  assert.equal(dispatched,0,'an old transport cannot silently ignore the policy');
+  const names = ['__TAURI__','__TAURI_INTERNALS__'];
+  const saved = names.map(name => Object.getOwnPropertyDescriptor(globalThis, name));
+  /** @type {string[]} */
+  const calls = [];
+  class Channel { onmessage = (/** @type {unknown} */ _message) => {}; }
+  Object.defineProperty(globalThis,'__TAURI_INTERNALS__',{value:{},configurable:true});
+  Object.defineProperty(globalThis,'__TAURI__',{value:{core:{Channel,
+    invoke: async (/** @type {string} */ command, /** @type {any} */ args) => {
+      calls.push(command);
+      if (command.endsWith('_no_redirect')) throw new Error('unknown native command');
+      if (command === 'http_request') return {status:200,ok:true,headers:{},body:'ok'};
+      if (command === 'http_stream') {
+        queueMicrotask(()=>{args.channel.onmessage({event:'start',status:200,ok:true,headers:[]});
+          args.channel.onmessage({event:'end'});});
+      }
+    }}},configurable:true});
+  try {
+    await assert.rejects(httpRequest({url:'https://example.com/',redirect:'error'}), /unknown native command/u);
+    assert.deepEqual(calls,['http_request_no_redirect']);
+    const stream = httpStream({url:'https://example.com/',redirect:'error'});
+    await assert.rejects(stream.head,/unknown native command/u);
+    await assert.rejects(stream.next(),/unknown native command/u);
+    stream.cancel();
+    assert.deepEqual(calls,['http_request_no_redirect','http_stream_no_redirect']);
+    assert.equal((await httpRequest({url:'https://example.com/'})).status,200);
+    const ordinary = httpStream({url:'https://example.com/'});
+    assert.equal((await ordinary.head).status,200); assert.equal(await ordinary.next(),null);
+    assert.deepEqual(calls,['http_request_no_redirect','http_stream_no_redirect','http_request','http_stream']);
+  } finally {
+    for (let i=0;i<names.length;i++) {
+      const name = /** @type {string} */ (names[i]), descriptor = saved[i];
+      if(descriptor) Object.defineProperty(globalThis,name,descriptor); else Reflect.deleteProperty(globalThis,name);
+    }
+  }
+});
+
+await check('redirect opt-in reaches browser fetch while default requests retain existing options', async () => {
+  const originalFetch = globalThis.fetch;
+  /** @type {(RequestInit | undefined)[]} */
+  const options = [];
+  globalThis.fetch = async (_url, init) => { options.push(init); return new Response('ok'); };
+  try {
+    await httpRequest({url:'https://example.com/'});
+    await httpRequest({url:'https://example.com/',redirect:'follow'});
+    await httpRequest({url:'https://example.com/',redirect:'error'});
+    assert.deepEqual(options.map(o=>o?.redirect),[undefined,undefined,'error']);
+    await assert.rejects(httpRequest({url:'https://example.com/',redirect:/** @type {any} */ ('invalid')}), /invalid HTTP redirect mode/u);
+    assert.equal(options.length,3);
+  } finally {globalThis.fetch=originalFetch;}
+});
+
+await check('redirect-aware native streams retain byte uploads and cancellation without policy downgrade', async () => {
+  const names = ['__TAURI__','__TAURI_INTERNALS__'];
+  const saved = names.map(name=>Object.getOwnPropertyDescriptor(globalThis,name));
+  /** @type {{command:string,args:any}[]} */
+  const calls = [];
+  /** @type {() => void} */
+  let finish = () => {};
+  class Channel { onmessage = (/** @type {unknown} */ _message) => {}; }
+  Object.defineProperty(globalThis,'__TAURI_INTERNALS__',{value:{},configurable:true});
+  Object.defineProperty(globalThis,'__TAURI__',{value:{core:{Channel,
+    invoke: async (/** @type {string} */ command, /** @type {any} */ args) => {
+      calls.push({command,args});
+      if(command === 'http_request_no_redirect') return {status:200,ok:true,headers:{},body:'ok'};
+      if(command === 'http_stream_no_redirect') {
+        queueMicrotask(()=>{args.channel.onmessage({event:'start',status:200,ok:true,headers:[]});
+          args.channel.onmessage(new Uint8Array([1,2]));});
+        return new Promise(resolve=>{finish=()=>resolve(undefined);});
+      }
+      if(command === 'http_cancel') finish?.();
+    }}},configurable:true});
+  try {
+    assert.equal(httpRequest.redirectError,true); assert.equal(httpStream.redirectError,true);
+    const request = {url:'https://example.com/',redirect:/** @type {const} */ ('error'),body:new Uint8Array([0,255])};
+    assert.equal((await httpRequest(request)).status,200);
+    const stream = httpStream(request);
+    assert.equal((await stream.head).status,200);
+    assert.deepEqual(await stream.next(),new Uint8Array([1,2]));
+    stream.cancel();stream.cancel();await quiet();
+    assert.equal(await stream.next(),null);
+    assert.deepEqual(calls.map(c=>c.command),['http_request_no_redirect','http_stream_no_redirect','http_cancel']);
+    assert.deepEqual(calls[0]?.args.request.body,[0,255]);
+    assert.deepEqual(calls[1]?.args.request.body,[0,255]);
+    assert.equal(Object.hasOwn(calls[0]?.args.request,'redirect'),false);
+    assert.equal(Object.hasOwn(calls[1]?.args.request,'redirect'),false);
+    assert.equal(calls[2]?.args.id,calls[1]?.args.id);
+    const invalid = httpStream({url:'https://example.com/',redirect:/** @type {any} */ ('invalid')});
+    await assert.rejects(invalid.head,/invalid HTTP redirect mode/u);
+    assert.equal(calls.length,3);
+  } finally {
+    finish?.();
+    for(let i=0;i<names.length;i++) {
+      const name=/** @type {string} */(names[i]), descriptor=saved[i];
+      if(descriptor)Object.defineProperty(globalThis,name,descriptor);else Reflect.deleteProperty(globalThis,name);
+    }
+  }
+});
+
+await check('redirect native handlers have generated permissions granted only to the main window', () => {
+  const source=readFileSync(new URL('../src-tauri/src/lib.rs',import.meta.url),'utf8');
+  const build=readFileSync(new URL('../src-tauri/build.rs',import.meta.url),'utf8');
+  const capability=JSON.parse(readFileSync(new URL('../src-tauri/capabilities/default.json',import.meta.url),'utf8'));
+  const handler=/generate_handler!\[([\s\S]*?)\]/u.exec(source)?.[1]??'';
+  const registered=handler.split(',').map(s=>s.trim()).filter(Boolean);
+  const declared=[...( /AppManifest::new\(\)\.commands\(&\[([\s\S]*?)\]/u.exec(build)?.[1]??'')
+    .matchAll(/"([a-z_]+)"/gu)].map(m=>m[1]);
+  assert.deepEqual([...registered].sort(),[...declared].sort(),'all custom handlers must appear in the permission manifest');
+  assert.deepEqual(capability.windows,['main']);
+  assert.equal(capability.remote,undefined,'no new remote-origin permission');
+  for(const permission of capability.permissions) {
+    if(permission.startsWith('allow-'))assert.ok(declared.includes(permission.slice(6).replaceAll('-','_')),
+      `${permission} must refer to a declared app command`);
+  }
+  for(const name of ['http_request_no_redirect','http_stream_no_redirect']) {
+    assert.match(handler,new RegExp(`\\b${name}\\b`,'u'));
+    assert.ok(build.includes(`"${name}"`),`${name} must generate an app command permission`);
+    assert.ok(capability.permissions.includes('allow-'+name.replaceAll('_','-')),
+      `${name} must be granted to the main window`);
+  }
+});
 
 const failed = results.filter((result) => result.status === 'fail');
 

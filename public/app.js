@@ -37,6 +37,7 @@ import { SEED_FILES } from './src/cog/programs.js';
 import { canRunInWorker, createReplWorkerKernel } from './src/wasm/repl-worker-kernel.js';
 import { missingLine, probe } from './src/wasm/probe.js';
 import { createDisplaySystem, loadFontAtlas } from './src/display/index.js';
+import { bindViewControls } from './src/os/view-controls.js';
 import { createRoot } from './src/fs/root.js';
 import { pageClipboard } from './src/os/clipboard-browser.js';
 import { PageAudio } from './src/os/audio-backend.js';
@@ -345,9 +346,12 @@ async function main() {
       if (soundStatus !== null) soundStatus.textContent = `Sound: ${pageAudio.state()} (auto-enable refused; use Enable sound)`;
     }
   }
-  const insetBottom = toolbar === null ? 0 : Math.round(toolbar.getBoundingClientRect().height);
+  const insetBottom = toolbar === null ? 0 : Math.ceil(toolbar.getBoundingClientRect().height);
   const screen = createDisplaySystem({ atlas, insetBottom, toastSource:library.get('lib/system/toast-service.lisp') });
   const text = screen.text;
+  const viewFeedback = screen.toasts?.backend();
+  bindViewControls({page:screen.page,document,nativeFullscreen:native.nativeFullscreen,
+    notify:message=>{viewFeedback?.post(message,2,4000);}});
 
   // What `/home` is comes back with the line that says so: the origin, the room
   // it has left, and whether the browser will keep the files.

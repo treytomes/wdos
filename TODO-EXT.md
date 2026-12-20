@@ -141,6 +141,71 @@ Phase4 implementation is complete with these limits.
 
 ## 5. Generic Lisp authoring and inspection
 
+### 5a. Lisp notebooks — first implementation slice
+
+- [x] Add a versioned `.lispnb` format and VS Code notebook serializer/controller
+  for Markdown and ordinary `wdos` Lisp cells. Keep source/narrative portable;
+  do not serialize VM images, opaque resources or implicit executable metadata.
+- [x] Give each notebook a fresh isolated compiled VM with shared definitions
+  across its explicitly executed cells and one cell running at a time. Opening
+  never executes cells or personal init; restart does not replay cells.
+- [x] Record actual execution order, stream output/results/errors through the
+  real runtime and define interruption/cancellation/restart/close semantics.
+  Re-execution may change state; deletion/editing is not rollback.
+- [x] Preserve notebook source locations/import context and ordinary Lisp cell
+  evaluation semantics. Cells are not implicitly `run-file` main modules.
+  Input requests must never consume later cell source.
+- [x] Start with bounded text/standard-value outputs and isolated per-cell
+  compiler/dependency diagnostics. Runtime receipts retain cell/source identity
+  and synthetic load path; condition reports do not invent precise source spans.
+- [x] Add independent generic fixtures and actual VS Code tests for round trips,
+  two-notebook isolation, multiline/order, native queued/running cancellation,
+  restart, stale edits/deletion, transient outputs and notebook language context.
+- [x] Add explicit inline image/display snapshots through existing wdos
+  rendering/capture and standard VS Code PNG outputs—not a second renderer/VM.
+  Keep source ownership, bounds, generation/stale status and specialized notebooks
+  project-owned; no capture merely to paint/refresh a view.
+- [ ] Separately define optional saved data-only PNG/text outputs with bounded
+  captured-source/runtime receipts and historical/stale labels. Settle format
+  evolution explicitly; never save/restore VM handles or execute saved output.
+- [ ] Later embed interactive graphics by reusing the existing preview
+  host/transport/input/visibility lifecycle. First settle one-notebook-VM
+  ownership; no hidden second graphics VM, replay or parallel renderer.
+
+Format1 fixes stable IDs,512 cells/4MiB files/256KiB source and transient outputs.
+Lazy compiled sessions have read-only source/no personal init, four live VMs,
+256 executions/30s/256KiB output. Default input is EOF; live terminal/debugger
+requests stop and cancel the queue. One begin unit and a synthetic source mount
+preserve ordinary imports, not `run-file` main flags. Changed queued cells skip,
+running edits produce stale captured-source receipts. Native deletion cancels a
+running cell and discards the VM; completed deletion is not rollback. Restart
+never replays. See `src-vscode-ext/docs/lisp-notebooks.md`.
+
+Inline snapshots add notebook-only `notebook-image!`, existing save-image/CPU
+display models, separate validated PNG receipts and bounded chunks with real
+backpressure. Eight PNGs/4MiB per cell,2MiB/262144px each,16MiB retained/notebook;
+temporary storage8MiB, unchanged core graphics/VM budgets. Sources can release
+after capture; borrowed/stale/oversized/unsupported sources refuse visibly.
+Owned text capture still requires CPU CP437 support (not faked here). The example
+notebook includes a plot. Format1 image/text outputs remain transient.
+
+Validation: sixteen headless notebook checks cover bitmap/owned-pixel snapshots,
+released-source immutability, captured
+partial output, dimensions/count/byte refusals, malformed/reordered/incomplete
+transport and multi-megabyte external chunks pass in actual compiled hosts.
+The native VS Code image run displayed multiple PNGs in later cells of one VM.
+Current root typecheck passes. The broader headless run passed101 checks; its existing
+optional sibling-application check currently fails at the expected multiple
+literal dependencies for `lisp-wdos/nlp/eliza/init.lisp` (imports now occur under
+conditional preparation). That unrelated fixture/project was left untouched,
+so this is not a claim that unfiltered `npm test` or the pacing module is green.
+The previous basic notebook VSIX was rebuilt locally. Final snapshot packaging/
+latest native rerun is currently blocked by unrelated concurrent
+`lib/compiler/runtime.lisp` changes making the committed seed stale. Preserve
+that work and the compiler-fixpoint guard; rebuild/revalidate once the seed is
+current. No installation, publication or push is performed.
+
+### 5b. Follow-up generic authoring and inspection
 - [ ] Improve compiler-owned authoring tools for ordinary Lisp projects:
   source spans, lexical bindings, macro provenance and dependency diagnostics,
   retaining conservative rename and unsaved-source overlay guarantees.
@@ -150,7 +215,7 @@ Phase4 implementation is complete with these limits.
 - [ ] Keep explicit evaluation separate from inspection. Fresh isolated runs or
   semantic idle REPL/debugger boundaries must not steal application/partial input.
   No invented source stepping, breakpoints or lexical-local inspection.
-- [ ] Define a generic, versioned project action/result protocol for explicitly
+- [ ] Deferred: define a generic, versioned project action/result protocol for explicitly
   configured validators and inspectors. Results carry bounded diagnostics with
   source locations and optional structured report sections, not executable UI.
 - [ ] Reuse existing bounded execution/lifecycle policies for selected actions:
@@ -161,10 +226,10 @@ Phase4 implementation is complete with these limits.
   Domain meaning and computation remain the configured project's responsibility.
 - [ ] Leave non-Lisp syntax support to optional project/companion integrations;
   do not automatically claim `.kb` or other app-specific file types as Lisp.
-- [ ] Establish a small shared execution/diagnostic integration surface when
+- [ ] Deferred: establish a small shared execution/diagnostic integration surface when
   concrete companion extensions need it; do not expose private extension
   internals or impose the generic extension as a mandatory UI dependency.
-- [ ] Keep project notebook formats, serializers/kernels, cell/ask protocols
+- [ ] Keep domain-specific notebook formats, serializers/kernels, cell/ask protocols
   and domain-specific renderers in their owning extensions. Share lower-level
   host lifecycle utilities, not knowledge-specific notebook semantics.
 - [ ] Validate the core with small independent generic Lisp fixtures. Optional
@@ -177,6 +242,10 @@ can later expose them through the generic protocol or a separate extension.
 Expert's Phase13/14 `.kbnb` protocol/editor goals are a concrete companion-
 extension use case, not a reason to make knowledge notebooks a core feature.
 Larger projects can maintain their own extensions and use wdos as a backend.
+The generic `.lispnb` notebook is a core feature because its cells are ordinary
+Lisp, not a domain language. See `src-vscode-ext/docs/lisp-notebooks.md` for the
+v1 contract and implementation limits. Broader inspector/action/SDK work is not
+part of this first notebook delivery.
 
 ## 6. Generic artifact and session visibility
 
@@ -196,7 +265,7 @@ Larger projects can maintain their own extensions and use wdos as a backend.
 ## Delivery order and foundations
 
 Recommended order: project configuration/indexing → real preview → Test
-Explorer → package/preview workflow → generic Lisp inspection/project actions →
+Explorer → package/preview workflow → Lisp notebooks → generic Lisp inspection →
 generic artifact/session visibility.
 
 - [ ] Consolidate shared Node-host lifecycle and capability policies where

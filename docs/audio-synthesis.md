@@ -74,11 +74,16 @@ or another Bfxr implementation's algorithm/file compatibility.
   allocating converted samples; the same clip bounds apply.
 * `(audio-normalize-samples samples peak)` returns a fresh vector scaled by
   its maximum absolute sample to finite `peak` in 0–1. Silence stays silence.
-  This is separate and never implicit; vectors have 1–240000 finite samples.
+  This is separate and never implicit; vectors have 1–1179647 finite samples.
 
 Rate is an exact integer 8000–48000 Hz. Duration is finite real seconds,
-0 < duration <= 5. Count is floor(rate*duration), at least 1, at most 240000
-and at most 5*rate. Actual clip duration is count/rate. Seed is an exact
+duration > 0. Count is floor(rate*duration), at least 1 and at most 1179647.
+There is no independent duration ceiling. The sample cap derives from the
+existing Host media budget: floor((16777216 - 65537*4)/14), covering PCM,
+decoded/native storage, scratch and mixer curve. Pure Lisp vectors still consume
+VM memory separately; playback capacity depends on current media occupancy.
+Huge durations are refused before allocation or overflowing multiplication.
+Actual clip duration is count/rate. Seed is an exact
 integer 0–2147483646, including zero.
 
 | Key | Default | Range / units |

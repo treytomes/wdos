@@ -1,0 +1,28 @@
+;;; Quiet load. Explicit execution demonstrates a deliberate silence gap.
+;;; Uses the audio-clock underrun snapshot, not a guessed frame/sample ratio.
+(define (demo-audio-stream-underrun)
+  (unless (audio-ready?) (error "underrun demo: enable sound first"))
+  (let ((stream (audio-open-stream 8000 3840 0.05)) (summary #f))
+    (dynamic-wind
+      (lambda () #f)
+      (lambda ()
+        (audio-stream-write! stream (make-vector 800 1000))
+        (audio-stream-start! stream)
+        (let gap ()
+          (let ((status (audio-stream-status stream)))
+            (unless (eq? (cdr (assq 'state status)) 'playing)
+              (error "underrun demo: cancelled" status))
+            (when (= (cdr (assq 'underruns status)) 0) (wait-frame) (gap))))
+        ;; The consumed first block is not replayed on resumption.
+        (audio-stream-write! stream (make-vector 800 -1000))
+        (audio-stream-finish! stream)
+        (let drain ()
+          (set! summary (audio-stream-status stream))
+          (case (cdr (assq 'state summary))
+            ((completed) #t)
+            ((draining) (wait-frame) (drain))
+            (else (error "underrun demo: cancelled" summary))))
+        (display "Deliberate underrun: ") (write summary) (newline))
+      (lambda () (audio-stream-stop! stream)))
+    summary))
+(when (main-module?) (demo-audio-stream-underrun))

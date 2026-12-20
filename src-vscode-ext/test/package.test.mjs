@@ -67,3 +67,26 @@ test('bundled debugger uses the fingerprinted runtime instead of a source checko
     await runtime.submit('abort');
   } finally { await runtime.close(); }
 });
+
+test('bundled notebook executes shared cells with frozen runtime and separate output/value receipts', async () => {
+  const { NotebookSession } = await import('../dist/notebook-session.mjs');
+  const events = [], session = new NotebookSession({ onEvent: event => events.push(event) });
+  try {
+    await session.boot();
+    assert.equal(session.runtime.root, fileURLToPath(new URL('../runtime', import.meta.url)));
+    const cell = (id, source) => ({ id, kind: 'code', language: 'wdos', source });
+    await session.execute(cell('definitions', '(define answer 40)'));
+    const result = await session.execute(cell('result', '(display "packaged notebook") (+ answer 2)'));
+    assert.equal(result.success, true); assert.equal(result.value, '42'); assert.equal(result.order, 2);
+    assert.equal(result.fingerprint, JSON.parse(await fs.readFile(new URL('../runtime/toolchain.json', import.meta.url))).fingerprint);
+    assert.equal(events.filter(event => event.type === 'output').map(event => event.text).join(''), 'packaged notebook');
+    const images = await session.execute(cell('snapshot', "(let ((d (make-display 'pixel))) (resize-display! d 8 8) (clear! d color:red) (notebook-image! d) (release-display! d))"));
+    assert.equal(images.success, true); assert.equal(images.images.length, 1);
+    const { NotebookImageReceiver } = await import('../dist/notebook-images.mjs');
+    const receiver = new NotebookImageReceiver();
+    let png;
+    for (const event of events) if (event.type.startsWith('image-')) png = receiver.accept(event) || png;
+    receiver.finish(images.images);
+    assert.deepEqual([png.width, png.height], [8, 8]);
+  } finally { await session.stop(); }
+});

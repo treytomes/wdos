@@ -66,6 +66,19 @@ function prompt(compiled,backend) {
   };
 }
 group('OS clipboard injected only');
+for(const compiled of [false,true])await check(`${compiled?'compiled':'reference'} finite consent-only clipboard smoke is quiet on load and writes before reading`,async()=>{
+  const backend=fake('PRIOR CONTENT MUST NOT BE READ');
+  const output=await typeLines([
+    '(load "/home/clipboard-smoke.lisp")',
+    '(run-file "/home/clipboard-smoke.lisp")',
+  ],{compiled,boot:true,lib:true,vfs:root(backend,{
+    '/home/clipboard-smoke.lisp':readFileSync(new URL('../docs/examples/clipboard-smoke.lisp',import.meta.url),'utf8'),
+  })});
+  assert.doesNotMatch(output,/error:/u);
+  assert.match(output,/G6 clipboard API smoke passed/u);
+  assert.equal(backend.writes,1);assert.equal(backend.reads,2);
+  assert.equal(backend.text,'wdos-g6-safe-test\n🙂');
+});
 await check('complete Unicode, NUL, surrogate and UTF8 preflight',()=>{
   for (const text of ['','a\r\n🦊é','\ufeffhello','x'.repeat(65536)]) assert.equal(new TextDecoder('utf-8',{ignoreBOM:true}).decode(clipboardBytes(text)),text);
   for (const text of ['a\0b','\ud800','\udc00','🦊'.repeat(16385),'x'.repeat(65537)]) assert.throws(()=>clipboardBytes(text));

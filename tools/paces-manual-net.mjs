@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { readAll } from '../src/cog/reader.js';
 import { createRoot } from '../src/fs/root.js';
 import { Machine } from '../src/os/index.js';
-import { compiledKernel } from './cog-transcripts.mjs';
+import { compiledKernel, typeLines } from './cog-transcripts.mjs';
 import { stripHeader } from './app-config.mjs';
 import { check, group, report } from './paces-fixtures.mjs';
 
@@ -118,6 +118,34 @@ await check('compiled HTTP, JSON, model stream, cleanup and text download exampl
     assert.ok(requests.some(request => request.timeout_ms === 30000));
   } finally {
     await Promise.all(ports.map(port => port.terminate()));
+  }
+});
+
+await check('redirect parameter runs in both VMs and defaults to unchanged following', async () => {
+  for(const compiled of [false,true]) {
+    /** @type {import('../src/fs/providers/net.js').NetRequest[]} */
+    const requests = [];
+    const request = Object.assign(async (/** @type {import('../src/fs/providers/net.js').NetRequest} */ r)=>{
+      requests.push(r);return {status:200,body:'ok'};
+    },{redirectError:true});
+    const vfs=createRoot({net:request,seed:[['/lib/net.lisp',readFileSync(join(ROOT,'lib/net.lisp'),'utf8')]]});
+    const source=`(require 'net)
+(unless (eq? (net-redirect) 'follow) (error "redirect default"))
+(parameterize ((net-redirect 'error))
+  (let ((r (net-request/binary "GET" "https://example.com/")))
+    (close-port (net-response-body r))))
+(let ((r (net-request "GET" "https://example.com/"))) (close-port (net-response-body r)))
+(unless (guard (e ((error-object? e) #t))
+  (parameterize ((net-redirect 'invalid)) (net-request "GET" "https://example.com/")) #f)
+  (error "redirect validation"))
+(unless (eq? (net-redirect) 'follow) (error "redirect restoration"))
+(display "REDIRECT_VM_OK") (newline)
+`;
+    const text=await typeLines(['(run-file "/home/net-redirect-check.lisp")'],{compiled,vfs,
+      files:{'/home/net-redirect-check.lisp':source}});
+    assert.ok(!text.includes('error:'),text);assert.ok(text.includes('REDIRECT_VM_OK'),text);
+    assert.equal(requests.length,2);
+    assert.equal(requests[0]?.redirect,'error');assert.equal(requests[1]?.redirect,undefined);
   }
 });
 

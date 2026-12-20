@@ -1,4 +1,19 @@
-# G6 physical OS clipboard — consent gate, NOT YET RUN
+# G6 physical OS clipboard — practical Tauri acceptance and reusable card
+
+## Accepted scope — 2026-12-19
+
+The user chose the short manual Tauri check and reported “That test passed.”
+Accepted: staged native multiline REPL paste; Enter produces3/7 once; Copy
+round-trips both forms to a host scratchpad; explicit `clipboard-smoke.lisp`
+write/has-text/read verification passes; the host receives the known multiline
+`wdos-g6-safe-test`/🙂 sample. No previous clipboard content was read to restore it.
+
+Evidence is human-reported for the existing Ubuntu/Tauri practical profile.
+Exact app/engine version, session type and isolation details were not separately
+recorded. Additional browser/API permission and gesture outcomes, platforms,
+formats, shortcuts, empty clear and wider isolation/IME checks below remain
+unobserved, not requirements to repeat the accepted short card. No physical SVG
+or master-volume listening acceptance follows from this report.
 
 No real read/write/paste has been authorized or performed by the implementation
 agent. Injected backend/unit/worker tests are not OS acceptance.

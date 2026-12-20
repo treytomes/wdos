@@ -48,14 +48,27 @@ export class Language {
     this.jobs = new AnalysisQueue();
     this.revision = 0;
     this.definitions = [];
+    this.notebookContexts = new Map();
     this.project = project;
     this.catalog = new Map();
     this.coverageReasons = [];
     this.maxDocuments = project ? 512 : 200;
   }
   allowed(uri) {
-    try { return uri.startsWith('untitled:') || this.workspaces.some((root) => inside(root, fileURLToPath(uri))); }
+    try { return uri.startsWith('untitled:') || this.workspaces.some((root) => inside(root, this.sourceFile(uri))); }
     catch { return false; }
+  }
+  notebookContext(uri, notebook) {
+    if (!uri.startsWith('vscode-notebook-cell:') || typeof notebook !== 'string') throw new Error('Invalid notebook source context.');
+    const file = notebook.startsWith('untitled:') ? this.workspaces[0] && resolve(this.workspaces[0], 'untitled.lispnb') : fileURLToPath(notebook);
+    if (!file || !file.endsWith('.lispnb') || !this.workspaces.some(root => inside(root, file))) throw new Error('Notebook is outside indexed source roots.');
+    if (!this.notebookContexts.has(uri) && this.notebookContexts.size >= 512) throw new Error('Notebook source context limit exceeded.');
+    this.notebookContexts.set(uri, file);
+    this.invalidate(uri);
+  }
+  sourceFile(uri) {
+    if (uri.startsWith('vscode-notebook-cell:') && !this.notebookContexts.has(uri)) throw new Error('Notebook source context is not registered.');
+    return this.notebookContexts.get(uri) ?? fileURLToPath(uri);
   }
   invalidate(uri) {
     const affected = new Set([uri]);
@@ -114,6 +127,7 @@ export class Language {
   }
   async closeDocument(uri) {
     this.forget(uri);
+    this.notebookContexts.delete(uri);
     await this.scan();
   }
   async scan(signal) {
@@ -196,7 +210,7 @@ export class Language {
       root = resolve(this.root, 'lib'); file = resolve(root, target.name + '.lisp'); collection = this.libraries;
     } else {
       const parent = from.startsWith('untitled:') && this.workspaces.length
-        ? resolve(this.workspaces[0], 'untitled.lisp') : fileURLToPath(from);
+        ? resolve(this.workspaces[0], 'untitled.lisp') : this.sourceFile(from);
       const library = resolve(this.root, 'lib');
       const sourceRoot = this.workspaces.find((value) => inside(value, parent)) ?? (inside(library, parent) ? library : null);
       if (!sourceRoot) throw new Error('dependency has no source workspace');
@@ -241,7 +255,7 @@ export class Language {
     const errors = [];
     let bytes = 0;
     const homeRoot = uri.startsWith('untitled:') ? this.workspaces[0]
-      : this.workspaces.find((root) => inside(root, fileURLToPath(uri)));
+        : this.workspaces.find((root) => inside(root, this.sourceFile(uri)));
     const visit = async (key) => {
       if (dependencies.has(key)) return;
       if (signal?.aborted) throw cancelled();

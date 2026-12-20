@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>wdos isolated zoom/fullscreen fixture</title>
+<body>
+<pre id="boot">Loading isolated display fixture (no VM, storage, clipboard or audio)…</pre>
+<script type="module">
+import {createDisplaySystem,loadFontAtlas,displayMode,Sprite,rgb} from '/src/display/index.js';
+import {bindViewControls} from '/src/os/view-controls.js';
+// Reuse the actual toolbar markup/style, without executing the production app.
+const html=await (await fetch('/index.html')).text();
+const parsed=new DOMParser().parseFromString(html,'text/html');
+document.head.append(parsed.querySelector('style').cloneNode(true));
+document.body.append(parsed.querySelector('#toolbar').cloneNode(true));
+const atlas=await loadFontAtlas({descriptorUrl:'/assets/fonts/cp437-8x12.atlas.json',imageUrl:'/assets/fonts/cp437-8x12.atlas.png'});
+const insetBottom=Math.ceil(document.querySelector('#toolbar').getBoundingClientRect().height);
+const screen=createDisplaySystem({atlas,insetBottom,
+  stack:{0:displayMode.text,1:displayMode.pixel,2:displayMode.sprite,3:displayMode.text,4:displayMode.tile,7:displayMode.solidColor}});
+const text=screen.text,pixels=screen.display(1),sprites=screen.display(2),tiles=screen.display(4);
+screen.display(7).color=rgb(0,0,0);
+text.color=rgb(255,255,255);text.print('PIXEL ZOOM');
+pixels.fillRect(8,24,23,39,rgb(255,0,0));
+for(let y=24;y<40;y++)for(let x=24;x<40;x++)pixels.setPixel(x,y,(x+y)%2?rgb(255,255,255):rgb(0,0,0));
+const image=document.createElement('canvas');image.width=image.height=8;
+image.getContext('2d').fillStyle='#ffff00';image.getContext('2d').fillRect(0,0,8,8);
+sprites.add(new Sprite({image,x:48,y:32}));
+tiles.image=image;tiles.tileSize=8;tiles.cellSize=8;tiles.setCell(7,3,0);
+screen.page.canvas.tabIndex=0;screen.page.canvas.setAttribute('aria-label','isolated pixel display');
+const input=screen.display(3).consoleInput;
+input.pointer.bind(screen.page.canvas);input.setSubscription(2,31);
+const errors=[];
+bindViewControls({page:screen.page,document,notify:message=>{if(errors.length<32)errors.push(message);}});
+window.viewFixture={screen,errors,drain(){
+  const events=[];for(;;){const event=input.readGeneral(0,3072);if(!event)break;events.push(event);}return events;
+},snapshot(){
+  const rect=screen.page.canvas.getBoundingClientRect();
+  return {zoom:screen.page.zoom,width:screen.page.width,height:screen.page.height,dpr:screen.page.dpr,
+    backing:[screen.page.canvas.width,screen.page.canvas.height],css:[rect.width,rect.height],
+    cells:[text.cols,text.rows],pixelSize:[pixels.width,pixels.height],smooth:screen.page.context.imageSmoothingEnabled,
+    imageRendering:getComputedStyle(screen.page.canvas).imageRendering,
+    red:[...screen.page.context.getImageData(8*screen.page.dpr,24*screen.page.dpr,1,1).data],
+    fullscreen:document.fullscreenElement===document.documentElement,errors:[...errors]};
+}};
+document.querySelector('#boot').remove();screen.start();
+</script>

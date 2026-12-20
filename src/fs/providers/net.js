@@ -7,7 +7,8 @@
  * and never reused, whose folder is `<n>/`:
  *
  * - `ctl`: reading answers `<n>`; writing gives commands, one a line: `url`,
- *   `request <method>`, `header <name>: <value>`, `timeout <ms>`, `idle <ms>`.
+ *   `request <method>`, `header <name>: <value>`, `timeout <ms>`, `idle <ms>`,
+ *   `redirect follow|error` (opt-in refusal needs a capable trusted transport).
  *   The open `clone` is this file, so a program learns its folder from the
  *   handle it holds. A write is taken whole or not at all, and a line the
  *   device does not know is `-7`, never ignored.
@@ -81,6 +82,7 @@ import { OPEN, SEEK, STATUS } from '../status.js';
  * @property {string} url the URL, scheme and all
  * @property {number} [timeout_ms] how long the head may take
  * @property {number} [idle_ms] how long the body may go quiet, when `ctl` said
+ * @property {'error'} [redirect] opt-in redirect refusal; absent keeps transport defaults
  * @property {string} [method] the method, when a folder sends it
  * @property {Header[]} [headers] the request's headers, in order, when there are any
  * @property {Uint8Array} [body] the request's body, when `postbody` was written
@@ -100,7 +102,7 @@ import { OPEN, SEEK, STATUS } from '../status.js';
 /**
  * The part of `http_request` this device uses: one request, one body.
  *
- * @typedef {(request: NetRequest) => Promise<{ status?: number, ok?: boolean, headers?: Header[] | Record<string, string>, body?: string }>} Request
+ * @typedef {((request: NetRequest) => Promise<{ status?: number, ok?: boolean, headers?: Header[] | Record<string, string>, body?: string }>) & { redirectError?: boolean }} Request
  */
 
 /**
@@ -115,7 +117,7 @@ import { OPEN, SEEK, STATUS } from '../status.js';
 /**
  * A transport that streams.
  *
- * @typedef {(request: NetRequest) => BodyStream} Stream
+ * @typedef {((request: NetRequest) => BodyStream) & { redirectError?: boolean }} Stream
  */
 
 /**
@@ -152,6 +154,7 @@ const TIMED_OUT = Symbol('timed out');
  * @property {number} idle how long a read waits for the next chunk
  * @property {number} limit maximum bytes in either body
  * @property {boolean} idleSaid whether `ctl` said `idle`, so the bridge is told
+ * @property {'follow' | 'error'} redirect whether redirects retain defaults or must refuse
  * @property {Uint8Array} post the request's body so far, in a buffer that grows
  * @property {number} postLength how many of `post`'s bytes are the body
  * @property {boolean} sent whether `body` was opened, so the request has gone
@@ -400,6 +403,8 @@ export class NetProvider {
 
   /** @type {number} */
   #timeout;
+  /** @type {boolean} */
+  #redirectError;
 
   /** @type {number} */
   #idle;
@@ -428,6 +433,7 @@ export class NetProvider {
    * @param {number} [options.connections=16] how many connections may be open at once
    */
   constructor({ stream, request, scheme = 'https', limit = 4 * 1024 * 1024, timeout = 10_000, idle = 300_000, connections = 16 }) {
+    this.#redirectError = (stream ?? request)?.redirectError === true;
     if (stream === undefined && request === undefined) throw new TypeError('NetProvider needs a stream or a request');
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 2147483647) throw new TypeError('invalid network body limit');
     this.#stream = stream ?? streamOf(/** @type {Request} */ (request));
@@ -563,6 +569,7 @@ export class NetProvider {
       limit: this.#limit,
       idle: this.#idle,
       idleSaid: false,
+      redirect: 'follow',
       post: EMPTY,
       postLength: 0,
       sent: false,
@@ -591,6 +598,7 @@ export class NetProvider {
     if (connection.headers.length > 0) request.headers = connection.headers.map(([name, value]) => [name, value]);
     if (connection.postLength > 0) request.body = connection.post.slice(0, connection.postLength);
     if (connection.idleSaid) request.idle_ms = connection.idle;
+    if (connection.redirect === 'error') request.redirect = 'error';
     return request;
   }
 
@@ -628,6 +636,10 @@ export class NetProvider {
     if (head === TIMED_OUT) {
       stream.cancel();
       return STATUS.busy;
+    }
+    if (connection.redirect === 'error' && [301, 302, 303, 307, 308].includes(Number(head.status))) {
+      stream.cancel();
+      return STATUS.invalid;
     }
     if (connection.own) {
       const status = statusOf(head);
@@ -686,8 +698,11 @@ export class NetProvider {
           moved();
           if (!body.done && body.failed === null) step();
         },
-        () => {
-          body.failed ??= STATUS.invalid;
+        (error) => {
+          // The native stream may exhaust its own idle deadline before this
+          // device's per-read timer. Preserve that typed failure, as for heads;
+          // a terminated native stream is busy thereafter, not invalid or EOF.
+          body.failed ??= ranOut(error) ? STATUS.busy : STATUS.invalid;
           moved();
         },
       );
@@ -948,6 +963,11 @@ export class NetProvider {
    * @returns {((connection: Connection) => void) | null} the change it makes
    */
   #change(command, argument) {
+    if (command === 'redirect') {
+      if (argument !== 'follow' && argument !== 'error') return null;
+      if (argument === 'error' && !this.#redirectError) return null;
+      return connection => { connection.redirect = argument; };
+    }
     if (command === 'limit') {
       if (!/^\d+$/u.test(argument)) return null;
       const limit = Number(argument);

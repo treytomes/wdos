@@ -1,9 +1,98 @@
-# 14. Finite audio
+# 14. Audio: finite clips and PCM streams
 
 wdos plays bounded mono PCM clips through its own `/dev/snd/default` device,
-not the computer's ALSA nodes. No microphone, stereo, streaming, looping,
+not the computer's ALSA nodes. Mono PCM streaming is also available below.
+No microphone, stereo, automatic looping,
 encoded-file decoder or bfxr file compatibility is implemented. These core names need
 no `require`.
+
+## Continuous PCM streaming
+
+Streaming lets you generate speech/music progressively without constructing one
+whole clip. It is **mono signed16 PCM**, not a TTS/music synthesizer or encoded
+file decoder. Use the compiled headed VM for ongoing producers; the reference
+VM exposes the same operations under its unchanged small datum/replay limits.
+
+| Procedure | Result |
+| --- | --- |
+| `(audio-open-stream rate capacity [gain])` | Local stream token; exact8000..48000Hz, capacity1920..48000 samples, finite gain0..1 (default1). Requires ready audio. |
+| `(audio-stream? value)` | Canonical stream token predicate, including stopped/stale tokens. |
+| `(audio-stream-write! stream samples)` | Copy a complete vector of1..1912 exact signed16 samples: `#t` accepted, `#f` full with **zero consumed**; other refusals raise errors. |
+| `(audio-stream-start! stream)` | Start a nonempty prefilled queue; repeated active start is harmless. |
+| `(audio-stream-status stream)` | Fresh alist: state, queued-samples, free-samples, underruns, played-samples, queued-chunks. |
+| `(audio-stream-finish! stream)` | End input and drain asynchronously; starts a primed queue if necessary. |
+| `(audio-stream-stop! stream)` | Discard this stream's remaining audio; terminal stop is harmless. |
+
+Open is silent. Prefill several chunks, then Start; the initial schedule has20ms
+lead. Keep feeding ahead of the **audio clock**, independent of frames. Capacity
+counts whole unfinished chunks (maximum64), so tiny writes can fill the chunk
+limit even with free samples. When Write returns `#f`, keep and retry **that same
+chunk** after yielding—do not regenerate/drop it. `wait-frame` yields the worker;
+it does not advance an assumed number of audio samples.
+
+`audio-capabilities` adds `streaming?`, `maximum-stream-samples`,
+`maximum-stream-write-samples` and `maximum-stream-chunks`. These are support/
+limit snapshots, not free capacity or a promise of audibility.
+
+States are `priming`, `playing`, `draining`, `completed`, `stopped` and `cancelled`.
+An underrun inserts silence and counts one episode per starvation gap; new input
+resumes ahead of the current audio clock without replaying old audio. Priming
+and intentional final drain do not count as underruns. `played-samples` counts
+whole completed chunks, not hardware output position; counters saturate at
+4294967295. Empty Finish completes immediately; no writes after Finish.
+
+Streams share the existing eight voices,16MiB Host media budget and master
+volume. Stop affects only this stream; `audio-stop-all!` also stops the private
+owner's streams. Suspension/hide/sleep, halt/reboot/accepted restore cancel and
+never restart old queues. Keep every token local with `dynamic-wind` cleanup:
+even stopped/stale tokens prevent images. No physical latency, hard real-time,
+gaplessness under arbitrary stalls or instantaneous hardware silence is promised.
+
+After normal sound activation:
+
+```lisp
+(run-file "/usr/examples/audio-stream.lisp")
+(run-file "/usr/examples/audio-stream-underrun.lisp")
+```
+
+The first incrementally generates a quiet three-second tone, prefills, retries
+bounded chunks and drains; it reports the actual underrun count. The second
+deliberately leaves a silence gap and resumes fresh input. Both load quietly,
+never activate sound or write files, and clean up on exit/Abort. Their source
+shows the full producer pattern; [the streaming design](../audio-streaming.md)
+records the limits and validation boundary. Automated recording/native-like
+checks are not speaker or new Tauri streaming listening certification.
+
+## Master volume
+
+These built-in controls affect every current/future voice in the same VM Host:
+
+```lisp
+(audio-master-volume)           ; initially 1 (normal gain)
+(set-audio-master-volume! 4)    ; four-times digital gain, not an OS volume setting
+(set-audio-master-volume! 0)    ; mute; voices still run/end normally
+(set-audio-master-volume! 1)    ; restore normal gain
+```
+
+Gain is a finite real **0..16**. Values above1 boost quiet effects before the
+existing output clamp; start with2 or4, not16, and reduce it if sound clips or
+distorts. For example the bundled power-on recipe stores a deliberately quiet
+gain0.02; master gain does not rewrite that recipe, PCM, per-voice gain or timing.
+It cannot fix the wrong output device or exceed the hardware's maximum level.
+
+To configure a mounted folder, put an explicit call in its `init.lisp`:
+
+```lisp
+(set-audio-master-volume! 4)
+```
+
+This configures gain without activating a context, starting sound or restarting
+old voices. Browser activation below is still required; Tauri keeps its automatic
+startup policy. The query never creates a writable owner or native audio source.
+The setter returns unspecified, leaving `_` unchanged. Unsupported backends
+refuse instead of claiming success. Gain survives mixer disposal between clips;
+reboot/accepted image restore resets it to1. Startup `init.lisp` reapplies it on
+boot; it is not a new `.wdos.json` key or automatically persisted image setting.
 
 ## Sound activation
 
@@ -125,8 +214,8 @@ choice, guarded by real readiness; no default activation or deferred playback.
 `(audio-clip samples rate [channels])` validates the **whole vector** and owns
 a copy. Samples are exact integers **−32768 through 32767**. Rate is explicit
 and exact, **8000–48000 Hz**. Channels defaults to **1**, the only supported
-value. There must be **1–240000** mono samples and no more than **5 seconds**
-(`count <= 5*rate`); both limits apply. Floats, implicit clipping, rounding,
+value. There must be **1–1179647** mono samples, with **no independent duration
+ceiling**. Floats, implicit clipping, rounding,
 normalization and downmixing are not accepted.
 
 | Procedure | Result |
@@ -138,6 +227,13 @@ normalization and downmixing are not accepted.
 | `(audio-clip-channels clip)` | 1. |
 | `(audio-clip-sample-count clip)` | Exact sample count. |
 | `(audio-clip-duration clip)` | Exact rational `count/rate` seconds. |
+
+The sample cap is derived from the existing **16 MiB per-Host media budget**:
+`floor((16777216 - 65537*4)/14)`. Fourteen bytes per sample conservatively cover
+PCM, decoded/native storage and decode scratch; the mixer curve is reserved too.
+This permits about **147.46 seconds at 8000 Hz**, **73.73 at 16000 Hz** and
+**24.58 at 48000 Hz**. Occupied resources can still cause a playback refusal.
+This is larger finite audio, not streaming or gapless sequencing.
 
 Pure operations work without a device and do not flush drawing:
 
@@ -200,8 +296,8 @@ All numeric values must be finite real numbers.
 | high-pass | 0 | 0–1 subtraction coefficient; 0 bypass |
 
 Rate is an exact integer **8000–48000 Hz** and duration finite real seconds,
-**0 < duration <= 5**. Count is `floor(rate*duration)`, at least 1, at most
-240000 and at most `5*rate`. Actual clip duration is `count/rate`.
+**duration > 0**. Count is `floor(rate*duration)`, at least 1 and at most
+1179647. Actual clip duration is `count/rate`; there is no separate five-second cap.
 All bounds/parameters are checked before sample allocation.
 
 Seed is an exact integer **0–2147483646**. Park–Miller state starts
@@ -232,8 +328,8 @@ multiplies by 32768, rounds nearest **ties away from zero**, and saturates to
 [-32768,32767]. This differs deliberately from strict `audio-clip`, which
 never converts floats. Normalization is never implicit; it divides by the
 maximum absolute sample before multiplying by peak, without mutating input.
-Vector helpers require 1–240000 finite samples; conversion also enforces rate
-and five-second bounds.
+Vector helpers require 1–1179647 finite samples; conversion also enforces rate.
+Huge durations are rejected before sample allocation or overflowing multiplication.
 
 Identical inputs/seeds repeat within each evaluator. Exact PRNG and exact
 quantization cases match exactly; cross-evaluator floating samples have absolute
@@ -293,7 +389,7 @@ The same filters/envelope/clamp/explicit quantization follow. Higher harmonics,
 modulation and discontinuities can alias even with pitch clamped to Nyquist.
 No oversampling or anti-aliasing is supplied. Each oscillator has constant
 bounded work, at most three sine evaluations plus the existing vibrato sine;
-generation remains O(sample count), at most240000 samples/5 seconds.
+generation remains O(sample count), at most1179647 samples.
 
 The [extended device-free example](../examples/audio-extended.lisp) checks
 repeatability and prints twelve `(symbol version 800 1/10)` summaries:
@@ -399,6 +495,31 @@ Also try [two finite overlapping clips](../examples/audio-overlap.lisp) and
 [status/capabilities and stop-all](../examples/audio-status.lisp). All use a
 top-level `main-module?` guard: loading never plays, explicit `run-file` does.
 
+### Long-form finite listening fixture
+
+The compiled-only [long-form example](../examples/audio-longform.lisp) renders one
+original15-second musical phrase, not speech or a streaming demonstration.
+Loading is quiet; explicit calls preserve master gain, check readiness, own one
+local voice and restore input. They never activate sound, write files, retain a
+voice token globally or restart cancelled audio.
+
+```lisp
+(load "/usr/examples/audio-longform.lisp")
+(audio-longform-test 'complete)   ; expect (observed completed)
+(audio-longform-test 'stop)       ; automatic stop after ~3s of playback
+(audio-longform-test 'background) ; hide, return: expect (observed cancelled)
+(audio-longform-test 'sleep)      ; consented supported Linux/Tauri suspend test
+```
+
+Lower system volume first; gain is0.1 with signed16 amplitude6000. Escape stops
+during playback. Host+C during preparation/playback uses the normal debugger:
+Abort unwinds owned resources; Continue resumes without replaying accepted sound.
+Rendering yields at one-second sample boundaries; the completed clip plays as
+one buffer. A25-second observed playback deadline stops an unfinished voice;
+only backend `completed` certifies natural completion. Use a fresh compiled
+session and see `tools/browser/audio-longform-acceptance.md` in the source checkout
+for the physical test card. Human long-form listening results remain pending.
+
 ## Capabilities, bounds and errors
 
 `(audio-capabilities)` returns a fresh alist with `state`, `format` (`s16-le`),
@@ -409,6 +530,9 @@ top-level `main-module?` guard: loading never plays, explicit `run-file` does.
 `maximum-in-flight`, `context-sample-rate` (`#f` before known) and
 `active-voices`. An unwired host gives unavailable, zero limits, empty channels
 and false format/context rate. Queries never activate sound.
+`maximum-duration-ms` is the informational longest duration at `minimum-rate`;
+at another rate, use `maximum-samples/rate`. It is not an independent duration
+validation limit or a promise that current media occupancy permits playback.
 
 There are **8 writable owners** including the private convenience owner, plus
 **8 read-only query/directory handles** per Host. Application-owned media has
@@ -418,19 +542,23 @@ adapter accounting may reserve a native plane even when it shares data.
 Replacement can refuse while old voices retain buffers. This is **not browser
 RSS**; hidden engine/resampling/output buffers are opaque and unmeasured.
 
-Writes are at most **3840 bytes**: a maximum clip uses **125 raw writes**.
+Writes are at most **3840 bytes**: a maximum clip uses **615 raw writes**.
 The convenience API retains one canonical clip/generation cache. Repeating
 the exact same immutable clip can reuse its acknowledged generation; a fresh
 clip object is a cold upload. Reference ordinals record that first cold/cached
 choice, complete clip and gain before effects: a changed cache during pending
 replay never changes the earlier plan.
 
-Its conservative cold reservation is **writes + 20 slots** (145 at maximum),
+Its conservative cold reservation is **writes + 20 slots** (635 at maximum),
 including acquisition, drawing barriers, diagnostics and cleanup. Cached starts
 reserve 20. Unused slots return; receipts live only until completion/actual abort.
 The reference evaluator reserves its complete operation in the existing
-**256-call/1-MiB reply journal** before effects. Two uncached maximum plays in
-one datum can exceed it; use separate datums. Pending replay returns original
+**256-call/1-MiB reply journal** before effects. Two uncached legacy
+240000-sample plays in one datum can exceed it; use separate datums for those.
+A cold maximum clip now exceeds the reference journal even alone and refuses
+before device effects; use the compiled
+evaluator for that size. Shorter over-five-second clips can fit, depending on rate
+and remaining journal capacity. Pending replay returns original
 acceptance/query snapshots, not later completion state. Divergence or exhausted
 capacity after sound refuses safely, never truncates/reinterprets its receipt.
 Exactly-once **acceptance** is not exactly-once physical audibility.

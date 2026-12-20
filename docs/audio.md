@@ -1,11 +1,12 @@
-# Sound — finite playback and tracked voices
+# Sound — finite playback, tracked voices and PCM streaming
 
 **H1 design choices accepted, 2026-12-14. H2/H3 implemented, 2026-12-15.**
 `src/fs/providers/audio.js`, `src/fs/audio-protocol.js` and
 `src/os/audio-backend.js` implement the finite device/recording/native backend.
 `lib/audio.lisp` provides immutable clips/getters, state/capabilities/readiness,
 unspecified play/stop-all and tracked finite voice play/predicate/state/stop/gain.
-H4 synthesis remains unimplemented. See
+H4/H7 pure synthesis and bounded H6 mono PCM streaming are implemented. See
+[the streaming contract](audio-streaming.md), the two streaming examples, and
 [manual chapter 14](manual/14-finite-audio.md) and the new
 [finite tone](examples/audio-tone.lisp), [overlap](examples/audio-overlap.lisp)
 and [status](examples/audio-status.lisp) examples, plus
@@ -37,11 +38,30 @@ Ubuntu/Tauri and Linux Chromium152 setup. Other platforms/engines remain unteste
 this is scoped human evidence,
 not universal WebKit/Tauri certification.
 
-### Frozen H2 local encoding
+### Master volume extension
+
+`audio-master-volume` queries the per-Host digital gain; `set-audio-master-volume!`
+sets finite0..16, default1, before the existing hard clamp. New sound-local
+controls31/32 use version1 sixteen-byte packets with float64 gain at8. Getter
+requires read authority and never opens a new writer as a capacity fallback;
+it can reuse an already-owned duplex descriptor. Setter requires write authority
+and validates completely before effects. Failed acquisition is diagnosed without
+opening a second owner. Other device namespaces with the same numbers are unchanged.
+
+Page backends keep the gain in their Host mixer closure, setting the existing
+pre-scale to master/8; the unchanged WaveShaper maps by8 and clamps to[-1,1].
+Thus attenuation happens before saturation, boost may clip, and unity behavior,
+curve/media budgets and per-voice gains are unchanged. No new nodes, activation,
+sources, voice restart or completion timing changes occur on configuration.
+Mixer disposal between clips retains gain; a fresh Host/reboot/accepted restore
+starts at1. Unsupported backends refuse; readiness is still independent of gain.
+Mounted `init.lisp` may explicitly configure it without an added JSON setting.
+
+### H2 local encoding with the master extension
 
 Sound controls are CAPABILITIES20, STATE21, LAST-RESULT22, BEGIN23,
 ABORT-UPLOAD24, COMMIT25, START26, VOICE-STATE27, STOP28, SET-GAIN29 and
-STOP-ALL30, under existing CONTROL syscall27. They deliberately collide with
+STOP-ALL30, MASTER-GAIN31 and SET-MASTER-GAIN32, under existing CONTROL syscall27. They deliberately collide with
 terminal request numbers; trusted bound provider/handle identity selects
 dispatch. State tags are unavailable0/blocked1/suspended2/ready3. Reasons are
 ok0/unavailable1/blocked2/suspended3/full4/media-limit5/handle-limit6/
@@ -61,7 +81,7 @@ The convenience API uses one transient immutable-clip/generation cache.
 Reference ordinals freeze cold/cached choice plus complete clip/gain value;
 byte-owned receipts live until datum completion/actual abort. Replay never
 rewinds a cache changed by later effects. Cold plans conservatively reserve
-`writes + 20` (145 at maximum), including private acquisitions, real drawing
+`writes + 20` (635 at the current maximum), including private acquisitions, real drawing
 barriers, LAST-RESULT and scoped ABORT cleanup; cached starts reserve 20.
 A stable read-only query handle avoids conflating writable quota with readiness.
 Both private handles/cache are excluded from images. Successful restore carries
@@ -133,7 +153,8 @@ Linux `/dev/snd/` is a directory containing ALSA nodes. wdos proposes the
 directory `/dev/snd` and device `/dev/snd/default`, with its own small protocol.
 It does **not** emulate ALSA, expose the computer's `/dev/snd`, or promise Linux
 ioctl compatibility. No microphone, capture, device-selection permission,
-encoded-file decoder, streaming, looping or stereo playback is implied.
+encoded-file decoder, automatic looping or stereo playback is implied.
+Mono streaming is the separately documented sound-local33..37 extension.
 
 The source inspected for this contract includes the uncommitted F2/G2
 foundations copied into the isolated worktree, not just its Git HEAD:
@@ -243,12 +264,18 @@ A clip contains:
   The field exists for future stereo; 2 is currently unsupported, not downmixed.
 - Format: **signed 16-bit little-endian PCM**, protocol format tag 1.
 - Samples: nonempty vector of exact integers **−32,768 through 32,767**.
-- Frame/sample count `N`: vector length for mono; **1 through 240,000**.
-- Duration: exact `N / rate` seconds, at most **5 seconds**; test `N <= 5*rate`
-  with integer arithmetic. Byte length must equal `2*N`, at most **480,000**.
+- Frame/sample count `N`: vector length for mono; **1 through 1,179,647**.
+- Duration: exact `N / rate` seconds, with no independent duration ceiling.
+  Byte length must equal `2*N`, at most **2,359,294**.
 
-Both count and duration limits apply. Five seconds at 8 kHz is only 40,000
-samples. Fractional rates/counts, booleans, floats (including `1.0`), ratios
+The count cap derives from the unchanged 16 MiB media ledger:
+`floor((16777216 - 65537*4)/14)`, reserving peak PCM(2), decoded/native(8),
+scratch(4) bytes per sample plus the mixer curve. It permits approximately
+147.46 seconds at 8 kHz and 24.58 seconds at 48 kHz. Occupied resources can still
+refuse playback; this does not supply streaming, scheduling or gapless sequencing.
+The version-1 `maximum-duration-ms` capability reports the longest possible
+duration at the minimum rate, not a second rate-independent validation cap.
+Fractional rates/counts, booleans, floats (including `1.0`), ratios
 that are not exact integers, NaN, infinities and out-of-range samples refuse.
 No silent integer coercion, saturation, float quantization, normalization,
 truncation, stereo conversion or native-rate substitution.
@@ -731,27 +758,29 @@ The compiled page bridge has the same room. Its worker `write_file` loop
 splits larger staged requests to that room; CONTROL never fragments. Runtime
 ordinary `%write-file`/`%send-written` stages **UTF-8**, not PCM, and
 `%send-terminal` chunks **768 characters**. Signed16 bytes encoded as ordinary
-text can expand/change, and 480,000/768 already requires **625** calls before
+text can expand/change, and even the legacy 480,000/768 requires **625** calls before
 headers: no maximum-clip replay guarantee is possible through those paths.
 
 Require a dedicated internal binary encoder/stager in both evaluators, using
 existing write_file 11, with each request at most 3,840 bytes. Raw signed16
-chunks require `W = ceil((2*N)/3840)` writes: **125** at the maximum; 3,840 is
+chunks require `W = ceil((2*N)/3840)` writes: **615** at the maximum; 3,840 is
 even, so no sample straddles requests. BEGIN header is a separate 32-byte
 CONTROL; no per-chunk header reduces this capacity.
 
 For an uncached convenience playback, reserve **W + 20 call slots**:
 possible reader/writer acquisitions, readiness and writer-owner capability
 snapshots, BEGIN, W writes, COMMIT, START, diagnostic/abort calls and real
-console delivery barriers. At maximum this is **145 slots**, not a promise
-that every datum has them. Cached starts reserve **20** with the same
+console delivery barriers. At maximum this is **635 slots**, exceeding the
+reference evaluator's unchanged 256-call journal. That cold reference operation
+refuses before device effects; use the compiled evaluator for this size.
+Shorter clips, including some over five seconds, can fit. Cached starts reserve **20** with the same
 failure/cleanup discipline. The measured headroom covers H3's writer capability
 snapshot; no budget expansion is required. Calculate before I/O and refuse
 rather than silently exceed it. Unused reservations return capacity; consumed
 receipts remain journaled.
 
-Two maximum uncached plays in one reference datum can exceed 256 and must
-refuse the second before upload/effects; place them in separate datums or
+Two legacy 240000-sample uncached plays in one reference datum can exceed 256 and must
+refuse the second before upload/effects; place those in separate datums or
 preload/reuse a clip. This is a reference replay limit, not a native voice
 limit. The compiled worker does not rerun its datum, but must retain bounded
 transport/admission and the same audio semantics. H2 tests must count actual
@@ -855,7 +884,7 @@ gates remain incomplete and independent.
 | Device/upload | Restricted permissions, listing, query modes, no entry mutation; chunk completeness, truncated/extra bytes, version/reserved/format errors; failed commit preserves old clip; no audible prefix in recording log. | Valid finite upload/start through actual worker and reference paths; no unsupported-rate relabeling. |
 | Bounds | 8 writable + 8 read-only handles, global 8 voices, 16 MiB ledger, scratch/retained replacement accounting, refuse before allocation, ninth voice preserves earlier voices, release on completion/close. | Native node/buffer release instrumentation and repeated overlap/replacement; measure rather than assume cost/latency. |
 | Dispatch | Audio request numerically equal to terminal defer/flush/key/read-event requests must still reach audio; forged/nonterminal fd cannot take terminal fast paths. Preserve G2 requests and console/graphics batch ordering. | Exercise actual worker/page bridge, host key and toolbar focus while sound runs; no extra input owner. |
-| Replay | Pending read after play/stop/gain, restaged reply buffer, completion/suspension before retry, cache changed, mismatch/divergence and budget-boundary refusal; original voice acceptance exactly once. Count maximum 125 writes plus actual controls/barriers. | Both actual evaluators with real async fd waits; no duplicate audible effect on reference retry. Listening is corroboration, receipt counts are acceptance proof. |
+| Replay | Pending read after play/stop/gain, restaged reply buffer, completion/suspension before retry, cache changed, mismatch/divergence and budget-boundary refusal; original voice acceptance exactly once. Legacy 240000-sample clip uses 125 writes plus actual controls/barriers; current maximum uses 615 and safely refuses cold reference playback. | Both actual evaluators with real async fd waits; no duplicate audible effect on reference retry. Listening is corroboration, receipt counts are acceptance proof. |
 | Lifecycle/image | No frames: completion/close/halt/reboot cleanup, late callbacks stale; canonical clip image identity; all tracked tokens poison graph including `_`; absent token permits save during untracked playback. Refused parse/stamp/graph/permissions/apply leaves sound unchanged; successful restore silent. | Real page hide/show, OS interruption where available, shutdown/reboot/restore and background policy. No restart on return. |
 | Activation | Fake adapter reports unavailable/blocked/suspended/full honestly; synthetic DOM event is **not** accepted as evidence of genuine activation. No program input consumed/no unlock wait. | Fresh browser profile/autoplay-restricted session: first Lisp play refuses; actual native mouse click or keyboard activation on Enable sound attempts creation/resume; event-dispatch script does not prove unlock. Check running status and listen after a new explicit play. |
 | Mixer | Ideal signed16 decode, per-voice gain, sum/clamp, zero gain occupancy; no compressor/headroom/stealing; ordered stop/gain and bounded 64 terminal receipts. | Audible overlap, clipping behavior, stop clicks/latency, context/output mute; report backend tolerance and observed latency separately. |

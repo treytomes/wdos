@@ -266,7 +266,7 @@ export class TextDisplay extends Display {
     this._consoleReservationId = 0;
     /** @type {null | {token: number, width: number, height: number, columns: number, cells: Uint8Array, fg: import('./color.js').Color[], bg: (import('./color.js').Color|null)[], column: number, row: number, color: import('./color.js').Color, background: import('./color.js').Color|null, selectedBackground: import('./color.js').Color, inverse: boolean, visible: boolean, blink: boolean}} */
     this._consoleScreen = null;
-    /** @type {Map<import('./color.js').Color,HTMLCanvasElement|OffscreenCanvas>} */
+    /** @type {Map<number,HTMLCanvasElement|OffscreenCanvas>} RGBA-value keys, not object identities */
     this._tinted = new Map();
     this._allocate(COLUMN_COUNT, ROW_COUNT);
   }
@@ -824,15 +824,21 @@ export class TextDisplay extends Display {
    * hides cells instead of discarding them, and a later wider page shows them
    * again.
    *
-   * An open line editor is anchored to cells that are about to move, so it is
-   * cancelled (resolving null) rather than redrawn at stale geometry.
+   * A trusted REPL block reflows its bounded viewport without completing its
+   * reader. Ordinary line editors retain their existing resize cancellation.
    *
    * @param {import('./page.js').PageLike} page the page to fit
    * @returns {void}
    */
   layout(page) {
+    const zoom = page.zoom ?? 1;
+    const scaleChanged = !this.dataOnly && this.consoleInput.presentationScale !== zoom;
     const pageChanged = this._pageSize === null ||
-      this._pageSize.width !== page.width || this._pageSize.height !== page.height;
+      this._pageSize.width !== page.width || this._pageSize.height !== page.height || scaleChanged;
+    if (scaleChanged) {
+      this.consoleInput.pointer.clear(true);
+      this.consoleInput.presentationScale = zoom;
+    }
     this._pageSize = { width: page.width, height: page.height };
     const cellWidth = this._atlas?.cellWidth ?? CELL_WIDTH;
     const cellHeight = this._atlas?.cellHeight ?? CELL_HEIGHT;
@@ -845,9 +851,18 @@ export class TextDisplay extends Display {
       return;
     }
 
-    // The edit is anchored to cells that are about to move, so end it instead
-    // of redrawing a stale line at the old geometry.
-    if (this._input) this._finishInput(this._input, null, { newline: false });
+    // Only trusted REPL blocks opt into a reflowing viewport.
+    const input = this._input?.clipboard ? this._input : null;
+    if (input) {
+      // A trusted REPL block has its own bounded viewport: preserve its data,
+      // cursor/history and native proxy across zoom/fullscreen, not a null reply
+      // that the VM could mistake for cancelled input. Erase only its old cells.
+      for (let i = 0; i < input.drawn; i++) {
+        const cell = this._inputCell(input, i);
+        if (!cell) break;
+        this._cells[cell.row * this._backingCols + cell.column] = SPACE;
+      }
+    } else if (this._input) this._finishInput(this._input, null, { newline: false });
 
     this._cols = cols;
     this._rows = rows;
@@ -855,10 +870,17 @@ export class TextDisplay extends Display {
     this._column = Math.min(this._column, cols - 1);
     this._row = Math.max(this.consoleReservedTop, Math.min(this._row, rows - 1));
     if(!this.dataOnly)this.consoleInput.resize(cols, rows, page.width, page.height);
+    if (input) {
+      input.originColumn = 0;
+      input.originRow = Math.max(this.consoleReservedTop, Math.min(input.originRow, rows - 1));
+      input.capacity = Math.max(1, (rows - this.consoleReservedTop) * cols);
+      input.drawn = 0; input.view = 0;
+      this._drawInput(input);
+    }
     this.markDirty();
   }
 
-  /** @returns {{ width: number, height: number } | null} the last CSS-pixel layout, not a grid-derived estimate */
+  /** @returns {{ width: number, height: number } | null} the last logical-pixel layout, not a grid-derived estimate */
   get pageSize() {
     return this._pageSize === null ? null : { ...this._pageSize };
   }
@@ -1123,8 +1145,8 @@ export class TextDisplay extends Display {
   }
 
   /**
-   * Draw the visible cells and the cursor. Backgrounds are one fill each;
-   * glyphs come from a tinted atlas copy per foreground color, cached in
+   * Draw the visible cells and cursor. Nontransparent backgrounds are filled
+   * in equal-RGBA horizontal runs; glyphs come from a value-keyed tinted atlas,
    * `_tinted`, so a solidly colored page blits one image.
    *
    * @param {CanvasRenderingContext2D} ctx the page's context, already scaled to device pixels
@@ -1140,17 +1162,27 @@ export class TextDisplay extends Display {
 
     for (let row = 0; row < this._rows; row += 1) {
       const offset = row * this._backingCols;
+      // Transparent source-over backgrounds do nothing. Equal adjacent RGBA
+      // backgrounds are a single run, independent of their object identities.
+      for (let col = 0; col < this._cols;) {
+        const background = this._bg[offset + col];
+        if (!background || background.a === 0) { col += 1; continue; }
+        let end = col + 1;
+        while (end < this._cols) {
+          const next = this._bg[offset + end];
+          if (!next || next.r !== background.r || next.g !== background.g ||
+              next.b !== background.b || next.a !== background.a) break;
+          end += 1;
+        }
+        ctx.fillStyle = toCss(background);
+        ctx.fillRect(col * cellWidth, row * cellHeight, (end - col) * cellWidth, cellHeight);
+        col = end;
+      }
       for (let col = 0; col < this._cols; col += 1) {
         const index = offset + col;
         const glyph = this._cells[index] ?? SPACE;
-        const background = this._bg[index];
         const x = col * cellWidth;
         const y = row * cellHeight;
-
-        if (background) {
-          ctx.fillStyle = toCss(background);
-          ctx.fillRect(x, y, cellWidth, cellHeight);
-        }
 
         if (glyph === SPACE) continue;
 
@@ -1179,7 +1211,7 @@ export class TextDisplay extends Display {
   }
 
   /**
-   * A copy of the atlas in one color, made once per color object: draw the
+     * A copy of the atlas in one RGBA value, shared by equal color objects: draw the
    * white glyphs, then keep only the ink (`source-in`) and repaint it.
    *
    * @param {import('./color.js').Color|null} color foreground to tint with
@@ -1188,7 +1220,8 @@ export class TextDisplay extends Display {
    */
   _tintedAtlas(color) {
     if (!color) return null;
-    const cached = this._tinted.get(color);
+    const key = (color.r << 24) | (color.g << 16) | (color.b << 8) | color.a;
+    const cached = this._tinted.get(key);
     if (cached) return cached;
 
     const atlas = this._atlas;
@@ -1212,7 +1245,7 @@ export class TextDisplay extends Display {
       ctx.globalCompositeOperation = 'source-over';
     } catch(error){canvas.width=canvas.height=0;throw error;}
 
-    this._tinted.set(color, canvas);
+    this._tinted.set(key, canvas);
     return canvas;
   }
 

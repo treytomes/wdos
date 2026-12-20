@@ -13,6 +13,8 @@ import { TileDisplay } from '../src/display/tile.js';
 import { prepareCapture } from '../src/display/capture.js';
 import { atlasFromDescriptor, loadFontAtlas } from '../src/display/font-atlas.js';
 import { Graphics } from '../src/os/graphics.js';
+import { Bitmaps } from '../src/os/bitmap.js';
+import { Sprites, SPRITE } from '../src/os/sprites.js';
 import { rgba, color as palette } from '../src/display/color.js';
 import { createDisplaySystem, DEFAULT_STACK } from '../src/display/index.js';
 import { Host, Machine, Memory, SYSCALL, ABI_VERSION } from '../src/os/index.js';
@@ -77,6 +79,45 @@ function request(host, op, target, value = 0) {
   return { status, packet, view };
 }
 group('graphics layers');
+await check('sprite conversion retention: frame/tint changes including off-screen actors preserve hot surfaces', () => {
+  const bitmaps = new Bitmaps(), controller = new Sprites(bitmaps);
+  const images = Array.from({length:15}, () => bitmaps.add({
+    width:64,height:96,data:new Uint8ClampedArray(64*96*4).fill(255),
+  }));
+  let uploads=0,clears=0;
+  const plane=new SpriteDisplay({createCanvas:()=>{uploads++;return makeCanvas();}});
+  plane.layout(pageOf(640,480));
+  const clear=plane.clearAssets.bind(plane);
+  plane.clearAssets=()=>{clears++;clear();};
+  /** @type {number[]} */ const actors=[];
+  try {
+    for(let i=0;i<7;i++){
+      const packet=new Uint8Array(8),v=new DataView(packet.buffer);
+      const imageId=images[i<3?i:3+(i-3)*3];assert.ok(imageId);
+      v.setUint32(0,imageId,true);
+      controller.prepare(1,SPRITE.make,packet)();
+      const id=v.getUint32(4,true),entry=controller.entries.get(id);assert.ok(entry);
+      const sprite=entry.sprite;
+      sprite.x=i<4?70+i*130:2000;sprite.y=180;plane.add(sprite);actors.push(id);
+    }
+    for(let frame=0;frame<30;frame++){
+      for(let npc=0;npc<4;npc++){
+        const packet=new Uint8Array(4);
+        const imageId=images[3+npc*3+frame%3],actor=actors[npc+3];assert.ok(imageId);assert.ok(actor);
+        new DataView(packet.buffer).setUint32(0,imageId,true);
+        controller.prepare(actor,SPRITE.image,packet)();
+      }
+      plane.render(makeContext(),pageOf(640,480));
+    }
+    assert.equal(uploads,6);assert.equal(clears,0);
+    assert.equal(plane.drawn,4);assert.equal(plane.culled,3);
+    const packet=new Uint8Array([1,0,0,0,255,0,0,255]);
+    const actor=actors[3];assert.ok(actor);controller.prepare(actor,SPRITE.tint,packet)();
+    plane.render(makeContext(),pageOf(640,480));
+    assert.equal(clears,0);assert.equal(uploads,7,'one new tint, not a whole layer upload');
+    assert.equal(bitmaps.entries.size,15);
+  } finally {plane.clear();controller.reset();bitmaps.reset();}
+});
 await check('tile origin: fractional native drawing/culling and portable capture share translation',()=>{
   const display=new TileDisplay({tileSize:1,cellSize:2,createCanvas:()=>makeCanvas(),
     image:{width:2,height:1,data:new Uint8ClampedArray([255,0,0,255,0,0,255,255])}});
@@ -988,7 +1029,162 @@ async function until(machine, predicate) {
 function output(text) {
   return Array.from({ length: text.rows }, (_, row) => Array.from({ length: text.cols }, (_, col) => text.cell(col, row)).join('').trimEnd()).join('\n');
 }
+const VIEW_RED='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges"><rect width="16" height="16" fill="#ff0000"/></svg>';
+/** @param {Awaited<ReturnType<typeof prompt>>} p */
+function seedView(p){
+  seedRoot(p.vfs,[
+    ...['lib/console-view.lisp','lib/view-svg.lisp'].map(path=>/** @type {[string,string]} */([`/${path}`,readFileSync(join(ROOT,path),'utf8')])),
+    ['/usr/examples/view-svg.lisp',readFileSync(join(ROOT,'docs/examples/view-svg.lisp'),'utf8')],
+    ['/home/red.svg',VIEW_RED],['/home/blue.svg',VIEW_RED.replace('#ff0000','#0000ff')],
+    ['/home/bad.svg','<svg xmlns="http://www.w3.org/2000/svg"><linearGradient/></svg>'],
+  ]);
+}
+for(const compiled of [false,true])await check(`SVG view ${compiled?'compiled':'reference'}: pure sizing, pan and path preflight`,async()=>{
+  const p=await prompt(compiled);
+  try{
+    seedView(p);await p.type("(require 'view-svg)");
+    await p.type(`(define d (string->svg ${JSON.stringify(VIEW_RED)}))`);
+    await p.type("(list (%view-svg-plan d 'fit '(640 480)) (%view-svg-plan d 1 '(640 480)) (%view-svg-plan d 2 '(640 480)))");
+    assert.match(output(p.text),/\(\(608 360\) \(16 16\) \(32 32\)\)/u);
+    await p.type("(%view-svg-pan '(640 480) '(1000 800) -999 -999)");
+    assert.match(output(p.text),/\(-392 -440\)/u);
+    await p.type('(guard (e (#t \'refused)) (%view-svg-path "/home/../dev/console.svg"))');
+    assert.match(output(p.text),/refused/u);assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
+  }finally{p.stop();}
+});
+await check('SVG view compiled: actual view preview, scale, Open refusal/replace, console preservation and repeat cleanup',async()=>{
+  const p=await prompt(true);
+  let stage='initial';
+  const overlay=()=>/** @type {TextDisplay} */(p.manager.display(0));
+  const ready=()=>p.manager.display(0) instanceof TextDisplay&&p.manager.display(1) instanceof PixelDisplay&&
+    p.machine.host._graphics.bitmaps.entries.size===1&&output(overlay()).includes('Source preserved');
+  try{
+    seedView(p);await p.type('(load "/bin/view.lisp")');
+    await p.type('(load "/usr/examples/view-svg.lisp")');assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
+    await p.type('(view "/home/red.svg")',false);
+    await until(p.machine,()=>ready()||p.text.consoleInput.line!==null);
+    assert.equal(ready(),true,output(p.text)+'\n'+(p.manager.display(0) instanceof TextDisplay?output(overlay()):''));
+    let before=output(p.text);
+    assert.deepEqual(/** @type {PixelDisplay} */(p.manager.display(1)).pixel(320,276),rgba(255,0,0,255));
+    stage='100 percent';p.key('1');await until(p.machine,()=>[...p.machine.host._graphics.bitmaps.entries.values()][0]?.width===16);
+    assert.match(output(overlay()),/100%/u);
+    stage='200 percent';p.key('2');await until(p.machine,()=>[...p.machine.host._graphics.bitmaps.entries.values()][0]?.width===32);
+    assert.match(output(overlay()),/200%/u);assert.equal(output(p.text),before);
+    stage='recovery';
+    p.text.consoleInput.blur();p.text.consoleInput.focus();
+    await until(p.machine,()=>p.text.consoleInput.recovery===null&&p.text.consoleInput.general.length===0);
+    assert.equal(p.machine.host._graphics.bitmaps.entries.size,1);assert.equal(output(p.text),before);
+    stage='resize';
+    const oldId=[...p.machine.host._graphics.bitmaps.entries.keys()][0];
+    p.manager.layout(pageOf(800,600));
+    await until(p.machine,()=>overlay().cols===100&&[...p.machine.host._graphics.bitmaps.entries.keys()][0]!==oldId&&
+      /** @type {PixelDisplay} */(p.manager.display(1)).pixel(400,336)?.r===255);
+    assert.deepEqual(/** @type {PixelDisplay} */(p.manager.display(1)).pixel(400,336),rgba(255,0,0,255));
+    before=output(p.text);
+    stage='open bad dialog';p.key('F2');await until(p.machine,()=>output(overlay()).includes('Open SVG'));
+    p.key('Home');for(let i=0;i<5;i++)p.key('Delete');for(const c of 'bad.svg')p.key(c);p.key('Enter');
+    stage='bad source refusal';await until(p.machine,()=>output(overlay()).includes('SVG refused:'));
+    assert.equal([...p.machine.host._graphics.bitmaps.entries.values()][0]?.width,32);
+    assert.match(output(overlay()),/red\.svg/u);assert.equal(output(p.text),before);
+    stage='open blue dialog';p.key('F2');await until(p.machine,()=>output(overlay()).includes('Open SVG'));
+    p.key('Home');for(let i=0;i<5;i++)p.key('Delete');for(const c of 'blue.svg')p.key(c);p.key('Enter');
+    stage='blue source replace';await until(p.machine,()=>output(overlay()).includes('SVG loaded'));
+    assert.deepEqual(/** @type {PixelDisplay} */(p.manager.display(1)).pixel(400,336),rgba(0,0,255,255));
+    assert.equal(output(p.text),before);
+    stage='quit';p.key('Escape');await p.wait();
+    assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
+    await p.type('(list (display-slot-unused? 0) (display-slot-unused? 1))');assert.match(output(p.text),/\(#t #t\)/u);
+    stage='repeat';await p.type('(demo-view-svg "/home/red.svg")',false);await until(p.machine,()=>ready()||p.text.consoleInput.line!==null);
+    assert.equal(ready(),true,output(p.text));p.key('Escape');await p.wait();
+    assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
+  }catch(error){throw new Error(`${stage}: ${String(error)}\n${output(p.text)}\n${p.manager.display(0) instanceof TextDisplay?output(overlay()):''}`);}
+  finally{p.stop();}
+});
+await check('SVG view compiled: nested more, caller reserves and malformed SVG refuse without graphics ownership',async()=>{
+  const p=await prompt(true);
+  try{
+    seedView(p);await p.type('(load "/bin/view.lisp") (load "/bin/more.lisp")');
+    await p.type('(guard (e (#t \'SVG_REFUSED)) (view "/home/bad.svg"))');
+    assert.match(output(p.text),/SVG_REFUSED/u);assert.equal(p.manager.display(0).mode,0);
+    await p.type('(guard (e (#t \'PAGER_REFUSED)) (more (view "/home/red.svg")))');
+    assert.match(output(p.text),/PAGER_REFUSED/u);assert.equal(p.manager.display(0).mode,0);
+    p.manager.setMode(0,1);const caller=p.manager.display(0);
+    await p.type('(guard (e (#t \'BUSY_REFUSED)) (view "/home/red.svg"))');
+    assert.match(output(p.text),/BUSY_REFUSED/u);assert.equal(p.manager.display(0),caller);
+    p.manager.setMode(0,0);
+    // Hidden reserves intentionally remain busy; do not discard caller state.
+    await p.type('(guard (e (#t \'RESERVE_REFUSED)) (view "/home/red.svg"))');
+    assert.match(output(p.text),/RESERVE_REFUSED/u);
+    assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
+  }finally{p.stop();}
+});
+await check('SVG view compiled: actual bitmap quota refusal keeps the previous preview and caller images',async()=>{
+  const p=await prompt(true),bitmaps=p.machine.host._graphics.bitmaps;
+  /** @type {number[]} */const caller=[];
+  try{
+    seedView(p);await p.type('(load "/bin/view.lisp")');await p.type('(view "/home/red.svg")',false);
+    await until(p.machine,()=>bitmaps.entries.size===1&&p.manager.display(0) instanceof TextDisplay&&
+      output(/** @type {TextDisplay} */(p.manager.display(0))).includes('Source preserved'));
+    const original=[...bitmaps.entries.entries()][0];assert.ok(original);
+    for(let i=0;i<63;i++)caller.push(bitmaps.add({width:1,height:1,data:new Uint8ClampedArray(4)}));
+    let attempts=0;const room=bitmaps.room.bind(bitmaps);
+    bitmaps.room=(w,h)=>{if(w===16&&h===16)attempts++;return room(w,h);};
+    p.key('1');
+    await until(p.machine,()=>output(/** @type {TextDisplay} */(p.manager.display(0))).includes('SVG render refused:'));
+    assert.ok(attempts>0,'the bitmap boundary, not a generic error, refused');
+    assert.equal(bitmaps.entries.get(original[0]),original[1]);assert.equal(bitmaps.entries.size,64);
+    assert.match(output(/** @type {TextDisplay} */(p.manager.display(0))),/\| Fit \|/u);
+    p.key('Escape');await p.wait();assert.equal(bitmaps.entries.size,63);
+  }finally{for(const id of caller)if(bitmaps.entries.has(id))bitmaps.release(id);p.stop();}
+});
+await check('SVG view compiled: debugger continue keeps the preview; abort releases all owned resources',async()=>{
+  const p=await prompt(true);
+  try{
+    seedView(p);await p.type('(load "/bin/view.lisp")');await p.type('(view "/home/red.svg")',false);
+    await until(p.machine,()=>p.machine.host._graphics.bitmaps.entries.size===1&&p.text.consoleInput.selection===2);
+    assert.equal(p.machine.interrupt(),true);await p.wait();
+    await p.type('continue',false);
+    await until(p.machine,()=>p.text.consoleInput.selection===2);
+    assert.equal(p.machine.host._graphics.bitmaps.entries.size,1);
+    assert.equal(p.machine.interrupt(),true);await p.wait();await p.type('abort');
+    assert.equal(p.machine.host._graphics.bitmaps.entries.size,0);
+    await p.type('(list (display-slot-unused? 0) (display-slot-unused? 1))');
+    assert.match(output(p.text),/\(#t #t\)/u);
+  }finally{p.stop();}
+});
 for (const compiled of [false, true]) {
+  await check(`world tile patches ${compiled ? 'compiled' : 'reference'}: atomic off-screen updates and unchanged visible-cell bounds`, async () => {
+    const p=await prompt(compiled);
+    try {
+      await p.type("(define world-plane (make-display 'tile))");
+      await p.type('(install-display! world-plane 0)');
+      await p.type('(set-cell-size! world-plane 64 64)');
+      await p.type('(set-tile-map! world-plane (make-vector 32 (make-vector 32 0)))');
+      await p.type("(set-tile-cells! world-plane '((31 31 2) (0 0 #f)))");
+      const plane=/** @type {TileDisplay} */(p.manager.display(0));
+      assert.equal(plane.cell(31,31),2);assert.equal(plane.cell(0,0),null);
+      await p.type("(guard (e (else 'visible-bounds)) (set-tile! world-plane 31 31 3))");
+      assert.match(output(p.text),/visible-bounds/u);
+      for(const invalid of [
+        "'((0 0 3) (32 0 1))", "'((1 1 2) (1 1 3))", "'((1 1))",
+        "'((-1 0 1))", "'((0.0 0 1))", "'((0 0 2147483648))",
+        "(map (lambda (i) (list (modulo i 32) (quotient i 32) 2)) (iota 241))",
+      ]){
+        await p.type(`(guard (e (else 'patch-refused)) (set-tile-cells! world-plane ${invalid}))`);
+        assert.match(output(p.text),/patch-refused/u);
+        assert.equal(plane.cell(0,0),null,'poisoned suffix cannot apply a prefix');
+        assert.equal(plane.cell(31,31),2);
+      }
+      await p.type('(set-tile-cells! world-plane (map (lambda (i) (list (modulo i 32) (quotient i 32) 3)) (iota 240)))');
+      assert.equal(plane.cell(0,0),3);assert.equal(plane.cell(15,7),3);
+      await p.type('(clear! world-plane)');
+      await p.type("(guard (e (else 'extent-cleared)) (set-tile-cells! world-plane '((0 0 1))))");
+      assert.match(output(p.text),/extent-cleared/u);assert.equal(plane._cells.size,0);
+      await p.type('(uninstall-display! world-plane)');
+      await p.type('(release-display! world-plane)');
+      assert.equal(p.machine.host._graphics.displays.entries.size,0);
+    } finally {p.stop();}
+  });
   await check(`F4 PNG ${compiled ? 'compiled' : 'reference'}: restricted paths, relative load, save roundtrip and pending replay`, async () => {
     const p = await prompt(compiled);
     try {

@@ -57,9 +57,10 @@ there too.
 13. [Network resources](13-network-resources.md): desktop HTTP requests,
     JSON and streamed model replies, connection folders, cleanup/timeouts,
      safe text downloads and current unsupported capabilities.
-14. [Finite audio](14-finite-audio.md): genuine Enable sound activation,
+14. [Audio](14-finite-audio.md): genuine Enable sound activation,
     immutable signed16 clips, tracked voices, bounded overlap, readiness, image
-    restrictions, deterministic seeded synthesis, cleanup and examples.
+     restrictions, deterministic seeded synthesis, bounded audio-clock PCM
+     streaming, cleanup and examples.
 15. [Standalone application pages](15-standalone-applications.md): package one
     app with explicit dependencies, direct startup, an offline static shell and
     no personal home or general REPL.

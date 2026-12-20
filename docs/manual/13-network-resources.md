@@ -156,6 +156,41 @@ python3 -m http.server 8080 --bind 127.0.0.1
 Python is only one way to provide the example server, not a dependency of wdos's
 network library. Keep the server running while trying the examples.
 
+## Opt in to refusing redirects
+
+Ordinary `net` requests retain their existing redirect-following behavior.
+For a request whose destination must not be changed by a server, explicitly use:
+
+```lisp
+(require 'net)
+(parameterize ((net-redirect 'error))
+  (let* ((response (net-request/binary "GET" "https://example.com/data.json"))
+         (body (net-response-body response)))
+    (dynamic-wind
+      (lambda () #f)
+      (lambda () (display (net-response-status response)) (newline))
+      (lambda () (close-port body)))))
+```
+
+`net-redirect` defaults to `'follow`; only `'follow` and `'error` are accepted.
+With `'error`, redirect statuses301/302/303/307/308 are refused without contacting
+the redirected destination or returning the redirect body. Other HTTP statuses
+retain the existing response/status contract, including304 and404.
+The setting applies to both whole responses and streaming responses.
+
+The device command is `redirect error` (or `redirect follow` to retain defaults).
+A trusted transport must explicitly advertise and implement redirect refusal;
+an older transport/device refuses the opt-in command before transmission.
+The page uses separate native `http_request_no_redirect` and
+`http_stream_no_redirect` commands and never falls back to ordinary commands.
+An older native backend therefore also refuses before HTTP. **Rebuild/reload the
+Tauri app and page together to use this capability.** Redirect refusal is a
+transport failure, not a timeout. Merely checking a final URL after a request
+would not provide the same protection.
+The native commands also need generated app permissions and explicit main-window
+grants. A page reload or Lisp `(reboot)` cannot reload the Rust command/permission
+table: fully quit and relaunch the rebuilt Tauri application.
+
 ## Response lifetime and two small helpers
 
 `net-request` returns a response once the server's **head** has arrived. The
@@ -309,6 +344,7 @@ you write yourself. There is no built-in SSE client.
 | `(net-response-body response)` | Input port for the response text |
 | `(net-timeout)` | Current head-wait timeout in milliseconds |
 | `(net-limit)` | Current finite per-request body cap in bytes |
+| `(net-redirect)` | `'follow` by default; parameterize to `'error` to refuse redirects |
 
 Response-header names are lowercase; `net-header` matches without case
 sensitivity. Repeated headers remain separate pairs, but `net-header` returns
@@ -343,6 +379,11 @@ This timeout controls waiting for the head, not a total wall-clock budget for
 the entire response. The device's separate default idle timeout is five
 minutes between arriving body pieces. `net` exposes the head timeout; the
 low-level device also has an `idle` command.
+When the device's own per-read idle timer expires, a later read can still wait
+for more bytes. When the native transport itself times out and terminates the
+stream, subsequent reads report `busy` (`-8`) rather than invalid (`-7`) or EOF;
+the response must be closed and a new request made. Already received bytes may
+be read first, but an incomplete response is never a successful complete JSON reply.
 
 Connection refusal, DNS failure, timeout and a broken body are transport/file
 errors. The library reports a head timeout as `net-request: no answer in time:
@@ -426,7 +467,8 @@ The library performs ordinary file operations:
 | `headers` | Read response headers after the head arrives |
 
 Control commands are `url <http-or-https-url>`, `request <method>`,
-`header <name>: <value>`, `timeout <milliseconds>`, `idle <milliseconds>` and
+`header <name>: <value>`, `timeout <milliseconds>`, `idle <milliseconds>`,
+`redirect follow|error` and
 `limit <bytes>`.
 One write can contain several newline-separated commands. Unknown or invalid
 commands are errors; commands cannot change a request once `body` is open.

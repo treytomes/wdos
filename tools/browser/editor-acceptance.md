@@ -84,3 +84,49 @@ Replace next/Match case, Save As/external-writer refusal in a live browser,
 real mounted-filesystem behavior, real OS clipboard, physical IME/dead keys,
 and Tauri. Existing automated fixtures cover many of these model/host paths,
 but do not replace the pending physical checks above.
+
+## User-run Tauri acceptance — 2026-12-19
+
+User reports the latest build is running in Tauri; disposable test files and
+clipboard use are approved. Exact OS/build/hardware profile is not yet recorded.
+Prior hours of clipboard use are user experience, not completion of every
+editor-specific clipboard case.
+
+- Passed: vertical/horizontal scrollbar arrows, track clicks and thumb dragging
+  on the long/wide scratch `source.lisp`; outside-editor release stops dragging.
+  Long-line clipping, preserved caret and unchanged dirty state were included
+  in the test group and reported passing.
+- Passed: shrinking/enlarging the Tauri window and switching applications retain
+  text/selection and repaint correctly without marking the document dirty.
+  Switching applications during scrollbar drag and releasing outside leaves no
+  stuck drag; fresh typing and Ctrl+Z work after return.
+- Passed: case-sensitive Find/Next/wrap skips uppercase matches; Edit/Match case
+  off includes them. Replace next changes one match, Replace All changes three,
+  and one Ctrl+Z restores each operation. Cancelling each replacement dialog
+  stage retains text. Match case was located in the Edit menu, not the dialogs.
+- Passed: View/Lisp syntax colors displays multiline strings, numbers and comments
+  as expected. Removing a closing string quote repairs following-line colors;
+  Ctrl+Z restores them. Toggling colors preserves text and readable selection/caret.
+- Passed: first F3 Save establishes a named clean document; subsequent edited F3
+  Save is direct and reports a backup. Shift+F3 Save As changes the path; cancelling
+  Save As preserves text/path. Reopening both scratch files returns the saved text.
+- Passed with a presentation caveat: Host+C offers Continue/Abort; Continue
+  retains the unsaved marker and working editor input; Abort restores REPL input,
+  and ui-editor-application-text retains the unsaved document.
+  User observed incomplete editor redraw on Continue, making the test harder.
+  Full visual recovery is not accepted; investigation is deferred at user request.
+- Passed on mounted native home: editing a fresh scratch draft in the desktop
+  editor after opening it in wdos makes F3 refuse without losing the wdos buffer
+  or overwriting the external version. Save As to rescued.txt preserves the wdos
+  edits; desktop inspection confirms both files contain their respective versions.
+- Passed with user-operated OS clipboard: native Ctrl+V inserts a harmless
+  multiline block once; Ctrl+A/Copy/Cut empties the document, Ctrl+Z restores it.
+  Subsequent Ctrl+V and explicit F6 each insert one additional block without
+  duplication or lost text. No agent OS clipboard access was used.
+- Passed on mounted native home: a fresh UTF-8+BOM/CRLF file with no final newline
+  opens with the correct format status; edited F3 Save retains BOM/CRLF and no
+  final newline, verified by editor-read-document. Desktop inspection of backup
+  original confirms pre-edit text.
+- The planned core walkthrough is complete with the deferred Continue-redraw
+  caveat above. Optional physical IME/dead-key and zoom/DPR profile checks remain
+  unqualified; this is scoped Tauri acceptance, not universal certification.

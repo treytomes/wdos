@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "cells": [
+    {
+      "id": "introduction",
+      "kind": "markdown",
+      "source": "# A Lisp experiment\n\nRun the definition cell, then the examples. Cells share one isolated compiled VM. Restart discards definitions without replaying cells."
+    },
+    {
+      "id": "definitions",
+      "kind": "code",
+      "language": "wdos",
+      "source": "(define (square x)\n  (* x x))"
+    },
+    {
+      "id": "examples",
+      "kind": "code",
+      "language": "wdos",
+      "source": "(display \"Squares:\\n\")\n(map square '(1 2 3 4))"
+    },
+    {
+      "id": "exact-values",
+      "kind": "code",
+      "language": "wdos",
+      "source": "(list (/ 1 3) (main-module?))"
+    },
+    {
+      "id": "plot-description",
+      "kind": "markdown",
+      "source": "## A captured plot\n\nThe next cell draws through wdos's ordinary owned pixel display. `notebook-image!` captures a PNG beneath the cell; it does not open a preview or retain the display. Run the definition cell first. Outputs are currently transient."
+    },
+    {
+      "id": "plot",
+      "kind": "code",
+      "language": "wdos",
+      "source": "(let ((d (make-display 'pixel)))\n  (dynamic-wind\n    (lambda () #f)\n    (lambda ()\n      (resize-display! d 256 128)\n      (clear! d (color 24 36 56))\n      (draw-line d 20 10 20 110 color:white)\n      (draw-line d 20 110 245 110 color:white)\n      (do ((x 0 (+ x 1))) ((= x 32))\n        (draw-line d (+ 20 (* x 6)) (- 110 (quotient (square x) 10))\n                     (+ 20 (* (+ x 1) 6)) (- 110 (quotient (square (+ x 1)) 10))\n                     (color 64 220 180)))\n      (notebook-image! d))\n    (lambda () (release-display! d))))"
+    }
+  ]
+}

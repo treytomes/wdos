@@ -443,7 +443,10 @@ whole body. A body over the device's `limit` (4 MiB) is `-5` rather than a
 session that grows until it dies, and a body that breaks off is `-7` from the
 next read on. A body that goes quiet for five minutes (`idle`) answers a read
 `-8`, and the next read waits again; the desktop gives the request up after
-the same five minutes of quiet (`idle_ms`). Closing a handle before the body
+the same five minutes of quiet (`idle_ms`). A native transport timeout keeps its
+typed `-8` status in the body-reading path; once that transport has terminated,
+every read past the buffered bytes (and end-seek) fails rather than reporting EOF.
+Other broken-body failures remain `-7`. Closing a handle before the body
 has ended cancels the request (`http_cancel`), so a program that read the line
 it wanted stops the download. Host+C reaches a read that is waiting: the
 kernel answers it busy, and the runtime enters the break loop.
@@ -543,6 +546,7 @@ session has no connections, since devices are not part of an image.
 | `header <name>: <value>` | one request header; given twice, sent twice | none |
 | `timeout <ms>` | how long the head may take to come | 10000 |
 | `idle <ms>` | how long the body may go quiet between pieces | 300000 |
+| `redirect follow\|error` | retain normal redirects or refuse them before contacting another destination | follow |
 | `limit <bytes>` | maximum request and response body size, 1..2147483647 | 4194304 |
 
 - A write is one or more commands separated by newlines; a last newline may be
@@ -557,6 +561,12 @@ session has no connections, since devices are not part of an image.
 - The host sets `host`, `content-length`, `transfer-encoding` and `connection`
   from the URL and the body, so a `header` line naming one of them is refused.
 - Any command once `body` has been opened is `-7`: the request has gone.
+- `redirect error` requires a trusted transport advertising `redirectError: true`.
+  The device sends `redirect: "error"` and refuses redirect heads301/302/303/307/308.
+  The native bridge uses separate no-redirect commands and a non-following client;
+  it emits no head/body on redirect refusal. Old transports refuse the control
+  before transmission, and old native backends refuse the new command without
+  fallback. Other statuses retain their ordinary contract. This is opt-in only.
 
 **The request goes when `body` is first opened.** The open waits for the head,
 as the shorthand's does: `-8` when `timeout` ran out, `-7` when the request

@@ -34,13 +34,21 @@ audio-clip-samples
 audio-clip?
 audio-float->signed16
 audio-floats->clip
+audio-master-volume
 audio-normalize-samples
+audio-open-stream
 audio-play!
 audio-play-voice!
 audio-ready?
 audio-state
 audio-stop!
 audio-stop-all!
+audio-stream-finish!
+audio-stream-start!
+audio-stream-status
+audio-stream-stop!
+audio-stream-write!
+audio-stream?
 audio-synth-mutate
 audio-synth-parameters
 audio-synth-preset
@@ -511,6 +519,7 @@ save-image
 scroll-x!
 scroll-y!
 set!
+set-audio-master-volume!
 set-audio-voice-gain!
 set-car!
 set-cdr!
@@ -547,6 +556,7 @@ set-sprite-visible!
 set-sprite-x!
 set-sprite-y!
 set-tile!
+set-tile-cells!
 set-tile-map!
 set-tile-origin!
 set-tile-overlap!

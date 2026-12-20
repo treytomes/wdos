@@ -44,9 +44,11 @@ Text1..256 Unicode scalars; level info/warning/error, default info; duration250.
 
 (view "The system" procedure "(view filename)"
   "Displays text without evaluating it: Markdown for .md/.markdown, lexical
-syntax colors for .lisp, plain text otherwise. Use (more (view filename)) to
+syntax colors for .lisp, plain text otherwise. .svg opens a graphical preview
+on a headed console; redirected/headless output shows source. Use (more (view filename)) to
 page console output. Markdown streams regardless of document size; oversized
-lines/fences and oversized Lisp source use visible bounded fallbacks.")
+lines/fences and oversized Lisp source use visible bounded fallbacks. SVG preview
+owns unused layers0/1 and input until Quit; it refuses graphical nesting in more.")
 (more "The system" macro "(more expression ...)"
   "Establishes a cooperative console pager before evaluating expressions. Use with view or emit-view-row!: Enter/Down reveals one line, Space a page, Q/Escape quits. Leaves output visible and restores input/colors. Redirected/headless output never waits. Does not intercept arbitrary display/cat output or return values; nested/raw-owned pagers refuse.")
 (editor-file-snapshot "Files" procedure "(editor-file-snapshot path [byte-limit])"
@@ -329,13 +331,13 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 (ui-draw-dialog! "The system" procedure "(ui-draw-dialog! dialog size theme [damage])"
   "Requires console-ui. Paint an EDIT-style alert, confirm, prompt, choice, checkbox or filename modal after its background. Standard dialogs use raised two-row OK/Cancel buttons with hover/focus/press styling. Choice/checkbox dialogs add a viewport of selection rows. Message text wraps to cell columns and clips on small surfaces. First paint/resize restores the flat panel/title/shadow; edits/focus paint only affected controls, and ignored motion draws nothing.")
 (audio-clip "Audio" procedure "(audio-clip samples rate [channels])"
-  "Constructs a canonical copied finite clip from a nonempty signed16 exact-integer vector. Explicit exact rate 8000..48000, mono channels=1, at most 240000 samples and 5 seconds. Pure; never clips floats, opens audio or activates sound.")
+  "Constructs a canonical copied finite clip from a nonempty signed16 exact-integer vector. Explicit exact rate 8000..48000, mono channels=1, at most 1179647 samples (media-derived bound), no independent duration ceiling. Pure; never clips floats, opens audio or activates sound.")
 (audio-synth-parameters "Audio" procedure "(audio-synth-parameters overrides)"
   "Requires audio-synth. Returns a fresh complete validated parameter alist from unique known dotted overrides. Keys: waveform (query audio-synth-waveforms), amplitude 0..1, attack/release 0..5 seconds, frequency 0..20000 Hz, slide -20000..20000 Hz/s, vibrato-depth 0..2000 Hz, vibrato-rate 0..100 Hz, duty 0.01..0.99 (square/breaker), noise/low-pass/high-pass 0..1. Finite real numeric values only; no input mutation. Extended v2 kernels use fixed documented harmonics/modulation/holds, no extra fields.")
 (audio-synth-waveforms "Audio" procedure "(audio-synth-waveforms)"
   "Requires audio-synth. Fresh supported waveform/version alist: square/saw/sine/triangle v1; white/breaker/tan/whistle/voice/bitnoise/rasp/fmsyn v2. Versions freeze original oscillator definitions, not bfxr compatibility or device ABI. Fixed harmonic/modulation/held-noise kernels are specified in chapter14 and docs/audio-synthesis.md; no device access.")
 (audio-synth-samples "Audio" procedure "(audio-synth-samples parameters rate duration seed)"
-  "Requires audio-synth. Pure bounded float vector synthesis: explicit exact rate 8000..48000 Hz, finite duration >0..5 seconds, floor(rate*duration) 1..240000 samples and <=5*rate. Exact seed 0..2147483646; Park-Miller multiplier48271 modulus2147483647, initial1+(seed modulo2147483646). Seeds0 and2147483646 alias. One draw/sample unchanged; v2 intrinsic noise shares the blend draw, bitnoise holds8 samples and rasp holds4. Wave/envelope/slide/vibrato/noise/one-pole filters; final clamp [-1,1], no normalization/device/time/random/playback. Chapter14 specifies versioned kernels, order and tolerances.")
+  "Requires audio-synth. Pure bounded float vector synthesis: explicit exact rate 8000..48000 Hz, finite duration >0, floor(rate*duration) 1..1179647 samples, no independent duration ceiling. Exact seed 0..2147483646; Park-Miller multiplier48271 modulus2147483647, initial1+(seed modulo2147483646). Seeds0 and2147483646 alias. One draw/sample unchanged; v2 intrinsic noise shares the blend draw, bitnoise holds8 samples and rasp holds4. Wave/envelope/slide/vibrato/noise/one-pole filters; final clamp [-1,1], no normalization/device/time/random/playback. Chapter14 specifies versioned kernels, order and tolerances.")
 (audio-synthesize "Audio" procedure "(audio-synthesize parameters rate duration seed)"
   "Requires audio-synth. Generates audio-synth-samples, explicitly quantizes with audio-floats->clip and returns an immutable signed16 mono clip. All parameters/bounds validated before allocation. bfxr-style effects, not bit-exact algorithm or preset-file compatibility; import/export unsupported.")
 (audio-synth-preset "Audio" procedure "(audio-synth-preset name seed)"
@@ -347,9 +349,9 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 (audio-float->signed16 "Audio" procedure "(audio-float->signed16 sample)"
   "Requires audio-synth. Explicit lossy pure conversion: finite real only, clamp[-1,1], multiply32768, nearest ties away from zero, saturate[-32768,32767]. Exact integer result; audio-clip remains strict integer-only.")
 (audio-floats->clip "Audio" procedure "(audio-floats->clip samples rate)"
-  "Requires audio-synth. Validate whole finite-real vector before allocation; 1..240000 samples, exact rate8000..48000, <=5*rate. Explicitly convert every sample with audio-float->signed16 and return copied immutable mono clip; no implicit normalization/device access.")
+  "Requires audio-synth. Validate whole finite-real vector before allocation; 1..1179647 samples, exact rate8000..48000, no independent duration ceiling. Explicitly convert every sample with audio-float->signed16 and return copied immutable mono clip; no implicit normalization/device access.")
 (audio-normalize-samples "Audio" procedure "(audio-normalize-samples samples peak)"
-  "Requires audio-synth. Separate explicit pure normalization: fresh 1..240000 finite-real sample vector scaled by maximum absolute sample to finite peak0..1. Silence stays silence; divide before multiply, no clipping/quantization/device access or source mutation.")
+  "Requires audio-synth. Separate explicit pure normalization: fresh 1..1179647 finite-real sample vector scaled by maximum absolute sample to finite peak0..1. Silence stays silence; divide before multiply, no clipping/quantization/device access or source mutation.")
 (audio-clip? "Audio" procedure "(audio-clip? value)" "#t exactly for a canonical immutable audio clip.")
 (audio-clip-samples "Audio" procedure "(audio-clip-samples clip)" "Returns a fresh signed16 sample vector copy; never exposes private storage.")
 (audio-clip-sample "Audio" procedure "(audio-clip-sample clip index)" "Returns an exact sample at an exact zero-based index within the clip.")
@@ -359,7 +361,11 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 (audio-clip-duration "Audio" procedure "(audio-clip-duration clip)" "Returns exact sample-count/sample-rate seconds.")
 (audio-state "Audio" procedure "(audio-state)" "Returns unavailable, blocked, suspended or ready without creating/resuming a context. Tauri attempts activation at startup; browser/PWA and refused native startup need Enable sound. Readiness is not capacity or audibility.")
 (audio-ready? "Audio" procedure "(audio-ready?)" "#t exactly when the state snapshot is ready; never unlocks sound or promises speakers.")
-(audio-capabilities "Audio" procedure "(audio-capabilities)" "Returns a fresh state/format/channels/rate/duration/sample/PCM/voice/handle/media/write/in-flight/context-rate/active-voices alist. Queries never activate. An unwired host reports unavailable, zero limits, empty channels and false format/context rate.")
+(audio-master-volume "Audio" procedure "(audio-master-volume)"
+ "Return the per-Host master gain multiplier, initially1. Pure sound-device query: no activation, playback or writable-owner acquisition.")
+(set-audio-master-volume! "Audio" procedure "(set-audio-master-volume! gain)"
+ "Set the per-Host master gain for all current/future voices before the output clamp. Finite real0..16;1 is normal,0 mutes, values above1 boost and can clip. Does not activate sound or start/restart voices; per-voice/recipe gains are unchanged. Unspecified result. Put an explicit call in mounted init.lisp to configure startup; reboot/accepted restore resets to1.")
+(audio-capabilities "Audio" procedure "(audio-capabilities)" "Returns a fresh state/format/channels/rate/duration/sample/PCM/voice/handle/media/write/in-flight/context-rate/active-voices alist, plus streaming? and maximum-stream-samples/write-samples/chunks. Queries never activate. An unwired host reports unavailable, zero limits, empty channels and false format/context rate/streaming?.")
 (audio-play! "Audio" procedure "(audio-play! clip [gain])" "Flushes earlier drawing errors, uploads bounded binary PCM and immediately accepts one finite voice. Finite real gain 0..1 defaults to 1. Returns unspecified, preserving _. Refusal raises audio reason; no unlock/completion wait, stealing or queued effects. Eight voices per Host; reference replay reserves the complete operation first.")
 (audio-stop-all! "Audio" procedure "(audio-stop-all!)" "Stops only the private convenience owner's voices, idempotently; unspecified. Other owners/Hosts are unchanged. Closing/halt/reboot releases resources; successful restore is silent, refused restore preserves sound.")
 (audio-play-voice! "Audio" procedure "(audio-play-voice! clip [gain])" "Accepts one finite voice through the same bounded upload/cache path as audio-play!, returning a canonical transient audio-voice record. Finite real gain 0..1 defaults to 1. No activation/completion wait. The token can replace _: every reachable tracked token refuses images, even completed/stopped/cancelled/stale. Keep tokens local and return ordinary summaries.")
@@ -367,6 +373,20 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
 (audio-voice-state "Audio" procedure "(audio-voice-state voice)" "Returns a playing, completed, stopped, cancelled or stale snapshot. Natural completion follows the backend audio clock, not VM frames/time. Up to 64 terminal descriptors per Host are retained; eviction, owner close or accepted restore makes old tokens stale. No new owner is acquired for stale tokens; pending reference replay returns the original snapshot.")
 (audio-stop! "Audio" procedure "(audio-stop! voice)" "Stops this token's known active voice; known completed/stopped/cancelled voices are no-ops. Unknown/stale tokens raise an audio stale error. Returns unspecified, preserving _. Other voices/owners are unchanged. Stop may click and cannot erase buffered output; completion/stopping does not make the token image-safe.")
 (set-audio-voice-gain! "Audio" procedure "(set-audio-voice-gain! voice gain)" "Sets finite real gain 0..1 on this known active voice, returning unspecified and preserving _. Wrong types/ranges refuse before effects; completed/stopped/cancelled/stale tokens raise an audio stale error. Zero gain still occupies a voice. No recreation, master volume, pause/resume or scheduling; changes may click.")
+(audio-stream? "Audio" procedure "(audio-stream? value)"
+ "Whether value is a canonical transient PCM stream token, including closed/stale tokens; not a readiness query.")
+(audio-open-stream "Audio" procedure "(audio-open-stream rate capacity [gain])"
+ "Open a signed16 mono PCM stream at exact8000..48000Hz with1920..48000 buffered samples and finite gain0..1 (default1). Requires ready audio and reserves bounded Host media/one of eight voices; never activates or queues refused opens. Prefill silently with writes, then explicitly start. Keep the transient token local and stop it on unwind.")
+(audio-stream-status "Audio" procedure "(audio-stream-status stream)"
+ "Return a fresh audio-clock snapshot alist: state (priming/playing/draining/completed/stopped/cancelled), queued-samples, free-samples, underruns, played-samples and queued-chunks. Capacity counts whole outstanding chunks (maximum64). Counters saturate at4294967295; stale/refused tokens raise an error. Does not wait for a VM frame.")
+(audio-stream-write! "Audio" procedure "(audio-stream-write! stream samples)"
+ "Atomically append a vector of1..1912 exact signed16 mono samples. Validate the whole chunk before effects; return #t if all accepted, #f if bounded sample/chunk capacity is full (nothing consumed). Other refusals raise errors. Caller retains/retries the same chunk after yielding; never drop or regenerate it on backpressure. Audio-clock scheduling is independent of frames; starvation inserts silence, counts one underrun per gap and resumes fresh audio, never replays old samples.")
+(audio-stream-finish! "Audio" procedure "(audio-stream-finish! stream)"
+ "Mark end-of-input without blocking: start a primed queue if needed, drain accepted samples on the audio clock, then complete. No further writes accepted; repeat finish while draining is harmless. Stop on unwind even after finishing. Empty finish completes immediately.")
+(audio-stream-start! "Audio" procedure "(audio-stream-start! stream)"
+ "Start a nonempty prefilled PCM queue with20ms scheduling lead, then keep feeding it according to free-samples/backpressure. Empty start refuses; repeated start on a playing stream is harmless. Never activates audio. Unspecified result.")
+(audio-stream-stop! "Audio" procedure "(audio-stream-stop! stream)"
+ "Stop only this stream and discard queued audio; terminal stop is harmless. Close/Host halt/reboot/accepted restore or audio suspension cancels playback without restart. Streams, including stale/stopped tokens, cannot be saved in images.")
 
 (with-input-events "The system" procedure "(with-input-events [kinds] thunk)"
   "Run a zero-argument thunk with the shared general raw owner; defaults are key, pointer, wheel, resize and mandatory recovery (mask31). Explicit (key resize) preserves mask19. A proper unique list may also select text, composition, edit and replacement; composition/edit/replacement require text. Text remains explicit opt-in, with no key-character insertion duplicate. Changed selections cancel reads, release capture and discard queued events; cleanup restores selection, not events.")
@@ -745,6 +765,8 @@ or scrolling authority is created. Existing CP437 and parser limits apply.")
   "Set a visible grid cell to an exact nonnegative signed32 tile index, or #f to unset. Negative/off-grid coordinates refuse. Up to16384 stored cells per reserve. Deferred owned copies;100 calls make one2400-byte worker post. Whole-envelope validation precedes all effects; no value.")
 (set-tile-map! "The system" procedure "(set-tile-map! tile-handle rows)"
   "Replace map at origin0/0 from rectangular proper lists/vectors of rows, with nonnegative signed32 indices or #f empty cells. Copies/validates every row/index before staging; ragged, oversized or poisoned suffix has no map prefix effect. Empty matrices clear. At most4096 per axis and16384 cells, including empty cells. Bounded700-index chunks then atomic commit; one private transaction per Host. Synchronous ordered call, no per-cell requests, no value. Earlier delivered envelopes are not rolled back. Reference replay remains256 calls/1MiB and reserves the complete operation before staging.")
+(set-tile-cells! "The system" procedure "(set-tile-cells! tile-handle updates)"
+  "Atomically update at most240 (column row index-or-#f) triples inside the last set-tile-map! rectangle, including off-screen cells. Coordinates must be exact0..4095; indices follow set-tile!. Duplicate/out-of-extent coordinates, malformed entries and wrong/stale/protected handles fail before any cell changes. #f deletes a cell without shrinking the map extent. clear! removes the extent. No image allocation; one synchronous bounded graphics packet. The visible-grid contract of set-tile! is unchanged.")
 (odd-row-offset "The system" procedure "(odd-row-offset tile-handle)"
   "Odd rows' horizontal shift in fractions of cell width, initially0; ordered query.")
 (odd-column-offset "The system" procedure "(odd-column-offset tile-handle)"

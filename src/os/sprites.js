@@ -114,13 +114,15 @@ export class Sprites {
       size(8);const present=bool(0);
       if(!present&&bytes.subarray(4).some(n=>n!==0))throw new Error('invalid absent tint');
       const tint=present?rgba(bytes[4]??0,bytes[5]??0,bytes[6]??0,bytes[7]??0):null;
-      return ()=>{s._display?.clearAssets();s.tint=tint;};
+      return ()=>{s.tint=tint;};
     }
     if(op===SPRITE.image) {
       size(4);const imageId=v.getUint32(0,true);this.bitmaps.get(imageId);
       return ()=>{
         const image=this.bitmaps.retain(imageId),old=entry.imageId;
-        s._display?.clearAssets();s.image=image;entry.imageId=imageId;this.bitmaps.drop(old);
+        // Immutable bitmap conversions are keyed by source image; changing one
+        // sprite must not invalidate unrelated (or previously used) frames.
+        s.image=image;entry.imageId=imageId;this.bitmaps.drop(old);
       };
     }
     throw new Error('unknown sprite operation');

@@ -1,5 +1,194 @@
 # What wdos has built
 
+## VM integer zoom and fullscreen — 2026-12-20
+
+The toolbar's display-demos link is replaced by fullscreen, immediately preceded
+by an accessible1x..16x integer zoom slider. All installed and hidden-reserve
+displays relayout against the chrome-free viewport divided by zoom; enlarged
+rendering uses one backing pixel per logical pixel, smoothing off and pixelated
+integer CSS blocks. Residual edge space stays black. Returning to1x restores
+normal capped DPR; zoom is page-local and never writes personal settings.
+
+Pointer positions/pixel wheel deltas divide once by zoom; cell hit testing stays
+logical and native candidate carets multiply once, with canvas origin and no DPR.
+Trusted editable REPL blocks preserve data/caret/history and pending readers
+through resize; ordinary line editors keep their existing cancellation contract.
+Fullscreen targets the whole browser document including toolbar, or the actual
+Tauri window with a main-window-only setter permission. Actual state drives the
+button; clicks serialize and refusals notify without commands/reboot/interruption.
+
+Validation: view-controls9, display35 (one existing skip), pointer23,
+REPL-clipboard15, text11, layers31, compositing7, console45,
+console-ui40, page-size7, input-integration7 and PWA31 passed. Focused compiled
+kernel last-result2, debugger scratch1 and Host+C2 checks passed; typecheck,
+atlas check and site build passed. An isolated in-app Chromium fixture observed
+1x/4x/16x/1x backing/layout changes, smoothing off, retained red pixels, pointer
+(17,25) mapping to cell(2,2), and real fullscreen entry/exit with stateful button.
+`tools/browser/view-controls.html` reuses production toolbar/layers without a VM,
+personal storage, audio or clipboard. Browser Escape/physical input and actual
+Tauri fullscreen remain unqualified; no personal Tauri app was launched.
+
+## H6 bounded mono PCM streaming — 2026-12-20
+
+**Complete for the mono streaming scope.** The user subsequently reported
+“The examples work.” This records practical acceptance of the two provided
+examples, alongside the implementation/documentation/automated checks below.
+Exact host/version, counters and optional Host+C/Abort/minimize observations
+were not separately reported; broader native qualification remains unobserved,
+not a blocker for this completed task. No universal gaplessness claim follows.
+
+Core `audio-open-stream`/predicate/Write/Start/Status/Finish/Stop now provide a
+continuous signed16 mono queue at8000..48000Hz. Open is silent priming; prefill,
+then Start with20ms lead. Writes accept1..1912 samples atomically or return#f
+with zero consumed; retain/retry the same chunk. Capacity1920..48000 samples and
+64 chunks bound backing/native source count. Streams share the existing eight
+voices,16MiB Host media reservation and master gain. No ABI/worker packet/fuel/
+reference replay budget or activation policy was widened.
+
+`src/os/pcm-stream.js` schedules consecutive BufferSource ends against the audio
+clock, independent of frames and timers. Starvation is silence, one counted
+episode per gap, then fresh scheduling without replay/catch-up. Finish drains,
+Stop discards only its stream. Native completion callbacks reclaim resources,
+never invoke Lisp. Snapshot counters saturate, completed chunks conservatively
+release capacity, and no arbitrary-stall gaplessness/latency/RSS claim is made.
+Sound-local controls33..37 extend the existing trusted fd/control transport;
+`audio-capabilities` advertises support and stream limits. Reference control
+receipts preserve accepted token identity and do not repeat chunks on replay.
+
+Canonical stream tokens, including stopped/stale/container-held tokens, refuse
+image save and incoming image data. Accepted restore/halt/owner close/suspension
+share finite cancellation, never restart old streams; refused restore preserves
+them. Existing finite voices remain unaffected by stream-local cleanup.
+
+Both guarded examples load quietly and explicitly run through the compiled VM:
+`audio-stream.lisp` incrementally generates48000 samples with bounded prefill/
+backpressure/drain; `audio-stream-underrun.lisp` observes one deliberate gap and
+resumes fresh input. Actual-VM tests use injected audio clocks, not real speakers.
+Chapter14, glossary/editor metadata, `docs/audio-streaming.md`, example catalogs
+and offline/site bundles were updated. The optional human listening card is
+`tools/browser/pcm-stream-acceptance.md`; no agent OS audio activation or personal
+Tauri launch occurred. The user subsequently accepted the working examples as
+recorded above; the broader optional card is not fully observed.
+
+Validation: streaming20, full finite-audio92, synthesis75, SFX22, PWA31,
+Bfxr8 and application25 checks pass; documentation parity5, typecheck, compiler
+rebuild/fixedpoint, atlas and site assembly pass. This is scoped current-tree
+evidence, not a new frozen/unfiltered integration checkpoint. Logs:
+`/tmp/opencode/pcm-audio-regressions.log`, `pcm-packaging-regressions.log`,
+`pcm-documentation.log`, `pcm-compiler.log`, `pcm-fixedpoint.log`, `pcm-site.log`.
+Stereo, looping, richer scheduling/mixing and encoded formats remain open H6 work.
+
+## G6 practical Tauri clipboard acceptance — 2026-12-19
+
+The user explicitly chose the short manual Tauri check and then reported:
+“That test passed.” This accepts the described practical check: native multiline
+REPL paste stays staged until Enter, the two forms produce3 and7, native Copy
+round-trips both forms to a host scratchpad, the consent-only clipboard smoke
+reports success, and the host receives `wdos-g6-safe-test` plus🙂 on the next line.
+The smoke writes a known harmless sample before its has-text/read verification,
+so prior clipboard contents are not inspected or covertly restored.
+
+This is human-reported evidence for the user's existing Ubuntu/Tauri practical
+profile, not an automated OS test. Exact app/WebKit version, session type and
+isolation details were not separately recorded. No agent OS clipboard access or
+personal/native launch occurred; the report grants no blanket future access.
+G6 is closed for this scope. Additional browser permission/gesture behavior,
+platforms/formats/shortcuts, empty clear and broader isolation/IME cases remain
+deferred. The report does not certify SVG hardware rendering or master-volume
+audibility. The acceptance card preserves those distinctions.
+
+## SVG in the document viewer and per-Host audio master volume
+
+The existing `(view filename)` now routes headed `.svg` files to a quiet optional
+`lib/view-svg.lisp` preview, not a separate command. Text/Markdown/Lisp and
+headless/redirected SVG retain console-view's row output. The preview owns text0/
+pixel1 only when both slots/reserves are unused; one general scope and `ui-drive!`
+preserve console cells/caret/style without a screen lease. Fit/100%/200%, Open,
+pan and Quit use shared controls. SVG subset validation/render preflight preserve
+the previous picture on refusal; viewport source clipping prevents header/footer
+bleed. An image registry retains cleanup failures for final unwind. Uninstall/
+release attempts all owned resources; genuine persistent Host failures may need
+teardown. Relative/current-load/~ and case rules are retained, device paths refuse.
+
+Six focused graphics checks cover both-VM pure sizing/path/pan, actual compiled
+preview/scales/Open refusal/replacement, resize/recovery, console preservation,
+repeat cleanup, caller reserves, instrumented bitmap quota and debugger Continue/
+Abort. The full graphics158 and console-view23 checks pass. The guarded viewer
+example loads quietly and uses the same `view` entry.
+
+`audio-master-volume` and `set-audio-master-volume!` configure finite0..16 digital
+gain per Host, unity default, zero mute; boost may clip. The existing pre-scale
+becomes master/8 before the unchanged WaveShaper clamp. Original PCM/recipe and
+per-voice gains, native curve/media budgets, completion and lifecycle remain.
+No context/voice activation occurs on configuration. Current and future voices
+change together; mixer disposal retains gain, fresh Host/restore/reboot resets1.
+Sound-local controls31/32 use existing27 with f64 replies; no type/ABI change.
+The getter never creates a writer on reader exhaustion, and setter acquisition
+failure does not open another owner for diagnostics. Mounted init may call it;
+no personal init or `.wdos.json` was rewritten. Full audio71 checks pass, including
+recording/native-like mixer tests, both-VM replay and quiet explicit example.
+
+Typecheck, compiler rebuild/fixedpoint and documentation checks pass. The broader
+application25/console-ui38/input-integration7/clipboard31/REPL-clipboard15 batch
+passes. These are scoped results after the frozen69-module checkpoint above,
+not a new unfiltered current-tree or physical GPU/audio/clipboard certification.
+Logs are `/tmp/opencode/svg-view-tests.log`, `svg-view-graphics-full.log`,
+`svg-view-text-regressions.log`, `master-volume-audio-full.log`,
+`svg-master-integration.log` and `svg-master-documentation.log`.
+
+Atlas/glossary/editor metadata/cache and site were regenerated from the merged
+parent; PWA31 and compiler fixedpoint pass. The current extension gate is **not**
+clean: its Node suite passes102/103 tests, failing the sibling lisp-wdos project
+coverage assertion for `nlp/eliza/init.lisp`; generated metadata still passes.
+This is retained in `/tmp/opencode/svg-master-pwa-editor.log`, not attributed to
+the frozen checkpoint or hidden by skipping the extension module. Concurrent
+extension/project work remains untouched.
+
+For G6 the user chose a manual Tauri check with harmless shared clipboard text.
+`clipboard-smoke.lisp` is quiet on load and explicitly writes a known sample
+before reading it; no prior clipboard is inspected. The user subsequently passed
+the short practical Tauri check, recorded above;
+no agent OS clipboard test or personal/native app launch occurred.
+The finite helper has two injected actual-VM checks: quiet load, one write before
+two authorized sample reads, never prior content. The full clipboard33 checks
+pass in `/tmp/opencode/g6-manual-smoke-fixture.log`.
+
+## Archived I10 closeout and Tiled subset
+
+The I10 integration closeout was completed and archived, not abandoned or
+deleted. Frozen checkpoint `77d9b9f` plus narrow fixture corrections passed
+all68 modules with zero failures,1895 checks and751 cog assertions (three
+documented skips). Closeout was integrated as `6e0bea6`. Its detailed evidence
+remains below; later changes have scoped validation, not inherited certification.
+
+Tiled `.tmx`/`.tsx` on XML is complete for the explicit subset in `docs/tiled.md`,
+not all Tiled formats. Quiet optional `tiled` returns plain data/copied F6
+matrices: one inline/external atlas, finite orthogonal/right-down CSV maps,
+rectangular object metadata and typed properties. Strict UTF8/bounded VFS reads
+and explicit feature refusals precede any drawing. Parsing does not read images,
+write files, change cwd or acquire displays.
+
+Evidence: tiled15 (both actual VMs, largest bounds compiled), graphics152,
+xml17, application25 and PWA31. The compiled I11 example/native-map/cleanup
+checks include the parent-review correction: owned plane, twice-successful runs,
+unused slots, caller-busy preservation, instrumented actual bitmap quota and
+install/cleanup refusals. Wasm documentation5/heap5, console scratch1, VS Code
+metadata/integration2, compiler rebuild/check, glossary/metadata, typecheck and
+atlas/shell/site passed. The historical68-module run does not certify later
+current-source additions. Completed detail was moved here from TODO.
+
+## Current-source integration checkpoint before SVG/view and master volume
+
+An unfiltered pacing run passed all69 modules in3095.41s on a frozen847-file snapshot
+of HEAD `39226f01bb22294992d97071ce9465f59ac271a5` plus captured current-source
+changes, including the then-in-progress extension work. Independent root/extension
+dependencies were installed with scripts disabled; atlas check/generation,
+compiler fixedpoint and typecheck passed before launch. All847 recorded source
+hashes were unchanged through the run; no checks were skipped by filtering.
+Manifest: `/tmp/opencode/integration-before-svg-view-source.json`;
+log: `/tmp/opencode/integration-before-svg-view-full.log`.
+It does not cover the subsequent viewer/master-volume implementation.
+
 ## Track I — XML, raster drawing and SVG graphics
 
 Accepted 2026-12-17; I1–I10 closed 2026-12-18 after a full unfiltered Linux

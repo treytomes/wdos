@@ -1,5 +1,27 @@
 # Example programs
 
+`audio-stream.lisp` incrementally generates a quiet three-second mono tone with
+bounded prefill/backpressure/drain. `audio-stream-underrun.lisp` deliberately
+leaves a silence gap, observes the audio-clock underrun, then resumes fresh PCM.
+Both load quietly; explicit run-file needs ready audio in a compiled headed host.
+Neither enables sound, writes files or builds an unbounded sample vector.
+
+`audio-longform.lisp` is a compiled-only, original 15-second musical phrase for
+finite-audio acceptance. Load is quiet; explicit run checks readiness, owns one
+voice and supports Escape or automatic Stop. See
+[the listening card](../../tools/browser/audio-longform-acceptance.md) for commands.
+It does not activate sound, modify master volume, write files or test real TTS.
+
+`clipboard-smoke.lisp` is a consent-only finite native API check: explicit
+run-file overwrites shared clipboard text with a harmless Unicode/multiline
+sample, then reads/verifies that sample and leaves it there. Load is quiet.
+Never run it automatically against the real OS clipboard.
+
+`view-svg.lisp` opens SVG through the existing `(view)` command on explicit
+run-file and stays until Quit; load is quiet. `audio-master-volume.lisp` quietly
+defines a gain helper; explicit execution sets4x master gain without playing or
+activating sound. Both retain normal capability/refusal behavior.
+
 `system-toasts.lisp` quietly defines `demo-system-toasts`; explicit `run-file`
 posts three internal canvas notifications via `(require 'toast)`, with no input
 reader, console writes, OS popup or clipboard access.

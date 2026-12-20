@@ -535,7 +535,7 @@
   ;; Staged upload (TODO.md, Track I, I5): begin reserves the quota and an ID,
   ;; chunks of up to 2984 bytes copy the pixels, and only commit publishes the
   ;; image; an error or unwind in between cancels it.
-  (let ((size (bytevector-length bytes)) (upload #f))
+  (let ((size (bytevector-length bytes)) (data (%bytevector-data bytes)) (upload #f))
     (dynamic-wind
       (lambda () #f)
       (lambda ()
@@ -544,12 +544,12 @@
           (set! upload (%display-u32 reply 8)))
         (let loop ((at 0))
           (if (< at size)
-              (let* ((end (min size (+ at 2984)))
-                     (chunk (make-vector (+ 8 (- end at)) 0)))
-                (let ((header (vector-append (%display-i32 upload) (%display-i32 at))))
-                  (do ((k 0 (+ k 1))) ((= k 8)) (vector-set! chunk k (vector-ref header k))))
-                (do ((k at (+ k 1))) ((= k end))
-                  (vector-set! chunk (+ 8 (- k at)) (bytevector-u8-ref bytes k)))
+               (let* ((end (min size (+ at 2984)))
+                      ;; Copy the already octet-backed vector in one bounded
+                      ;; slice, rather than rechecking the bytevector per byte.
+                      ;; The drawing bridge still validates every packet octet.
+                      (chunk (vector-append (%display-i32 upload) (%display-i32 at)
+                                            (vector-copy data at end))))
                 (%graphics-text-call 1 210 chunk)
                 (loop end))))
         (%graphics-text-call 1 211 (%display-i32 upload))
@@ -926,7 +926,22 @@
 (define (%tile-sequence who value)
   (cond ((vector? value) (vector->list value))
         ((list? value) value)
-        (else (error (string-append who ": expected a proper list or vector")))))
+         (else (error (string-append who ": expected a proper list or vector")))))
+(define (set-tile-cells! handle updates)
+  "Atomically patch <=240 (x y index/#f) triples inside the last set-tile-map! extent, including off-screen cells."
+  (let* ((id (%display-handle "set-tile-cells!" handle))
+         (updates (%tile-sequence "set-tile-cells!" updates)))
+    (when (> (length updates) 240) (error "set-tile-cells!: at most 240 updates"))
+    (let ((encoded (map (lambda (update)
+      (let ((cell (%tile-sequence "set-tile-cells!" update)))
+        (unless (= (length cell) 3) (error "set-tile-cells!: expected (x y index)"))
+        (for-each (lambda (n) (unless (and (exact-integer? n) (<= 0 n 4095))
+          (error "set-tile-cells!: coordinates must be 0..4095"))) (list (car cell) (cadr cell)))
+        (vector-append (%display-i32 (car cell)) (%display-i32 (cadr cell))
+                       (%display-i32 (%tile-index "set-tile-cells!" (caddr cell)))))) updates)))
+      (%graphics-text-call id 432 (apply vector-append
+        (cons (%display-i32 (length updates)) encoded))))
+    (if #f #f)))
 (define (set-tile-map! handle rows)
   "Replace the whole map from copied rectangular list/vector rows; #f cells are empty."
   (let* ((id (%display-handle "set-tile-map!" handle))

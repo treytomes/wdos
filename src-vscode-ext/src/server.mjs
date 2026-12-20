@@ -143,6 +143,8 @@ async function handle(message, signal) {
     case 'textDocument/didOpen':
       await language.open(params.textDocument.uri, params.textDocument.text, params.textDocument.version);
       schedule(params.textDocument.uri); return null;
+    case 'wdos/notebookContext':
+      language.notebookContext(params.uri, params.notebook); return null;
     case 'textDocument/didChange':
       if (params.contentChanges.some((change) => change.range)) throw new Error('server negotiated full document synchronization');
       await language.open(params.textDocument.uri, params.contentChanges.at(-1).text, params.textDocument.version);
@@ -229,7 +231,7 @@ function dispatch(message, bytes) {
   if (message.id !== undefined) requests.set(message.id, controller);
   const execute = async () => {
     try {
-      if (mode !== 'bridge' && message.method?.startsWith('wdos/') && !['wdos/expand', 'wdos/projectInfo', 'wdos/indexStatus'].includes(message.method)) throw new Error('execution is not exposed by the editor-tools server');
+      if (mode !== 'bridge' && message.method?.startsWith('wdos/') && !['wdos/expand', 'wdos/projectInfo', 'wdos/indexStatus', 'wdos/notebookContext'].includes(message.method)) throw new Error('execution is not exposed by the editor-tools server');
       const result = await handle(message, controller.signal);
       if (mode === 'lsp' && message.method.startsWith('textDocument/'))
         send({ jsonrpc: '2.0', method: 'wdos/indexStatus', params: language.indexStatus() });
@@ -243,7 +245,7 @@ function dispatch(message, bytes) {
     }
   };
   if (mode === 'bridge') execute();
-  else if (['initialize', 'initialized', 'textDocument/didOpen', 'textDocument/didChange', 'textDocument/didClose', 'workspace/didChangeWatchedFiles'].includes(message.method))
+  else if (['initialize', 'initialized', 'wdos/notebookContext', 'textDocument/didOpen', 'textDocument/didChange', 'textDocument/didClose', 'workspace/didChangeWatchedFiles'].includes(message.method))
     mutations = mutations.then(execute);
   else mutations.then(execute);
 }

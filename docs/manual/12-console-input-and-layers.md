@@ -1,5 +1,13 @@
 # 12. Console, input and program layers
 
+**VM zoom:** toolbar zoom1x..16x relays out the drawable surface in logical
+pixels; at1x these are the CSS pixels used throughout this chapter. At higher
+zoom, native mouse positions/pixel wheel deltas divide by the VM scale, while
+text-cell hit testing stays in logical cells and native candidate carets scale
+back to viewport CSS. `display-size` and installed display sizes report logical
+dimensions, not enlarged canvas backing or physical monitor pixels. Browser
+zoom/DPR are separate. See [Zoom and fullscreen](01-getting-started.md#zoom-and-fullscreen).
+
 This chapter is the complete reference for the **implemented** console API in
 both evaluators. Start with [the prompt tutorials](02-the-prompt.md#console-position-and-colors)
 if you have not drawn on the screen before. These are low-level procedures,
@@ -2172,8 +2180,11 @@ planes. Dropped aliases alone retain ownership until explicit release/teardown.
 
 Native conversion caches are bounded per layer to32 surfaces/4194304 pixels
 (16MiB RGBA backing); seven program slots bound Host reserves to224 surfaces/
-112MiB backing. Cache eviction/replacement/removal/clear zeroes discarded canvas
-dimensions and drops references. Conversion happens only at rendering, not in
+112MiB backing. Immutable frame and tint changes retain conversions instead of
+flushing the whole layer, including changes to off-screen sprites. A per-surface
+LRU evicts only enough old conversions to stay within the same limits; hot base
+images survive cold image/tint churn. Eviction/removal/clear zeroes discarded
+canvas dimensions and drops references. Conversion happens only at rendering, not in
 per-property page calls. CPU bitmap objects are copied into actual native
 `ImageData` before `putImageData`; no plain-object native upload is assumed.
 
@@ -2230,6 +2241,7 @@ The boot-loaded procedures are:
 | `(tile d column row)` | Stored nonnegative index or `#f` for an empty cell, including off-page queries. |
 | `(set-tile! d column row index-or-false)` | Set a visible cell to a nonnegative signed32 index or unset with `#f`. |
 | `(set-tile-map! d rows)` | Replace the complete map from rectangular proper list/vector rows. |
+| `(set-tile-cells! d updates)` | Atomically patch up to 240 `(column row index-or-#f)` triples inside the last full map's rectangle, including off-screen cells. |
 | `(clear! d)` | Empty the map; no color argument. |
 | `(scroll-x! d amount)` / `(scroll-y! d amount)` | Move cells right/down for positive shifts, left/up for negative shifts. |
 | `(odd-row-offset d)` / `(odd-column-offset d)` | Horizontal/vertical shift as a fraction of cell size. |
@@ -2248,6 +2260,23 @@ stored cells do not reset it. Negative and fractional origins apply before nativ
 placement/culling and portable capture. Queries flush earlier drawing, and a
 batch of100 origin updates uses one2800-byte worker post. It does not change the
 visible-grid contract of `tile-dimensions` or `set-tile!`.
+
+The native tile renderer caches numeric coordinates and selects spatially
+visible records for ordinary layouts. Value-only patches reuse that index;
+insert/delete/full replacement rebuild it as needed. Insertion order remains
+unchanged for nonoverlapping tiles, while overlapping tiles retain row-major
+covering order. Odd-row/column-offset layouts use the general culling path.
+
+`set-tile-cells!` updates cells within the **declared rectangle of the last
+`set-tile-map!`**, not the viewport grid. It accepts proper lists/vectors of
+triples, exact coordinates 0..4095, and the same indices as `set-tile!`.
+At most 240 updates fit in one synchronous packet. Duplicate/out-of-extent
+coordinates, malformed entries, invalid handles and poisoned suffixes fail
+before any cell changes. `#f` deletes a cell without shrinking the rectangle;
+`clear!` removes the rectangle. Legacy scroll/set-cell operations do not expand
+that declared rectangle. This allows small water-animation patches without
+resubmitting a whole world; larger updates must be chunked by the caller or use
+a full-map transaction. Atomicity is per patch, not across multiple patches.
 
 Cell coordinates and scroll amounts are exact signed32 integers, column then
 row, top-left origin. A single `set-tile!` must be inside the current visible

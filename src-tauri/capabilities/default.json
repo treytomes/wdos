@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "core:window:allow-set-fullscreen",
     "allow-clipboard-read-text",
     "allow-clipboard-write-text",
     "allow-audio-sleep-snapshot",
@@ -21,7 +22,9 @@
     "allow-open-manual",
     "allow-open-next",
     "allow-http-request",
+    "allow-http-request-no-redirect",
     "allow-http-stream",
+    "allow-http-stream-no-redirect",
     "allow-http-cancel",
     "allow-sql-open",
     "allow-sql-run",

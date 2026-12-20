@@ -1,5 +1,20 @@
 # 20. SVG graphics
 
+## Viewing SVG documents
+
+Use the existing document viewer:
+
+```lisp
+(view "/usr/images/jrpg-tiles.svg")
+```
+
+The compiled graphical preview supports Fit/100%/200%, Open, arrows/wheel pan
+and Escape/Quit, with no file writes or source evaluation. It requires unused
+layers0/1 and a free input owner, and reports SVG subset/render refusals.
+Headless/redirected output remains source text; graphical `more` nesting refuses.
+See [SVG in the same viewer](03-files-and-directories.md#svg-in-the-same-viewer)
+for lifetime, size and cleanup rules.
+
 ## Tiled maps
 
 `(require 'tiled)` quietly adds an XML-backed TMX/TSX **data** loader.

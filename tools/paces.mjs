@@ -497,6 +497,37 @@ await check('inverse swaps foreground and background for printed text', () => {
   assert.deepEqual(text.getCellColor(1, 0), { fg: color.white, bg: color.blue });
 });
 
+await check('text rendering shares tint atlases by RGBA value and keeps alpha and quotas distinct', () => {
+  let created = 0;
+  const text = new TextDisplay({atlas: ATLAS, createCanvas: () => { created++; return makeCanvas(); }});
+  text.layout(pageOf(512, 12));
+  for (let x = 0; x < 64; x++) text.setConsoleCell(x, 0, 65,
+    rgba(40 + (x % 6), 50, 60, 255), rgba(9, 8, 7, 0));
+  for (let frame = 0; frame < 3; frame++) renderText(text, makeContext());
+  assert.equal(created, 6, 'equal freshly decoded colors reuse six atlases across frames');
+  text.setConsoleCell(0, 0, 65, rgba(40, 50, 60, 128), rgba(9, 8, 7, 0));
+  renderText(text, makeContext());
+  assert.equal(created, 7, 'alpha is part of the key');
+  for (let value = 0; value < 40; value++) text._tintedAtlas(rgba(value, 1, 2, 255));
+  assert.ok(text._tinted.size <= 32);
+});
+
+await check('text rendering skips alpha-zero backgrounds and coalesces adjacent RGBA runs', () => {
+  const text = new TextDisplay({atlas: ATLAS});
+  text.layout(pageOf(65, 12));
+  for (let x = 0; x < 4; x++) text.setConsoleCell(x, 0, x === 1 ? 65 : 32, color.white, rgba(0, 0, 170, 255));
+  for (let x = 4; x < 6; x++) text.setConsoleCell(x, 0, 32, color.white, rgba(170, 0, 0, 128));
+  text.setConsoleCell(6, 0, 32, color.white, rgba(9, 8, 7, 0));
+  const context = makeContext();
+  renderText(text, context);
+  assert.deepEqual(context.fills, [
+    [toCss(rgba(0, 0, 170, 255)), 0, 0, 32, 12],
+    [toCss(rgba(170, 0, 0, 128)), 32, 0, 16, 12],
+  ]);
+  assert.deepEqual(text.getCellColor(6, 0).bg, rgba(9, 8, 7, 0), 'literal transparent RGB is retained');
+  assert.equal(draws(context).length, 1);
+});
+
 await check('the cursor draws an underline at its cell, and can blink', () => {
   const text = new TextDisplay({ atlas: ATLAS });
   text.layout(pageOf(64, 36));

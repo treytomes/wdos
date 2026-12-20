@@ -68,9 +68,11 @@ Writes each file to the current output, one after another."
 (define (view filename)
   "(view filename)
 Displays text without evaluating it: Markdown for .md/.markdown, lexical
-syntax colors for .lisp, plain text otherwise. Use (more (view filename)) to
+syntax colors for .lisp, plain text otherwise. .svg opens a graphical preview
+on a headed console; redirected/headless output shows source. Use (more (view filename)) to
 page console output. Markdown streams regardless of document size; oversized
-lines/fences and oversized Lisp source use visible bounded fallbacks."
+lines/fences and oversized Lisp source use visible bounded fallbacks. SVG preview
+owns unused layers0/1 and input until Quit; it refuses graphical nesting in more."
   (require 'console-view)
   (view-file! filename (eq? (current-output-port) %bin-view-output)))
 `,

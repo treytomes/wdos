@@ -4,7 +4,7 @@ import { AUDIO_CONTROL as C, AUDIO_LIMIT as L, AUDIO_REASON as R, AUDIO_STATE as
 /** @typedef {{rate:number,count:number,bytes:number}} Metadata */
 /** @typedef {{pcm:Uint8Array|null,decoded:unknown,generation:number,refs:number,charge:number}} Clip */
 /** @typedef {{id:number,flags:number,directory:boolean,lastOp:number,lastReason:number,staging:{meta:Metadata,pcm:Uint8Array,at:number}|null,clip:Clip|null}} Owner */
-/** @typedef {{owner:number,id:number,state:number,reason:number,clip:Clip|null,node:{stop:()=>void,gain:(g:number)=>void}|null}} Voice */
+/** @typedef {{owner:number,id:number,state:number,reason:number,clip:Clip|null,node:{stop:()=>void,gain:(g:number)=>void}|null,stream?:import('../../os/pcm-stream.js').PCMStream,charge?:number}} Voice */
 
 /**
  * Fixed sound tree. A trusted factory binds a distinct backend/provider to every
@@ -26,6 +26,7 @@ export class AudioProvider {
     this.nextOwner = 1; this.nextClip = 1; this.nextVoice = 1;
     this.charged = 0;
     this.mixerCharge = 0;
+    this.masterGain = 1;
     this.releaseObserver = this.backend.observe(() => this.reconcile());
   }
   forHost() { return new AudioProvider(this.factory); }
@@ -115,6 +116,7 @@ export class AudioProvider {
     const node = voice.node; voice.node = null;
     if (state !== 2) { try { node?.stop(); } catch { /* logical cancellation wins */ } }
     if (voice.clip) { this.releaseClip(voice.clip); voice.clip = null; }
+    if (voice.charge) { this.charged -= voice.charge; voice.charge = 0; }
     this.completed.push(voice);
     if (this.completed.length > L.completions) {
       const oldest = this.completed.shift();
@@ -133,32 +135,74 @@ export class AudioProvider {
     const owner = this.handles.get(handle);
     if (!owner) return STATUS.badHandle;
     if (owner.directory && request !== C.capabilities) return STATUS.isDirectory;
-    const query = (/** @type {number[]} */ ([C.capabilities, C.state, C.lastResult, C.voiceState])).includes(request);
+    const query = (/** @type {number[]} */ ([C.capabilities, C.state, C.lastResult, C.voiceState, C.masterGain,C.streamState])).includes(request);
     if (!(owner.flags & (query ? OPEN.read : OPEN.write))) return this.result(owner,request,R.malformed,STATUS.invalid);
     const bad = () => this.result(owner, request, R.malformed, STATUS.invalid);
     const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const sizes = new Map(/** @type {[number,number][]} */ ([[C.capabilities,128],[C.state,16],[C.lastResult,16],[C.abort,8],[C.commit,16],
-      [C.start,32],[C.voiceState,24],[C.stop,16],[C.setGain,24],[C.stopAll,8]]));
+      [C.start,32],[C.voiceState,24],[C.stop,16],[C.setGain,24],[C.stopAll,8],[C.masterGain,16],[C.setMasterGain,16],
+      [C.streamOpen,32],[C.streamState,40],[C.streamFinish,16],[C.streamStart,16]]));
     if (request !== C.begin) {
-      if (sizes.get(request) !== bytes.length || v.getUint16(0,true) !== 1 || v.getUint16(2,true) !== bytes.length || v.getUint32(4,true) !== 0) return bad();
+      if ((request === C.streamWrite ? bytes.length < 18 || bytes.length > 16+L.streamChunk*2 || bytes.length%2!==0 : sizes.get(request) !== bytes.length) ||
+          v.getUint16(0,true) !== 1 || v.getUint16(2,true) !== bytes.length || v.getUint32(4,true) !== 0) return bad();
       const nonzero = (/** @type {number} */ from, /** @type {number} */ to) => bytes.subarray(from,to).some(b => b !== 0);
-      if ((request === C.capabilities || request === C.state || request === C.lastResult || request === C.commit) && nonzero(8,bytes.length)) return bad();
+      if ((request === C.capabilities || request === C.state || request === C.lastResult || request === C.commit || request===C.masterGain) && nonzero(8,bytes.length)) return bad();
       if (request === C.start && (v.getUint32(12,true) || nonzero(24,32))) return bad();
       if (request === C.voiceState && nonzero(16,24)) return bad();
+      if (request === C.streamState && nonzero(16,40)) return bad();
+      if (request === C.streamOpen && nonzero(24,32)) return bad();
     }
     if (request === C.lastResult) { v.setUint32(8,owner.lastOp,true); v.setUint32(12,owner.lastReason,true); return bytes.length; }
+    if(request===C.masterGain){v.setFloat64(8,this.masterGain,true);return 16;}
+    if(request===C.setMasterGain){
+      const gain=v.getFloat64(8,true);
+      if(!Number.isFinite(gain)||gain<0||gain>16)return bad();
+      if(!this.backend.setMasterGain)return this.result(owner,request,R.unsupported,STATUS.invalid);
+      try{this.backend.setMasterGain(gain);}catch{return this.result(owner,request,R.unsupported,STATUS.invalid);}
+      this.masterGain=gain;return this.result(owner,request,R.ok,16);
+    }
     if (request === C.capabilities || request === C.state) {
       const state = S[this.state()];
       if (request === C.state) { v.setUint32(8,state,true); v.setUint32(12,this.active(),true); }
       else {
-        const fields = [state,1,1,8000,48000,5000,L.frames,L.bytes,L.voices,L.owners,L.readers,L.media,
+        // Informational longest duration at minimum rate; not a rate-independent
+        // validation ceiling. Current occupancy can reduce available capacity.
+        const fields = [state,1,1,L.minimumRate,L.maximumRate,Math.floor(1000*L.frames/L.minimumRate),L.frames,L.bytes,L.voices,L.owners,L.readers,L.media,
           this.charged,L.write,8,this.backend.sampleRate(),owner.directory?0:owner.id,this.active()];
         fields.forEach((n,i) => v.setUint32(8+i*4,n,true));
+        [this.backend.stream?1:0,L.streamCapacity,L.streamChunk,64].forEach((n,i)=>v.setUint32(80+i*4,n,true));
       }
       return bytes.length;
     }
     if (request === C.abort) { this.abort(owner); return this.result(owner,request,R.ok,0); }
     if (request === C.stopAll) { this.stopOwner(owner,3,0); return this.result(owner,request,R.ok,0); }
+    if (request === C.streamOpen) {
+      const rate=v.getUint32(8,true),capacity=v.getUint32(12,true),gain=v.getFloat64(16,true);
+      if(rate<L.minimumRate||rate>L.maximumRate||capacity<1920||capacity>L.streamCapacity||!Number.isFinite(gain)||gain<0||gain>1)return bad();
+      if(!this.backend.stream)return this.result(owner,request,R.unsupported,STATUS.invalid);
+      const state=this.state();
+      if(state!=='ready')return this.result(owner,request,R[state],state==='unavailable'?STATUS.invalid:STATUS.busy);
+      if(this.active()>=L.voices||this.nextVoice>0xffffffff)return this.result(owner,request,R.full,STATUS.noSpace);
+      const charge=capacity*14, mixer=this.mixerCharge===0?L.mixer:0;
+      if(!this.reserve(charge+mixer))return this.result(owner,request,R.mediaLimit,STATUS.noSpace);
+      this.mixerCharge+=mixer;
+      const id=this.nextVoice++;
+      /** @type {Voice} */
+      const voice={owner:owner.id,id,state:1,reason:0,clip:null,node:null,charge};
+      this.voices.set(id,voice);
+      try {
+        voice.stream=this.backend.stream(rate,capacity,gain,()=>{
+          if(this.handles.get(handle)===owner&&this.voices.get(id)===voice)this.finish(voice,2,0);
+        });
+        voice.node=voice.stream;
+      } catch {
+        this.voices.delete(id);this.charged-=charge;
+        if(this.active()===0){this.backend.close();this.charged-=this.mixerCharge;this.mixerCharge=0;}
+        return this.result(owner,request,R.unsupported,STATUS.invalid);
+      }
+      v.setUint32(24,owner.id,true);v.setUint32(28,id,true);
+      return this.result(owner,request,R.ok,32);
+    }
     if (request === C.begin) {
       const meta = parseAudioEnvelope(bytes);
       if (!meta) {
@@ -201,8 +245,8 @@ export class AudioProvider {
       if (state !== 'ready') return this.result(owner,request,R[state],state === 'unavailable' ? STATUS.invalid : STATUS.busy);
       if (this.active() >= L.voices || this.nextVoice > 0xffffffff) return this.result(owner,request,R.full,STATUS.noSpace);
       if (this.mixerCharge === 0) {
-        if (!this.reserve(65537 * 4)) return this.result(owner,request,R.mediaLimit,STATUS.noSpace);
-        this.mixerCharge = 65537 * 4;
+        if (!this.reserve(L.mixer)) return this.result(owner,request,R.mediaLimit,STATUS.noSpace);
+        this.mixerCharge = L.mixer;
       }
       const id = this.nextVoice++;
       /** @type {Voice} */
@@ -222,6 +266,24 @@ export class AudioProvider {
     const voice = this.voices.get(v.getUint32(12,true));
     if (!voice || v.getUint32(8,true) !== owner.id || voice.owner !== owner.id) return this.result(owner,request,R.stale,STATUS.invalid);
     this.reconcile();
+    if(request===C.streamState||request===C.streamWrite||request===C.streamFinish||request===C.streamStart){
+      if(!voice.stream)return this.result(owner,request,R.stale,STATUS.invalid);
+      if(request===C.streamState){
+        const snapshot=voice.stream.snapshot();
+        [voice.state===1?(voice.stream.finishing?5:voice.stream.started?1:6):voice.state,snapshot.queued,snapshot.free,snapshot.underruns,snapshot.played,snapshot.chunks].forEach((n,i)=>v.setUint32(16+i*4,Math.min(n,0xffffffff),true));
+        return 40;
+      }
+      if(voice.state!==1)return this.result(owner,request,R.stale,STATUS.invalid);
+      try{
+        if(request===C.streamFinish){voice.stream.finish();return this.result(owner,request,R.ok,0);}
+        if(request===C.streamStart){voice.stream.start();return this.result(owner,request,R.ok,0);}
+        if(!voice.stream.write(bytes.subarray(16)))return this.result(owner,request,R.full,STATUS.busy);
+        return this.result(owner,request,R.ok,bytes.length);
+      }catch{
+        if(voice.stream.closed)this.finish(voice,4,R.unsupported);
+        return this.result(owner,request,R.unsupported,STATUS.invalid);
+      }
+    }
     if (request === C.voiceState) { v.setUint32(16,voice.state,true); v.setUint32(20,voice.reason,true); return 24; }
     if (request === C.stop) { this.finish(voice,3,0); return this.result(owner,request,R.ok,0); }
     if (request === C.setGain) {

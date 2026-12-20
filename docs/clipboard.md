@@ -108,5 +108,10 @@ Unicode and both actual VMs. This is not physical clipboard/keyboard acceptance.
 
 `tools/paces-clipboard.mjs` uses injected backends, actual provider/codec/Host and
 both actual VMs/worker. Browser developer fixture is fake-only. No automatic
-test may read, overwrite or secretly restore the real clipboard. Physical
-acceptance awaits explicit consent; see the [human card](../tools/browser/g6-clipboard-acceptance.md).
+test may read, overwrite or secretly restore the real clipboard.
+
+The user passed the consented short Tauri read/write/native multiline paste/Copy
+card on2026-12-19. That closes practical G6 acceptance for the tested profile;
+other browser permission/gesture and platform/format cases remain deferred.
+Future tests still require separate consent; see the
+[human card](../tools/browser/g6-clipboard-acceptance.md).

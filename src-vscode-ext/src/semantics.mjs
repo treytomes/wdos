@@ -18,13 +18,14 @@ export function bindingAt(language, result, uri, position) {
 }
 async function contexts(language, uri, target, signal) {
   const first = await language.analysis(uri, { signal });
-  if (!target.id?.startsWith('global:')) return [first];
+  if (!target.id?.startsWith('global:') || language.notebookContexts.has(uri)) return [first];
   await language.scan(signal);
   await language.materialize(signal);
   if (language.project && !language.scanComplete) throw new Error('Workspace source coverage is incomplete; global references/rename cannot omit files.');
   const results = [first];
   for (const [candidate, doc] of language.documents) {
-    if (candidate === uri || !nodes(doc.parsed.nodes).some((node) => node.kind === 'symbol' && node.name === target.name)) continue;
+    if (candidate === uri || language.notebookContexts.has(candidate)
+      || !nodes(doc.parsed.nodes).some((node) => node.kind === 'symbol' && node.name === target.name)) continue;
     results.push(await language.analysis(candidate, { signal }));
   }
   return results;
@@ -58,6 +59,7 @@ async function renamePlan(language, uri, position, signal) {
   const result = await language.analysis(uri, { signal }), target = bindingAt(language, result, uri, position);
   const initial = revisions(language);
   const definition = target.definition;
+  if (language.notebookContexts.has(uri)) throw new Error('Notebook rename is deferred; cell source order is not live execution history.');
   if (!definition || definition.generated || definition.kind === 'macro' || definition.kind === 'type')
     throw new Error('Rename needs an ordinary, non-generated source binding.');
   if (!language.allowed(definition.uri) || language.libraries.has(definition.uri)) throw new Error('Runtime/library sources are read-only for rename.');

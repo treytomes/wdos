@@ -111,6 +111,73 @@ await check('the buffer follows the page and pixels round-trip', () => {
   assert.throws(() => pixel.setPixel(0, 0, 'red'), TypeError);
 });
 
+await check('sprite selective LRU keeps hot images and tints within unchanged surface/pixel budgets', () => {
+  let created=0;
+  const plane=new SpriteDisplay({createCanvas:()=>{created++;return makeCanvas();}});
+  const image={width:64,height:96,data:new Uint8ClampedArray(64*96*4).fill(255)};
+  const hot=new Sprite({image,x:100,y:100}),tinted=new Sprite({image,x:200,y:100});
+  plane.add(hot);plane.layout(pageOf(640,480));plane.render(makeContext(),pageOf(640,480));
+  const original=plane._assets.get(image)?.canvas;assert.ok(original);
+  plane.add(tinted);
+  for(let i=0;i<90;i++){
+    tinted.tint=rgba(i%40,1,2,255);
+    plane.render(makeContext(),pageOf(640,480));
+    assert.equal(plane._assets.get(image)?.canvas,original,'hot base survives tint evictions');
+    assert.ok(plane._assetCount<=32);assert.ok(plane._assetPixels<=4194304);
+    assert.equal(plane._surfaceLRU.size,plane._assetCount);
+  }
+  assert.equal(created,91,'one base plus cold tints; no full-cache flush');
+  plane.clear();assert.equal(original.width,0);assert.equal(plane._surfaceLRU.size,0);
+  const failed=new SpriteDisplay({createCanvas:()=>{throw new Error('conversion failed');}});
+  assert.throws(()=>failed._drawableSurface(image),/conversion failed/u);
+  assert.equal(failed._assets.size,0);assert.equal(failed._assetCount,0);
+});
+
+await check('tile spatial culling preserves insertion/cover order and reuses coordinates for value patches', () => {
+  const image=Object.assign(makeCanvas(),{width:384,height:64});
+  const plane=new TileDisplay({image,tileSize:64,cellSize:64});
+  plane.layout(pageOf(640,480));plane.setOrigin(-320.25,-255.25);
+  /** @type {Array<[string,number]>} */ const entries=[];
+  for(let y=0;y<32;y++)for(let x=0;x<32;x++)entries.push([`${x},${y}`,(x+y)%6]);
+  plane.replaceMap(new Map(entries.reverse()),32,32);
+  const context=makeContext();plane.render(context,pageOf(640,480));
+  const expected=entries.map(([k])=>{
+    const comma=k.indexOf(','),x=Number(k.slice(0,comma)),y=Number(k.slice(comma+1));
+    return /** @type {[number,number]} */([x*64-320.25,y*64-255.25]);})
+    .filter(([x,y])=>x+64>0&&y+64>0&&x<640&&y<480);
+  assert.deepEqual(context.draws.map(draw=>[draw[5],draw[6]]),expected);
+  assert.ok(plane.visited<=100);assert.equal(plane.culled,1024-plane.visited);
+  const coordinates=plane._indexedAll;
+  plane.patchMap([{x:6,y:5,index:3}]);plane.render(makeContext(),pageOf(640,480));
+  assert.equal(plane._indexedAll,coordinates,'water index changes do not rebuild geometry');
+  plane.patchMap([{x:6,y:5,index:-1}]);plane.render(makeContext(),pageOf(640,480));
+  assert.notEqual(plane._indexedAll,coordinates);
+  plane.overlap=true;
+  const cover=makeContext();plane.render(cover,pageOf(640,480));
+  const positions=cover.draws.map(draw=>/** @type {[number,number]} */([Number(draw[5]),Number(draw[6])]));
+  assert.deepEqual(positions,[...positions].sort((a,b)=>a[1]-b[1]||a[0]-b[0]));
+  plane.clear();assert.equal(plane._mapWidth,0);assert.equal(plane._mapHeight,0);
+});
+
+await check('sprite selective LRU retains a hot image while old cold-image entries are discarded', () => {
+  let created=0;
+  const plane=new SpriteDisplay({createCanvas:()=>{created++;return makeCanvas();}});
+  const images=Array.from({length:41},()=>({width:64,height:96,data:new Uint8ClampedArray(64*96*4)}));
+  const first=images[0];assert.ok(first);
+  const hot=new Sprite({image:first,x:100,y:100}),cold=new Sprite({image:first,x:200,y:100});
+  plane.add(hot);plane.layout(pageOf(640,480));plane.render(makeContext(),pageOf(640,480));
+  const surface=plane._assets.get(first)?.canvas;assert.ok(surface);plane.add(cold);
+  for(let frame=0;frame<90;frame++){
+    const image=images[1+frame%40];assert.ok(image);cold.image=image;
+    plane.render(makeContext(),pageOf(640,480));
+    assert.equal(plane._assets.get(first)?.canvas,surface);
+    assert.ok(plane._assets.size<=32);assert.ok(plane._assetCount<=32);
+    assert.equal(plane._surfaceLRU.size,plane._assetCount);
+  }
+  assert.equal(created,91);plane.clear();assert.equal(surface.width,0);
+  assert.equal(plane._assets.size,0);assert.equal(plane._surfaceLRU.size,0);
+});
+
 await check('alpha blending is source-over', () => {
   const pixel = new PixelDisplay();
   pixel.layout(pageOf(4, 4));

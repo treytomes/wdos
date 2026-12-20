@@ -88,6 +88,69 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
 
 ## Quirks & Gotchas
 
+- **VM toolbar zoom is logical relayout, not DPR or browser zoom.**
+  `Page.setZoom` accepts integers1..16, divides the chrome-free viewport and
+  relays out installed/hidden reserves together. Above1x backing DPR is1 and
+  CSS enlargement is integer/pixelated; residual edges stay black. Pointer
+  positions/pixel wheel deltas divide by `ConsoleInput.presentationScale`;
+  native caret offsets/heights multiply once, never DPR. Trusted REPL blocks
+  reflow without completing their pending reader; ordinary line resize behavior
+  is unchanged. `view-controls.js` targets the whole browser document or actual
+  Tauri window and follows real state/refusals. Check view-controls plus display,
+  pointer/text/repl-clipboard. Isolated browser fixture is not physical/Tauri
+  certification; never launch the personal app automatically.
+
+- **PCM streams use a bounded audio-clock queue, not frame-paced sample playback.**
+  Core `audio-open-stream` opens silent priming; write1..1912 signed16 samples,
+  Start after prefill, Finish/drain, Stop on unwind. Sound-local33..37 under27,
+  existing3840-byte atomic transport; no ABI/budget/activation change. One of
+  eight voices and capacity1920..48000*14 shared media, maximum64 queued chunks.
+  Capacity refusal returns#f/zero consumed; retain/retry the same chunk. Native
+  BufferSources schedule consecutive ends on currentTime; starvation is silence,
+  one episode per gap then fresh20ms lead, never replay. PCMStream also powers
+  recording clocks. All canonical stream tokens, even stale, refuse both image
+  directions; reference control receipts retain identity and don't repeat effects.
+  Suspension/halt/restore share finite cancellation and master gain. Check
+  `--module audio-stream` and audio; compiled guarded examples load quietly.
+  Physical listening remains separate; no hard-real-time/gapless/RSS promise.
+
+- **Sprite frame swaps retain immutable conversion caches.** `src/os/sprites.js`
+  must not clear an entire `SpriteDisplay` on image/tint changes, including
+  off-screen actors. The renderer keeps a per-surface LRU under the unchanged
+  32-surface/4194304-pixel cap, preserves hot bases across cold tints/images and
+  cleans provisional failures. Remove/clear/reset still dispose backing.
+- **World tile patches do not relax visible-cell bounds.**
+  `(set-tile-cells! d updates)` uses synchronous graphics432: count plus at most
+  240 `(x y signed-index)` triples, validated atomically inside the last full
+  map's declared extent. `#f` deletes; duplicates/poisoned suffixes fail without
+  prefix writes. Clear removes the extent; legacy scroll/set-cell do not expand
+  it. Spatial indexing preserves insertion/cover order and reuses coordinates
+  for value-only patches. Check graphics `"world tile patches"` and layers;
+  display/compiled bridge changes require compiler, documentation and shell.
+
+- **`view` dispatches headed `.svg` to an owned preview, not another command.**
+  `lib/view-svg.lisp` loads quietly; text/Markdown/Lisp and headless/redirected
+  SVG still use console-view's row sink. Graphical `more` nesting/raw/UI/caller
+  reserves refuse. Preview owns text0/pixel1; one general scope and `ui-drive!`,
+  no console screen lease/writes. Fit/100%/200%, F2/Open, arrows/wheel and Quit;
+  100% is normalized viewBox units, actual CSS page has96/24/16px insets.
+  SVG/render preflight precedes replacement; resource registry retains cleanup
+  refusals. Clip the image viewport with source rectangles, never bleed into
+  header/footer. Uninstall/release both planes and images on unwind; persistent
+  Host failures may require teardown. Check graphics `--check "SVG view"` and
+  console-view; no physical GPU/input certification.
+
+- **Audio master volume is per Host, before the unchanged output clamp.**
+  `audio-master-volume` / `set-audio-master-volume!` are boot APIs, finite0..16,
+  unity default, zero mute, boost can clip. Sound-local controls31/32 under27
+  use16-byte packets/f64 at8; never confuse terminal geometry/text controls.
+  Configure before activation without context/source creation; current/future
+  voices share master/8 pre-scale, original voice gain and curve budget remain.
+  Last-voice mixer disposal retains gain; fresh Host/restore/reboot resets1.
+  Getter does not create a writer on reader exhaustion; failed setter acquisition
+  does not open another owner for diagnostics. Mounted init may set it explicitly;
+  no `.wdos.json` alias or personal init edit. Check audio `--check "master volume"`.
+
 - **I11 Tiled is a strict optional data loader, not an editor/graphics importer.**
   `(require 'tiled)` uses XML and ordinary VFS reads only; `tiled-load` follows
   one TSX, `string->tiled` is inline-only. `docs/tiled.md` freezes refusals and
@@ -206,7 +269,10 @@ an inactive entry afterwards; that is cosmetic and it no longer runs.
   halt/reboot/accepted restore cancel unissued work; issued writes can finish
   after cancellation, no rollback. Returned strings are image data, not authority.
   Check `--module clipboard`, both VMs and injected backends; native unit tests
-  never open OS clipboard. Physical tests still need explicit consent/card.
+  never open OS clipboard. The user passed the short practical Tauri multiline
+  REPL paste/Copy and Unicode/multiline API write/read card on2026-12-19. G6 is
+  closed for that scope, not every browser/format/isolation case. Future physical
+  tests still need explicit consent/card; no agent OS clipboard access was granted.
   Reference preflight is a private host primitive so64KiB fits its unchanged
   time budget. Per-request AbortSignals isolate shared browser actions; a
   cancelled late job stays charged but cannot claim a later unrelated interrupt.

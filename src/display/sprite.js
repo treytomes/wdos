@@ -356,6 +356,8 @@ export class SpriteDisplay extends Display {
     this._assets = new Map();
     this._assetPixels = 0;
     this._assetCount = 0;
+    /** @type {Map<Drawable,{image:SpriteImage,key:string|null,pixels:number}>} */
+    this._surfaceLRU = new Map();
     this._sortByY = Boolean(sortByY);
     this._width = 0;
     this._height = 0;
@@ -512,15 +514,16 @@ export class SpriteDisplay extends Display {
     if (!source) return /** @type {Drawable} */ (/** @type {unknown} */ (image));
 
     const entry = this._assetsFor(image);
-    if (entry.canvas) return entry.canvas;
+    if (entry.canvas) { this._touchSurface(entry.canvas); return entry.canvas; }
 
-    this._assetRoom(image.width * image.height);
-    const canvas = this._uploadPixels(image.width, image.height, target => target.set(source));
+    let canvas;
+    try {
+      this._assetRoom(image.width * image.height);
+      canvas = this._uploadPixels(image.width, image.height, target => target.set(source));
+    }
+    finally { this._dropEmptyAsset(image, entry); }
     if (!canvas) return null;
-    entry.canvas = canvas;
-    this._assets.set(image, entry);
-    this._assetPixels += image.width * image.height;
-    this._assetCount += 1;
+    this._cacheSurface(image, entry, null, canvas, image.width * image.height);
     return canvas;
   }
 
@@ -536,14 +539,17 @@ export class SpriteDisplay extends Display {
     const entry = this._assetsFor(image);
     const key = toCss(tint);
     const cached = entry.tints.get(key);
-    if (cached) return cached;
+    if (cached) { this._touchSurface(cached); return cached; }
 
-    const pixels = this._readPixels(image);
-    if (!pixels) return null;
+    let pixels;
+    try { pixels = this._readPixels(image); }
+    finally { if (!pixels) this._dropEmptyAsset(image, entry); }
+    if (!pixels) { this._dropEmptyAsset(image, entry); return null; }
 
-    this._assetRoom(pixels.width * pixels.height);
     const source = pixels.data;
-    const canvas = this._uploadPixels(pixels.width, pixels.height, output => {
+    let canvas;
+    try { this._assetRoom(pixels.width * pixels.height);
+      canvas = this._uploadPixels(pixels.width, pixels.height, output => {
       for (let i = 0; i < source.length; i += 4) {
         const r = source[i];
         const g = source[i + 1];
@@ -555,12 +561,9 @@ export class SpriteDisplay extends Display {
         output[i + 2] = Math.round((b * tint.b) / 255);
         output[i + 3] = Math.round((a * tint.a) / 255);
       }
-    });
+    }); } finally { this._dropEmptyAsset(image, entry); }
     if (!canvas) return null;
-    entry.tints.set(key, canvas);
-    this._assets.set(image, entry);
-    this._assetPixels += pixels.width * pixels.height;
-    this._assetCount += 1;
+    this._cacheSurface(image, entry, key, canvas, pixels.width * pixels.height);
     return canvas;
   }
 
@@ -594,7 +597,38 @@ export class SpriteDisplay extends Display {
    * Eviction changes no sprite or image authority. @param {number} pixels size */
   _assetRoom(pixels) {
     if (pixels > 4194304) throw new Error('sprite conversion exceeds pixel limit');
-    if (this._assetCount >= 32 || this._assetPixels + pixels > 4194304) this.clearAssets();
+    while (this._assetCount >= 32 || this._assetPixels + pixels > 4194304) {
+      const oldest = this._surfaceLRU.entries().next().value;
+      if (!oldest) throw new Error('sprite conversion cache accounting');
+      const [surface, record] = oldest;
+      const entry = this._assets.get(record.image);
+      if (entry) {
+        if (record.key === null) entry.canvas = null; else entry.tints.delete(record.key);
+        this._dropEmptyAsset(record.image, entry);
+      }
+      surface.width = surface.height = 0;
+      this._surfaceLRU.delete(surface);
+      this._assetCount -= 1;
+      this._assetPixels -= record.pixels;
+    }
+  }
+
+  /** @param {Drawable} surface accepted cache hit */
+  _touchSurface(surface) {
+    const record = this._surfaceLRU.get(surface);
+    if (record) { this._surfaceLRU.delete(surface); this._surfaceLRU.set(surface, record); }
+  }
+  /** @param {SpriteImage} image source @param {{canvas:Drawable|null,tints:Map<string,Drawable>}} entry */
+  _dropEmptyAsset(image, entry) {
+    if (!entry.canvas && entry.tints.size === 0 && this._assets.get(image) === entry) this._assets.delete(image);
+  }
+  /** @param {SpriteImage} image source @param {{canvas:Drawable|null,tints:Map<string,Drawable>}} entry
+   * @param {string|null} key tint key @param {Drawable} surface accepted surface @param {number} pixels charge */
+  _cacheSurface(image, entry, key, surface, pixels) {
+    if (key === null) entry.canvas = surface; else entry.tints.set(key, surface);
+    this._assets.set(image, entry);
+    this._surfaceLRU.set(surface, {image, key, pixels});
+    this._assetPixels += pixels; this._assetCount += 1;
   }
 
   /** Deterministically discard native canvas backing, including replaced tints. */
@@ -607,6 +641,7 @@ export class SpriteDisplay extends Display {
       entry.tints.clear();
     }
     this._assets.clear();
+    this._surfaceLRU.clear();
     this._assetPixels = 0;
     this._assetCount = 0;
   }

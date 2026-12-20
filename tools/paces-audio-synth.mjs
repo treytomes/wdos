@@ -36,7 +36,7 @@ const cases = [
     "(every (lambda (w) (let* ((p (list (cons 'waveform w))) (v (audio-synth-samples p 8000 0.01 42)) (c (audio-floats->clip v 8000)) (copy (audio-clip-samples c))) (and (= (vector-ref v 0) 0) (= (vector-ref v 79) 0) (all-samples? (audio-synth-samples (cons '(amplitude . 0) p) 8000 0.01 42) zero?) (all-samples? (audio-synth-samples (cons '(low-pass . 0) p) 8000 0.01 42) zero?) (all-samples? (audio-synth-samples (cons '(high-pass . 1) p) 8000 0.01 42) zero?) (equal? copy (list->vector (map audio-float->signed16 (vector->list v)))) (begin (vector-set! copy 0 123) (= (audio-clip-sample c 0) 0))))) (map car (audio-synth-waveforms)))"],
   ['v2 every numeric field rejects nonfinite malformed values',
     "(every (lambda (field) (every (lambda (x) (refuses? (lambda () (audio-synth-parameters (list '(waveform . fmsyn) (cons (car field) x)))))) (list +nan.0 +inf.0 -inf.0 #f 'bad '(1)))) %synth-fields)"],
-  ['v2 richest kernel maximum sample bound and cost sanity',
+  ['v2 richest kernel legacy five-second sample count and cost sanity',
     "(let ((v (audio-synth-samples '((waveform . voice)) 48000 5 42))) (and (= (vector-length v) 240000) (= (vector-ref v 239999) 0) (all-samples? v (lambda (x) (and (finite? x) (<= -1 x 1))))))"],
   ['v2 exact new PCM golden phase corners',
     "(let ((p '((frequency . 1000) (attack . 0) (release . 0) (amplitude . 1)))) (and (equal? (audio-clip-samples (audio-synthesize (cons '(waveform . breaker) p) 8000 1/1000 0)) #(32767 28672 16384 -4096 -32768 -28672 -16384 4096)) (equal? (audio-clip-samples (audio-synthesize (cons '(waveform . tan) p) 8000 1/1000 0)) #(0 4096 0 -4096 0 4096 0 -4096)) (equal? (audio-clip-samples (audio-synthesize (cons '(waveform . whistle) p) 8000 1/1000 0)) #(0 18536 26214 18536 0 -18536 -26214 -18536)) (equal? (audio-clip-samples (audio-synthesize (cons '(waveform . voice) p) 8000 1/1000 0)) #(0 13902 13107 13902 0 -13902 -13107 -13902))))"],
@@ -62,8 +62,10 @@ const cases = [
     "(and (all-samples? (audio-synth-samples '((low-pass . 0)) 8000 1/100 2) zero?) (all-samples? (audio-synth-samples '((high-pass . 1)) 8000 1/100 2) zero?) (let ((v (audio-synth-samples '((attack . 0) (release . 0) (frequency . 0) (amplitude . 1) (low-pass . 0.5)) 8000 1/2000 0))) (equal? v #(0.5 0.75 0.875 0.9375))))"],
   ['amplitude silence, Nyquist clamp and filter overshoot bounded',
     "(and (all-samples? (audio-synth-samples '((amplitude . 0)) 8000 0.01 1) zero?) (equal? (audio-synth-samples '((frequency . 20000)) 8000 0.01 1) (audio-synth-samples '((frequency . 4000)) 8000 0.01 1)) (all-samples? (audio-synth-samples '((amplitude . 1) (frequency . 100) (attack . 0) (release . 0) (high-pass . 0.01)) 8000 0.01 1) (lambda (x) (and (finite? x) (<= -1 x 1)))))"],
-  ['vector helpers reject count and five-second limits',
-    "(and (refuses? (lambda () (audio-floats->clip (make-vector 40001 0) 8000))) (refuses? (lambda () (audio-floats->clip (make-vector 240001 0) 48000))) (refuses? (lambda () (audio-normalize-samples #() 1))) (refuses? (lambda () (audio-normalize-samples #(1) +nan.0))))"],
+  ['vector helpers accept long-form samples and reject resource bounds',
+    "(and (= (audio-clip-sample-count (audio-floats->clip (make-vector 40001 0) 8000)) 40001) (= (audio-clip-sample-count (audio-floats->clip (make-vector 240001 0) 48000)) 240001) (refuses? (lambda () (audio-floats->clip (make-vector (+ %audio-maximum-samples 1) 0) 48000))) (refuses? (lambda () (audio-normalize-samples #() 1))) (refuses? (lambda () (audio-normalize-samples #(1) +nan.0))))"],
+  ['long-form sample count preflights huge duration without multiplication overflow',
+    "(and (= (%synth-count 8000 6) 48000) (= (%synth-count 48000 6) 288000) (= (%synth-count 8000 (/ %audio-maximum-samples 8000)) %audio-maximum-samples) (= (%synth-count 48000 (/ (+ %audio-maximum-samples 1/2) 48000)) %audio-maximum-samples) (refuses? (lambda () (%synth-count 8000 (/ (+ %audio-maximum-samples 1) 8000)))) (refuses? (lambda () (%synth-count 8000 1e308))) (refuses? (lambda () (%synth-count 8000 (expt 10 400)))) (refuses? (lambda () (%synth-count 8000 +nan.0))))"],
   ['all presets deterministic, varied, and finite',
     "(every (lambda (name) (let* ((p (audio-synth-preset name 42)) (c (audio-synthesize p 8000 1/100 42))) (and (equal? p (audio-synth-preset name 42)) (not (equal? p (audio-synth-preset name 43))) (audio-clip? c)))) '(pickup jump laser hit explosion))"],
   ['randomization and mutation bounded, explicit, nonmutating',
@@ -75,14 +77,17 @@ const cases = [
   ['nonfinite data, params and conversion refuse',
     "(every (lambda (x) (and (refuses? (lambda () (audio-float->signed16 x))) (refuses? (lambda () (audio-floats->clip (vector 0 x) 8000))) (refuses? (lambda () (audio-normalize-samples (vector x) 1))) (refuses? (lambda () (audio-synth-parameters (list (cons 'frequency x))))))) (list +nan.0 +inf.0 -inf.0 #f 'oops))"],
   ['duration, rate, seed, amount and preset errors',
-    "(and (every (lambda (args) (refuses? (lambda () (apply audio-synthesize args)))) (list (list '() 7999 1 0) (list '() 48001 1 0) (list '() 8000 0 0) (list '() 8000 6 0) (list '() 8000 1/100000 0) (list '() 8000 +inf.0 0) (list '() 8000 1 -1) (list '() 8000 1 2147483647) (list '() 8000 1 1.0))) (refuses? (lambda () (audio-synth-mutate '() 1 2))) (refuses? (lambda () (audio-synth-preset 'bad 1))) (refuses? (lambda () (audio-floats->clip #() 8000))) (refuses? (lambda () (audio-floats->clip #(0) 7999))))"],
+    "(and (every (lambda (args) (refuses? (lambda () (apply audio-synthesize args)))) (list (list '() 7999 1 0) (list '() 48001 1 0) (list '() 8000 0 0) (list '() 8000 1000 0) (list '() 8000 1/100000 0) (list '() 8000 +inf.0 0) (list '() 8000 1 -1) (list '() 8000 1 2147483647) (list '() 8000 1 1.0))) (refuses? (lambda () (audio-synth-mutate '() 1 2))) (refuses? (lambda () (audio-synth-preset 'bad 1))) (refuses? (lambda () (audio-floats->clip #() 8000))) (refuses? (lambda () (audio-floats->clip #(0) 7999))))"],
   ['standard streams and last result preserved by quiet require',
     '(equal? (with-output-to-string (lambda () (audio-synthesize \'() 8000 0.01 1) (display "plain") (write 123))) "plain123")'],
-  ['maximum clip bound and work sanity',
+  ['legacy five-second clip count and work sanity',
     "(let ((c (audio-synthesize '((frequency . 0) (attack . 0) (release . 0)) 48000 5 0))) (and (= (audio-clip-sample-count c) 240000) (= (audio-clip-duration c) 5) (= (audio-clip-sample c 239999) 16384)))"],
 ];
 
 group('pure synthesis actual evaluators');
+await check('compiled long-form synthesis generates six seconds at both rate endpoints without device access',async()=>{
+  await truth("(every (lambda (rate) (let ((c (audio-synthesize '((waveform . sine)) rate 6 42))) (and (= (audio-clip-duration c) 6) (= (audio-clip-sample-count c) (* rate 6)) (= (audio-clip-sample c 0) 0) (= (audio-clip-sample c (- (* rate 6) 1)) 0)))) '(8000 48000))",true);
+});
 for (const [name, expr] of cases) {
   for (const compiled of [false, true]) {
     await check(`${compiled ? 'compiled' : 'reference'} ${name}`, () => truth(expr, compiled));

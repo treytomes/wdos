@@ -123,12 +123,19 @@ A fresh bytevector of the raster's pixels as straight-alpha RGBA, four bytes a p
   (let* ((data (%raster-data r)) (n (bytevector-length data)) (out (make-bytevector n 0)))
     (do ((k 0 (+ k 4))) ((= k n) out)
       (let ((a (bytevector-u8-ref data (+ k 3))))
-        (if (> a 0)
+         (if (= a 255)
+             (begin
+               ;; Opaque premultiplied channels are already straight channels.
+               (bytevector-u8-set! out k (bytevector-u8-ref data k))
+               (bytevector-u8-set! out (+ k 1) (bytevector-u8-ref data (+ k 1)))
+               (bytevector-u8-set! out (+ k 2) (bytevector-u8-ref data (+ k 2)))
+               (bytevector-u8-set! out (+ k 3) 255))
+         (if (> a 0)
             (begin
               (bytevector-u8-set! out k (%raster-straight (bytevector-u8-ref data k) a))
               (bytevector-u8-set! out (+ k 1) (%raster-straight (bytevector-u8-ref data (+ k 1)) a))
               (bytevector-u8-set! out (+ k 2) (%raster-straight (bytevector-u8-ref data (+ k 2)) a))
-              (bytevector-u8-set! out (+ k 3) a)))))))
+               (bytevector-u8-set! out (+ k 3) a))))))))
 
 (define (raster->image r)
   "(raster->image raster)

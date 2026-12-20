@@ -19,6 +19,7 @@ const { benchmarkSummary } = require('./benchmark-evidence');
 const { PackageManager, packageSummary } = require('./package');
 const { PublisherManager, publisherSummary } = require('./publisher');
 const { confirmPublisher } = require('./publisher-confirm');
+const { registerNotebooks } = require('./notebook');
 
 let client = null;
 let serverActive = false;
@@ -598,7 +599,28 @@ async function startLanguageServer() {
   const watcher = toolWatchers.startLanguage();
   const owned = new lc.LanguageClient('wdos', 'wdos language server',
     { command: config().get('nodePath', 'node'), args: argumentsFor('--lsp', folderFor()), options: { windowsHide: true } },
-    { documentSelector: [{ language: 'wdos', scheme: 'file' }, { language: 'wdos', scheme: 'untitled' }],
+     { documentSelector: [{ language: 'wdos', scheme: 'file' }, { language: 'wdos', scheme: 'untitled' },
+         { language: 'wdos', scheme: 'vscode-notebook-cell' }],
+       middleware: {
+         async didOpen(document, next) {
+           if (document.uri.scheme === 'vscode-notebook-cell') {
+             const owns = book => book.notebookType === 'wdos-lisp-notebook'
+               && book.getCells().some(cell => cell.document.uri.toString() === document.uri.toString());
+             let notebook = vscode.workspace.notebookDocuments.find(owns);
+             // VS Code can open a cell's TextDocument before publishing its owner.
+             // Wait for that explicit event, not a guessed URI-to-file conversion.
+             if (!notebook && document.uri.path.endsWith('.lispnb')) notebook = await new Promise(resolve => {
+               const listener = vscode.workspace.onDidOpenNotebookDocument(book => {
+                 if (owns(book)) { clearTimeout(timer); listener.dispose(); resolve(book); }
+               });
+               const timer = setTimeout(() => { listener.dispose(); resolve(null); }, 1000);
+             });
+             if (!notebook) return;
+             await owned.sendRequest('wdos/notebookContext', { uri: document.uri.toString(), notebook: notebook.uri.toString() });
+           }
+           return next(document);
+         },
+       },
       synchronize: { fileEvents: watcher },
       outputChannelName: 'wdos language server',
       errorHandler: {
@@ -837,6 +859,8 @@ function activate(extensionContext) {
   registerSpelling(context, vscode, log);
   registerMcp();
   registerDebug();
+  registerNotebooks({ vscode, context, projectFor, nodePath: uri => config(uri).get('nodePath', 'node'),
+    runtimeRoot: uri => config(uri).get('runtimeRoot'), trusted, log });
   publisherManager = new PublisherManager({ busy: () => Boolean(packageManager?.active || testExplorer?.status().active) });
   context.subscriptions.push({ dispose: () => { void publisherManager.dispose(); } });
   packageManager = new PackageManager({ server: context.asAbsolutePath('dist/package-server.mjs'),

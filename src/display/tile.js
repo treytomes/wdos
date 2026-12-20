@@ -165,6 +165,17 @@ export class TileDisplay extends Display {
     this._originY = 0;
     this._overlap = false;
     this._cells = new Map();
+    this._mapWidth = 0;
+    this._mapHeight = 0;
+    this._coordinateVersion = 0;
+    this._indexedVersion = -1;
+    /** @type {Map<string,number>|null} */
+    this._indexedCells = null;
+    /** @type {Map<number,Array<{key:string,x:number,y:number,order:number}>>} */
+    this._indexedRows = new Map();
+    /** @type {Array<{key:string,x:number,y:number,order:number}>} */
+    this._indexedAll = [];
+    this._visited = 0;
     /** @type {TileSource | null} the tile set, once it has been uploaded to a canvas */
     this._surface = null;
     this._width = 0;
@@ -344,6 +355,8 @@ export class TileDisplay extends Display {
   get culled() {
     return this._culled;
   }
+  /** @returns {number} coordinate records visited by the last render */
+  get visited() { return this._visited; }
 
   /** @param {import('./page.js').PageLike} page - the page to size the grid to */
   layout(page) {
@@ -380,6 +393,7 @@ export class TileDisplay extends Display {
     }
     const tile = integer(index, 'tile index');
     if (tile < 0) throw new RangeError('tile index must be zero or greater');
+    if (!this._cells.has(key(cx, cy))) this._coordinateVersion++;
     this._cells.set(key(cx, cy), tile);
     this.markDirty();
     return this;
@@ -404,8 +418,38 @@ export class TileDisplay extends Display {
    */
   clear() {
     this._cells.clear();
+    this._mapWidth = this._mapHeight = 0;
+    this._coordinateVersion++;
+    this._indexedRows.clear(); this._indexedAll = []; this._indexedCells = null;
     this.markDirty();
     return this;
+  }
+  /** @param {Map<string,number>} cells complete replacement @param {number} [width] declared width
+   * @param {number} [height] declared height */
+  replaceMap(cells, width = this._mapWidth, height = this._mapHeight) {
+    this._cells = cells; this._mapWidth = width; this._mapHeight = height;
+    this._coordinateVersion++; this.markDirty();
+  }
+  /** @param {Array<{x:number,y:number,index:number}>} changes prevalidated atomic patch */
+  patchMap(changes) {
+    for (const {x,y,index} of changes) {
+      const k = key(x,y), present = this._cells.has(k);
+      if (index < 0) { if (present) { this._cells.delete(k); this._coordinateVersion++; } }
+      else { if (!present) this._coordinateVersion++; this._cells.set(k,index); }
+    }
+    if (changes.length) this.markDirty();
+  }
+  _indexCoordinates() {
+    if (this._indexedCells === this._cells && this._indexedVersion === this._coordinateVersion) return;
+    this._indexedRows.clear(); this._indexedAll = [];
+    let order = 0;
+    for (const k of this._cells.keys()) {
+      const comma = k.indexOf(','), x = Number(k.slice(0,comma)), y = Number(k.slice(comma+1));
+      const record = {key:k,x,y,order:order++};
+      const row = this._indexedRows.get(y) ?? [];
+      row.push(record); this._indexedRows.set(y,row); this._indexedAll.push(record);
+    }
+    this._indexedCells = this._cells; this._indexedVersion = this._coordinateVersion;
   }
 
   /**
@@ -424,8 +468,7 @@ export class TileDisplay extends Display {
       const next = x + shift;
       if (next >= 0) moved.set(key(next, y), index);
     }
-    this._cells = moved;
-    this.markDirty();
+    this.replaceMap(moved);
     return this;
   }
 
@@ -445,8 +488,7 @@ export class TileDisplay extends Display {
       const next = y + shift;
       if (next >= 0) moved.set(key(x, next), index);
     }
-    this._cells = moved;
-    this.markDirty();
+    this.replaceMap(moved);
     return this;
   }
 
@@ -460,6 +502,7 @@ export class TileDisplay extends Display {
   render(ctx, page) {
     this._drawn = 0;
     this._culled = 0;
+    this._visited = 0;
     if (this._cells.size === 0) return;
 
     const surface = this._drawableSurface();
@@ -474,13 +517,31 @@ export class TileDisplay extends Display {
     const drawHeight = this._overlap ? tileHeight : cellHeight;
     // Cells sized to their tile cannot overlap, so they keep the map's order;
     // overlapping ones go row-major, which is what makes the cover predictable.
-    const cells = this._overlap ? rowMajor(this._cells) : this._cells;
+    this._indexCoordinates();
+    let cells = this._indexedAll;
+    if (this._oddRowOffset === 0 && this._oddColOffset === 0) {
+      const minX = Math.floor((-this._originX-drawWidth)/cellWidth)+1;
+      const maxX = Math.ceil((page.width-this._originX)/cellWidth)-1;
+      const minY = Math.floor((-this._originY-drawHeight)/cellHeight)+1;
+      const maxY = Math.ceil((page.height-this._originY)/cellHeight)-1;
+      cells = [];
+      for (const [y,row] of this._indexedRows) {
+        if (y < minY || y > maxY) continue;
+        for (const record of row) if (record.x >= minX && record.x <= maxX) cells.push(record);
+      }
+      this._culled = this._cells.size-cells.length;
+    }
+    // Preserve insertion order for nonoverlap, and covering order for overlap.
+    if (cells !== this._indexedAll || this._overlap) cells = [...cells].sort(this._overlap
+      ? (a,b)=>a.y-b.y||a.x-b.x : (a,b)=>a.order-b.order);
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;
 
-    for (const [coords, index] of cells) {
-      const [x, y] = coords.split(',').map(Number);
+    for (const {key:k,x,y} of cells) {
+      this._visited++;
+      const index = this._cells.get(k);
+      if (index === undefined) continue;
       const oddRow = Math.abs(y % 2) === 1;
       const oddCol = Math.abs(x % 2) === 1;
 

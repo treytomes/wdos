@@ -85,6 +85,7 @@ export class ConsoleInput {
     this.text = new TextCapture(this);
     this.promptClipboard = new PromptClipboard(this);
     this.pointer = new PointerInput(this);
+    this.presentationScale = 1;
     /** @type {{width:number,height:number}|null} actual measured glyph geometry */
     this.cell = null;
     this.width = 0;

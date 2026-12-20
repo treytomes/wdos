@@ -38,6 +38,7 @@
  * @property {string | Uint8Array} [body] request body, as text or bytes
  * @property {number} [timeout_ms] request timeout in milliseconds; the desktop's `http_request` gives up on it, and a plain `fetch` gets it as an abort signal; for `httpStream`, how long the head may take
  * @property {number} [idle_ms] for `httpStream`: how long the body may go quiet before the desktop gives the request up (five minutes unless said)
+ * @property {'follow' | 'error'} [redirect] opt-in native redirect refusal; default retains following
  */
 
 /**
@@ -142,6 +143,15 @@
 export function isTauri() {
   return typeof globalThis !== 'undefined' && '__TAURI_INTERNALS__' in globalThis;
 }
+
+/** Actual Tauri window fullscreen, not WebKit's document-only fullscreen.
+ * @type {import('./view-controls.js').NativeFullscreen} */
+export const nativeFullscreen = {
+  available:()=>isTauri() && typeof /** @type {any} */(globalThis).__TAURI__?.window?.getCurrentWindow === 'function',
+  state:()=>/** @type {any} */(globalThis).__TAURI__.window.getCurrentWindow().isFullscreen(),
+  set:value=>/** @type {any} */(globalThis).__TAURI__.window.getCurrentWindow().setFullscreen(value),
+  onChange:listener=>/** @type {any} */(globalThis).__TAURI__.window.getCurrentWindow().onResized(listener),
+};
 /** Native app permissions, automatic availability, no enable/activation gate.
  * Commands acquire the OS service lazily on explicit access only.
  * @type {import('../fs/clipboard.js').ClipboardBackend} */
@@ -402,7 +412,11 @@ export function httpFailure(error) {
  * @returns {object} the same request, ready for `invoke`
  */
 function wire(request) {
-  return request.body instanceof Uint8Array ? { ...request, body: Array.from(request.body) } : request;
+  // Redirect policy selects a native command; do not send an option an old
+  // serde request could silently ignore.
+  const { redirect: _redirect, ...nativeRequest } = request;
+  return nativeRequest.body instanceof Uint8Array
+    ? { ...nativeRequest, body: Array.from(nativeRequest.body) } : nativeRequest;
 }
 
 /**
@@ -418,9 +432,15 @@ function wire(request) {
  * @throws {HttpFailureError} when the request produced no response
  */
 export async function httpRequest(request) {
+  if (request.redirect !== undefined && request.redirect !== 'follow' && request.redirect !== 'error') {
+    throw httpFailure(new Error('invalid HTTP redirect mode'));
+  }
   if (isTauri()) {
     try {
-      return await invokeNative('http_request', { request: wire(request) });
+      // Separate command names fail closed on an older native backend: never
+      // retry the ordinary command, which could follow before we inspect it.
+      return await invokeNative(request.redirect === 'error' ? 'http_request_no_redirect' : 'http_request',
+        { request: wire(request) });
     } catch (error) {
       throw httpFailure(error);
     }
@@ -432,6 +452,7 @@ export async function httpRequest(request) {
       headers: request.headers,
       body: /** @type {BodyInit | undefined} */ (request.body),
       signal: request.timeout_ms === undefined ? undefined : AbortSignal.timeout(request.timeout_ms),
+      ...(request.redirect === 'error' ? { redirect: 'error' } : {}),
     });
     /** @type {Record<string, string>} */
     const headers = {};
@@ -518,7 +539,9 @@ export function httpStream(request) {
   };
 
   const id = globalThis.crypto.randomUUID();
-  if (typeof Channel !== 'function') {
+  if (request.redirect !== undefined && request.redirect !== 'follow' && request.redirect !== 'error') {
+    fail(httpFailure(new Error('invalid HTTP redirect mode')));
+  } else if (typeof Channel !== 'function') {
     fail(httpFailure(new Error('this shell has no desktop channel')));
   } else {
     const channel = new Channel();
@@ -537,7 +560,8 @@ export function httpStream(request) {
       }
       stir();
     };
-    invokeNative('http_stream', { id, request: wire(request), channel }).catch((/** @type {unknown} */ error) => fail(httpFailure(error)));
+    invokeNative(request.redirect === 'error' ? 'http_stream_no_redirect' : 'http_stream',
+      { id, request: wire(request), channel }).catch((/** @type {unknown} */ error) => fail(httpFailure(error)));
   }
 
   return {
@@ -563,6 +587,12 @@ export function httpStream(request) {
     },
   };
 }
+
+// Trusted transport capability. Older bridges have no marker, so an upgraded
+// device refuses `redirect error` before transmission rather than trusting an
+// implementation that may silently ignore it.
+httpRequest.redirectError = true;
+httpStream.redirectError = true;
 
 /**
  * A database bridge's rejection as one error with its kind on it, so the

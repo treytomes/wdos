@@ -140,7 +140,7 @@ export class HostFiles {
   #audioOperation = false;
   #audioExtraCalls = 0;
   /** Failed private acquisition is a frozen query snapshot too.
-    * @type {{request:number,writer:boolean,input:Uint8Array,failure:number|null,error:string|null,flushed:boolean,noOwner:boolean}[]} */
+     * @type {{request:number,writer:boolean,input:Uint8Array,failure:number|null,error:string|null,flushed:boolean,noOwner:boolean,token?:LispRecord}[]} */
   #audioControls = [];
   #audioControlCursor = 0;
   #audioDiverged = false;
@@ -476,6 +476,17 @@ export class HostFiles {
     plan.voice = voice;
     return voice;
   }
+  /** @param {LispRecord} token stream token @returns {LispRecord} first accepted token */
+  audioStreamReceipt(token) {
+    const receipt=this.#audioControls[this.#audioControlCursor-1];
+    if(!receipt||receipt.request!==AUDIO_CONTROL.streamOpen)throw new CogError('audio: missing stream receipt');
+    if(receipt.token){
+      if(receipt.token.type!==token.type||receipt.token.fields.some((v,i)=>v!==token.fields[i]))
+        this.audioDivergence('audio: stream token diverged');
+      return receipt.token;
+    }
+    receipt.token=token;return token;
+  }
 
   /** Release bounded datum receipts/roots only after completion or actual abort.
    * A pending suspension deliberately retains them and the one private cache. */
@@ -526,16 +537,17 @@ export class HostFiles {
     if (receipt.noOwner || (request === AUDIO_CONTROL.stopAll && this.#audioFd < 0)) {
       this.#audioOperation = false; this.#audioRemaining = 0; return new Uint8Array(0);
     }
-    if (request >= AUDIO_CONTROL.voiceState && request <= AUDIO_CONTROL.setGain && this.#audioFd < 0) {
+    if (((request >= AUDIO_CONTROL.voiceState && request <= AUDIO_CONTROL.setGain) ||
+        (request>=AUDIO_CONTROL.streamState&&request<=AUDIO_CONTROL.streamStart)) && this.#audioFd < 0) {
       receipt.failure = STATUS.badHandle; return receipt.failure;
     }
-    const query = !writer && (request === AUDIO_CONTROL.state || request === AUDIO_CONTROL.capabilities);
+    const query = !writer && (request === AUDIO_CONTROL.state || request === AUDIO_CONTROL.capabilities || request === AUDIO_CONTROL.masterGain);
     if (query && this.#audioQueryFd < 0) {
       let fd = this.openAudio(OPEN.read);
       // Readiness is independent of writable-owner capacity. Conversely, a
       // full read-only table can use an available private writable owner.
       if (fd === STATUS.noSpace) {
-        fd = this.#audioFd >= 0 ? this.#audioFd :
+        fd = this.#audioFd >= 0 ? this.#audioFd : request===AUDIO_CONTROL.masterGain ? STATUS.noSpace :
           this.openAudio(OPEN.read|OPEN.write);
         if (fd >= 0) this.#audioFd = fd;
       }
@@ -923,10 +935,10 @@ export class HostFiles {
    * @param {import('./values.js').Value} value byte vector @returns {import('./values.js').Value} byte reply */
   graphicsTextCall(target, operation, value) {
     if (!Array.isArray(value) || value.some((v) => typeof v !== 'bigint' || v < 0n || v > 255n) ||
-        value.length > ([210,421,429].includes(operation) ? 2992 : 1100)) throw new CogError('graphics: invalid text packet');
+        value.length > ([210,421,429,432].includes(operation) ? 2992 : 1100)) throw new CogError('graphics: invalid text packet');
     if ([207,208].includes(operation)) throw new CogError('graphics: PNG files require the bitmap file bridge');
     const resource = (operation >= 200 && operation <= 205) || (operation >= 209 && operation <= 212) || (operation >= 300 && operation <= 317) ||
-      (operation >= 400 && operation <= 431) || (operation >= 500 && operation <= 507);
+      (operation >= 400 && operation <= 432) || (operation >= 500 && operation <= 507);
     // rgba->image (I5): an upload the replay journal cannot hold is refused
     // before anything is staged, as a tile map's is.
     if (operation === 209 && this.#cursor >= this.#log.length) {
@@ -1257,11 +1269,21 @@ export function installSystem(interp, files) {
     if (!(voice instanceof LispRecord)) throw new CogError('audio: invalid voice receipt');
     return files.audioVoiceReceipt(voice);
   });
+  interp.primitive('%audio-stream-receipt', 1, 1, ([token]) => {
+    if(!(token instanceof LispRecord))throw new CogError('audio: invalid stream receipt');
+    return files.audioStreamReceipt(token);
+  });
   interp.primitive('%audio-f64', 1, 1, ([gain]) => {
     if (!isNumber(gain)) throw new CogError('audio-play!: invalid gain');
     const bytes = new Uint8Array(8);
     new DataView(bytes.buffer).setFloat64(0,toFloat(gain),true);
     return Array.from(bytes,BigInt);
+  });
+  interp.primitive('%audio-get-f64', 2, 2, ([bytes,at]) => {
+    if (!Array.isArray(bytes) || typeof at!=='bigint' || at<0n || at>BigInt(bytes.length-8) ||
+        bytes.some(v=>typeof v!=='bigint'||v<0n||v>255n)) throw new CogError('audio: invalid scalar reply');
+    const data=Uint8Array.from(bytes,Number);
+    return new DataView(data.buffer).getFloat64(Number(at),true);
   });
   interp.primitive('%sprite-f64', 2, 2, ([bytes,at]) => {
     if (!Array.isArray(bytes) || typeof at !== 'bigint' || at < 0n || at > BigInt(bytes.length - 8) ||
@@ -1285,7 +1307,7 @@ export function installSystem(interp, files) {
     return UNSPECIFIED;
   });
   interp.primitive('%audio-control', 2, 2, ([request,data]) => {
-    if (typeof request !== 'bigint' || !Array.isArray(data) || data.length > 128 ||
+    if (typeof request !== 'bigint' || !Array.isArray(data) || data.length > (request===35n?3840:128) ||
         data.some(v => typeof v !== 'bigint' || v < 0n || v > 255n)) throw new CogError('audio: invalid packet');
     const result = files.audioControl(Number(request), Uint8Array.from(data,Number));
     return typeof result === 'number' ? BigInt(result) : Array.from(result,BigInt);

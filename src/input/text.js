@@ -391,15 +391,15 @@ export class TextCapture {
   place() {
     if (this.proxy === null) return;
     const {width, height} = this.owner, caret = this.caret;
-    // The caret contract is drawable-relative CSS, but the proxy is fixed in
-    // viewport CSS. Resolve the bound canvas origin at placement/layout only;
+    // The caret contract is drawable-relative logical pixels, but the proxy is
+    // fixed in viewport CSS. Resolve origin and VM scale at placement/layout only;
     // cell queries remain data-only and backing dimensions/DPR never enter it.
     const rect = this.owner.pointer.surface?.getBoundingClientRect();
-    const left = rect?.left ?? 0, top = rect?.top ?? 0;
+    const left = rect?.left ?? 0, top = rect?.top ?? 0, scale = this.owner.presentationScale;
     const visibleHeight = Math.max(1, Math.min(caret.height, Math.max(1, height)));
-    this.proxy.style.left = `${left + Math.max(0, Math.min(caret.x, Math.max(0, width - 1)))}px`;
-    this.proxy.style.top = `${top + Math.max(0, Math.min(caret.y, Math.max(0, height - visibleHeight)))}px`;
-    this.proxy.style.height = `${visibleHeight}px`;
+    this.proxy.style.left = `${left + scale * Math.max(0, Math.min(caret.x, Math.max(0, width - 1)))}px`;
+    this.proxy.style.top = `${top + scale * Math.max(0, Math.min(caret.y, Math.max(0, height - visibleHeight)))}px`;
+    this.proxy.style.height = `${scale * visibleHeight}px`;
     this.proxy.style.visibility = width === 0 || height === 0 ? 'hidden' : 'visible';
   }
 }

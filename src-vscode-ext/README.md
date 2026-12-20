@@ -16,6 +16,12 @@ into the generic Lisp extension.
 - `.lisp` syntax highlighting, parentheses, comments, built-in hover and
   completion. Documentation and spelling vocabulary come from wdos's
   `lib/documentation.lisp`, the same source as manual chapter 8.
+- [`.lispnb` Lisp notebooks](docs/lisp-notebooks.md): Markdown and ordinary Lisp,
+  explicit serialized execution in one isolated compiled VM per notebook,
+  streamed text/last values, explicit inline PNG snapshots through wdos capture,
+  native cancellation and stale-result status.
+  No personal initialization, automatic replay, saved outputs or live graphical/input
+  notebook host. Start with [the example notebook](examples/experiment.lispnb).
 - Compiler-owned definitions, documentation strings, lexical-scope completion
   and Go to Definition, including dependencies and generated definitions.
 - Signature help, Find References and conservative Rename using compiler binding

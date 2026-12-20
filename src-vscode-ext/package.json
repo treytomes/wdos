@@ -10,7 +10,7 @@
   "engines": { "vscode": "^1.90.0" },
   "categories": ["Programming Languages"],
   "main": "./dist/extension.js",
-  "activationEvents": ["onLanguage:wdos", "onDebug:wdos", "workspaceContains:wdos.project.json"],
+  "activationEvents": ["onLanguage:wdos", "onNotebook:wdos-lisp-notebook", "onDebug:wdos", "workspaceContains:wdos.project.json"],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
@@ -20,6 +20,8 @@
     "virtualWorkspaces": { "supported": false }
   },
   "contributes": {
+    "notebooks": [{ "type": "wdos-lisp-notebook", "displayName": "wdos Lisp Notebook",
+      "selector": [{ "filenamePattern": "*.lispnb" }] }],
     "debuggers": [{
       "type": "wdos", "label": "wdos condition/restart debugger", "languages": ["wdos"],
       "configurationAttributes": { "launch": {
@@ -79,7 +81,11 @@
       { "command": "wdos.publishPackage", "title": "Publish Reviewed Package (Confirm Commit/Push)", "category": "wdos" },
       { "command": "wdos.showPublisherReport", "title": "Show Retained Publisher Report", "category": "wdos" },
       { "command": "wdos.publisherStatus", "title": "Get Publisher Records", "category": "wdos" },
-      { "command": "wdos.cancelPublisher", "title": "Cancel Publisher (No Remote Rollback)", "category": "wdos" }
+      { "command": "wdos.cancelPublisher", "title": "Cancel Publisher (No Remote Rollback)", "category": "wdos" },
+      { "command": "wdos.restartNotebook", "title": "Restart Lisp Notebook (Discard VM State)", "category": "wdos" },
+      { "command": "wdos.newNotebook", "title": "New Lisp Notebook", "category": "wdos" },
+      { "command": "wdos.stopNotebook", "title": "Stop Lisp Notebook (Discard VM State)", "category": "wdos" },
+      { "command": "wdos.notebookStatus", "title": "Get Lisp Notebook Execution Status", "category": "wdos" }
     ],
     "keybindings": [
       { "command": "wdos.sendToRepl", "key": "ctrl+enter", "when": "editorTextFocus && editorLangId == wdos" }
@@ -108,7 +114,7 @@
   },
   "scripts": {
     "generate": "node scripts/generate.mjs",
-    "test": "node --test test/unit.test.cjs test/runtime.test.mjs test/server.test.mjs test/features.test.mjs test/hardening.test.mjs test/project.test.mjs test/preview.test.mjs test/test-explorer.test.mjs test/application-manifest.test.mjs test/acceptance-staging.test.mjs test/application-packaging.test.mjs test/publisher.test.mjs",
+     "test": "node --test test/notebook.test.mjs test/unit.test.cjs test/runtime.test.mjs test/server.test.mjs test/features.test.mjs test/hardening.test.mjs test/project.test.mjs test/preview.test.mjs test/test-explorer.test.mjs test/application-manifest.test.mjs test/acceptance-staging.test.mjs test/application-packaging.test.mjs test/publisher.test.mjs",
     "test:vscode": "npm run bundle && node test/integration/run.js",
     "test:preview": "npm run bundle && node test/integration/run.js --preview",
     "test:explorer": "npm run bundle && node test/integration/run.js --explorer",
@@ -117,6 +123,7 @@
     "test:packaging": "npm run bundle && node test/integration/run.js --packaging",
     "test:package-eliza": "npm run bundle && node test/integration/run.js --packaging-eliza",
     "test:publisher": "npm run bundle && node test/integration/run.js --publishing",
+    "test:notebooks": "npm run bundle && node test/integration/run.js --notebooks",
     "test:package": "node --test test/package.test.mjs",
     "bundle": "npm run generate && node scripts/bundle.js",
     "vscode:prepublish": "npm run bundle",

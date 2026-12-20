@@ -777,13 +777,13 @@
     "category": "Audio",
     "kind": "procedure",
     "call": "(audio-capabilities)",
-    "description": "Returns a fresh state/format/channels/rate/duration/sample/PCM/voice/handle/media/write/in-flight/context-rate/active-voices alist. Queries never activate. An unwired host reports unavailable, zero limits, empty channels and false format/context rate."
+    "description": "Returns a fresh state/format/channels/rate/duration/sample/PCM/voice/handle/media/write/in-flight/context-rate/active-voices alist, plus streaming? and maximum-stream-samples/write-samples/chunks. Queries never activate. An unwired host reports unavailable, zero limits, empty channels and false format/context rate/streaming?."
   },
   "audio-clip": {
     "category": "Audio",
     "kind": "procedure",
     "call": "(audio-clip samples rate [channels])",
-    "description": "Constructs a canonical copied finite clip from a nonempty signed16 exact-integer vector. Explicit exact rate 8000..48000, mono channels=1, at most 240000 samples and 5 seconds. Pure; never clips floats, opens audio or activates sound."
+    "description": "Constructs a canonical copied finite clip from a nonempty signed16 exact-integer vector. Explicit exact rate 8000..48000, mono channels=1, at most 1179647 samples (media-derived bound), no independent duration ceiling. Pure; never clips floats, opens audio or activates sound."
   },
   "audio-clip-channels": {
     "category": "Audio",
@@ -837,13 +837,25 @@
     "category": "Audio",
     "kind": "procedure",
     "call": "(audio-floats->clip samples rate)",
-    "description": "Requires audio-synth. Validate whole finite-real vector before allocation; 1..240000 samples, exact rate8000..48000, <=5*rate. Explicitly convert every sample with audio-float->signed16 and return copied immutable mono clip; no implicit normalization/device access."
+    "description": "Requires audio-synth. Validate whole finite-real vector before allocation; 1..1179647 samples, exact rate8000..48000, no independent duration ceiling. Explicitly convert every sample with audio-float->signed16 and return copied immutable mono clip; no implicit normalization/device access."
+  },
+  "audio-master-volume": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-master-volume)",
+    "description": "Return the per-Host master gain multiplier, initially1. Pure sound-device query: no activation, playback or writable-owner acquisition."
   },
   "audio-normalize-samples": {
     "category": "Audio",
     "kind": "procedure",
     "call": "(audio-normalize-samples samples peak)",
-    "description": "Requires audio-synth. Separate explicit pure normalization: fresh 1..240000 finite-real sample vector scaled by maximum absolute sample to finite peak0..1. Silence stays silence; divide before multiply, no clipping/quantization/device access or source mutation."
+    "description": "Requires audio-synth. Separate explicit pure normalization: fresh 1..1179647 finite-real sample vector scaled by maximum absolute sample to finite peak0..1. Silence stays silence; divide before multiply, no clipping/quantization/device access or source mutation."
+  },
+  "audio-open-stream": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-open-stream rate capacity [gain])",
+    "description": "Open a signed16 mono PCM stream at exact8000..48000Hz with1920..48000 buffered samples and finite gain0..1 (default1). Requires ready audio and reserves bounded Host media/one of eight voices; never activates or queues refused opens. Prefill silently with writes, then explicitly start. Keep the transient token local and stop it on unwind."
   },
   "audio-play!": {
     "category": "Audio",
@@ -881,6 +893,42 @@
     "call": "(audio-stop-all!)",
     "description": "Stops only the private convenience owner's voices, idempotently; unspecified. Other owners/Hosts are unchanged. Closing/halt/reboot releases resources; successful restore is silent, refused restore preserves sound."
   },
+  "audio-stream-finish!": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-stream-finish! stream)",
+    "description": "Mark end-of-input without blocking: start a primed queue if needed, drain accepted samples on the audio clock, then complete. No further writes accepted; repeat finish while draining is harmless. Stop on unwind even after finishing. Empty finish completes immediately."
+  },
+  "audio-stream-start!": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-stream-start! stream)",
+    "description": "Start a nonempty prefilled PCM queue with20ms scheduling lead, then keep feeding it according to free-samples/backpressure. Empty start refuses; repeated start on a playing stream is harmless. Never activates audio. Unspecified result."
+  },
+  "audio-stream-status": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-stream-status stream)",
+    "description": "Return a fresh audio-clock snapshot alist: state (priming/playing/draining/completed/stopped/cancelled), queued-samples, free-samples, underruns, played-samples and queued-chunks. Capacity counts whole outstanding chunks (maximum64). Counters saturate at4294967295; stale/refused tokens raise an error. Does not wait for a VM frame."
+  },
+  "audio-stream-stop!": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-stream-stop! stream)",
+    "description": "Stop only this stream and discard queued audio; terminal stop is harmless. Close/Host halt/reboot/accepted restore or audio suspension cancels playback without restart. Streams, including stale/stopped tokens, cannot be saved in images."
+  },
+  "audio-stream-write!": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-stream-write! stream samples)",
+    "description": "Atomically append a vector of1..1912 exact signed16 mono samples. Validate the whole chunk before effects; return #t if all accepted, #f if bounded sample/chunk capacity is full (nothing consumed). Other refusals raise errors. Caller retains/retries the same chunk after yielding; never drop or regenerate it on backpressure. Audio-clock scheduling is independent of frames; starvation inserts silence, counts one underrun per gap and resumes fresh audio, never replays old samples."
+  },
+  "audio-stream?": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(audio-stream? value)",
+    "description": "Whether value is a canonical transient PCM stream token, including closed/stale tokens; not a readiness query."
+  },
   "audio-synth-mutate": {
     "category": "Audio",
     "kind": "procedure",
@@ -909,7 +957,7 @@
     "category": "Audio",
     "kind": "procedure",
     "call": "(audio-synth-samples parameters rate duration seed)",
-    "description": "Requires audio-synth. Pure bounded float vector synthesis: explicit exact rate 8000..48000 Hz, finite duration >0..5 seconds, floor(rate*duration) 1..240000 samples and <=5*rate. Exact seed 0..2147483646; Park-Miller multiplier48271 modulus2147483647, initial1+(seed modulo2147483646). Seeds0 and2147483646 alias. One draw/sample unchanged; v2 intrinsic noise shares the blend draw, bitnoise holds8 samples and rasp holds4. Wave/envelope/slide/vibrato/noise/one-pole filters; final clamp [-1,1], no normalization/device/time/random/playback. Chapter14 specifies versioned kernels, order and tolerances."
+    "description": "Requires audio-synth. Pure bounded float vector synthesis: explicit exact rate 8000..48000 Hz, finite duration >0, floor(rate*duration) 1..1179647 samples, no independent duration ceiling. Exact seed 0..2147483646; Park-Miller multiplier48271 modulus2147483647, initial1+(seed modulo2147483646). Seeds0 and2147483646 alias. One draw/sample unchanged; v2 intrinsic noise shares the blend draw, bitnoise holds8 samples and rasp holds4. Wave/envelope/slide/vibrato/noise/one-pole filters; final clamp [-1,1], no normalization/device/time/random/playback. Chapter14 specifies versioned kernels, order and tolerances."
   },
   "audio-synth-waveforms": {
     "category": "Audio",
@@ -934,6 +982,12 @@
     "kind": "procedure",
     "call": "(audio-voice? value)",
     "description": "Whether value is a canonical tracked voice token with valid private fields, including completed and stale tokens. Pure predicate; no device access. User records merely named audio-voice are not tokens."
+  },
+  "set-audio-master-volume!": {
+    "category": "Audio",
+    "kind": "procedure",
+    "call": "(set-audio-master-volume! gain)",
+    "description": "Set the per-Host master gain for all current/future voices before the output clamp. Finite real0..16;1 is normal,0 mutes, values above1 boost and can clip. Does not activate sound or start/restart voices; per-voice/recipe gains are unchanged. Unspecified result. Put an explicit call in mounted init.lisp to configure startup; reboot/accepted restore resets to1."
   },
   "set-audio-voice-gain!": {
     "category": "Audio",
@@ -3581,6 +3635,12 @@
     "call": "(set-tile! tile-handle column row index-or-false)",
     "description": "Set a visible grid cell to an exact nonnegative signed32 tile index, or #f to unset. Negative/off-grid coordinates refuse. Up to16384 stored cells per reserve. Deferred owned copies;100 calls make one2400-byte worker post. Whole-envelope validation precedes all effects; no value."
   },
+  "set-tile-cells!": {
+    "category": "The system",
+    "kind": "procedure",
+    "call": "(set-tile-cells! tile-handle updates)",
+    "description": "Atomically update at most240 (column row index-or-#f) triples inside the last set-tile-map! rectangle, including off-screen cells. Coordinates must be exact0..4095; indices follow set-tile!. Duplicate/out-of-extent coordinates, malformed entries and wrong/stale/protected handles fail before any cell changes. #f deletes a cell without shrinking the map extent. clear! removes the extent. No image allocation; one synchronous bounded graphics packet. The visible-grid contract of set-tile! is unchanged."
+  },
   "set-tile-map!": {
     "category": "The system",
     "kind": "procedure",
@@ -4431,7 +4491,7 @@
     "category": "The system",
     "kind": "procedure",
     "call": "(view filename)",
-    "description": "Displays text without evaluating it: Markdown for .md/.markdown, lexical\nsyntax colors for .lisp, plain text otherwise. Use (more (view filename)) to\npage console output. Markdown streams regardless of document size; oversized\nlines/fences and oversized Lisp source use visible bounded fallbacks."
+    "description": "Displays text without evaluating it: Markdown for .md/.markdown, lexical\nsyntax colors for .lisp, plain text otherwise. .svg opens a graphical preview\non a headed console; redirected/headless output shows source. Use (more (view filename)) to\npage console output. Markdown streams regardless of document size; oversized\nlines/fences and oversized Lisp source use visible bounded fallbacks. SVG preview\nowns unused layers0/1 and input until Quit; it refuses graphical nesting in more."
   },
   "wait-frame": {
     "category": "The system",

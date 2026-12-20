@@ -33,7 +33,8 @@ export class PointerInput {
           !Number.isInteger(e.deltaMode) || e.deltaMode < 0 || e.deltaMode > 2) return;
       this.position = point;
       if ((this.owner.mask & 8) === 0) return;
-      this.owner.admitDevice({kind:'wheel', ...point, dx:e.deltaX, dy:e.deltaY,
+      const scale = e.deltaMode === 0 ? this.owner.presentationScale : 1;
+      this.owner.admitDevice({kind:'wheel', ...point, dx:e.deltaX/scale, dy:e.deltaY/scale,
         unit:e.deltaMode+1, modifiers:this.modifiers(e)});
       if (e.cancelable) e.preventDefault();
     };
@@ -63,7 +64,7 @@ export class PointerInput {
   /** Native rect is read only at ingress to resolve the actual CSS origin.
    * Page extent/cell geometry are committed by layout, never inferred here.
    * @param {MouseEvent} e native event @param {boolean} captured allow outside
-   * @returns {{x:number,y:number}|null} drawable CSS position */
+    * @returns {{x:number,y:number}|null} drawable logical position (CSS at zoom1) */
   accept(e,captured) {
     const o = this.owner, surface = this.surface;
     if (o.selection !== 2 || e.defaultPrevented || surface === null || e.target !== surface ||
@@ -71,7 +72,8 @@ export class PointerInput {
     o.syncFocus(e.target);
     if (!o.appFocused) return null;
     const rect = surface.getBoundingClientRect();
-    const x = e.clientX-rect.left, y = e.clientY-rect.top;
+    const scale = o.presentationScale;
+    const x = (e.clientX-rect.left)/scale, y = (e.clientY-rect.top)/scale;
     if (![x,y].every(Number.isFinite) || (!captured && (x<0 || y<0 || x>=o.width || y>=o.height))) return null;
     return {x,y};
   }

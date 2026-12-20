@@ -1,4 +1,5 @@
 import { decodeAudioPCM } from '../fs/audio-protocol.js';
+import { PCMStream } from './pcm-stream.js';
 
 /**
  * Backends never call Lisp. Completion is an internal resource notification.
@@ -9,6 +10,8 @@ import { decodeAudioPCM } from '../fs/audio-protocol.js';
  * @property {(buffer: unknown, gain: number, ended: () => void) => {stop:()=>void,gain:(value:number)=>void}} start
  * @property {(changed: () => void) => () => void} observe state changes
  * @property {() => void} close disconnect this Host, not other Hosts
+ * @property {(gain:number)=>void} [setMasterGain] configure all current/future voices without activation
+ * @property {(rate:number,capacity:number,gain:number,ended:()=>void)=>PCMStream} [stream]
  */
 
 /** No backend is not a successful silent sink. @type {AudioBackend} */
@@ -30,6 +33,9 @@ export class RecordingAudioBackend {
   events = [];
   /** @type {Set<{buffer:Float32Array,rate:number,gain:number,end:number,ended:()=>void}>} */
   voices = new Set();
+  masterGain = 1;
+  /** @type {Set<PCMStream>} */
+  streams = new Set();
   state() { return this.status; }
   sampleRate() { return 48000; }
   /** @param {Uint8Array} bytes PCM @param {number} rate rate */
@@ -50,18 +56,35 @@ export class RecordingAudioBackend {
     for (const voice of [...this.voices]) if (voice.end <= this.time) {
       this.voices.delete(voice); voice.ended();
     }
+    for (const stream of this.streams) stream.refresh();
+  }
+  /** @param {number} rate @param {number} capacity @param {number} gain @param {()=>void} ended */
+  stream(rate, capacity, gain, ended) {
+    const stream = new PCMStream({ rate, capacity, gain, clock: () => this.time,
+      ended,released:()=>{this.streams.delete(stream);},
+      schedule: (samples, sampleRate, volume, at, done) => {
+        const voice = { buffer:samples,rate:sampleRate,gain:volume,end:at+samples.length/sampleRate,ended:done };
+        this.voices.add(voice); this.events.push({kind:'stream-chunk',time:at,gain:volume});
+        return { stop:()=>{this.voices.delete(voice);},gain:g=>{voice.gain=g;} };
+      } });
+    this.streams.add(stream); return stream;
   }
   /** @param {number} index sample offset @returns {number} ideal mixer sample */
   mix(index) {
     let sum = 0;
     for (const voice of this.voices) sum += (voice.buffer[index] ?? 0) * voice.gain;
-    return Math.max(-1, Math.min(1, sum));
+    return Math.max(-1, Math.min(1, sum * this.masterGain));
+  }
+  /** @param {number} gain */
+  setMasterGain(gain) {
+    if(!Number.isFinite(gain)||gain<0||gain>16)throw new Error('master gain must be0..16');
+    this.masterGain=gain;this.events.push({kind:'master-gain',time:this.time,gain});
   }
   /** @param {'unavailable'|'blocked'|'suspended'|'ready'} state state */
   setState(state) { this.status = state; for (const listener of this.listeners) listener(); }
   /** @param {() => void} listener resource notification */
   observe(listener) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
-  close() { this.voices.clear(); }
+  close() { this.voices.clear(); for (const stream of this.streams) stream.stop(); this.streams.clear(); }
 }
 
 /**
@@ -167,28 +190,37 @@ export class PageAudio {
     let mixer = null;
     /** @type {WaveShaperNode | null} */
     let clamp = null;
+    let masterGain = 1;
     const page = this;
+    const ensureMixer = () => {
+      const ctx = page.context;
+      if (page.state() !== 'ready' || ctx === null) throw new Error('not ready');
+      if (mixer === null) {
+        mixer = ctx.createGain(); clamp = ctx.createWaveShaper();
+        const curve = new Float32Array(65537);
+        for (let i = 0; i < curve.length; i++) curve[i] = Math.max(-1, Math.min(1, (i / 32768 - 1) * 8));
+        mixer.gain.value = masterGain / 8; clamp.curve = curve; clamp.oversample = 'none';
+        mixer.connect(clamp); clamp.connect(ctx.destination);
+      }
+      return ctx;
+    };
+    /** @type {Set<PCMStream>} */
+    const streams = new Set();
     return {
       state: () => /** @type {ReturnType<AudioBackend['state']>} */ (page.state()),
       sampleRate: () => page.context?.sampleRate ?? 0,
+      setMasterGain(gain) {
+        if(!Number.isFinite(gain)||gain<0||gain>16)throw new Error('master gain must be0..16');
+        if(mixer && page.context)mixer.gain.setValueAtTime(gain/8,page.context.currentTime);
+        masterGain=gain;
+      },
       decode(bytes, rate) {
         // Staging before activation is supported: allocate decoded float data;
         // the native AudioBuffer is created only at start and reserved by provider.
         return { samples: decodeAudioPCM(bytes), rate, native: null };
       },
       start(value, gain, ended) {
-        const ctx = page.context;
-        if (page.state() !== 'ready' || ctx === null) throw new Error('not ready');
-        if (mixer === null) {
-          mixer = ctx.createGain(); clamp = ctx.createWaveShaper();
-          // Input domain [-8,8] is mapped to [-1,1] by the sum pre-scale.
-          // Linear interpolation is exact except within 1/4096 of clamp knees.
-          const curve = new Float32Array(65537);
-          for (let i = 0; i < curve.length; i++) curve[i] = Math.max(-1, Math.min(1, (i / 32768 - 1) * 8));
-          mixer.gain.value = 1 / 8;
-          clamp.curve = curve; clamp.oversample = 'none';
-          mixer.connect(clamp); clamp.connect(ctx.destination);
-        }
+        const ctx = ensureMixer();
         const data = /** @type {{samples:Float32Array,rate:number,native:AudioBuffer|null}} */ (value);
         if (data.native === null) {
           const native = ctx.createBuffer(1, data.samples.length, data.rate);
@@ -203,15 +235,36 @@ export class PageAudio {
         let live = true;
         const disconnect = () => { if (!live) return; live = false; source.onended = null; source.disconnect(); volume.disconnect(); };
         source.onended = () => { if (live) { disconnect(); ended(); } };
-        try { source.connect(volume); volume.connect(mixer); source.start(); }
+        try { source.connect(volume); volume.connect(/** @type {GainNode} */(mixer)); source.start(); }
         catch (error) { disconnect(); throw error; }
         return {
           stop: () => { if (live) { try { source.stop(); } finally { disconnect(); } } },
           gain: g => { if (live) volume.gain.setValueAtTime(g, ctx.currentTime); },
         };
       },
+      stream(rate, capacity, gain, ended) {
+        const ctx = ensureMixer();
+        const stream = new PCMStream({rate,capacity,gain,clock:()=>ctx.currentTime,
+          ended,released:()=>{streams.delete(stream);},
+          schedule(samples, sampleRate, volume, at, done) {
+            const buffer = ctx.createBuffer(1,samples.length,sampleRate);
+            buffer.copyToChannel(new Float32Array(samples),0);
+            const source = ctx.createBufferSource();
+            let level;
+            try { level = ctx.createGain(); } catch (error) { source.disconnect(); throw error; }
+            source.buffer=buffer;level.gain.value=volume;
+            let live=true;
+            const disconnect=()=>{if(!live)return;live=false;source.onended=null;source.disconnect();level.disconnect();};
+            source.onended=()=>{disconnect();done();};
+            try { source.connect(level);level.connect(/** @type {GainNode} */(mixer));source.start(at); }
+            catch(error){disconnect();throw error;}
+            return {stop:()=>{if(live){try{source.stop();}finally{disconnect();}}},
+              gain:g=>{if(live)level.gain.setValueAtTime(g,ctx.currentTime);}};
+          }});
+        streams.add(stream); return stream;
+      },
       observe(fn) { page.listeners.add(fn); return () => { page.listeners.delete(fn); }; },
-      close() { mixer?.disconnect(); clamp?.disconnect(); mixer = null; clamp = null; },
+      close() { for(const stream of streams)stream.stop();streams.clear();mixer?.disconnect(); clamp?.disconnect(); mixer = null; clamp = null; },
     };
   }
 }

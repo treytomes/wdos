@@ -206,12 +206,10 @@ await check('every glyph is drawn 8x12 into its own cell from its own atlas slot
   const context = makeContext();
   text.render(asContext(context), PAGE);
 
-  assert.equal(context.fills.length, 256, 'every cell gets its background');
+  assert.equal(context.fills.length, 16, 'equal backgrounds coalesce into one full-width run per row');
   const expectedFills = [];
-  for (let code = 0; code < GLYPH_COUNT; code += 1) {
-    const column = code % 16;
-    const row = Math.floor(code / 16);
-    expectedFills.push([toCss(color.black), column * 8, row * 12, 8, 12]);
+  for (let row = 0; row < 16; row += 1) {
+    expectedFills.push([toCss(color.black), 0, row * 12, 16 * 8, 12]);
   }
   assert.deepEqual(
     context.fills,

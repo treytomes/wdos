@@ -254,7 +254,7 @@ first prompt. Each one has documentation: try `(documentation 'cp)`.
 | `(cd)`, `(cd dir)` | Makes `dir` (or `/`) the current directory and answers it |
 | `(pwd)` | Displays the current directory |
 | `(cat path ...)` | Writes each file to the screen, one after another |
-| `(view filename)` | Displays Markdown, syntax-colored Lisp source, or plain text without evaluating it |
+| `(view filename)` | Displays Markdown, syntax-colored Lisp source or plain text; headed SVG opens an interactive graphical preview |
 | `(more expression ...)` | Pages cooperating `view` output; establishes paging before evaluating its expressions |
 | `(cp from to)` | Copies a file. The target is created or replaced |
 | `(rm path ...)` | Removes files, and directories that are empty |
@@ -298,7 +298,8 @@ To read how a program works, `cat` it: `(cat "/bin/ls.lisp")`.
 ```
 
 `view` preserves Lisp source and comments, without reading forms or evaluating
-them. `.md` and `.markdown` use the console Markdown renderer; other extensions
+them. `.md` and `.markdown` use the console Markdown renderer; `.svg` is described
+below, and other extensions
 stream as plain text. CRLF and tabs are normalized, control characters are
 sanitized, and unsupported display glyphs become `?` in the compiled console.
 The reference evaluator retains its existing byte-oriented file-text limitation.
@@ -308,6 +309,43 @@ oversized lines show a plain-text fallback notice, and oversized fences retain
 code color without whole-block syntax coloring. Later Markdown still renders.
 Oversized `.lisp` source retains its visible plain-text fallback. No file is
 silently truncated.
+
+### SVG in the same viewer
+
+```lisp
+(view "/usr/images/jrpg-tiles.svg")
+```
+
+On a headed graphical host, `.svg` opens an interactive preview: **Fit**, **100%**
+and **200%** buttons (F/1/2), **F2/Open** for another file, arrows/wheel for pan,
+and **Escape/Quit** to return. It runs in the compiled VM's normal UI/input loop,
+without a console screen lease. Reference execution retains its smaller existing
+time/replay limits and can refuse graphical work.
+
+The preview owns only previously-unused layers0/1, including hidden reserves.
+It preserves other layers and console cells/caret/style, and removes/releases its
+planes and images on return/unwind. A busy layer or existing raw/UI owner refuses
+before taking over. Repeated use does not leave an off-mode reserve.
+
+SVG is parsed with the existing strict SVG library, never evaluated. Initial
+unsupported features report a normal error before graphic ownership; a failed
+Open/render inside the preview shows its refusal and keeps the previous image.
+100% means one normalized viewBox unit per CSS pixel, 200% means two; Fit follows
+the actual drawable page with96px top/24px bottom/16px side insets. Rendering
+retains4096-axis/4194304-pixel limits. Host+C interrupts lengthy rendering;
+Continue retains the application and Abort unwinds its resources.
+
+Redirected/headless output remains normalized **SVG source text**, not a picture
+or a claim of SVG validation. `(more (view "file.svg"))` cannot start a graphical
+viewer inside the pager's reader; use ordinary `view`. Redirected `more` still
+prints source normally. File paths retain case and leading `~`; graphical
+preview rejects canonical `/dev` paths and never changes cwd or writes files.
+The SVG subset/refusals are documented in [Chapter20](20-svg-graphics.md).
+
+Cleanup attempts all owned resources; a genuine Host cleanup refusal is reported
+and can require Host teardown. It is not a filesystem writer or an atomic transaction.
+
+### Paging text
 
 `more` starts at the current caret and pauses before filling the bottom status
 row. **Enter/Down** reveals one more line; **Space** reveals another page;

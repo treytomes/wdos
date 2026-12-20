@@ -47,6 +47,31 @@ The page must be served over `https://` or from `localhost`. If you open
 
 ## Launching wdos
 
+### Zoom and fullscreen
+
+The VM toolbar has an integer **zoom** slider immediately before **fullscreen**.
+Zoom starts at **1x** and steps through **16x**. Each logical screen pixel becomes
+an integer-sized block; enlargement uses pixelated/nearest-neighbour sampling,
+not antialiasing. This is VM zoom, separate from the browser's own page zoom.
+
+The logical screen becomes smaller at higher zoom: all active and hidden-reserve
+text, pixel, sprite, tile and background displays relayout together. Text grids
+have fewer cells, and `(display-size)` reports the smaller logical pixel area.
+Mouse positions and pixel-unit wheel movement are converted to those same units;
+text-cell hit testing and native text candidate carets use the matching scale.
+The toolbar stays normal-sized outside the drawable screen. A small remainder
+at the right/bottom stays black rather than stretching the last pixel block.
+Programs may refuse very small layouts at high zoom. Existing pixel layers keep
+their overlapping top-left content; this is a resize, not an undoable screen snapshot.
+The trusted editable REPL block is preserved and reflows into its viewport.
+
+**Fullscreen** toggles the whole page, including the toolbar; browser Escape can
+leave it. Tauri uses its native window fullscreen toggle. The button follows the
+actual state, and is disabled when fullscreen is unsupported; refusals appear as
+an in-VM notification. It never runs a Lisp command, interrupts or reboots the VM.
+Use the button again to exit Tauri fullscreen. Zoom remains selected across the
+toggle; it resets to1x on a fresh page load, with no personal settings file writes.
+
 ### In the browser
 
 Open **<https://treytomes.github.io/wdos/>**.

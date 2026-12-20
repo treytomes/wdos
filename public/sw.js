@@ -24,7 +24,7 @@
  */
 
 /** The shell's content hash, written by `npm run shell`; never edited by hand. */
-const VERSION = '8d696c950dcb';
+const VERSION = '38e20aeabbcb';
 const CACHE = `wdos-${VERSION}`;
 
 // What another app shares with the installed app (the manifest's
@@ -100,12 +100,18 @@ const PRECACHE = [
   './src/fs/audio-protocol.js',
   './src/fs/providers/audio.js',
   './src/os/audio-backend.js',
+  './src/os/view-controls.js',
+  './src/os/pcm-stream.js',
   './src/os/audio-sleep.js',
   './docs/examples/audio-tone.lisp',
   './docs/examples/audio-overlap.lisp',
   './docs/examples/audio-status.lisp',
   './docs/examples/audio-voice-control.lisp',
   './docs/examples/audio-voice-completion.lisp',
+  './docs/examples/audio-longform.lisp',
+  './docs/examples/audio-master-volume.lisp',
+  './docs/examples/audio-stream.lisp',
+  './docs/examples/audio-stream-underrun.lisp',
   './docs/examples/audio-seeded.lisp',
   './docs/examples/audio-seeded-play.lisp',
   './docs/examples/audio-extended.lisp',
@@ -168,12 +174,14 @@ const PRECACHE = [
   './lib/proc.lisp',
   './lib/pretty.lisp',
   './lib/console-view.lisp',
+  './lib/view-svg.lisp',
   './lib/editor-file.lisp',
   './lib/xml.lisp',
   './lib/raster.lisp',
   './lib/svg.lisp',
   './lib/tiled.lisp',
   './docs/examples/tiled-map.lisp',
+  './docs/examples/view-svg.lisp',
   './lib/clipboard.lisp',
   './lib/toast.lisp',
   './lib/system/toast-service.lisp',
@@ -301,6 +309,7 @@ const PRECACHE = [
   './docs/examples/svg-validate.lisp',
   './docs/examples/clipboard-copy.lisp',
   './docs/examples/clipboard-read.lisp',
+  './docs/examples/clipboard-smoke.lisp',
   './docs/examples/system-toasts.lisp',
   './docs/examples/svg-tiles.lisp',
   './docs/examples/svg-sprites.lisp',

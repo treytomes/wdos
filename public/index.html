@@ -78,6 +78,31 @@
       #manual {
         margin-left: auto;
       }
+      #zoom-control {
+        display: flex;
+        align-items: center;
+        gap: 0.35rem;
+        white-space: nowrap;
+      }
+      #zoom {
+        width: 7rem;
+        accent-color: #6fd3e0;
+      }
+      #zoom-value {
+        min-width: 3ch;
+        text-align: right;
+      }
+      #toolbar button[aria-pressed='true'] {
+        color: #001014;
+        background: #6fd3e0;
+      }
+      #toolbar button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      :fullscreen {
+        background: #000;
+      }
       #toolbar [hidden] {
         display: none;
       }
@@ -193,7 +218,12 @@
         reboot
       </button>
       <a id="manual" href="docs/manual/index.html" target="_blank" rel="noopener">user manual</a>
-      <a id="demos" href="demo.html">display demos</a>
+      <label id="zoom-control" for="zoom">
+        zoom
+        <input id="zoom" type="range" min="1" max="16" step="1" value="1" aria-valuetext="1x" />
+        <output id="zoom-value" for="zoom">1x</output>
+      </label>
+      <button id="fullscreen" type="button" aria-pressed="false" title="enter fullscreen">fullscreen</button>
     </nav>
     <dialog id="disk-panel" class="panel" aria-label="the /home folder">
       <button id="disk-choose" type="button">choose a folder…</button>

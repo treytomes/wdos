@@ -4,13 +4,51 @@
   datasets and specialized grammars belong to project configuration or optional
   companion extensions, never built-in ELIZA/VADER/Expert features or required
   sibling dependencies. App fixtures are examples, not core feature contracts.
-- Phase5 targets generic compiler authoring/value inspection and a bounded,
-  versioned project action/result protocol. Do not execute project code, printers,
+- Phase5 delivers `.lispnb` first; broader inspector/project-action/SDK work is
+  deferred until concrete consumers need it. Do not execute project code, printers,
   scoring/inference or validators merely to open/refresh an editor or view.
 - Project-specific notebook formats, serializers/kernels, cell/ask protocols
   and renderers belong to companion extensions. Expert's `.kbnb` plans are not
   generic wdos features. Share minimal supported host/lifecycle APIs as needed,
   not private extension internals or a premature universal notebook framework.
+- `.lispnb` format1 saves stable IDs and exact Markdown/wdos source, no outputs.
+  `notebook-format.js` bounds512 cells/4MiB files/256KiB cell source. The native
+  controller (`notebook.js`) uses an external Node24+ `notebook-server.mjs` and
+  `notebook-session.mjs`: lazy actual VM per notebook, read-only source, no personal
+  init/replay, max4 VMs/256 executions/30s/256KiB output. One begin unit/cell and
+  a read-only synthetic single-file mount supply imports without main-module
+  flags or native writes. Captured standard write, separate result files and
+  copied stdout never infer success from markers. Default input is EOF; actual
+  terminal-port waits and debugger requests stop, never consume the next source.
+- Native queued cancellation skips; running cancellation/close/timeout/limits/
+  input refusal discard VM and queue. VS Code cancels when deleting a running
+  cell; do not promise continuation there. Edits are not rollback: queued source
+  drift skips, running source is captured and stale, prior results have status
+  markers/hashes/generations. Restart is lazy and explicit, never replays.
+- Notebook source contexts cross validated `wdos/notebookContext` before LSP
+  didOpen (text documents can precede notebook-owner events). Whitelist it as
+  metadata, not execution. Compiler analysis is per cell, not live history;
+  Rename refuses, and global contexts never merge unrelated notebook cells.
+  `test:notebooks` uses real VS Code1.90 with fresh profiles/native cancellation/
+  edit/delete/two-notebook/language-client tests. `test/notebook.test.mjs` uses
+  actual compiled VMs without sibling application dependencies.
+- Notebook-only `notebook-image! source` captures images/capturable owned displays
+  through existing save-image; no automatic result traversal or new renderer/VM.
+  Register real pixel/tile/sprite models only on the notebook manager. CPU text
+  capture still refuses without a CP437 atlas; never fabricate native canvas/font
+  capability. Release sources explicitly; snapshots survive release unchanged.
+  Successful captures (also before caught errors) arrive on cell completion.
+- `notebook-images.mjs` bounds8 PNGs/4MiB per cell,2MiB/262144px/2048axis each,
+  16MiB retained outputs/notebook. Core PNG CRC/full decode then sequential49152-
+  byte chunks with backpressure, SHA receipts and completion parity. No raw SVG/
+  HTML, path authority or opaque handles cross the transport. Format1 outputs
+  remain transient; optional saved outputs and live preview-host reuse are separate.
+  Notebook temp budget8MiB supports PNG staging; core VM/graphics limits unchanged.
+- Persistent notebook bridges route events through the current cell handler,
+  not a closure over the first job. Preserve generation/stale/cancel checks for
+  text and images. Teardown reuses Host.closeFiles to cancel pending PNG jobs and
+  media. Test large streamed images, bitmap/owned capture after source release,
+  refusals/partial output, native later-cell PNGs and packaged import paths.
 - This is a fork of `cog-lisp/vscode`, but execution must use wdos's compiled
   runtime in `assets/wasm/`, not Pharo or a standalone cog-lisp launcher.
 - `src/extension.js` runs in VS Code's older embedded Node. The ESM server,

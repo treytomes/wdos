@@ -81,6 +81,16 @@ await check('batch CLI renders without acquiring input or emitting console contr
 });
 for (const compiled of [false, true]) {
   const vm = compiled ? 'compiled' : 'reference';
+  await check(`${vm} redirected SVG is source text, not graphics or source evaluation`,async()=>{
+    const source='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">\n<text>(set! svg-probe 99)</text>\n</svg>\n';
+    const text=await typeLines([
+      '(define svg-probe 0)',
+      `(unless (equal? (with-output-to-string (lambda () (view "/home/Vector.SVG"))) ${JSON.stringify(source)}) (error "SVG source changed"))`,
+      `(unless (equal? (with-output-to-string (lambda () (more (view "/home/Vector.SVG")))) ${JSON.stringify(source)}) (error "SVG more source changed"))`,
+      '(unless (= svg-probe 0) (error "SVG evaluated code"))','(display "SVG_SOURCE_OK")',
+    ],{compiled,boot:true,lib:true,files:{'/home/Vector.SVG':source}});
+    assert.doesNotMatch(text,/error:/u);assert.match(text,/SVG_SOURCE_OK/u);
+  });
   await check(`${vm} file viewing preserves source, renders Markdown, sanitizes and redirects without input`, async () => {
     const text = await typeLines([
       '(define probe 0)',

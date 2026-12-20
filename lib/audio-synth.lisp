@@ -69,14 +69,18 @@ Requires audio-synth. Returns a fresh complete validated parameter alist from un
              %synth-fields)))
 (define (%synth-count rate duration)
   (unless (and (exact-integer? rate) (<= 8000 rate 48000)
-               (%synth-range duration 0 5) (> duration 0))
+               (%synth-real? duration) (> duration 0))
     (error "audio-synth: invalid rate or duration"))
+  ;; Preflight before multiplication/floor/exact: even a finite input can
+  ;; overflow when multiplied, and huge exact durations must not allocate.
+  (unless (< duration (/ (+ %audio-maximum-samples 1) rate))
+    (error "audio-synth: duration exceeds sample bounds"))
   (let ((count (exact (floor (* rate duration)))))
-    (unless (and (<= 1 count 240000) (<= count (* 5 rate)))
+    (unless (<= 1 count %audio-maximum-samples)
       (error "audio-synth: duration exceeds sample bounds"))
     count))
 (define (%synth-vector samples)
-  (unless (and (vector? samples) (<= 1 (vector-length samples) 240000))
+  (unless (and (vector? samples) (<= 1 (vector-length samples) %audio-maximum-samples))
     (error "audio-synth: invalid finite sample vector"))
   (let loop ((i 0))
     (when (< i (vector-length samples))
@@ -92,10 +96,9 @@ Requires audio-synth. Explicit lossy pure conversion: finite real only, clamp[-1
     (%synth-clamp (if (< scaled 0) (- rounded) rounded) -32768 32767)))
 (define (audio-floats->clip samples rate)
   "(audio-floats->clip samples rate)
-Requires audio-synth. Validate whole finite-real vector before allocation; 1..240000 samples, exact rate8000..48000, <=5*rate. Explicitly convert every sample with audio-float->signed16 and return copied immutable mono clip; no implicit normalization/device access."
+Requires audio-synth. Validate whole finite-real vector before allocation; 1..1179647 samples, exact rate8000..48000, no independent duration ceiling. Explicitly convert every sample with audio-float->signed16 and return copied immutable mono clip; no implicit normalization/device access."
   (%synth-vector samples)
-  (unless (and (exact-integer? rate) (<= 8000 rate 48000)
-               (<= (vector-length samples) (* 5 rate)))
+  (unless (and (exact-integer? rate) (<= 8000 rate 48000))
     (error "audio-floats->clip: invalid rate or duration"))
   (let ((out (make-vector (vector-length samples) 0)))
     (let loop ((i 0))
@@ -105,7 +108,7 @@ Requires audio-synth. Validate whole finite-real vector before allocation; 1..24
     (audio-clip out rate)))
 (define (audio-normalize-samples samples peak)
   "(audio-normalize-samples samples peak)
-Requires audio-synth. Separate explicit pure normalization: fresh 1..240000 finite-real sample vector scaled by maximum absolute sample to finite peak0..1. Silence stays silence; divide before multiply, no clipping/quantization/device access or source mutation."
+Requires audio-synth. Separate explicit pure normalization: fresh 1..1179647 finite-real sample vector scaled by maximum absolute sample to finite peak0..1. Silence stays silence; divide before multiply, no clipping/quantization/device access or source mutation."
   (%synth-vector samples)
   (unless (%synth-range peak 0 1) (error "audio-normalize-samples: peak must be finite 0..1"))
   (let ((maximum 0) (out (make-vector (vector-length samples) 0.0)))
@@ -122,7 +125,7 @@ Requires audio-synth. Separate explicit pure normalization: fresh 1..240000 fini
     out))
 (define (audio-synth-samples parameters rate duration seed)
   "(audio-synth-samples parameters rate duration seed)
-Requires audio-synth. Pure bounded float vector synthesis: explicit exact rate 8000..48000 Hz, finite duration >0..5 seconds, floor(rate*duration) 1..240000 samples and <=5*rate. Exact seed 0..2147483646; Park-Miller multiplier48271 modulus2147483647, initial1+(seed modulo2147483646). Seeds0 and2147483646 alias. One draw/sample unchanged; v2 intrinsic noise shares the blend draw, bitnoise holds8 samples and rasp holds4. Wave/envelope/slide/vibrato/noise/one-pole filters; final clamp [-1,1], no normalization/device/time/random/playback. Chapter14 specifies versioned kernels, order and tolerances."
+Requires audio-synth. Pure bounded float vector synthesis: explicit exact rate 8000..48000 Hz, finite duration >0, floor(rate*duration) 1..1179647 samples, no independent duration ceiling. Exact seed 0..2147483646; Park-Miller multiplier48271 modulus2147483647, initial1+(seed modulo2147483646). Seeds0 and2147483646 alias. One draw/sample unchanged; v2 intrinsic noise shares the blend draw, bitnoise holds8 samples and rasp holds4. Wave/envelope/slide/vibrato/noise/one-pole filters; final clamp [-1,1], no normalization/device/time/random/playback. Chapter14 specifies versioned kernels, order and tolerances."
   (let* ((p (audio-synth-parameters parameters))
          (count (%synth-count rate duration)) (state (%synth-seed seed))
          (wave (cdr (assq 'waveform p))) (amplitude (cdr (assq 'amplitude p)))

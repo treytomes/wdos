@@ -9,7 +9,7 @@ export const TILE = Object.freeze({
   overlap:410, setOverlap:411, cell:412, setCell:413, clear:414,
   scrollX:415, scrollY:416, dimensions:417,
   begin:420, append:421, commit:422, cancel:423, compose:429,
-  origin:430, setOrigin:431,
+  origin:430, setOrigin:431, patch:432,
 });
 export const TILE_MUTATIONS = [408,409,411,413,415,416,431];
 export const TILE_LIMITS = Object.freeze({ entries:64, cells:16384, axis:4096, offset:1024, chunk:700 });
@@ -136,6 +136,22 @@ export class Tiles {
     }
     if (op === TILE.overlap) { size(4); return () => v.setUint32(0,display.overlap ? 1 : 0,true); }
     if (op === TILE.setOverlap) { size(4); const n = bool(0); return () => { display.overlap = n; }; }
+    if (op === TILE.patch) {
+      if (bytes.length < 4) throw new Error('invalid world tile patch');
+      const count = v.getUint32(0,true);
+      if (count > 240 || bytes.length !== 4+count*12) throw new Error('world tile patch bound');
+      /** @type {Array<{x:number,y:number,index:number}>} */ const changes = [];
+      const seen = new Set();
+      for (let i=0;i<count;i++) {
+        const at=4+i*12,x=v.getInt32(at,true),y=v.getInt32(at+4,true),index=v.getInt32(at+8,true);
+        const k=`${x},${y}`;
+        if (x<0||y<0||x>=display._mapWidth||y>=display._mapHeight||index< -1||seen.has(k))
+          throw new Error('world tile patch coordinate/index');
+        seen.add(k); changes.push({x,y,index});
+      }
+      // No writes happen until the entire packet has passed validation.
+      return () => display.patchMap(changes);
+    }
     if (op === TILE.clear) {
       size(0);
       if (this.shadow) this.shadow.set(display,new Map());
@@ -157,7 +173,7 @@ export class Tiles {
       if (index >= 0 && !cells.has(key) && cells.size >= TILE_LIMITS.cells) throw new Error('tile map quota');
       if (this.shadow) { if (index < 0) cells.delete(key); else cells.set(key,index); }
       return () => {
-        if (index < 0) { display._cells.delete(key); display.markDirty(); }
+        if (index < 0) display.patchMap([{x,y,index}]);
         else display.setCell(x,y,index);
       };
     }
@@ -199,7 +215,7 @@ export class Tiles {
       size(4); if (t.values.length !== t.width*t.height) throw new Error('incomplete tile map');
       const replacement = new Map();
       t.values.forEach((n,i) => { if (n >= 0) replacement.set(`${i%t.width},${Math.floor(i/t.width)}`,n); });
-      return () => { display._cells = replacement; display.markDirty(); this.transaction = null; };
+      return () => { display.replaceMap(replacement,t.width,t.height); this.transaction = null; };
     }
     throw new Error('unknown tile operation');
   }

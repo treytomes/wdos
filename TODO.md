@@ -4,10 +4,8 @@ Completed work and its evidence live in [DONE.md](DONE.md). This file keeps only
 open implementation decisions, correctness work and explicitly deferred acceptance.
 Desktop-specific work remains in [TODO-TAURI.md](TODO-TAURI.md).
 
-## Next work
-
-1. Obtain explicit human consent before **G6 real OS clipboard acceptance**;
-   the implementation and injected-backend validation are recorded in DONE.
+Related roadmaps: [console editor](docs/editor-roadmap.md),
+[VS Code workbench](TODO-EXT.md) and [desktop/PWA](TODO-TAURI.md).
 
 The current system is cog-lisp in a compiled worker, with a reference evaluator,
 a case-sensitive restricted VFS, a CP4378×12 console and eight graphics layers.
@@ -21,9 +19,18 @@ and [docs/audio.md](docs/audio.md), rather than in completed task lists.
 
 ### H6. Later audio extensions
 
-- [ ] Continuous PCM streaming with bounded buffering, underrun/backpressure
-      policy and an audio-clock-driven producer. Do not assume one frame or
-      worker message per sample; keep finite-playback/lifecycle guarantees.
+**TTS dependency boundary:** larger finite core/audio-synth clips now have a
+media-derived sample cap rather than a five-second ceiling. The initial
+`lisp-wdos/nlp/tts` acoustic-model/phoneme prototype (Phase1) can use those mono
+clips without H6 streaming, stereo, looping or encoded audio. Its finite-audio
+qualification card is `tools/browser/audio-longform-acceptance.md`.
+Continuous mono PCM now has bounded streaming/prefill/backpressure/audio-clock
+scheduling; see [docs/audio-streaming.md](docs/audio-streaming.md). Synthesis
+algorithms, stereo and richer scheduling remain separate milestones.
+Mono PCM streaming is complete: implementation, documentation, automated checks
+and the user's successful example run are recorded in DONE.md. Broader optional
+native qualification is not a blocker for that task.
+
 - [ ] Stereo clips, looping and richer scheduling/mixing, with explicit limits.
 - [ ] Decide separately on encoded audio loading/export, music synthesis and
       preset-file compatibility. Microphone capture is a separate permission
@@ -38,20 +45,22 @@ The broader matrix below is **deferred**, not a requirement to repeat that profi
 
 ### G6. OS clipboard text
 
-Implementation and injected-backend evidence are in
+Implementation, injected-backend evidence and practical Tauri acceptance are in
 [DONE.md](DONE.md#g6--explicit-os-clipboard-text-implementation-not-physical-acceptance).
 Tauri explicit calls are automatic, with no Enable/opt-in/app confirmation;
 browser operations retain genuine gesture/permission requirements. No polling.
-
-- [ ] **Real OS consent and acceptance:** not yet authorized/performed. Obtain
-      separate explicit consent to read/overwrite/paste non-sensitive shared text
-      in an independently isolated target, including native multiline REPL
-      staging/Enter/Copy and application-input isolation. Use
-      `tools/browser/g6-clipboard-acceptance.md`;
-      never scrape or secretly read previous content to restore it. Injected
-      tests/native compilation are not physical certification.
+The user passed the described manual read/write/native multiline paste and Copy
+round-trip check on2026-12-19. G6 is closed for that practical Tauri scope.
+Further OS clipboard access still requires explicit consent; this is not blanket
+authorization or universal platform/engine certification.
 
 ### G5. Broader native certification — deferred
+
+- [ ] **G6 on additional targets:** browser API gesture/permission outcomes and
+      additional engines/platforms remain unobserved. The accepted Tauri card
+      does not certify every clipboard format, empty-clear case, shortcut,
+      debugger/application isolation or hardware variant. Reuse
+      `tools/browser/g6-clipboard-acceptance.md` with separate consent.
 
 Use `tools/browser/g5-acceptance.md` and the isolated fixtures for any newly chosen
 target. Keep evidence specific to engine/version, hardware, layout and gesture.
@@ -101,37 +110,11 @@ I1–I10 and the completed internal-`define` compiler fix are archived in
 [DONE.md](DONE.md#track-i--xml-raster-drawing-and-svg-graphics), including the
 2026-12-18 full unfiltered Linux run. Only the enhancements below remain open.
 
-### I10. Completed integration validation
-
-- [x] Completed and archived, not abandoned or deleted. The frozen
-      `77d9b9f` checkpoint plus fixture corrections passed all68 modules with
-      zero failures,1895 checks and751 cog assertions (three documented skips).
-      Closeout was integrated as `6e0bea6`; the full implementation/validation
-      evidence is in DONE.md. Later changes, including Tiled, have their own
-      scoped validation rather than inheriting that full-suite claim.
-
 ### I11. Later
 
 - [ ] Gradients and clipping in the raster library, then SVG's gradients,
       `use`/`symbol` and clip paths over them.
 - [ ] `svg->sxml`, writing a normalized document back out.
-- [x] Tiled `.tmx`/`.tsx` loader on top of `xml` — **COMPLETE FOR THE
-      EXPLICIT SUBSET** in [docs/tiled.md](docs/tiled.md), not all Tiled formats.
-      Quiet optional `tiled` returns plain data and copied F6 matrices; one
-      inline/external atlas, finite orthogonal/right-down CSV maps, rectangular
-      object metadata and typed properties. Strict UTF8/bounded VFS reads,
-      explicit unsupported-feature refusals, no parse-time graphics/writes/cwd
-      changes. Evidence: `tiled`15 checks (both actual VMs; largest bounds
-      compiled), `graphics`152, `xml`17, `application`25, `pwa`31; dedicated
-      compiled I11 example/native-map/cleanup check (parent-review correction:
-      owned plane, twice-successful runs, unused slot, caller busy preservation,
-      instrumented actual bitmap quota and install/cleanup refusals), Wasm documentation5 and
-      heap5, console scratch1, VS Code metadata/integration2, compiler rebuild/
-      check, glossary/metadata checks, typecheck, atlas/shell/site passed.
-      The full68-module I10 run remains historical baseline evidence, not a
-      claim that this new tree passed the unfiltered suite.
-- [ ] An SVG viewer under `/usr/util`: a file rendered at several sizes, with
-      what was refused (deferred in I1).
 - [ ] Reference renders from an existing SVG renderer's test suite, once its
       license is checked (deferred in I1).
 
@@ -140,8 +123,8 @@ I1–I10 and the completed internal-`define` compiler fix are archived in
 
 - Gamepad and touch/pen implementation remain separate input milestones; do not
   advertise them through fake keyboard events. Raw disk images remain out of scope.
-- Prompt completion popup/cycling and Unicode REPL line transport are later
-  improvements, separate from the implemented token movement/completion and G4
-  application text events.
+- Prompt completion popup/cycling remains a later improvement. Native multiline
+  REPL paste and trusted Unicode line transport are implemented and recorded in
+  DONE, separate from G4 application text events.
 - `/bin/man` may wrap existing `documentation`/`documentation-category` as a normal
   Lisp program. It is optional shell convenience, not a missing language primitive.

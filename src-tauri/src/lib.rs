@@ -14,6 +14,7 @@ mod proc;
 mod sql;
 mod audio_sleep;
 mod clipboard;
+mod http_redirect;
 use clipboard::{clipboard_read_text, clipboard_write_text};
 use audio_sleep::{audio_sleep_ack, audio_sleep_snapshot};
 
@@ -811,7 +812,23 @@ async fn http_request(
     client: State<'_, reqwest::Client>,
     request: HttpRequest,
 ) -> Result<HttpResponse, HttpError> {
-    let builder = request_of(&client, &request)?
+    http_request_with(&client, request, false).await
+}
+
+#[tauri::command]
+async fn http_request_no_redirect(
+    client: State<'_, http_redirect::NoRedirectClient>,
+    request: HttpRequest,
+) -> Result<HttpResponse, HttpError> {
+    http_request_with(&client.0, request, true).await
+}
+
+async fn http_request_with(
+    client: &reqwest::Client,
+    request: HttpRequest,
+    reject_redirects: bool,
+) -> Result<HttpResponse, HttpError> {
+    let builder = request_of(client, &request)?
         .timeout(Duration::from_millis(request.timeout_ms.unwrap_or(30_000)));
 
     let response = builder
@@ -820,6 +837,7 @@ async fn http_request(
         .map_err(|e| HttpError::of(&e, &format!("request to {} failed", request.url)))?;
 
     let status = response.status();
+    http_redirect::check_status(status, reject_redirects)?;
     let response_headers = headers_of(&response);
     let body = response
         .text()
@@ -876,6 +894,7 @@ async fn stream_body(
     request: &HttpRequest,
     channel: &Channel<InvokeResponseBody>,
     cancel: &Notify,
+    reject_redirects: bool,
 ) -> Result<(), HttpError> {
     let builder = request_of(client, request)?;
     let head = Duration::from_millis(request.timeout_ms.unwrap_or(30_000));
@@ -895,6 +914,7 @@ async fn stream_body(
     };
 
     let status = response.status();
+    http_redirect::check_status(status, reject_redirects)?;
     let start = StreamEvent::Start {
         status: status.as_u16(),
         ok: status.is_success(),
@@ -939,11 +959,33 @@ async fn http_stream(
     request: HttpRequest,
     channel: Channel<InvokeResponseBody>,
 ) -> Result<(), HttpError> {
+    http_stream_with(&client, &streams, id, request, channel, false).await
+}
+
+#[tauri::command]
+async fn http_stream_no_redirect(
+    client: State<'_, http_redirect::NoRedirectClient>,
+    streams: State<'_, Streams>,
+    id: String,
+    request: HttpRequest,
+    channel: Channel<InvokeResponseBody>,
+) -> Result<(), HttpError> {
+    http_stream_with(&client.0, &streams, id, request, channel, true).await
+}
+
+async fn http_stream_with(
+    client: &reqwest::Client,
+    streams: &Streams,
+    id: String,
+    request: HttpRequest,
+    channel: Channel<InvokeResponseBody>,
+    reject_redirects: bool,
+) -> Result<(), HttpError> {
     let cancel = Arc::new(Notify::new());
     if let Ok(mut cancels) = streams.cancels.lock() {
         cancels.insert(id.clone(), cancel.clone());
     }
-    let outcome = stream_body(&client, &request, &channel, &cancel).await;
+    let outcome = stream_body(client, &request, &channel, &cancel, reject_redirects).await;
     if let Ok(mut cancels) = streams.cancels.lock() {
         cancels.remove(&id);
     }
@@ -1146,6 +1188,8 @@ pub fn run() {
     let http_client = reqwest::Client::builder()
         .build()
         .expect("failed to build HTTP client");
+    let no_redirect_client = http_redirect::NoRedirectClient::new()
+        .expect("failed to build no-redirect HTTP client");
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let launched = opened_paths(std::env::args().skip(1), &cwd);
@@ -1172,6 +1216,7 @@ pub fn run() {
         })
         .manage(FsScope::new())
         .manage(http_client)
+        .manage(no_redirect_client)
         .manage(Streams::default())
         .manage(Arc::new(clipboard::Bridge::default()))
         .manage(audio_sleep::Bridge::new())
@@ -1244,7 +1289,9 @@ pub fn run() {
             open_manual,
             open_next,
             http_request,
+            http_request_no_redirect,
             http_stream,
+            http_stream_no_redirect,
             http_cancel,
             sql_open,
             sql_run,

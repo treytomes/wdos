@@ -18,6 +18,7 @@ const documentSuite = readFileSync(new URL('../tests/console-ui/editor-document.
 const bufferSuite = readFileSync(new URL('../tests/console-ui/editor-buffer.lisp', import.meta.url), 'utf8');
 const largeSuite = readFileSync(new URL('../tests/console-ui/editor-large.lisp', import.meta.url), 'utf8');
 const finishingSuite = readFileSync(new URL('../tests/console-ui/editor-finishing.lisp', import.meta.url), 'utf8');
+const menuChromeSuite = readFileSync(new URL('../tests/console-ui/menu-chrome.lisp', import.meta.url), 'utf8');
 group('console-ui standard library');
 await check('editor-file import is quiet, shipped offline and never creates a backup or device operation',async()=>{
   assert.ok(COG_LIBRARY.includes('lib/editor-file.lisp'));
@@ -68,6 +69,12 @@ await check('batch CLI imports console-ui and drives data without claiming nativ
 });
 for (const compiled of [false, true]) {
   const vm = compiled ? 'compiled' : 'reference';
+  await check(`${vm} menu chrome emits final labels without transient blanks`,async()=>{
+    const text=await typeLines(['(load "/home/menu-chrome-tests.lisp")','(define result (run-tests/report))',
+      '(and (> (cadr result) 0) (= (car result) (cadr result)))'],
+      {compiled,boot:true,lib:true,files:{'/home/menu-chrome-tests.lisp':menuChromeSuite}});
+    assert.doesNotMatch(text,/error:|FAIL/u);assert.ok(text.endsWith('#t\n> '),text);
+  });
   await check(`${vm} editor finishing search, scrollbars, status and cached syntax`,async()=>{
     const text=await typeLines(['(load "/home/finishing-tests.lisp")','(define result (run-tests/report))',
       '(and (> (cadr result) 0) (= (car result) (cadr result)))'],

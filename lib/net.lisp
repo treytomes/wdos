@@ -26,7 +26,7 @@
 ;;; says what went wrong.
 
 (library net
-  (export net-request net-request/binary net-download net-progress net-timeout net-limit net-response? net-response-status
+  (export net-request net-request/binary net-download net-progress net-timeout net-limit net-redirect net-response? net-response-status
           net-response-headers net-response-body net-header))
 
 (define net-timeout
@@ -37,6 +37,10 @@
 
 (define net-limit (make-parameter 4194304))
 (define net-progress (make-parameter #t))
+(define net-redirect
+  ;; Default emits no new control, preserving older devices and ordinary net.
+  ;; Error needs the capable device/bridge and never retries with follow.
+  (make-parameter 'follow))
 
 (define (%net-line? s)
   ;; A string a ctl line can carry: no line break inside it.
@@ -55,11 +59,14 @@
         (error "net-request: net-timeout must be a positive whole number of milliseconds" timeout)))
   (unless (and (exact-integer? (net-limit)) (<= 1 (net-limit) 2147483647))
     (error "net-request: net-limit must be an integer from 1 to 2147483647 bytes" (net-limit)))
+  (unless (memq (net-redirect) '(follow error))
+    (error "net-request: net-redirect must be follow or error"))
   (string-append
    "url " url "\n"
    "request " method "\n"
    "timeout " (number->string (net-timeout)) "\n"
-   "limit " (number->string (net-limit)) "\n"
+    "limit " (number->string (net-limit)) "\n"
+    (if (eq? (net-redirect) 'error) "redirect error\n" "")
    (string-join
     (map (lambda (header)
            (if (not (pair? header))

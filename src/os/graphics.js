@@ -117,7 +117,7 @@ export class Graphics {
         const op = new DataView(packet.buffer, packet.byteOffset, packet.length).getUint32(4, true);
         return [1, 4, 6, 18, 20, ...PIXEL_QUERIES, 200, 201, 202, 203, 204, 205, 209, 210, 211, 212,
           300,301,310,311,312,313,314,316,317,
-          400,401,402,403,404,405,406,407,410,412,414,417,420,421,422,423,429,430,
+          400,401,402,403,404,405,406,407,410,412,414,417,420,421,422,423,429,430,432,
           500,501,502,503,504,505,506,507].includes(op) ? packet.length : 0;
       }
       return [0, 1, 3, 5, 7].includes(request) ? 16 : 0;
@@ -132,7 +132,7 @@ export class Graphics {
       const op = view.getUint32(4, true);
       const target = view.getUint32(0, true);
       if(op>=500&&op<=507)return this.displays.prepare(target,op,packet.subarray(8));
-      if (op >= TILE.make && op <= TILE.setOrigin) {
+      if (op >= TILE.make && op <= TILE.patch) {
         let display = null;
         if (![400,401,402,429].includes(op)) {
           const layer = this.resolve(target);
